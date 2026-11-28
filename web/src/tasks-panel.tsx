@@ -140,8 +140,13 @@ function RowText({ mark, title, dim, children }: { mark: MarkStatus; title: Reac
     </span></>;
 }
 const SEP = " · ";
-/** A kind or a model's name in the small line: cut when long, so it never pushes the state after it out of the two lines. */
-const NAME = "inline-block max-w-[10em] truncate align-bottom";
+/**
+ * A kind and a model's name in the small line are cut when long, so they never push the state after
+ * them out of its two lines: in the narrowest rail (RAIL_MIN), nested as deep as rows go, a line is
+ * about 13em wide, so a kind fills at most the first and a model leaves the second room for the state.
+ */
+const KIND = "inline-block max-w-[10em] truncate align-bottom";
+const MODEL = "inline-block max-w-[6em] truncate align-bottom";
 
 /**
  * A nested row's tree lines, drawn in CSS: the line of each shallower level that passes it on the
@@ -174,7 +179,7 @@ function TaskCard({ task, depth, guide, now, onOpen, motion, childrenRunning, se
   return <li ref={motion?.includes("motion-exit") ? measureExit : undefined} style={{ marginLeft: depth * INDENT }} className={cn("relative", motion)}>
     <button type="button" data-task-row={task.taskId} title={shell ? t("shellTitle", { label: shellLabel(task.description), command: task.description }) : [task.description, taskKind(task)].filter(Boolean).join("\n\n")} onClick={onOpen} className={ROW}>
       <RowText mark={taskMark(task.state, childrenRunning)} title={title} dim={!running}>
-        <span data-task-kind className={NAME}>{taskKind(task)}</span>{task.model && <>{SEP}<span title={task.model} className={NAME}>{modelLabel(task.model)}</span></>}{SEP}
+        <span data-task-kind className={KIND}>{taskKind(task)}</span>{task.model && <>{SEP}<span data-row-model title={task.model} className={MODEL}>{modelLabel(task.model)}</span></>}{SEP}
         <span data-row-state>{running ? t("working") : stateLabel(task.state)}</span>{SEP}{time}
         {running && task.background && <>{SEP}<span data-testid="task-background" title={t("backgroundTitle")}>{t("backgroundTag")}</span></>}
         {childrenRunning && task.state !== "running" ? <>{SEP}<span data-testid="task-children-running">{t("childrenRunning")}</span></> : running && step && <>{SEP}{step}</>}
@@ -193,7 +198,7 @@ function SubsessionCard({ task, onOpen }: { task: WebSubsession; onOpen: () => v
   return <li data-subsession-row={task.id}>
     <button type="button" onClick={onOpen} title={`${task.title}\n\n${t("subsession.openTitle", { id: task.id })}`} className={ROW}>
       <RowText mark={subsessionMark(state)} title={task.title} dim={!open}>
-        <span data-subsession-id className="font-mono text-[10.5px]">{task.id}</span>{task.model && <>{SEP}<span title={task.model} className={NAME}>{modelLabel(task.model)}</span></>}{SEP}
+        <span data-subsession-id className="font-mono text-[10.5px]">{task.id}</span>{task.model && <>{SEP}<span data-row-model title={task.model} className={MODEL}>{modelLabel(task.model)}</span></>}{SEP}
         <span data-row-state className={cn(asksOwner(state) && "font-medium text-foreground")}>{subsessionStateLabel(task)}</span>
         {detail && <>{SEP}{detail}</>}
       </RowText>

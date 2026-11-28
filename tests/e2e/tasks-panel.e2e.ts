@@ -24,7 +24,10 @@ let supervisor: WebSupervisor;
 let browser: Browser;
 let page: Page;
 let url: string;
+/** The model a subagent's transcript names, when a test gives one. */
+let taskModel: string | undefined;
 beforeEach(async () => {
+  taskModel = undefined;
   watchBus.reset();
   mockConfig.identities = [{ name: "owner", channels: { telegram: "test-owner" }, replyPolicy: "last-active" }];
   const store = new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });
@@ -32,7 +35,7 @@ beforeEach(async () => {
   store.append("telegram:-1", { role: "user", content: "A shared group note.", channel: "telegram", timestamp: Date.now() });
   agent = new Agent(); channel = new WebChannel(mockConfig.owner, undefined, { compact: (key, settled) => agent.requestOwnerCompact(key, settled),
     outgoingMedia: new OutgoingMediaStore(outgoingImagesDir(mockConfig.workspaceDir), { isPrivate: (path) => path.includes("/memory/private/") }),
-    uploads: { dir: uploadsDir(mockConfig.tomoHome), workspaceDir: mockConfig.workspaceDir } }); provider = new MockChannel("telegram");
+    uploads: { dir: uploadsDir(mockConfig.tomoHome), workspaceDir: mockConfig.workspaceDir }, taskModel: async () => taskModel }); provider = new MockChannel("telegram");
   supervisor = new WebSupervisor(channel, { ...mockConfig, owner: mockConfig.owner, port: 0 });
   channel.attach(supervisor); agent.addChannel(channel); agent.addChannel(provider);
   await channel.start();
@@ -177,17 +180,22 @@ it("a running mark breathes, and holds still under reduced motion with its halo 
   expect(still.opacity).toBeLessThan(1);
 });
 
-it("a long kind, nested as deep as rows go, is cut so the state after it stays in view", async () => {
+it("a long kind and a long model, nested as deep as rows go in the narrowest rail, are cut so the state after them stays in view", async () => {
   const kind = "a-subagent-type-with-a-name-of-forty-chr";
+  taskModel = "a-custom-model-with-a-very-long-identifier";
   watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: ["t0", "t1", "t2", "t3", "t4"].map((id, i) =>
     task(id, "local_agent", `Level ${i}`, { subagentType: kind, ...(i ? { parentTaskId: `t${i - 1}` } : {}), summary: "Reading a file with a long path under src/sessions" })) });
   await page.getByRole("button", { name: /^Tasks/ }).click();
   const deepest = row(/Level 4/);
   await browserExpect(deepest.locator("[data-task-kind]")).toHaveText(kind);
+  await browserExpect(deepest.locator("[data-row-model]")).toHaveText(taskModel);
+  // The narrowest the rail can be dragged to (RAIL_MIN).
+  await page.locator("#tasks-rail").evaluate((el) => { (el as HTMLElement).style.width = "280px"; });
   const seen = await deepest.evaluate((li) => {
     const meta = li.querySelector("[data-row-meta]")!.getBoundingClientRect(), state = li.querySelector("[data-row-state]")!.getBoundingClientRect();
-    const name = li.querySelector<HTMLElement>("[data-task-kind]")!;
-    return { stateInView: state.top >= meta.top - 1 && state.bottom <= meta.bottom + 1 && state.width > 0, kindCut: name.scrollWidth > name.clientWidth };
+    const cut = (selector: string) => { const el = li.querySelector<HTMLElement>(selector)!; return el.scrollWidth > el.clientWidth; };
+    return { stateInView: state.top >= meta.top - 1 && state.bottom <= meta.bottom + 1 && state.width > 0, kindCut: cut("[data-task-kind]"), modelCut: cut("[data-row-model]") };
   });
-  expect(seen).toEqual({ stateInView: true, kindCut: true });
+  expect(seen).toEqual({ stateInView: true, kindCut: true, modelCut: true });
+  expect(await page.locator("#tasks-rail").evaluate((el) => el.getBoundingClientRect().width)).toBe(280);
 });

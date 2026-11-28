@@ -64,6 +64,8 @@ it("lists the owner's sub-sessions in their own group and opens one as a chat in
   await browserExpect(row).toContainText("Working");
   // The model its turns run on, as subagent rows show theirs: here the configured default.
   await browserExpect(row).toContainText("Sonnet 5");
+  // A title cut to two lines is whole in the tooltip, above what a click does.
+  await browserExpect(row.getByRole("button")).toHaveAttribute("title", "Draft the release notes\n\nOpen s1 to talk to it");
   await browserExpect(rail()).not.toContainText("A group's task");
   await page.screenshot({ path: "test-results/subsessions-list.png" });
 

@@ -130,7 +130,7 @@ it("a title has a line of its own, two at most; the time and the background tag 
   expect(box.metaSize).toBeLessThan(box.titleSize);
   await browserExpect(button.locator("[data-row-meta]")).toHaveText(/^Explore · Working · \d+s · background · Reading src\/sessions\/store\.ts$/);
   // The cut title is whole in the tooltip.
-  await browserExpect(button).toHaveAttribute("title", long);
+  await browserExpect(button).toHaveAttribute("title", `${long}\n\nExplore`);
   // A conversation's label is one line however long its name: the name is cut, its "group" tag never.
   watchBus.publish({ type: "tasks", sessionKey: "telegram:-1", tasks: [task("g1", "local_agent", "A group's task")] });
   const label = rail().locator("[data-rail-group]").filter({ hasText: "Test group" });
@@ -175,4 +175,19 @@ it("a running mark breathes, and holds still under reduced motion with its halo 
   expect(still).toMatchObject({ name: "none", running: 0, content: '""' });
   expect(still.opacity).toBeGreaterThan(0);
   expect(still.opacity).toBeLessThan(1);
+});
+
+it("a long kind, nested as deep as rows go, is cut so the state after it stays in view", async () => {
+  const kind = "a-subagent-type-with-a-name-of-forty-chr";
+  watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: ["t0", "t1", "t2", "t3", "t4"].map((id, i) =>
+    task(id, "local_agent", `Level ${i}`, { subagentType: kind, ...(i ? { parentTaskId: `t${i - 1}` } : {}), summary: "Reading a file with a long path under src/sessions" })) });
+  await page.getByRole("button", { name: /^Tasks/ }).click();
+  const deepest = row(/Level 4/);
+  await browserExpect(deepest.locator("[data-task-kind]")).toHaveText(kind);
+  const seen = await deepest.evaluate((li) => {
+    const meta = li.querySelector("[data-row-meta]")!.getBoundingClientRect(), state = li.querySelector("[data-row-state]")!.getBoundingClientRect();
+    const name = li.querySelector<HTMLElement>("[data-task-kind]")!;
+    return { stateInView: state.top >= meta.top - 1 && state.bottom <= meta.bottom + 1 && state.width > 0, kindCut: name.scrollWidth > name.clientWidth };
+  });
+  expect(seen).toEqual({ stateInView: true, kindCut: true });
 });

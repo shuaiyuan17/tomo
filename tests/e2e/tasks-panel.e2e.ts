@@ -131,7 +131,11 @@ it("a title has a line of its own, two at most; the time and the background tag 
   expect(box.buttonRight - box.titleRight).toBeLessThanOrEqual(12);
   expect(box.metaTop).toBeGreaterThanOrEqual(box.titleBottom);
   expect(box.metaSize).toBeLessThan(box.titleSize);
-  await browserExpect(button.locator("[data-row-meta]")).toHaveText(/^Explore · Working · \d+s · background · Reading src\/sessions\/store\.ts$/);
+  // The small line is one line: what the task is, its state and time. The step it is on has the next.
+  await browserExpect(button.locator("[data-row-meta]")).toHaveText(/^Explore · Working · \d+s · background$/);
+  await browserExpect(button.locator("[data-row-detail]")).toHaveText("Reading src/sessions/store.ts");
+  expect(await button.evaluate((el) => { const meta = el.querySelector("[data-row-meta]")!.getBoundingClientRect(), detail = el.querySelector("[data-row-detail]")!.getBoundingClientRect();
+    return meta.height < 20 && detail.top >= meta.bottom; })).toBe(true);
   // The cut title is whole in the tooltip.
   await browserExpect(button).toHaveAttribute("title", `${long}\n\nExplore`);
   // A conversation's label is one line however long its name: the name is cut, its "group" tag never.
@@ -180,22 +184,25 @@ it("a running mark breathes, and holds still under reduced motion with its halo 
   expect(still.opacity).toBeLessThan(1);
 });
 
-it("a long kind and a long model, nested as deep as rows go in the narrowest rail, are cut so the state after them stays in view", async () => {
+it("a long kind and a long model, nested as deep as rows go in the narrowest rail, are cut; the state, the time and the step stay in view", async () => {
   const kind = "a-subagent-type-with-a-name-of-forty-chr";
   taskModel = "a-custom-model-with-a-very-long-identifier";
   watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: ["t0", "t1", "t2", "t3", "t4"].map((id, i) =>
-    task(id, "local_agent", `Level ${i}`, { subagentType: kind, ...(i ? { parentTaskId: `t${i - 1}` } : {}), summary: "Reading a file with a long path under src/sessions" })) });
+    task(id, "local_agent", `Level ${i}`, { subagentType: kind, startedAt: Date.now() - 3_900_000, ...(i ? { parentTaskId: `t${i - 1}` } : {}), summary: "Reading a file" })) });
   await page.getByRole("button", { name: /^Tasks/ }).click();
   const deepest = row(/Level 4/);
   await browserExpect(deepest.locator("[data-task-kind]")).toHaveText(kind);
   await browserExpect(deepest.locator("[data-row-model]")).toHaveText(taskModel);
   // The narrowest the rail can be dragged to (RAIL_MIN).
   await page.locator("#tasks-rail").evaluate((el) => { (el as HTMLElement).style.width = "280px"; });
-  const seen = await deepest.evaluate((li) => {
-    const meta = li.querySelector("[data-row-meta]")!.getBoundingClientRect(), state = li.querySelector("[data-row-state]")!.getBoundingClientRect();
-    const cut = (selector: string) => { const el = li.querySelector<HTMLElement>(selector)!; return el.scrollWidth > el.clientWidth; };
-    return { stateInView: state.top >= meta.top - 1 && state.bottom <= meta.bottom + 1 && state.width > 0, kindCut: cut("[data-task-kind]"), modelCut: cut("[data-row-model]") };
-  });
-  expect(seen).toEqual({ stateInView: true, kindCut: true, modelCut: true });
   expect(await page.locator("#tasks-rail").evaluate((el) => el.getBoundingClientRect().width)).toBe(280);
+  const seen = await deepest.evaluate((li) => {
+    const meta = li.querySelector("[data-row-meta]")!, box = meta.getBoundingClientRect();
+    const whole = (el: Element) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.left >= box.left - 1 && r.right <= box.right + 1 && r.top >= box.top - 1 && r.bottom <= box.bottom + 1 && (el as HTMLElement).scrollWidth <= (el as HTMLElement).clientWidth; };
+    const cut = (selector: string) => { const el = li.querySelector<HTMLElement>(selector)!; return el.scrollWidth > el.clientWidth; };
+    const state = li.querySelector("[data-row-state]")!;
+    return { oneLine: box.height < 20, state: whole(state), time: whole(state.nextElementSibling!.nextElementSibling!), timeText: state.nextElementSibling!.nextElementSibling!.textContent,
+      kindCut: cut("[data-task-kind]"), modelCut: cut("[data-row-model]"), step: li.querySelector("[data-row-detail]")!.getBoundingClientRect().height > 0 };
+  });
+  expect(seen).toEqual({ oneLine: true, state: true, time: true, timeText: "1h 05m", kindCut: true, modelCut: true, step: true });
 });

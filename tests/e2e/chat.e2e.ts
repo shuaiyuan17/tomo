@@ -318,7 +318,7 @@ it("shows tasks in a pinnable rail; on narrow screens it is a keyboard-safe over
   await browserExpect(page.getByRole("complementary", { name: "Tasks" })).toContainText("Reading src/web");
   // Only the task that outlives the reply is tagged; the one the turn is waiting on is not.
   await browserExpect(page.getByTestId("task-background")).toHaveCount(1);
-  await browserExpect(page.getByRole("button", { name: /Map the repo/ })).toContainText(/background · \d/);
+  await browserExpect(page.getByRole("button", { name: /Map the repo/ })).toContainText(/\ds · background/);
   await browserExpect(page.getByRole("button", { name: /Check the tests/ })).not.toContainText("background");
   await browserExpect(page.locator("main#conversation")).not.toHaveAttribute("inert", "");
   await page.reload();

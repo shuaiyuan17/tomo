@@ -1,0 +1,70 @@
+import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { StatusMark, subsessionMark, taskMark, type MarkStatus } from "../web/src/status-mark.js";
+import { subsessionState, subsessionStateLabel } from "../web/src/subsessions.js";
+import type { WebSubsession } from "../src/web/protocol.js";
+
+const ALL: MarkStatus[] = ["running", "active", "queued", "waiting", "needsYou", "done", "failed", "stopped"];
+const html = (status: MarkStatus) => renderToStaticMarkup(createElement(StatusMark, { status }));
+/** What is drawn, with every colour taken out: two marks alike here differ by colour alone. */
+const shape = (status: MarkStatus) => html(status).replace(/data-status-mark="[^"]*"/, "")
+  .replace(/\b(?:text|bg|border)-(?:primary|warn|destructive|muted-foreground)\b/g, "").replace(/(?:fill|stroke)="[^"]*"/g, "").replace(/\s+/g, " ");
+
+describe("the Tasks rail's state marks", () => {
+  it("each state is drawn in a shape of its own, not told apart by colour alone", () => {
+    expect(new Set(ALL.map(shape)).size).toBe(ALL.length);
+  });
+
+  it("a mark is decoration: hidden from screen readers, with no name of its own", () => {
+    for (const status of ALL) {
+      expect(html(status)).toMatch(/^<span aria-hidden="true" data-status-mark="/);
+      expect(html(status)).not.toMatch(/aria-label|role=|<title/);
+    }
+  });
+
+  it("a task's mark follows its state; one that ended while its work runs on is running", () => {
+    expect(taskMark("running")).toBe("running");
+    expect(taskMark("completed")).toBe("done");
+    expect(taskMark("failed")).toBe("failed");
+    expect(taskMark("stopped")).toBe("stopped");
+    expect(taskMark("ended")).toBe("stopped");
+    expect(taskMark("completed", true)).toBe("running");
+  });
+
+  it("every sub-session state has a mark and a name in words; asking the owner is one mark, working another", () => {
+    const base = { working: false } as Pick<WebSubsession, "status" | "working" | "waitingOn" | "background" | "ownerAction">;
+    const cases: [Partial<WebSubsession>, MarkStatus, string][] = [
+      [{ status: "active", working: true }, "running", "Working"],
+      [{ status: "waiting", waitingOn: "external", background: true }, "running", "Waiting on background work"],
+      [{ status: "active" }, "active", "Active"],
+      [{ status: "queued" }, "queued", "Queued"],
+      [{ status: "waiting", waitingOn: "owner" }, "needsYou", "Waiting for you"],
+      [{ status: "finished", ownerAction: "Merge it" }, "needsYou", "Needs you"],
+      [{ status: "waiting", waitingOn: "external" }, "waiting", "Waiting"],
+      [{ status: "finished" }, "done", "Done"],
+      [{ status: "cancelled" }, "stopped", "Cancelled"],
+      [{ status: "failed" }, "failed", "Failed"],
+    ];
+    for (const [fields, mark, words] of cases) {
+      const task = { ...base, ...fields } as typeof base;
+      expect(subsessionMark(subsessionState(task))).toBe(mark);
+      expect(subsessionStateLabel(task)).toBe(words);
+    }
+  });
+
+  it("only the running mark moves: a loop on its halo, which is still there when motion is off", () => {
+    const css = readFileSync(new URL("../web/src/styles.css", import.meta.url), "utf8");
+    expect(ALL.filter((status) => html(status).includes("status-breathe"))).toEqual(["running"]);
+    expect(css).toMatch(/--animate-breathe: status-breathe 2s ease-in-out infinite;/);
+    // The halo's resting look is set on the rule itself, so `animation: none` leaves it drawn.
+    const rule = /\.status-breathe::after \{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(rule).toMatch(/opacity: 0\.3;/);
+    expect(rule).toMatch(/animation: var\(--animate-breathe\);/);
+    // Only opacity and transform move, so the loop never lays the row out again.
+    const frames = /@keyframes status-breathe \{(.*)\}\s*$/m.exec(css)?.[1] ?? "";
+    expect([...frames.matchAll(/([a-z-]+):/g)].map(([, prop]) => prop).filter((prop) => prop !== "opacity" && prop !== "transform")).toEqual([]);
+    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s*\*, \*::before, \*::after \{[^}]*animation: none !important;/);
+  });
+});

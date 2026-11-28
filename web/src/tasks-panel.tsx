@@ -1,21 +1,19 @@
 import { lazy, useEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronRight, TerminalIcon, X } from "lucide-react";
+import { ChevronRight, X } from "lucide-react";
 import type { WebSession, WebSubsession, WebTask } from "../../src/web/protocol.js";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
 import { measureExit, useAppeared, useExiting } from "./motion.js";
 import type { TaskControl } from "./subagent-view.js";
-import { isShellTask, shellLabel } from "./shell.js";
-import { ShellPill } from "./shell-pill.js";
+import { isProseDescription, isShellTask, shellLabel } from "./shell.js";
 import { ChunkBoundary } from "./chunk-boundary.js";
-import { ModelBadge } from "./model-badge.js";
-import { type TaskRow, type TreeGuide, buildTaskView, formatElapsed, lastStep, railSections, rowElapsed, stateLabel, taskKind, treeGuides } from "./tasks.js";
+import { type TaskRow, type TreeGuide, buildTaskView, formatElapsed, lastStep, modelLabel, railSections, rowElapsed, stateLabel, taskKind, treeGuides } from "./tasks.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 import { formatNumber } from "./i18n/format.js";
-import { toolIcon } from "./tool-calls.js";
-import { asksOwner, isOpenSubsession, subsessionState, subsessionStateLabel, isWorkingState, todaysSubsessions, useToday } from "./subsessions.js";
-import { IdPill, SubsessionView, type SubsessionDone, type SubsessionSend } from "./subsession-view.js";
+import { asksOwner, isOpenSubsession, subsessionState, subsessionStateLabel, todaysSubsessions, useToday } from "./subsessions.js";
+import { SubsessionView, type SubsessionDone, type SubsessionSend } from "./subsession-view.js";
+import { StatusMark, subsessionMark, taskMark, type MarkStatus } from "./status-mark.js";
 import { RAIL_SCROLL, useScrollbarInPadding } from "./rail-scroll.js";
 
 /** A task's transcript view: its own chunk, fetched when a task is opened. */
@@ -94,16 +92,16 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
     <div ref={listGutter} className={cn("min-h-0 flex-1 overflow-y-auto focus-visible:outline-offset-0", RAIL_SCROLL)} tabIndex={0} aria-label={t("list")}>
       {sections.length === 0 ? <p className="m-0 px-2.5 text-[13px] text-muted-foreground">{t("empty")}</p>
         : sections.map((group) => group === "subsessions" ? <div className="[&+&]:mt-4" key="subsessions" data-testid="subsessions">
-          <p className="mt-1 mb-1 px-2.5 tracking-[0.02em] text-[11px] text-muted-foreground">{t("subsession.group")}</p>
+          <GroupHeading>{t("subsession.group")}</GroupHeading>
           <ul className="m-0 list-none space-y-0.5 p-0">
             {subs.shown.map((task) => <SubsessionCard key={task.id} task={task} onOpen={() => setOpenedSub(task.id)} />)}
             {subs.earlier.length > 0 && <li><button type="button" data-testid="subsessions-earlier" aria-expanded={showEarlier} onClick={() => setShowEarlier((old) => !old)}
-              className="flex w-full cursor-pointer items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-offset-0">
+              className={FOLD_ROW}>
               <ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0 transition-transform", showEarlier && "rotate-90")} />{t("subsession.earlier", { count: subs.earlier.length, n: formatNumber(subs.earlier.length) })}</button></li>}
             {showEarlier && subs.earlier.map((task) => <SubsessionCard key={task.id} task={task} onOpen={() => setOpenedSub(task.id)} />)}
           </ul>
         </div> : <div className="[&+&]:mt-4" key={group.sessionId}>
-          <p className="mt-1 mb-1 px-2.5 tracking-[0.02em] text-[11px] text-muted-foreground [overflow-wrap:anywhere]">{group.title}{group.kind === "group" ? <span>{t("groupTag")}</span> : null}</p>
+          <GroupHeading tag={group.kind === "group" ? t("groupTag") : undefined}>{group.title}</GroupHeading>
           <GroupRows sessionId={group.sessionId} rows={group.rows} now={now} openFolds={openFolds} setOpenFolds={setOpenFolds}
             onOpen={(task) => setOpened({ sessionId: task.sessionId, taskId: task.taskId })} />
         </div>)}
@@ -114,13 +112,39 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
 
 /** Each level of nesting steps in this far. */
 const INDENT = 16;
-/** Where the line of `level` runs, measured from the left edge of a row at `depth`: under its parent's title. */
-const lineX = (level: number, depth: number) => (level - depth) * INDENT - 6;
+/** Where the line of `level` runs, measured from the left edge of a row at `depth`: under the middle of its parent's mark. */
+const lineX = (level: number, depth: number) => (level - depth) * INDENT + 1;
+
+/** A section's label: the conversation its tasks belong to, or "Sub-sessions". One line; a long group name is cut (its `tag` never is), and whole in its tooltip. */
+function GroupHeading({ children, tag }: { children: ReactNode; tag?: string }) {
+  const text = useRef<HTMLSpanElement>(null);
+  return <p data-rail-group className="eyebrow mt-1 mb-1 flex min-w-0 px-2.5">
+    <span ref={text} className="truncate" onMouseEnter={() => { const el = text.current; if (el) el.title = el.scrollWidth > el.clientWidth ? el.textContent ?? "" : ""; }}>{children}</span>
+    {tag && <span className="shrink-0 whitespace-pre">{tag}</span>}</p>;
+}
+
+/** A row that opens or closes a fold ("N earlier", "N shell commands done"): its chevron sits in the marks' column. */
+const FOLD_ROW = "flex w-full cursor-pointer items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-offset-0";
+const ROW = "flex w-full cursor-pointer gap-2 rounded-xl px-2.5 py-2 text-left transition-[background-color,opacity] duration-200 hover:bg-foreground/[0.06] focus-visible:outline-offset-0";
+
+/**
+ * What every row of the rail is made of, a subagent, a command or a sub-session alike: its state's
+ * mark, its title on a line of its own (two at most, then cut), and under it one small line of
+ * what it is (kind or id, state in words, time, the step it is on), two lines at most.
+ */
+function RowText({ mark, title, dim, children }: { mark: MarkStatus; title: ReactNode; dim: boolean; children: ReactNode }) {
+  return <><StatusMark status={mark} />
+    <span className="block min-w-0 flex-1">
+      <span data-row-title className={cn("line-clamp-2 text-[13px] leading-normal font-medium [overflow-wrap:anywhere]", dim && "text-muted-foreground")}>{title}</span>
+      <span data-row-meta className="mt-px line-clamp-2 text-[11px] leading-normal text-muted-foreground tabular-nums [overflow-wrap:anywhere]">{children}</span>
+    </span></>;
+}
+const SEP = " · ";
 
 /**
  * A nested row's tree lines, drawn in CSS: the line of each shallower level that passes it on the
  * way to a later sibling (`through`), its own line going on to its next sibling (`stem`), and the
- * rounded elbow into it, at the height of its title (`elbowY`). The last child's line stops at its
+ * rounded elbow into it, at the height of its mark (`elbowY`). The last child's line stops at its
  * elbow. Lines reach up over the 2px gap between rows, and the first child's into its parent's
  * bottom padding, so they join up.
  */
@@ -130,15 +154,8 @@ function TreeLines({ depth, guide, elbowY }: { depth: number; guide: TreeGuide; 
   return <span aria-hidden="true" data-tree-lines className="pointer-events-none absolute inset-y-0 left-0 text-[color-mix(in_oklab,var(--border)_70%,var(--muted-foreground))]">
     {guide.through.map((level) => <span key={level} data-tree-line="through" className="absolute -top-0.5 bottom-0 w-px bg-current" style={{ left: lineX(level, depth) }} />)}
     {!guide.last && <span data-tree-line="stem" className="absolute -top-2 bottom-0 w-px bg-current" style={{ left: x }} />}
-    <span data-tree-line="elbow" className="absolute -top-2 w-3 rounded-bl-[6px] border-b border-l border-current" style={{ left: x, height: elbowY + 8 }} />
+    <span data-tree-line="elbow" className="absolute -top-2 w-2.5 rounded-bl-[6px] border-b border-l border-current" style={{ left: x, height: elbowY + 8 }} />
   </span>;
-}
-
-/** A task's kind, marked as the trace marks the call that started it: a robot for a subagent, a terminal for a monitor. */
-function kindIcon(taskType: string): { Icon: ReturnType<typeof toolIcon>; kind: string } | undefined {
-  if (taskType === "local_agent" || taskType === "remote_agent") return { Icon: toolIcon("Agent"), kind: "agent" };
-  if (taskType === "monitor") return { Icon: toolIcon("Bash"), kind: "shell" };
-  return undefined;
 }
 
 function TaskCard({ task, depth, guide, now, onOpen, motion, childrenRunning, settledAt }: { task: WebTask; depth: number; guide?: TreeGuide; now: number; onOpen: () => void; motion?: string;
@@ -149,41 +166,35 @@ function TaskCard({ task, depth, guide, now, onOpen, motion, childrenRunning, se
   const time = formatElapsed(rowElapsed({ task, ...(childrenRunning ? { childrenRunning: true as const } : {}), ...(settledAt !== undefined ? { settledAt } : {}) }, now));
   const running = task.state === "running" || !!childrenRunning;
   const shell = isShellTask(task.taskType);
-  const icon = shell ? undefined : kindIcon(task.taskType);
+  // A command line is named by its short form, in mono; one described in words reads as any other title.
+  const title = !shell ? task.description || t("untitled")
+    : <span data-shell-label className={isProseDescription(task.description) ? undefined : "font-mono text-[12px] font-normal"}>{shellLabel(task.description)}</span>;
   return <li ref={motion?.includes("motion-exit") ? measureExit : undefined} style={{ marginLeft: depth * INDENT }} className={cn("relative", motion)}>
-    <button type="button" title={shell ? t("shellTitle", { label: shellLabel(task.description), command: task.description }) : taskKind(task)} onClick={onOpen}
-      className={cn("block w-full cursor-pointer rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-foreground/[0.06] focus-visible:outline-offset-0", "transition-[background-color,opacity] duration-200")}>
-      <div className="flex min-w-0 items-baseline justify-between gap-2.5">
-        {shell ? <span className="min-w-0"><ShellPill command={task.description} /></span>
-          : <span className={cn("text-[13px] leading-normal font-medium [overflow-wrap:anywhere]", !running && "text-muted-foreground")}>
-            {icon && <icon.Icon data-task-icon={icon.kind} aria-hidden="true" className="mr-1.5 inline-block size-3.5 align-[-2px] text-muted-foreground" />}
-            {task.description || t("untitled")}<ModelBadge model={task.model} /></span>}
-        {running && <span className="shrink-0 tracking-[0.02em] text-[10px] text-muted-foreground tabular-nums">
-          {task.background && <span data-testid="task-background" title={t("backgroundTitle")}>{t("backgroundTag")}</span>}{time}</span>}
-      </div>
-      <p className="mt-0.5 mb-0 text-xs leading-normal text-muted-foreground [overflow-wrap:anywhere]">
-        {childrenRunning && task.state !== "running" ? <><span className="shimmer">{t("working")}</span> · <span data-testid="task-children-running">{t("childrenRunning")}</span></>
-          : running ? <><span className="shimmer">{t("working")}</span>{step && <> · {step}</>}</> : <>{stateLabel(task.state)} · {time}</>}
-      </p>
+    <button type="button" data-task-row={task.taskId} title={shell ? t("shellTitle", { label: shellLabel(task.description), command: task.description }) : task.description || undefined} onClick={onOpen} className={ROW}>
+      <RowText mark={taskMark(task.state, childrenRunning)} title={title} dim={!running}>
+        <span data-task-kind>{taskKind(task)}</span>{task.model && <>{SEP}<span title={task.model}>{modelLabel(task.model)}</span></>}{SEP}
+        <span data-row-state>{running ? t("working") : stateLabel(task.state)}</span>{SEP}{time}
+        {running && task.background && <>{SEP}<span data-testid="task-background" title={t("backgroundTitle")}>{t("backgroundTag")}</span></>}
+        {childrenRunning && task.state !== "running" ? <>{SEP}<span data-testid="task-children-running">{t("childrenRunning")}</span></> : running && step && <>{SEP}{step}</>}
+      </RowText>
     </button>
     {guide && <TreeLines depth={depth} guide={guide} elbowY={18} />}
   </li>;
 }
 
-/** A sub-session: its id, title, state and the plan step it is on. Opens as a chat. */
+/** A sub-session: its title, then its id, state and the plan step it is on (or what it asks of the owner). Opens as a chat. */
 function SubsessionCard({ task, onOpen }: { task: WebSubsession; onOpen: () => void }) {
   const { t } = useTranslation("tasks");
   const state = subsessionState(task);
   const open = isOpenSubsession(task);
+  const detail = state === "needsYou" ? task.ownerAction : open ? task.step : undefined;
   return <li data-subsession-row={task.id}>
-    <button type="button" onClick={onOpen} title={t("subsession.openTitle", { id: task.id })}
-      className="block w-full cursor-pointer rounded-xl px-2.5 py-2 text-left transition-[background-color,opacity] duration-200 hover:bg-foreground/[0.06] focus-visible:outline-offset-0">
-      <span className={cn("block text-[13px] leading-normal font-medium [overflow-wrap:anywhere]", !open && "text-muted-foreground")}>
-        <IdPill id={task.id} className="mr-1.5 align-[1px]" />{task.title}<ModelBadge model={task.model} /></span>
-      <p className="mt-0.5 mb-0 line-clamp-2 text-xs leading-normal text-muted-foreground [overflow-wrap:anywhere]">
-        {isWorkingState(state) ? <span className="shimmer">{subsessionStateLabel(task)}</span>
-          : <span className={cn(asksOwner(state) && "font-medium text-foreground/80")}>{subsessionStateLabel(task)}</span>}
-        {state === "needsYou" ? <> · {task.ownerAction}</> : task.step && open && <> · {task.step}</>}</p>
+    <button type="button" onClick={onOpen} title={t("subsession.openTitle", { id: task.id })} className={ROW}>
+      <RowText mark={subsessionMark(state)} title={task.title} dim={!open}>
+        <span data-subsession-id className="font-mono text-[10.5px]">{task.id}</span>{task.model && <>{SEP}<span title={task.model}>{modelLabel(task.model)}</span></>}{SEP}
+        <span data-row-state className={cn(asksOwner(state) && "font-medium text-foreground")}>{subsessionStateLabel(task)}</span>
+        {detail && <>{SEP}{detail}</>}
+      </RowText>
     </button>
   </li>;
 }
@@ -192,10 +203,8 @@ function SubsessionCard({ task, onOpen }: { task: WebSubsession; onOpen: () => v
 function FoldedShells({ count, depth, guide, open, onToggle, motion }:
   { count: number; depth: number; guide?: TreeGuide; open: boolean; onToggle: () => void; motion?: string }) {
   return <li ref={motion?.includes("motion-exit") ? measureExit : undefined} style={{ marginLeft: depth * INDENT }} className={cn("relative", motion)}>
-    <button type="button" aria-expanded={open} onClick={onToggle}
-      className="flex w-full cursor-pointer items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground">
-      <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />
-      <TerminalIcon className="size-3 shrink-0" aria-hidden="true" />{i18n.t("tasks:foldedShells", { count })}</button>
+    <button type="button" aria-expanded={open} onClick={onToggle} className={FOLD_ROW}>
+      <ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />{i18n.t("tasks:foldedShells", { count })}</button>
     {guide && <TreeLines depth={depth} guide={guide} elbowY={15} />}
   </li>;
 }

@@ -142,6 +142,9 @@
   --animate-mark: mark-draw 1.9s cubic-bezier(0.45, 0.05, 0.3, 0.95) infinite;
   @keyframes mark-draw { 0% { stroke-dashoffset: 100; } 55% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: -100; } }
   @keyframes rail-in { from { transform: translateX(100%); } }
+  /* A running row's mark (status-mark.tsx): its halo swells and fades, a loop like the shimmer. */
+  --animate-breathe: status-breathe 2s ease-in-out infinite;
+  @keyframes status-breathe { 0%, 100% { transform: scale(1); opacity: 0.3; } 50% { transform: scale(1.35); opacity: 0.12; } }
 }
 
 @layer base {
@@ -182,6 +185,10 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   @media (prefers-reduced-motion: reduce) {
     .shimmer, [data-slot="trace-line"][data-status="running"] > [data-slot="trace-title"] { color: var(--shimmer-base); background: none; }
   }
+
+  /* The halo round a running row's dot (status-mark.tsx). Under reduced motion it stays, still:
+     running still differs in shape from the bare dot of a task between turns. */
+  .status-breathe::after { content: ""; position: absolute; inset: -3px; border-radius: 9999px; background: var(--primary); opacity: 0.3; animation: var(--animate-breathe); }
 
   /* Rendered markdown (model output): typography only, no executable HTML. */
   .markdown { @apply text-[15px] leading-[1.75]; overflow-wrap: anywhere; }

@@ -14,6 +14,15 @@ import type { WatchTask } from "../src/watch/protocol.js";
 
 installAgentTestHooks();
 
+// Every Agent a test boots is stopped before the harness removes its temp dir, the "crashed" ones too:
+// crash() only drops the subscriber, so that Agent keeps running turns, and a turn's usage-ledger append
+// (agent.ts, not awaited) can land while teardown's rmSync is emptying data/ (ENOTEMPTY in CI).
+// Registered after installAgentTestHooks, so this runs before its teardown (after-hooks run in reverse).
+const booted: Agent[] = [];
+afterEach(async () => {
+  for (const agent of booted.splice(0)) await agent.stop();
+});
+
 /** The session store's durable pending notes for `key` (what survives a crash). */
 function durableNotes(agent: InstanceType<typeof Agent>, key: string): string {
   return (agent as unknown as { sessions: { getPendingNotes(k: string): string[] } }).sessions.getPendingNotes(key).join("\n");
@@ -29,6 +38,7 @@ const ledgerPath = () => join(mockConfig.tomoHome, "data", "running-agents.json"
 async function boot(overrides: Record<string, unknown> = {}): Promise<{ agent: Agent; channel: MockChannel }> {
   resetConfig({ interruptedAgents: true, tomoHome: mockConfig.tomoHome, ...overrides });
   const agent = new Agent();
+  booted.push(agent);
   const channel = new MockChannel("imessage");
   agent.addChannel(channel);
   await agent.start();

@@ -184,7 +184,7 @@ it("a running mark breathes, and holds still under reduced motion with its halo 
   expect(still.opacity).toBeLessThan(1);
 });
 
-it("a long kind and a long model, nested as deep as rows go in the narrowest rail, are cut; the state, the time and the step stay in view", async () => {
+it("a long kind and a long model, nested as deep as rows go in the narrowest rail, are cut; the state, the time, the background tag and the step are whole", async () => {
   const kind = "a-subagent-type-with-a-name-of-forty-chr";
   taskModel = "a-custom-model-with-a-very-long-identifier";
   watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: ["t0", "t1", "t2", "t3", "t4"].map((id, i) =>
@@ -197,12 +197,14 @@ it("a long kind and a long model, nested as deep as rows go in the narrowest rai
   await page.locator("#tasks-rail").evaluate((el) => { (el as HTMLElement).style.width = "280px"; });
   expect(await page.locator("#tasks-rail").evaluate((el) => el.getBoundingClientRect().width)).toBe(280);
   const seen = await deepest.evaluate((li) => {
-    const meta = li.querySelector("[data-row-meta]")!, box = meta.getBoundingClientRect();
-    const whole = (el: Element) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.left >= box.left - 1 && r.right <= box.right + 1 && r.top >= box.top - 1 && r.bottom <= box.bottom + 1 && (el as HTMLElement).scrollWidth <= (el as HTMLElement).clientWidth; };
+    const box = li.querySelector("[data-row-meta]")!.getBoundingClientRect();
+    // Whole: drawn, inside the small line's box, and none of its own text cut.
+    const whole = (selector: string) => { const el = li.querySelector<HTMLElement>(selector)!; const r = el.getBoundingClientRect();
+      return r.width > 0 && r.left >= box.left - 1 && r.right <= box.right + 1 && r.top >= box.top - 1 && r.bottom <= box.bottom + 1 && el.scrollWidth <= el.clientWidth; };
     const cut = (selector: string) => { const el = li.querySelector<HTMLElement>(selector)!; return el.scrollWidth > el.clientWidth; };
-    const state = li.querySelector("[data-row-state]")!;
-    return { oneLine: box.height < 20, state: whole(state), time: whole(state.nextElementSibling!.nextElementSibling!), timeText: state.nextElementSibling!.nextElementSibling!.textContent,
-      kindCut: cut("[data-task-kind]"), modelCut: cut("[data-row-model]"), step: li.querySelector("[data-row-detail]")!.getBoundingClientRect().height > 0 };
+    return { state: whole("[data-row-state]"), time: whole("[data-row-time]"), timeText: li.querySelector("[data-row-time]")!.textContent, background: whole("[data-testid=task-background]"),
+      kindCut: cut("[data-task-kind]"), modelCut: cut("[data-row-model]"), step: li.querySelector("[data-row-detail]")!.getBoundingClientRect().height > 0,
+      inRow: box.right <= li.getBoundingClientRect().right };
   });
-  expect(seen).toEqual({ oneLine: true, state: true, time: true, timeText: "1h 05m", kindCut: true, modelCut: true, step: true });
+  expect(seen).toEqual({ state: true, time: true, timeText: "1h 05m", background: true, kindCut: true, modelCut: true, step: true, inRow: true });
 });

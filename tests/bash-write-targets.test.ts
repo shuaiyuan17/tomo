@@ -10,12 +10,15 @@ import {
   commandWordIndex,
   expandTilde,
   isAbsoluteish,
+  isCutOf,
   landsIn,
   landsInWriteRoot,
   pathQualifiedVerbIndex,
   pathishTokens,
   redirectTargets,
   segmentCwd,
+  segmentSpans,
+  segmentWords,
   shellWords,
   writeTargets,
   writeVerbIn,
@@ -1072,6 +1075,75 @@ describe("pathQualifiedVerbIndex", () => {
     [[]],
   ])("is -1 for %j", (tokens) => {
     expect(pathQualifiedVerbIndex(tokens)).toBe(-1);
+  });
+});
+
+describe("segmentSpans", () => {
+  it("gives each segment as commandSegments does, and as typed", () => {
+    expect(segmentSpans("ls; rm \"/data/R&D/x\" && pwd")).toEqual([
+      { segment: "ls", source: "ls" },
+      { segment: "rm \"/data/R D/x\"", source: "rm \"/data/R&D/x\"" },
+      { segment: "pwd", source: "pwd" },
+    ]);
+    expect(segmentSpans(" \n ; ")).toEqual([]);
+  });
+});
+
+describe("segmentWords", () => {
+  const words = (cmd: string) => segmentWords(segmentSpans(cmd)[0]);
+
+  it("holds no whole word for a command the flat cut already reads right", () => {
+    expect(words("rm -rf /tmp/a build")).toEqual({
+      flat: ["rm", "-rf", "/tmp/a", "build"],
+      whole: [],
+      repoints: [["rm", "-rf", "/tmp/a", "build"], ["rm", "-rf", "/tmp/a", "build"]],
+    });
+  });
+
+  it("adds the whole word next to the pieces the flat cut made of it", () => {
+    const { flat, whole } = words("rm -rf \"/data/My Docs/x\" /tmp/a");
+    expect(flat).toEqual(["rm", "-rf", "/data/My", "Docs/x", "/tmp/a"]);
+    expect(whole).toEqual(["/data/My Docs/x"]);
+    expect(words("rm /data/My\\ Docs/x").whole).toEqual(["/data/My Docs/x"]);
+    expect(words("rm \"/data/R&D/x\"").whole).toEqual(["/data/R&D/x"]);
+  });
+
+  it("leaves the program out of both lists", () => {
+    expect(words("/bin/rm -rf /tmp/a")).toMatchObject({ flat: ["-rf", "/tmp/a"], whole: [] });
+    expect(words("\"/opt/my tools/rm\" \"/tmp/a b\"")).toMatchObject({ flat: ["/tmp/a", "b"], whole: ["/tmp/a b"] });
+  });
+
+  it("keeps the flat reading of a quoted command", () => {
+    const { flat, whole } = words("sh -c 'rm -rf /etc/hosts'");
+    expect(flat).toEqual(["sh", "-c", "rm", "-rf", "/etc/hosts"]);
+    expect(whole).toEqual(["rm -rf /etc/hosts"]);
+  });
+
+  it("offers the quote-aware words first to look for `git -C` in", () => {
+    const { repoints } = words("git -C \"/tmp/my wt\" clean");
+    expect(repoints.map((list) => segmentCwd(list, CWD))).toEqual(["/tmp/my wt", "/tmp/my"]);
+  });
+});
+
+describe("isCutOf", () => {
+  it.each([
+    ["/data/My", "/data/My Docs/x"],
+    ["/data/My", "/data/My\tDocs"],
+    ["/data/R", "/data/R&D/x"],
+    ["~/My", "~/My Docs"],
+  ])("%j is what the flat cut leaves of %j", (piece, word) => {
+    expect(isCutOf(piece, word)).toBe(true);
+  });
+
+  it.each([
+    ["/data/My", "/data/My"],
+    ["/data/My", "/data/MyDocs/x"],
+    ["/data/My", "/data/My/Docs x"],
+    ["/data/My Docs", "/data/My"],
+    ["/data/M", "/data/My Docs"],
+    ["/etc/hosts", "rm -rf /etc/hosts"],
+  ])("%j is not a cut of %j", (piece, word) => {
+    expect(isCutOf(piece, word)).toBe(false);
   });
 });
 

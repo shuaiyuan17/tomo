@@ -231,6 +231,31 @@ function dropFirst(words: string[], word: string): void {
   if (at !== -1) words.splice(at, 1);
 }
 
+/**
+ * A segment's words for a judgement of where it writes, read both ways and
+ * without the programs it runs: `flat` is the {@link bashTokens} cut, which
+ * sees inside a quoted command; `whole` is the quote-aware words the flat cut
+ * does not already hold, read from the text as typed so that a quoted operator
+ * stays in its word. `repoints` is the lists to look for `git -C` in, the
+ * quote-aware one first.
+ */
+export function segmentWords({ segment, source }: SegmentSpan): { flat: string[]; whole: string[]; repoints: string[][] } {
+  const tokens = bashTokens(segment);
+  const words = operatorSplitWords(source);
+  const programs = programPaths(source);
+  const args = [...words];
+  for (const program of programs) dropFirst(args, program);
+  return { flat: withoutProgramPaths(segment, tokens, programs), whole: wordsBeyond(args, tokens), repoints: [words, tokens] };
+}
+
+/**
+ * Is `piece` what the flat cut left of `word`: its start, up to the first
+ * space or operator? `/data/My` is that of `/data/My Docs/x`.
+ */
+export function isCutOf(piece: string, word: string): boolean {
+  return word.length > piece.length && word.startsWith(piece) && /[\s;|&()<>]/.test(word[piece.length]);
+}
+
 /** The first write verb this command names, or null. */
 export function writeVerbIn(cmd: string): string | null {
   const tokens = verbTokens(cmd);
@@ -267,21 +292,15 @@ export function writeTargets(cmd: string, verb: string | null, redirects: string
   // token of `xcodebuild … | sed 's/^/  /'` before it — and `sed`'s lone `/`
   // is an ancestor of every denyPath, so the compound was refused as "`rm`
   // writes to `/`". A verb's targets are the words of its own segment.
-  for (const { segment, source } of segmentSpans(cmd)) {
-    const segVerb = writeVerbIn(segment);
+  for (const span of segmentSpans(cmd)) {
+    const segVerb = writeVerbIn(span.segment);
     if (!segVerb) continue;
-    const tokens = bashTokens(segment);
-    // The whole words come from the text as typed: the segment has its quoted
-    // operators blanked, which would turn a quoted `/data/R&D/x` into two words.
-    const whole = operatorSplitWords(source);
+    const segment = span.segment;
+    const { flat, whole, repoints } = segmentWords(span);
     // A quoted `-C "/dir with space"` is one word; the flat tokens cut it short.
-    const segCwd = [whole, tokens].map((words) => segmentCwd(words, cwd)).find((dir) => dir !== cwd) ?? cwd;
+    const segCwd = repoints.map((words) => segmentCwd(words, cwd)).find((dir) => dir !== cwd) ?? cwd;
     const bareArePaths = BARE_ARG_IS_PATH.has(segVerb);
-    // The programs are read from the text as typed too, and leave both lists.
-    const programs = programPaths(source);
-    const args = [...whole];
-    for (const program of programs) dropFirst(args, program);
-    for (const word of [...withoutProgramPaths(segment, tokens, programs), ...wordsBeyond(args, tokens)]) {
+    for (const word of [...flat, ...whole]) {
       for (const token of pathCandidates(word)) {
         if (CWD_TARGETS.has(token)) {
           // `rm -rf *` names no path; the thing it destroys is the cwd.
@@ -322,15 +341,21 @@ export function commandSegments(cmd: string): string[] {
   return segmentSpans(cmd).map(({ segment }) => segment);
 }
 
+/** One segment of a command: see {@link segmentSpans}. */
+export interface SegmentSpan {
+  segment: string;
+  source: string;
+}
+
 /**
  * Each segment twice: as {@link commandSegments} returns it, with the operators
  * inside quotes blanked, and as the same stretch of the command as typed
  * (`source`), which is what a quote-aware reading of its words needs.
  */
-function segmentSpans(cmd: string): Array<{ segment: string; source: string }> {
+export function segmentSpans(cmd: string): SegmentSpan[] {
   // The mask blanks characters in place, so an index into it is an index into `cmd`.
   const masked = maskQuotedOperators(cmd);
-  const spans: Array<{ segment: string; source: string }> = [];
+  const spans: SegmentSpan[] = [];
   let from = 0;
   for (const cut of [...masked.matchAll(/\|\||&&|[;|\n]/g), null]) {
     const to = cut === null ? masked.length : cut.index;

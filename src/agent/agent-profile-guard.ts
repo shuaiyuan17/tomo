@@ -374,10 +374,7 @@ function writeVerbTargetDenial(
     const absolute = [...flatPaths, ...wholePaths].filter((token) => !HARMLESS_REDIRECT_TARGET.test(token));
     // Where `git -C` / `--work-tree` points, read both ways like the paths.
     const [wholeCwd, flatCwd] = repoints.map((words) => segmentCwd(words, cwd));
-    // `segmentCwd` has expanded a `~`, so the word stands in for its piece only
-    // where the command spells that directory out.
-    const spelled = repoints[0].some((word) => word === wholeCwd || word === `--work-tree=${wholeCwd}`);
-    const segCwds = [wholeCwd, ...withoutCuts([flatCwd], spelled ? [wholeCwd] : [])].filter((dir, i, all) => dir !== cwd && all.indexOf(dir) === i);
+    const segCwds = [wholeCwd, ...withoutCuts([flatCwd], [wholeCwd])].filter((dir, i, all) => dir !== cwd && all.indexOf(dir) === i);
     // A git segment repointed at an absolute worktree names its place out loud
     // even when its pathspecs are relative — that is what `-C` is for.
     if (profile.bash === "readonly" && absolute.length === 0 && segCwds.length === 0) {

@@ -205,7 +205,6 @@ export interface LiveSessionManagerDeps {
   getSdkSessionId(key: string): string | undefined;
   setSdkSessionId(key: string, sessionId: string): void;
   clearSdkSessionId(key: string): void;
-  retireSdkSessionId(key: string): void;
   /**
    * The persisted SDK usage baseline for the session `key` links to — what a
    * resumed session's cumulative cost/token totals are differenced against.
@@ -1316,7 +1315,33 @@ export class LiveSessionManager {
     return reaped;
   }
 
-  /** Close a reaped session, keeping its entry (closing) until its CLI has exited. */
+  /**
+   * Close a session whose query timed out, like a reaped one: its entry stays
+   * (closing) until the CLI child has exited, so the resume that follows does
+   * not start a second child on a transcript the first may still be writing.
+   * Every request the timeout rejected (the owner, merged and steered
+   * messages) lands here; only the first finds the session still the key's
+   * open entry. The conversation stays linked: nothing here unlinks it.
+   */
+  private closeTimedOut(key: string, session: LiveSession | undefined): void {
+    if (!session) return;
+    // The live session may hold the only usable id (a link the registry
+    // refused after an earlier turn). Persist it before the session goes.
+    const sid = session.getSessionId();
+    if (sid && (this.unpersistedLinks.has(key) || !this.deps.getSdkSessionId(key))) {
+      try {
+        this.deps.setSdkSessionId(key, sid);
+        this.unpersistedLinks.delete(key);
+      } catch (err) {
+        log.error({ err, sessionId: sid, key }, "Could not persist the SDK session link of a timed-out session");
+      }
+    }
+    // Only the key's current entry: a session already replaced is not closed
+    // through the key (that would close its successor).
+    if (this.liveSessions.get(key) === session && !this.closingWait(key)) this.closeReaped(key, session);
+  }
+
+  /** Close a reaped (or timed-out) session, keeping its entry (closing) until its CLI has exited. */
   private closeReaped(key: string, session: LiveSession): void {
     this.promptStale.delete(session);
     session.close();
@@ -1609,9 +1634,16 @@ export class LiveSessionManager {
       }
 
       if (errMsg.includes(QUERY_TIMEOUT_ERROR_PREFIX)) {
-        log.warn({ err, key }, "Query timed out; retiring SDK session to avoid resuming stale in-flight work");
-        this.closeLiveSession(key);
-        this.deps.retireSdkSessionId(key);
+        // KEEP THE CONVERSATION. Closing the live session kills the SDK child,
+        // so nothing stale keeps running; the transcript and its link stay,
+        // and the next turn (a task report, a message, a wake) resumes it.
+        // Retiring it here is what turned one slow turn into a sub-session
+        // that "could not find its conversation" and gave up (s58, s62), and
+        // started a chat over on a blank session. Repeats are bounded where
+        // turns start: a sub-session pauses after MAX_FAIL_STREAK failed turns
+        // in a row, and a chat runs a turn only when something arrives for it.
+        log.warn({ err, key }, "Query timed out; closed the live session, the conversation stays linked and resumes on the next turn");
+        this.closeTimedOut(key, session);
         throw err;
       }
 
@@ -1681,8 +1713,18 @@ export class LiveSessionManager {
         // Same bookkeeping as the first attempt — a retry that ends on an SDK
         // error result still ran, and its (new) session id must be kept.
         const retryPrompt = this.promptForSession(key, req.contextNote, retrySession, prompt);
-        return await this.runTurnOnSession(key, retrySession, false, () =>
-          retrySession.send(retryPrompt, images, documents, onBlock, onBlockAbandoned, origin, silentDelivery));
+        try {
+          return await this.runTurnOnSession(key, retrySession, false, () =>
+            retrySession.send(retryPrompt, images, documents, onBlock, onBlockAbandoned, origin, silentDelivery));
+        } catch (retryErr) {
+          // The retry's own timeout: closed the same way, so the turn after
+          // it waits for this child too.
+          if (retryErr instanceof Error && retryErr.message.includes(QUERY_TIMEOUT_ERROR_PREFIX)) {
+            log.warn({ err: retryErr, key }, "Retried query timed out; closed the live session, the conversation stays linked");
+            this.closeTimedOut(key, retrySession);
+          }
+          throw retryErr;
+        }
       }
 
       throw err;

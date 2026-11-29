@@ -645,15 +645,18 @@ export class LiveSession {
 
   /**
    * A local timeout means the SDK child may still be working on input we have
-   * already yielded. Retire the live child instead of merely clearing request
+   * already yielded. Close the live child instead of merely clearing request
    * bookkeeping; otherwise later sends can be pushed into a stale in-flight
-   * conversation that this wrapper now believes is idle.
+   * conversation that this wrapper now believes is idle. Closing kills the
+   * child only: the conversation itself stays linked, and the next turn
+   * resumes it (LiveSessionManager's timeout branch).
    */
   private timeoutTurn(err: Error): void {
     // FAIL FIRST, THEN CLOSE. close() now rejects the in-flight turn itself,
     // with a generic "Session is closed" — running it first would hand the
     // caller that instead of this specific timeout, and LiveSessionManager
-    // keys on the timeout prefix to retire the stale SDK session id.
+    // keys on the timeout prefix to keep the conversation and wait out the
+    // child's exit before resuming.
     this.failTurn(err);
     this.close();
   }
@@ -734,7 +737,8 @@ export class LiveSession {
    *
    * Ignored ("foreign": the caller drops it and the current turn goes on):
    * 1. a result the CLI started for a task notification, when the current
-   *    request is one we sent (has a client uuid);
+   *    request is one we sent (has a client uuid) and the result does not
+   *    name it (nor one merged into it) in `user_message_uuids`;
    * 2. backstop for anything unstamped: a success with zero turns, no text
    *    and no assistant frame this turn is nobody's answer.
    *
@@ -754,15 +758,23 @@ export class LiveSession {
       );
       return "foreign";
     };
-    if (result.origin?.kind === "task-notification") return ignore("task-notification turn");
-
     const stamped = result.user_message_uuids ?? (result.user_message_uuid ? [result.user_message_uuid] : []);
+    const merged = this.mergedRequests.map((m): string | undefined => (m as Partial<MessageRequest>).message?.uuid).filter((id): id is string => !!id);
+    const namesOurs = stamped.includes(mine) || merged.some((id) => stamped.includes(id));
+    // A result that NAMES our message is ours whatever its origin. The CLI
+    // folds a queued message into the turn it runs for a background task's
+    // notification and stamps that result `origin: task-notification` with
+    // OUR uuid. Dropping it on origin alone left the request open after the
+    // CLI went idle, and 10 minutes later the inactivity timeout fired on a
+    // turn that had long ended (s58 2026-11-28, s62 2026-11-29: both
+    // sub-sessions were simply waiting on a background job).
+    if (result.origin?.kind === "task-notification" && !namesOurs) return ignore("task-notification turn");
+
     if (stamped.length === 0) {
       const empty = result.subtype === "success" && !result.is_error && result.num_turns === 0 && !result.result;
       return empty && !this.turnSawAssistant ? ignore("empty zero-turn result") : "ours";
     }
-    const merged = this.mergedRequests.map((m): string | undefined => (m as Partial<MessageRequest>).message?.uuid).filter((id): id is string => !!id);
-    if (!stamped.includes(mine) && !merged.some((id) => stamped.includes(id))) {
+    if (!namesOurs) {
       log.error(
         { session: this.sessionKey, current: mine, merged, resultUuids: stamped },
         "SDK result names a different request than the current one; results may be out of step (ending the current request anyway)",

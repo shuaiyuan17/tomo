@@ -1556,6 +1556,33 @@ describe("LiveSession: which request a result belongs to (2026-11-14 lost reply)
     expect(nudge).not.toContain("Glad it works 😁");
   });
 
+  it("a task-notification result that NAMES our message is ours: it ends the request (s58/s62 hung 10 minutes on it)", async () => {
+    // The CLI folded the wake prompt into the turn it ran for a background
+    // task's notification and stamped that result with our uuid. Dropped on
+    // origin alone, the request stayed open while the CLI sat idle waiting
+    // on the next background job, until the query timeout fired.
+    const { session, harness } = makeSession();
+    const p1 = session.send("<tomo-event type=\"subsession-relay\">a background task reported back");
+    await flushMicrotasks();
+    harness.pushEvent(assistantEvent("Started the simulator run; waiting for it."));
+    harness.pushEvent({ ...answering(harness.uuids[0]), origin: { kind: "task-notification" }, num_turns: 2 });
+    await expect(p1).resolves.toBe("Started the simulator run; waiting for it.");
+    expect(session.isBusy()).toBe(false);
+    expect(vi.mocked(log.warn)).not.toHaveBeenCalledWith(expect.objectContaining({ why: "task-notification turn" }), expect.any(String));
+  });
+
+  it("a task-notification result naming only an earlier message is still not ours", async () => {
+    const { session, harness } = makeSession();
+    const p1 = session.send("hello");
+    await flushMicrotasks();
+    harness.pushEvent({ ...answering("00000000-0000-4000-8000-000000000000"), origin: { kind: "task-notification" }, num_turns: 3 });
+    await flushMicrotasks(20);
+    expect(session.isBusy()).toBe(true);
+    harness.pushEvent(assistantEvent("hi"));
+    harness.pushEvent(answering(harness.uuids[0]));
+    await expect(p1).resolves.toBe("hi");
+  });
+
   it("backstop: an unstamped success that ran nothing and said nothing is nobody's answer", async () => {
     const { session, harness } = makeSession();
     const p1 = session.send("hello");

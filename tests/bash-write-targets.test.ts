@@ -1026,6 +1026,15 @@ describe("writeTargets — a command named with a path", () => {
     expect(targetPaths("ls && \"/opt/my tools/rm\" -rf \"/tmp/a b\"")).toEqual(["/tmp/a", "/ws/b", "/tmp/a b"]);
   });
 
+  it("does not report a program path with a quoted operator in it", () => {
+    expect(targetPaths("\"/opt/R&D/rm\" -rf /tmp/ok")).toEqual(["/tmp/ok"]);
+  });
+
+  it("still reports the same path when it is named again as an argument", () => {
+    expect(targetPaths("\"/opt/my tools/rm\" \"/opt/my tools/rm\"")).toContain("/opt/my tools/rm");
+    expect(targetPaths("/bin/rm /bin/rm")).toEqual(["/bin/rm"]);
+  });
+
   it("keeps a path in argument position as a target", () => {
     expect(targetPaths("touch /tmp/rm")).toContain("/tmp/rm");
     expect(targetPaths("/bin/cp /bin/rm /tmp/copy")).toEqual(["/bin/rm", "/tmp/copy"]);

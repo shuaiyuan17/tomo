@@ -313,10 +313,17 @@ function bashDenial(profile: AgentProfile, cmd: string, cwd: string): string | n
  * `pieces` without each one that is only the start of one of `words`, cut at
  * its first space ({@link isCutOf}). One piece goes per word, so the same
  * spelling named again on its own stays.
+ *
+ * Only a word that is the path as written stands in for its piece. One the
+ * shell would still change does not: a `$` or a backtick is expanded after
+ * this reads it, and a leading `~` is the home directory only when it was not
+ * quoted, which the word no longer shows. For those the piece stays and is
+ * judged as before.
  */
 function withoutCuts(pieces: string[], words: string[]): string[] {
   const out = [...pieces];
   for (const word of words) {
+    if (/[$`]/.test(word) || word.startsWith("~")) continue;
     const at = out.findIndex((piece) => isCutOf(piece, word));
     if (at !== -1) out.splice(at, 1);
   }
@@ -367,7 +374,10 @@ function writeVerbTargetDenial(
     const absolute = [...flatPaths, ...wholePaths].filter((token) => !HARMLESS_REDIRECT_TARGET.test(token));
     // Where `git -C` / `--work-tree` points, read both ways like the paths.
     const [wholeCwd, flatCwd] = repoints.map((words) => segmentCwd(words, cwd));
-    const segCwds = [wholeCwd, ...withoutCuts([flatCwd], [wholeCwd])].filter((dir, i, all) => dir !== cwd && all.indexOf(dir) === i);
+    // `segmentCwd` has expanded a `~`, so the word stands in for its piece only
+    // where the command spells that directory out.
+    const spelled = repoints[0].some((word) => word === wholeCwd || word === `--work-tree=${wholeCwd}`);
+    const segCwds = [wholeCwd, ...withoutCuts([flatCwd], spelled ? [wholeCwd] : [])].filter((dir, i, all) => dir !== cwd && all.indexOf(dir) === i);
     // A git segment repointed at an absolute worktree names its place out loud
     // even when its pathspecs are relative — that is what `-C` is for.
     if (profile.bash === "readonly" && absolute.length === 0 && segCwds.length === 0) {

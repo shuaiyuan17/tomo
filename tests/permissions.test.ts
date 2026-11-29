@@ -2254,6 +2254,20 @@ describe("agentProfileDenial — a path with a space in it is one path to the wr
       expect(bash(`git -C "${join(scratch, "my other")}" commit -m wip`, spaced)).toContain(OUTSIDE);
     });
 
+    it("keeps judging the piece when the shell would still change the word", () => {
+      // An expansion happens after this reads the word, so the word is not yet
+      // the path; these stay refused, as they were.
+      expect(bash(`rm -rf "${spacedRoot}/$SUB"`, spaced)).toContain(OUTSIDE);
+      expect(bash(`rm -rf "${spacedRoot}/\`cat name\`"`, spaced)).toContain(OUTSIDE);
+      expect(bash(`git -C "${spacedRoot}/$SUB" commit -m wip`, spaced)).toContain(OUTSIDE);
+      // A `~` is the home directory only when unquoted, which the word no longer shows.
+      const homeRoot: Profile = { ...IMPLEMENTER, writeRoots: [join(homedir(), "my dir")] };
+      expect(bash("rm -rf \"~/my dir/old\"", homeRoot)).toContain(OUTSIDE);
+      expect(bash("rm -rf ~/my\\ dir/old", homeRoot)).toContain(OUTSIDE);
+      expect(bash("git -C \"~/my dir\" commit -m wip", homeRoot)).toContain(OUTSIDE);
+      expect(bash(`rm -rf "${join(homedir(), "my dir", "old")}"`, homeRoot)).toBeNull();
+    });
+
     it("refuses the root's name up to the space when it is named on its own as well", () => {
       const cut = join(scratch, "my");
       expect(bash(`rm -rf ${cut} "${join(spacedRoot, "old")}"`, spaced)).toContain(`\`${cut}\` is outside`);

@@ -49,8 +49,8 @@ export function contentFileRules(opts: { workspaceDir: string; tomoHome?: string
 const SECRET_DIR_NAMES = new Set(["secrets", ".ssh", ".gnupg", ".aws", "keychains", ".git"]);
 /** File names that are credentials or key material wherever they are. */
 const SECRET_FILE_RE = /^(?:\.env(?:\..*)?|\.netrc|\.npmrc|\.pypirc|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?|credentials(?:\..*)?|tokens?(?:\..*)?|.*\.(?:pem|key|p12|pfx|keychain|keychain-db|kdbx))$/i;
-/** Words in a file name that say it holds a secret: `api-key.txt`, `private_key.json`, `secrets.yaml`, `passwords.md`. */
-const SECRET_WORD_RE = /(?:^|[._-])(?:api[._-]?keys?|private[._-]?keys?|secret[._-]?keys?|access[._-]?keys?|secrets?|passwords?|passwd)(?:[._-]|$)/i;
+/** Words in a file name that say it holds a secret: `api-key.txt`, `key.txt`, `private_key.json`, `secrets.yaml`, `passwords.md`. */
+const SECRET_WORD_RE = /(?:^|[._-])(?:api[._-]?keys?|private[._-]?keys?|secret[._-]?keys?|access[._-]?keys?|keys?|secrets?|passwords?|passwd)(?:[._-]|$)/i;
 
 function real(p: string): string | null {
   try { return realpathSync.native(p); } catch { return null; }
@@ -82,7 +82,9 @@ export function readContentFile(path: unknown, rules: ContentFileRules): string 
   const deniedReal = rules.denied.map((d) => real(d) ?? d);
   const homeReal = rules.tomoHome ? real(rules.tomoHome) ?? rules.tomoHome : undefined;
   const wsReal = rules.workspaceDir ? real(rules.workspaceDir) ?? rules.workspaceDir : undefined;
-  if (deniedReal.some((d) => isInside(where, d)) || (homeReal && isInside(where, homeReal) && !(wsReal && isInside(where, wsReal)))) {
+  // The workspace is let through only when it is inside Tomo's home, not around it.
+  const inWorkspace = wsReal !== undefined && isInside(where, wsReal) && !(homeReal && isInside(homeReal, wsReal));
+  if (deniedReal.some((d) => isInside(where, d)) || (homeReal && isInside(where, homeReal) && !inWorkspace)) {
     throw new ContentFileError(`content_file ${given} is in a place memory can't be copied from.`);
   }
   const parts = where.split(sep);
@@ -112,16 +114,18 @@ export function readContentFile(path: unknown, rules: ContentFileRules): string 
       if (n > CONTENT_FILE_MAX_BYTES) throw new ContentFileError(`content_file ${given} is over the ${CONTENT_FILE_MAX_BYTES / 1024} KB limit.`);
     }
     bytes = buf.subarray(0, n);
+    // What was opened must be what is at the checked place now: a folder along
+    // the way swapped for a link (and back) while opening would have opened
+    // another file, which is not the one there afterwards. Its names are
+    // counted again with the descriptor still open, so a hard link made to it
+    // meanwhile (to put it at the checked place) is caught too.
+    let at: { dev: number; ino: number } | null = null;
+    try { at = lstatSync(where); } catch { /* removed meanwhile */ }
+    if (real(given) !== where || !at || at.dev !== opened.dev || at.ino !== opened.ino || fstatSync(fd).nlink > 1) {
+      throw new ContentFileError(`content_file ${given} changed while it was being read. Try again.`);
+    }
   } finally {
     closeSync(fd);
-  }
-  // What was opened must be what is at the checked place now: a folder along
-  // the way swapped for a link (and back) while opening would have opened
-  // another file, which is not the one there afterwards (it has one name).
-  let now: { dev: number; ino: number } | null = null;
-  try { now = lstatSync(where); } catch { /* removed meanwhile */ }
-  if (real(given) !== where || !now || now.dev !== opened.dev || now.ino !== opened.ino) {
-    throw new ContentFileError(`content_file ${given} changed while it was being read. Try again.`);
   }
   const text = bytes.toString("utf8");
   if (!Buffer.from(text, "utf8").equals(bytes) || text.includes("\0")) throw new ContentFileError(`content_file ${given} is not UTF-8 text.`);

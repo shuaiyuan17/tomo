@@ -156,7 +156,7 @@ describe("memory_write content_file", () => {
       expect(r.error, file).toBe(true);
       expect(r.text, file).toMatch(/can't be copied from|credentials or key material/);
     }
-    for (const name of [".env", ".env.local", "server.pem", "id_rsa", "credentials.json", "login.keychain-db", "api-key.txt", "private_key.json", "openai_api_key.md", "secrets.yaml", "passwords.md", "token.txt"]) {
+    for (const name of [".env", ".env.local", "server.pem", "id_rsa", "credentials.json", "login.keychain-db", "api-key.txt", "private_key.json", "openai_api_key.md", "secrets.yaml", "passwords.md", "token.txt", "key.txt", "signing-key.json"]) {
       writeFileSync(join(tmp, name), "x");
       const r = await write(join(tmp, name));
       expect(r.error, name).toBe(true);
@@ -183,6 +183,19 @@ describe("memory_write content_file", () => {
     writeFileSync(join(home, "notes-on-keyboards.md"), topic("K."));
     expect((await write(join(ws, "tmp", "ok.md"))).error).toBe(false);
     expect((await write(join(home, "notes-on-keyboards.md"), "k.md")).error).toBe(false);
+  });
+
+  it("refuses Tomo's own files when the workspace is around Tomo's home rather than in it", async () => {
+    writeFileSync(join(tomoHome, "config.json.bak"), "{}");
+    writeFileSync(join(home, "draft.md"), topic("D."));
+    // Workspace = the home folder, Tomo's home inside it, a root over all of it.
+    const s = new MemoryStore({
+      memoryDir: mem,
+      historyDir: hist,
+      contentFileRules: () => contentFileRules({ workspaceDir: ROOT, tomoHome, extraRoots: [ROOT], userHome: home }),
+    });
+    expect(() => s.writeFile(OWNER, "a.md", { file: join(tomoHome, "config.json.bak") }, "new")).toThrow(/can't be copied from/);
+    expect(s.writeFile(OWNER, "b.md", { file: join(home, "draft.md") }, "new")).toContain("Saved b.md");
   });
 
   it("is refused on a turn a group is part of, before the file is opened", async () => {

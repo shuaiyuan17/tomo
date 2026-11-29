@@ -67,6 +67,8 @@ export const LOAD_CHECK_MS = 10_000;
 /** Of one late heartbeat tick, at most this many beats are counted as the child's silence:
  *  the rest is time this daemon's own event loop was stalled, with any pong queued behind it. */
 const MAX_CREDITED_BEATS = 2;
+/** Wall-clock silence, as a multiple of the stretched limit, that reaps the child even if the daemon kept stalling. */
+export const WALL_BOUND_FACTOR = 4;
 
 function machineLoadPerCpu(): number { return loadavg()[0] / Math.max(1, availableParallelism()); }
 
@@ -240,6 +242,9 @@ export class WebSupervisor implements WebLifecycle {
     let silence = 0;
     let suspected = false;
     let reaped = false;
+    /** Count of pongs (and the ready), so a deferred kill sees one that came after it was decided. */
+    let answers = 0;
+    let lastAnswer = lastTick;
     const send = (value: object): void => {
       if (this.child !== child || !child.connected) return;
       const bytes = Buffer.byteLength(JSON.stringify(value));
@@ -258,18 +263,33 @@ export class WebSupervisor implements WebLifecycle {
       const settle = () => { if (finished) return; finished = true; resolve(); };
       /*
        * One watchdog tick. A slow child is told apart from a dead one by
-       * three rules, each grounded in what a missed pong can mean:
+       * these rules, each grounded in what a missed pong can mean:
        * - Only time this daemon was itself responsive counts. A tick that
        *   comes late means our own event loop stalled; the child's pong is
        *   then likely queued behind this very callback. At most
        *   MAX_CREDITED_BEATS of such a gap count against the child.
+       * - A kill is never decided inside the tick: it is re-checked on the
+       *   next setImmediate, after this loop turn has read queued IPC, so a
+       *   pong that waited behind the tick still saves the child.
        * - Silence first makes the child a suspect (logged); it is killed
        *   only after KILL_AFTER_BEATS, so a child that pauses for seconds
        *   but answers again is left alone.
        * - The kill and startup limits stretch with the machine's load
        *   (load per CPU, capped at MAX_LOAD_FACTOR): under load a live
        *   child is slow, while a really hung one is still reaped.
+       * - Wall-clock silence past WALL_BOUND_FACTOR times the limit reaps
+       *   the child too, so a daemon that keeps stalling cannot defer the
+       *   reaping of a hung child without end.
        */
+      const reap = (check: () => boolean, onReap: () => void) => {
+        const seen = answers;
+        setImmediate(() => {
+          if (reaped || this.child !== child || answers !== seen || !check()) return;
+          reaped = true;
+          onReap();
+          child.kill("SIGKILL");
+        });
+      };
       const tick = () => {
         const at = this.now();
         const elapsed = Math.max(0, at - lastTick);
@@ -278,28 +298,32 @@ export class WebSupervisor implements WebLifecycle {
         if (elapsed - credited >= heartbeatMs * SUSPECT_AFTER_BEATS) {
           this.report(`Daemon event loop stalled for ${seconds(elapsed)} (${loadText()}); not counted against the web UI.`);
         }
+        if (reaped) return;
+        const wall = at - lastAnswer;
         if (!ready) {
+          // Also after a "failed" report: a child that said so but hangs
+          // instead of exiting is reaped by the same deadline.
           startupElapsed += credited;
           const limit = startupMs * this.loadFactor();
-          if (!finished && startupElapsed > limit) {
-            this.fail("startup timed out");
-            this.report(`Web UI startup timed out after ${seconds(startupElapsed)} (${loadText()}).`, "warn");
-            child.kill("SIGKILL"); settle();
+          if (startupElapsed > limit || wall > limit * WALL_BOUND_FACTOR) {
+            reap(() => !ready, () => {
+              if (finished) return;
+              this.fail("startup timed out");
+              this.report(`Web UI startup timed out after ${seconds(startupElapsed)} (${loadText()}).`, "warn");
+              settle();
+            });
           }
           send({ type: "ping" });
           return;
         }
-        if (reaped) return;
         silence += credited;
         const killAfter = heartbeatMs * KILL_AFTER_BEATS * this.loadFactor();
-        if (silence > killAfter) {
-          this.fail(`heartbeat missed for ${seconds(silence)} (${loadText()})`);
-          this.report(`Web UI did not answer heartbeats for ${seconds(silence)} (${loadText()}); restarting it.`, "warn");
-          reaped = true;
-          child.kill("SIGKILL");
-          return;
-        }
-        if (!suspected && silence > heartbeatMs * SUSPECT_AFTER_BEATS) {
+        if (silence > killAfter || wall > killAfter * WALL_BOUND_FACTOR) {
+          reap(() => true, () => {
+            this.fail(`heartbeat missed for ${seconds(silence)} (${loadText()})`);
+            this.report(`Web UI did not answer heartbeats for ${seconds(silence)} (${seconds(wall)} wall clock, ${loadText()}); restarting it.`, "warn");
+          });
+        } else if (!suspected && silence > heartbeatMs * SUSPECT_AFTER_BEATS) {
           suspected = true;
           this.report(`Web UI has not answered heartbeats for ${seconds(silence)} (${loadText()}); allowing up to ${seconds(killAfter)} before restarting it.`, "warn");
         }
@@ -312,7 +336,7 @@ export class WebSupervisor implements WebLifecycle {
         const value = raw as Record<string, unknown>;
         if (value.type === "pong") {
           if (suspected) this.report(`Web UI answered again after ${seconds(silence)} without a heartbeat.`);
-          silence = 0; suspected = false;
+          silence = 0; suspected = false; answers++; lastAnswer = this.now();
           return;
         }
         if (value.type === "token_created") { this.report("Web access token created or replaced; use the new access link."); return; }
@@ -320,7 +344,7 @@ export class WebSupervisor implements WebLifecycle {
         if (value.type === "ready" && typeof value.port === "number" && validAccessToken(value.accessToken)) {
           // Too late: the startup deadline already gave up on (and killed) this child.
           if (finished) return;
-          ready = true; silence = 0;
+          ready = true; silence = 0; answers++; lastAnswer = this.now();
           this.boundPort = value.port;
           const recovered = this.restarts;
           this.lastError = null;

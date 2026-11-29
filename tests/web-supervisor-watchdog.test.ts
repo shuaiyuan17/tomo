@@ -127,7 +127,7 @@ it("reaps a child that has really stopped answering, within a bounded time, and 
   expect(diagnostic).toContainEqual([expect.stringMatching(/^Web UI has not answered heartbeats for 6s .*allowing up to 15s/), "warn"]);
   await vi.advanceTimersByTimeAsync(7_000);
   expect(child.killed).toEqual(["SIGKILL"]);
-  expect(diagnostic).toContainEqual([expect.stringMatching(/^Web UI did not answer heartbeats for 16s \(load 0\.5 per CPU\); restarting it\.$/), "warn"]);
+  expect(diagnostic).toContainEqual([expect.stringMatching(/^Web UI did not answer heartbeats for 16s \(16s wall clock, load 0\.5 per CPU\); restarting it\.$/), "warn"]);
   await vi.advanceTimersByTimeAsync(1_000);
   expect(texts().some((text) => text.endsWith("Last failure: heartbeat missed for 16s (load 0.5 per CPU)."))).toBe(true);
   expect(children).toHaveLength(2);
@@ -163,7 +163,7 @@ it("a stalled daemon does not run down the startup deadline either", async () =>
   const started = make({ startupMs: 5_000 }).start();
   await vi.advanceTimersByTimeAsync(BEAT);
   vi.setSystemTime(Date.now() + 30_000);
-  await vi.advanceTimersByTimeAsync(BEAT);
+  await vi.advanceTimersByTimeAsync(BEAT + 1);
   expect(children[0].killed).toEqual([]);
   children[0].emit("message", { type: "ready", port: 9465, accessToken: token });
   await started;
@@ -197,7 +197,7 @@ it("ignores a ready that arrives after the startup deadline gave up on the child
   // The child takes a while to die, so its ready is read before its exit.
   configure = (child) => { child.readyAfterMs = null; child.exitDelayMs = 5_000; };
   const started = make({ maxRestarts: 0 }).start();
-  await vi.advanceTimersByTimeAsync(4 * BEAT);
+  await vi.advanceTimersByTimeAsync(4 * BEAT + 1);
   await started;
   expect(children[0].killed).toEqual(["SIGKILL"]);
   // The ready was already in flight when the deadline fired.
@@ -235,4 +235,49 @@ it("keeps the full backoff for a failure that was not under load", async () => {
   expect(supervisor.status().state).toBe("backoff");
   await vi.advanceTimersByTimeAsync(60_000);
   expect(children).toHaveLength(1);
+});
+
+it("a pong queued behind a late tick saves a child that was close to its limit", async () => {
+  const child = await startRunning();
+  child.answering = false;
+  await vi.advanceTimersByTimeAsync(14 * BEAT);
+  // The child answers while the daemon is stalled; the late tick that comes
+  // first would push the silence past 15 beats.
+  vi.setSystemTime(Date.now() + 40_000);
+  setTimeout(() => child.emit("message", { type: "pong" }), BEAT);
+  await vi.advanceTimersByTimeAsync(BEAT);
+  expect(child.killed).toEqual([]);
+  child.answering = true;
+  await vi.advanceTimersByTimeAsync(5 * BEAT);
+  expect(child.killed).toEqual([]);
+  expect(children).toHaveLength(1);
+});
+
+it("reaps a child that reported a startup failure but hangs instead of exiting", async () => {
+  configure = (child) => {
+    child.readyAfterMs = null;
+    const send = child.send.bind(child);
+    child.send = (value, callback) => {
+      if (value.type === "init") setTimeout(() => child.emit("message", { type: "failed", reason: "other" }), 0);
+      return send(value, callback);
+    };
+  };
+  const started = make({ maxRestarts: 0 }).start();
+  await vi.advanceTimersByTimeAsync(0);
+  await started;
+  expect(children[0].killed).toEqual([]);
+  await vi.advanceTimersByTimeAsync(5 * BEAT);
+  expect(children[0].killed).toEqual(["SIGKILL"]);
+});
+
+it("a daemon that keeps stalling cannot put off reaping a hung child forever", async () => {
+  const child = await startRunning();
+  child.answering = false;
+  // Every tick comes 30 s late: each credits only 2 beats of silence.
+  for (let i = 0; i < 3; i++) {
+    vi.setSystemTime(Date.now() + 30_000);
+    await vi.advanceTimersByTimeAsync(BEAT);
+  }
+  // 6 s credited, but over 60 s (15 beats × 4) of wall-clock silence.
+  expect(child.killed).toEqual(["SIGKILL"]);
 });

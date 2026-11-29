@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { configLoader } from "./helpers/config-loader.js";
+import { homedir } from "node:os";
+import { join } from "node:path";
 
 /**
  * One `describe` per config section that has its own parser and defaults.
@@ -177,7 +179,7 @@ describe("todos", () => {
 describe("memory", () => {
   it("enforces the store guard by default", async () => {
     const { config, configIssues } = await load({});
-    expect(config.memory).toEqual({ storeGuard: "enforce" });
+    expect(config.memory).toEqual({ storeGuard: "enforce", contentFileRoots: [] });
     expect(configIssues.join("\n")).not.toContain("memory");
   });
 
@@ -190,6 +192,17 @@ describe("memory", () => {
     const { config, configIssues } = await load({ memory: { storeGuard: "loose" } });
     expect(config.memory.storeGuard).toBe("enforce");
     expect(configIssues.join("\n")).toContain("memory.storeGuard");
+  });
+
+  it("takes content file roots, absolute or under ~, and drops a bad list whole", async () => {
+    const { config, configIssues } = await load({ memory: { contentFileRoots: ["/Volumes/W/worktrees", "~/drafts"] } });
+    expect(config.memory.contentFileRoots).toEqual(["/Volumes/W/worktrees", join(homedir(), "drafts")]);
+    expect(configIssues.join("\n")).not.toContain("memory");
+    for (const bad of [["relative/dir"], ["/"], ["~"], ["/a/../b"], "/not/a/list"]) {
+      const r = await load({ memory: { contentFileRoots: bad } });
+      expect(r.config.memory.contentFileRoots, JSON.stringify(bad)).toEqual([]);
+      expect(r.configIssues.join("\n")).toContain("memory.contentFileRoots");
+    }
   });
 });
 

@@ -17,7 +17,8 @@ import { MemoryStore } from "../memory/store.js";
 import { groupMemoryDir } from "../workspace/memory-index.js";
 import { memoryHistoryDir } from "../memory/history.js";
 import { join } from "node:path";
-import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey } from "../sessions/keys.js";
+import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey, taskIdFromSessionKey } from "../sessions/keys.js";
+import { contentFileRules } from "../memory/content-file.js";
 import { buildTaskOwnerTools, buildTaskSelfTools } from "./subsession-tools.js";
 import { ownerSessionKey } from "../owner.js";
 import { homeService } from "../home/service.js";
@@ -27,7 +28,11 @@ export const TOMO_INTERNAL_MCP_NAME = "tomo-internal";
 
 /** The memory tools' store, on the configured workspace and data dirs. */
 function memoryStore(): MemoryStore {
-  return new MemoryStore({ memoryDir: join(config.workspaceDir, "memory"), historyDir: memoryHistoryDir(config.tomoHome) });
+  return new MemoryStore({
+    memoryDir: join(config.workspaceDir, "memory"),
+    historyDir: memoryHistoryDir(config.tomoHome),
+    contentFileRules: () => contentFileRules({ workspaceDir: config.workspaceDir, tomoHome: config.tomoHome, extraRoots: config.memory?.contentFileRoots ?? [] }),
+  });
 }
 
 /**
@@ -325,7 +330,7 @@ export function createTomoInternalMcpServer(agent: Agent, callerSessionKey: stri
         store: memoryStore,
         access: () => {
           const bar = privateMemoryBarFor(isGroupSessionKey(callerSessionKey), isOwnAudience);
-          if (!bar) return { privateBarred: false, canWrite: true, canWriteCore: true };
+          if (!bar) return { privateBarred: false, canWrite: true, canWriteCore: true, contentFiles: true };
           // The one group the turn belongs to (as for request_permission):
           // its folder under groups/ is the only place it writes. None for a
           // batch spanning several chats.
@@ -427,8 +432,9 @@ export function createTomoInternalMcpServer(agent: Agent, callerSessionKey: stri
 /**
  * A sub-session's server: a whitelist, not the main set minus a few. It
  * reports through its task_* tools, schedules check-backs on its own key,
- * reads the people roster and memory. No send_message (it speaks
- * only to its owning scope, through task_reply and task_ask), no memory or people writes,
+ * reads the people roster and memory, and (the owner's tasks) writes under
+ * memory/projects/. No send_message (it speaks only to its owning scope,
+ * through task_reply and task_ask), no other memory writes, no people writes,
  * no todos, no home, no credentials.
  */
 function createSubsessionMcpServer(agent: Agent, taskKey: string): McpSdkServerConfigWithInstance {
@@ -445,16 +451,23 @@ function createSubsessionMcpServer(agent: Agent, taskKey: string): McpSdkServerC
       // output never reaches a chat), so there is nothing to search; its
       // record (task_status) and the SDK's own context are what it has.
       ...buildPeopleTools({ includePrivate: () => !groupScope() }).filter((t) => t.name === "list_people"),
-      // Read only: a task reports what should be saved; the main session writes it.
+      // The owner's task writes whole files and appends, under projects/ only,
+      // marked with its id (MemoryStore holds it to that); the rest of what
+      // should be saved goes in its report. A group-scoped task reads only.
       ...buildMemoryTools({
         store: memoryStore,
         access: () => {
-          if (!groupScope()) return { privateBarred: false, canWrite: false, canWriteCore: false };
+          if (!groupScope()) {
+            const id = taskIdFromSessionKey(taskKey);
+            return id
+              ? { privateBarred: false, canWrite: true, canWriteCore: false, contentFiles: true, subsession: id }
+              : { privateBarred: false, canWrite: false, canWriteCore: false };
+          }
           // A group-scoped task sees its own group's folder, no other's.
           const parent = agent.subsessions?.parentKeyOf(taskKey);
           return { privateBarred: true, canWrite: false, canWriteCore: false, ...(parent && isGroupSessionKey(parent) ? { groupDir: groupMemoryDir(parent) } : {}) };
         },
-        readOnly: true,
+        ...(groupScope() ? { readOnly: true } : { subsession: true }),
       }),
     ],
   });

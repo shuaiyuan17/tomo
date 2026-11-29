@@ -256,7 +256,7 @@ export type ToolActivity =
    * `old` / `new`: a memory_str_replace's two texts, each clipped to 80 characters; `lines`: how many a memory_append adds;
    * `pathAltered`: the shown path (`to` for a move) is not the exact one (collapsed, clipped, scrubbed), so it is not a link.
    */
-  | { kind: "memory_write"; path: string; pathAltered?: true; created?: true; chars: number }
+  | { kind: "memory_write"; path: string; pathAltered?: true; created?: true; chars?: number }
   | { kind: "memory_str_replace"; path: string; pathAltered?: true; old: string; new: string }
   | { kind: "memory_append"; path: string; pathAltered?: true; lines: number }
   | { kind: "memory_move"; from: string; to: string; pathAltered?: true }

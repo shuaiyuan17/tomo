@@ -1,10 +1,13 @@
 import { tool as sdkTool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
-import { LIST_MAX_ENTRIES, MemoryStore, MemoryToolError, type MemoryAccess } from "../memory/store.js";
+import { LIST_MAX_ENTRIES, MemoryStore, MemoryToolError, SUBSESSION_WRITE_FOLDER, type MemoryAccess } from "../memory/store.js";
+import { CONTENT_FILE_MAX_BYTES } from "../memory/content-file.js";
 
 export const MEMORY_READ_TOOL_NAMES = ["memory_list", "memory_read", "memory_search"] as const;
 export const MEMORY_WRITE_TOOL_NAMES = ["memory_write", "memory_str_replace", "memory_append", "memory_move", "memory_delete"] as const;
 export const MEMORY_TOOL_NAMES = [...MEMORY_READ_TOOL_NAMES, ...MEMORY_WRITE_TOOL_NAMES] as const;
+/** A sub-session's set: the reading tools, and writing whole files and appending, under projects/ only. */
+export const SUBSESSION_MEMORY_TOOL_NAMES = [...MEMORY_READ_TOOL_NAMES, "memory_write", "memory_append"] as const;
 
 /**
  * Every memory tool is loaded with the prompt, never deferred behind tool
@@ -25,9 +28,11 @@ const tool: typeof sdkTool = (name, description, schema, handler, extras) =>
  * alone would hand the group the owner's reach. The rules themselves live in
  * `MemoryStore`; these handlers only translate.
  *
- * `readOnly`: only the three reading tools (a sub-session).
+ * `readOnly`: only the three reading tools (a group-scoped sub-session).
+ * `subsession`: the reading tools plus memory_write and memory_append, told
+ * they write under projects/ only (the store holds them to it).
  */
-export function buildMemoryTools(deps: { store: () => MemoryStore; access: () => MemoryAccess; readOnly?: boolean }) {
+export function buildMemoryTools(deps: { store: () => MemoryStore; access: () => MemoryAccess; readOnly?: boolean; subsession?: boolean }) {
   const ok = (text: string) => ({ content: [{ type: "text" as const, text }] });
   const run = (name: string, fn: () => string) => {
     try {
@@ -86,19 +91,43 @@ export function buildMemoryTools(deps: { store: () => MemoryStore; access: () =>
   ];
   if (deps.readOnly) return reads;
 
+  const sub = deps.subsession === true;
+  const subNote = sub
+    ? ` You are a sub-session: you write only under ${SUBSESSION_WRITE_FOLDER}/ (not MEMORY.md, private/ or other folders), what you write is marked with your task id, and nothing private goes there (it is shared with group chats).`
+    : "";
+  const write = tool(
+    "memory_write",
+    `Create a memory file or replace it whole. \`if_version\`: "new" to create, else the version from your last read; if the file changed since, you get its new version: read it again and retry. The replaced content is kept for 30 days. Files need frontmatter with a \`description:\` (one line, at most 200 characters) that says when to read them. Give the text as \`content\`, or for a long file write it to a file under the workspace's tmp/ folder first and pass that file's absolute path as \`content_file\` (exactly one of the two).${sub ? "" : " People records go through upsert_person."}${subNote}`,
+    {
+      path: z.string().describe(sub ? `Relative to memory/, under ${SUBSESSION_WRITE_FOLDER}/, e.g. "${SUBSESSION_WRITE_FOLDER}/tomo-notes.md".` : 'Relative to memory/, e.g. "travel.md".'),
+      content: z.string().optional().describe("The whole new content of the file. Omit when you give content_file."),
+      content_file: z.string().optional().describe(`Instead of content: the absolute path of a file holding the whole new content, in the workspace's tmp/ folder (or another folder the owner allowed). UTF-8 text, at most ${CONTENT_FILE_MAX_BYTES / 1024} KB. Not on a turn a group is part of.`),
+      if_version: z.string().min(1).describe('"new" to create the file; otherwise the version memory_read or memory_list gave you.'),
+    },
+    async ({ path, content, content_file, if_version }) => run("memory_write", () => {
+      if ((content === undefined) === (content_file === undefined)) {
+        throw new MemoryToolError("Give exactly one of content (the text) and content_file (an absolute path to a file holding it).");
+      }
+      return deps.store().writeFile(deps.access(), path, content ?? { file: content_file }, if_version);
+    }),
+    { searchHint: "memory write create replace save file remember" },
+  );
+  const append = tool(
+    "memory_append",
+    `Add text at the end of a memory file, on a new line. \`create: true\` makes a new file, only under a journal/ folder (create anything else with memory_write). Only for something the file doesn't hold yet; ${sub ? "to change a line, replace the file with memory_write." : "to change a line, use memory_str_replace."}${subNote}`,
+    {
+      path: z.string().describe(sub ? `Relative to memory/, under ${SUBSESSION_WRITE_FOLDER}/, e.g. "${SUBSESSION_WRITE_FOLDER}/tomo-notes.md".` : 'Relative to memory/, e.g. "private/journal/2026-11-27.md".'),
+      content: z.string().min(1).describe("The text to add."),
+      create: z.boolean().optional().describe("Create the file if it doesn't exist; only under a journal/ folder."),
+    },
+    async ({ path, content, create }) => run("memory_append", () => deps.store().append(deps.access(), path, content, create === true)),
+    { searchHint: "memory append add line journal note" },
+  );
+  if (sub) return [...reads, write, append];
+
   return [
     ...reads,
-    tool(
-      "memory_write",
-      'Create a memory file or replace it whole. `if_version`: "new" to create, else the version from your last read; if the file changed since, you get its new version: read it again and retry. The replaced content is kept for 30 days. Files need frontmatter with a `description:` (one line, at most 200 characters) that says when to read them. People records go through upsert_person.',
-      {
-        path: z.string().describe('Relative to memory/, e.g. "travel.md".'),
-        content: z.string().describe("The whole new content of the file."),
-        if_version: z.string().min(1).describe('"new" to create the file; otherwise the version memory_read or memory_list gave you.'),
-      },
-      async ({ path, content, if_version }) => run("memory_write", () => deps.store().writeFile(deps.access(), path, content, if_version)),
-      { searchHint: "memory write create replace save file remember" },
-    ),
+    write,
     tool(
       "memory_str_replace",
       "Change one part of a memory file. `old` must appear exactly once; widen it with nearby text until it does. An empty `new` deletes it. Use this for a correction, so the old line is replaced rather than kept beside the new one.",
@@ -110,17 +139,7 @@ export function buildMemoryTools(deps: { store: () => MemoryStore; access: () =>
       async (args) => run("memory_str_replace", () => deps.store().strReplace(deps.access(), args.path, args.old, args.new)),
       { searchHint: "memory edit replace correct update line fix" },
     ),
-    tool(
-      "memory_append",
-      "Add text at the end of a memory file, on a new line. `create: true` makes a new file, only under a journal/ folder (create anything else with memory_write). Only for something the file doesn't hold yet; to change a line, use memory_str_replace.",
-      {
-        path: z.string().describe('Relative to memory/, e.g. "private/journal/2026-11-27.md".'),
-        content: z.string().min(1).describe("The text to add."),
-        create: z.boolean().optional().describe("Create the file if it doesn't exist; only under a journal/ folder."),
-      },
-      async ({ path, content, create }) => run("memory_append", () => deps.store().append(deps.access(), path, content, create === true)),
-      { searchHint: "memory append add line journal note" },
-    ),
+    append,
     tool(
       "memory_move",
       "Rename or move a memory file, e.g. into archive/ or into a subfolder. Refused if the destination exists. MEMORY.md files and people records can't be moved.",

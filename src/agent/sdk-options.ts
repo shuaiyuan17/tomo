@@ -266,7 +266,7 @@ export function sdkOptions(
       `mcp__${TOMO_INTERNAL_MCP_NAME}__upsert_person`,
       `mcp__${TOMO_INTERNAL_MCP_NAME}__lcm_rollup`,
       ...TODO_TOOL_NAMES.map((name) => `mcp__${TOMO_INTERNAL_MCP_NAME}__${name}`),
-      // A sub-session registers only the three reading ones (internal-server.ts).
+      // A sub-session registers the reading ones, plus write and append for the owner's tasks (internal-server.ts).
       ...MEMORY_TOOL_NAMES.map((name) => `mcp__${TOMO_INTERNAL_MCP_NAME}__${name}`),
       // Registered per session kind (internal-server.ts): the task_* tools a
       // sub-session reports through, and the owner's task_spawn/status/cancel/message.

@@ -70,7 +70,7 @@ Security-related settings (`groupSandbox`, `credentialBroker`, `agentProfiles`) 
     "groupCompactStyle": "lcm"
   },
   "todos": { "maxOpen": 30, "maxSnoozes": 3 },
-  "memory": { "storeGuard": "enforce" },
+  "memory": { "storeGuard": "enforce", "contentFileRoots": [] },
   "web": { "enabled": true, "port": 9465 }
 }
 ```
@@ -213,6 +213,10 @@ Unresolvable entries are skipped with a warning in the logs — a bad plugin ref
 
 Tomo writes its memory (`~/.tomo/workspace/memory/`) with its memory tools (`memory_write`, `memory_str_replace`, `memory_append`, `memory_move`, `memory_delete`, plus `memory_list`, `memory_read`, `memory_search` for reading). They check a file's version before replacing or deleting it, and keep the old content for 30 days in `~/.tomo/data/memory-history/` before any write that loses some.
 
+`memory_write` can take its content from a file (`content_file`, an absolute path) instead of a long tool argument. Only the workspace's `tmp/` folder and the folders in `memory.contentFileRoots` (absolute or `~/` paths, e.g. where your worktrees live; default none) can be read. Links are resolved before the check. The file must be plain UTF-8 text of at most 256 KB, with one name (no hard link). Memory itself, the workspace's `secrets/`, Tomo's data, logs and config, `~/.ssh`, `~/.gnupg`, `~/.aws` and the keychains are refused even inside those folders, as is anything named like a key or credentials (`.env`, `*.pem`, `id_rsa`, `credentials.*`, …). A turn a group is part of can't use it at all. The write is then checked like any other (version, description, size, old version kept).
+
+A sub-session started from your own conversation can write memory too, within limits: only `memory_write` and `memory_append`, only under `memory/projects/` (not `MEMORY.md`, `private/` or anywhere else), no in-place edits, moves or deletes. What it writes is marked with an HTML comment, `<!-- written by sub-session s12, 2026-11-29 -->`, so `memory_search` for `sub-session s12` finds it. A sub-session started from a group only reads memory.
+
 `memory.storeGuard` says what happens when something writes a Markdown file under `memory/` directly instead (Write, Edit, MultiEdit, NotebookEdit, or a shell write such as `>>`, `tee`, `cp`, `mv`, `rm`, `sed -i`), including from a subagent:
 
 - `"enforce"` (default): refused, with a reason pointing to the memory tools.
@@ -256,7 +260,7 @@ Set `"interruptedAgents": false` (or `{ "enabled": false }`) or `TOMO_INTERRUPTE
 
 ## Sub-sessions
 
-On by default (`"subsessions": { "enabled": false }` turns them off). The owner's own conversation gets `task_spawn`, `task_status`, `task_cancel`, `task_message` and `task_done`: Tomo can hand a long task (a PR to write and see through review, a long investigation) to a separate session that works in the background, survives restarts, and reports back. Each runs under the key `task:<id>` (`s1`, `s2`, …); What it has to say to you (answers, news, questions) goes to the main conversation first, which decides whether, when and how to tell you (see `ownerMessages`), and its report comes back to the main conversation too, which tells you the result and decides what to remember. Sub-sessions don't write memory. With them on, the owner conversation's system prompt gets a short section on when to answer in the turn, when to use a subagent and when to start a sub-session.
+On by default (`"subsessions": { "enabled": false }` turns them off). The owner's own conversation gets `task_spawn`, `task_status`, `task_cancel`, `task_message` and `task_done`: Tomo can hand a long task (a PR to write and see through review, a long investigation) to a separate session that works in the background, survives restarts, and reports back. Each runs under the key `task:<id>` (`s1`, `s2`, …); What it has to say to you (answers, news, questions) goes to the main conversation first, which decides whether, when and how to tell you (see `ownerMessages`), and its report comes back to the main conversation too, which tells you the result and decides what to remember. Sub-sessions write memory only under `memory/projects/`, through the memory tools ([Memory writes](#memory-writes)); everything else goes in their report. With them on, the owner conversation's system prompt gets a short section on when to answer in the turn, when to use a subagent and when to start a sub-session.
 
 ```json
 { "subsessions": { "enabled": true, "maxRunning": 2, "maxOpen": 5, "maxContextTokens": 500000, "defaultModel": null,

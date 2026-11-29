@@ -75,7 +75,7 @@ vi.mock("../src/agent/live-session.js", () => {
 
     settings: Record<string, unknown>;
 
-    constructor(_opts: unknown, key: string, _b?: unknown, _f?: unknown, settings: Record<string, unknown> = {}) {
+    constructor(_opts: unknown, key: string, _f?: unknown, settings: Record<string, unknown> = {}) {
       this.key = key;
       this.settings = settings;
       mockState.instances.push(this);
@@ -137,7 +137,6 @@ vi.mock("../src/agent/live-session.js", () => {
     QUERY_TIMEOUT_ERROR_PREFIX: "Query timed out after",
     STEER_MERGED: "",
     DELIVERY_TIMEOUT_MS: 60_000,
-    MAX_TURNS_RESPONSE: "I ran out of steps trying to complete that. Can you try a simpler request?",
     TurnInterruptedError: class TurnInterruptedError extends Error {
       constructor(message = "Turn stopped by /rewind.") {
         super(message);
@@ -158,7 +157,6 @@ vi.mock("../src/agent/live-session.js", () => {
 });
 
 vi.mock("../src/agent/sdk-options.js", () => ({
-  makeTurnBudget: () => ({}),
   usesLcmCompact: (key: string) => !key.startsWith("task:"),
   sdkOptions: (_server: unknown, _resume: unknown, _model: unknown, ctx: {
     sessionKey: string;
@@ -1502,12 +1500,10 @@ describe("LiveSessionManager.runWithRetry", () => {
 
   // Every way a turn can end in an error still ends a turn: a restart deferred
   // to the end of this turn must fire. The timeout path retires the session
-  // and rethrows from `dispatchTurn`, never reaching `recordTurnCompletion`;
-  // the legacy max-turns throw is settled as an answer, not rethrown.
+  // and rethrows from `dispatchTurn`, never reaching `recordTurnCompletion`.
   it.each([
     ["an SDK result error", () => new SdkResultError("boom", "error_during_execution"), "throws"],
     ["a query timeout", () => new Error("Query timed out after 10 minutes"), "throws"],
-    ["the legacy max-turns throw", () => new Error("Reached maximum number of turns"), "settles"],
     ["an unrecoverable session error", () => new Error("something entirely unrecognised"), "throws"],
   ] as const)("signals turn completion when the turn ends in %s", async (_label, error, outcome) => {
     const deps = makeDeps();
@@ -2028,10 +2024,10 @@ describe("LiveSessionManager.runWithRetry", () => {
     const manager = new LiveSessionManager(deps);
     mockState.sendImpl = async (_prompt, session) => {
       session.lastResult = { costUsd: 0.2, inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheCreationTokens: 0, contextUsed: 0, contextMax: 0 };
-      throw new SdkResultError("I ran out of steps trying to complete that. Can you try a simpler request?", "error_max_turns", ["too many turns"]);
+      throw new SdkResultError("Something went wrong while I was working on that and the turn stopped early.", "error_during_execution", ["the CLI died"]);
     };
 
-    await expect(manager.runWithRetry({ key: "telegram:1", prompt: "hi" })).rejects.toMatchObject({ subtype: "error_max_turns" });
+    await expect(manager.runWithRetry({ key: "telegram:1", prompt: "hi" })).rejects.toMatchObject({ subtype: "error_during_execution" });
 
     // Not a session error: no reset, no second attempt.
     expect(mockState.instances).toHaveLength(1);
@@ -2052,26 +2048,16 @@ describe("LiveSessionManager.runWithRetry", () => {
       if (attempt === 1) throw new Error("Session is closed");
       session.sessionId = "sdk-retry";
       session.lastResult = { costUsd: 0.3, inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheCreationTokens: 0, contextUsed: 0, contextMax: 0 };
-      throw new SdkResultError("I ran out of steps trying to complete that. Can you try a simpler request?", "error_max_turns");
+      throw new SdkResultError("Something went wrong while I was working on that and the turn stopped early.", "error_during_execution");
     };
 
-    await expect(manager.runWithRetry({ key: "telegram:1", prompt: "hi" })).rejects.toMatchObject({ subtype: "error_max_turns" });
+    await expect(manager.runWithRetry({ key: "telegram:1", prompt: "hi" })).rejects.toMatchObject({ subtype: "error_during_execution" });
 
     // One reset-and-retry, then the typed error propagates — and the retry's
     // NEW session id and stats are kept, exactly as on the first attempt.
     expect(mockState.instances).toHaveLength(2);
     expect(deps.setSdkSessionId).toHaveBeenCalledWith("telegram:1", "sdk-retry");
     expect(deps.updateStats).toHaveBeenCalledWith("telegram:1", expect.objectContaining({ costUsd: 0.3 }));
-  });
-
-  it("returns the max-turns fallback message without retrying", async () => {
-    const manager = new LiveSessionManager(makeDeps());
-    mockState.sendImpl = async () => { throw new Error("Reached maximum number of turns"); };
-
-    const response = await manager.runWithRetry({ key: "telegram:1", prompt: "hi" });
-
-    expect(response).toContain("I ran out of steps");
-    expect(mockState.instances).toHaveLength(1);
   });
 
   it("defers the post-compact reload past a busy (steered) turn", async () => {

@@ -29,25 +29,21 @@ describe("config", () => {
   it("falls back to defaults on non-numeric numeric env vars and reports them", async () => {
     const { config, configIssues, assertConfigValid } = await load(undefined, {
       HISTORY_LIMIT: "abc",
-      TOMO_MAX_TURNS: "not-a-number",
       IMESSAGE_INBOUND_SETTLE_MS: "",
     });
     expect(config.historyLimit).toBe(20);
-    expect(config.maxTurns).toBe(50);
     expect(config.imessageInboundSettleMs).toBe(1500);
 
     // The fallbacks are no longer silent: each bad value is reported and the
     // daemon refuses to start. An empty env var counts as unset, not invalid.
     expect(configIssues.join("\n")).toContain("HISTORY_LIMIT");
-    expect(configIssues.join("\n")).toContain("TOMO_MAX_TURNS");
     expect(configIssues.join("\n")).not.toContain("IMESSAGE_INBOUND_SETTLE_MS");
     expect(() => assertConfigValid()).toThrow(/HISTORY_LIMIT/);
   });
 
   it("parses valid numeric env vars", async () => {
-    const { config } = await load(undefined, { HISTORY_LIMIT: "5", TOMO_MAX_TURNS: "75" });
+    const { config } = await load(undefined, { HISTORY_LIMIT: "5" });
     expect(config.historyLimit).toBe(5);
-    expect(config.maxTurns).toBe(75);
   });
 
   it("clamps continuity intervals to at least one minute", async () => {
@@ -114,7 +110,6 @@ describe("config file validation", () => {
   it("parses a valid config file with no issues", async () => {
     const { config, configIssues, assertConfigValid } = await load({
       model: "claude-sonnet-5",
-      maxTurns: 75,
       steering: "false",
       channels: {
         telegram: { token: "tg-token", allowlist: [12345, "-100999"] },
@@ -127,7 +122,6 @@ describe("config file validation", () => {
     expect(configIssues).toEqual([]);
     expect(() => assertConfigValid()).not.toThrow();
     expect(config.model).toBe("claude-sonnet-5");
-    expect(config.maxTurns).toBe(75);
     expect(config.steering).toBe(false);
     expect(config.telegramToken).toBe("tg-token");
     // Chat ids written as JSON numbers are normalized to strings.
@@ -171,33 +165,46 @@ describe("config file validation", () => {
     expect(config.saveInboundFiles).toBe(true);
   });
 
-  it("accepts maxTurns 0 as no limit and still rejects a negative one", async () => {
-    const zero = await load({ maxTurns: 0 });
-    expect(zero.configIssues).toEqual([]);
-    expect(zero.config.maxTurns).toBe(0);
+  // maxTurns / subsessions.maxTurns / TOMO_MAX_TURNS no longer cap anything.
+  // An old config that sets them must still start (no configIssues, whatever
+  // the value), and the daemon warns once that they are ignored.
+  it.each([
+    ["the old defaults", { maxTurns: 50, subsessions: { maxTurns: 200 } }, {}, ["maxTurns", "subsessions.maxTurns"]],
+    ["maxTurns 0 (the old 'no limit')", { maxTurns: 0 }, {}, ["maxTurns"]],
+    ["values the old schema refused", { maxTurns: "plenty", subsessions: { maxTurns: -5 } }, {}, ["maxTurns", "subsessions.maxTurns"]],
+    ["the env override", undefined, { TOMO_MAX_TURNS: "75" }, ["TOMO_MAX_TURNS"]],
+  ] as const)("accepts and ignores %s, with one warning", async (_label, file, env, keys) => {
+    const loaded = await load(file as never, env as never);
+    expect(loaded.configIssues).toEqual([]);
+    expect(() => loaded.assertConfigValid()).not.toThrow();
+    expect(loaded.config).not.toHaveProperty("maxTurns");
+    expect(loaded.config.subsessions).not.toHaveProperty("maxTurns");
+    expect(loaded.retiredConfigKeys).toEqual(keys);
+    expect(loaded.retiredConfigNotice()).toMatch(/^maxTurns is no longer used; turns are not capped/);
+  });
 
-    const negative = await load({ maxTurns: -5 });
-    expect(negative.config.maxTurns).toBe(50);
-    expect(negative.configIssues.join("\n")).toContain("maxTurns");
+  it("warns about nothing when no retired key is set", async () => {
+    const loaded = await load({ model: "claude-sonnet-5", subsessions: { maxRunning: 3 } });
+    expect(loaded.retiredConfigNotice()).toBeUndefined();
   });
 
   it("reports invalid values, falls back to defaults, and refuses startup", async () => {
     const { config, configIssues, assertConfigValid } = await load({
-      maxTurns: "plenty",
+      inboxReplayMaxAgeMinutes: "plenty",
       groupSecret: 42,
       saveInboundImages: "sometimes",
       lcm: { nudgeAtPct: 500 },
       sessionModelOverrides: { "dm:alice": 7 },
     });
 
-    expect(config.maxTurns).toBe(50);
+    expect(config.inboxReplayMaxAgeMinutes).toBe(360);
     expect(config.groupSecret).toBeNull();
     expect(config.saveInboundImages).toBe(true);
     expect(config.lcm).toMatchObject({ nudgeAtPct: 70, nudgeResetPct: 60 });
     expect(config.sessionModelOverrides).toEqual({});
 
     const report = configIssues.join("\n");
-    expect(report).toContain("maxTurns");
+    expect(report).toContain("inboxReplayMaxAgeMinutes");
     expect(report).toContain("groupSecret");
     expect(report).toContain("saveInboundImages");
     expect(report).toContain("lcm");
@@ -384,7 +391,7 @@ describe("config file validation", () => {
   it("reports malformed JSON instead of silently ignoring the file", async () => {
     const { config, configIssues, assertConfigValid } = await load("{ this is not json");
 
-    expect(config.maxTurns).toBe(50);
+    expect(config.historyLimit).toBe(20);
     expect(configIssues.join("\n")).toContain("not valid JSON");
     expect(() => assertConfigValid()).toThrow(/not valid JSON/);
   });

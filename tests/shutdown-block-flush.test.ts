@@ -81,8 +81,6 @@ vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
 }));
 
 vi.mock("../src/agent/sdk-options.js", () => ({
-  resetTurnBudget: vi.fn(),
-  makeTurnBudget: () => ({}),
   sdkOptions: () => ({ model: "test-model" }),
 }));
 

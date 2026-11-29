@@ -128,7 +128,7 @@ async function runSteps(next: Step[], hooks: Record<string, unknown>): Promise<{
   };
 }
 
-const guarded = () => buildHooksOption({ maxTurns: 10, sessionKey: "dm:e2e", credentialBroker: true });
+const guarded = () => buildHooksOption({ sessionKey: "dm:e2e", credentialBroker: true });
 
 it("scrubs a successful Bash result from the model request and the session file", async () => {
   const { results, files } = await runSteps([{ name: "Bash", input: { command: 'printf "got %s\\n" "$FAKE_E2E_VALUE"', description: "probe" } }], guarded());

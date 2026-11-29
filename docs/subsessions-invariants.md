@@ -80,6 +80,8 @@ Coverage: **U** is a unit test (file and a few words of its name), **M** is the 
 | G4 | Active time counts only time a process was up and saw the task working; downtime never counts. `activeMs` never goes down. The owner's word starts the `maxActiveHours` stretch afresh. | `store.transition` (banking), the heartbeat in `drive`, `settleDowntime` | U: phase2 "does not count the time Tomo was down after a crash", "banks the time before a crash once…", service "the wall-clock cap" (3 tests). M: a task's active time never exceeds total uptime, across downtimes of up to 31 days. | A task is paused at its cap after a night the daemon was off, or never paused. |
 | G5 | A turn the task gives itself pauses at the quota threshold; a turn carrying the owner's new words does not. A go-ahead after a quota pause holds until the window that paused it resets (`quotaPass`). | `gateOwnTurn`, `grantQuotaPass` | U: "the quota gate" (15 tests). M: no quota pause while a go-ahead still stands. | The task burns the last of the quota, or pauses again right after the owner said go on. |
 
+No task turn has a tool-round cap (no SDK `maxTurns`, no "turn budget" reminders): a cap cut long turns short, and its reminders read to the model as "the whole task is out of turns". One turn runs until the model ends it (or goes silent past the live-session timeout); G1, G2, G4 and G5 are what stop a task that keeps going, checked between its turns.
+
 ### Delivery
 
 | # | Invariant | Kept by | Tests | If it broke |

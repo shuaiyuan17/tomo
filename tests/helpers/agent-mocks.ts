@@ -76,7 +76,7 @@ export const mockSdk = {
    *  found" that trip runWithRetry's reset-and-retry branch. */
   failNextQuery: null as string | null,
   /** Merged into the next turn's `result` event (one-shot) — e.g.
-   *  `{ subtype: "error_max_turns", is_error: true, errors: [...] }` to
+   *  `{ subtype: "error_during_execution", is_error: true, errors: [...] }` to
    *  simulate the CLI ending a turn on an error result. */
   nextResult: null as Record<string, unknown> | null,
   /** Stamp each turn's assistant frames with the consumed message's client uuid (`user_message_uuids`), like current CLIs do. */
@@ -436,7 +436,7 @@ export const mockConfig = {
   }>,
   /** Sub-sessions on, as by default (src/config.ts DEFAULT_SUBSESSIONS), so
    *  every agent test runs with them; tests/subsessions-agent.test.ts also turns them off. */
-  subsessions: { enabled: true, maxRunning: 2, maxOpen: 5, maxTurns: 200, maxContextTokens: 500_000, defaultModel: null as string | null, mirror: "turn" as "turn" | "note", ownerMessages: "via-main" as "via-main" | "direct", maxActiveHours: 24 },
+  subsessions: { enabled: true, maxRunning: 2, maxOpen: 5, maxContextTokens: 500_000, defaultModel: null as string | null, mirror: "turn" as "turn" | "note", ownerMessages: "via-main" as "via-main" | "direct", maxActiveHours: 24 },
   lcm: {
     nudgeAtPct: 70,
     nudgeResetPct: 60,

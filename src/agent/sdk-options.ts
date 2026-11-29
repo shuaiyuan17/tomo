@@ -48,27 +48,6 @@ export function usesLcmCompact(sessionKey: string): boolean {
   return config.lcm.groupCompactStyle !== "sdk";
 }
 
-/** Mutable per-send counter for the SDK's maxTurns budget. The SDK enforces
- *  maxTurns silently and only surfaces it as an error after the fact, so we
- *  count tool rounds via a PostToolBatch hook and inject a system reminder at
- *  75% / 90% so the agent can wrap up before hitting the ceiling. Reset by
- *  LiveSession.send() at the start of each user-message → response cycle. */
-export interface TurnBudget {
-  count: number;
-  fired75: boolean;
-  fired90: boolean;
-}
-
-export function makeTurnBudget(): TurnBudget {
-  return { count: 0, fired75: false, fired90: false };
-}
-
-export function resetTurnBudget(b: TurnBudget): void {
-  b.count = 0;
-  b.fired75 = false;
-  b.fired90 = false;
-}
-
 export interface SessionContext {
   sessionKey: string;
   sdkSessionId?: string;
@@ -152,8 +131,6 @@ export interface SessionContext {
     /** The owning scope is a group: the same bar as a group session (private
      *  memory closed, claude.ai connectors off). False for the owner's DM. */
     groupScope: boolean;
-    /** subsessions.maxTurns (0 = no limit). */
-    maxTurns: number;
     effort?: EffortLevel;
   };
 }
@@ -163,7 +140,6 @@ export function sdkOptions(
   resumeSessionId?: string,
   model?: string,
   sessionContext?: SessionContext,
-  turnBudget?: TurnBudget,
   externalMcpServersOverride?: Record<string, McpServerConfig>,
 ) {
   const subsession = sessionContext?.subsession;
@@ -173,7 +149,6 @@ export function sdkOptions(
   const staticPrompt = subsession
     ? subsession.staticPrompt
     : buildSystemPrompt({ isGroup, shared: !isGroup && sessionContext?.sharedPrompt === true, subsessions: config.subsessions.enabled, onContext: sessionContext?.onPromptContext });
-  const maxTurns = subsession ? subsession.maxTurns : config.maxTurns;
 
   // Why `memory/private/` is closed for the turn in flight — or null when it is
   // open. INSTALLED FOR EVERY SESSION, and resolved per tool call rather than
@@ -357,11 +332,12 @@ export function sdkOptions(
     // spares background agents. Without this declaration the CLI kills them on every interrupt.
     ...(sessionContext && isDmSessionKey(sessionContext.sessionKey) && config.web?.enabled ? { perTaskStopAffordance: true } : {}),
     ...(thinking ? { thinking } : {}),
-    // 0 = no limit: leave maxTurns out so the CLI gets no --max-turns at all.
-    ...(maxTurns > 0 ? { maxTurns } : {}),
+    // NO maxTurns, on any session: left out, the SDK passes no --max-turns
+    // and the CLI does not cap a turn's tool rounds. A turn runs until the
+    // model ends it, or goes silent past the live-session timeout; a task
+    // that keeps going is stopped between turns (the active-hours cap, the
+    // quota gate, the no-progress / failed-turn pauses).
     ...buildHooksOption({
-      turnBudget,
-      maxTurns,
       sessionKey: sessionContext?.sessionKey,
       privateMemoryBar,
       agentProfile,
@@ -511,8 +487,9 @@ export function buildSdkEnv(args: {
   return env;
 }
 
-/** Combine the turn-budget PostToolBatch hook and the two PreToolUse guards
- *  (private memory, per-agent profiles) into a single SDK `hooks` option.
+/** Combine the session's hooks (the undelivered-reply nudge, the credential
+ *  redactor, and the PreToolUse guards such as private memory and per-agent
+ *  profiles) into a single SDK `hooks` option.
  *  Returns an empty object when no hook is needed so spread {} stays a no-op.
  *
  *  BOTH PreToolUse producers land in the same event array, which is exactly the
@@ -521,8 +498,6 @@ export function buildSdkEnv(args: {
  *  test can assert both entries are present, and that the private-memory guard
  *  is the LAST of them (see the comment at its registration). */
 export function buildHooksOption(args: {
-  turnBudget?: TurnBudget;
-  maxTurns: number;
   sessionKey?: string;
   /** Per-call reason this session may not reach `memory/private/`, or null
    *  when it may. Undefined ⇒ the guard is not installed. */
@@ -570,10 +545,6 @@ export function buildHooksOption(args: {
   const hooks: Record<string, unknown[]> = {};
   if (args.credentialBroker) {
     mergeHooks(hooks, credentialRedactionHooks());
-  }
-  // The reminders count toward a wall; with no limit (0) there is none to warn about.
-  if (args.turnBudget && args.maxTurns > 0) {
-    mergeHooks(hooks, turnBudgetHooks(args.turnBudget, args.maxTurns, args.sessionKey));
   }
   // Never on a task session: what it writes as text is not delivered to anyone
   // by design (it speaks through its task_* tools), so "your message did not
@@ -777,39 +748,3 @@ function undeliveredReplyHooks(read: () => boolean, sessionKey?: string) {
   };
 }
 
-/** Build a PostToolBatch hook that increments `budget.count` once per tool
- *  round and injects an `additionalContext` system reminder at 75% and 90% of
- *  maxTurns. PostToolBatch is the right granularity: it fires exactly once per
- *  model→tools→model round, which approximates a turn. */
-function turnBudgetHooks(budget: TurnBudget, max: number, sessionKey?: string) {
-  const threshold75 = Math.floor(max * 0.75);
-  const threshold90 = Math.floor(max * 0.9);
-  return {
-    PostToolBatch: [{
-      hooks: [async () => {
-        budget.count++;
-        if (budget.count >= threshold90 && !budget.fired90) {
-          budget.fired90 = true;
-          log.warn({ key: sessionKey, used: budget.count, max }, "Turn budget at 90%");
-          return {
-            hookSpecificOutput: {
-              hookEventName: "PostToolBatch" as const,
-              additionalContext: `Turn budget critical: ${budget.count}/${max} turns used (≥90%). The SDK will abort at ${max}. Stop kicking off new tool chains — finish what you have and reply now.`,
-            },
-          };
-        }
-        if (budget.count >= threshold75 && !budget.fired75) {
-          budget.fired75 = true;
-          log.info({ key: sessionKey, used: budget.count, max }, "Turn budget at 75%");
-          return {
-            hookSpecificOutput: {
-              hookEventName: "PostToolBatch" as const,
-              additionalContext: `Turn budget notice: ${budget.count}/${max} turns used (≥75%). Start wrapping up — prefer concise next steps over exploratory tool chains.`,
-            },
-          };
-        }
-        return {};
-      }],
-    }],
-  };
-}

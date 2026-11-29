@@ -275,9 +275,6 @@ export interface TomoConfig {
    *  silence the notice; the agent is still told a file arrived, just without
    *  a path to open (silence is what caused the 2026-08-27 incident). */
   saveInboundFiles: boolean;
-  /** Max agent turns per single user message (one turn ≈ one tool-use round). Default 50.
-   *  0 means no limit: the SDK gets no maxTurns and the wrap-up reminders are off. */
-  maxTurns: number;
   /** Steer messages that arrive while a turn is in flight into that turn at the
    *  next tool-call boundary, instead of queueing them behind it. Default true. */
   steering: boolean;
@@ -370,8 +367,6 @@ export interface SubsessionConfig {
   maxRunning: number;
   /** Tasks not yet finished, cancelled or failed; task_spawn refuses beyond it. Default 5. */
   maxOpen: number;
-  /** The SDK's maxTurns for a task session (0 = no limit). Default 200. */
-  maxTurns: number;
   /** Between turns, a task whose context is over this many tokens is compacted
    *  with `/compact`. Default 500000. */
   maxContextTokens: number;
@@ -407,7 +402,6 @@ export const DEFAULT_SUBSESSIONS: SubsessionConfig = {
   enabled: true,
   maxRunning: 2,
   maxOpen: 5,
-  maxTurns: 200,
   maxContextTokens: 500_000,
   defaultModel: null,
   mirror: "turn",
@@ -507,6 +501,27 @@ export const ignoredEnvOverrideNames: readonly string[] = ignoredEnvOverrides;
 export function ignoredEnvOverridesNotice(): string | undefined {
   if (ignoredEnvOverrides.length === 0) return undefined;
   return `Ignoring blank environment overrides (${ignoredEnvOverrides.join(", ")}); using the config file or default value`;
+}
+
+/**
+ * Settings that are still accepted but no longer do anything, found in the
+ * config file or the environment. Not a startup blocker (an old config must
+ * keep starting); the daemon logs one warning at startup.
+ *
+ * `maxTurns` / `subsessions.maxTurns` / `TOMO_MAX_TURNS` used to set the SDK's
+ * per-turn tool-round cap. No session passes one any more: a cap cut long
+ * turns short, and the 75%/90% reminders it came with read to the model as
+ * "this whole task is out of turns". Runaway work is bounded by the query
+ * timeout and, for a task, by the active-hours cap, the quota gate and the
+ * no-progress / failed-turn pauses.
+ */
+const retiredKeys: string[] = [];
+export const retiredConfigKeys: readonly string[] = retiredKeys;
+
+/** The startup warning for `retiredConfigKeys`, or undefined when none is set. */
+export function retiredConfigNotice(): string | undefined {
+  if (retiredKeys.length === 0) return undefined;
+  return `maxTurns is no longer used; turns are not capped (ignoring ${retiredKeys.join(", ")})`;
 }
 
 /**
@@ -687,11 +702,11 @@ const DEFAULT_METRICS: MetricsConfig = {
 /** Field by field: one bad value falls back alone. */
 function parseSubsessionConfig(raw: unknown): SubsessionConfig {
   const entry = validated("subsessions", z.looseObject({}), raw, {}) as Record<string, unknown>;
+  if (entry.maxTurns !== undefined && entry.maxTurns !== null) retiredKeys.push("subsessions.maxTurns");
   return {
     enabled: validated("subsessions.enabled", boolLike, entry.enabled, DEFAULT_SUBSESSIONS.enabled),
     maxRunning: validated("subsessions.maxRunning", positiveInt, entry.maxRunning, DEFAULT_SUBSESSIONS.maxRunning),
     maxOpen: validated("subsessions.maxOpen", positiveInt, entry.maxOpen, DEFAULT_SUBSESSIONS.maxOpen),
-    maxTurns: validated("subsessions.maxTurns", nonNegativeInt, entry.maxTurns, DEFAULT_SUBSESSIONS.maxTurns),
     maxContextTokens: validated("subsessions.maxContextTokens", positiveInt, entry.maxContextTokens, DEFAULT_SUBSESSIONS.maxContextTokens),
     defaultModel: validated("subsessions.defaultModel", z.string().trim().min(1, "expected a model name").nullable(),
       entry.defaultModel ?? null, DEFAULT_SUBSESSIONS.defaultModel),
@@ -1062,6 +1077,8 @@ function checkWorkspaceDirRenderable(workspaceDir: string): void {
 
 function buildConfig(): TomoConfig {
   const file = loadConfigFile();
+  if (file.maxTurns !== undefined && file.maxTurns !== null) retiredKeys.push("maxTurns");
+  if (envVar("TOMO_MAX_TURNS") !== undefined) retiredKeys.push("TOMO_MAX_TURNS");
   const paths = defaultRuntimePaths;
   checkWorkspaceDirRenderable(paths.workspaceDir);
   const channels = parseChannels(file.channels);
@@ -1183,7 +1200,6 @@ function buildConfig(): TomoConfig {
       // attachments", and a new key must not quietly re-enable that.
       saveInboundImages,
     ),
-    maxTurns: validated("maxTurns (TOMO_MAX_TURNS)", nonNegativeInt, envVar("TOMO_MAX_TURNS") ?? file.maxTurns, 50),
     steering: validated("steering (TOMO_STEERING)", boolLike, envVar("TOMO_STEERING") ?? file.steering, true),
     inbox: validated("inbox (TOMO_INBOX)", boolLike, envVar("TOMO_INBOX") ?? file.inbox, true),
     inboxReplayMaxAgeMinutes: validated(

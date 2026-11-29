@@ -68,6 +68,17 @@ describe("memory tools: the set", () => {
     expect(MEMORY_TOOL_NAMES).toHaveLength(8);
     expect(tools(OWNER, true).names).toEqual(["memory_list", "memory_read", "memory_search"]);
   });
+
+  it("are all loaded with the prompt, never deferred behind tool search, and keep their search hints", () => {
+    const store = new MemoryStore({ memoryDir: mem, historyDir: hist });
+    for (const readOnly of [false, true]) {
+      const list = buildMemoryTools({ store: () => store, access: () => OWNER, readOnly }) as unknown as Array<{ name: string; _meta?: Record<string, unknown> }>;
+      for (const t of list) {
+        expect(t._meta?.["anthropic/alwaysLoad"], t.name).toBe(true);
+        expect(t._meta?.["anthropic/searchHint"], t.name).toEqual(expect.any(String));
+      }
+    }
+  });
 });
 
 describe("memory_write", () => {
@@ -614,5 +625,42 @@ describe("the provenance reminder (§6.1): a fact line added to a core without i
       expect(r.error, bad).toBe(false);
       expect(r.text, bad).toContain("no source");
     }
+  });
+
+  it("is not said for index lines or HTML comments, and still is for a fact beside them", async () => {
+    put("MEMORY.md", "## Files\n- [Travel](travel.md) — trips\n");
+    const t = tools(OWNER);
+    for (const line of [
+      "- [Health](private/health.md) — doctors, prescriptions",
+      "* [Work](work/README.md) - the job",
+      "- [Cars](cars.md): the Model Y",
+      "- [Notes](notes.md)",
+      "- [Plan](projects/plan.md#next) — what's next",
+      "<!-- keep this list short -->",
+      "<!--\nfold the list when it passes 40 lines\n- not a fact either\n-->",
+    ]) {
+      const r = await t.call("memory_append", { path: "MEMORY.md", content: line });
+      expect(r.error, line).toBe(false);
+      expect(r.text, line).not.toContain("no source");
+    }
+    // Rewording an index line's description (the case that was reminded).
+    const edit = await t.call("memory_str_replace", { path: "MEMORY.md", old: "- [Travel](travel.md) — trips", new: "- [Travel](travel.md) — trips, visas, loyalty numbers" });
+    expect(edit.error).toBe(false);
+    expect(edit.text).not.toContain("no source");
+    // Facts still are, including one that only starts with a link, or follows a comment.
+    for (const fact of [
+      "- [Bob](people/bob.md) moved to Denver",
+      "- Bob lives in [Denver](denver.md)",
+      "- [Bob](https://example.com) — moved",
+      "<!-- note --> - No calls before 9.",
+      "- No calls before 9. <!-- he said so -->",
+    ]) {
+      const r = await t.call("memory_append", { path: "MEMORY.md", content: fact });
+      expect(r.error, fact).toBe(false);
+      expect(r.text, fact).toContain("A new line in MEMORY.md has no source");
+    }
+    // An unclosed comment covers what follows only until it closes.
+    const r = await t.call("memory_append", { path: "MEMORY.md", content: "<!-- open\nstill comment -->\n- after the comment" });
+    expect(r.text).toContain("A new line in MEMORY.md has no source");
   });
 });

@@ -2087,6 +2087,9 @@ describe("agentProfileDenial — how a write is spelled does not change where it
       expect(bash("rm -rf /data/My\\ Docs/secret", fenced)).toContain("denyPaths");
       expect(bash(`echo x > "${SPACED}/f"`, fenced)).toContain("denyPaths");
       expect(bash(`echo x >& "${SPACED}/f"`, fenced)).toContain("denyPaths");
+      const ampersand: Profile = { ...FULL, denyPaths: ["/data/R&D/my file"] };
+      expect(bash("rm -rf \"/data/R&D/my file\"", ampersand)).toContain("denyPaths");
+      expect(bash("rm -rf \"/data/R&D/my other\"", ampersand)).toBeNull();
     });
 
     it("does not hold a neighbour of that path, or an operator inside quotes", () => {

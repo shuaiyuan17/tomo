@@ -810,6 +810,10 @@ describe("pathishTokens — a path with a space in it", () => {
     expect(pathishTokens(cmd)).toContain(path);
   });
 
+  it("keeps a quoted shell operator inside the path", () => {
+    expect(pathishTokens("cat \"/data/R&D/my file\"")).toContain("/data/R&D/my file");
+  });
+
   it("still sees the paths inside a quoted command", () => {
     expect(pathishTokens("sh -c 'cat /etc/hosts'")).toContain("/etc/hosts");
     expect(pathishTokens("echo \"$(cat /etc/hosts)\"")).toContain("/etc/hosts");
@@ -831,8 +835,19 @@ describe("writeTargets — a path with a space in it", () => {
     ["cp notes.md --target-directory=\"/data/My Docs\"", "/data/My Docs"],
     ["echo x > \"/data/My Docs/secret/f\"", "/data/My Docs/secret/f"],
     ["ls && rm -rf \"/data/My Docs/secret\" | cat", "/data/My Docs/secret"],
+    ["rm -rf \"/data/R&D/my file\"", "/data/R&D/my file"],
+    ["rm -rf \"/data/a;b/c|d\"", "/data/a;b/c|d"],
+    ["ls; rm -rf '/data/R&D/my file' && pwd", "/data/R&D/my file"],
+    ["rm -rf /data/R\\&D/x", "/data/R&D/x"],
   ])("reports the whole path written by `%s`", (cmd, path) => {
     expect(targetPaths(cmd)).toContain(path);
+  });
+
+  it("splits the segments of a compound command the same way as before", () => {
+    const paths = targetPaths("cat \"/etc/a b\" && rm -rf \"/tmp/x y\"; touch /tmp/z");
+    expect(paths).toContain("/tmp/x y");
+    expect(paths).toContain("/tmp/z");
+    expect(paths).not.toContain("/etc/a b");
   });
 
   it("follows a quoted `git -C` directory with a space in it", () => {

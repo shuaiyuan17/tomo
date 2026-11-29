@@ -219,16 +219,19 @@ export function writeTargets(cmd: string, verb: string | null, redirects: string
   // token of `xcodebuild … | sed 's/^/  /'` before it — and `sed`'s lone `/`
   // is an ancestor of every denyPath, so the compound was refused as "`rm`
   // writes to `/`". A verb's targets are the words of its own segment.
-  for (const segment of commandSegments(cmd)) {
+  for (const { segment, source } of segmentSpans(cmd)) {
     const segVerb = writeVerbIn(segment);
     if (!segVerb) continue;
     const tokens = bashTokens(segment);
+    // The whole words come from the text as typed: the segment has its quoted
+    // operators blanked, which would turn a quoted `/data/R&D/x` into two words.
+    const whole = operatorSplitWords(source);
     // A quoted `-C "/dir with space"` is one word; the flat tokens cut it short.
-    const segCwd = [operatorSplitWords(segment), tokens].map((words) => segmentCwd(words, cwd)).find((dir) => dir !== cwd) ?? cwd;
+    const segCwd = [whole, tokens].map((words) => segmentCwd(words, cwd)).find((dir) => dir !== cwd) ?? cwd;
     const bareArePaths = BARE_ARG_IS_PATH.has(segVerb);
     // The program being run is not a place it writes.
     const program = pathQualifiedVerbIndex(tokens);
-    for (const word of [...tokens.filter((_, i) => i !== program), ...wholeWordsBeyond(segment, tokens)]) {
+    for (const word of [...tokens.filter((_, i) => i !== program), ...wordsBeyond(whole, tokens)]) {
       for (const token of pathCandidates(word)) {
         if (CWD_TARGETS.has(token)) {
           // `rm -rf *` names no path; the thing it destroys is the cwd.
@@ -266,10 +269,26 @@ export function writeTargets(cmd: string, verb: string | null, redirects: string
  * Each piece is judged on its own verb and its own words.
  */
 export function commandSegments(cmd: string): string[] {
-  return maskQuotedOperators(cmd)
-    .split(/\|\||&&|[;|\n]/)
-    .map((segment) => segment.trim())
-    .filter((segment) => segment.length > 0);
+  return segmentSpans(cmd).map(({ segment }) => segment);
+}
+
+/**
+ * Each segment twice: as {@link commandSegments} returns it, with the operators
+ * inside quotes blanked, and as the same stretch of the command as typed
+ * (`source`), which is what a quote-aware reading of its words needs.
+ */
+function segmentSpans(cmd: string): Array<{ segment: string; source: string }> {
+  // The mask blanks characters in place, so an index into it is an index into `cmd`.
+  const masked = maskQuotedOperators(cmd);
+  const spans: Array<{ segment: string; source: string }> = [];
+  let from = 0;
+  for (const cut of [...masked.matchAll(/\|\||&&|[;|\n]/g), null]) {
+    const to = cut === null ? masked.length : cut.index;
+    const segment = masked.slice(from, to).trim();
+    if (segment.length > 0) spans.push({ segment, source: cmd.slice(from, to).trim() });
+    if (cut !== null) from = cut.index + cut[0].length;
+  }
+  return spans;
 }
 
 /**
@@ -478,16 +497,16 @@ function operatorSplitWords(text: string): string[] {
 }
 
 /**
- * The quote-aware words the flat `tokens` do not already hold: a path with a
- * quoted or escaped space, which the flat split cut in two.
+ * The quote-aware words (`whole`) the flat `tokens` do not already hold: a path
+ * with a quoted or escaped space or operator, which the flat split cut in two.
  *
  * ADDED to the flat tokens, not swapped for them. The flat split is what sees
  * inside a quoted sub-shell (`sh -c 'rm -rf /x'`) and a quoted `$(…)`; a
  * quote-aware split alone would make each of those one opaque word.
  */
-function wholeWordsBeyond(text: string, tokens: string[]): string[] {
+function wordsBeyond(whole: string[], tokens: string[]): string[] {
   const seen = new Set(tokens);
-  return operatorSplitWords(text).filter((word) => !seen.has(word));
+  return whole.filter((word) => !seen.has(word));
 }
 
 /** Absolute, or home-relative and therefore absolute once the shell expands it
@@ -500,7 +519,7 @@ export function isAbsoluteish(token: string): boolean {
 function allPathCandidates(cmd: string): string[] {
   const out: string[] = [];
   const tokens = bashTokens(cmd);
-  for (const word of [...tokens, ...wholeWordsBeyond(cmd, tokens)]) {
+  for (const word of [...tokens, ...wordsBeyond(operatorSplitWords(cmd), tokens)]) {
     for (const token of pathCandidates(word)) out.push(token);
   }
   return out;

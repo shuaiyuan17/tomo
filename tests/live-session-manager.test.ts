@@ -59,6 +59,8 @@ const { mockState } = vi.hoisted(() => ({
     onInterrupt: null as null | ((err: Error, session: FakeSession) => void),
     /** When set, every closed session's whenClosed() waits on it (the CLI child still exiting). */
     closeGate: null as null | Promise<void>,
+    /** The resume id each built session was given (sdkOptions' second argument). */
+    resumes: [] as unknown[],
     /** When set, reconnectMcpServer() waits on it (a reconnect still running). */
     reconnectGate: null as null | Promise<void>,
   },
@@ -163,6 +165,7 @@ vi.mock("../src/agent/sdk-options.js", () => ({
     onPromptContext?: (c: { memory: string[]; people: string[] }) => void;
   }) => {
     mockState.sessionContexts.push(ctx);
+    mockState.resumes.push(_resume);
     if (mockState.buildContext) ctx.onPromptContext?.(mockState.buildContext(ctx.sessionKey));
     return { model: "test-model" };
   },
@@ -196,7 +199,7 @@ afterAll(async () => {
   const { rmSync } = await import("node:fs");
   rmSync(mockConfig.sdkSessionsDir, { recursive: true, force: true });
 });
-const { LiveSessionManager, PROMPT_VARIANT_SWITCH_WAIT_MS, PROMPT_VARIANT_SWITCH_POLL_MS, IDLE_REAP_SWEEP_MS, IDLE_REAP_CLOSE_WAIT_MS, SDK_CLI_KILL_MS, SHUTDOWN_FLUSH_TIMEOUT_MS, SHUTDOWN_NOT_PROCESSED, PROMPT_RETIRE_BACKGROUND_WAIT_MS, PROMPT_RETIRE_REPORT_WAIT_MS } = await import("../src/agent/live-session-manager.js");
+const { LiveSessionManager, PROMPT_VARIANT_SWITCH_WAIT_MS, PROMPT_VARIANT_SWITCH_POLL_MS, IDLE_REAP_SWEEP_MS, IDLE_REAP_CLOSE_WAIT_MS, SDK_CLI_KILL_MS, SHUTDOWN_FLUSH_TIMEOUT_MS, SHUTDOWN_NOT_PROCESSED, PROMPT_RETIRE_BACKGROUND_WAIT_MS, PROMPT_RETIRE_REPORT_WAIT_MS, QUERY_TIMEOUT_RETIRE_AFTER } = await import("../src/agent/live-session-manager.js");
 const { log } = await import("../src/logger.js");
 const { SdkResultError } = await import("../src/agent/live-session.js");
 const { SharedPromptUnavailableError, SteerDeclinedError } = await import("../src/agent/sdk-result.js");
@@ -249,6 +252,7 @@ beforeEach(() => {
   mockState.onInterrupt = null;
   mockState.closeGate = null;
   mockState.reconnectGate = null;
+  mockState.resumes = [];
   mockConfig.liveSessionIdleTimeoutMs = 60 * 60 * 1000;
 });
 
@@ -1810,18 +1814,79 @@ describe("LiveSessionManager.runWithRetry", () => {
     expect(mockState.instances[0].closed).toBe(false);
   });
 
-  it("retires the SDK session id and rethrows on query timeouts", async () => {
-    const deps = makeDeps();
-    const manager = new LiveSessionManager(deps);
-    mockState.sendImpl = async () => { throw new Error("Query timed out after 10 minutes"); };
+  describe("query timeouts keep the conversation (s58 2026-11-28, s62 2026-11-29)", () => {
+    // A registry with one link per key, so retiring really unlinks it and
+    // the next session really starts without it, as in the store.
+    function linkedDeps() {
+      const links = new Map<string, string>([["task:s1", "sdk-1"]]);
+      const deps = makeDeps({
+        getSdkSessionId: vi.fn((key: string) => links.get(key)),
+        retireSdkSessionId: vi.fn((key: string) => { links.delete(key); }),
+      });
+      return { deps, links };
+    }
+    const timeout = () => { throw new Error("Query timed out after 10 minutes"); };
 
-    await expect(manager.runWithRetry({ key: "telegram:1", prompt: "hi" }))
-      .rejects.toThrow("Query timed out after 10 minutes");
+    it("a timeout closes the live session but keeps the link; the next turn resumes the same conversation", async () => {
+      const { deps, links } = linkedDeps();
+      const manager = new LiveSessionManager(deps);
+      mockState.sendImpl = async () => timeout();
+      await expect(manager.runWithRetry({ key: "task:s1", prompt: "wake" })).rejects.toThrow("Query timed out after 10 minutes");
 
-    expect(deps.retireSdkSessionId).toHaveBeenCalledWith("telegram:1");
-    expect(deps.clearSdkSessionId).not.toHaveBeenCalled();
-    expect(mockState.instances[0].closed).toBe(true);
-    expect(mockState.instances).toHaveLength(1);
+      expect(mockState.instances[0].closed).toBe(true);
+      expect(deps.retireSdkSessionId).not.toHaveBeenCalled();
+      expect(deps.clearSdkSessionId).not.toHaveBeenCalled();
+      // What the sub-session service asks before its next turn (hasSdkSession).
+      expect(links.get("task:s1")).toBe("sdk-1");
+
+      mockState.sendImpl = async () => "back";
+      await expect(manager.runWithRetry({ key: "task:s1", prompt: "a background task reported back" })).resolves.toBe("back");
+      expect(mockState.instances).toHaveLength(2);
+      expect(mockState.resumes).toEqual(["sdk-1", "sdk-1"]);
+    });
+
+    it("a timeout mid tool_use (the transcript ends in an unanswered tool call) still resumes", async () => {
+      // The CLI child is killed with a tool call in flight; resuming such a
+      // transcript is the CLI's to repair (it pairs the dangling tool_use on
+      // load: checked against claude-agent-sdk 0.3.332). Here: the manager
+      // must neither retire it nor resume before that child has exited, or
+      // two children would write one transcript.
+      const { deps } = linkedDeps();
+      const manager = new LiveSessionManager(deps);
+      let exited!: () => void;
+      mockState.closeGate = new Promise<void>((r) => { exited = r; });
+      mockState.sendImpl = async () => timeout();
+      await expect(manager.runWithRetry({ key: "task:s1", prompt: "run the simulator tests" })).rejects.toThrow("Query timed out");
+
+      mockState.sendImpl = async () => "resumed";
+      const next = manager.runWithRetry({ key: "task:s1", prompt: "continue" });
+      await flushMicrotasks(20);
+      expect(mockState.instances).toHaveLength(1);
+      exited();
+      await expect(next).resolves.toBe("resumed");
+      expect(mockState.resumes).toEqual(["sdk-1", "sdk-1"]);
+      expect(deps.retireSdkSessionId).not.toHaveBeenCalled();
+    });
+
+    it(`retires the conversation only after ${QUERY_TIMEOUT_RETIRE_AFTER} timeouts in a row; a completed turn resets the count`, async () => {
+      const { deps, links } = linkedDeps();
+      const manager = new LiveSessionManager(deps);
+      const turn = () => manager.runWithRetry({ key: "task:s1", prompt: "go" });
+
+      mockState.sendImpl = async () => timeout();
+      for (let i = 1; i < QUERY_TIMEOUT_RETIRE_AFTER; i++) await expect(turn()).rejects.toThrow("Query timed out");
+      mockState.sendImpl = async () => "fine";
+      await expect(turn()).resolves.toBe("fine");
+      mockState.sendImpl = async () => timeout();
+      for (let i = 1; i < QUERY_TIMEOUT_RETIRE_AFTER; i++) await expect(turn()).rejects.toThrow("Query timed out");
+      expect(deps.retireSdkSessionId).not.toHaveBeenCalled();
+      expect(links.get("task:s1")).toBe("sdk-1");
+
+      await expect(turn()).rejects.toThrow("Query timed out");
+      expect(deps.retireSdkSessionId).toHaveBeenCalledTimes(1);
+      expect(deps.retireSdkSessionId).toHaveBeenCalledWith("task:s1");
+      expect(links.has("task:s1")).toBe(false);
+    });
   });
 
   it("refuses a turn admitted after stop(), instead of building a session and running it", async () => {

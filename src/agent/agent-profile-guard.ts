@@ -1,8 +1,8 @@
 // Per-agent permission scoping, config `agentProfiles` (moved from permissions.ts).
 import { config, RESERVED_AGENT_TYPE, type AgentProfile } from "../config.js";
 import { log } from "../logger.js";
-import { pathCandidates, bashTokens } from "./permission-paths.js";
-import { writeVerbIn, writeTargets, commandSegments, segmentCwd, HARMLESS_REDIRECT_TARGET, redirectTargets, isAbsoluteish, pathishTokens, withoutProgramPaths, landsIn, landsInWriteRoot } from "./bash-write-targets.js";
+import { pathCandidates } from "./permission-paths.js";
+import { writeVerbIn, writeTargets, segmentSpans, segmentWords, isCutOf, segmentCwd, HARMLESS_REDIRECT_TARGET, redirectTargets, isAbsoluteish, pathishTokens, landsIn, landsInWriteRoot } from "./bash-write-targets.js";
 import { MONITOR_TOOL } from "./private-memory-guard.js";
 
 // ---------------------------------------------------------------------------
@@ -310,12 +310,54 @@ function bashDenial(profile: AgentProfile, cmd: string, cwd: string): string | n
 }
 
 /**
+ * Characters the shell expands: a variable or command substitution, a glob, a
+ * brace list. Looked for in a segment AS TYPED, quoted or not — the word reader
+ * drops a bare backtick, and an expansion glued to a quoted word (`"/a b/"*`)
+ * changes that word after this code has read it.
+ */
+const EXPANDS = /[$`*?[\]{}]/;
+
+/** A segment cut at a backslash-newline: the shell joins its last word to the next line. */
+const CONTINUES = /\\$/;
+
+/**
+ * `pieces` without each one that is only the start of one of `words`, cut at
+ * its first space ({@link isCutOf}). One piece goes per word, so the same
+ * spelling named again on its own stays.
+ *
+ * Only a word that is the path as written stands in for its piece. One the
+ * shell would still change does not, and its piece stays and is judged as
+ * before: a leading `~` is the home directory only when it was not quoted,
+ * which the word no longer shows; and when the segment holds anything the
+ * shell expands or runs on into the next line (`literal` is false, see
+ * {@link EXPANDS} and {@link CONTINUES}), no word of it does.
+ */
+function withoutCuts(pieces: string[], words: string[], literal: boolean): string[] {
+  const out = [...pieces];
+  if (!literal) return out;
+  for (const word of words) {
+    if (word.startsWith("~")) continue;
+    const at = out.findIndex((piece) => isCutOf(piece, word));
+    if (at !== -1) out.splice(at, 1);
+  }
+  return out;
+}
+
+/**
  * Hold a write verb's targets to the writeRoots. ONE TEST, TWO MODES, ONE
  * CLAUSE OF DIFFERENCE.
  *
  * Both modes require every ABSOLUTE path token to land inside a writeRoot;
  * relative tokens are not judged, because the daemon does not know the cwd they
  * resolve against (limit 1 in the header).
+ *
+ * A QUOTED OR ESCAPED PATH WITH A SPACE IN IT IS ONE PATH, and is judged as the
+ * whole word the shell builds. The flat tokens cut it at the space, which left
+ * its start to be judged as if it were the path and the rest, now relative, not
+ * judged at all. The flat tokens are still judged as well — they are what sees
+ * inside a quoted command (`sh -c '…'`) — with one exception: the piece that is
+ * only the start of a whole absolute word names no place of its own, and that
+ * word is judged in its stead.
  *
  * `readonly` adds the clause: at least one absolute token must be PRESENT. That
  * is the whole of the distinction between the two modes, and it is the right
@@ -331,30 +373,34 @@ function writeVerbTargetDenial(
   verb: string,
   cwd: string,
 ): string | null {
-  for (const segment of commandSegments(cmd)) {
-    const segVerb = writeVerbIn(segment);
+  for (const span of segmentSpans(cmd)) {
+    const segVerb = writeVerbIn(span.segment);
     if (!segVerb) continue;
-    const tokens = bashTokens(segment);
-    const segCwd = segmentCwd(tokens, cwd);
+    // The program is not a place (`/bin/rm -rf /tmp/scratch` writes to
+    // `/tmp/scratch`, and `/bin` does not have to be a writeRoot for it):
+    // neither list holds it.
+    const { flat, whole, repoints } = segmentWords(span);
+    const literal = !EXPANDS.test(span.source) && !CONTINUES.test(span.source);
+    const wholePaths = whole.flatMap(pathCandidates).filter(isAbsoluteish);
+    const flatPaths = withoutCuts(flat.flatMap(pathCandidates).filter(isAbsoluteish), wholePaths, literal);
     // `/dev/null` and friends are sinks, not places: `… > /dev/null` in the
     // same segment as `rm -rf /tmp/scratch` must not hold `rm` to `/dev/null`.
-    // Nor is the program a place: `/bin/rm -rf /tmp/scratch` writes to
-    // `/tmp/scratch`, and `/bin` does not have to be a writeRoot for it.
-    const absolute = withoutProgramPaths(segment, tokens)
-      .flatMap(pathCandidates)
-      .filter(isAbsoluteish)
-      .filter((token) => !HARMLESS_REDIRECT_TARGET.test(token));
+    const absolute = [...flatPaths, ...wholePaths].filter((token) => !HARMLESS_REDIRECT_TARGET.test(token));
+    // Where `git -C` / `--work-tree` points, read both ways like the paths.
+    const [wholeCwd, flatCwd] = repoints.map((words) => segmentCwd(words, cwd));
+    const segCwds = [wholeCwd, ...withoutCuts([flatCwd], [wholeCwd], literal)].filter((dir, i, all) => dir !== cwd && all.indexOf(dir) === i);
     // A git segment repointed at an absolute worktree names its place out loud
     // even when its pathspecs are relative — that is what `-C` is for.
-    if (profile.bash === "readonly" && absolute.length === 0 && segCwd === cwd) {
+    if (profile.bash === "readonly" && absolute.length === 0 && segCwds.length === 0) {
       return `\`${segVerb}\` writes, and in "readonly" mode a write has to name an absolute path inside this agent's writeRoots (${profile.writeRoots.join(", ") || "none configured"}).`;
     }
-    const outside = absolute.find((token) => !landsInWriteRoot(token, profile, segCwd));
+    const outside = absolute.find((token) => !landsInWriteRoot(token, profile, cwd));
     if (outside !== undefined) {
       return `\`${segVerb}\` writes and \`${outside}\` is outside this agent's writeRoots.`;
     }
-    if (segCwd !== cwd && !landsInWriteRoot(segCwd, profile, cwd)) {
-      return `\`${segVerb}\` writes under \`${segCwd}\` (git -C / --work-tree), which is outside this agent's writeRoots.`;
+    const outsideCwd = segCwds.find((dir) => !landsInWriteRoot(dir, profile, cwd));
+    if (outsideCwd !== undefined) {
+      return `\`${segVerb}\` writes under \`${outsideCwd}\` (git -C / --work-tree), which is outside this agent's writeRoots.`;
     }
   }
   void verb;

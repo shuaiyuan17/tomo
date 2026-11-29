@@ -2166,3 +2166,126 @@ describe("agentProfileDenial — how a write is spelled does not change where it
     });
   });
 });
+
+describe("agentProfileDenial — a path with a space in it is one path to the writeRoots check", () => {
+  const bash = (cmd: string, profile: Profile) =>
+    agentProfileDenial(profile, "Bash", { command: cmd }, "/ws");
+  const OUTSIDE = "outside this agent's writeRoots";
+  // Inside a writeRoot as far as the space, outside it as a whole: the part
+  // after the space climbs back out of `scratch`.
+  const climbing = `${scratch}/a b/../../elsewhere/x`;
+  // The same shape, staying inside.
+  const staying = `${scratch}/a b/../c/x`;
+  // Backslash-escape a path the way a shell reads it: the backslash itself, then the space.
+  const esc = (p: string) => p.replace(/[\\ ]/g, "\\$&");
+
+  it("refuses a quoted path that as a whole lands outside the writeRoots", () => {
+    for (const profile of [IMPLEMENTER, REVIEWER]) {
+      expect(bash(`rm -rf "${climbing}"`, profile), profile.bash).toContain(OUTSIDE);
+      expect(bash(`rm -rf '${climbing}'`, profile), profile.bash).toContain(OUTSIDE);
+      expect(bash(`cp notes.md "${climbing}"`, profile), profile.bash).toContain(OUTSIDE);
+      expect(bash(`cp notes.md --target-directory="${climbing}"`, profile), profile.bash).toContain(OUTSIDE);
+      expect(bash(`ls && touch "${climbing}" | cat`, profile), profile.bash).toContain(OUTSIDE);
+    }
+  });
+
+  it("refuses the same path spelled with a backslash-escaped space", () => {
+    for (const profile of [IMPLEMENTER, REVIEWER]) {
+      expect(bash(`rm -rf ${esc(climbing)}`, profile), profile.bash).toContain(OUTSIDE);
+      expect(bash(`mkdir -p ${scratch}/a\\ b/../../elsewhere`, profile), profile.bash).toContain(OUTSIDE);
+    }
+  });
+
+  it("names the whole path in the refusal", () => {
+    expect(bash(`rm -rf "${climbing}"`, IMPLEMENTER)).toContain(`\`${climbing}\``);
+  });
+
+  it("allows the same shape when the whole path stays inside a writeRoot", () => {
+    for (const profile of [IMPLEMENTER, REVIEWER]) {
+      expect(bash(`rm -rf "${staying}"`, profile), profile.bash).toBeNull();
+      expect(bash(`rm -rf '${staying}'`, profile), profile.bash).toBeNull();
+      expect(bash(`rm -rf ${esc(staying)}`, profile), profile.bash).toBeNull();
+      expect(bash(`rm -rf "${join(scratch, "my files", "old")}"`, profile), profile.bash).toBeNull();
+      expect(bash(`mkdir -p ${esc(join(scratch, "my files", "new"))}`, profile), profile.bash).toBeNull();
+      expect(bash(`cp notes.md --target-directory="${join(scratch, "my files")}"`, profile), profile.bash).toBeNull();
+    }
+  });
+
+  it("judges a quoted `git -C` directory as a whole too", () => {
+    expect(bash(`git -C "${scratch}/a b/../../elsewhere" commit -m wip`, IMPLEMENTER)).toContain(OUTSIDE);
+    expect(bash(`git -C ${scratch}/a\\ b/../../elsewhere commit -m wip`, IMPLEMENTER)).toContain(OUTSIDE);
+    expect(bash(`git -C "${scratch}/a b/../c" commit -m wip`, IMPLEMENTER)).toBeNull();
+    expect(bash(`git -C "${join(scratch, "my wt")}" commit -m wip`, REVIEWER)).toBeNull();
+  });
+
+  it("still refuses every other path the command names", () => {
+    expect(bash(`rm -rf "${staying}" /etc/hosts`, IMPLEMENTER)).toContain("`/etc/hosts` is outside");
+    expect(bash(`rm -rf /etc/hosts "${staying}"`, IMPLEMENTER)).toContain("`/etc/hosts` is outside");
+    expect(bash(`cp "${staying}" "/etc/my dir/x"`, IMPLEMENTER)).toContain(OUTSIDE);
+    expect(bash("rm -rf \"/etc/my dir/x\"", IMPLEMENTER)).toContain(OUTSIDE);
+  });
+
+  it("still reads the paths inside a quoted command", () => {
+    expect(bash("sh -c 'rm -rf /etc/hosts'", IMPLEMENTER)).toContain("`/etc/hosts` is outside");
+    expect(bash("bash -c \"rm -rf /etc/hosts\"", IMPLEMENTER)).toContain("`/etc/hosts` is outside");
+    expect(bash(`sh -c "rm -rf ${scratch}/old /etc/hosts"`, IMPLEMENTER)).toContain("`/etc/hosts` is outside");
+    expect(bash("echo \"$(rm -rf /etc/hosts)\"", IMPLEMENTER)).toContain("`/etc/hosts` is outside");
+    expect(bash(`sh -c 'rm -rf ${scratch}/old'`, IMPLEMENTER)).toBeNull();
+  });
+
+  describe("a writeRoot whose own name has a space in it", () => {
+    const spacedRoot = join(scratch, "my dir");
+    const spaced: Profile = { ...IMPLEMENTER, writeRoots: [worktree, spacedRoot] };
+    const spacedReadonly: Profile = { ...spaced, bash: "readonly" };
+
+    it("allows a write inside it", () => {
+      for (const profile of [spaced, spacedReadonly]) {
+        expect(bash(`rm -rf "${join(spacedRoot, "old")}"`, profile), profile.bash).toBeNull();
+        expect(bash(`mkdir -p ${esc(join(spacedRoot, "new"))}`, profile), profile.bash).toBeNull();
+        expect(bash(`cp notes.md --target-directory="${spacedRoot}"`, profile), profile.bash).toBeNull();
+        expect(bash(`git -C "${spacedRoot}" commit -m wip`, profile), profile.bash).toBeNull();
+        expect(bash(`/bin/rm -rf "${join(spacedRoot, "old")}"`, profile), profile.bash).toBeNull();
+      }
+    });
+
+    it("refuses its neighbours", () => {
+      expect(bash(`rm -rf "${join(scratch, "my other", "old")}"`, spaced)).toContain(OUTSIDE);
+      expect(bash(`rm -rf "${spacedRoot}/../my other/old"`, spaced)).toContain(OUTSIDE);
+      expect(bash(`rm -rf ${join(scratch, "my")}`, spaced)).toContain(OUTSIDE);
+      expect(bash(`git -C "${join(scratch, "my other")}" commit -m wip`, spaced)).toContain(OUTSIDE);
+    });
+
+    it("keeps judging the piece when the shell would still change the word", () => {
+      // An expansion happens after this reads the word, so the word is not yet
+      // the path; these stay refused, as they were.
+      expect(bash(`rm -rf "${spacedRoot}/$SUB"`, spaced)).toContain(OUTSIDE);
+      expect(bash(`rm -rf "${spacedRoot}/\`cat name\`"`, spaced)).toContain(OUTSIDE);
+      expect(bash(`git -C "${spacedRoot}/$SUB" commit -m wip`, spaced)).toContain(OUTSIDE);
+      // The same for an expansion glued to the quoted word from outside it.
+      expect(bash(`touch "${spacedRoot}/"\`cat name\``, spaced)).toContain(OUTSIDE);
+      expect(bash(`touch "${spacedRoot}/"$(cat name)`, spaced)).toContain(OUTSIDE);
+      expect(bash(`touch "${spacedRoot}/"{a,b}`, spaced)).toContain(OUTSIDE);
+      expect(bash(`touch "${spacedRoot}/"*`, spaced)).toContain(OUTSIDE);
+      expect(bash(`touch ${esc(spacedRoot)}/file?`, spaced)).toContain(OUTSIDE);
+      expect(bash(`touch "${spacedRoot}/"[ab]`, spaced)).toContain(OUTSIDE);
+      // Nor for a word the shell joins to the next line.
+      expect(bash(`touch "${spacedRoot}/"\\\nsub/file`, spaced)).toContain(OUTSIDE);
+      expect(bash(`touch ${esc(spacedRoot)}/\\\nsub/file`, spaced)).toContain(OUTSIDE);
+      expect(bash(`touch "${join(spacedRoot, "a")}" \\\n  "${join(spacedRoot, "b")}"`, spaced)).toContain(OUTSIDE);
+      // Another segment's expansion does not count against this one.
+      expect(bash(`ls *.txt && touch "${join(spacedRoot, "new")}"`, spaced)).toBeNull();
+      // A `~` is the home directory only when unquoted, which the word no longer shows.
+      const homeRoot: Profile = { ...IMPLEMENTER, writeRoots: [join(homedir(), "my dir")] };
+      expect(bash("rm -rf \"~/my dir/old\"", homeRoot)).toContain(OUTSIDE);
+      expect(bash("rm -rf ~/my\\ dir/old", homeRoot)).toContain(OUTSIDE);
+      expect(bash("git -C \"~/my dir\" commit -m wip", homeRoot)).toContain(OUTSIDE);
+      expect(bash(`rm -rf "${join(homedir(), "my dir", "old")}"`, homeRoot)).toBeNull();
+    });
+
+    it("refuses the root's name up to the space when it is named on its own as well", () => {
+      const cut = join(scratch, "my");
+      expect(bash(`rm -rf ${cut} "${join(spacedRoot, "old")}"`, spaced)).toContain(`\`${cut}\` is outside`);
+      expect(bash(`rm -rf "${join(spacedRoot, "old")}" ${cut}`, spaced)).toContain(`\`${cut}\` is outside`);
+    });
+  });
+});

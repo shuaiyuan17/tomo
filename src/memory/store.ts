@@ -113,9 +113,9 @@ const PROVENANCE_LINE_RE = /^[-*]\s+\d{4}-\d{2}-\d{2}\s+\[(?:said|inferred|from:
 /**
  * A core's index line: a link to a file with what it holds, `- [Title](path.md) — what's in it`
  * (or `- [Title](path.md)` alone). It points at facts; it isn't one, so no source is asked of it.
- * Only a link at the very start, to a Markdown file, then nothing or a separator.
+ * Only a link at the very start, to a Markdown file by a relative path (no URL), then nothing or a separator.
  */
-const INDEX_LINE_RE = /^[-*]\s+\[[^\]\n]+\]\(\s*[^()\s]+\.md(?:#[^()\s]*)?\s*\)\s*(?:$|[—–:-]\s*\S)/i;
+const INDEX_LINE_RE = /^[-*]\s+\[[^\]\n]+\]\(\s*(?!\/\/)[^()\s:]+\.md(?:#[^()\s]*)?\s*\)\s*(?:$|[—–:-]\s*\S)/i;
 
 /** The reminder after a write that added fact lines to a core without the source prefix. Reminds, never refuses. */
 export function provenanceReminder(rel: string, missing: number): string {
@@ -126,16 +126,39 @@ export const READ_ONLY_REFUSAL =
   "Memory is read-only here. Put what should be saved in your report; the main conversation decides what to keep.";
 
 /**
- * A core line seen through HTML comments (`<!-- … -->`, possibly over several
- * lines): what is left of it outside the comment, and whether a comment is
- * still open after it. A note to the reader is not a fact; text after the
- * closing `-->` on the same line still is.
+ * A core line seen through HTML comments (`<!-- … -->`, anywhere on the line,
+ * possibly over several lines): the text outside them, and whether a comment
+ * is still open after it. A note to the reader is not a fact; text before an
+ * opening `<!--` or after a closing `-->` still is.
  */
 function outsideComment(t: string, open: boolean): { rest: string; open: boolean } {
-  if (!open && !t.startsWith("<!--")) return { rest: t, open: false };
-  const close = t.indexOf("-->", open ? 0 : 4);
-  if (close < 0) return { rest: "", open: true };
-  return outsideComment(t.slice(close + 3).trim(), false);
+  let rest = "";
+  let i = 0;
+  while (i < t.length) {
+    if (open) {
+      const close = t.indexOf("-->", i);
+      if (close < 0) break;
+      i = close + 3;
+      open = false;
+    } else {
+      const start = t.indexOf("<!--", i);
+      if (start < 0) { rest += t.slice(i); break; }
+      rest += `${t.slice(i, start)} `;
+      i = start + 4;
+      open = true;
+    }
+  }
+  return { rest: rest.trim(), open };
+}
+
+/** Each line of a core as the provenance check reads it: trimmed, without its HTML comments ("" when nothing is left). */
+function factView(text: string): string[] {
+  let open = false;
+  return text.split("\n").map((l) => {
+    const seen = outsideComment(l.trim(), open);
+    open = seen.open;
+    return seen.rest;
+  });
 }
 
 /** Lines and bytes the way the prompt measures a core (trimmed, then split). */
@@ -387,22 +410,18 @@ export class MemoryStore {
     // Each added occurrence by where it is: a subject under `## Don't keep` is a few
     // neutral words, not a fact, so no source is asked of it; the same words
     // added under another heading are a fact like any other.
+    // Compared as the check reads them, so a fact uncovered by removing the comment around it is a fact added.
     const had = new Map<string, number>();
-    for (const l of (before ?? "").split("\n")) if (l.trim()) had.set(l.trim(), (had.get(l.trim()) ?? 0) + 1);
+    for (const t of factView(before ?? "")) if (t) had.set(t, (had.get(t) ?? 0) + 1);
     let inDontKeep = false;
-    let inComment = false;
     let missing = 0;
-    for (const l of after.split("\n")) {
-      const t = l.trim();
+    for (const t of factView(after)) {
       if (!t) continue;
-      const seen = outsideComment(t, inComment);
-      inComment = seen.open;
-      const fact = seen.rest;
+      const heading = /^#{1,6}\s/.test(t);
+      if (heading) inDontKeep = /^##\s+don['’]t keep\s*$/i.test(t);
       const n = had.get(t) ?? 0;
-      if (n > 0) { had.set(t, n - 1); if (/^#{1,6}\s/.test(fact)) inDontKeep = /^##\s+don['’]t keep\s*$/i.test(fact); continue; }
-      if (!fact) continue;
-      if (/^#{1,6}\s/.test(fact)) { inDontKeep = /^##\s+don['’]t keep\s*$/i.test(fact); continue; }
-      if (fact.startsWith("#") || inDontKeep || PROVENANCE_LINE_RE.test(fact) || INDEX_LINE_RE.test(fact)) continue;
+      if (n > 0) { had.set(t, n - 1); continue; }
+      if (heading || t.startsWith("#") || inDontKeep || PROVENANCE_LINE_RE.test(t) || INDEX_LINE_RE.test(t)) continue;
       missing++;
     }
     return missing > 0 ? provenanceReminder(rel, missing) : undefined;

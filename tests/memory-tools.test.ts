@@ -652,6 +652,8 @@ describe("the provenance reminder (§6.1): a fact line added to a core without i
       "- [Bob](people/bob.md) moved to Denver",
       "- Bob lives in [Denver](denver.md)",
       "- [Bob](https://example.com) — moved",
+      "- [Bob](https://example.com/bob.md) — moved to Denver",
+      "- [Bob](//example.com/bob.md) — moved to Denver",
       "<!-- note --> - No calls before 9.",
       "- No calls before 9. <!-- he said so -->",
     ]) {
@@ -661,6 +663,16 @@ describe("the provenance reminder (§6.1): a fact line added to a core without i
     }
     // An unclosed comment covers what follows only until it closes.
     const r = await t.call("memory_append", { path: "MEMORY.md", content: "<!-- open\nstill comment -->\n- after the comment" });
+    expect(r.text).toContain("A new line in MEMORY.md has no source");
+    // A comment opened after text on a line: the text is a fact, the comment's lines aren't.
+    const mid = await t.call("memory_append", { path: "MEMORY.md", content: "- A fact <!--\njust a comment\n## not a heading\n-->\n- Another fact" });
+    expect(mid.text).toContain("2 new lines in MEMORY.md have no source");
+  });
+
+  it("is said for a fact uncovered by removing the comment around it", async () => {
+    put("MEMORY.md", "## Rules\n<!--\n- Bob moved to Denver\n-->\n");
+    const r = await tools(OWNER).call("memory_str_replace", { path: "MEMORY.md", old: "<!--\n- Bob moved to Denver\n-->\n", new: "- Bob moved to Denver\n" });
+    expect(r.error).toBe(false);
     expect(r.text).toContain("A new line in MEMORY.md has no source");
   });
 });

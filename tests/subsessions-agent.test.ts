@@ -92,6 +92,41 @@ describe("sub-sessions through the Agent", () => {
     await agent.stop();
   });
 
+  // No turn cap, through the real wiring (LiveSessionManager builds the
+  // options): neither the owner's DM nor a task gets the SDK's maxTurns, and
+  // no PostToolBatch hook says anything about a turn budget however many tool
+  // rounds run, even with an old config that still sets both keys.
+  it("caps no session's turns and never injects a turn-budget reminder, even with the old keys set", async () => {
+    resetConfig({
+      identities: [{ name: "alex", channels: { telegram: "12345" }, replyPolicy: "last-active" }],
+      subsessions: { ...mockConfig.subsessions, ownerMessages: "direct", enabled: true, maxTurns: 200 },
+      tomoHome: mockConfig.tomoHome,
+      maxTurns: 50,
+    } as never);
+    const channel = new MockChannel("telegram");
+    const agent = new Agent();
+    agent.addChannel(channel);
+    await agent.start();
+    mockSdk.responseFn = () => new Promise(() => {});
+    agent.subsessions!.spawn("dm:alex", { title: "Long", brief: "b" });
+    void channel.simulateMessage(makeMsg({ chatId: "12345", text: "hi" }));
+    await waitFor(() => expect(new Set(mockSdk.optionsBySession.map((o) => o.sessionKey))).toEqual(new Set(["task:s1", "dm:alex"])));
+    type Hook = () => Promise<{ hookSpecificOutput?: { additionalContext?: string } } | undefined>;
+    for (const { sessionKey, options } of mockSdk.optionsBySession) {
+      expect(options, sessionKey).not.toHaveProperty("maxTurns");
+      const batch = ((options.hooks as Record<string, { hooks: Hook[] }[]> | undefined)?.PostToolBatch ?? []).flatMap((e) => e.hooks);
+      const said: string[] = [];
+      for (let round = 0; round < 1000; round++) {
+        for (const hook of batch) {
+          const text = (await hook())?.hookSpecificOutput?.additionalContext;
+          if (text) said.push(text);
+        }
+      }
+      expect(said.filter((t) => /turn budget|turns used/i.test(t)), sessionKey).toEqual([]);
+    }
+    await agent.stop();
+  });
+
   it("follows the owning scope for privacy, failing closed for an unknown task", async () => {
     const { agent } = await boot();
     mockSdk.responseFn = () => new Promise(() => {});

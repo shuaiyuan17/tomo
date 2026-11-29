@@ -27,7 +27,8 @@ describe("force summarizer", () => {
       models: { [resolveModelName("sonnet")!]: { input: 150_000, output: 900, cacheRead: 0, cacheCreated: 0, webSearch: 0, costUsd: 0.42 } },
     }));
     const opts = (calls[0] as { options: Record<string, unknown> }).options;
-    expect(opts).toMatchObject({ tools: [], mcpServers: {}, settingSources: [], maxTurns: 1, persistSession: false });
+    expect(opts).toMatchObject({ tools: [], mcpServers: {}, settingSources: [], persistSession: false });
+    expect(opts).not.toHaveProperty("maxTurns");
     expect(opts.env).toMatchObject({ CLAUDE_CODE_DISABLE_TERMINAL_TITLE: "1", CLAUDE_CODE_MAX_RETRIES: "2" });
   });
 });

@@ -333,10 +333,10 @@ export function sdkOptions(
     ...(sessionContext && isDmSessionKey(sessionContext.sessionKey) && config.web?.enabled ? { perTaskStopAffordance: true } : {}),
     ...(thinking ? { thinking } : {}),
     // NO maxTurns, on any session: left out, the SDK passes no --max-turns
-    // and the CLI does not cap a turn's tool rounds. Runaway turns are bounded
-    // elsewhere (the live-session activity timeout; for a task also the
-    // active-hours cap, the quota gate, and the no-progress / failed-turn
-    // pauses).
+    // and the CLI does not cap a turn's tool rounds. A turn runs until the
+    // model ends it, or goes silent past the live-session timeout; a task
+    // that keeps going is stopped between turns (the active-hours cap, the
+    // quota gate, the no-progress / failed-turn pauses).
     ...buildHooksOption({
       sessionKey: sessionContext?.sessionKey,
       privateMemoryBar,

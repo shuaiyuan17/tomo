@@ -378,3 +378,13 @@ it("pongs do not hold off the startup deadline of a child that never gets ready"
   expect(children[0].pings).toBeGreaterThan(3);
   expect(children[0].killed).toEqual(["SIGKILL"]);
 });
+
+it("any message from the child counts as an answer, not only a pong", async () => {
+  const child = await startRunning();
+  child.answering = false;
+  await advance(16 * BEAT);
+  // Overdue; then the child's next message is an RPC (its pong still behind it).
+  child.emit("message", { type: "rpc", id: 1, input: {} });
+  await advance(5 * BEAT);
+  expect(child.killed).toEqual([]);
+});

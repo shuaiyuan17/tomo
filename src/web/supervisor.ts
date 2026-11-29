@@ -345,12 +345,12 @@ export class WebSupervisor implements WebLifecycle {
       child.on("message", (raw: unknown) => {
         if (!raw || typeof raw !== "object" || this.child !== child) return;
         const value = raw as Record<string, unknown>;
-        if (value.type === "pong") {
-          if (suspected) this.report(`Web UI answered again after ${seconds(silence)} without a heartbeat.`);
-          silence = 0; suspected = false; lastAnswer = this.now(); pongs++;
-          if (ready) overdue = false;
-          return;
-        }
+        // Any message proves the child's event loop runs, not only a pong:
+        // an RPC that a backlog delivers ahead of its pong counts as well.
+        if (suspected) this.report(`Web UI answered again after ${seconds(silence)} without a heartbeat.`);
+        silence = 0; suspected = false; lastAnswer = this.now(); pongs++;
+        if (ready) overdue = false;
+        if (value.type === "pong") return;
         if (value.type === "token_created") { this.report("Web access token created or replaced; use the new access link."); return; }
         if (value.type === "transcript_unreadable") { const line = describeUnreadable(value); if (line) this.report(line, "warn"); return; }
         if (value.type === "ready" && typeof value.port === "number" && validAccessToken(value.accessToken)) {

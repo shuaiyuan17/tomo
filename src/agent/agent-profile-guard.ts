@@ -317,6 +317,9 @@ function bashDenial(profile: AgentProfile, cmd: string, cwd: string): string | n
  */
 const EXPANDS = /[$`*?[\]{}]/;
 
+/** A segment cut at a backslash-newline: the shell joins its last word to the next line. */
+const CONTINUES = /\\$/;
+
 /**
  * `pieces` without each one that is only the start of one of `words`, cut at
  * its first space ({@link isCutOf}). One piece goes per word, so the same
@@ -326,7 +329,8 @@ const EXPANDS = /[$`*?[\]{}]/;
  * shell would still change does not, and its piece stays and is judged as
  * before: a leading `~` is the home directory only when it was not quoted,
  * which the word no longer shows; and when the segment holds anything the
- * shell expands (`literal` is false, see {@link EXPANDS}), no word of it does.
+ * shell expands or runs on into the next line (`literal` is false, see
+ * {@link EXPANDS} and {@link CONTINUES}), no word of it does.
  */
 function withoutCuts(pieces: string[], words: string[], literal: boolean): string[] {
   const out = [...pieces];
@@ -376,7 +380,7 @@ function writeVerbTargetDenial(
     // `/tmp/scratch`, and `/bin` does not have to be a writeRoot for it):
     // neither list holds it.
     const { flat, whole, repoints } = segmentWords(span);
-    const literal = !EXPANDS.test(span.source);
+    const literal = !EXPANDS.test(span.source) && !CONTINUES.test(span.source);
     const wholePaths = whole.flatMap(pathCandidates).filter(isAbsoluteish);
     const flatPaths = withoutCuts(flat.flatMap(pathCandidates).filter(isAbsoluteish), wholePaths, literal);
     // `/dev/null` and friends are sinks, not places: `… > /dev/null` in the

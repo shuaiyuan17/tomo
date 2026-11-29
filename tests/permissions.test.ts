@@ -2267,6 +2267,10 @@ describe("agentProfileDenial — a path with a space in it is one path to the wr
       expect(bash(`touch "${spacedRoot}/"*`, spaced)).toContain(OUTSIDE);
       expect(bash(`touch ${esc(spacedRoot)}/file?`, spaced)).toContain(OUTSIDE);
       expect(bash(`touch "${spacedRoot}/"[ab]`, spaced)).toContain(OUTSIDE);
+      // Nor for a word the shell joins to the next line.
+      expect(bash(`touch "${spacedRoot}/"\\\nsub/file`, spaced)).toContain(OUTSIDE);
+      expect(bash(`touch ${esc(spacedRoot)}/\\\nsub/file`, spaced)).toContain(OUTSIDE);
+      expect(bash(`touch "${join(spacedRoot, "a")}" \\\n  "${join(spacedRoot, "b")}"`, spaced)).toContain(OUTSIDE);
       // Another segment's expansion does not count against this one.
       expect(bash(`ls *.txt && touch "${join(spacedRoot, "new")}"`, spaced)).toBeNull();
       // A `~` is the home directory only when unquoted, which the word no longer shows.

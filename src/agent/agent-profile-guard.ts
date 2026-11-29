@@ -310,20 +310,29 @@ function bashDenial(profile: AgentProfile, cmd: string, cwd: string): string | n
 }
 
 /**
+ * Characters the shell expands: a variable or command substitution, a glob, a
+ * brace list. Looked for in a segment AS TYPED, quoted or not — the word reader
+ * drops a bare backtick, and an expansion glued to a quoted word (`"/a b/"*`)
+ * changes that word after this code has read it.
+ */
+const EXPANDS = /[$`*?[\]{}]/;
+
+/**
  * `pieces` without each one that is only the start of one of `words`, cut at
  * its first space ({@link isCutOf}). One piece goes per word, so the same
  * spelling named again on its own stays.
  *
  * Only a word that is the path as written stands in for its piece. One the
- * shell would still change does not: a `$` or a backtick is expanded after
- * this reads it, and a leading `~` is the home directory only when it was not
- * quoted, which the word no longer shows. For those the piece stays and is
- * judged as before.
+ * shell would still change does not, and its piece stays and is judged as
+ * before: a leading `~` is the home directory only when it was not quoted,
+ * which the word no longer shows; and when the segment holds anything the
+ * shell expands (`literal` is false, see {@link EXPANDS}), no word of it does.
  */
-function withoutCuts(pieces: string[], words: string[]): string[] {
+function withoutCuts(pieces: string[], words: string[], literal: boolean): string[] {
   const out = [...pieces];
+  if (!literal) return out;
   for (const word of words) {
-    if (/[$`]/.test(word) || word.startsWith("~")) continue;
+    if (word.startsWith("~")) continue;
     const at = out.findIndex((piece) => isCutOf(piece, word));
     if (at !== -1) out.splice(at, 1);
   }
@@ -367,14 +376,15 @@ function writeVerbTargetDenial(
     // `/tmp/scratch`, and `/bin` does not have to be a writeRoot for it):
     // neither list holds it.
     const { flat, whole, repoints } = segmentWords(span);
+    const literal = !EXPANDS.test(span.source);
     const wholePaths = whole.flatMap(pathCandidates).filter(isAbsoluteish);
-    const flatPaths = withoutCuts(flat.flatMap(pathCandidates).filter(isAbsoluteish), wholePaths);
+    const flatPaths = withoutCuts(flat.flatMap(pathCandidates).filter(isAbsoluteish), wholePaths, literal);
     // `/dev/null` and friends are sinks, not places: `… > /dev/null` in the
     // same segment as `rm -rf /tmp/scratch` must not hold `rm` to `/dev/null`.
     const absolute = [...flatPaths, ...wholePaths].filter((token) => !HARMLESS_REDIRECT_TARGET.test(token));
     // Where `git -C` / `--work-tree` points, read both ways like the paths.
     const [wholeCwd, flatCwd] = repoints.map((words) => segmentCwd(words, cwd));
-    const segCwds = [wholeCwd, ...withoutCuts([flatCwd], [wholeCwd])].filter((dir, i, all) => dir !== cwd && all.indexOf(dir) === i);
+    const segCwds = [wholeCwd, ...withoutCuts([flatCwd], [wholeCwd], literal)].filter((dir, i, all) => dir !== cwd && all.indexOf(dir) === i);
     // A git segment repointed at an absolute worktree names its place out loud
     // even when its pathspecs are relative — that is what `-C` is for.
     if (profile.bash === "readonly" && absolute.length === 0 && segCwds.length === 0) {

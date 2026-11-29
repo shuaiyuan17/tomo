@@ -2260,6 +2260,15 @@ describe("agentProfileDenial — a path with a space in it is one path to the wr
       expect(bash(`rm -rf "${spacedRoot}/$SUB"`, spaced)).toContain(OUTSIDE);
       expect(bash(`rm -rf "${spacedRoot}/\`cat name\`"`, spaced)).toContain(OUTSIDE);
       expect(bash(`git -C "${spacedRoot}/$SUB" commit -m wip`, spaced)).toContain(OUTSIDE);
+      // The same for an expansion glued to the quoted word from outside it.
+      expect(bash(`touch "${spacedRoot}/"\`cat name\``, spaced)).toContain(OUTSIDE);
+      expect(bash(`touch "${spacedRoot}/"$(cat name)`, spaced)).toContain(OUTSIDE);
+      expect(bash(`touch "${spacedRoot}/"{a,b}`, spaced)).toContain(OUTSIDE);
+      expect(bash(`touch "${spacedRoot}/"*`, spaced)).toContain(OUTSIDE);
+      expect(bash(`touch ${esc(spacedRoot)}/file?`, spaced)).toContain(OUTSIDE);
+      expect(bash(`touch "${spacedRoot}/"[ab]`, spaced)).toContain(OUTSIDE);
+      // Another segment's expansion does not count against this one.
+      expect(bash(`ls *.txt && touch "${join(spacedRoot, "new")}"`, spaced)).toBeNull();
       // A `~` is the home directory only when unquoted, which the word no longer shows.
       const homeRoot: Profile = { ...IMPLEMENTER, writeRoots: [join(homedir(), "my dir")] };
       expect(bash("rm -rf \"~/my dir/old\"", homeRoot)).toContain(OUTSIDE);

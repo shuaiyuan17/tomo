@@ -2176,7 +2176,8 @@ describe("agentProfileDenial — a path with a space in it is one path to the wr
   const climbing = `${scratch}/a b/../../elsewhere/x`;
   // The same shape, staying inside.
   const staying = `${scratch}/a b/../c/x`;
-  const esc = (p: string) => p.replace(/ /g, "\\ ");
+  // Backslash-escape a path the way a shell reads it: the backslash itself, then the space.
+  const esc = (p: string) => p.replace(/[\\ ]/g, "\\$&");
 
   it("refuses a quoted path that as a whole lands outside the writeRoots", () => {
     for (const profile of [IMPLEMENTER, REVIEWER]) {

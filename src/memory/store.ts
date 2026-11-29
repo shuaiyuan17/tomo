@@ -110,6 +110,13 @@ function addsLines(before: string, after: string): boolean {
 /** A core's fact line with its source: `- YYYY-MM-DD [said|inferred|from:<source>] …` (§6.1 of the memory design). */
 const PROVENANCE_LINE_RE = /^[-*]\s+\d{4}-\d{2}-\d{2}\s+\[(?:said|inferred|from:[^\]\s][^\]]*)\]\s+\S/;
 
+/**
+ * A core's index line: a link to a file with what it holds, `- [Title](path.md) — what's in it`
+ * (or `- [Title](path.md)` alone). It points at facts; it isn't one, so no source is asked of it.
+ * Only a link at the very start, to a Markdown file by a relative path (no URL), then nothing or a separator.
+ */
+const INDEX_LINE_RE = /^[-*]\s+\[[^\]\n]+\]\(\s*(?!\/\/)[^()\s:]+\.md(?:#[^()\s]*)?\s*\)\s*(?:$|[—–:-]\s*\S)/i;
+
 /** The reminder after a write that added fact lines to a core without the source prefix. Reminds, never refuses. */
 export function provenanceReminder(rel: string, missing: number): string {
   return `${missing === 1 ? "A new line" : `${missing} new lines`} in ${rel} ${missing === 1 ? "has" : "have"} no source: write each fact as \`- YYYY-MM-DD [said|inferred|from:<source>] <fact>\` (see Provenance).`;
@@ -117,6 +124,44 @@ export function provenanceReminder(rel: string, missing: number): string {
 
 export const READ_ONLY_REFUSAL =
   "Memory is read-only here. Put what should be saved in your report; the main conversation decides what to keep.";
+
+/**
+ * A core line seen through HTML comments (`<!-- … -->`, anywhere on the line,
+ * possibly over several lines): the text outside them, and whether a comment
+ * is still open after it. A note to the reader is not a fact; text before an
+ * opening `<!--` or after a closing `-->` still is.
+ */
+function outsideComment(t: string, open: boolean): { rest: string; open: boolean } {
+  // Markers inside inline code (`` `<!--` ``) are text, not comments: found on a copy with code spans blanked.
+  const scan = t.replace(/(`+)[^`]*?\1/g, (m) => " ".repeat(m.length));
+  let rest = "";
+  let i = 0;
+  while (i < t.length) {
+    if (open) {
+      const close = scan.indexOf("-->", i);
+      if (close < 0) break;
+      i = close + 3;
+      open = false;
+    } else {
+      const start = scan.indexOf("<!--", i);
+      if (start < 0) { rest += t.slice(i); break; }
+      rest += `${t.slice(i, start)} `;
+      i = start + 4;
+      open = true;
+    }
+  }
+  return { rest: rest.replace(/\s+/g, " ").trim(), open };
+}
+
+/** Each line of a core as the provenance check reads it: without its HTML comments, runs of whitespace as one space ("" when nothing is left). */
+function factView(text: string): string[] {
+  let open = false;
+  return text.split("\n").map((l) => {
+    const seen = outsideComment(l.trim(), open);
+    open = seen.open;
+    return seen.rest;
+  });
+}
 
 /** Lines and bytes the way the prompt measures a core (trimmed, then split). */
 function coreSize(text: string): { lines: number; bytes: number } {
@@ -357,8 +402,9 @@ export class MemoryStore {
    * the point. Not on every write, or it would be read past.
    */
   /**
-   * The provenance reminder: a write to a core that added lines (other than
-   * headings) without the `- YYYY-MM-DD [source]` prefix. Topic files are not
+   * The provenance reminder: a write to a core that added lines without the
+   * `- YYYY-MM-DD [source]` prefix. Not asked of headings, index lines
+   * (`- [Title](path.md) — …`) or HTML comments: none of them is a fact. Topic files are not
    * held to it: SOPs and tables don't fit one line per fact.
    */
   private provenanceNote(rel: string, before: string | null, after: string): string | undefined {
@@ -366,17 +412,18 @@ export class MemoryStore {
     // Each added occurrence by where it is: a subject under `## Don't keep` is a few
     // neutral words, not a fact, so no source is asked of it; the same words
     // added under another heading are a fact like any other.
+    // Compared as the check reads them, so a fact uncovered by removing the comment around it is a fact added.
     const had = new Map<string, number>();
-    for (const l of (before ?? "").split("\n")) if (l.trim()) had.set(l.trim(), (had.get(l.trim()) ?? 0) + 1);
+    for (const t of factView(before ?? "")) if (t) had.set(t, (had.get(t) ?? 0) + 1);
     let inDontKeep = false;
     let missing = 0;
-    for (const l of after.split("\n")) {
-      const t = l.trim();
+    for (const t of factView(after)) {
       if (!t) continue;
+      const heading = /^#{1,6}\s/.test(t);
+      if (heading) inDontKeep = /^##\s+don['’]t keep\s*$/i.test(t);
       const n = had.get(t) ?? 0;
-      if (n > 0) { had.set(t, n - 1); if (/^#{1,6}\s/.test(t)) inDontKeep = /^##\s+don['’]t keep\s*$/i.test(t); continue; }
-      if (/^#{1,6}\s/.test(t)) { inDontKeep = /^##\s+don['’]t keep\s*$/i.test(t); continue; }
-      if (t.startsWith("#") || inDontKeep || PROVENANCE_LINE_RE.test(t)) continue;
+      if (n > 0) { had.set(t, n - 1); continue; }
+      if (heading || t.startsWith("#") || inDontKeep || PROVENANCE_LINE_RE.test(t) || INDEX_LINE_RE.test(t)) continue;
       missing++;
     }
     return missing > 0 ? provenanceReminder(rel, missing) : undefined;

@@ -1,10 +1,20 @@
-import { tool } from "@anthropic-ai/claude-agent-sdk";
+import { tool as sdkTool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { LIST_MAX_ENTRIES, MemoryStore, MemoryToolError, type MemoryAccess } from "../memory/store.js";
 
 export const MEMORY_READ_TOOL_NAMES = ["memory_list", "memory_read", "memory_search"] as const;
 export const MEMORY_WRITE_TOOL_NAMES = ["memory_write", "memory_str_replace", "memory_append", "memory_move", "memory_delete"] as const;
 export const MEMORY_TOOL_NAMES = [...MEMORY_READ_TOOL_NAMES, ...MEMORY_WRITE_TOOL_NAMES] as const;
+
+/**
+ * Every memory tool is loaded with the prompt, never deferred behind tool
+ * search: a deferred tool's schema is unseen until it is looked up, and the
+ * model guessed the parameter names (`old_str` for `old`, a missing
+ * `if_version` or `create`) on first use. The eight schemas are about 5.3 KB of JSON, roughly 1.5k tokens
+ * a turn, almost all of it in the cached prefix.
+ */
+const tool: typeof sdkTool = (name, description, schema, handler, extras) =>
+  sdkTool(name, description, schema, handler, { ...extras, alwaysLoad: true });
 
 /**
  * The memory tools, on the `tomo-internal` server: the one way the agent

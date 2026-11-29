@@ -307,3 +307,35 @@ it("still retries early when the load had already dropped by the time the child 
   expect(children).toHaveLength(2);
   expect(supervisor.status().state).toBe("running");
 });
+
+it("a second overdue tick that comes late after a stall does not kill: the answer may be queued behind it", async () => {
+  const child = await startRunning();
+  child.answering = false;
+  await vi.advanceTimersByTimeAsync(16 * BEAT);
+  expect(child.killed).toEqual([]);
+  // Now overdue. The daemon stalls; the child's pong waits behind the late tick.
+  vi.setSystemTime(Date.now() + 40_000);
+  setTimeout(() => child.emit("message", { type: "pong" }), BEAT);
+  await vi.advanceTimersByTimeAsync(BEAT);
+  expect(child.killed).toEqual([]);
+  child.answering = true;
+  await vi.advanceTimersByTimeAsync(5 * BEAT);
+  expect(child.killed).toEqual([]);
+});
+
+it("an overdue mark lapses when rising load moves the limit out again", async () => {
+  configure = (child) => { child.readyAfterMs = null; };
+  const started = make().start();
+  await vi.advanceTimersByTimeAsync(4 * BEAT + 1);
+  // Past 3 s: overdue once, not killed.
+  expect(children[0].killed).toEqual([]);
+  load = 4;
+  await vi.advanceTimersByTimeAsync(BEAT);
+  load = 0.5;
+  // Past the short limit again: this is a first overdue tick, not a second.
+  await vi.advanceTimersByTimeAsync(BEAT);
+  expect(children[0].killed).toEqual([]);
+  children[0].emit("message", { type: "ready", port: 9465, accessToken: token });
+  await started;
+  expect(supervisor.status().state).toBe("running");
+});

@@ -272,9 +272,9 @@ export class WebSupervisor implements WebLifecycle {
        *   then likely queued behind this very callback. At most
        *   MAX_CREDITED_BEATS of such a gap count against the child.
        * - A kill takes two consecutive ticks past the limit with no answer
-       *   in between: the loop turns between them have read whatever was
-       *   queued behind the first, so a waiting pong (or ready) still
-       *   saves the child.
+       *   in between, the second one on time: the loop turns between them
+       *   have read whatever was queued behind the first, so a waiting
+       *   pong (or ready) still saves the child.
        * - Silence first makes the child a suspect (logged); it is killed
        *   only after KILL_AFTER_BEATS, so a child that pauses for seconds
        *   but answers again is left alone.
@@ -282,8 +282,10 @@ export class WebSupervisor implements WebLifecycle {
        *   (load per CPU, capped at MAX_LOAD_FACTOR): under load a live
        *   child is slow, while a really hung one is still reaped.
        * - Wall-clock time past WALL_BOUND_FACTOR times the limit counts as
-       *   past the limit too, so a daemon that keeps stalling cannot put
-       *   off reaping a hung child without end.
+       *   past the limit even on a late tick, so a daemon that keeps
+       *   stalling cannot put off reaping a hung child without end. (A live
+       *   child can only lose to it if one single daemon stall outlasts
+       *   that bound: a minute at rest, more under load.)
        * Startup is judged by "ready" alone: pongs prove a live event loop,
        * not a finished start.
        */
@@ -296,8 +298,13 @@ export class WebSupervisor implements WebLifecycle {
           this.report(`Daemon event loop stalled for ${seconds(elapsed)} (${loadText()}); not counted against the web UI.`);
         }
         if (reaped) return;
-        const reap = (onReap: () => void) => {
-          if (!overdue) { overdue = true; return; }
+        // `past`: over the limit by responsive time; `wallPast`: over the wall-clock bound.
+        const judge = (past: boolean, wallPast: boolean, onReap: () => void) => {
+          if (!past && !wallPast) { overdue = false; return; }
+          // The second overdue tick kills only if it came on time: after a
+          // stall, the answer may be queued behind this very tick. Only the
+          // wall-clock bound overrides that, so endless stalls still reap.
+          if (!overdue || (elapsed > credited && !wallPast)) { overdue = true; return; }
           reaped = true;
           onReap();
           child.kill("SIGKILL");
@@ -307,26 +314,23 @@ export class WebSupervisor implements WebLifecycle {
           // instead of exiting is reaped by the same deadline.
           startupElapsed += credited;
           const limit = startupMs * this.loadFactor();
-          if (startupElapsed > limit || at - launchedAt > limit * WALL_BOUND_FACTOR) {
-            reap(() => {
-              if (finished) return;
-              this.fail("startup timed out");
-              this.report(`Web UI startup timed out after ${seconds(startupElapsed)} (${loadText()}).`, "warn");
-              settle();
-            });
-          }
+          judge(startupElapsed > limit, at - launchedAt > limit * WALL_BOUND_FACTOR, () => {
+            if (finished) return;
+            this.fail("startup timed out");
+            this.report(`Web UI startup timed out after ${seconds(startupElapsed)} (${loadText()}).`, "warn");
+            settle();
+          });
           if (!reaped) send({ type: "ping" });
           return;
         }
         silence += credited;
         const wall = at - lastAnswer;
         const killAfter = heartbeatMs * KILL_AFTER_BEATS * this.loadFactor();
-        if (silence > killAfter || wall > killAfter * WALL_BOUND_FACTOR) {
-          reap(() => {
-            this.fail(`heartbeat missed for ${seconds(silence)} (${loadText()})`);
-            this.report(`Web UI did not answer heartbeats for ${seconds(silence)} (${seconds(wall)} wall clock, ${loadText()}); restarting it.`, "warn");
-          });
-        } else if (!suspected && silence > heartbeatMs * SUSPECT_AFTER_BEATS) {
+        judge(silence > killAfter, wall > killAfter * WALL_BOUND_FACTOR, () => {
+          this.fail(`heartbeat missed for ${seconds(silence)} (${loadText()})`);
+          this.report(`Web UI did not answer heartbeats for ${seconds(silence)} (${seconds(wall)} wall clock, ${loadText()}); restarting it.`, "warn");
+        });
+        if (!reaped && !overdue && !suspected && silence > heartbeatMs * SUSPECT_AFTER_BEATS) {
           suspected = true;
           this.report(`Web UI has not answered heartbeats for ${seconds(silence)} (${loadText()}); allowing up to ${seconds(killAfter)} before restarting it.`, "warn");
         }

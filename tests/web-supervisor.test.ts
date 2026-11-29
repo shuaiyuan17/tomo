@@ -149,7 +149,7 @@ it("hands the child the daemon's HOME, so its homedir() is not the account's", a
 it("times out a hung child, limits restart attempts, and shuts down promptly", async () => {
   const childPath = join(root, "hung.cjs");
   writeFileSync(childPath, "process.on('message', () => {}); setInterval(() => {}, 1000);");
-  supervisor = new WebSupervisor(channel, options(), { childPath, startupMs: 100, heartbeatMs: 50, maxRestarts: 1 });
+  supervisor = new WebSupervisor(channel, options(), { childPath, startupMs: 100, heartbeatMs: 50, maxRestarts: 1, loadPerCpu: () => 0 });
   const started = Date.now(); await supervisor.start();
   expect(Date.now() - started).toBeLessThan(1000);
   await expect.poll(() => supervisor.status(), { timeout: 3_000 }).toMatchObject({ restarts: 1, pid: null, port: null, state: "failed" });
@@ -160,7 +160,7 @@ it("times out a hung child, limits restart attempts, and shuts down promptly", a
 it("reaps a process whose event loop hangs after it reports ready", async () => {
   const childPath = join(root, "blocked.cjs");
   writeFileSync(childPath, "process.on('message', (m) => { if (m.type === 'init') { process.send({type:'ready', port:9465, accessToken:'tomo_web_'+'a'.repeat(64)}); setTimeout(() => { for (;;) {} }, 10); } });");
-  supervisor = new WebSupervisor(channel, options(), { childPath, startupMs: 1000, heartbeatMs: 50, maxRestarts: 0 });
+  supervisor = new WebSupervisor(channel, options(), { childPath, startupMs: 1000, heartbeatMs: 50, maxRestarts: 0, loadPerCpu: () => 0 });
   await supervisor.start();
   expect(supervisor.status().pid).toBeTypeOf("number");
   await expect.poll(() => supervisor.status().pid, { timeout: 2000 }).toBeNull();

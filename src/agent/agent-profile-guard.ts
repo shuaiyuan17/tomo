@@ -2,7 +2,7 @@
 import { config, RESERVED_AGENT_TYPE, type AgentProfile } from "../config.js";
 import { log } from "../logger.js";
 import { pathCandidates, bashTokens } from "./permission-paths.js";
-import { writeVerbIn, writeTargets, commandSegments, segmentCwd, HARMLESS_REDIRECT_TARGET, redirectTargets, isAbsoluteish, pathishTokens, pathQualifiedVerbIndex, landsIn, landsInWriteRoot } from "./bash-write-targets.js";
+import { writeVerbIn, writeTargets, commandSegments, segmentCwd, HARMLESS_REDIRECT_TARGET, redirectTargets, isAbsoluteish, pathishTokens, withoutProgramPaths, landsIn, landsInWriteRoot } from "./bash-write-targets.js";
 import { MONITOR_TOOL } from "./private-memory-guard.js";
 
 // ---------------------------------------------------------------------------
@@ -340,9 +340,7 @@ function writeVerbTargetDenial(
     // same segment as `rm -rf /tmp/scratch` must not hold `rm` to `/dev/null`.
     // Nor is the program a place: `/bin/rm -rf /tmp/scratch` writes to
     // `/tmp/scratch`, and `/bin` does not have to be a writeRoot for it.
-    const program = pathQualifiedVerbIndex(tokens);
-    const absolute = tokens
-      .filter((_, i) => i !== program)
+    const absolute = withoutProgramPaths(segment, tokens)
       .flatMap(pathCandidates)
       .filter(isAbsoluteish)
       .filter((token) => !HARMLESS_REDIRECT_TARGET.test(token));

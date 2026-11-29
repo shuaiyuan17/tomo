@@ -169,18 +169,45 @@ export function pathQualifiedVerbIndex(tokens: string[]): number {
   return word.includes("/") && isWriteCommandName(word.slice(word.lastIndexOf("/") + 1)) ? start + offset : -1;
 }
 
+const basename = (word: string): string => word.slice(word.lastIndexOf("/") + 1);
+
+/** `$(` and a backtick start a command too, so the scan for a command word restarts there. */
+const withSubstitutionsSplit = (cmd: string): string => cmd.replace(/\$\(|`/g, "\n");
+
 /**
  * The command's tokens, with a path-qualified write command reduced to its
- * basename. `$(` and a backtick start a command too, so the scan for the
- * command word restarts there.
+ * basename. The command word is looked for in the flat tokens and, for a
+ * quoted program path with a space in it (`"/opt/my tools/rm" x`), in the
+ * quote-aware words, whose basename is then added.
  */
 function verbTokens(cmd: string): string[] {
-  return commandSegments(cmd.replace(/\$\(|`/g, "\n")).flatMap((segment) => {
+  return segmentSpans(withSubstitutionsSplit(cmd)).flatMap(({ segment, source }) => {
     const tokens = bashTokens(segment);
     const at = pathQualifiedVerbIndex(tokens);
-    if (at !== -1) tokens[at] = tokens[at].slice(tokens[at].lastIndexOf("/") + 1);
-    return tokens;
+    if (at !== -1) {
+      tokens[at] = basename(tokens[at]);
+      return tokens;
+    }
+    const whole = operatorSplitWords(source);
+    const wholeAt = pathQualifiedVerbIndex(whole);
+    return wholeAt === -1 ? tokens : [basename(whole[wholeAt]), ...tokens];
   });
+}
+
+/**
+ * A segment's flat tokens without the path-qualified write commands it runs
+ * (its own, and the one of each `$(…)` or backtick command inside it): a
+ * program's path is not a place the command writes.
+ */
+export function withoutProgramPaths(segment: string, tokens: string[]): string[] {
+  const out = [...tokens];
+  for (const part of commandSegments(withSubstitutionsSplit(segment))) {
+    const partTokens = bashTokens(part);
+    const at = pathQualifiedVerbIndex(partTokens);
+    const drop = at === -1 ? -1 : out.indexOf(partTokens[at]);
+    if (drop !== -1) out.splice(drop, 1);
+  }
+  return out;
 }
 
 /** The first write verb this command names, or null. */
@@ -229,9 +256,7 @@ export function writeTargets(cmd: string, verb: string | null, redirects: string
     // A quoted `-C "/dir with space"` is one word; the flat tokens cut it short.
     const segCwd = [whole, tokens].map((words) => segmentCwd(words, cwd)).find((dir) => dir !== cwd) ?? cwd;
     const bareArePaths = BARE_ARG_IS_PATH.has(segVerb);
-    // The program being run is not a place it writes.
-    const program = pathQualifiedVerbIndex(tokens);
-    for (const word of [...tokens.filter((_, i) => i !== program), ...wordsBeyond(whole, tokens)]) {
+    for (const word of [...withoutProgramPaths(segment, tokens), ...wordsBeyond(whole, tokens)]) {
       for (const token of pathCandidates(word)) {
         if (CWD_TARGETS.has(token)) {
           // `rm -rf *` names no path; the thing it destroys is the cwd.
@@ -309,8 +334,9 @@ export function segmentCwd(tokens: string[], cwd: string): string {
 
 /**
  * The operator of an output redirection, up to where its target starts: `>`,
- * `>>`, `>|`, `2>`, and `>&` (`&>` and `&>>` are a `>` with an `&` in front,
- * which needs no entry of its own).
+ * `>>`, `>|` and `>&`. A file-descriptor number or an `&` in front (`2>`,
+ * `&>`, `&>>`) is not part of the match: it changes nothing about where the
+ * target is, and `>a2>b` is two redirections, not a `2>` to skip.
  *
  * `>&` is two things in the shell. Followed by a number or `-` it duplicates or
  * closes a file descriptor (`2>&1`, `>&2`, `>&-`) and writes no file; followed
@@ -318,7 +344,7 @@ export function segmentCwd(tokens: string[], cwd: string): string {
  * on the target, by {@link looksLikeRedirectTarget}, which a number and `-`
  * both fail.
  */
-const REDIRECT_OPERATOR = /\d?>>?(?:&|\s*\|)?\s*/g;
+const REDIRECT_OPERATOR = />>?(?:&|\s*\|)?\s*/g;
 
 /** Characters that end an unquoted word, besides whitespace. */
 const OPERATOR_CHARS = ";|&()<>";

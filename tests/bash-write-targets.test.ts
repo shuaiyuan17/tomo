@@ -704,6 +704,14 @@ describe("redirectTargets — `>&` to a file", () => {
     expect(redirectTargets(cmd)).toEqual([]);
   });
 
+  it("finds each of several redirections written with no space between them", () => {
+    expect(redirectTargets("echo >/tmp/log2>/sec/x")).toEqual(["/tmp/log2", "/sec/x"]);
+    expect(redirectTargets("echo >&2>/sec/x")).toEqual(["/sec/x"]);
+    expect(redirectTargets("echo >/tmp/a>>/tmp/b2>&1")).toEqual(["/tmp/a", "/tmp/b2"]);
+    expect(redirectTargets("make >&/sec/a2>/sec/b")).toEqual(["/sec/a2", "/sec/b"]);
+    expect(redirectTargets("echo >\"/tmp/my log2\">/sec/x")).toEqual(["/tmp/my log2", "/sec/x"]);
+  });
+
   it("keeps the file next to a duplication", () => {
     expect(redirectTargets("make > /dev/null 2>&1")).toEqual(["/dev/null"]);
     expect(redirectTargets("make 2>&1 > /sec/x")).toEqual(["/sec/x"]);
@@ -929,6 +937,9 @@ describe("writeVerbIn — a command named with a path", () => {
     ["/usr/bin/find . -name stale -delete", "find -delete"],
     ["./node_modules/.bin/npm ci", "npm ci"],
     ["/opt/homebrew/bin/brew install tool", "brew"],
+    ["\"/opt/my tools/rm\" -rf x", "rm"],
+    ["/opt/my\\ tools/rm -rf x", "rm"],
+    ["ls && '/opt/my tools/git' push", "git push"],
   ])("matches `%s` by the command's basename", (cmd, verb) => {
     expect(writeVerbIn(cmd)).toBe(verb);
   });
@@ -966,6 +977,8 @@ describe("writeVerbIn — a command named with a path", () => {
     "./node_modules/.bin/tsc --noEmit",
     "/bin/ls rmdirs/",
     "sudo ls /bin/rm",
+    "cat \"/opt/my tools/rm\"",
+    "\"/opt/my tools/ls\" /tmp/rm",
   ])("does not read a path in argument position as a verb: `%s`", (cmd) => {
     expect(writeVerbIn(cmd)).toBeNull();
   });
@@ -987,6 +1000,17 @@ describe("writeTargets — a command named with a path", () => {
     expect(targetPaths("sudo /bin/rm -rf memory")).toContain("/ws/memory");
     expect(targetPaths("/usr/bin/git clean -fdx")).toContain(CWD);
     expect(targetPaths("/usr/bin/git -C /tmp/wt reset --hard")).toContain("/tmp/wt");
+  });
+
+  it("does not report the program run inside a command substitution either", () => {
+    for (const cmd of ["echo $(/bin/rm /tmp/ok)", "echo `/bin/rm /tmp/ok`", "echo \"$(/bin/rm /tmp/ok)\""]) {
+      expect(targetPaths(cmd), cmd).toContain("/tmp/ok");
+      expect(targetPaths(cmd), cmd).not.toContain("/bin/rm");
+    }
+    const nested = targetPaths("/bin/cp $(/usr/bin/tee /tmp/a) /tmp/b");
+    expect(nested).toEqual(expect.arrayContaining(["/tmp/a", "/tmp/b"]));
+    expect(nested).not.toContain("/bin/cp");
+    expect(nested).not.toContain("/usr/bin/tee");
   });
 
   it("keeps a path in argument position as a target", () => {

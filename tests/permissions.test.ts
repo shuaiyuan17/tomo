@@ -2149,6 +2149,8 @@ describe("agentProfileDenial — how a write is spelled does not change where it
       expect(bash("/bin/rm -rf /etc/hosts", IMPLEMENTER)).toContain("`/etc/hosts` is outside this agent's writeRoots");
       expect(bash(`/bin/rm -rf ${join(scratch, "old")}`, IMPLEMENTER)).toBeNull();
       expect(bash("/bin/rm -rf build/Old", IMPLEMENTER)).toBeNull();
+      expect(bash(`echo $(/bin/rm -rf ${join(scratch, "old")})`, IMPLEMENTER)).toBeNull();
+      expect(bash("echo $(/bin/rm -rf /etc/hosts)", IMPLEMENTER)).toContain("`/etc/hosts` is outside this agent's writeRoots");
       expect(bash(`/bin/mkdir -p ${join(scratch, "new")}`, REVIEWER)).toBeNull();
       // readonly still wants a named destination, exactly as for a bare `rm`.
       expect(bash("/bin/rm -rf x", REVIEWER)).toContain("`rm` writes");

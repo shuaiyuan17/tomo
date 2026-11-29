@@ -10,7 +10,7 @@ import { checkRequest, CsrfTokens, securityHeaders } from "./security.js";
 import { CompressedAssets, IMMUTABLE_CACHE, localizeIndexHtml, pickEncoding } from "./static-assets.js";
 import { WebAccess } from "./access.js";
 import { webConfigSchema } from "./config.js";
-import { credentialSubmitSchema, permissionDecisionSchema, permissionRevokeSchema, cronChangeSchema, HOME_SNAPSHOT_MAX_BYTES, homeSnapshotSchema, MAX_BODY_BYTES, MAX_BUFFER_BYTES, mcpReconnectSchema, messageInputSchema, modelChangeSchema, WebError,
+import { credentialSubmitSchema, permissionDecisionSchema, permissionRevokeSchema, cronChangeSchema, HOME_SNAPSHOT_MAX_BYTES, homeSnapshotSchema, MAX_BODY_BYTES, MAX_BUFFER_BYTES, mcpReconnectSchema, messageInputSchema, modelChangeSchema, rpcTimeoutMs, WebError,
   type EventEnvelope, type Rpc, type TaskAction, type WebCompaction, type WebHome, type WebMcpLive, type WebRequest, type WebSync, type WebTaskAccess, type WebUsage, SUBSESSION_ID, subsessionDoneSchema, subsessionMessageSchema } from "./protocol.js";
 import { homeSceneSchema } from "../home/scene.js";
 import { decodeSnapshotPng } from "../home/snapshot.js";
@@ -37,7 +37,8 @@ export interface HttpDependencies {
   now?: () => number;
   data: WebData;
   assetsDir: string;
-  rpc(value: Rpc): Promise<unknown>;
+  /** One RPC to the daemon; `timeoutMs`: its deadline (default rpcTimeoutMs(method)). */
+  rpc(value: Rpc, timeoutMs?: number): Promise<unknown>;
   subscribe(fn: (event: EventEnvelope) => void): () => void;
   /** The shared desktop capture loop; absent where the screen cannot be captured. */
   screen?: ScreenLoop;
@@ -50,6 +51,13 @@ export interface HttpDependencies {
 
 /** Idle socket timeout; every RPC deadline (e.g. USAGE_RPC_TIMEOUT_MS) stays under it. */
 export const SOCKET_TIMEOUT_MS = 30_000;
+/**
+ * What all the RPCs of one HTTP request may wait together (an epoch check
+ * then the write, say): under the socket timeout, so waiting on a stalled
+ * daemon ends in 503 daemon_timeout rather than a connection dropped
+ * mid-request. It bounds the RPC waits only, not local work around them.
+ */
+export const REQUEST_RPC_BUDGET_MS = SOCKET_TIMEOUT_MS - 4_000;
 
 const SUBSESSION_PATH = new RegExp(`^/api/v1/subsessions/(${SUBSESSION_ID.source.slice(1, -1)})$`);
 const SUBSESSION_MESSAGE_PATH = new RegExp(`^/api/v1/subsessions/(${SUBSESSION_ID.source.slice(1, -1)})/messages$`);
@@ -86,6 +94,12 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
   server.on("clientError", (_err, socket) => socket.destroy());
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const started = performance.now();
+    const rpc = (input: Rpc): Promise<unknown> => {
+      const left = REQUEST_RPC_BUDGET_MS - (performance.now() - started);
+      if (left <= 0) return Promise.reject(new WebError(503, "daemon_timeout"));
+      return deps.rpc(input, Math.min(rpcTimeoutMs(input.method), left));
+    };
     const api = req.url?.startsWith("/api/") ?? false;
     // An <img> cannot send our x-tomo-request header, so the media endpoint
     // (GET, read-only, cookie-authenticated like every API) instead requires
@@ -103,11 +117,11 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
     const bootstrap = url.pathname === "/api/v1/bootstrap" && req.method === "GET";
     const session = api ? (bootstrap ? access.bootstrap(req, res, url, origin) : access.require(req, origin)) : undefined;
     if (url.pathname === "/api/v1/events" && req.method === "GET") {
-      await events(url, req, res, origin);
+      await events(url, req, res, origin, rpc);
       return;
     }
     if (url.pathname === "/api/v1/screen" && req.method === "GET") {
-      await screen(url, req, res, origin);
+      await screen(url, req, res, origin, rpc);
       return;
     }
     if (active >= 8) throw new WebError(429, "request_limit");
@@ -138,7 +152,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         if (url.pathname === "/api/v1/mcp") {
           const saved = await required(deps.data.config).mcp();
           // Live health is whatever the SDK reports; unreachable is "unknown", never healthy.
-          const live = await deps.rpc({ method: "mcp-status" }).then((value) => ({ available: true, ...value as WebMcpLive }),
+          const live = await rpc({ method: "mcp-status" }).then((value) => ({ available: true, ...value as WebMcpLive }),
             () => ({ available: false, sessions: [], oauth: [] }));
           json(res, 200, { ...saved, live });
           return;
@@ -146,14 +160,14 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         const context = /^\/api\/v1\/sessions\/([A-Za-z0-9_-]{43})\/context$/.exec(url.pathname);
         if (context) {
           const value = await deps.data.context(context[1]);
-          const recentCompactions = await deps.rpc({ method: "context-events", sessionId: context[1] }).catch(() => []) as WebCompaction[];
+          const recentCompactions = await rpc({ method: "context-events", sessionId: context[1] }).catch(() => []) as WebCompaction[];
           json(res, 200, { ...value, recentCompactions });
           return;
         }
         if (url.pathname === "/api/v1/bootstrap") {
           const csrfToken = csrf.bootstrap(session!);
           const { sessions, ownerId, setupRequired } = deps.data.catalog();
-          const { snapshot } = await deps.rpc({ method: "snapshot" }) as WebSync;
+          const { snapshot } = await rpc({ method: "snapshot" }) as WebSync;
           json(res, 200, { sessions, ownerId, setupRequired, ...snapshot, csrfToken, capabilities: { screen: !!deps.screen, uploads: !!deps.uploadsDir && uploadKinds.images, files: !!deps.uploadsDir && uploadKinds.files }, agentName: deps.data.agentName(), locale: deps.data.locale() });
           return;
         }
@@ -182,7 +196,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         }
         if (url.pathname === "/api/v1/usage") {
           // Cached for 30 minutes in the daemon; refresh=1 forces a read, at most every 30 s.
-          try { json(res, 200, await deps.rpc({ method: "usage", refresh: url.searchParams.get("refresh") === "1" })); }
+          try { json(res, 200, await rpc({ method: "usage", refresh: url.searchParams.get("refresh") === "1" })); }
           catch (error) {
             // The daemon did not answer in time: a named state, not a dropped request.
             if (!(error instanceof WebError) || error.code !== "daemon_timeout") throw error;
@@ -195,13 +209,13 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
           // The model of a conversation the catalog shows, from the daemon (which holds the overrides).
           const sessionId = url.searchParams.get("session") ?? "";
           if (!/^[A-Za-z0-9_-]{43}$/.test(sessionId)) throw new WebError(400, "invalid_session");
-          json(res, 200, await deps.rpc({ method: "model", sessionId }));
+          json(res, 200, await rpc({ method: "model", sessionId }));
           return;
         }
         const task = /^\/api\/v1\/sessions\/([A-Za-z0-9_-]{43})\/tasks\/([A-Za-z0-9_-]{1,64})\/(transcript|output|command|brief)$/.exec(url.pathname);
         if (task) {
           const [, sessionId, taskId, what] = task;
-          const access = await deps.rpc({ method: "task", sessionId, taskId, output: what === "output", command: what === "command" }) as WebTaskAccess;
+          const access = await rpc({ method: "task", sessionId, taskId, output: what === "output", command: what === "command" }) as WebTaskAccess;
           if (what === "output") { json(res, 200, access.output); return; }
           if (what === "command") { json(res, 200, access.command); return; }
           if (what === "brief") { json(res, 200, await deps.data.subagentBrief(access.sessionKey, taskId)); return; }
@@ -248,14 +262,14 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         }
         if (url.pathname === "/api/v1/home") {
           // Validated by the daemon; checked again here before it is served.
-          const home = await deps.rpc({ method: "home" }) as WebHome;
+          const home = await rpc({ method: "home" }) as WebHome;
           if (!home || !homeSceneSchema.safeParse(home.scene).success || typeof home.revision !== "string") throw new WebError(503, "home_unavailable");
           json(res, 200, home);
           return;
         }
-        if (url.pathname === "/api/v1/subsessions") { json(res, 200, await deps.rpc({ method: "subsessions" })); return; }
+        if (url.pathname === "/api/v1/subsessions") { json(res, 200, await rpc({ method: "subsessions" })); return; }
         const subsession = SUBSESSION_PATH.exec(url.pathname);
-        if (subsession) { json(res, 200, await deps.rpc({ method: "subsession", id: subsession[1] })); return; }
+        if (subsession) { json(res, 200, await rpc({ method: "subsession", id: subsession[1] })); return; }
         const homeAsset = /^\/api\/v1\/home\/assets\/([^/]+)$/.exec(url.pathname);
         if (homeAsset) {
           const file = deps.data.homeAsset(homeAsset[1]);
@@ -266,7 +280,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         }
         const request = /^\/api\/v1\/messages\/([a-f0-9-]{36})$/.exec(url.pathname);
         if (request) {
-          const value = await deps.rpc({ method: "request", requestId: request[1] }) as WebRequest;
+          const value = await rpc({ method: "request", requestId: request[1] }) as WebRequest;
           json(res, 200, value);
           return;
         }
@@ -275,7 +289,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         // CSRF and JSON; plus the daemon epoch the page was loaded under.
         csrf.verify(req, session!);
         const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || epoch !== await deps.rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
+        if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
         const parsed = cronChangeSchema.safeParse(await body(req));
         if (!parsed.success || (req.method === "PATCH") !== (parsed.data.enabled !== undefined)) throw new WebError(400, "invalid_cron_change");
         json(res, 200, await deps.data.cron.change(url.pathname.split("/").at(-1)!, parsed.data.revision, parsed.data.enabled));
@@ -286,13 +300,13 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         // the owner's own conversation (groups are read-only in the browser).
         csrf.verify(req, session!);
         const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || epoch !== await deps.rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
+        if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
         const parsed = modelChangeSchema.safeParse(await body(req));
         if (!parsed.success) throw new WebError(400, "invalid_model_change");
         const { ownerId } = deps.data.catalog();
         if (!ownerId) throw new WebError(409, "owner_setup_required");
         if (parsed.data.sessionId !== ownerId) throw new WebError(403, "owner_dm_only");
-        json(res, 200, await deps.rpc({ method: "model-switch", epoch, sessionId: parsed.data.sessionId, model: parsed.data.model, from: parsed.data.from }));
+        json(res, 200, await rpc({ method: "model-switch", epoch, sessionId: parsed.data.sessionId, model: parsed.data.model, from: parsed.data.from }));
         return;
       } else if (req.method === "POST" && url.pathname === "/api/v1/mcp/reconnect") {
         // Reconnect one MCP server on the owner conversation's live session.
@@ -300,12 +314,12 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         // JSON, the current daemon epoch, a configured owner.
         csrf.verify(req, session!);
         const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || epoch !== await deps.rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
+        if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
         const { ownerId } = deps.data.catalog();
         if (!ownerId) throw new WebError(409, "owner_setup_required");
         const parsed = mcpReconnectSchema.safeParse(await body(req));
         if (!parsed.success) throw new WebError(400, "invalid_mcp_reconnect");
-        json(res, 200, await deps.rpc({ method: "mcp-reconnect", epoch, server: parsed.data.server }));
+        json(res, 200, await rpc({ method: "mcp-reconnect", epoch, server: parsed.data.server }));
         return;
       } else if (req.method === "POST" && url.pathname === "/api/v1/home/snapshot") {
         // A picture of the room for Tomo: exact Origin, cookie, CSRF, the
@@ -313,11 +327,11 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         // route alone is allowed more than MAX_BODY_BYTES), a real PNG.
         csrf.verify(req, session!);
         const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || epoch !== await deps.rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
+        if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
         const parsed = homeSnapshotSchema.safeParse(await body(req, HOME_SNAPSHOT_BODY_BYTES));
         if (!parsed.success) throw new WebError(400, "invalid_snapshot");
         decodeSnapshotPng(parsed.data.png);
-        json(res, 200, await deps.rpc({ method: "home-snapshot", epoch, snapshot: parsed.data }));
+        json(res, 200, await rpc({ method: "home-snapshot", epoch, snapshot: parsed.data }));
         return;
       } else if (req.method === "POST" && CREDENTIAL_PATH.test(url.pathname)) {
         // The credential card's answer. Its own route, NOT /messages: that one
@@ -327,37 +341,37 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         // refusal is a fixed code, and the value is not logged.
         csrf.verify(req, session!);
         const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || epoch !== await deps.rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
+        if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
         const { ownerId } = deps.data.catalog();
         if (!ownerId) throw new WebError(409, "owner_setup_required");
         const parsed = credentialSubmitSchema.safeParse(await body(req));
         if (!parsed.success) throw new WebError(400, "invalid_credential");
         const id = CREDENTIAL_PATH.exec(url.pathname)![1];
-        json(res, 200, await deps.rpc({ method: "credential-submit", epoch, id, input: parsed.data }));
+        json(res, 200, await rpc({ method: "credential-submit", epoch, id, input: parsed.data }));
         return;
       } else if (req.method === "POST" && url.pathname === "/api/v1/permissions/revoke") {
         // Take back a group's Always allow: the owner only, same gate as the card.
         csrf.verify(req, session!);
         const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || epoch !== await deps.rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
+        if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
         const { ownerId } = deps.data.catalog();
         if (!ownerId) throw new WebError(409, "owner_setup_required");
         const parsed = permissionRevokeSchema.safeParse(await body(req));
         if (!parsed.success) throw new WebError(400, "invalid_revoke");
-        json(res, 200, await deps.rpc({ method: "permission-revoke", epoch, grantId: parsed.data.grantId }));
+        json(res, 200, await rpc({ method: "permission-revoke", epoch, grantId: parsed.data.grantId }));
         return;
       } else if (req.method === "POST" && PERMISSION_PATH.test(url.pathname)) {
         // The permission card's answer: the credential route's gate (Origin,
         // cookie, CSRF, epoch, owner), its own route so nothing is journaled.
         csrf.verify(req, session!);
         const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || epoch !== await deps.rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
+        if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
         const { ownerId } = deps.data.catalog();
         if (!ownerId) throw new WebError(409, "owner_setup_required");
         const parsed = permissionDecisionSchema.safeParse(await body(req));
         if (!parsed.success) throw new WebError(400, "invalid_decision");
         const id = PERMISSION_PATH.exec(url.pathname)![1];
-        json(res, 200, await deps.rpc({ method: "permission-decide", epoch, id, decision: parsed.data.decision }));
+        json(res, 200, await rpc({ method: "permission-decide", epoch, id, decision: parsed.data.decision }));
         return;
       } else if (req.method === "POST" && url.pathname === "/api/v1/compact-request") {
         // Same gate as sending a message: CSRF, the owner, the daemon epoch.
@@ -367,7 +381,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         if (!ownerId) throw new WebError(409, "owner_setup_required");
         const epoch = req.headers["x-tomo-epoch"];
         if (typeof epoch !== "string" || !/^[a-f0-9-]{36}$/.test(epoch)) throw new WebError(409, "epoch_required");
-        json(res, 202, await deps.rpc({ method: "compact", epoch }));
+        json(res, 202, await rpc({ method: "compact", epoch }));
         return;
       } else if (req.method === "POST" && url.pathname === "/api/v1/stop") {
         // Stops the owner conversation's running turn. Same gate as a message.
@@ -377,7 +391,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         if (!ownerId) throw new WebError(409, "owner_setup_required");
         const epoch = req.headers["x-tomo-epoch"];
         if (typeof epoch !== "string" || !/^[a-f0-9-]{36}$/.test(epoch)) throw new WebError(409, "epoch_required");
-        json(res, 200, await deps.rpc({ method: "stop", epoch }));
+        json(res, 200, await rpc({ method: "stop", epoch }));
         return;
       } else if (req.method === "POST" && TASK_ACTION_PATH.test(url.pathname)) {
         // Stop one running task of the owner conversation, or move it to the background. Same gate as a message.
@@ -389,7 +403,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         if (sessionId !== ownerId) throw new WebError(403, "owner_dm_only");
         const epoch = req.headers["x-tomo-epoch"];
         if (typeof epoch !== "string" || !/^[a-f0-9-]{36}$/.test(epoch)) throw new WebError(409, "epoch_required");
-        json(res, 200, await deps.rpc({ method: "task-action", epoch, sessionId, taskId, action: action as TaskAction }));
+        json(res, 200, await rpc({ method: "task-action", epoch, sessionId, taskId, action: action as TaskAction }));
         return;
       } else if (req.method === "POST" && SUBSESSION_MESSAGE_PATH.test(url.pathname)) {
         // The owner writes to one of their sub-sessions. Same gate as a message
@@ -403,7 +417,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         const epoch = req.headers["x-tomo-epoch"];
         if (typeof epoch !== "string" || !/^[a-f0-9-]{36}$/.test(epoch)) throw new WebError(409, "epoch_required");
         const id = SUBSESSION_MESSAGE_PATH.exec(url.pathname)![1];
-        json(res, 200, await deps.rpc({ method: "subsession-message", epoch, id, input: parsed.data }));
+        json(res, 200, await rpc({ method: "subsession-message", epoch, id, input: parsed.data }));
         return;
       } else if (req.method === "POST" && SUBSESSION_DONE_PATH.test(url.pathname)) {
         // The owner's Done on a task that needs them: the same gate as writing to it.
@@ -415,7 +429,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         const epoch = req.headers["x-tomo-epoch"];
         if (typeof epoch !== "string" || !/^[a-f0-9-]{36}$/.test(epoch)) throw new WebError(409, "epoch_required");
         const id = SUBSESSION_DONE_PATH.exec(url.pathname)![1];
-        json(res, 200, await deps.rpc({ method: "subsession-done", epoch, id, input: parsed.data }));
+        json(res, 200, await rpc({ method: "subsession-done", epoch, id, input: parsed.data }));
         return;
       } else if (req.method === "POST" && url.pathname === "/api/v1/uploads") {
         // An image or file for the owner's next message: the same gate as
@@ -427,7 +441,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         if (!ownerId) throw new WebError(409, "owner_setup_required");
         if (url.searchParams.get("targetId") !== ownerId) throw new WebError(403, "owner_dm_only");
         const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || epoch !== await deps.rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
+        if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
         if (!uploadKinds.images && !uploadKinds.files) throw new WebError(409, "uploads_disabled");
         const bytes = await rawBody(req, uploadKinds.files ? Math.max(MAX_UPLOAD_BYTES, MAX_UPLOAD_FILE_BYTES) : MAX_UPLOAD_BYTES);
         try { json(res, 201, stageUpload(required(deps.uploadsDir), uploadKinds.images ? await convertUpload(bytes) : bytes, Date.now(), uploadKinds.files, uploadKinds.images)); }
@@ -451,7 +465,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         if (parsed.data.targetId !== undefined && parsed.data.targetId !== ownerId) throw new WebError(403, "owner_dm_only");
         const epoch = req.headers["x-tomo-epoch"];
         if (typeof epoch !== "string" || !/^[a-f0-9-]{36}$/.test(epoch)) throw new WebError(409, "epoch_required");
-        json(res, 202, await deps.rpc({ method: "message", input: parsed.data, epoch }));
+        json(res, 202, await rpc({ method: "message", input: parsed.data, epoch }));
         return;
       } else if (req.method === "POST" && /^\/api\/v1\/messages\/[a-f0-9-]{36}\/dismiss$/.test(url.pathname)) {
         csrf.verify(req, session!);
@@ -459,14 +473,14 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         if (typeof epoch !== "string" || !/^[a-f0-9-]{36}$/.test(epoch)) throw new WebError(409, "epoch_required");
         await body(req); // Content is unused; read so the connection stays clean.
         const requestId = url.pathname.split("/")[4];
-        json(res, 200, await deps.rpc({ method: "dismiss", requestId, epoch }));
+        json(res, 200, await rpc({ method: "dismiss", requestId, epoch }));
         return;
       }
       throw new WebError(404, "not_found");
     } finally { active--; if (inspection) inspecting = false; }
   }
 
-  async function events(url: URL, req: IncomingMessage, res: ServerResponse, origin: string): Promise<void> {
+  async function events(url: URL, req: IncomingMessage, res: ServerResponse, origin: string, rpc: (input: Rpc) => Promise<unknown>): Promise<void> {
     if (streams.size >= 16) throw new WebError(429, "stream_limit");
     const cursor = url.searchParams.get("cursor") ?? undefined;
     if (cursor && cursor.length > 128) throw new WebError(400, "invalid_cursor");
@@ -490,10 +504,16 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         pending.push(event);
       } else write("update", event.event, event.id);
     });
-    const cleanup = () => { unsubscribe(); streams.delete(res); clearInterval(heartbeat); };
+    // The slot stays taken while the snapshot RPC is pending, even for a
+    // client that has gone: a client reconnecting over and over during a
+    // daemon stall must not pile up RPCs past the stream limit.
+    let waiting = true;
+    const cleanup = () => { unsubscribe(); if (!waiting) streams.delete(res); clearInterval(heartbeat); };
     res.once("close", cleanup);
     try {
-      const sync = await deps.rpc({ method: "snapshot", cursor }) as WebSync;
+      let sync: WebSync;
+      try { sync = await rpc({ method: "snapshot", cursor }) as WebSync; }
+      finally { waiting = false; if (res.destroyed) streams.delete(res); }
       if (res.destroyed) return;
       req.socket.setTimeout(0);
       res.writeHead(200, { "content-type": "text/event-stream", "x-accel-buffering": "no" });
@@ -527,17 +547,23 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
    * that has not drained the previous one, so a slow browser never queues
    * pictures. Nothing here accepts input.
    */
-  async function screen(url: URL, req: IncomingMessage, res: ServerResponse, origin: string): Promise<void> {
+  async function screen(url: URL, req: IncomingMessage, res: ServerResponse, origin: string, rpc: (input: Rpc) => Promise<unknown>): Promise<void> {
     const loop = deps.screen;
     if (!loop) throw new WebError(503, "screen_unavailable");
     const rate = Number(url.searchParams.get("fps") ?? "1") as ScreenRate;
     if (!SCREEN_RATES.includes(rate)) throw new WebError(400, "invalid_rate");
     const epoch = url.searchParams.get("epoch");
-    const { snapshot } = await deps.rpc({ method: "snapshot" }) as WebSync;
-    if (!epoch || epoch !== snapshot.epoch) throw new WebError(409, "epoch_changed");
+    // The slot is taken before the snapshot RPC and held until it settles,
+    // as /events does, even if the client goes: requests waiting on a stalled
+    // daemon must not pile up past the stream limit and use up the web
+    // process's RPC slots (8 + 16 + 4 stays under its 32).
     if (screenStreams.size >= 4) throw new WebError(429, "stream_limit");
-    if (res.destroyed) return;
     screenStreams.add(res);
+    try {
+      const { snapshot } = await rpc({ method: "snapshot" }) as WebSync;
+      if (!epoch || epoch !== snapshot.epoch) throw new WebError(409, "epoch_changed");
+    } catch (error) { screenStreams.delete(res); throw error; }
+    if (res.destroyed) { screenStreams.delete(res); return; }
     req.socket.setTimeout(0);
     res.writeHead(200, { "content-type": "text/event-stream", "x-accel-buffering": "no", "cache-control": "no-store" });
     res.flushHeaders();

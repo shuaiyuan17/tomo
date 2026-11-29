@@ -2,11 +2,13 @@ import { WebData, type WebDataOptions } from "./data.js";
 import { sweepUploads, uploadsDir } from "./uploads.js";
 import { startWebHttp } from "./http.js";
 import { macScreenSource, ScreenLoop } from "./screen.js";
-import { MCP_RECONNECT_RPC_TIMEOUT_MS, USAGE_RPC_TIMEOUT_MS, WebError, type EventEnvelope, type Rpc } from "./protocol.js";
+import { rpcTimeoutMs, WebError, type EventEnvelope, type Rpc } from "./protocol.js";
 import { loadWebToken, writeWebAccessLinks } from "./token-store.js";
 import { setUnreadableReporter } from "./sdk-transcript.js";
 
-interface Init { type: "init"; options: WebDataOptions & { port: number; assetsDir: string; tomoHome: string; externalOrigin?: string; uploadsEnabled?: boolean; fileUploadsEnabled?: boolean } }
+interface Init { type: "init"; options: WebDataOptions & { port: number; assetsDir: string; tomoHome: string; externalOrigin?: string; uploadsEnabled?: boolean; fileUploadsEnabled?: boolean;
+  /** Test seam: caps every RPC deadline (a real-process stall test cannot wait 20 s). */
+  rpcTimeoutMs?: number } }
 type Message = Init | { type: "ping" } | { type: "event"; value: EventEnvelope }
   | { type: "result"; id: number; value?: unknown; error?: { status: number; code: string } };
 const pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }>();
@@ -65,13 +67,15 @@ process.on("message", (value: Message) => {
     ...(process.platform === "darwin" ? { screen: new ScreenLoop(macScreenSource()) } : {}),
     assetsDir: value.options.assetsDir,
     subscribe(fn) { subscribers.add(fn); return () => { subscribers.delete(fn); }; },
-    rpc(input: Rpc) {
+    rpc(input: Rpc, timeoutMs = rpcTimeoutMs(input.method)) {
       if (pending.size >= 32) return Promise.reject(new WebError(429, "rpc_limit"));
       return new Promise((resolve, reject) => {
         const id = ++sequence;
-        // Usage may wait on the claude.ai endpoint; the daemon answers it within
-        // its own deadline, and this stays under the HTTP socket timeout.
-        const timer = setTimeout(() => { pending.delete(id); reject(new WebError(503, "daemon_timeout")); }, input.method === "usage" ? USAGE_RPC_TIMEOUT_MS : input.method === "mcp-reconnect" ? MCP_RECONNECT_RPC_TIMEOUT_MS : 5_000);
+        // A daemon that does not answer in time is busy or stuck: 503
+        // daemon_timeout. The request may still run there once it catches up
+        // (its late result is dropped above); http.ts keeps every deadline
+        // under the socket timeout.
+        const timer = setTimeout(() => { pending.delete(id); reject(new WebError(503, "daemon_timeout")); }, Math.min(timeoutMs, value.options.rpcTimeoutMs ?? Infinity));
         pending.set(id, { resolve, reject, timer });
         try { send({ type: "rpc", id, input }); }
         catch (err) { clearTimeout(timer); pending.delete(id); reject(err); }

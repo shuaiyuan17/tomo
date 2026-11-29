@@ -790,6 +790,18 @@ export const rpcSchema = z.discriminatedUnion("method", [
   z.object({ method: z.literal("permission-revoke"), epoch: z.uuid(), grantId: permissionRevokeSchema.shape.grantId }).strict(),
 ]);
 export type Rpc = z.infer<typeof rpcSchema>;
+/**
+ * Default deadline of a web → daemon RPC. Long enough to ride out a daemon
+ * event-loop stall of 10–20 s (a build or a simulator hogging the machine)
+ * instead of failing the request; under the HTTP socket timeout (30 s). An RPC
+ * the web process gave up on is still answered by the daemon when it catches
+ * up (a late `message` is still admitted: query it by its requestId).
+ */
+export const RPC_TIMEOUT_MS = 20_000;
+/** The deadline of one RPC method: a few wait on something slower than the daemon itself. */
+export function rpcTimeoutMs(method: Rpc["method"]): number {
+  return method === "usage" ? USAGE_RPC_TIMEOUT_MS : method === "mcp-reconnect" ? MCP_RECONNECT_RPC_TIMEOUT_MS : RPC_TIMEOUT_MS;
+}
 export type WebSnapshot = Pick<WebBootstrap, "epoch" | "cursor" | "requests" | "blocks" | "tasks" | "compact" | "rateLimit" | "suggestions" | "reactions" | "credentialRequest" | "permissionRequests">;
 export interface WebSync { snapshot: WebSnapshot; replay: EventEnvelope[] | null }
 /** Daemon answer to the `task` RPC. `sessionKey` stays inside the web process. */

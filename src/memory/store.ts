@@ -2,6 +2,8 @@
 import { linkSync, lstatSync, mkdirSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { writeFileAtomicSync } from "../fs-utils.js";
+import { ContentFileError, readContentFile, type ContentFileRules } from "./content-file.js";
+import { localDateTag } from "../lcm/blocks.js";
 import { landsInPrivate } from "../agent/private-memory-reach.js";
 import { isInside, isInsideExact } from "../agent/permission-paths.js";
 import {
@@ -26,8 +28,6 @@ import {
 } from "../workspace/memory-index.js";
 import { isPrivateIndexLine, PRIVATE_MEMORY_SUBDIR } from "../workspace/private-memory.js";
 import { keepOldVersion, MEMORY_HISTORY_DAYS } from "./history.js";
-import { ContentFileError, readContentFile, type ContentFileRules } from "./content-file.js";
-import { localDateTag } from "../lcm/blocks.js";
 
 /** A refusal the model should read: the message says what to do instead. */
 export class MemoryToolError extends Error {}

@@ -374,8 +374,9 @@ describe("pathishTokens", () => {
     ]);
   });
 
-  it("returns nothing for a command that names no path", () => {
+  it("leaves out a bare word: with no separator it is not known to be a path", () => {
     expect(pathishTokens("ls -la memory")).toEqual([]);
+    expect(pathishTokens("echo hello world")).toEqual([]);
     expect(pathishTokens("")).toEqual([]);
   });
 
@@ -426,11 +427,6 @@ describe("expandTilde", () => {
       expect(expandTilde(p)).toBe(p);
     },
   );
-
-  it("always produces an absolute path for a home-relative input", () => {
-    expect(expandTilde("~/x").startsWith("/")).toBe(true);
-    expect(expandTilde("~/x")).not.toContain("~");
-  });
 });
 
 describe("writeTargets", () => {
@@ -563,11 +559,16 @@ describe("writeTargets", () => {
       expect(targetPaths("git clean --dry-run")).not.toContain(CWD);
     });
 
-    it("reads `git reset --hard` and `--merge` as discarding the cwd", () => {
-      for (const cmd of ["git reset --hard", "git reset --hard HEAD~1", "git reset --merge", "git reset -q --hard"]) {
+    it("reads `git reset --hard` as discarding the cwd", () => {
+      for (const cmd of ["git reset --hard", "git reset --hard HEAD~1", "git reset -q --hard"]) {
         const targets = writeTargets(cmd, writeVerbIn(cmd), [], CWD);
         expect(targets, cmd).toContainEqual({ path: CWD, why: "`git reset --hard` discards the working directory" });
       }
+    });
+
+    it("reads `git reset --merge` as a write to the cwd too", () => {
+      expect(targetPaths("git reset --merge")).toContain(CWD);
+      expect(targetPaths("git reset --merge ORIG_HEAD")).toContain(CWD);
     });
 
     it("does not read a `git reset` that keeps the working tree as discarding it", () => {

@@ -449,7 +449,6 @@ export class Agent {
       getSdkSessionId: (key) => this.sessions.getSdkSessionId(key),
       setSdkSessionId: (key, sessionId) => this.sessions.setSdkSessionId(key, sessionId),
       clearSdkSessionId: (key) => this.sessions.clearSdkSessionId(key),
-      retireSdkSessionId: (key) => { this.sessions.retireSdkSessionId(key); },
       getUsageBaseline: (key, sdkSessionId) => this.resumeUsageBaseline(key, sdkSessionId),
       updateStats: (key, result) => {
         // Stats only. The registry's usage baseline is advanced by landed

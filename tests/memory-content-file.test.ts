@@ -279,6 +279,9 @@ describe("a sub-session's writes", () => {
     // A journal created by memory_append keeps its frontmatter first too.
     expect((await t.call("memory_append", { path: "projects/journal/n.md", content: "---\ndescription: Notes.\n---\n- first", create: true })).error).toBe(false);
     expect(get("projects/journal/n.md")).toBe(`---\ndescription: Notes.\n---\n${mark}\n- first\n`);
+    writeFileSync(join(mem, "projects", "journal", "empty.md"), "");
+    await t.call("memory_append", { path: "projects/journal/empty.md", content: "---\ndescription: E.\n---\n- first" });
+    expect(get("projects/journal/empty.md")).toBe(`---\ndescription: E.\n---\n${mark}\n- first\n`);
   });
 
   it("can't edit in place, move or delete, even through the store", () => {

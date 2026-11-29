@@ -2059,3 +2059,110 @@ describe("agentProfileDenial — Bash by mode", () => {
     });
   });
 });
+
+describe("agentProfileDenial — how a write is spelled does not change where it lands", () => {
+  const SPACED = "/data/My Docs/secret";
+  const bash = (cmd: string, profile: Profile, cwd = "/ws") =>
+    agentProfileDenial(profile, "Bash", { command: cmd }, cwd);
+
+  describe("denyPaths", () => {
+    const fenced: Profile = { ...FULL, denyPaths: [...FULL.denyPaths, SPACED] };
+
+    it("holds a `>&` redirection to a file", () => {
+      expect(bash(`make >& ${join(sharedCheckout, "build.log")}`, FULL)).toContain("denyPaths");
+      expect(bash(`make >&${join(sharedCheckout, "build.log")}`, FULL)).toContain("denyPaths");
+      expect(bash("make >& memory/build.log", FULL)).toContain("denyPaths");
+      expect(bash("make >& _log", { ...FULL, denyPaths: ["/ws/_log"] })).toContain("denyPaths");
+    });
+
+    it("does not hold a file-descriptor duplication", () => {
+      expect(bash("make 2>&1", FULL)).toBeNull();
+      expect(bash("echo oops >&2", FULL)).toBeNull();
+      expect(bash("exec 3>&-", FULL)).toBeNull();
+      expect(bash("make > /dev/null 2>&1", FULL)).toBeNull();
+    });
+
+    it("holds a quoted or escaped path with a space in it", () => {
+      expect(bash(`rm -rf "${SPACED}"`, fenced)).toContain("denyPaths");
+      expect(bash(`rm -rf '${SPACED}/keys'`, fenced)).toContain("denyPaths");
+      expect(bash("rm -rf /data/My\\ Docs/secret", fenced)).toContain("denyPaths");
+      expect(bash(`echo x > "${SPACED}/f"`, fenced)).toContain("denyPaths");
+      expect(bash(`echo x >& "${SPACED}/f"`, fenced)).toContain("denyPaths");
+      const ampersand: Profile = { ...FULL, denyPaths: ["/data/R&D/my file"] };
+      expect(bash("rm -rf \"/data/R&D/my file\"", ampersand)).toContain("denyPaths");
+      expect(bash("rm -rf \"/data/R&D/my other\"", ampersand)).toBeNull();
+    });
+
+    it("does not hold a neighbour of that path, or an operator inside quotes", () => {
+      expect(bash("rm -rf \"/data/My Docs/public\"", fenced)).toBeNull();
+      expect(bash(`echo "a > ${SPACED}/f"`, fenced)).toBeNull();
+      expect(bash(`cat "${SPACED}/f"`, fenced)).toBeNull();
+    });
+
+    it("reads `rm -rf ..` as the parent of the cwd", () => {
+      // From /ws/build the parent is /ws, which holds the fenced /ws/memory.
+      expect(bash("rm -rf ..", FULL, "/ws/build")).toContain("denyPaths");
+      expect(bash("rm -rf ../", FULL, "/ws/build")).toContain("denyPaths");
+      expect(bash("rm -rf ..", FULL, "/ws/build")).toContain("`/ws`");
+      // `.` stays the cwd and `../x` stays a sibling: neither holds a denyPath.
+      expect(bash("rm -rf .", FULL, "/ws/build")).toBeNull();
+      expect(bash("rm -rf ../x", FULL, "/ws/build")).toBeNull();
+    });
+
+    it("holds a write command named with a path", () => {
+      expect(bash("/bin/rm -rf memory", FULL)).toContain("denyPaths");
+      expect(bash(`/bin/rm -rf ${sharedCheckout}`, FULL)).toContain("denyPaths");
+      expect(bash(`echo x | /usr/bin/tee ${join(sharedCheckout, "App.swift")}`, FULL)).toContain("denyPaths");
+      expect(bash(`/usr/bin/git -C ${sharedCheckout} commit -m wip`, FULL)).toContain("denyPaths");
+    });
+
+    it("does not read a path in argument position as a write command", () => {
+      expect(bash(`cat ${sharedCheckout}/rm`, FULL)).toBeNull();
+      expect(bash(`ls ${sharedCheckout}/bin/tee`, FULL)).toBeNull();
+      expect(bash(`/usr/bin/git -C ${sharedCheckout} log --oneline`, FULL)).toBeNull();
+    });
+  });
+
+  describe("writeRoots", () => {
+    const spacedRoot = join(scratch, "my dir");
+    const spaced: Profile = { ...IMPLEMENTER, writeRoots: [worktree, spacedRoot] };
+
+    it("holds a `>&` redirection to a file", () => {
+      expect(bash("make >& /etc/build.log", IMPLEMENTER)).toContain("outside this agent's writeRoots");
+      expect(bash("make >&/etc/build.log", REVIEWER)).toContain("outside this agent's writeRoots");
+      expect(bash(`make >& ${join(scratch, "build.log")}`, IMPLEMENTER)).toBeNull();
+    });
+
+    it("does not hold a file-descriptor duplication", () => {
+      expect(bash("make 2>&1", IMPLEMENTER)).toBeNull();
+      expect(bash("echo oops >&2", IMPLEMENTER)).toBeNull();
+      expect(bash("exec 3>&-", IMPLEMENTER)).toBeNull();
+      expect(bash("make > /dev/null 2>&1", REVIEWER)).toBeNull();
+    });
+
+    it("judges a redirection target with a space in it as one path", () => {
+      expect(bash(`echo x > "${join(spacedRoot, "out.txt")}"`, spaced)).toBeNull();
+      expect(bash(`echo x > "${join(scratch, "my other", "out.txt")}"`, spaced)).toContain("outside this agent's writeRoots");
+      expect(bash("echo x > \"/etc/my dir/out.txt\"", spaced)).toContain("outside this agent's writeRoots");
+    });
+
+    it("holds a write command named with a path, and not for where the program lives", () => {
+      expect(bash("/bin/rm -rf /etc/hosts", IMPLEMENTER)).toContain("`/etc/hosts` is outside this agent's writeRoots");
+      expect(bash(`/bin/rm -rf ${join(scratch, "old")}`, IMPLEMENTER)).toBeNull();
+      expect(bash("/bin/rm -rf build/Old", IMPLEMENTER)).toBeNull();
+      expect(bash(`"/opt/my tools/rm" -rf ${join(scratch, "old")}`, IMPLEMENTER)).toBeNull();
+      expect(bash("\"/opt/my tools/rm\" -rf /etc/hosts", IMPLEMENTER)).toContain("`/etc/hosts` is outside this agent's writeRoots");
+      expect(bash(`echo $(/bin/rm -rf ${join(scratch, "old")})`, IMPLEMENTER)).toBeNull();
+      expect(bash("echo $(/bin/rm -rf /etc/hosts)", IMPLEMENTER)).toContain("`/etc/hosts` is outside this agent's writeRoots");
+      expect(bash(`/bin/mkdir -p ${join(scratch, "new")}`, REVIEWER)).toBeNull();
+      // readonly still wants a named destination, exactly as for a bare `rm`.
+      expect(bash("/bin/rm -rf x", REVIEWER)).toContain("`rm` writes");
+    });
+
+    it("does not read a path in argument position as a write command", () => {
+      expect(bash("cat /tmp/rm", REVIEWER)).toBeNull();
+      expect(bash("ls -la /usr/bin/tee", REVIEWER)).toBeNull();
+      expect(bash("./node_modules/.bin/tsc --noEmit", REVIEWER)).toBeNull();
+    });
+  });
+});

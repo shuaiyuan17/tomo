@@ -5,14 +5,18 @@ import { join } from "node:path";
 import type { AgentProfile } from "../src/config.js";
 import {
   HARMLESS_REDIRECT_TARGET,
+  argumentWords,
   commandSegments,
+  commandWordIndex,
   expandTilde,
   isAbsoluteish,
   landsIn,
   landsInWriteRoot,
+  pathQualifiedVerbIndex,
   pathishTokens,
   redirectTargets,
   segmentCwd,
+  shellWords,
   writeTargets,
   writeVerbIn,
 } from "../src/agent/bash-write-targets.js";
@@ -653,6 +657,421 @@ describe("writeTargets", () => {
       expect(paths).toContain("/tmp/rm.log");
       expect(paths).toContain("/tmp/scratch");
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Four shapes the parsing reads the way the shell does: a `>&` redirection to
+// a file, a path with a quoted or escaped space, `..` as a whole-directory
+// target, and a command named with a path. Each block holds the shape and the
+// neighbours it must not disturb.
+// ---------------------------------------------------------------------------
+
+describe("redirectTargets — `>&` to a file", () => {
+  it.each([
+    ["echo hi >& /sec/x", ["/sec/x"]],
+    ["echo hi >&/sec/x", ["/sec/x"]],
+    ["make >& build.log", ["build.log"]],
+    ["make >&build.log", ["build.log"]],
+    ["make >& ~/build.log", ["~/build.log"]],
+    ["make >& \"/sec/my log.txt\"", ["/sec/my log.txt"]],
+    ["make >& /sec/x; ls", ["/sec/x"]],
+    ["make >& /sec/a 2> /sec/b", ["/sec/a", "/sec/b"]],
+    ["make >& _log", ["_log"]],
+    ["make >&_log", ["_log"]],
+    ["make >& -log", ["-log"]],
+    ["make >& 2fast", ["2fast"]],
+    ["make >& 2-x", ["2-x"]],
+  ])("finds the file in `%s`", (cmd, targets) => {
+    expect(redirectTargets(cmd)).toEqual(targets);
+  });
+
+  it.each([
+    ["make &> /sec/x", ["/sec/x"]],
+    ["make &>/sec/x", ["/sec/x"]],
+    ["make &>> /sec/x", ["/sec/x"]],
+    ["make &>>/sec/x", ["/sec/x"]],
+  ])("still finds the `&>` spelling in `%s`", (cmd, targets) => {
+    expect(redirectTargets(cmd)).toEqual(targets);
+  });
+
+  it.each([
+    "echo oops >&2",
+    "echo oops 1>&2",
+    "make 2>&1",
+    "make 2>&1 | tee",
+    "exec 3>&-",
+    "make >&-",
+    "make 2>&-",
+    "exec 3>&1 4>&2",
+    "echo oops >& 2",
+    "exec 3>&2-",
+    "exec 3>&10",
+  ])("reads `%s` as a file-descriptor duplication or close, which writes no file", (cmd) => {
+    expect(redirectTargets(cmd)).toEqual([]);
+  });
+
+  it("finds each of several redirections written with no space between them", () => {
+    expect(redirectTargets("echo >/tmp/log2>/sec/x")).toEqual(["/tmp/log2", "/sec/x"]);
+    expect(redirectTargets("echo >&2>/sec/x")).toEqual(["/sec/x"]);
+    expect(redirectTargets("echo >/tmp/a>>/tmp/b2>&1")).toEqual(["/tmp/a", "/tmp/b2"]);
+    expect(redirectTargets("make >&/sec/a2>/sec/b")).toEqual(["/sec/a2", "/sec/b"]);
+    expect(redirectTargets("echo >\"/tmp/my log2\">/sec/x")).toEqual(["/tmp/my log2", "/sec/x"]);
+  });
+
+  it("keeps the file next to a duplication", () => {
+    expect(redirectTargets("make > /dev/null 2>&1")).toEqual(["/dev/null"]);
+    expect(redirectTargets("make 2>&1 > /sec/x")).toEqual(["/sec/x"]);
+    expect(redirectTargets("make >&2 2> /sec/err")).toEqual(["/sec/err"]);
+  });
+
+  it("reads a quoted `>&` as data", () => {
+    expect(redirectTargets("echo 'a >& /sec/x'")).toEqual([]);
+    expect(redirectTargets("echo \"a >&/sec/x\"")).toEqual([]);
+  });
+});
+
+describe("redirectTargets — a target with a space in it", () => {
+  it.each([
+    ["echo x > \"/data/My Docs/secret/f\"", "/data/My Docs/secret/f"],
+    ["echo x > '/data/My Docs/secret/f'", "/data/My Docs/secret/f"],
+    ["echo x > /data/My\\ Docs/secret/f", "/data/My Docs/secret/f"],
+    ["echo x >\"/data/My Docs/secret/f\"", "/data/My Docs/secret/f"],
+    ["echo x >> \"/data/My Docs/secret/f\"", "/data/My Docs/secret/f"],
+    ["echo x > /data/\"My Docs\"/secret/f", "/data/My Docs/secret/f"],
+    ["echo x > \"/data/My Docs\"/secret/f", "/data/My Docs/secret/f"],
+    ["echo x > \"notes and more.txt\"", "notes and more.txt"],
+    ["echo x > \"/data/R&D/a;b/f\"", "/data/R&D/a;b/f"],
+    ["echo x > \"/data/say \\\"hi\\\"/f\"", "/data/say \"hi\"/f"],
+  ])("keeps the target of `%s` whole", (cmd, target) => {
+    expect(redirectTargets(cmd)).toEqual([target]);
+  });
+
+  it("ends the target where the quoted word ends", () => {
+    expect(redirectTargets("echo x > \"/data/My Docs/f\" extra")).toEqual(["/data/My Docs/f"]);
+    expect(redirectTargets("echo x > \"/data/My Docs/f\"; ls > /tmp/out")).toEqual(["/data/My Docs/f", "/tmp/out"]);
+    expect(redirectTargets("echo x > /data/My\\ Docs/f && ls")).toEqual(["/data/My Docs/f"]);
+  });
+
+  it("still reads an operator inside quotes as data", () => {
+    expect(redirectTargets("echo \"a > b\"")).toEqual([]);
+    expect(redirectTargets("echo 'x && rm -rf /' > /tmp/out")).toEqual(["/tmp/out"]);
+    expect(redirectTargets("echo \"a > /data/My Docs/f\"")).toEqual([]);
+  });
+
+  it("reads every `>` as an operator when asked to disregard the quote state", () => {
+    // A piece cut out of a longer command can hold half of a quoted run.
+    expect(redirectTargets("date)\" > notes/a.txt")).toEqual([]);
+    expect(redirectTargets("date)\" > notes/a.txt", true)).toEqual(["notes/a.txt"]);
+    expect(redirectTargets("date)\" > \"notes/a b.txt\"", true)).toEqual(["notes/a b.txt"]);
+    expect(redirectTargets("echo hi > /tmp/out 2>&1", true)).toEqual(["/tmp/out"]);
+  });
+});
+
+describe("shellWords", () => {
+  it.each([
+    ["rm -rf build", ["rm", "-rf", "build"]],
+    ["rm -rf \"/data/My Docs/secret\"", ["rm", "-rf", "/data/My Docs/secret"]],
+    ["rm -rf '/data/My Docs/secret'", ["rm", "-rf", "/data/My Docs/secret"]],
+    ["rm -rf /data/My\\ Docs/secret", ["rm", "-rf", "/data/My Docs/secret"]],
+    ["cat /data/\"My Docs\"/a 'b c'", ["cat", "/data/My Docs/a", "b c"]],
+    ["echo \"say \\\"hi\\\" now\"", ["echo", "say \"hi\" now"]],
+    ["echo 'a\\b'", ["echo", "a\\b"]],
+    ["echo \"\" x", ["echo", "", "x"]],
+    ["  ls   -la  ", ["ls", "-la"]],
+    ["", []],
+  ])("splits %j at unquoted whitespace only", (text, words) => {
+    expect(shellWords(text)).toEqual(words);
+  });
+
+  it("leaves the operators inside the words unless told to split at them", () => {
+    expect(shellWords("cat</etc/hosts")).toEqual(["cat</etc/hosts"]);
+    expect(shellWords("cat</etc/hosts", "<>")).toEqual(["cat", "/etc/hosts"]);
+    expect(shellWords("ls \"a<b\"", "<>")).toEqual(["ls", "a<b"]);
+  });
+
+  it("reads a quote that never closes as quoting nothing", () => {
+    expect(shellWords("echo \"a b")).toEqual(["echo", "a", "b"]);
+    expect(shellWords("echo it's here")).toEqual(["echo", "its", "here"]);
+  });
+});
+
+describe("argumentWords", () => {
+  it.each([
+    ["rm \"trip notes.md\" > /tmp/log", ["rm", "trip notes.md"]],
+    ["rm a.md >> /tmp/log", ["rm", "a.md"]],
+    ["rm a.md >/tmp/log", ["rm", "a.md"]],
+    ["rm a.md 2>&1", ["rm", "a.md"]],
+    ["rm a.md 2> /tmp/err", ["rm", "a.md"]],
+    ["rm a.md &> /tmp/all", ["rm", "a.md"]],
+    ["rm a.md >& /tmp/all", ["rm", "a.md"]],
+    ["rm a.md >&/tmp/all", ["rm", "a.md"]],
+    ["cat <<EOF", ["cat"]],
+    ["wc -l < /tmp/in", ["wc", "-l"]],
+  ])("drops the redirections of `%s` and keeps the command and its arguments", (segment, words) => {
+    expect(argumentWords(segment)).toEqual(words);
+  });
+});
+
+describe("pathishTokens — a path with a space in it", () => {
+  it.each([
+    ["cat \"/data/My Docs/secret\"", "/data/My Docs/secret"],
+    ["cat '/data/My Docs/secret'", "/data/My Docs/secret"],
+    ["cat /data/My\\ Docs/secret", "/data/My Docs/secret"],
+    ["cat \"sub dir/notes.md\"", "sub dir/notes.md"],
+    ["cat ~/\"My Docs\"/secret", "~/My Docs/secret"],
+    ["tar -xf a.tar --directory=\"/data/My Docs\"", "/data/My Docs"],
+  ])("reports the whole path named by `%s`", (cmd, path) => {
+    expect(pathishTokens(cmd)).toContain(path);
+  });
+
+  it("keeps a quoted shell operator inside the path", () => {
+    expect(pathishTokens("cat \"/data/R&D/my file\"")).toContain("/data/R&D/my file");
+  });
+
+  it("still sees the paths inside a quoted command", () => {
+    expect(pathishTokens("sh -c 'cat /etc/hosts'")).toContain("/etc/hosts");
+    expect(pathishTokens("echo \"$(cat /etc/hosts)\"")).toContain("/etc/hosts");
+  });
+
+  it("adds nothing for a command with no quoted space", () => {
+    expect(pathishTokens("cat \"/etc/hosts\" /tmp/a")).toEqual(["/etc/hosts", "/tmp/a"]);
+  });
+});
+
+describe("writeTargets — a path with a space in it", () => {
+  it.each([
+    ["rm -rf \"/data/My Docs/secret\"", "/data/My Docs/secret"],
+    ["rm -rf '/data/My Docs/secret'", "/data/My Docs/secret"],
+    ["rm -rf /data/My\\ Docs/secret", "/data/My Docs/secret"],
+    ["rm -rf ~/\"My Docs\"/secret", "~/My Docs/secret"],
+    ["rm -rf \"My Docs/secret\"", "/ws/My Docs/secret"],
+    ["rm -rf \"My Docs\"", "/ws/My Docs"],
+    ["cp notes.md --target-directory=\"/data/My Docs\"", "/data/My Docs"],
+    ["echo x > \"/data/My Docs/secret/f\"", "/data/My Docs/secret/f"],
+    ["ls && rm -rf \"/data/My Docs/secret\" | cat", "/data/My Docs/secret"],
+    ["rm -rf \"/data/R&D/my file\"", "/data/R&D/my file"],
+    ["rm -rf \"/data/a;b/c|d\"", "/data/a;b/c|d"],
+    ["ls; rm -rf '/data/R&D/my file' && pwd", "/data/R&D/my file"],
+    ["rm -rf /data/R\\&D/x", "/data/R&D/x"],
+  ])("reports the whole path written by `%s`", (cmd, path) => {
+    expect(targetPaths(cmd)).toContain(path);
+  });
+
+  it("splits the segments of a compound command the same way as before", () => {
+    const paths = targetPaths("cat \"/etc/a b\" && rm -rf \"/tmp/x y\"; touch /tmp/z");
+    expect(paths).toContain("/tmp/x y");
+    expect(paths).toContain("/tmp/z");
+    expect(paths).not.toContain("/etc/a b");
+  });
+
+  it("follows a quoted `git -C` directory with a space in it", () => {
+    const paths = targetPaths("git -C \"/tmp/my wt\" clean -fdx");
+    expect(paths).toContain("/tmp/my wt");
+    expect(paths).not.toContain(CWD);
+    expect(targetPaths("git -C \"/tmp/my wt\" checkout src/a.ts")).toContain("/tmp/my wt/src/a.ts");
+  });
+
+  it("still sees the verb and the path inside a quoted command", () => {
+    expect(targetPaths("sh -c 'rm -rf /tmp/scratch'")).toContain("/tmp/scratch");
+    expect(targetPaths("echo \"$(rm -rf /tmp/scratch)\"")).toContain("/tmp/scratch");
+    expect(targetPaths("bash -c \"git -C /tmp/wt clean -fdx\"")).toContain("/tmp/wt");
+  });
+
+  it("does not turn a quoted message into a target of its own", () => {
+    expect(targetPaths("git commit -m \"one two three\"")).toEqual([]);
+    expect(targetPaths("git commit -m \"fix the build\" docs/a.md")).toEqual(["/ws/docs/a.md"]);
+  });
+});
+
+describe("commandSegments — operators inside quotes", () => {
+  it("keeps `echo 'x && rm -rf /'` as one segment", () => {
+    expect(commandSegments("echo 'x && rm -rf /'")).toEqual(["echo 'x    rm -rf /'"]);
+    expect(commandSegments("echo \"a > b\"")).toHaveLength(1);
+  });
+});
+
+describe("writeTargets — `..` is the parent directory", () => {
+  const cwd = "/base/ws";
+
+  it.each(["..", "../"])("reads `rm -rf %s` as a write to the parent of the cwd", (token) => {
+    const cmd = `rm -rf ${token}`;
+    const targets = writeTargets(cmd, "rm", [], cwd);
+    expect(targets).toContainEqual({ path: "/base", why: "`rm` targets the parent of the working directory" });
+    expect(targets.map((target) => target.path)).not.toContain(cwd);
+  });
+
+  it("does so for a verb whose bare arguments are otherwise not paths", () => {
+    expect(targetPaths("git stash push ..", cwd)).toEqual(["/base"]);
+  });
+
+  it("stops at the filesystem root", () => {
+    expect(targetPaths("rm -rf ..", "/")).toContain("/");
+  });
+
+  it("resolves against the directory `git -C` names", () => {
+    const paths = targetPaths("git -C /tmp/wt checkout ..", cwd);
+    expect(paths).toContain("/tmp");
+    expect(paths).not.toContain("/base");
+    expect(targetPaths("git --work-tree=/tmp/deep/wt checkout ../", cwd)).toContain("/tmp/deep");
+  });
+
+  it("leaves a path that merely starts with `..` as it was", () => {
+    expect(targetPaths("rm -rf ../x", cwd)).toEqual(["/base/ws/rm", "/base/x"]);
+    expect(targetPaths("rm -rf ../sibling/x", cwd)).toContain("/base/sibling/x");
+    expect(targetPaths("rm -rf ../..", cwd)).toContain("/");
+    expect(targetPaths("rm -rf ..notes", cwd)).toContain("/base/ws/..notes");
+  });
+
+  it("leaves `.` and `*` on the cwd itself", () => {
+    expect(targetPaths("rm -rf .", cwd)).toContain(cwd);
+    expect(targetPaths("rm -rf .", cwd)).not.toContain("/base");
+    expect(targetPaths("rm -rf *", cwd)).not.toContain("/base");
+  });
+});
+
+describe("writeVerbIn — a command named with a path", () => {
+  it.each([
+    ["/bin/rm -rf x", "rm"],
+    ["/usr/bin/tee f", "tee"],
+    ["./bin/mkdir out", "mkdir"],
+    ["../tools/bin/touch marker", "touch"],
+    ["~/bin/cp a b", "cp"],
+    ["\"/bin/rm\" -rf x", "rm"],
+    ["/usr/bin/git push origin main", "git push"],
+    ["/usr/bin/git -C /repo commit -m message", "git commit"],
+    ["/usr/bin/sed -i s/a/b/ notes.txt", "sed -i"],
+    ["/usr/bin/find . -name stale -delete", "find -delete"],
+    ["./node_modules/.bin/npm ci", "npm ci"],
+    ["/opt/homebrew/bin/brew install tool", "brew"],
+    ["\"/opt/my tools/rm\" -rf x", "rm"],
+    ["/opt/my\\ tools/rm -rf x", "rm"],
+    ["ls && '/opt/my tools/git' push", "git push"],
+  ])("matches `%s` by the command's basename", (cmd, verb) => {
+    expect(writeVerbIn(cmd)).toBe(verb);
+  });
+
+  it.each([
+    ["ls && /bin/rm x", "rm"],
+    ["ls; /bin/rm x", "rm"],
+    ["cat list | /usr/bin/tee out", "tee"],
+    ["echo $(/bin/rm x)", "rm"],
+    ["echo `/bin/rm x`", "rm"],
+    ["echo \"$(/bin/rm x)\"", "rm"],
+    ["(/bin/rm x)", "rm"],
+    ["sudo /bin/rm x", "rm"],
+    ["sudo -n /bin/rm x", "rm"],
+    ["FOO=1 /bin/rm x", "rm"],
+    ["env FOO=1 /bin/rm x", "rm"],
+    ["for f in a b; do /bin/rm $f; done", "rm"],
+    ["if true; then /bin/rm x; fi", "rm"],
+    ["{ /bin/rm x; }", "rm"],
+  ])("finds the command word of each command in `%s`", (cmd, verb) => {
+    expect(writeVerbIn(cmd)).toBe(verb);
+  });
+
+  it.each([
+    "cat /tmp/rm",
+    "ls -la /usr/bin/tee",
+    "file /bin/rm",
+    "which /bin/mkdir",
+    "echo /bin/rm x",
+    "/bin/ls /tmp/rm",
+    "/usr/bin/git status",
+    "/usr/bin/git log /tmp/push",
+    "/usr/bin/git log --oneline",
+    "/usr/bin/sed -n 1,5p notes.txt",
+    "./node_modules/.bin/tsc --noEmit",
+    "/bin/ls rmdirs/",
+    "sudo ls /bin/rm",
+    "cat \"/opt/my tools/rm\"",
+    "\"/opt/my tools/ls\" /tmp/rm",
+  ])("does not read a path in argument position as a verb: `%s`", (cmd) => {
+    expect(writeVerbIn(cmd)).toBeNull();
+  });
+});
+
+describe("writeTargets — a command named with a path", () => {
+  it("reports what the command writes, and not the program itself", () => {
+    const paths = targetPaths("/bin/rm -rf /tmp/scratch");
+    expect(paths).toEqual(["/tmp/scratch"]);
+  });
+
+  it("labels the target with the verb, not the path it was run from", () => {
+    const cmd = "/bin/rm -rf /tmp/scratch";
+    expect(writeTargets(cmd, writeVerbIn(cmd), [], CWD)).toEqual([{ path: "/tmp/scratch", why: "`rm` writes to" }]);
+  });
+
+  it("resolves the bare arguments of a path-qualified verb as paths", () => {
+    expect(targetPaths("/bin/rm -rf memory")).toEqual(["/ws/memory"]);
+    expect(targetPaths("sudo /bin/rm -rf memory")).toContain("/ws/memory");
+    expect(targetPaths("/usr/bin/git clean -fdx")).toContain(CWD);
+    expect(targetPaths("/usr/bin/git -C /tmp/wt reset --hard")).toContain("/tmp/wt");
+  });
+
+  it("does not report the program run inside a command substitution either", () => {
+    for (const cmd of ["echo $(/bin/rm /tmp/ok)", "echo `/bin/rm /tmp/ok`", "echo \"$(/bin/rm /tmp/ok)\""]) {
+      expect(targetPaths(cmd), cmd).toContain("/tmp/ok");
+      expect(targetPaths(cmd), cmd).not.toContain("/bin/rm");
+    }
+    const nested = targetPaths("/bin/cp $(/usr/bin/tee /tmp/a) /tmp/b");
+    expect(nested).toEqual(expect.arrayContaining(["/tmp/a", "/tmp/b"]));
+    expect(nested).not.toContain("/bin/cp");
+    expect(nested).not.toContain("/usr/bin/tee");
+  });
+
+  it("does not report a program path with a space in it, whole or in pieces", () => {
+    expect(targetPaths("\"/opt/my tools/rm\" -rf /tmp/ok")).toEqual(["/tmp/ok"]);
+    expect(targetPaths("/opt/my\\ tools/rm -rf /tmp/ok")).toEqual(["/tmp/ok"]);
+    expect(targetPaths("ls && \"/opt/my tools/rm\" -rf \"/tmp/a b\"")).toEqual(["/tmp/a", "/ws/b", "/tmp/a b"]);
+  });
+
+  it("does not report a program path with a quoted operator in it", () => {
+    expect(targetPaths("\"/opt/R&D/rm\" -rf /tmp/ok")).toEqual(["/tmp/ok"]);
+  });
+
+  it("still reports the same path when it is named again as an argument", () => {
+    expect(targetPaths("\"/opt/my tools/rm\" \"/opt/my tools/rm\"")).toContain("/opt/my tools/rm");
+    expect(targetPaths("/bin/rm /bin/rm")).toEqual(["/bin/rm"]);
+  });
+
+  it("keeps a path in argument position as a target", () => {
+    expect(targetPaths("touch /tmp/rm")).toContain("/tmp/rm");
+    expect(targetPaths("/bin/cp /bin/rm /tmp/copy")).toEqual(["/bin/rm", "/tmp/copy"]);
+  });
+});
+
+describe("commandWordIndex", () => {
+  it.each([
+    [["rm", "x"], 0],
+    [["FOO=1", "rm", "x"], 1],
+    [["sudo", "-n", "rm", "x"], 2],
+    [["env", "FOO=1", "/bin/rm", "x"], 2],
+    [["FOO=1"], -1],
+    [[], -1],
+  ])("finds the command word of %j", (tokens, index) => {
+    expect(commandWordIndex(tokens)).toBe(index);
+  });
+});
+
+describe("pathQualifiedVerbIndex", () => {
+  it.each([
+    [["/bin/rm", "x"], 0],
+    [["sudo", "/bin/rm", "x"], 1],
+    [["do", "/bin/rm", "x"], 1],
+    [["/usr/bin/git", "status"], 0],
+  ])("points at the write command named with a path in %j", (tokens, index) => {
+    expect(pathQualifiedVerbIndex(tokens)).toBe(index);
+  });
+
+  it.each([
+    [["rm", "x"]],
+    [["cat", "/tmp/rm"]],
+    [["/bin/ls", "/tmp/rm"]],
+    [["./node_modules/.bin/tsc"]],
+    [[]],
+  ])("is -1 for %j", (tokens) => {
+    expect(pathQualifiedVerbIndex(tokens)).toBe(-1);
   });
 });
 

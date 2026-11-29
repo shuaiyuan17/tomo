@@ -4,8 +4,7 @@ import { isAbsolute, join, relative, resolve as pathResolve } from "node:path";
 import { log } from "../logger.js";
 import { abs, bashTokens, foldPath, isInside, pathCandidates, realResolve } from "./permission-paths.js";
 import { HOME_WRITE_TOOLS } from "./private-memory-access.js";
-import { commandSegments, expandTilde, redirectTargets } from "./bash-write-targets.js";
-import { commandWordIndex } from "./todo-store-guard.js";
+import { argumentWords, commandSegments, commandWordIndex, expandTilde, redirectTargets } from "./bash-write-targets.js";
 
 /**
  * Why memory has a write guard of its own: the memory tools (src/mcp/
@@ -161,12 +160,13 @@ function bashMemoryWrite(command: string, ctx: Ctx): string | null {
       continue;
     }
     const here = { cwd, memoryDir: ctx.memoryDir };
-    for (const t of [...redirectTargets(segment), ...quotedRedirectTargets(segment)]) {
+    // Every `>` counts: a segment cut at `$(` can hold half of a quoted run.
+    for (const t of redirectTargets(segment, true)) {
       const hit = isMemoryNote(t, here);
       if (hit) return hit;
     }
     // Words as the shell splits them (a quoted path keeps its spaces), without redirections.
-    const words = shellWords(segment);
+    const words = argumentWords(segment);
     const at = commandWordIndex(words);
     const verb = at === -1 ? null : writerAt(words, at);
     if (!verb) continue;
@@ -209,50 +209,6 @@ function bashMemoryWrite(command: string, ctx: Ctx): string | null {
     }
   }
   return null;
-}
-
-/**
- * A segment's words, split on unquoted whitespace with the quotes removed, so
- * `"trip notes.md"` stays one word; redirections (`>`, `>> f`, `2>&1`, `<<EOF`)
- * and their targets are dropped (they are judged on their own).
- */
-function shellWords(segment: string): string[] {
-  const words: string[] = [];
-  let cur = "";
-  let has = false;
-  let quote: string | null = null;
-  let escaped = false;
-  for (const ch of segment) {
-    if (quote) {
-      if (ch === quote) quote = null; else cur += ch;
-      continue;
-    }
-    if (escaped) { cur += ch; escaped = false; continue; }
-    if (ch === "\\") { escaped = true; continue; }
-    if (ch === "'" || ch === "\"") { quote = ch; has = true; continue; }
-    if (/\s/.test(ch)) { if (has || cur) words.push(cur); cur = ""; has = false; continue; }
-    cur += ch;
-  }
-  if (has || cur) words.push(cur);
-  const out: string[] = [];
-  for (let i = 0; i < words.length; i++) {
-    const w = words[i];
-    if (/^\d*(>>?|<<?-?)&(\d+|-)$/.test(w)) continue; // 2>&1: complete in itself
-    if (/^\d*(>>?|<<?-?|&>>?)$/.test(w)) { i++; continue; } // its target is the next word
-    if (/^\d*(>>?|<<?-?)/.test(w)) continue;
-    out.push(w);
-  }
-  return out;
-}
-
-/**
- * `> "a b.md"`, `> a\\ b.md`: a redirection target with a quoted or escaped
- * space, which the word-based reading cuts at the space.
- */
-function quotedRedirectTargets(segment: string): string[] {
-  const quoted = [...segment.matchAll(/>>?\s*(?:"([^"]+)"|'([^']+)')/g)].map((m) => m[1] ?? m[2]);
-  const escaped = [...segment.matchAll(/>>?\s*((?:\\.|[^\s;|&<>"'])+)/g)].map((m) => m[1].replace(/\\(.)/g, "$1"));
-  return [...quoted, ...escaped];
 }
 
 /** A folder under memory/ (not an attachment folder) a `.md` is copied or moved into. */

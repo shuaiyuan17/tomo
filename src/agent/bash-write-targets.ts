@@ -1,4 +1,12 @@
 // Bash write-verb and write-target parsing for the agent-profile guard (moved from permissions.ts).
+//
+// This is policy, not a sandbox (see the header of agent-profile-guard.ts): a
+// text scan of a command, not a shell.
+//
+// Known not handled: nothing is expanded, so a path spelled through an
+// environment variable, a glob or braces is judged as written; `cd` is not
+// followed on this general path; a relative `git -C` / `--work-tree` directory
+// does not repoint a segment; and the verb list is a list, with gaps.
 import { homedir } from "node:os";
 import { join, resolve as pathResolve } from "node:path";
 import { type AgentProfile } from "../config.js";
@@ -14,6 +22,10 @@ import { isInsideExact, pathCandidates, abs, isInside, realResolve, realDir, bas
 // a command merely mentioning one of these words is refused under `readonly`;
 // on a mode whose whole promise is "this agent does not write", that is the
 // right direction to be wrong in.
+//
+// A command given WITH A PATH (`/bin/rm`, `./node_modules/.bin/x`) is matched
+// by its basename, and that one does look at command position: only the word a
+// segment runs is reduced, so an argument such as `/tmp/rm` stays a path.
 //
 // `kill`/`killall`/`pkill` are NOT here. They are how a reviewer clears a hung
 // simulator, and a signal is not a filesystem write.
@@ -104,11 +116,76 @@ const BARE_ARG_IS_PATH = new Set([
  *  a write verb they are the most destructive thing a confused agent types, and
  *  they name no path at all — so for the deny check they stand in for the cwd
  *  the subagent inherited, which is the workspace. */
-const CWD_TARGETS = new Set(["*", ".", "./", "..", "../", "*/", "*.*"]);
+const CWD_TARGETS = new Set(["*", ".", "./", "*/", "*.*"]);
+
+/** The directory ABOVE the current one. `rm -rf ..` removes the parent, which
+ *  takes the cwd with it; `../x` needs no entry here, it resolves as a path. */
+const PARENT_TARGETS = new Set(["..", "../"]);
+
+/** Words that run the command after them. */
+const PREFIXES: ReadonlySet<string> = new Set(["sudo", "command", "env", "nice", "nohup", "time", "exec", "xargs"]);
+
+/**
+ * Index of the word in COMMAND POSITION of a segment: the first token, past
+ * `VAR=value` assignments and prefixes like `sudo`/`xargs` (and their flags).
+ * A writer named anywhere else — `grep 'rm' file`, a commit message — is an
+ * argument, not a command.
+ */
+export function commandWordIndex(tokens: string[]): number {
+  let i = 0;
+  while (i < tokens.length) {
+    const t = tokens[i];
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(t)) { i++; continue; }
+    if (PREFIXES.has(t)) {
+      i++;
+      while (i < tokens.length && tokens[i].startsWith("-")) i++;
+      continue;
+    }
+    return i;
+  }
+  return -1;
+}
+
+/** Shell words that open a command list, so the command is the word after. */
+const LIST_KEYWORDS: ReadonlySet<string> = new Set(["{", "!", "if", "then", "else", "elif", "do", "while", "until"]);
+
+/** Does this name head an entry of the verb list (`rm`, or the `git` of `git push`)? */
+function isWriteCommandName(name: string): boolean {
+  return WRITE_VERBS.has(name) || WRITE_TOKEN_SETS.some(({ tokens }) => tokens[0] === name);
+}
+
+/**
+ * Index of the segment's command word when it is a write command given with a
+ * path (`/bin/rm`, `./bin/git`), else -1. That word names the program being
+ * run: it is matched against the verb list by its basename, and it is not
+ * itself a place the command writes.
+ */
+export function pathQualifiedVerbIndex(tokens: string[]): number {
+  let start = 0;
+  while (start < tokens.length && LIST_KEYWORDS.has(tokens[start])) start++;
+  const offset = commandWordIndex(tokens.slice(start));
+  if (offset === -1) return -1;
+  const word = tokens[start + offset];
+  return word.includes("/") && isWriteCommandName(word.slice(word.lastIndexOf("/") + 1)) ? start + offset : -1;
+}
+
+/**
+ * The command's tokens, with a path-qualified write command reduced to its
+ * basename. `$(` and a backtick start a command too, so the scan for the
+ * command word restarts there.
+ */
+function verbTokens(cmd: string): string[] {
+  return commandSegments(cmd.replace(/\$\(|`/g, "\n")).flatMap((segment) => {
+    const tokens = bashTokens(segment);
+    const at = pathQualifiedVerbIndex(tokens);
+    if (at !== -1) tokens[at] = tokens[at].slice(tokens[at].lastIndexOf("/") + 1);
+    return tokens;
+  });
+}
 
 /** The first write verb this command names, or null. */
 export function writeVerbIn(cmd: string): string | null {
-  const tokens = bashTokens(cmd);
+  const tokens = verbTokens(cmd);
   const bare = tokens.find((token) => WRITE_VERBS.has(token));
   if (bare !== undefined) return bare;
   const rule = WRITE_TOKEN_SETS.find(({ tokens: needed }) => needed.every(
@@ -146,13 +223,20 @@ export function writeTargets(cmd: string, verb: string | null, redirects: string
     const segVerb = writeVerbIn(segment);
     if (!segVerb) continue;
     const tokens = bashTokens(segment);
-    const segCwd = segmentCwd(tokens, cwd);
+    // A quoted `-C "/dir with space"` is one word; the flat tokens cut it short.
+    const segCwd = [operatorSplitWords(segment), tokens].map((words) => segmentCwd(words, cwd)).find((dir) => dir !== cwd) ?? cwd;
     const bareArePaths = BARE_ARG_IS_PATH.has(segVerb);
-    for (const word of tokens) {
+    // The program being run is not a place it writes.
+    const program = pathQualifiedVerbIndex(tokens);
+    for (const word of [...tokens.filter((_, i) => i !== program), ...wholeWordsBeyond(segment, tokens)]) {
       for (const token of pathCandidates(word)) {
         if (CWD_TARGETS.has(token)) {
           // `rm -rf *` names no path; the thing it destroys is the cwd.
           targets.push({ path: segCwd, why: `\`${segVerb}\` targets the working directory` });
+          continue;
+        }
+        if (PARENT_TARGETS.has(token)) {
+          targets.push({ path: pathResolve(segCwd, ".."), why: `\`${segVerb}\` targets the parent of the working directory` });
           continue;
         }
         if (token.includes("/") || token.startsWith("~") || bareArePaths) {
@@ -205,16 +289,20 @@ export function segmentCwd(tokens: string[], cwd: string): string {
 }
 
 /**
- * `>` / `>>` targets.
+ * The operator of an output redirection, up to where its target starts: `>`,
+ * `>>`, `>|`, `2>`, and `>&` (`&>` and `&>>` are a `>` with an `&` in front,
+ * which needs no entry of its own).
  *
- * Two guards, because each lets through what the other stops. QUOTED regions
- * have their operators blanked, so `echo 'a > b'` and `awk '$1 > 5' f` carry no
- * redirection — the `>` is data, not syntax. And the captured target must LOOK
- * like a path, which stops `cmd 2>3` and any other numeric target from being
- * read as a filename. `2>&1` yields nothing on its own: the character class
- * excludes `&`, so a file-descriptor duplication has no target to match.
+ * `>&` is two things in the shell. Followed by a number or `-` it duplicates or
+ * closes a file descriptor (`2>&1`, `>&2`, `>&-`) and writes no file; followed
+ * by anything else it sends stdout and stderr to that FILE. The split is made
+ * on the target, by {@link looksLikeRedirectTarget}, which a number and `-`
+ * both fail.
  */
-const REDIRECT_TARGET = /\d?>>?\s*\|?\s*([^\s;|&<>()]+)/g;
+const REDIRECT_OPERATOR = /\d?>>?(?:&|\s*\|)?\s*/g;
+
+/** Characters that end an unquoted word, besides whitespace. */
+const OPERATOR_CHARS = ";|&()<>";
 
 /** Redirection targets that write nowhere a policy can care about. Without
  *  these, `… > /dev/null` — the most common redirection there is — would need
@@ -268,13 +356,138 @@ function maskQuotedOperators(cmd: string): string {
   return out;
 }
 
-export function redirectTargets(cmd: string): string[] {
+/**
+ * `>` / `>>` / `>&` targets, each as the one word the shell builds: a quoted or
+ * backslash-escaped space stays inside it (`> "/a b/c"` is `/a b/c`).
+ *
+ * Two guards, because each lets through what the other stops. QUOTED regions
+ * have their operators blanked, so `echo 'a > b'` and `awk '$1 > 5' f` carry no
+ * redirection — the `>` is data, not syntax. And the target must LOOK like a
+ * path, which stops `cmd 2>3`, `2>&1`, `>&-` and any other numeric target from
+ * being read as a filename.
+ *
+ * `anyQuoteState` skips the first guard and reads every `>` as an operator. It
+ * is for a caller that hands over a PIECE of a command, cut where a quote may
+ * have been open, so the quotes in it no longer pair up.
+ */
+export function redirectTargets(cmd: string, anyQuoteState = false): string[] {
   const targets: string[] = [];
-  for (const match of maskQuotedOperators(cmd).matchAll(REDIRECT_TARGET)) {
-    const target = match[1].replace(/["'`\\]/g, "");
-    if (target && looksLikeRedirectTarget(target)) targets.push(target);
+  // The mask blanks characters in place, so an index into it is an index into `cmd`.
+  const syntax = anyQuoteState ? cmd : maskQuotedOperators(cmd);
+  let from = 0;
+  for (const match of syntax.matchAll(REDIRECT_OPERATOR)) {
+    if (match.index < from) continue;
+    const { word, end } = readWord(cmd, match.index + match[0].length, OPERATOR_CHARS);
+    from = end;
+    if (word && looksLikeRedirectTarget(word)) targets.push(word);
   }
   return targets;
+}
+
+/**
+ * Read one shell word starting at `start`: up to unquoted whitespace or one of
+ * `stopAt`, with the quoting removed the way the shell removes it. `'…'` is
+ * literal, `"…"` keeps everything but a backslash in front of `"`, `\\`, `$`
+ * or a backtick, and a backslash outside quotes keeps the next character
+ * (`a\ b` is `a b`). A quote that never closes quotes nothing; a bare backtick
+ * is dropped, as {@link bashTokens} drops it.
+ */
+function readWord(text: string, start: number, stopAt: string): { word: string; end: number } {
+  let word = "";
+  let i = start;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === "\\") {
+      if (i + 1 < text.length) word += text[i + 1];
+      i += 2;
+      continue;
+    }
+    if (ch === "'" || ch === "\"") {
+      const close = closingQuote(text, i);
+      if (close !== -1) {
+        const inner = text.slice(i + 1, close);
+        word += ch === "'" ? inner : inner.replace(/\\(["\\$`])/g, "$1");
+        i = close + 1;
+        continue;
+      }
+    }
+    if (ch === "'" || ch === "\"" || ch === "`") {
+      i++;
+      continue;
+    }
+    if (/\s/.test(ch) || stopAt.includes(ch)) break;
+    word += ch;
+    i++;
+  }
+  return { word, end: i };
+}
+
+/** Index of the quote that closes the one at `open`, or -1. */
+function closingQuote(text: string, open: number): number {
+  const quote = text[open];
+  for (let i = open + 1; i < text.length; i++) {
+    if (quote === "\"" && text[i] === "\\") i++;
+    else if (text[i] === quote) return i;
+  }
+  return -1;
+}
+
+/**
+ * The words of a command as the shell splits them: at unquoted whitespace (and
+ * at any unquoted character of `splitAt`), with the quotes removed, so
+ * `"trip notes.md"` and `trip\ notes.md` are each one word. The one
+ * quote-aware splitter; {@link bashTokens} is the flat one, which cuts at
+ * every space and operator whether quoted or not.
+ */
+export function shellWords(text: string, splitAt = ""): string[] {
+  const words: string[] = [];
+  let i = 0;
+  while (i < text.length) {
+    if (/\s/.test(text[i]) || splitAt.includes(text[i])) {
+      i++;
+      continue;
+    }
+    const { word, end } = readWord(text, i, splitAt);
+    words.push(word);
+    i = end;
+  }
+  return words;
+}
+
+/**
+ * {@link shellWords} without the redirections (`>`, `>> f`, `>& f`, `2>&1`,
+ * `<<EOF`) and their targets, which are judged on their own: what is left is
+ * the command and its arguments.
+ */
+export function argumentWords(segment: string): string[] {
+  const words = shellWords(segment);
+  const out: string[] = [];
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    if (/^\d*(>>?|<<?-?)&(\d+|-)$/.test(w)) continue; // 2>&1: complete in itself
+    if (/^\d*(>>?&?|<<?-?|&>>?)$/.test(w)) { i++; continue; } // its target is the next word
+    if (/^\d*(>>?|<<?-?)/.test(w)) continue;
+    out.push(w);
+  }
+  return out;
+}
+
+/** {@link shellWords}, split at the shell operators too — the cut {@link bashTokens} makes, minus the ones inside quotes. */
+function operatorSplitWords(text: string): string[] {
+  return shellWords(text, OPERATOR_CHARS).filter((word) => word.length > 0);
+}
+
+/**
+ * The quote-aware words the flat `tokens` do not already hold: a path with a
+ * quoted or escaped space, which the flat split cut in two.
+ *
+ * ADDED to the flat tokens, not swapped for them. The flat split is what sees
+ * inside a quoted sub-shell (`sh -c 'rm -rf /x'`) and a quoted `$(…)`; a
+ * quote-aware split alone would make each of those one opaque word.
+ */
+function wholeWordsBeyond(text: string, tokens: string[]): string[] {
+  const seen = new Set(tokens);
+  return operatorSplitWords(text).filter((word) => !seen.has(word));
 }
 
 /** Absolute, or home-relative and therefore absolute once the shell expands it
@@ -286,7 +499,8 @@ export function isAbsoluteish(token: string): boolean {
 /** Every path-ish part of every word in the command. */
 function allPathCandidates(cmd: string): string[] {
   const out: string[] = [];
-  for (const word of bashTokens(cmd)) {
+  const tokens = bashTokens(cmd);
+  for (const word of [...tokens, ...wholeWordsBeyond(cmd, tokens)]) {
     for (const token of pathCandidates(word)) out.push(token);
   }
   return out;

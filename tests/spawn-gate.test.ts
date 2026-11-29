@@ -98,7 +98,7 @@ describe("spawn gate hook", () => {
   });
 
   it("is installed through the SDK options when a spawnDenial is given", async () => {
-    const hooks = (buildHooksOption({ maxTurns: 0, spawnDenial: () => "full" }) as {
+    const hooks = (buildHooksOption({ spawnDenial: () => "full" }) as {
       hooks?: { PreToolUse?: { hooks: Hook[] }[] };
     }).hooks;
     const pre = hooks?.PreToolUse ?? [];
@@ -114,7 +114,7 @@ describe("PostCompact hook", () => {
     const out = await compactedHooks(onCompacted).PostCompact[0].hooks[0]();
     expect(out).toEqual({});
     expect(onCompacted).toHaveBeenCalledTimes(1);
-    const hooks = (buildHooksOption({ maxTurns: 0, onCompacted }) as { hooks?: { PostCompact?: { hooks: (() => Promise<unknown>)[] }[] } }).hooks;
+    const hooks = (buildHooksOption({ onCompacted }) as { hooks?: { PostCompact?: { hooks: (() => Promise<unknown>)[] }[] } }).hooks;
     await hooks!.PostCompact![0].hooks[0]();
     expect(onCompacted).toHaveBeenCalledTimes(2);
   });

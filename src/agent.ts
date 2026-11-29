@@ -685,7 +685,6 @@ export class Agent {
         ownerMessages: config.subsessions.ownerMessages,
       }),
       groupScope: this.taskScopeIsGroup(key),
-      maxTurns: config.subsessions.maxTurns,
       ...(effort && (EFFORT_LEVELS as readonly string[]).includes(effort) ? { effort: effort as EffortLevel } : {}),
     };
   }

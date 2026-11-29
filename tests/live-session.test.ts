@@ -96,7 +96,6 @@ vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
 }));
 
 vi.mock("../src/agent/sdk-options.js", () => ({
-  resetTurnBudget: vi.fn(),
 }));
 
 vi.mock("../src/logger.js", () => ({
@@ -134,7 +133,7 @@ function makeSession(settings?: {
   recordUsage?: (build: () => UsageLedgerRow | undefined, onWritten: () => void) => void;
   onInformational?: (message: import("@anthropic-ai/claude-agent-sdk").SDKInformationalMessage) => void;
 }) {
-  const session = new LiveSession({} as never, "test:session", undefined, undefined, settings);
+  const session = new LiveSession({} as never, "test:session", undefined, settings);
   const harness = harnessRef.current!;
   return { session, harness };
 }
@@ -148,7 +147,7 @@ describe("LiveSession.interrupt (/rewind)", () => {
       reject: () => {},
       onBlock: (block: string) => { unownedBlocks.push(block); },
     }));
-    const session = new LiveSession({} as never, "dm:owner", undefined, factory);
+    const session = new LiveSession({} as never, "dm:owner", factory);
     const harness = harnessRef.current!;
     const shipped: string[] = [];
     let unblock!: () => void;
@@ -294,7 +293,7 @@ describe("LiveSession background-task tracking", () => {
 
   it("marks a drain as awaiting the report turn; a user turn doesn't clear it, an SDK-initiated one does", async () => {
     const factory = vi.fn(() => ({ resolve: () => {}, reject: () => {}, onBlock: () => {} }));
-    const session = new LiveSession({} as never, "dm:owner", undefined, factory);
+    const session = new LiveSession({} as never, "dm:owner", factory);
     const harness = harnessRef.current!;
     harness.pushEvent({
       type: "system", subtype: "background_tasks_changed", session_id: "s", uuid: "u1",
@@ -1209,7 +1208,10 @@ describe("LiveSession error results", () => {
     ...extra,
   });
 
-  it("rejects error_max_turns with a typed error after the blocks that did ship", async () => {
+  // No session sets maxTurns any more, so the CLI has no cap to hit. A result
+  // that says it hit one anyway is an ordinary end of turn: what shipped
+  // stands, nothing fails, and the session takes the next message.
+  it("ends an error_max_turns turn like any other, with the blocks that did ship", async () => {
     const { session, harness } = makeSession();
     const blocks: string[] = [];
     const p = session.send("do a lot", undefined, undefined, async (b) => { blocks.push(b); });
@@ -1218,23 +1220,21 @@ describe("LiveSession error results", () => {
     harness.pushEvent(assistantEvent("partial progress"));
     harness.pushEvent(errorResult("error_max_turns"));
 
-    const err = await p.then(() => null, (e: unknown) => e);
-    expect(err).toBeInstanceOf(SdkResultError);
-    expect(err).toMatchObject({
-      subtype: "error_max_turns",
-      errors: ["error_max_turns happened"],
-      message: "I ran out of steps trying to complete that. Can you try a simpler request?",
-    });
-    // Blocks already shipped stay shipped; nothing fabricated is delivered here.
+    await expect(p).resolves.toBe("partial progress");
     expect(blocks).toEqual(["partial progress"]);
-    expect(log.warn).toHaveBeenCalledWith(
-      expect.objectContaining({ subtype: "error_max_turns", errors: ["error_max_turns happened"] }),
-      "SDK turn ended on an error result",
-    );
-    // The turn is over: stats recorded, session idle and reusable.
+    expect(log.warn).not.toHaveBeenCalledWith(expect.anything(), "SDK turn ended on an error result");
     expect(session.lastResult).not.toBeNull();
     expect(session.isBusy()).toBe(false);
     expect(session.isAlive()).toBe(true);
+  });
+
+  it("still fails an error_max_turns turn that ended on an API error", async () => {
+    const { session, harness } = makeSession();
+    const p = session.send("do a lot");
+    await waitFor(() => harness.inputs.length === 1);
+    harness.pushEvent({ ...assistantEvent("API Error: 400 bad request"), error: "invalid_request" });
+    harness.pushEvent(errorResult("error_max_turns"));
+    await expect(p).rejects.toBeInstanceOf(SdkResultError);
   });
 
   // Every other error_* subtype is a failed turn too (the budget one names
@@ -1277,7 +1277,7 @@ describe("LiveSession error results", () => {
     await waitFor(() => harness.inputs.length === 2);
 
     harness.pushEvent(userEcho("second"));
-    harness.pushEvent(errorResult("error_max_turns"));
+    harness.pushEvent(errorResult("error_during_execution"));
 
     await expect(p1).rejects.toBeInstanceOf(SdkResultError);
     await expect(p2).resolves.toBe(STEER_MERGED);
@@ -1983,7 +1983,7 @@ describe("LiveSession usage ledger rows", () => {
   it("attributes cron turns to their job and SDK-initiated turns to background", async () => {
     const rows: UsageLedgerRow[] = [];
     const factory = vi.fn(() => ({ resolve: () => {}, reject: () => {}, onBlock: () => {} }));
-    const session = new LiveSession({} as never, "dm:owner", undefined, factory, { recordUsage: into(rows) });
+    const session = new LiveSession({} as never, "dm:owner", factory, { recordUsage: into(rows) });
     const harness = harnessRef.current!;
     await turn(session, harness, 1, { total_cost_usd: 0.2 }, {
       turnId: "t", channel: "telegram",

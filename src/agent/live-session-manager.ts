@@ -23,11 +23,11 @@ import type { SessionMessage, UsageBaseline } from "../sessions/types.js";
 import { isTaskSessionKey } from "../sessions/keys.js";
 import type { UsageLedgerRow } from "../usage/ledger.js";
 import { SHUTDOWN_NOT_PROCESSED } from "./block-transcript.js";
-import { DELIVERY_TIMEOUT_MS, LiveSession, MAX_TURNS_RESPONSE, QUERY_TIMEOUT_ERROR_PREFIX, STEER_MERGED, SdkResultError, TurnInterruptedError, type McpAuthRefreshOutcome, type QueryResult, type ReplyContext, type TurnRequest } from "./live-session.js";
+import { DELIVERY_TIMEOUT_MS, LiveSession, QUERY_TIMEOUT_ERROR_PREFIX, STEER_MERGED, SdkResultError, TurnInterruptedError, type McpAuthRefreshOutcome, type QueryResult, type ReplyContext, type TurnRequest } from "./live-session.js";
 import { SharedPromptUnavailableError, SteerDeclinedError } from "./sdk-result.js";
 import { spawnDenial } from "./spawn-gate.js";
 import type { GroupSandboxConfig } from "./group-fs-policy.js";
-import { makeTurnBudget, sdkOptions, usesLcmCompact, type SessionContext } from "./sdk-options.js";
+import { sdkOptions, usesLcmCompact, type SessionContext } from "./sdk-options.js";
 import type { RunWithRetryRequest } from "./turn-runner.js";
 import { flattenSystemPrompt } from "../workspace/system-prompt-blocks.js";
 import { classifyPromptContextChange, type PromptContextLines } from "../workspace/prompt-context-diff.js";
@@ -1149,7 +1149,6 @@ export class LiveSessionManager {
       }
     }
     const model = this.deps.getModelOverride(key);
-    const turnBudget = makeTurnBudget();
     const externalMcpServers = await this.deps.buildExternalMcpServers(key);
     const resumeBaseline = resumeId ? await this.deps.getUsageBaseline(key, resumeId) : undefined;
     // Per-session server instance: binds the caller's session key so tool
@@ -1179,9 +1178,9 @@ export class LiveSessionManager {
       spawnDenial: () => spawnDenial(this.spawnGateReading(key), config.lcm.blockSpawnAtPct, usesLcmCompact(key)),
       onCompacted: () => { if (session) session.compactedSinceLastResult = true; },
       ...(this.deps.resumeGate ? { resumeGate: (taskId: string) => this.deps.resumeGate!(key, taskId) } : {}),
-    }, turnBudget, externalMcpServers);
+    }, externalMcpServers);
 
-    session = new LiveSession(opts, key, turnBudget, () => this.deps.createUnownedTurnRequest(key), {
+    session = new LiveSession(opts, key, () => this.deps.createUnownedTurnRequest(key), {
       timeoutMs: config.liveSessionTimeoutMs,
       showThinking: config.showThinking,
       onMcpAuthError: (serverName) => this.deps.refreshExternalMcpToken(serverName),
@@ -1470,7 +1469,7 @@ export class LiveSessionManager {
     // `finally` around the whole dispatch rather than a call inside
     // `recordTurnCompletion`. That hook only runs on the two paths that end
     // with a usable response; a turn can also leave via a shutdown refusal, a
-    // session closed during shutdown, the legacy max-turns throw, a query
+    // session closed during shutdown, a query
     // timeout, or an unrecoverable session error — and a deferred restart
     // waiting on the end of the turn must not be stranded by whichever exit
     // the turn happened to take.
@@ -1607,13 +1606,6 @@ export class LiveSessionManager {
           "Session closed during shutdown; preserving SDK session link",
         );
         return "NO_REPLY";
-      }
-
-      // Legacy: older CLIs threw on the max-turns limit. Current ones yield
-      // an `error_max_turns` result instead, which LiveSession handles.
-      if (errMsg.includes("maximum number of turns")) {
-        log.warn("Hit max turns, returning partial response");
-        return MAX_TURNS_RESPONSE;
       }
 
       if (errMsg.includes(QUERY_TIMEOUT_ERROR_PREFIX)) {
@@ -1803,7 +1795,7 @@ export class LiveSessionManager {
   /**
    * Run one attempt of a turn on a session and do its completion bookkeeping
    * on EVERY outcome that means the turn happened: a response, or an SDK
-   * error result (max turns, budget, an execution or API error — the session
+   * error result (budget, an execution or API error — the session
    * is intact, the turn is over, and its session id and stats must be kept,
    * a first turn that fails included, or it could never be resumed). A
    * steered message that merged into another request's turn records nothing;

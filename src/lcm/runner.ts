@@ -67,7 +67,7 @@ export type MemoryPass =
     };
 
 /** What both steps say about failure: the memory step never costs the rollup. */
-const MEMORY_STEP_FAILURE = "The rollup matters more than this step: if a memory tool keeps failing, or a turn budget notice arrives, stop here, run the rollup anyway, and say what was left undone in the memory line.";
+const MEMORY_STEP_FAILURE = "The rollup matters more than this step: if a memory tool keeps failing, stop here, run the rollup anyway, and say what was left undone in the memory line.";
 
 /** The daily memory pass (§15.2): save and fix what that day left, before the day is summarized. */
 export function dailyMemoryPassText(period: string): string {
@@ -201,17 +201,6 @@ export function nudgeText(p: DuePromotion, sdkSessionId: string, sessionKey: str
  */
 export const MEMORY_PASS_MIN_ROOM_TOKENS = 40_000;
 export const SAID_CHECK_MIN_ROOM_TOKENS = 150_000;
-/**
- * Tool rounds a turn needs besides the `said` check (the rest of the step,
- * the rollup itself, slack), and per listed line (searches run several lines
- * at once where they can, but count two). Under a `maxTurns` limit the list
- * is cut to fit, so the check cannot use up the rounds the rollup needs; with
- * fewer than MEMORY_PASS_MIN_ROUNDS the step is left out.
- */
-export const MEMORY_PASS_MIN_ROUNDS = 20;
-const SAID_CHECK_BASE_ROUNDS = 25;
-const SAID_CHECK_ROUNDS_PER_LINE = 2;
-
 /** Where the memory tools write: the workspace's memory/ (the same root as the prompt's MEMORY_DIR). */
 export function defaultMemoryDir(): string {
   return join(defaultRuntimePaths.workspaceDir, "memory");
@@ -224,8 +213,6 @@ export interface MemoryPassDeps {
   contextUsage?: (sessionKey: string) => { used: number; max: number } | undefined;
   /** The forced-compaction line, % of the window. */
   forceCompactAtPct?: () => number;
-  /** Tool rounds a turn may use (config.maxTurns; 0 = no limit). */
-  maxTurns?: () => number;
   now?: () => Date;
 }
 
@@ -259,9 +246,6 @@ function memoryPassFor(p: DuePromotion, sessionKey: string, deps: MemoryPassDeps
     log.warn({ err, sessionKey }, "Rollup memory step: context usage unreadable; assuming room");
   }
   if (room !== undefined && room < MEMORY_PASS_MIN_ROOM_TOKENS) return { skip: "the context is too full" };
-  let maxTurns = 0;
-  try { maxTurns = deps.maxTurns?.() ?? 0; } catch { /* unknown: no limit assumed */ }
-  if (maxTurns > 0 && maxTurns < MEMORY_PASS_MIN_ROUNDS) return { skip: "a turn here has too few tool rounds" };
   if (p.level === "daily") return { today };
   let memoryDir: string;
   try { memoryDir = deps.memoryDir(); } catch (err) {
@@ -275,12 +259,8 @@ function memoryPassFor(p: DuePromotion, sessionKey: string, deps: MemoryPassDeps
   if (room !== undefined && room < SAID_CHECK_MIN_ROOM_TOKENS) {
     return { today, coreStatus, saidSkipped: "the context is too full" };
   }
-  const cap = maxTurns > 0
-    ? Math.min(SAID_CHECK_MAX_LINES, Math.max(0, Math.floor((maxTurns - SAID_CHECK_BASE_ROUNDS) / SAID_CHECK_ROUNDS_PER_LINE)))
-    : SAID_CHECK_MAX_LINES;
-  if (cap === 0) return { today, coreStatus, saidSkipped: "a turn here has too few tool rounds" };
   try {
-    return { today, coreStatus, said: collectSaidLines(memoryDir, p.period, { max: cap }) };
+    return { today, coreStatus, said: collectSaidLines(memoryDir, p.period, { max: SAID_CHECK_MAX_LINES }) };
   } catch (err) {
     log.warn({ err, sessionKey, period: p.period }, "Rollup memory step: said-line scan failed; nudging without it");
     return { today, coreStatus };
@@ -321,7 +301,6 @@ export class RollupRunner {
       memoryDir: memory?.memoryDir ?? defaultMemoryDir,
       contextUsage: memory?.contextUsage ?? ((key) => this.agent.contextUsageOf?.(key)),
       forceCompactAtPct: memory?.forceCompactAtPct ?? (() => config.lcm.forceCompactAtPct),
-      maxTurns: memory?.maxTurns ?? (() => config.maxTurns),
       ...(memory?.now ? { now: memory.now } : {}),
     };
     // Shared per path and loaded on first construction — i.e. before start()

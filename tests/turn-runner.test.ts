@@ -137,16 +137,16 @@ describe("injectTimestamp", () => {
 // the spec's `thrown` policy — not the block sink — decides what the chat
 // sees, and the boolean CronScheduler.markRun reads says the turn failed.
 describe("SDK error results through the turn pipeline", () => {
-  const maxTurns = () => new SdkResultError(
-    "I ran out of steps trying to complete that. Can you try a simpler request?",
-    "error_max_turns",
-    ["too many turns"],
+  const executionError = () => new SdkResultError(
+    "Something went wrong while I was working on that and the turn stopped early.",
+    "error_during_execution",
+    ["the CLI died"],
   );
 
   it("user turn: reports failure, delivers the visible error after the blocks that shipped, records both", async () => {
     const h = makeHarness(async (req) => {
       await req.onBlock?.("partial progress");
-      throw maxTurns();
+      throw executionError();
     });
 
     const ok = await h.runner.runTurn(replySpec(h));
@@ -154,18 +154,18 @@ describe("SDK error results through the turn pipeline", () => {
     expect(ok).toBe(false);
     expect(h.channel.sent.map((m) => m.text)).toEqual([
       "partial progress",
-      "[error] I ran out of steps trying to complete that. Can you try a simpler request?",
+      "[error] Something went wrong while I was working on that and the turn stopped early.",
     ]);
     expect(h.transcript.map((t) => t.content)).toEqual([
       "partial progress",
-      "[error] I ran out of steps trying to complete that. Can you try a simpler request?",
+      "[error] Something went wrong while I was working on that and the turn stopped early.",
     ]);
     expect(h.errorNotes).toHaveLength(1);
     expect(h.typingStops).toEqual([{ clear: true }]);
   });
 
   it("group cron (note-only): nothing reaches the chat, the failure is queued for the next turn, run reported failed", async () => {
-    const h = makeHarness(async () => { throw maxTurns(); });
+    const h = makeHarness(async () => { throw executionError(); });
 
     const ok = await h.runner.runTurn(sendSpec(h, {
       key: "telegram:-100group",
@@ -182,7 +182,7 @@ describe("SDK error results through the turn pipeline", () => {
     expect(h.channel.sent).toEqual([]);
     expect(h.errorNotes).toEqual([{
       sessionKey: "telegram:-100group",
-      visibleError: "[error] cron failed: I ran out of steps trying to complete that. Can you try a simpler request?",
+      visibleError: "[error] cron failed: Something went wrong while I was working on that and the turn stopped early.",
     }]);
   });
 

@@ -64,7 +64,7 @@ describe("redactor", () => {
   // Bash, where the agent reads a value with $(security … -w) and a careless
   // `echo` would put it in the transcript.
   it("masks a value in Bash output through the session's hooks, and covers every tool (no matcher)", async () => {
-    const hooks = buildHooksOption({ maxTurns: 10, sessionKey: "dm:owner", credentialBroker: true }) as { hooks: Record<string, Array<{ matcher?: string; hooks: PostHook[] }>> };
+    const hooks = buildHooksOption({ sessionKey: "dm:owner", credentialBroker: true }) as { hooks: Record<string, Array<{ matcher?: string; hooks: PostHook[] }>> };
     const post = hooks.hooks.PostToolUse;
     expect(post).toHaveLength(1);
     expect(post[0].matcher).toBeUndefined();
@@ -77,7 +77,7 @@ describe("redactor", () => {
   });
 
   it("is not installed while the broker is off", () => {
-    const hooks = buildHooksOption({ maxTurns: 10, sessionKey: "dm:owner" }) as { hooks?: Record<string, unknown> };
+    const hooks = buildHooksOption({ sessionKey: "dm:owner" }) as { hooks?: Record<string, unknown> };
     expect(hooks.hooks?.PostToolUse).toBeUndefined();
   });
 

@@ -16,7 +16,7 @@ describe("SdkResultError.isResumeMissing", () => {
     ["is false when any turn ran", { ...missing, num_turns: 2 }, false],
     ["is false when num_turns is unknown", missing, false],
     ["is false when another error is mixed in", { ...missing, errors: [...missing.errors, "Session is closed"], num_turns: 0 }, false],
-    ["is false for other subtypes", { subtype: "error_max_turns", errors: missing.errors, num_turns: 0 }, false],
+    ["is false for other subtypes", { subtype: "error_max_budget_usd", errors: missing.errors, num_turns: 0 }, false],
   ])("%s", (_label, result, expected) => {
     expect(describeResultFailure(result)?.isResumeMissing).toBe(expected);
   });

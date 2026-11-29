@@ -14,7 +14,7 @@ import { McpLiveStatus, sanitizeMcpConnections, type McpConnection } from "../mc
 import { shortErrorMessage } from "../error-text.js";
 import { watchBus } from "../watch/bus.js";
 import { clip, TOOL_DETAIL_LIMIT } from "../watch/protocol.js";
-import { resetTurnBudget, type TurnBudget, type sdkOptions } from "./sdk-options.js";
+import type { sdkOptions } from "./sdk-options.js";
 import {
   markFabricatedText,
   recordFabricatedMarkers,
@@ -45,7 +45,6 @@ import { ReadReceiptTracker } from "./read-receipts.js";
 export {
   EXECUTION_ERROR_RESPONSE,
   MAX_BUDGET_RESPONSE,
-  MAX_TURNS_RESPONSE,
   QUERY_TIMEOUT_ERROR_PREFIX,
   STEER_MERGED,
   EMPTY_REPLY,
@@ -365,7 +364,6 @@ export class LiveSession {
   private recordUsage: UsageRecorder | undefined;
   private eventLoopDone: Promise<void>;
   private sessionKey: string | undefined;
-  private turnBudget: TurnBudget | undefined;
   private unownedTurnDropLogged = false;
   /** A non-empty thinking block was dropped this turn (showThinking off). */
   private droppedThinkingThisTurn = false;
@@ -419,12 +417,10 @@ export class LiveSession {
   constructor(
     options: ReturnType<typeof sdkOptions>,
     sessionKey?: string,
-    turnBudget?: TurnBudget,
     unownedTurnFactory?: UnownedTurnFactory,
     settings: LiveSessionSettings = {},
   ) {
     this.sessionKey = sessionKey;
-    this.turnBudget = turnBudget;
     this.unownedTurnFactory = unownedTurnFactory;
     this.timeoutMs = normalizeTimeoutMs(settings.timeoutMs);
     this.showThinking = settings.showThinking ?? false;
@@ -1159,8 +1155,9 @@ export class LiveSession {
     this.recordResultUsage(result);
 
     // A NON-SUCCESS RESULT IS STILL THE END OF THE TURN — but not a
-    // successful one. `subtype` names why the CLI stopped early (max turns,
-    // budget, an execution error); `is_error` on a `success` result marks a
+    // successful one. `subtype` names why the CLI stopped early (budget, an
+    // execution error; a max-turns result is an ordinary end now, see
+    // describeResultFailure); `is_error` on a `success` result marks a
     // turn that ended on an API error, with the error text in `result`.
     // Neither throws: the SDK yields these like any other result, so
     // without this branch they resolved as ordinary turns — the owner got
@@ -1306,7 +1303,6 @@ export class LiveSession {
     // A new client uuid: the result of the second run must name this send,
     // not the one that already ended (attributeResult).
     owner.message = { ...owner.message, uuid: randomUUID() };
-    if (this.turnBudget) resetTurnBudget(this.turnBudget);
     this.pushInput(owner.message, owner.replyContext?.requestId, owner.onPromptHandedOff);
     this.refreshActivityTimeout();
     return true;
@@ -1717,10 +1713,6 @@ export class LiveSession {
       for (;;) {
         if (!this.alive) throw new Error("Session is closed");
         if (!this.isBusy()) {
-          // Fresh maxTurns budget per user message — warnings fire once per
-          // send(), and it is reset when the turn actually starts rather than
-          // when the caller began waiting for it.
-          if (this.turnBudget) resetTurnBudget(this.turnBudget);
           this.currentRequest = req;
           this.onTurnClaimed();
           this.parts = [];
@@ -1818,9 +1810,6 @@ export class LiveSession {
       throw new SteerDeclinedError();
     }
     if (!this.isBusy()) return this.send(text, images, documents, onBlock, onBlockAbandoned, origin, false, replyContext, onPromptHandedOff);
-
-    // New instructions arrived — refresh the turn budget like any user message.
-    if (this.turnBudget) resetTurnBudget(this.turnBudget);
 
     // THE TURN THIS IS JOINING MAY BE SILENT. A steered message is answered in
     // the in-flight turn's reply text, and a turn started with

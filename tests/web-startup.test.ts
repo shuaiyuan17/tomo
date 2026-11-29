@@ -23,6 +23,7 @@ vi.mock("../src/config.js", () => ({
   },
   assertConfigValid: () => {}, assertAuthConfigured: () => {}, assertChannelsConfigured: assertChannels,
   ignoredEnvOverrideNames: [], ignoredEnvOverridesNotice: () => "",
+  retiredConfigKeys: [], retiredConfigNotice: () => undefined,
 }));
 vi.mock("../src/logger.js", () => ({ log: { info: (message: string) => fixture.messages.push(message), warn: () => {}, error: () => {} } }));
 vi.mock("../src/process-handlers.js", () => ({ installBootstrapErrorHandlers: () => {}, installProcessErrorHandlers: () => {}, raiseFatal: (err: unknown) => { throw err; } }));

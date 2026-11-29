@@ -10,11 +10,11 @@ vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js"
 
 import type { McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
 import { installAgentTestHooks, mockConfig, mockWorkspace, resetConfig } from "./helpers/agent-harness.js";
-import { buildHooksOption, buildSdkEnv, makeTurnBudget, sdkOptions } from "../src/agent/sdk-options.js";
+import { buildSdkEnv, sdkOptions } from "../src/agent/sdk-options.js";
 import { TOMO_SESSION_KEY_ENV } from "../src/restart-reason.js";
 
 // What sdkOptions() builds for a session: env, tools and connectors, the
-// settings the SDK is started with (auto memory, effort, max turns, thinking).
+// settings the SDK is started with (auto memory, effort, no turn cap, thinking).
 // How hooks are merged is tests/sdk-options-hooks-merge.test.ts.
 
 installAgentTestHooks();
@@ -193,7 +193,7 @@ describe("sdkOptions: the delegation note follows subsessions.enabled", () => {
     mockWorkspace.lastBuildOptions = undefined;
     sdkOptions(internalServer, undefined, undefined, {
       sessionKey: "task:s1",
-      subsession: { staticPrompt: "task prompt", maxTurns: 10, groupScope: false } as never,
+      subsession: { staticPrompt: "task prompt", groupScope: false } as never,
     });
     expect(mockWorkspace.lastBuildOptions).toBeUndefined();
   });
@@ -258,7 +258,7 @@ describe("sdkOptions claude.ai connectors", () => {
 });
 
 describe("sdkOptions sub-session (task:) sessions", () => {
-  const subsession = { staticPrompt: "task prompt", groupScope: false, maxTurns: 200 };
+  const subsession = { staticPrompt: "task prompt", groupScope: false };
   const external = { gmail: { type: "http", url: "https://example.invalid/mcp" } } as never;
 
   it("loads no claude.ai connector and no external MCP server, even scoped to the owner's DM", () => {
@@ -360,27 +360,42 @@ describe("sdkOptions effort", () => {
   });
 });
 
-// maxTurns 0 means "no limit". The SDK only passes --max-turns to the CLI when
-// the option is truthy, so leaving the key out is what makes it unlimited; and
-// the 75%/90% wrap-up reminders count toward a wall that no longer exists.
-describe("maxTurns: 0 means no limit", () => {
-  it("passes the limit through when one is set", () => {
-    resetConfig({ maxTurns: 50 });
-    expect(sdkOptions(internalServer).maxTurns).toBe(50);
+// No session caps its turns. Left out, the SDK passes no --max-turns to the
+// CLI, which then has no tool-round cap; and there is no 75%/90% "turn budget"
+// reminder any more, which a task read as "the whole task is out of turns".
+// An old config that still sets maxTurns / subsessions.maxTurns changes none
+// of this (the keys are ignored, see config.test.ts).
+describe("no turn cap on any session", () => {
+  type Hook = () => Promise<{ hookSpecificOutput?: { additionalContext?: string } }>;
+  const stale = { maxTurns: 50, subsessions: { ...mockConfig.subsessions, maxTurns: 200 } } as never;
+  const sessions = [
+    ["the owner's DM", () => sdkOptions(internalServer, undefined, undefined, { sessionKey: "dm:shuai", undeliveredReply: () => false })],
+    ["a group", () => sdkOptions(internalServer, undefined, undefined, { sessionKey: "telegram:-100123" })],
+    ["a task (sub-session)", () => sdkOptions(internalServer, undefined, undefined, {
+      // The old per-task cap rode on the sub-session context; it is passed
+      // here so putting the cap back would show.
+      sessionKey: "task:s1", subsession: { staticPrompt: "task prompt", groupScope: false, maxTurns: 200 } as never,
+    })],
+  ] as const;
+
+  it.each(sessions)("%s gets no maxTurns, even with the old keys set", (_label, build) => {
+    resetConfig(stale);
+    expect(build()).not.toHaveProperty("maxTurns");
   });
 
-  it("leaves maxTurns out of the SDK options entirely when it is 0", () => {
-    resetConfig({ maxTurns: 0 });
-    const opts = sdkOptions(internalServer);
-    expect(opts).not.toHaveProperty("maxTurns");
-  });
-
-  it("installs no turn-budget reminder when there is no limit", () => {
-    const limited = buildHooksOption({ maxTurns: 50, turnBudget: makeTurnBudget() }) as { hooks: Record<string, unknown[]> };
-    const unlimited = buildHooksOption({ maxTurns: 0, turnBudget: makeTurnBudget() }) as { hooks?: Record<string, unknown[]> };
-    expect(limited.hooks.PostToolBatch).toHaveLength(1);
-    // With nothing else asked for, no hook is registered at all.
-    expect(unlimited.hooks?.PostToolBatch ?? []).toHaveLength(0);
+  it.each(sessions)("%s is never told about a turn budget, however many tool rounds it runs", async (_label, build) => {
+    resetConfig(stale);
+    const hooks = (build() as { hooks?: Record<string, { hooks: Hook[] }[]> }).hooks ?? {};
+    const said: string[] = [];
+    for (let round = 0; round < 1000; round++) {
+      for (const entry of hooks.PostToolBatch ?? []) {
+        for (const hook of entry.hooks) {
+          const out = await hook();
+          if (out?.hookSpecificOutput?.additionalContext) said.push(out.hookSpecificOutput.additionalContext);
+        }
+      }
+    }
+    expect(said.filter((text) => /turn budget|turns used/i.test(text))).toEqual([]);
   });
 });
 

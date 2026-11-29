@@ -83,7 +83,7 @@ describe("cron message delivery", () => {
     await seedSession(agent, tg);
 
     mockSdk.responseFn = () => "got as far as this";
-    mockSdk.nextResult = { subtype: "error_max_turns", is_error: true, errors: ["too many turns"] };
+    mockSdk.nextResult = { subtype: "error_during_execution", is_error: true, errors: ["the CLI died"] };
 
     const ok = await agent.handleCronMessage("Big task", "telegram:12345");
 
@@ -92,7 +92,7 @@ describe("cron message delivery", () => {
     expect(ok).toBe(false);
     expect(tg.delivered.map((d) => d.text)).toEqual([
       "got as far as this",
-      "[error] cron failed: I ran out of steps trying to complete that. Can you try a simpler request?",
+      "[error] cron failed: Something went wrong while I was working on that and the turn stopped early.",
     ]);
 
     await agent.stop();

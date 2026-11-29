@@ -186,20 +186,20 @@ describe("memory-store guard: installed on every session but a sub-session", () 
 
   it("denies a direct write on the owner's DM and on a group session", async () => {
     for (const sessionKey of ["dm:alex", "telegram:-100123"]) {
-      expect(await reasons({ maxTurns: 10, sessionKey, memoryStoreGuard: () => "enforce" }, write)).toContain(MEMORY_STORE_WRITE_DENIAL);
+      expect(await reasons({ sessionKey, memoryStoreGuard: () => "enforce" }, write)).toContain(MEMORY_STORE_WRITE_DENIAL);
     }
   });
 
   it("follows the mode per call", async () => {
     let mode: "enforce" | "warn" | "off" = "warn";
-    const args = { maxTurns: 10, sessionKey: "dm:alex", memoryStoreGuard: () => mode };
+    const args = { sessionKey: "dm:alex", memoryStoreGuard: () => mode };
     expect(await reasons(args, write)).toEqual([]);
     mode = "enforce";
     expect(await reasons(args, write)).toEqual([MEMORY_STORE_WRITE_DENIAL]);
   });
 
   it("leaves a sub-session to its own guard, which keeps it out of all of memory/", async () => {
-    const denied = await reasons({ maxTurns: 10, sessionKey: "task:s1", memoryStoreGuard: () => "enforce", subsessionMemoryGuard: true }, write);
+    const denied = await reasons({ sessionKey: "task:s1", memoryStoreGuard: () => "enforce", subsessionMemoryGuard: true }, write);
     expect(denied).toEqual([SUBSESSION_MEMORY_WRITE_DENIAL]);
   });
 });

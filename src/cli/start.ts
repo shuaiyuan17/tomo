@@ -90,7 +90,7 @@ async function startForeground(): Promise<void> {
   // install fails with a clear message instead of a module-load crash.
   const {
     config, assertConfigValid, assertAuthConfigured, assertChannelsConfigured,
-    ignoredEnvOverrideNames, ignoredEnvOverridesNotice,
+    ignoredEnvOverrideNames, ignoredEnvOverridesNotice, retiredConfigKeys, retiredConfigNotice,
   } = await import("../config.js");
   // An env override that is set but blank is ignored in favour of the config
   // file (config.ts envVar). Say so once, whichever way startup goes: nothing
@@ -112,6 +112,8 @@ async function startForeground(): Promise<void> {
   const { Agent } = await import("../agent.js");
   const { log } = await import("../logger.js");
   if (envNotice) log.info({ vars: [...ignoredEnvOverrideNames] }, envNotice);
+  const retiredNotice = retiredConfigNotice();
+  if (retiredNotice) log.warn({ keys: [...retiredConfigKeys] }, retiredNotice);
 
   // Upgrade the bootstrap handlers to pino, and give the exception path its
   // one salvage step. The hook is read through a mutable holder because the

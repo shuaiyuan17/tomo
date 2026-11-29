@@ -47,7 +47,6 @@ Security-related settings (`groupSandbox`, `credentialBroker`, `agentProfiles`) 
     "baseUrl": "http://localhost:4000",
     "apiKey": "sk-tomo-local"
   },
-  "maxTurns": 50,
   "agent": { "name": "Claw" },
   "locale": "zh-Hans",
   "saveInboundImages": true,
@@ -117,7 +116,7 @@ Environment variables override config file values:
 | `TOMO_LITELLM_API_KEY` | API key sent to the LiteLLM proxy as `ANTHROPIC_API_KEY` |
 | `TOMO_LITELLM_MODE` | Optional LiteLLM mode: `anthropic-compatible` or `chatgpt-subscription` |
 | `TOMO_WORKSPACE` | Override workspace directory |
-| `TOMO_MAX_TURNS` | Override per-turn tool-use ceiling (default: `50`; `0` = no limit, which also turns off the 75%/90% wrap-up reminders) |
+| `TOMO_MAX_TURNS` | **Deprecated, ignored.** Turns are not capped; setting it only logs a warning at startup |
 | `TOMO_STEERING` | Message steering (default `true`; `false` keeps mid-turn messages queued). See [Steering](#steering) |
 | `TOMO_INBOX` | Durable inbox (default `true`; `false` holds waiting messages in memory only). See [Durable inbox](#durable-inbox) |
 | `TOMO_INBOX_REPLAY_MAX_AGE_MINUTES` | Oldest waiting message answered after a restart (default: `360`; `0` = never replay, only record) |
@@ -260,13 +259,13 @@ Set `"interruptedAgents": false` (or `{ "enabled": false }`) or `TOMO_INTERRUPTE
 On by default (`"subsessions": { "enabled": false }` turns them off). The owner's own conversation gets `task_spawn`, `task_status`, `task_cancel`, `task_message` and `task_done`: Tomo can hand a long task (a PR to write and see through review, a long investigation) to a separate session that works in the background, survives restarts, and reports back. Each runs under the key `task:<id>` (`s1`, `s2`, …); What it has to say to you (answers, news, questions) goes to the main conversation first, which decides whether, when and how to tell you (see `ownerMessages`), and its report comes back to the main conversation too, which tells you the result and decides what to remember. Sub-sessions don't write memory. With them on, the owner conversation's system prompt gets a short section on when to answer in the turn, when to use a subagent and when to start a sub-session.
 
 ```json
-{ "subsessions": { "enabled": true, "maxRunning": 2, "maxOpen": 5, "maxTurns": 200, "maxContextTokens": 500000, "defaultModel": null,
+{ "subsessions": { "enabled": true, "maxRunning": 2, "maxOpen": 5, "maxContextTokens": 500000, "defaultModel": null,
   "mirror": "turn", "ownerMessages": "via-main", "maxActiveHours": 24, "quotaPauseAtPct": 85 } }
 ```
 
 - `maxRunning`: tasks working on their own at once; more wait queued. The owner's message to a task is never queued; a note from the main session to a task waiting on something external waits for a slot like any autonomous start.
 - `maxOpen`: tasks not yet finished, cancelled or failed; `task_spawn` refuses beyond it.
-- `maxTurns`: the SDK's turn cap per task turn (`0`: none).
+- `maxTurns`: **deprecated, ignored.** A task's turns are not capped; a runaway task is stopped by `maxActiveHours`, `quotaPauseAtPct`, and the pauses after turns with no progress or failing turns. An old config that still sets it starts as before, with a warning in the log.
 - `maxContextTokens`: between turns, a task over this is compacted with `/compact`.
 - `defaultModel`: model for a task that names none (unset follows `model`). Haiku is refused.
 - `mirror`: how the main conversation follows what you and a task say to each other. `"turn"` (default): after you write to a task directly, the main conversation takes a short silent turn to read the exchange, so it can act on it (for example tell another task); what a task says on its own (you already read it) waits for the main conversation's next turn, and there is no silent turn while the quota pause is on (`quotaPauseAtPct`). `"note"`: it reads the exchange only on its next turn. Either way it is shown each exchange once and sends nothing by itself. A silent turn costs a little (it reuses the conversation's prompt cache); switch to `"note"` if that adds up.

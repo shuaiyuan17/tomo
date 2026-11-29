@@ -296,9 +296,9 @@ describe("running-agents ledger", () => {
       expect(await hook({ tool_name: "Bash", tool_input: { to: "bad" } })).toEqual({});
       expect(gate).toHaveBeenCalledTimes(2);
       // Installed through the SDK options only when a gate is given.
-      const hooks = (buildHooksOption({ maxTurns: 0, resumeGate: gate }) as { hooks?: { PreToolUse?: { matcher?: string }[] } }).hooks;
+      const hooks = (buildHooksOption({ resumeGate: gate }) as { hooks?: { PreToolUse?: { matcher?: string }[] } }).hooks;
       expect(hooks?.PreToolUse?.map((h) => h.matcher)).toContain("SendMessage");
-      expect(buildHooksOption({ maxTurns: 0 })).toEqual({});
+      expect(buildHooksOption({})).toEqual({});
     });
   });
 });

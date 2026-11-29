@@ -107,7 +107,6 @@ vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
 }));
 
 vi.mock("../src/agent/sdk-options.js", () => ({
-  resetTurnBudget: vi.fn(),
 }));
 
 vi.mock("../src/logger.js", () => ({
@@ -252,7 +251,7 @@ function makeRig(settings: {
   const channel = new OrderedChannel(order);
   const transcript: string[] = [];
   const errorNotes: string[] = [];
-  const session = new LiveSession({} as never, "test:session", undefined, undefined, settings);
+  const session = new LiveSession({} as never, "test:session", undefined, settings);
   const harness = harnessRef.current!;
 
   const deps: TurnRunnerDeps = {
@@ -932,7 +931,7 @@ const quietWindow = () => new Promise<void>((r) => setTimeout(r, 5));
 
 describe("a turn's blocks belong to that turn alone", () => {
   it("a NO_REPLY turn queued mid-flight cannot capture or suppress the earlier turn's blocks", async () => {
-    const session = new LiveSession({} as never, "dm:owner", undefined, undefined, {});
+    const session = new LiveSession({} as never, "dm:owner", undefined, {});
     const harness = harnessRef.current!;
     const toA: string[] = [];
     const toB: string[] = [];
@@ -977,7 +976,6 @@ describe("a turn's blocks belong to that turn alone", () => {
     const session = new LiveSession(
       {} as never,
       "dm:owner",
-      undefined,
       () => ({ resolve: () => {}, reject: () => {}, onBlock: (b) => { unowned.push(b); } }),
       {},
     );
@@ -1022,7 +1020,7 @@ describe("a turn's blocks belong to that turn alone", () => {
   });
 
   it("lets only one of two simultaneous sends claim the idle session", async () => {
-    const session = new LiveSession({} as never, "dm:owner", undefined, undefined, {});
+    const session = new LiveSession({} as never, "dm:owner", undefined, {});
     const harness = harnessRef.current!;
 
     try {
@@ -1051,7 +1049,6 @@ describe("a turn's blocks belong to that turn alone", () => {
     const session = new LiveSession(
       {} as never,
       "dm:owner",
-      undefined,
       () => ({ resolve: () => {}, reject: () => {}, onBlock: (b) => { unowned.push(b); } }),
       { showThinking: false },
     );
@@ -1083,7 +1080,6 @@ describe("a turn's blocks belong to that turn alone", () => {
     const session = new LiveSession(
       {} as never,
       "dm:owner",
-      undefined,
       // The default-target sink LiveSessionManager installs
       // (Agent.createUnownedTurnRequest in production).
       () => ({ resolve: () => {}, reject: () => {}, onBlock: (b) => { unowned.push(b); } }),
@@ -1104,7 +1100,7 @@ describe("a turn's blocks belong to that turn alone", () => {
   });
 
   it("logs at ERROR when an unowned block has no default target and must be dropped", async () => {
-    const session = new LiveSession({} as never, "dm:owner", undefined, () => undefined, {});
+    const session = new LiveSession({} as never, "dm:owner", () => undefined, {});
     const harness = harnessRef.current!;
 
     try {
@@ -1394,14 +1390,15 @@ describe("blocks that shipped before the turn died reach the transcript", () => 
 /**
  * The fabricated fallback follows the same rule as every other send.
  *
- * LiveSessionManager's max-turn and shutdown responses ("I ran out of steps
- * trying to complete that.") never produced content blocks, so they never
+ * LiveSessionManager's fabricated responses (a whole response string, such as
+ * the one a turn cut short at shutdown resolves with) never produced content
+ * blocks, so they never
  * reached the per-block sink and are delivered once, after the turn. That path
  * used to append its transcript entry and THEN send, so a channel throw left a
  * clean entry for a message that never arrived.
  */
 describe("the fabricated-response fallback transcribes after it sends", () => {
-  const FABRICATED = "I ran out of steps trying to complete that. Can you try a simpler request?";
+  const FABRICATED = "A whole response that never had content blocks.";
 
   it("records it clean when the send succeeds", async () => {
     const r = rig({ runWithRetry: async () => FABRICATED });
@@ -1514,7 +1511,7 @@ describe("inactivity accounting is suspended while a block is being delivered", 
 
   it("completes a turn whose send outlasts the whole inactivity window", async () => {
     // Deliberately tiny: the send below takes five times this long.
-    const session = new LiveSession({} as never, "dm:owner", undefined, undefined, { timeoutMs: 1_000 });
+    const session = new LiveSession({} as never, "dm:owner", undefined, { timeoutMs: 1_000 });
     const harness = harnessRef.current!;
 
     let release!: () => void;
@@ -1553,7 +1550,7 @@ describe("inactivity accounting is suspended while a block is being delivered", 
     // Inactivity window comfortably longer than the 60s delivery budget, as in
     // production (10 minutes vs 60 seconds) — the delivery timeout must be the
     // one that fires.
-    const session = new LiveSession({} as never, "dm:owner", undefined, undefined, { timeoutMs: 5 * 60_000 });
+    const session = new LiveSession({} as never, "dm:owner", undefined, { timeoutMs: 5 * 60_000 });
     const harness = harnessRef.current!;
     const delivered: string[] = [];
 

@@ -90,7 +90,7 @@ describe("isDbWrite", () => {
 describe("on every session", () => {
   type Hook = (input: { tool_name: string; tool_input: unknown }) => Promise<{ hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string } }>;
   it("the hooks built for a session deny a direct write with a reason that names the read path", async () => {
-    const hooks = (buildHooksOption({ maxTurns: 10, sessionKey: "dm:owner", dbPath: () => tree.db }) as { hooks: { PreToolUse: Array<{ hooks: Hook[] }> } }).hooks;
+    const hooks = (buildHooksOption({ sessionKey: "dm:owner", dbPath: () => tree.db }) as { hooks: { PreToolUse: Array<{ hooks: Hook[] }> } }).hooks;
     const decisions = await Promise.all(hooks.PreToolUse.flatMap((m) => m.hooks).map((h) => h({ tool_name: "Bash", tool_input: { command: `rm ${tree.db}-wal` } })));
     const denied = decisions.find((d) => d.hookSpecificOutput?.permissionDecision === "deny");
     expect(denied?.hookSpecificOutput?.permissionDecisionReason).toBe(DB_WRITE_DENIAL);

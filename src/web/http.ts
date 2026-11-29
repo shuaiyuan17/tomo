@@ -504,10 +504,16 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         pending.push(event);
       } else write("update", event.event, event.id);
     });
-    const cleanup = () => { unsubscribe(); streams.delete(res); clearInterval(heartbeat); };
+    // The slot stays taken while the snapshot RPC is pending, even for a
+    // client that has gone: a client reconnecting over and over during a
+    // daemon stall must not pile up RPCs past the stream limit.
+    let waiting = true;
+    const cleanup = () => { unsubscribe(); if (!waiting) streams.delete(res); clearInterval(heartbeat); };
     res.once("close", cleanup);
     try {
-      const sync = await rpc({ method: "snapshot", cursor }) as WebSync;
+      let sync: WebSync;
+      try { sync = await rpc({ method: "snapshot", cursor }) as WebSync; }
+      finally { waiting = false; if (res.destroyed) streams.delete(res); }
       if (res.destroyed) return;
       req.socket.setTimeout(0);
       res.writeHead(200, { "content-type": "text/event-stream", "x-accel-buffering": "no" });
@@ -547,9 +553,10 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
     const rate = Number(url.searchParams.get("fps") ?? "1") as ScreenRate;
     if (!SCREEN_RATES.includes(rate)) throw new WebError(400, "invalid_rate");
     const epoch = url.searchParams.get("epoch");
-    // The slot is taken before the snapshot RPC, as /events does: requests
-    // waiting on a stalled daemon must not pile up past the stream limit and
-    // use up the web process's RPC slots (8 + 16 + 4 stays under its 32).
+    // The slot is taken before the snapshot RPC and held until it settles,
+    // as /events does, even if the client goes: requests waiting on a stalled
+    // daemon must not pile up past the stream limit and use up the web
+    // process's RPC slots (8 + 16 + 4 stays under its 32).
     if (screenStreams.size >= 4) throw new WebError(429, "stream_limit");
     screenStreams.add(res);
     try {

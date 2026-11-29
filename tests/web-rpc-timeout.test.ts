@@ -173,3 +173,47 @@ describe("RPC deadlines within one HTTP request", () => {
     }
   }, 15_000);
 });
+
+describe("event streams waiting on a stalled daemon", () => {
+  it("keep their slot until the snapshot RPC settles, even when the client gives up", async () => {
+    const root = mkdtempSync(join(tmpdir(), "tomo-web-rpc-streams-"));
+    writeFileSync(join(root, "index.html"), "<!doctype html>");
+    const sessionsDir = join(root, "sessions"); const sdkSessionsDir = join(root, "sdk");
+    const channel = new WebChannel(owner); channel.onMessage(async () => true);
+    const plain = channelRpc(channel);
+    let held: Array<() => void> | undefined;
+    let waiting = 0;
+    const service = await startWebService({ assetsDir: root, data: new WebData({ sessionsDir, sdkSessionsDir, owner }),
+      subscribe: (fn) => channel.events.subscribe(fn),
+      rpc: async (input, timeoutMs) => {
+        if (input.method === "snapshot" && held) { waiting++; await new Promise<void>((resolve) => held!.push(resolve)); waiting--; }
+        return plain(input, timeoutMs);
+      } });
+    const open = () => {
+      const req = request({ host: "127.0.0.1", port: service.port, path: "/api/v1/events", headers: { ...API_HEADERS, cookie: service.cookie } });
+      const status = new Promise<number>((resolve) => { req.on("response", (res) => { resolve(res.statusCode!); res.resume(); }); req.on("error", () => resolve(0)); });
+      req.end();
+      return { status, abort: () => req.destroy() };
+    };
+    try {
+      held = [];
+      // A client that reconnects again and again: every attempt given up on.
+      const gone = Array.from({ length: 16 }, open);
+      await vi.waitFor(() => expect(waiting).toBe(16));
+      for (const attempt of gone) attempt.abort();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(await open().status).toBe(429);
+      expect(waiting).toBe(16);
+      // The daemon catches up: the slots come back.
+      const release = held; held = undefined;
+      for (const resolve of release) resolve();
+      await vi.waitFor(() => expect(waiting).toBe(0));
+      const back = open();
+      expect(await back.status).toBe(200);
+      back.abort();
+    } finally {
+      await service.close(); await channel.stop();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 15_000);
+});

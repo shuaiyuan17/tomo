@@ -266,7 +266,7 @@ describe("stepUsage on the first result after a resume", () => {
   describe("which no-baseline result may become the baseline", () => {
     it.each<[string, SdkResultLike, boolean]>([
       ["a zeroed crash result without modelUsage is none", { subtype: "error_during_execution", total_cost_usd: 0 }, false],
-      ["a zeroed crash result whose modelUsage is all zeros is none", sdkResult(0, { main: reported([0, 0, 0, 0], 0) }), false],
+      ["a zeroed crash result whose modelUsage is all zeros is none", { ...sdkResult(0, { main: reported([0, 0, 0, 0], 0) }), subtype: "error_during_execution" }, false],
       ["a zero-cost result with real cumulative tokens is one (a route that reports no price)", sdkResult(0, { main: reported([100, 50, 0, 0], 0) }), true],
       ["a priced result with modelUsage is one", sdkResult(0.25, { main: reported([100, 50, 0, 0], 0.25) }), true],
       ["a priced result without modelUsage is none: there are no cumulative tokens to resume from", sdkResult(0.25, undefined, [1, 1, 1, 1]), false],

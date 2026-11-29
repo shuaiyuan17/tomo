@@ -176,7 +176,7 @@ describe("screen over HTTP", () => {
   let loop: ScreenLoop;
   const headers = () => ({ ...API_HEADERS, cookie: web.cookie });
 
-  async function start(withScreen = true) {
+  async function start(withScreen = true, rpc?: (plain: ReturnType<typeof channelRpc>) => ReturnType<typeof channelRpc>) {
     root = realpathSync(mkdtempSync(join(tmpdir(), "tomo-web-screen-")));
     writeFileSync(join(root, "index.html"), "<!doctype html>");
     const owner = { name: "owner", telegram: ["test-owner"], imessage: [] as string[] };
@@ -186,7 +186,7 @@ describe("screen over HTTP", () => {
     source = fakeSource(); loop = new ScreenLoop(source);
     web = await startWebService({ assetsDir: root, data: new WebData({ sessionsDir, sdkSessionsDir, owner }),
       ...(withScreen ? { screen: loop } : {}),
-      subscribe: (fn) => channel.events.subscribe(fn), rpc: channelRpc(channel) });
+      subscribe: (fn) => channel.events.subscribe(fn), rpc: rpc ? rpc(channelRpc(channel)) : channelRpc(channel) });
     boot = web.boot;
   }
   afterEach(async () => { await web?.close(); await channel?.stop(); rmSync(root, { recursive: true, force: true }); });
@@ -208,6 +208,29 @@ describe("screen over HTTP", () => {
       req.on("error", reject); req.end();
     });
   }
+
+  it("takes a stream slot before its snapshot RPC: a stalled daemon never holds more than four", async () => {
+    let held: Array<() => void> | undefined;
+    let snapshots = 0;
+    await start(true, (plain) => async (input, timeoutMs) => {
+      if (input.method === "snapshot" && held) { snapshots++; await new Promise<void>((resolve) => held!.push(resolve)); }
+      return plain(input, timeoutMs);
+    });
+    held = [];
+    const path = `/api/v1/screen?fps=1&epoch=${boot.epoch}`;
+    const waiting = [1, 2, 3, 4].map(() => stream(path));
+    await vi.waitFor(() => expect(snapshots).toBe(4));
+    // A fifth is refused at once, without a fifth RPC waiting on the daemon.
+    const fifth = await stream(path);
+    expect(fifth.status).toBe(429);
+    expect(fifth.blocks[0]).toContain("stream_limit");
+    expect(snapshots).toBe(4);
+    const release = held; held = undefined;
+    for (const resolve of release) resolve();
+    const opened = await Promise.all(waiting);
+    expect(opened.map((o) => o.status)).toEqual([200, 200, 200, 200]);
+    for (const o of opened) o.close();
+  });
 
   it("needs the cookie, the API header, same-origin and the current epoch", async () => {
     await start();

@@ -52,9 +52,10 @@ export interface HttpDependencies {
 /** Idle socket timeout; every RPC deadline (e.g. USAGE_RPC_TIMEOUT_MS) stays under it. */
 export const SOCKET_TIMEOUT_MS = 30_000;
 /**
- * What all the RPCs of one HTTP request may take together (an epoch check
- * then the write, say): under the socket timeout, so a stalled daemon is
- * answered with 503 daemon_timeout, never a connection dropped mid-request.
+ * What all the RPCs of one HTTP request may wait together (an epoch check
+ * then the write, say): under the socket timeout, so waiting on a stalled
+ * daemon ends in 503 daemon_timeout rather than a connection dropped
+ * mid-request. It bounds the RPC waits only, not local work around them.
  */
 export const REQUEST_RPC_BUDGET_MS = SOCKET_TIMEOUT_MS - 4_000;
 
@@ -546,11 +547,16 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
     const rate = Number(url.searchParams.get("fps") ?? "1") as ScreenRate;
     if (!SCREEN_RATES.includes(rate)) throw new WebError(400, "invalid_rate");
     const epoch = url.searchParams.get("epoch");
-    const { snapshot } = await rpc({ method: "snapshot" }) as WebSync;
-    if (!epoch || epoch !== snapshot.epoch) throw new WebError(409, "epoch_changed");
+    // The slot is taken before the snapshot RPC, as /events does: requests
+    // waiting on a stalled daemon must not pile up past the stream limit and
+    // use up the web process's RPC slots (8 + 16 + 4 stays under its 32).
     if (screenStreams.size >= 4) throw new WebError(429, "stream_limit");
-    if (res.destroyed) return;
     screenStreams.add(res);
+    try {
+      const { snapshot } = await rpc({ method: "snapshot" }) as WebSync;
+      if (!epoch || epoch !== snapshot.epoch) throw new WebError(409, "epoch_changed");
+    } catch (error) { screenStreams.delete(res); throw error; }
+    if (res.destroyed) { screenStreams.delete(res); return; }
     req.socket.setTimeout(0);
     res.writeHead(200, { "content-type": "text/event-stream", "x-accel-buffering": "no", "cache-control": "no-store" });
     res.flushHeaders();

@@ -127,9 +127,9 @@ it("reaps a child that has really stopped answering, within a bounded time, and 
   expect(diagnostic).toContainEqual([expect.stringMatching(/^Web UI has not answered heartbeats for 6s .*allowing up to 15s/), "warn"]);
   await vi.advanceTimersByTimeAsync(7_000);
   expect(child.killed).toEqual(["SIGKILL"]);
-  expect(diagnostic).toContainEqual([expect.stringMatching(/^Web UI did not answer heartbeats for 16s \(16s wall clock, load 0\.5 per CPU\); restarting it\.$/), "warn"]);
+  expect(diagnostic).toContainEqual([expect.stringMatching(/^Web UI did not answer heartbeats for 17s \(17s wall clock, load 0\.5 per CPU\); restarting it\.$/), "warn"]);
   await vi.advanceTimersByTimeAsync(1_000);
-  expect(texts().some((text) => text.endsWith("Last failure: heartbeat missed for 16s (load 0.5 per CPU)."))).toBe(true);
+  expect(texts().some((text) => text.endsWith("Last failure: heartbeat missed for 17s (load 0.5 per CPU)."))).toBe(true);
   expect(children).toHaveLength(2);
   expect(supervisor.status().state).toBe("running");
 });
@@ -187,17 +187,17 @@ it("gives startup more time under load, and still times out a child that never g
   configure = (child) => { child.readyAfterMs = null; };
   children = [];
   const again = make({ maxRestarts: 0 }).start();
-  await vi.advanceTimersByTimeAsync(5_000);
+  await vi.advanceTimersByTimeAsync(6_000);
   await again;
   expect(children[0].killed).toEqual(["SIGKILL"]);
-  expect(texts()).toContain("Web UI startup timed out after 4s (load 0.5 per CPU).");
+  expect(texts()).toContain("Web UI startup timed out after 5s (load 0.5 per CPU).");
 });
 
 it("ignores a ready that arrives after the startup deadline gave up on the child", async () => {
   // The child takes a while to die, so its ready is read before its exit.
   configure = (child) => { child.readyAfterMs = null; child.exitDelayMs = 5_000; };
   const started = make({ maxRestarts: 0 }).start();
-  await vi.advanceTimersByTimeAsync(4 * BEAT + 1);
+  await vi.advanceTimersByTimeAsync(5 * BEAT + 1);
   await started;
   expect(children[0].killed).toEqual(["SIGKILL"]);
   // The ready was already in flight when the deadline fired.
@@ -211,7 +211,7 @@ it("retries early, without sitting out the backoff, once the load that caused a 
   configure = (child) => { child.readyAfterMs = null; };
   make({ baseBackoffMs: 5 * 60_000, maxBackoffMs: 5 * 60_000, loadCheckMs: 10_000 }).start();
   // Startup limit at 10 per CPU: 3 s × 8.
-  await vi.advanceTimersByTimeAsync(26_000);
+  await vi.advanceTimersByTimeAsync(27_000);
   expect(supervisor.status().state).toBe("backoff");
   expect(children).toHaveLength(1);
   // Still loaded: no early retry.
@@ -231,7 +231,7 @@ it("retries early, without sitting out the backoff, once the load that caused a 
 it("keeps the full backoff for a failure that was not under load", async () => {
   configure = (child) => { child.readyAfterMs = null; };
   make({ baseBackoffMs: 5 * 60_000, maxBackoffMs: 5 * 60_000, loadCheckMs: 10_000 }).start();
-  await vi.advanceTimersByTimeAsync(5_000);
+  await vi.advanceTimersByTimeAsync(6_000);
   expect(supervisor.status().state).toBe("backoff");
   await vi.advanceTimersByTimeAsync(60_000);
   expect(children).toHaveLength(1);
@@ -280,4 +280,30 @@ it("a daemon that keeps stalling cannot put off reaping a hung child forever", a
   }
   // 6 s credited, but over 60 s (15 beats × 4) of wall-clock silence.
   expect(child.killed).toEqual(["SIGKILL"]);
+});
+
+it("a pong read a while after the first overdue tick still saves the child", async () => {
+  const child = await startRunning();
+  child.answering = false;
+  await vi.advanceTimersByTimeAsync(15 * BEAT);
+  vi.setSystemTime(Date.now() + 40_000);
+  // Read half a beat after the late tick: past that loop turn, before the next tick.
+  setTimeout(() => child.emit("message", { type: "pong" }), 1.5 * BEAT);
+  await vi.advanceTimersByTimeAsync(3 * BEAT);
+  expect(child.killed).toEqual([]);
+});
+
+it("still retries early when the load had already dropped by the time the child exited", async () => {
+  load = 10;
+  configure = (child) => { child.readyAfterMs = null; child.exitDelayMs = 2_000; };
+  make({ baseBackoffMs: 5 * 60_000, maxBackoffMs: 5 * 60_000, loadCheckMs: 10_000 }).start();
+  await vi.advanceTimersByTimeAsync(26_000);
+  expect(children[0].killed).toEqual(["SIGKILL"]);
+  load = 0.5;
+  configure = (child) => { child.readyAfterMs = 0; };
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(supervisor.status().state).toBe("backoff");
+  await vi.advanceTimersByTimeAsync(10_001);
+  expect(children).toHaveLength(2);
+  expect(supervisor.status().state).toBe("running");
 });

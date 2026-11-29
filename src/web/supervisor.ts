@@ -83,6 +83,8 @@ export class WebSupervisor implements WebLifecycle {
   private timer?: ReturnType<typeof setTimeout>;
   private healthyTimer?: ReturnType<typeof setTimeout>;
   private loadTimer?: ReturnType<typeof setInterval>;
+  /** Load per CPU when the last failure was noted (the exit that follows may come after the load fell). */
+  private failureLoad = 0;
   private portInUseReported = false;
   private unsubscribe?: () => void;
   private boundPort: number | null = null;
@@ -154,7 +156,7 @@ export class WebSupervisor implements WebLifecycle {
   }
 
   /** Note why this attempt failed; the exit handler decides what happens next. */
-  private fail(reason: string): void { this.lastError = reason; }
+  private fail(reason: string): void { this.lastError = reason; this.failureLoad = this.loadPerCpu(); }
 
   /**
    * Schedule the next start after a failure. Never gives up: the delay doubles
@@ -194,7 +196,7 @@ export class WebSupervisor implements WebLifecycle {
     // A failure under heavy load is most likely the load's doing: retry as
     // soon as the load has dropped instead of sitting out a long backoff.
     const loadCheckMs = this.runtime.loadCheckMs ?? LOAD_CHECK_MS;
-    if (delay > loadCheckMs && this.loadPerCpu() >= BUSY_LOAD_PER_CPU) {
+    if (delay > loadCheckMs && Math.max(this.failureLoad, this.loadPerCpu()) >= BUSY_LOAD_PER_CPU) {
       this.loadTimer = setInterval(() => {
         const load = this.loadPerCpu();
         if (load >= CALM_LOAD_PER_CPU) return;
@@ -242,8 +244,9 @@ export class WebSupervisor implements WebLifecycle {
     let silence = 0;
     let suspected = false;
     let reaped = false;
-    /** Count of pongs (and the ready), so a deferred kill sees one that came after it was decided. */
-    let answers = 0;
+    /** Set by a tick that found the limit passed; a kill needs a second such tick. */
+    let overdue = false;
+    const launchedAt = lastTick;
     let lastAnswer = lastTick;
     const send = (value: object): void => {
       if (this.child !== child || !child.connected) return;
@@ -268,28 +271,22 @@ export class WebSupervisor implements WebLifecycle {
        *   comes late means our own event loop stalled; the child's pong is
        *   then likely queued behind this very callback. At most
        *   MAX_CREDITED_BEATS of such a gap count against the child.
-       * - A kill is never decided inside the tick: it is re-checked on the
-       *   next setImmediate, after this loop turn has read queued IPC, so a
-       *   pong that waited behind the tick still saves the child.
+       * - A kill takes two consecutive ticks past the limit with no answer
+       *   in between: the loop turns between them have read whatever was
+       *   queued behind the first, so a waiting pong (or ready) still
+       *   saves the child.
        * - Silence first makes the child a suspect (logged); it is killed
        *   only after KILL_AFTER_BEATS, so a child that pauses for seconds
        *   but answers again is left alone.
        * - The kill and startup limits stretch with the machine's load
        *   (load per CPU, capped at MAX_LOAD_FACTOR): under load a live
        *   child is slow, while a really hung one is still reaped.
-       * - Wall-clock silence past WALL_BOUND_FACTOR times the limit reaps
-       *   the child too, so a daemon that keeps stalling cannot defer the
-       *   reaping of a hung child without end.
+       * - Wall-clock time past WALL_BOUND_FACTOR times the limit counts as
+       *   past the limit too, so a daemon that keeps stalling cannot put
+       *   off reaping a hung child without end.
+       * Startup is judged by "ready" alone: pongs prove a live event loop,
+       * not a finished start.
        */
-      const reap = (check: () => boolean, onReap: () => void) => {
-        const seen = answers;
-        setImmediate(() => {
-          if (reaped || this.child !== child || answers !== seen || !check()) return;
-          reaped = true;
-          onReap();
-          child.kill("SIGKILL");
-        });
-      };
       const tick = () => {
         const at = this.now();
         const elapsed = Math.max(0, at - lastTick);
@@ -299,27 +296,33 @@ export class WebSupervisor implements WebLifecycle {
           this.report(`Daemon event loop stalled for ${seconds(elapsed)} (${loadText()}); not counted against the web UI.`);
         }
         if (reaped) return;
-        const wall = at - lastAnswer;
+        const reap = (onReap: () => void) => {
+          if (!overdue) { overdue = true; return; }
+          reaped = true;
+          onReap();
+          child.kill("SIGKILL");
+        };
         if (!ready) {
           // Also after a "failed" report: a child that said so but hangs
           // instead of exiting is reaped by the same deadline.
           startupElapsed += credited;
           const limit = startupMs * this.loadFactor();
-          if (startupElapsed > limit || wall > limit * WALL_BOUND_FACTOR) {
-            reap(() => !ready, () => {
+          if (startupElapsed > limit || at - launchedAt > limit * WALL_BOUND_FACTOR) {
+            reap(() => {
               if (finished) return;
               this.fail("startup timed out");
               this.report(`Web UI startup timed out after ${seconds(startupElapsed)} (${loadText()}).`, "warn");
               settle();
             });
           }
-          send({ type: "ping" });
+          if (!reaped) send({ type: "ping" });
           return;
         }
         silence += credited;
+        const wall = at - lastAnswer;
         const killAfter = heartbeatMs * KILL_AFTER_BEATS * this.loadFactor();
         if (silence > killAfter || wall > killAfter * WALL_BOUND_FACTOR) {
-          reap(() => true, () => {
+          reap(() => {
             this.fail(`heartbeat missed for ${seconds(silence)} (${loadText()})`);
             this.report(`Web UI did not answer heartbeats for ${seconds(silence)} (${seconds(wall)} wall clock, ${loadText()}); restarting it.`, "warn");
           });
@@ -327,7 +330,7 @@ export class WebSupervisor implements WebLifecycle {
           suspected = true;
           this.report(`Web UI has not answered heartbeats for ${seconds(silence)} (${loadText()}); allowing up to ${seconds(killAfter)} before restarting it.`, "warn");
         }
-        send({ type: "ping" });
+        if (!reaped) send({ type: "ping" });
       };
       const heartbeat = setInterval(tick, heartbeatMs);
       heartbeat.unref();
@@ -336,7 +339,8 @@ export class WebSupervisor implements WebLifecycle {
         const value = raw as Record<string, unknown>;
         if (value.type === "pong") {
           if (suspected) this.report(`Web UI answered again after ${seconds(silence)} without a heartbeat.`);
-          silence = 0; suspected = false; answers++; lastAnswer = this.now();
+          silence = 0; suspected = false; lastAnswer = this.now();
+          if (ready) overdue = false;
           return;
         }
         if (value.type === "token_created") { this.report("Web access token created or replaced; use the new access link."); return; }
@@ -344,7 +348,7 @@ export class WebSupervisor implements WebLifecycle {
         if (value.type === "ready" && typeof value.port === "number" && validAccessToken(value.accessToken)) {
           // Too late: the startup deadline already gave up on (and killed) this child.
           if (finished) return;
-          ready = true; silence = 0; answers++; lastAnswer = this.now();
+          ready = true; silence = 0; overdue = false; lastAnswer = this.now();
           this.boundPort = value.port;
           const recovered = this.restarts;
           this.lastError = null;

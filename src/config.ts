@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join, resolve as resolvePath } from "node:path";
+import { homedir } from "node:os";
 import { z } from "zod";
 import { DEFAULT_TODOS, type TodoConfig } from "./todos/limits.js";
 export { DEFAULT_TODOS, type TodoConfig };
@@ -352,8 +353,10 @@ export interface TomoConfig {
   /** Memory. `storeGuard`: what happens to a direct file write to
    *  `memory/**\/*.md` (src/agent/memory-store-guard.ts): `enforce` (default)
    *  refuses it, pointing to the memory tools; `warn` allows it and logs the
-   *  session, tool and path; `off` does nothing. */
-  memory: { storeGuard: "enforce" | "warn" | "off" };
+   *  session, tool and path; `off` does nothing. `contentFileRoots`:
+   *  folders, besides the workspace's `tmp/`, that memory_write's
+   *  `content_file` may read from (absolute or `~/`, src/memory/content-file.ts). */
+  memory: { storeGuard: "enforce" | "warn" | "off"; contentFileRoots: string[] };
   /** Sub-sessions (`task:<id>` sessions for long tasks, src/agent/subsessions/).
    *  On by default. File key `subsessions: { enabled?, maxRunning?, ... }`. */
   subsessions: SubsessionConfig;
@@ -719,7 +722,11 @@ function parseSubsessionConfig(raw: unknown): SubsessionConfig {
 
 function parseMemoryConfig(raw: unknown): TomoConfig["memory"] {
   const entry = validated("memory", z.looseObject({}), raw, {}) as Record<string, unknown>;
-  return { storeGuard: validated("memory.storeGuard", z.enum(["enforce", "warn", "off"]), entry.storeGuard, "enforce") };
+  return {
+    storeGuard: validated("memory.storeGuard", z.enum(["enforce", "warn", "off"]), entry.storeGuard, "enforce"),
+    contentFileRoots: (validated("memory.contentFileRoots", z.array(extraPathSchema), entry.contentFileRoots, []) as string[])
+      .map((p) => (p === "~" ? homedir() : p.startsWith("~/") ? join(homedir(), p.slice(2)) : p)),
+  };
 }
 
 /** Field by field, like metrics: one bad number falls back alone. */

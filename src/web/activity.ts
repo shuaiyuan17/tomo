@@ -197,7 +197,11 @@ export function toolActivity(name: string, input: Record<string, unknown>): Tool
     }
     case "memory_write": {
       const p = memoryPath(input.path);
-      return p && typeof input.content === "string" ? { kind: tool, path: p.path, ...altered(p), ...(input.if_version === "new" ? { created: true } : {}), chars: input.content.length } : undefined;
+      // The text, or a content_file holding it (no length known here).
+      const chars = typeof input.content === "string" ? input.content.length : undefined;
+      return p && (chars !== undefined || typeof input.content_file === "string")
+        ? { kind: tool, path: p.path, ...altered(p), ...(input.if_version === "new" ? { created: true } : {}), ...(chars !== undefined ? { chars } : {}) }
+        : undefined;
     }
     case "memory_str_replace": {
       const p = memoryPath(input.path);

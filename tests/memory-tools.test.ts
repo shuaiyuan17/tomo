@@ -669,6 +669,19 @@ describe("the provenance reminder (§6.1): a fact line added to a core without i
     expect(mid.text).toContain("2 new lines in MEMORY.md have no source");
   });
 
+  it("reads a comment marker inside inline code as text, and a comment added inside a fact as no new fact", async () => {
+    put("MEMORY.md", "## Rules\n- 2026-11-01 [said] Bob lives in Denver\n");
+    const t = tools(OWNER);
+    const code = await t.call("memory_append", { path: "MEMORY.md", content: "- 2026-11-02 [said] Use the literal marker `<!--` in the template.\n- Bob moved to Denver." });
+    expect(code.text).toContain("A new line in MEMORY.md has no source");
+    const noted = await t.call("memory_str_replace", { path: "MEMORY.md", old: "- 2026-11-01 [said] Bob lives in Denver", new: "- 2026-11-01 [said] Bob <!-- note --> lives in Denver" });
+    expect(noted.error).toBe(false);
+    expect(noted.text).not.toContain("no source");
+    put("MEMORY.md", "## Rules\n- Bob lives in Denver\n");
+    const unsourced = await t.call("memory_str_replace", { path: "MEMORY.md", old: "- Bob lives in Denver", new: "- Bob <!-- note --> lives in Denver" });
+    expect(unsourced.text).not.toContain("no source");
+  });
+
   it("is said for a fact uncovered by removing the comment around it", async () => {
     put("MEMORY.md", "## Rules\n<!--\n- Bob moved to Denver\n-->\n");
     const r = await tools(OWNER).call("memory_str_replace", { path: "MEMORY.md", old: "<!--\n- Bob moved to Denver\n-->\n", new: "- Bob moved to Denver\n" });

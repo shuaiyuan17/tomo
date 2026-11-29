@@ -132,26 +132,28 @@ export const READ_ONLY_REFUSAL =
  * opening `<!--` or after a closing `-->` still is.
  */
 function outsideComment(t: string, open: boolean): { rest: string; open: boolean } {
+  // Markers inside inline code (`` `<!--` ``) are text, not comments: found on a copy with code spans blanked.
+  const scan = t.replace(/(`+)[^`]*?\1/g, (m) => " ".repeat(m.length));
   let rest = "";
   let i = 0;
   while (i < t.length) {
     if (open) {
-      const close = t.indexOf("-->", i);
+      const close = scan.indexOf("-->", i);
       if (close < 0) break;
       i = close + 3;
       open = false;
     } else {
-      const start = t.indexOf("<!--", i);
+      const start = scan.indexOf("<!--", i);
       if (start < 0) { rest += t.slice(i); break; }
       rest += `${t.slice(i, start)} `;
       i = start + 4;
       open = true;
     }
   }
-  return { rest: rest.trim(), open };
+  return { rest: rest.replace(/\s+/g, " ").trim(), open };
 }
 
-/** Each line of a core as the provenance check reads it: trimmed, without its HTML comments ("" when nothing is left). */
+/** Each line of a core as the provenance check reads it: without its HTML comments, runs of whitespace as one space ("" when nothing is left). */
 function factView(text: string): string[] {
   let open = false;
   return text.split("\n").map((l) => {

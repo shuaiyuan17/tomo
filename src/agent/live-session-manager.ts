@@ -112,15 +112,6 @@ export interface ForceCompactHold {
   untilExit?: Promise<void>;
 }
 
-/**
- * Query timeouts on one SDK conversation, with no turn completing between
- * them, before it is unlinked. A timeout keeps the conversation and the next
- * turn resumes it; only one that keeps hanging is given up, so automated
- * turns (heartbeats) cannot queue behind it forever. Above a sub-session's
- * MAX_FAIL_STREAK, which pauses the task first.
- */
-export const QUERY_TIMEOUT_RETIRE_AFTER = 3;
-
 /** How often the idle reaper looks (capped by the timeout itself). */
 export const IDLE_REAP_SWEEP_MS = 60_000;
 
@@ -214,8 +205,6 @@ export interface LiveSessionManagerDeps {
   getSdkSessionId(key: string): string | undefined;
   setSdkSessionId(key: string, sessionId: string): void;
   clearSdkSessionId(key: string): void;
-  /** Unlink the key's SDK conversation, keeping its routing metadata (the store's retireSdkSessionId). */
-  retireSdkSessionId(key: string): void;
   /**
    * The persisted SDK usage baseline for the session `key` links to — what a
    * resumed session's cumulative cost/token totals are differenced against.
@@ -316,10 +305,6 @@ export const MCP_MANUAL_RECONNECT_WAIT_MS = 20_000;
  */
 export class LiveSessionManager {
   private liveSessions = new Map<string, LiveSession>();
-  /** Per key: the conversation that last timed out, and how many times in a row. */
-  private timeoutStreaks = new Map<string, { sdkSessionId: string; count: number }>();
-  /** Sessions whose query timeout has been handled (and counted) already. */
-  private timedOutSessions = new WeakSet<LiveSession>();
   /** Sessions with a compact approved and not yet reloaded (rollup gate). */
   private compactReservations = new CompactReservations((key, sdkSessionId) => {
     if (!existsSync(getCompactTriggerPath(sdkSessionId, config.sdkSessionsDir))) return false;
@@ -1334,15 +1319,14 @@ export class LiveSessionManager {
    * Close a session whose query timed out, like a reaped one: its entry stays
    * (closing) until the CLI child has exited, so the resume that follows does
    * not start a second child on a transcript the first may still be writing.
-   * Once per session: every request the timeout rejected (the owner, its
-   * merged and steered messages) lands here, and only the first one counts.
+   * Every request the timeout rejected (the owner, merged and steered
+   * messages) lands here; only the first finds the session still the key's
+   * open entry. The conversation stays linked: nothing here unlinks it.
    */
   private closeTimedOut(key: string, session: LiveSession | undefined): void {
-    if (!session || this.timedOutSessions.has(session)) return;
-    this.timedOutSessions.add(session);
-    // The live session may hold the only usable id: a first turn cut short
-    // before its result, or a link the registry refused earlier. Persist it
-    // before the session goes, or the next turn would have nothing to resume.
+    if (!session) return;
+    // The live session may hold the only usable id (a link the registry
+    // refused after an earlier turn). Persist it before the session goes.
     const sid = session.getSessionId();
     if (sid && (this.unpersistedLinks.has(key) || !this.deps.getSdkSessionId(key))) {
       try {
@@ -1355,21 +1339,6 @@ export class LiveSessionManager {
     // Only the key's current entry: a session already replaced is not closed
     // through the key (that would close its successor).
     if (this.liveSessions.get(key) === session && !this.closingWait(key)) this.closeReaped(key, session);
-    const linked = this.deps.getSdkSessionId(key);
-    if (!linked) return;
-    const prev = this.timeoutStreaks.get(key);
-    const count = prev?.sdkSessionId === linked ? prev.count + 1 : 1;
-    if (count < QUERY_TIMEOUT_RETIRE_AFTER) {
-      this.timeoutStreaks.set(key, { sdkSessionId: linked, count });
-      return;
-    }
-    this.timeoutStreaks.delete(key);
-    log.warn({ key, sessionId: linked, count }, "Query timed out again on the same conversation with no turn completing; unlinking it");
-    try {
-      this.deps.retireSdkSessionId(key);
-    } catch (err) {
-      log.error({ err, key }, "Could not unlink a conversation that keeps timing out");
-    }
   }
 
   /** Close a reaped (or timed-out) session, keeping its entry (closing) until its CLI has exited. */
@@ -1670,8 +1639,9 @@ export class LiveSessionManager {
         // and the next turn (a task report, a message, a wake) resumes it.
         // Retiring it here is what turned one slow turn into a sub-session
         // that "could not find its conversation" and gave up (s58, s62), and
-        // started a chat over on a blank session. Only a conversation that
-        // keeps timing out is unlinked (QUERY_TIMEOUT_RETIRE_AFTER).
+        // started a chat over on a blank session. Repeats are bounded where
+        // turns start: a sub-session pauses after MAX_FAIL_STREAK failed turns
+        // in a row, and a chat runs a turn only when something arrives for it.
         log.warn({ err, key }, "Query timed out; closed the live session, the conversation stays linked and resumes on the next turn");
         this.closeTimedOut(key, session);
         throw err;
@@ -1901,8 +1871,6 @@ export class LiveSessionManager {
   }
 
   private recordTurnCompletion(key: string, session: LiveSession, outcome: "threshold" | "prompt-too-long" | "turn-failed" = "threshold"): void {
-    // A turn completed (an error result included): the conversation answers.
-    this.timeoutStreaks.delete(key);
     // Capture session ID if new — or if an earlier capture could not be
     // persisted. The registry may refuse a link change while its file is
     // unreadable (SessionRegistryReadError); by the time we are here the model

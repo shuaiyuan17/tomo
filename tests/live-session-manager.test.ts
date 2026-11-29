@@ -199,7 +199,7 @@ afterAll(async () => {
   const { rmSync } = await import("node:fs");
   rmSync(mockConfig.sdkSessionsDir, { recursive: true, force: true });
 });
-const { LiveSessionManager, PROMPT_VARIANT_SWITCH_WAIT_MS, PROMPT_VARIANT_SWITCH_POLL_MS, IDLE_REAP_SWEEP_MS, IDLE_REAP_CLOSE_WAIT_MS, SDK_CLI_KILL_MS, SHUTDOWN_FLUSH_TIMEOUT_MS, SHUTDOWN_NOT_PROCESSED, PROMPT_RETIRE_BACKGROUND_WAIT_MS, PROMPT_RETIRE_REPORT_WAIT_MS, QUERY_TIMEOUT_RETIRE_AFTER } = await import("../src/agent/live-session-manager.js");
+const { LiveSessionManager, PROMPT_VARIANT_SWITCH_WAIT_MS, PROMPT_VARIANT_SWITCH_POLL_MS, IDLE_REAP_SWEEP_MS, IDLE_REAP_CLOSE_WAIT_MS, SDK_CLI_KILL_MS, SHUTDOWN_FLUSH_TIMEOUT_MS, SHUTDOWN_NOT_PROCESSED, PROMPT_RETIRE_BACKGROUND_WAIT_MS, PROMPT_RETIRE_REPORT_WAIT_MS } = await import("../src/agent/live-session-manager.js");
 const { log } = await import("../src/logger.js");
 const { SdkResultError } = await import("../src/agent/live-session.js");
 const { SharedPromptUnavailableError, SteerDeclinedError } = await import("../src/agent/sdk-result.js");
@@ -211,7 +211,6 @@ function makeDeps(overrides: Partial<Deps> = {}): Deps {
     getSdkSessionId: vi.fn(() => undefined),
     setSdkSessionId: vi.fn(),
     clearSdkSessionId: vi.fn(),
-    retireSdkSessionId: vi.fn(),
     getUsageBaseline: vi.fn(() => undefined),
     updateStats: vi.fn(),
     getSessionMessages: () => [],
@@ -1822,11 +1821,10 @@ describe("LiveSessionManager.runWithRetry", () => {
       const links = new Map<string, string>([["task:s1", "sdk-1"]]);
       const unlinked: string[] = [];
       const unlink = (key: string) => { unlinked.push(key); links.delete(key); };
-      const deps = makeDeps({
-        getSdkSessionId: vi.fn((key: string) => links.get(key)),
-        clearSdkSessionId: vi.fn(unlink),
+      const deps = {
+        ...makeDeps({ getSdkSessionId: vi.fn((key: string) => links.get(key)), clearSdkSessionId: vi.fn(unlink) }),
         retireSdkSessionId: vi.fn(unlink),
-      });
+      } as Deps;
       return { deps, links, unlinked };
     }
     const timeout = () => { throw new Error("Query timed out after 10 minutes"); };
@@ -1871,29 +1869,17 @@ describe("LiveSessionManager.runWithRetry", () => {
       expect(unlinked).toEqual([]);
     });
 
-    it(`unlinks a conversation only after ${QUERY_TIMEOUT_RETIRE_AFTER} timeouts in a row on it; a completed turn resets the count`, async () => {
+    it("timeouts in a row never unlink the conversation (a sub-session's fail streak pauses it instead)", async () => {
       const { deps, links, unlinked } = linkedDeps();
       const manager = new LiveSessionManager(deps);
-      const turn = () => manager.runWithRetry({ key: "task:s1", prompt: "go" });
-      const timeouts = async (n: number) => {
-        for (let i = 0; i < n; i++) await expect(turn()).rejects.toThrow("Query timed out");
-      };
-
       mockState.sendImpl = async () => timeout();
-      await timeouts(QUERY_TIMEOUT_RETIRE_AFTER - 1);
-      mockState.sendImpl = async () => "fine";
-      await expect(turn()).resolves.toBe("fine");
-      mockState.sendImpl = async () => timeout();
-      await timeouts(QUERY_TIMEOUT_RETIRE_AFTER - 1);
+      for (let i = 0; i < 4; i++) await expect(manager.runWithRetry({ key: "task:s1", prompt: "go" })).rejects.toThrow("Query timed out");
       expect(unlinked).toEqual([]);
       expect(links.get("task:s1")).toBe("sdk-1");
-
-      await timeouts(1);
-      expect(deps.retireSdkSessionId).toHaveBeenCalledTimes(1);
-      expect(links.has("task:s1")).toBe(false);
+      expect(mockState.resumes).toEqual(["sdk-1", "sdk-1", "sdk-1", "sdk-1"]);
     });
 
-    it("one timeout that rejects the owner AND a steered message counts once", async () => {
+    it("one timeout that rejects the owner AND a steered message closes the session once and unlinks nothing", async () => {
       const { deps, unlinked } = linkedDeps();
       const manager = new LiveSessionManager(deps);
       let fire!: () => void;
@@ -1907,22 +1893,7 @@ describe("LiveSessionManager.runWithRetry", () => {
       await expect(owner).rejects.toThrow("Query timed out");
       await expect(steer).rejects.toThrow("Query timed out");
       expect(mockState.instances).toHaveLength(1);
-
-      // One timeout so far, whatever it rejected: this one is the second.
-      mockState.sendImpl = async () => timeout();
-      for (let i = 2; i < QUERY_TIMEOUT_RETIRE_AFTER; i++) await expect(manager.runWithRetry({ key: "task:s1", prompt: "go" })).rejects.toThrow("Query timed out");
       expect(unlinked).toEqual([]);
-    });
-
-    it("a new conversation on the key (/new) starts the count over", async () => {
-      const { deps, links, unlinked } = linkedDeps();
-      const manager = new LiveSessionManager(deps);
-      mockState.sendImpl = async () => timeout();
-      for (let i = 0; i < QUERY_TIMEOUT_RETIRE_AFTER - 1; i++) await expect(manager.runWithRetry({ key: "task:s1", prompt: "go" })).rejects.toThrow("Query timed out");
-      links.set("task:s1", "sdk-2");
-      await expect(manager.runWithRetry({ key: "task:s1", prompt: "go" })).rejects.toThrow("Query timed out");
-      expect(unlinked).toEqual([]);
-      expect(links.get("task:s1")).toBe("sdk-2");
     });
 
     it("a timeout persists the live session's id when the registry has none yet, so the next turn can resume it", async () => {

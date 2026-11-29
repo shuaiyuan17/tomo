@@ -486,10 +486,13 @@ export class MemoryStore {
     const mark = subsessionMark(access.subsession, localDateTag(new Date(this.now())));
     if (!whole) return `${mark}\n${text}`;
     if (text.split("\n").some((l) => l.trim() === mark)) return text;
-    const fm = /^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
-    if (!fm) return `${mark}\n${text}`;
-    const head = fm[0].endsWith("\n") ? fm[0] : `${fm[0]}\n`;
-    return `${head}${mark}\n${text.slice(fm[0].length)}`;
+    // Frontmatter found the way parseDescription finds it (a BOM, spaces and CRLF allowed), so the description still parses.
+    const bom = text.startsWith("\uFEFF") ? "\uFEFF" : "";
+    const lines = text.slice(bom.length).split("\n");
+    const close = lines[0]?.trim() === "---" ? lines.findIndex((l, i) => i > 0 && l.trim() === "---") : -1;
+    if (close < 0) return `${mark}\n${text}`;
+    lines.splice(close + 1, 0, mark);
+    return bom + lines.join("\n");
   }
 
   /** `content_file`'s text, on a turn allowed to read one. */

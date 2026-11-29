@@ -1,6 +1,6 @@
 // memory_write's `content_file`: the new content read from a file the agent
 // wrote first, so a long file isn't passed through a tool argument.
-import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { basename, isAbsolute, join, sep } from "node:path";
 import { homedir } from "node:os";
 import { isInside, isInsideExact } from "../agent/permission-paths.js";
@@ -15,6 +15,9 @@ export interface ContentFileRules {
   roots: string[];
   /** Never read from these (by real path, case-folded), even inside a root. */
   denied: string[];
+  /** Tomo's home: nothing in it but the workspace (its config, backups, data, logs, state). */
+  tomoHome?: string;
+  workspaceDir?: string;
 }
 
 /**
@@ -29,6 +32,7 @@ export function contentFileRules(opts: { workspaceDir: string; tomoHome?: string
   const home = opts.userHome ?? homedir();
   return {
     roots: [join(opts.workspaceDir, "tmp"), ...opts.extraRoots],
+    ...(opts.tomoHome ? { tomoHome: opts.tomoHome, workspaceDir: opts.workspaceDir } : {}),
     denied: [
       join(opts.workspaceDir, "memory"),
       join(opts.workspaceDir, "secrets"),
@@ -44,7 +48,9 @@ export function contentFileRules(opts: { workspaceDir: string; tomoHome?: string
 /** Folder names that hold credentials wherever they are. */
 const SECRET_DIR_NAMES = new Set(["secrets", ".ssh", ".gnupg", ".aws", "keychains", ".git"]);
 /** File names that are credentials or key material wherever they are. */
-const SECRET_FILE_RE = /^(?:\.env(?:\..*)?|\.netrc|\.npmrc|\.pypirc|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?|credentials(?:\..*)?|.*\.(?:pem|key|p12|pfx|keychain|keychain-db|kdbx))$/i;
+const SECRET_FILE_RE = /^(?:\.env(?:\..*)?|\.netrc|\.npmrc|\.pypirc|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?|credentials(?:\..*)?|tokens?(?:\..*)?|.*\.(?:pem|key|p12|pfx|keychain|keychain-db|kdbx))$/i;
+/** Words in a file name that say it holds a secret: `api-key.txt`, `private_key.json`, `secrets.yaml`, `passwords.md`. */
+const SECRET_WORD_RE = /(?:^|[._-])(?:api[._-]?keys?|private[._-]?keys?|secret[._-]?keys?|access[._-]?keys?|secrets?|passwords?|passwd)(?:[._-]|$)/i;
 
 function real(p: string): string | null {
   try { return realpathSync.native(p); } catch { return null; }
@@ -57,10 +63,10 @@ function real(p: string): string | null {
  * Throws {@link ContentFileError} with the reason.
  *
  * Opened by its real path without following a final link, then checked by
- * the open descriptor, and the real path is checked again after reading: a
- * folder swapped for a link while this runs is caught. (Not airtight without
- * `openat`; the roots are the agent's own scratch folders, and a group's turn
- * never gets here.)
+ * the open descriptor; after reading, the real path is resolved again and the
+ * file at the checked place must be the one opened (same device and inode),
+ * so a folder swapped for a link while this runs is caught. A group's turn
+ * never gets here.
  */
 export function readContentFile(path: unknown, rules: ContentFileRules): string {
   if (typeof path !== "string" || !path.trim()) throw new ContentFileError("content_file needs an absolute path.");
@@ -74,9 +80,13 @@ export function readContentFile(path: unknown, rules: ContentFileRules): string 
     throw new ContentFileError(`content_file can only be read from ${roots}${where !== given ? ` (${given} leads to ${where})` : ""}. Write the content there first.`);
   }
   const deniedReal = rules.denied.map((d) => real(d) ?? d);
-  if (deniedReal.some((d) => isInside(where, d))) throw new ContentFileError(`content_file ${given} is in a place memory can't be copied from.`);
+  const homeReal = rules.tomoHome ? real(rules.tomoHome) ?? rules.tomoHome : undefined;
+  const wsReal = rules.workspaceDir ? real(rules.workspaceDir) ?? rules.workspaceDir : undefined;
+  if (deniedReal.some((d) => isInside(where, d)) || (homeReal && isInside(where, homeReal) && !(wsReal && isInside(where, wsReal)))) {
+    throw new ContentFileError(`content_file ${given} is in a place memory can't be copied from.`);
+  }
   const parts = where.split(sep);
-  if (parts.slice(0, -1).some((p) => SECRET_DIR_NAMES.has(p.toLowerCase())) || SECRET_FILE_RE.test(basename(where))) {
+  if (parts.slice(0, -1).some((p) => SECRET_DIR_NAMES.has(p.toLowerCase())) || SECRET_FILE_RE.test(basename(where)) || SECRET_WORD_RE.test(basename(where))) {
     throw new ContentFileError(`content_file ${given} looks like credentials or key material; it can't be copied into memory.`);
   }
   let fd: number;
@@ -84,8 +94,10 @@ export function readContentFile(path: unknown, rules: ContentFileRules): string 
     throw new ContentFileError(`content_file ${given} can't be opened (${(err as NodeJS.ErrnoException).code ?? "error"}).`);
   }
   let bytes: Buffer;
+  let opened: { dev: number; ino: number };
   try {
     const st = fstatSync(fd);
+    opened = { dev: st.dev, ino: st.ino };
     if (!st.isFile()) throw new ContentFileError(`content_file ${given} is not a plain file.`);
     // A second name could be anywhere (a hard link to a key file); the real path says nothing about it.
     if (st.nlink > 1) throw new ContentFileError(`content_file ${given} has more than one name (a hard link); copy it to a new file first.`);
@@ -103,7 +115,14 @@ export function readContentFile(path: unknown, rules: ContentFileRules): string 
   } finally {
     closeSync(fd);
   }
-  if (real(given) !== where) throw new ContentFileError(`content_file ${given} changed while it was being read. Try again.`);
+  // What was opened must be what is at the checked place now: a folder along
+  // the way swapped for a link (and back) while opening would have opened
+  // another file, which is not the one there afterwards (it has one name).
+  let now: { dev: number; ino: number } | null = null;
+  try { now = lstatSync(where); } catch { /* removed meanwhile */ }
+  if (real(given) !== where || !now || now.dev !== opened.dev || now.ino !== opened.ino) {
+    throw new ContentFileError(`content_file ${given} changed while it was being read. Try again.`);
+  }
   const text = bytes.toString("utf8");
   if (!Buffer.from(text, "utf8").equals(bytes) || text.includes("\0")) throw new ContentFileError(`content_file ${given} is not UTF-8 text.`);
   return text;

@@ -139,21 +139,24 @@ describe("memory_write content_file", () => {
       contentFileRules: () => contentFileRules({ workspaceDir: ws, tomoHome, extraRoots: [home, tomoHome], userHome: home }),
     });
     const t = buildMemoryTools({ store: () => s, access: () => OWNER }) as unknown as ToolHandle[];
-    const write = async (file: string) => {
-      const r = await t.find((x) => x.name === "memory_write")!.handler({ path: "x.md", content_file: file, if_version: "new" }, {});
+    const write = async (file: string, path = "x.md") => {
+      const r = await t.find((x) => x.name === "memory_write")!.handler({ path, content_file: file, if_version: "new" }, {});
       return { text: r.content[0].text, error: r.isError === true };
     };
     writeFileSync(join(home, ".ssh", "id_ed25519"), "KEY");
     writeFileSync(join(ws, "secrets", "token.md"), topic("T."));
     writeFileSync(join(tomoHome, "config.json"), "{}");
+    writeFileSync(join(tomoHome, "config.json.bak"), "{}");
+    mkdirSync(join(tomoHome, "state"), { recursive: true });
+    writeFileSync(join(tomoHome, "state", "s.md"), topic("S."));
     writeFileSync(join(tomoHome, "data", "x.md"), topic("D."));
     writeFileSync(join(mem, "m.md"), topic("M."));
-    for (const file of [join(home, ".ssh", "id_ed25519"), join(ws, "secrets", "token.md"), join(tomoHome, "config.json"), join(tomoHome, "data", "x.md"), join(mem, "m.md")]) {
+    for (const file of [join(home, ".ssh", "id_ed25519"), join(ws, "secrets", "token.md"), join(tomoHome, "config.json"), join(tomoHome, "config.json.bak"), join(tomoHome, "state", "s.md"), join(tomoHome, "data", "x.md"), join(mem, "m.md")]) {
       const r = await write(file);
       expect(r.error, file).toBe(true);
       expect(r.text, file).toMatch(/can't be copied from|credentials or key material/);
     }
-    for (const name of [".env", ".env.local", "server.pem", "id_rsa", "credentials.json", "login.keychain-db"]) {
+    for (const name of [".env", ".env.local", "server.pem", "id_rsa", "credentials.json", "login.keychain-db", "api-key.txt", "private_key.json", "openai_api_key.md", "secrets.yaml", "passwords.md", "token.txt"]) {
       writeFileSync(join(tmp, name), "x");
       const r = await write(join(tmp, name));
       expect(r.error, name).toBe(true);
@@ -175,6 +178,11 @@ describe("memory_write content_file", () => {
     writeFileSync(join(tmp, "nul.md"), "a\0b");
     expect((await write(join(tmp, "nul.md"))).text).toContain("not UTF-8 text");
     expect(existsSync(join(mem, "x.md"))).toBe(false);
+    // The workspace inside Tomo's home stays readable through a root over it.
+    writeFileSync(join(ws, "tmp", "ok.md"), topic("OK."));
+    writeFileSync(join(home, "notes-on-keyboards.md"), topic("K."));
+    expect((await write(join(ws, "tmp", "ok.md"))).error).toBe(false);
+    expect((await write(join(home, "notes-on-keyboards.md"), "k.md")).error).toBe(false);
   });
 
   it("is refused on a turn a group is part of, before the file is opened", async () => {
@@ -242,6 +250,19 @@ describe("a sub-session's writes", () => {
     expect((await t.call("memory_list", { prefix: "projects/" })).text).toContain("projects/a.md — A.");
     // The main conversation finds it by the id.
     expect((await tools(OWNER).call("memory_search", { query: "sub-session s7" })).text).toContain("projects/a.md:4:");
+  });
+
+  it("puts the mark under frontmatter the description parser accepts: a BOM, spaces, CRLF", async () => {
+    const t = tools(TASK, { subsession: true });
+    const mark = "<!-- written by sub-session s7, 2026-11-29 -->";
+    for (const [name, content] of [["bom", "\uFEFF---\ndescription: B.\n---\n- x\n"], ["spaces", "--- \ndescription: S.\n ---\n- x\n"], ["crlf", "---\r\ndescription: C.\r\n---\r\n- x\r\n"], ["closed-at-end", "---\ndescription: E.\n---"]] as const) {
+      const r = await t.call("memory_write", { path: `projects/${name}.md`, content, if_version: "new" });
+      expect(r.error, `${name}: ${r.text}`).toBe(false);
+      const lines = get(`projects/${name}.md`).split("\n").map((l) => l.replace(/\r$/, ""));
+      const close = lines.findIndex((l, i) => i > 0 && l.trim() === "---");
+      expect(lines[close + 1], name).toBe(mark);
+    }
+    expect((await t.call("memory_list", { prefix: "projects/" })).text).toContain("projects/bom.md — B.");
   });
 
   it("can't edit in place, move or delete, even through the store", () => {

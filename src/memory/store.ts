@@ -644,7 +644,8 @@ export class MemoryStore {
         ? `Create ${r.rel} with memory_write, with a description in its frontmatter.`
         : `${r.rel} doesn't exist. Create it with memory_write (or, under a journal/ folder, memory_append with create: true).`);
     }
-    const marked = this.marked(access, content, false);
+    // Creating the file (a journal's first entry): marked as a whole file, under any frontmatter it starts with.
+    const marked = this.marked(access, content, cur === null);
     const body = marked.endsWith("\n") ? marked : `${marked}\n`;
     const before = cur?.text ?? "";
     const next = before === "" || before.endsWith("\n") ? before + body : `${before}\n${body}`;

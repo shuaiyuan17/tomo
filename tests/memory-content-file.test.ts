@@ -276,6 +276,9 @@ describe("a sub-session's writes", () => {
       expect(lines[close + 1], name).toBe(mark);
     }
     expect((await t.call("memory_list", { prefix: "projects/" })).text).toContain("projects/bom.md — B.");
+    // A journal created by memory_append keeps its frontmatter first too.
+    expect((await t.call("memory_append", { path: "projects/journal/n.md", content: "---\ndescription: Notes.\n---\n- first", create: true })).error).toBe(false);
+    expect(get("projects/journal/n.md")).toBe(`---\ndescription: Notes.\n---\n${mark}\n- first\n`);
   });
 
   it("can't edit in place, move or delete, even through the store", () => {

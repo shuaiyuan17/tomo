@@ -677,6 +677,11 @@ describe("redirectTargets — `>&` to a file", () => {
     ["make >& \"/sec/my log.txt\"", ["/sec/my log.txt"]],
     ["make >& /sec/x; ls", ["/sec/x"]],
     ["make >& /sec/a 2> /sec/b", ["/sec/a", "/sec/b"]],
+    ["make >& _log", ["_log"]],
+    ["make >&_log", ["_log"]],
+    ["make >& -log", ["-log"]],
+    ["make >& 2fast", ["2fast"]],
+    ["make >& 2-x", ["2-x"]],
   ])("finds the file in `%s`", (cmd, targets) => {
     expect(redirectTargets(cmd)).toEqual(targets);
   });
@@ -700,6 +705,8 @@ describe("redirectTargets — `>&` to a file", () => {
     "make 2>&-",
     "exec 3>&1 4>&2",
     "echo oops >& 2",
+    "exec 3>&2-",
+    "exec 3>&10",
   ])("reads `%s` as a file-descriptor duplication or close, which writes no file", (cmd) => {
     expect(redirectTargets(cmd)).toEqual([]);
   });
@@ -1011,6 +1018,12 @@ describe("writeTargets — a command named with a path", () => {
     expect(nested).toEqual(expect.arrayContaining(["/tmp/a", "/tmp/b"]));
     expect(nested).not.toContain("/bin/cp");
     expect(nested).not.toContain("/usr/bin/tee");
+  });
+
+  it("does not report a program path with a space in it, whole or in pieces", () => {
+    expect(targetPaths("\"/opt/my tools/rm\" -rf /tmp/ok")).toEqual(["/tmp/ok"]);
+    expect(targetPaths("/opt/my\\ tools/rm -rf /tmp/ok")).toEqual(["/tmp/ok"]);
+    expect(targetPaths("ls && \"/opt/my tools/rm\" -rf \"/tmp/a b\"")).toEqual(["/tmp/a", "/ws/b", "/tmp/a b"]);
   });
 
   it("keeps a path in argument position as a target", () => {

@@ -2072,6 +2072,7 @@ describe("agentProfileDenial — how a write is spelled does not change where it
       expect(bash(`make >& ${join(sharedCheckout, "build.log")}`, FULL)).toContain("denyPaths");
       expect(bash(`make >&${join(sharedCheckout, "build.log")}`, FULL)).toContain("denyPaths");
       expect(bash("make >& memory/build.log", FULL)).toContain("denyPaths");
+      expect(bash("make >& _log", { ...FULL, denyPaths: ["/ws/_log"] })).toContain("denyPaths");
     });
 
     it("does not hold a file-descriptor duplication", () => {
@@ -2149,6 +2150,8 @@ describe("agentProfileDenial — how a write is spelled does not change where it
       expect(bash("/bin/rm -rf /etc/hosts", IMPLEMENTER)).toContain("`/etc/hosts` is outside this agent's writeRoots");
       expect(bash(`/bin/rm -rf ${join(scratch, "old")}`, IMPLEMENTER)).toBeNull();
       expect(bash("/bin/rm -rf build/Old", IMPLEMENTER)).toBeNull();
+      expect(bash(`"/opt/my tools/rm" -rf ${join(scratch, "old")}`, IMPLEMENTER)).toBeNull();
+      expect(bash("\"/opt/my tools/rm\" -rf /etc/hosts", IMPLEMENTER)).toContain("`/etc/hosts` is outside this agent's writeRoots");
       expect(bash(`echo $(/bin/rm -rf ${join(scratch, "old")})`, IMPLEMENTER)).toBeNull();
       expect(bash("echo $(/bin/rm -rf /etc/hosts)", IMPLEMENTER)).toContain("`/etc/hosts` is outside this agent's writeRoots");
       expect(bash(`/bin/mkdir -p ${join(scratch, "new")}`, REVIEWER)).toBeNull();

@@ -195,17 +195,35 @@ function verbTokens(cmd: string): string[] {
 }
 
 /**
- * A segment's flat tokens without the path-qualified write commands it runs
- * (its own, and the one of each `$(…)` or backtick command inside it): a
- * program's path is not a place the command writes.
+ * The path-qualified write commands a segment runs: its own, and the one of
+ * each `$(…)` or backtick command inside it. Each is the word as the shell
+ * builds it, so a quoted program path with a space in it comes back whole.
+ */
+function programPaths(segment: string): string[] {
+  const programs: string[] = [];
+  for (const part of commandSegments(withSubstitutionsSplit(segment))) {
+    for (const words of [bashTokens(part), operatorSplitWords(part)]) {
+      const at = pathQualifiedVerbIndex(words);
+      if (at === -1) continue;
+      programs.push(words[at]);
+      break;
+    }
+  }
+  return programs;
+}
+
+/**
+ * A segment's flat tokens without the programs of {@link programPaths}: a
+ * program's path is not a place the command writes. A program path with a
+ * space in it sits in the flat tokens as its pieces, and those go.
  */
 export function withoutProgramPaths(segment: string, tokens: string[]): string[] {
   const out = [...tokens];
-  for (const part of commandSegments(withSubstitutionsSplit(segment))) {
-    const partTokens = bashTokens(part);
-    const at = pathQualifiedVerbIndex(partTokens);
-    const drop = at === -1 ? -1 : out.indexOf(partTokens[at]);
-    if (drop !== -1) out.splice(drop, 1);
+  for (const program of programPaths(segment)) {
+    for (const piece of out.includes(program) ? [program] : bashTokens(program)) {
+      const at = out.indexOf(piece);
+      if (at !== -1) out.splice(at, 1);
+    }
   }
   return out;
 }
@@ -256,7 +274,9 @@ export function writeTargets(cmd: string, verb: string | null, redirects: string
     // A quoted `-C "/dir with space"` is one word; the flat tokens cut it short.
     const segCwd = [whole, tokens].map((words) => segmentCwd(words, cwd)).find((dir) => dir !== cwd) ?? cwd;
     const bareArePaths = BARE_ARG_IS_PATH.has(segVerb);
-    for (const word of [...withoutProgramPaths(segment, tokens), ...wordsBeyond(whole, tokens)]) {
+    const programs = programPaths(segment);
+    const beyond = wordsBeyond(whole, tokens).filter((word) => !programs.includes(word));
+    for (const word of [...withoutProgramPaths(segment, tokens), ...beyond]) {
       for (const token of pathCandidates(word)) {
         if (CWD_TARGETS.has(token)) {
           // `rm -rf *` names no path; the thing it destroys is the cwd.
@@ -339,12 +359,14 @@ export function segmentCwd(tokens: string[], cwd: string): string {
  * target is, and `>a2>b` is two redirections, not a `2>` to skip.
  *
  * `>&` is two things in the shell. Followed by a number or `-` it duplicates or
- * closes a file descriptor (`2>&1`, `>&2`, `>&-`) and writes no file; followed
- * by anything else it sends stdout and stderr to that FILE. The split is made
- * on the target, by {@link looksLikeRedirectTarget}, which a number and `-`
- * both fail.
+ * closes a file descriptor (`2>&1`, `>&2`, `>&-`, `>&2-`) and writes no file;
+ * followed by anything else it sends stdout and stderr to that FILE, whatever
+ * the name looks like (`>& _log`). See {@link FD_OPERAND}.
  */
-const REDIRECT_OPERATOR = />>?(?:&|\s*\|)?\s*/g;
+const REDIRECT_OPERATOR = />>?(?:(&)|\s*\|)?\s*/g;
+
+/** What follows `>&` when it is a file-descriptor operation, not a file. */
+const FD_OPERAND = /^(\d+-?|-)$/;
 
 /** Characters that end an unquoted word, besides whitespace. */
 const OPERATOR_CHARS = ";|&()<>";
@@ -408,8 +430,8 @@ function maskQuotedOperators(cmd: string): string {
  * Two guards, because each lets through what the other stops. QUOTED regions
  * have their operators blanked, so `echo 'a > b'` and `awk '$1 > 5' f` carry no
  * redirection — the `>` is data, not syntax. And the target must LOOK like a
- * path, which stops `cmd 2>3`, `2>&1`, `>&-` and any other numeric target from
- * being read as a filename.
+ * path, which stops `cmd 2>3` and any other numeric target from being read as
+ * a filename; after `>&` the shell's own rule decides instead.
  *
  * `anyQuoteState` skips the first guard and reads every `>` as an operator. It
  * is for a caller that hands over a PIECE of a command, cut where a quote may
@@ -424,7 +446,8 @@ export function redirectTargets(cmd: string, anyQuoteState = false): string[] {
     if (match.index < from) continue;
     const { word, end } = readWord(cmd, match.index + match[0].length, OPERATOR_CHARS);
     from = end;
-    if (word && looksLikeRedirectTarget(word)) targets.push(word);
+    const isFile = match[1] === "&" ? !FD_OPERAND.test(word) : looksLikeRedirectTarget(word);
+    if (word && isFile) targets.push(word);
   }
   return targets;
 }

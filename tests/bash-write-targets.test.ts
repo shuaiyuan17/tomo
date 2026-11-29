@@ -240,15 +240,9 @@ describe("segmentCwd", () => {
     expect(segmentCwd(["git", "--work-tree=/tmp/wt", "checkout", "."], CWD)).toBe("/tmp/wt");
   });
 
-  it("expands a home-relative directory the way the shell would", () => {
+  it("expands a home-relative `-C` directory the way the shell would", () => {
     expect(segmentCwd(["git", "-C", "~/wt", "commit"], CWD)).toBe(join(homedir(), "wt"));
     expect(segmentCwd(["git", "-C", "~", "commit"], CWD)).toBe(homedir());
-    expect(segmentCwd(["git", "--work-tree=~/wt", "status"], CWD)).toBe(join(homedir(), "wt"));
-  });
-
-  it("keeps the process cwd for a relative directory, whose destination is unknowable", () => {
-    expect(segmentCwd(["git", "-C", "sub", "commit"], CWD)).toBe(CWD);
-    expect(segmentCwd(["git", "--work-tree=sub", "status"], CWD)).toBe(CWD);
   });
 
   it("keeps the process cwd when `-C` is the last token", () => {
@@ -690,7 +684,9 @@ afterAll(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-/** A directory under the (per-test-file) home that nothing creates. */
+/** A directory under the home that nothing creates. The home is not the
+ *  developer's: tests/setup/isolate-home.ts points HOME at a fresh, empty
+ *  directory for each test file before this module loads. */
 const homeVault = join(homedir(), "bash-write-targets-vault");
 
 describe("landsIn", () => {

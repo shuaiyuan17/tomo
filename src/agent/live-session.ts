@@ -649,13 +649,14 @@ export class LiveSession {
    * bookkeeping; otherwise later sends can be pushed into a stale in-flight
    * conversation that this wrapper now believes is idle. Closing kills the
    * child only: the conversation itself stays linked, and the next turn
-   * resumes it (LiveSessionManager decides; see QUERY_TIMEOUT_RETIRE_AFTER).
+   * resumes it (LiveSessionManager's timeout branch).
    */
   private timeoutTurn(err: Error): void {
     // FAIL FIRST, THEN CLOSE. close() now rejects the in-flight turn itself,
     // with a generic "Session is closed" — running it first would hand the
     // caller that instead of this specific timeout, and LiveSessionManager
-    // keys on the timeout prefix (it counts timeouts in a row per key).
+    // keys on the timeout prefix to keep the conversation and wait out the
+    // child's exit before resuming.
     this.failTurn(err);
     this.close();
   }

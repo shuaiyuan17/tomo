@@ -311,6 +311,11 @@ export interface SpeakResult {
  * them all. Answers to the owner and questions (task_ask) are never held, nor
  * is a report. 11/29: a task sent about 8 progress messages in one stretch,
  * each one a turn on the main session.
+ *
+ * In memory on purpose: a restart starts every window over, and the start's
+ * own wake for unread notes reads what was held. A restart is rare and wakes
+ * the main session anyway; one extra wake after it costs less than another
+ * persisted field.
  */
 export const NOTIFY_WAKE_WINDOW_MS = 15 * 60_000;
 

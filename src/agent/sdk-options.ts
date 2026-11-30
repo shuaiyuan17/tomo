@@ -20,6 +20,7 @@ import { todosDir } from "../todos/store.js";
 import { dbGuardHooks } from "./db-guard.js";
 import type { AgentProfile, EffortLevel } from "../config.js";
 import { subsessionMemoryGuardHooks } from "./subsessions/memory-guard.js";
+import { subagentTaskToolGuardHooks } from "./subsessions/subagent-tool-guard.js";
 import { SUBSESSION_TASK_TOOL_NAMES } from "../mcp/subsession-tools.js";
 import { effectiveEffort } from "./effort.js";
 import { resolvePlugins } from "./plugins.js";
@@ -213,6 +214,7 @@ export function sdkOptions(
     disableAutoCompact: shouldDisableAutoCompact,
     model: effectiveModel,
     sessionKey: sessionContext?.sessionKey,
+    unattended,
   });
   // Thinking DISPLAY is the model-side half of config.showThinking: with
   // `display: "omitted"` the SDK strips the *reasoning* out of `thinking` blocks
@@ -362,6 +364,7 @@ export function sdkOptions(
       todosDir: () => todosDir(),
       dbPath: () => config.dbPath,
       subsessionMemoryGuard: subsession !== undefined,
+      subagentTaskToolGuard: unattended,
       memoryStoreGuard: () => config.memory?.storeGuard ?? "enforce",
     }),
     ...(resumeSessionId ? { resume: resumeSessionId } : {}),
@@ -416,10 +419,25 @@ export const ALWAYS_ON_SDK_ENV = {
   CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1",
 } as const;
 
+/** Env vars set on a sub-session's SDK child only.
+ *
+ *  CLAUDE_CODE_SILENT_TURN_REMINDER: off. The CLI injects "The user hasn't
+ *  heard from you in a while ..." into a long tool-only turn, telling the
+ *  model to send the user an update. A sub-session's text reaches nobody, so
+ *  the only way it can obey is task_reply, and every one of those is an
+ *  unprompted message that wakes the main session (11/29: about 8 progress
+ *  messages from one task told twice not to send any). Its progress goes in
+ *  task_plan / task_update, which wake nobody. */
+export const SUBSESSION_SDK_ENV = {
+  CLAUDE_CODE_SILENT_TURN_REMINDER: "0",
+} as const;
+
 export function buildSdkEnv(args: {
   disableAutoCompact: boolean;
   model: string;
   sessionKey?: string;
+  /** A sub-session (see SUBSESSION_SDK_ENV). */
+  unattended?: boolean;
 }): NodeJS.ProcessEnv {
   // Decide whether this session routes through the LiteLLM proxy. A generic
   // anthropic-compatible proxy forwards every model (that's its purpose), so it
@@ -433,7 +451,7 @@ export function buildSdkEnv(args: {
 
   // Nothing session-specific to wire: pass the daemon's env through unchanged
   // (credentials included, as before), plus the always-on flags.
-  if (!args.disableAutoCompact && !useGateway && !useDirectApiKey && !args.sessionKey) {
+  if (!args.disableAutoCompact && !useGateway && !useDirectApiKey && !args.sessionKey && !args.unattended) {
     return { ...process.env, ...ALWAYS_ON_SDK_ENV };
   }
 
@@ -463,6 +481,9 @@ export function buildSdkEnv(args: {
   }
   if (args.disableAutoCompact) {
     env.DISABLE_AUTO_COMPACT = "1";
+  }
+  if (args.unattended || (args.sessionKey && isTaskSessionKey(args.sessionKey))) {
+    Object.assign(env, SUBSESSION_SDK_ENV);
   }
   // Stamp the session's own key into its SDK child env. The Bash tool
   // inherits it, so CLI commands a session runs (`tomo restart --reason ...`)
@@ -538,6 +559,9 @@ export function buildHooksOption(args: {
   resumeGate?: (taskId: string) => string | null;
   /** A sub-session: memory and the workspace prompt files are read-only to it. */
   subsessionMemoryGuard?: boolean;
+  /** A sub-session: its subagents may not call its task_* tools. Also on for
+   *  any task session key. */
+  subagentTaskToolGuard?: boolean;
   /** Every other session: memory Markdown is written by the memory tools only
    *  (memory-store-guard.ts). The mode is read per call. */
   memoryStoreGuard?: () => MemoryStoreGuardMode;
@@ -582,6 +606,10 @@ export function buildHooksOption(args: {
   // Deny-only, like the todo guard above.
   if (args.subsessionMemoryGuard && args.sessionKey) {
     mergeHooks(hooks, subsessionMemoryGuardHooks(args.sessionKey, config.workspaceDir, config.workspaceDir));
+  }
+  // Deny-only: a task session's subagents never get its task_* tools (subagent-tool-guard.ts).
+  if (args.subagentTaskToolGuard || (args.sessionKey && isTaskSessionKey(args.sessionKey))) {
+    mergeHooks(hooks, subagentTaskToolGuardHooks(args.sessionKey ?? "task", TOMO_INTERNAL_MCP_NAME));
   }
   // THE PRIVATE-MEMORY GUARD GOES LAST, and the order is load-bearing now that it
   // returns `updatedInput` (the `sandbox-exec` rewrite, see permissions.ts).

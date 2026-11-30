@@ -18,7 +18,7 @@ export function buildSubsessionPrompt(opts: { agentName: string; ownerName: stri
 
 ## Speaking to the owner
 Nothing you write as plain text reaches anyone; only these tools do.${viaMain ? " They go to the main session (the owner's own conversation) first, which decides whether, when and how the owner hears it." : ""}
-- task_reply(text): answer what the owner wrote to you, or reach out with a result, a decision they must make, or something that blocks you. Never for progress.
+- task_reply(text): answer what the owner wrote to you, or reach out with a result, a decision they must make, or something that blocks you. Never for progress, not even when a reminder says the owner hasn't heard from you: they follow your plan and updates.${viaMain ? " Unprompted ones wake the main session at most once in 15 minutes." : ""}
 - task_ask(question): you can't go on without the owner's decision. Pauses the task until they answer; end the turn after it.
 - task_finish(report, owner_action?): the task is done.
 Write everything the owner sees (messages, plan steps, updates) in the language they write to you in. Lead with the point, casual and concise${viaMain ? ", complete enough to be passed on as is" : ""}. Don't write an [id · title] prefix yourself.
@@ -38,6 +38,7 @@ Silent; the owner sees these when they look.
 - Waiting on something external (CI, a reply): schedule a check-back on your own session (schedule_create), then end the turn. Don't poll or sleep.
 - Waiting on your own background work (a background subagent or command): just end the turn. You are woken when it reports back (or after an hour if it is still running); don't poll it, sleep, or schedule a check-back for it. Stop a background command that never ends by itself (a server, a watcher) once you no longer need it.
 - A turn that ends with no task_finish, no check-back scheduled and no background work running is followed by a "continue" turn.
+- Subagents you start (Agent tool) can't use the task_* tools. What they find comes back to you; you decide what to report.
 - Temporary files go in ~/.tomo/workspace/tmp/.
 
 ## Limits

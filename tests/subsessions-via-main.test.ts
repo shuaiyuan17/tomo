@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SUBSESSIONS, type SubsessionConfig } from "../src/config.js";
-import { ENDED_KEEP_MS, MESSAGE_NOTE_MARKER, SETTLE_RETRY_MS, SubsessionService, type TaskTurnOutcome } from "../src/agent/subsessions/service.js";
+import { ENDED_KEEP_MS, MESSAGE_NOTE_MARKER, NOTIFY_WAKE_WINDOW_MS, SETTLE_RETRY_MS, SubsessionService, type TaskTurnOutcome } from "../src/agent/subsessions/service.js";
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
 import { buildSubsessionPrompt } from "../src/agent/subsessions/prompt.js";
 import { buildTaskSelfTools } from "../src/mcp/subsession-tools.js";
@@ -786,7 +786,7 @@ describe("via-main: nothing lost, nothing twice", () => {
   });
 
   it("a start whose result could not be written runs again, and what it hands over is marked as a possible repeat", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const settle = async () => { for (let i = 0; i < 300; i++) await new Promise((r) => setImmediate(r)); };
     try {
       let n = 0;
@@ -1054,5 +1054,100 @@ describe("via-main: nothing lost, nothing twice", () => {
     await flush();
     expect(n).toBe(2);
     expect(messageNotes(h, "dm:owner").filter((x) => x.includes("Yes"))).toHaveLength(2);
+  });
+});
+
+describe("via-main: a task's unprompted messages wake the main session at most once per window", () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  /** A task parked after its first turns, its earlier notes and wakes cleared. */
+  async function parked() {
+    const h = harness();
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    h.notes.clear(); h.disk.clear(); h.messageWakes = [];
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    return { h, t, key: `task:${t.id}` };
+  }
+  /** The main session reads every note it holds (a turn ran). */
+  const readAll = (h: H) => { h.notes.set("dm:owner", []); };
+
+  it("the first wakes it at once; the next ones in the window are handed over without a wake, and one wake at the window's end brings them", async () => {
+    const { h, key } = await parked();
+    const first = await h.service.reply(key, "PR #12 is open");
+    expect(first).toMatchObject({ ok: true, via: "main" });
+    expect(first.heldUntil).toBeUndefined();
+    expect(h.messageWakes).toEqual(["dm:owner"]);
+    readAll(h);
+
+    const second = await h.service.reply(key, "codex round 1 clean");
+    const third = await h.service.reply(key, "CI is running");
+    expect(second.ok && third.ok).toBe(true);
+    expect(second.heldUntil).toBeGreaterThan(Date.now());
+    expect(third.heldUntil).toBe(second.heldUntil);
+    // Handed over (on the queue, recorded), but nothing woke the main session,
+    // and the held notes don't count as unread for a message wake or its retry.
+    expect(messageNotes(h, "dm:owner")).toHaveLength(2);
+    expect(h.messageWakes).toEqual(["dm:owner"]);
+    expect(h.service.hasMessageNote("dm:owner")).toBe(false);
+
+    vi.advanceTimersByTime(NOTIFY_WAKE_WINDOW_MS);
+    expect(h.messageWakes).toEqual(["dm:owner", "dm:owner"]);
+    expect(h.service.hasMessageNote("dm:owner")).toBe(true);
+    readAll(h);
+    // That wake opened a new window.
+    expect((await h.service.reply(key, "merged")).heldUntil).toBeDefined();
+    expect(h.messageWakes).toHaveLength(2);
+  });
+
+  it("no wake at the window's end when another turn already read the held messages", async () => {
+    const { h, key } = await parked();
+    await h.service.reply(key, "one");
+    readAll(h);
+    expect((await h.service.reply(key, "two")).heldUntil).toBeDefined();
+    readAll(h);
+    vi.advanceTimersByTime(NOTIFY_WAKE_WINDOW_MS);
+    expect(h.messageWakes).toEqual(["dm:owner"]);
+    // The window closed with no wake: the next message wakes at once.
+    expect((await h.service.reply(key, "three")).heldUntil).toBeUndefined();
+    expect(h.messageWakes).toEqual(["dm:owner", "dm:owner"]);
+  });
+
+  it("a question is never held, and its wake brings the held messages with it", async () => {
+    const { h, key } = await parked();
+    await h.service.reply(key, "news");
+    readAll(h);
+    expect((await h.service.reply(key, "more news")).heldUntil).toBeDefined();
+    expect(h.messageWakes).toHaveLength(1);
+    const asked = await h.service.ask(key, "Merge PR #12? yes / no");
+    expect(asked.ok).toBe(true);
+    expect(h.messageWakes).toHaveLength(2);
+    // Both are on the queue the woken turn reads.
+    expect(messageNotes(h, "dm:owner")).toHaveLength(2);
+  });
+
+  it("each task has its own window", async () => {
+    const { h, key } = await parked();
+    vi.useRealTimers();
+    const other = spawn(h);
+    await flush();
+    h.messageWakes = [];
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    await h.service.reply(key, "from the first");
+    await h.service.reply(`task:${other.id}`, "from the second");
+    expect(h.messageWakes).toEqual(["dm:owner", "dm:owner"]);
+  });
+
+  it("task_reply tells a held message's sender it woke nobody, and what to use instead", async () => {
+    const { h, key } = await parked();
+    const tools = buildTaskSelfTools({ service: () => h.service, key });
+    const reply = tools.find((t) => t.name === "task_reply")!;
+    const call = (text: string) => reply.handler({ text } as never, undefined as never) as Promise<{ content: Array<{ text: string }>; isError?: boolean }>;
+    expect((await call("first")).content[0].text).toBe("Handed to the main session, which passes it on to the owner.");
+    const held = await call("second");
+    expect(held.isError).toBeFalsy();
+    expect(held.content[0].text).toContain("it is not woken for it");
+    expect(held.content[0].text).toContain("progress goes in task_plan and task_update");
   });
 });

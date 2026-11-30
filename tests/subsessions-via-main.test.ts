@@ -1127,6 +1127,35 @@ describe("via-main: a task's unprompted messages wake the main session at most o
     expect(messageNotes(h, "dm:owner")).toHaveLength(2);
   });
 
+  it("the same words again while the first is unread (a retried turn) add no note and no wake", async () => {
+    const { h, key } = await parked();
+    await h.service.reply(key, "PR is up");
+    expect(await h.service.reply(key, "PR is up")).toEqual({ ok: true, via: "main" });
+    expect(messageNotes(h, "dm:owner")).toHaveLength(1);
+    expect(h.messageWakes).toEqual(["dm:owner"]);
+  });
+
+  it("the same words twice in one turn are two notes, and the second does not hide the first from its wake", async () => {
+    const results: Array<{ heldUntil?: number }> = [];
+    let n = 0;
+    const h = harness({}, async (key, _prompt, hh) => {
+      n += 1;
+      hh.service.noteToolUse(key);
+      if (n === 1) {
+        results.push(await hh.service.reply(key, "tests pass"));
+        results.push(await hh.service.reply(key, "tests pass"));
+      }
+      return { ok: true };
+    });
+    h.service.start();
+    spawn(h);
+    await flush();
+    expect(messageNotes(h, "dm:owner").filter((x) => x.includes("tests pass"))).toHaveLength(2);
+    expect(results.map((r) => r.heldUntil)).toEqual([undefined, undefined]);
+    // Still unread and wakeable: the first's wake (or its retry) reads both.
+    expect(h.service.hasMessageNote("dm:owner")).toBe(true);
+  });
+
   it("each task has its own window", async () => {
     const { h, key } = await parked();
     vi.useRealTimers();

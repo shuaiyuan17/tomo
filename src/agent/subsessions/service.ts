@@ -1253,10 +1253,10 @@ export class SubsessionService {
       }), "record a message handed to the main session");
     }
     if (kind === "notify") {
-      // The same message again (a retried turn): it keeps the wake it had.
+      // The same message again (a retried turn): no new note, and it keeps the
+      // wake it had (held, or the one already sent and its retries).
       const heldUntil = already ? this.heldAt(record.id, matched ?? name) : this.wakeForNews(record, name);
-      if (heldUntil !== undefined) return { ok: true, via: "main", heldUntil };
-      if (!already) return { ok: true, via: "main" };
+      return heldUntil === undefined ? { ok: true, via: "main" } : { ok: true, via: "main", heldUntil };
     }
     this.wakeForMessages(record.parentKey);
     return { ok: true, via: "main" };
@@ -1269,6 +1269,11 @@ export class SubsessionService {
    * (one wake for everything held). Returns when the held wake comes.
    */
   private wakeForNews(record: SubsessionRecord, name: string): number | undefined {
+    // The same words said twice in one turn are two notes of one name: the
+    // second goes with the first, whose wake (or hold) covers both.
+    let named = 0;
+    this.deps.hasPendingNote(record.parentKey, (n) => { if (messageNoteNameOf(n) === name) named += 1; return false; });
+    if (named > 1) return this.heldAt(record.id, name);
     const now = this.now();
     const last = this.notifyWokeAt.get(record.id);
     const held = this.heldNotify.get(record.id);

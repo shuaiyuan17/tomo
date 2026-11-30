@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.16.0 (2026-11-30)
+
+### Features
+
+- **Sub-sessions** (#624, #625, #629, #636, #651, #658): long tasks run in their own background session, survive restarts and report back to the main conversation. Talk to one with `/s` or the web Tasks rail. **On by default**; turn off with `subsessions.enabled: false`.
+- **Memory tools** (#685, #686, #693, #697, #698, #733): eight `memory_*` tools with versioned writes, a shared `MEMORY.md` plus `private/MEMORY.md`, and a memory step in the daily and weekly rollups. **Behaviour change:** direct file writes to `memory/**/*.md` are refused; set `memory.storeGuard` to `warn` or `off` to relax it.
+- **Forced compaction** (#650, #646): a full session (`lcm.forceCompactAtPct`, default 95) is compacted by Tomo itself; new background subagents are refused past `lcm.blockSpawnAtPct` (default 80). **On by default**; `0` turns either off.
+- **SQLite store** (#669, #670, #708): pending notes, cron jobs and sub-sessions move into `~/.tomo/data/tomo.db`, imported on first start; adds `tomo db repair` and `export`. **Requires Node `^22.16.0` or `>=24`.**
+- **Resume interrupted subagents** (#623): after a restart, cut-off subagents are resumed, with a cap. **On by default**; turn off with `interruptedAgents.autoResume: false`.
+- **Recall** (#682, #696): matches a query's words, not one exact substring; `scope: "all"` searches group chats from the owner's DM.
+- **Web chat** (#637, #671, #689, #690, #692, #694): file attachments both ways; Tomo's own tool calls read as activity cards.
+
+### Bug fixes
+
+- Saving a memory no longer restarts live conversations (#621); a power loss no longer wipes session resume links (#619).
+- Error notes no longer pile up (#618); a raw CLI API error is no longer sent as a reply (#679); a query timeout keeps the conversation (#730).
+- Web: rides out a daemon stall instead of a 503 (#731), a slow web process is no longer killed (#728), iPad keyboard fix (#634).
+- Transcript lines that are JSON but not objects are skipped (#639); the update notice handles prereleases (#649).
+
+### Security
+
+- Bash write checks read `>& file`, quoted paths with spaces, `..` and path-qualified commands (#727, #729).
+- Group-driven turns use a prompt without private memory and write memory only in their own `groups/<chat>/` folder (#687, #691).
+- A sub-session's subagents can't call the task's own tools (#734).
+
+### Other
+
+- **Behaviour change:** the turn cap is gone (#723); `maxTurns`, `subsessions.maxTurns` and `TOMO_MAX_TURNS` are ignored with a startup warning.
+- `fable` now points to Fable 5.2 and the `[1m]` model tag is dropped; older ids still work (#667).
+- How Tomo works moved from workspace files into code, so existing installs get updates (#662). README rewritten (#711); test and internal cleanups.
+
+### Dependencies
+
+- `@anthropic-ai/claude-agent-sdk` 0.3.330 → 0.3.332.
+- New dev deps: `fast-check`, `happy-dom`, `eslint-plugin-react-hooks`. Minor bumps: `i18next`, `lucide-react`, `eslint`, `vitest`; transitive refresh. `npm audit`: 0 vulnerabilities.
+
 ## 0.15.0 (2026-11-23)
 
 ### Features

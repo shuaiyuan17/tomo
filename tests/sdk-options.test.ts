@@ -451,3 +451,52 @@ describe("sdkOptions: Tomo's database is guarded on every session", () => {
     expect(decisions.some((d) => d.hookSpecificOutput?.permissionDecision === "deny")).toBe(true);
   });
 });
+
+describe("sdkOptions: a sub-session's task tools are its own, not its subagents'", () => {
+  type Hook = (input: { tool_name: string; tool_input: unknown; agent_id?: string; agent_type?: string }) => Promise<{ hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string } }>;
+  const decide = async (ctx: Parameters<typeof sdkOptions>[3], input: Parameters<Hook>[0]) => {
+    (mockConfig as { agentProfiles?: unknown }).agentProfiles ??= {};
+    const opts = sdkOptions(internalServer, undefined, undefined, ctx);
+    const hooks = ((opts.hooks as { PreToolUse?: Array<{ hooks: Hook[] }> } | undefined)?.PreToolUse ?? []).flatMap((m) => m.hooks);
+    const decisions = await Promise.all(hooks.map((h) => h(input)));
+    return decisions.find((d) => d.hookSpecificOutput?.permissionDecision === "deny");
+  };
+  const task = { sessionKey: "task:s1", subsession: { staticPrompt: "task prompt", groupScope: false } as never };
+  const tool = (name: string) => `mcp__tomo-internal__${name}`;
+
+  it.each(["task_finish", "task_ask", "task_reply", "task_plan", "task_update", "task_checkpoint", "task_reopen"])("denies %s to a subagent of a task session", async (name) => {
+    resetConfig();
+    for (const agent of [{ agent_id: "a1", agent_type: "general-purpose" }, { agent_id: "a2", agent_type: "fork" }, { agent_id: "a3" }]) {
+      const denied = await decide(task, { tool_name: tool(name), tool_input: { report: "x" }, ...agent });
+      expect(denied?.hookSpecificOutput?.permissionDecisionReason).toContain("Only the sub-session itself");
+    }
+  });
+
+  it("lets the sub-session's own thread call them, and a subagent read task_status", async () => {
+    resetConfig();
+    for (const name of ["task_finish", "task_ask", "task_reply", "task_plan", "task_status"]) {
+      expect(await decide(task, { tool_name: tool(name), tool_input: {} })).toBeUndefined();
+    }
+    expect(await decide(task, { tool_name: tool("task_status"), tool_input: {}, agent_id: "a1" })).toBeUndefined();
+    // Other tools a subagent calls are this guard's business only if they are task tools.
+    expect(await decide(task, { tool_name: "Read", tool_input: { file_path: "/tmp/x" }, agent_id: "a1" })).toBeUndefined();
+  });
+
+  it("is a task session's guard only: the owner's DM subagents are left as they were", async () => {
+    resetConfig();
+    expect(await decide({ sessionKey: "dm:shuai" }, { tool_name: tool("task_status"), tool_input: {}, agent_id: "a1" })).toBeUndefined();
+    expect(await decide({ sessionKey: "dm:shuai" }, { tool_name: tool("task_spawn"), tool_input: {}, agent_id: "a1" })).toBeUndefined();
+  });
+});
+
+describe("sdkOptions: a sub-session gets no silent-turn reminder", () => {
+  it("sets CLAUDE_CODE_SILENT_TURN_REMINDER=0 on a task session's child, and leaves other sessions alone", () => {
+    resetConfig();
+    vi.stubEnv("CLAUDE_CODE_SILENT_TURN_REMINDER", undefined);
+    const task = sdkOptions(internalServer, undefined, undefined, { sessionKey: "task:s1", subsession: { staticPrompt: "task prompt", groupScope: false } as never });
+    expect(task.env?.CLAUDE_CODE_SILENT_TURN_REMINDER).toBe("0");
+    expect(buildSdkEnv({ disableAutoCompact: false, model: mockConfig.model, sessionKey: "task:s2" }).CLAUDE_CODE_SILENT_TURN_REMINDER).toBe("0");
+    expect(sdkOptions(internalServer, undefined, undefined, { sessionKey: "dm:shuai" }).env).not.toHaveProperty("CLAUDE_CODE_SILENT_TURN_REMINDER");
+    expect(sdkOptions(internalServer, undefined, undefined, { sessionKey: "telegram:-100123" }).env).not.toHaveProperty("CLAUDE_CODE_SILENT_TURN_REMINDER");
+  });
+});

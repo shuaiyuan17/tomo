@@ -137,6 +137,15 @@ describe("sub-session prompt", () => {
     expect(prompt).not.toContain("task_progress");
   });
 
+  it("keeps progress out of task_reply, reminders included, and says subagents can't report for it", () => {
+    const prompt = buildSubsessionPrompt({ agentName: "Tomo", ownerName: "Shuai" });
+    expect(prompt).toContain("Never for progress, not even when a reminder says the owner hasn't heard from you");
+    expect(prompt).toContain("at most once in 15 minutes");
+    expect(prompt).toContain("Subagents you start (Agent tool) can't use the task_* tools");
+    // The wake limit is the main session's: not said when messages go straight to the owner.
+    expect(buildSubsessionPrompt({ agentName: "Tomo", ownerName: "Shuai", ownerMessages: "direct" })).not.toContain("at most once in 15 minutes");
+  });
+
   it("says task_finish is refused while a message the task has not read is waiting (in the tool, where it applies)", () => {
     const finish = buildTaskSelfTools({ service: () => undefined, key: "task:s1" }).find((t) => t.name === "task_finish")!;
     expect(finish.description).toMatch(/Refused while a message you have not read yet is waiting[^\n]*next turn/);

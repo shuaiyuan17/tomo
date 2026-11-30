@@ -468,6 +468,8 @@ export function configModuleMock() {
     get RESTART_REASON_FILE() { return agentEnv.restartReasonFilePath; },
     // The sub-session tools' schema reads it (owner turns build them when sub-sessions are on).
     EFFORT_LEVELS: ["low", "medium", "high", "xhigh", "max"] as const,
+    // The per-agent profile guard reads it on a subagent's call.
+    RESERVED_AGENT_TYPE: "(unknown)",
   };
 }
 

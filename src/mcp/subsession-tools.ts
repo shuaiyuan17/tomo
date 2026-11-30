@@ -1,7 +1,7 @@
 import { tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { EFFORT_LEVELS } from "../config.js";
-import type { SubsessionService } from "../agent/subsessions/service.js";
+import { NOTIFY_WAKE_WINDOW_MS, type SubsessionService } from "../agent/subsessions/service.js";
 import type { OwnerTurnMessage } from "../agent/audience.js";
 import { CHECKPOINT_MAX, currentStep, DONE_STEPS_KEEP, joinedLine, needsOwner, oneLine, OPEN_STATUSES, OWNER_ACTION_MAX, PLAN_MAX_STEPS, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, reportNumber, STEP_RESULT_MAX, type SubsessionRecord } from "../agent/subsessions/types.js";
 
@@ -21,6 +21,12 @@ function sentText(via: "direct" | "main" | "panel" | undefined): string {
   if (via === "main") return "Handed to the main session, which passes it on to the owner.";
   if (via === "panel") return "Shown in the web task panel, where the owner wrote to you.";
   return "Sent.";
+}
+
+/** What an unprompted task_reply whose wake is held is told (SubsessionService NOTIFY_WAKE_WINDOW_MS). */
+function heldText(heldUntil: number, now = Date.now()): string {
+  const min = Math.max(1, Math.ceil((heldUntil - now) / 60_000));
+  return `Handed to the main session, but it is not woken for it: an unprompted message from you already woke it in the last ${NOTIFY_WAKE_WINDOW_MS / 60_000} minutes. It reads this one with its next turn, in ${min} minute${min === 1 ? "" : "s"} at the latest. Message the owner only with a result, a decision they must make, or a block; progress goes in task_plan and task_update, which wake nobody.`;
 }
 
 const ok = (text: string) => ({ content: [{ type: "text" as const, text }] });
@@ -107,7 +113,8 @@ export function buildTaskSelfTools(deps: { service: () => SubsessionService | un
         const r = service("task_reply");
         if (!r.ok) return r.error;
         const result = await r.s.reply(deps.key, text);
-        return result.ok ? ok(sentText(result.via)) : fail("task_reply", result.error ?? "the message did not go out.");
+        if (!result.ok) return fail("task_reply", result.error ?? "the message did not go out.");
+        return ok(result.heldUntil === undefined ? sentText(result.via) : heldText(result.heldUntil));
       },
       { alwaysLoad: true, searchHint: "task reply answer notify owner message result decision blocked" },
     ),

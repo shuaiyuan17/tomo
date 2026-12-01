@@ -2199,8 +2199,9 @@ export class Agent {
     if (!service) return undefined;
     const working = (key: string) => this.liveSessionManager.hasTurnInFlight(key);
     // The model as its turns resolve it (sdk-options): the record's, else subsessions.defaultModel, else `model`.
+    // From the record in hand: a lookup by key would read the whole table again for every task listed.
     const live = (record: SubsessionRecord): SubsessionLive => {
-      const chosen = service.modelFor(record.sessionKey) ?? config.model;
+      const chosen = service.modelOf(record) ?? config.model;
       return { background: service.backgroundRunning(record), model: resolveModelName(chosen) ?? chosen };
     };
     return {

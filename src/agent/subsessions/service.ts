@@ -627,7 +627,15 @@ export class SubsessionService {
 
   /** The model recorded for a task key, if any. */
   modelFor(key: string): string | undefined {
-    const record = this.safeByKey(key);
+    return this.modelOf(this.safeByKey(key));
+  }
+
+  /**
+   * {@link modelFor} for a record already in hand: no table read. A list
+   * that names every task's model must use this, not `modelFor` per task
+   * (each of those reads the whole table again).
+   */
+  modelOf(record: Pick<SubsessionRecord, "model"> | undefined): string | undefined {
     return record?.model ?? this.deps.config().defaultModel ?? undefined;
   }
 

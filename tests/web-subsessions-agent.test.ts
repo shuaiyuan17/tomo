@@ -85,6 +85,23 @@ describe("the web's access to sub-sessions", () => {
     await agent.stop();
   });
 
+  it("reads the task table once per list and once per task opened, however many tasks there are", async () => {
+    const agent = await boot();
+    for (let i = 0; i < 5; i++) agent.subsessions!.spawn("dm:alex", { title: `Task ${i}`, brief: "b", ...(i % 2 ? { model: "fable" } : {}) });
+    const web = agent.webSubsessions()!;
+    const store = (agent.subsessions as unknown as { store: { read: () => unknown } }).store;
+    const reads = vi.spyOn(store, "read");
+    const tasks = web.list().tasks;
+    expect(tasks).toHaveLength(5);
+    expect(tasks.map((t) => t.model)).toEqual(["claude-sonnet-5[1m]", "claude-fable-5-2", "claude-sonnet-5[1m]", "claude-fable-5-2", "claude-sonnet-5[1m]"]);
+    // Was 1 + one more full read per task listed (the model looked up by key).
+    expect(reads).toHaveBeenCalledTimes(1);
+    reads.mockClear();
+    expect(web.get("s2")).toMatchObject({ model: "claude-fable-5-2" });
+    expect(reads).toHaveBeenCalledTimes(1);
+    await agent.stop();
+  });
+
   it("Done clears what the report asked exactly as `/s <id> done <report>` does, and only for that report", async () => {
     const agent = await boot();
     agent.subsessions!.spawn("dm:alex", { title: "Mine", brief: "b" });

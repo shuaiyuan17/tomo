@@ -2599,8 +2599,12 @@ export class SubsessionService {
       const serial = ++this.turnSerial;
       this.inflightTurn.set(id, serial);
       let outcome: TaskTurnOutcome;
+      // A serial taken once its SDK turn is over: a background turn with a
+      // later one ran after it (see the streak below).
+      let ranSerial: number | undefined;
       try {
         outcome = await this.deps.runTaskTurn(record.sessionKey, turn.prompt, { bare: turn.kind === "compact" });
+        ranSerial = ++this.turnSerial;
         this.ranThrough.set(id, turn.throughSeq);
         if (turn.kind !== "compact") {
           if (outcome.ok) this.lastTurnFailed.delete(id);
@@ -2618,11 +2622,12 @@ export class SubsessionService {
         // Refused turns count only in a row: a turn with no refusal ends the
         // streak. Not a compact turn: it is not the task choosing to go on,
         // and with the context over its limit one runs before every turn.
-        // Only a refusal from before this turn: a background turn that ran
-        // after this one's SDK turn (its fallback answer still sending) keeps
-        // its own (serials only grow).
+        // Only a refusal from before this turn ran (a background turn that
+        // ran while this one waited for the session included): a background
+        // turn that ran after this one's SDK turn (its fallback answer still
+        // sending) keeps its own. Serials only grow.
         const refused = this.finishRefusals.get(id);
-        if (turn.kind !== "compact" && refused && refused.turn < serial) this.finishRefusals.delete(id);
+        if (turn.kind !== "compact" && refused && refused.turn !== serial && refused.turn < (ranSerial ?? serial)) this.finishRefusals.delete(id);
       }
       if (!this.afterTurn(id, turn, outcome)) return;
     }

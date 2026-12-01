@@ -3164,6 +3164,33 @@ describe("SubsessionService: the task_finish refusal streak (after #635)", () =>
     expect(refusals.get(t.id)).toMatchObject({ turns: 1 });
   });
 
+  it("a background refusal made while a driver turn waited for the session is ended by that turn when it runs clean", async () => {
+    let n = 0;
+    let finishDriver!: () => void;
+    const h = harness({}, (turn, hh) => {
+      n += 1;
+      if (n === 1) { hh.service.noteToolUse(turn.key); hh.cron.set(turn.key, 1); return { ok: true }; }
+      if (n === 2) return new Promise((r) => { finishDriver = () => { hh.service.noteToolUse(turn.key); hh.cron.set(turn.key, 1); r({ ok: true }); }; });
+      return new Promise(() => {});
+    });
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    h.service.relay(t.id, "go on");
+    await flush();
+    expect(h.turns).toHaveLength(2);
+    // The driver's turn waits for the session; a background turn has it.
+    h.service.onBackgroundTurnStarted(t.sessionKey);
+    expect(h.service.finish(t.sessionKey, "done")).toMatchObject({ ok: false, unread: 1 });
+    h.service.onBackgroundReport(t.sessionKey);
+    const refusals = (h.service as unknown as { finishRefusals: Map<string, unknown> }).finishRefusals;
+    expect(refusals.has(t.id)).toBe(true);
+    // Then the driver's turn runs, refuses nothing: the streak is over.
+    finishDriver();
+    await flush();
+    expect(refusals.has(t.id)).toBe(false);
+  });
+
   it("a forced finish quotes an unread relay whole: the main session's note and the owner's words with it", async () => {
     let n = 0;
     const h = harness({}, working((turn, hh) => {

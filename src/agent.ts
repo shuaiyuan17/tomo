@@ -2121,6 +2121,9 @@ export class Agent {
    */
   private createTaskBackgroundRequest(key: string): TurnRequest {
     let settled = false;
+    // Made at the turn's first event, before any of its tool calls: from
+    // here until it ends, its task_finish is judged for unread input.
+    this.subsessions?.onBackgroundTurnStarted(key);
     return {
       onBlock: async () => {},
       onBlockAbandoned: () => {},

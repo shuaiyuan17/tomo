@@ -208,6 +208,22 @@ describe("sub-sessions through the Agent", () => {
     }
   });
 
+  it("a background turn on a task key judges its task_finish for unread input from its first event until it ends", async () => {
+    const { agent } = await boot();
+    mockSdk.responseFn = () => "working";
+    const spawned = agent.subsessions!.spawn("dm:alex", { title: "Fix it", brief: "Fix the flaky test." });
+    expect(spawned.ok).toBe(true);
+    const svc = agent.subsessions!;
+    await waitFor(() => expect(svc.get("s1")?.status).toBe("waiting"));
+    const store = (svc as unknown as { store: SubsessionStore }).store;
+    store.update("s1", (r) => { r.pendingInput.push({ seq: r.nextInputSeq++, text: "a check-back", from: "harness" }); });
+    const internals = agent as unknown as { createUnownedTurnRequest(key: string): { resolve(r: string): Promise<void> } | undefined };
+    const req = internals.createUnownedTurnRequest("task:s1")!;
+    expect(svc.finish("task:s1", "done")).toMatchObject({ ok: false, unread: 1 });
+    await req.resolve("NO_REPLY");
+    await agent.stop();
+  });
+
   it("routes a cron fire on a task key to the task, not to a chat", async () => {
     const { agent, channel } = await boot();
     mockSdk.responseFn = () => new Promise(() => {});

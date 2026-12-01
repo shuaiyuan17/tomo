@@ -230,8 +230,12 @@ const UNANSWERED_MAX = 5;
 /** How much of an undelivered message the next turn is shown. */
 const LOST_ANSWER_EXCERPT = 1500;
 const ACTIVITY_NOTE_EXCERPT = 1500;
-/** Per unread input a forced task_finish quotes in its report. */
-const UNREAD_AT_FINISH_EXCERPT = 1500;
+/** A forced task_finish's notice (at the top of its report, inside the note's excerpt) lists this many unread inputs… */
+const UNREAD_AT_FINISH_LISTED = 3;
+/** …each cut to this length. */
+const UNREAD_AT_FINISH_SUMMARY = 80;
+/** The unread inputs quoted in full at the end of a forced report, together, up to this length. */
+const UNREAD_AT_FINISH_FULL_MAX = 20000;
 /** What an owner message keeps in the conversation log. */
 const CONVERSATION_TEXT_MAX = 4000;
 /** While a task's turn runs, how often its `activeSeenAt` is refreshed. */
@@ -491,7 +495,11 @@ export class SubsessionService {
   /**
    * task_finish refused for unread input, per task (runtime only): in how
    * many turns in a row, the last refused turn, and how much was unread then.
-   * A turn that ends with no refusal clears it.
+   * A turn of the task's own that ends with no refusal clears it; a compact
+   * turn leaves it as it is (it is not the task choosing not to finish, and
+   * with a compact before every turn the streak would never reach its
+   * limit). Only the driver's turns count: a refusal outside one (a
+   * background turn) neither counts nor clears it.
    */
   private readonly finishRefusals = new Map<string, { turns: number; turn: number; unread: number }>();
   /** Reports whose note write failed: the note may sit in memory only. */
@@ -1522,7 +1530,14 @@ export class SubsessionService {
    * MAX_FINISH_REFUSALS refused turns in a row whose unread count did not
    * go down (a turn with less unread does not count), the next turn finishes anyway: the unread input is quoted in the report
    * and stays pending, answered like any input to a finished task.
-   * Outside a turn of its own (no task calls a tool there) nothing is refused.
+   * With no driver turn in flight, the call comes from a turn the SDK
+   * started on its own on the task's key (a background report: only the
+   * task's own turns have this tool), whose prompt carried none of the
+   * pending input: all of it is unread, except input held for the owner's
+   * wake (no turn comes for that before they write). Such a refusal does not count toward
+   * the streak (and so never forces a finish): background turns come only
+   * with background reports, so they cannot refuse forever, and the input
+   * gets a driver turn next.
    */
   finish(key: string, report: string, ownerAction?: string): FinishOutcome {
     const action = ownerAction === undefined ? "" : oneLine(ownerAction, OWNER_ACTION_MAX);
@@ -1535,11 +1550,14 @@ export class SubsessionService {
     let forced = false;
     const outcome = this.transition(id, "finish", {
       guard: (r) => {
-        if (turn === undefined) return undefined;
-        unread = r.pendingInput.filter((i) => i.seq > through);
+        // In a background turn, input held for the owner's wake is not
+        // waited for: no turn comes for it until the owner writes, and it
+        // stays pending (held) once the task is finished too.
+        const read = turn === undefined ? r.heldThrough ?? 0 : through;
+        unread = r.pendingInput.filter((i) => i.seq > read);
         if (unread.length === 0) return undefined;
         const prev = this.finishRefusals.get(id);
-        forced = prev !== undefined && prev.turn !== turn && prev.turns >= MAX_FINISH_REFUSALS;
+        forced = turn !== undefined && prev !== undefined && prev.turn !== turn && prev.turns >= MAX_FINISH_REFUSALS;
         return forced ? undefined : `${unread.length} unread input${unread.length === 1 ? "" : "s"} this turn does not carry`;
       },
       // A live ending: the status no longer comes from a backup.
@@ -1558,7 +1576,7 @@ export class SubsessionService {
         }
         r.earlierReports = kept.length > 0 ? kept : undefined;
         r.reportSeq = previous + 1;
-        r.report = forced ? `${report.trim()}\n\n${formatUnreadAtFinish(unread)}` : report.trim();
+        r.report = forced ? withUnreadAtFinish(report.trim(), unread) : report.trim();
         r.reportDelivered = false;
         // Each report says afresh what it asks of the owner: none, and the last one's ask is gone too.
         if (action) r.ownerAction = action;
@@ -1567,7 +1585,12 @@ export class SubsessionService {
       },
     });
     if (!outcome.ok) {
-      if (!outcome.refused || turn === undefined || unread.length === 0) return outcome;
+      if (!outcome.refused || unread.length === 0) return outcome;
+      if (turn === undefined) {
+        // A background turn: refused, never counted (see above).
+        log.info({ id, unread: unread.length }, "Sub-session task_finish refused in a background turn: input it has not read is pending");
+        return { ...outcome, unread: unread.length };
+      }
       const prev = this.finishRefusals.get(id);
       // A retry in the same turn changes nothing: the turn counts once, with what its first refusal saw.
       // A turn with less unread than the last refused one does not count
@@ -2570,8 +2593,10 @@ export class SubsessionService {
         this.panelRepeatsUsed.delete(id);
         this.notesUsed.delete(id);
         this.inflightTurn.delete(id);
-        // Refused turns count only in a row: a turn with no refusal ends the streak.
-        if (this.finishRefusals.get(id)?.turn !== serial) this.finishRefusals.delete(id);
+        // Refused turns count only in a row: a turn with no refusal ends the
+        // streak. Not a compact turn: it is not the task choosing to go on,
+        // and with the context over its limit one runs before every turn.
+        if (turn.kind !== "compact" && this.finishRefusals.get(id)?.turn !== serial) this.finishRefusals.delete(id);
       }
       if (!this.afterTurn(id, turn, outcome)) return;
     }
@@ -3446,12 +3471,33 @@ export class SubsessionService {
   }
 }
 
-/** The unread input a forced task_finish quotes in its report. */
-function formatUnreadAtFinish(unread: SubsessionInput[]): string {
-  return [
-    `[Tomo: this task finished with ${unread.length} input${unread.length === 1 ? "" : "s"} it never read (task_finish was refused ${MAX_FINISH_REFUSALS} turns in a row and more kept arriving). They stay with the task, which still gets them as a finished task:]`,
-    ...unread.map((i, n) => `${n + 1}. ${truncate((i.words ?? i.text).trim(), UNREAD_AT_FINISH_EXCERPT)}`),
+/**
+ * A forced task_finish's report: a short notice FIRST (the count and the start
+ * of each unread input, so the report note's excerpt shows it), the report,
+ * then every unread input in full at the end (task_status shows the whole
+ * report).
+ */
+function withUnreadAtFinish(report: string, unread: SubsessionInput[]): string {
+  const n = unread.length;
+  // The start of what was said (an owner relay's own words, a note's text);
+  // in full, the whole input as the task would get it (a relay's note AND
+  // the owner's messages attached to it).
+  const listed = unread.slice(0, UNREAD_AT_FINISH_LISTED).map((i, k) => `${k + 1}. ${truncate((i.words ?? i.text).trim().replace(/\s+/g, " "), UNREAD_AT_FINISH_SUMMARY)}`);
+  const texts = unread.map((i) => i.text.trim());
+  const more = n - listed.length;
+  const notice = [
+    `[Tomo: this task finished with ${n} message${n === 1 ? "" : "s"} it never read (task_finish was refused ${MAX_FINISH_REFUSALS} turns in a row while more kept arriving). They stay with the task, which still gets them as a finished task. In short:`,
+    ...listed,
+    ...(more > 0 ? [`(and ${more} more)`] : []),
+    `Each in full at the end of this report (up to ${UNREAD_AT_FINISH_FULL_MAX} characters in all): read it with task_status.]`,
   ].join("\n");
+  let budget = UNREAD_AT_FINISH_FULL_MAX;
+  const full = texts.map((t, k) => {
+    const shown = budget <= 0 ? "(not shown: over the length kept in a report)" : truncate(t, budget);
+    budget -= t.length;
+    return `${k + 1}. ${shown}`;
+  });
+  return [notice, report, `[Tomo: the ${n} unread message${n === 1 ? "" : "s"} in full:]\n${full.join("\n")}`].join("\n\n");
 }
 
 function pushConversation(record: SubsessionRecord, entry: Omit<SubsessionConversationEntry, "seq">): void {

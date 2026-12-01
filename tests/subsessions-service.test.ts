@@ -2962,7 +2962,7 @@ describe("SubsessionService: task_finish never leaves input unread", () => {
     expect(done.transitions.filter((x) => x.event === "finish")).toHaveLength(1);
   });
 
-  it("the input the turn carries does not block it, nor does a finish outside a turn", async () => {
+  it("the input the turn carries does not block it; outside a driver turn all pending input is unread", async () => {
     const h = harness({}, working((turn, hh) => {
       if (turn.prompt.includes("finish up")) hh.service.finish(turn.key, "ok");
       else hh.cron.set(turn.key, 1);
@@ -2974,13 +2974,13 @@ describe("SubsessionService: task_finish never leaves input unread", () => {
     await flush();
     expect(h.store.get(t.id)).toMatchObject({ status: "finished", pendingInput: [] });
     expect(h.turns).toHaveLength(2);
-    // No turn in flight (no task calls a tool there): nothing to refuse for.
+    // No driver turn in flight: a background turn's call, refused for what it never read.
     const h2 = harness({}, () => new Promise(() => {}));
     h2.service.recoverAtStartup();
     const t2 = spawn(h2);
     h2.store.transition(t2.id, "start");
     h2.store.update(t2.id, (r) => { appendInput(r, "x", HARNESS); });
-    expect(h2.service.finish(t2.sessionKey, "ok").ok).toBe(true);
+    expect(h2.service.finish(t2.sessionKey, "ok")).toMatchObject({ ok: false, unread: 1 });
   });
 
   it("retrying in the same turn stays refused; after MAX_FINISH_REFUSALS turns with unread input not going down it finishes and quotes it", async () => {
@@ -3005,7 +3005,7 @@ describe("SubsessionService: task_finish never leaves input unread", () => {
     expect(results.slice(0, 9).every((r) => !r.ok && r.unread === 1)).toBe(true);
     expect(results[9]).toMatchObject({ ok: true });
     const rec = h.store.get(t.id)!;
-    expect(rec.report).toMatch(/^report 4\n\n\[Tomo: this task finished with 1 input it never read[^]*1\. relay 4/);
+    expect(rec.report).toMatch(/^\[Tomo: this task finished with 1 message it never read[^]*1\. relay 4\n[^]*\]\n\nreport 4\n\n\[Tomo: the 1 unread message in full:\]\n1\. <tomo-event type="subsession-relay"[^]*\| relay 4[^]*<\/tomo-event>$/);
     // Not dropped: a finished task still answers it (the turn after the finish).
     expect(h.turns[4].prompt).toContain("relay 4");
     expect(rec.status).toBe("finished");
@@ -3072,6 +3072,133 @@ describe("SubsessionService: task_finish never leaves input unread", () => {
     spawn(h);
     await flush();
     expect(results.slice(0, 4).map((r) => r.ok)).toEqual([false, false, false, true]);
+  });
+});
+
+describe("SubsessionService: the task_finish refusal streak (after #635)", () => {
+  it("a compact turn between refused turns does not start the streak over", async () => {
+    const results: Array<{ ok: boolean }> = [];
+    // Over the context limit after every turn: a /compact runs before each one.
+    const h = harness({ maxContextTokens: 1000 }, working((turn, hh) => {
+      hh.context.set(turn.key, { used: 5000, estimated: false });
+      if (turn.bare) return;
+      const k = results.length;
+      if (k > 4) return;
+      hh.service.relay("s1", `r${k}`);
+      results.push(hh.service.finish(turn.key, "done") as { ok: boolean });
+    }));
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    expect(h.turns.filter((x) => x.bare).length).toBeGreaterThanOrEqual(3);
+    expect(results.slice(0, 4).map((r) => r.ok)).toEqual([false, false, false, true]);
+    expect(h.store.get(t.id)?.status).toBe("finished");
+  });
+
+  it("a background turn's task_finish is refused while input it never read is pending", async () => {
+    const h = harness({}, working((turn, hh) => { hh.cron.set(turn.key, 1); }));
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    expect(h.store.get(t.id)).toMatchObject({ status: "waiting", waitingOn: "external" });
+    // A check-back landed; no turn of the task's own has carried it.
+    h.store.update(t.id, (r) => { appendInput(r, "check on the build", HARNESS); });
+    // No driver turn in flight: the call is a background turn's.
+    expect(h.service.finish(t.sessionKey, "done")).toMatchObject({ ok: false, unread: 1 });
+    expect(h.store.get(t.id)?.status).toBe("waiting");
+    // Not counted toward the streak: refusing it again and again never forces it.
+    for (let i = 0; i < MAX_FINISH_REFUSALS + 1; i++) expect(h.service.finish(t.sessionKey, "done")).toMatchObject({ ok: false, unread: 1 });
+    const refusals = (h.service as unknown as { finishRefusals: Map<string, unknown> }).finishRefusals;
+    expect(refusals.has(t.id)).toBe(false);
+    // Once nothing is unread, it finishes.
+    h.store.update(t.id, (r) => { r.pendingInput = []; });
+    expect(h.service.finish(t.sessionKey, "done").ok).toBe(true);
+  });
+
+  it("a background turn's task_finish does not wait for input held for the owner's wake", async () => {
+    const h = harness({}, working((turn, hh) => { hh.service.ask(turn.key, "which one?"); }));
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    expect(h.store.get(t.id)).toMatchObject({ status: "waiting", waitingOn: "owner" });
+    // A note from the main session: held for the owner's answer, no turn for it.
+    h.service.relay(t.id, "fyi, the build is green");
+    const held = h.store.get(t.id)!;
+    expect(held.pendingInput).toHaveLength(1);
+    expect(held.heldThrough).toBe(held.pendingInput[0].seq);
+    expect(h.service.finish(t.sessionKey, "done").ok).toBe(true);
+    expect(h.store.get(t.id)?.pendingInput).toHaveLength(1);
+  });
+
+  it("a background turn while a driver turn's answer is still sending: what that turn carried is read", async () => {
+    let n = 0;
+    let release!: () => void;
+    const h = harness({}, (turn, hh) => {
+      n += 1;
+      if (n === 1) { hh.service.noteToolUse(turn.key); hh.cron.set(turn.key, 1); return { ok: true }; }
+      // Answers the owner in plain text: its fallback send is what is in flight.
+      if (n === 2) return { ok: true, response: "on it" };
+      return new Promise(() => {});
+    });
+    const deps = (h.service as unknown as { deps: { sendToScope: (k: string, t: string) => Promise<{ ok: boolean }> } }).deps;
+    const send = deps.sendToScope;
+    deps.sendToScope = (k, t) => new Promise((r) => { release = () => { void send(k, t).then(r); }; });
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    h.service.relay(t.id, "go on", said("go on"));
+    await flush();
+    expect(h.turns).toHaveLength(2);
+    expect(release).toBeDefined();
+    // The driver's SDK turn is over; its result is not recorded yet. A
+    // background turn now: "go on" was in the session's last turn, "also
+    // the docs" never was.
+    h.service.relay(t.id, "also the docs");
+    expect(h.service.finish(t.sessionKey, "done")).toMatchObject({ ok: false, unread: 1 });
+    release();
+    await flush();
+  });
+
+  it("a forced finish quotes an unread relay whole: the main session's note and the owner's words with it", async () => {
+    let n = 0;
+    const h = harness({}, working((turn, hh) => {
+      n += 1;
+      if (n > 4) return;
+      if (n === 4) hh.service.relay("s1", "also update the deployment guide", said("and the README"));
+      else hh.service.relay("s1", `relay ${n}`);
+      hh.service.finish(turn.key, "done");
+    }));
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    const rec = h.store.get(t.id)!;
+    expect(rec.status).toBe("finished");
+    const full = rec.report!.split("unread message in full:]")[1];
+    expect(full).toContain("also update the deployment guide");
+    expect(full).toContain("and the README");
+  });
+
+  it("a forced finish puts the unread count and their starts inside the note's excerpt, and each in full in the report", async () => {
+    const long = `${"x".repeat(2000)} THE END`;
+    let n = 0;
+    const h = harness({}, working((turn, hh) => {
+      n += 1;
+      if (n > 4) return;
+      hh.service.relay("s1", n === 4 ? long : `relay ${n}`);
+      if (n === 4) hh.service.relay("s1", "second unread");
+      hh.service.finish(turn.key, `report ${n} ${"y".repeat(800)}`);
+    }));
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    const rec = h.store.get(t.id)!;
+    expect(rec.status).toBe("finished");
+    expect(rec.report).toContain(long);
+    expect(rec.report).toContain("2. second unread");
+    const note = h.notes.get("dm:owner")!.find((x) => x.includes('type="subsession-report"'))!;
+    expect(note).toContain("finished with 2 messages it never read");
+    expect(note).toContain("2. second unread");
+    expect(note).toContain("read it with task_status");
   });
 });
 

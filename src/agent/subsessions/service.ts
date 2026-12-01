@@ -479,23 +479,6 @@ export class SubsessionService {
   private readonly inflightThrough = new Map<string, number>();
   /** Which turn is in flight, per task: a serial, so two turns that carry the same seq still differ. */
   private readonly inflightTurn = new Map<string, number>();
-  /**
-   * A turn the SDK started on its own (a background subagent reporting back)
-   * running on a task key, per session key (no table read, so a store that
-   * cannot be read never leaves one behind): its serial. Its prompt is the
-   * report, none of the pending input, so task_finish there judges unread
-   * all of it that no earlier turn of the session carried (see `ranThrough`).
-   * Set from its first event until it ends (onBackgroundReport /
-   * onBackgroundTurnFailed); it wins over `inflightTurn` (a driver turn that
-   * is set but still waiting for the session to go idle).
-   */
-  private readonly backgroundTurn = new Map<string, number>();
-  /**
-   * A driver turn whose SDK turn has run (its prompt is in the session) but
-   * whose result is not recorded yet, so its inputs are still pending: what it
-   * carried, per task. A background turn in that window has read them.
-   */
-  private readonly ranThrough = new Map<string, number>();
   /** Tasks whose turn in flight is a retry (PlannedTurn.retry). */
   private readonly inflightRetry = new Set<string>();
   /** Tasks whose last turn did not complete (its start or "continue" runs again, with no input to mark it). */
@@ -513,9 +496,10 @@ export class SubsessionService {
    * task_finish refused for unread input, per task (runtime only): in how
    * many turns in a row, the last refused turn, and how much was unread then.
    * A turn of the task's own that ends with no refusal clears it; a compact
-   * turn or a background turn leaves it as it is (neither is the task
-   * choosing not to finish, and a compact before every turn would otherwise
-   * keep the streak from ever reaching its limit).
+   * turn leaves it as it is (it is not the task choosing not to finish, and
+   * with a compact before every turn the streak would never reach its
+   * limit). Only the driver's turns count: a refusal outside one (a
+   * background turn) neither counts nor clears it.
    */
   private readonly finishRefusals = new Map<string, { turns: number; turn: number; unread: number }>();
   /** Reports whose note write failed: the note may sit in memory only. */
@@ -1546,27 +1530,29 @@ export class SubsessionService {
    * MAX_FINISH_REFUSALS refused turns in a row whose unread count did not
    * go down (a turn with less unread does not count), the next turn finishes anyway: the unread input is quoted in the report
    * and stays pending, answered like any input to a finished task.
-   * A turn the SDK started on its own (a background report) is judged too,
-   * with all of the pending input unread: its prompt carried none of it.
-   * Outside any turn (no task calls a tool there) nothing is refused.
+   * With no driver turn in flight, the call comes from a turn the SDK
+   * started on its own on the task's key (a background report: only the
+   * task's own turns have this tool), whose prompt carried none of the
+   * pending input: all of it is unread. Such a refusal does not count toward
+   * the streak (and so never forces a finish): background turns come only
+   * with background reports, so they cannot refuse forever, and the input
+   * gets a driver turn next.
    */
   finish(key: string, report: string, ownerAction?: string): FinishOutcome {
     const action = ownerAction === undefined ? "" : oneLine(ownerAction, OWNER_ACTION_MAX);
     const record = this.store.byKey(key);
     if (!record) return { ok: false, from: null };
     const id = record.id;
-    const background = this.backgroundTurn.get(key);
-    const turn = background ?? this.inflightTurn.get(id);
-    const through = background !== undefined ? this.ranThrough.get(id) ?? 0 : this.inflightThrough.get(id) ?? 0;
+    const turn = this.inflightTurn.get(id);
+    const through = turn === undefined ? 0 : this.inflightThrough.get(id) ?? 0;
     let unread: SubsessionInput[] = [];
     let forced = false;
     const outcome = this.transition(id, "finish", {
       guard: (r) => {
-        if (turn === undefined) return undefined;
         unread = r.pendingInput.filter((i) => i.seq > through);
         if (unread.length === 0) return undefined;
         const prev = this.finishRefusals.get(id);
-        forced = prev !== undefined && prev.turn !== turn && prev.turns >= MAX_FINISH_REFUSALS;
+        forced = turn !== undefined && prev !== undefined && prev.turn !== turn && prev.turns >= MAX_FINISH_REFUSALS;
         return forced ? undefined : `${unread.length} unread input${unread.length === 1 ? "" : "s"} this turn does not carry`;
       },
       // A live ending: the status no longer comes from a backup.
@@ -1594,7 +1580,12 @@ export class SubsessionService {
       },
     });
     if (!outcome.ok) {
-      if (!outcome.refused || turn === undefined || unread.length === 0) return outcome;
+      if (!outcome.refused || unread.length === 0) return outcome;
+      if (turn === undefined) {
+        // A background turn: refused, never counted (see above).
+        log.info({ id, unread: unread.length }, "Sub-session task_finish refused in a background turn: input it has not read is pending");
+        return { ...outcome, unread: unread.length };
+      }
       const prev = this.finishRefusals.get(id);
       // A retry in the same turn changes nothing: the turn counts once, with what its first refusal saw.
       // A turn with less unread than the last refused one does not count
@@ -1727,7 +1718,6 @@ export class SubsessionService {
    * applies. Waiting on the owner, or finished: nothing changes.
    */
   onBackgroundReport(key: string): void {
-    this.endBackgroundTurn(key);
     if (!this.available()) return;
     const record = this.safeByKey(key);
     if (!record) return;
@@ -1757,23 +1747,8 @@ export class SubsessionService {
     }
   }
 
-  /**
-   * A turn the SDK started on its own on a task key has begun (its first
-   * event): until it ends, task_finish in it is judged like any turn's, with
-   * all of the pending input unread (see finish). A refusal in it counts
-   * toward the streak; ending without one does not clear it.
-   */
-  onBackgroundTurnStarted(key: string): void {
-    this.backgroundTurn.set(key, ++this.turnSerial);
-  }
-
-  private endBackgroundTurn(key: string): void {
-    this.backgroundTurn.delete(key);
-  }
-
   /** A background turn on a task key failed: what it said before failing is still mirrored. */
   onBackgroundTurnFailed(key: string): void {
-    this.endBackgroundTurn(key);
     const record = this.safeByKey(key);
     if (record) this.mirrorAfterRound(record.id);
   }
@@ -2599,13 +2574,8 @@ export class SubsessionService {
       const serial = ++this.turnSerial;
       this.inflightTurn.set(id, serial);
       let outcome: TaskTurnOutcome;
-      // A serial taken once its SDK turn is over: a background turn with a
-      // later one ran after it (see the streak below).
-      let ranSerial: number | undefined;
       try {
         outcome = await this.deps.runTaskTurn(record.sessionKey, turn.prompt, { bare: turn.kind === "compact" });
-        ranSerial = ++this.turnSerial;
-        this.ranThrough.set(id, turn.throughSeq);
         if (turn.kind !== "compact") {
           if (outcome.ok) this.lastTurnFailed.delete(id);
           else this.lastTurnFailed.add(id);
@@ -2618,16 +2588,10 @@ export class SubsessionService {
         this.panelRepeatsUsed.delete(id);
         this.notesUsed.delete(id);
         this.inflightTurn.delete(id);
-        this.ranThrough.delete(id);
         // Refused turns count only in a row: a turn with no refusal ends the
         // streak. Not a compact turn: it is not the task choosing to go on,
         // and with the context over its limit one runs before every turn.
-        // Only a refusal from before this turn ran (a background turn that
-        // ran while this one waited for the session included): a background
-        // turn that ran after this one's SDK turn (its fallback answer still
-        // sending) keeps its own. Serials only grow.
-        const refused = this.finishRefusals.get(id);
-        if (turn.kind !== "compact" && refused && refused.turn !== serial && refused.turn < (ranSerial ?? serial)) this.finishRefusals.delete(id);
+        if (turn.kind !== "compact" && this.finishRefusals.get(id)?.turn !== serial) this.finishRefusals.delete(id);
       }
       if (!this.afterTurn(id, turn, outcome)) return;
     }

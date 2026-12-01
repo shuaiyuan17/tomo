@@ -481,13 +481,21 @@ export class SubsessionService {
   private readonly inflightTurn = new Map<string, number>();
   /**
    * A turn the SDK started on its own (a background subagent reporting back)
-   * running on a task key, per task: its serial. Its prompt is the report,
-   * none of the pending input, so task_finish there judges all of it unread.
+   * running on a task key, per session key (no table read, so a store that
+   * cannot be read never leaves one behind): its serial. Its prompt is the
+   * report, none of the pending input, so task_finish there judges unread
+   * all of it that no earlier turn of the session carried (see `ranThrough`).
    * Set from its first event until it ends (onBackgroundReport /
    * onBackgroundTurnFailed); it wins over `inflightTurn` (a driver turn that
    * is set but still waiting for the session to go idle).
    */
   private readonly backgroundTurn = new Map<string, number>();
+  /**
+   * A driver turn whose SDK turn has run (its prompt is in the session) but
+   * whose result is not recorded yet, so its inputs are still pending: what it
+   * carried, per task. A background turn in that window has read them.
+   */
+  private readonly ranThrough = new Map<string, number>();
   /** Tasks whose turn in flight is a retry (PlannedTurn.retry). */
   private readonly inflightRetry = new Set<string>();
   /** Tasks whose last turn did not complete (its start or "continue" runs again, with no input to mark it). */
@@ -1547,9 +1555,9 @@ export class SubsessionService {
     const record = this.store.byKey(key);
     if (!record) return { ok: false, from: null };
     const id = record.id;
-    const background = this.backgroundTurn.get(id);
+    const background = this.backgroundTurn.get(key);
     const turn = background ?? this.inflightTurn.get(id);
-    const through = background !== undefined ? 0 : this.inflightThrough.get(id) ?? 0;
+    const through = background !== undefined ? this.ranThrough.get(id) ?? 0 : this.inflightThrough.get(id) ?? 0;
     let unread: SubsessionInput[] = [];
     let forced = false;
     const outcome = this.transition(id, "finish", {
@@ -1756,13 +1764,11 @@ export class SubsessionService {
    * toward the streak; ending without one does not clear it.
    */
   onBackgroundTurnStarted(key: string): void {
-    const record = this.safeByKey(key);
-    if (record) this.backgroundTurn.set(record.id, ++this.turnSerial);
+    this.backgroundTurn.set(key, ++this.turnSerial);
   }
 
   private endBackgroundTurn(key: string): void {
-    const record = this.safeByKey(key);
-    if (record) this.backgroundTurn.delete(record.id);
+    this.backgroundTurn.delete(key);
   }
 
   /** A background turn on a task key failed: what it said before failing is still mirrored. */
@@ -2595,6 +2601,7 @@ export class SubsessionService {
       let outcome: TaskTurnOutcome;
       try {
         outcome = await this.deps.runTaskTurn(record.sessionKey, turn.prompt, { bare: turn.kind === "compact" });
+        this.ranThrough.set(id, turn.throughSeq);
         if (turn.kind !== "compact") {
           if (outcome.ok) this.lastTurnFailed.delete(id);
           else this.lastTurnFailed.add(id);
@@ -2607,10 +2614,15 @@ export class SubsessionService {
         this.panelRepeatsUsed.delete(id);
         this.notesUsed.delete(id);
         this.inflightTurn.delete(id);
+        this.ranThrough.delete(id);
         // Refused turns count only in a row: a turn with no refusal ends the
         // streak. Not a compact turn: it is not the task choosing to go on,
         // and with the context over its limit one runs before every turn.
-        if (turn.kind !== "compact" && this.finishRefusals.get(id)?.turn !== serial) this.finishRefusals.delete(id);
+        // Only a refusal from before this turn: a background turn that ran
+        // after this one's SDK turn (its fallback answer still sending) keeps
+        // its own (serials only grow).
+        const refused = this.finishRefusals.get(id);
+        if (turn.kind !== "compact" && refused && refused.turn < serial) this.finishRefusals.delete(id);
       }
       if (!this.afterTurn(id, turn, outcome)) return;
     }
@@ -3493,14 +3505,17 @@ export class SubsessionService {
  */
 function withUnreadAtFinish(report: string, unread: SubsessionInput[]): string {
   const n = unread.length;
-  const texts = unread.map((i) => (i.words ?? i.text).trim());
-  const listed = texts.slice(0, UNREAD_AT_FINISH_LISTED).map((t, k) => `${k + 1}. ${truncate(t.replace(/\s+/g, " "), UNREAD_AT_FINISH_SUMMARY)}`);
+  // The start of what was said (an owner relay's own words, a note's text);
+  // in full, the whole input as the task would get it (a relay's note AND
+  // the owner's messages attached to it).
+  const listed = unread.slice(0, UNREAD_AT_FINISH_LISTED).map((i, k) => `${k + 1}. ${truncate((i.words ?? i.text).trim().replace(/\s+/g, " "), UNREAD_AT_FINISH_SUMMARY)}`);
+  const texts = unread.map((i) => i.text.trim());
   const more = n - listed.length;
   const notice = [
     `[Tomo: this task finished with ${n} message${n === 1 ? "" : "s"} it never read (task_finish was refused ${MAX_FINISH_REFUSALS} turns in a row while more kept arriving). They stay with the task, which still gets them as a finished task. In short:`,
     ...listed,
     ...(more > 0 ? [`(and ${more} more)`] : []),
-    `Each in full at the end of this report: read it with task_status.]`,
+    `Each in full at the end of this report (up to ${UNREAD_AT_FINISH_FULL_MAX} characters in all): read it with task_status.]`,
   ].join("\n");
   let budget = UNREAD_AT_FINISH_FULL_MAX;
   const full = texts.map((t, k) => {

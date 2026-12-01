@@ -3005,7 +3005,7 @@ describe("SubsessionService: task_finish never leaves input unread", () => {
     expect(results.slice(0, 9).every((r) => !r.ok && r.unread === 1)).toBe(true);
     expect(results[9]).toMatchObject({ ok: true });
     const rec = h.store.get(t.id)!;
-    expect(rec.report).toMatch(/^\[Tomo: this task finished with 1 message it never read[^]*1\. relay 4\n[^]*\]\n\nreport 4\n\n\[Tomo: the 1 unread message in full:\]\n1\. relay 4$/);
+    expect(rec.report).toMatch(/^\[Tomo: this task finished with 1 message it never read[^]*1\. relay 4\n[^]*\]\n\nreport 4\n\n\[Tomo: the 1 unread message in full:\]\n1\. <tomo-event type="subsession-relay"[^]*\| relay 4[^]*<\/tomo-event>$/);
     // Not dropped: a finished task still answers it (the turn after the finish).
     expect(h.turns[4].prompt).toContain("relay 4");
     expect(rec.status).toBe("finished");
@@ -3130,6 +3130,57 @@ describe("SubsessionService: the task_finish refusal streak (after #635)", () =>
     // The driver's turn carries it, but the background turn never saw it.
     expect(h.service.finish(t.sessionKey, "done")).toMatchObject({ ok: false, unread: 1 });
     expect(h.store.get(t.id)?.status).toBe("active");
+  });
+
+  it("a background turn while a driver turn's answer is still sending: what that turn carried is read, and its refusal outlives the driver turn", async () => {
+    let n = 0;
+    let release!: () => void;
+    const h = harness({}, (turn, hh) => {
+      n += 1;
+      if (n === 1) { hh.service.noteToolUse(turn.key); hh.cron.set(turn.key, 1); return { ok: true }; }
+      // Answers the owner in plain text: its fallback send is what is in flight.
+      if (n === 2) return { ok: true, response: "on it" };
+      return new Promise(() => {});
+    });
+    const deps = (h.service as unknown as { deps: { sendToScope: (k: string, t: string) => Promise<{ ok: boolean }> } }).deps;
+    const send = deps.sendToScope;
+    deps.sendToScope = (k, t) => new Promise((r) => { release = () => { void send(k, t).then(r); }; });
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    h.service.relay(t.id, "go on", said("go on"));
+    await flush();
+    expect(h.turns).toHaveLength(2);
+    expect(release).toBeDefined();
+    // The driver's SDK turn is over; its result is not recorded yet.
+    h.service.onBackgroundTurnStarted(t.sessionKey);
+    h.service.relay(t.id, "also the docs");
+    // "go on" was in the session's last turn; "also the docs" never was.
+    expect(h.service.finish(t.sessionKey, "done")).toMatchObject({ ok: false, unread: 1 });
+    h.service.onBackgroundReport(t.sessionKey);
+    release();
+    await flush();
+    const refusals = (h.service as unknown as { finishRefusals: Map<string, { turns: number }> }).finishRefusals;
+    expect(refusals.get(t.id)).toMatchObject({ turns: 1 });
+  });
+
+  it("a forced finish quotes an unread relay whole: the main session's note and the owner's words with it", async () => {
+    let n = 0;
+    const h = harness({}, working((turn, hh) => {
+      n += 1;
+      if (n > 4) return;
+      if (n === 4) hh.service.relay("s1", "also update the deployment guide", said("and the README"));
+      else hh.service.relay("s1", `relay ${n}`);
+      hh.service.finish(turn.key, "done");
+    }));
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    const rec = h.store.get(t.id)!;
+    expect(rec.status).toBe("finished");
+    const full = rec.report!.split("unread message in full:]")[1];
+    expect(full).toContain("also update the deployment guide");
+    expect(full).toContain("and the README");
   });
 
   it("a forced finish puts the unread count and their starts inside the note's excerpt, and each in full in the report", async () => {

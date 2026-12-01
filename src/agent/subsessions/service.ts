@@ -1533,7 +1533,8 @@ export class SubsessionService {
    * With no driver turn in flight, the call comes from a turn the SDK
    * started on its own on the task's key (a background report: only the
    * task's own turns have this tool), whose prompt carried none of the
-   * pending input: all of it is unread. Such a refusal does not count toward
+   * pending input: all of it is unread, except input held for the owner's
+   * wake (no turn comes for that before they write). Such a refusal does not count toward
    * the streak (and so never forces a finish): background turns come only
    * with background reports, so they cannot refuse forever, and the input
    * gets a driver turn next.
@@ -1544,12 +1545,16 @@ export class SubsessionService {
     if (!record) return { ok: false, from: null };
     const id = record.id;
     const turn = this.inflightTurn.get(id);
-    const through = turn === undefined ? 0 : this.inflightThrough.get(id) ?? 0;
+    const through = this.inflightThrough.get(id) ?? 0;
     let unread: SubsessionInput[] = [];
     let forced = false;
     const outcome = this.transition(id, "finish", {
       guard: (r) => {
-        unread = r.pendingInput.filter((i) => i.seq > through);
+        // In a background turn, input held for the owner's wake is not
+        // waited for: no turn comes for it until the owner writes, and it
+        // stays pending (held) once the task is finished too.
+        const read = turn === undefined ? r.heldThrough ?? 0 : through;
+        unread = r.pendingInput.filter((i) => i.seq > read);
         if (unread.length === 0) return undefined;
         const prev = this.finishRefusals.get(id);
         forced = turn !== undefined && prev !== undefined && prev.turn !== turn && prev.turns >= MAX_FINISH_REFUSALS;

@@ -3115,6 +3115,21 @@ describe("SubsessionService: the task_finish refusal streak (after #635)", () =>
     expect(h.service.finish(t.sessionKey, "done").ok).toBe(true);
   });
 
+  it("a background turn's task_finish does not wait for input held for the owner's wake", async () => {
+    const h = harness({}, working((turn, hh) => { hh.service.ask(turn.key, "which one?"); }));
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    expect(h.store.get(t.id)).toMatchObject({ status: "waiting", waitingOn: "owner" });
+    // A note from the main session: held for the owner's answer, no turn for it.
+    h.service.relay(t.id, "fyi, the build is green");
+    const held = h.store.get(t.id)!;
+    expect(held.pendingInput).toHaveLength(1);
+    expect(held.heldThrough).toBe(held.pendingInput[0].seq);
+    expect(h.service.finish(t.sessionKey, "done").ok).toBe(true);
+    expect(h.store.get(t.id)?.pendingInput).toHaveLength(1);
+  });
+
   it("a background turn while a driver turn's answer is still sending: what that turn carried is read", async () => {
     let n = 0;
     let release!: () => void;

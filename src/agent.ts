@@ -2269,7 +2269,10 @@ export class Agent {
     // The model as its turns resolve it (sdk-options): the record's, else subsessions.defaultModel, else `model`.
     // From the record in hand: a lookup by key would read the whole table again for every task listed.
     const live = (record: SubsessionRecord): SubsessionLive => {
-      const chosen = service.modelOf(record) ?? config.model;
+      // A cloud task runs on the model its remote session was made with, else the cloud default.
+      const chosen = record.backend === "managed"
+        ? record.remote?.model ?? record.model ?? config.managedAgents.defaultModel
+        : service.modelOf(record) ?? config.model;
       return { background: service.backgroundRunning(record), model: resolveModelName(chosen) ?? chosen };
     };
     return {

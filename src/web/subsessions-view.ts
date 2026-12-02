@@ -62,6 +62,11 @@ export function subsessionView(record: SubsessionRecord, scope: string, now: num
     working: working && OPEN.has(status),
     ...(live.background && status === "waiting" && record.waitingOn === "external" ? { background: true as const } : {}),
     ...(live.model ? { model: live.model } : {}),
+    ...(record.backend === "managed" ? {
+      backend: "managed" as const,
+      ...(record.remote?.spentCents !== undefined ? { spentUsd: record.remote.spentCents / 100 } : {}),
+      ...(record.remote?.budgetCents ? { budgetUsd: record.remote.budgetCents / 100 } : {}),
+    } : {}),
     createdAt: record.createdAt,
     lastActivityAt: record.lastActivityAt,
     ...(record.endedAt !== undefined ? { endedAt: record.endedAt } : {}),

@@ -1,5 +1,5 @@
 /** The Tasks rail: how each kind of task is marked, the tree lines under a parent, and rows that leave. */
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { chromium, expect as browserExpect, type Browser, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -26,6 +26,8 @@ let page: Page;
 let url: string;
 /** The model a subagent's transcript names, when a test gives one. */
 let taskModel: string | undefined;
+beforeAll(async () => { browser = await chromium.launch(); });
+afterAll(async () => { await browser?.close(); });
 beforeEach(async () => {
   taskModel = undefined;
   watchBus.reset();
@@ -41,12 +43,12 @@ beforeEach(async () => {
   await channel.start();
   expect(supervisor.status().port).toBeTypeOf("number");
   url = `http://127.0.0.1:${supervisor.status().port}`;
-  browser = await chromium.launch(); page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await page.goto(`${url}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
   await browserExpect(page.getByText("Connected", { exact: true })).toBeVisible();
   expect(new URL(page.url()).searchParams.has("t")).toBe(false);
 });
-afterEach(async () => { await browser?.close(); await agent.stop(); });
+afterEach(async () => { await Promise.all(browser?.contexts().map((context) => context.close()) ?? []); await agent.stop(); });
 
 const task = (taskId: string, taskType: string, description: string, extra: Record<string, unknown> = {}) =>
   ({ taskId, taskType, description, ambient: false, background: true, startedAt: Date.now() - 10_000, ...extra });
@@ -81,7 +83,6 @@ it("names each task's kind in words under its title, shell tasks by their label;
   await browserExpect(row(/Rerun the codex/).locator("[data-tree-lines]")).toHaveAttribute("aria-hidden", "true");
   // Drawn, not typed: no box-drawing characters in the list.
   expect(await rail().textContent()).not.toMatch(/[└├│]/);
-  await page.screenshot({ path: "test-results/tasks-tree.png" });
 });
 
 it("a subagent that ended while a command it started still runs reads as working, not Done", async () => {
@@ -96,7 +97,6 @@ it("a subagent that ended while a command it started still runs reads as working
   await browserExpect(parent).toContainText("Working");
   await browserExpect(parent).not.toContainText("Done");
   await browserExpect(parent).toContainText("4m");
-  await parent.screenshot({ path: "test-results/tasks-children-running.png" });
 });
 
 it("rows that left do not linger as invisible gaps when the rail re-renders mid-exit", async () => {
@@ -146,7 +146,8 @@ it("a title has a line of its own, two at most; the time and the background tag 
     return [style.whiteSpace, style.textOverflow, getComputedStyle(el.lastElementChild!).flexShrink, getComputedStyle(el).textTransform]; })).toEqual(["nowrap", "ellipsis", "0", "uppercase"]);
 });
 
-it("every state has a mark of its own shape and says its state in words; the mark is hidden from screen readers", async () => {
+// (Each state's own shape, and the running mark's motion, are pinned in tests/web-status-mark.test.tsx.)
+it("every state says its state in words; the mark is hidden from screen readers", async () => {
   watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: [
     task("r1", "local_agent", "Still going"),
     task("d1", "local_agent", "Went well", { status: "completed" }),
@@ -154,7 +155,6 @@ it("every state has a mark of its own shape and says its state in words; the mar
     task("s1", "local_agent", "Was stopped", { status: "stopped" }),
   ] });
   await page.getByRole("button", { name: /^Tasks/ }).click();
-  const shapes = new Set<string>();
   for (const [name, status, word] of [[/Still going/, "running", "Working"], [/Went well/, "done", "Done"], [/Went wrong/, "failed", "Failed"], [/Was stopped/, "stopped", "Stopped"]] as const) {
     const mark = row(name).locator("[data-status-mark]");
     await browserExpect(mark).toHaveAttribute("data-status-mark", status);
@@ -162,26 +162,7 @@ it("every state has a mark of its own shape and says its state in words; the mar
     // The accessible name is the row's own text: its title and its state, in words.
     await browserExpect(rail().getByRole("button", { name: new RegExp(`${name.source}.*${word}`) })).toHaveCount(1);
     await browserExpect(row(name).locator("[data-row-state]")).toHaveText(word);
-    // Not colour alone: what is drawn differs from mark to mark.
-    shapes.add(await mark.evaluate((el) => { const child = el.firstElementChild!; return `${child.tagName}:${child.getAttribute("class")?.replace(/text-[\w-]+/g, "")}:${child.innerHTML.replace(/(?:fill|stroke)="[^"]*"/g, "")}`; }));
   }
-  expect(shapes.size).toBe(4);
-});
-
-it("a running mark breathes, and holds still under reduced motion with its halo kept", async () => {
-  watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: [task("r1", "local_agent", "Still going")] });
-  await page.getByRole("button", { name: /^Tasks/ }).click();
-  const halo = () => row(/Still going/).locator("[data-status-mark] > *").evaluate((el) => {
-    const style = getComputedStyle(el, "::after");
-    return { name: style.animationName, count: style.animationIterationCount, content: style.content, opacity: Number(style.opacity), running: el.getAnimations({ subtree: true }).length };
-  });
-  await browserExpect(row(/Still going/).locator("[data-status-mark]")).toBeVisible();
-  expect(await halo()).toMatchObject({ name: "status-breathe", count: "infinite", running: 1 });
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  const still = await halo();
-  expect(still).toMatchObject({ name: "none", running: 0, content: '""' });
-  expect(still.opacity).toBeGreaterThan(0);
-  expect(still.opacity).toBeLessThan(1);
 });
 
 it("a long kind and a long model, nested as deep as rows go in the narrowest rail, are cut; the state, the time, the background tag and the step are whole", async () => {

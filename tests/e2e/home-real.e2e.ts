@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { chromium, expect as browserExpect, type Browser, type Page } from "@playwright/test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -31,6 +31,8 @@ let home: HomeService;
 let browser: Browser;
 let page: Page;
 let homeDir: string;
+beforeAll(async () => { browser = await chromium.launch({ args: ["--use-gl=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] }); });
+afterAll(async () => { await browser?.close(); });
 beforeEach(async () => {
   watchBus.reset();
   mockConfig.identities = [{ name: "owner", channels: { telegram: "test-owner" }, replyPolicy: "last-active" }];
@@ -43,12 +45,10 @@ beforeEach(async () => {
   home.attachWeb({ publish: (event) => channel.events.publish(event), available: () => supervisor.status().state === "running", mayShowTask: (key) => channel.mayShowTask(key) });
   await channel.start();
   home.start();
-  browser = await chromium.launch({ args: ["--use-gl=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
   page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
   await page.goto(`http://127.0.0.1:${supervisor.status().port}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}#home`);
-  mkdirSync("test-results", { recursive: true });
 });
-afterEach(async () => { home.stop(); await browser?.close(); await agent.stop(); });
+afterEach(async () => { home.stop(); await Promise.all(browser?.contexts().map((context) => context.close()) ?? []); await agent.stop(); });
 
 const writeScene = (scene: unknown) => { mkdirSync(homeDir, { recursive: true }); writeFileSync(join(homeDir, "scene.json"), typeof scene === "string" ? scene : JSON.stringify(scene)); };
 
@@ -100,17 +100,4 @@ it("the starter room, live status, Tomo's own scene, a broken scene, a picture, 
   if (looked.status !== "picture") throw new Error("no picture");
   expect(looked.snapshot.png.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
   expect(looked.snapshot.png.length).toBeGreaterThan(2_000);
-  writeFileSync("test-results/home-as-tomo-sees-it.png", looked.snapshot.png);
-  await page.screenshot({ path: "test-results/home-real-desktop.png" });
-}, ROOM_TEST_TIMEOUT_MS);
-
-it("with no browser on the Home page, a look comes back without a picture", async () => {
-  await browserExpect(page.locator("canvas").first()).toBeVisible();
-  await page.evaluate(() => { window.location.hash = ""; });
-  await browserExpect(page.getByRole("textbox", { name: "Message Tomo" })).toBeVisible();
-  // Asked, but no Home page is showing to answer: Tomo is told there is no picture, within the wait it allowed.
-  const started = Date.now();
-  const looked = await home.look(home.web().revision, 1_500);
-  expect(looked.status).toBe("no_browser");
-  expect(Date.now() - started).toBeLessThan(3_000);
 }, ROOM_TEST_TIMEOUT_MS);

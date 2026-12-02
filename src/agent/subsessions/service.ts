@@ -199,8 +199,10 @@ export interface SubsessionServiceDeps {
   managedBackend?(): TaskBackend | undefined;
   /** Cloud tasks' limits: the per-task spend cap (US cents), which is also each owner go-ahead's step. */
   managedLimits?(): { budgetCents: number } | undefined;
-  /** The cloud backend whatever the switch says, to delete an ended task's remote session. */
+  /** The cloud backend whatever the switch says, to stop a cancelled task and delete an ended task's remote session. */
   managedCleanup?(): TaskBackend | undefined;
+  /** The credential redactor knows every value the broker holds (false: a brief can't be checked for them yet). */
+  managedSecretsKnown?(): boolean;
 }
 
 /** A cloud-hosted task's backend while none is set up. */
@@ -707,6 +709,9 @@ export class SubsessionService {
         return { ok: false, error: "Cloud tasks are off: they need managedAgents.enabled in the config and an Anthropic API key in the keychain." };
       }
       // The brief leaves this machine and stays on Anthropic's servers until the task ends.
+      if (this.deps.managedSecretsKnown?.() === false) {
+        return { ok: false, error: "Tomo hasn't loaded the credentials it holds yet, so it can't check the brief for them. Try again in a minute." };
+      }
       const secret = findSecret([input.title, input.brief, ...(input.quote ?? [])]);
       if (secret) {
         return { ok: false, error: `The brief holds ${secret}. A cloud task's brief leaves this machine and is kept on Anthropic's servers, and the task can't use your credentials anyway: take it out and spawn again.` };
@@ -769,7 +774,8 @@ export class SubsessionService {
     if (!outcome.ok || !outcome.changed) return outcome;
     this.continueOwed.delete(id);
     this.safely(() => this.deps.removeCronJobs(outcome.record.sessionKey), "remove cron jobs");
-    await this.backendFor(outcome.record).stop(outcome.record, STOP_TIMEOUT_MS).catch((err) => {
+    const stopper = outcome.record.backend === "managed" ? this.deps.managedCleanup?.() ?? this.backendFor(outcome.record) : this.backendFor(outcome.record);
+    await stopper.stop(outcome.record, STOP_TIMEOUT_MS).catch((err) => {
       log.warn({ err, id }, "Stopping a cancelled sub-session's live session failed");
     });
     this.releaseRemote(outcome.record);
@@ -2703,13 +2709,17 @@ export class SubsessionService {
       }
       if (outcome.budget?.unsent) {
         // Nothing this turn carried reached the session: its inputs stay on
-        // the record (no result is written), held for the owner's word. Owner
-        // input that came in since the turn was planned gets the next turn.
-        if (!this.pauseAtBudget(id, outcome.budget, turn.throughSeq)) continue;
+        // the record (no result is written), held for the owner's word. Only
+        // owner input that came in since the turn was planned gets another
+        // turn now (it raises the cap); anything else stops here.
+        if (this.pauseAtBudget(id, outcome.budget, turn.throughSeq) === "owner-input") continue;
         return;
       }
       const goOn = this.afterTurn(id, turn, outcome);
-      if (outcome.budget && this.pauseAtBudget(id, outcome.budget, turn.throughSeq)) return;
+      if (outcome.budget) {
+        const paused = this.pauseAtBudget(id, outcome.budget, turn.throughSeq);
+        if (paused !== "owner-input") return;
+      }
       if (!goOn) return;
     }
   }
@@ -2718,11 +2728,13 @@ export class SubsessionService {
    * A cloud task stopped at its spend cap: it waits for the owner, whose own
    * word alone raises the cap. Not when owner input came in after the turn
    * was planned (past `plannedThrough`): that goes in the next turn, which
-   * raises the cap on it. Returns whether the task is now paused at its cap.
+   * raises the cap on it. "held": paused (or, finished, its input held) at
+   * the cap; "owner-input": not, for that input; "no": nothing to hold.
    */
-  private pauseAtBudget(id: string, budget: { spentCents: number; capCents: number }, plannedThrough: number): boolean {
+  private pauseAtBudget(id: string, budget: { spentCents: number; capCents: number }, plannedThrough: number): "held" | "owner-input" | "no" {
     const record = this.safeGet(id);
-    if (!record) return false;
+    if (!record) return "no";
+    if (record.pendingInput.some((i) => i.seq > plannedThrough && isOwnerInput(i))) return "owner-input";
     const usd = (cents: number) => (cents / 100).toFixed(2);
     const step = this.deps.managedLimits?.()?.budgetCents ?? budget.capCents;
     const reason = `its cloud spend reached its cap ($${usd(budget.spentCents)} of $${usd(budget.capCents)})`;
@@ -2732,12 +2744,20 @@ export class SubsessionService {
       // could lift: the cap is what holds it, and only the owner lifts that.
       const updated = this.store.update(id, (r) => { if (r.pausedBy) r.pausedBy = { kind: "budget" }; });
       if (updated?.pausedBy?.kind === "budget") this.tellScope(updated, notice, { kind: "budget", reason });
-      return updated?.pausedBy?.kind === "budget";
+      return updated?.pausedBy?.kind === "budget" ? "held" : "no";
     }
-    if (record.status !== "active") return false;
+    if (record.status === "finished") {
+      // A finished task answering a message: it stays finished, and what it
+      // was sent is held for the owner's next message (which raises the cap).
+      const updated = this.store.update(id, (r) => { r.heldThrough = Math.max(r.heldThrough ?? 0, lastInputSeq(r)); });
+      if (updated) this.tellScope(updated, notice, { kind: "budget", reason, finished: true });
+      return updated ? "held" : "no";
+    }
+    if (record.status !== "active") return "no";
     log.info({ id, ...budget }, "Cloud task at its spend cap; pausing for the owner");
-    return this.pause(record, { kind: "budget", reason }, notice,
+    const paused = this.pause(record, { kind: "budget", reason }, notice,
       (r) => (r.pendingInput.some((i) => i.seq > plannedThrough && isOwnerInput(i)) ? "the owner's input came in since the turn was planned" : undefined));
+    return paused ? "held" : this.safeGet(id)?.pendingInput.some((i) => i.seq > plannedThrough && isOwnerInput(i)) ? "owner-input" : "no";
   }
 
   /** Delete an ended cloud task's remote session (in the background; tried again by the sweep). */

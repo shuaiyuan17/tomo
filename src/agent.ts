@@ -86,6 +86,7 @@ import { formatGroupTag } from "./agent/inbound-markers.js";
 import { CredentialBroker } from "./credentials/broker.js";
 import { captureChannelFor } from "./credentials/capture.js";
 import { BrokerStateFile, KeychainBackend } from "./credentials/store.js";
+import { redactionReady } from "./credentials/redactor.js";
 import { createOrderedBlockTranscript, SHUTDOWN_NOT_PROCESSED } from "./agent/block-transcript.js";
 import { LiveSessionManager, type PromptVariantNeed } from "./agent/live-session-manager.js";
 import { ProactiveSendService, type SendResult, type SessionCatalog } from "./agent/proactive-send.js";
@@ -630,6 +631,7 @@ export class Agent {
       managedBackend: () => (config.managedAgents.enabled ? managed : undefined),
       managedLimits: () => (config.managedAgents.enabled ? { budgetCents: Math.round(config.managedAgents.perTaskBudgetUsd * 100) } : undefined),
       managedCleanup: () => managed,
+      managedSecretsKnown: () => !config.credentialBroker.enabled || redactionReady(),
       runTaskTurn: (key, prompt, opts) => this.runTaskTurn(key, prompt, opts),
       sendToScope: async (parentKey, text, taskKey, noteFrom, harnessPrefix) => {
         // No direct-send note: the owning session sees what its tasks say through the mirror.

@@ -271,6 +271,51 @@ describe("cloud tasks: a run", () => {
     expect(raises).toBe(2);
   });
 
+  it("a finished task answering at its cap holds what it was sent, and one go-ahead raises the cap once", async () => {
+    const h = harness();
+    let raises = 0;
+    let userMessages = 0;
+    h.api.script = (api, s, sent) => {
+      if (sent.type === "user.message") userMessages += 1;
+      if (sent.type === "user.message" && userMessages === 1) return finishingAgent("first report")(api, s, sent);
+      if (sent.type === "user.custom_tool_result") return finishingAgent("first report")(api, s, sent);
+      if (sent.type === "user.message") {
+        s.spentCents = 600;
+        api.emit(s.id, { type: "session.status_running" });
+        api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "budget_reached" } });
+      } else if (sent.type === "session.updated") {
+        raises += 1;
+        // The resumed work spends the whole raise before the new message goes out.
+        setTimeout(() => {
+          s.spentCents = 1200;
+          api.emit(s.id, { type: "session.status_running" });
+          api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "budget_reached" } });
+        }, 0);
+      }
+    };
+    h.service.start();
+    h.service.spawn("dm:owner", { title: "t", brief: "b", backend: "managed" });
+    await vi.waitFor(() => expect(h.store.get("s1")?.status).toBe("finished"), { timeout: 3_000 });
+    h.service.ownerMessage("dm:owner", "s1", "one more thing");
+    await vi.waitFor(() => expect(h.notices.some((n) => n.includes("spend cap"))).toBe(true), { timeout: 3_000 });
+    h.service.ownerMessage("dm:owner", "s1", "ok, go on");
+    await vi.waitFor(() => expect(raises).toBe(1), { timeout: 3_000 });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    // One raise for one go-ahead, no loop; it stays finished with both messages held.
+    expect(raises).toBe(1);
+    const r = h.store.get("s1")!;
+    expect(r.status).toBe("finished");
+    expect(r.pendingInput.some((i) => i.text.includes("ok, go on"))).toBe(true);
+    expect(r.heldThrough).toBeGreaterThanOrEqual(r.pendingInput.at(-1)!.seq);
+  });
+
+  it("refuses a cloud spawn while the credential list is not loaded (the brief can't be checked for them)", () => {
+    const h = harness();
+    h.service.start();
+    (h.service as unknown as { deps: { managedSecretsKnown: () => boolean } }).deps.managedSecretsKnown = () => false;
+    expect(h.service.spawn("dm:owner", { title: "t", brief: "b", backend: "managed" })).toMatchObject({ ok: false, error: expect.stringContaining("hasn't loaded the credentials") });
+  });
+
   it("after a restart, a remote turn that went on without Tomo is picked up, and nothing is sent again", async () => {
     const api = new FakeManagedApi();
     const store = new SubsessionStore(join(dir, "subsessions.json"), { strictTransitions: true });

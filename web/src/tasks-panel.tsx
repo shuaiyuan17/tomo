@@ -14,6 +14,7 @@ import { formatNumber } from "./i18n/format.js";
 import { asksOwner, isOpenSubsession, subsessionState, subsessionStateLabel, todaysSubsessions, useToday } from "./subsessions.js";
 import { SubsessionView, type SubsessionDone, type SubsessionSend } from "./subsession-view.js";
 import { StatusMark, subsessionMark, taskMark, type MarkStatus } from "./status-mark.js";
+import { CloudMark } from "./model-badge.js";
 import { RAIL_SCROLL, useScrollbarInPadding } from "./rail-scroll.js";
 
 /** A task's transcript view: its own chunk, fetched when a task is opened. */
@@ -192,7 +193,7 @@ function TaskCard({ task, depth, guide, now, onOpen, motion, childrenRunning, se
 }
 
 /** A sub-session: its title, then its id, state and the plan step it is on (or what it asks of the owner). Opens as a chat. */
-function SubsessionCard({ task, onOpen }: { task: WebSubsession; onOpen: () => void }) {
+export function SubsessionCard({ task, onOpen }: { task: WebSubsession; onOpen: () => void }) {
   const { t } = useTranslation("tasks");
   const state = subsessionState(task);
   const open = isOpenSubsession(task);
@@ -201,11 +202,17 @@ function SubsessionCard({ task, onOpen }: { task: WebSubsession; onOpen: () => v
     <button type="button" onClick={onOpen} title={`${task.title}\n\n${t("subsession.openTitle", { id: task.id })}`} className={ROW}>
       <RowText mark={subsessionMark(state)} title={task.title} dim={!open}
         meta={[<span data-subsession-id className="font-mono text-[10.5px]">{task.id}</span>,
-          task.model && <span data-row-model title={task.model} className={MODEL_NAME}>{modelLabel(task.model)}</span>,
+          (task.model || task.backend === "managed") && <span data-row-model title={task.model} className={cn(MODEL_NAME, "inline-flex items-center gap-0.5")}>
+            {task.backend === "managed" && <CloudMark {...cloudSpend(task)} />}{task.model ? modelLabel(task.model) : null}</span>,
           <span data-row-state className={cn(asksOwner(state) && "font-medium text-foreground")}>{subsessionStateLabel(task)}</span>]}
         detail={detail} />
     </button>
   </li>;
+}
+
+/** A cloud task's spend, for its cloud's hover text. */
+function cloudSpend(task: WebSubsession): { spentUsd?: number; budgetUsd?: number } {
+  return { ...(task.spentUsd !== undefined ? { spentUsd: task.spentUsd } : {}), ...(task.budgetUsd !== undefined ? { budgetUsd: task.budgetUsd } : {}) };
 }
 
 /** Two or more finished shell commands under one parent, folded into one row. */

@@ -8,6 +8,7 @@ export const subsessions = {
   stopped: "[{{id}} · {{title}}] 已停下。让它继续（/s {{id}} …），或者 /s {{id}} stop。",
   activeCap: "[{{id}} · {{title}}] 已暂停：它已经自己跑了 {{hours}} 小时（subsessions.maxActiveHours）。跟我说一声让它继续，或者直接发给它（/s {{id}} …），或者 /s {{id}} stop。",
   quotaHigh: "[{{id}} · {{title}}] 已暂停：5 小时额度已用 {{percent}}%，先停下给我们的对话留余量。想让它继续就跟我说一声，或者直接发给它（/s {{id}} …）；放行后在这个额度窗口重置之前不会再因为额度停下。",
+  budgetCap: "[{{id}} · {{title}}] 已暂停：这个云端任务花到了上限（${{spent}} / ${{cap}}，按标价，从 API 账户扣）。你亲自发给它（/s {{id}} …）或者亲口跟我说继续，上限就再加 ${{step}}。不要了就 /s {{id}} stop。",
   releasedByMain: "主会话已放行，继续运行。",
   quotaHighWeekly: "[{{id}} · {{title}}] 已暂停：本周额度（全部模型）已用 {{percent}}%，先停下给我们的对话留余量。想让它继续就跟我说一声，或者直接发给它（/s {{id}} …）；放行后在这个额度窗口重置之前不会再因为额度停下。",
   withUnanswered_other: "{{notice}}\n\n它还有 {{count}} 条消息没回（主对话里有完整内容）：\n{{list}}",

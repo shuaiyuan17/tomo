@@ -46,6 +46,13 @@ src/
                             #   state-machine.ts (the one transition table), service.ts (scheduler, driver,
                             #   restart recovery, reconcile, report delivery), prompt.ts, memory-guard.ts.
                             #   Tools in mcp/subsession-tools.ts. See "Sub-sessions" below
+                            #   backend.ts: TaskBackend (LocalBackend = the SDK session here); a record with
+                            #   `backend: "managed"` runs on managed/ instead
+    managed/                # Cloud tasks on Claude Managed Agents (config `managedAgents`, off by default):
+                            #   backend.ts (ManagedBackend: SSE client, task_* as custom tools run here, dedupe by
+                            #   event id, one-off send markers, budget pause/raise, delete on end), api.ts (the
+                            #   SDK slice; the API key is passed explicitly, NEVER via process.env), provision.ts,
+                            #   tools.ts, secrets.ts (brief secret check)
     bash-sandbox.ts         # sandbox-exec wrap for Bash on a private-memory-barred turn (default-deny profile)
     group-fs-policy.ts      # the group-turn path policy shared by the Bash profile and the file-tool guard
     setting-sources.ts      # which settings files the query loads (and the hook guard scans)

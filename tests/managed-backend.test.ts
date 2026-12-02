@@ -354,7 +354,8 @@ describe("ManagedBackend: budget", () => {
     expect(first).toEqual({ ok: true, budget: { spentCents: 503, capCents: 500 } });
     expect(h.records.get("s1")!.remote?.budgetPaused).toBe(true);
     const again = await h.backend.runTurn(h.records.get("s1")!, { prompt: "continue", bare: false });
-    expect(again.budget).toEqual({ spentCents: 503, capCents: 500 });
+    // Stopped before its prompt went out: nothing it carried was delivered.
+    expect(again.budget).toEqual({ spentCents: 503, capCents: 500, unsent: true });
     expect(userMessages(h.api)).toEqual(["go"]);
     expect(h.api.calls.some((c) => c.startsWith("update:"))).toBe(false);
   });
@@ -363,13 +364,34 @@ describe("ManagedBackend: budget", () => {
     const h = harness();
     budgetScript(h);
     await h.backend.runTurn(record(), { prompt: "go", bare: false });
-    const outcome = await h.backend.runTurn(h.records.get("s1")!, { prompt: "owner: go on", bare: false, ownerApproved: true });
+    const outcome = await h.backend.runTurn(h.records.get("s1")!, { prompt: "owner: go on", bare: false, ownerApproved: true, approvalSeq: 1 });
     expect(h.api.calls).toContain("update:1003");
     expect(outcome).toEqual({ ok: true, response: "carried on" });
     expect(userMessages(h.api)).toEqual(["go", "owner: go on"]);
     const remote = h.records.get("s1")!.remote!;
     expect(remote.budgetCents).toBe(1003);
     expect(remote.budgetPaused).toBeUndefined();
+  });
+});
+
+describe("ManagedBackend: one go-ahead, one raise", () => {
+  it("a go-ahead already spent on a raise (the turn failed after it) raises nothing when the turn is tried again", async () => {
+    const api = new FakeManagedApi();
+    const s = api.addSession("sesn_r", { budgetCents: 500, spentCents: 503 });
+    api.record(s.id, { type: "session.status_idle", stop_reason: { type: "budget_reached" } });
+    const r = record("s1", { sessionId: s.id, budgetPaused: true, spentCents: 503, raisedFor: 7 });
+    const h = harness({ api, records: [r] });
+    const outcome = await h.backend.runTurn(r, { prompt: "retry", bare: false, ownerApproved: true, approvalSeq: 7 });
+    expect(outcome.budget).toMatchObject({ unsent: true });
+    expect(api.calls.some((c) => c.startsWith("update:"))).toBe(false);
+    // A newer word of the owner's does raise it, and is recorded first.
+    api.script = (a2, sess, sent) => {
+      if (sent.type === "session.updated") setTimeout(() => { a2.emit(sess.id, { type: "session.status_running" }); a2.emit(sess.id, { type: "session.status_idle", stop_reason: { type: "end_turn" } }); }, 0);
+      if (sent.type === "user.message") replyTurn(a2, sess.id, sent, "ok");
+    };
+    await h.backend.runTurn(h.records.get("s1")!, { prompt: "go on", bare: false, ownerApproved: true, approvalSeq: 9 });
+    expect(api.calls).toContain("update:1003");
+    expect(h.records.get("s1")!.remote?.raisedFor).toBe(9);
   });
 });
 

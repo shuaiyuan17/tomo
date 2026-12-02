@@ -81,6 +81,8 @@ export interface CreateTaskInput {
   quote?: string[];
   model?: string;
   effort?: string;
+  /** Run it on Claude Managed Agents, with this spend cap (US cents). */
+  managed?: { budgetCents: number };
 }
 
 export interface TransitionOptions {
@@ -204,6 +206,7 @@ export class SubsessionStore {
         status: "queued",
         ...(input.model ? { model: input.model } : {}),
         ...(input.effort ? { effort: input.effort } : {}),
+        ...(input.managed ? { backend: "managed" as const, remote: { budgetCents: input.managed.budgetCents } } : {}),
         createdAt: now,
         lastActivityAt: now,
         activeMs: 0,
@@ -893,7 +896,7 @@ function parseRemote(value: unknown): { remote?: ManagedRemoteState } {
     remote: {
       budgetCents: typeof v.budgetCents === "number" && Number.isFinite(v.budgetCents) && v.budgetCents > 0 ? Math.floor(v.budgetCents) : 0,
       ...str("sessionId"), ...str("agentId"), ...int("agentVersion"), ...str("environmentId"), ...str("model"),
-      ...int("spentCents"), ...flag("budgetPaused"), ...flag("startSent"), ...int("deliveredThrough"),
+      ...int("spentCents"), ...flag("budgetPaused"), ...int("raisedFor"), ...flag("startSent"), ...int("deliveredThrough"),
       ...(Object.keys(results).length > 0 ? { toolResults: results } : {}),
       ...str("toolInflight"), ...flag("deleted"),
       ...parsePendingSend(v.pendingSend),

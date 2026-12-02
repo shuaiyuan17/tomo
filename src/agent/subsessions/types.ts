@@ -114,7 +114,7 @@ export interface QuotaPass { until: number }
 export const QUOTA_PASS_FALLBACK_MS = 60 * 60_000;
 
 /** The kinds of pause the harness makes (`SubsessionService.pause`). */
-export const PAUSE_KINDS = ["stopped_by_owner", "turns_failing", "no_progress", "active_hours_cap", "quota"] as const;
+export const PAUSE_KINDS = ["stopped_by_owner", "turns_failing", "no_progress", "active_hours_cap", "quota", "budget"] as const;
 export type PauseKind = typeof PAUSE_KINDS[number];
 
 /**
@@ -124,6 +124,8 @@ export type PauseKind = typeof PAUSE_KINDS[number];
  * which speaks for the owner. Not a stop the owner made themselves.
  */
 export const MAIN_RELEASABLE_PAUSES: ReadonlySet<PauseKind> = new Set<PauseKind>(["quota", "active_hours_cap", "no_progress", "turns_failing"]);
+// Not "budget": a cloud task at its spend cap goes on only on the owner's
+// own word (it spends real money), never on the owning session's note.
 
 export type InputOrigin = { from: "owner"; words: string; source?: "panel" } | { from: "main"; words: string } | { from: "harness" };
 
@@ -427,6 +429,8 @@ export interface ManagedRemoteState {
   spentCents?: number;
   /** The session sits paused at its budget (`stop_reason: budget_reached`). */
   budgetPaused?: boolean;
+  /** The owner input seq the last budget raise was made on: that go-ahead raises nothing again. */
+  raisedFor?: number;
   /** The start event reached the session (sent, and the send was accepted). */
   startSent?: boolean;
   /** Inputs with seq up to this reached the session. */

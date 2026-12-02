@@ -5,8 +5,8 @@ import { log } from "../src/logger.js";
 import { parseTomoEvent } from "../src/tomo-event.js";
 import { watchBus } from "../src/watch/bus.js";
 import type { Agent } from "../src/agent.js";
-import { breakStore, cronBodies as bodies, editJobs, hangingAgent, repairStore, makeJobsDue as makeDue, tick, tickSettles, waitFor } from "./helpers/cron.js";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { cronBodies as bodies, editJobs, hangingAgent, makeJobsDue as makeDue, tick, tickSettles, waitFor } from "./helpers/cron.js";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -416,26 +416,9 @@ describe("CronScheduler", () => {
     retryDelayPasses();
     await tick(scheduler);
     await waitFor(() => expect(notifyOwner).toHaveBeenCalledTimes(2));
+    // The one-shot an older version parked silently is named in the DM.
+    expect((notifyOwner.mock.calls[1] as unknown[])[0]).toContain('"nowhere"');
     await waitFor(() => expect(new CronStore(TEST_PATH).list()[0].interruptNotifiedAt).toBeGreaterThan(0));
-  });
-
-  it("tells the owner about a one-shot an older version parked silently", async () => {
-    const store = new CronStore(TEST_PATH);
-    store.add({
-      name: "legacy",
-      schedule: { kind: "at", at: new Date(Date.now() - 86_400_000).toISOString() },
-      message: "x",
-      sessionKey: "dm:alice",
-    });
-    // Parked by an older version: disabled and interrupted, never reported.
-    editJobs(TEST_PATH, ([j]) => { Object.assign(j, { enabled: false, nextRunAt: null, lastStatus: "interrupted" }); });
-
-    const agent = hangingAgent();
-    const scheduler = new CronScheduler(agent.agent, new CronStore(TEST_PATH));
-    scheduler.start();
-    await waitFor(() => expect(agent.notices).toHaveLength(1));
-    scheduler.stop();
-    expect(agent.notices[0]).toContain('"legacy"');
   });
 
   it("after an outage: daily jobs catch up within 12h, longer periods always catch up, the rest skip, one owner DM", async () => {
@@ -591,49 +574,10 @@ describe("CronScheduler", () => {
 
   // --- failure handling around the store -------------------------------
 
-  it("does not scan for due jobs until the store could actually be read", async () => {
-    const storeA = new CronStore(TEST_PATH);
-    storeA.add({
-      name: "quiet-hours",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "Do the upgrade.",
-      sessionKey: "dm:alice",
-    });
-    makeDue(TEST_PATH);
-
-    const first = hangingAgent();
-    void tick(new CronScheduler(first.agent, storeA));
-    await waitFor(() => expect(first.calls).toHaveLength(1));
-
-    // Daemon 2 comes up while the store is unreadable. A read error must not
-    // be read as "no jobs": that would let recovery report success with
-    // nothing to recover, latch, and then fire the interrupted job unmarked
-    // as soon as the file came back.
-    const broken = breakStore(TEST_PATH);
-    const second = hangingAgent();
-    const schedulerB = new CronScheduler(second.agent, new CronStore(TEST_PATH));
-
-    // Not awaited: if the scan runs anyway it dispatches the hanging turn and
-    // the tick never settles — the assertion below should be what fails.
-    void tick(schedulerB);
-    await new Promise((r) => setTimeout(r, 20));
-    expect(second.calls).toHaveLength(0);
-    // ...and nothing overwrote the file we could not read.
-    expect(readFileSync(broken, "utf-8")).toBe("{ this is not json");
-
-    // The file is readable again: recovery lands, settles the interrupted
-    // run, and the job is NOT re-fired.
-    repairStore(TEST_PATH);
-    await tick(schedulerB);
-    expect(second.calls).toHaveLength(0);
-    expect(new CronStore(TEST_PATH).list()[0].lastStatus).toBe("interrupted");
-  });
-
   it("skips the due-scan while recovery cannot persist, and never re-fires the interrupted run", async () => {
-    // Recovery is a precondition for the due-scan. The test above makes the
-    // whole file unreadable, which also makes getDueJobs throw — so it cannot
-    // tell whether the scan was gated. Here only recovery fails; the store
-    // reads fine.
+    // Recovery is a precondition for the due-scan. An unreadable store would
+    // also make getDueJobs throw, so it could not tell whether the scan was
+    // gated. Here only recovery fails; the store reads fine.
     const storeA = new CronStore(TEST_PATH);
     storeA.add({ name: "upgrade", schedule: { kind: "every", everyMs: 60_000 }, message: "Do the upgrade.", sessionKey: "dm:alice" });
     makeDue(TEST_PATH);

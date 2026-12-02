@@ -651,12 +651,13 @@ export class DurableInbox {
   /**
    * {@link markDone}, but a write that fails throws, so a caller can make it
    * part of a bigger transaction on the same database (it joins one that is
-   * open): it commits with that transaction, or not at all. Refused (throws)
-   * once the inbox is closed.
+   * open): it commits with that transaction, or not at all. Once the inbox
+   * is closed (shutdown) it writes nothing and does not throw: the record
+   * stays open, which is the safe side (the next start sees it again), and
+   * the caller's own write still goes through.
    */
   markDoneOrThrow(ids: readonly string[]): void {
-    if (this.closed) throw new Error("The durable inbox is closed");
-    if (ids.length === 0) return;
+    if (this.closed || ids.length === 0) return;
     const at = this.now();
     this.write("done", ids, () => {
       for (const id of ids) {

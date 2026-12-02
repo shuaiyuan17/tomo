@@ -1552,17 +1552,27 @@ export class Agent {
    */
   private deliverToTask(channel: Channel, message: IncomingMessage, resolution: SessionResolution, inboxId: string | undefined): boolean {
     const id = taskIdFromSessionKey(resolution.sessionKey);
+    const inbox = this.inbox;
     const scope = this.router.ownerSessionKey();
     const files = [...(message.images ?? []), ...(message.documents ?? [])]
       .map((a) => a.savedPath).filter((p): p is string => typeof p === "string");
-    const result: OwnerMessageResult = this.subsessions && scope && id
-      ? this.subsessions.ownerMessage(scope, id, message.text, {
-        messageId: taskMessageId(channel.name, message),
-        files,
-      })
-      : { ok: false, reason: "unknown" };
+    const service = this.subsessions;
+    const hand = (also?: () => void): OwnerMessageResult => (service && scope && id
+      ? service.ownerMessage(scope, id, message.text, { messageId: taskMessageId(channel.name, message), files, ...(also ? { also } : {}) })
+      : { ok: false, reason: "unknown" });
+    // One transaction: the task holds the message exactly when its inbox
+    // record is closed, so no crash leaves the one without the other.
+    const closeRecord = inbox && inboxId ? () => inbox.markDoneOrThrow([inboxId]) : undefined;
+    let result = hand(closeRecord);
+    const closed = result.ok && !result.duplicate && closeRecord !== undefined;
+    if (!result.ok && result.reason === "unreadable" && closeRecord) {
+      // The write failed as a whole. The task alone, as before the database
+      // held both: an inbox that cannot be written must not keep the message
+      // from its task (a replay finds it there, by its id, and stops).
+      result = hand();
+    }
     if (result.ok) {
-      this.inbox?.markDone(inboxId ? [inboxId] : []);
+      if (!closed) inbox?.markDone(inboxId ? [inboxId] : []);
       if (!result.duplicate) {
         // The owning session learns of it through the mirror (the task's
         // conversation log), with what the task said back.
@@ -4318,15 +4328,16 @@ export class Agent {
       // before the prompt ever reached the transcript, and a note that only
       // says "something was interrupted" leaves nothing to answer.
       //
-      // CUSTODY HAND-OFF. From here the note is the message's only copy, so
-      // the inbox record is closed only once EVERY part of it is in the
-      // durable pending-notes store (which keeps a note until the turn that
-      // carries it ends — see PendingNotesQueue). A note that could not be
-      // persisted leaves the record started: the next start tells the session
-      // again (a repeated note, never a lost message).
+      // CUSTODY HAND-OFF, ONE TRANSACTION. From here the note is the
+      // message's only copy: every part of it goes into the durable
+      // pending-notes store (which keeps a note until the turn that carries
+      // it ends — see PendingNotesQueue) in the same transaction that closes
+      // the inbox record, so a crash leaves either both (told once) or
+      // neither (the next start tells it, once). A write that fails leaves
+      // the record started and no note: the next start tries again.
       const chunks = interruptedNoteChunks(recs);
-      let persisted = true;
-      chunks.forEach((chunk, i) => {
+      const inbox = this.inbox;
+      const notes = chunks.map((chunk, i) => {
         const part = chunks.length > 1
           ? ` (part ${i + 1} of ${chunks.length}; the quoted text continues across parts exactly where each one ends)`
           : "";
@@ -4335,12 +4346,9 @@ export class Agent {
           : `Tomo restarted while a turn was handling ${recs.length === 1 ? "a message" : `${recs.length} messages`} received from ${oldest}${part}. `
             + "Your reply may be missing or incomplete; check the conversation before assuming it was answered, "
             + "and answer now if it was not.\n";
-        const ok = this.queuePendingNote(key, formatTomoEvent("inbox", lead + chunk, { name: "interrupted" }));
-        persisted &&= ok;
+        return formatTomoEvent("inbox", lead + chunk, { name: "interrupted" });
       });
-      if (persisted) {
-        this.inbox.markDone(recs.map((r) => r.id));
-      } else {
+      if (!this.pendingNotesQueue.queueNotesWith(key, notes, () => inbox.markDoneOrThrow(recs.map((r) => r.id)))) {
         log.error({ sessionKey: key, count: recs.length }, "Durable inbox: could not persist the interrupted-turn note; the inbox record is kept so the next start tells the session again");
       }
       log.warn({ sessionKey: key, count: recs.length, selfRestart }, "Durable inbox: turn was interrupted by a restart; session notified, not re-run");

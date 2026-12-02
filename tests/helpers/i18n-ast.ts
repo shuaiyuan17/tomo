@@ -28,8 +28,15 @@ export function readSources(roots: readonly string[]): Source[] {
   return out;
 }
 
+/** Parsed once per Source object: the checks that read the same sources share one parse. */
+const parsed = new WeakMap<Source, ts.SourceFile>();
 function parse(source: Source): ts.SourceFile {
-  return ts.createSourceFile(source.path, source.text, ts.ScriptTarget.Latest, true, source.path.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  let sf = parsed.get(source);
+  if (!sf) {
+    sf = ts.createSourceFile(source.path, source.text, ts.ScriptTarget.Latest, true, source.path.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+    parsed.set(source, sf);
+  }
+  return sf;
 }
 
 function forEachDescendant(node: ts.Node, visit: (node: ts.Node) => void): void {

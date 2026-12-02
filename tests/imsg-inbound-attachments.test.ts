@@ -1579,39 +1579,9 @@ describe("imsg arbitrary file attachments", () => {
     }
   });
 
-  it("contains a traversal filename inside the incoming-files directory", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-file-"));
-    const srcPath = join(dir, "payload.bin");
-    writeFileSync(srcPath, "x");
-
-    try {
-      const { channel, children } = makeChannel({ config: { imageStoreBaseDir: dir, fileStoreBaseDir: dir } });
-      await channel.start();
-      const handler = vi.fn(async () => true);
-      channel.onMessage(handler);
-
-      children[0].notifyMessage(inboundMessage({
-        guid: "zip-guid-4",
-        text: "",
-        attachments: [{
-          transfer_name: "../../../../../../etc/passwd",
-          mime_type: "application/zip",
-          original_path: srcPath,
-          missing: false,
-        }],
-      }));
-      await waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
-
-      const stored = storedFiles(dir);
-      expect(stored).toHaveLength(1);
-      expect(stored[0].startsWith(join(dir, "memory", "incoming-files"))).toBe(true);
-      expect(stored[0]).not.toContain("..");
-      expect(stored[0]).toMatch(/passwd$/);
-      await channel.stop();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
+  // A hostile `transfer_name` and two same-named files in one message reach
+  // saveInboundFile as they are (one at a time); fileStore.test.ts pins that
+  // they stay in the day folder and never overwrite each other.
 
   it("leaves the image path untouched — a PNG still becomes an image attachment", async () => {
     const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-file-"));
@@ -1670,39 +1640,6 @@ describe("imsg arbitrary file attachments", () => {
       expect(msg.documents![0].savedPath).toContain(join("memory", "incoming-documents"));
       expect(msg.text).toBe(`[Sent a document, saved to: ${msg.documents![0].savedPath}]`);
       expect(storedFiles(dir)).toHaveLength(0);
-      await channel.stop();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("does not clobber a second file sent under the same name", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-file-"));
-    const aPath = join(dir, "a.bin");
-    const bPath = join(dir, "b.bin");
-    writeFileSync(aPath, "first");
-    writeFileSync(bPath, "second");
-
-    try {
-      const { channel, children } = makeChannel({ config: { imageStoreBaseDir: dir, fileStoreBaseDir: dir } });
-      await channel.start();
-      const handler = vi.fn(async () => true);
-      channel.onMessage(handler);
-
-      children[0].notifyMessage(inboundMessage({
-        guid: "zip-guid-5",
-        text: "",
-        attachments: [
-          { transfer_name: "archive.zip", mime_type: "application/zip", original_path: aPath, missing: false },
-          { transfer_name: "archive.zip", mime_type: "application/zip", original_path: bPath, missing: false },
-        ],
-      }));
-      await waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
-
-      const stored = storedFiles(dir).sort();
-      expect(stored).toHaveLength(2);
-      const contents = stored.map((p) => readFileSync(p).toString()).sort();
-      expect(contents).toEqual(["first", "second"]);
       await channel.stop();
     } finally {
       rmSync(dir, { recursive: true, force: true });

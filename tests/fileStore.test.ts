@@ -16,17 +16,9 @@ const {
   MAX_MIME_LENGTH,
   sanitizeAttachmentFilename,
   saveInboundFile,
-  MAX_FILE_BYTES,
 } = await import("../src/channels/fileStore.js");
-const { MAX_DOCUMENT_BYTES } = await import("../src/channels/documentStore.js");
-
-describe("MAX_FILE_BYTES", () => {
-  it("is the document cap, to the byte", () => {
-    // MAX_DOCUMENT_BYTES itself is pinned in documentStore.test.ts; the limit
-    // a person is told is pinned by "reports an oversize file as arrived-but-unsaved".
-    expect(MAX_FILE_BYTES).toBe(MAX_DOCUMENT_BYTES);
-  });
-});
+const { saveInboundDocument } = await import("../src/channels/documentStore.js");
+const { saveInboundImage } = await import("../src/channels/imageStore.js");
 
 describe("sanitizeAttachmentFilename", () => {
   it("caps a long sanitised name", () => {
@@ -116,6 +108,118 @@ describe("buildFilePath", () => {
   });
 });
 
+// The three stores (image, document, file) save through the same
+// `writeWithoutOverwrite`; each row keeps its own path layout and the exact
+// name its store gives the second of two same-named saves.
+type SaveMeta = { sessionKey?: string; guid?: string; filename?: string; timestamp?: Date };
+type Save = (buffer: Buffer, mimeType: string, meta: SaveMeta, baseDir: string) => Promise<string | null>;
+
+describe.each<{
+  store: string;
+  save: Save;
+  mime: string;
+  meta: SaveMeta;
+  savedAt: string;
+  collide: { mime: string; first: SaveMeta; second: SaveMeta; secondAt: string };
+}>([
+  {
+    store: "image",
+    save: saveInboundImage,
+    mime: "image/png",
+    meta: { sessionKey: "dm_shuai", guid: "deadbeef-1111-2222-3333-444455556666", timestamp: new Date(2026, 3, 19, 15, 21, 30) },
+    savedAt: "memory/incoming-images/2026-04-19/152130_dm_shuai_deadbeef.png",
+    // The real shape of this, from iMessage: two photos in ONE message. Same
+    // second, same chat, and `shortGuid` slices the attachment guid to 8
+    // characters — `IMG_20260830_A.jpg` and `IMG_20260830_B.jpg` both reduce
+    // to `IMG_2026`, so both compute the identical destination path.
+    collide: {
+      mime: "image/jpeg",
+      first: { sessionKey: "dm_shuai", guid: "IMG_20260830_A.jpg", timestamp: new Date(2026, 7, 30, 9, 15, 0) },
+      second: { sessionKey: "dm_shuai", guid: "IMG_20260830_B.jpg", timestamp: new Date(2026, 7, 30, 9, 15, 0) },
+      secondAt: "memory/incoming-images/2026-08-30/091500_dm_shuai_IMG_2026-1.jpg",
+    },
+  },
+  {
+    store: "document",
+    save: saveInboundDocument,
+    mime: "application/pdf",
+    meta: { sessionKey: "dm", guid: "g00", timestamp: new Date(2026, 4, 5, 12, 34, 56), filename: "report.pdf" },
+    savedAt: "memory/incoming-documents/2026-05-05/123456_dm_g00_report.pdf",
+    // Telegram forwards two PDFs named the same thing in the same second, or
+    // the guid prefix collides.
+    collide: {
+      mime: "application/pdf",
+      first: { sessionKey: "dm", guid: "abc12345-aaaa", timestamp: new Date(2026, 7, 30, 9, 15, 0), filename: "report.pdf" },
+      second: { sessionKey: "dm", guid: "abc12345-aaaa", timestamp: new Date(2026, 7, 30, 9, 15, 0), filename: "report.pdf" },
+      secondAt: "memory/incoming-documents/2026-08-30/091500_dm_abc12345_report-1.pdf",
+    },
+  },
+  {
+    store: "file",
+    save: saveInboundFile,
+    mime: "application/zip",
+    meta: { sessionKey: "imessage_dm", filename: "id_rsa.zip", timestamp: new Date(2026, 7, 27, 22, 4, 46) },
+    savedAt: "memory/incoming-files/2026-08-27/220446_imessage_dm_id_rsa.zip",
+    // Phones name things `IMG_0001`: two in the same second is ordinary.
+    collide: {
+      mime: "application/octet-stream",
+      first: { sessionKey: "imessage_dm", filename: "IMG_0001.dat", timestamp: new Date(2026, 7, 27, 22, 4, 46) },
+      second: { sessionKey: "imessage_dm", filename: "IMG_0001.dat", timestamp: new Date(2026, 7, 27, 22, 4, 46) },
+      secondAt: "memory/incoming-files/2026-08-27/220446_imessage_dm_IMG_0001-1.dat",
+    },
+  },
+])("saveInbound* ($store store)", ({ save, mime, meta, savedAt, collide }) => {
+  let base: string;
+
+  beforeEach(async () => {
+    base = await mkdtemp(join(tmpdir(), "tomo-attachment-store-"));
+  });
+
+  afterEach(async () => {
+    await rm(base, { recursive: true, force: true });
+  });
+
+  it("writes the bytes verbatim and returns the absolute path", async () => {
+    const buffer = Buffer.from("not really the declared type");
+    const path = await save(buffer, mime, meta, base);
+    expect(path).toBe(join(base, savedAt));
+    expect(await readFile(path!)).toEqual(buffer);
+  });
+
+  it("never overwrites: the first of two same-named saves is untouched, the second gets -1", async () => {
+    const first = await save(Buffer.from("first"), collide.mime, collide.first, base);
+    const second = await save(Buffer.from("second"), collide.mime, collide.second, base);
+
+    expect(first).toBeTruthy();
+    expect(second).toBeTruthy();
+    expect(second).not.toBe(first);
+    // Before the fix both calls returned the same path and only `second` existed.
+    expect((await readFile(first!)).toString()).toBe("first");
+    expect((await readFile(second!)).toString()).toBe("second");
+    // The second name is derived from the first, not random.
+    expect(second).toBe(join(base, collide.secondAt));
+    expect(await readdir(dirname(first!))).toHaveLength(2);
+  });
+
+  it("keeps every one of a burst of same-named saves", async () => {
+    const paths: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      const written = await save(Buffer.from(`burst ${i}`), mime, meta, base);
+      expect(written).not.toBeNull();
+      paths.push(written!);
+    }
+    expect(new Set(paths).size).toBe(5);
+    for (let i = 0; i < 5; i++) {
+      expect((await readFile(paths[i])).toString()).toBe(`burst ${i}`);
+    }
+  });
+
+  it("returns null (never throws) when the destination is unwritable", async () => {
+    // /dev/null is not a directory, so mkdir fails at once (ENOTDIR).
+    expect(await save(Buffer.from("x"), mime, meta, "/dev/null/\0invalid")).toBeNull();
+  });
+});
+
 describe("saveInboundFile", () => {
   let base: string;
 
@@ -125,38 +229,6 @@ describe("saveInboundFile", () => {
 
   afterEach(async () => {
     await rm(base, { recursive: true, force: true });
-  });
-
-  it("writes the bytes verbatim and returns the absolute path", async () => {
-    const buffer = Buffer.from("PK not really a zip");
-    const path = await saveInboundFile(buffer, "application/zip", {
-      sessionKey: "imessage_dm",
-      filename: "id_rsa.zip",
-      timestamp: new Date(2026, 7, 27, 22, 4, 46),
-    }, base);
-
-    expect(path).toBeTruthy();
-    expect(path!.startsWith(join(base, "memory", "incoming-files", "2026-08-27"))).toBe(true);
-    expect(await readFile(path!)).toEqual(buffer);
-  });
-
-  it("does not clobber an existing file with the same name", async () => {
-    const meta = {
-      sessionKey: "imessage_dm",
-      filename: "IMG_0001.dat",
-      timestamp: new Date(2026, 7, 27, 22, 4, 46),
-    };
-    const first = await saveInboundFile(Buffer.from("first"), "application/octet-stream", meta, base);
-    const second = await saveInboundFile(Buffer.from("second"), "application/octet-stream", meta, base);
-
-    expect(first).toBeTruthy();
-    expect(second).toBeTruthy();
-    expect(second).not.toBe(first);
-    // The original survives untouched; the newcomer gets its own name.
-    expect((await readFile(first!)).toString()).toBe("first");
-    expect((await readFile(second!)).toString()).toBe("second");
-    expect(second).toMatch(/IMG_0001-1\.dat$/);
-    expect(await readdir(dirname(first!))).toHaveLength(2);
   });
 
   it("cannot be made to escape the target directory by a hostile filename", async () => {
@@ -177,12 +249,6 @@ describe("saveInboundFile", () => {
     // the base (one directory chain, one file per hostile name).
     expect(await readdir(dayDir)).toHaveLength(hostiles.length);
     expect(await readdir(base, { recursive: true })).toHaveLength(3 + hostiles.length);
-  });
-
-  it("returns null (never throws) when the destination is unwritable", async () => {
-    const path = await saveInboundFile(Buffer.from("x"), "application/zip", { filename: "a.zip" },
-      "/dev/null/nope");
-    expect(path).toBeNull();
   });
 });
 

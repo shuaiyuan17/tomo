@@ -178,11 +178,6 @@ it("an ended task reads, but cannot be written to", async () => {
 });
 
 it("a failed read of the list or of a chat is tried again, and a table that is briefly unreadable is not taken for a task that is gone", async () => {
-  // The retries wait SUBSESSIONS_RETRY_MS (5 s) on the page's clock: a fake one, still running, that every
-  // check below moves on by a second, so no retry is waited out in real time. Moved on from before each
-  // read, it fires a retry scheduled at any point (a tick that comes before the failed read only moves it on).
-  await page.clock.install();
-  const ticked = async <T>(read: () => Promise<T>): Promise<T> => { await page.clock.fastForward(1_000); return read(); };
   let listFails = 1, detailFails = 1;
   await page.route("**/api/v1/subsessions", (route) => listFails-- > 0
     ? route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ available: false, tasks: [] }) }) : route.fallback());
@@ -191,16 +186,16 @@ it("a failed read of the list or of a chat is tried again, and a table that is b
   agent.subsessions!.spawn("dm:owner", { title: "Retry me", brief: "b" });
   await page.getByRole("button", { name: /^Tasks/ }).click();
   const row = rail().locator('[data-subsession-row="s1"]');
-  await expect.poll(() => ticked(() => row.isVisible()), { timeout: 10_000 }).toBe(true);
+  await browserExpect(row).toBeVisible({ timeout: 10_000 });
   await row.getByRole("button").click();
   const input = rail().getByTestId("subsession-input");
   await browserExpect(rail()).not.toContainText("no longer available");
-  await expect.poll(() => ticked(() => input.isEnabled()), { timeout: 10_000 }).toBe(true);
+  await browserExpect(input).toBeEnabled({ timeout: 10_000 });
   // The retry is on a timer (SUBSESSIONS_RETRY_MS for the list, and the chat's
   // own); the input can be enabled before it fires, so wait for the second read
   // rather than asserting it already happened.
-  await expect.poll(() => ticked(async () => listFails), { timeout: 12_000 }).toBeLessThan(0);
-  await expect.poll(() => ticked(async () => detailFails), { timeout: 12_000 }).toBeLessThan(0);
+  await expect.poll(() => listFails, { timeout: 12_000 }).toBeLessThan(0);
+  await expect.poll(() => detailFails, { timeout: 12_000 }).toBeLessThan(0);
 });
 
 it("leads with what the task is doing until something is said, then folds it into one line above the chat that opens again", async () => {

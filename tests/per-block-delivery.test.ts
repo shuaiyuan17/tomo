@@ -736,6 +736,21 @@ describe("the reply target is spent by the first block that ships", () => {
       { chatId: "chat1", text: "B" },
     ]);
   });
+
+  it("does not spend the target on a dropped leading NO_REPLY block", async () => {
+    const r = rig();
+
+    await r.run(
+      [
+        assistant([textBlock("housekeeping\nNO_REPLY")]),
+        assistant([textBlock("B")]),
+        result(),
+      ],
+      { delivery: { kind: "reply", channel: r.channel, chatId: "chat1", replyToMessageId: "msg-42" } },
+    );
+
+    expect(r.channel.sent).toEqual([{ chatId: "chat1", text: "B", replyTo: "msg-42" }]);
+  });
 });
 
 /**

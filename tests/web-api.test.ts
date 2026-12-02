@@ -35,6 +35,20 @@ describe("sendMessage", () => {
     expect(fetch).toHaveBeenCalledTimes(code === "invalid_csrf" ? 2 : 1);
     expect(refresh).toHaveBeenCalledTimes(code === "invalid_csrf" ? 1 : 0);
   });
+  it("resends the same request once, with the renewed CSRF token, after an invalid_csrf", async () => {
+    const accepted = { requestId: input.requestId, state: "queued" };
+    const fetch = stubFetch({ status: 403, body: { error: "invalid_csrf" } }, { status: 202, body: accepted });
+    const refresh = vi.fn(async () => ({ ...bootstrap, csrfToken: "new" }));
+    await expect(sendMessage(input, bootstrap, refresh)).resolves.toEqual(accepted);
+    expect(fetch).toHaveBeenCalledTimes(2); expect(refresh).toHaveBeenCalledOnce();
+    const [first, second] = [sent(fetch, 0), sent(fetch, 1)];
+    // One request, sent twice: the same body (same requestId), so the daemon can never take it as two sends.
+    expect(second.body).toBe(first.body);
+    expect(JSON.parse(String(second.body))).toEqual(input);
+    expect([first.url, second.url]).toEqual(["/api/v1/messages", "/api/v1/messages"]);
+    expect([first.headers["x-tomo-csrf"], second.headers["x-tomo-csrf"]]).toEqual(["old", "new"]);
+    expect(second.headers["x-tomo-epoch"]).toBe(bootstrap.epoch);
+  });
   it("does not retry a network failure or silently switch daemon epochs", async () => {
     const fetch = stubFetch(new Error("connection lost"), { status: 403, body: { error: "invalid_csrf" } });
     const refresh = vi.fn(async () => ({ ...bootstrap, epoch: "new-epoch" }));

@@ -1112,14 +1112,18 @@ describe("web redaction predicate (best effort)", () => {
     ["ripgrep with unrelated flags", "rg -n -i pistachio-mousse"],
     ["ripgrep after a pipe", "echo x | rg pistachio-mousse"],
     ["ag", "ag pistachio-mousse"],
-    // find naming the paths for a reader on the far side of a pipe — no -exec,
-    // no glob, no literal segment. (A find inside `$(…)` or backticks is caught
-    // by the substitution row below before this arm is consulted.)
+    ["ack", "ack pistachio-mousse"],
+    // find naming the paths for a reader on the far side of a pipe or a
+    // substitution — no -exec, no glob, no literal segment.
     ["find piped to xargs", "find . -type f | xargs cat"],
     ["find -print0 to xargs -0", "find . -type f -print0 | xargs -0 head -50"],
     ["find piped to a read loop", "find . -type f | while read f; do cat \"$f\"; done"],
+    ["find in a command substitution", "cat $(find . -type f)"],
+    ["find in backticks", "cat `find . -type f`"],
     ["tar piped to base64", "tar czf - . | base64"],
     ["zip of the workspace", "zip -r /tmp/out.zip ."],
+    ["base64 alone", "base64 somefile"],
+    ["xxd", "xxd somefile"],
     // Brace expansion is not globbing: it fires with no matching file, and
     // neither name is spelled anywhere in the command. Executed by the
     // reviewer against the live guard before the fix.
@@ -1129,6 +1133,8 @@ describe("web redaction predicate (best effort)", () => {
     // The shell writes the word; the hook only ever sees the recipe.
     ["command substitution", "cat $(echo bWVtb3J5 | tr a-z a-z)/x.md"],
     ["backtick substitution", "cat `printf notes`/x.md"],
+    ["parameter expansion assembled from pieces", "d=notes e=stuff; cat $d/$e/x.md"],
+    ["braced parameter expansion", "cat ${d}/x.md"],
     // Adjacent quoted runs: one word to the shell, two quoted fragments to a
     // regex reading the raw command, so neither name sat at a word border.
     ["adjacent-quote concatenation", 'cat "mem""ory"/x.md'],

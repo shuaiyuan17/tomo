@@ -629,6 +629,7 @@ export class Agent {
       config: () => config.subsessions,
       managedBackend: () => (config.managedAgents.enabled ? managed : undefined),
       managedLimits: () => (config.managedAgents.enabled ? { budgetCents: Math.round(config.managedAgents.perTaskBudgetUsd * 100) } : undefined),
+      managedCleanup: () => managed,
       runTaskTurn: (key, prompt, opts) => this.runTaskTurn(key, prompt, opts),
       sendToScope: async (parentKey, text, taskKey, noteFrom, harnessPrefix) => {
         // No direct-send note: the owning session sees what its tasks say through the mirror.

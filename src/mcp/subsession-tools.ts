@@ -6,6 +6,9 @@ import type { OwnerTurnMessage } from "../agent/audience.js";
 import { MEDIA_RE } from "../agent/text-utils.js";
 import { CHECKPOINT_MAX, currentStep, DONE_STEPS_KEEP, joinedLine, needsOwner, oneLine, OPEN_STATUSES, OWNER_ACTION_MAX, PLAN_MAX_STEPS, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, reportNumber, STEP_RESULT_MAX, type SubsessionRecord } from "../agent/subsessions/types.js";
 
+/** The owner's own message asks for a cloud task (the words a request for one uses). */
+export const ASKS_FOR_CLOUD = /cloud|managed|云/i;
+
 /** The task_* tools a sub-session reports through (its own session only). */
 export const SUBSESSION_SELF_TOOL_NAMES = ["task_reply", "task_ask", "task_plan", "task_update", "task_checkpoint", "task_finish", "task_reopen", "task_status"] as const;
 /** The owning session's tools (the owner's DM only, for now). */
@@ -302,7 +305,9 @@ export function buildTaskOwnerTools(deps: {
         if (budget_usd !== undefined && !managed) return fail("task_spawn", "budget_usd is only for backend \"managed\".");
         if (managed) {
           // The owner's own call: a cloud task spends real money and sends the brief off this machine.
-          if ((deps.ownerMessages?.() ?? []).length === 0) return fail("task_spawn", "a cloud task (backend \"managed\") is started only when the owner asks for one, in a turn where they wrote. Ask them first, or spawn it locally.");
+          if (!(deps.ownerMessages?.() ?? []).some((m) => ASKS_FOR_CLOUD.test(m.text))) {
+            return fail("task_spawn", "a cloud task (backend \"managed\") is started only when the owner asks for one in their own message in this turn (saying cloud / 云端 / managed). Ask them first, or spawn it locally.");
+          }
           const notReady = deps.managedReady ? await deps.managedReady() : "cloud tasks are not set up";
           if (notReady) return fail("task_spawn", `${notReady}.`);
         }

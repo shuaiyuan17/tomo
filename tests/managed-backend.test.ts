@@ -354,7 +354,8 @@ describe("ManagedBackend: budget", () => {
     expect(first).toEqual({ ok: true, budget: { spentCents: 503, capCents: 500 } });
     expect(h.records.get("s1")!.remote?.budgetPaused).toBe(true);
     const again = await h.backend.runTurn(h.records.get("s1")!, { prompt: "continue", bare: false });
-    expect(again.budget).toEqual({ spentCents: 503, capCents: 500 });
+    // Stopped before its prompt went out: nothing it carried was delivered.
+    expect(again.budget).toEqual({ spentCents: 503, capCents: 500, unsent: true });
     expect(userMessages(h.api)).toEqual(["go"]);
     expect(h.api.calls.some((c) => c.startsWith("update:"))).toBe(false);
   });

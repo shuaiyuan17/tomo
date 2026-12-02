@@ -695,7 +695,11 @@ export class ManagedBackend implements TaskBackend {
       case "stopped":
         return { ok: false, stopped: true };
       case "budget":
-        return { ok: true, budget: { spentCents: spent, capCents: updated?.budgetCents ?? budgetCents ?? 0 }, ...(response ? { response } : {}) };
+        return {
+          ok: true,
+          budget: { spentCents: spent, capCents: updated?.budgetCents ?? budgetCents ?? 0, ...(view.sent ? {} : { unsent: true as const }) },
+          ...(response ? { response } : {}),
+        };
       case "done":
         return { ok: true, ...(response ? { response } : {}) };
       case "refused":

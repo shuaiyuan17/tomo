@@ -76,6 +76,7 @@ function harness(opts: { api?: FakeManagedApi; store?: SubsessionStore; cfg?: Pa
     quotaReading: () => ({ window: "five_hour", percent: 99 }),
     managedBackend: () => (h.enabled ? h.backend : undefined),
     managedLimits: () => (h.enabled ? { budgetCents: 500 } : undefined),
+    managedCleanup: () => h.backend,
   });
   return h;
 }
@@ -128,6 +129,11 @@ describe("cloud tasks: spawn", () => {
       .find((t) => t.name === "task_spawn")!;
     const call = (args: Record<string, unknown>) => spawnTool.handler({ title: "t", brief: "b", ...args } as never, {});
     expect((await call({ backend: "managed" })).content[0].text).toContain("only when the owner asks");
+    // Their message has to ask for the cloud: any message of theirs is not that.
+    owner = [{ text: "how is the other task going?", at: Date.now(), channel: "imessage" }];
+    expect((await call({ backend: "managed" })).content[0].text).toContain("only when the owner asks");
+    owner = [{ text: "这个丢到云端跑吧", at: Date.now(), channel: "imessage" }];
+    expect((await call({ backend: "managed" })).content[0].text).toContain("no Anthropic API key");
     owner = [{ text: "run it in the cloud", at: Date.now(), channel: "imessage" }];
     expect((await call({ backend: "managed" })).content[0].text).toContain("no Anthropic API key");
     expect((await call({ budget_usd: 1 })).content[0].text).toContain("only for backend");
@@ -214,6 +220,55 @@ describe("cloud tasks: a run", () => {
     await vi.waitFor(() => expect(h.store.get("s1")?.remote?.deleted).toBe(true), { timeout: 3_000 });
     expect(h.api.sessions.get(sessionId)?.deleted).toBe(true);
     expect(h.store.get("s1")?.status).toBe("cancelled");
+  });
+
+  it("with the switch turned off, cancelling a cloud task still deletes its remote session", async () => {
+    const h = harness();
+    h.api.script = (api, s, sent) => {
+      if (sent.type === "user.message") { api.emit(s.id, { type: "session.status_running" }); api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "end_turn" } }); }
+    };
+    h.service.start();
+    h.service.spawn("dm:owner", { title: "t", brief: "b", backend: "managed" });
+    await vi.waitFor(() => expect(h.store.get("s1")?.remote?.startSent).toBe(true), { timeout: 3_000 });
+    h.enabled = false;
+    await h.service.cancel("s1", "switch is off now");
+    await vi.waitFor(() => expect(h.store.get("s1")?.remote?.deleted).toBe(true), { timeout: 3_000 });
+  });
+
+  it("an owner go-ahead whose raise is used up by the earlier work before their message goes out keeps the message, paused again", async () => {
+    const h = harness();
+    let raises = 0;
+    h.api.script = (api, s, sent) => {
+      if (sent.type === "user.message" && raises === 0) {
+        s.spentCents = 502;
+        api.emit(s.id, { type: "session.status_running" });
+        api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "budget_reached" } });
+      } else if (sent.type === "session.updated") {
+        raises += 1;
+        setTimeout(() => {
+          api.emit(s.id, { type: "session.status_running" });
+          if (raises === 1) { s.spentCents = 1003; api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "budget_reached" } }); }
+          else api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "end_turn" } });
+        }, 0);
+      } else if (sent.type === "user.message" || sent.type === "user.custom_tool_result") {
+        finishingAgent("done at last")(api, s, sent);
+      }
+    };
+    h.service.start();
+    h.service.spawn("dm:owner", { title: "t", brief: "b", backend: "managed" });
+    await vi.waitFor(() => expect(h.store.get("s1")?.pausedBy?.kind).toBe("budget"), { timeout: 3_000 });
+    h.service.ownerMessage("dm:owner", "s1", "first go-ahead");
+    // The raise went to the earlier work, which hit the new cap: paused again, the message not consumed.
+    await vi.waitFor(() => expect(raises).toBe(1), { timeout: 3_000 });
+    await vi.waitFor(() => expect(h.store.get("s1")?.pausedBy?.kind).toBe("budget"), { timeout: 3_000 });
+    expect(h.store.get("s1")!.pendingInput.some((i) => i.text.includes("first go-ahead"))).toBe(true);
+    expect(messages(h.api)).toHaveLength(1);
+    h.service.ownerMessage("dm:owner", "s1", "second go-ahead");
+    await vi.waitFor(() => expect(h.store.get("s1")?.status).toBe("finished"), { timeout: 3_000 });
+    const last = messages(h.api).at(-1)!;
+    expect(last).toContain("first go-ahead");
+    expect(last).toContain("second go-ahead");
+    expect(raises).toBe(2);
   });
 
   it("after a restart, a remote turn that went on without Tomo is picked up, and nothing is sent again", async () => {

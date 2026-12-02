@@ -58,9 +58,10 @@ export interface TaskTurnOutcome {
   /**
    * The turn stopped at the task's spend cap (a cloud-hosted task's session
    * budget), in US cents: the task pauses for the owner, whose word alone
-   * raises the cap.
+   * raises the cap. `unsent`: it stopped before this turn's prompt went out
+   * (earlier work reached the cap), so nothing the turn carried was delivered.
    */
-  budget?: { spentCents: number; capCents: number };
+  budget?: { spentCents: number; capCents: number; unsent?: true };
 }
 
 /** Where a task's outward message landed: provider ids, for reply threading. */
@@ -198,6 +199,8 @@ export interface SubsessionServiceDeps {
   managedBackend?(): TaskBackend | undefined;
   /** Cloud tasks' limits: the per-task spend cap (US cents), which is also each owner go-ahead's step. */
   managedLimits?(): { budgetCents: number } | undefined;
+  /** The cloud backend whatever the switch says, to delete an ended task's remote session. */
+  managedCleanup?(): TaskBackend | undefined;
 }
 
 /** A cloud-hosted task's backend while none is set up. */
@@ -2312,6 +2315,8 @@ export class SubsessionService {
           this.releaseRemote(outcome.record);
         }
       } else if (TERMINAL_STATUSES.has(task.status) && now - (task.endedAt ?? task.lastActivityAt) > ENDED_KEEP_MS) {
+        // A cloud task whose remote session is not deleted yet keeps its record (the id the deletion needs).
+        if (task.backend === "managed" && task.remote?.sessionId && !task.remote.deleted) continue;
         // A failed task's unanswered owner input goes only once it is handed
         // back in full; a handback that could not be written is tried again here.
         if (task.status === "failed" && !task.handedBack && task.pendingInput.some(isOwnerInput) && !this.handBack(task)) continue;
@@ -2696,30 +2701,50 @@ export class SubsessionService {
         // and with the context over its limit one runs before every turn.
         if (turn.kind !== "compact" && this.finishRefusals.get(id)?.turn !== serial) this.finishRefusals.delete(id);
       }
-      const goOn = this.afterTurn(id, turn, outcome);
-      if (outcome.budget) {
-        this.pauseAtBudget(id, outcome.budget);
+      if (outcome.budget?.unsent) {
+        // Nothing this turn carried reached the session: its inputs stay on
+        // the record (no result is written), held for the owner's word. Owner
+        // input that came in since the turn was planned gets the next turn.
+        if (!this.pauseAtBudget(id, outcome.budget, turn.throughSeq)) continue;
         return;
       }
+      const goOn = this.afterTurn(id, turn, outcome);
+      if (outcome.budget && this.pauseAtBudget(id, outcome.budget, turn.throughSeq)) return;
       if (!goOn) return;
     }
   }
 
-  /** A cloud task stopped at its spend cap: it waits for the owner, whose own word alone raises the cap. */
-  private pauseAtBudget(id: string, budget: { spentCents: number; capCents: number }): void {
+  /**
+   * A cloud task stopped at its spend cap: it waits for the owner, whose own
+   * word alone raises the cap. Not when owner input came in after the turn
+   * was planned (past `plannedThrough`): that goes in the next turn, which
+   * raises the cap on it. Returns whether the task is now paused at its cap.
+   */
+  private pauseAtBudget(id: string, budget: { spentCents: number; capCents: number }, plannedThrough: number): boolean {
     const record = this.safeGet(id);
-    if (!record || record.status !== "active") return;
+    if (!record) return false;
     const usd = (cents: number) => (cents / 100).toFixed(2);
     const step = this.deps.managedLimits?.()?.budgetCents ?? budget.capCents;
+    const reason = `its cloud spend reached its cap ($${usd(budget.spentCents)} of $${usd(budget.capCents)})`;
+    const notice = ownerT("subsessions")("budgetCap", { id, title: record.title, spent: usd(budget.spentCents), cap: usd(budget.capCents), step: usd(step) });
+    if (record.status === "waiting" && record.waitingOn === "owner" && record.pausedBy && MAIN_RELEASABLE_PAUSES.has(record.pausedBy.kind)) {
+      // The turn's own result paused it at another limit the owning session
+      // could lift: the cap is what holds it, and only the owner lifts that.
+      const updated = this.store.update(id, (r) => { if (r.pausedBy) r.pausedBy = { kind: "budget" }; });
+      if (updated?.pausedBy?.kind === "budget") this.tellScope(updated, notice, { kind: "budget", reason });
+      return updated?.pausedBy?.kind === "budget";
+    }
+    if (record.status !== "active") return false;
     log.info({ id, ...budget }, "Cloud task at its spend cap; pausing for the owner");
-    this.pause(record, { kind: "budget", reason: `its cloud spend reached its cap ($${usd(budget.spentCents)} of $${usd(budget.capCents)})` },
-      ownerT("subsessions")("budgetCap", { id, title: record.title, spent: usd(budget.spentCents), cap: usd(budget.capCents), step: usd(step) }));
+    return this.pause(record, { kind: "budget", reason }, notice,
+      (r) => (r.pendingInput.some((i) => i.seq > plannedThrough && isOwnerInput(i)) ? "the owner's input came in since the turn was planned" : undefined));
   }
 
   /** Delete an ended cloud task's remote session (in the background; tried again by the sweep). */
   private releaseRemote(record: SubsessionRecord): void {
     if (record.backend !== "managed" || !record.remote?.sessionId || record.remote.deleted) return;
-    const backend = this.backendFor(record);
+    // Even with the switch off: an ended task's remote history is still deleted.
+    const backend = this.deps.managedCleanup?.() ?? this.backendFor(record);
     if (!backend.release || this.releasing.has(record.id)) return;
     this.releasing.add(record.id);
     void backend.release(record)

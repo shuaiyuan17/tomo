@@ -10,6 +10,7 @@ import { defaultRuntimePaths } from "../runtime-paths.js";
 import { acquireMaintenanceLock, maintenanceLockBusyMessage, maintenanceLockPath, type MaintenanceLock } from "../db/lock.js";
 import { exportCronJobsToFile, legacyCronFileReplaceable, legacyCronJobsPath } from "../cron/store.js";
 import { LEGACY_PENDING_NOTES_FILENAME, exportPendingNotesToFile } from "../sessions/pending-notes-store.js";
+import { LEGACY_INBOX_FILENAME, exportInboxToFile } from "../agent/durable-inbox.js";
 import { exportSubsessionsToFile, legacySubsessionsFileReplaceable, legacySubsessionsPath } from "../agent/subsessions/store.js";
 import { isRecordedProcessLive, readPidFileRecord } from "./pidfile.js";
 
@@ -126,6 +127,8 @@ dbCommand
       if (table === "subsessions") rows = rows.filter((r) => canManageJob({ sessionKey: (typeof r.parent_key === "string" ? r.parent_key : undefined) as string }, caller));
       // Same for cron jobs (`tomo cron list` shows a session only its own).
       if (table === "cron_jobs") rows = rows.filter((r) => canManageJob({ sessionKey: (typeof r.session_key === "string" ? r.session_key : undefined) as string }, caller));
+      // And inbound messages: a session sees only its own (a consumed row keeps no message, and no session).
+      if (table === "inbox") rows = rows.filter((r) => canManageJob({ sessionKey: (typeof r.session_key === "string" ? r.session_key : undefined) as string }, caller));
       if (opts.json) {
         console.log(JSON.stringify(rows, null, 2));
         return;
@@ -173,6 +176,17 @@ const EXPORTS: Record<string, {
     rollbackNotes: [
       "If you start this version again instead, it imports the file (it replaces the tasks in the database), so changes the older Tomo made are kept.",
       "Export pending notes and cron jobs too (`tomo db export pending-notes`, `tomo db export cron`).",
+    ],
+  },
+  inbox: {
+    file: () => join(config.tomoHome, "data", LEGACY_INBOX_FILENAME),
+    // No mark: the next start of this version merges the file back, and the
+    // merge only moves a message forward (received, started, done), so what
+    // the older Tomo consumed stays consumed and nothing is lost either way.
+    write: (db, out) => exportInboxToFile(db, out),
+    noun: "waiting message(s) (and the ids of recent consumed ones)",
+    rollbackNotes: [
+      "If you start this version again instead, it merges the file back into the database (forward only) and moves it aside.",
     ],
   },
   cron: {

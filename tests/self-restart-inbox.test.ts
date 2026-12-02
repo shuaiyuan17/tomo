@@ -81,7 +81,7 @@ async function boot(): Promise<{ agent: AgentInstance; channel: InstanceType<typ
 }
 
 function openInbox(): InstanceType<typeof DurableInbox> {
-  return new DurableInbox({ path: join(mockConfig.tomoHome, "data", "inbox.jsonl"), readOnly: true });
+  return new DurableInbox({ dbPath: mockConfig.dbPath, readOnly: true });
 }
 
 /** The mock SDK query of `sessionKey` (controllers are created in session order). */

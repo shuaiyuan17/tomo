@@ -53,7 +53,7 @@ describe("tomo db check", () => {
     store().setPendingNotes("dm:alice", ["a", "b"]);
     const r = await run(["check"]);
     expect(r.exitCodes).toEqual([]);
-    expect(r.logs.join("\n")).toMatch(/Schema version: 3/);
+    expect(r.logs.join("\n")).toMatch(/Schema version: 4/);
     expect(r.logs.join("\n")).toContain("pending_notes: 2 row(s)");
     expect(r.logs.join("\n")).toContain("integrity_check: ok");
   });
@@ -194,6 +194,37 @@ describe("tomo db repair", () => {
     vi.stubEnv("TOMO_SESSION_KEY", "dm:alice");
     expect((await run(["repair"])).exitCodes).toEqual([1]);
     expect(readFileSync(dbPath, "utf8")).toBe("garbage ".repeat(600));
+  });
+});
+
+describe("tomo db export inbox (the rollback path)", () => {
+  it("writes the old log, which this version merges back (forward only) and moves aside", async () => {
+    const { DurableInbox } = await import("../src/agent/durable-inbox.js");
+    const { closeSharedTomoDbs } = await import("../src/db/index.js");
+    const inboxFile = join(paths.tomoHome, "data", "inbox.jsonl");
+    const resolution = { sessionKey: "dm:alice", replyTarget: { channelName: "imessage", chatId: "+1" } };
+    const msg = (id: string) => ({ id, chatId: "+1", senderName: "A", text: `t ${id}`, timestamp: 1 });
+    const inbox = new DurableInbox({ dbPath, legacyPath: inboxFile });
+    const waiting = inbox.accept("imessage", msg("w"), resolution);
+    const done = inbox.accept("imessage", msg("d"), resolution);
+    if (waiting.status !== "accepted" || done.status !== "accepted") throw new Error("not accepted");
+    inbox.markDone([done.id]);
+    closeSharedTomoDbs();
+
+    const r = await run(["export", "inbox"]);
+    expect(r.exitCodes).toEqual([]);
+    const ops = readFileSync(inboxFile, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { op: string });
+    expect(ops.map((l) => l.op).sort()).toEqual(["recv", "seen"]);
+    // A second export does not overwrite the file an older Tomo may have written since.
+    expect((await run(["export", "inbox"])).exitCodes).toEqual([1]);
+
+    // The older Tomo answered "w" (its log says so); this version starts again.
+    writeFileSync(inboxFile, `${readFileSync(inboxFile, "utf8")}${JSON.stringify({ op: "done", id: waiting.id, at: Date.now() })}\n`);
+    const again = new DurableInbox({ dbPath, legacyPath: inboxFile });
+    expect(again.pending()).toEqual([]);
+    expect(again.has(waiting.id) && again.has(done.id)).toBe(true);
+    expect(existsSync(inboxFile)).toBe(false);
+    closeSharedTomoDbs();
   });
 });
 

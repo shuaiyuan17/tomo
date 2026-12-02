@@ -21,10 +21,10 @@ import {
   useRealAdmission,
   waitFor,
 } from "./helpers/agent-harness.js";
-import { DurableInbox, INBOX_STALE_NOT_PROCESSED, type WriteFn } from "../src/agent/durable-inbox.js";
+import { DurableInbox, INBOX_STALE_NOT_PROCESSED, type InboxWrite } from "../src/agent/durable-inbox.js";
 import { InboxPersistError } from "../src/agent.js";
 import { transcriptFileStem } from "../src/sessions/store.js";
-import { writeSync } from "node:fs";
+import { sharedTomoDb } from "../src/db/index.js";
 
 installAgentTestHooks();
 
@@ -45,9 +45,9 @@ function inboxPath(): string {
   return join(mockConfig.tomoHome, "data", "inbox.jsonl");
 }
 
-/** Read-only: a second writer would compact the file under the agent's open descriptor. */
+/** Read-only: what is on disk, without importing or writing anything. */
 function openInbox(): DurableInbox {
-  return new DurableInbox({ path: inboxPath(), readOnly: true });
+  return new DurableInbox({ dbPath: mockConfig.dbPath, legacyPath: inboxPath(), readOnly: true });
 }
 
 /**
@@ -231,7 +231,7 @@ describe("durable inbox: graceful shutdown", () => {
     await agent.stop();
 
     expect(transcript("imessage:561")).toContain(NOT_PROCESSED);
-    expect(existsSync(inboxPath())).toBe(false);
+    expect(existsSync(mockConfig.dbPath) ? sharedTomoDb(mockConfig.dbPath).all("SELECT id FROM inbox") : []).toEqual([]);
   });
 });
 
@@ -252,27 +252,28 @@ describe("durable inbox: what never reaches disk", () => {
     await imessage.simulateMessage(makeMsg({ id: "s2", chatId: "chat;+;group", isGroup: true, text: "now we are in" }));
 
     // Written before custody was handed back, so it is on disk already.
-    const onDisk = readFileSync(inboxPath(), "utf8");
+    const onDisk = sharedTomoDb(mockConfig.dbPath).all<{ record: string | null }>("SELECT record FROM inbox").map((r) => r.record ?? "").join("\n");
     expect(onDisk).toContain("now we are in");
     expect(onDisk).not.toContain("open-sesame");
     await agent.stop();
   });
 });
 
-/** Swap the agent's inbox for one over the same file whose writes go through `write`. */
-function useWriter(agent: Agent, write: WriteFn): void {
+type Fault = (write: InboxWrite) => void;
+
+/** Swap the agent's inbox for one over the same table whose writes go through `fault` first. */
+function useFault(agent: Agent, fault: Fault): void {
   const internals = agent as unknown as { inbox?: DurableInbox };
   internals.inbox?.close();
-  internals.inbox = new DurableInbox({ path: inboxPath(), writeSync: write });
+  internals.inbox = new DurableInbox({ dbPath: mockConfig.dbPath, legacyPath: inboxPath(), fault });
 }
 
-const realWrite: WriteFn = (fd, buf, off, len) => writeSync(fd, buf, off, len);
-const failingWrite: WriteFn = () => { throw Object.assign(new Error("EIO"), { code: "EIO" }); };
+const failingWrite: Fault = () => { throw Object.assign(new Error("SQLITE_IOERR"), { code: "ERR_SQLITE_ERROR" }); };
 
-async function bootWith(channelName: string, write: WriteFn, extra: Record<string, unknown> = {}) {
+async function bootWith(channelName: string, fault: Fault, extra: Record<string, unknown> = {}) {
   resetConfig({ inbox: true, imessageInboundSettleMs: 0, tomoHome: mockConfig.tomoHome, ...extra });
   const agent = new Agent();
-  useWriter(agent, write);
+  useFault(agent, fault);
   const channel = new MockChannel(channelName);
   agent.addChannel(channel);
   await agent.start();
@@ -302,7 +303,7 @@ describe("durable inbox: when a turn counts as started", () => {
 describe("durable inbox: a write that fails at ingress", () => {
   it("imsg: does not take custody, so the cursor stays and the row is redelivered", async () => {
     let healthy = false;
-    const { agent, channel } = await bootWith("imessage", (fd, buf, off, len) => (healthy ? realWrite(fd, buf, off, len) : failingWrite(fd, buf, off, len)));
+    const { agent, channel } = await bootWith("imessage", (w) => { if (!healthy) failingWrite(w); });
     Object.assign(channel, { redeliversUnacknowledged: true });
     mockSdk.responseFn = async () => "answered";
 
@@ -337,21 +338,17 @@ describe("durable inbox: a write that fails at ingress", () => {
 });
 
 describe("durable inbox: a start mark that cannot be written", () => {
-  /** Fails every single-line `start` append; everything else is written. */
-  const failStartAppends: WriteFn = (fd, buf, off, len) => {
-    if (Buffer.from(buf).subarray(off, off + len).toString("utf8").replace(/^\n/, "").startsWith('{"op":"start"')) {
-      return failingWrite(fd, buf, off, len);
-    }
-    return realWrite(fd, buf, off, len);
-  };
+  /** Fails the first `start` write; everything else is written. */
+  let startFails = 0;
+  const failFirstStart: Fault = (w) => { if (w === "start" && startFails++ === 0) failingWrite(w); };
 
   it("leaves no replayable state behind: a crash mid-turn is not answered twice", async () => {
-    const first = await bootWith("imessage", failStartAppends);
+    const first = await bootWith("imessage", failFirstStart);
     let turns = 0;
     mockSdk.responseFn = () => { turns++; return new Promise(() => {}); };
     await first.channel.simulateMessage(makeMsg({ id: "s1", chatId: "572", text: "transfer the money" }));
     await waitFor(() => expect(turns).toBe(1));
-    // The append failed twice; the rewrite recorded the start instead.
+    // The write failed once; the retry recorded the start.
     expect(openInbox().pending()[0]?.status).toBe("started");
     crash(first.agent);
 
@@ -369,7 +366,7 @@ function steers(agent: Agent, key: string): number {
 
 describe("durable inbox: steered into another turn", () => {
   it("stays open until the host turn finishes, so a crash before then still surfaces it", async () => {
-    const { agent, channel } = await bootWith("imessage", realWrite, { steering: true });
+    const { agent, channel } = await bootWith("imessage", () => {}, { steering: true });
     mockSdk.steerEcho = true;
     let releaseHost: (() => void) | null = null;
     const hostGate = new Promise<void>((r) => { releaseHost = r; });
@@ -409,7 +406,7 @@ describe("durable inbox: steered into another turn", () => {
   });
 
   it("is consumed once the host turn's task ends", async () => {
-    const { agent, channel } = await bootWith("imessage", realWrite, { steering: true });
+    const { agent, channel } = await bootWith("imessage", () => {}, { steering: true });
     mockSdk.steerEcho = true;
     let releaseHost: (() => void) | null = null;
     const hostGate = new Promise<void>((r) => { releaseHost = r; });
@@ -510,7 +507,7 @@ describe("durable inbox: the interrupted-turn note takes custody", () => {
 
 describe("durable inbox: start means the SDK took it", () => {
   it("a steered message still waiting in the input queue is replayed after a crash", async () => {
-    const { agent, channel } = await bootWith("imessage", realWrite, { steering: true });
+    const { agent, channel } = await bootWith("imessage", () => {}, { steering: true });
     // No echo: the mock SDK does not pull the steered message while the host turn runs.
     mockSdk.responseFn = (text) => (text.includes("CRON JOB") ? new Promise(() => {}) : Promise.resolve("misc"));
     void agent.handleCronMessage("CRON JOB", "imessage:583");

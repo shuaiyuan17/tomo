@@ -80,6 +80,36 @@ export const TOMO_DB_MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 4,
+    up(db) {
+      db.exec(`
+        -- The durable inbox (src/agent/durable-inbox.ts): one row per inbound
+        -- message, from "accepted" until well after it was consumed. Was
+        -- data/inbox.jsonl. Status moves forward only: received -> started ->
+        -- done. A done row keeps only its id (a dedup tombstone) and is pruned
+        -- after the retention window. record is the message as accepted (JSON,
+        -- attachment bytes never included); the columns after it are
+        -- read-only mirrors for tomo db dump and sqlite3.
+        CREATE TABLE inbox (
+          seq INTEGER PRIMARY KEY,
+          id TEXT NOT NULL UNIQUE,
+          status TEXT NOT NULL CHECK (status IN ('received', 'started', 'done')),
+          received_at INTEGER NOT NULL,
+          started_at INTEGER,
+          done_at INTEGER,
+          self_restart TEXT CHECK (self_restart IS NULL OR json_valid(self_restart)),
+          record TEXT CHECK (record IS NULL OR (json_valid(record) AND json_extract(record, '$.id') = id)),
+          channel ANY GENERATED ALWAYS AS (json_extract(record, '$.channel')) VIRTUAL,
+          session_key ANY GENERATED ALWAYS AS (json_extract(record, '$.resolution.sessionKey')) VIRTUAL,
+          CHECK ((status = 'done') = (done_at IS NOT NULL)),
+          CHECK (status = 'done' OR record IS NOT NULL)
+        ) STRICT;
+        CREATE INDEX inbox_live ON inbox (received_at, seq) WHERE status != 'done';
+        CREATE INDEX inbox_done ON inbox (done_at) WHERE status = 'done';
+      `);
+    },
+  },
 ];
 
 /** Tables `tomo db dump` may print, with the column order rows are sorted by. */
@@ -89,4 +119,5 @@ export const DUMPABLE_TABLES: Readonly<Record<string, string>> = {
   cron_jobs: "seq",
   subsessions: "seq",
   subsessions_state: "one",
+  inbox: "seq",
 };

@@ -9,7 +9,8 @@
  * compact removed (an orphaned chain the SDK loader drops). So the gate is at
  * the source: `tomo lcm <level|compact|prune-tools>` asks the daemon over the
  * watch socket and refuses, `lcm_rollup` refuses in-process (see
- * lcm-mcp-tools.test.ts), and the rollup runner does not even nudge.
+ * lcm-mcp-tools.test.ts), and the rollup runner does not even nudge (see
+ * lcm-runner.test.ts).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -48,8 +49,6 @@ import type { CompactReservation } from "../src/lcm/background-gate.js";
 const { lcmCommand, LCM_DEFERRED_EXIT_CODE } = await import("../src/cli/lcm.js");
 const { getSdkSessionPath } = await import("../src/sessions/index.js");
 const { getCompactTriggerPath } = await import("../src/lcm/compact.js");
-const { RollupRunner } = await import("../src/lcm/runner.js");
-const { NudgeCooldownStore } = await import("../src/lcm/nudge-cooldown-store.js");
 import type { WatchSnapshot } from "../src/watch/protocol.js";
 import { sdkSessionsDirForWorkspace } from "../src/runtime-paths.js";
 
@@ -369,61 +368,5 @@ describe("tomo lcm compact gate (over the watch socket)", () => {
     const res = await daily("9/8.", "--no-daemon-check");
     expect(res.code, res.stderr).toBe(0);
     expect(existsSync(getCompactTriggerPath(sessionId, paths.sdkSessionsDir))).toBe(true);
-  });
-});
-
-describe("rollup runner skips sessions with background tasks", () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-08-28T12:00:00"));
-    paths.root = mkdtempSync(join(tmpdir(), "tomo-bg-gate-runner-"));
-    paths.sdkSessionsDir = join(paths.root, "sdk");
-    mkdirSync(paths.sdkSessionsDir, { recursive: true });
-  });
-  afterEach(() => {
-    vi.useRealTimers();
-    rmSync(paths.root, { recursive: true, force: true });
-  });
-
-  function runnerWith(count: () => number) {
-    const nudges: string[] = [];
-    const sessionId = `test-${randomUUID()}`;
-    // A completed 8/27 with events: findDuePromotions reports it due.
-    const path = getSdkSessionPath(sessionId, paths.sdkSessionsDir);
-    mkdirSync(dirname(path), { recursive: true });
-    let parent: string | null = null;
-    const events: unknown[] = [];
-    for (const [ts, text] of [
-      [new Date(2026, 7, 27, 9, 0).toISOString(), "a"],
-      [new Date(2026, 7, 27, 9, 1).toISOString(), "reply a"],
-      [new Date(2026, 7, 28, 9, 0).toISOString(), "b"],
-      [new Date(2026, 7, 28, 9, 1).toISOString(), "reply b"],
-    ] as const) {
-      const ev = mkEvent(text.startsWith("reply") ? "assistant" : "user", parent, ts, text);
-      events.push(ev);
-      parent = ev.uuid;
-    }
-    writeFileSync(path, events.map((e) => JSON.stringify(e)).join("\n") + "\n");
-    const agent = {
-      listActiveSessions: () => [["dm:owner", sessionId]] as Array<[string, string]>,
-      hasBackgroundWork: (_key: string) => count() > 0,
-      hasActiveSummonInto: () => false,
-      handleCronMessage: async (text: string) => { nudges.push(text); return true; },
-    };
-    const runner = new RollupRunner(agent as never, new NudgeCooldownStore(null));
-    const checkAll = () => (runner as unknown as { checkAll(): Promise<void> }).checkAll();
-    return { nudges, checkAll };
-  }
-
-  it("does not nudge while tasks run, and nudges on the next tick once they finish", async () => {
-    let count = 1;
-    const { nudges, checkAll } = runnerWith(() => count);
-    await checkAll();
-    expect(nudges).toHaveLength(0);
-    // No cooldown was armed by the skipped tick.
-    count = 0;
-    await checkAll();
-    expect(nudges).toHaveLength(1);
-    expect(nudges[0]).toContain("daily 2026-08-27");
   });
 });

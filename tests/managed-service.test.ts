@@ -307,6 +307,10 @@ describe("cloud tasks: a run", () => {
     expect(r.status).toBe("finished");
     expect(r.pendingInput.some((i) => i.text.includes("ok, go on"))).toBe(true);
     expect(r.heldThrough).toBeGreaterThanOrEqual(r.pendingInput.at(-1)!.seq);
+    // A note from the main session alone wakes it, but the held go-ahead does not raise the cap again.
+    h.service.relay("s1", "carry on");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(raises).toBe(1);
   });
 
   it("refuses a cloud spawn while the credential list is not loaded (the brief can't be checked for them)", () => {

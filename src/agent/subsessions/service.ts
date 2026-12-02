@@ -2875,9 +2875,12 @@ export class SubsessionService {
     if (lostAnswer && fresh.length < t.inputs.length) parts.push(formatLostAnswerNote(lostAnswer, LOST_ANSWER_EXCERPT));
     const kind = t.start || t.resume || t.inputs.length > 0 ? "wake" : "continue";
     if (kind === "continue") parts.push(formatContinueEvent());
-    // The owner's words count for this turn only when they go out in it.
-    const ownerMessage = fresh.some(isOwnerMessageInput);
-    const fromOwner = fresh.some(isOwnerInput);
+    // The owner's words count for this turn only when they go out in it,
+    // and not when a pause already held them (a go-ahead spent on a raise
+    // that was used up): only their next word approves again.
+    const held = record.heldThrough ?? 0;
+    const ownerMessage = fresh.some((i) => i.seq > held && isOwnerMessageInput(i));
+    const fromOwner = fresh.some((i) => i.seq > held && isOwnerInput(i));
     return {
       kind, prompt: parts.join("\n\n"), throughSeq: t.throughSeq, afterCompact: t.afterCompact,
       fromOwner, ownerMessage, resume: t.resume, start: t.start,

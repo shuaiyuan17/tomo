@@ -492,3 +492,115 @@ describe("task_reply on a cloud-hosted task", () => {
     expect(local.description).toContain("MEDIA:");
   });
 });
+
+describe("ManagedBackend: review follow-ups", () => {
+  it("an idle that was already on its way before the send does not end the new turn", async () => {
+    const api = new FakeManagedApi();
+    const s = api.addSession("sesn_a", { status: "running" });
+    api.record(s.id, { type: "session.status_running" });
+    const r = record("s1", { sessionId: s.id });
+    const h = harness({ api, records: [r] });
+    // Lands on the stream after the history snapshot: the old turn's idle.
+    api.afterList = (sid) => { api.afterList = undefined; api.emit(sid, { type: "session.status_idle", stop_reason: { type: "end_turn" } }); };
+    api.script = (a, sess, sent) => {
+      if (sent.type !== "user.message") return;
+      // A second, stale idle queued behind the first, before the echo is processed.
+      setTimeout(() => replyTurn(a, sess.id, sent, "the real answer"), 20);
+    };
+    const outcome = await h.backend.runTurn(r, { prompt: "new", bare: false });
+    expect(outcome).toEqual({ ok: true, response: "the real answer" });
+  });
+
+  it("an idle queued between the snapshot and the send is not taken for the new turn's end", async () => {
+    const api = new FakeManagedApi();
+    const s = api.addSession("sesn_b");
+    api.record(s.id, { type: "session.status_idle", stop_reason: { type: "end_turn" } });
+    const r = record("s1", { sessionId: s.id });
+    const h = harness({ api, records: [r] });
+    api.script = (a, sess, sent) => {
+      if (sent.type !== "user.message") return;
+      setTimeout(() => replyTurn(a, sess.id, sent, "answer"), 20);
+    };
+    // A stale idle sits in the stream buffer, unconsumed, when the send happens.
+    const origSend = api.sendEvents.bind(api);
+    api.sendEvents = async (sid, events) => {
+      if (events[0].type === "user.message") api.emit(sid, { type: "session.status_idle", stop_reason: { type: "end_turn" } });
+      return origSend(sid, events);
+    };
+    const outcome = await h.backend.runTurn(r, { prompt: "q", bare: false });
+    expect(outcome).toEqual({ ok: true, response: "answer" });
+  });
+
+  it("a send whose result was never recorded is looked up in the history before the next plan", async () => {
+    const { createHash } = await import("node:crypto");
+    const hash = (t: string) => createHash("sha256").update(t).digest("hex").slice(0, 32);
+    const api = new FakeManagedApi();
+    const s = api.addSession("sesn_c");
+    api.record(s.id, { type: "user.message", content: [{ type: "text", text: "inputs 1-3" }] });
+    const landed = record("s1", { sessionId: s.id, pendingSend: { hash: hash("inputs 1-3"), throughSeq: 3, start: true } });
+    const lost = record("s2", { sessionId: s.id, pendingSend: { hash: hash("never arrived"), throughSeq: 9 } });
+    const h = harness({ api, records: [landed, lost] });
+    await h.backend.prepare(landed);
+    await h.backend.prepare(lost);
+    expect(h.records.get("s1")!.remote).toMatchObject({ deliveredThrough: 3, startSent: true });
+    expect(h.records.get("s1")!.remote?.pendingSend).toBeUndefined();
+    expect(h.records.get("s2")!.remote?.deliveredThrough).toBeUndefined();
+    expect(h.records.get("s2")!.remote?.pendingSend).toBeUndefined();
+  });
+
+  it("a normal send leaves no pendingSend behind", async () => {
+    const h = harness();
+    h.api.script = (api, s, sent) => { if (sent.type === "user.message") replyTurn(api, s.id, sent, "ok"); };
+    await h.backend.runTurn(record(), { prompt: "x", bare: false, throughSeq: 2 });
+    expect(h.records.get("s1")!.remote?.pendingSend).toBeUndefined();
+    expect(h.remoteWrites.some((w) => w.includes("pendingSend"))).toBe(true);
+  });
+
+  it("adopts a session created for the task whose id was never recorded, instead of creating another", async () => {
+    const api = new FakeManagedApi();
+    api.addSession("sesn_orphan", { metadata: { tomoTask: "s1" } });
+    api.addSession("sesn_other", { metadata: { tomoTask: "s9" } });
+    const h = harness({ api });
+    api.script = (a, s, sent) => { if (sent.type === "user.message") replyTurn(a, s.id, sent, "ok"); };
+    await h.backend.runTurn(record(), { prompt: "x", bare: false });
+    expect(api.calls).not.toContain("createSession");
+    expect(h.records.get("s1")!.remote?.sessionId).toBe("sesn_orphan");
+  });
+
+  it("a stop while the session is being created sends nothing", async () => {
+    const api = new FakeManagedApi();
+    let open!: () => void;
+    api.createGate = new Promise((resolve) => { open = resolve; });
+    const h = harness({ api });
+    const r = record();
+    const turn = h.backend.runTurn(r, { prompt: "x", bare: false });
+    await vi.waitFor(() => expect(api.calls).toContain("createSession"));
+    const stopping = h.backend.stop(r, 1_000);
+    open();
+    await expect(turn).resolves.toEqual({ ok: false, stopped: true });
+    await stopping;
+    expect(userMessages(api)).toEqual([]);
+  });
+
+  it("a stream the server keeps closing with nothing new is given up on", async () => {
+    const h = harness();
+    h.api.closeOnOpen = 99;
+    h.api.script = () => {};
+    const outcome = await h.backend.runTurn(record(), { prompt: "x", bare: false });
+    expect(outcome.ok).toBe(false);
+    expect(outcome.failure?.detail).toContain("kept closing");
+  });
+
+  it("a session.usage event during the turn still counts toward the turn's cost", async () => {
+    const h = harness({ records: [record("s1", { spentCents: 10 })] });
+    h.api.script = (api, s, sent) => {
+      if (sent.type !== "user.message") return;
+      s.spentCents = 41;
+      api.emit(s.id, { type: "session.status_running" });
+      api.emit(s.id, { type: "session.usage", usage: { list_cost: { amount: "41", currency: "USD" } } });
+      api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "end_turn" } });
+    };
+    await h.backend.runTurn(h.records.get("s1")!, { prompt: "x", bare: false });
+    expect(h.usage[0]).toMatchObject({ deltaCents: 31, spentCents: 41 });
+  });
+});

@@ -883,6 +883,13 @@ function parseRemote(value: unknown): { remote?: ManagedRemoteState } {
       ...int("spentCents"), ...flag("budgetPaused"), ...flag("startSent"), ...int("deliveredThrough"),
       ...(Object.keys(results).length > 0 ? { toolResults: results } : {}),
       ...str("toolInflight"), ...flag("deleted"),
+      ...(v.pendingSend && typeof v.pendingSend === "object" && typeof (v.pendingSend as { hash?: unknown }).hash === "string"
+        ? { pendingSend: {
+          hash: (v.pendingSend as { hash: string }).hash,
+          ...((v.pendingSend as { start?: unknown }).start === true ? { start: true } : {}),
+          ...(typeof (v.pendingSend as { throughSeq?: unknown }).throughSeq === "number" ? { throughSeq: Math.max(0, Math.floor((v.pendingSend as { throughSeq: number }).throughSeq)) } : {}),
+        } }
+        : {}),
     },
   };
 }

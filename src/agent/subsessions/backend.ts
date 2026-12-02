@@ -51,6 +51,10 @@ export interface TaskBackend {
   unlinkSession(record: BackendRecord): void;
   /** The last turn's context reading; undefined when not known (or the backend compacts on its own). */
   contextUsage(record: BackendRecord): { used: number; estimated: boolean } | undefined;
+  /** Before a turn is planned: bring what the record says about the session up to date. */
+  prepare?(record: BackendRecord): Promise<void>;
+  /** The task ended for good: let go of anything held outside this process (a remote session). */
+  release?(record: BackendRecord): Promise<void>;
 }
 
 /** The session plumbing the local backend wraps (a subset of SubsessionServiceDeps). */

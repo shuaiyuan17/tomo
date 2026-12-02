@@ -21,6 +21,7 @@
  * The API key is read from the keychain per client and handed to the SDK
  * client explicitly (see ./api.ts): never put in process.env.
  */
+import { createHash } from "node:crypto";
 import { log } from "../../logger.js";
 import { MODEL_ALIASES, normalizeModelId } from "../../models.js";
 import { registerSecretValue } from "../../credentials/redactor.js";
@@ -113,6 +114,8 @@ class SessionView {
   sent = false;
   /** Sent, and no idle since: only an idle that comes after our message can end the turn. */
   awaitingIdle = false;
+  /** Our message's echo has been seen. */
+  echoed = false;
   /** A budget raise was just made: the stale budget_reached idle does not count until the session runs again. */
   resuming = false;
   texts: string[] = [];
@@ -167,24 +170,60 @@ export class ManagedBackend implements TaskBackend {
   }
 
   async stop(record: BackendRecord, timeoutMs: number): Promise<void> {
+    // Marked first: a turn still creating its session sends nothing once it sees this.
     const ctl = this.turns.get(record.id);
-    const sessionId = (this.deps.getRecord(record.id) ?? record).remote?.sessionId;
-    if (!sessionId) return;
     if (ctl) {
       ctl.stopRequested = true;
       ctl.stopDeadline = Date.now() + timeoutMs;
     }
-    try {
-      const api = await this.api();
-      await api.sendEvents(sessionId, [{ type: "user.interrupt" }]);
-    } catch (err) {
-      log.warn({ err: errText(err), id: record.id }, "Managed task: interrupt failed");
+    const sessionId = (this.deps.getRecord(record.id) ?? record).remote?.sessionId;
+    if (sessionId) {
+      try {
+        const api = await this.api();
+        await api.sendEvents(sessionId, [{ type: "user.interrupt" }]);
+      } catch (err) {
+        log.warn({ err: errText(err), id: record.id }, "Managed task: interrupt failed");
+      }
     }
     // The running turn drains to idle and returns `stopped`; wait for it, bounded.
     const end = Date.now() + timeoutMs;
     while (this.turns.has(record.id) && Date.now() < end) await this.sleep(100);
     const still = this.turns.get(record.id);
     if (still) still.stream?.close();
+  }
+
+  /** The task ended: its remote session goes (TaskBackend.release). */
+  async release(record: BackendRecord): Promise<void> {
+    await this.deleteRemote(record);
+  }
+
+  /**
+   * Before the service plans a turn: a message whose send may have reached
+   * the session without this process recording it (a crash, a lost
+   * response) is looked up in the session's history, so what reached the
+   * session is never planned again.
+   */
+  async prepare(record: BackendRecord): Promise<void> {
+    const remote = this.deps.getRecord(record.id)?.remote;
+    if (!remote?.pendingSend || !remote.sessionId || remote.deleted) return;
+    const api = await this.api();
+    const history = await api.listEvents(remote.sessionId);
+    this.reconcileSend(record, history);
+  }
+
+  /** Settle a recorded pendingSend against the history: delivered when its message is there. */
+  private reconcileSend(record: BackendRecord, history: readonly ManagedEvent[]): void {
+    const pending = this.deps.getRecord(record.id)?.remote?.pendingSend;
+    if (!pending) return;
+    const arrived = history.some((ev) => ev.type === "user.message" && promptHash(textOf(ev.content)) === pending.hash);
+    this.deps.updateRemote(record.id, (r) => {
+      if (arrived) {
+        if (pending.start) r.startSent = true;
+        if (pending.throughSeq !== undefined) r.deliveredThrough = Math.max(r.deliveredThrough ?? 0, pending.throughSeq);
+      }
+      delete r.pendingSend;
+    });
+    log.info({ id: record.id, arrived }, "Managed task: settled a send whose result was not recorded");
   }
 
   /**
@@ -232,10 +271,14 @@ export class ManagedBackend implements TaskBackend {
 
   private async turn(record: BackendRecord, turn: BackendTurn, ctl: TurnControl): Promise<TaskTurnOutcome> {
     const api = await this.api();
+    if (ctl.stopRequested) return { ok: false, stopped: true };
     const sessionId = await this.ensureRemote(api, record);
+    if (ctl.stopRequested) return { ok: false, stopped: true };
     const tools = this.deps.tools(record.sessionKey);
     const view = new SessionView();
+    const spentBefore = this.deps.getRecord(record.id)?.remote?.spentCents ?? 0;
     let raised = false;
+    // Connects in a row that brought nothing new (a server that keeps closing the stream).
     let tries = 0;
     let first = true;
     for (;;) {
@@ -247,6 +290,7 @@ export class ManagedBackend implements TaskBackend {
         ctl.stream = stream;
         iterator = stream[Symbol.asyncIterator]();
         const history = await api.listEvents(sessionId);
+        if (first) this.reconcileSend(record, history);
         for (const ev of history) this.see(record, view, ev, false);
         if (first && view.status === undefined) {
           // A session with no status event yet (just created): ask it.
@@ -254,7 +298,6 @@ export class ManagedBackend implements TaskBackend {
           view.status = session.status;
         }
         first = false;
-        tries = 0;
       } catch (err) {
         if (isNotFound(err)) return this.gone(record);
         if (++tries > RECONNECT_TRIES) return { ok: false, failure: { detail: `lost the connection to the cloud session: ${errText(err).slice(0, 200)}` } };
@@ -262,16 +305,26 @@ export class ManagedBackend implements TaskBackend {
         continue;
       }
       // Drive the session from what is known, then wait for the next event.
+      const seenBefore = view.seen.size;
+      let ended = false;
       for (;;) {
         const done = await this.step(api, sessionId, record, turn, ctl, view, tools, raised);
         if (done === "raised") { raised = true; continue; }
-        if (done) return await this.finish(api, sessionId, record, view, done);
+        if (done) return await this.finish(api, sessionId, record, view, done, spentBefore);
         const next = await this.nextEvent(iterator, ctl);
-        if (next === "quiet" || next === "ended") break;
+        if (next === "quiet") break;
+        if (next === "ended") { ended = true; break; }
         this.see(record, view, next, true);
       }
       if (view.terminated) return this.gone(record);
       if (ctl.stopRequested && ctl.stopDeadline !== undefined && Date.now() > ctl.stopDeadline) return { ok: false, stopped: true };
+      // A quiet stream is looked at again freely (a long tool call); a stream
+      // the server closed with nothing new, repeatedly, is given up on.
+      if (view.seen.size > seenBefore || !ended) tries = 0;
+      else {
+        if (++tries > RECONNECT_TRIES) return { ok: false, failure: { detail: "lost the connection to the cloud session: the stream kept closing" } };
+        await this.sleep((this.deps.reconnectDelayMs ?? DEFAULT_RECONNECT_MS) * 2 ** (tries - 1));
+      }
     }
   }
 
@@ -282,6 +335,16 @@ export class ManagedBackend implements TaskBackend {
     const remote = current.remote ?? { budgetCents: 0 };
     if (remote.sessionId && !remote.deleted) return remote.sessionId;
     if (!(remote.budgetCents > 0)) throw new ManagedUnavailableError("the task has no budget");
+    // A session created for this task whose id never got written (the
+    // process died right after the create): adopted, not created twice.
+    if (!remote.deleted) {
+      const orphan = (await api.listSessions(50)).find((s) => s.metadata?.tomoTask === current.id && s.status !== "terminated" && !s.archived_at);
+      if (orphan) {
+        this.deps.updateRemote(record.id, (r) => { r.sessionId = orphan.id; r.model = this.modelFor(current); });
+        log.warn({ id: record.id, sessionId: orphan.id }, "Managed task: adopted a remote session whose id was never recorded");
+        return orphan.id;
+      }
+    }
     const agent = await this.deps.provisioner.ensure(api, this.deps.agentSpec());
     const model = this.modelFor(current);
     const effort = current.effort && ["low", "medium", "high", "xhigh", "max"].includes(current.effort) ? current.effort as "low" | "medium" | "high" | "xhigh" | "max" : undefined;
@@ -307,6 +370,9 @@ export class ManagedBackend implements TaskBackend {
   /** Fold one event into the view. `live`: it came on the stream (counted as work now). */
   private see(record: BackendRecord, view: SessionView, ev: ManagedEvent, live: boolean): void {
     const id = (ev as { id?: string }).id;
+    // Our message's echo (first sighting, processed or not): what follows it
+    // on the stream happened after the send, what came before did not.
+    if (ev.type === "user.message" && view.sentIds.has(ev.id)) view.echoed = true;
     if (id) {
       if (view.seen.has(id)) return;
       view.seen.add(id);
@@ -345,7 +411,7 @@ export class ManagedBackend implements TaskBackend {
       case "session.status_idle":
         view.status = "idle";
         view.stop = ev.stop_reason.type;
-        view.awaitingIdle = false;
+        if (!view.sent || view.echoed) view.awaitingIdle = false;
         view.resuming = false;
         break;
       case "session.status_terminated":
@@ -425,14 +491,22 @@ export class ManagedBackend implements TaskBackend {
   }
 
   private async send(api: ManagedApi, sessionId: string, record: BackendRecord, turn: BackendTurn, view: SessionView): Promise<void> {
+    // Written before the send: a send that lands while its response is lost
+    // (or the process dies) is found in the history later (prepare).
+    this.deps.updateRemote(record.id, (r) => {
+      r.pendingSend = { hash: promptHash(turn.prompt), ...(turn.start ? { start: true } : {}), ...(turn.throughSeq !== undefined ? { throughSeq: turn.throughSeq } : {}) };
+    });
     const response = await api.sendEvents(sessionId, [{ type: "user.message", content: [{ type: "text", text: turn.prompt }] }]);
     for (const ev of response.data ?? []) if (ev.id) view.sentIds.add(ev.id);
+    // No id to match the echo by: any idle from here on counts.
+    if (view.sentIds.size === 0) view.echoed = true;
     view.sent = true;
     view.awaitingIdle = true;
     // What reached the session: never sent again after a restart.
     this.deps.updateRemote(record.id, (r) => {
       if (turn.start) r.startSent = true;
       if (turn.throughSeq !== undefined) r.deliveredThrough = Math.max(r.deliveredThrough ?? 0, turn.throughSeq);
+      delete r.pendingSend;
     });
   }
 
@@ -503,7 +577,7 @@ export class ManagedBackend implements TaskBackend {
   }
 
   /** The turn is over: read what it cost, then say how it ended. */
-  private async finish(api: ManagedApi, sessionId: string, record: BackendRecord, view: SessionView, reason: FinishReason): Promise<TaskTurnOutcome> {
+  private async finish(api: ManagedApi, sessionId: string, record: BackendRecord, view: SessionView, reason: FinishReason, before: number): Promise<TaskTurnOutcome> {
     if (reason === "gone") return this.gone(record);
     let spentCents: number | undefined;
     let budgetCents: number | undefined;
@@ -514,7 +588,6 @@ export class ManagedBackend implements TaskBackend {
     } catch (err) {
       log.warn({ err: errText(err), id: record.id }, "Managed task: could not read the session's usage");
     }
-    const before = this.deps.getRecord(record.id)?.remote?.spentCents ?? 0;
     const updated = this.deps.updateRemote(record.id, (r) => {
       if (spentCents !== undefined) r.spentCents = Math.max(r.spentCents ?? 0, spentCents);
       if (budgetCents !== undefined) r.budgetCents = budgetCents;
@@ -553,6 +626,15 @@ export class ManagedBackend implements TaskBackend {
 }
 
 type FinishReason = "done" | "budget" | "stopped" | "failed" | "refused" | "gone";
+
+/** A short hash of a prompt, to find its message in a session's history. */
+function promptHash(text: string): string {
+  return createHash("sha256").update(text).digest("hex").slice(0, 32);
+}
+
+function textOf(content: ReadonlyArray<{ type: string; text?: string }>): string {
+  return content.map((b) => (b.type === "text" ? b.text ?? "" : "")).join("");
+}
 
 /** "2500" (cents) → 2500; undefined for anything else. */
 export function centsOf(amount: string | undefined | null): number | undefined {

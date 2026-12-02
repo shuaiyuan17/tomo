@@ -67,6 +67,12 @@ export class FakeManagedApi implements ManagedApi {
   script: AgentScript = () => {};
   /** Fail the next openStream calls with this error (a count). */
   failOpens = 0;
+  /** Streams that close right after opening (a proxy that keeps dropping them). */
+  closeOnOpen = 0;
+  /** Runs after each history read, before it returns (to land an event between the snapshot and what follows). */
+  afterList?: (sessionId: string) => void;
+  /** Holds createSession until resolved (to act while a session is being created). */
+  createGate?: Promise<void>;
   private seq = 0;
 
   nextId(prefix = "sevt"): string {
@@ -139,6 +145,7 @@ export class FakeManagedApi implements ManagedApi {
 
   async createSession(params: { budget?: { max_list_cost: { amount: string } }; metadata?: Record<string, string> }): Promise<ManagedSession> {
     this.calls.push("createSession");
+    if (this.createGate) await this.createGate;
     const id = this.nextId("sesn");
     const s = this.addSession(id, { budgetCents: params.budget ? Number(params.budget.max_list_cost.amount) : null, metadata: params.metadata ?? {}, createParams: params });
     return this.view(s);
@@ -204,6 +211,7 @@ export class FakeManagedApi implements ManagedApi {
     if (!set) { set = new Set(); this.streams.set(sessionId, set); }
     const q: Queue = new Queue(() => set!.delete(q));
     set.add(q);
+    if (this.closeOnOpen > 0) { this.closeOnOpen -= 1; q.push(null); }
     return q;
   }
 
@@ -211,7 +219,9 @@ export class FakeManagedApi implements ManagedApi {
     this.calls.push("list");
     const s = this.sessions.get(sessionId);
     if (!s || s.deleted) throw Object.assign(new Error("not found"), { status: 404 });
-    return [...s.events];
+    const snapshot = [...s.events];
+    this.afterList?.(sessionId);
+    return snapshot;
   }
 
   private view(s: FakeSession): ManagedSession {

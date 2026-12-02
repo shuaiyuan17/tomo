@@ -14,7 +14,7 @@ import { SessionStore } from "../src/sessions/store.js";
 import { REQUEST_RPC_BUDGET_MS, SOCKET_TIMEOUT_MS } from "../src/web/http.js";
 import { MCP_RECONNECT_RPC_TIMEOUT_MS, RPC_TIMEOUT_MS, type Rpc, type WebRequest } from "../src/web/protocol.js";
 import { startWebProcess, type WebProcess } from "./helpers/web-process.js";
-import { API_HEADERS, channelRpc, startWebService } from "./helpers/web-http.js";
+import { API_HEADERS, channelRpc, startWebService, WEB_TEST_TOKEN } from "./helpers/web-http.js";
 
 // A daemon whose event loop stalls (a build or a simulator hogging the
 // machine; 10-19 s seen) must not fail the web requests waiting on it. The
@@ -42,14 +42,15 @@ function stallable() {
 }
 
 interface Daemon { root: string; web: WebChannel; child: WebProcess; handled: string[]; stall(method: Rpc["method"], ms: number): void }
-async function startDaemon(rpcTimeoutMs?: number): Promise<Daemon> {
+/** The child's deadlines are scaled by `rpcDeadlineScale` (scaled, not capped: a child that ignored the deadline http.ts hands it would still show). */
+async function startDaemon(rpcDeadlineScale?: number): Promise<Daemon> {
   const root = mkdtempSync(join(tmpdir(), "tomo-web-rpc-timeout-"));
   const handled: string[] = [];
   const web = new WebChannel(owner);
   web.onMessage(async (message) => { handled.push(message.id); return true; });
   const seam = stallable();
   const child = await startWebProcess(web, { tomoHome: root, owner, sessionsDir: join(root, "sessions"), sdkSessionsDir: join(root, "sdk") },
-    { fork: seam.fork, ...(rpcTimeoutMs !== undefined ? { rpcTimeoutMs } : {}) });
+    { fork: seam.fork, ...(rpcDeadlineScale !== undefined ? { rpcDeadlineScale } : {}) });
   await child.bootstrap();
   return { root, web, child, handled, stall: seam.stall };
 }
@@ -75,46 +76,37 @@ function bootstrap(daemon: Daemon): Promise<{ status: number; body: string }> {
   });
 }
 
-describe("a daemon that stalls for 12 s (production deadlines)", () => {
+// Production deadlines scaled by 1/10: the 20 s RPC deadline is 2 s, and the
+// old hard-coded 5 s one (#731) would be 0.5 s. A 1.2 s stall stands for a
+// 12 s one, a 2.5 s stall for one past the deadline.
+const SCALE = 0.1;
+
+describe("a daemon that stalls (production deadlines, scaled by 1/10)", () => {
   let daemon: Daemon;
-  beforeAll(async () => { daemon = await startDaemon(); }, 20_000);
+  beforeAll(async () => { daemon = await startDaemon(SCALE); }, 20_000);
   afterAll(() => stopDaemon(daemon));
 
   it("still admits the message: 202 once it catches up, not 503 after 5 s", async () => {
     const requestId = randomUUID();
-    daemon.stall("message", 12_000);
+    daemon.stall("message", 1_200);
     const started = Date.now();
     const sent = await daemon.child.post("/api/v1/messages", message(requestId));
-    expect(Date.now() - started).toBeGreaterThanOrEqual(11_000);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(1_100);
     expect(sent.status).toBe(202);
     expect(JSON.parse(sent.body)).toMatchObject({ requestId, state: "queued" });
     expect(daemon.handled).toEqual([requestId]);
-  }, 30_000);
-
-  it("still serves a bootstrap (the snapshot RPC) once it catches up", async () => {
-    daemon.stall("snapshot", 12_000);
-    const started = Date.now();
-    const response = await bootstrap(daemon);
-    expect(Date.now() - started).toBeGreaterThanOrEqual(11_000);
-    expect(response.status).toBe(200);
-    expect(JSON.parse(response.body)).toMatchObject({ epoch: daemon.web.events.epoch });
-  }, 30_000);
-});
-
-describe("a daemon stuck past the deadline (deadlines capped at 1 s)", () => {
-  let daemon: Daemon;
-  beforeAll(async () => { daemon = await startDaemon(1_000); }, 20_000);
-  afterAll(() => stopDaemon(daemon));
-
-  it("answers 503 daemon_timeout, and a bootstrap too", async () => {
-    daemon.stall("snapshot", 2_500);
-    const response = await bootstrap(daemon);
-    expect(response.status).toBe(503);
-    expect(JSON.parse(response.body)).toEqual({ error: "daemon_timeout" });
-    await new Promise((resolve) => setTimeout(resolve, 2_000));
   }, 15_000);
 
-  it("a message timed out on still lands once the daemon catches up: its requestId finds it, a resend does not repeat it", async () => {
+  it("still serves a bootstrap (the snapshot RPC) once it catches up", async () => {
+    daemon.stall("snapshot", 1_200);
+    const started = Date.now();
+    const response = await bootstrap(daemon);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(1_100);
+    expect(response.status).toBe(200);
+    expect(JSON.parse(response.body)).toMatchObject({ epoch: daemon.web.events.epoch });
+  }, 15_000);
+
+  it("a message stuck past the deadline answers 503 daemon_timeout, still lands once the daemon catches up: its requestId finds it, a resend does not repeat it", async () => {
     const requestId = randomUUID();
     daemon.stall("message", 2_500);
     const sent = await daemon.child.post("/api/v1/messages", message(requestId));
@@ -130,7 +122,7 @@ describe("a daemon stuck past the deadline (deadlines capped at 1 s)", () => {
     const again = await daemon.child.post("/api/v1/messages", message(requestId));
     expect(again.status).toBe(202);
     expect(JSON.parse(again.body)).toMatchObject({ requestId, state: "queued" });
-    expect(daemon.handled).toEqual([requestId]);
+    expect(daemon.handled.filter((id) => id === requestId)).toEqual([requestId]);
     expect(daemon.web.snapshot().requests.filter((r) => r.requestId === requestId)).toHaveLength(1);
   }, 20_000);
 });
@@ -156,6 +148,9 @@ describe("RPC deadlines within one HTTP request", () => {
         return plain(input);
       } });
     try {
+      deadlines.length = 0;
+      expect((await service.get(`/api/v1/bootstrap?t=${WEB_TEST_TOKEN}`)).status).toBe(200);
+      expect(deadlines).toEqual([["snapshot", RPC_TIMEOUT_MS]]);
       deadlines.length = 0;
       expect((await service.send("POST", "/api/v1/messages", message(randomUUID()))).status).toBe(202);
       expect(deadlines).toEqual([["message", RPC_TIMEOUT_MS]]);

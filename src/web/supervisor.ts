@@ -42,8 +42,9 @@ export interface SupervisorRuntime {
   loadPerCpu?: () => number;
   /** How often a load-caused backoff looks for the load to have dropped. */
   loadCheckMs?: number;
-  /** Caps the web process's RPC deadlines, so a test can outlast one without waiting 20 s. */
-  rpcTimeoutMs?: number;
+  /** Test only: multiplies the web process's RPC deadlines (default 1). It scales rather
+   *  than caps, so a child that ignored the deadline http.ts hands it would still show. */
+  rpcDeadlineScale?: number;
 }
 
 /** First retry delay; doubles per consecutive failure up to MAX_BACKOFF_MS. */
@@ -514,7 +515,7 @@ export class WebSupervisor implements WebLifecycle {
       const { sessionsDir, sdkSessionsDir, owner, port, tomoHome, externalOrigin, workspaceDir, cronDbPath, todoLimits, agentName, locale, uploadsEnabled, fileUploadsEnabled } = this.options;
       send({ type: "init", options: { sessionsDir, sdkSessionsDir, owner, port, tomoHome, externalOrigin, workspaceDir, cronDbPath, todoLimits, agentName, locale, uploadsEnabled, fileUploadsEnabled,
         assetsDir: this.options.assetsDir ?? fileURLToPath(new URL("../../dist/web-assets/", import.meta.url)),
-        ...(this.runtime.rpcTimeoutMs !== undefined ? { rpcTimeoutMs: this.runtime.rpcTimeoutMs } : {}) } });
+        ...(this.runtime.rpcDeadlineScale !== undefined ? { rpcDeadlineScale: this.runtime.rpcDeadlineScale } : {}) } });
     });
   }
 }

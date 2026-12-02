@@ -230,7 +230,8 @@ describe("compactSession", () => {
     (existsSync(dirname(path)) ? readdirSync(dirname(path)) : [])
       .filter((f) => f.endsWith(".tmp"));
 
-  it("writes atomically via rename — no .compacting.tmp leftover on success", () => {
+  /** Five linked events written to `path`; events 1..3 are the compact range. */
+  const seedFiveEvents = (): any[] => {
     const events: any[] = [];
     let parent: string | null = null;
     for (let i = 0; i < 5; i++) {
@@ -243,6 +244,11 @@ describe("compactSession", () => {
     }
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, events.map((e) => JSON.stringify(e)).join("\n") + "\n");
+    return events;
+  };
+
+  it("writes atomically via rename — no .compacting.tmp leftover on success", () => {
+    const events = seedFiveEvents();
 
     const result = compactSession({
       sdkSessionId: sessionId,
@@ -267,17 +273,8 @@ describe("compactSession", () => {
   });
 
   it("takes the range by uuid (fromUuid/toUuid), ignoring indices, and refuses when an anchor is gone", () => {
-    const events: any[] = [];
-    let parent: string | null = null;
-    for (let i = 0; i < 5; i++) {
-      const ts = `2026-04-30T0${i}:00:00.000Z`;
-      const e = i % 2 === 0 ? mkUserEvent(parent, ts, `msg ${i}`) : mkAssistantEvent(parent, ts, `reply ${i}`);
-      events.push(e);
-      parent = e.uuid;
-    }
-    mkdirSync(dirname(path), { recursive: true });
-    const original = events.map((e) => JSON.stringify(e)).join("\n") + "\n";
-    writeFileSync(path, original);
+    const events = seedFiveEvents();
+    const original = readFileSync(path, "utf-8");
     const base = { sdkSessionId: sessionId, sdkSessionsDir, fromIdx: -1, toIdx: -1, summary: "by uuid", transcriptPath: archivePath };
 
     const missing = compactSession({ ...base, fromUuid: events[1].uuid, toUuid: "gone" });
@@ -299,19 +296,8 @@ describe("compactSession", () => {
     // Regression: `--summary "$(cat /tmp/x)"` after a reboot cleared /tmp
     // passed "" through, and the period was replaced by an empty block with
     // status ok.
-    const events: any[] = [];
-    let parent: string | null = null;
-    for (let i = 0; i < 5; i++) {
-      const ts = `2026-04-30T0${i}:00:00.000Z`;
-      const e = i % 2 === 0
-        ? mkUserEvent(parent, ts, `msg ${i}`)
-        : mkAssistantEvent(parent, ts, `reply ${i}`);
-      events.push(e);
-      parent = e.uuid;
-    }
-    mkdirSync(dirname(path), { recursive: true });
-    const original = events.map((e) => JSON.stringify(e)).join("\n") + "\n";
-    writeFileSync(path, original);
+    const events = seedFiveEvents();
+    const original = readFileSync(path, "utf-8");
 
     const result = compactSession({
       sdkSessionId: sessionId,
@@ -338,19 +324,8 @@ describe("compactSession", () => {
     ["the first range anchor is stale", (events) => ({ expectedFirstUuid: randomUUID(), expectedLastUuid: events[3].uuid })],
     ["the last range anchor is stale, and is the only anchor provided", () => ({ expectedLastUuid: randomUUID() })],
   ])("aborts cleanly when %s", (_label, anchors) => {
-    const events: any[] = [];
-    let parent: string | null = null;
-    for (let i = 0; i < 5; i++) {
-      const ts = `2026-04-30T0${i}:00:00.000Z`;
-      const e = i % 2 === 0
-        ? mkUserEvent(parent, ts, `msg ${i}`)
-        : mkAssistantEvent(parent, ts, `reply ${i}`);
-      events.push(e);
-      parent = e.uuid;
-    }
-    mkdirSync(dirname(path), { recursive: true });
-    const initialContent = events.map((e) => JSON.stringify(e)).join("\n") + "\n";
-    writeFileSync(path, initialContent);
+    const events = seedFiveEvents();
+    const initialContent = readFileSync(path, "utf-8");
 
     const result = compactSession({
       sdkSessionId: sessionId,
@@ -524,19 +499,7 @@ describe("compactSession", () => {
     // The simulation: we never complete the partial. After 8 retry passes
     // (~35ms wall), compactSession should abort cleanly: original file
     // intact, no .compacting.tmp leftover, success === false.
-    const events: any[] = [];
-    let parent: string | null = null;
-    for (let i = 0; i < 5; i++) {
-      const ts = `2026-04-30T0${i}:00:00.000Z`;
-      const e = i % 2 === 0
-        ? mkUserEvent(parent, ts, `msg ${i}`)
-        : mkAssistantEvent(parent, ts, `reply ${i}`);
-      events.push(e);
-      parent = e.uuid;
-    }
-    mkdirSync(dirname(path), { recursive: true });
-    const initialContent = events.map((e) => JSON.stringify(e)).join("\n") + "\n";
-    writeFileSync(path, initialContent);
+    seedFiveEvents();
     // Append a partial line that never completes — simulates SDK mid-write.
     const partial = '{"type":"assistant","uuid":"in-flight","par';
     appendFileSync(path, partial);
@@ -563,18 +526,7 @@ describe("compactSession", () => {
   });
 
   it("stages under a per-call temp name, so a parallel compact cannot clobber the rename", () => {
-    const events: any[] = [];
-    let parent: string | null = null;
-    for (let i = 0; i < 5; i++) {
-      const ts = `2026-04-30T0${i}:00:00.000Z`;
-      const e = i % 2 === 0
-        ? mkUserEvent(parent, ts, `msg ${i}`)
-        : mkAssistantEvent(parent, ts, `reply ${i}`);
-      events.push(e);
-      parent = e.uuid;
-    }
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, events.map((e) => JSON.stringify(e)).join("\n") + "\n");
+    seedFiveEvents();
 
     const sharedName = path + ".compacting.tmp";
     const result = compactSession({
@@ -600,23 +552,6 @@ describe("compactSession", () => {
     expect(out[1].isCompactSummary).toBe(true);
     if (existsSync(sharedName)) unlinkSync(sharedName);
   });
-
-  /** Five linked events written to `path`; events 1..3 are the compact range. */
-  const seedFiveEvents = (): any[] => {
-    const events: any[] = [];
-    let parent: string | null = null;
-    for (let i = 0; i < 5; i++) {
-      const ts = `2026-04-30T0${i}:00:00.000Z`;
-      const e = i % 2 === 0
-        ? mkUserEvent(parent, ts, `msg ${i}`)
-        : mkAssistantEvent(parent, ts, `reply ${i}`);
-      events.push(e);
-      parent = e.uuid;
-    }
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, events.map((e) => JSON.stringify(e)).join("\n") + "\n");
-    return events;
-  };
 
   const archiveLines = () =>
     (existsSync(archivePath) ? readFileSync(archivePath, "utf-8") : "")
@@ -766,24 +701,12 @@ describe("compactSession", () => {
     expect(post.parentUuid).toBe(summary.uuid);
   });
 
-  it("drains appends that land on the old inode after the final tail read", () => {
-    const e0 = mkUserEvent(null, "2026-04-30T00:00:00.000Z", "user 0");
-    const e1 = mkAssistantEvent(e0.uuid, "2026-04-30T00:01:00.000Z", "thinking");
-    const e2 = mkAssistantEvent(e1.uuid, "2026-04-30T00:02:00.000Z", "tool_use");
-    const e3 = mkUserEvent(e2.uuid, "2026-04-30T00:03:00.000Z", "tool_result");
-    const e4 = mkAssistantEvent(e3.uuid, "2026-04-30T00:04:00.000Z", "post-range");
-    const late = mkAssistantEvent(e2.uuid, "2026-04-30T00:05:00.000Z", "late tool_use");
-    const events = [e0, e1, e2, e3, e4];
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, events.map((e) => JSON.stringify(e)).join("\n") + "\n");
-
-    const result = compactSession({
-      sdkSessionId: sessionId,
-      sdkSessionsDir,
-      fromIdx: 1,
-      toIdx: 3,
-      summary: "removed tool chain",
-      transcriptPath: archivePath,
+  // An SDK append that lands on the OLD inode is drained into the new file,
+  // whether it was written before the rename (a fresh fd, after the final tail
+  // read) or after it (an fd the SDK opened before the rename and kept).
+  type DrainHooks = { beforeRenameForTest: () => void; afterRenameForTest?: () => void; cleanup?: () => void };
+  it.each<[string, string, (late: object) => DrainHooks]>([
+    ["appends that land on the old inode after the final tail read", "late tool_use", (late) => ({
       beforeRenameForTest: () => {
         const sdkFd = openSync(path, "a");
         try {
@@ -792,8 +715,45 @@ describe("compactSession", () => {
           closeSync(sdkFd);
         }
       },
+    })],
+    ["writes from an SDK fd that survives the compact rename", "late through old fd", (late) => {
+      let sdkFd: number | null = null;
+      return {
+        beforeRenameForTest: () => {
+          sdkFd = openSync(path, "a");
+        },
+        afterRenameForTest: () => {
+          expect(sdkFd).not.toBeNull();
+          writeSync(sdkFd as number, JSON.stringify(late) + "\n");
+          closeSync(sdkFd as number);
+          sdkFd = null;
+        },
+        cleanup: () => { if (sdkFd !== null) closeSync(sdkFd); },
+      };
+    }],
+  ])("drains %s", (_label, lateText, hooks) => {
+    const e0 = mkUserEvent(null, "2026-04-30T00:00:00.000Z", "user 0");
+    const e1 = mkAssistantEvent(e0.uuid, "2026-04-30T00:01:00.000Z", "thinking");
+    const e2 = mkAssistantEvent(e1.uuid, "2026-04-30T00:02:00.000Z", "tool_use");
+    const e3 = mkUserEvent(e2.uuid, "2026-04-30T00:03:00.000Z", "tool_result");
+    const e4 = mkAssistantEvent(e3.uuid, "2026-04-30T00:04:00.000Z", "post-range");
+    const late = mkAssistantEvent(e2.uuid, "2026-04-30T00:05:00.000Z", lateText);
+    const events = [e0, e1, e2, e3, e4];
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, events.map((e) => JSON.stringify(e)).join("\n") + "\n");
+
+    const { cleanup, ...renameHooks } = hooks(late);
+    const result = compactSession({
+      sdkSessionId: sessionId,
+      sdkSessionsDir,
+      fromIdx: 1,
+      toIdx: 3,
+      summary: "removed tool chain",
+      transcriptPath: archivePath,
+      ...renameHooks,
     });
 
+    cleanup?.();
     expect(result.success).toBe(true);
     expect(result.eventsAfter).toBe(4);
     const out = readFileSync(path, "utf-8").trim().split("\n").map((l) => JSON.parse(l));
@@ -803,47 +763,6 @@ describe("compactSession", () => {
     expect(drainedLate.uuid).toBe(late.uuid);
     // The late event pointed at a removed UUID, so the old-inode drain must
     // re-parent it exactly like the pre-rename late-splice loop does.
-    expect(drainedLate.parentUuid).toBe(summary.uuid);
-  });
-
-  it("drains writes from an SDK fd that survives the compact rename", () => {
-    const e0 = mkUserEvent(null, "2026-04-30T00:00:00.000Z", "user 0");
-    const e1 = mkAssistantEvent(e0.uuid, "2026-04-30T00:01:00.000Z", "thinking");
-    const e2 = mkAssistantEvent(e1.uuid, "2026-04-30T00:02:00.000Z", "tool_use");
-    const e3 = mkUserEvent(e2.uuid, "2026-04-30T00:03:00.000Z", "tool_result");
-    const e4 = mkAssistantEvent(e3.uuid, "2026-04-30T00:04:00.000Z", "post-range");
-    const late = mkAssistantEvent(e2.uuid, "2026-04-30T00:05:00.000Z", "late through old fd");
-    const events = [e0, e1, e2, e3, e4];
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, events.map((e) => JSON.stringify(e)).join("\n") + "\n");
-
-    let sdkFd: number | null = null;
-    const result = compactSession({
-      sdkSessionId: sessionId,
-      sdkSessionsDir,
-      fromIdx: 1,
-      toIdx: 3,
-      summary: "removed tool chain",
-      transcriptPath: archivePath,
-      beforeRenameForTest: () => {
-        sdkFd = openSync(path, "a");
-      },
-      afterRenameForTest: () => {
-        expect(sdkFd).not.toBeNull();
-        writeSync(sdkFd as number, JSON.stringify(late) + "\n");
-        closeSync(sdkFd as number);
-        sdkFd = null;
-      },
-    });
-
-    if (sdkFd !== null) closeSync(sdkFd);
-    expect(result.success).toBe(true);
-    expect(result.eventsAfter).toBe(4);
-    const out = readFileSync(path, "utf-8").trim().split("\n").map((l) => JSON.parse(l));
-    expect(out).toHaveLength(4);
-    const summary = out[1];
-    const drainedLate = out[3];
-    expect(drainedLate.uuid).toBe(late.uuid);
     expect(drainedLate.parentUuid).toBe(summary.uuid);
   });
 });

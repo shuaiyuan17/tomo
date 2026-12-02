@@ -375,24 +375,17 @@ function asideName(path: string): string {
  * tombstones (oldest consumed first, the order the old log keeps them in);
  * waiting and started messages their `recv` (+ `start`, `selfRestart`) lines.
  *
- * With `mark` (the rollback file) that is recorded in `meta` first: the
+ * With `mark` (the rollback file) that is recorded in `meta` once the file is in place: the
  * next start of this version then takes the file as the truth (the older
  * Tomo continued from it) and replaces the table with it (see importLegacy).
  * Nothing else in the database changes. Returns how many messages were still
  * waiting or started.
  */
 export function exportInboxToFile(db: TomoDb, out: string, opts: { mark?: boolean } = {}): number {
-  const read = () => ({
+  const rows = db.snapshot(() => ({
     done: db.all<Row>(`SELECT ${ROW_COLUMNS} FROM inbox WHERE status = 'done' ORDER BY done_at, seq`),
     live: db.all<Row>(`SELECT ${ROW_COLUMNS} FROM inbox WHERE status != 'done' ORDER BY received_at, seq`),
-  });
-  const rows = opts.mark
-    ? db.transaction(() => {
-      const r = read();
-      setMeta(db, INBOX_EXPORTED_KEY, new Date().toISOString());
-      return r;
-    })
-    : db.snapshot(read);
+  }));
   const lines: LogLine[] = rows.done.map((row) => ({ op: "seen", id: row.id, at: row.done_at ?? row.received_at }));
   let live = 0;
   for (const row of rows.live) {
@@ -404,13 +397,17 @@ export function exportInboxToFile(db: TomoDb, out: string, opts: { mark?: boolea
     if (rec.status === "started") lines.push({ op: "start", id: rec.id, at: startedAt ?? rec.receivedAt });
     if (rec.status === "started" && selfRestart) lines.push({ op: "selfRestart", id: rec.id, at: startedAt ?? rec.receivedAt, ...selfRestart });
   }
-  try {
-    writeFileAtomicSync(out, lines.map((l) => `${JSON.stringify(l)}\n`).join(""), { fsync: true });
-  } catch (err) {
-    if (opts.mark) {
-      try { deleteMeta(db, INBOX_EXPORTED_KEY); } catch { /* the next start without the file clears it */ }
+  // The file first, then the mark: a mark without its whole file would let
+  // some other file replace the table. A file without its mark (a crash in
+  // between) is merged forward like the first import, which loses nothing.
+  writeFileAtomicSync(out, lines.map((l) => `${JSON.stringify(l)}\n`).join(""), { fsync: true });
+  if (opts.mark) {
+    try {
+      setMeta(db, INBOX_EXPORTED_KEY, new Date().toISOString());
+    } catch (err) {
+      try { unlinkSync(out); } catch { /* left: merged forward at the next start */ }
+      throw err;
     }
-    throw err;
   }
   return live;
 }

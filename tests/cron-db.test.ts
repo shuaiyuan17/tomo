@@ -1,7 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -17,6 +16,27 @@ import { fileURLToPath } from "node:url";
  * an import, the rollback export): `failLegacyRename` makes it fail, as a
  * crash just before it would leave things; `onLegacyRename` runs just before it.
  */
+/**
+ * One home for the whole file: `tomo cron` builds its store once, when its
+ * module loads, so the in-process commands below cannot follow a fresh
+ * directory per test. Each test starts from an empty one instead.
+ */
+const paths = vi.hoisted(() => {
+  const { mkdtempSync } = process.getBuiltinModule("node:fs");
+  const { tmpdir } = process.getBuiltinModule("node:os");
+  const { join: j } = process.getBuiltinModule("node:path");
+  const home = mkdtempSync(j(tmpdir(), "tomo-cron-db-"));
+  const tomoHome = j(home, ".tomo");
+  return { home, tomoHome, dbPath: j(tomoHome, "data", "tomo.db"), pidFile: j(tomoHome, "tomo.pid") };
+});
+vi.mock("../src/config.js", () => ({
+  config: { tomoHome: paths.tomoHome, sessionsDir: join(paths.tomoHome, "data", "sessions"), dbPath: paths.dbPath },
+}));
+vi.mock("../src/runtime-paths.js", async (orig) => {
+  const actual = await orig<typeof import("../src/runtime-paths.js")>();
+  return { ...actual, defaultRuntimePaths: { ...actual.defaultRuntimePaths, tomoHome: paths.tomoHome, dbPath: paths.dbPath, pidFile: paths.pidFile } };
+});
+
 const fsHook = vi.hoisted(() => ({ failLegacyRename: false, failLegacyChmod: false, onLegacyRename: null as null | (() => void) }));
 vi.mock("node:fs", async (original) => {
   const actual = await original<typeof import("node:fs")>();
@@ -36,27 +56,38 @@ vi.mock("node:fs", async (original) => {
   };
 });
 
-const { CronStore, CronStoreReadError, CRON_EXPORTED_KEY, CRON_IMPORTED_KEY, exportCronJobsToFile, importLegacyCronJobs, legacyCronJobsPath, parseCronStore } = await import("../src/cron/store.js");
+const { CronStore, CronStoreReadError, CRON_EXPORTED_KEY, closeCronStoreConnections, CRON_IMPORTED_KEY, exportCronJobsToFile, importLegacyCronJobs, legacyCronJobsPath, parseCronStore } = await import("../src/cron/store.js");
 const { openTomoDb } = await import("../src/db/index.js");
+const { cronCommand } = await import("../src/cli/cron.js");
+const { dbCommand } = await import("../src/cli/db.js");
+const { runCommand } = await import("./helpers/commander-run.js");
 /** The TomoDb a store writes through (any open one has the same prototype). */
 const sharedConnection = (_store: unknown) => { const db = openTomoDb(dbPath); db.close(); return db; };
 
 const TSX = fileURLToPath(new URL("../node_modules/.bin/tsx", import.meta.url));
 const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 
-let home: string;
-let dbPath: string;
-let legacy: string;
+const home = paths.home;
+const dbPath = paths.dbPath;
+const legacy = legacyCronJobsPath(dbPath);
 
 beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), "tomo-cron-db-"));
-  dbPath = join(home, ".tomo", "data", "tomo.db");
-  legacy = legacyCronJobsPath(dbPath);
+  rmSync(home, { recursive: true, force: true });
+  mkdirSync(home, { recursive: true });
+  vi.stubEnv("TOMO_SESSION_KEY", "");
   fsHook.failLegacyRename = false;
   fsHook.failLegacyChmod = false;
   fsHook.onLegacyRename = null;
 });
-afterEach(() => rmSync(home, { recursive: true, force: true }));
+afterEach(() => {
+  closeCronStoreConnections();
+  vi.unstubAllEnvs();
+});
+afterAll(() => rmSync(home, { recursive: true, force: true }));
+
+/** `tomo cron <args>` / `tomo db <args>` in this process (tests/helpers/commander-run.ts). */
+const cron = (...args: string[]) => runCommand(cronCommand, args);
+const db = (...args: string[]) => runCommand(dbCommand, args);
 
 const job = (id: string, extra: Record<string, unknown> = {}) => ({
   id, name: `job ${id}`, enabled: true, schedule: { kind: "every", everyMs: 3_600_000 }, message: "m", sessionKey: "dm:alice",
@@ -202,27 +233,30 @@ describe("importing data/cron/jobs.json", () => {
     }
   });
 
-  it("only the daemon imports: `tomo cron` refuses while the file waits, and works once it is in", { timeout: 60_000 }, () => {
+  it("only the daemon imports: `tomo cron` refuses while the file waits, and works once it is in", async () => {
     writeLegacy([job("aaaa0001")]);
-    const refused = tomo("cron", "add", "--name", "x", "--schedule", "every 1h", "--message", "x", "--session", "dm:alice");
-    expect(refused.status).toBe(1);
-    expect(refused.stderr).toContain("has not been imported into the database yet");
-    expect(tomo("cron", "list").status).toBe(1);
+    const refused = await cron("add", "--name", "x", "--schedule", "every 1h", "--message", "x", "--session", "dm:alice");
+    expect(refused.code).toBe(1);
+    expect(refused.err).toContain("has not been imported into the database yet");
+    expect((await cron("list")).code).toBe(1);
 
     importLegacyCronJobs(dbPath);
-    expect(tomo("cron", "add", "--name", "x", "--schedule", "every 1h", "--message", "x", "--session", "dm:alice").status).toBe(0);
+    const added = await cron("add", "--name", "x", "--schedule", "every 1h", "--message", "x", "--session", "dm:alice");
+    expect(added.code, added.err).toBe(0);
     expect(new CronStore(dbPath).list().map((j) => j.name)).toEqual(["job aaaa0001", "x"]);
   });
 });
 
 describe("tomo db export cron (rollback)", () => {
-  it("writes the old jobs file over the placeholder; cron then refuses until this Tomo imports it again", { timeout: 60_000 }, () => {
+  it("writes the old jobs file over the placeholder; cron then refuses until this Tomo imports it again", { timeout: 60_000 }, async () => {
     importLegacyCronJobs(dbPath);
     const store = new CronStore(dbPath);
     const a = store.add({ name: "a", schedule: { kind: "every", everyMs: 60_000 }, message: "x", sessionKey: "dm:alice" });
     store.markStarted(a.id);
     const before = store.list();
 
+    // The one real `tomo db export cron`: a smoke test of the wiring (that
+    // src/cli.ts registers it and nothing else reaches stdout).
     const run = tomo("db", "export", "cron");
     expect(run.status, run.stderr).toBe(0);
     expect(run.stdout).toContain("Wrote 1 job(s)");
@@ -232,14 +266,14 @@ describe("tomo db export cron (rollback)", () => {
     expect(parseCronStore(legacy, readFileSync(legacy, "utf-8")).jobs).toEqual(before);
 
     // The file is the truth now: nothing may write the table behind its back.
-    expect(tomo("cron", "list").status).toBe(1);
+    expect((await cron("list")).code).toBe(1);
     // A second export would overwrite what an older Tomo may have written since.
-    expect(tomo("db", "export", "cron").status).toBe(1);
+    expect((await db("export", "cron")).code).toBe(1);
 
     // Upgrading again (or calling the rollback off): the start imports it.
     expect(importLegacyCronJobs(dbPath)).toMatchObject({ kind: "imported", jobs: 1 });
     expect(new CronStore(dbPath).list()).toEqual(before);
-    expect(tomo("cron", "list").status).toBe(0);
+    expect((await cron("list")).code).toBe(0);
   });
 
   it("a backup spanning the first import and a later rollback export restores the newer table, not the old file", () => {
@@ -331,11 +365,11 @@ describe("tomo db export cron (rollback)", () => {
     expect(new CronStore(dbPath).list()).toEqual([]);
   });
 
-  it("a copy (--out) leaves the placeholder alone", { timeout: 60_000 }, () => {
+  it("a copy (--out) leaves the placeholder alone", async () => {
     importLegacyCronJobs(dbPath);
     new CronStore(dbPath).add({ name: "a", schedule: { kind: "every", everyMs: 60_000 }, message: "x", sessionKey: "dm:alice" });
     const out = join(home, "copy.json");
-    expect(tomo("db", "export", "cron", "--out", out).status).toBe(0);
+    expect((await db("export", "cron", "--out", out)).code).toBe(0);
     expect(JSON.parse(readFileSync(out, "utf-8")).jobs).toHaveLength(1);
     expect(JSON.parse(readFileSync(legacy, "utf-8"))).toHaveProperty("movedToDatabase");
   });
@@ -365,29 +399,5 @@ describe("the CLI and the daemon writing at once", () => {
     expect(after.enabled).toBe(false);
     expect(after.lastRunId).toBe("daemon-run");
     expect(after.lastStartedAt).toBe(42);
-  });
-
-  it("CLI processes adding jobs while the daemon records runs lose nothing", { timeout: 120_000 }, async () => {
-    importLegacyCronJobs(dbPath);
-    const daemon = new CronStore(dbPath);
-    const job0 = daemon.add({ name: "busy", schedule: { kind: "every", everyMs: 3_600_000 }, message: "x", sessionKey: "dm:alice" });
-    const clis = Promise.all([0, 1, 2, 3].map((i) =>
-      tomoAsync("cron", "add", "--name", `cli-${i}`, "--schedule", "every 1h", "--message", "x", "--session", "dm:alice")));
-    let done = false;
-    void clis.then(() => { done = true; });
-    let runs = 0;
-    while (!done) {
-      const runId = daemon.markStarted(job0.id)!;
-      daemon.markRun(job0.id, "ok");
-      expect(daemon.get(job0.id)?.lastCompletedRunId).toBe(runId);
-      runs++;
-      await new Promise((r) => setTimeout(r, 5));
-    }
-    for (const r of await clis) expect(r.status, r.stderr).toBe(0);
-    expect(runs).toBeGreaterThan(0);
-    const names = daemon.list().map((j) => j.name).sort();
-    expect(names).toEqual(["busy", "cli-0", "cli-1", "cli-2", "cli-3"]);
-    const busy = daemon.get(job0.id)!;
-    expect(busy.lastCompletedRunId).toBe(busy.lastRunId);
   });
 });

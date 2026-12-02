@@ -153,7 +153,8 @@ describe("cloud tasks: a run", () => {
     h.service.start();
     const r = h.service.spawn("dm:owner", { title: "Read a README", brief: "Read the README of a public repo.", backend: "managed" });
     expect(r.ok).toBe(true);
-    await vi.waitFor(() => expect(h.store.get("s1")?.status).toBe("finished"), { timeout: 3_000 });
+    // "finished" lands before the report's delivery is recorded; wait for both.
+    await vi.waitFor(() => expect(h.store.get("s1")).toMatchObject({ status: "finished", reportDelivered: true }), { timeout: 3_000 });
     const done = h.store.get("s1")!;
     expect(done).toMatchObject({ report: "The README says hello.", reportDelivered: true, startDelivered: true });
     expect(done.doneSteps ?? []).toEqual([]);

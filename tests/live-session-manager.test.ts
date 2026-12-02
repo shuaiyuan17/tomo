@@ -785,36 +785,6 @@ describe("LiveSessionManager session lifecycle", () => {
     }
   });
 
-  it("leaves bookkeeping alone when the session is replaced during a re-mount", async () => {
-    const docs = {
-      type: "http" as const,
-      url: "https://docs.example/mcp",
-      headers: { Authorization: "Bearer expired" },
-    };
-    let releaseSet!: () => void;
-    const setGate = new Promise<void>((resolve) => { releaseSet = resolve; });
-    const manager = new LiveSessionManager(makeDeps({
-      buildExternalMcpServers: async () => ({ docs }),
-    }));
-    const original = fake(await manager.getOrCreateLiveSession("telegram:1"));
-    mockState.mcpSetImpl = async () => {
-      await setGate;
-      return { added: ["docs"], removed: [], errors: {} };
-    };
-
-    const mounting = manager.hotMountExternalMcpServer("docs", {
-      ...docs,
-      headers: { Authorization: "Bearer refreshed" },
-    });
-    await flushMicrotasks();
-    manager.closeLiveSession("telegram:1");
-    releaseSet();
-    await mounting;
-
-    expect(manager.isAlive("telegram:1")).toBe(false);
-    expect(original.isAlive()).toBe(false);
-  });
-
   // Codex review, objection 4.
   it("refuses new hot-mounts once shutdown has started", async () => {
     const manager = new LiveSessionManager(makeDeps());

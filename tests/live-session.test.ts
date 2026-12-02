@@ -1034,10 +1034,11 @@ describe("LiveSession subagent events", () => {
 // Delivery is decided by SDK content-block TYPE, never by inspecting text.
 // `text` blocks always ship, even when their text happens to look like
 // thinking (`Thinking:`) or like tool debris (`count`). A `thinking` block with the
-// flag OFF is judged by its length, still never by its prose: empty is the
-// signature-only residue of `display: "omitted"` and is dropped; non-empty
-// under `omitted` has only ever been a misplaced message, so it is kept as
-// one, unmarked. With the flag ON, thinking is kept and marked.
+// flag OFF is dropped whatever its length, still never judged by its prose:
+// empty is the signature-only residue of `display: "omitted"`, and non-empty
+// under `omitted` is a summary of what the model wrote, not its words, so
+// shipping it would put words in the model's mouth. With the flag ON,
+// thinking is kept and marked.
 // ---------------------------------------------------------------------------
 
 describe("LiveSession thinking blocks", () => {
@@ -1066,9 +1067,8 @@ describe("LiveSession thinking blocks", () => {
     });
     harness.pushEvent(resultEvent());
 
-    // It was DELIVERED as a message, so it must also be in the turn response
-    // the transcript and the silence checks read — otherwise recall would not
-    // hold a message the owner is looking at.
+    // Never delivered, so it must not be in the turn response the transcript
+    // and the silence checks read either: only the text block is.
     await expect(p).resolves.toBe("Sure — here's X.");
   });
 

@@ -103,6 +103,8 @@ type Status = "idle" | "running" | "rescheduling" | "terminated" | undefined;
 /** What one runTurn has learned about the session so far. */
 class SessionView {
   seen = new Set<string>();
+  /** The id of the newest event folded in (in history order). */
+  lastId: string | undefined;
   answered = new Set<string>();
   pending = new Map<string, { id: string; name: string; input: unknown }>();
   confirmations = new Map<string, string>();
@@ -114,8 +116,24 @@ class SessionView {
   sent = false;
   /** Sent, and no idle since: only an idle that comes after our message can end the turn. */
   awaitingIdle = false;
-  /** Our message's echo has been seen. */
+  /** Our message's echo has been seen (queued or processed). */
   echoed = false;
+  /** Our message was taken up (its echo came back processed, or the session ran after it): what follows belongs to this turn. */
+  processed = false;
+
+  /**
+   * Before a pass through the history: the order-dependent state is derived
+   * again from the history, start to end, so the view ends where it ends
+   * (an event seen earlier is re-applied in its place, never on top).
+   */
+  resetOrdered(): void {
+    this.status = undefined;
+    this.stop = undefined;
+    this.processed = this.sent && this.sentIds.size === 0;
+    this.echoed = this.processed;
+    this.awaitingIdle = this.sent;
+    this.resuming = false;
+  }
   /** A budget raise was just made: the stale budget_reached idle does not count until the session runs again. */
   resuming = false;
   texts: string[] = [];
@@ -215,7 +233,7 @@ export class ManagedBackend implements TaskBackend {
   private reconcileSend(record: BackendRecord, history: readonly ManagedEvent[]): void {
     const pending = this.deps.getRecord(record.id)?.remote?.pendingSend;
     if (!pending) return;
-    const arrived = history.some((ev) => ev.type === "user.message" && promptHash(textOf(ev.content)) === pending.hash);
+    const arrived = findSent(history, pending) !== undefined;
     this.deps.updateRemote(record.id, (r) => {
       if (arrived) {
         if (pending.start) r.startSent = true;
@@ -283,6 +301,7 @@ export class ManagedBackend implements TaskBackend {
     let first = true;
     for (;;) {
       // (Re)connect: stream first, then history, de-duplicated by id.
+      const seenBefore = view.seen.size;
       let iterator: AsyncIterator<ManagedEvent>;
       try {
         ctl.stream?.close();
@@ -291,6 +310,7 @@ export class ManagedBackend implements TaskBackend {
         iterator = stream[Symbol.asyncIterator]();
         const history = await api.listEvents(sessionId);
         if (first) this.reconcileSend(record, history);
+        view.resetOrdered();
         for (const ev of history) this.see(record, view, ev, false);
         if (first && view.status === undefined) {
           // A session with no status event yet (just created): ask it.
@@ -305,7 +325,6 @@ export class ManagedBackend implements TaskBackend {
         continue;
       }
       // Drive the session from what is known, then wait for the next event.
-      const seenBefore = view.seen.size;
       let ended = false;
       for (;;) {
         const done = await this.step(api, sessionId, record, turn, ctl, view, tools, raised);
@@ -335,16 +354,6 @@ export class ManagedBackend implements TaskBackend {
     const remote = current.remote ?? { budgetCents: 0 };
     if (remote.sessionId && !remote.deleted) return remote.sessionId;
     if (!(remote.budgetCents > 0)) throw new ManagedUnavailableError("the task has no budget");
-    // A session created for this task whose id never got written (the
-    // process died right after the create): adopted, not created twice.
-    if (!remote.deleted) {
-      const orphan = (await api.listSessions(50)).find((s) => s.metadata?.tomoTask === current.id && s.status !== "terminated" && !s.archived_at);
-      if (orphan) {
-        this.deps.updateRemote(record.id, (r) => { r.sessionId = orphan.id; r.model = this.modelFor(current); });
-        log.warn({ id: record.id, sessionId: orphan.id }, "Managed task: adopted a remote session whose id was never recorded");
-        return orphan.id;
-      }
-    }
     const agent = await this.deps.provisioner.ensure(api, this.deps.agentSpec());
     const model = this.modelFor(current);
     const effort = current.effort && ["low", "medium", "high", "xhigh", "max"].includes(current.effort) ? current.effort as "low" | "medium" | "high" | "xhigh" | "max" : undefined;
@@ -353,7 +362,8 @@ export class ManagedBackend implements TaskBackend {
       environment_id: agent.environmentId,
       title: `${current.id}: ${current.title}`.slice(0, 200),
       budget: { type: "limit", max_list_cost: { amount: String(remote.budgetCents), currency: "USD" } },
-      metadata: { tomoTask: current.id },
+      // Which install and task it belongs to (one API key can serve several), for finding it from the Console.
+      metadata: { tomoTask: current.id, tomoInstall: this.deps.provisioner.installId() },
     });
     this.deps.updateRemote(record.id, (r) => {
       r.sessionId = session.id;
@@ -370,13 +380,48 @@ export class ManagedBackend implements TaskBackend {
   /** Fold one event into the view. `live`: it came on the stream (counted as work now). */
   private see(record: BackendRecord, view: SessionView, ev: ManagedEvent, live: boolean): void {
     const id = (ev as { id?: string }).id;
-    // Our message's echo (first sighting, processed or not): what follows it
-    // on the stream happened after the send, what came before did not.
-    if (ev.type === "user.message" && view.sentIds.has(ev.id)) view.echoed = true;
-    if (id) {
-      if (view.seen.has(id)) return;
-      view.seen.add(id);
+    const fresh = !id || !view.seen.has(id);
+    if (id) { view.seen.add(id); view.lastId = id; }
+    // Order-dependent state: applied every time, in order (resetOrdered).
+    switch (ev.type) {
+      case "user.message":
+        // A queued message is echoed twice under one id: first unprocessed,
+        // then processed. Only once it is taken up does what follows belong
+        // to this turn (an idle in between is the earlier work's).
+        if (view.sentIds.has(ev.id)) {
+          view.echoed = true;
+          if (ev.processed_at) view.processed = true;
+        }
+        return;
+      case "session.status_running":
+        view.status = "running";
+        view.resuming = false;
+        // The session starting to run after our message was queued: it took it up.
+        if (view.echoed) view.processed = true;
+        return;
+      case "session.status_rescheduled":
+        view.status = "rescheduling";
+        return;
+      case "session.status_idle":
+        view.status = "idle";
+        view.stop = ev.stop_reason.type;
+        if (!view.sent || view.processed) view.awaitingIdle = false;
+        view.resuming = false;
+        return;
+      case "session.updated":
+        // A budget raise resumes paused work by itself: until the session
+        // runs (or idles) again, the budget_reached idle before it is stale.
+        if ("budget" in ev && ev.budget) view.resuming = true;
+        return;
+      case "session.status_terminated":
+      case "session.deleted":
+        view.status = "terminated";
+        view.terminated = true;
+        return;
+      default:
+        break;
     }
+    if (!fresh) return;
     switch (ev.type) {
       case "agent.custom_tool_use":
         if (!view.answered.has(ev.id)) view.pending.set(ev.id, { id: ev.id, name: ev.name, input: ev.input });
@@ -396,34 +441,16 @@ export class ManagedBackend implements TaskBackend {
         view.confirmations.delete(ev.tool_use_id);
         break;
       case "agent.message":
-        if (view.sent) for (const block of ev.content) if (block.type === "text") view.texts.push(block.text);
+        if (view.processed) for (const block of ev.content) if (block.type === "text") view.texts.push(block.text);
         break;
       case "agent.thread_context_compacted":
         if (live) this.deps.onCompacted?.(record);
         break;
-      case "session.status_running":
-        view.status = "running";
-        view.resuming = false;
-        break;
-      case "session.status_rescheduled":
-        view.status = "rescheduling";
-        break;
-      case "session.status_idle":
-        view.status = "idle";
-        view.stop = ev.stop_reason.type;
-        if (!view.sent || view.echoed) view.awaitingIdle = false;
-        view.resuming = false;
-        break;
-      case "session.status_terminated":
-      case "session.deleted":
-        view.status = "terminated";
-        view.terminated = true;
-        break;
       case "session.error":
-        if (view.sent) view.error = errorText(ev.error);
+        if (view.processed) view.error = errorText(ev.error);
         break;
       case "span.model_request_end":
-        if (view.sent && ev.model_usage) {
+        if (view.processed && ev.model_usage) {
           view.usage.input += ev.model_usage.input_tokens ?? 0;
           view.usage.output += ev.model_usage.output_tokens ?? 0;
           view.usage.cacheRead += ev.model_usage.cache_read_input_tokens ?? 0;
@@ -480,7 +507,10 @@ export class ManagedBackend implements TaskBackend {
         return "budget";
       }
       if (turn.resumeOnly) return view.stop === "retries_exhausted" ? "failed" : "done";
-      await this.send(api, sessionId, record, turn, view);
+      await this.send(api, sessionId, record, turn, view, view.lastId);
+      // A stop that came in while the message was on its way: the interrupt
+      // may have landed first, so it goes again, after the message.
+      if (ctl.stopRequested) await api.sendEvents(sessionId, [{ type: "user.interrupt" }]).catch(() => undefined);
       return undefined;
     }
     if (view.awaitingIdle || !settled) return undefined;
@@ -490,18 +520,37 @@ export class ManagedBackend implements TaskBackend {
     return "failed";
   }
 
-  private async send(api: ManagedApi, sessionId: string, record: BackendRecord, turn: BackendTurn, view: SessionView): Promise<void> {
+  private async send(api: ManagedApi, sessionId: string, record: BackendRecord, turn: BackendTurn, view: SessionView, lastEventId: string | undefined): Promise<void> {
     // Written before the send: a send that lands while its response is lost
-    // (or the process dies) is found in the history later (prepare).
-    this.deps.updateRemote(record.id, (r) => {
-      r.pendingSend = { hash: promptHash(turn.prompt), ...(turn.start ? { start: true } : {}), ...(turn.throughSeq !== undefined ? { throughSeq: turn.throughSeq } : {}) };
-    });
-    const response = await api.sendEvents(sessionId, [{ type: "user.message", content: [{ type: "text", text: turn.prompt }] }]);
-    for (const ev of response.data ?? []) if (ev.id) view.sentIds.add(ev.id);
-    // No id to match the echo by: any idle from here on counts.
-    if (view.sentIds.size === 0) view.echoed = true;
+    // (or the process dies) is found in the history later, after the event
+    // that was last when it went out (prepare).
+    const pending = {
+      hash: promptHash(turn.prompt),
+      ...(lastEventId ? { afterEventId: lastEventId } : {}),
+      ...(turn.start ? { start: true } : {}),
+      ...(turn.throughSeq !== undefined ? { throughSeq: turn.throughSeq } : {}),
+    };
+    this.deps.updateRemote(record.id, (r) => { r.pendingSend = pending; });
+    let ids: string[];
+    try {
+      // Never retried by the SDK: a retry after a lost response would send it twice.
+      const response = await api.sendEvents(sessionId, [{ type: "user.message", content: [{ type: "text", text: turn.prompt }] }], { noRetry: true });
+      ids = (response.data ?? []).map((ev) => ev.id).filter((id): id is string => !!id);
+    } catch (err) {
+      // Did it land? The history says; if not, the turn fails and is tried again.
+      const found = findSent(await api.listEvents(sessionId), pending);
+      if (!found) {
+        this.deps.updateRemote(record.id, (r) => { delete r.pendingSend; });
+        throw err;
+      }
+      ids = [found];
+    }
+    for (const id of ids) view.sentIds.add(id);
     view.sent = true;
     view.awaitingIdle = true;
+    // No id to match the echo by: any idle from here on counts.
+    view.processed = ids.length === 0;
+    view.echoed = view.processed;
     // What reached the session: never sent again after a restart.
     this.deps.updateRemote(record.id, (r) => {
       if (turn.start) r.startSent = true;
@@ -626,6 +675,15 @@ export class ManagedBackend implements TaskBackend {
 }
 
 type FinishReason = "done" | "budget" | "stopped" | "failed" | "refused" | "gone";
+
+/** The id of the message a pendingSend sent, if the history has it after the event that was last when it went out. */
+function findSent(history: readonly ManagedEvent[], pending: { hash: string; afterEventId?: string }): string | undefined {
+  const start = pending.afterEventId ? history.findIndex((ev) => (ev as { id?: string }).id === pending.afterEventId) + 1 : 0;
+  for (const ev of history.slice(start)) {
+    if (ev.type === "user.message" && promptHash(textOf(ev.content)) === pending.hash) return ev.id;
+  }
+  return undefined;
+}
 
 /** A short hash of a prompt, to find its message in a session's history. */
 function promptHash(text: string): string {

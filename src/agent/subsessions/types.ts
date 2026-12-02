@@ -435,7 +435,7 @@ export interface ManagedRemoteState {
    * A message being sent, written before the send: if this process never
    * learns whether it landed, the session's history says (by `hash`).
    */
-  pendingSend?: { hash: string; start?: boolean; throughSeq?: number };
+  pendingSend?: { hash: string; afterEventId?: string; start?: boolean; throughSeq?: number };
   /**
    * Custom tool calls this process has run whose result the API has not yet
    * acknowledged, by event id: sent again, never run again.

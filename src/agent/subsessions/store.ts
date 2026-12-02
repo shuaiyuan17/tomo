@@ -886,6 +886,7 @@ function parseRemote(value: unknown): { remote?: ManagedRemoteState } {
       ...(v.pendingSend && typeof v.pendingSend === "object" && typeof (v.pendingSend as { hash?: unknown }).hash === "string"
         ? { pendingSend: {
           hash: (v.pendingSend as { hash: string }).hash,
+          ...(typeof (v.pendingSend as { afterEventId?: unknown }).afterEventId === "string" ? { afterEventId: (v.pendingSend as { afterEventId: string }).afterEventId } : {}),
           ...((v.pendingSend as { start?: unknown }).start === true ? { start: true } : {}),
           ...(typeof (v.pendingSend as { throughSeq?: unknown }).throughSeq === "number" ? { throughSeq: Math.max(0, Math.floor((v.pendingSend as { throughSeq: number }).throughSeq)) } : {}),
         } }

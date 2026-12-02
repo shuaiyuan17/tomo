@@ -166,7 +166,8 @@ export class FakeManagedApi implements ManagedApi {
       if (cap <= s.spentCents) throw Object.assign(new Error("budget.max_list_cost must be greater than the session's consumed list cost"), { status: 400 });
       s.budgetCents = cap;
     }
-    await this.script(this, s, { type: "session.updated", id: this.nextId() } as unknown as ManagedEvent);
+    const updated = this.emit(id, { type: "session.updated", ...(params.budget !== undefined ? { budget: params.budget } : {}) });
+    await this.script(this, s, updated);
     return this.view(s);
   }
 
@@ -182,7 +183,14 @@ export class FakeManagedApi implements ManagedApi {
     return [...this.sessions.values()].filter((s) => !s.deleted).map((s) => this.view(s));
   }
 
-  async sendEvents(sessionId: string, events: ManagedSendEvent[]) {
+  /** Lose the response of the next send of this type (the event still lands). */
+  loseResponse?: string;
+  /** Hold the next send of this type until released. */
+  sendGate?: { type: string; until: Promise<void> };
+
+  async sendEvents(sessionId: string, events: ManagedSendEvent[], _opts?: { noRetry?: boolean }) {
+    const gate = this.sendGate;
+    if (gate && events.some((e) => e.type === gate.type)) { this.sendGate = undefined; await gate.until; }
     const s = this.sessions.get(sessionId);
     if (!s || s.deleted) throw Object.assign(new Error("not found"), { status: 404 });
     const data: ManagedEvent[] = [];
@@ -195,6 +203,10 @@ export class FakeManagedApi implements ManagedApi {
     for (const ev of data) {
       // Queued messages are marked processed once the agent takes them (the script decides when).
       setTimeout(() => { void this.script(this, s, ev); }, 0);
+    }
+    if (this.loseResponse && events.some((e) => e.type === this.loseResponse)) {
+      this.loseResponse = undefined;
+      throw new Error("socket hang up");
     }
     return { data } as never;
   }

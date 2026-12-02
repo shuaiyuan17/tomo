@@ -45,7 +45,8 @@ export interface ManagedApi {
   deleteSession(id: string): Promise<void>;
   /** Sessions this API key can see, newest first, at most `limit`. */
   listSessions(limit: number): Promise<ManagedSession[]>;
-  sendEvents(sessionId: string, events: ManagedSendEvent[]): Promise<BetaManagedAgentsSendSessionEvents>;
+  /** `noRetry`: never retried by the SDK (a message must not land twice). */
+  sendEvents(sessionId: string, events: ManagedSendEvent[], opts?: { noRetry?: boolean }): Promise<BetaManagedAgentsSendSessionEvents>;
   /** Open the live stream. Resolves once the connection is up (events after this point are delivered). */
   openStream(sessionId: string): Promise<ManagedStream>;
   /** The full event history, oldest first. */
@@ -86,7 +87,8 @@ export function createSdkManagedApi(opts: { apiKey: string; baseURL?: string }):
       const env = await beta.environments.create(params);
       return { id: env.id };
     },
-    createSession: (params) => beta.sessions.create(params),
+    // Never retried: a retry after a lost response would create a second session.
+    createSession: (params) => beta.sessions.create(params, { maxRetries: 0 }),
     retrieveSession: (id) => beta.sessions.retrieve(id),
     updateSession: (id, params) => beta.sessions.update(id, params),
     deleteSession: async (id) => { await beta.sessions.delete(id); },
@@ -98,7 +100,7 @@ export function createSdkManagedApi(opts: { apiKey: string; baseURL?: string }):
       }
       return out;
     },
-    sendEvents: (sessionId, events) => beta.sessions.events.send(sessionId, { events }),
+    sendEvents: (sessionId, events, opts) => beta.sessions.events.send(sessionId, { events }, opts?.noRetry ? { maxRetries: 0 } : undefined),
     openStream: async (sessionId) => {
       const stream = await beta.sessions.events.stream(sessionId);
       return {

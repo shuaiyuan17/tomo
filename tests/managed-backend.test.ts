@@ -98,7 +98,7 @@ describe("ManagedBackend: one turn", () => {
     expect(h.api.calls.indexOf("list")).toBeLessThan(h.api.calls.indexOf("send:user.message"));
     const session = h.api.sessions.get(r.remote!.sessionId!)!;
     expect(session.budgetCents).toBe(500);
-    expect(session.metadata).toEqual({ tomoTask: "s1" });
+    expect(session.metadata).toMatchObject({ tomoTask: "s1" });
     expect((session.createParams as { agent: unknown }).agent).toMatchObject({ type: "agent_with_overrides", model: { id: "claude-opus-5-5" } });
     expect(userMessages(h.api)).toEqual(["<start>"]);
   });
@@ -538,10 +538,16 @@ describe("ManagedBackend: review follow-ups", () => {
     const s = api.addSession("sesn_c");
     api.record(s.id, { type: "user.message", content: [{ type: "text", text: "inputs 1-3" }] });
     const landed = record("s1", { sessionId: s.id, pendingSend: { hash: hash("inputs 1-3"), throughSeq: 3, start: true } });
+    // The same words were sent once before; the new send went out after the event marked, and never landed.
+    const marker = api.record(s.id, { type: "session.status_idle", stop_reason: { type: "end_turn" } });
+    const repeated = record("s3", { sessionId: s.id, pendingSend: { hash: hash("inputs 1-3"), afterEventId: marker.id, throughSeq: 7 } });
     const lost = record("s2", { sessionId: s.id, pendingSend: { hash: hash("never arrived"), throughSeq: 9 } });
-    const h = harness({ api, records: [landed, lost] });
+    const h = harness({ api, records: [landed, lost, repeated] });
     await h.backend.prepare(landed);
     await h.backend.prepare(lost);
+    await h.backend.prepare(repeated);
+    expect(h.records.get("s3")!.remote?.deliveredThrough).toBeUndefined();
+    expect(h.records.get("s3")!.remote?.pendingSend).toBeUndefined();
     expect(h.records.get("s1")!.remote).toMatchObject({ deliveredThrough: 3, startSent: true });
     expect(h.records.get("s1")!.remote?.pendingSend).toBeUndefined();
     expect(h.records.get("s2")!.remote?.deliveredThrough).toBeUndefined();
@@ -556,15 +562,13 @@ describe("ManagedBackend: review follow-ups", () => {
     expect(h.remoteWrites.some((w) => w.includes("pendingSend"))).toBe(true);
   });
 
-  it("adopts a session created for the task whose id was never recorded, instead of creating another", async () => {
-    const api = new FakeManagedApi();
-    api.addSession("sesn_orphan", { metadata: { tomoTask: "s1" } });
-    api.addSession("sesn_other", { metadata: { tomoTask: "s9" } });
-    const h = harness({ api });
-    api.script = (a, s, sent) => { if (sent.type === "user.message") replyTurn(a, s.id, sent, "ok"); };
+  it("tags each session with the task and this install (one key can serve several installs)", async () => {
+    const h = harness();
+    h.api.script = (a, s2, sent) => { if (sent.type === "user.message") replyTurn(a, s2.id, sent, "ok"); };
     await h.backend.runTurn(record(), { prompt: "x", bare: false });
-    expect(api.calls).not.toContain("createSession");
-    expect(h.records.get("s1")!.remote?.sessionId).toBe("sesn_orphan");
+    const session = h.api.sessions.get(h.records.get("s1")!.remote!.sessionId!)!;
+    expect(session.metadata.tomoTask).toBe("s1");
+    expect(session.metadata.tomoInstall).toMatch(/^[0-9a-f-]{36}$/);
   });
 
   it("a stop while the session is being created sends nothing", async () => {
@@ -602,5 +606,72 @@ describe("ManagedBackend: review follow-ups", () => {
     };
     await h.backend.runTurn(h.records.get("s1")!, { prompt: "x", bare: false });
     expect(h.usage[0]).toMatchObject({ deltaCents: 31, spentCents: 41 });
+  });
+});
+
+describe("ManagedBackend: review round 2", () => {
+  it("an idle between the queued echo and the processed echo is the earlier work's, not this turn's end", async () => {
+    const h = harness();
+    h.api.script = (api, sess, sent) => {
+      if (sent.type !== "user.message") return;
+      // Queued echo already went out (unprocessed); the earlier work idles; then ours is taken up.
+      api.emit(sess.id, { type: "session.status_idle", stop_reason: { type: "end_turn" } });
+      setTimeout(() => replyTurn(api, sess.id, sent, "mine"), 10);
+    };
+    const outcome = await h.backend.runTurn(record(), { prompt: "q", bare: false });
+    expect(outcome).toEqual({ ok: true, response: "mine" });
+  });
+
+  it("a send whose response is lost but which landed is found in the history and not sent again", async () => {
+    const h = harness();
+    h.api.loseResponse = "user.message";
+    h.api.script = (api, sess, sent) => { if (sent.type === "user.message") setTimeout(() => replyTurn(api, sess.id, sent, "got it"), 5); };
+    const outcome = await h.backend.runTurn(record(), { prompt: "only once", bare: false, throughSeq: 5 });
+    expect(outcome).toEqual({ ok: true, response: "got it" });
+    expect(userMessages(h.api)).toEqual(["only once"]);
+    expect(h.records.get("s1")!.remote).toMatchObject({ deliveredThrough: 5 });
+    expect(h.records.get("s1")!.remote?.pendingSend).toBeUndefined();
+  });
+
+  it("a stop that comes while the message is on its way interrupts again after it", async () => {
+    const h = harness();
+    let release!: () => void;
+    h.api.sendGate = { type: "user.message", until: new Promise((r) => { release = r; }) };
+    h.api.script = (api, sess, sent) => {
+      if (sent.type === "user.message") api.emit(sess.id, { type: "session.status_running" });
+      if (sent.type === "user.interrupt" && h.api.calls.filter((c) => c === "send:user.interrupt").length >= 2) {
+        api.emit(sess.id, { type: "session.status_idle", stop_reason: { type: "end_turn" } });
+      }
+    };
+    const r = record();
+    const turn = h.backend.runTurn(r, { prompt: "x", bare: false });
+    await vi.waitFor(() => expect(h.records.get("s1")!.remote?.pendingSend).toBeDefined());
+    const stopping = h.backend.stop(h.records.get("s1")!, 2_000);
+    await vi.waitFor(() => expect(h.api.calls).toContain("send:user.interrupt"));
+    release();
+    await expect(turn).resolves.toEqual({ ok: false, stopped: true });
+    await stopping;
+    const order = h.api.calls.filter((c) => c.startsWith("send:"));
+    expect(order).toEqual(["send:user.interrupt", "send:user.message", "send:user.interrupt"]);
+  });
+
+  it("reconnects that keep closing are not given up on while the history shows progress", async () => {
+    const h = harness();
+    let step = 0;
+    h.api.script = (api, sess, sent) => {
+      if (sent.type !== "user.message") return;
+      api.emit(sess.id, { type: "user.message", id: sent.id, content: [], processed_at: new Date().toISOString() });
+      api.emit(sess.id, { type: "session.status_running" });
+      // Every new stream closes at once, and each time the agent has moved on a bit (seen only in the history).
+      api.closeOnOpen = 99;
+      api.dropStreams(sess.id);
+      api.afterList = (sid) => {
+        step += 1;
+        if (step < 8) api.record(sid, { type: "agent.thinking" });
+        else { api.afterList = undefined; api.record(sid, { type: "agent.message", content: [{ type: "text", text: "made it" }] }); api.record(sid, { type: "session.status_idle", stop_reason: { type: "end_turn" } }); }
+      };
+    };
+    const outcome = await h.backend.runTurn(record(), { prompt: "x", bare: false });
+    expect(outcome).toEqual({ ok: true, response: "made it" });
   });
 });

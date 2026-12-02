@@ -5,7 +5,7 @@
  * its own model through `agent_with_overrides`. Their ids live in a small
  * JSON file next to the task table.
  */
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { BetaManagedAgentsCustomToolParams } from "@anthropic-ai/sdk/resources/beta/agents/agents";
@@ -14,6 +14,8 @@ import { log } from "../../logger.js";
 import type { ManagedApi } from "./api.js";
 
 export interface ManagedProvisionState {
+  /** This install's random id, put on every session it creates (metadata.tomoInstall). */
+  installId?: string;
   agentId?: string;
   agentVersion?: number;
   /** Hash of what the agent was last created or updated with. */
@@ -75,6 +77,7 @@ export class ManagedProvisioner {
         ...(typeof raw.agentVersion === "number" ? { agentVersion: raw.agentVersion } : {}),
         ...(typeof raw.agentHash === "string" ? { agentHash: raw.agentHash } : {}),
         ...(typeof raw.environmentId === "string" ? { environmentId: raw.environmentId } : {}),
+        ...(typeof raw.installId === "string" ? { installId: raw.installId } : {}),
       };
     } catch (err) {
       // Unreadable: start over. The worst case is one more agent and environment in the Console.
@@ -86,6 +89,15 @@ export class ManagedProvisioner {
   private write(state: ManagedProvisionState): void {
     mkdirSync(dirname(this.path), { recursive: true });
     writeJsonAtomicSync(this.path, state);
+  }
+
+  /** This install's id (made and saved on first use). */
+  installId(): string {
+    const state = this.read();
+    if (state.installId) return state.installId;
+    state.installId = randomUUID();
+    this.write(state);
+    return state.installId;
   }
 
   /** The agent and environment, created or brought up to date. One at a time: concurrent starts share it. */

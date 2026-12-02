@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ChildProcess } from "node:child_process";
@@ -101,6 +101,15 @@ async function advance(ms: number): Promise<void> {
   await vi.advanceTimersByTimeAsync(1);
 }
 const texts = () => diagnostic.map(([text]) => text);
+/** The first `failures` children exit (code 1) at once, before any "ready", as a child that crashes on start does; later ones serve. */
+function failFirst(failures: number): (child: FakeChild) => void {
+  return (child) => {
+    // Called before the fork is recorded: `children` holds the earlier ones.
+    if (children.length >= failures) return;
+    child.readyAfterMs = null;
+    setTimeout(() => { child.exitCode = 1; child.connected = false; child.emit("exit", 1, null); }, 0);
+  };
+}
 
 it("leaves a slow but alive child running: pongs that come seconds late are not a kill", async () => {
   configure = (child) => { child.pongDelayMs = 8_000; };
@@ -387,4 +396,54 @@ it("any message from the child counts as an answer, not only a pong", async () =
   child.emit("message", { type: "rpc", id: 1, input: {} });
   await advance(5 * BEAT);
   expect(child.killed).toEqual([]);
+});
+
+it("never gives up: keeps retrying with capped backoff past the old three-failure limit", async () => {
+  configure = failFirst(6);
+  const started = make({ baseBackoffMs: 20, maxBackoffMs: 80 }).start();
+  await advance(0);
+  await started;
+  await advance(1_000);
+  expect(children).toHaveLength(7);
+  expect(supervisor.status()).toMatchObject({ state: "running", port: 9465 });
+  // The delay doubles per failure and stays at the cap.
+  expect(texts().flatMap((text) => /retrying in (\w+) \(capped/.exec(text)?.[1] ?? [])).toEqual(["20ms", "40ms", "80ms", "80ms", "80ms", "80ms"]);
+  // Exactly one error-level line, when quick restarts stopped working.
+  const errors = diagnostic.filter(([, level]) => level === "error").map(([text]) => text);
+  expect(errors).toHaveLength(1);
+  expect(errors[0]).toMatch(/Web UI down after 3 consecutive failed start\(s\); retrying in/);
+  expect(texts()).toContain("Web UI recovered after 6 consecutive failed start(s).");
+  const status = JSON.parse(readFileSync(join(root, "web-status.json"), "utf8")) as { state: string; daemonPid: number };
+  expect(status).toMatchObject({ state: "running", daemonPid: process.pid });
+});
+
+it("forgets consecutive failures only after the child has stayed healthy", async () => {
+  configure = failFirst(2);
+  const started = make({ baseBackoffMs: 20, maxBackoffMs: 80, healthyResetMs: 500 }).start();
+  await advance(0);
+  await started;
+  // Running about 60 ms in (backoffs of 20 and 40 ms), healthy from about 560 ms.
+  await advance(100);
+  expect(supervisor.status()).toMatchObject({ state: "running", restarts: 2 });
+  await advance(400);
+  expect(supervisor.status().restarts).toBe(2);
+  await advance(100);
+  expect(supervisor.status().restarts).toBe(0);
+  expect(children).toHaveLength(3);
+});
+
+it("a start() during backoff cancels the pending restart instead of racing it", async () => {
+  configure = failFirst(1);
+  const started = make({ baseBackoffMs: 500, maxBackoffMs: 500 }).start();
+  await advance(0);
+  await started;
+  expect(supervisor.status().state).toBe("backoff");
+  const again = supervisor.start();
+  await advance(0);
+  await again;
+  expect(supervisor.status().state).toBe("running");
+  // Past the moment the cancelled restart would have fired (500 ms after the failure).
+  await advance(700);
+  expect(children).toHaveLength(2);
+  expect(supervisor.status().state).toBe("running");
 });

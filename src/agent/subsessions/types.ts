@@ -399,6 +399,56 @@ export interface SubsessionRecord {
   quotaPass?: QuotaPass;
   /** The newest status changes, oldest first. */
   transitions: SubsessionTransition[];
+  /**
+   * Where its turns run. Unset: this process (the Claude Agent SDK, `local`).
+   * `managed`: a Claude Managed Agents session in Anthropic's cloud
+   * (src/agent/managed/). Set at spawn, never changed.
+   */
+  backend?: "managed";
+  /** backend `managed`: the remote session and what has crossed the wire (ManagedBackend owns it). */
+  remote?: ManagedRemoteState;
+}
+
+/**
+ * A cloud-hosted task's remote side, kept on its record so a restart picks
+ * the same session up again and never repeats what already went out.
+ */
+export interface ManagedRemoteState {
+  /** The remote session (`sesn_…`), written before anything is sent to it. Unset: none created yet. */
+  sessionId?: string;
+  agentId?: string;
+  agentVersion?: number;
+  environmentId?: string;
+  /** The model id the session runs. */
+  model?: string;
+  /** The session's spend cap, in US cents (the API's `budget.max_list_cost`). */
+  budgetCents: number;
+  /** The session's list cost as last read, in US cents. */
+  spentCents?: number;
+  /** The session sits paused at its budget (`stop_reason: budget_reached`). */
+  budgetPaused?: boolean;
+  /** The start event reached the session (sent, and the send was accepted). */
+  startSent?: boolean;
+  /** Inputs with seq up to this reached the session. */
+  deliveredThrough?: number;
+  /**
+   * A message being sent, written before the send: if this process never
+   * learns whether it landed, the session's history says (by the one-off
+   * `marker` the message carries). `at`: when it went out (ms epoch).
+   */
+  pendingSend?: { marker: string; at: number; start?: boolean; throughSeq?: number };
+  /**
+   * Custom tool calls this process has run whose result the API has not yet
+   * acknowledged, by event id: sent again, never run again.
+   */
+  toolResults?: Record<string, { text: string; isError?: boolean }>;
+  /**
+   * The custom tool call being run right now. Still set after a restart: it
+   * may or may not have taken effect, and is answered as such, not run twice.
+   */
+  toolInflight?: string;
+  /** The remote session was deleted (the task ended). */
+  deleted?: boolean;
 }
 
 export interface SubsessionTable {

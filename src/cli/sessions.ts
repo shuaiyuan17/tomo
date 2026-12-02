@@ -119,7 +119,9 @@ sessionsCommand
       console.error("Tomo is running, and it strips old archives itself once a day (lcm.archiveImageStripDays). Use --dry-run to see what it would save, or stop Tomo first to run it now.");
       process.exit(1);
     }
-    const store = new SessionStore(config.sessionsDir, 0, config.sdkSessionsDir);
+    // Read-only: a writable store cleans up expired sessions on construction,
+    // and this command changes nothing but archive image bytes.
+    const store = new SessionStore(config.sessionsDir, 0, config.sdkSessionsDir, { readOnly: true });
     const report = await runArchiveImageStrip(store, {
       sessionsDir: config.sessionsDir,
       olderThanDays: days,

@@ -22,6 +22,7 @@ import { FileLockTimeoutError, isFileLockHeldSync } from "../src/file-lock.js";
 import { pruneTools } from "../src/lcm/prune-tools.js";
 import { getSdkSessionPath } from "../src/sessions/index.js";
 import { makeSessionStore } from "./helpers/session-store-fixtures.js";
+import { SessionStore } from "../src/sessions/store.js";
 import { holdFileLockAsLiveOwner } from "./helpers/lock-fixtures.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "tomo-test-archive-strip-"));
@@ -504,7 +505,10 @@ describe("which archives are protected", () => {
     const live = writeArchive(LIVE_ID, { ageDays: 90 });
     const old = writeArchive(OLD_ID, { ageDays: 90 });
     const liveBytes = readFileSync(live);
-    const report = await runArchiveImageStrip(store, {
+    // As the CLI opens it: read-only, so constructing it cleans nothing up.
+    const readOnly = new SessionStore(dir, 0, join(dir, "sdk-sessions"), { readOnly: true, dbPath: join(dir, "tomo.db") });
+    expect(store.listAllSessions()).toHaveLength(1);
+    const report = await runArchiveImageStrip(readOnly, {
       sessionsDir: dir, olderThanDays: 14, now: NOW, isOpen: async () => false,
     });
     expect(report.files).toBe(1);

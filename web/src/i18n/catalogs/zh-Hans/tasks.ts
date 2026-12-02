@@ -30,7 +30,7 @@ export const tasks = {
   command: { heading: "命令", truncated: "\n…（已截断）" },
   subsession: {
     group: "子会话", openTitle: "打开 {{id}}，和它对话",
-    cloud: "在云端运行（Claude Managed Agents）", cloudSpend: "已花 {{spent}} / 上限 {{budget}}",
+    cloud: "在云端运行（Claude Managed Agents）", cloudSpend: "已花 {{spent}} / 上限 {{budget}}", cloudSpent: "已花 {{spent}}",
     earlier_other: "更早的 {{n}} 个",
     state: { working: "工作中", background: "等后台任务", active: "进行中", queued: "排队中", waitingOwner: "等你回复", needsYou: "等你处理", waiting: "等待中", finished: "已完成", cancelled: "已取消", failed: "失败" },
     conversation: "和 {{id}} 的对话",

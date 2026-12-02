@@ -9,8 +9,12 @@ export function CloudMark({ spentUsd, budgetUsd, className }: { spentUsd?: numbe
   const { t } = useTranslation("tasks");
   // On hover: where it runs, and what it has spent of its cap.
   const where = t("subsession.cloud");
-  const title = spentUsd === undefined || budgetUsd === undefined ? where
-    : `${where} · ${t("subsession.cloudSpend", { spent: `$${spentUsd.toFixed(2)}`, budget: `$${budgetUsd.toFixed(2)}` })}`;
+  const usd = (n: number) => `$${n.toFixed(2)}`;
+  // The spend is said even when the cap isn't known.
+  const spend = spentUsd === undefined ? undefined
+    : budgetUsd === undefined ? t("subsession.cloudSpent", { spent: usd(spentUsd) })
+    : t("subsession.cloudSpend", { spent: usd(spentUsd), budget: usd(budgetUsd) });
+  const title = spend ? `${where} · ${spend}` : where;
   return <Cloud data-cloud role="img" aria-label={title} className={cn("inline size-3 shrink-0 align-[-1px]", className)} strokeWidth={2}><title>{title}</title></Cloud>;
 }
 

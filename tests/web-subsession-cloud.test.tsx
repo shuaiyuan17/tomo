@@ -20,6 +20,9 @@ describe("cloud tasks in the web UI", () => {
     expect(row).toContain("Runs in the cloud (Claude Managed Agents) · $0.37 of $5.00 spent");
     expect(row).toContain("Opus 5.5");
     expect(renderToStaticMarkup(<SubsessionCard task={task()} onOpen={() => {}} />)).not.toContain("data-cloud");
+    // A cap that isn't known still leaves the spend said.
+    const noCap = renderToStaticMarkup(<SubsessionCard task={task({ backend: "managed", spentUsd: 0.37 })} onOpen={() => {}} />);
+    expect(noCap).toContain("Runs in the cloud (Claude Managed Agents) · $0.37 spent");
   });
 
   it("marks it in the opened task's heading too", async () => {

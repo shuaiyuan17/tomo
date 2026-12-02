@@ -196,6 +196,8 @@ export class FakeManagedApi implements ManagedApi {
     return [...this.sessions.values()].filter((s) => !s.deleted).map((s) => this.view(s));
   }
 
+  /** Answer sends with no `data` (the SDK declares it optional). */
+  omitSendIds = false;
   /** Lose the response of the next send of this type (the event still lands). */
   loseResponse?: string;
   /** Hold the next send of this type until released. */
@@ -217,6 +219,7 @@ export class FakeManagedApi implements ManagedApi {
       // Queued messages are marked processed once the agent takes them (the script decides when).
       setTimeout(() => { void this.script(this, s, ev); }, 0);
     }
+    if (this.omitSendIds) return {} as never;
     if (this.loseResponse && events.some((e) => e.type === this.loseResponse)) {
       this.loseResponse = undefined;
       throw new Error("socket hang up");

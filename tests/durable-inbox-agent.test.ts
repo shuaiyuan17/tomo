@@ -442,11 +442,11 @@ describe("durable inbox: the interrupted-turn note takes custody", () => {
     await interruptedFirstRun("580", "remember the milk");
     resetConfig({ inbox: true, imessageInboundSettleMs: 0, tomoHome: mockConfig.tomoHome });
     const agent = new Agent();
-    const sessions = (agent as unknown as { sessions: { setPendingNotes: (k: string, n: string[]) => void } }).sessions;
-    const realSet = sessions.setPendingNotes.bind(sessions);
-    sessions.setPendingNotes = (k, n) => {
+    const sessions = (agent as unknown as { sessions: { setPendingNotesWith: (k: string, n: string[], also: () => void) => void } }).sessions;
+    const realSet = sessions.setPendingNotesWith.bind(sessions);
+    sessions.setPendingNotesWith = (k, n, also) => {
       if (n.some((x) => x.includes("remember the milk"))) throw new Error("EIO");
-      realSet(k, n);
+      realSet(k, n, also);
     };
     const channel = new MockChannel("imessage");
     agent.addChannel(channel);
@@ -458,6 +458,33 @@ describe("durable inbox: the interrupted-turn note takes custody", () => {
     const third = await boot();
     expect(peekPendingNotes(third.agent, "imessage:580").join("\n")).toContain("remember the milk");
     await third.agent.stop();
+  });
+
+  it("the note and the closed record are one transaction: a crash between them leaves neither, and the next start tells it once", async () => {
+    await interruptedFirstRun("583", "water the plants");
+    resetConfig({ inbox: true, imessageInboundSettleMs: 0, tomoHome: mockConfig.tomoHome });
+    const agent = new Agent();
+    // The process dies right after the note is written, before the record is
+    // closed: the closing write throws, and nothing else runs.
+    let inside: boolean | undefined;
+    useFault(agent, (w) => {
+      if (w !== "done") return;
+      inside = sharedTomoDb(mockConfig.dbPath).inWriteTransaction() && peekPendingNotes(agent, "imessage:583").length > 0;
+      failingWrite(w);
+    });
+    const channel = new MockChannel("imessage");
+    agent.addChannel(channel);
+    await agent.start();
+    // Written in the note's own transaction, and rolled back with it.
+    expect(inside).toBe(true);
+    expect(openInbox().pending().map((r) => r.status)).toEqual(["started"]);
+    crash(agent);
+
+    const next = await boot();
+    const told = peekPendingNotes(next.agent, "imessage:583").filter((n) => n.includes("water the plants"));
+    expect(told).toHaveLength(1);
+    expect(openInbox().pending()).toEqual([]);
+    await next.agent.stop();
   });
 
   it("a crash while the note's turn is running delivers the note again", async () => {

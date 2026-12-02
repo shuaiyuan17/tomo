@@ -11,6 +11,7 @@ import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockCon
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
 import { formatTomoEvent } from "../src/tomo-event.js";
 import { DurableInbox, INBOX_STALE_NOT_PROCESSED } from "../src/agent/durable-inbox.js";
+import { sharedTomoDb } from "../src/db/index.js";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 
 installAgentTestHooks();
@@ -524,6 +525,45 @@ describe("sub-sessions through the Agent", () => {
       expect(transcript("dm:alex")).not.toContain(INBOX_STALE_NOT_PROCESSED);
       expect(pendingInbox()).toEqual([]);
       await agent.stop();
+    });
+
+    it("closes the inbox record in the task's own write: one transaction, no window for a crash", async () => {
+      const { store, t } = waitingTask();
+      const real = DurableInbox.prototype.markDoneOrThrow;
+      let inside: boolean | undefined;
+      const spy = vi.spyOn(DurableInbox.prototype, "markDoneOrThrow").mockImplementation(function (this: DurableInbox, ids) {
+        // Inside the task's write, before it commits.
+        inside ??= sharedTomoDb(mockConfig.dbPath).inWriteTransaction();
+        return real.call(this, ids);
+      });
+      try {
+        mockSdk.responseFn = () => new Promise(() => {});
+        leaveInInbox();
+        const agent = await staleBoot();
+        await waitFor(() => expect(taskPrompts("task:s1").map((p) => p.text).join("\n")).toContain("use plan B"));
+        expect(inside).toBe(true);
+        expect(pendingInbox()).toEqual([]);
+        expect(store.get(t.id)?.ownerMessageIds).toContain("telegram:late");
+        await agent.stop();
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it("an inbox that cannot be written does not keep the message from its task", async () => {
+      waitingTask();
+      const spy = vi.spyOn(DurableInbox.prototype, "markDoneOrThrow").mockImplementation(() => { throw new Error("SQLITE_IOERR"); });
+      try {
+        mockSdk.responseFn = () => new Promise(() => {});
+        leaveInInbox();
+        const agent = await staleBoot();
+        await waitFor(() => expect(taskPrompts("task:s1").map((p) => p.text).join("\n")).toContain("use plan B"));
+        // The record stays open (the next start finds the message on the task by its id).
+        expect(pendingInbox().map((r) => r.message.id)).toEqual(["late"]);
+        await agent.stop();
+      } finally {
+        spy.mockRestore();
+      }
     });
 
     it("a reply caught in the send race that matches the task now reaches it too", async () => {

@@ -965,8 +965,10 @@ export class SubsessionService {
    * messages). `scope` is the session the owner wrote from: a task owned by
    * another scope is unknown here. `messageId` dedups a replayed delivery.
    * The message is on disk (the task's pendingInput) when this returns ok.
+   * `also` runs inside that same write (a throw from it fails the delivery:
+   * nothing is written).
    */
-  ownerMessage(scope: string, id: string, text: string, opts: { messageId?: string; files?: string[]; source?: "panel" } = {}): OwnerMessageResult {
+  ownerMessage(scope: string, id: string, text: string, opts: { messageId?: string; files?: string[]; source?: "panel"; also?: () => void } = {}): OwnerMessageResult {
     // Not before restart recovery is done (the caller checks available() too).
     if (!this.available()) return { ok: false, reason: "unreadable" };
     let record: SubsessionRecord | undefined;
@@ -985,6 +987,10 @@ export class SubsessionService {
         if (opts.messageId) r.ownerMessageIds.push(opts.messageId);
         pushConversation(r, { at: this.now(), from: "owner", kind: "message", text: truncate(text.trim(), CONVERSATION_TEXT_MAX),
           ...(opts.files && opts.files.length > 0 ? { files: opts.files.length } : {}) });
+        // In the task's own write (one database transaction): the caller's
+        // companion write (the inbox closing the message's record) commits
+        // with the message, or neither does.
+        opts.also?.();
       });
     } catch {
       return { ok: false, reason: "unreadable" };
@@ -1108,26 +1114,32 @@ export class SubsessionService {
 
   /**
    * ownerMessages "via-main": the question's note and the wait on it go
-   * together, with no await between them. The note is written first (a task
-   * never waits on a question nobody holds); the wait then stores it
-   * (`askViaMain`, with the note's name). When the guard refuses the wait
-   * (input is pending), the note is taken back before anything reads it: the
-   * task reads that input first and asks again if it still needs to.
+   * together, in ONE database transaction (the pending notes and the task
+   * table share tomo.db): a task never waits on a question nobody holds, and
+   * no question stands for a task that does not wait on it, whatever crashes
+   * when. The wait stores the note's name (`askViaMain`). When the guard
+   * refuses the wait (input is pending), the note is rolled back with it:
+   * the task reads that input first and asks again if it still needs to.
    */
   private askViaMain(record: SubsessionRecord, question: string, guard: (r: SubsessionRecord) => string | undefined): SpeakResult {
     if (TERMINAL_STATUSES.has(record.status)) return { ok: false, error: `This task is ${record.status}; nothing more is sent.` };
     if (!question) return { ok: false, error: "text is empty" };
     let waiting = false;
+    // Runs inside the note's transaction (see handToMain): what the wait
+    // ends (an earlier question) is taken back only once both committed.
+    let after: (() => void) | undefined;
     const result = this.handToMain(record, "ask", question, (name, at) => {
-      const outcome = this.transition(record.id, "ask", {
+      const t = this.transitionThen(record.id, "ask", {
         reason: `asked the owner (through the main session): ${truncate(question, 200)}`,
         guard,
         // The main session's task_message with the answer is marked as that answer.
         patch: (r) => { r.askViaMain = { at, text: question, note: name }; },
       });
-      waiting = outcome.ok;
-      return outcome.ok;
+      waiting = t.outcome.ok;
+      after = t.after;
+      return t.outcome.ok;
     });
+    if (result.ok && waiting) this.safely(() => after?.(), "take back the question an ask replaced");
     if (!result.ok) return result;
     if (!waiting) {
       return { ok: true, via: "main", waiting: false, withdrawn: true };
@@ -1310,22 +1322,39 @@ export class SubsessionService {
     };
     const already = this.deps.hasPendingNote(record.parentKey, own);
     used.add(matched ?? name);
+    // The note and `commit` (task_ask's wait) in ONE transaction when the
+    // notes and the task table can share one: the question is on the main
+    // session's queue exactly when the task waits on it. A refused wait
+    // rolls the note back with it.
+    const together = !already && !!commit && !!this.deps.queuePendingNoteWith;
+    let refused = false;
     if (!already) {
       const note = formatMessageNote(record, kind, body, name, this.inflightRetry.has(record.id));
       let saved = false;
       try {
-        saved = this.deps.queuePendingNote(record.parentKey, note);
+        saved = together
+          ? this.deps.queuePendingNoteWith!(record.parentKey, note, () => {
+            if (!commit!(name, at)) {
+              refused = true;
+              throw new Error("the wait was refused");
+            }
+          })
+          : this.deps.queuePendingNote(record.parentKey, note);
       } catch (err) {
         log.error({ err, id: record.id }, "Could not queue a sub-session's message note");
       }
+      if (together && refused) {
+        used.delete(name);
+        return { ok: true, via: "main", withdrawn: true };
+      }
       if (!saved) {
         used.delete(name);
-        this.withdrawMessageNote(record.parentKey, exact);
+        if (!together) this.withdrawMessageNote(record.parentKey, exact);
         this.markDelivery(record.id, body, false);
         return { ok: false, error: "it could not be handed to the main session (saving it failed); try again." };
       }
     }
-    if (commit) {
+    if (commit && !together) {
       let committed = false;
       try {
         committed = commit(name, at);
@@ -3251,6 +3280,18 @@ export class SubsessionService {
 
   /** Every status change: the store's compare-and-set, then a question handed to the main session that it ended is withdrawn. */
   private transition(id: string, event: SubsessionEvent, opts: TransitionOptions = {}): TransitionOutcome {
+    const { outcome, after } = this.transitionThen(id, event, opts);
+    after();
+    return outcome;
+  }
+
+  /**
+   * transition(), with what follows the write (taking back a question it
+   * ended, which writes the pending notes) handed back as `after` instead of
+   * run: a caller writing inside another transaction runs it once that has
+   * committed (and not at all if it rolled back).
+   */
+  private transitionThen(id: string, event: SubsessionEvent, opts: TransitionOptions = {}): { outcome: TransitionOutcome; after: () => void } {
     // A question handed to the main session, which this transition may end.
     let ask: SubsessionRecord["askViaMain"];
     const userPatch = opts.patch;
@@ -3258,20 +3299,22 @@ export class SubsessionService {
       ...opts,
       patch: (r) => { ask = r.askViaMain; userPatch?.(r); },
     });
-    // Ended by anything but the relay that answers it, or replaced by a new
-    // question: it no longer stands. A question sent to the owner directly
-    // has nothing at the main session to take back.
-    if (ask?.direct) return outcome;
-    if (outcome.ok && ask && event === "relay" && !outcome.record.askViaMain) {
-      // Answered by the main session: an unread copy of the question must not
-      // be put to the owner later.
-      const answered = ask;
-      if (answered.note) this.withdrawMessageNote(outcome.record.parentKey, (n) => messageNoteNameOf(n) === answered.note);
-    } else if (outcome.ok && ask && !sameQuestion(ask, outcome.record.askViaMain)) {
-      this.retractQuestion(outcome.record, ask, event === "owner_message" ? "the owner wrote to it directly"
-        : outcome.record.askViaMain ? "it asked a new question" : `it is ${outcome.record.status} now`);
-    }
-    return outcome;
+    const after = (): void => {
+      // Ended by anything but the relay that answers it, or replaced by a new
+      // question: it no longer stands. A question sent to the owner directly
+      // has nothing at the main session to take back.
+      if (ask?.direct) return;
+      if (outcome.ok && ask && event === "relay" && !outcome.record.askViaMain) {
+        // Answered by the main session: an unread copy of the question must not
+        // be put to the owner later.
+        const answered = ask;
+        if (answered.note) this.withdrawMessageNote(outcome.record.parentKey, (n) => messageNoteNameOf(n) === answered.note);
+      } else if (outcome.ok && ask && !sameQuestion(ask, outcome.record.askViaMain)) {
+        this.retractQuestion(outcome.record, ask, event === "owner_message" ? "the owner wrote to it directly"
+          : outcome.record.askViaMain ? "it asked a new question" : `it is ${outcome.record.status} now`);
+      }
+    };
+    return { outcome, after };
   }
 
   // ---------------------------------------------------------------------

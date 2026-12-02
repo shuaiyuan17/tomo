@@ -182,10 +182,18 @@ export class PendingNotesQueue {
    * committed. Without a store that can do that, false.
    */
   queueNoteWith(sessionKey: string, note: string, also: () => void): boolean {
+    return this.queueNotesWith(sessionKey, [note], also);
+  }
+
+  /**
+   * {@link queueNoteWith} for several notes at once (in order): all of them
+   * and what `also` writes commit together, or nothing does.
+   */
+  queueNotesWith(sessionKey: string, notes: readonly string[], also: () => void): boolean {
     if (!this.store.setPendingNotesWith) return false;
     const arr = this.queued(sessionKey);
     if (this.unloaded.has(sessionKey) && !this.retryLoad(sessionKey)) return false;
-    const next = [...(this.notes.get(sessionKey) ?? arr), note];
+    const next = [...(this.notes.get(sessionKey) ?? arr), ...notes];
     const dropped = capNotes(next);
     const all = [
       ...(this.inflight.get(sessionKey) ?? []).flatMap((b) => b.notes.map(markInterrupted)),

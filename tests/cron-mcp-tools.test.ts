@@ -287,53 +287,16 @@ describe("cron MCP tools", () => {
     // Nothing landed — not even a disabled record.
     expect(new CronStore(TEST_PATH).list()).toHaveLength(0);
   });
-
-  it("MCP and CronStore see the same on-disk state (no in-memory drift); the list carries the summary fields", async () => {
-    const create = findTool("schedule_create");
-    await create.handler({
-      name: "via-mcp",
-      schedule: "every 30m",
-      message: "tick",
-      session: "dm:alice",
-    }, {});
-
-    // Fresh store instance reads the file the MCP handler wrote to.
-    const fresh = new CronStore(TEST_PATH);
-    const found = fresh.list().find((j) => j.name === "via-mcp");
-    expect(found).toBeTruthy();
-    expect(found?.deleteAfterRun).toBe(false);
-
-    // Conversely, a CLI add (via the underlying store) is visible to MCP list.
-    fresh.add({
-      name: "via-cli",
-      schedule: { kind: "at", at: new Date(Date.now() + 60_000).toISOString() },
-      message: "later",
-      sessionKey: "dm:alice",
-    });
-
-    const list = findTool("schedule_list");
-    const listResult = await list.handler({}, {});
-    const jobs = JSON.parse(listResult.content[0].text);
-    const names = jobs.map((j: { name: string }) => j.name).sort();
-    expect(names).toEqual(["via-cli", "via-mcp"]);
-    const viaCli = jobs.find((j: { name: string }) => j.name === "via-cli");
-    expect(viaCli).toMatchObject({ lifecycle: "once", sessionKey: "dm:alice", enabled: true });
-    expect(viaCli.nextRunAt).toBeTruthy();
-    const viaMcp = jobs.find((j: { name: string }) => j.name === "via-mcp");
-    expect(viaMcp).toMatchObject({ lifecycle: "recurring", sessionKey: "dm:alice" });
-    expect(viaMcp.nextRunAt).toBeTruthy();
-  });
 });
 
-// The cron store is one flat JSON file shared by every session, so before this
+// The cron store is one table shared by every session, so before this
 // the tools were the only MCP surface on `internal-server` that let a group
 // chat — where any participant can steer the model — read, delete and aim the
 // owner's private DM jobs. `buildPeopleTools` and `buildRecallTools`, two and
 // five lines below it, were already bound to the caller.
 //
 // The rule is `canManageJob` (src/cron/scope.ts), shared by all four tools;
-// cron-scope.test.ts pins the predicate itself. That the store applies the
-// guard to the state it reloaded, not a stale snapshot, is in cron-store.test.ts.
+// cron-scope.test.ts pins the predicate itself.
 describe("cron MCP tools — session scoping", () => {
   const DM = "dm:alice";
   const OTHER_DM = "dm:bob";

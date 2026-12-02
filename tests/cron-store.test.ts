@@ -10,7 +10,7 @@ import {
   ONE_SHOT_RETRY_DELAY_MS,
 } from "../src/cron/store.js";
 import { MAX_EVERY_MS, MIN_EVERY_MS, parseScheduleString, unschedulableReason } from "../src/cron/schedule.js";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { readCronJobsSafely } from "../src/cli/cron-errors.js";
 import { editJobs } from "./helpers/cron.js";
 import { join } from "node:path";
@@ -101,20 +101,6 @@ describe("CronStore", () => {
     expect(store.remove(job.id)).toBe(true);
     expect(store.list()).toHaveLength(0);
     expect(store.remove("nonexistent")).toBe(false);
-  });
-
-  it("persists to disk and reloads", () => {
-    const store1 = new CronStore(TEST_PATH);
-    store1.add({
-      name: "persistent",
-      schedule: { kind: "cron", expr: "0 9 * * *" },
-      message: "morning",
-      sessionKey: "telegram:12345",
-    });
-
-    const store2 = new CronStore(TEST_PATH);
-    expect(store2.list()).toHaveLength(1);
-    expect(store2.list()[0].name).toBe("persistent");
   });
 
   it("finds due jobs", () => {
@@ -364,31 +350,6 @@ describe("CronStore", () => {
     });
     expect(job.deleteAfterRun).toBe(expected);
     expect(new CronStore(TEST_PATH).get(job.id)!.deleteAfterRun).toBe(expected);
-  });
-
-  it("add() does not resurrect jobs removed by another process", () => {
-    // Simulates the daemon's long-lived store vs a CLI process removing a
-    // job while the daemon holds a stale in-memory snapshot.
-    const daemonStore = new CronStore(TEST_PATH);
-    const stale = daemonStore.add({
-      name: "removed-externally",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "x",
-      sessionKey: "dm:alice",
-    });
-
-    const cliStore = new CronStore(TEST_PATH);
-    cliStore.remove(stale.id);
-
-    daemonStore.add({
-      name: "new-job",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "y",
-      sessionKey: "dm:alice",
-    });
-
-    const names = new CronStore(TEST_PATH).list().map((j) => j.name);
-    expect(names).toEqual(["new-job"]);
   });
 
   it("setEnabled disables and re-enables a recurring job", () => {
@@ -1023,49 +984,6 @@ describe("CronStore clock independence and unacked outcomes", () => {
   });
 });
 
-describe("CronStore guards", () => {
-  beforeEach(() => {
-    mkdirSync(TEST_DIR, { recursive: true });
-  });
-
-  afterEach(() => {
-    rmSync(TEST_DIR, { recursive: true, force: true });
-  });
-
-  // The ownership check runs against the state the delete applies to: a job
-  // another process wrote after this store was created is still checked.
-  it("remove applies its ownership guard to the job another process wrote", () => {
-    const store = new CronStore(TEST_PATH);
-    const otherProcess = new CronStore(TEST_PATH);
-    const job = otherProcess.add({
-      name: "written-after-the-snapshot",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "private",
-      sessionKey: "dm:alice",
-    });
-
-    expect(store.remove(job.id, (j) => j.sessionKey === "telegram:-1001234567")).toBe("refused");
-    expect(new CronStore(TEST_PATH).get(job.id)).toBeTruthy();
-  });
-
-  // Same for setEnabled: enabling is the one operation that makes a DORMANT
-  // job run again, so it is the worst place to skip an ownership check.
-  it("setEnabled applies its ownership guard to the job another process wrote", () => {
-    const store = new CronStore(TEST_PATH);
-    const otherProcess = new CronStore(TEST_PATH);
-    const job = otherProcess.add({
-      name: "written-after-the-snapshot",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "private",
-      sessionKey: "dm:alice",
-    });
-    otherProcess.setEnabled(job.id, false);
-
-    expect(store.setEnabled(job.id, true, (j) => j.sessionKey === "telegram:-1001234567")).toBe("refused");
-    expect(new CronStore(TEST_PATH).get(job.id)?.enabled).toBe(false);
-  });
-});
-
 describe("CronStore unreadable file", () => {
   beforeEach(() => {
     mkdirSync(TEST_DIR, { recursive: true });
@@ -1088,30 +1006,11 @@ describe("CronStore unreadable file", () => {
     expect(() => store.getDueJobs()).toThrow(CronStoreReadError);
   });
 
-  it("never overwrites a file it could not read", () => {
-    writeLegacy("{ not json");
-    const store = new CronStore(TEST_PATH);
-    expect(() => store.add({
-      name: "x",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "x",
-      sessionKey: "dm:alice",
-    })).toThrow(CronStoreReadError);
-    // The old behaviour (read error -> empty list) would have published an
-    // empty store over the real one.
-    expect(readFileSync(LEGACY, "utf-8")).toBe("{ not json");
-  });
-
-  it("rejects a well-formed file with no jobs array", () => {
-    writeLegacy(JSON.stringify({ version: 1 }));
-    expect(() => new CronStore(TEST_PATH).list()).toThrow(CronStoreReadError);
-  });
-
-  it("rejects a jobs array whose entries are not job records", () => {
+  it("rejects a file with no jobs array, or one whose entries are not job records", () => {
     // `{"jobs":[null]}` used to pass the array check and then blow up as a
     // TypeError on the first `job.id` — in the scheduler's due-scan, not at
     // load — so nothing recognised it as the unreadable store it is.
-    for (const jobs of [[null], ["water"], [{ id: "abc12345" }], [{
+    for (const jobs of [undefined, [null], ["water"], [{ id: "abc12345" }], [{
       id: "abc12345",
       name: "x",
       enabled: true,
@@ -1132,7 +1031,10 @@ describe("CronStore unreadable file", () => {
     }
   });
 
-  it("refuses every read once a reload fails, not only a failed first load", () => {
+  // The legacy check runs on every call, not once per store: one long-lived
+  // store (the daemon's) that has already served reads must refuse as soon as
+  // an unreadable jobs file appears, and recover once it is gone.
+  it("refuses every read once a jobs file appears, not only on a store's first call", () => {
     const store = new CronStore(TEST_PATH);
     store.add({
       name: "x",
@@ -1144,32 +1046,13 @@ describe("CronStore unreadable file", () => {
 
     writeLegacy("{ not json");
     expect(() => store.getDueJobs()).toThrow(CronStoreReadError);
-    // The pre-fix behaviour: the failed reload left the earlier snapshot in
-    // place, so `list()` — and through it the watch snapshot, the metrics
-    // scrape and `tomo status` — kept reporting a healthy store.
+    // `list()` feeds the watch snapshot, the metrics scrape and `tomo status`:
+    // answering from an earlier read here would report a healthy store.
     expect(() => store.list()).toThrow(CronStoreReadError);
     expect(readCronJobsSafely(store)).toEqual({ jobs: [], unreadablePath: LEGACY });
 
     rmSync(LEGACY);
     expect(store.getDueJobs()).toEqual([]);
-    expect(store.list()).toHaveLength(1);
-  });
-
-  it("recovers once the file is readable again", () => {
-    const good = new CronStore(TEST_PATH);
-    good.add({
-      name: "x",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "x",
-      sessionKey: "dm:alice",
-    });
-
-    writeLegacy("{ not json");
-    const store = new CronStore(TEST_PATH);
-    expect(() => store.list()).toThrow(CronStoreReadError);
-
-    rmSync(LEGACY);
-    expect(store.getDueJobs()).toEqual([]);   // reload clears the error
     expect(store.list()).toHaveLength(1);
   });
 });

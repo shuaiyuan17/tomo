@@ -298,7 +298,7 @@ State lives in Tomo's database (`~/.tomo/data/tomo.db`, tables `subsessions` and
 Off by default. With it on, a task can run in Anthropic's cloud instead of on this machine: [Claude Managed Agents](https://platform.claude.com/docs/en/managed-agents/overview) (beta) hosts its agent loop and a fresh Linux sandbox with internet access. It is billed to the API account (for a Max or Ultra subscriber, the API credits that come with the plan are a natural monthly cap), not to the subscription's usage windows.
 
 ```json
-{ "managedAgents": { "enabled": false, "credentialName": "anthropic-managed", "defaultModel": "claude-opus-5-5",
+{ "managedAgents": { "enabled": false, "credentialName": "anthropic-managed-agents-key", "defaultModel": "claude-opus-5-5",
   "perTaskBudgetUsd": 5, "baseUrl": "https://api.anthropic.com" } }
 ```
 

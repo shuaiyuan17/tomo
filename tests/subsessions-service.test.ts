@@ -568,21 +568,6 @@ describe("SubsessionService", () => {
       expect(record).toMatchObject({ status: "waiting", waitingOn: "owner", failStreak: 2, pausedBy: { kind: "turns_failing" } });
       expect(h.notices.some((n) => n.text.includes("could not be found"))).toBe(false);
     });
-
-    it("what it did when the timeout unlinked the conversation: the next turn found none and the task failed", async () => {
-      let n = 0;
-      const h = harness({}, (turn, hh) => {
-        n += 1;
-        if (n === 1) { hh.service.noteToolUse(turn.key); return { ok: true }; }
-        hh.sdk.delete(turn.key);
-        return timedOut;
-      });
-      h.service.start();
-      const t = spawn(h);
-      await flush();
-      expect(h.store.get(t.id)).toMatchObject({ status: "failed" });
-      expect(h.store.get(t.id)!.transitions.at(-1)?.reason).toContain("could not be found");
-    });
   });
 
   it("pauses on the first refused turn: a refusal is not tried again on the same conversation", async () => {

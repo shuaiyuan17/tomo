@@ -15,6 +15,8 @@ export interface ArchiveImageStripSweepOptions {
   registry: RegistryReader;
   sessionsDir: string;
   statePath: string;
+  /** The daemon's live sessions: true while one holds this SDK id. */
+  isLive?: (sdkSessionId: string) => boolean;
   /** 0 = off: nothing is scheduled. */
   olderThanDays: number;
   firstDelayMs?: number;
@@ -44,6 +46,7 @@ export function startArchiveImageStripSweep(opts: ArchiveImageStripSweepOptions)
       olderThanDays: opts.olderThanDays,
       statePath: opts.statePath,
       signal: abort.signal,
+      ...(opts.isLive ? { isLive: opts.isLive } : {}),
     }).then((report) => {
       const fields = {
         files: report.files, candidates: report.candidates, images: report.images,

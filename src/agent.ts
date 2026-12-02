@@ -3736,6 +3736,7 @@ export class Agent {
       sessionsDir: config.sessionsDir,
       statePath: archiveImageStripStatePath(config.tomoHome),
       olderThanDays: config.lcm.archiveImageStripDays,
+      isLive: (sdkSessionId) => this.liveSessionManager.keyForSdkSession(sdkSessionId) !== undefined,
     });
     log.info("Tomo is running");
 

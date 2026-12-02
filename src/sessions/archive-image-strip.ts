@@ -358,6 +358,13 @@ export interface StripArchivesOptions {
   olderThanDays: number;
   /** SDK session ids whose archives must never be touched. */
   protectedSessionIds: ReadonlySet<string>;
+  /**
+   * The daemon's own view: true while one of its live sessions holds this SDK
+   * id, linked in the registry or not (a session cleared by another process
+   * keeps running until it is reaped). Asked at the start and again under the
+   * archive lock right before the swap.
+   */
+  isLive?: (sessionId: string) => boolean;
   /** Remembers files already known to be clean. Omit to always scan. */
   statePath?: string;
   dryRun?: boolean;
@@ -456,7 +463,7 @@ export async function stripOldArchiveImages(opts: StripArchivesOptions): Promise
     if (opts.signal?.aborted) break;
     const id = archiveSessionId(name);
     if (!id) continue;
-    if (opts.protectedSessionIds.has(id)) { report.skipped.push({ file: name, reason: "protected" }); continue; }
+    if (opts.protectedSessionIds.has(id) || opts.isLive?.(id)) { report.skipped.push({ file: name, reason: "protected" }); continue; }
     const path = join(opts.sessionsDir, name);
     let st;
     try { st = await stat(path); } catch { continue; }
@@ -476,7 +483,7 @@ export async function stripOldArchiveImages(opts: StripArchivesOptions): Promise
         signal: opts.signal,
         beforeRename: opts.beforeRename,
         underLock: opts.underLock,
-        ...(opts.isNowProtected ? { stillAllowed: () => !opts.isNowProtected!(id) } : {}),
+        stillAllowed: () => !(opts.isLive?.(id) ?? false) && !(opts.isNowProtected?.(id) ?? false),
       });
       report.notCanonicalLines += res.notCanonicalLines;
       if (res.images > 0) {

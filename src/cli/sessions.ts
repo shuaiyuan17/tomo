@@ -1,6 +1,7 @@
 import { Command } from "commander";
 import { SessionStore } from "../sessions/store.js";
 import { config } from "../config.js";
+import { daemonMayBeRunning } from "./pidfile.js";
 import {
   archiveImageStripStatePath,
   ARCHIVE_IMAGE_STRIP_DAYS_DEFAULT,
@@ -108,6 +109,14 @@ sessionsCommand
       : configured > 0 ? configured : ARCHIVE_IMAGE_STRIP_DAYS_DEFAULT;
     if (!Number.isInteger(days) || days < 1) {
       console.error("--days must be a positive integer");
+      process.exit(1);
+    }
+    // Only the daemon knows which SDK sessions it holds live (a session
+    // cleared from another process keeps running until it is reaped), so a
+    // real run from here waits until Tomo is stopped. It runs daily inside
+    // the daemon anyway. A dry run reads only.
+    if (!opts.dryRun && daemonMayBeRunning()) {
+      console.error("Tomo is running, and it strips old archives itself once a day (lcm.archiveImageStripDays). Use --dry-run to see what it would save, or stop Tomo first to run it now.");
       process.exit(1);
     }
     const store = new SessionStore(config.sessionsDir, 0, config.sdkSessionsDir);

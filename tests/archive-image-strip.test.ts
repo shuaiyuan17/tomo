@@ -422,6 +422,25 @@ describe("a line with invalid UTF-8", () => {
   });
 });
 
+describe("a session the daemon holds live but the registry does not link", () => {
+  it("is skipped from the start", async () => {
+    const p = writeArchive(OLD_ID);
+    const bytes = readFileSync(p);
+    const report = await run({ protectedSessionIds: new Set(), isLive: (id) => id === OLD_ID });
+    expect(report.skipped).toContainEqual({ file: `_archive_${OLD_ID}.jsonl`, reason: "protected" });
+    expect(readFileSync(p).equals(bytes)).toBe(true);
+  });
+
+  it("going live mid-run stops the swap", async () => {
+    const p = writeArchive(OLD_ID);
+    const bytes = readFileSync(p);
+    let live = false;
+    const report = await run({ protectedSessionIds: new Set(), isLive: () => live, beforeRename: () => { live = true; } });
+    expect(report.errors[0]?.error).toMatch(/became protected/);
+    expect(readFileSync(p).equals(bytes)).toBe(true);
+  });
+});
+
 describe("a session linked while the run is under way", () => {
   it("is not swapped", async () => {
     const p = writeArchive(OLD_ID);

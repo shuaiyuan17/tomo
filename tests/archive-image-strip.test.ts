@@ -404,6 +404,24 @@ describe("lines that are not canonical JSON", () => {
   });
 });
 
+describe("a line with invalid UTF-8", () => {
+  it("is left byte for byte, and counted", async () => {
+    const good = archiveLines()[1];
+    // A raw 0xff inside the caption text of an image-bearing line.
+    const i = good.indexOf("what is it");
+    const bad = Buffer.concat([Buffer.from(good.slice(0, i)), Buffer.from([0xff]), Buffer.from(good.slice(i))]);
+    const p = archivePath(OLD_ID);
+    writeFileSync(p, Buffer.concat([bad, Buffer.from("\n" + good + "\n")]));
+    const t = new Date(NOW - 30 * DAY);
+    utimesSync(p, t, t);
+    const report = await run();
+    expect(report.images).toBe(1);
+    expect(report.notCanonicalLines).toBe(1);
+    const after = readFileSync(p);
+    expect(after.subarray(0, bad.length).equals(bad)).toBe(true);
+  });
+});
+
 describe("a session linked while the run is under way", () => {
   it("is not swapped", async () => {
     const p = writeArchive(OLD_ID);

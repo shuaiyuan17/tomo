@@ -13,5 +13,8 @@ export function archiveLockPath(archivePath: string): string {
 
 /** Run `fn` (synchronous: open, write, close) with the archive's lock held. */
 export function withArchiveLockSync<T>(archivePath: string, fn: () => T, opts?: FileLockOptions): T {
-  return withFileLockSync(archiveLockPath(archivePath), fn, opts);
+  // Never reclaimed from a live owner on this host, however long it holds it:
+  // a stolen lock is exactly the lost append it exists to prevent. A dead
+  // owner's lock is still reclaimed at once.
+  return withFileLockSync(archiveLockPath(archivePath), fn, { neverReclaimLiveOwner: true, ...opts });
 }

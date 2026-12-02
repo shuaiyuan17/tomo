@@ -243,10 +243,14 @@ export async function stripArchiveFile(path: string, opts: FileStripOptions = {}
       const body = terminated ? raw.subarray(0, raw.length - 1) : raw;
       if (body.indexOf(NEEDLE) !== -1) {
         const cr = body.length > 0 && body[body.length - 1] === 0x0d;
-        const text = (cr ? body.subarray(0, body.length - 1) : body).toString("utf-8");
+        const bytes = cr ? body.subarray(0, body.length - 1) : body;
+        const text = bytes.toString("utf-8");
         const res = stripImagesInLine(text);
-        if (res.notCanonical) notCanonicalLines++;
-        if (res.images > 0) {
+        // Invalid UTF-8 decodes to U+FFFD and would be written back as that:
+        // such a line is not one this run may rewrite.
+        const validUtf8 = res.images === 0 || Buffer.byteLength(text, "utf-8") === bytes.length && Buffer.from(text, "utf-8").equals(bytes);
+        if (res.notCanonical || !validUtf8) notCanonicalLines++;
+        if (res.images > 0 && validUtf8) {
           images += res.images;
           await emit(Buffer.from(res.line + (cr ? "\r" : "") + (terminated ? "\n" : ""), "utf-8"));
           return;
@@ -564,13 +568,26 @@ export async function runArchiveImageStrip(
   opts: Omit<StripArchivesOptions, "protectedSessionIds">,
 ): Promise<StripArchivesReport> {
   const now = opts.now ?? Date.now();
-  // Each call reloads the registry. Readable before AND after the listing, or
-  // the listing may be the last good state rather than the file's.
+  // Each call reloads the registry, and a listing taken while a reload fails
+  // is the last good state, so both listings around a readable check count
+  // and an id in either protects.
+  //
+  // Re-checked under the ARCHIVE lock, not the registry's: a link published
+  // in the instant between this check and the rename is not seen. That is
+  // accepted. A link only ever records the id of a live SDK session
+  // (live-session-manager), which was either just created (no archive, or one
+  // written minutes ago: "recent") or resumed from a link that was already
+  // protected when the run started, so an old, unprotected archive becoming
+  // linked mid-run needs a path that does not exist; and if
+  // it did, the session itself is untouched — its archive is append-only, read
+  // for text, and every append waits for the archive lock.
   const current = (): Set<string> | null => {
     if (!registry.registryReadable()) return null;
-    const entries = registry.listAllSessions();
+    const first = registry.listAllSessions();
     if (!registry.registryReadable()) return null;
-    return protectedSessionIds(entries, opts.now ?? Date.now());
+    const second = registry.listAllSessions();
+    const at = opts.now ?? Date.now();
+    return new Set([...protectedSessionIds(first, at), ...protectedSessionIds(second, at)]);
   };
   const protectedIds = current();
   if (!protectedIds) throw new RegistryUnreadableError();

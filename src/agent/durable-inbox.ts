@@ -435,6 +435,13 @@ export class DurableInbox {
    */
   private readonly unwrittenStarts = new Map<string, number>();
   private donesSincePrune = 0;
+  /**
+   * The old log is still there, not imported (it could not be read, or the
+   * import failed). Until it is, no dedup id is pruned: a message it holds as
+   * waiting may have been consumed here since, and the tombstone is what
+   * keeps the import from bringing it back.
+   */
+  private legacyPending = false;
   private readonly dedupRetentionMs: number;
   private readonly maxSeen: number;
   private readonly pruneEvery: number;
@@ -691,7 +698,7 @@ export class DurableInbox {
 
   /** Forget consumed ids past the retention window, and beyond the cap (newest kept). Best effort. */
   private prune(): void {
-    if (this.closed || this.db.inWriteTransaction()) return;
+    if (this.closed || this.legacyPending || this.db.inWriteTransaction()) return;
     this.donesSincePrune = 0;
     try {
       this.db.transaction(() => {
@@ -722,7 +729,8 @@ export class DurableInbox {
       raw = readFileSync(path, "utf8");
     } catch (err) {
       if (!isEnoent(err)) {
-        log.error({ err, path }, "Durable inbox: the old inbox log is unreadable; left in place, tried again at the next start");
+        this.legacyPending = true;
+        log.error({ err, path }, "Durable inbox: the old inbox log is unreadable; left in place, tried again at the next start (old dedup ids are kept until then)");
         return;
       }
       // No file: a rollback export that was never used (or was deleted). Its
@@ -732,7 +740,11 @@ export class DurableInbox {
     }
     try {
       const digest = digestOf(raw);
-      if (metaValue(this.db, INBOX_IMPORTED_KEY) !== digest) {
+      // Imported before (a start that stopped before the rename) and no
+      // rollback to reconcile: only the rename is left. A rollback's file may
+      // be byte for byte one imported before (an older Tomo that emptied it
+      // again), so the export's mark always gets its import.
+      if (metaValue(this.db, INBOX_IMPORTED_KEY) !== digest || metaValue(this.db, INBOX_EXPORTED_KEY) !== undefined) {
         const { messages, unreadable } = replayLegacyInboxLog(raw, this.now);
         const at = this.now();
         this.db.transaction(() => {
@@ -756,7 +768,8 @@ export class DurableInbox {
       fsyncDirQuietly(dirname(path));
       log.info({ from: path, to: aside }, "Durable inbox: old inbox log moved aside");
     } catch (err) {
-      log.error({ err, path }, "Durable inbox: could not import the old inbox log; left in place, tried again at the next start");
+      if (existsSync(path)) this.legacyPending = true;
+      log.error({ err, path }, "Durable inbox: could not import the old inbox log; left in place, tried again at the next start (old dedup ids are kept until then)");
     }
   }
 

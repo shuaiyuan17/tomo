@@ -472,6 +472,32 @@ describe("DurableInbox: the old inbox.jsonl", () => {
     expect(reopen().pending().map((r) => r.id)).toEqual([w]);
   });
 
+  it("reconciles a rollback file even when it is byte for byte one imported before", () => {
+    writeFileSync(path, "");
+    const inbox = reopen();
+    const a = acceptOk(inbox, "a");
+    exportInboxToFile(sharedTomoDb(dbPath), path, { mark: true });
+    // The older Tomo consumed "a" and forgot it: its log is empty again.
+    writeFileSync(path, "");
+    expect(reopen().pending()).toEqual([]);
+    expect(reopen().has(a)).toBe(true);
+  });
+
+  it("keeps every dedup id while the old file could not be imported", () => {
+    let t = 1_000;
+    writeFileSync(path, recv("a", 1_000));
+    fail.read = path;
+    const blind = reopen({ now: () => t, dedupRetentionMs: 500, pruneEvery: 1 });
+    // "a" arrives again (redelivered) and is consumed here.
+    const a = acceptOk(blind, "a");
+    blind.markDone([a]);
+    t = 10_000;
+    reopen({ now: () => t, dedupRetentionMs: 500 });
+    fail.read = null;
+    // Readable at last: the file's "received" does not bring it back.
+    expect(reopen({ now: () => t, dedupRetentionMs: 500 }).pending()).toEqual([]);
+  });
+
   it("writes tombstones oldest consumed first (the order the old log caps by)", () => {
     let t = 100;
     const inbox = reopen({ now: () => t });

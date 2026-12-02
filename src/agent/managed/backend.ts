@@ -127,6 +127,8 @@ class SessionView {
   /** Our message: sent, its ids, and whether the session has processed it (its processed_at is set). */
   sent = false;
   sentIds = new Set<string>();
+  /** The one-off marker our message carries. */
+  marker: string | undefined;
   processed = false;
   /** When the session processed our message: only a status from then on is this turn's. */
   processedAt = "";
@@ -330,9 +332,12 @@ export class ManagedBackend implements TaskBackend {
         ctl.stream = stream;
         iterator = stream[Symbol.asyncIterator]();
         const history = await api.listEvents(sessionId);
-        // A message sent earlier may still land: nothing new goes out until it is settled.
-        if (first && !this.reconcileSend(record, history)) {
-          return { ok: false, failure: { detail: "a message sent moments ago may still be landing; tried again shortly" } };
+        // A message sent earlier may still land: nothing new goes out until
+        // it is settled. One found here landed after this turn was planned:
+        // the plan may repeat it, so it is planned again.
+        if (first && this.deps.getRecord(record.id)?.remote?.pendingSend) {
+          const settled = this.reconcileSend(record, history);
+          return { ok: false, failure: { detail: settled ? "an earlier message was found delivered; the turn is planned again" : "a message sent moments ago may still be landing; tried again shortly" } };
         }
         for (const ev of history) this.see(record, view, ev, false);
         if (first && view.status === undefined) {
@@ -424,6 +429,8 @@ export class ManagedBackend implements TaskBackend {
   /** Fold one event into the view, once. `live`: it came on the stream (counted as work now). */
   private see(record: BackendRecord, view: SessionView, ev: ManagedEvent, live: boolean): void {
     const id = (ev as { id?: string }).id;
+    // A send answered without ids: our message is the one carrying its marker.
+    if (ev.type === "user.message" && view.marker && !view.sentIds.has(ev.id) && textOf(ev.content).includes(view.marker)) view.sentIds.add(ev.id);
     // A queued message comes back twice under one id: unprocessed, then processed.
     if (ev.type === "user.message" && view.sentIds.has(ev.id) && ev.processed_at) {
       view.processed = true;
@@ -582,8 +589,8 @@ export class ManagedBackend implements TaskBackend {
     const response = await api.sendEvents(sessionId, [{ type: "user.message", content: [{ type: "text", text }] }], { noRetry: true, timeoutMs: SEND_TIMEOUT_MS });
     for (const ev of response.data ?? []) if (ev.id) view.sentIds.add(ev.id);
     view.sent = true;
-    // No id to match the processed echo by: idle from here on counts.
-    view.processed = view.sentIds.size === 0;
+    // With no ids in the answer, the echo is matched by the marker (see()).
+    view.marker = marker;
     // What the session does now is told by a status taken in after this.
     view.sentSeq = view.latest?.seq ?? -1;
     // What reached the session: never sent again after a restart.

@@ -759,6 +759,34 @@ describe("ManagedBackend: review round 4", () => {
     expect(Date.now() - started).toBeLessThan(10_000);
   });
 
+  it("a pending send found delivered when the turn starts is not sent again: the turn is planned afresh", async () => {
+    const api = new FakeManagedApi();
+    const s = api.addSession("sesn_q");
+    api.record(s.id, { type: "user.message", content: [{ type: "text", text: "x\n\n<!-- tomo-send-found -->" }], processed_at: new Date().toISOString() });
+    api.record(s.id, { type: "session.status_idle", stop_reason: { type: "end_turn" } });
+    const r = record("s1", { sessionId: s.id, pendingSend: { marker: "tomo-send-found", at: Date.now(), throughSeq: 2 } });
+    const h = harness({ api, records: [r] });
+    const outcome = await h.backend.runTurn(r, { prompt: "x", bare: false, throughSeq: 2 });
+    expect(outcome.ok).toBe(false);
+    expect(outcome.failure?.detail).toContain("planned again");
+    expect(userMessages(api)).toEqual([]);
+    expect(h.records.get("s1")!.remote).toMatchObject({ deliveredThrough: 2 });
+    expect(h.records.get("s1")!.remote?.pendingSend).toBeUndefined();
+  });
+
+  it("with no ids in the send's answer, a stale idle before our message is processed does not end the turn", async () => {
+    const h = harness();
+    h.api.omitSendIds = true;
+    h.api.script = (api, sess, sent) => {
+      if (sent.type !== "user.message") return;
+      // The earlier work's idle, then (later) ours.
+      api.emit(sess.id, { type: "session.status_idle", stop_reason: { type: "end_turn" } });
+      setTimeout(() => replyTurn(api, sess.id, sent, "late but mine"), 10);
+    };
+    const outcome = await h.backend.runTurn(record(), { prompt: "q", bare: false });
+    expect(outcome).toEqual({ ok: true, response: "late but mine" });
+  });
+
   it("a send answered with no event ids still ends at the next idle", async () => {
     const h = harness();
     h.api.omitSendIds = true;

@@ -21,9 +21,11 @@
 //   - The Read tool's own copy (`toolUseResult: { type: "image", file: {
 //     base64, ... } }`) is stripped the same way: `file.base64` becomes "".
 //   - A line with nothing to strip (no `"base64"` in it, not JSON, a `#`
-//     comment from prune's snapshot) is copied byte for byte. A line that was
-//     stripped is re-serialised with JSON.stringify, which is how every writer
-//     of these files produced it in the first place.
+//     comment from prune's snapshot) is copied byte for byte. A line with an
+//     image is rewritten only when JSON.stringify of its parse gives back the
+//     very same bytes (how every writer of these files produced it), so
+//     nothing on it but the image payloads can change; any other line is left
+//     alone and counted (`notCanonicalLines`).
 //   - Already-stripped blocks have `data: ""` and are left alone, so a second
 //     run changes nothing (and writes nothing).
 //
@@ -35,18 +37,25 @@
 //   - Streamed line by line into a dot-tmp file in the same directory, fsynced,
 //     then renamed over the original — only if the original's inode, size and
 //     mtime are still what they were when the copy started (an append in the
-//     meantime aborts the swap). Any failure deletes the tmp file and leaves
+//     meantime aborts the swap) and the registry still does not protect it.
+//     That final check and the rename run under the archive lock the
+//     appenders (compact, prune) take (src/sessions/archive-lock.ts), so no
+//     append can slip in between. Any failure deletes the tmp file and leaves
 //     the original untouched. The original's mode and mtime are kept.
+//   - The work yields to the event loop every ~20 ms and stops on abort
+//     (daemon shutdown) at any point before the swap.
 //   - A small state file remembers files known to be clean (by size + mtime),
 //     so the daily run does not re-read gigabytes that have nothing left to
 //     strip.
 
-import { createReadStream } from "node:fs";
+import { closeSync, createReadStream, fsyncSync, openSync, renameSync, statSync } from "node:fs";
 import { open, readdir, readFile, rename, stat, unlink, utimes, chmod, writeFile, mkdir } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { log } from "../logger.js";
+import { withArchiveLockSync } from "./archive-lock.js";
+import type { FileLockOptions } from "../file-lock.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -76,6 +85,8 @@ export interface LineStripResult {
   images: number;
   /** Characters of base64 removed. */
   removedChars: number;
+  /** Had images, but was left alone: not what JSON.stringify would write. */
+  notCanonical: boolean;
 }
 
 type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
@@ -118,7 +129,7 @@ function stripValue(v: Json, acc: { images: number; removedChars: number }): voi
  * it is not JSON.
  */
 export function stripImagesInLine(line: string): LineStripResult {
-  const none = { line, images: 0, removedChars: 0 };
+  const none = { line, images: 0, removedChars: 0, notCanonical: false };
   if (!line.includes('"base64"')) return none;
   let parsed: Json;
   try {
@@ -126,25 +137,43 @@ export function stripImagesInLine(line: string): LineStripResult {
   } catch {
     return none;
   }
+  // Only a line that JSON.stringify would write back byte for byte is
+  // rewritten, so nothing on it but the image payloads can change (an integer
+  // past 2^53, an escaped character, odd spacing would). Every writer of these
+  // archives produces such lines; anything else is left as it is and counted.
   const acc = { images: 0, removedChars: 0 };
   stripValue(parsed, acc);
   if (acc.images === 0) return none;
-  return { line: JSON.stringify(parsed), images: acc.images, removedChars: acc.removedChars };
+  if (JSON.stringify(JSON.parse(line)) !== line) return { ...none, notCanonical: true };
+  return { line: JSON.stringify(parsed), images: acc.images, removedChars: acc.removedChars, notCanonical: false };
 }
 
 export interface FileStripResult {
   images: number;
   bytesBefore: number;
   bytesAfter: number;
+  /** Lines with images that were left alone because they are not canonical JSON. */
+  notCanonicalLines: number;
   /** True when the file was replaced (false: nothing to strip, or a dry run). */
   replaced: boolean;
+  /** size and mtime of the file as published, read under the archive lock. */
+  after?: { size: number; mtimeMs: number };
 }
 
 export interface FileStripOptions {
   dryRun?: boolean;
   signal?: AbortSignal;
-  /** Test seam: runs after the copy is fsynced, just before the rename. */
+  /**
+   * Checked under the archive lock, right before the rename: false aborts the
+   * swap (the session was linked meanwhile, or the registry stopped reading).
+   */
+  stillAllowed?: () => boolean;
+  /** Test seam: runs after the copy is fsynced, before the lock is taken. */
   beforeRename?: (tmpPath: string, targetPath: string) => void | Promise<void>;
+  /** Test seam: runs under the archive lock, between the final check and the rename. */
+  underLock?: (tmpPath: string, targetPath: string) => void;
+  /** Test seam: the archive lock's wait budget. */
+  lockOptions?: FileLockOptions;
 }
 
 /** The original changed while we were copying it; the copy is discarded. */
@@ -155,20 +184,31 @@ export class ArchiveChangedError extends Error {
   }
 }
 
+/** Longest stretch of synchronous line work before yielding to the event loop. */
+const YIELD_EVERY_MS = 20;
+
 /**
  * Stream one archive through `stripImagesInLine` into a tmp file beside it and
  * atomically swap it in. Nothing is written when no line changes, or on a dry
  * run. Throws on any failure; the original is untouched and the tmp file gone.
+ *
+ * The final check (inode, size, mtime unchanged; `stillAllowed`) and the
+ * rename run under the archive lock every writer appends under
+ * (src/sessions/archive-lock.ts), so no append can land between them.
  */
 export async function stripArchiveFile(path: string, opts: FileStripOptions = {}): Promise<FileStripResult> {
   const before = await stat(path);
-  if (before.size === 0) return { images: 0, bytesBefore: 0, bytesAfter: 0, replaced: false };
+  const empty = { images: 0, bytesBefore: before.size, bytesAfter: before.size, notCanonicalLines: 0, replaced: false };
+  if (before.size === 0) return empty;
   const dir = dirname(path);
   const tmpPath = join(dir, `${TMP_PREFIX}${process.pid}-${randomBytes(4).toString("hex")}-${path.slice(dir.length + 1)}`);
   const handle = opts.dryRun ? null : await open(tmpPath, "wx", before.mode & 0o777);
+  let closed = false;
   let renamed = false;
   let images = 0;
+  let notCanonicalLines = 0;
   let bytesAfter = 0;
+  const aborted = () => { if (opts.signal?.aborted) throw new Error("aborted"); };
   try {
     // Writes are batched so a file of small lines is not one syscall per line.
     let pending: Buffer[] = [];
@@ -184,12 +224,19 @@ export async function stripArchiveFile(path: string, opts: FileStripOptions = {}
         off += bytesWritten;
       }
     };
+    let lastYield = Date.now();
     const emit = async (b: Buffer) => {
       bytesAfter += b.length;
-      if (!handle) return;
-      pending.push(b);
-      pendingBytes += b.length;
-      if (pendingBytes >= 1024 * 1024) await flush();
+      if (handle) {
+        pending.push(b);
+        pendingBytes += b.length;
+        if (pendingBytes >= 1024 * 1024) await flush();
+      }
+      if (Date.now() - lastYield >= YIELD_EVERY_MS) {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        lastYield = Date.now();
+        aborted();
+      }
     };
     // One line, raw bytes, with its terminating "\n" when it had one.
     const processLine = async (raw: Buffer, terminated: boolean) => {
@@ -198,6 +245,7 @@ export async function stripArchiveFile(path: string, opts: FileStripOptions = {}
         const cr = body.length > 0 && body[body.length - 1] === 0x0d;
         const text = (cr ? body.subarray(0, body.length - 1) : body).toString("utf-8");
         const res = stripImagesInLine(text);
+        if (res.notCanonical) notCanonicalLines++;
         if (res.images > 0) {
           images += res.images;
           await emit(Buffer.from(res.line + (cr ? "\r" : "") + (terminated ? "\n" : ""), "utf-8"));
@@ -211,7 +259,7 @@ export async function stripArchiveFile(path: string, opts: FileStripOptions = {}
     const stream = createReadStream(path, { highWaterMark: 1024 * 1024, end: before.size - 1 });
     try {
       for await (const chunk of stream as AsyncIterable<Buffer>) {
-        if (opts.signal?.aborted) throw new Error("aborted");
+        aborted();
         let start = 0;
         let nl = chunk.indexOf(NEWLINE, start);
         while (nl !== -1) {
@@ -230,25 +278,37 @@ export async function stripArchiveFile(path: string, opts: FileStripOptions = {}
     if (carry.length > 0) await processLine(Buffer.concat(carry), false);
     await flush();
 
-    const result: FileStripResult = { images, bytesBefore: before.size, bytesAfter, replaced: false };
+    const result: FileStripResult = { images, bytesBefore: before.size, bytesAfter, notCanonicalLines, replaced: false };
     if (!handle || images === 0) return result;
 
     await handle.sync();
     await handle.close();
+    closed = true;
     await utimes(tmpPath, before.atime, before.mtime);
     await chmod(tmpPath, before.mode & 0o777);
     await opts.beforeRename?.(tmpPath, path);
-    const now = await stat(path);
-    if (now.ino !== before.ino || now.size !== before.size || now.mtimeMs !== before.mtimeMs) {
-      throw new ArchiveChangedError(path);
-    }
-    await rename(tmpPath, path);
-    renamed = true;
-    await fsyncDir(dir);
-    return { ...result, replaced: true };
+    aborted();
+    // Synchronous from here: the check, the rename and the read-back are one
+    // critical section under the lock the appenders take.
+    const after = withArchiveLockSync(path, () => {
+      const now = statSync(path);
+      if (now.ino !== before.ino || now.size !== before.size || now.mtimeMs !== before.mtimeMs) {
+        throw new ArchiveChangedError(path);
+      }
+      if (opts.stillAllowed && !opts.stillAllowed()) {
+        throw new Error(`archive became protected while it was being stripped: ${path}`);
+      }
+      opts.underLock?.(tmpPath, path);
+      renameSync(tmpPath, path);
+      renamed = true;
+      fsyncDirSync(dir);
+      const st = statSync(path);
+      return { size: st.size, mtimeMs: st.mtimeMs };
+    }, opts.lockOptions);
+    return { ...result, replaced: true, after };
   } finally {
     if (handle) {
-      try { await handle.close(); } catch { /* already closed */ }
+      if (!closed) { try { await handle.close(); } catch { /* already closed */ } }
       if (!renamed) {
         try { await unlink(tmpPath); } catch { /* never created or already gone */ }
       }
@@ -256,16 +316,16 @@ export async function stripArchiveFile(path: string, opts: FileStripOptions = {}
   }
 }
 
-async function fsyncDir(dir: string): Promise<void> {
-  let h;
+function fsyncDirSync(dir: string): void {
+  let fd: number | undefined;
   try {
-    h = await open(dir, "r");
-    await h.sync();
+    fd = openSync(dir, "r");
+    fsyncSync(fd);
   } catch (err) {
     // Some filesystems refuse fsync on a directory; the rename already happened.
     log.debug({ err, dir }, "Could not fsync the sessions directory after a rename");
   } finally {
-    await h?.close().catch(() => {});
+    if (fd !== undefined) { try { closeSync(fd); } catch { /* ignore */ } }
   }
 }
 
@@ -301,8 +361,15 @@ export interface StripArchivesOptions {
   signal?: AbortSignal;
   /** Defaults to `isOpenByAnyProcess`. */
   isOpen?: (path: string) => Promise<boolean>;
-  /** Test seam, passed to `stripArchiveFile`. */
+  /**
+   * Re-checked under the archive lock right before each swap: true means the
+   * session id has become protected since the run started (or the registry
+   * can no longer be read), and the swap is abandoned.
+   */
+  isNowProtected?: (sessionId: string) => boolean;
+  /** Test seams, passed to `stripArchiveFile`. */
   beforeRename?: FileStripOptions["beforeRename"];
+  underLock?: FileStripOptions["underLock"];
 }
 
 export interface StripArchivesReport {
@@ -315,6 +382,8 @@ export interface StripArchivesReport {
   bytesBefore: number;
   bytesAfter: number;
   savedBytes: number;
+  /** Image-bearing lines left alone because they were not canonical JSON. */
+  notCanonicalLines: number;
   skipped: { file: string; reason: "protected" | "recent" | "open" | "known-clean" }[];
   errors: { file: string; error: string }[];
 }
@@ -365,7 +434,7 @@ export async function stripOldArchiveImages(opts: StripArchivesOptions): Promise
   const isOpen = opts.isOpen ?? isOpenByAnyProcess;
   const dryRun = opts.dryRun === true;
   const report: StripArchivesReport = {
-    dryRun, candidates: 0, files: 0, images: 0, bytesBefore: 0, bytesAfter: 0, savedBytes: 0, skipped: [], errors: [],
+    dryRun, candidates: 0, files: 0, images: 0, bytesBefore: 0, bytesAfter: 0, savedBytes: 0, notCanonicalLines: 0, skipped: [], errors: [],
   };
   let names: string[];
   try {
@@ -398,7 +467,14 @@ export async function stripOldArchiveImages(opts: StripArchivesOptions): Promise
     }
     if (await isOpen(path)) { report.skipped.push({ file: name, reason: "open" }); continue; }
     try {
-      const res = await stripArchiveFile(path, { dryRun, signal: opts.signal, beforeRename: opts.beforeRename });
+      const res = await stripArchiveFile(path, {
+        dryRun,
+        signal: opts.signal,
+        beforeRename: opts.beforeRename,
+        underLock: opts.underLock,
+        ...(opts.isNowProtected ? { stillAllowed: () => !opts.isNowProtected!(id) } : {}),
+      });
+      report.notCanonicalLines += res.notCanonicalLines;
       if (res.images > 0) {
         report.files++;
         report.images += res.images;
@@ -408,9 +484,10 @@ export async function stripOldArchiveImages(opts: StripArchivesOptions): Promise
       if (!dryRun) {
         if (res.images === 0) {
           nextClean[name] = { size: st.size, mtimeMs: st.mtimeMs };
-        } else if (res.replaced) {
-          const after = await stat(path);
-          nextClean[name] = { size: after.size, mtimeMs: after.mtimeMs };
+        } else if (res.replaced && res.after) {
+          // Read under the archive lock, in the same critical section as the
+          // rename: exactly the bytes this run wrote, no later append.
+          nextClean[name] = res.after;
         }
       }
     } catch (err) {
@@ -460,6 +537,7 @@ export function formatStripReport(r: StripArchivesReport): string {
   const verb = r.dryRun ? "would strip" : "stripped";
   return `${verb} ${r.images} image(s) from ${r.files} of ${r.candidates} old archive(s): ` +
     `${mb(r.bytesBefore)} → ${mb(r.bytesAfter)} (${mb(r.savedBytes)} saved)` +
+    (r.notCanonicalLines > 0 ? `, ${r.notCanonicalLines} non-canonical line(s) left as they were` : "") +
     (r.errors.length > 0 ? `, ${r.errors.length} error(s)` : "");
 }
 
@@ -485,8 +563,21 @@ export async function runArchiveImageStrip(
   registry: RegistryReader,
   opts: Omit<StripArchivesOptions, "protectedSessionIds">,
 ): Promise<StripArchivesReport> {
-  if (!registry.registryReadable()) throw new RegistryUnreadableError();
   const now = opts.now ?? Date.now();
-  const protectedIds = protectedSessionIds(registry.listAllSessions(), now);
-  return stripOldArchiveImages({ ...opts, now, protectedSessionIds: protectedIds });
+  // Each call reloads the registry. Readable before AND after the listing, or
+  // the listing may be the last good state rather than the file's.
+  const current = (): Set<string> | null => {
+    if (!registry.registryReadable()) return null;
+    const entries = registry.listAllSessions();
+    if (!registry.registryReadable()) return null;
+    return protectedSessionIds(entries, opts.now ?? Date.now());
+  };
+  const protectedIds = current();
+  if (!protectedIds) throw new RegistryUnreadableError();
+  return stripOldArchiveImages({
+    ...opts,
+    now,
+    protectedSessionIds: protectedIds,
+    isNowProtected: (id) => current()?.has(id) ?? true,
+  });
 }

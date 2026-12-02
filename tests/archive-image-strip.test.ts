@@ -17,7 +17,12 @@ import {
 } from "../src/sessions/archive-image-strip.js";
 import { startArchiveImageStripSweep } from "../src/sessions/archive-image-strip-sweep.js";
 import { searchArchive } from "../src/sessions/transcript-search.js";
+import { archiveLockPath } from "../src/sessions/archive-lock.js";
+import { FileLockTimeoutError, isFileLockHeldSync } from "../src/file-lock.js";
+import { pruneTools } from "../src/lcm/prune-tools.js";
+import { getSdkSessionPath } from "../src/sessions/index.js";
 import { makeSessionStore } from "./helpers/session-store-fixtures.js";
+import { holdFileLockAsLiveOwner } from "./helpers/lock-fixtures.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "tomo-test-archive-strip-"));
 afterAll(() => rmSync(ROOT, { recursive: true, force: true }));
@@ -342,6 +347,81 @@ describe("stripOldArchiveImages", () => {
   });
 });
 
+describe("the archive lock", () => {
+  it("is held across the final check and the rename", async () => {
+    const p = writeArchive(OLD_ID);
+    let held = false;
+    const res = await stripArchiveFile(p, { underLock: () => { held = isFileLockHeldSync(archiveLockPath(p)); } });
+    expect(res.replaced).toBe(true);
+    expect(held).toBe(true);
+    expect(existsSync(archiveLockPath(p))).toBe(false);
+  });
+
+  it("a held lock (an append in progress elsewhere) stops the swap; the original stays", async () => {
+    const p = writeArchive(OLD_ID);
+    const bytes = readFileSync(p);
+    holdFileLockAsLiveOwner(archiveLockPath(p));
+    try {
+      await expect(stripArchiveFile(p, { lockOptions: { timeoutMs: 50 } })).rejects.toBeInstanceOf(FileLockTimeoutError);
+    } finally {
+      rmSync(archiveLockPath(p), { recursive: true, force: true });
+    }
+    expect(readFileSync(p).equals(bytes)).toBe(true);
+    expect(readdirSync(dir).filter((n) => n.startsWith(".strip-tmp-"))).toEqual([]);
+  });
+
+  it("prune's archive append waits for the same lock", () => {
+    const sdkDir = join(dir, "sdk");
+    mkdirSync(sdkDir, { recursive: true });
+    const id = "eeeeeeee-1111-2222-3333-444444444444";
+    const use = { type: "assistant", uuid: "a1", parentUuid: null, timestamp: "2026-06-09T00:00:00.000Z",
+      message: { role: "assistant", content: [{ type: "tool_use", id: "t1", name: "Read", input: {} }] } };
+    const result = { type: "user", uuid: "a2", parentUuid: "a1", timestamp: "2026-06-09T00:00:01.000Z",
+      message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "x".repeat(1000) }] } };
+    writeFileSync(getSdkSessionPath(id, sdkDir), [use, result].map((e) => JSON.stringify(e)).join("\n") + "\n");
+    const archive = archivePath(id);
+    holdFileLockAsLiveOwner(archiveLockPath(archive));
+    try {
+      const res = pruneTools({ sdkSessionId: id, sdkSessionsDir: sdkDir, minSize: 500, archivePath: archive });
+      expect(res.success).toBe(false);
+      expect(res.error).toMatch(/Could not archive/);
+    } finally {
+      rmSync(archiveLockPath(archive), { recursive: true, force: true });
+    }
+    expect(existsSync(archive)).toBe(false);
+  }, 20_000);
+});
+
+describe("lines that are not canonical JSON", () => {
+  it("are left byte for byte, and counted", async () => {
+    const odd = "{\"type\": \"user\", \"n\": 12345678901234567890, \"message\": {\"content\": [{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/png\",\"data\":\"" + b64(2000) + "\"}}]}}";
+    expect(stripImagesInLine(odd)).toMatchObject({ line: odd, images: 0, notCanonical: true });
+    const p = writeArchive(OLD_ID, { lines: [odd, archiveLines()[1]] });
+    const report = await run();
+    expect(report.notCanonicalLines).toBe(1);
+    expect(report.images).toBe(1);
+    expect(readFileSync(p, "utf-8").split("\n")[0]).toBe(odd);
+  });
+});
+
+describe("a session linked while the run is under way", () => {
+  it("is not swapped", async () => {
+    const p = writeArchive(OLD_ID);
+    const bytes = readFileSync(p);
+    let linked = false;
+    const report = await runArchiveImageStrip({
+      registryReadable: () => true,
+      listAllSessions: () => linked ? [{ sdkSessionId: OLD_ID, unlinkedAt: null, expiresAt: null }] : [],
+    }, {
+      sessionsDir: dir, olderThanDays: 14, now: NOW, isOpen: async () => false,
+      beforeRename: () => { linked = true; },
+    });
+    expect(report.errors).toHaveLength(1);
+    expect(report.errors[0].error).toMatch(/became protected/);
+    expect(readFileSync(p).equals(bytes)).toBe(true);
+  });
+});
+
 describe("stripArchiveFile", () => {
   it("streams lines bigger than the read chunk", async () => {
     const big = JSON.stringify({ type: "user", message: { role: "user", content: [
@@ -362,7 +442,7 @@ describe("stripArchiveFile", () => {
   it("leaves an empty file alone", async () => {
     const p = archivePath(OLD_ID);
     writeFileSync(p, "");
-    expect(await stripArchiveFile(p)).toEqual({ images: 0, bytesBefore: 0, bytesAfter: 0, replaced: false });
+    expect(await stripArchiveFile(p)).toEqual({ images: 0, bytesBefore: 0, bytesAfter: 0, notCanonicalLines: 0, replaced: false });
   });
 });
 

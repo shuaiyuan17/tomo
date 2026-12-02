@@ -90,13 +90,26 @@ export class FakeManagedApi implements ManagedApi {
   /** The agent side: record an event in the history and deliver it to open streams. */
   emit(sessionId: string, ev: Record<string, unknown>): ManagedEvent {
     const s = this.sessions.get(sessionId)!;
+    // Starting to run takes up what is queued: those messages come back processed first.
+    if (ev.type === "session.status_running") {
+      for (const queued of s.events.filter((e) => e.type === "user.message" && !e.processed_at)) {
+        this.emit(sessionId, { ...queued, processed_at: new Date().toISOString() });
+      }
+    }
     const full = { id: this.nextId(), processed_at: new Date().toISOString(), ...ev } as unknown as ManagedEvent;
     if (full.type === "session.status_idle") s.status = "idle";
     if (full.type === "session.status_running") s.status = "running";
     if (full.type === "session.status_terminated") s.status = "terminated";
-    s.events.push(full);
+    this.store(s, full);
     for (const q of this.streams.get(sessionId) ?? []) q.push(full);
     return full;
+  }
+
+  /** The history holds one entry per id, in processed_at order: a re-emitted event (a processed echo) moves to its new place. */
+  private store(s: FakeSession, ev: ManagedEvent): void {
+    const at = s.events.findIndex((e) => e.id === ev.id);
+    if (at >= 0) s.events.splice(at, 1);
+    s.events.push(ev);
   }
 
   /** Emit, but only into the history (as if it happened while no stream was open). */
@@ -105,7 +118,7 @@ export class FakeManagedApi implements ManagedApi {
     const full = { id: this.nextId(), processed_at: new Date().toISOString(), ...ev } as unknown as ManagedEvent;
     if (full.type === "session.status_idle") s.status = "idle";
     if (full.type === "session.status_running") s.status = "running";
-    s.events.push(full);
+    this.store(s, full);
     return full;
   }
 

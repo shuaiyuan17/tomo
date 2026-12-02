@@ -433,9 +433,10 @@ export interface ManagedRemoteState {
   deliveredThrough?: number;
   /**
    * A message being sent, written before the send: if this process never
-   * learns whether it landed, the session's history says (by `hash`).
+   * learns whether it landed, the session's history says (by the one-off
+   * `marker` the message carries). `at`: when it went out (ms epoch).
    */
-  pendingSend?: { hash: string; afterEventId?: string; start?: boolean; throughSeq?: number };
+  pendingSend?: { marker: string; at: number; start?: boolean; throughSeq?: number };
   /**
    * Custom tool calls this process has run whose result the API has not yet
    * acknowledged, by event id: sent again, never run again.

@@ -861,6 +861,19 @@ function parseRecord(raw: unknown, index: number): SubsessionRecord {
   };
 }
 
+function parsePendingSend(value: unknown): { pendingSend?: NonNullable<ManagedRemoteState["pendingSend"]> } {
+  if (!value || typeof value !== "object") return {};
+  const v = value as Record<string, unknown>;
+  if (typeof v.marker !== "string" || !v.marker || typeof v.at !== "number" || !Number.isFinite(v.at)) return {};
+  return {
+    pendingSend: {
+      marker: v.marker, at: v.at,
+      ...(v.start === true ? { start: true } : {}),
+      ...(typeof v.throughSeq === "number" && Number.isFinite(v.throughSeq) ? { throughSeq: Math.max(0, Math.floor(v.throughSeq)) } : {}),
+    },
+  };
+}
+
 /** A managed task's remote state, with every field checked (a bad one is dropped, not guessed). */
 function parseRemote(value: unknown): { remote?: ManagedRemoteState } {
   if (!value || typeof value !== "object") return { remote: { budgetCents: 0 } };
@@ -883,14 +896,7 @@ function parseRemote(value: unknown): { remote?: ManagedRemoteState } {
       ...int("spentCents"), ...flag("budgetPaused"), ...flag("startSent"), ...int("deliveredThrough"),
       ...(Object.keys(results).length > 0 ? { toolResults: results } : {}),
       ...str("toolInflight"), ...flag("deleted"),
-      ...(v.pendingSend && typeof v.pendingSend === "object" && typeof (v.pendingSend as { hash?: unknown }).hash === "string"
-        ? { pendingSend: {
-          hash: (v.pendingSend as { hash: string }).hash,
-          ...(typeof (v.pendingSend as { afterEventId?: unknown }).afterEventId === "string" ? { afterEventId: (v.pendingSend as { afterEventId: string }).afterEventId } : {}),
-          ...((v.pendingSend as { start?: unknown }).start === true ? { start: true } : {}),
-          ...(typeof (v.pendingSend as { throughSeq?: unknown }).throughSeq === "number" ? { throughSeq: Math.max(0, Math.floor((v.pendingSend as { throughSeq: number }).throughSeq)) } : {}),
-        } }
-        : {}),
+      ...parsePendingSend(v.pendingSend),
     },
   };
 }

@@ -79,7 +79,9 @@ function results(api: FakeManagedApi): Array<{ id: string; text: string; isError
   });
 }
 
-const userMessages = (api: FakeManagedApi) => api.sent.filter((s) => s.event.type === "user.message").map((s) => (s.event as { content: Array<{ text: string }> }).content[0].text);
+const rawUserMessages = (api: FakeManagedApi) => api.sent.filter((s) => s.event.type === "user.message").map((s) => (s.event as { content: Array<{ text: string }> }).content[0].text);
+/** What the client sent as messages, without the one-off send marker each carries. */
+const userMessages = (api: FakeManagedApi) => rawUserMessages(api).map((t) => t.replace(/\n\n<!-- tomo-send-[0-9a-f-]+ -->$/, ""));
 
 describe("ManagedBackend: one turn", () => {
   it("creates the session (budget, metadata, model), writes its id before sending, and returns the agent's text", async () => {
@@ -531,27 +533,26 @@ describe("ManagedBackend: review follow-ups", () => {
     expect(outcome).toEqual({ ok: true, response: "answer" });
   });
 
-  it("a send whose result was never recorded is looked up in the history before the next plan", async () => {
-    const { createHash } = await import("node:crypto");
-    const hash = (t: string) => createHash("sha256").update(t).digest("hex").slice(0, 32);
+  it("a send whose result was never recorded is looked up in the history by its marker before the next plan", async () => {
     const api = new FakeManagedApi();
     const s = api.addSession("sesn_c");
-    api.record(s.id, { type: "user.message", content: [{ type: "text", text: "inputs 1-3" }] });
-    const landed = record("s1", { sessionId: s.id, pendingSend: { hash: hash("inputs 1-3"), throughSeq: 3, start: true } });
-    // The same words were sent once before; the new send went out after the event marked, and never landed.
-    const marker = api.record(s.id, { type: "session.status_idle", stop_reason: { type: "end_turn" } });
-    const repeated = record("s3", { sessionId: s.id, pendingSend: { hash: hash("inputs 1-3"), afterEventId: marker.id, throughSeq: 7 } });
-    const lost = record("s2", { sessionId: s.id, pendingSend: { hash: hash("never arrived"), throughSeq: 9 } });
-    const h = harness({ api, records: [landed, lost, repeated] });
+    api.record(s.id, { type: "user.message", content: [{ type: "text", text: "inputs 1-3\n\n<!-- tomo-send-aaa -->" }] });
+    const old = Date.now() - 10 * 60_000;
+    const landed = record("s1", { sessionId: s.id, pendingSend: { marker: "tomo-send-aaa", at: old, throughSeq: 3, start: true } });
+    // The same words went out before, but this send's marker is not in the history: it never landed.
+    api.record(s.id, { type: "user.message", content: [{ type: "text", text: "inputs 1-3\n\n<!-- tomo-send-zzz -->" }] });
+    const lost = record("s2", { sessionId: s.id, pendingSend: { marker: "tomo-send-bbb", at: old, throughSeq: 9 } });
+    // Too recent to tell: it stays pending, and prepare says so.
+    const young = record("s3", { sessionId: s.id, pendingSend: { marker: "tomo-send-ccc", at: Date.now(), throughSeq: 4 } });
+    const h = harness({ api, records: [landed, lost, young] });
     await h.backend.prepare(landed);
     await h.backend.prepare(lost);
-    await h.backend.prepare(repeated);
-    expect(h.records.get("s3")!.remote?.deliveredThrough).toBeUndefined();
-    expect(h.records.get("s3")!.remote?.pendingSend).toBeUndefined();
+    await expect(h.backend.prepare(young)).rejects.toThrow(/may still be landing/);
     expect(h.records.get("s1")!.remote).toMatchObject({ deliveredThrough: 3, startSent: true });
     expect(h.records.get("s1")!.remote?.pendingSend).toBeUndefined();
     expect(h.records.get("s2")!.remote?.deliveredThrough).toBeUndefined();
     expect(h.records.get("s2")!.remote?.pendingSend).toBeUndefined();
+    expect(h.records.get("s3")!.remote?.pendingSend).toBeDefined();
   });
 
   it("a normal send leaves no pendingSend behind", async () => {
@@ -622,15 +623,64 @@ describe("ManagedBackend: review round 2", () => {
     expect(outcome).toEqual({ ok: true, response: "mine" });
   });
 
-  it("a send whose response is lost but which landed is found in the history and not sent again", async () => {
+  it("a send whose response is lost fails the turn but stays pending; the history settles it before the next turn", async () => {
     const h = harness();
     h.api.loseResponse = "user.message";
-    h.api.script = (api, sess, sent) => { if (sent.type === "user.message") setTimeout(() => replyTurn(api, sess.id, sent, "got it"), 5); };
-    const outcome = await h.backend.runTurn(record(), { prompt: "only once", bare: false, throughSeq: 5 });
-    expect(outcome).toEqual({ ok: true, response: "got it" });
-    expect(userMessages(h.api)).toEqual(["only once"]);
+    const first = await h.backend.runTurn(record(), { prompt: "only once", bare: false, throughSeq: 5 });
+    expect(first.ok).toBe(false);
+    const pending = h.records.get("s1")!.remote?.pendingSend;
+    expect(pending).toBeDefined();
+    // It did land: once it is old enough to judge, prepare marks its inputs delivered.
+    h.records.get("s1")!.remote!.pendingSend = { ...pending!, at: Date.now() - 10 * 60_000 };
+    await h.backend.prepare(h.records.get("s1")!);
     expect(h.records.get("s1")!.remote).toMatchObject({ deliveredThrough: 5 });
     expect(h.records.get("s1")!.remote?.pendingSend).toBeUndefined();
+    expect(userMessages(h.api)).toHaveLength(1);
+  });
+
+  it("every message carries a one-off marker", async () => {
+    const h = harness({ records: [record("s1")] });
+    h.api.script = (api, sess, sent) => { if (sent.type === "user.message") replyTurn(api, sess.id, sent, "ok"); };
+    await h.backend.runTurn(h.records.get("s1")!, { prompt: "same words", bare: false });
+    await h.backend.runTurn(h.records.get("s1")!, { prompt: "same words", bare: false });
+    const sent = rawUserMessages(h.api);
+    expect(sent).toHaveLength(2);
+    expect(sent[0]).toMatch(/^same words\n\n<!-- tomo-send-[0-9a-f-]{36} -->$/);
+    expect(sent[0]).not.toBe(sent[1]);
+  });
+
+  it("a status event re-delivered by the stream after the history does not roll the state back", async () => {
+    const api = new FakeManagedApi();
+    const s = api.addSession("sesn_d", { status: "running" });
+    api.record(s.id, { type: "session.status_idle", stop_reason: { type: "end_turn" } });
+    const running = api.record(s.id, { type: "session.status_running" });
+    const r = record("s1", { sessionId: s.id });
+    const h = harness({ api, records: [r] });
+    // The stream buffer holds both again (stream and history overlap).
+    api.afterList = (sid) => {
+      api.afterList = undefined;
+      for (const q of api.streams.get(sid) ?? []) { q.push(s.events[0]); q.push(running); }
+    };
+    api.script = (a, sess, sent) => { if (sent.type === "user.message") replyTurn(a, sess.id, sent, "new"); };
+    const turn = h.backend.runTurn(r, { prompt: "next", bare: false });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    // Still running: nothing was sent on the replayed idle.
+    expect(userMessages(api)).toEqual([]);
+    api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "end_turn" } });
+    await expect(turn).resolves.toEqual({ ok: true, response: "new" });
+  });
+
+  it("an idle that sorts before our message's processing is not this turn's end, wherever it arrives", async () => {
+    const h = harness();
+    h.api.script = (api, sess, sent) => {
+      if (sent.type !== "user.message") return;
+      // The earlier work resumes and idles before the queued message is taken up.
+      api.emit(sess.id, { type: "session.status_rescheduled" });
+      api.emit(sess.id, { type: "session.status_idle", stop_reason: { type: "end_turn" } });
+      setTimeout(() => replyTurn(api, sess.id, sent, "ours"), 10);
+    };
+    const outcome = await h.backend.runTurn(record(), { prompt: "q", bare: false });
+    expect(outcome).toEqual({ ok: true, response: "ours" });
   });
 
   it("a stop that comes while the message is on its way interrupts again after it", async () => {

@@ -472,15 +472,37 @@ describe("DurableInbox: the old inbox.jsonl", () => {
     expect(reopen().pending().map((r) => r.id)).toEqual([w]);
   });
 
-  it("reconciles a rollback file even when it is byte for byte one imported before", () => {
+  it("takes a rollback file as the truth, even when it is byte for byte one imported before", () => {
     writeFileSync(path, "");
     const inbox = reopen();
-    const a = acceptOk(inbox, "a");
+    acceptOk(inbox, "a");
     exportInboxToFile(sharedTomoDb(dbPath), path, { mark: true });
     // The older Tomo consumed "a" and forgot it: its log is empty again.
     writeFileSync(path, "");
     expect(reopen().pending()).toEqual([]);
-    expect(reopen().has(a)).toBe(true);
+    expect(existsSync(path)).toBe(false);
+  });
+
+  it("after a rollback, a message the older Tomo took again (its tombstone pruned there) is replayed", () => {
+    const inbox = reopen();
+    const a = acceptOk(inbox, "a");
+    inbox.markDone([a]);
+    exportInboxToFile(sharedTomoDb(dbPath), path, { mark: true });
+    // The older Tomo pruned the tombstone, then accepted a redelivery of "a".
+    writeFileSync(path, recv("a", Date.now()));
+    expect(reopen().pending().map((r) => [r.id, r.status])).toEqual([[a, "received"]]);
+  });
+
+  it("after a rollback, a file that cannot be read makes the inbox unavailable instead of replaying the old table", () => {
+    const inbox = reopen();
+    acceptOk(inbox, "a");
+    exportInboxToFile(sharedTomoDb(dbPath), path, { mark: true });
+    // The older Tomo started "a" (it may have run tools); its file is unreadable now.
+    writeFileSync(path, recv("a", Date.now()) + mark("start", "a"));
+    fail.read = path;
+    expect(() => reopen()).toThrow(/exported for a rollback/);
+    fail.read = null;
+    expect(reopen().pending().map((r) => r.status)).toEqual(["started"]);
   });
 
   it("keeps every dedup id while the old file could not be imported", () => {

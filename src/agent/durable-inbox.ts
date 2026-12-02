@@ -46,10 +46,9 @@ import { fileTimestamp } from "../sessions/transcript-names.js";
  *
  * THE OLD FILE. `data/inbox.jsonl` (an append-only log, before the database)
  * is imported on first use: replayed, merged into the table in one
- * transaction, then renamed to `inbox.jsonl.migrated-<ts>`. The merge only
- * moves a status forward (received < started < done), so importing a file
- * twice, or a file an older Tomo wrote after a rollback
- * (`tomo db export inbox`), never brings a consumed message back.
+ * transaction (forward only: received < started < done), then renamed to
+ * `inbox.jsonl.migrated-<ts>`. After a rollback (`tomo db export inbox`) the
+ * file the older Tomo left replaces the table instead (see importLegacy).
  *
  * KNOWN LIMIT (accepted): a `start` that cannot be written twice in a row
  * leaves the row `received` on disk (it is `unreplayable` in memory, and
@@ -150,10 +149,7 @@ const DEFAULT_PRUNE_EVERY = 500;
 /** `meta` row: the digest of the last old log file imported (so it is never imported twice). */
 export const INBOX_IMPORTED_KEY = "legacy_inbox_imported";
 
-/**
- * `meta` row: the ids a rollback export wrote as waiting or started (JSON
- * array). Read, and cleared, by the next import (see exportInboxToFile).
- */
+/** `meta` row: when a rollback export was written (see exportInboxToFile). Cleared by the import of its file. */
 export const INBOX_EXPORTED_KEY = "legacy_inbox_exported";
 
 /** The old log's file name, in `data/`. */
@@ -379,13 +375,11 @@ function asideName(path: string): string {
  * tombstones (oldest consumed first, the order the old log keeps them in);
  * waiting and started messages their `recv` (+ `start`, `selfRestart`) lines.
  *
- * With `mark` (the rollback file): the ids of the messages still waiting or
- * started are recorded in `meta` first. The older Tomo may consume one of
- * them and later prune its tombstone, so when this version merges the file
- * back, such a message is simply not in it: the mark is how the import tells
- * "consumed and forgotten" from "never heard of" (see importLegacy). Nothing
- * else in the database changes. Returns how many messages were still waiting
- * or started.
+ * With `mark` (the rollback file) that is recorded in `meta` first: the
+ * next start of this version then takes the file as the truth (the older
+ * Tomo continued from it) and replaces the table with it (see importLegacy).
+ * Nothing else in the database changes. Returns how many messages were still
+ * waiting or started.
  */
 export function exportInboxToFile(db: TomoDb, out: string, opts: { mark?: boolean } = {}): number {
   const read = () => ({
@@ -395,7 +389,7 @@ export function exportInboxToFile(db: TomoDb, out: string, opts: { mark?: boolea
   const rows = opts.mark
     ? db.transaction(() => {
       const r = read();
-      setMeta(db, INBOX_EXPORTED_KEY, JSON.stringify(r.live.map((row) => row.id)));
+      setMeta(db, INBOX_EXPORTED_KEY, new Date().toISOString());
       return r;
     })
     : db.snapshot(read);
@@ -714,62 +708,67 @@ export class DurableInbox {
   }
 
   /**
-   * The old log (`inbox.jsonl`): merged into the table in one transaction,
-   * forward only (see mergeRow), then renamed to `.migrated-<ts>`. Safe to
-   * stop anywhere: before the commit nothing changed; after it, the file's
-   * digest is in `meta`, so the next start only renames it. A file that
-   * cannot be read or imported is left where it is and tried again at the
-   * next start (this run works from the table alone).
+   * The old log (`inbox.jsonl`), imported in one transaction, then renamed to
+   * `.migrated-<ts>`. Safe to stop anywhere: before the commit nothing
+   * changed; after it, the file's digest is in `meta` (and the export mark
+   * gone), so the next start only renames it.
+   *
+   * - After a rollback export (its mark in `meta`): the file is what the
+   *   older Tomo left, and it is the truth — it REPLACES the table. If it
+   *   cannot be read or imported this throws: working from the table would
+   *   replay what the older Tomo already started or answered. Without the
+   *   file the export was not used: the mark is dropped.
+   * - Otherwise (the first start after the upgrade): MERGED, forward only
+   *   (see mergeRow). A file that cannot be read or imported is left where it
+   *   is and tried again at the next start, as the old log did when it could
+   *   not be read; until then no dedup id is pruned (see legacyPending).
    */
   private importLegacy(): void {
     const path = this.legacyPath;
     this.removeStaleTemps();
+    const rollback = metaValue(this.db, INBOX_EXPORTED_KEY) !== undefined;
     let raw: string;
     try {
       raw = readFileSync(path, "utf8");
     } catch (err) {
-      if (!isEnoent(err)) {
-        this.legacyPending = true;
-        log.error({ err, path }, "Durable inbox: the old inbox log is unreadable; left in place, tried again at the next start (old dedup ids are kept until then)");
+      if (isEnoent(err)) {
+        if (rollback) {
+          deleteMeta(this.db, INBOX_EXPORTED_KEY);
+          log.warn({ path }, "Durable inbox: a rollback export was never imported (its file is gone); the table is used as it is");
+        }
         return;
       }
-      // No file: a rollback export that was never used (or was deleted). Its
-      // ids stay as they are; the mark must not apply to some later file.
-      try { deleteMeta(this.db, INBOX_EXPORTED_KEY); } catch { /* tried again next start */ }
+      if (rollback) throw new Error(`The inbox was exported for a rollback, and ${path} (what the older Tomo left) cannot be read`, { cause: err });
+      this.legacyPending = true;
+      log.error({ err, path }, "Durable inbox: the old inbox log is unreadable; left in place, tried again at the next start (old dedup ids are kept until then)");
       return;
     }
     try {
       const digest = digestOf(raw);
-      // Imported before (a start that stopped before the rename) and no
-      // rollback to reconcile: only the rename is left. A rollback's file may
-      // be byte for byte one imported before (an older Tomo that emptied it
-      // again), so the export's mark always gets its import.
-      if (metaValue(this.db, INBOX_IMPORTED_KEY) !== digest || metaValue(this.db, INBOX_EXPORTED_KEY) !== undefined) {
+      if (rollback || metaValue(this.db, INBOX_IMPORTED_KEY) !== digest) {
         const { messages, unreadable } = replayLegacyInboxLog(raw, this.now);
-        const at = this.now();
         this.db.transaction(() => {
+          if (rollback) this.db.run("DELETE FROM inbox");
           for (const msg of messages) mergeRow(this.db, msg);
-          // A rollback export's waiting messages the file no longer mentions:
-          // the older Tomo consumed them and pruned the tombstone.
-          const exported = metaValue(this.db, INBOX_EXPORTED_KEY);
-          if (exported !== undefined) {
-            const mentioned = new Set(messages.map((m) => m.id));
-            for (const id of JSON.parse(exported) as string[]) {
-              if (!mentioned.has(id)) mergeRow(this.db, { id, status: "done", at });
-            }
-            deleteMeta(this.db, INBOX_EXPORTED_KEY);
-          }
+          deleteMeta(this.db, INBOX_EXPORTED_KEY);
           setMeta(this.db, INBOX_IMPORTED_KEY, digest);
         });
-        log.info({ path, messages: messages.length, unreadable }, "Durable inbox: imported the old inbox log into the database");
+        log.info({ path, messages: messages.length, unreadable, replaced: rollback }, "Durable inbox: imported the old inbox log into the database");
       }
+    } catch (err) {
+      if (rollback) throw new Error(`The inbox was exported for a rollback, and ${path} (what the older Tomo left) could not be imported`, { cause: err });
+      this.legacyPending = true;
+      log.error({ err, path }, "Durable inbox: could not import the old inbox log; left in place, tried again at the next start (old dedup ids are kept until then)");
+      return;
+    }
+    try {
       const aside = asideName(path);
       renameSync(path, aside);
       fsyncDirQuietly(dirname(path));
       log.info({ from: path, to: aside }, "Durable inbox: old inbox log moved aside");
     } catch (err) {
-      if (existsSync(path)) this.legacyPending = true;
-      log.error({ err, path }, "Durable inbox: could not import the old inbox log; left in place, tried again at the next start (old dedup ids are kept until then)");
+      // Imported: the next start finds its digest and only renames it.
+      log.warn({ err, path }, "Durable inbox: imported the old inbox log but could not move it aside; tried again at the next start");
     }
   }
 

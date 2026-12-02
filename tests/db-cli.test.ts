@@ -223,9 +223,8 @@ describe("tomo db export inbox (the rollback path)", () => {
     const fresh = { op: "recv", v: 1, rec: { id: "new", channel: "imessage", resolution, message: msg("n"), receivedAt: Date.now() } };
     writeFileSync(inboxFile, `${JSON.stringify(fresh)}\n`);
     const again = new DurableInbox({ dbPath, legacyPath: inboxFile });
-    // "w" is not replayed: the export's mark says it was handed over.
+    // The file is the truth: "w" is not replayed, "new" is.
     expect(again.pending().map((r) => r.id)).toEqual(["new"]);
-    expect(again.has(waiting.id) && again.has(done.id)).toBe(true);
     expect(existsSync(inboxFile)).toBe(false);
     closeSharedTomoDbs();
   });

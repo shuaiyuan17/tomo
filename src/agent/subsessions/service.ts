@@ -11,6 +11,7 @@ import { DbDamagedError } from "../../db/index.js";
 import { SubsessionStoreError, type SubsessionStore, type TransitionOptions, type TransitionOutcome } from "./store.js";
 import type { SubsessionEvent } from "./state-machine.js";
 import { LocalBackend, UnavailableBackend, type TaskBackend } from "./backend.js";
+import { findSecret } from "../managed/secrets.js";
 import {
   compactInstructions,
   formatContinueEvent,
@@ -195,6 +196,8 @@ export interface SubsessionServiceDeps {
    * or undefined while it is not set up (switch off, no key).
    */
   managedBackend?(): TaskBackend | undefined;
+  /** Cloud tasks' limits: the per-task spend cap (US cents), which is also each owner go-ahead's step. */
+  managedLimits?(): { budgetCents: number } | undefined;
 }
 
 /** A cloud-hosted task's backend while none is set up. */
@@ -298,6 +301,12 @@ interface PlannedTurn {
    */
   retry?: boolean;
   start: boolean;
+  /**
+   * A cloud task's turn with nothing new to send (what it carries already
+   * reached the remote session): the backend picks the remote work up and
+   * sends nothing.
+   */
+  resumeOnly?: boolean;
 }
 
 type SpeakKind = "notify" | "reply" | "ask" | "fallback";
@@ -446,6 +455,7 @@ function formatNoticeNote(notice: string, cause: NoticeCause, name: string, reco
     if (cause.ended) lines.push(`It has ended; nothing resumes it. If the work is still needed, start it again with task_spawn. task_status ${id} shows what it did.`);
     else if (cause.finished) lines.push(`task_message ${id} reopens it with what you write (the owner can also write /s ${id} …). task_status ${id} shows its record.`);
     else if ((MAIN_RELEASABLE_PAUSES as ReadonlySet<string>).has(cause.kind)) lines.push(`It is paused so that the owner knows, not to keep you out. task_message ${id} with what it should do lifts the pause (your own note is enough, no attach_owner_message needed; it is recorded as lifted by you): do that when the owner says it should go on, in whatever words and whichever turn, or when they already told you how to handle this; otherwise tell them first.${cause.kind === "quota" ? " Once lifted, it is not paused for usage again until the window that paused it resets." : ""} The owner can also write /s ${id} …. To end it: task_cancel ${id}. task_status ${id} shows its plan and steps.`);
+    else if (cause.kind === "budget") lines.push(`It runs in the cloud on the API account and stopped at its spend cap. Only the owner's own word lets it go on, and each go-ahead raises the cap by one more step: they write /s ${id} …, or tell you and you pass it with task_message ${id} and attach_owner_message in the turn of their message. A note of your own does not raise it. To end it: task_cancel ${id}. task_status ${id} shows its plan and steps.`);
     else if (cause.kind === "stopped_by_owner" || cause.kind === "self_restart") lines.push(`Only the owner's own word lets it go on: they write /s ${id} …, or tell you and you pass it with task_message ${id} and attach_owner_message in the turn of their message. A note of your own is kept for it until then. To end it: task_cancel ${id}. task_status ${id} shows its plan and steps.`);
     else lines.push(`To go on: task_message ${id} with what it should do (the owner can also write /s ${id} …). To end it: task_cancel ${id}. task_status ${id} shows its plan and steps.`);
   } else {
@@ -468,6 +478,8 @@ function formatNoticeNote(notice: string, cause: NoticeCause, name: string, reco
  */
 export class SubsessionService {
   private readonly driving = new Set<string>();
+  /** Cloud tasks whose remote session is being deleted. */
+  private readonly releasing = new Set<string>();
   private readonly continueOwed = new Set<string>();
   private readonly toolCalls = new Map<string, number>();
   private readonly progressChanged = new Set<string>();
@@ -678,12 +690,29 @@ export class SubsessionService {
   // Owning-session side (task_spawn / task_status / task_cancel / task_message)
   // ---------------------------------------------------------------------
 
-  spawn(parentKey: string, input: { title: string; brief: string; quote?: string[]; model?: string; effort?: string }): SpawnResult {
+  spawn(parentKey: string, input: { title: string; brief: string; quote?: string[]; model?: string; effort?: string; backend?: "local" | "managed"; budgetCents?: number }): SpawnResult {
     if (!this.available()) return { ok: false, error: "Sub-sessions are not available right now." };
     const cfg = this.deps.config();
     if (input.model !== undefined) {
       const problem = validateTaskModel(input.model);
       if (problem) return { ok: false, error: problem };
+    }
+    let managed: { budgetCents: number } | undefined;
+    if (input.backend === "managed") {
+      const limits = this.deps.managedLimits?.();
+      if (!limits || !this.deps.managedBackend?.()) {
+        return { ok: false, error: "Cloud tasks are off: they need managedAgents.enabled in the config and an Anthropic API key in the keychain." };
+      }
+      // The brief leaves this machine and stays on Anthropic's servers until the task ends.
+      const secret = findSecret([input.title, input.brief, ...(input.quote ?? [])]);
+      if (secret) {
+        return { ok: false, error: `The brief holds ${secret}. A cloud task's brief leaves this machine and is kept on Anthropic's servers, and the task can't use your credentials anyway: take it out and spawn again.` };
+      }
+      const cap = input.budgetCents ?? limits.budgetCents;
+      if (!Number.isFinite(cap) || cap < 1 || cap > limits.budgetCents) {
+        return { ok: false, error: `A cloud task's budget is more than $0 and at most $${(limits.budgetCents / 100).toFixed(2)} (managedAgents.perTaskBudgetUsd).` };
+      }
+      managed = { budgetCents: Math.floor(cap) };
     }
     const open = this.store.list().filter((t) => OPEN_STATUSES.has(t.status)).length;
     if (open >= cfg.maxOpen) {
@@ -696,7 +725,13 @@ export class SubsessionService {
     if (!this.reserveRegistryIds()) {
       return { ok: false, error: "The session registry can't be read right now, so no new sub-session can be started safely. Try again later." };
     }
-    const record = this.store.create({ parentKey, ...input, ...(input.model ? { model: input.model.trim() } : {}) });
+    const record = this.store.create({
+      parentKey, title: input.title, brief: input.brief,
+      ...(input.quote ? { quote: input.quote } : {}),
+      ...(input.model ? { model: input.model.trim() } : {}),
+      ...(input.effort ? { effort: input.effort } : {}),
+      ...(managed ? { managed } : {}),
+    });
     this.backendFor(record).ensureSession(record);
     this.schedule();
     return { ok: true, record: this.store.get(record.id) ?? record };
@@ -734,6 +769,7 @@ export class SubsessionService {
     await this.backendFor(outcome.record).stop(outcome.record, STOP_TIMEOUT_MS).catch((err) => {
       log.warn({ err, id }, "Stopping a cancelled sub-session's live session failed");
     });
+    this.releaseRemote(outcome.record);
     this.schedule();
     return outcome;
   }
@@ -2245,6 +2281,10 @@ export class SubsessionService {
   private sweep(): void {
     const now = this.now();
     const forget: string[] = [];
+    // A cloud task that ended (cancelled, failed, archived) has its remote
+    // session deleted: its record keeps the id, and a deletion that failed
+    // is tried again here.
+    for (const task of this.store.list()) if (TERMINAL_STATUSES.has(task.status)) this.releaseRemote(task);
     for (const task of this.store.list()) {
       if (!this.mayCleanUp(task)) continue;
       // While the startup hook's work is incomplete, nothing is archived or
@@ -2267,7 +2307,10 @@ export class SubsessionService {
       if (task.status === "finished" && task.reportDelivered && task.pendingInput.length === 0
         && now - (task.endedAt ?? task.lastActivityAt) > FINISHED_KEEP_MS) {
         const outcome = this.transition(task.id, "archive", { reason: "finished more than 7 days ago" });
-        if (outcome.ok) this.safely(() => this.backendFor(task).unlinkSession(task), "unlink archived");
+        if (outcome.ok) {
+          this.safely(() => this.backendFor(task).unlinkSession(task), "unlink archived");
+          this.releaseRemote(outcome.record);
+        }
       } else if (TERMINAL_STATUSES.has(task.status) && now - (task.endedAt ?? task.lastActivityAt) > ENDED_KEEP_MS) {
         // A failed task's unanswered owner input goes only once it is handed
         // back in full; a handback that could not be written is tried again here.
@@ -2575,7 +2618,19 @@ export class SubsessionService {
         try { await this.deps.freshenQuota(); } catch (err) { log.warn({ err }, "Quota reading refresh failed; the gate decides on what it has"); }
         if (this.deps.isStopping()) return;
       }
-      const record = this.safeGet(id);
+      let record = this.safeGet(id);
+      // A cloud task whose last send was never confirmed: its session's
+      // history says whether it landed, before the turn is planned on it.
+      if (record?.remote?.pendingSend && record.backend === "managed") {
+        try {
+          await this.backendFor(record).prepare?.(record);
+        } catch (err) {
+          log.warn({ err, id }, "Could not settle a cloud task's unconfirmed send; trying again later");
+          this.retryAfterSettleFailure(id);
+          return;
+        }
+        record = this.safeGet(id);
+      }
       if (!record || record.status === "queued" || TERMINAL_STATUSES.has(record.status)) return;
       const turn = this.plan(record);
       if (!turn) return;
@@ -2615,7 +2670,15 @@ export class SubsessionService {
       this.inflightTurn.set(id, serial);
       let outcome: TaskTurnOutcome;
       try {
-        outcome = await this.backendFor(record).runTurn(record, { prompt: turn.prompt, bare: turn.kind === "compact" });
+        outcome = await this.backendFor(record).runTurn(record, {
+          prompt: turn.prompt,
+          bare: turn.kind === "compact",
+          start: turn.start,
+          throughSeq: turn.throughSeq,
+          ...(turn.resumeOnly ? { resumeOnly: true } : {}),
+          // Only the owner's own words in this turn may raise a spend cap.
+          ownerApproved: turn.fromOwner,
+        });
         if (turn.kind !== "compact") {
           if (outcome.ok) this.lastTurnFailed.delete(id);
           else this.lastTurnFailed.add(id);
@@ -2633,8 +2696,35 @@ export class SubsessionService {
         // and with the context over its limit one runs before every turn.
         if (turn.kind !== "compact" && this.finishRefusals.get(id)?.turn !== serial) this.finishRefusals.delete(id);
       }
-      if (!this.afterTurn(id, turn, outcome)) return;
+      const goOn = this.afterTurn(id, turn, outcome);
+      if (outcome.budget) {
+        this.pauseAtBudget(id, outcome.budget);
+        return;
+      }
+      if (!goOn) return;
     }
+  }
+
+  /** A cloud task stopped at its spend cap: it waits for the owner, whose own word alone raises the cap. */
+  private pauseAtBudget(id: string, budget: { spentCents: number; capCents: number }): void {
+    const record = this.safeGet(id);
+    if (!record || record.status !== "active") return;
+    const usd = (cents: number) => (cents / 100).toFixed(2);
+    const step = this.deps.managedLimits?.()?.budgetCents ?? budget.capCents;
+    log.info({ id, ...budget }, "Cloud task at its spend cap; pausing for the owner");
+    this.pause(record, { kind: "budget", reason: `its cloud spend reached its cap ($${usd(budget.spentCents)} of $${usd(budget.capCents)})` },
+      ownerT("subsessions")("budgetCap", { id, title: record.title, spent: usd(budget.spentCents), cap: usd(budget.capCents), step: usd(step) }));
+  }
+
+  /** Delete an ended cloud task's remote session (in the background; tried again by the sweep). */
+  private releaseRemote(record: SubsessionRecord): void {
+    if (record.backend !== "managed" || !record.remote?.sessionId || record.remote.deleted) return;
+    const backend = this.backendFor(record);
+    if (!backend.release || this.releasing.has(record.id)) return;
+    this.releasing.add(record.id);
+    void backend.release(record)
+      .catch((err) => log.warn({ err, id: record.id }, "Could not delete an ended cloud task's remote session; trying again later"))
+      .finally(() => this.releasing.delete(record.id));
   }
 
   /**
@@ -2679,6 +2769,9 @@ export class SubsessionService {
     // and the resume warning (it may have done things before it was cut).
     const resume = active && record.resumeNeeded;
     const inputs = record.pendingInput;
+    // A cloud task: what already reached its remote session is never sent
+    // again (a restart did not cut the remote turn short; it is picked up).
+    const remote = record.backend === "managed" ? record.remote ?? { budgetCents: 0 } : undefined;
     const throughSeq = inputs.at(-1)?.seq ?? 0;
     // A finished task's inputs it gave up answering are kept, held for the
     // owner's next message, which brings them all back.
@@ -2691,6 +2784,7 @@ export class SubsessionService {
       return { kind: "compact", prompt: `/compact ${compactInstructions(record)}`, throughSeq: 0, afterCompact: false, fromOwner: false, ownerMessage: false, resume: false, start: false };
     }
     const afterCompact = record.postCompactReminder;
+    if (remote) return this.planRemote(record, remote, { start, resume, inputs, throughSeq, afterCompact });
     const parts: string[] = [];
     if (afterCompact) parts.push(formatPostCompactReminder(record));
     if (start) parts.push(formatStartEvent(record));
@@ -2714,6 +2808,37 @@ export class SubsessionService {
     const ownerMessage = inputs.some(isOwnerMessageInput);
     const fromOwner = ownerMessage || inputs.some(isOwnerInput);
     return { kind, prompt: parts.join("\n\n"), throughSeq, afterCompact, fromOwner, ownerMessage, resume, start, retry: seen > 0 || resume || this.lastTurnFailed.has(record.id) };
+  }
+
+  /**
+   * plan() for a cloud task: only what has not reached its remote session
+   * goes into the prompt (the start event, inputs past `deliveredThrough`).
+   * With nothing new, the turn is resumeOnly: it picks up the remote work.
+   */
+  private planRemote(
+    record: SubsessionRecord,
+    remote: NonNullable<SubsessionRecord["remote"]>,
+    t: { start: boolean; resume: boolean; inputs: SubsessionInput[]; throughSeq: number; afterCompact: boolean },
+  ): PlannedTurn {
+    const fresh = t.inputs.filter((i) => i.seq > (remote.deliveredThrough ?? 0));
+    const sendStart = t.start && !remote.startSent;
+    const parts: string[] = [];
+    if (t.afterCompact) parts.push(formatPostCompactReminder(record));
+    if (sendStart) parts.push(formatStartEvent(record));
+    parts.push(...fresh.map((i) => i.text));
+    const lostAnswer = this.answerLost.get(record.id);
+    if (lostAnswer && fresh.length < t.inputs.length) parts.push(formatLostAnswerNote(lostAnswer, LOST_ANSWER_EXCERPT));
+    const kind = t.start || t.resume || t.inputs.length > 0 ? "wake" : "continue";
+    if (kind === "continue") parts.push(formatContinueEvent());
+    // The owner's words count for this turn only when they go out in it.
+    const ownerMessage = fresh.some(isOwnerMessageInput);
+    const fromOwner = fresh.some(isOwnerInput);
+    return {
+      kind, prompt: parts.join("\n\n"), throughSeq: t.throughSeq, afterCompact: t.afterCompact,
+      fromOwner, ownerMessage, resume: t.resume, start: t.start,
+      resumeOnly: kind === "wake" && parts.length === 0,
+      retry: t.resume || this.lastTurnFailed.has(record.id),
+    };
   }
 
   /**
@@ -3361,7 +3486,8 @@ export class SubsessionService {
           ownerT("subsessions")("activeCap", { id: record.id, title: record.title, hours: capHours }), newOwnerInputPending) ? "paused" : "again";
       }
     }
-    if (reading && reading.percent >= threshold) {
+    // A cloud task does not spend the subscription's quota (its own spend cap stands in).
+    if (reading && reading.percent >= threshold && record.backend !== "managed") {
       // A go-ahead after a quota pause stands until the window that made the
       // pause resets, whichever window is the fuller one now (a time, so a
       // reset nobody was running to see ends it all the same).

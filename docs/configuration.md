@@ -293,6 +293,23 @@ Only an exact `stop`, `start`, `done` or `model <name>` is a command; `/s s3 sto
 
 State lives in Tomo's database (`~/.tomo/data/tomo.db`, tables `subsessions` and `subsessions_state`; `tomo db dump subsessions` prints it). An older `subsessions.json` is imported once, kept aside as `subsessions.json.migrated-<ts>`, and replaced with a placeholder; `tomo db export subsessions` writes it back for a rollback. If it cannot be read at start, sub-sessions stay off until it is repaired and nothing is unlinked or cancelled. What the service keeps true about a task's state, and which test checks each rule, is in [subsessions-invariants.md](subsessions-invariants.md).
 
+### Cloud tasks (Claude Managed Agents)
+
+Off by default. With it on, a task can run in Anthropic's cloud instead of on this machine: [Claude Managed Agents](https://platform.claude.com/docs/en/managed-agents/overview) (beta) hosts its agent loop and a fresh Linux sandbox with internet access. It is billed to the API account (for a Max or Ultra subscriber, the API credits that come with the plan are a natural monthly cap), not to the subscription's usage windows.
+
+```json
+{ "managedAgents": { "enabled": false, "credentialName": "anthropic-managed", "defaultModel": "claude-opus-5-5",
+  "perTaskBudgetUsd": 5, "baseUrl": "https://api.anthropic.com" } }
+```
+
+- `enabled`: lets `task_spawn` take `backend: "managed"`. Tomo uses it only when you ask for a cloud task yourself, in a message of yours (the tool refuses otherwise).
+- `credentialName`: the keychain item holding the Anthropic API key (stored with `request_credential`, service `tomo-credential-broker`). **Never put this key in `ANTHROPIC_API_KEY`**: an API key in Tomo's environment takes over every local session, which would then bill the API too. Tomo reads it from the keychain for the cloud client alone.
+- `defaultModel`: model for a cloud task that names none.
+- `perTaskBudgetUsd`: each cloud task's spend cap, at list price (tokens, web searches, and $0.08 per session-hour of running time). At the cap the task pauses and tells you. Only your own word lets it go on (`/s s3 …`, or your message passed on by the main conversation as you wrote it); each go-ahead raises the cap by this much again. The main conversation can't raise it for you. `task_spawn` can set a lower cap (`budget_usd`), never a higher one.
+- `baseUrl`: the API endpoint (the environment's `ANTHROPIC_BASE_URL` is not used for cloud tasks).
+
+What a cloud task gets: the brief, the owner's quoted words, the `task_*` tools (`task_reply` text only, no attachments), and the sandbox's own tools (shell, files, web search and fetch). It has none of your files, memory, accounts or keys, and can't schedule check-backs. The brief leaves this machine and is kept on Anthropic's servers until the task ends, so `task_spawn` refuses one that holds a stored credential or anything shaped like a well-known secret. The remote session (its history and sandbox) is deleted when the task is cancelled, fails, or is archived (a week after it finished); a finished task keeps its session until then so you can still write to it. Tomo is the client throughout: it follows the session's event stream and runs the `task_*` calls itself; nothing listens for inbound connections. After a restart it picks the remote session up where it is, without sending anything twice. Cloud tasks count toward `subsessions.maxRunning` and `maxOpen` like any other, and the subscription's quota pause does not apply to them.
+
 ## Context management (LCM)
 
 Instead of lossy auto-compaction, long conversations are rolled up into hierarchical summary blocks (daily → weekly → monthly → yearly), so old context degrades gracefully rather than disappearing. Anything compacted out stays searchable with the `recall_conversation` tool.

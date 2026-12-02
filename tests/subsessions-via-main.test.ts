@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SUBSESSIONS, type SubsessionConfig } from "../src/config.js";
-import { ENDED_KEEP_MS, MESSAGE_NOTE_MARKER, NOTIFY_WAKE_WINDOW_MS, SETTLE_RETRY_MS, SubsessionService, type TaskTurnOutcome } from "../src/agent/subsessions/service.js";
+import { flush, spawnTask, subsessionHarness, type SubsessionHarness } from "./helpers/subsession-harness.js";
+import { ENDED_KEEP_MS, MESSAGE_NOTE_MARKER, NOTIFY_WAKE_WINDOW_MS, SETTLE_RETRY_MS, type TaskTurnOutcome } from "../src/agent/subsessions/service.js";
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
 import { buildSubsessionPrompt } from "../src/agent/subsessions/prompt.js";
 import { buildTaskSelfTools } from "../src/mcp/subsession-tools.js";
@@ -17,108 +18,27 @@ import { appendInput } from "../src/agent/subsessions/types.js";
 // straight to the owner's chat, as before.
 // ---------------------------------------------------------------------------
 
+type H = SubsessionHarness;
 type OnTurn = (key: string, prompt: string, h: H) => TaskTurnOutcome | Promise<TaskTurnOutcome>;
-
-interface H {
-  service: SubsessionService;
-  store: SubsessionStore;
-  cfg: SubsessionConfig;
-  prompts: Array<{ key: string; prompt: string }>;
-  /** Pending notes per session, as the real queue holds them (memory). */
-  notes: Map<string, string[]>;
-  /** What is on disk per session. */
-  disk: Map<string, string[]>;
-  sent: Array<{ parentKey: string; text: string }>;
-  messageWakes: string[];
-  /** The next N note writes fail (the note stays in memory, like the real queue). */
-  noteWriteFails: number;
-  /** Runs inside a note write (to land something in that window). */
-  duringNoteWrite?: () => void;
-  onTurn: OnTurn;
-}
 
 let dir = "";
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "tomo-viamain-")); });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-/** Let the drivers run to quiet (generous: the full suite runs under load). */
-async function flush(): Promise<void> {
-  for (let i = 0; i < 20; i++) {
-    for (let j = 0; j < 30; j++) await new Promise((r) => setImmediate(r));
-    await new Promise((r) => setTimeout(r, 1));
-  }
-}
-
+/** `shared`: the notes on disk, and the registry and SDK sessions (one set), outlive a restart. */
 function harness(cfg: Partial<SubsessionConfig> = {}, onTurn: OnTurn = () => ({ ok: true }), shared?: { disk: Map<string, string[]>; sdk?: Set<string> }): H {
-  const store = new SubsessionStore(join(dir, "subsessions.json"), { strictTransitions: true });
-  const h: H = {
-    store,
-    cfg: { ...DEFAULT_SUBSESSIONS, enabled: true, ...cfg },
-    prompts: [],
-    notes: new Map(),
-    disk: shared?.disk ?? new Map(),
-    sent: [],
-    messageWakes: [],
-    noteWriteFails: 0,
-    onTurn,
-  } as unknown as H;
-  // A fresh process reads the notes from disk.
-  for (const [k, v] of h.disk) h.notes.set(k, [...v]);
-  // The registry and SDK sessions outlive a restart when shared.
   const sdk = shared?.sdk ?? new Set<string>();
-  const registry = sdk;
-  h.service = new SubsessionService({
-    store,
-    config: () => h.cfg,
-    runTaskTurn: async (key, prompt) => {
-      h.prompts.push({ key, prompt });
-      sdk.add(key);
-      await new Promise((r) => setImmediate(r));
-      return h.onTurn(key, prompt, h);
-    },
-    sendToScope: async (parentKey, text) => { h.sent.push({ parentKey, text }); return { ok: true }; },
-    noticeToScope: async () => {},
-    noticeOwner: async () => {},
-    queuePendingNote: (key, note) => {
-      h.notes.set(key, [...(h.notes.get(key) ?? []), note]);
-      h.duringNoteWrite?.();
-      if (h.noteWriteFails > 0) { h.noteWriteFails -= 1; return false; }
-      h.disk.set(key, [...(h.notes.get(key) ?? [])]);
-      return true;
-    },
-    withdrawPendingNote: (key, match) => {
-      const list = h.notes.get(key) ?? [];
-      for (let i = list.length - 1; i >= 0; i--) {
-        if (!match(list[i])) continue;
-        list.splice(i, 1);
-        h.disk.set(key, [...list]);
-        return true;
-      }
-      return false;
-    },
-    hasPendingNote: (key, pred) => (h.notes.get(key) ?? []).some(pred),
-    persistPendingNotes: () => true,
-    wakeScope: () => {},
-    messageWake: (key) => { h.messageWakes.push(key); },
-    contextUsage: () => undefined,
-    cronJobCount: () => 0,
-    removeCronJobs: () => {},
-    stopSession: async () => {},
-    registryReadable: () => true,
-    hasSdkSession: (key) => sdk.has(key) || registry.has(key),
-    ensureRegistryEntry: (key) => { registry.add(key); },
-    unlinkRegistryEntry: (key) => { registry.delete(key); },
-    registryTaskKeys: () => [...registry],
-    isStopping: () => false,
+  return subsessionHarness({
+    path: join(dir, "subsessions.json"),
+    cfg,
+    onTurn: (turn, h) => onTurn(turn.key, turn.prompt, h),
+    disk: shared?.disk,
+    sdk,
+    registry: sdk,
   });
-  return h;
 }
 
-function spawn(h: H, parentKey = "dm:owner") {
-  const r = h.service.spawn(parentKey, { title: "Fix CI", brief: "b" });
-  if (!r.ok) throw new Error(r.error);
-  return r.record;
-}
+const spawn = (h: H, parentKey = "dm:owner") => spawnTask(h, { parentKey });
 
 /** A harness notice about a task handed to the main session (named `<id>:notice:…`), not the task's own words. */
 const isNoticeNote = (n: string) => n.includes(MESSAGE_NOTE_MARKER) && /name="[^"]*:notice:/.test(n);
@@ -143,7 +63,7 @@ function sayOnFirstTurn(tool: "notify" | "reply" | "ask", text: string): OnTurn 
 }
 
 describe("subsessions.ownerMessages", () => {
-  it("defaults to via-main (file parsing: config-sections.test.ts)", () => {
+  it("defaults to via-main (file parsing: config.test.ts)", () => {
     expect(DEFAULT_SUBSESSIONS.ownerMessages).toBe("via-main");
   });
 
@@ -326,7 +246,7 @@ describe("via-main: task_ask round trip", () => {
     expect(relayed.ok).toBe(true);
     await flush();
     expect(h.prompts).toHaveLength(2);
-    const answer = h.prompts[1].prompt;
+    const answer = h.prompts[1];
     expect(answer).toContain("The owner's answer is in their own words below");
     expect(answer).toContain("Merge now? A) yes B) wait for review");
     // Their words as the harness received them, with time and channel; the note is labelled as the main session's.
@@ -337,7 +257,7 @@ describe("via-main: task_ask round trip", () => {
     // A later relay, with no question standing, is a colleague's word again.
     h.service.relay(t.id, "also bump the version");
     await flush();
-    expect(h.prompts.at(-1)!.prompt).toContain("not the owner's own words or approval");
+    expect(h.prompts.at(-1)!).toContain("not the owner's own words or approval");
   });
 
   it("a check-back that fires after task_ask, while that turn still runs, keeps the wait across a restart", async () => {
@@ -384,8 +304,8 @@ describe("via-main: task_ask round trip", () => {
     expect(h2.store.get(t.id)).toMatchObject({ status: "waiting", waitingOn: "owner", askViaMain: { text: "Deploy to prod?" } });
     h2.service.relay(t.id, "yes", [{ text: "yes", at: Date.now(), channel: "telegram" }]);
     await flush();
-    expect(h2.prompts.at(-1)!.prompt).toContain("The owner's answer is in their own words below");
-    expect(h2.prompts.at(-1)!.prompt).toContain("Deploy to prod?");
+    expect(h2.prompts.at(-1)!).toContain("The owner's answer is in their own words below");
+    expect(h2.prompts.at(-1)!).toContain("Deploy to prod?");
   });
 
   it("a relay with no owner message attached does not end the wait: it is kept for the owner's answer", async () => {
@@ -421,7 +341,7 @@ describe("via-main: task_ask round trip", () => {
     h2.service.relay(t.id, "They said yes.", [{ text: "yes", at: Date.now(), channel: "telegram" }]);
     await flush();
     // One turn: the kept note, then the owner's answer.
-    const prompt = h2.prompts[0].prompt;
+    const prompt = h2.prompts[0];
     expect(prompt.indexOf("| Yes, merge it")).toBeLessThan(prompt.indexOf("> ["));
     expect(prompt).toContain("The owner's answer is in their own words below");
   });
@@ -447,7 +367,7 @@ describe("via-main: task_ask round trip", () => {
     expect(h.store.get(t.id)!.sent).toEqual([]);
     // Not parked on the question: the relay got its own turn.
     expect(h.prompts.length).toBeGreaterThanOrEqual(2);
-    expect(h.prompts[1].prompt).toContain("never mind, use main");
+    expect(h.prompts[1]).toContain("never mind, use main");
     expect(h.store.get(t.id)!.askViaMain).toBeUndefined();
     expect(h.sent).toEqual([]);
   });
@@ -964,7 +884,7 @@ describe("via-main: nothing lost, nothing twice", () => {
     // A relay carrying the owner's words beside a panel message: which answer is which cannot be told, so the main session.
     let hold!: () => void;
     n = 0;
-    h.onTurn = async (key, prompt) => {
+    h.onTurn = async ({ key, prompt }) => {
       if (!prompt.includes("subsession-owner-message")) return { ok: true };
       n += 1;
       if (n === 1) { await new Promise<void>((r) => { hold = r; }); await h.service.reply(key, "held again"); return { ok: true }; }

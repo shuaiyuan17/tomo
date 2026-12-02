@@ -3,13 +3,8 @@ import { loseTableToBackup, readTableFile, writeTableFile } from "./helpers/subs
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_SUBSESSIONS, type SubsessionConfig } from "../src/config.js";
-import {
-  SubsessionService,
-  type ScopeSendResult,
-  type TaskTurnOutcome,
-} from "../src/agent/subsessions/service.js";
-import { SubsessionStore } from "../src/agent/subsessions/store.js";
+import { type SubsessionConfig } from "../src/config.js";
+import { flush, spawnTask, subsessionHarness, type SubsessionHarness } from "./helpers/subsession-harness.js";
 import { ACTIVE_HEARTBEAT_MS, ENDED_KEEP_MS, FINISHED_KEEP_MS, REGISTRY_RECHECK_MS } from "../src/agent/subsessions/service.js";
 import { formatMirrorNote, formatOwnerMessageEvent, MIRROR_ENTRY_MAX } from "../src/agent/subsessions/prompt.js";
 import { appendInput, needsOwner, type SubsessionRecord, HARNESS } from "../src/agent/subsessions/types.js";
@@ -24,73 +19,28 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-async function flush(): Promise<void> {
-  for (let i = 0; i < 60; i++) await new Promise((r) => setImmediate(r));
-}
-
-interface H {
-  service: SubsessionService;
-  store: SubsessionStore;
-  prompts: string[];
-  sent: string[];
-  notices: string[];
-  wakes: string[];
-  clock: number;
-  /** Pending notes queued for the owning session. */
-  notes: string[];
-  cronJobs: number;
-  onTurn: (prompt: string, key: string) => TaskTurnOutcome | Promise<TaskTurnOutcome>;
-  /** The 5-hour window's share used, as the quota gate reads it. */
-  quota?: number;
-}
+type H = SubsessionHarness;
 
 function harness(cfg: Partial<SubsessionConfig> = {}, opts: { registry?: Set<string>; unlinked?: string[]; clock?: number } = {}): H {
-  const h = { prompts: [], sent: [], notices: [], wakes: [], notes: [], clock: opts.clock ?? 1_000_000, onTurn: () => ({ ok: true }) } as unknown as H;
-  h.store = new SubsessionStore(join(dir, "t.json"), { strictTransitions: true, now: () => h.clock });
-  h.service = new SubsessionService({
-    store: h.store,
-    config: () => ({ ...DEFAULT_SUBSESSIONS, ownerMessages: "direct" as const, enabled: true, ...cfg }),
-    runTaskTurn: async (key, prompt) => {
-      h.prompts.push(prompt);
-      await new Promise((r) => setImmediate(r));
-      return h.onTurn(prompt, key);
-    },
-    sendToScope: async (_parent, text): Promise<ScopeSendResult> => {
-      h.sent.push(text);
-      return { ok: true };
-    },
-    noticeToScope: async (_parent, text) => { h.notices.push(text); },
-    noticeOwner: async () => {},
-    queuePendingNote: (_parent, note) => { h.notes.push(note); return true; },
-    hasPendingNote: () => false,
-    wakeScope: () => {},
-    contextUsage: () => undefined,
-    cronJobCount: () => h.cronJobs ?? 0,
-    removeCronJobs: () => {},
-    stopSession: async () => {},
-    registryReadable: () => true,
-    hasSdkSession: () => true,
-    ensureRegistryEntry: () => {},
-    unlinkRegistryEntry: (key) => { opts.unlinked?.push(key); opts.registry?.delete(key); },
-    registryTaskKeys: () => [...(opts.registry ?? [])],
-    isStopping: () => false,
-    now: () => h.clock,
-    mirrorWake: (parent) => { h.wakes.push(parent); },
-    quotaReading: () => (h.quota === undefined ? undefined : { window: "five_hour" as const, percent: h.quota }),
+  return subsessionHarness({
+    path: join(dir, "t.json"),
+    cfg: { ownerMessages: "direct", ...cfg },
+    clock: opts.clock ?? 1_000_000,
+    registry: opts.registry,
+    unlinked: opts.unlinked,
+    deps: { hasSdkSession: () => true },
   });
-  return h;
 }
 
-function spawn(h: H, title = "Fix CI") {
-  const r = h.service.spawn("dm:owner", { title, brief: "b" });
-  if (!r.ok) throw new Error(r.error);
-  return r.record;
-}
+/** The notes queued for the owner's session. */
+const notesOf = (h: H) => h.notes.get("dm:owner") ?? [];
+
+const spawn = (h: H, title = "Fix CI") => spawnTask(h, { title });
 
 describe("an owner message to a queued task", () => {
   it("starts it even when every slot is taken, so the message is never held", async () => {
     const h = harness({ maxRunning: 1 });
-    h.onTurn = (prompt) => (prompt.includes("Busy") ? new Promise(() => {}) : { ok: true, response: "On it." });
+    h.onTurn = ({ prompt }) => (prompt.includes("Busy") ? new Promise(() => {}) : { ok: true, response: "On it." });
     h.service.start();
     spawn(h, "Busy");
     await flush();
@@ -285,7 +235,7 @@ describe("active time (the maxActiveHours cap counts it)", () => {
     const after = second.service.get(task.id)!;
     expect(after.activeMs).toBeLessThan(60 * 60 * 1000);
     expect(after.activeMs).toBeGreaterThanOrEqual(10 * 60 * 1000);
-    expect(second.notices.some((n) => n.includes("working on its own"))).toBe(false);
+    expect(second.notices.some((n) => n.text.includes("working on its own"))).toBe(false);
     second.service.stop();
   });
 
@@ -334,7 +284,7 @@ describe("active time (the maxActiveHours cap counts it)", () => {
   it("is off at 0", async () => {
     const h = harness({ maxActiveHours: 0 });
     let turns = 0;
-    h.onTurn = async (_prompt, key) => {
+    h.onTurn = async ({ key }) => {
       turns += 1;
       h.clock += 48 * 60 * 60 * 1000;
       if (turns === 3) h.service.finish(key, "done");
@@ -352,7 +302,7 @@ describe("active time (the maxActiveHours cap counts it)", () => {
 describe("a task is its own card", () => {
   /** A task that finishes with `action` (or none) on its first turn. */
   async function finished(h: H, action?: string): Promise<SubsessionRecord> {
-    h.onTurn = (prompt, key) => {
+    h.onTurn = ({ prompt, key }) => {
       if (prompt.includes("subsession-start")) h.service.finish(key, "PR #12 is open.", action);
       return { ok: true };
     };
@@ -377,14 +327,14 @@ describe("a task is its own card", () => {
     const task = await finished(h);
     expect(task.status).toBe("finished");
     expect(needsOwner(task)).toBeUndefined();
-    expect(h.notes.at(-1)).toContain("It needs nothing from the owner.");
-    expect(h.notes.at(-1)).not.toContain("Decisions and updates");
+    expect(notesOf(h).at(-1)).toContain("It needs nothing from the owner.");
+    expect(notesOf(h).at(-1)).not.toContain("Decisions and updates");
     h.service.stop();
   });
 
   it("the report note repeats the newest decisions the task recorded", async () => {
     const h = harness();
-    h.onTurn = (prompt, key) => {
+    h.onTurn = ({ prompt, key }) => {
       if (prompt.includes("subsession-start")) {
         for (let i = 1; i <= 7; i++) h.service.postUpdate(key, `Decision ${i}`);
         h.service.finish(key, "PR #12 is open.");
@@ -394,7 +344,7 @@ describe("a task is its own card", () => {
     h.service.start();
     spawn(h);
     await flush();
-    const note = h.notes.at(-1)!;
+    const note = notesOf(h).at(-1)!;
     expect(note).toContain("Decisions and updates it recorded (newest last; the 5 newest of 7):");
     expect(note).toContain("- Decision 7");
     expect(note).toContain("- Decision 3");
@@ -406,8 +356,8 @@ describe("a task is its own card", () => {
     const h = harness();
     const task = await finished(h, "Review and merge PR #12\n(and nothing past the first line)");
     expect(needsOwner(task)).toBe("Review and merge PR #12");
-    expect(h.notes.at(-1)).toContain("It needs the owner to: Review and merge PR #12.");
-    expect(h.notes.at(-1)).toContain(`task_done("${task.id}", ${h.store.get(task.id)!.reportSeq})`);
+    expect(notesOf(h).at(-1)).toContain("It needs the owner to: Review and merge PR #12.");
+    expect(notesOf(h).at(-1)).toContain(`task_done("${task.id}", ${h.store.get(task.id)!.reportSeq})`);
     h.service.stop();
   });
 
@@ -428,16 +378,16 @@ describe("a task is its own card", () => {
     const h = harness();
     const task = await finished(h, "Merge PR #12");
     // Woken while finished: it reopens to report again (what the prompt tells it to do).
-    h.onTurn = (_prompt, key) => { h.service.reopen(key); h.service.finish(key, "Merged, all done."); return { ok: true }; };
+    h.onTurn = ({ key }) => { h.service.reopen(key); h.service.finish(key, "Merged, all done."); return { ok: true }; };
     h.service.ownerMessage("dm:owner", task.id, "merged it");
     await flush();
     expect(needsOwner(h.service.get(task.id)!)).toBeUndefined();
 
-    h.onTurn = (_prompt, key) => { h.service.reopen(key); h.service.finish(key, "Another PR.", "Merge PR #13"); return { ok: true }; };
+    h.onTurn = ({ key }) => { h.service.reopen(key); h.service.finish(key, "Another PR.", "Merge PR #13"); return { ok: true }; };
     h.service.ownerMessage("dm:owner", task.id, "one more fix");
     await flush();
     expect(needsOwner(h.service.get(task.id)!)).toBe("Merge PR #13");
-    h.onTurn = (_prompt, key) => { h.service.reopen(key); return new Promise(() => {}); };
+    h.onTurn = ({ key }) => { h.service.reopen(key); return new Promise(() => {}); };
     h.service.ownerMessage("dm:owner", task.id, "actually keep going");
     await flush();
     // Working again: not "Needs you", and no done to give; the ask stands until a new report says otherwise.
@@ -466,7 +416,7 @@ describe("a task is its own card", () => {
     const h = harness();
     const task = await finished(h, "Merge PR #12");
     const first = h.store.get(task.id)!.reportSeq!;
-    expect(h.notes.at(-1)).toContain(`task_done("${task.id}", ${first})`);
+    expect(notesOf(h).at(-1)).toContain(`task_done("${task.id}", ${first})`);
     // Reopened and finished again before the owning session acted on the owner's "merged #12".
     h.store.transition(task.id, "reopen");
     h.store.transition(task.id, "finish", { patch: (r) => { r.reportSeq = first + 1; r.ownerAction = "Merge PR #13"; } });
@@ -667,7 +617,7 @@ describe("a task is its own card", () => {
 
 describe("the mirror", () => {
   async function talk(h: H): Promise<SubsessionRecord> {
-    h.onTurn = async (prompt, key) => {
+    h.onTurn = async ({ prompt, key }) => {
       if (prompt.includes("subsession-start")) await h.service.ask(key, "Which branch?");
       else if (prompt.includes("subsession-owner-message")) await h.service.reply(key, "On it, using main. MEDIA:/home/x/memory/private/a.png");
       return { ok: true };
@@ -684,8 +634,8 @@ describe("the mirror", () => {
     const h = harness();
     const task = await talk(h);
     expect(task.conversation.map((e) => `${e.from}:${e.kind}`)).toEqual(["task:ask", "owner:message", "task:reply"]);
-    expect(h.wakes.length).toBeGreaterThanOrEqual(1);
-    expect(new Set(h.wakes)).toEqual(new Set(["dm:owner"]));
+    expect(h.mirrorWakes.length).toBeGreaterThanOrEqual(1);
+    expect(new Set(h.mirrorWakes)).toEqual(new Set(["dm:owner"]));
 
     const note = h.service.mirrorNote("dm:owner")!;
     expect(note.upTo).toEqual({ [task.id]: 3 });
@@ -705,7 +655,7 @@ describe("the mirror", () => {
 
   it("asks for no silent turn for what the task said on its own, only once the owner wrote to it", async () => {
     const h = harness();
-    h.onTurn = async (prompt, key) => {
+    h.onTurn = async ({ prompt, key }) => {
       if (prompt.includes("subsession-start")) await h.service.ask(key, "Which branch?");
       else if (prompt.includes("subsession-owner-message")) await h.service.reply(key, "On it.");
       return { ok: true };
@@ -713,24 +663,24 @@ describe("the mirror", () => {
     h.service.start();
     const task = spawn(h);
     await flush();
-    expect(h.wakes).toEqual([]);
+    expect(h.mirrorWakes).toEqual([]);
     h.service.ownerMessage("dm:owner", task.id, "use main");
     await flush();
-    expect(h.wakes.length).toBeGreaterThanOrEqual(1);
+    expect(h.mirrorWakes.length).toBeGreaterThanOrEqual(1);
     h.service.stop();
   });
 
   it("in note mode, never wakes the owning session", async () => {
     const h = harness({ mirror: "note" });
     await talk(h);
-    expect(h.wakes).toEqual([]);
+    expect(h.mirrorWakes).toEqual([]);
     expect(h.service.hasUnseenMirror("dm:owner")).toBe(true);
     h.service.stop();
   });
 
   it("a background turn wakes the owning session only when words the owner wrote to the task are unseen", async () => {
     const h = harness();
-    h.onTurn = async (prompt, key) => {
+    h.onTurn = async ({ prompt, key }) => {
       if (prompt.includes("subsession-start")) await h.service.ask(key, "Which branch?");
       return { ok: true };
     };
@@ -738,14 +688,14 @@ describe("the mirror", () => {
     const task = spawn(h);
     await flush();
     // The task's own question: the owner has read it; no silent turn for it.
-    expect(h.wakes).toEqual([]);
+    expect(h.mirrorWakes).toEqual([]);
     h.service.markMirrorSeen(h.service.mirrorNote("dm:owner")!.upTo);
     // A background subagent's report: the task speaks in a turn no driver ran.
     await h.service.notify(task.sessionKey, "The build finished.");
     h.service.onBackgroundReport(task.sessionKey);
     await h.service.reply(task.sessionKey, "Use main, then.");
     h.service.onBackgroundReport(task.sessionKey);
-    expect(h.wakes).toEqual([]);
+    expect(h.mirrorWakes).toEqual([]);
     expect(h.service.hasUnseenMirror("dm:owner")).toBe(true);
     // Something the owner wrote to it, still unseen: that wakes it, even with the task waiting.
     h.store.update(task.id, (r) => {
@@ -753,17 +703,17 @@ describe("the mirror", () => {
       r.conversation.push({ seq, at: h.clock, from: "owner", kind: "message", text: "use main" });
     });
     h.service.onBackgroundReport(task.sessionKey);
-    expect(h.wakes).toEqual(["dm:owner"]);
+    expect(h.mirrorWakes).toEqual(["dm:owner"]);
     expect(h.service.get(task.id)).toMatchObject({ status: "waiting", waitingOn: "owner" });
     h.service.onBackgroundTurnFailed(task.sessionKey);
-    expect(h.wakes).toEqual(["dm:owner", "dm:owner"]);
+    expect(h.mirrorWakes).toEqual(["dm:owner", "dm:owner"]);
     h.service.stop();
   });
 
   it("takes no silent turn on the main conversation while the 5-hour window is at the quota pause", async () => {
     const h = harness();
     h.quota = 85;
-    h.onTurn = async (prompt, key) => {
+    h.onTurn = async ({ prompt, key }) => {
       if (prompt.includes("subsession-owner-message")) await h.service.reply(key, "On it.");
       return { ok: true };
     };
@@ -774,7 +724,7 @@ describe("the mirror", () => {
     expect(h.service.ownerMessage("dm:owner", task.id, "go on").ok).toBe(true);
     await flush();
     expect(h.service.get(task.id)!.conversation.map((e) => e.kind)).toContain("reply");
-    expect(h.wakes).toEqual([]);
+    expect(h.mirrorWakes).toEqual([]);
     // Still shown, with the session's next turn.
     expect(h.service.mirrorNote("dm:owner")?.text).toContain("On it.");
     h.service.stop();
@@ -799,14 +749,14 @@ describe("the mirror", () => {
 
   it("does not mirror a turn the task ran on its own without speaking", async () => {
     const h = harness();
-    h.onTurn = async (_prompt, key) => {
+    h.onTurn = async ({ key }) => {
       h.service.finish(key, "done");
       return { ok: true };
     };
     h.service.start();
     spawn(h);
     await flush();
-    expect(h.wakes).toEqual([]);
+    expect(h.mirrorWakes).toEqual([]);
     expect(h.service.mirrorNote("dm:owner")).toBeUndefined();
     h.service.stop();
   });

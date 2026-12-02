@@ -315,34 +315,58 @@ const TSX = fileURLToPath(new URL("../node_modules/.bin/tsx", import.meta.url));
 
 interface RacerLine { pid: number; index: number; error: string | null }
 
-function race(mode: "cron" | "sessions", path: string, index: number, startAt: number): Promise<RacerLine> {
-  const child = spawn(TSX, [FIXTURE, mode, path, String(index), String(startAt)], { stdio: ["ignore", "pipe", "pipe"] });
+interface Racer { ready: Promise<void>; result: Promise<RacerLine>; child: ReturnType<typeof spawn> }
+
+/** Start one racer; `ready` settles once its store is built and it waits for the go-time. */
+function race(mode: "cron" | "sessions", path: string, index: number): Racer {
+  const child = spawn(TSX, [FIXTURE, mode, path, String(index)], { stdio: ["pipe", "pipe", "pipe"] });
   let out = "";
   let err = "";
-  return new Promise((resolve, reject) => {
-    child.stdout.on("data", (c) => { out += String(c); });
+  let onReady!: () => void;
+  let notReady!: (e: Error) => void;
+  const ready = new Promise<void>((resolve, reject) => { onReady = resolve; notReady = reject; });
+  const result = new Promise<RacerLine>((resolve, reject) => {
+    child.stdout.on("data", (c) => {
+      out += String(c);
+      if (out.split("\n").includes("ready")) onReady();
+    });
     child.stderr.on("data", (c) => { err += String(c); });
-    child.on("error", reject);
+    child.on("error", (e) => { notReady(e); reject(e); });
     child.on("exit", () => {
+      notReady(new Error(`racer ${index} exited before it was ready: ${err}`));
       const line = out.split("\n").find((l) => l.trim().startsWith("{"));
       if (line) resolve(JSON.parse(line) as RacerLine);
       else reject(new Error(`racer ${index} produced no result: ${err}`));
     });
   });
+  return { ready, result, child };
+}
+
+/**
+ * Start every racer and, once all are ready, send each the SAME absolute
+ * go-time a little ahead, so they all make their edit in one millisecond.
+ */
+async function raceAll(mode: "cron" | "sessions", path: string): Promise<RacerLine[]> {
+  const racers = Array.from({ length: RACERS }, (_, i) => race(mode, path, i));
+  try {
+    await Promise.all(racers.map((r) => r.ready));
+    const goAt = Date.now() + 100;
+    for (const r of racers) r.child.stdin?.end(`${goAt}\n`);
+    return await Promise.all(racers.map((r) => r.result));
+  } finally {
+    for (const r of racers) r.child.kill("SIGKILL");
+  }
 }
 
 const RACERS = 6;
 
 describe("concurrent processes writing the same store", () => {
   it("keeps every session-registry edit", { timeout: 60_000 }, async () => {
-    // Each child loads the registry, then all six write at one barrier. The
+    // Each child loads the registry, then all six write at one go-time. The
     // registry is published as a whole-snapshot write with no merge, so
     // without cross-process exclusion the last writer's copy — taken before
     // the others wrote — is what survives, and the rest are simply gone.
-    const startAt = Date.now() + 5_000; // room for tsx startup on a loaded machine
-    const results = await Promise.all(
-      Array.from({ length: RACERS }, (_, i) => race("sessions", dir, i, startAt)),
-    );
+    const results = await raceAll("sessions", dir);
     expect(results.map((r) => r.error)).toEqual(Array(RACERS).fill(null));
 
     const titles = Object.fromEntries(
@@ -354,10 +378,9 @@ describe("concurrent processes writing the same store", () => {
   });
 
   it("keeps every cron job added at once", { timeout: 60_000 }, async () => {
-    const startAt = Date.now() + 5_000;
-    const results = await Promise.all(
-      Array.from({ length: RACERS }, (_, i) => race("cron", JOBS(), i, startAt)),
-    );
+    // Every racer opens a fresh tomo.db at the same go-time (CronStore opens
+    // lazily): the only test of `enableWal`'s retry of the switch to WAL.
+    const results = await raceAll("cron", JOBS());
     // Not merely "the jobs are there": every writer waited its turn for the
     // database's write lock instead of failing (SQLITE_BUSY).
     expect(results.map((r) => r.error)).toEqual(Array(RACERS).fill(null));

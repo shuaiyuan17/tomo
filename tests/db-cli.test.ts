@@ -32,6 +32,8 @@ const { dbCommand } = await import("../src/cli/db.js");
 const { makeSessionStore } = await import("./helpers/session-store-fixtures.js");
 const { runBackupCommand } = await import("./helpers/backup-cli.js");
 const { parsePendingNotesFile } = await import("../src/sessions/pending-notes-store.js");
+const { acquireMaintenanceLock, maintenanceLockPath } = await import("../src/db/lock.js");
+const { legacyCronJobsPath } = await import("../src/cron/store.js");
 
 const sessionsDir = join(paths.tomoHome, "data", "sessions");
 const dbPath = join(paths.tomoHome, "data", "tomo.db");
@@ -214,5 +216,27 @@ describe("export guards for the file Tomo imports", () => {
     const first = readFileSync(legacyFile, "utf8");
     expect((await run(["export", "pending-notes", "--overwrite"])).exitCodes).toEqual([1]);
     expect(readFileSync(legacyFile, "utf8")).toBe(first);
+  });
+});
+
+describe("the maintenance lock", () => {
+  // Held here as the daemon holds it for its whole life. These commands take
+  // it without waiting; a second taker in the same process is refused just as
+  // one in another process is (tests/db-lock.test.ts).
+  it("tomo db repair and the rollback exports refuse while the daemon holds it", async () => {
+    store().setPendingNotes("dm:alice", ["a"]); // creates the database
+    const lock = acquireMaintenanceLock(maintenanceLockPath(paths.tomoHome));
+    expect(lock).not.toBeNull();
+    try {
+      for (const args of [["repair"], ["export", "cron"], ["export", "pending-notes"]]) {
+        const r = await run(args);
+        expect(r.exitCodes, args.join(" ")).toEqual([1]);
+        expect(r.errors.join("\n"), args.join(" ")).toContain("is locked");
+      }
+    } finally {
+      lock!.release();
+    }
+    expect(existsSync(legacyFile)).toBe(false);
+    expect(existsSync(legacyCronJobsPath(dbPath))).toBe(false);
   });
 });

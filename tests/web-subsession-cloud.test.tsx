@@ -42,5 +42,7 @@ describe("cloud tasks in the web UI", () => {
     const local = subsessionView(base, "dm:o", 1, false)!;
     expect(local.backend).toBeUndefined();
     expect(local.spentUsd).toBeUndefined();
+    // A spend not reported yet is not shown as $0.00.
+    expect(subsessionView({ ...managed, remote: { budgetCents: 500 } } as SubsessionRecord, "dm:o", 1, false)!.spentUsd).toBeUndefined();
   });
 });

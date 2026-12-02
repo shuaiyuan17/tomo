@@ -64,7 +64,7 @@ export function subsessionView(record: SubsessionRecord, scope: string, now: num
     ...(live.model ? { model: live.model } : {}),
     ...(record.backend === "managed" ? {
       backend: "managed" as const,
-      spentUsd: (record.remote?.spentCents ?? 0) / 100,
+      ...(record.remote?.spentCents !== undefined ? { spentUsd: record.remote.spentCents / 100 } : {}),
       ...(record.remote?.budgetCents ? { budgetUsd: record.remote.budgetCents / 100 } : {}),
     } : {}),
     createdAt: record.createdAt,

@@ -1,13 +1,13 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { execFile, spawn } from "node:child_process";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import { acquireBackfillLock, activityFiles, BackfillError, backfillRowId, backfillUsage, BACKFILL_LOCK_FILE, rowsFromActivity } from "../src/usage/backfill.js";
 import { BACKFILL_FILE, LEDGER_STARTED_FILE, ledgerFileName, writeLedgerStarted, type UsageLedgerRow } from "../src/usage/ledger.js";
 import { LedgerReader } from "../src/usage/ledger-reader.js";
 import { buildCostReport } from "../src/usage/cost-report.js";
+import { usageCommand } from "../src/cli/usage.js";
 
 const LA = "America/Los_Angeles";
 const at = (iso: string) => Date.parse(iso);
@@ -199,18 +199,21 @@ describe("backfillUsage", () => {
     expect(existsSync(join(usage, BACKFILL_LOCK_FILE))).toBe(false);
   });
 
-  it("the CLI exits 1 with the reason while another backfill holds the lock", async () => {
+  it("the CLI exits 1 with the reason while another backfill holds the lock", () => {
     startedLate();
-    const holder = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"]);
+    // Another live process (the test runner's parent) holds it.
+    writeFileSync(join(usage, BACKFILL_LOCK_FILE), `${process.ppid}\n`);
+    const exit = vi.spyOn(process, "exit").mockImplementation(((code?: number) => { throw new Error(`exit ${code}`); }) as never);
+    const stderr = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      writeFileSync(join(usage, BACKFILL_LOCK_FILE), `${holder.pid}\n`);
-      const cli = promisify(execFile)(process.execPath, ["--import", "tsx", "src/cli.ts", "usage", "backfill", "--logs-dir", logs, "--usage-dir", usage, "--timezone", LA]);
-      await expect(cli).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining(`Another backfill is running (pid ${holder.pid})`) });
+      expect(() => usageCommand.parse(["backfill", "--logs-dir", logs, "--usage-dir", usage, "--timezone", LA], { from: "user" })).toThrow("exit 1");
+      expect(exit).toHaveBeenCalledWith(1);
+      expect(stderr).toHaveBeenCalledWith(expect.stringContaining(`Another backfill is running (pid ${process.ppid})`));
       expect(existsSync(join(usage, BACKFILL_FILE))).toBe(false);
     } finally {
-      holder.kill();
+      exit.mockRestore(); stderr.mockRestore();
     }
-  }, 30_000);
+  });
 
   it("stops at the ledger's start marker, so a live row carrying a failed row's cost is not counted twice", () => {
     // The ledger started between the cron turn and the system turn. The

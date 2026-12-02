@@ -110,11 +110,9 @@ describe("GET /api/v1/cost", () => {
     expect(reader()).toBe(first);
   });
 
-  it("refuses a request without the same-origin header, or with a forged cookie, before reading anything", async () => {
-    // No cookie at all: the 401 list in web-http.test.ts.
+  it("refuses a forged cookie before reading anything", async () => {
+    // No cookie, or no same-origin header: the gate tests in web-http.test.ts.
     writeFileSync(join(usage, "2026-11.ndjson"), JSON.stringify(row("2026-11-14T10:00:00+09:00", 5, { trigger: "private words" })) + "\n");
-    const bare = await web.get("/api/v1/cost", { "x-tomo-request": undefined });
-    expect([bare.status, bare.text]).toEqual([403, '{"error":"same_origin_required"}']);
     const forged = await web.get("/api/v1/cost", { cookie: `tomo_web=${"0".repeat(64)}.${now + 1000}.${"0".repeat(64)}` });
     expect([forged.status, forged.text]).toEqual([401, '{"error":"authentication_required"}']);
     expect((data as unknown as { ledger?: object }).ledger).toBeUndefined();

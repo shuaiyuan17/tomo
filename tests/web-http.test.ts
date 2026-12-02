@@ -326,12 +326,24 @@ describe("local HTTP boundary", () => {
     expect(stop).toHaveBeenCalledWith("dm:owner", "a1");
   });
   it("gates every private API including SSE, while keeping static assets public", async () => {
-    for (const path of ["/api/v1/bootstrap", "/api/v1/sessions", `/api/v1/sessions/${bootstrap.ownerId}/messages`, `/api/v1/messages/${randomUUID()}`, "/api/v1/events",
+    const paths = ["/api/v1/bootstrap", "/api/v1/sessions", `/api/v1/sessions/${bootstrap.ownerId}/messages`, `/api/v1/messages/${randomUUID()}`, "/api/v1/events",
       `/api/v1/sessions/${bootstrap.ownerId}/tasks/a1/transcript`, `/api/v1/sessions/${bootstrap.ownerId}/tasks/b1/output`, "/api/v1/usage", "/api/v1/cost",
-      `/api/v1/uploads/${"a".repeat(32)}`]) {
+      `/api/v1/uploads/${"a".repeat(32)}`,
+      // The Study reads: their feature tests only check the routes behind this gate.
+      "/api/v1/todos", "/api/v1/memory/tree", "/api/v1/memory/file?path=TODO.md", "/api/v1/memory/search?q=test", "/api/v1/cron",
+      "/api/v1/config", "/api/v1/mcp", `/api/v1/sessions/${bootstrap.ownerId}/context`];
+    for (const path of paths) {
       const result = await call(path, { headers: { cookie: undefined } });
-      expect(result.status).toBe(401); expect(result.text).toBe('{"error":"authentication_required"}');
+      expect(result.status, path).toBe(401); expect(result.text, path).toBe('{"error":"authentication_required"}');
     }
+    // With the cookie but without the same-origin API header, every read is refused before it is served.
+    for (const path of paths) {
+      const result = await call(path, { headers: { "x-tomo-request": undefined } });
+      expect([result.status, result.text], path).toEqual([403, '{"error":"same_origin_required"}']);
+    }
+    // A staged upload is an ordinary API read, not a media read: an <img> (no API header) is refused.
+    const image = await call(`/api/v1/uploads/${"a".repeat(32)}`, { headers: { "x-tomo-request": undefined, "sec-fetch-dest": "image" } });
+    expect([image.status, image.text]).toEqual([403, '{"error":"same_origin_required"}']);
     expect((await call("/", { headers: { cookie: undefined } })).status).toBe(200);
     expect((await call("/api/v1/bootstrap")).status).toBe(200);
   });

@@ -302,38 +302,61 @@ const TSX = fileURLToPath(new URL("../node_modules/.bin/tsx", import.meta.url));
 
 interface RacerLine { pid: number; ok: boolean; holder?: number | null; tookOverStale?: number | null }
 
-interface Racer { result: Promise<RacerLine>; child: ReturnType<typeof spawn> }
+interface Racer { ready: Promise<void>; result: Promise<RacerLine>; child: ReturnType<typeof spawn> }
 
-/** Start one racer child; its `result` settles on the JSON line it prints. */
-function race(startAt: number): Racer {
-  const child = spawn(TSX, [FIXTURE, pidFile, String(startAt)], { stdio: ["pipe", "pipe", "pipe"] });
+/** Start one racer child; `ready` settles once it is loaded and waiting for the go-time, `result` on the JSON line it prints. */
+function race(): Racer {
+  const child = spawn(TSX, [FIXTURE, pidFile], { stdio: ["pipe", "pipe", "pipe"] });
   let out = "";
   let err = "";
+  let onReady!: () => void;
+  let notReady!: (e: Error) => void;
+  const ready = new Promise<void>((resolve, reject) => { onReady = resolve; notReady = reject; });
   const result = new Promise<RacerLine>((resolve, reject) => {
     child.stdout.on("data", (c) => {
       out += String(c);
+      if (out.split("\n").includes("ready")) onReady();
       const line = out.split("\n").find((l) => l.trim().startsWith("{"));
       if (line) resolve(JSON.parse(line));
     });
     child.stderr.on("data", (c) => { err += String(c); });
-    child.on("error", reject);
+    child.on("error", (e) => { notReady(e); reject(e); });
     child.on("exit", () => {
+      notReady(new Error(`racer exited before it was ready: ${err}`));
       const line = out.split("\n").find((l) => l.trim().startsWith("{"));
       if (line) resolve(JSON.parse(line));
       else reject(new Error(`racer produced no result: ${err}`));
     });
   });
-  return { result, child };
+  return { ready, result, child };
+}
+
+/**
+ * Start six racers and, once every one is loaded, send them all the SAME
+ * absolute go-time a little ahead, so they hit the call in one millisecond.
+ */
+async function raceSix(): Promise<Racer[]> {
+  const racers = Array.from({ length: 6 }, () => race());
+  // Observed here so a racer killed after another failed does not add an unhandled rejection.
+  for (const r of racers) r.result.catch(() => {});
+  try {
+    await Promise.all(racers.map((r) => r.ready));
+  } catch (err) {
+    for (const r of racers) r.child.kill("SIGKILL");
+    throw err;
+  }
+  const goAt = Date.now() + 100;
+  for (const r of racers) r.child.stdin?.write(`${goAt}\n`);
+  return racers;
 }
 
 describe("acquirePidFile across real processes", () => {
   // The property under test is cross-process, so it cannot be observed in a
   // single process: `acquirePidFile` is synchronous, so an in-process "race"
-  // is always serialised. Six real children hitting a shared time barrier
-  // exercise the actual create/EEXIST boundary in the kernel.
+  // is always serialised. Six real children released at one go-time exercise
+  // the actual create/EEXIST boundary in the kernel.
   it("lets exactly one of six concurrent processes win", { timeout: 60_000 }, async () => {
-    const startAt = Date.now() + 5_000; // room for tsx startup on a loaded machine
-    const racers = Array.from({ length: 6 }, () => race(startAt));
+    const racers = await raceSix();
     try {
       const results = await Promise.all(racers.map((r) => r.result));
 
@@ -363,8 +386,7 @@ describe("acquirePidFile across real processes, over a shared STALE file", () =>
   it("lets exactly one of six concurrent processes take it over", { timeout: 60_000 }, async () => {
     const stale = deadPid();
     writeFileSync(pidFile, `${stale}\n`);
-    const startAt = Date.now() + 5_000;
-    const racers = Array.from({ length: 6 }, () => race(startAt));
+    const racers = await raceSix();
     try {
       const results = await Promise.all(racers.map((r) => r.result));
       const winners = results.filter((r) => r.ok);

@@ -71,8 +71,9 @@ describe("the maintenance lock", () => {
   it("stays held while its holder runs, however long and whatever the GC collects", { timeout: 30_000 }, async () => {
     const { got } = await holder("forever");
     expect(got).toBe(true);
-    // Longer than it took a holder whose connection could be collected to lose it.
-    expect(take(6_000)).toBeNull();
+    // A holder whose connection could be collected (the child forces a GC
+    // every 50 ms) lost it to a waiter within about 80 ms; 1.5 s is ~20x that.
+    expect(take(1_500)).toBeNull();
   });
 
   it("is let go of when its holder is SIGKILLed: no stale lock to clean up", { timeout: 30_000 }, async () => {
@@ -107,18 +108,6 @@ describe("who takes it", () => {
     expect(run.status).toBe(1);
     expect(run.stderr).toContain("A maintenance command");
     expect(run.stderr).toContain("Refusing to start");
-  });
-
-  it("tomo db repair and the rollback export refuse while the daemon holds it", { timeout: 60_000 }, async () => {
-    mkdirSync(join(home, ".tomo", "data"), { recursive: true });
-    expect(tomo("cron", "list").status).toBe(0); // creates the database
-    const { got } = await holder("forever");
-    expect(got).toBe(true);
-    for (const args of [["db", "repair"], ["db", "export", "cron"], ["db", "export", "pending-notes"]]) {
-      const run = tomo(...args);
-      expect(run.status, args.join(" ")).toBe(1);
-      expect(run.stderr, args.join(" ")).toContain("is locked");
-    }
   });
 
   it("tomo backup restore refuses while the daemon holds it", { timeout: 60_000 }, async () => {

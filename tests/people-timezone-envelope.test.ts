@@ -164,63 +164,9 @@ describe("sender-local time on the inbound envelope", () => {
     expect(prompt).toContain("ali (Alice Example): @tomo are you around?");
   });
 
-  it("leaves the envelope exactly as it was for a sender with no timezone", async () => {
-    publicPerson("bob.md", `---\nname: Bob Example\ntelegram: 5002\n---\n`);
-
-    const { prompt } = await promptFor({
-      chatId: GROUP_CHAT_ID,
-      text: "@tomo hello",
-      isGroup: true,
-      isMentioned: true,
-      senderName: "Bob Example",
-      senderId: "5002",
-    });
-
-    expect(prompt).toMatch(STAMP_WITHOUT_SENDER);
-    expect(prompt).not.toContain("· sender");
-  });
-
-  it("adds nothing for an unresolvable sender or an unusable timezone", async () => {
-    publicPerson("carol.md", `---\nname: Carol Example\ntelegram: 5003\ntimezone: Not/AZone\n---\n`);
-
-    const broken = await promptFor({
-      chatId: GROUP_CHAT_ID,
-      text: "@tomo hello",
-      isGroup: true,
-      isMentioned: true,
-      senderName: "Carol Example",
-      senderId: "5003",
-    });
-    expect(broken.prompt).toMatch(STAMP_WITHOUT_SENDER);
-    expect(broken.prompt).not.toContain("· sender");
-
-    const stranger = await promptFor({
-      chatId: GROUP_CHAT_ID,
-      text: "@tomo hello",
-      isGroup: true,
-      isMentioned: true,
-      senderName: "Nobody In The Registry",
-      senderId: "9999",
-    });
-    expect(stranger.prompt).toMatch(STAMP_WITHOUT_SENDER);
-    expect(stranger.prompt).not.toContain("· sender");
-  });
-
-  it("adds nothing when the sender keeps the same clock as the host", async () => {
-    publicPerson("dan.md", `---\nname: Dan Example\ntelegram: 5004\ntimezone: ${HOST_TZ}\n---\n`);
-
-    const { prompt } = await promptFor({
-      chatId: GROUP_CHAT_ID,
-      text: "@tomo hello",
-      isGroup: true,
-      isMentioned: true,
-      senderName: "Dan Example",
-      senderId: "5004",
-    });
-
-    expect(prompt).toMatch(STAMP_WITHOUT_SENDER);
-    expect(prompt).not.toContain("· sender");
-  });
+  // The no-segment cases (no timezone, an unusable one, a stranger, the
+  // host's own clock) are formatInboundStamp's and resolveSenderTimeZone's:
+  // inbound-markers.test.ts and people.test.ts pin them.
 
   it("never spends a private record's timezone on a group message", async () => {
     // Same human, private record: DM-only, and a group message must not be

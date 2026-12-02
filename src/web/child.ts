@@ -7,8 +7,8 @@ import { loadWebToken, writeWebAccessLinks } from "./token-store.js";
 import { setUnreadableReporter } from "./sdk-transcript.js";
 
 interface Init { type: "init"; options: WebDataOptions & { port: number; assetsDir: string; tomoHome: string; externalOrigin?: string; uploadsEnabled?: boolean; fileUploadsEnabled?: boolean;
-  /** Test seam: caps every RPC deadline (a real-process stall test cannot wait 20 s). */
-  rpcTimeoutMs?: number } }
+  /** Test-only seam: multiplies every RPC deadline (default 1), so a real-process stall test can run the 20 s one as 2 s. */
+  rpcDeadlineScale?: number } }
 type Message = Init | { type: "ping" } | { type: "event"; value: EventEnvelope }
   | { type: "result"; id: number; value?: unknown; error?: { status: number; code: string } };
 const pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }>();
@@ -75,7 +75,7 @@ process.on("message", (value: Message) => {
         // daemon_timeout. The request may still run there once it catches up
         // (its late result is dropped above); http.ts keeps every deadline
         // under the socket timeout.
-        const timer = setTimeout(() => { pending.delete(id); reject(new WebError(503, "daemon_timeout")); }, Math.min(timeoutMs, value.options.rpcTimeoutMs ?? Infinity));
+        const timer = setTimeout(() => { pending.delete(id); reject(new WebError(503, "daemon_timeout")); }, timeoutMs * (value.options.rpcDeadlineScale ?? 1));
         pending.set(id, { resolve, reject, timer });
         try { send({ type: "rpc", id, input }); }
         catch (err) { clearTimeout(timer); pending.delete(id); reject(err); }

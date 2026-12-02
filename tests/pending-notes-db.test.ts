@@ -25,6 +25,14 @@ function freshDir(): string {
 }
 const legacy = (dir: string) => join(dir, "_pending_notes.json");
 const filesLike = (dir: string, prefix: string) => readdirSync(dir).filter((f) => f.startsWith(prefix));
+const asidesIn = (dir: string): string[] => filesLike(dir, "_pending_notes.json.corrupt-");
+const markerPath = (dir: string): string => join(dir, "_pending_notes.quarantined.json");
+/** Make the store's move of the pending notes file fail (an immutable file, say). */
+function failPendingNotesMove(store: unknown): () => void {
+  const proto = Object.getPrototypeOf(store) as { moveWithoutClobber(from: string, to: string): string };
+  const spy = vi.spyOn(proto, "moveWithoutClobber").mockImplementation(() => { throw Object.assign(new Error("EACCES"), { code: "EACCES" }); });
+  return () => spy.mockRestore();
+}
 function writeLegacy(dir: string, notes: Record<string, string[]>): string {
   const text = JSON.stringify({ version: 1, notes });
   writeFileSync(legacy(dir), text);
@@ -119,18 +127,91 @@ describe("importing _pending_notes.json", () => {
     expect(store.getPendingNotes("dm:bob")).toEqual(["b1"]);
   });
 
-  it("an unreadable file is moved aside unchanged and the owner told; nothing is imported", () => {
+  it("a pending notes file that will not parse is moved aside byte for byte, a fresh one started, and the marker names it", () => {
     const dir = freshDir();
-    writeFileSync(legacy(dir), '{"version":1,"notes":{"dm:alice":["trunc');
+    const corrupt = '{"version":1,"notes":{"dm:alice":["only copy of a replayed message"]'; // truncated
+    writeFileSync(legacy(dir), corrupt);
     const store = makeSessionStore(dir);
     const told: string[] = [];
     store.onPendingNotesQuarantined = (aside) => told.push(aside);
-    expect(store.getPendingNotes("dm:alice")).toEqual([]);
-    const asides = filesLike(dir, "_pending_notes.json.corrupt-");
+
+    // Main read it as empty, and this write replaced every session's notes.
+    store.setPendingNotes("telegram:-987", ["new"]);
+    expect(store.getPendingNotes("telegram:-987")).toEqual(["new"]);
+    const asides = asidesIn(dir);
     expect(asides).toHaveLength(1);
+    expect(readFileSync(join(dir, asides[0]), "utf-8")).toBe(corrupt);
     expect(told).toEqual([join(dir, asides[0])]);
-    expect(store.quarantinedPendingNotes()).toEqual([join(dir, asides[0])]);
-    expect(readFileSync(join(dir, asides[0]), "utf8")).toBe('{"version":1,"notes":{"dm:alice":["trunc');
+    // A fresh process (a restart before the owner was told) still reads the marker.
+    expect(makeSessionStore(dir).quarantinedPendingNotes()).toEqual([join(dir, asides[0])]);
+    store.clearQuarantinedPendingNotes([join(dir, asides[0])]);
+    expect(existsSync(markerPath(dir))).toBe(false);
+    expect(store.quarantinedPendingNotes()).toBeUndefined();
+  });
+
+  it("a file that is not valid UTF-8, has a row of the wrong shape, is empty, or is a directory is moved aside too", () => {
+    const cases: Array<Buffer | "dir"> = [
+      Buffer.concat([Buffer.from('{"version":1,"notes":{"dm:alice":["caf'), Buffer.from([0xff]), Buffer.from('"]}}')]),
+      Buffer.from(JSON.stringify({ version: 1, notes: { "dm:alice": ["keep me"], "dm:bob": [42] } })),
+      Buffer.from(""),
+      "dir",
+    ];
+    for (const raw of cases) {
+      const dir = freshDir();
+      if (raw === "dir") {
+        mkdirSync(legacy(dir));
+        writeFileSync(join(legacy(dir), "inside"), "kept");
+      } else {
+        writeFileSync(legacy(dir), raw);
+      }
+      const store = makeSessionStore(dir);
+      expect(store.getPendingNotes("dm:alice")).toEqual([]);
+      const asides = asidesIn(dir);
+      expect(asides).toHaveLength(1);
+      if (raw === "dir") expect(readFileSync(join(dir, asides[0], "inside"), "utf-8")).toBe("kept");
+      else expect(readFileSync(join(dir, asides[0])).equals(raw)).toBe(true);
+    }
+  });
+
+  it("a file that cannot be moved aside throws, a write leaves it untouched, and no marker is left", () => {
+    const dir = freshDir();
+    writeFileSync(legacy(dir), "{not json");
+    const store = makeSessionStore(dir);
+    const restore = failPendingNotesMove(store);
+    try {
+      expect(() => store.getPendingNotes("dm:alice")).toThrow();
+      expect(() => store.setPendingNotes("dm:alice", ["new"])).toThrow();
+    } finally {
+      restore();
+    }
+    expect(readFileSync(legacy(dir), "utf-8")).toBe("{not json");
+    expect(asidesIn(dir)).toEqual([]);
+    expect(store.quarantinedPendingNotes()).toBeUndefined();
+  });
+
+  it("a move that does not happen puts a marker that is already there back as it was", () => {
+    const dir = freshDir();
+    writeFileSync(legacy(dir), "{not json");
+    writeFileSync(markerPath(dir), JSON.stringify({ asides: ["/x/_pending_notes.json.corrupt-1"] }));
+    const store = makeSessionStore(dir);
+    const restore = failPendingNotesMove(store);
+    try {
+      expect(() => store.getPendingNotes("dm:alice")).toThrow();
+    } finally {
+      restore();
+    }
+    expect(store.quarantinedPendingNotes()).toEqual(["/x/_pending_notes.json.corrupt-1"]);
+  });
+
+  it("a read-only store neither imports nor moves the old pending notes file, and creates no database", () => {
+    const dir = freshDir();
+    writeFileSync(legacy(dir), "{not json");
+    const store = makeSessionStore(dir, { readOnly: true });
+    expect(store.getPendingNotes("dm:alice")).toEqual([]);
+    expect(() => store.setPendingNotes("dm:alice", ["x"])).toThrow("Read-only");
+    expect(readFileSync(legacy(dir), "utf-8")).toBe("{not json");
+    expect(asidesIn(dir)).toEqual([]);
+    expect(existsSync(join(dir, "tomo.db"))).toBe(false);
   });
 });
 
@@ -457,6 +538,23 @@ describe("re-keying a session", () => {
     const fresh = makeSessionStore(dir);
     expect(fresh.getPendingNotes("dm:alice")).toEqual(["alice's"]);
     expect(fresh.getPendingNotes("telegram:111")).toEqual(["t1", "t2"]);
+  });
+
+  it("a re-key whose pending notes cannot be read or moved aside fails, so it is tried again", () => {
+    const dir = freshDir();
+    const store = linked(dir);
+    writeFileSync(legacy(dir), "{not json");
+    const restore = failPendingNotesMove(store);
+    try {
+      expect(() => store.migrateSessionKey("telegram:111", "dm:alice")).toThrow();
+    } finally {
+      restore();
+    }
+    const fresh = makeSessionStore(dir);
+    expect(fresh.getEntry("telegram:111")?.sdkSessionId).toBe("session-old");
+    expect(fresh.getEntry("dm:alice")).toBeUndefined();
+    // Nothing moved: the old key's history is where it was.
+    expect(fresh.loadTranscript("telegram:111").map((m) => m.content)).toEqual(["before"]);
   });
 
   it("is refused before anything moves when the database cannot be opened", () => {

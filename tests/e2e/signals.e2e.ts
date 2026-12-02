@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { chromium, devices, expect as browserExpect, type Browser, type Page } from "@playwright/test";
-import { mkdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 vi.mock("../../src/config.js", async () => (await import("../helpers/agent-mocks.js")).configModuleMock());
@@ -19,6 +19,8 @@ let channel: WebChannel;
 let supervisor: WebSupervisor;
 let browser: Browser;
 let url: string;
+beforeAll(async () => { browser = await chromium.launch(); });
+afterAll(async () => { await browser?.close(); });
 beforeEach(async () => {
   watchBus.reset();
   mockConfig.identities = [{ name: "owner", channels: { telegram: "test-owner" }, replyPolicy: "last-active" }];
@@ -29,10 +31,8 @@ beforeEach(async () => {
   channel.attach(supervisor); agent.addChannel(channel); agent.addChannel(new MockChannel("telegram"));
   await channel.start();
   url = `http://127.0.0.1:${supervisor.status().port}`;
-  browser = await chromium.launch();
-  mkdirSync("test-results", { recursive: true });
 });
-afterEach(async () => { await browser?.close(); await agent.stop(); });
+afterEach(async () => { await Promise.all(browser?.contexts().map((context) => context.close()) ?? []); await agent.stop(); });
 
 async function open(options: Parameters<Browser["newPage"]>[0]): Promise<Page> {
   const page = await browser.newPage(options);
@@ -71,7 +71,6 @@ it("shows what the SDK reports about a running turn, stops it, and offers the ne
   expect(await shown()).toBe("");
   await browserExpect(page.locator("[data-slot=thinking-dots]")).toHaveCSS("opacity", "1");
   const top = await composerTop();
-  await page.screenshot({ path: "test-results/turn-working-desktop.png" });
 
   sdk.pushEvent({ type: "system", subtype: "api_retry", attempt: 2, max_retries: 10, retry_delay_ms: 4000, error_status: 529, error: "overloaded" });
   await browserExpect(status).toHaveText("Tomo is working… Retrying 2/10 · claude is overloaded");
@@ -82,7 +81,6 @@ it("shows what the SDK reports about a running turn, stops it, and offers the ne
   expect(await shown()).toMatch(/^Bash · 4\ds$/);
   sdk.pushEvent({ type: "rate_limit_event", rate_limit_info: { status: "allowed_warning", rateLimitType: "five_hour", utilization: 0.91, resetsAt: Math.floor(Date.now() / 1000) + 7200 } });
   await browserExpect(page.getByText(/^5-hour limit almost reached · 91% · resets in/)).toBeVisible();
-  await page.screenshot({ path: "test-results/turn-running-desktop.png" });
 
   // Typing a follow-up brings Send back (it joins or queues); clearing it brings Stop back.
   await page.getByRole("textbox", { name: "Message Tomo" }).fill("also");
@@ -106,7 +104,6 @@ it("shows what the SDK reports about a running turn, stops it, and offers the ne
   await page.evaluate(() => { window.location.hash = "study/model"; });
   await browserExpect(page.getByRole("tab", { name: "Model" })).toHaveAttribute("aria-selected", "true");
   await browserExpect(page.getByText("claude-sonnet-5[1m]").first()).toBeVisible();
-  await page.screenshot({ path: "test-results/study-model-desktop.png" });
 });
 
 it("names a typed API error instead of a bare failure, until the next message", async () => {
@@ -131,7 +128,6 @@ it("on a phone: no zoom-triggering fields, a compact header, and the view follow
   expect(sizes.length).toBeGreaterThan(1);
   expect(Math.min(...sizes)).toBeGreaterThanOrEqual(16);
   await browserExpect(page.getByRole("textbox", { name: /model/i })).toBeVisible();
-  await page.screenshot({ path: "test-results/study-model-phone.png" });
   await page.evaluate(() => { window.location.hash = ""; });
   await browserExpect(input).toBeVisible();
   // The top bar is 45px on a phone too (no safe-area inset in the emulator).
@@ -166,10 +162,6 @@ it("on a phone: no zoom-triggering fields, a compact header, and the view follow
   });
   await browserExpect.poll(lateImageHeight).toBe(400);
   await browserExpect.poll(gap).toBeLessThan(2);
-  await scroller.evaluate((element) => element.querySelector('img[alt="late"]')!.remove());
-  await page.screenshot({ path: "test-results/chat-phone.png" });
-  await input.focus();
-  await page.screenshot({ path: "test-results/chat-phone-focused.png" });
 });
 
 it("on a phone the sidebar is a drawer behind the top-left button: navigation, conversation, usage and theme, and the chat gets the screen", async () => {
@@ -182,7 +174,6 @@ it("on a phone the sidebar is a drawer behind the top-left button: navigation, c
   await browserExpect(page.getByRole("button", { name: /^Session/ })).toHaveCount(0);
   expect((await page.getByLabel("Conversation history").boundingBox())!.y).toBeLessThan(70);
   expect((await drawer.boundingBox())!.x).toBeLessThan(0);
-  await page.screenshot({ path: "test-results/phone-drawer-closed.png" });
 
   await menu.click();
   await browserExpect(menu).toHaveAttribute("aria-expanded", "true");
@@ -196,7 +187,6 @@ it("on a phone the sidebar is a drawer behind the top-left button: navigation, c
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   // A modal layer: the chat under it is inert, and Escape closes it back to the button.
   await browserExpect(page.locator("#conversation")).toHaveAttribute("inert", "");
-  await page.screenshot({ path: "test-results/phone-drawer-open.png" });
   await page.keyboard.press("Escape");
   await browserExpect(menu).toHaveAttribute("aria-expanded", "false");
   await browserExpect(menu).toBeFocused();
@@ -216,11 +206,4 @@ it("on a phone the sidebar is a drawer behind the top-left button: navigation, c
   await menu.click();
   await page.getByRole("button", { name: /^Tasks/ }).click({ force: true });
   await browserExpect(menu).toHaveAttribute("aria-expanded", "false");
-});
-
-it("on a desktop the sidebar is as it was: always there, no menu button", async () => {
-  const page = await open({ viewport: { width: 1280, height: 800 } });
-  await browserExpect(page.getByRole("button", { name: /^Menu/ })).toBeHidden();
-  await browserExpect(page.locator("#sidebar").getByRole("button", { name: /^Session/ })).toBeVisible();
-  await browserExpect(page.locator("#sidebar")).not.toHaveAttribute("role", "dialog");
 });

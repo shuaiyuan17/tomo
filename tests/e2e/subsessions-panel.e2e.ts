@@ -67,7 +67,6 @@ it("lists the owner's sub-sessions in their own group and opens one as a chat in
   // A title cut to two lines is whole in the tooltip, above what a click does.
   await browserExpect(row.getByRole("button")).toHaveAttribute("title", "Draft the release notes\n\nOpen s1 to talk to it");
   await browserExpect(rail()).not.toContainText("A group's task");
-  await page.screenshot({ path: "test-results/subsessions-list.png" });
 
   await row.getByRole("button").click();
   const chat = rail().locator('[data-subsession="s1"]');
@@ -91,7 +90,6 @@ it("lists the owner's sub-sessions in their own group and opens one as a chat in
   // What the task says back shows up live.
   await agent.subsessions!.reply("task:s1", "Will do: it leads the notes.");
   await browserExpect(chat.locator('[data-from="task"]').filter({ hasText: "Will do: it leads the notes." })).toBeVisible();
-  await page.screenshot({ path: "test-results/subsessions-chat.png" });
 
   await chat.getByRole("button", { name: "Back to tasks" }).click();
   await browserExpect(rail().getByTestId("subsessions")).toBeVisible();
@@ -129,9 +127,6 @@ it("puts the owner conversation's tasks first, then sub-sessions; an ended one f
   // The last change to the table has reached the page (the `subsessions` event is debounced).
   await browserExpect(rail().locator('[data-subsession-row="s5"]')).toContainText("Done");
   await browserExpect(rail().getByRole("button", { name: /Group work/ })).toBeVisible();
-  // The rail's content slides and fades in: the shot waits for it to settle.
-  await page.waitForTimeout(400);
-  await page.screenshot({ path: "test-results/subsessions-today.png" });
   // Top to bottom: the owner conversation's own tasks, the sub-sessions, then other conversations.
   const tops = async () => Promise.all([rail().getByRole("button", { name: /Review the release/ }), rail().getByTestId("subsessions"), rail().getByRole("button", { name: /Group work/ })]
     .map(async (part) => (await part.boundingBox())!.y));
@@ -149,8 +144,6 @@ it("puts the owner conversation's tasks first, then sub-sessions; an ended one f
   // They open under the row that offered them, newest first.
   await browserExpect.poll(rows).toEqual(["s3", "s4", "s5", "s2", "s1"]);
   expect((await earlier.boundingBox())!.y).toBeLessThan((await rail().locator('[data-subsession-row="s2"]').boundingBox())!.y);
-  await page.waitForTimeout(200);
-  await page.screenshot({ path: "test-results/subsessions-today-earlier.png" });
   await earlier.click();
   await browserExpect.poll(rows).toEqual(["s3", "s4", "s5"]);
 });
@@ -167,7 +160,6 @@ it("shows a task's own model, and a task waiting on a check-back with background
   vi.spyOn(agent, "hasBackgroundWork").mockImplementation((key) => key === "task:s1");
   channel.publishSubsessionsChanged();
   await browserExpect(row).toContainText("Waiting on background work");
-  await page.screenshot({ path: "test-results/subsessions-background.png" });
   await row.getByRole("button").click();
   await browserExpect(rail().getByTestId("subsession-state")).toContainText("Waiting on background work");
   await browserExpect(rail().locator('[data-subsession="s1"]').getByRole("heading")).toContainText("Fable 5.2");
@@ -221,7 +213,6 @@ it("leads with what the task is doing until something is said, then folds it int
   await browserExpect(overview.getByTestId("subsession-doing")).toContainText("Read the test");
   await browserExpect(overview.getByTestId("subsession-updates")).toContainText("Chose to wait on the response");
   await browserExpect(chat.getByTestId("subsession-progress")).toHaveCount(0);
-  await page.screenshot({ path: "test-results/subsessions-progress-first.png" });
 
   // The task says something: the chat leads, and what it is doing is one line, the step it is on and how far through.
   await agent.subsessions!.reply("task:s1", "It races the first paint. Fixing the wait next.");
@@ -233,20 +224,18 @@ it("leads with what the task is doing until something is said, then folds it int
   await browserExpect(chat.getByTestId("subsession-doing")).toHaveCount(0);
   const trigger = fold.getByRole("button");
   await browserExpect(trigger).toHaveAttribute("aria-expanded", "false");
-  await page.screenshot({ path: "test-results/subsessions-chat-first.png" });
 
   // Opened in place, it shows the whole checklist and the updates; closed again, the chat has the room back.
   await trigger.click();
   await browserExpect(trigger).toHaveAttribute("aria-expanded", "true");
   await browserExpect(fold.getByTestId("subsession-doing")).toContainText("Open a PR");
   await browserExpect(fold.getByTestId("subsession-updates")).toContainText("Chose to wait on the response");
-  await page.screenshot({ path: "test-results/subsessions-chat-first-open.png" });
   await trigger.click();
   await browserExpect(chat.getByTestId("subsession-doing")).toHaveCount(0);
   await browserExpect(chat.locator('[data-from="task"]').filter({ hasText: "It races the first paint." })).toBeVisible();
 });
 
-it("keeps the rail's content centred, gap for gap, and both input bars' placeholders on the bar's middle: light and dark, desktop and phone", async () => {
+it("keeps the rail's content centred, gap for gap, and both input bars' placeholders on the bar's middle: desktop and phone", async () => {
   expect(agent.subsessions!.spawn("dm:owner", { title: "Fix the flaky test", brief: "Find why signals.e2e flakes and fix it." }).ok).toBe(true);
   expect(agent.subsessions!.setPlan("task:s1", [{ step: "Run it in a loop", status: "in_progress" }, { step: "Fix the wait" }], [{ step: "Read the test" }]).ok).toBe(true);
   // Enough said that the chat scrolls: a scrollbar that takes room must not push the content off centre.
@@ -284,54 +273,48 @@ it("keeps the rail's content centred, gap for gap, and both input bars' placehol
     return m.bar;
   };
 
+  // (Light only: none of this depends on the theme.)
   for (const { name, viewport } of [{ name: "desktop", viewport: { width: 1440, height: 900 } }, { name: "phone", viewport: { width: 390, height: 844 } }]) {
-    for (const scheme of ["light", "dark"] as const) {
-      await page.setViewportSize(viewport);
-      await page.emulateMedia({ colorScheme: scheme });
-      // On a phone the rail covers the DM: close it to see the DM's bar.
-      if (name === "phone" && await panel().isVisible()) { await panel().locator("[data-tasks-close]").click(); await browserExpect(panel()).toBeHidden(); }
-      await browserExpect(page.locator("html")).toHaveClass(scheme === "dark" ? /\bdark\b/ : /^(?!.*\bdark\b)/);
-      // The DM's bar, empty, then focused: the placeholder on its middle, the bar shorter than it was (62px).
-      await browserExpect(page.locator("#message")).toBeVisible();
-      expect(await placeholderCentred("#message")).toBeLessThanOrEqual(52);
-      await page.locator("#message").focus();
-      await placeholderCentred("#message");
-      await page.locator("form.composer").screenshot({ path: `test-results/composer-main-${name}-${scheme}.png` });
+    await page.setViewportSize(viewport);
+    // On a phone the rail covers the DM: close it to see the DM's bar.
+    if (name === "phone" && await panel().isVisible()) { await panel().locator("[data-tasks-close]").click(); await browserExpect(panel()).toBeHidden(); }
+    // The DM's bar, empty, then focused: the placeholder on its middle, the bar shorter than it was (62px).
+    await browserExpect(page.locator("#message")).toBeVisible();
+    expect(await placeholderCentred("#message")).toBeLessThanOrEqual(52);
+    await page.locator("#message").focus();
+    await placeholderCentred("#message");
 
-      if (!(await panel().isVisible())) await page.getByRole("button", { name: /^Tasks/ }).click();
-      const chat = panel().locator('[data-subsession="s1"]');
-      await browserExpect(panel().locator('[data-subsession="s1"], [data-subsession-row="s1"]').first()).toBeVisible();
-      if (!(await chat.isVisible())) await panel().locator('[data-subsession-row="s1"]').getByRole("button").click();
-      const fold = chat.getByTestId("subsession-progress");
-      await browserExpect(fold).toBeVisible();
-      await chat.getByTestId("subsession-scroll").evaluate((el) => { el.scrollTop = 0; });
-      await browserExpect.poll(() => chat.getByTestId("subsession-scroll").evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
-      // A scrollbar that takes room (Linux, Windows) sits in the rail's padding, not in the content.
-      const bar = await chat.getByTestId("subsession-scroll").evaluate((el) => ({ width: el.offsetWidth - el.clientWidth, margin: getComputedStyle(el).marginRight }));
-      console.log(`scrollbar ${name}/${scheme}: ${JSON.stringify(bar)}`);
-      if (bar.width > 0) expect(bar.margin).toBe(`-${bar.width}px`);
-      for (const sel of ['[data-subsession="s1"] [aria-label="Brief"]', "[data-testid=subsession-progress]", '[data-subsession="s1"] [data-from="task"]', '[data-subsession="s1"] form'])
-        await centred(sel);
-      // Opened, the checklist is centred too.
-      const trigger = fold.getByRole("button").first();
-      await trigger.click();
-      await browserExpect(fold.getByTestId("subsession-doing")).toBeVisible();
-      await centred("[data-testid=subsession-progress] [data-testid=subsession-doing]");
-      await trigger.click();
-      await browserExpect(fold.getByTestId("subsession-doing")).toHaveCount(0);
-      // The rail's own bar, empty then focused.
-      const input = chat.getByTestId("subsession-input");
-      await input.blur();
-      await placeholderCentred("[data-testid=subsession-input]");
-      await input.focus();
-      await placeholderCentred("[data-testid=subsession-input]");
-      await page.screenshot({ path: `test-results/subsessions-layout-${name}-${scheme}.png` });
-      // Back to the list: it is centred as well.
-      await chat.getByRole("button", { name: "Back to tasks" }).click();
-      await centred('[data-subsession-row="s1"]');
-      await panel().locator('[data-subsession-row="s1"]').getByRole("button").click();
-      await browserExpect(chat).toBeVisible();
-    }
+    if (!(await panel().isVisible())) await page.getByRole("button", { name: /^Tasks/ }).click();
+    const chat = panel().locator('[data-subsession="s1"]');
+    await browserExpect(panel().locator('[data-subsession="s1"], [data-subsession-row="s1"]').first()).toBeVisible();
+    if (!(await chat.isVisible())) await panel().locator('[data-subsession-row="s1"]').getByRole("button").click();
+    const fold = chat.getByTestId("subsession-progress");
+    await browserExpect(fold).toBeVisible();
+    await chat.getByTestId("subsession-scroll").evaluate((el) => { el.scrollTop = 0; });
+    await browserExpect.poll(() => chat.getByTestId("subsession-scroll").evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+    // A scrollbar that takes room (Linux, Windows) sits in the rail's padding, not in the content.
+    const bar = await chat.getByTestId("subsession-scroll").evaluate((el) => ({ width: el.offsetWidth - el.clientWidth, margin: getComputedStyle(el).marginRight }));
+    if (bar.width > 0) expect(bar.margin).toBe(`-${bar.width}px`);
+    for (const sel of ['[data-subsession="s1"] [aria-label="Brief"]', "[data-testid=subsession-progress]", '[data-subsession="s1"] [data-from="task"]', '[data-subsession="s1"] form'])
+      await centred(sel);
+    // Opened, the checklist is centred too.
+    const trigger = fold.getByRole("button").first();
+    await trigger.click();
+    await browserExpect(fold.getByTestId("subsession-doing")).toBeVisible();
+    await centred("[data-testid=subsession-progress] [data-testid=subsession-doing]");
+    await trigger.click();
+    await browserExpect(fold.getByTestId("subsession-doing")).toHaveCount(0);
+    // The rail's own bar, empty then focused.
+    const input = chat.getByTestId("subsession-input");
+    await input.blur();
+    await placeholderCentred("[data-testid=subsession-input]");
+    await input.focus();
+    await placeholderCentred("[data-testid=subsession-input]");
+    // Back to the list: it is centred as well.
+    await chat.getByRole("button", { name: "Back to tasks" }).click();
+    await centred('[data-subsession-row="s1"]');
+    await panel().locator('[data-subsession-row="s1"]').getByRole("button").click();
+    await browserExpect(chat).toBeVisible();
   }
 }, 120_000);
 

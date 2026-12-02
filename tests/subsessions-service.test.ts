@@ -3,54 +3,15 @@ import { forgetTable, loseTableToBackup, readTableFile, writeTableFile } from ".
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_SUBSESSIONS, type SubsessionConfig } from "../src/config.js";
-import { BACKGROUND_WAIT_MAX_MS, BACKGROUND_WAIT_REASON, CRON_RECHECK_MS, ENDED_KEEP_MS, EXTERNAL_WAIT_CHECK_MS, FINISHED_KEEP_MS, MAX_FINISH_REFUSALS, MAX_INTERRUPT_STREAK, REGISTRY_RECHECK_MS, REPORT_RETRY_MAX, REPORT_RETRY_MS, SETTLE_RETRY_MS, SubsessionService, validateTaskModel, type TaskTurnOutcome } from "../src/agent/subsessions/service.js";
+import { type SubsessionConfig } from "../src/config.js";
+import { flush, said, spawnTask, subsessionHarness, type SubsessionHarness, type Turn, type TurnHandler } from "./helpers/subsession-harness.js";
+import { BACKGROUND_WAIT_MAX_MS, BACKGROUND_WAIT_REASON, CRON_RECHECK_MS, ENDED_KEEP_MS, EXTERNAL_WAIT_CHECK_MS, FINISHED_KEEP_MS, MAX_FINISH_REFUSALS, MAX_INTERRUPT_STREAK, REGISTRY_RECHECK_MS, REPORT_RETRY_MAX, REPORT_RETRY_MS, SETTLE_RETRY_MS, validateTaskModel, type SubsessionServiceDeps, type TaskTurnOutcome } from "../src/agent/subsessions/service.js";
 import { formatOwnerMessageEvent } from "../src/agent/subsessions/prompt.js";
 import { QUOTA_PASS_FALLBACK_MS, PENDING_INPUT_MAX, PENDING_INPUT_OWNER_RESERVE, DONE_STEPS_KEEP, PLAN_MAX_STEPS, PLAN_STEP_MAX, UPDATES_KEEP, appendInput, HARNESS } from "../src/agent/subsessions/types.js";
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
 import type { SubsessionRecord } from "../src/agent/subsessions/types.js";
 
-type Turn = { key: string; prompt: string; bare: boolean };
-type TurnHandler = (turn: Turn, h: Harness) => TaskTurnOutcome | Promise<TaskTurnOutcome>;
-
-interface Harness {
-  service: SubsessionService;
-  store: SubsessionStore;
-  turns: Turn[];
-  cron: Map<string, number>;
-  notes: Map<string, string[]>;
-  sent: Array<{ parentKey: string; text: string }>;
-  notices: Array<{ to: string; text: string }>;
-  wakes: string[];
-  /** For each wake: was any of that scope's reports already marked delivered when it was scheduled? */
-  wakeSawDelivered: boolean[];
-  registry: Set<string>;
-  sdk: Set<string>;
-  unlinked: string[];
-  stopped: string[];
-  context: Map<string, { used: number; estimated: boolean }>;
-  cfg: SubsessionConfig;
-  onTurn: TurnHandler;
-  /** Runs inside every cron count, before it answers (to land input in a race window). */
-  onCronCount?: (key: string) => void;
-  /** null: the cron store is unreadable. */
-  cronUnknown: boolean;
-  /** Note writes that fail: the note is still held in memory, like the real queue. */
-  noteWriteFails: number;
-  /** Later re-writes of the held notes that fail. */
-  persistFails: number;
-  /** The next N sends to the owning scope fail. */
-  sendFails: number;
-  /** Sends that throw (a channel failure surfacing as an exception). */
-  sendThrows: number;
-  registryReadable: boolean;
-  /** Task keys whose own background work (subagents, background commands) is still running. */
-  background: Set<string>;
-  /** The 5-hour window's share used; "throw": the samples cannot be read. */
-  quota?: number | "throw" | { window: "five_hour" | "weekly"; percent: number; resetsAt?: number };
-  /** Owner notices that do not go out: "throw" (the send failed), "unreachable" (no DM to send to). */
-  ownerNotice?: "throw" | "unreachable";
-}
+type Harness = SubsessionHarness;
 
 let dir = "";
 let path = "";
@@ -60,91 +21,8 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-/** The owner's own message, as the harness copies it into a relay (task_message's attach_owner_message). */
-const said = (text: string) => [{ text, at: Date.now(), channel: "imessage" }];
-
-/** Let the drivers run to quiet. */
-async function flush(): Promise<void> {
-  for (let i = 0; i < 60; i++) await new Promise((r) => setImmediate(r));
-}
-
-function harness(cfg: Partial<SubsessionConfig> = {}, onTurn: TurnHandler = () => ({ ok: true })): Harness {
-  const store = new SubsessionStore(path, { strictTransitions: true });
-  const h = {
-    store,
-    turns: [] as Turn[],
-    cron: new Map<string, number>(),
-    notes: new Map<string, string[]>(),
-    sent: [] as Array<{ parentKey: string; text: string }>,
-    notices: [] as Array<{ to: string; text: string }>,
-    wakes: [] as string[],
-    wakeSawDelivered: [] as boolean[],
-    registry: new Set<string>(),
-    sdk: new Set<string>(),
-    unlinked: [] as string[],
-    stopped: [] as string[],
-    context: new Map<string, { used: number; estimated: boolean }>(),
-    cfg: { ...DEFAULT_SUBSESSIONS, ownerMessages: "direct", enabled: true, ...cfg },
-    onTurn,
-    cronUnknown: false,
-    noteWriteFails: 0,
-    persistFails: 0,
-    sendFails: 0,
-    sendThrows: 0,
-    registryReadable: true,
-    background: new Set<string>(),
-  } as Harness;
-  h.service = new SubsessionService({
-    store,
-    config: () => h.cfg,
-    runTaskTurn: async (key, prompt, opts) => {
-      const turn = { key, prompt, bare: opts.bare };
-      h.turns.push(turn);
-      h.sdk.add(key);
-      await new Promise((r) => setImmediate(r));
-      return h.onTurn(turn, h);
-    },
-    sendToScope: async (parentKey, text) => {
-      if (h.sendFails > 0) { h.sendFails -= 1; return { ok: false, error: "channel down" }; }
-      if (h.sendThrows > 0) { h.sendThrows -= 1; throw new Error("channel send threw"); }
-      h.sent.push({ parentKey, text });
-      return { ok: true };
-    },
-    noticeToScope: async (to, text) => { h.notices.push({ to, text }); },
-    noticeOwner: async (text) => {
-      if (h.ownerNotice === "throw") throw new Error("owner DM send failed");
-      if (h.ownerNotice === "unreachable") return false;
-      h.notices.push({ to: "owner", text });
-    },
-    queuePendingNote: (key, note) => {
-      h.notes.set(key, [...(h.notes.get(key) ?? []), note]);
-      if (h.noteWriteFails > 0) { h.noteWriteFails -= 1; return false; }
-      return true;
-    },
-    persistPendingNotes: () => {
-      if (h.persistFails > 0) { h.persistFails -= 1; return false; }
-      return true;
-    },
-    hasPendingNote: (key, pred) => (h.notes.get(key) ?? []).some(pred),
-    wakeScope: (parentKey) => { h.wakes.push(parentKey); h.wakeSawDelivered.push(h.store.list().some((t) => t.parentKey === parentKey && t.reportDelivered)); },
-    contextUsage: (key) => h.context.get(key),
-    cronJobCount: (key) => { h.onCronCount?.(key); return h.cronUnknown ? undefined : h.cron.get(key) ?? 0; },
-    removeCronJobs: (key) => { h.cron.delete(key); },
-    stopSession: async (key) => { h.stopped.push(key); },
-    registryReadable: () => h.registryReadable,
-    hasSdkSession: (key) => h.sdk.has(key),
-    ensureRegistryEntry: (key) => { h.registry.add(key); },
-    unlinkRegistryEntry: (key) => { h.unlinked.push(key); h.registry.delete(key); h.sdk.delete(key); },
-    registryTaskKeys: () => [...h.registry],
-    hasBackgroundWork: (key) => h.background.has(key),
-    isStopping: () => false,
-    quotaReading: () => {
-      if (h.quota === "throw") throw new Error("limits.ndjson unreadable");
-      if (h.quota === undefined) return undefined;
-      return typeof h.quota === "number" ? { window: "five_hour" as const, percent: h.quota } : h.quota;
-    },
-  });
-  return h;
+function harness(cfg: Partial<SubsessionConfig> = {}, onTurn: TurnHandler = () => ({ ok: true }), deps?: Partial<SubsessionServiceDeps>): Harness {
+  return subsessionHarness({ path, cfg: { ownerMessages: "direct", ...cfg }, onTurn, deps });
 }
 
 /** A turn that makes progress (a tool call) and then does `then`. */
@@ -156,11 +34,7 @@ function working(then?: (turn: Turn, h: Harness) => void): TurnHandler {
   };
 }
 
-const spawn = (h: Harness, title = "Fix the bug", parentKey = "dm:owner") => {
-  const r = h.service.spawn(parentKey, { title, brief: "Do the thing.", quote: ["please fix it"] });
-  if (!r.ok) throw new Error(r.error);
-  return r.record;
-};
+const spawn = (h: Harness, title = "Fix the bug", parentKey = "dm:owner") => spawnTask(h, { parentKey, title, brief: "Do the thing.", quote: ["please fix it"] });
 
 describe("SubsessionService", () => {
   it("starts a spawned task with its brief and the owner's words, and finishes it", async () => {
@@ -694,21 +568,6 @@ describe("SubsessionService", () => {
       expect(record).toMatchObject({ status: "waiting", waitingOn: "owner", failStreak: 2, pausedBy: { kind: "turns_failing" } });
       expect(h.notices.some((n) => n.text.includes("could not be found"))).toBe(false);
     });
-
-    it("what it did when the timeout unlinked the conversation: the next turn found none and the task failed", async () => {
-      let n = 0;
-      const h = harness({}, (turn, hh) => {
-        n += 1;
-        if (n === 1) { hh.service.noteToolUse(turn.key); return { ok: true }; }
-        hh.sdk.delete(turn.key);
-        return timedOut;
-      });
-      h.service.start();
-      const t = spawn(h);
-      await flush();
-      expect(h.store.get(t.id)).toMatchObject({ status: "failed" });
-      expect(h.store.get(t.id)!.transitions.at(-1)?.reason).toContain("could not be found");
-    });
   });
 
   it("pauses on the first refused turn: a refusal is not tried again on the same conversation", async () => {
@@ -860,6 +719,12 @@ describe("SubsessionService", () => {
 });
 
 describe("SubsessionService: inputs are never lost", () => {
+  // The report fallback without queuePendingNoteWith (note first, then the delivered
+  // mark as its own write): production always supplies it since #710, so only a
+  // pending note left undelivered by an older Tomo still reaches markReportDelivered
+  // and markOwed. The transactional path is in subsessions-report-tx.test.ts.
+  const legacyReportPath = { queuePendingNoteWith: undefined };
+
   it("keeps a turn's inputs on the record until it completes, and redelivers them after a crash", async () => {
     // Process 1: the turn carrying the message never ends (the daemon dies under it).
     const h = harness({}, (turn, hh) => {
@@ -956,30 +821,10 @@ describe("SubsessionService: inputs are never lost", () => {
     expect(h2.store.get(t.id)?.status).toBe("waiting");
   });
 
-  it("retries a report note that could not be written, in-process, and wakes before marking it delivered", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    try {
-      const h = harness({}, working((turn, hh) => hh.service.finish(turn.key, "the result")));
-      h.noteWriteFails = 1;
-      h.service.start();
-      const t = spawn(h);
-      await flush();
-      expect(h.store.get(t.id)).toMatchObject({ status: "finished", reportDelivered: false });
-      expect(h.wakes).toEqual([]);
-      vi.advanceTimersByTime(REPORT_RETRY_MS);
-      expect(h.store.get(t.id)?.reportDelivered).toBe(true);
-      expect(h.wakes).toEqual(["dm:owner"]);
-      expect(h.wakeSawDelivered).toEqual([false]);
-      h.service.stop();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it("retries marking a report delivered when that write fails, so a restart does not deliver it again", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
-      const h = harness({}, working((turn, hh) => hh.service.finish(turn.key, "the result")));
+      const h = harness({}, working((turn, hh) => hh.service.finish(turn.key, "the result")), legacyReportPath);
       // The write right after the report's wake (marking it delivered) fails once.
       const update = h.store.update.bind(h.store);
       let fail = 1;
@@ -1015,7 +860,7 @@ describe("SubsessionService: inputs are never lost", () => {
     try {
     for (const exhausted of [false, true]) {
       let n = 0;
-      const h = harness({}, working((turn, hh) => hh.service.finish(turn.key, `report ${++n}`)));
+      const h = harness({}, working((turn, hh) => hh.service.finish(turn.key, `report ${++n}`)), legacyReportPath);
       const update = h.store.update.bind(h.store);
       // The mark fails once, or through every retry (the service gives up on it).
       let fail = exhausted ? REPORT_RETRY_MAX + 1 : 1;
@@ -1049,32 +894,6 @@ describe("SubsessionService: inputs are never lost", () => {
       vi.restoreAllMocks();
       forgetTable(path);
     }
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("does not take a note held in memory after a failed write for a durable one", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    try {
-      const h = harness({}, working((turn, hh) => hh.service.finish(turn.key, "the result")));
-      h.noteWriteFails = 1;
-      h.persistFails = 1;
-      h.service.start();
-      const t = spawn(h);
-      await flush();
-      // The note sits in memory (the write failed): not delivered.
-      expect(h.notes.get("dm:owner")?.filter((n) => n.includes('type="subsession-report"'))).toHaveLength(1);
-      vi.advanceTimersByTime(REPORT_RETRY_MS);
-      // The re-write failed too: still not delivered, no wake.
-      expect(h.store.get(t.id)?.reportDelivered).toBe(false);
-      expect(h.wakes).toEqual([]);
-      vi.advanceTimersByTime(2 * REPORT_RETRY_MS);
-      expect(h.store.get(t.id)?.reportDelivered).toBe(true);
-      expect(h.wakes).toEqual(["dm:owner"]);
-      // Re-written, never queued twice.
-      expect(h.notes.get("dm:owner")?.filter((n) => n.includes('type="subsession-report"'))).toHaveLength(1);
-      h.service.stop();
     } finally {
       vi.useRealTimers();
     }

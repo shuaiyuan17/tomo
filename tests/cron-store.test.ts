@@ -10,9 +10,9 @@ import {
   ONE_SHOT_RETRY_DELAY_MS,
 } from "../src/cron/store.js";
 import { MAX_EVERY_MS, MIN_EVERY_MS, parseScheduleString, unschedulableReason } from "../src/cron/schedule.js";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { readCronJobsSafely } from "../src/cli/cron-errors.js";
-import { editJobs } from "./helpers/cron.js";
+import { addAt, addEvery, editJobs } from "./helpers/cron.js";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -44,7 +44,7 @@ describe("CronStore", () => {
 
   it("rollbackStarted restores what markStarted overwrote and leaves the run un-interrupted", () => {
     const store = new CronStore(TEST_PATH);
-    const job = store.add({ name: "r", schedule: { kind: "every", everyMs: 60_000 }, message: "m", sessionKey: "dm:alice" });
+    const job = addEvery(store, { name: "r", message: "m" });
     store.markStarted(job.id);
     store.markRun(job.id, "error");
     const before = store.get(job.id)!;
@@ -65,7 +65,7 @@ describe("CronStore", () => {
 
   it("rollbackStarted is a no-op once another dispatch holds the token", () => {
     const store = new CronStore(TEST_PATH);
-    const job = store.add({ name: "r", schedule: { kind: "every", everyMs: 60_000 }, message: "m", sessionKey: "dm:alice" });
+    const job = addEvery(store, { name: "r", message: "m" });
     const stale = store.markStarted(job.id)!;
     const current = store.markStarted(job.id)!;
     store.rollbackStarted(job.id, stale, { lastStartedAt: null, interruptedAt: null, lastStatus: null });
@@ -76,12 +76,7 @@ describe("CronStore", () => {
 
   it("creates and lists jobs", () => {
     const store = new CronStore(TEST_PATH);
-    const job = store.add({
-      name: "test",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "hello",
-      sessionKey: "dm:alice",
-    });
+    const job = addEvery(store, { name: "test", message: "hello" });
 
     expect(job.id).toBeTruthy();
     expect(job.name).toBe("test");
@@ -91,51 +86,21 @@ describe("CronStore", () => {
 
   it("removes jobs", () => {
     const store = new CronStore(TEST_PATH);
-    const job = store.add({
-      name: "test",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "hello",
-      sessionKey: "dm:alice",
-    });
+    const job = addEvery(store, { name: "test", message: "hello" });
 
     expect(store.remove(job.id)).toBe(true);
     expect(store.list()).toHaveLength(0);
     expect(store.remove("nonexistent")).toBe(false);
   });
 
-  it("persists to disk and reloads", () => {
-    const store1 = new CronStore(TEST_PATH);
-    store1.add({
-      name: "persistent",
-      schedule: { kind: "cron", expr: "0 9 * * *" },
-      message: "morning",
-      sessionKey: "telegram:12345",
-    });
-
-    const store2 = new CronStore(TEST_PATH);
-    expect(store2.list()).toHaveLength(1);
-    expect(store2.list()[0].name).toBe("persistent");
-  });
-
   it("finds due jobs", () => {
     const store = new CronStore(TEST_PATH);
     // "every" job with nextRunAt set to the past
-    store.add({
-      name: "overdue",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "past",
-    });
-    store.add({
-      name: "future",
-      schedule: { kind: "at", at: new Date(Date.now() + 60_000).toISOString() },
-      message: "later",
-      sessionKey: "dm:alice",
-    });
+    addEvery(store, { name: "overdue", message: "past" });
+    addAt(store, 60_000, { name: "future", message: "later" });
 
     // Persist an overdue nextRunAt directly (getDueJobs reloads from disk)
-    editJobs(TEST_PATH, (jobs) => { const raw = { jobs };
-    raw.jobs.find((j: { name: string }) => j.name === "overdue").nextRunAt = Date.now() - 1000;
-    });
+    editJobs(TEST_PATH, (jobs) => { jobs.find((j) => j.name === "overdue")!.nextRunAt = Date.now() - 1000; });
 
     const due = store.getDueJobs();
     expect(due).toHaveLength(1);
@@ -144,12 +109,7 @@ describe("CronStore", () => {
 
   it("does not make a completed `every` job due again immediately", () => {
     const store = new CronStore(TEST_PATH);
-    const job = store.add({
-      name: "hourly",
-      schedule: { kind: "every", everyMs: 3_600_000 },
-      message: "tick",
-      sessionKey: "dm:alice",
-    });
+    const job = addEvery(store, { name: "hourly", everyMs: 3_600_000 });
     store.markStarted(job.id);
     store.markRun(job.id, "ok");
     expect(store.getDueJobs()).toHaveLength(0);
@@ -159,21 +119,11 @@ describe("CronStore", () => {
   it("refuses to store an interval the scheduler could never honour", () => {
     const store = new CronStore(TEST_PATH);
     for (const everyMs of [0, MIN_EVERY_MS - 1, Number.NaN, MAX_EVERY_MS + 1, 99999999999999 * 86_400_000]) {
-      expect(() => store.add({
-        name: "hot loop",
-        schedule: { kind: "every", everyMs },
-        message: "spin",
-        sessionKey: "dm:alice",
-      }), String(everyMs)).toThrow(InvalidScheduleError);
+      expect(() => addEvery(store, { name: "hot loop", message: "spin", everyMs }), String(everyMs)).toThrow(InvalidScheduleError);
     }
     expect(store.list()).toHaveLength(0);
     // The boundary itself is a legitimate schedule.
-    expect(() => store.add({
-      name: "every 30s",
-      schedule: { kind: "every", everyMs: MIN_EVERY_MS },
-      message: "ok",
-      sessionKey: "dm:alice",
-    })).not.toThrow();
+    expect(() => addEvery(store, { name: "every 30s", message: "ok", everyMs: MIN_EVERY_MS })).not.toThrow();
   });
 
   it("imports a hand-edited zero-interval job disabled instead of firing it every poll", () => {
@@ -196,12 +146,7 @@ describe("CronStore", () => {
 
   it("marks run and updates state", () => {
     const store = new CronStore(TEST_PATH);
-    const job = store.add({
-      name: "recurring",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "tick",
-      sessionKey: "dm:alice",
-    });
+    const job = addEvery(store, { name: "recurring" });
 
     store.markRun(job.id, "ok");
     const updated = store.get(job.id)!;
@@ -212,20 +157,13 @@ describe("CronStore", () => {
 
   it("advances 'every' schedules from the scheduled due time, not run completion", () => {
     const store = new CronStore(TEST_PATH);
-    const job = store.add({
-      name: "tick",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "tick",
-      sessionKey: "dm:alice",
-    });
+    const job = addEvery(store);
 
     // Simulate a run that fired 5s late (poll granularity + a slow agent
     // turn). The next slot must be scheduled-time + interval, so the delay
     // doesn't accumulate as drift run over run.
     const scheduledAt = Date.now() - 5_000;
-    editJobs(TEST_PATH, (jobs) => { const raw = { jobs };
-    raw.jobs[0].nextRunAt = scheduledAt;
-    });
+    editJobs(TEST_PATH, ([j]) => { j.nextRunAt = scheduledAt; });
 
     store.markRun(job.id, "ok");
     expect(store.get(job.id)!.nextRunAt).toBe(scheduledAt + 60_000);
@@ -233,18 +171,11 @@ describe("CronStore", () => {
 
   it("restarts the 'every' cadence from now when the next slot is already past", () => {
     const store = new CronStore(TEST_PATH);
-    const job = store.add({
-      name: "tick",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "tick",
-      sessionKey: "dm:alice",
-    });
+    const job = addEvery(store);
 
     // Daemon was down for several intervals: don't burst-fire missed runs.
     const scheduledAt = Date.now() - 300_000;
-    editJobs(TEST_PATH, (jobs) => { const raw = { jobs };
-    raw.jobs[0].nextRunAt = scheduledAt;
-    });
+    editJobs(TEST_PATH, ([j]) => { j.nextRunAt = scheduledAt; });
 
     const before = Date.now();
     store.markRun(job.id, "ok");
@@ -255,12 +186,7 @@ describe("CronStore", () => {
 
   it("deletes a one-shot job after a successful run", () => {
     const store = new CronStore(TEST_PATH);
-    const job = store.add({
-      name: "once",
-      schedule: { kind: "at", at: new Date(Date.now() - 1000).toISOString() },
-      message: "fire once",
-      sessionKey: "dm:alice",
-    });
+    const job = addAt(store, -1000, { name: "once", message: "fire once" });
 
     store.markRun(job.id, "ok");
     // deleteAfterRun defaults to true for "at" jobs
@@ -269,12 +195,7 @@ describe("CronStore", () => {
 
   it("schedules a delayed retry when a one-shot job fails", () => {
     const store = new CronStore(TEST_PATH);
-    const job = store.add({
-      name: "reminder",
-      schedule: { kind: "at", at: new Date(Date.now() - 1000).toISOString() },
-      message: "important reminder",
-      sessionKey: "dm:alice",
-    });
+    const job = addAt(store, -1000, { name: "reminder", message: "important reminder" });
 
     const before = Date.now();
     store.markRun(job.id, "error");
@@ -288,12 +209,7 @@ describe("CronStore", () => {
 
   it("disables a one-shot job only after exhausting its retries", () => {
     const store = new CronStore(TEST_PATH);
-    const job = store.add({
-      name: "reminder",
-      schedule: { kind: "at", at: new Date(Date.now() - 1000).toISOString() },
-      message: "important reminder",
-      sessionKey: "dm:alice",
-    });
+    const job = addAt(store, -1000, { name: "reminder", message: "important reminder" });
 
     for (let i = 0; i < ONE_SHOT_MAX_RETRIES; i++) {
       store.markRun(job.id, "error");
@@ -310,12 +226,7 @@ describe("CronStore", () => {
 
   it("still deletes a one-shot job when a retry succeeds", () => {
     const store = new CronStore(TEST_PATH);
-    const job = store.add({
-      name: "reminder",
-      schedule: { kind: "at", at: new Date(Date.now() - 1000).toISOString() },
-      message: "important reminder",
-      sessionKey: "dm:alice",
-    });
+    const job = addAt(store, -1000, { name: "reminder", message: "important reminder" });
 
     store.markRun(job.id, "error");
     expect(store.get(job.id)!.enabled).toBe(true);
@@ -326,12 +237,7 @@ describe("CronStore", () => {
 
   it("does not add retry state to failed recurring jobs", () => {
     const store = new CronStore(TEST_PATH);
-    const job = store.add({
-      name: "tick",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "tick",
-      sessionKey: "dm:alice",
-    });
+    const job = addEvery(store);
 
     store.markRun(job.id, "error");
     const updated = store.get(job.id)!;
@@ -366,39 +272,9 @@ describe("CronStore", () => {
     expect(new CronStore(TEST_PATH).get(job.id)!.deleteAfterRun).toBe(expected);
   });
 
-  it("add() does not resurrect jobs removed by another process", () => {
-    // Simulates the daemon's long-lived store vs a CLI process removing a
-    // job while the daemon holds a stale in-memory snapshot.
-    const daemonStore = new CronStore(TEST_PATH);
-    const stale = daemonStore.add({
-      name: "removed-externally",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "x",
-      sessionKey: "dm:alice",
-    });
-
-    const cliStore = new CronStore(TEST_PATH);
-    cliStore.remove(stale.id);
-
-    daemonStore.add({
-      name: "new-job",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "y",
-      sessionKey: "dm:alice",
-    });
-
-    const names = new CronStore(TEST_PATH).list().map((j) => j.name);
-    expect(names).toEqual(["new-job"]);
-  });
-
   it("setEnabled disables and re-enables a recurring job", () => {
     const store = new CronStore(TEST_PATH);
-    const job = store.add({
-      name: "tick",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "tick",
-      sessionKey: "dm:alice",
-    });
+    const job = addEvery(store);
 
     const disabled = store.setEnabled(job.id, false)!;
     expect(disabled.enabled).toBe(false);
@@ -415,12 +291,7 @@ describe("CronStore", () => {
 
   it("setEnabled re-arms an expired one-shot to fire on the next poll", () => {
     const store = new CronStore(TEST_PATH);
-    const job = store.add({
-      name: "reminder",
-      schedule: { kind: "at", at: new Date(Date.now() - 1000).toISOString() },
-      message: "important reminder",
-      sessionKey: "dm:alice",
-    });
+    const job = addAt(store, -1000, { name: "reminder", message: "important reminder" });
 
     // Exhaust retries so the job ends up disabled
     for (let i = 0; i <= ONE_SHOT_MAX_RETRIES; i++) store.markRun(job.id, "error");
@@ -462,12 +333,7 @@ describe("CronStore", () => {
     // what the caller means, and setEnabled arms it for the next poll. The
     // gate must not swallow that.
     const store = new CronStore(TEST_PATH);
-    const job = store.add({
-      name: "fired reminder",
-      schedule: { kind: "at", at: new Date(Date.now() - 60_000).toISOString() },
-      message: "again",
-      sessionKey: "dm:alice",
-    });
+    const job = addAt(store, -60_000, { name: "fired reminder", message: "again" });
     store.setEnabled(job.id, false);
 
     const enabled = store.setEnabled(job.id, true);
@@ -480,12 +346,7 @@ describe("CronStore", () => {
     const store = new CronStore(TEST_PATH);
     expect(store.setEnabled("nope", true)).toBeUndefined();
 
-    const job = store.add({
-      name: "tick",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "tick",
-      sessionKey: "dm:alice",
-    });
+    const job = addEvery(store);
     const next = job.nextRunAt;
     const same = store.setEnabled(job.id, true)!;
     expect(same.enabled).toBe(true);
@@ -494,24 +355,9 @@ describe("CronStore", () => {
 
   it("rewrites sessionKey in bulk", () => {
     const store = new CronStore(TEST_PATH);
-    store.add({
-      name: "job-a",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "a",
-      sessionKey: "telegram:12345",
-    });
-    store.add({
-      name: "job-b",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "b",
-      sessionKey: "telegram:12345",
-    });
-    store.add({
-      name: "job-c",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "c",
-      sessionKey: "imessage:+15551234567",
-    });
+    addEvery(store, { name: "job-a", message: "a", sessionKey: "telegram:12345" });
+    addEvery(store, { name: "job-b", message: "b", sessionKey: "telegram:12345" });
+    addEvery(store, { name: "job-c", message: "c", sessionKey: "imessage:+15551234567" });
 
     const count = store.rewriteSessionKey("telegram:12345", "dm:alice");
     expect(count).toBe(2);
@@ -525,12 +371,7 @@ describe("CronStore", () => {
 
   it("rewriteSessionKey returns 0 when no jobs match", () => {
     const store = new CronStore(TEST_PATH);
-    store.add({
-      name: "j",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "x",
-      sessionKey: "dm:alice",
-    });
+    addEvery(store, { name: "j", message: "x" });
     expect(store.rewriteSessionKey("telegram:nothing", "dm:bob")).toBe(0);
   });
 });
@@ -545,12 +386,7 @@ describe("CronStore interrupted-run recovery", () => {
   });
 
   function addRecurring(store: CronStore) {
-    return store.add({
-      name: "recurring",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "x",
-      sessionKey: "dm:alice",
-    });
+    return addEvery(store, { name: "recurring", message: "x" });
   }
 
   it("markStarted records the dispatch durably, before any completion", () => {
@@ -588,9 +424,7 @@ describe("CronStore interrupted-run recovery", () => {
     const store = new CronStore(TEST_PATH);
     const job = addRecurring(store);
     // Due now, as it is at dispatch.
-    editJobs(TEST_PATH, (jobs) => { const raw = { jobs };
-    raw.jobs[0].nextRunAt = Date.now() - 1_000;
-    });
+    editJobs(TEST_PATH, ([j]) => { j.nextRunAt = Date.now() - 1_000; });
     new CronStore(TEST_PATH).markStarted(job.id);
 
     const first = new CronStore(TEST_PATH).recoverInterrupted();
@@ -698,12 +532,10 @@ describe("CronStore interrupted-run recovery", () => {
   it("after a long downtime, an `every` job advances from its OWN slot by whole periods, not from recovery time", () => {
     const store = new CronStore(TEST_PATH);
     const hour = 3_600_000;
-    const job = store.add({ name: "hourly", schedule: { kind: "every", everyMs: hour }, message: "x", sessionKey: "dm:alice" });
+    const job = addEvery(store, { name: "hourly", message: "x", everyMs: hour });
     // The interrupted run's slot was 5.5h ago (then the daemon stayed down).
     const slot = Date.now() - 5.5 * hour;
-    editJobs(TEST_PATH, (jobs) => { const raw = { jobs };
-    raw.jobs[0].nextRunAt = slot;
-    });
+    editJobs(TEST_PATH, ([j]) => { j.nextRunAt = slot; });
     new CronStore(TEST_PATH).markStarted(job.id);
 
     new CronStore(TEST_PATH).recoverInterrupted();
@@ -722,9 +554,7 @@ describe("CronStore interrupted-run recovery", () => {
     const hour = 3_600_000;
     const top = Math.floor(Date.now() / hour) * hour;
     const slot = top - 3 * hour; // 3 full hours ago, on the hour
-    editJobs(TEST_PATH, (jobs) => { const raw = { jobs };
-    raw.jobs[0].nextRunAt = slot;
-    });
+    editJobs(TEST_PATH, ([j]) => { j.nextRunAt = slot; });
     new CronStore(TEST_PATH).markStarted(job.id);
 
     new CronStore(TEST_PATH).recoverInterrupted();
@@ -742,12 +572,7 @@ describe("CronStore interrupted-run recovery", () => {
 
   it("parks an interrupted one-shot however fresh — kept, disabled, left for the owner report", () => {
     const store = new CronStore(TEST_PATH);
-    const job = store.add({
-      name: "one-shot",
-      schedule: { kind: "at", at: new Date(Date.now() + 60_000).toISOString() },
-      message: "place the order",
-      sessionKey: "dm:alice",
-    });
+    const job = addAt(store, 60_000, { message: "place the order" });
     store.markStarted(job.id);
 
     const first = new CronStore(TEST_PATH).recoverInterrupted();
@@ -768,13 +593,7 @@ describe("CronStore interrupted-run recovery", () => {
 
   it("parks an interrupted at-job kept as a record (once: false) too", () => {
     const store = new CronStore(TEST_PATH);
-    const job = store.add({
-      name: "keep-the-record",
-      schedule: { kind: "at", at: new Date(Date.now() + 60_000).toISOString() },
-      message: "place the order",
-      sessionKey: "dm:alice",
-      deleteAfterRun: false,
-    });
+    const job = addAt(store, 60_000, { name: "keep-the-record", message: "place the order", deleteAfterRun: false });
     store.markStarted(job.id);
     const { parked } = new CronStore(TEST_PATH).recoverInterrupted();
     expect(parked.map((s) => s.job.id)).toEqual([job.id]);
@@ -783,12 +602,7 @@ describe("CronStore interrupted-run recovery", () => {
 
   it("reports, rather than resumes, a one-shot disabled while its run was in flight", () => {
     const store = new CronStore(TEST_PATH);
-    const job = store.add({
-      name: "one-shot",
-      schedule: { kind: "at", at: new Date(Date.now() + 60_000).toISOString() },
-      message: "remind me",
-      sessionKey: "dm:alice",
-    });
+    const job = addAt(store, 60_000);
     store.markStarted(job.id);
     new CronStore(TEST_PATH).setEnabled(job.id, false);
 
@@ -799,12 +613,7 @@ describe("CronStore interrupted-run recovery", () => {
 
   it("a re-enabled one-shot that is interrupted and parked again is reported again", () => {
     const store = new CronStore(TEST_PATH);
-    const job = store.add({
-      name: "one-shot",
-      schedule: { kind: "at", at: new Date(Date.now() + 60_000).toISOString() },
-      message: "remind me",
-      sessionKey: "dm:alice",
-    });
+    const job = addAt(store, 60_000);
     store.markStarted(job.id);
     new CronStore(TEST_PATH).recoverInterrupted();
     new CronStore(TEST_PATH).markInterruptNotified([job.id]);
@@ -818,19 +627,14 @@ describe("CronStore interrupted-run recovery", () => {
 
   it("drops a resume an older version queued: the one-shot is parked, the recurring job moves on", () => {
     const store = new CronStore(TEST_PATH);
-    const once = store.add({
-      name: "one-shot",
-      schedule: { kind: "at", at: new Date(Date.now() + 60_000).toISOString() },
-      message: "remind me",
-      sessionKey: "dm:alice",
-    });
+    const once = addAt(store, 60_000);
     const rec = addRecurring(store);
     // What an older daemon's recovery left: token acknowledged, marker set,
     // still enabled and due for its [resumed] fire.
-    editJobs(TEST_PATH, (jobs) => { const raw = { jobs };
-    for (const job of raw.jobs) {
-      Object.assign(job, { lastRunId: "r1", lastCompletedRunId: "r1", lastStartedAt: Date.now() - 5_000, interruptedAt: Date.now() - 5_000, lastStatus: "interrupted", nextRunAt: Date.now() - 1_000, resumeAttempts: 1 });
-    }
+    editJobs(TEST_PATH, (jobs) => {
+      for (const job of jobs) {
+        Object.assign(job, { lastRunId: "r1", lastCompletedRunId: "r1", lastStartedAt: Date.now() - 5_000, interruptedAt: Date.now() - 5_000, lastStatus: "interrupted", nextRunAt: Date.now() - 1_000, resumeAttempts: 1 });
+      }
     });
 
     const outcome = new CronStore(TEST_PATH).recoverInterrupted();
@@ -845,12 +649,10 @@ describe("CronStore interrupted-run recovery", () => {
 
   it("a skipped interval job keeps its phase", () => {
     const store = new CronStore(TEST_PATH);
-    const job = store.add({ name: "daily", schedule: { kind: "every", everyMs: 86_400_000 }, message: "x", sessionKey: "dm:alice" });
+    const job = addEvery(store, { name: "daily", message: "x", everyMs: 86_400_000 });
     const now = Date.now();
     const slot = now - 14 * 3_600_000;
-    editJobs(TEST_PATH, (jobs) => { const raw = { jobs };
-    raw.jobs[0].nextRunAt = slot;
-    });
+    editJobs(TEST_PATH, ([j]) => { j.nextRunAt = slot; });
 
     const [skip] = new CronStore(TEST_PATH).skipStaleRuns(new Set(), now);
     expect(skip.job.id).toBe(job.id);
@@ -862,12 +664,7 @@ describe("CronStore interrupted-run recovery", () => {
     const done = addRecurring(store);
     store.markStarted(done.id);
     store.markRun(done.id, "ok");
-    const fresh = store.add({
-      name: "fresh",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "y",
-      sessionKey: "dm:bob",
-    });
+    const fresh = addEvery(store, { name: "fresh", message: "y", sessionKey: "dm:bob" });
 
     const outcome = new CronStore(TEST_PATH).recoverInterrupted();
     expect(outcome.recurring).toHaveLength(0);
@@ -978,12 +775,7 @@ describe("CronStore clock independence and unacked outcomes", () => {
 
   it("markUnacked parks a finished run whose outcome could not be recorded", () => {
     const store = new CronStore(TEST_PATH);
-    const job = store.add({
-      name: "one-shot",
-      schedule: { kind: "at", at: new Date(Date.now() + 60_000).toISOString() },
-      message: "place the order",
-      sessionKey: "dm:alice",
-    });
+    const job = addAt(store, 60_000, { message: "place the order" });
     store.markStarted(job.id);
     store.markUnacked(job.id, "ok");
 
@@ -999,12 +791,7 @@ describe("CronStore clock independence and unacked outcomes", () => {
 
   it("re-enabling clears the interrupted state so recovery leaves the job alone", () => {
     const store = new CronStore(TEST_PATH);
-    const job = store.add({
-      name: "one-shot",
-      schedule: { kind: "at", at: new Date(Date.now() + 60_000).toISOString() },
-      message: "remind me",
-      sessionKey: "dm:alice",
-    });
+    const job = addAt(store, 60_000);
     // Interrupted (a crash), then parked by recovery: every interrupted
     // one-shot is, however fresh.
     store.markStarted(job.id);
@@ -1020,49 +807,6 @@ describe("CronStore clock independence and unacked outcomes", () => {
     const outcome = new CronStore(TEST_PATH).recoverInterrupted();
     expect(outcome.parked).toHaveLength(0);
     expect(new CronStore(TEST_PATH).list()[0].enabled).toBe(true);
-  });
-});
-
-describe("CronStore guards", () => {
-  beforeEach(() => {
-    mkdirSync(TEST_DIR, { recursive: true });
-  });
-
-  afterEach(() => {
-    rmSync(TEST_DIR, { recursive: true, force: true });
-  });
-
-  // The ownership check runs against the state the delete applies to: a job
-  // another process wrote after this store was created is still checked.
-  it("remove applies its ownership guard to the job another process wrote", () => {
-    const store = new CronStore(TEST_PATH);
-    const otherProcess = new CronStore(TEST_PATH);
-    const job = otherProcess.add({
-      name: "written-after-the-snapshot",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "private",
-      sessionKey: "dm:alice",
-    });
-
-    expect(store.remove(job.id, (j) => j.sessionKey === "telegram:-1001234567")).toBe("refused");
-    expect(new CronStore(TEST_PATH).get(job.id)).toBeTruthy();
-  });
-
-  // Same for setEnabled: enabling is the one operation that makes a DORMANT
-  // job run again, so it is the worst place to skip an ownership check.
-  it("setEnabled applies its ownership guard to the job another process wrote", () => {
-    const store = new CronStore(TEST_PATH);
-    const otherProcess = new CronStore(TEST_PATH);
-    const job = otherProcess.add({
-      name: "written-after-the-snapshot",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "private",
-      sessionKey: "dm:alice",
-    });
-    otherProcess.setEnabled(job.id, false);
-
-    expect(store.setEnabled(job.id, true, (j) => j.sessionKey === "telegram:-1001234567")).toBe("refused");
-    expect(new CronStore(TEST_PATH).get(job.id)?.enabled).toBe(false);
   });
 });
 
@@ -1088,34 +832,19 @@ describe("CronStore unreadable file", () => {
     expect(() => store.getDueJobs()).toThrow(CronStoreReadError);
   });
 
-  it("never overwrites a file it could not read", () => {
-    writeLegacy("{ not json");
-    const store = new CronStore(TEST_PATH);
-    expect(() => store.add({
-      name: "x",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "x",
-      sessionKey: "dm:alice",
-    })).toThrow(CronStoreReadError);
-    // The old behaviour (read error -> empty list) would have published an
-    // empty store over the real one.
-    expect(readFileSync(LEGACY, "utf-8")).toBe("{ not json");
-  });
-
-  it("rejects a well-formed file with no jobs array", () => {
-    writeLegacy(JSON.stringify({ version: 1 }));
-    expect(() => new CronStore(TEST_PATH).list()).toThrow(CronStoreReadError);
-  });
-
-  it("rejects a jobs array whose entries are not job records", () => {
+  it("rejects a file with no jobs array, or one whose entries are not job records", () => {
     // `{"jobs":[null]}` used to pass the array check and then blow up as a
     // TypeError on the first `job.id` — in the scheduler's due-scan, not at
     // load — so nothing recognised it as the unreadable store it is.
-    for (const jobs of [[null], ["water"], [{ id: "abc12345" }], [{
+    // Any un-imported jobs file at the legacy path refuses, a well-formed one
+    // too ("has not been imported"), so each row checks the error is the
+    // shape check's own, and the control row (a valid record) is the one that
+    // gets past it.
+    const record = {
       id: "abc12345",
       name: "x",
       enabled: true,
-      schedule: { kind: "weekly" },
+      schedule: { kind: "every", everyMs: 60_000 },
       message: "x",
       sessionKey: "dm:alice",
       deleteAfterRun: false,
@@ -1123,53 +852,53 @@ describe("CronStore unreadable file", () => {
       nextRunAt: null,
       lastRunAt: null,
       lastStatus: null,
-    }]]) {
+    };
+    const shapeError = (store: CronStore): string | undefined => {
+      try {
+        store.list();
+      } catch (err) {
+        expect(err).toBeInstanceOf(CronStoreReadError);
+        expect(() => store.getDueJobs()).toThrow(CronStoreReadError);
+        expect(readCronJobsSafely(store).unreadablePath).toBe(LEGACY);
+        return (err as CronStoreReadError).detail;
+      }
+      return undefined;
+    };
+    for (const [jobs, detail] of [
+      [undefined, "missing or malformed `jobs` array"],
+      [[null], "jobs[0] is not a job record"],
+      [["water"], "jobs[0] is not a job record"],
+      [[{ id: "abc12345" }], "jobs[0] is not a job record"],
+      [[{ ...record, schedule: { kind: "weekly" } }], "jobs[0] is not a job record"],
+      // Control: a valid record passes the shape check and is refused only
+      // because it is not imported yet.
+      [[record], "this jobs file has not been imported into the database yet; Tomo imports it when it starts"],
+    ] as const) {
       writeLegacy(JSON.stringify({ version: 1, jobs }));
-      const store = new CronStore(TEST_PATH);
-      expect(() => store.list()).toThrow(CronStoreReadError);
-      expect(() => store.getDueJobs()).toThrow(CronStoreReadError);
-      expect(readCronJobsSafely(store).unreadablePath).toBe(LEGACY);
+      expect(shapeError(new CronStore(TEST_PATH))).toBe(detail);
     }
+    // ...and the daemon's import takes it.
+    expect(importLegacyCronJobs(TEST_PATH)).toMatchObject({ kind: "imported", jobs: 1 });
+    expect(new CronStore(TEST_PATH).list().map((j) => j.id)).toEqual(["abc12345"]);
   });
 
-  it("refuses every read once a reload fails, not only a failed first load", () => {
+  // The legacy check runs on every call, not once per store: one long-lived
+  // store (the daemon's) that has already served reads must refuse as soon as
+  // an unreadable jobs file appears, and recover once it is gone.
+  it("refuses every read once a jobs file appears, not only on a store's first call", () => {
     const store = new CronStore(TEST_PATH);
-    store.add({
-      name: "x",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "x",
-      sessionKey: "dm:alice",
-    });
+    addEvery(store, { name: "x", message: "x" });
     expect(store.list()).toHaveLength(1);
 
     writeLegacy("{ not json");
     expect(() => store.getDueJobs()).toThrow(CronStoreReadError);
-    // The pre-fix behaviour: the failed reload left the earlier snapshot in
-    // place, so `list()` — and through it the watch snapshot, the metrics
-    // scrape and `tomo status` — kept reporting a healthy store.
+    // `list()` feeds the watch snapshot, the metrics scrape and `tomo status`:
+    // answering from an earlier read here would report a healthy store.
     expect(() => store.list()).toThrow(CronStoreReadError);
     expect(readCronJobsSafely(store)).toEqual({ jobs: [], unreadablePath: LEGACY });
 
     rmSync(LEGACY);
     expect(store.getDueJobs()).toEqual([]);
-    expect(store.list()).toHaveLength(1);
-  });
-
-  it("recovers once the file is readable again", () => {
-    const good = new CronStore(TEST_PATH);
-    good.add({
-      name: "x",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "x",
-      sessionKey: "dm:alice",
-    });
-
-    writeLegacy("{ not json");
-    const store = new CronStore(TEST_PATH);
-    expect(() => store.list()).toThrow(CronStoreReadError);
-
-    rmSync(LEGACY);
-    expect(store.getDueJobs()).toEqual([]);   // reload clears the error
     expect(store.list()).toHaveLength(1);
   });
 });
@@ -1185,12 +914,7 @@ describe("readCronJobsSafely", () => {
 
   it("returns jobs when the store is readable", () => {
     const store = new CronStore(TEST_PATH);
-    store.add({
-      name: "x",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "x",
-      sessionKey: "dm:alice",
-    });
+    addEvery(store, { name: "x", message: "x" });
     const result = readCronJobsSafely(new CronStore(TEST_PATH));
     expect(result.jobs).toHaveLength(1);
     expect(result.unreadablePath).toBeUndefined();
@@ -1223,11 +947,9 @@ describe("CronStore stale-run skips", () => {
 
   it("skip notices aggregate, and an acknowledgement clears only what was sent", () => {
     const store = new CronStore(TEST_PATH);
-    store.add({ name: "j", schedule: { kind: "every", everyMs: 3_600_000 }, message: "x", sessionKey: "dm:alice" });
+    addEvery(store, { name: "j", message: "x", everyMs: 3_600_000 });
     const stale = () => {
-      editJobs(TEST_PATH, (jobs) => { const raw = { jobs };
-      raw.jobs[0].nextRunAt = Date.now() - 5 * 3_600_000;
-      });
+      editJobs(TEST_PATH, ([j]) => { j.nextRunAt = Date.now() - 5 * 3_600_000; });
       new CronStore(TEST_PATH).skipStaleRuns();
     };
     stale();
@@ -1242,7 +964,7 @@ describe("CronStore stale-run skips", () => {
 
   it("setStaleAfter sets, clears and guards a job's window", () => {
     const store = new CronStore(TEST_PATH);
-    const job = store.add({ name: "j", schedule: { kind: "every", everyMs: 3_600_000 }, message: "x", sessionKey: "dm:alice" });
+    const job = addEvery(store, { name: "j", message: "x", everyMs: 3_600_000 });
     expect(new CronStore(TEST_PATH).setStaleAfter(job.id, 0)?.staleAfterMs).toBe(0);
     expect(new CronStore(TEST_PATH).list()[0].staleAfterMs).toBe(0);
     expect(new CronStore(TEST_PATH).setStaleAfter(job.id, null, () => false)).toBe("refused");

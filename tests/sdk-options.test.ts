@@ -10,7 +10,7 @@ vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js"
 
 import type { McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
 import { installAgentTestHooks, mockConfig, mockWorkspace, resetConfig } from "./helpers/agent-harness.js";
-import { buildSdkEnv, sdkOptions } from "../src/agent/sdk-options.js";
+import { buildSdkEnv, sdkOptions, usesLcmCompact } from "../src/agent/sdk-options.js";
 import { TOMO_SESSION_KEY_ENV } from "../src/restart-reason.js";
 
 // What sdkOptions() builds for a session: env, tools and connectors, the
@@ -155,6 +155,27 @@ describe("buildSdkEnv: gateway and API-key routing", () => {
     try {
       expect(sdkOptions(internalServer, undefined, undefined, { sessionKey: "dm:shuai" }).env?.DISABLE_AUTO_COMPACT).toBe("1");
       expect(sdkOptions(internalServer, undefined, undefined, { sessionKey: "telegram:-100123" }).env).not.toHaveProperty("DISABLE_AUTO_COMPACT");
+    } finally {
+      mockConfig.lcm.groupCompactStyle = "lcm";
+    }
+  });
+
+  // `usesLcmCompact` decides whether a session's context is managed by Tomo's
+  // LCM (nudges, rollups) or left to someone else; every other test that
+  // touches it mocks it. The schema's default for groupCompactStyle ("lcm")
+  // is checked in config.test.ts, since config is mocked here.
+  it.each([
+    ["lcm", "task:s1", false], // sub-sessions: the harness sends /compact
+    ["lcm", "dm:owner", true],
+    ["lcm", "telegram:-1001234567", true],
+    ["sdk", "telegram:-1001234567", false],
+    ["sdk", "imessage:any;+;chat123", false],
+    ["sdk", "dm:owner", true], // only groups go to SDK auto-compact
+  ] as const)("usesLcmCompact: groupCompactStyle %s, %s → %s", (style, key, expected) => {
+    resetConfig();
+    mockConfig.lcm.groupCompactStyle = style;
+    try {
+      expect(usesLcmCompact(key)).toBe(expected);
     } finally {
       mockConfig.lcm.groupCompactStyle = "lcm";
     }
@@ -364,9 +385,10 @@ describe("sdkOptions effort", () => {
 // CLI, which then has no tool-round cap; and there is no 75%/90% "turn budget"
 // reminder any more, which a task read as "the whole task is out of turns".
 // An old config that still sets maxTurns / subsessions.maxTurns changes none
-// of this (the keys are ignored, see config.test.ts).
+// of this (the keys are ignored, see config.test.ts). That no PostToolBatch
+// hook brings the reminder back is checked once, through the real Agent
+// wiring, in subsessions-agent.test.ts.
 describe("no turn cap on any session", () => {
-  type Hook = () => Promise<{ hookSpecificOutput?: { additionalContext?: string } }>;
   const stale = { maxTurns: 50, subsessions: { ...mockConfig.subsessions, maxTurns: 200 } } as never;
   const sessions = [
     ["the owner's DM", () => sdkOptions(internalServer, undefined, undefined, { sessionKey: "dm:shuai", undeliveredReply: () => false })],
@@ -381,21 +403,6 @@ describe("no turn cap on any session", () => {
   it.each(sessions)("%s gets no maxTurns, even with the old keys set", (_label, build) => {
     resetConfig(stale);
     expect(build()).not.toHaveProperty("maxTurns");
-  });
-
-  it.each(sessions)("%s is never told about a turn budget, however many tool rounds it runs", async (_label, build) => {
-    resetConfig(stale);
-    const hooks = (build() as { hooks?: Record<string, { hooks: Hook[] }[]> }).hooks ?? {};
-    const said: string[] = [];
-    for (let round = 0; round < 1000; round++) {
-      for (const entry of hooks.PostToolBatch ?? []) {
-        for (const hook of entry.hooks) {
-          const out = await hook();
-          if (out?.hookSpecificOutput?.additionalContext) said.push(out.hookSpecificOutput.additionalContext);
-        }
-      }
-    }
-    expect(said.filter((text) => /turn budget|turns used/i.test(text))).toEqual([]);
   });
 });
 

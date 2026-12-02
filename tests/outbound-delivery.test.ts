@@ -83,18 +83,16 @@ function makePipeline(channel: FakeChannel = new FakeChannel()) {
 }
 
 describe("outbound delivery never inspects the model's own words", () => {
-  it("delivers a one-word `count` reply verbatim (#291 P1: was filtered to empty)", async () => {
+  // `deliverResponse` (the fallback path: turn-runner, unowned turns) ships a
+  // reply whole: no word of the model's is a control token, and a block's
+  // newlines stay inside one send.
+  it.each([
+    { name: "a one-word `count` reply (#291 P1: was filtered to empty)", reply: "count" },
+    { name: "a text block that starts with `Thinking:` (#291 P1: seam cut real prose)", reply: "Thinking: I suggest two steps. First back up. Then migrate." },
+    { name: "a three-line reply, two embedded newlines kept", reply: "line one\nline two\nline three" },
+    { name: "a reply that merely mentions NO_REPLY mid-line (#222)", reply: "I answer with NO_REPLY when I have nothing to add." },
+  ])("delivers $name verbatim as one send", async ({ reply }) => {
     const { channel, deliver } = makePipeline();
-
-    await deliver("count");
-
-    expect(channel.sent).toHaveLength(1);
-    expect(channel.sent[0].text).toBe("count");
-  });
-
-  it("delivers a text block that starts with `Thinking:` verbatim (#291 P1: seam cut real prose)", async () => {
-    const { channel, deliver } = makePipeline();
-    const reply = "Thinking: I suggest two steps. First back up. Then migrate.";
 
     await deliver(reply);
 
@@ -104,16 +102,6 @@ describe("outbound delivery never inspects the model's own words", () => {
 });
 
 describe("one block, one message", () => {
-  it("ships a three-line reply as one send with two embedded newlines", async () => {
-    const { channel, deliver } = makePipeline();
-
-    await deliver("line one\nline two\nline three");
-
-    expect(channel.sent).toHaveLength(1);
-    expect(channel.sent[0].text).toBe("line one\nline two\nline three");
-    expect(channel.sent[0].text.split("\n")).toHaveLength(3);
-  });
-
   it("splits a reply past the channel cap into multiple sends without truncating", async () => {
     const { channel, deliver } = makePipeline();
     // Spaces give splitText a break point; no single chunk may exceed the cap.
@@ -181,15 +169,6 @@ describe("NO_REPLY suppression survives", () => {
     expect(channel.sent).toHaveLength(1);
     expect(channel.sent[0]).toMatchObject({ chatId: "chat1", photo: photoPath });
   });
-
-  it("still delivers a reply that merely mentions NO_REPLY mid-line (#222)", async () => {
-    const { channel, deliver } = makePipeline();
-
-    await deliver("I answer with NO_REPLY when I have nothing to add.");
-
-    expect(channel.sent).toHaveLength(1);
-    expect(channel.sent[0].text).toBe("I answer with NO_REPLY when I have nothing to add.");
-  });
 });
 
 // ---------------------------------------------------------------------------
@@ -203,55 +182,15 @@ describe("NO_REPLY suppression survives", () => {
 describe("block-ordered attachment delivery", () => {
   let dir: string;
   let photoPath: string;
-  let otherPath: string;
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "tomo-block-order-"));
     photoPath = join(dir, "pic.png");
-    otherPath = join(dir, "other.png");
     writeFileSync(photoPath, "fake");
-    writeFileSync(otherPath, "fake");
   });
 
   afterEach(() => {
     rmSync(dir, { recursive: true, force: true });
-  });
-
-  it("ships A, photo, B in that order", async () => {
-    const { channel, deliverBlocks } = makePipeline();
-
-    await deliverBlocks(["A", `MEDIA:${photoPath}`, "B"]);
-
-    expect(channel.sent).toEqual([
-      { chatId: "chat1", text: "A" },
-      { chatId: "chat1", photo: photoPath, text: "" },
-      { chatId: "chat1", text: "B" },
-    ]);
-  });
-
-  it("never merges adjacent text-only blocks", async () => {
-    const { channel, deliverBlocks } = makePipeline();
-
-    // Each block ships as it completes, so there is never a second completed
-    // block sitting in hand to merge the first one with.
-    await deliverBlocks(["A", "B", "C"]);
-
-    expect(channel.sent).toEqual([
-      { chatId: "chat1", text: "A" },
-      { chatId: "chat1", text: "B" },
-      { chatId: "chat1", text: "C" },
-    ]);
-  });
-
-  it("keeps each caption with the media of its own block", async () => {
-    const { channel, deliverBlocks } = makePipeline();
-
-    await deliverBlocks([`first MEDIA:${photoPath}`, `second MEDIA:${otherPath}`]);
-
-    expect(channel.sent).toEqual([
-      { chatId: "chat1", photo: photoPath, text: "first" },
-      { chatId: "chat1", photo: otherPath, text: "second" },
-    ]);
   });
 
   it("threads the first shipped message even when it is a photo", async () => {
@@ -325,6 +264,9 @@ describe("block-ordered attachment delivery", () => {
     });
   });
 
+  // The only test of the block sender's OWN NO_REPLY drop: TurnRunner drops
+  // such blocks before they reach the sender, but the background/unowned-turn
+  // path hands them to the sender as they are.
   it("drops a mid-turn NO_REPLY block whole, attachments included", async () => {
     const { channel, deliverBlocks } = makePipeline();
 

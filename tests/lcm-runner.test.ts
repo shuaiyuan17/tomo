@@ -45,7 +45,14 @@ const { NudgeCooldownStore } = await import("../src/lcm/nudge-cooldown-store.js"
 
 interface Nudge { text: string; sessionKey: string; options: { suppressDelivery?: boolean; dropIf?: () => boolean } }
 
-function runnerFor(sessionKey: string, summoned: () => boolean = () => false, memory?: ConstructorParameters<typeof RollupRunner>[2], turnOk: () => boolean = () => true): {
+interface RunnerOptions {
+  summoned?: () => boolean;
+  memory?: ConstructorParameters<typeof RollupRunner>[2];
+  turnOk?: () => boolean;
+  hasBackgroundWork?: () => boolean;
+}
+
+function runnerFor(sessionKey: string, { summoned = () => false, memory, turnOk = () => true, hasBackgroundWork = () => false }: RunnerOptions = {}): {
   runner: InstanceType<typeof RollupRunner>;
   nudges: Nudge[];
   cooldowns: InstanceType<typeof NudgeCooldownStore>;
@@ -53,7 +60,7 @@ function runnerFor(sessionKey: string, summoned: () => boolean = () => false, me
   const nudges: Nudge[] = [];
   const agent = {
     listActiveSessions: () => [[sessionKey, "sdk-session-1"]] as Array<[string, string]>,
-    hasBackgroundWork: () => false,
+    hasBackgroundWork: (_key: string) => hasBackgroundWork(),
     hasActiveSummonInto: (key: string) => key === sessionKey && summoned(),
     handleCronMessage: async (text: string, key: string, options: Nudge["options"]) => {
       nudges.push({ text, sessionKey: key, options });
@@ -104,7 +111,7 @@ describe("rollup nudge delivery suppression", () => {
 describe("while a group is summoned into the session", () => {
   it("defers the rollup without arming its cooldown, and asks on the first tick after the summon ends", async () => {
     let summoned = true;
-    const { runner, nudges, cooldowns } = runnerFor("dm:owner", () => summoned);
+    const { runner, nudges, cooldowns } = runnerFor("dm:owner", { summoned: () => summoned });
 
     await checkAll(runner);
     vi.setSystemTime(new Date("2026-08-28T13:00:00"));
@@ -204,6 +211,24 @@ describe("the gates in front of a nudge", () => {
     expect(cooldowns.get("dm:owner:daily:2026-08-27", Date.now())).toBeUndefined();
   });
 
+  // A rollup rewrites the session file and the reload that follows closes the
+  // live session, killing its background subagents and shells: the runner does
+  // not even nudge while any run (compact-background-gate.test.ts has the CLI's gate).
+  it("skips a session with background tasks running, and nudges on the next tick once they finish", async () => {
+    let busy = true;
+    const { runner, nudges, cooldowns } = runnerFor("dm:owner", { hasBackgroundWork: () => busy });
+
+    await checkAll(runner);
+    expect(nudges).toEqual([]);
+    expect(fixture.dueCalls).toBe(0);
+    expect(cooldowns.get("dm:owner:daily:2026-08-27", Date.now())).toBeUndefined();
+
+    busy = false;
+    await checkAll(runner);
+    expect(nudges).toHaveLength(1);
+    expect(nudges[0].text).toContain('name="daily 2026-08-27"');
+  });
+
   it("runs at 07:00, the first daytime hour", async () => {
     vi.setSystemTime(new Date("2026-08-28T07:00:00"));
     const { runner, nudges } = runnerFor("dm:owner");
@@ -222,7 +247,7 @@ describe("the memory step never costs the rollup (§4.2)", () => {
   afterEach(() => { rmSync(memDir, { recursive: true, force: true }); });
 
   it("a DM weekly nudge carries the harness's list of that week's said lines", async () => {
-    const { runner, nudges } = runnerFor("dm:owner", undefined, { memoryDir: () => memDir });
+    const { runner, nudges } = runnerFor("dm:owner", { memory: { memoryDir: () => memDir } });
     await checkAll(runner);
     expect(nudges).toHaveLength(1);
     expect(nudges[0].text).toContain("- MEMORY.md:2: - 2026-08-18 [said] No calls before 9.");
@@ -231,7 +256,7 @@ describe("the memory step never costs the rollup (§4.2)", () => {
   });
 
   it("when the memory root can't be resolved, the nudge still goes out with the rollup command", async () => {
-    const { runner, nudges, cooldowns } = runnerFor("dm:owner", undefined, { memoryDir: () => { throw new Error("boom"); } });
+    const { runner, nudges, cooldowns } = runnerFor("dm:owner", { memory: { memoryDir: () => { throw new Error("boom"); } } });
     await checkAll(runner);
     expect(nudges).toHaveLength(1);
     expect(nudges[0].text).toContain("tomo lcm weekly --session-id sdk-session-1 --week 2026-W34");
@@ -240,7 +265,7 @@ describe("the memory step never costs the rollup (§4.2)", () => {
   });
 
   it("when the context usage can't be read, it assumes room rather than dropping the nudge", async () => {
-    const { runner, nudges } = runnerFor("dm:owner", undefined, { memoryDir: () => memDir, contextUsage: () => { throw new Error("boom"); } });
+    const { runner, nudges } = runnerFor("dm:owner", { memory: { memoryDir: () => memDir, contextUsage: () => { throw new Error("boom"); } } });
     await checkAll(runner);
     expect(nudges).toHaveLength(1);
     expect(nudges[0].text).toContain("No calls before 9.");
@@ -248,7 +273,7 @@ describe("the memory step never costs the rollup (§4.2)", () => {
 
   it("near the forced-compaction line the said check is left out, and nearer still the whole step", async () => {
     fixture.rollupLands = false; // several runners read the same due list: only the text is under test
-    const at = (used: number) => runnerFor("dm:owner", undefined, { memoryDir: () => memDir, contextUsage: () => ({ used, max: 1_000_000 }), forceCompactAtPct: () => 95 });
+    const at = (used: number) => runnerFor("dm:owner", { memory: { memoryDir: () => memDir, contextUsage: () => ({ used, max: 1_000_000 }), forceCompactAtPct: () => 95 } });
     const roomy = at(500_000);
     await checkAll(roomy.runner);
     expect(roomy.nudges[0].text).toContain("No calls before 9.");
@@ -269,7 +294,7 @@ describe("the memory step never costs the rollup (§4.2)", () => {
   it("a nudge with the step is dropped when a group was summoned in while it waited, and asked again later with the step", async () => {
     let summonedAtRun = false;
     // The summon starts between the check (which saw none) and the turn.
-    const late = runnerFor("dm:owner", () => summonedAtRun, { memoryDir: () => memDir });
+    const late = runnerFor("dm:owner", { summoned: () => summonedAtRun, memory: { memoryDir: () => memDir } });
     const original = late.nudges.push.bind(late.nudges);
     late.nudges.push = (...items: Nudge[]) => { summonedAtRun = true; return original(...items); };
     await checkAll(late.runner);
@@ -284,14 +309,14 @@ describe("the memory step never costs the rollup (§4.2)", () => {
   });
 
   it("a nudge without the step is never dropped at run time", async () => {
-    const { runner, nudges } = runnerFor("telegram:-1001234567", undefined, { memoryDir: () => memDir });
+    const { runner, nudges } = runnerFor("telegram:-1001234567", { memory: { memoryDir: () => memDir } });
     await checkAll(runner);
     expect(nudges[0].options.dropIf).toBeUndefined();
   });
 
   it("after a nudge with the step fails, the period is asked again without it, then with it once a rollup lands", async () => {
     let ok = false;
-    const { runner, nudges, cooldowns } = runnerFor("dm:owner", undefined, { memoryDir: () => memDir }, () => ok);
+    const { runner, nudges, cooldowns } = runnerFor("dm:owner", { memory: { memoryDir: () => memDir }, turnOk: () => ok });
     await checkAll(runner);
     expect(nudges[0].text).toContain("No calls before 9.");
     expect(cooldowns.get("dm:owner:weekly:2026-W34", Date.now())).toBeUndefined();
@@ -309,7 +334,7 @@ describe("the memory step never costs the rollup (§4.2)", () => {
 
   it("a turn that completed without the rollup landing is asked again, after the usual cooldown, without the step", async () => {
     fixture.rollupLands = false;
-    const { runner, nudges, cooldowns } = runnerFor("dm:owner", undefined, { memoryDir: () => memDir });
+    const { runner, nudges, cooldowns } = runnerFor("dm:owner", { memory: { memoryDir: () => memDir } });
     await checkAll(runner);
     expect(nudges[0].text).toContain("No calls before 9.");
     // The cooldown is untouched: a completed turn holds it as before.
@@ -323,7 +348,7 @@ describe("the memory step never costs the rollup (§4.2)", () => {
 
   it("a nudge without the step keeps the old behaviour: a completed turn holds the cooldown even if still due", async () => {
     fixture.rollupLands = false;
-    const { runner, cooldowns } = runnerFor("telegram:-1001234567", undefined, { memoryDir: () => memDir });
+    const { runner, cooldowns } = runnerFor("telegram:-1001234567", { memory: { memoryDir: () => memDir } });
     await checkAll(runner);
     expect(cooldowns.get("telegram:-1001234567:weekly:2026-W34", Date.now())).toBeDefined();
   });
@@ -331,14 +356,14 @@ describe("the memory step never costs the rollup (§4.2)", () => {
   it("with forced compaction off (0 or 100), room is measured to the window, not to zero", async () => {
     fixture.rollupLands = false; // several runners read the same due list: only the text is under test
     for (const pct of [0, 100]) {
-      const { runner, nudges } = runnerFor("dm:owner", undefined, { memoryDir: () => memDir, contextUsage: () => ({ used: 100_000, max: 1_000_000 }), forceCompactAtPct: () => pct });
+      const { runner, nudges } = runnerFor("dm:owner", { memory: { memoryDir: () => memDir, contextUsage: () => ({ used: 100_000, max: 1_000_000 }), forceCompactAtPct: () => pct } });
       await checkAll(runner);
       expect(nudges[0].text).toContain("No calls before 9.");
     }
   });
 
   it("a group session's nudge has no memory step and no said lines", async () => {
-    const { runner, nudges } = runnerFor("telegram:-1001234567", undefined, { memoryDir: () => memDir });
+    const { runner, nudges } = runnerFor("telegram:-1001234567", { memory: { memoryDir: () => memDir } });
     await checkAll(runner);
     expect(nudges).toHaveLength(1);
     expect(nudges[0].text).not.toContain("memory upkeep");

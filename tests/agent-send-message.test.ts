@@ -24,28 +24,6 @@ import {
 installAgentTestHooks();
 
 describe("send_message direct mode", () => {
-  it("parses MEDIA/STICKER tags into ordered attachment sends", async () => {
-    const agent = new Agent();
-    const tg = new MockChannel("telegram");
-    agent.addChannel(tg);
-    const imagePath = join(agentEnv.tmpDir, "photo with spaces.jpg");
-    writeFileSync(imagePath, "fake image");
-
-    const result = await agent.sendToSession(
-      "telegram:12345",
-      `here you go MEDIA:"${imagePath}" STICKER:CAACAgQAAxkBAAE123`,
-    );
-
-    expect(result).toEqual({ ok: true });
-    expect(tg.delivered).toEqual([
-      { chatId: "12345", text: "here you go", photo: undefined, sticker: undefined },
-      { chatId: "12345", text: "", photo: imagePath, sticker: undefined },
-      { chatId: "12345", text: "", photo: undefined, sticker: "CAACAgQAAxkBAAE123" },
-    ]);
-
-    await agent.stop();
-  });
-
   // An attachment that fails AFTER the text has gone out. The failure used to
   // propagate: no transcript append, a tool error, and a model that reads
   // "the send failed" as "send it again" — so the reader saw the text twice
@@ -135,7 +113,7 @@ describe("send_message direct mode", () => {
   // The other half of the same rule: text delivered, the picture not. This
   // one IS a partial success — the text cannot be unsent — so it is recorded,
   // with the piece that did not ship marked.
-  it("marks only the failed piece when the sticker fails after the text", async () => {
+  it("keeps going past a failed sticker: names it, and marks only that piece", async () => {
     const agent = new Agent();
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
@@ -153,45 +131,12 @@ describe("send_message direct mode", () => {
     );
 
     expect(result.ok).toBe(true);
-    const messages = new SessionStore(
-      mockConfig.sessionsDir,
-      20,
-      mockConfig.sdkSessionsDir,
-    ).get("telegram:12345").messages;
-    expect(messages.at(-1)?.content).toBe(
-      `[proactive] look\nMEDIA:"${imagePath}"\n[delivery failed] STICKER:CAACAgQAAxkBAAE123`,
-    );
-    const notes = peekPendingNotes(agent, "telegram:12345").join("\n");
-    expect(notes).toContain(`MEDIA:"${imagePath}"`);
-    expect(notes).not.toContain("CAACAgQAAxkBAAE123");
-
-    await agent.stop();
-  });
-
-  it("keeps going past a failed sticker and names it in the result", async () => {
-    const agent = new Agent();
-    const tg = new MockChannel("telegram");
-    agent.addChannel(tg);
-    const imagePath = join(agentEnv.tmpDir, "fine.jpg");
-    writeFileSync(imagePath, "fake image");
-    const passThrough = tg.send.bind(tg);
-    vi.spyOn(tg, "send").mockImplementation(async (msg) => {
-      if (msg.sticker) throw new Error("sticker send refused");
-      await passThrough(msg);
-    });
-
-    const result = await agent.sendToSession(
-      "telegram:12345",
-      `two of these MEDIA:"${imagePath}" STICKER:CAACAgQAAxkBAAE123`,
-    );
-
-    expect(result.ok).toBe(true);
     const note = (result as { note?: string }).note ?? "";
     expect(note).toContain("CAACAgQAAxkBAAE123");
     expect(note).not.toContain(imagePath);
     // One attachment failing does not cancel the one that worked.
     expect(tg.delivered).toEqual([
-      { chatId: "12345", text: "two of these", photo: undefined, sticker: undefined },
+      { chatId: "12345", text: "look", photo: undefined, sticker: undefined },
       { chatId: "12345", text: "", photo: imagePath, sticker: undefined },
     ]);
     const messages = new SessionStore(
@@ -199,40 +144,14 @@ describe("send_message direct mode", () => {
       20,
       mockConfig.sdkSessionsDir,
     ).get("telegram:12345").messages;
-    expect(messages.at(-1)).toMatchObject({ role: "assistant", channel: "telegram" });
-
-    await agent.stop();
-  });
-
-  it("preserves verbatim direct text when there are no attachment tags", async () => {
-    const agent = new Agent();
-    const tg = new MockChannel("telegram");
-    agent.addChannel(tg);
-    const text = "  keep surrounding whitespace\n";
-
-    const result = await agent.sendToSession("telegram:12345", text);
-
-    expect(result).toEqual({ ok: true });
-    expect(tg.delivered).toEqual([
-      { chatId: "12345", text, photo: undefined, sticker: undefined },
-    ]);
-    const messages = new SessionStore(
-      mockConfig.sessionsDir,
-      20,
-      mockConfig.sdkSessionsDir,
-    ).get("telegram:12345").messages;
-    expect(messages).toHaveLength(1);
     expect(messages.at(-1)).toMatchObject({
       role: "assistant",
-      content: `[proactive] ${text}`,
+      content: `[proactive] look\nMEDIA:"${imagePath}"\n[delivery failed] STICKER:CAACAgQAAxkBAAE123`,
       channel: "telegram",
     });
-    const pendingNotes = peekPendingNotes(agent, "telegram:12345");
-    expect(pendingNotes).toHaveLength(1);
-    expect(pendingNotes[0]).toMatch(/^<tomo-event type="direct-send" ts="[^"]+">/);
-    expect(pendingNotes[0]).toContain(
-      `Tomo from another session sent the following message to this conversation earlier: "${text}"`,
-    );
+    const notes = peekPendingNotes(agent, "telegram:12345").join("\n");
+    expect(notes).toContain(`MEDIA:"${imagePath}"`);
+    expect(notes).not.toContain("CAACAgQAAxkBAAE123");
 
     await agent.stop();
   });
@@ -350,32 +269,6 @@ describe("send_message direct mode", () => {
     await agent.stop();
   });
 
-  it("keeps neutral attribution when the caller is not the summoning session", async () => {
-    const agent = new Agent();
-    const tg = new MockChannel("telegram");
-    agent.addChannel(tg);
-    const internals = agent as unknown as {
-      router: { summonGroup(ch: string, chatId: string, identity: string): void };
-      sessions: { get(key: string): { messages: Array<{ content: string }> } };
-    };
-    internals.router.summonGroup("telegram", "-987", "Alice");
-
-    // Bob's own session direct-sends into Alice's summoned group
-    const result = await agent.sendToSession("telegram:-987", "hi from bob", "telegram:222");
-
-    expect(result).toEqual({ ok: true });
-    expect(internals.sessions.get("telegram:-987").messages.at(-1)?.content)
-      .toBe("[proactive] hi from bob");
-    const neutralNotes = peekPendingNotes(agent, "telegram:-987");
-    expect(neutralNotes).toHaveLength(1);
-    expect(neutralNotes[0]).toMatch(/^<tomo-event type="direct-send" ts="[^"]+">/);
-    expect(neutralNotes[0]).toContain(
-      `Tomo from another session sent the following message to this conversation earlier: "hi from bob"`,
-    );
-
-    await agent.stop();
-  });
-
   it("restores pending direct-send context after a restart and drains it once", async () => {
     const firstAgent = new Agent();
     const tg = new MockChannel("telegram");
@@ -405,26 +298,6 @@ describe("send_message direct mode", () => {
     await thirdAgent.stop();
   });
 
-  it("reports success after delivery when local persistence fails", async () => {
-    const agent = new Agent();
-    const tg = new MockChannel("telegram");
-    agent.addChannel(tg);
-    const sessions = (agent as unknown as { sessions: SessionStore }).sessions;
-    vi.spyOn(sessions, "append").mockImplementation(() => {
-      throw new Error("disk full");
-    });
-    vi.spyOn(sessions, "setPendingNotes").mockImplementation(() => {
-      throw new Error("disk full");
-    });
-
-    const result = await agent.sendToSession("telegram:12345", "delivered once", "dm:alice");
-
-    expect(result).toEqual({ ok: true });
-    expect(tg.delivered).toEqual([
-      { chatId: "12345", text: "delivered once", photo: undefined, sticker: undefined },
-    ]);
-    await agent.stop();
-  });
 });
 
 

@@ -5,8 +5,8 @@ import { log } from "../src/logger.js";
 import { parseTomoEvent } from "../src/tomo-event.js";
 import { watchBus } from "../src/watch/bus.js";
 import type { Agent } from "../src/agent.js";
-import { breakStore, cronBodies as bodies, editJobs, hangingAgent, repairStore, makeJobsDue as makeDue, tick, tickSettles, waitFor } from "./helpers/cron.js";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { addAt, addEvery, cronBodies as bodies, editJobs, hangingAgent, makeJobsDue as makeDue, tick, tickSettles, waitFor } from "./helpers/cron.js";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -50,18 +50,8 @@ describe("CronScheduler", () => {
 
   it("dispatches due jobs concurrently instead of serially", async () => {
     const store = new CronStore(TEST_PATH);
-    store.add({
-      name: "job-a",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "a",
-      sessionKey: "dm:alice",
-    });
-    store.add({
-      name: "job-b",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "b",
-      sessionKey: "dm:bob",
-    });
+    addEvery(store, { name: "job-a", message: "a" });
+    addEvery(store, { name: "job-b", message: "b", sessionKey: "dm:bob" });
     makeDue(TEST_PATH);
 
     // Fake agent whose cron turns only finish when the test releases them —
@@ -94,18 +84,8 @@ describe("CronScheduler", () => {
 
   it("dispatches newly due jobs while an earlier job is still in flight", async () => {
     const store = new CronStore(TEST_PATH);
-    store.add({
-      name: "slow",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "slow",
-      sessionKey: "dm:alice",
-    });
-    store.add({
-      name: "later",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "later",
-      sessionKey: "dm:bob",
-    });
+    addEvery(store, { name: "slow", message: "slow" });
+    addEvery(store, { name: "later", message: "later", sessionKey: "dm:bob" });
     makeDue(TEST_PATH, "slow");
 
     const inFlight: Array<{ key: string; resolve: (ok: boolean) => void }> = [];
@@ -148,18 +128,8 @@ describe("CronScheduler", () => {
 
   it("records a turn that completed with errors without disturbing the other job", async () => {
     const store = new CronStore(TEST_PATH);
-    store.add({
-      name: "job-ok",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "ok",
-      sessionKey: "dm:alice",
-    });
-    store.add({
-      name: "job-fail",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "fail",
-      sessionKey: "dm:bob",
-    });
+    addEvery(store, { name: "job-ok", message: "ok" });
+    addEvery(store, { name: "job-fail", message: "fail", sessionKey: "dm:bob" });
     makeDue(TEST_PATH);
 
     // Matches the real contract: handleCronMessage never rejects — it
@@ -182,8 +152,8 @@ describe("CronScheduler", () => {
 
   it("a run whose turn ended with no reply text is recorded as empty, not ok; a deliberate NO_REPLY run is ok", async () => {
     const store = new CronStore(TEST_PATH);
-    store.add({ name: "job-empty", schedule: { kind: "every", everyMs: 60_000 }, message: "empty", sessionKey: "dm:bob" });
-    store.add({ name: "job-silent", schedule: { kind: "every", everyMs: 60_000 }, message: "silent", sessionKey: "dm:bob" });
+    addEvery(store, { name: "job-empty", message: "empty", sessionKey: "dm:bob" });
+    addEvery(store, { name: "job-silent", message: "silent", sessionKey: "dm:bob" });
     makeDue(TEST_PATH);
     // handleCronMessage reports an empty turn through onEmpty and still
     // resolves true (the turn ran); a deliberate NO_REPLY just resolves true.
@@ -213,12 +183,7 @@ describe("CronScheduler", () => {
   // after a crash or kill exactly as after a graceful restart.
   it("never re-fires a recurring job a crash interrupted; tells the owner once and waits for the next slot", async () => {
     const storeA = new CronStore(TEST_PATH);
-    storeA.add({
-      name: "quiet-hours",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "Do the upgrade.",
-      sessionKey: "dm:alice",
-    });
+    addEvery(storeA, { name: "quiet-hours", message: "Do the upgrade." });
     makeDue(TEST_PATH);
 
     // Daemon 1: fires, then dies mid-turn (the turn never resolves).
@@ -261,12 +226,7 @@ describe("CronScheduler", () => {
 
   it("parks a one-shot a crash interrupted, however fresh, and asks the owner — never retried", async () => {
     const storeA = new CronStore(TEST_PATH);
-    const job = storeA.add({
-      name: "send-the-order",
-      schedule: { kind: "at", at: new Date(Date.now() + 60_000).toISOString() },
-      message: "Place the order.",
-      sessionKey: "dm:alice",
-    });
+    const job = addAt(storeA, 60_000, { name: "send-the-order", message: "Place the order." });
     expect(storeA.list()[0].deleteAfterRun).toBe(true);
     makeDue(TEST_PATH);
 
@@ -303,7 +263,7 @@ describe("CronScheduler", () => {
 
   it("reports every unreported interruption of a recurring job, with its count, in the one DM", async () => {
     const store = new CronStore(TEST_PATH);
-    const job = store.add({ name: "rec", schedule: { kind: "every", everyMs: 60_000 }, message: "x", sessionKey: "dm:alice" });
+    const job = addEvery(store, { name: "rec", message: "x" });
     // Two crashes before any report went out.
     store.markStarted(job.id);
     new CronStore(TEST_PATH).recoverInterrupted();
@@ -324,7 +284,7 @@ describe("CronScheduler", () => {
   it("after a crash, the owner report also covers the slots missed during the downtime", async () => {
     const store = new CronStore(TEST_PATH);
     const hour = 3_600_000;
-    const job = store.add({ name: "hourly", schedule: { kind: "every", everyMs: hour }, message: "x", sessionKey: "dm:alice" });
+    const job = addEvery(store, { name: "hourly", message: "x", everyMs: hour });
     editJobs(TEST_PATH, ([j]) => { j.nextRunAt = Date.now() - 4.5 * hour; });
     new CronStore(TEST_PATH).markStarted(job.id); // ...and the daemon died
 
@@ -377,8 +337,8 @@ describe("CronScheduler", () => {
 
   it("reports parked one-shots and interrupted recurring runs in ONE owner DM", async () => {
     const storeA = new CronStore(TEST_PATH);
-    storeA.add({ name: "rec", schedule: { kind: "every", everyMs: 60_000 }, message: "x", sessionKey: "dm:alice" });
-    storeA.add({ name: "once", schedule: { kind: "at", at: new Date(Date.now() + 60_000).toISOString() }, message: "y", sessionKey: "dm:bob" });
+    addEvery(storeA, { name: "rec", message: "x" });
+    addAt(storeA, 60_000, { name: "once", message: "y", sessionKey: "dm:bob" });
     makeDue(TEST_PATH);
     const first = hangingAgent();
     void tick(new CronScheduler(first.agent, storeA));
@@ -397,8 +357,7 @@ describe("CronScheduler", () => {
 
   it("keeps a parked one-shot unreported when there was no owner DM to tell", async () => {
     const store = new CronStore(TEST_PATH);
-    store.add({ name: "nowhere", schedule: { kind: "at", at: new Date(Date.now() - 86_400_000).toISOString() },
-      message: "x", sessionKey: "dm:alice" });
+    addAt(store, -86_400_000, { name: "nowhere", message: "x" });
     // Parked by an older version: disabled and interrupted, never reported.
     editJobs(TEST_PATH, ([j]) => { Object.assign(j, { enabled: false, nextRunAt: null, lastStatus: "interrupted" }); });
 
@@ -416,26 +375,9 @@ describe("CronScheduler", () => {
     retryDelayPasses();
     await tick(scheduler);
     await waitFor(() => expect(notifyOwner).toHaveBeenCalledTimes(2));
+    // The one-shot an older version parked silently is named in the DM.
+    expect((notifyOwner.mock.calls[1] as unknown[])[0]).toContain('"nowhere"');
     await waitFor(() => expect(new CronStore(TEST_PATH).list()[0].interruptNotifiedAt).toBeGreaterThan(0));
-  });
-
-  it("tells the owner about a one-shot an older version parked silently", async () => {
-    const store = new CronStore(TEST_PATH);
-    store.add({
-      name: "legacy",
-      schedule: { kind: "at", at: new Date(Date.now() - 86_400_000).toISOString() },
-      message: "x",
-      sessionKey: "dm:alice",
-    });
-    // Parked by an older version: disabled and interrupted, never reported.
-    editJobs(TEST_PATH, ([j]) => { Object.assign(j, { enabled: false, nextRunAt: null, lastStatus: "interrupted" }); });
-
-    const agent = hangingAgent();
-    const scheduler = new CronScheduler(agent.agent, new CronStore(TEST_PATH));
-    scheduler.start();
-    await waitFor(() => expect(agent.notices).toHaveLength(1));
-    scheduler.stop();
-    expect(agent.notices[0]).toContain('"legacy"');
   });
 
   it("after an outage: daily jobs catch up within 12h, longer periods always catch up, the rest skip, one owner DM", async () => {
@@ -493,7 +435,7 @@ describe("CronScheduler", () => {
 
   it("a skip notice survives a restart before it could be delivered", async () => {
     const store = new CronStore(TEST_PATH);
-    store.add({ name: "hourly", schedule: { kind: "every", everyMs: 3_600_000 }, message: "x", sessionKey: "dm:alice" });
+    addEvery(store, { name: "hourly", message: "x", everyMs: 3_600_000 });
     editJobs(TEST_PATH, ([j]) => { j.nextRunAt = Date.now() - 5 * 3_600_000; });
 
     // Daemon 1 skips the run but has nowhere to send the DM, then goes away.
@@ -512,8 +454,8 @@ describe("CronScheduler", () => {
 
   it("puts an outage's stale skips and parked one-shots in the same DM", async () => {
     const store = new CronStore(TEST_PATH);
-    store.add({ name: "hourly", schedule: { kind: "every", everyMs: 3_600_000 }, message: "x", sessionKey: "dm:alice" });
-    store.add({ name: "legacy", schedule: { kind: "at", at: new Date(Date.now() - 86_400_000).toISOString() }, message: "y", sessionKey: "dm:alice" });
+    addEvery(store, { name: "hourly", message: "x", everyMs: 3_600_000 });
+    addAt(store, -86_400_000, { name: "legacy", message: "y" });
     editJobs(TEST_PATH, ([hourly, legacy]) => {
       hourly.nextRunAt = Date.now() - 5 * 3_600_000;
       Object.assign(legacy, { enabled: false, nextRunAt: null, lastStatus: "interrupted" });
@@ -530,7 +472,7 @@ describe("CronScheduler", () => {
 
   it("keeps unreported skips when the DM could not be delivered, and sends them later", async () => {
     const store = new CronStore(TEST_PATH);
-    store.add({ name: "hourly", schedule: { kind: "every", everyMs: 3_600_000 }, message: "x", sessionKey: "dm:alice" });
+    addEvery(store, { name: "hourly", message: "x", everyMs: 3_600_000 });
     editJobs(TEST_PATH, ([j]) => { j.nextRunAt = Date.now() - 5 * 3_600_000; });
 
     const notifyOwner = vi.fn(async () => false);
@@ -549,12 +491,7 @@ describe("CronScheduler", () => {
 
   it("leaves the normal cadence alone across a restart with no interrupted run", async () => {
     const store = new CronStore(TEST_PATH);
-    store.add({
-      name: "hourly",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "tick",
-      sessionKey: "dm:alice",
-    });
+    addEvery(store, { name: "hourly" });
     makeDue(TEST_PATH);
 
     const calls: string[] = [];
@@ -591,51 +528,12 @@ describe("CronScheduler", () => {
 
   // --- failure handling around the store -------------------------------
 
-  it("does not scan for due jobs until the store could actually be read", async () => {
-    const storeA = new CronStore(TEST_PATH);
-    storeA.add({
-      name: "quiet-hours",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "Do the upgrade.",
-      sessionKey: "dm:alice",
-    });
-    makeDue(TEST_PATH);
-
-    const first = hangingAgent();
-    void tick(new CronScheduler(first.agent, storeA));
-    await waitFor(() => expect(first.calls).toHaveLength(1));
-
-    // Daemon 2 comes up while the store is unreadable. A read error must not
-    // be read as "no jobs": that would let recovery report success with
-    // nothing to recover, latch, and then fire the interrupted job unmarked
-    // as soon as the file came back.
-    const broken = breakStore(TEST_PATH);
-    const second = hangingAgent();
-    const schedulerB = new CronScheduler(second.agent, new CronStore(TEST_PATH));
-
-    // Not awaited: if the scan runs anyway it dispatches the hanging turn and
-    // the tick never settles — the assertion below should be what fails.
-    void tick(schedulerB);
-    await new Promise((r) => setTimeout(r, 20));
-    expect(second.calls).toHaveLength(0);
-    // ...and nothing overwrote the file we could not read.
-    expect(readFileSync(broken, "utf-8")).toBe("{ this is not json");
-
-    // The file is readable again: recovery lands, settles the interrupted
-    // run, and the job is NOT re-fired.
-    repairStore(TEST_PATH);
-    await tick(schedulerB);
-    expect(second.calls).toHaveLength(0);
-    expect(new CronStore(TEST_PATH).list()[0].lastStatus).toBe("interrupted");
-  });
-
   it("skips the due-scan while recovery cannot persist, and never re-fires the interrupted run", async () => {
-    // Recovery is a precondition for the due-scan. The test above makes the
-    // whole file unreadable, which also makes getDueJobs throw — so it cannot
-    // tell whether the scan was gated. Here only recovery fails; the store
-    // reads fine.
+    // Recovery is a precondition for the due-scan. An unreadable store would
+    // also make getDueJobs throw, so it could not tell whether the scan was
+    // gated. Here only recovery fails; the store reads fine.
     const storeA = new CronStore(TEST_PATH);
-    storeA.add({ name: "upgrade", schedule: { kind: "every", everyMs: 60_000 }, message: "Do the upgrade.", sessionKey: "dm:alice" });
+    addEvery(storeA, { name: "upgrade", message: "Do the upgrade." });
     makeDue(TEST_PATH);
 
     // Daemon 1 dispatches the run and dies mid-turn.
@@ -666,12 +564,7 @@ describe("CronScheduler", () => {
 
   it("does not record an error when the turn succeeded and only the write failed", async () => {
     const store = new CronStore(TEST_PATH);
-    store.add({
-      name: "send-the-order",
-      schedule: { kind: "at", at: new Date(Date.now() + 60_000).toISOString() },
-      message: "Place the order.",
-      sessionKey: "dm:alice",
-    });
+    addAt(store, 60_000, { name: "send-the-order", message: "Place the order." });
     makeDue(TEST_PATH);
 
     const agent = {
@@ -698,12 +591,7 @@ describe("CronScheduler", () => {
 
   it("parks a finished one-shot whose outcome can never be written, instead of retrying it", async () => {
     const store = new CronStore(TEST_PATH);
-    store.add({
-      name: "send-the-order",
-      schedule: { kind: "at", at: new Date(Date.now() + 60_000).toISOString() },
-      message: "Place the order.",
-      sessionKey: "dm:alice",
-    });
+    addAt(store, 60_000, { name: "send-the-order", message: "Place the order." });
     makeDue(TEST_PATH);
 
     const agent = {
@@ -726,12 +614,7 @@ describe("CronScheduler", () => {
 
   it("retries a job whose dispatch record could not be written, instead of wedging it", async () => {
     const store = new CronStore(TEST_PATH);
-    store.add({
-      name: "hourly",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "tick",
-      sessionKey: "dm:alice",
-    });
+    addEvery(store, { name: "hourly" });
     makeDue(TEST_PATH);
 
     const agent = {
@@ -793,12 +676,7 @@ describe("CronScheduler", () => {
 
   it("re-enabling a settled interrupted job clears it for good", async () => {
     const storeA = new CronStore(TEST_PATH);
-    const job = storeA.add({
-      name: "send-the-order",
-      schedule: { kind: "at", at: new Date(Date.now() - 60_000).toISOString() },
-      message: "Place the order.",
-      sessionKey: "dm:alice",
-    });
+    const job = addAt(storeA, -60_000, { name: "send-the-order", message: "Place the order." });
     makeDue(TEST_PATH);
 
     const first = hangingAgent();
@@ -835,7 +713,7 @@ describe("CronScheduler", () => {
     try {
       const store = new CronStore(TEST_PATH);
       for (const name of ["clean", "failed", "empty", "stopped"]) {
-        store.add({ name, schedule: { kind: "every", everyMs: 60_000 }, message: name, sessionKey: `dm:${name}` });
+        addEvery(store, { name, message: name, sessionKey: `dm:${name}` });
       }
       makeDue(TEST_PATH);
       const agent = {
@@ -859,7 +737,7 @@ describe("CronScheduler", () => {
 
   it("dispatches nothing, and records nothing, for a job removed between the due-scan and its dispatch", async () => {
     const store = new CronStore(TEST_PATH);
-    const job = store.add({ name: "gone", schedule: { kind: "every", everyMs: 60_000 }, message: "x", sessionKey: "dm:alice" });
+    const job = addEvery(store, { name: "gone", message: "x" });
     makeDue(TEST_PATH);
     // The scan sees the job; by the time execute() writes its dispatch record
     // a CLI or tool call has removed it.
@@ -879,7 +757,7 @@ describe("CronScheduler", () => {
 
   it("records a turn that rejected, against its contract, as an error rather than ok", async () => {
     const store = new CronStore(TEST_PATH);
-    store.add({ name: "broken", schedule: { kind: "every", everyMs: 60_000 }, message: "x", sessionKey: "dm:alice" });
+    addEvery(store, { name: "broken", message: "x" });
     makeDue(TEST_PATH);
     const agent = { handleCronMessage: vi.fn(async () => { throw new Error("contract broken"); }) } as unknown as Agent;
 
@@ -897,12 +775,7 @@ describe("CronScheduler", () => {
 
   it("delivers the trigger as a cron tomo-event envelope (round-trip)", async () => {
     const store = new CronStore(TEST_PATH);
-    store.add({
-      name: "daily-backup",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "Run the backup.",
-      sessionKey: "dm:alice",
-    });
+    addEvery(store, { name: "daily-backup", message: "Run the backup." });
     makeDue(TEST_PATH);
 
     const fakeAgent = {

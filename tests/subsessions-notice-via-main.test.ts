@@ -2,11 +2,12 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { MAX_INTERRUPT_STREAK, MESSAGE_NOTE_MARKER, SubsessionService, type TaskTurnOutcome } from "../src/agent/subsessions/service.js";
+import { MAX_INTERRUPT_STREAK, MESSAGE_NOTE_MARKER, type TaskTurnOutcome } from "../src/agent/subsessions/service.js";
 import { HARNESS, PENDING_INPUT_MAX, appendInput } from "../src/agent/subsessions/types.js";
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
 import { classifyFailure, failureCategory, failureHint } from "../src/agent/subsessions/failure.js";
-import { DEFAULT_SUBSESSIONS, type SubsessionConfig } from "../src/config.js";
+import { type SubsessionConfig } from "../src/config.js";
+import { flush, spawnTask, subsessionHarness, type SubsessionHarness } from "./helpers/subsession-harness.js";
 
 // ---------------------------------------------------------------------------
 // The harness's own notices about sub-sessions (paused: no progress, failing,
@@ -16,114 +17,40 @@ import { DEFAULT_SUBSESSIONS, type SubsessionConfig } from "../src/config.js";
 // the chat; "direct" keeps sending them to the chat.
 // ---------------------------------------------------------------------------
 
+type H = SubsessionHarness;
 type OnTurn = (key: string, prompt: string, h: H) => TaskTurnOutcome | Promise<TaskTurnOutcome>;
-
-interface H {
-  service: SubsessionService;
-  store: SubsessionStore;
-  cfg: SubsessionConfig;
-  notes: Map<string, string[]>;
-  disk: Map<string, string[]>;
-  /** noticeToScope: a task notice sent to its scope's chat. */
-  chat: Array<{ parentKey: string; text: string }>;
-  /** noticeOwner: a notice sent to the owner's DM. */
-  dm: string[];
-  messageWakes: string[];
-  noteWriteFails: number;
-  registryReadable: boolean;
-  quota?: number;
-  clock: number;
-  sdk: Set<string>;
-  onTurn: OnTurn;
-}
 
 let dir = "";
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "tomo-notice-")); });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-async function flush(): Promise<void> {
-  for (let i = 0; i < 20; i++) {
-    for (let j = 0; j < 30; j++) await new Promise((r) => setImmediate(r));
-    await new Promise((r) => setTimeout(r, 1));
-  }
-}
-
 const noTool: OnTurn = () => ({ ok: true });
 
+/** `shared`: the notes on disk, and the registry and SDK sessions (one set), outlive a restart. */
 function harness(cfg: Partial<SubsessionConfig> = {}, onTurn: OnTurn = noTool, shared?: { disk: Map<string, string[]>; sdk: Set<string> }): H {
-  const store = new SubsessionStore(join(dir, "subsessions.json"), { strictTransitions: true });
-  const h = {
-    store,
-    cfg: { ...DEFAULT_SUBSESSIONS, enabled: true, ...cfg },
-    notes: new Map(),
-    disk: shared?.disk ?? new Map(),
-    chat: [],
-    dm: [],
-    messageWakes: [],
-    noteWriteFails: 0,
-    registryReadable: true,
+  const sdk = shared?.sdk ?? new Set<string>();
+  return subsessionHarness({
+    path: join(dir, "subsessions.json"),
+    cfg,
+    onTurn: (turn, h) => onTurn(turn.key, turn.prompt, h),
     clock: Date.parse("2026-11-25T12:00:00Z"),
-    sdk: shared?.sdk ?? new Set<string>(),
-    onTurn,
-  } as unknown as H;
-  for (const [k, v] of h.disk) h.notes.set(k, [...v]);
-  h.service = new SubsessionService({
-    store,
-    config: () => h.cfg,
-    runTaskTurn: async (key, prompt) => {
-      h.sdk.add(key);
-      await new Promise((r) => setImmediate(r));
-      return h.onTurn(key, prompt, h);
-    },
-    sendToScope: async () => ({ ok: true }),
-    noticeToScope: async (parentKey, text) => { h.chat.push({ parentKey, text }); },
-    noticeOwner: async (text) => { h.dm.push(text); return true; },
-    ownerKey: () => "dm:owner",
-    queuePendingNote: (key, note) => {
-      h.notes.set(key, [...(h.notes.get(key) ?? []), note]);
-      if (h.noteWriteFails > 0) { h.noteWriteFails -= 1; return false; }
-      h.disk.set(key, [...(h.notes.get(key) ?? [])]);
-      return true;
-    },
-    withdrawPendingNote: (key, match) => {
-      const list = h.notes.get(key) ?? [];
-      for (let i = list.length - 1; i >= 0; i--) {
-        if (!match(list[i])) continue;
-        list.splice(i, 1);
-        h.disk.set(key, [...list]);
-        return true;
-      }
-      return false;
-    },
-    hasPendingNote: (key, pred) => (h.notes.get(key) ?? []).some(pred),
-    persistPendingNotes: () => true,
-    wakeScope: () => {},
-    messageWake: (key) => { h.messageWakes.push(key); },
-    contextUsage: () => undefined,
-    cronJobCount: () => 0,
-    removeCronJobs: () => {},
-    stopSession: async () => {},
-    registryReadable: () => h.registryReadable,
-    hasSdkSession: (key) => h.sdk.has(key),
-    ensureRegistryEntry: () => {},
-    unlinkRegistryEntry: () => {},
-    registryTaskKeys: () => [...h.sdk],
-    isStopping: () => false,
-    quotaReading: () => (h.quota === undefined ? undefined : { window: "five_hour" as const, percent: h.quota }),
-    now: () => h.clock,
+    disk: shared?.disk,
+    sdk,
+    registry: sdk,
+    deps: { ownerKey: () => "dm:owner" },
   });
-  return h;
 }
+
+/** A task notice sent to its scope's chat (noticeToScope). */
+const chat = (h: H) => h.notices.filter((n) => n.to !== "owner");
+/** A notice sent to the owner's DM (noticeOwner). */
+const dm = (h: H) => h.notices.filter((n) => n.to === "owner").map((n) => n.text);
 
 const isNotice = (n: string) => n.includes(MESSAGE_NOTE_MARKER) && /name="[^"]*:notice:/.test(n);
 const notices = (h: H, key: string) => (h.notes.get(key) ?? []).filter(isNotice);
 const allNoticeKeys = (h: H) => [...h.notes.entries()].filter(([, v]) => v.some(isNotice)).map(([k]) => k);
 
-function spawn(h: H, parentKey = "dm:owner") {
-  const r = h.service.spawn(parentKey, { title: "Fix CI", brief: "b" });
-  if (!r.ok) throw new Error(r.error);
-  return r.record;
-}
+const spawn = (h: H, parentKey = "dm:owner") => spawnTask(h, { parentKey });
 
 /** A started task, as a restart finds it. */
 function seedActive(h: H, patch?: (r: ReturnType<SubsessionStore["get"]> & object) => void): string {
@@ -201,8 +128,8 @@ describe("via-main (default): a task's harness notices go to the owning session,
       // On disk, so it survives a restart; and the session is woken for it.
       expect((h.disk.get("dm:owner") ?? []).filter((n) => isNotice(n) && n.includes(k.says))).toHaveLength(1);
       expect(h.messageWakes).toContain("dm:owner");
-      expect(h.chat.filter((c) => c.text.includes(k.says))).toEqual([]);
-      expect(h.dm).toEqual([]);
+      expect(chat(h).filter((c) => c.text.includes(k.says))).toEqual([]);
+      expect(dm(h)).toEqual([]);
       h.service.stop();
     });
 
@@ -210,7 +137,7 @@ describe("via-main (default): a task's harness notices go to the owning session,
       const h = harness({ ...k.cfg, ownerMessages: "direct" });
       if (!k.atStart) h.service.start();
       await k.run(h);
-      expect(h.chat.filter((c) => c.parentKey === "dm:owner" && c.text.includes(k.says))).toHaveLength(1);
+      expect(chat(h).filter((c) => c.to === "dm:owner" && c.text.includes(k.says))).toHaveLength(1);
       expect(allNoticeKeys(h)).toEqual([]);
       h.service.stop();
     });
@@ -284,8 +211,8 @@ describe("via-main notices: the cause, privacy, nothing lost or twice", () => {
     expect(notices(h, "telegram:-100777").filter((n) => n.includes("no progress"))).toHaveLength(1);
     expect(h.notes.get("dm:owner") ?? []).toEqual([]);
     expect(h.messageWakes).toEqual(["telegram:-100777"]);
-    expect(h.chat).toEqual([]);
-    expect(h.dm).toEqual([]);
+    expect(chat(h)).toEqual([]);
+    expect(dm(h)).toEqual([]);
     h.service.stop();
   });
 
@@ -301,7 +228,7 @@ describe("via-main notices: the cause, privacy, nothing lost or twice", () => {
     h.service.onCronFire(t.sessionKey, "check");
     await flush();
     expect(notices(h, "dm:owner")).toEqual([]);
-    expect(h.chat.filter((c) => c.text.includes("A scheduled check-back was dropped"))).toHaveLength(1);
+    expect(chat(h).filter((c) => c.text.includes("A scheduled check-back was dropped"))).toHaveLength(1);
     h.service.stop();
   });
 
@@ -315,7 +242,7 @@ describe("via-main notices: the cause, privacy, nothing lost or twice", () => {
     h.service.onCronFire(t.sessionKey, "check");
     await flush();
     expect(notices(h, "dm:owner").filter((n) => n.includes("check-back was dropped"))).toHaveLength(2);
-    expect(h.chat).toEqual([]);
+    expect(chat(h)).toEqual([]);
     h.service.stop();
   });
 
@@ -331,7 +258,7 @@ describe("via-main notices: the cause, privacy, nothing lost or twice", () => {
     await flush();
     expect(notices(second, "dm:owner").filter((n) => n.includes("could not read its sub-session list"))).toHaveLength(1);
     expect(second.messageWakes).toContain("dm:owner");
-    expect(second.dm).toEqual([]);
+    expect(dm(second)).toEqual([]);
     second.service.stop();
   });
 
@@ -360,7 +287,7 @@ describe("notices about the sub-session list itself", () => {
     await flush();
     expect(notices(h, "dm:owner").filter((n) => n.includes("could not read its sub-session list"))).toHaveLength(1);
     expect(h.messageWakes).toEqual(["dm:owner"]);
-    expect(h.dm).toEqual([]);
+    expect(dm(h)).toEqual([]);
     h.service.stop();
   });
 
@@ -369,7 +296,7 @@ describe("notices about the sub-session list itself", () => {
     const h = harness({ ownerMessages: "direct" });
     h.service.start();
     await flush();
-    expect(h.dm.filter((t) => t.includes("could not read its sub-session list"))).toHaveLength(1);
+    expect(dm(h).filter((t) => t.includes("could not read its sub-session list"))).toHaveLength(1);
     expect(allNoticeKeys(h)).toEqual([]);
     h.service.stop();
   });
@@ -380,7 +307,7 @@ describe("notices about the sub-session list itself", () => {
     h.registryReadable = false;
     h.service.start();
     await flush();
-    expect(h.dm.filter((t) => t.includes("can't read its session list"))).toHaveLength(1);
+    expect(dm(h).filter((t) => t.includes("can't read its session list"))).toHaveLength(1);
     expect(allNoticeKeys(h)).toEqual([]);
     h.service.stop();
   });

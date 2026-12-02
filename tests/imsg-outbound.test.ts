@@ -1,8 +1,8 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { AttachmentUnreadableError } from "../src/channels/types.js";
+import { AttachmentUnreadableError, type OutgoingMessage } from "../src/channels/types.js";
+import type { ImsgCapabilities } from "../src/channels/imessage-imsg.js";
 import { log } from "../src/logger.js";
 import { DeliveryPipeline, PartialDeliveryError, failedDeliveryEntry } from "../src/agent/delivery-pipeline.js";
 import { DELIVERY_FAILED_MARKER } from "../src/agent/block-transcript.js";
@@ -15,10 +15,14 @@ import {
   CAPS_ATTACHMENT,
   CAPS_ALL,
   defaultResponder,
+  dyingOn,
   makeChannel,
+  startChannel,
+  refusing,
   DM_GUID,
   inboundMessage,
   settle,
+  withTempDir,
 } from "./helpers/fake-imsg.js";
 
 // ImsgChannel tests, split by concern (fakes in tests/helpers/fake-imsg.ts).
@@ -31,6 +35,14 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** Run `fn` with a real (fake-content) image file in a fresh temp dir. */
+const withFile = (fn: (file: string) => Promise<void>) =>
+  withTempDir("tomo-imsg-out-", async (dir) => {
+    const file = join(dir, "pic.png");
+    writeFileSync(file, "fake-png-bytes");
+    await fn(file);
+  });
+
 // --- Outbound ------------------------------------------------------------------
 
 describe("imsg outbound send", () => {
@@ -39,7 +51,8 @@ describe("imsg outbound send", () => {
     await channel.start();
 
     const longText = `${"x".repeat(3990)} ${"y".repeat(100)}`;
-    await channel.send({ chatId: DM_GUID, text: longText });
+    // No reply target asked for, so nothing to say about threading.
+    expect(await channel.send({ chatId: DM_GUID, text: longText })).toBeUndefined();
 
     const sends = requests().filter((r) => r.method === "send");
     expect(sends.length).toBeGreaterThan(1);
@@ -88,7 +101,9 @@ describe("imsg outbound send", () => {
     const { channel, requests } = makeChannel({ caps: CAPS_BASIC });
     await channel.start();
 
-    await channel.send({ chatId: DM_GUID, text: "congrats!", effect: "confetti" });
+    // An effect is a delivery property, not a target the caller can reoffer:
+    // SendResult reports `replyTo` drops only.
+    expect(await channel.send({ chatId: DM_GUID, text: "congrats!", effect: "confetti" })).toBeUndefined();
 
     const sends = requests().filter((r) => r.method === "send" || r.method === "send.rich");
     expect(sends).toHaveLength(1);
@@ -96,26 +111,6 @@ describe("imsg outbound send", () => {
     expect(sends[0].params.text).toBe("congrats!");
     expect(sends[0].params).not.toHaveProperty("effect");
     expect(JSON.stringify(sends[0].params)).not.toContain("confetti");
-    await channel.stop();
-  });
-
-  it("falls back to a plain send when send.rich rejects an effect", async () => {
-    const { channel, requests } = makeChannel({
-      responder: (req, child) => {
-        if (req.method === "watch.subscribe") return child.respond(req.id, { subscription: 1 });
-        if (req.method === "send.rich") return child.respondError(req.id, -32603, "Internal error", "bridge not running");
-        child.respond(req.id, { ok: true });
-      },
-    });
-    await channel.start();
-
-    await channel.send({ chatId: DM_GUID, text: "congrats!", effect: "confetti" });
-
-    const methods = requests().map((r) => r.method);
-    expect(methods).toContain("send.rich");
-    expect(methods).toContain("send");
-    const plain = requests().filter((r) => r.method === "send");
-    expect(plain[0].params.text).toBe("congrats!");
     await channel.stop();
   });
 
@@ -146,25 +141,6 @@ describe("imsg outbound send", () => {
     await channel.stop();
   });
 
-  it("falls back to a plain send when the rich link send fails", async () => {
-    const { channel, requests } = makeChannel({
-      caps: CAPS_RICHLINK,
-      responder: (req, child) => {
-        if (req.method === "watch.subscribe") return child.respond(req.id, { subscription: 1 });
-        if (req.method === "send.rich") return child.respondError(req.id, -32602, "Invalid params", "Invalid rich-link URL");
-        child.respond(req.id, { ok: true });
-      },
-    });
-    await channel.start();
-
-    await channel.send({ chatId: DM_GUID, text: "https://example.com/post" });
-
-    const plain = requests().filter((r) => r.method === "send");
-    expect(plain).toHaveLength(1);
-    expect(plain[0].params.text).toBe("https://example.com/post");
-    await channel.stop();
-  });
-
   it("does not rich-link a URL embedded in prose", async () => {
     const { channel, requests } = makeChannel({ caps: CAPS_RICHLINK });
     await channel.start();
@@ -174,72 +150,6 @@ describe("imsg outbound send", () => {
     const all = requests().filter((r) => r.method === "send" || r.method === "send.rich");
     expect(all).toHaveLength(1);
     expect(all[0].method).toBe("send");
-    await channel.stop();
-  });
-
-  it("does not fall back to a plain send when a rich send fails ambiguously (no double-send)", async () => {
-    const { channel, requests } = makeChannel({
-      responder: (req, child) => {
-        if (req.method === "watch.subscribe") return child.respond(req.id, { subscription: 1 });
-        if (req.method === "send.rich") {
-          // Child dies with the request in flight: no error response exists
-          // to prove the message was NOT dispatched before the crash, so a
-          // fallback plain send could deliver the text twice.
-          child.emit("exit", 1, null);
-          return;
-        }
-        child.respond(req.id, { ok: true });
-      },
-    });
-    await channel.start();
-
-    await expect(channel.send({ chatId: DM_GUID, text: "congrats!", effect: "confetti" })).rejects.toThrow(/send\.rich/);
-    expect(requests().filter((r) => r.method === "send")).toHaveLength(0);
-    await channel.stop();
-  });
-
-  it("does not fall back when a rich link send fails ambiguously (no double-send)", async () => {
-    const { channel, requests } = makeChannel({
-      caps: CAPS_RICHLINK,
-      responder: (req, child) => {
-        if (req.method === "watch.subscribe") return child.respond(req.id, { subscription: 1 });
-        if (req.method === "send.rich") {
-          child.emit("exit", 1, null);
-          return;
-        }
-        child.respond(req.id, { ok: true });
-      },
-    });
-    await channel.start();
-
-    await expect(channel.send({ chatId: DM_GUID, text: "https://example.com/post" })).rejects.toThrow(/send\.rich/);
-    expect(requests().filter((r) => r.method === "send")).toHaveLength(0);
-    await channel.stop();
-  });
-
-  it("heals the rich-link selector snapshot via on-demand re-probe while the bridge stays up", async () => {
-    // advanced_features is true the WHOLE time — only the selectors change
-    // (Messages relaunched with a newer bridge dylib). This is the state the
-    // default reprobe gate early-returns on; the url path opts in.
-    let probes = 0;
-    const { channel, requests } = makeChannel({
-      config: {
-        probeCapabilities: async () => (++probes === 1 ? CAPS_FULL : CAPS_RICHLINK),
-        capabilityReprobeMinIntervalMs: 0,
-      },
-    });
-    await channel.start();
-
-    // Pre-relaunch snapshot: bare URL goes plain and kicks a background probe.
-    await channel.send({ chatId: DM_GUID, text: "https://example.com/a" });
-    await settle();
-
-    await channel.send({ chatId: DM_GUID, text: "https://example.com/b" });
-
-    const all = requests().filter((r) => r.method === "send" || r.method === "send.rich");
-    expect(all.map((r) => r.method)).toEqual(["send", "send.rich"]);
-    expect(all[1].params).toEqual({ chat_guid: DM_GUID, url: "https://example.com/b" });
-    expect(probes).toBeGreaterThanOrEqual(2);
     await channel.stop();
   });
 
@@ -257,15 +167,8 @@ describe("imsg outbound send", () => {
     await channel.stop();
   });
 
-
-
-
-
   it("sends a photo via the send file param with a separate caption", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-photo-"));
-    const photoPath = join(dir, "pic.png");
-    writeFileSync(photoPath, "fake");
-    try {
+    await withFile(async (photoPath) => {
       const { channel, requests } = makeChannel();
       await channel.start();
 
@@ -275,9 +178,7 @@ describe("imsg outbound send", () => {
       expect(sends[0].params).toMatchObject({ chat_guid: DM_GUID, file: photoPath });
       expect(sends[1].params).toMatchObject({ chat_guid: DM_GUID, text: "look at this" });
       await channel.stop();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
   it("records outbound sends that return a GUID for substring targeting", async () => {
@@ -299,22 +200,111 @@ describe("imsg outbound send", () => {
   });
 });
 
+// --- Fallback when a rich surface fails --------------------------------------
+// Any JSON-RPC error response is a DEFINITE refusal: the channel falls back to
+// the plain AppleScript `send` (which cannot thread, so a reply target it
+// carried is reported dropped). A child that dies with the request in flight
+// is AMBIGUOUS: nothing proves the message was not dispatched, so falling back
+// could deliver it twice, and the send rejects instead.
+
+type FallbackRow = {
+  name: string;
+  caps: ImsgCapabilities;
+  method: string;
+  /** The message to send; `file` is a real file in a fresh temp dir. */
+  input: (file: string) => Omit<OutgoingMessage, "chatId">;
+};
+
+const RICH_EFFECT: FallbackRow = { name: "send.rich with an effect", caps: CAPS_FULL, method: "send.rich", input: () => ({ text: "congrats!", effect: "confetti" }) };
+const RICH_LINK: FallbackRow = { name: "a rich link", caps: CAPS_RICHLINK, method: "send.rich", input: () => ({ text: "https://example.com/post" }) };
+const STICKER: FallbackRow = { name: "send.sticker", caps: CAPS_STICKER, method: "send.sticker", input: (file: string) => ({ text: "", sticker: file }) };
+
+const outboundMethods = (requests: () => RpcRequest[]) =>
+  requests().filter((r) => ["send", "send.rich", "send.sticker", "send.attachment"].includes(r.method));
+
+describe("imsg fallback when a rich surface fails", () => {
+  it.each<FallbackRow & {
+    refusal: [code: number, message: string, data: string];
+    methods: string[];
+    plain: (file: string) => Record<string, unknown>;
+    result: unknown;
+  }>([
+    { ...RICH_EFFECT, refusal: [-32603, "Internal error", "bridge not running"],
+      methods: ["send.rich", "send"], plain: () => ({ chat_guid: DM_GUID, text: "congrats!" }), result: undefined },
+    { ...RICH_LINK, refusal: [-32602, "Invalid params", "Invalid rich-link URL"],
+      methods: ["send.rich", "send"], plain: () => ({ chat_guid: DM_GUID, text: "https://example.com/post" }), result: undefined },
+    { name: "send.rich with a reply target", caps: CAPS_FULL, method: "send.rich",
+      input: () => ({ text: "threaded?", replyTo: "guid-target" }),
+      refusal: [-32603, "Internal error", "bridge not running"],
+      methods: ["send.rich", "send"], plain: () => ({ chat_guid: DM_GUID, text: "threaded?" }), result: { threaded: false } },
+    { name: "send.attachment with a reply target", caps: CAPS_ATTACHMENT, method: "send.attachment",
+      input: (file) => ({ photo: file, text: "", replyTo: "guid-target" }),
+      refusal: [-32602, "Invalid params", "no reply target"],
+      methods: ["send.attachment", "send"], plain: (file) => ({ chat_guid: DM_GUID, file }), result: { threaded: false } },
+    // send.sticker's refusal is "diagnoses a staging-hygiene refusal" above.
+  ])("falls back to a plain send when $name is refused", async ({ caps, method, input, refusal, methods, plain, result }) => {
+    await withFile(async (file) => {
+      const { channel, requests } = makeChannel({ caps, responder: refusing(method, ...refusal) });
+      await channel.start();
+
+      expect(await channel.send({ chatId: DM_GUID, ...input(file) })).toEqual(result);
+
+      const outbound = outboundMethods(requests);
+      expect(outbound.map((r) => r.method)).toEqual(methods);
+      expect(outbound.at(-1)!.params).toEqual(plain(file));
+      await channel.stop();
+    });
+  });
+
+  it.each<FallbackRow>([RICH_EFFECT, RICH_LINK, STICKER])(
+    "does not fall back when $name fails ambiguously (no double-send)",
+    async ({ caps, method, input }) => {
+      await withFile(async (file) => {
+        const { channel, requests } = makeChannel({ caps, responder: dyingOn(method) });
+        await channel.start();
+
+        await expect(channel.send({ chatId: DM_GUID, ...input(file) })).rejects.toThrow(method);
+        expect(requests().filter((r) => r.method === "send")).toHaveLength(0);
+        await channel.stop();
+      });
+    },
+  );
+
+  // advanced_features is true the WHOLE time: only the selectors change
+  // (Messages relaunched with a newer bridge dylib). The default reprobe gate
+  // early-returns on a live bridge; the url and sticker paths opt in with
+  // evenIfBridged.
+  it.each<FallbackRow & { healed: (file: string) => Record<string, unknown> }>([
+    { ...RICH_LINK, healed: () => ({ chat_guid: DM_GUID, url: "https://example.com/post" }) },
+    { ...STICKER, healed: (file) => ({ chat_guid: DM_GUID, file }) },
+  ])("heals the $name selector snapshot via on-demand re-probe while the bridge stays up", async ({ caps, method, input, healed }) => {
+    await withFile(async (file) => {
+      let probes = 0;
+      const { channel, requests } = makeChannel({
+        config: { probeCapabilities: async () => (++probes === 1 ? CAPS_FULL : caps), capabilityReprobeMinIntervalMs: 0 },
+      });
+      await channel.start();
+
+      // Pre-relaunch snapshot: goes out plain and kicks a background probe.
+      await channel.send({ chatId: DM_GUID, ...input(file) });
+      await settle();
+
+      await channel.send({ chatId: DM_GUID, ...input(file) });
+
+      const outbound = outboundMethods(requests);
+      expect(outbound.map((r) => r.method)).toEqual(["send", method]);
+      expect(outbound[1].params).toEqual(healed(file));
+      expect(probes).toBeGreaterThanOrEqual(2);
+      await channel.stop();
+    });
+  });
+});
+
 // --- Sticker sends (#259) --------------------------------------------------------
 
 describe("imsg sticker sends", () => {
-  const withStickerFile = async (fn: (stickerPath: string) => Promise<void>) => {
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-sticker-"));
-    const stickerPath = join(dir, "dog-big-nose.jpg");
-    writeFileSync(stickerPath, "fake-jpeg-bytes");
-    try {
-      await fn(stickerPath);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  };
-
   it("routes a path-shaped sticker value to send.sticker when the bridge supports it", async () => {
-    await withStickerFile(async (stickerPath) => {
+    await withFile(async (stickerPath) => {
       const { channel, requests } = makeChannel({ caps: CAPS_STICKER });
       await channel.start();
 
@@ -338,12 +328,11 @@ describe("imsg sticker sends", () => {
     // into the developer's real home. `ImsgChannel.send` reads `homedir()` at
     // call time, so the stub is what the expansion under test resolves — and
     // a run killed mid-test can no longer leave a stray file in `~`.
-    const home = mkdtempSync(join(tmpdir(), "tomo-imsg-home-"));
-    vi.stubEnv("HOME", home);
-    const name = "sticker.jpg";
-    const absolute = join(home, name);
-    writeFileSync(absolute, "fake-jpeg-bytes");
-    try {
+    await withTempDir("tomo-imsg-home-", async (home) => {
+      vi.stubEnv("HOME", home);
+      const name = "sticker.jpg";
+      const absolute = join(home, name);
+      writeFileSync(absolute, "fake-jpeg-bytes");
       const { channel, requests } = makeChannel({ caps: CAPS_STICKER });
       await channel.start();
 
@@ -353,10 +342,7 @@ describe("imsg sticker sends", () => {
       expect(stickers).toHaveLength(1);
       expect(stickers[0].params.file).toBe(absolute);
       await channel.stop();
-    } finally {
-      vi.unstubAllEnvs();
-      rmSync(home, { recursive: true, force: true });
-    }
+    }).finally(() => vi.unstubAllEnvs());
   });
 
   // Both pre-flight refusals REPORT, they do not report success. These two
@@ -403,7 +389,7 @@ describe("imsg sticker sends", () => {
   });
 
   it("falls back to a plain attachment send when the bridge lacks the sticker surface", async () => {
-    await withStickerFile(async (stickerPath) => {
+    await withFile(async (stickerPath) => {
       // CAPS_FULL: bridge up, but no send.sticker RPC / stickerSend selector
       // (the currently-injected pre-0.13 bridge on a live cutover machine).
       const { channel, requests } = makeChannel({ caps: CAPS_FULL });
@@ -419,71 +405,15 @@ describe("imsg sticker sends", () => {
     });
   });
 
-  it("heals the sticker selector snapshot via on-demand re-probe while the bridge stays up", async () => {
-    // advanced_features is true the WHOLE time — only the sticker surface
-    // appears (Messages relaunched with the 0.13 bridge dylib). The default
-    // reprobe gate early-returns on a live bridge; the sticker path opts in
-    // with evenIfBridged, mirroring rich links.
-    await withStickerFile(async (stickerPath) => {
-      let probes = 0;
-      const { channel, requests } = makeChannel({
-        config: {
-          probeCapabilities: async () => (++probes === 1 ? CAPS_FULL : CAPS_STICKER),
-          capabilityReprobeMinIntervalMs: 0,
-        },
-      });
-      await channel.start();
-
-      // Pre-relaunch snapshot: sticker degrades to a plain attachment and
-      // kicks a background probe.
-      await channel.send({ chatId: DM_GUID, text: "", sticker: stickerPath });
-      await settle();
-
-      await channel.send({ chatId: DM_GUID, text: "", sticker: stickerPath });
-
-      const all = requests().filter((r) => r.method === "send" || r.method === "send.sticker");
-      expect(all.map((r) => r.method)).toEqual(["send", "send.sticker"]);
-      expect(probes).toBeGreaterThanOrEqual(2);
-      await channel.stop();
-    });
-  });
-
-  it("falls back to a plain attachment send when send.sticker is refused", async () => {
-    await withStickerFile(async (stickerPath) => {
-      const { channel, requests } = makeChannel({
-        caps: CAPS_STICKER,
-        responder: (req, child) => {
-          if (req.method === "watch.subscribe") return child.respond(req.id, { subscription: 1 });
-          if (req.method === "send.sticker") return child.respondError(req.id, -32602, "Invalid params", "Sticker image must be between 1 byte and 512000 bytes");
-          child.respond(req.id, { ok: true });
-        },
-      });
-      await channel.start();
-
-      await channel.send({ chatId: DM_GUID, text: "", sticker: stickerPath });
-
-      const methods = requests().map((r) => r.method);
-      expect(methods).toContain("send.sticker");
-      const plain = requests().filter((r) => r.method === "send");
-      expect(plain).toHaveLength(1);
-      expect(plain[0].params).toEqual({ chat_guid: DM_GUID, file: stickerPath });
-      await channel.stop();
-    });
-  });
-
   it("diagnoses a staging-hygiene refusal (dylib secure-open) and still falls back", async () => {
-    await withStickerFile(async (stickerPath) => {
+    await withFile(async (stickerPath) => {
       const warnSpy = vi.spyOn(log, "warn");
       const { channel, requests } = makeChannel({
         caps: CAPS_STICKER,
-        responder: (req, child) => {
-          if (req.method === "watch.subscribe") return child.respond(req.id, { subscription: 1 });
-          // The exact refusal observed live 2026-08-06: imsg staged the file
-          // fine, but the dylib's openUserOwnedDirectorySecurely walk refused
-          // (~/Library/Messages was world-writable).
-          if (req.method === "send.sticker") return child.respondError(req.id, -32603, "Internal error", "Dylib error: Could not securely open sticker directory");
-          child.respond(req.id, { ok: true });
-        },
+        // The exact refusal observed live 2026-08-06: imsg staged the file
+        // fine, but the dylib's openUserOwnedDirectorySecurely walk refused
+        // (~/Library/Messages was world-writable).
+        responder: refusing("send.sticker", -32603, "Internal error", "Dylib error: Could not securely open sticker directory"),
       });
       await channel.start();
 
@@ -492,6 +422,7 @@ describe("imsg sticker sends", () => {
       // Fallback still happens: the refusal is definite, the sticker must not vanish.
       const plain = requests().filter((r) => r.method === "send");
       expect(plain).toHaveLength(1);
+      expect(plain[0].params).toEqual({ chat_guid: DM_GUID, file: stickerPath });
 
       // And the log carries the staging diagnosis, not just the opaque bridge error.
       const call = warnSpy.mock.calls.find((c) => c.some((a) => typeof a === "string" && a.includes("staging-hygiene")));
@@ -504,31 +435,8 @@ describe("imsg sticker sends", () => {
     });
   });
 
-  it("does not fall back when send.sticker fails ambiguously (no double-send)", async () => {
-    await withStickerFile(async (stickerPath) => {
-      const { channel, requests } = makeChannel({
-        caps: CAPS_STICKER,
-        responder: (req, child) => {
-          if (req.method === "watch.subscribe") return child.respond(req.id, { subscription: 1 });
-          if (req.method === "send.sticker") {
-            // Child dies with the request in flight: no error response proves
-            // the sticker was NOT dispatched, so a fallback could deliver it twice.
-            child.emit("exit", 1, null);
-            return;
-          }
-          child.respond(req.id, { ok: true });
-        },
-      });
-      await channel.start();
-
-      await expect(channel.send({ chatId: DM_GUID, text: "", sticker: stickerPath })).rejects.toThrow(/send\.sticker/);
-      expect(requests().filter((r) => r.method === "send")).toHaveLength(0);
-      await channel.stop();
-    });
-  });
-
   it("records a native sticker send for substring targeting (unsend)", async () => {
-    await withStickerFile(async (stickerPath) => {
+    await withFile(async (stickerPath) => {
       const { channel } = makeChannel({
         caps: CAPS_STICKER,
         responder: (req, child) => {
@@ -543,7 +451,7 @@ describe("imsg sticker sends", () => {
 
       const recent = channel.recentMessages(DM_GUID);
       expect(recent).toHaveLength(1);
-      expect(recent[0]).toMatchObject({ id: "sticker-guid-1", text: "[sticker: dog-big-nose.jpg]", fromMe: true });
+      expect(recent[0]).toMatchObject({ id: "sticker-guid-1", text: "[sticker: pic.png]", fromMe: true });
       await channel.stop();
     });
   });
@@ -560,19 +468,8 @@ describe("imsg sticker sends", () => {
  * contract here is: thread it, or say you did not.
  */
 describe("imsg threaded photo and sticker sends", () => {
-  const withPhoto = async (fn: (photoPath: string) => Promise<void>) => {
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-photo-reply-"));
-    const photoPath = join(dir, "pic.png");
-    writeFileSync(photoPath, "fake-png-bytes");
-    try {
-      await fn(photoPath);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  };
-
   it("threads a photo through send.attachment when the bridge has the surface", async () => {
-    await withPhoto(async (photoPath) => {
+    await withFile(async (photoPath) => {
       const { channel, requests } = makeChannel({ caps: CAPS_ATTACHMENT });
       await channel.start();
 
@@ -592,7 +489,7 @@ describe("imsg threaded photo and sticker sends", () => {
   });
 
   it("leaves an unthreaded photo on the plain send path (no replyTo, no bridge round-trip)", async () => {
-    await withPhoto(async (photoPath) => {
+    await withFile(async (photoPath) => {
       const { channel, requests } = makeChannel({ caps: CAPS_ATTACHMENT });
       await channel.start();
 
@@ -607,7 +504,7 @@ describe("imsg threaded photo and sticker sends", () => {
   });
 
   it("ships the photo unthreaded and REPORTS the drop when the bridge lacks send.attachment", async () => {
-    await withPhoto(async (photoPath) => {
+    await withFile(async (photoPath) => {
       // CAPS_FULL: bridge up, but no send.attachment RPC / sendAttachment
       // selector — an imsg older than the attachment surface.
       const { channel, requests } = makeChannel({ caps: CAPS_FULL });
@@ -619,27 +516,6 @@ describe("imsg threaded photo and sticker sends", () => {
       expect(all).toHaveLength(1);
       expect(all[0].method).toBe("send");
       expect(all[0].params).toEqual({ chat_guid: DM_GUID, file: photoPath });
-      expect(result).toEqual({ threaded: false });
-      await channel.stop();
-    });
-  });
-
-  it("falls back to an unthreaded send and reports the drop when send.attachment is refused", async () => {
-    await withPhoto(async (photoPath) => {
-      const { channel, requests } = makeChannel({
-        caps: CAPS_ATTACHMENT,
-        responder: (req, child) => {
-          if (req.method === "watch.subscribe") return child.respond(req.id, { subscription: 1 });
-          if (req.method === "send.attachment") return child.respondError(req.id, -32602, "Invalid params", "no reply target");
-          child.respond(req.id, { ok: true });
-        },
-      });
-      await channel.start();
-
-      const result = await channel.send({ chatId: DM_GUID, photo: photoPath, text: "", replyTo: "guid-target" });
-
-      const methods = requests().filter((r) => r.method === "send" || r.method === "send.attachment").map((r) => r.method);
-      expect(methods).toEqual(["send.attachment", "send"]);
       expect(result).toEqual({ threaded: false });
       await channel.stop();
     });
@@ -668,7 +544,7 @@ describe("imsg threaded photo and sticker sends", () => {
   });
 
   it("never threads the caption follow-up behind a threaded photo", async () => {
-    await withPhoto(async (photoPath) => {
+    await withFile(async (photoPath) => {
       const { channel, requests } = makeChannel({ caps: CAPS_ATTACHMENT });
       await channel.start();
 
@@ -684,10 +560,7 @@ describe("imsg threaded photo and sticker sends", () => {
   });
 
   it("reports that a sticker cannot be threaded instead of swallowing the target", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-sticker-reply-"));
-    const stickerPath = join(dir, "dog.png");
-    writeFileSync(stickerPath, "fake-png-bytes");
-    try {
+    await withFile(async (stickerPath) => {
       const { channel, requests } = makeChannel({ caps: CAPS_STICKER });
       await channel.start();
 
@@ -699,24 +572,17 @@ describe("imsg threaded photo and sticker sends", () => {
       expect(stickers[0].params).toEqual({ chat_guid: DM_GUID, file: stickerPath });
       expect(result).toEqual({ threaded: false });
       await channel.stop();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
   it("says nothing about threading when a sticker send was never asked to thread", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-sticker-noreply-"));
-    const stickerPath = join(dir, "dog.png");
-    writeFileSync(stickerPath, "fake-png-bytes");
-    try {
+    await withFile(async (stickerPath) => {
       const { channel } = makeChannel({ caps: CAPS_STICKER });
       await channel.start();
 
       expect(await channel.send({ chatId: DM_GUID, text: "", sticker: stickerPath })).toBeUndefined();
       await channel.stop();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 });
 
@@ -739,25 +605,6 @@ describe("imsg threaded text sends report a reply target they could not apply", 
     const outbound = requests().filter((r) => r.method === "send" || r.method === "send.rich");
     expect(outbound.map((r) => r.method)).toEqual(["send"]);
     expect(outbound[0].params).toEqual({ chat_guid: DM_GUID, text: "threaded?" });
-    expect(result).toEqual({ threaded: false });
-    await channel.stop();
-  });
-
-  it("reports the drop when send.rich refuses and the text falls back to plain", async () => {
-    const { channel, requests } = makeChannel({
-      caps: CAPS_FULL,
-      responder: (req, child) => {
-        if (req.method === "watch.subscribe") return child.respond(req.id, { subscription: 1 });
-        if (req.method === "send.rich") return child.respondError(req.id, -32603, "Internal error", "bridge not running");
-        child.respond(req.id, { ok: true });
-      },
-    });
-    await channel.start();
-
-    const result = await channel.send({ chatId: DM_GUID, text: "threaded?", replyTo: "guid-target" });
-
-    const outbound = requests().filter((r) => r.method === "send" || r.method === "send.rich");
-    expect(outbound.map((r) => r.method)).toEqual(["send.rich", "send"]);
     expect(result).toEqual({ threaded: false });
     await channel.stop();
   });
@@ -799,24 +646,6 @@ describe("imsg threaded text sends report a reply target they could not apply", 
     expect(result).toEqual({ threaded: false });
     await channel.stop();
   });
-
-  it("says nothing about threading when no reply target was requested", async () => {
-    const { channel } = makeChannel({ caps: CAPS_BASIC });
-    await channel.start();
-
-    expect(await channel.send({ chatId: DM_GUID, text: "plain" })).toBeUndefined();
-    await channel.stop();
-  });
-
-  it("says nothing about threading when only an effect could not be applied", async () => {
-    // An effect is a delivery property, not a target the caller can reoffer:
-    // SendResult reports `replyTo` drops only.
-    const { channel } = makeChannel({ caps: CAPS_BASIC });
-    await channel.start();
-
-    expect(await channel.send({ chatId: DM_GUID, text: "boom", effect: "impact" })).toBeUndefined();
-    await channel.stop();
-  });
 });
 
 /**
@@ -829,19 +658,8 @@ describe("imsg threaded text sends report a reply target they could not apply", 
  * dropped here is a turn that ends unthreaded for no reason.
  */
 describe("imsg captioned photo hands an unapplied reply target to the caption", () => {
-  const withPhoto = async (fn: (photoPath: string) => Promise<void>) => {
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-caption-reply-"));
-    const photoPath = join(dir, "pic.png");
-    writeFileSync(photoPath, "fake-png-bytes");
-    try {
-      await fn(photoPath);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  };
-
   it("threads the caption via send.rich when only send.attachment is missing", async () => {
-    await withPhoto(async (photoPath) => {
+    await withFile(async (photoPath) => {
       // CAPS_FULL: bridge up and threading text, but no attachment surface.
       const { channel, requests } = makeChannel({ caps: CAPS_FULL });
       await channel.start();
@@ -859,7 +677,7 @@ describe("imsg captioned photo hands an unapplied reply target to the caption", 
   });
 
   it("reports the drop when the bridge cannot thread the photo OR the caption", async () => {
-    await withPhoto(async (photoPath) => {
+    await withFile(async (photoPath) => {
       const { channel, requests } = makeChannel({ caps: CAPS_BASIC });
       await channel.start();
 
@@ -874,14 +692,10 @@ describe("imsg captioned photo hands an unapplied reply target to the caption", 
   });
 
   it("reports the drop when the caption's own send.rich is refused", async () => {
-    await withPhoto(async (photoPath) => {
+    await withFile(async (photoPath) => {
       const { channel, requests } = makeChannel({
         caps: CAPS_FULL,
-        responder: (req, child) => {
-          if (req.method === "watch.subscribe") return child.respond(req.id, { subscription: 1 });
-          if (req.method === "send.rich") return child.respondError(req.id, -32603, "Internal error", "bridge not running");
-          child.respond(req.id, { ok: true });
-        },
+        responder: refusing("send.rich", -32603, "Internal error", "bridge not running"),
       });
       await channel.start();
 
@@ -895,7 +709,7 @@ describe("imsg captioned photo hands an unapplied reply target to the caption", 
   });
 
   it("leaves the caption plain when the photo itself took the target", async () => {
-    await withPhoto(async (photoPath) => {
+    await withFile(async (photoPath) => {
       const { channel, requests } = makeChannel({ caps: CAPS_ATTACHMENT });
       await channel.start();
 
@@ -932,19 +746,8 @@ describe("imsg + delivery pipeline: a threaded turn always lands somewhere", () 
     for (const block of blocks) await sender.deliver(block);
   };
 
-  const withPhoto = async (fn: (photoPath: string) => Promise<void>) => {
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-e2e-"));
-    const photoPath = join(dir, "pic.png");
-    writeFileSync(photoPath, "fake-png-bytes");
-    try {
-      await fn(photoPath);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  };
-
   it("threads the photo of [MEDIA, B] and leaves B plain", async () => {
-    await withPhoto(async (photoPath) => {
+    await withFile(async (photoPath) => {
       const { channel, requests } = makeChannel({ caps: CAPS_ATTACHMENT });
       await channel.start();
 
@@ -959,7 +762,7 @@ describe("imsg + delivery pipeline: a threaded turn always lands somewhere", () 
   });
 
   it("threads B instead when the bridge cannot thread the photo", async () => {
-    await withPhoto(async (photoPath) => {
+    await withFile(async (photoPath) => {
       // CAPS_FULL threads text (send.rich) but has no attachment surface.
       const { channel, requests } = makeChannel({ caps: CAPS_FULL });
       await channel.start();
@@ -975,7 +778,7 @@ describe("imsg + delivery pipeline: a threaded turn always lands somewhere", () 
   });
 
   it("threads B after an unthreadable sticker", async () => {
-    await withPhoto(async (stickerPath) => {
+    await withFile(async (stickerPath) => {
       const { channel, requests } = makeChannel({ caps: CAPS_ALL });
       await channel.start();
 
@@ -990,7 +793,7 @@ describe("imsg + delivery pipeline: a threaded turn always lands somewhere", () 
   });
 
   it("threads the caption of a FINAL one-block caption + MEDIA, which has no next send", async () => {
-    await withPhoto(async (photoPath) => {
+    await withFile(async (photoPath) => {
       // The hard case: one block, so the pipeline makes exactly one
       // channel.send call and there is no later message to reoffer the target
       // to. CAPS_FULL cannot thread the picture but can thread the caption,
@@ -1012,7 +815,7 @@ describe("imsg + delivery pipeline: a threaded turn always lands somewhere", () 
   // AttachmentUnreadableError (above) and the pipeline delivers the caption as
   // text and records only the picture as failed.
   it("delivers the caption as text, threads it, and records only the picture as failed", async () => {
-    await withPhoto(async (mediaPath) => {
+    await withFile(async (mediaPath) => {
       const { channel, requests } = makeChannel({ caps: CAPS_ATTACHMENT });
       await channel.start();
       // The window the fix is about: the file exists at the pipeline's check
@@ -1044,7 +847,7 @@ describe("imsg + delivery pipeline: a threaded turn always lands somewhere", () 
     // (PartialSendError) and the pipeline must not un-deliver it. The refusal
     // is definite, so the caption is retried as text — refused again here —
     // and it alone is recorded as failed.
-    await withPhoto(async (mediaPath) => {
+    await withFile(async (mediaPath) => {
       const { channel, requests } = makeChannel({
         caps: CAPS_ATTACHMENT,
         responder: (req, child) => {
@@ -1149,9 +952,7 @@ describe("imsg bare-handle targets", () => {
   });
 
   it("resolves a bare handle to the conversation GUID once one has been seen, so rich sends work", async () => {
-    const { channel, children, requests } = makeChannel({ caps: CAPS_FULL });
-    await channel.start();
-    channel.onMessage(vi.fn(async () => true));
+    const { channel, children, requests } = await startChannel({ caps: CAPS_FULL });
 
     children[0].notifyMessage(inboundMessage({ chat_guid: DM_GUID, sender: HANDLE }));
     await settle();
@@ -1165,20 +966,15 @@ describe("imsg bare-handle targets", () => {
   });
 
   it("sends a plain attachment to a bare handle via `to`", async () => {
-    const { channel, requests } = makeChannel({ caps: CAPS_FULL });
-    await channel.start();
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-handle-"));
-    const file = join(dir, "pic.png");
-    writeFileSync(file, "png");
-    try {
+    await withFile(async (file) => {
+      const { channel, requests } = makeChannel({ caps: CAPS_FULL });
+      await channel.start();
       await channel.send({ chatId: HANDLE, text: "", photo: file, replyTo: "guid-target" });
       const methods = requests().map((r) => r.method);
       expect(methods).not.toContain("send.attachment");
       expect(requests().find((r) => r.method === "send")?.params).toEqual({ to: HANDLE, file });
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
       await channel.stop();
-    }
+    });
   });
 
   it("degrades typing to a no-op for a bare handle with no known conversation", async () => {
@@ -1205,9 +1001,7 @@ describe("imsg bare-handle targets", () => {
   });
 
   it("routes bridge-only ops for a bare handle through the resolved conversation GUID", async () => {
-    const { channel, children, requests } = makeChannel({ caps: CAPS_FULL });
-    await channel.start();
-    channel.onMessage(vi.fn(async () => true));
+    const { channel, children, requests } = await startChannel({ caps: CAPS_FULL });
 
     children[0].notifyMessage(inboundMessage({ chat_guid: DM_GUID, sender: HANDLE }));
     await settle();

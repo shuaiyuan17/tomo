@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { chromium, expect as browserExpect, type Browser } from "@playwright/test";
-import { mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 vi.mock("../../src/config.js", async () => (await import("../helpers/agent-mocks.js")).configModuleMock());
@@ -21,7 +21,6 @@ let browser: Browser;
 beforeEach(() => {
   watchBus.reset();
   mockConfig.identities = [{ name: "owner", channels: { telegram: "test-owner" }, replyPolicy: "last-active" }];
-  mkdirSync("test-results", { recursive: true });
 });
 afterEach(async () => { await browser?.close(); await agent?.stop(); });
 
@@ -87,10 +86,8 @@ it("the Study's Todos page shows the todo store: sections by who moves next, due
 
   // Read-only: nothing on the page writes, and viewing it left the store as it was.
   await browserExpect(study.getByRole("tabpanel").getByRole("button")).toHaveCount(1);
-  await page.screenshot({ path: "test-results/study-todos-desktop.png" });
   await page.setViewportSize({ width: 390, height: 844 });
   await browserExpect(study.getByTestId("todo-open")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await page.screenshot({ path: "test-results/study-todos-phone.png" });
   expect(files()).toEqual(before);
 });

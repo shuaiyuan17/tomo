@@ -81,6 +81,26 @@ function sidecarFiles(): string[] {
   return readdirSync(testDir).filter((n) => /\.legacy-\d{8}-\d{6}(?:-\d+)?\.jsonl$/.test(n)).sort();
 }
 
+const LEDGER = () => join(testDir, "_legacy_stems.json");
+const REGISTRY = () => join(testDir, "_sessions.json");
+
+/** The legacy-stem ownership ledger as it is on disk. */
+function readLedger(): { version: number; stems: Record<string, string[]> } {
+  return JSON.parse(readFileSync(LEDGER(), "utf-8")) as { version: number; stems: Record<string, string[]> };
+}
+
+/** `_legacy_stems.json.corrupt-` copies (rows or bytes moved aside). */
+function ledgerCorruptFiles(): string[] {
+  return readdirSync(testDir).filter((n) => n.startsWith("_legacy_stems.json.corrupt-")).sort();
+}
+
+/** A legacy-named transcript that ALEX_DOT and ALEX_UNDERSCORE both map to. */
+function seedSharedLegacyFile(): string {
+  const legacyPath = join(testDir, `${legacyTranscriptFileStem(ALEX_DOT)}.jsonl`);
+  writeFileSync(legacyPath, JSON.stringify(msg("mixed history")) + "\n");
+  return legacyPath;
+}
+
 beforeEach(() => {
   testDir = join(TEST_ROOT, `case-${counter++}`);
   mkdirSync(testDir, { recursive: true });
@@ -94,11 +114,6 @@ afterEach(() => {
 });
 
 describe("transcriptFileStem", () => {
-  it("gives two keys that differ only in an unsafe character different stems", () => {
-    expect(legacyTranscriptFileStem(ALEX_DOT)).toBe(legacyTranscriptFileStem(ALEX_UNDERSCORE));
-    expect(transcriptFileStem(ALEX_DOT)).not.toBe(transcriptFileStem(ALEX_UNDERSCORE));
-  });
-
   it("leaves every key Tomo builds for itself on exactly the filename it already uses", () => {
     // `dmSessionKeyForIdentity` lowercases, chat ids are numeric, and the
     // harness keys are literals — so nothing the product constructs moves.
@@ -114,42 +129,64 @@ describe("transcriptFileStem", () => {
     expect(transcriptFileStem("heartbeat")).toBe("heartbeat");
   });
 
-  it("suffixes an iMessage handle key, whose `+`/`@` would otherwise alias `:`", () => {
-    // These DO move on first touch — that is what the lazy migration is for.
-    expect(transcriptFileStem("imessage:+15551234567")).not.toBe("imessage__15551234567");
-    expect(transcriptFileStem("imessage:+15551234567"))
-      .not.toBe(transcriptFileStem("imessage::15551234567"));
-  });
+  it("is injective, even case-folded, over a corpus of realistic and awkward keys", () => {
+    // Pairs that share one legacy name (up to case: APFS and NTFS fold it), so
+    // their transcripts used to land in the same files.
+    const legacyPartners: Array<[string, string]> = [
+      [ALEX_DOT, ALEX_UNDERSCORE],
+      // `+`/`@` in an iMessage handle would otherwise alias `:`.
+      ["imessage:+15551234567", "imessage::15551234567"],
+      // `_` is indistinguishable from an encoded `:`.
+      ["dm:a_b", "dm:a:b"],
+      // Case only: one file on a case-insensitive filesystem.
+      ["imessage:AbC", "imessage:abc"],
+    ];
+    for (const [a, b] of legacyPartners) {
+      expect(legacyTranscriptFileStem(a).toLowerCase(), `${a} / ${b}`)
+        .toBe(legacyTranscriptFileStem(b).toLowerCase());
+    }
+    // These MUST leave the legacy name (they do move on first touch; that is
+    // what the lazy migration is for): `+`/`@` handles, keys with `_`, and any
+    // key carrying an uppercase letter. The suffix is lowercase hex, so the
+    // discriminator survives a case-folding filesystem intact.
+    for (const key of [
+      "imessage:+15551234567", ALEX_DOT, ALEX_UNDERSCORE, "imessage:any;-;a@b.co",
+      "dm:a_b", "telegram:1_23", "telegram:-100123_",
+      "imessage:AbC", "dm:Alice-2", "telegram:A1",
+    ]) {
+      expect(transcriptFileStem(key), key).not.toBe(legacyTranscriptFileStem(key));
+      expect(transcriptFileStem(key), key).toMatch(/\.[0-9a-f]{12}$/);
+    }
+    // …while their partners drawn from `[a-z0-9:-]` keep it.
+    for (const key of ["imessage::15551234567", "dm:a:b", "imessage:abc"]) {
+      expect(transcriptFileStem(key), key).toBe(legacyTranscriptFileStem(key));
+    }
 
-  it("suffixes a key containing `_`, which is indistinguishable from an encoded `:`", () => {
-    // `dm:a_b` and `dm:a:b` share a legacy stem, so neither may keep it.
-    expect(legacyTranscriptFileStem("dm:a_b")).toBe(legacyTranscriptFileStem("dm:a:b"));
-    expect(transcriptFileStem("dm:a_b")).not.toBe("dm_a_b");
-    expect(transcriptFileStem("dm:a:b")).toBe("dm_a_b");
-    expect(transcriptFileStem("dm:a_b")).not.toBe(transcriptFileStem("dm:a:b"));
-  });
-
-  it("is injective over a corpus of realistic and awkward keys", () => {
     const keys = [
       "dm:alice", "dm:bob", "dm:a_b", "dm:a:b", "dm:a.b", "dm:a-b",
       "telegram:123", "telegram:-100123", "telegram:-100123_", "telegram:1_23",
-      "imessage:+15551234567",
+      "imessage:+15551234567", "imessage::15551234567",
       ALEX_DOT, ALEX_UNDERSCORE,
       "imessage:chat123;+;abc", "imessage:any;-;a@b.co", "imessage:any_-_a_b_co",
+      "imessage:AbC", "imessage:abc", "dm:Alice-2", "telegram:A1",
       "dm:ünïcode", "dm:имя", "dm:emoji-🐈", "dm:", "", "dm:a/b", "dm:a\\b", "dm:a b",
     ];
+    // Keyed case-folded: two stems that differ only in case are one file on
+    // the machines Tomo runs on, so they count as a collision here.
     const stems = new Map<string, string>();
     for (const key of keys) {
       const stem = transcriptFileStem(key);
-      expect(stems.has(stem), `${key} collides with ${stems.get(stem)}`).toBe(false);
-      stems.set(stem, key);
+      const folded = stem.toLowerCase();
+      expect(stems.has(folded), `${key} collides with ${stems.get(folded)}`).toBe(false);
+      stems.set(folded, key);
       // A stem must never be usable as a path traversal or a directory hop.
       expect(stem).not.toMatch(/[/\\]/);
     }
     // The two families are disjoint by construction: suffixed stems carry a
     // `.`, legacy-shaped ones can never contain one.
-    for (const [stem, key] of stems) {
-      expect(stem.includes(".")).toBe(stem !== legacyTranscriptFileStem(key));
+    for (const key of keys) {
+      const stem = transcriptFileStem(key);
+      expect(stem.includes("."), key).toBe(stem !== legacyTranscriptFileStem(key));
     }
   });
 
@@ -361,31 +398,11 @@ describe("migrateSessionKey with the new naming", () => {
 
 describe("injectivity on a case-insensitive filesystem", () => {
   // APFS and NTFS both default to case-insensitive, so `imessage_AbC` and
-  // `imessage_abc` are ONE file on the machines Tomo runs on. Asserted on the
-  // stems rather than on the directory listing so the property is pinned on
-  // case-sensitive CI too.
+  // `imessage_abc` are ONE file on the machines Tomo runs on. The stems are
+  // pinned case-folded in the transcriptFileStem corpus, so the property holds
+  // on case-sensitive CI too; this checks the files a store actually writes.
   const UPPER = "imessage:AbC";
   const LOWER = "imessage:abc";
-
-  it("gives two keys differing only in case stems that do not case-fold together", () => {
-    expect(legacyTranscriptFileStem(UPPER).toLowerCase())
-      .toBe(legacyTranscriptFileStem(LOWER).toLowerCase());
-
-    const upper = transcriptFileStem(UPPER);
-    const lower = transcriptFileStem(LOWER);
-    expect(upper).not.toBe(lower);
-    expect(upper.toLowerCase()).not.toBe(lower.toLowerCase());
-  });
-
-  it("takes the hash suffix for any key carrying an uppercase letter", () => {
-    // The suffix is lowercase hex, so the discriminator survives a
-    // case-folding filesystem intact — without that, two suffixed stems could
-    // still meet.
-    for (const key of ["dm:Alice-2", "telegram:A1", "imessage:AbC"]) {
-      expect(transcriptFileStem(key), key).not.toBe(legacyTranscriptFileStem(key));
-      expect(transcriptFileStem(key), key).toMatch(/\.[0-9a-f]{12}$/);
-    }
-  });
 
   it("writes two case-only-different keys to two filenames that stay distinct when folded", () => {
     const store = newStore();
@@ -401,15 +418,6 @@ describe("injectivity on a case-insensitive filesystem", () => {
 });
 
 describe("persisted legacy-stem ownership (_legacy_stems.json)", () => {
-  const LEDGER = () => join(testDir, "_legacy_stems.json");
-  const REGISTRY = () => join(testDir, "_sessions.json");
-
-  function seedSharedLegacyFile(): string {
-    const legacyPath = join(testDir, `${legacyTranscriptFileStem(ALEX_DOT)}.jsonl`);
-    writeFileSync(legacyPath, JSON.stringify(msg("mixed history")) + "\n");
-    return legacyPath;
-  }
-
   /** Force every registry entry's TTL into the past so the next store's
    *  constructor sweeps it (`cleanupExpiredLocked`). */
   function ageOutEveryEntry(): void {
@@ -434,6 +442,10 @@ describe("persisted legacy-stem ownership (_legacy_stems.json)", () => {
     const legacyPath = seedSharedLegacyFile();
     const second = newStore(); // constructor sweeps the expired entry
     expect((JSON.parse(readFileSync(REGISTRY(), "utf-8")) as { sessions: unknown[] }).sessions).toEqual([]);
+    // The sweep recorded the aged-out key under its legacy stem before dropping the entry.
+    const ledger = readLedger();
+    expect(ledger.version).toBe(1);
+    expect(ledger.stems[legacyTranscriptFileStem(ALEX_UNDERSCORE)]).toEqual([ALEX_UNDERSCORE]);
 
     warn.mockClear();
     expect(second.get(ALEX_DOT).messages).toEqual([]);
@@ -448,18 +460,6 @@ describe("persisted legacy-stem ownership (_legacy_stems.json)", () => {
     expect((collisions[0][0] as { keys: string[] }).keys).toContain(ALEX_UNDERSCORE);
   });
 
-  it("records the aged-out key under its legacy stem, before dropping the entry", () => {
-    const store = newStore();
-    store.setSdkSessionId(ALEX_UNDERSCORE, "sdk-underscore");
-    store.clearSdkSessionId(ALEX_UNDERSCORE);
-    ageOutEveryEntry();
-
-    newStore();
-    const ledger = JSON.parse(readFileSync(LEDGER(), "utf-8")) as { version: number; stems: Record<string, string[]> };
-    expect(ledger.version).toBe(1);
-    expect(ledger.stems[legacyTranscriptFileStem(ALEX_UNDERSCORE)]).toEqual([ALEX_UNDERSCORE]);
-  });
-
   it("still refuses after the partner key was re-keyed without a migratedFrom breadcrumb", () => {
     // `migrateSessionKeyLocked` only records `migratedFrom` for a non-DM→DM
     // unification, so a raw→raw re-key leaves the registry with no trace of
@@ -469,8 +469,7 @@ describe("persisted legacy-stem ownership (_legacy_stems.json)", () => {
     first.migrateSessionKey(ALEX_DOT, "telegram:555");
     expect(readFileSync(REGISTRY(), "utf-8")).not.toContain(ALEX_DOT);
     expect(
-      (JSON.parse(readFileSync(LEDGER(), "utf-8")) as { stems: Record<string, string[]> })
-        .stems[legacyTranscriptFileStem(ALEX_DOT)],
+      readLedger().stems[legacyTranscriptFileStem(ALEX_DOT)],
     ).toEqual([ALEX_DOT]);
 
     const legacyPath = seedSharedLegacyFile();
@@ -497,32 +496,6 @@ describe("persisted legacy-stem ownership (_legacy_stems.json)", () => {
     expect(warningsMatching("filename collision")).toHaveLength(1);
   });
 
-  it("refuses to adopt a legacy file while the ledger is unreadable, and does not throw", () => {
-    // FAIL CLOSED. An unreadable ledger may name the very second owner that
-    // makes this file ambiguous, so "I cannot tell" must not read as "there is
-    // no other owner". The message path still works — the key simply starts
-    // fresh under its own name and the legacy file is untouched.
-    writeFileSync(LEDGER(), "{not json");
-    const store = newStore();
-    const legacy = legacyTranscriptFileStem(ALEX_DOT);
-    const legacyPath = join(testDir, `${legacy}.jsonl`);
-    writeFileSync(legacyPath, JSON.stringify(msg("possibly shared")) + "\n");
-
-    expect(store.get(ALEX_DOT).messages).toEqual([]);
-    expect(existsSync(legacyPath)).toBe(true);
-    expect(readFileSync(legacyPath, "utf-8")).toContain("possibly shared");
-    expect(warningsMatching("Could not load the legacy transcript stem ledger").length).toBe(1);
-    expect(warningsMatching("an ownership source could not be read").length).toBe(1);
-
-    // Deferred, not settled — so a re-key would be refused too.
-    expect(store.migrationStatus().deferred).toEqual([ALEX_DOT]);
-    expect(store.migrationStatus().settled).toBe(false);
-
-    // Appending still works, under the new name.
-    store.append(ALEX_DOT, msg("mine"));
-    expect(readFileSync(join(testDir, `${transcriptFileStem(ALEX_DOT)}.jsonl`), "utf-8")).toContain("mine");
-  });
-
   it("refuses while the registry itself is unreadable", () => {
     writeFileSync(REGISTRY(), "{not json either");
     const store = newStore();
@@ -544,12 +517,12 @@ describe("persisted legacy-stem ownership (_legacy_stems.json)", () => {
     store.setChatTitle(ALEX_UNDERSCORE, "Alex");
     store.clearSdkSessionId(ALEX_UNDERSCORE);
 
-    const quarantined = readdirSync(testDir).filter((n) => n.startsWith("_legacy_stems.json.corrupt-"));
+    const quarantined = ledgerCorruptFiles();
     expect(quarantined).toHaveLength(1);
     expect(readFileSync(join(testDir, quarantined[0]), "utf-8")).toContain("not-an-array");
     expect(warningsMatching("Moved unreadable rows out of")).toHaveLength(1);
 
-    const ledger = JSON.parse(readFileSync(LEDGER(), "utf-8")) as { stems: Record<string, string[]> };
+    const ledger = readLedger();
     expect(ledger.stems[legacyTranscriptFileStem(ALEX_UNDERSCORE)]).toEqual([ALEX_UNDERSCORE]);
     expect(ledger.stems.dm_a).toBeUndefined();
   });
@@ -580,7 +553,7 @@ describe("persisted legacy-stem ownership (_legacy_stems.json)", () => {
 
     expect(store.get(ALEX_DOT).messages).toEqual([]);
     expect(existsSync(legacyPath)).toBe(true);
-    const stems = (JSON.parse(readFileSync(LEDGER(), "utf-8")) as { stems: Record<string, string[]> }).stems;
+    const stems = readLedger().stems;
     expect(stems[legacyTranscriptFileStem(ALEX_DOT)].sort()).toEqual([ALEX_DOT, ALEX_UNDERSCORE].sort());
 
     // And a fresh store with an empty registry still refuses.
@@ -595,11 +568,11 @@ describe("persisted legacy-stem ownership (_legacy_stems.json)", () => {
     store.setChatTitle(ALEX_UNDERSCORE, "Alex");
     store.clearSdkSessionId(ALEX_UNDERSCORE);
     const stem = legacyTranscriptFileStem(ALEX_UNDERSCORE);
-    expect((JSON.parse(readFileSync(LEDGER(), "utf-8")) as { stems: Record<string, string[]> }).stems[stem])
+    expect(readLedger().stems[stem])
       .toEqual([ALEX_UNDERSCORE]);
 
     expect(store.pruneLegacyStemLedger()).toEqual([stem]);
-    expect((JSON.parse(readFileSync(LEDGER(), "utf-8")) as { stems: Record<string, string[]> }).stems)
+    expect(readLedger().stems)
       .toEqual({});
   });
 
@@ -609,7 +582,7 @@ describe("persisted legacy-stem ownership (_legacy_stems.json)", () => {
     store.setChatTitle("dm:alice", "Alice");
     store.clearSdkSessionId("dm:alice");
     expect(store.pruneLegacyStemLedger()).toEqual([]);
-    expect((JSON.parse(readFileSync(LEDGER(), "utf-8")) as { stems: Record<string, string[]> }).stems.dm_alice)
+    expect(readLedger().stems.dm_alice)
       .toEqual(["dm:alice"]);
   });
 
@@ -979,10 +952,6 @@ describe("a stable-stem key that turns out to share its filename", () => {
   const STABLE = "dm:a:b";
   const SUFFIXED = "dm:a_b";
 
-  function quarantined(): string[] {
-    return readdirSync(testDir).filter((n) => /\.ambiguous-\d{8}-\d{6}(?:-\d+)?\.jsonl$/.test(n)).sort();
-  }
-
   it("parks the mixed family under `.ambiguous-` and starts both keys fresh", () => {
     expect(legacyTranscriptFileStem(STABLE)).toBe(legacyTranscriptFileStem(SUFFIXED));
     expect(transcriptFileStem(STABLE)).toBe("dm_a_b");
@@ -998,12 +967,12 @@ describe("a stable-stem key that turns out to share its filename", () => {
     expect(store.get(STABLE).messages).toEqual([]);
     expect(store.searchTranscript(STABLE, {})).toEqual([]);
     expect(existsSync(join(testDir, "dm_a_b.jsonl"))).toBe(false);
-    expect(quarantined()).toEqual([
+    expect(quarantinedFiles()).toEqual([
       expect.stringMatching(/^_archive_dm_a_b_2026-01\.ambiguous-\d{8}-\d{6}\.jsonl$/),
       expect.stringMatching(/^dm_a_b\.ambiguous-\d{8}-\d{6}\.jsonl$/),
     ]);
     // Preserved, not deleted.
-    expect(readFileSync(join(testDir, quarantined()[1]), "utf-8")).toContain("mixed history");
+    expect(readFileSync(join(testDir, quarantinedFiles()[1]), "utf-8")).toContain("mixed history");
     expect(warningsMatching("filename collision")).toHaveLength(1);
 
     // Both keys now write to distinct files, and neither reads the parked one.
@@ -1023,11 +992,11 @@ describe("a stable-stem key that turns out to share its filename", () => {
     writeFileSync(join(testDir, "dm_a_b.jsonl"), JSON.stringify(msg("mixed history")) + "\n");
     first.get(STABLE);
     first.append(STABLE, msg("mine now"));
-    expect(quarantined()).toHaveLength(1);
+    expect(quarantinedFiles()).toHaveLength(1);
 
     const second = newStore();
     expect(second.get(STABLE).messages.map((m) => m.content)).toEqual(["mine now"]);
-    expect(quarantined()).toHaveLength(1);
+    expect(quarantinedFiles()).toHaveLength(1);
     expect(readFileSync(join(testDir, "dm_a_b.jsonl"), "utf-8")).toContain("mine now");
   });
 
@@ -1045,7 +1014,7 @@ describe("a stable-stem key that turns out to share its filename", () => {
     const store = newStore();
     writeFileSync(join(testDir, "dm_alice.jsonl"), JSON.stringify(msg("just mine")) + "\n");
     expect(store.get("dm:alice").messages.map((m) => m.content)).toEqual(["just mine"]);
-    expect(quarantined()).toEqual([]);
+    expect(quarantinedFiles()).toEqual([]);
     expect(warningsMatching("filename collision")).toHaveLength(0);
   });
 });
@@ -1521,19 +1490,6 @@ describe("one unreadable ledger row is not an unreadable ledger", () => {
   // the write path then quarantined the file and rebuilt from `{}` — throwing
   // away the ownership evidence in every row that WAS readable. Rows are read
   // one at a time now.
-  const LEDGER = () => join(testDir, "_legacy_stems.json");
-  const REGISTRY = () => join(testDir, "_sessions.json");
-
-  function corruptFiles(): string[] {
-    return readdirSync(testDir).filter((n) => n.startsWith("_legacy_stems.json.corrupt-")).sort();
-  }
-
-  function seedSharedLegacyFile(): string {
-    const legacyPath = join(testDir, `${legacyTranscriptFileStem(ALEX_DOT)}.jsonl`);
-    writeFileSync(legacyPath, JSON.stringify(msg("mixed history")) + "\n");
-    return legacyPath;
-  }
-
   it("still refuses a shared file on a GOOD row while another row is malformed", () => {
     // The partner is recorded in a perfectly readable row; a malformed row for an
     // unrelated stem used to make the whole file unreadable, which deferred this
@@ -1572,11 +1528,11 @@ describe("one unreadable ledger row is not an unreadable ledger", () => {
     // A pure read: one key's first touch.
     expect(store.get("dm:alice").messages.map((m) => m.content)).toEqual(["hello"]);
 
-    expect(corruptFiles()).toHaveLength(1);
-    const quarantinedRows = JSON.parse(readFileSync(join(testDir, corruptFiles()[0]), "utf-8")) as
+    expect(ledgerCorruptFiles()).toHaveLength(1);
+    const quarantinedRows = JSON.parse(readFileSync(join(testDir, ledgerCorruptFiles()[0]), "utf-8")) as
       { stems: Record<string, unknown> };
     expect(quarantinedRows.stems).toEqual({ dm_a: "not-an-array" });
-    const kept = JSON.parse(readFileSync(LEDGER(), "utf-8")) as { stems: Record<string, string[]> };
+    const kept = readLedger();
     expect(kept.stems).toEqual({ dm_b: ["dm:b"] });
     expect(warningsMatching("Moved unreadable rows out of")).toHaveLength(1);
   });
@@ -1602,20 +1558,32 @@ describe("one unreadable ledger row is not an unreadable ledger", () => {
   });
 
   it("quarantines a wholly unparseable ledger on the read path and keeps failing closed", () => {
+    // FAIL CLOSED. An unreadable ledger may name the very second owner that
+    // makes this file ambiguous, so "I cannot tell" must not read as "there is
+    // no other owner". The message path still works, and nothing throws.
     writeFileSync(LEDGER(), "{not json at all");
     const legacyPath = seedSharedLegacyFile();
     const store = newStore();
 
     // A pure read quarantines the bytes…
     expect(store.get(ALEX_DOT).messages).toEqual([]);
-    expect(corruptFiles()).toHaveLength(1);
-    expect(readFileSync(join(testDir, corruptFiles()[0]), "utf-8")).toBe("{not json at all");
+    expect(ledgerCorruptFiles()).toHaveLength(1);
+    expect(readFileSync(join(testDir, ledgerCorruptFiles()[0]), "utf-8")).toBe("{not json at all");
     expect(warningsMatching("was quarantined")).toHaveLength(1);
     // …and the ledger is NOT rebuilt from `{}` on top of them, so the legacy file
     // is still not adoptable even though nothing is named as its owner any more.
     expect(existsSync(LEDGER())).toBe(false);
     expect(existsSync(legacyPath)).toBe(true);
+    expect(readFileSync(legacyPath, "utf-8")).toContain("mixed history");
+    expect(warningsMatching("Could not load the legacy transcript stem ledger")).toHaveLength(1);
+    expect(warningsMatching("an ownership source could not be read")).toHaveLength(1);
+    // Deferred, not settled — so a re-key would be refused too.
     expect(store.migrationStatus().deferred).toEqual([ALEX_DOT]);
+    expect(store.migrationStatus().settled).toBe(false);
+
+    // The message path still works: appending goes under the key's new name.
+    store.append(ALEX_DOT, msg("mine"));
+    expect(readFileSync(join(testDir, `${transcriptFileStem(ALEX_DOT)}.jsonl`), "utf-8")).toContain("mine");
 
     // And a forgetting path refuses rather than recording into a fresh `{}`.
     store.setChatTitle(ALEX_UNDERSCORE, "Alex");
@@ -1637,9 +1605,9 @@ describe("one unreadable ledger row is not an unreadable ledger", () => {
     const a = newStore();
     expect(a.get("dm:a:b").messages.map((m) => m.content)).toEqual(["possibly shared"]);
     expect(a.migrationStatus().deferred).toEqual(["dm:a:b"]);
-    expect(corruptFiles()).toHaveLength(1);
+    expect(ledgerCorruptFiles()).toHaveLength(1);
     // Nothing in the healed ledger says the row was ever there.
-    expect((JSON.parse(readFileSync(LEDGER(), "utf-8")) as { stems: Record<string, unknown> }).stems).toEqual({});
+    expect(readLedger().stems).toEqual({});
 
     warn.mockClear();
     const b = newStore();
@@ -1648,12 +1616,12 @@ describe("one unreadable ledger row is not an unreadable ledger", () => {
     expect(b.migrationStatus().settled).toBe(false);
     const held = warningsMatching("quarantined copy of the legacy transcript stem ledger");
     expect(held).toHaveLength(1);
-    expect((held[0][0] as { file: string }).file).toBe(join(testDir, corruptFiles()[0]));
+    expect((held[0][0] as { file: string }).file).toBe(join(testDir, ledgerCorruptFiles()[0]));
     // And the warn says how to release the hold.
     expect(String(held[0][1])).toContain("DELETING THAT `.corrupt-` FILE");
 
     // Which is exactly what an operator does, and the next process moves on.
-    rmSync(join(testDir, corruptFiles()[0]));
+    rmSync(join(testDir, ledgerCorruptFiles()[0]));
     const c = newStore();
     c.get("dm:a:b");
     expect(c.migrationStatus().deferred).toEqual([]);
@@ -1668,9 +1636,9 @@ describe("one unreadable ledger row is not an unreadable ledger", () => {
     const a = newStore();
     a.get("dm:a:b");
     expect(a.migrationStatus().deferred).toEqual(["dm:a:b"]);
-    expect(corruptFiles()).toHaveLength(1);
+    expect(ledgerCorruptFiles()).toHaveLength(1);
 
-    const corrupt = join(testDir, corruptFiles()[0]);
+    const corrupt = join(testDir, ledgerCorruptFiles()[0]);
     writeFileSync(corrupt, JSON.stringify({ version: 1, stems: { dm_a_b: ["dm:a:b"] } }));
     const b = newStore();
     b.get("dm:a:b");

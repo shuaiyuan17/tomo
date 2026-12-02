@@ -17,9 +17,9 @@ import { isMemoryWrite, subsessionMemoryGuardHooks } from "../src/agent/subsessi
 import { PendingNotesQueue } from "../src/agent/pending-notes-queue.js";
 import { buildSubsessionPrompt, formatPostCompactReminder } from "../src/agent/subsessions/prompt.js";
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
-import { SubsessionService } from "../src/agent/subsessions/service.js";
+import type { SubsessionService } from "../src/agent/subsessions/service.js";
+import { subsessionHarness } from "./helpers/subsession-harness.js";
 import { buildTaskOwnerTools, buildTaskSelfTools, SUBSESSION_SELF_TOOL_NAMES, SUBSESSION_TASK_TOOL_NAMES } from "../src/mcp/subsession-tools.js";
-import { DEFAULT_SUBSESSIONS } from "../src/config.js";
 import { PROGRESS_TEXT_MAX } from "../src/agent/subsessions/types.js";
 import { formatTomoEvent, isOwnerAudienceNote, markOwnerAudience } from "../src/tomo-event.js";
 import { buildIdentityPrompt, buildSystemPrompt, DELEGATION_NOTE } from "../src/workspace/index.js";
@@ -158,27 +158,13 @@ describe("sub-session tools", () => {
 
   function service(): SubsessionService {
     dir = mkdtempSync(join(tmpdir(), "tomo-subtools-"));
-    const svc = new SubsessionService({
+    const svc = subsessionHarness({
+      path: join(dir, "t.json"),
+      cfg: { maxRunning: 1 },
+      onTurn: () => new Promise(() => {}),
       store: new SubsessionStore(join(dir, "t.json")),
-      config: () => ({ ...DEFAULT_SUBSESSIONS, enabled: true, maxRunning: 0 + 1 }),
-      runTaskTurn: () => new Promise(() => {}),
-      sendToScope: async () => ({ ok: true }),
-      noticeToScope: async () => {},
-      noticeOwner: async () => {},
-      queuePendingNote: () => true,
-      hasPendingNote: () => false,
-      wakeScope: () => {},
-      contextUsage: () => undefined,
-      cronJobCount: () => 0,
-      removeCronJobs: () => {},
-      stopSession: async () => {},
-      registryReadable: () => true,
-      hasSdkSession: () => false,
-      ensureRegistryEntry: () => {},
-      unlinkRegistryEntry: () => {},
-      registryTaskKeys: () => [],
-      isStopping: () => false,
-    });
+      deps: { hasSdkSession: () => false },
+    }).service;
     // Recovery done (the tools work from here); dispatch stays closed.
     svc.recoverAtStartup();
     return svc;

@@ -1,8 +1,4 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Channel, OutgoingMessage } from "../src/channels/types.js";
-import { DeliveryPipeline } from "../src/agent/delivery-pipeline.js";
-import { isSilentReply } from "../src/agent/text-utils.js";
-import { SdkResultError, TurnInterruptedError } from "../src/agent/live-session.js";
 import { classifyTurnError, isContextOverflowError } from "../src/agent/api-errors.js";
 import {
   OWNER_NOTICE_WINDOW_MS,
@@ -11,7 +7,6 @@ import {
   localIsoTime,
   type SuppressedErrorReport,
 } from "../src/agent/owner-error-notice.js";
-import { TurnRunner, type OwnerNoticeTarget, type TurnErrorPolicy, type TurnSpec } from "../src/agent/turn-runner.js";
 
 vi.mock("../src/logger.js", () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -148,94 +143,5 @@ describe("OwnerErrorNotifier", () => {
     expect(h.sent[1]).toContain("/rewind");
     await h.notifier.report(report({ noticeKey: "k3" }));
     expect(h.sent[2]).not.toContain("/rewind");
-  });
-});
-
-class FakeChannel implements Channel {
-  readonly name = "imessage";
-  sent: OutgoingMessage[] = [];
-  onMessage(): void {}
-  onCommand(): void {}
-  async send(message: OutgoingMessage): Promise<void> { this.sent.push(message); }
-  startTyping(): () => void { return () => {}; }
-  async start(): Promise<void> {}
-  closeIngestion(): void {}
-  async quiesce(): Promise<void> {}
-  async teardown(): Promise<void> {}
-  async stop(): Promise<void> {}
-}
-
-describe("TurnRunner hands suppressed errors to the owner notifier", () => {
-  const target: OwnerNoticeTarget = { noticeKey: "imessage:g", label: "group imessage:g", turnKind: "A message turn" };
-
-  function run(outcome: () => Promise<string>, errors: Partial<TurnErrorPolicy>) {
-    const channel = new FakeChannel();
-    const reports: Array<{ sessionKey: string; target: OwnerNoticeTarget; detail: string }> = [];
-    const runner = new TurnRunner({
-      drainPendingNotes: () => "",
-      runWithRetry: () => outcome(),
-      appendAssistantTranscript: () => {},
-      queuePendingErrorNote: () => {},
-      startTurnTyping: () => async () => {},
-      isPrivateMemoryBarred: () => false,
-      delivery: new DeliveryPipeline({ queuePendingErrorNote: () => {} }),
-      reportSuppressedError: (sessionKey, t, detail) => { reports.push({ sessionKey, target: t, detail }); },
-    });
-    const spec: TurnSpec = {
-      key: "imessage:g",
-      source: "user",
-      prompt: "hi",
-      delivery: { kind: "reply", channel, chatId: "g" },
-      silentMatcher: isSilentReply,
-      transcript: "always",
-      errors: {
-        visibleError: "reply",
-        response: "deliver",
-        thrown: "ignore",
-        thrownLogMessage: "Error handling message",
-        ownerNotice: target,
-        ...errors,
-      },
-    };
-    return { done: runner.runTurn(spec), reports, channel };
-  }
-
-  it("thrown: ignore → reported, nothing sent to the chat", async () => {
-    const h = run(() => Promise.reject(new SdkResultError(SAFEGUARD, "success")), {});
-    expect(await h.done).toBe(false);
-    expect(h.reports).toEqual([{ sessionKey: "imessage:g", target, detail: SAFEGUARD }]);
-    expect(h.channel.sent).toEqual([]);
-  });
-
-  it("thrown: note-only and response: note-only → reported", async () => {
-    const thrown = run(() => Promise.reject(new Error("boom")), { thrown: "note-only" });
-    await thrown.done;
-    expect(thrown.reports.map((r) => r.detail)).toEqual(["boom"]);
-
-    const response = run(() => Promise.resolve("API Error: 529 overloaded"), { response: "note-only", thrown: "note-only" });
-    await response.done;
-    expect(response.reports.map((r) => r.detail)).toEqual(["API Error: 529 overloaded"]);
-    expect(response.channel.sent).toEqual([]);
-  });
-
-  it("an interrupted turn (/rewind) is not an error", async () => {
-    const h = run(() => Promise.reject(new TurnInterruptedError()), {});
-    await h.done;
-    expect(h.reports).toEqual([]);
-  });
-
-  it("silent replies, delivered errors, and policies without a notice target report nothing", async () => {
-    const silent = run(() => Promise.resolve("NO_REPLY"), {});
-    await silent.done;
-    expect(silent.reports).toEqual([]);
-
-    const delivered = run(() => Promise.reject(new Error("boom")), { thrown: "deliver" });
-    await delivered.done;
-    expect(delivered.reports).toEqual([]);
-    expect(delivered.channel.sent).toHaveLength(1);
-
-    const untargeted = run(() => Promise.reject(new Error("boom")), { ownerNotice: undefined });
-    await untargeted.done;
-    expect(untargeted.reports).toEqual([]);
   });
 });

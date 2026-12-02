@@ -2,7 +2,8 @@ import { vi } from "vitest";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { openTomoDb } from "../../src/db/index.js";
-import { legacyCronJobsPath } from "../../src/cron/store.js";
+import { legacyCronJobsPath, type CronStore } from "../../src/cron/store.js";
+import type { CronJob } from "../../src/cron/types.js";
 import type { Agent } from "../../src/agent.js";
 import type { CronScheduler } from "../../src/cron/scheduler.js";
 import { parseTomoEvent } from "../../src/tomo-event.js";
@@ -32,6 +33,29 @@ export function editJobs(dbPath: string, fn: (jobs: RawJob[]) => void): void {
   } finally {
     db.close();
   }
+}
+
+/** What `CronStore.add` takes. */
+export type NewJob = Parameters<CronStore["add"]>[0];
+
+/**
+ * Add a recurring job through the store: every minute (or `everyMs`), to
+ * `dm:alice`, named and saying "tick". `over` replaces any of those fields.
+ */
+export function addEvery(store: CronStore, over: Partial<NewJob> & { everyMs?: number } = {}): CronJob {
+  const { everyMs = 60_000, ...rest } = over;
+  return store.add({ name: "tick", schedule: { kind: "every", everyMs }, message: "tick", sessionKey: "dm:alice", ...rest });
+}
+
+/**
+ * Add a one-shot `at` job due `msFromNow` from now (negative: already past),
+ * to `dm:alice`. `over` replaces any field.
+ */
+export function addAt(store: CronStore, msFromNow: number, over: Partial<NewJob> = {}): CronJob {
+  return store.add({
+    name: "one-shot", schedule: { kind: "at", at: new Date(Date.now() + msFromNow).toISOString() },
+    message: "remind me", sessionKey: "dm:alice", ...over,
+  });
 }
 
 /** Make the named jobs (every job when no name is given) due a second ago. */

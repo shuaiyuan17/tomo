@@ -1,18 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { join } from "node:path";
-import { configLoader } from "./helpers/config-loader.js";
+import { homedir } from "node:os";
+import { join, relative } from "node:path";
+import { configLoader, type ConfigModule } from "./helpers/config-loader.js";
 
 // Every load gets a scratch HOME and a cleared ambient env (see the helper),
 // so these tests never read the developer's real ~/.tomo/config.json.
 const { load, home: currentHome } = configLoader("tomo-config-");
-
-async function loadContinuityIntervalMs(value: string): Promise<number> {
-  return (await load(undefined, { TOMO_CONTINUITY_INTERVAL_MINUTES: value })).config.continuityIntervalMs;
-}
-
-async function loadLiveSessionTimeoutMs(value: string): Promise<number> {
-  return (await load(undefined, { TOMO_LIVE_SESSION_TIMEOUT_MS: value })).config.liveSessionTimeoutMs;
-}
 
 async function loadWorkspacePaths(workspaceDir: string): Promise<{
   workspaceDir: string;
@@ -41,25 +34,14 @@ describe("config", () => {
     expect(() => assertConfigValid()).toThrow(/HISTORY_LIMIT/);
   });
 
-  it("parses valid numeric env vars", async () => {
-    const { config } = await load(undefined, { HISTORY_LIMIT: "5" });
-    expect(config.historyLimit).toBe(5);
-  });
-
-  it("clamps continuity intervals to at least one minute", async () => {
-    await expect(loadContinuityIntervalMs("0.001")).resolves.toBe(60_000);
-  });
-
-  it("parses fractional continuity intervals above the minimum", async () => {
-    await expect(loadContinuityIntervalMs("2.5")).resolves.toBe(150_000);
-  });
-
-  it("parses live session timeout from the environment", async () => {
-    await expect(loadLiveSessionTimeoutMs("2500")).resolves.toBe(2500);
-  });
-
-  it("falls back to the default live session timeout for invalid values", async () => {
-    await expect(loadLiveSessionTimeoutMs("0")).resolves.toBe(10 * 60 * 1000);
+  it.each<[title: string, name: string, value: string, read: (c: ConfigModule["config"]) => number, expected: number]>([
+    ["parses a valid numeric env var", "HISTORY_LIMIT", "5", (c) => c.historyLimit, 5],
+    ["clamps continuity intervals to at least one minute", "TOMO_CONTINUITY_INTERVAL_MINUTES", "0.001", (c) => c.continuityIntervalMs, 60_000],
+    ["parses fractional continuity intervals above the minimum", "TOMO_CONTINUITY_INTERVAL_MINUTES", "2.5", (c) => c.continuityIntervalMs, 150_000],
+    ["parses live session timeout from the environment", "TOMO_LIVE_SESSION_TIMEOUT_MS", "2500", (c) => c.liveSessionTimeoutMs, 2500],
+    ["falls back to the default live session timeout for invalid values", "TOMO_LIVE_SESSION_TIMEOUT_MS", "0", (c) => c.liveSessionTimeoutMs, 10 * 60 * 1000],
+  ])("%s", async (_title, name, value, read, expected) => {
+    expect(read((await load(undefined, { [name]: value })).config)).toBe(expected);
   });
 
   it("derives SDK session storage from TOMO_WORKSPACE", async () => {
@@ -136,14 +118,13 @@ describe("config file validation", () => {
 
   // saveInboundFiles gates the path-only any-MIME store. It is a NEW key, so
   // it must not quietly re-enable storage for an install that already said no.
-  it("defaults saveInboundFiles to saveInboundImages when unspecified", async () => {
-    const on = await load({});
-    expect(on.config.saveInboundImages).toBe(true);
-    expect(on.config.saveInboundFiles).toBe(true);
-
-    const off = await load({ saveInboundImages: false });
-    expect(off.config.saveInboundImages).toBe(false);
-    expect(off.config.saveInboundFiles).toBe(false);
+  it.each([
+    ["defaults saveInboundFiles to saveInboundImages (on) when unspecified", {}, [true, true]],
+    ["defaults saveInboundFiles to saveInboundImages (off) when unspecified", { saveInboundImages: false }, [false, false]],
+    ["lets saveInboundFiles be set independently of saveInboundImages", { saveInboundImages: false, saveInboundFiles: true }, [false, true]],
+  ])("%s", async (_title, file, expected) => {
+    const { config } = await load(file);
+    expect([config.saveInboundImages, config.saveInboundFiles]).toEqual(expected);
   });
 
   it("notifies the owner of suppressed errors by default, and can be turned off", async () => {
@@ -154,15 +135,6 @@ describe("config file validation", () => {
     const off = await load({ notifyOwnerOnSuppressedErrors: false });
     expect(off.config.notifyOwnerOnSuppressedErrors).toBe(false);
     expect(off.configIssues).toEqual([]);
-  });
-
-  it("lets saveInboundFiles be set independently of saveInboundImages", async () => {
-    const { config } = await load({
-      saveInboundImages: false,
-      saveInboundFiles: true,
-    });
-    expect(config.saveInboundImages).toBe(false);
-    expect(config.saveInboundFiles).toBe(true);
   });
 
   // maxTurns / subsessions.maxTurns / TOMO_MAX_TURNS no longer cap anything.
@@ -258,77 +230,37 @@ describe("config file validation", () => {
     expect(() => assertConfigValid()).toThrow(/Invalid Tomo configuration/);
   });
 
-  it("derives the lcm reset threshold when only nudgeAtPct is customized", async () => {
+  // [title, lcm block, expected subset of config.lcm, expected issue (null: none at all)]
+  it.each<[title: string, lcm: Record<string, unknown> | undefined, expected: Record<string, unknown>, issue: string | null]>([
+    // groupCompactStyle is read by sdk-options' usesLcmCompact; this is the
+    // one check of the schema's default (sdk-options.test.ts mocks config).
+    ["stock thresholds: spawn gate 80, forced compaction 95 with sonnet, groups compacted by LCM", undefined,
+      { nudgeAtPct: 70, nudgeResetPct: 60, blockSpawnAtPct: 80, forceCompactAtPct: 95, forceCompactModel: "sonnet", groupCompactStyle: "lcm" }, null],
     // nudgeAtPct below the stock reset (60): reset derives to nudgeAtPct - 10.
-    const low = await load({ lcm: { nudgeAtPct: 50 } });
-    expect(low.configIssues).toEqual([]);
-    expect(low.config.lcm).toMatchObject({ nudgeAtPct: 50, nudgeResetPct: 40 });
-
+    ["derives the reset threshold below the stock one", { nudgeAtPct: 50 }, { nudgeAtPct: 50, nudgeResetPct: 40 }, null],
     // nudgeAtPct above the stock reset: the stock reset still applies.
-    const high = await load({ lcm: { nudgeAtPct: 85 } });
-    expect(high.configIssues).toEqual([]);
-    expect(high.config.lcm).toMatchObject({ nudgeAtPct: 85, nudgeResetPct: 60 });
-  });
-
-  it("lcm.blockSpawnAtPct: defaults to 80, follows a higher nudgeAtPct, 0/100 turn it off", async () => {
-    const stock = await load({});
-    expect(stock.configIssues).toEqual([]);
-    expect(stock.config.lcm.blockSpawnAtPct).toBe(80);
-
-    const high = await load({ lcm: { nudgeAtPct: 85 } });
-    expect(high.configIssues).toEqual([]);
-    expect(high.config.lcm.blockSpawnAtPct).toBe(85);
-
-    for (const off of [0, 100]) {
-      const r = await load({ lcm: { nudgeAtPct: 70, blockSpawnAtPct: off } });
-      expect(r.configIssues).toEqual([]);
-      expect(r.config.lcm.blockSpawnAtPct).toBe(off);
-    }
-
-    const ok = await load({ lcm: { nudgeAtPct: 70, blockSpawnAtPct: 70 } });
-    expect(ok.configIssues).toEqual([]);
-    expect(ok.config.lcm.blockSpawnAtPct).toBe(70);
-  });
-
-  it("rejects lcm.blockSpawnAtPct below nudgeAtPct, or out of range", async () => {
-    const below = await load({ lcm: { nudgeAtPct: 70, blockSpawnAtPct: 60 } });
-    expect(below.configIssues.join("\n")).toContain("blockSpawnAtPct must be at least nudgeAtPct");
-    expect(below.config.lcm.blockSpawnAtPct).toBe(80);
-
-    const over = await load({ lcm: { blockSpawnAtPct: 120 } });
-    expect(over.configIssues.join("\n")).toContain("blockSpawnAtPct");
-  });
-
-  it("lcm.forceCompactAtPct: defaults to 95 (model sonnet), never below the spawn gate, 0/100 turn it off", async () => {
-    const stock = await load({});
-    expect(stock.configIssues).toEqual([]);
-    expect(stock.config.lcm).toMatchObject({ forceCompactAtPct: 95, forceCompactModel: "sonnet" });
-
-    const high = await load({ lcm: { nudgeAtPct: 96 } });
-    expect(high.configIssues).toEqual([]);
-    expect(high.config.lcm.forceCompactAtPct).toBe(96);
-
-    for (const off of [0, 100]) {
-      const r = await load({ lcm: { forceCompactAtPct: off } });
-      expect(r.configIssues).toEqual([]);
-      expect(r.config.lcm.forceCompactAtPct).toBe(off);
-    }
-
-    const below = await load({ lcm: { blockSpawnAtPct: 85, forceCompactAtPct: 80 } });
-    expect(below.configIssues.join("\n")).toContain("forceCompactAtPct must be at least blockSpawnAtPct");
-
-    const model = await load({ lcm: { forceCompactModel: "haiku", forceCompactAtPct: 90 } });
-    expect(model.configIssues).toEqual([]);
-    expect(model.config.lcm).toMatchObject({ forceCompactAtPct: 90, forceCompactModel: "haiku" });
-  });
-
-  it("rejects an explicitly conflicting lcm reset threshold", async () => {
-    const { config, configIssues } = await load({
-      lcm: { nudgeAtPct: 50, nudgeResetPct: 60 },
-    });
-
-    expect(config.lcm).toMatchObject({ nudgeAtPct: 70, nudgeResetPct: 60 });
-    expect(configIssues.join("\n")).toContain("nudgeResetPct must be below nudgeAtPct");
+    ["keeps the stock reset above it; the spawn gate follows a higher nudgeAtPct", { nudgeAtPct: 85 },
+      { nudgeAtPct: 85, nudgeResetPct: 60, blockSpawnAtPct: 85 }, null],
+    ["blockSpawnAtPct 0 turns the spawn gate off", { nudgeAtPct: 70, blockSpawnAtPct: 0 }, { blockSpawnAtPct: 0 }, null],
+    ["blockSpawnAtPct 100 turns the spawn gate off", { nudgeAtPct: 70, blockSpawnAtPct: 100 }, { blockSpawnAtPct: 100 }, null],
+    ["blockSpawnAtPct may equal nudgeAtPct", { nudgeAtPct: 70, blockSpawnAtPct: 70 }, { blockSpawnAtPct: 70 }, null],
+    ["rejects blockSpawnAtPct below nudgeAtPct", { nudgeAtPct: 70, blockSpawnAtPct: 60 }, { blockSpawnAtPct: 80 },
+      "blockSpawnAtPct must be at least nudgeAtPct"],
+    ["rejects blockSpawnAtPct out of range", { blockSpawnAtPct: 120 }, {}, "blockSpawnAtPct"],
+    ["forceCompactAtPct is never below the spawn gate", { nudgeAtPct: 96 }, { forceCompactAtPct: 96 }, null],
+    ["forceCompactAtPct 0 turns forced compaction off", { forceCompactAtPct: 0 }, { forceCompactAtPct: 0 }, null],
+    ["forceCompactAtPct 100 turns forced compaction off", { forceCompactAtPct: 100 }, { forceCompactAtPct: 100 }, null],
+    ["rejects forceCompactAtPct below blockSpawnAtPct", { blockSpawnAtPct: 85, forceCompactAtPct: 80 }, {},
+      "forceCompactAtPct must be at least blockSpawnAtPct"],
+    ["takes another forced-compaction model", { forceCompactModel: "haiku", forceCompactAtPct: 90 },
+      { forceCompactAtPct: 90, forceCompactModel: "haiku" }, null],
+    ["rejects an explicitly conflicting reset threshold", { nudgeAtPct: 50, nudgeResetPct: 60 },
+      { nudgeAtPct: 70, nudgeResetPct: 60 }, "nudgeResetPct must be below nudgeAtPct"],
+  ])("lcm: %s", async (_title, lcm, expected, issue) => {
+    const { config, configIssues } = await load(lcm === undefined ? {} : { lcm });
+    expect(config.lcm).toMatchObject(expected);
+    if (issue === null) expect(configIssues).toEqual([]);
+    else expect(configIssues.join("\n")).toContain(issue);
   });
 
   it("drops only the invalid identity entries and reports each one", async () => {
@@ -529,5 +461,338 @@ describe("groupSandbox", () => {
     const { effectiveGroupSandbox } = await import("../src/agent/group-fs-policy.js");
     expect(effectiveGroupSandbox(config.groupSandbox, config.groupShellAllowlist).groups["group:test-1"])
       .toEqual({ extraRead: [], extraWrite: [], unsandboxed: true });
+  });
+});
+
+// One `describe` per config section that has its own parser and defaults.
+
+describe("effort", () => {
+  it("is unset by default, leaving the level to the SDK", async () => {
+    const { config, configIssues } = await load({});
+    expect(config.effort).toBeNull();
+    expect(config.sessionEffortOverrides).toEqual({});
+    expect(configIssues.join("\n")).not.toContain("effort");
+  });
+
+  it.each(["low", "medium", "high", "xhigh", "max"])("accepts the SDK level %s", async (level) => {
+    const { config, configIssues } = await load({ effort: level });
+    expect(config.effort).toBe(level);
+    expect(configIssues.join("\n")).not.toContain("effort");
+  });
+
+  it("reports an invalid level instead of dropping it silently", async () => {
+    const { config, configIssues } = await load({ effort: "ultra" });
+    expect(config.effort).toBeNull();
+    expect(configIssues.join("\n")).toMatch(/^effort: /m);
+  });
+
+  it("reads per-session overrides and rejects a bad level in them", async () => {
+    const ok = await load({ sessionEffortOverrides: { "dm:owner": "low" } });
+    expect(ok.config.sessionEffortOverrides).toEqual({ "dm:owner": "low" });
+
+    const bad = await load({ sessionEffortOverrides: { "dm:owner": "turbo" } });
+    expect(bad.config.sessionEffortOverrides).toEqual({});
+    expect(bad.configIssues.join("\n")).toContain("sessionEffortOverrides");
+  });
+});
+
+describe("interruptedAgents", () => {
+  it("defaults to on, with auto-resume on", async () => {
+    const { config } = await load({});
+    expect([config.interruptedAgents, config.interruptedAgentsAutoResume]).toEqual([true, true]);
+  });
+
+  it("keeps the plain boolean form", async () => {
+    const { config, configIssues } = await load({ interruptedAgents: false });
+    expect([config.interruptedAgents, config.interruptedAgentsAutoResume]).toEqual([false, true]);
+    expect(configIssues).toEqual([]);
+  });
+
+  it("reads the object form", async () => {
+    const { config, configIssues } = await load({ interruptedAgents: { autoResume: false } });
+    expect([config.interruptedAgents, config.interruptedAgentsAutoResume]).toEqual([true, false]);
+    expect(configIssues).toEqual([]);
+    const off = await load({ interruptedAgents: { enabled: false } });
+    expect(off.config.interruptedAgents).toBe(false);
+  });
+
+  it("an env var overrides the file", async () => {
+    const { config } = await load({ interruptedAgents: { autoResume: true } }, { TOMO_INTERRUPTED_AGENTS_AUTO_RESUME: "false" });
+    expect(config.interruptedAgentsAutoResume).toBe(false);
+  });
+});
+
+/**
+ * The metrics block carries two privacy-relevant switches whose defaults are
+ * `true`. A whole-object fallback on one bad field silently re-enables them,
+ * so each field has to stand or fall on its own.
+ */
+describe("metrics", () => {
+  it("keeps the other metrics fields when one field is invalid", async () => {
+    const { config, configIssues } = await load({
+      metrics: { enabled: true, port: "not-a-port", activityLog: true, includeMessageText: false },
+    });
+
+    // The whole-object fallback used to reset these to DEFAULT_METRICS, which
+    // has includeMessageText: true — transcript text into activity.ndjson for
+    // a user who explicitly opted out.
+    expect(config.metrics.includeMessageText).toBe(false);
+    expect(config.metrics.enabled).toBe(true);
+    expect(config.metrics.activityLog).toBe(true);
+    // Only the bad field falls back, and it is still reported.
+    expect(config.metrics.port).toBe(9464);
+    expect(configIssues.join("\n")).toContain("metrics.port");
+  });
+
+  it("still reports a metrics block that is not an object and uses defaults", async () => {
+    const { config, configIssues } = await load({ metrics: "yes" });
+    expect(configIssues.join("\n")).toContain("metrics:");
+    expect(config.metrics).toEqual({
+      enabled: false, port: 9464, activityLog: true, includeMessageText: true,
+    });
+  });
+
+  it("parses a fully valid metrics block with no issues", async () => {
+    const { config, configIssues } = await load({
+      metrics: { enabled: true, port: 9999, activityLog: false, includeMessageText: false },
+    });
+    expect(configIssues).toEqual([]);
+    expect(config.metrics).toEqual({
+      enabled: true, port: 9999, activityLog: false, includeMessageText: false,
+    });
+  });
+});
+
+describe("subsessions", () => {
+  it("is on by default, with the design's defaults", async () => {
+    const { config, DEFAULT_SUBSESSIONS } = await load({});
+    expect(config.subsessions).toEqual(DEFAULT_SUBSESSIONS);
+    expect(config.subsessions.enabled).toBe(true);
+    expect(DEFAULT_SUBSESSIONS).toEqual({ enabled: true, maxRunning: 2, maxOpen: 5, maxContextTokens: 500_000, defaultModel: null, mirror: "turn", ownerMessages: "via-main", maxActiveHours: 24, quotaPauseAtPct: 85 });
+  });
+
+  it("takes a quota pause threshold, 0 < pct <= 100, a bad one falling back to 85", async () => {
+    expect((await load({ subsessions: { quotaPauseAtPct: 70 } })).config.subsessions.quotaPauseAtPct).toBe(70);
+    for (const bad of [0, 101, "high"]) {
+      const out = await load({ subsessions: { quotaPauseAtPct: bad } });
+      expect(out.config.subsessions.quotaPauseAtPct).toBe(85);
+      expect(out.configIssues.join("\n")).toContain("subsessions.quotaPauseAtPct");
+    }
+  });
+
+  it("sends a task's messages through the main session unless ownerMessages is direct", async () => {
+    expect((await load({ subsessions: { ownerMessages: "direct" } })).config.subsessions.ownerMessages).toBe("direct");
+    const bad = await load({ subsessions: { ownerMessages: "phone" } });
+    expect(bad.config.subsessions.ownerMessages).toBe("via-main");
+    expect(bad.configIssues.join("\n")).toContain("subsessions.ownerMessages");
+  });
+
+  it("can be turned off, and takes a wall-clock cap (0 = none)", async () => {
+    const { config, configIssues } = await load({ subsessions: { enabled: false, maxActiveHours: 0 } });
+    expect(config.subsessions).toMatchObject({ enabled: false, maxActiveHours: 0 });
+    expect(configIssues.join("\n")).not.toContain("subsessions");
+    const bad = await load({ subsessions: { maxActiveHours: -1 } });
+    expect(bad.config.subsessions.maxActiveHours).toBe(24);
+    expect(bad.configIssues.join("\n")).toContain("subsessions.maxActiveHours");
+  });
+
+  it("takes overrides and drops only a bad field", async () => {
+    const { config, configIssues } = await load({ subsessions: { enabled: true, maxRunning: 0, defaultModel: "sonnet" } });
+    expect(config.subsessions).toMatchObject({ enabled: true, maxRunning: 2, defaultModel: "sonnet" });
+    expect(configIssues.join("\n")).toContain("subsessions.maxRunning");
+  });
+
+  it("takes the Phase 2 keys and refuses a bad mirror mode", async () => {
+    // `todos` (sub-sessions once kept a todo each) is no longer a key: an old file that still has it loads without an issue.
+    const { config, configIssues } = await load({ subsessions: { mirror: "lots", maxActiveHours: 0, todos: false } });
+    expect(config.subsessions).toMatchObject({ mirror: "turn", maxActiveHours: 0 });
+    expect(config.subsessions).not.toHaveProperty("todos");
+    expect(configIssues.join("\n")).not.toContain("subsessions.todos");
+    expect(configIssues.join("\n")).toContain("subsessions.mirror");
+  });
+});
+
+describe("todos", () => {
+  it("defaults every limit", async () => {
+    const { config, DEFAULT_TODOS } = await load({});
+    expect(config.todos).toEqual(DEFAULT_TODOS);
+    expect(DEFAULT_TODOS).toEqual({
+      maxOpen: 30, maxSnoozes: 3, titleMaxChars: 120, nextMaxChars: 200,
+      reviewDaysSelf: 3, reviewDaysWaiting: 7, maxReviewDays: 90, dueMax: 3,
+    });
+  });
+
+  it("takes overrides and drops only a bad field", async () => {
+    const { config, configIssues } = await load({ todos: { maxOpen: 50, maxSnoozes: "lots", dueMax: 5 } });
+    expect(config.todos.maxOpen).toBe(50);
+    expect(config.todos.dueMax).toBe(5);
+    expect(config.todos.maxSnoozes).toBe(3);
+    expect(configIssues.join("\n")).toContain("todos.maxSnoozes");
+  });
+});
+
+describe("memory", () => {
+  it("enforces the store guard by default", async () => {
+    const { config, configIssues } = await load({});
+    expect(config.memory).toEqual({ storeGuard: "enforce", contentFileRoots: [] });
+    expect(configIssues.join("\n")).not.toContain("memory");
+  });
+
+  it("takes warn and off", async () => {
+    expect((await load({ memory: { storeGuard: "warn" } })).config.memory.storeGuard).toBe("warn");
+    expect((await load({ memory: { storeGuard: "off" } })).config.memory.storeGuard).toBe("off");
+  });
+
+  it("reports a bad value and keeps enforcing", async () => {
+    const { config, configIssues } = await load({ memory: { storeGuard: "loose" } });
+    expect(config.memory.storeGuard).toBe("enforce");
+    expect(configIssues.join("\n")).toContain("memory.storeGuard");
+  });
+
+  it("takes content file roots, absolute or under ~, and drops a bad list whole", async () => {
+    const { config, configIssues } = await load({ memory: { contentFileRoots: ["/Volumes/W/worktrees", "~/drafts"] } });
+    expect(config.memory.contentFileRoots).toEqual(["/Volumes/W/worktrees", join(homedir(), "drafts")]);
+    expect(configIssues.join("\n")).not.toContain("memory");
+    for (const bad of [["relative/dir"], ["/"], ["~"], ["/a/../b"], "/not/a/list"]) {
+      const r = await load({ memory: { contentFileRoots: bad } });
+      expect(r.config.memory.contentFileRoots, JSON.stringify(bad)).toEqual([]);
+      expect(r.configIssues.join("\n")).toContain("memory.contentFileRoots");
+    }
+  });
+});
+
+/**
+ * The credential broker asks for secrets over chat, so it is opt-in: a missing
+ * block, and a block the loader cannot read, must both leave it OFF.
+ */
+describe("credentialBroker", () => {
+  it("is off when the block is absent", async () => {
+    const { config, configIssues } = await load({});
+    expect(config.credentialBroker).toEqual({ enabled: false });
+    expect(configIssues.join("\n")).not.toContain("credentialBroker");
+  });
+
+  it("stays off, and says so, when the block is malformed", async () => {
+    const { config, configIssues } = await load({ credentialBroker: { enabled: "yes" } });
+    expect(config.credentialBroker).toEqual({ enabled: false });
+    expect(configIssues.join("\n")).toContain("credentialBroker");
+  });
+
+  it("turns on only for an explicit true", async () => {
+    const { config, configIssues } = await load({ credentialBroker: { enabled: true } });
+    expect(config.credentialBroker).toEqual({ enabled: true });
+    expect(configIssues).toEqual([]);
+  });
+});
+
+/**
+ * `FOO=` is how a shell, a launchd plist or a `.env` file blanks a variable
+ * out. It must not beat the config file: `process.env.FOO ?? file.foo` only
+ * falls through on undefined, so an empty string used to win and silently
+ * disable a configured setting.
+ *
+ * Every module under test derives its paths from $HOME, so each load gets a
+ * scratch HOME with the ambient env cleared (TOMO_WORKSPACE/SESSIONS_DIR and
+ * any blank variable included: these tests assert the ~/.tomo defaults and the
+ * exact ignored-override registry) — nothing here reads or writes the
+ * developer's real ~/.tomo.
+ *
+ * Rows: [title, config file, env, what to read, expected]; `read` gets the
+ * loaded module and its home.
+ */
+type EnvRow = [title: string, file: unknown, env: Record<string, string>, read: (m: ConfigModule, home: string) => unknown, expected: unknown];
+
+describe("empty-string env overrides", () => {
+  it.each<EnvRow>([
+    ["keeps the configured Telegram token when TELEGRAM_BOT_TOKEN is empty",
+      { channels: { telegram: { token: "file-token", allowlist: ["1"] } } }, { TELEGRAM_BOT_TOKEN: "" },
+      (m) => m.config.telegramToken, "file-token"],
+    ["still lets a non-empty TELEGRAM_BOT_TOKEN override the file",
+      { channels: { telegram: { token: "file-token", allowlist: ["1"] } } }, { TELEGRAM_BOT_TOKEN: "env-token" },
+      (m) => m.config.telegramToken, "env-token"],
+    // An empty base URL used to return null here: the daemon silently started
+    // against the wrong backend, with no configIssues entry to explain it.
+    ["keeps the configured LiteLLM gateway when TOMO_LITELLM_BASE_URL is empty",
+      { litellm: { baseUrl: "http://127.0.0.1:4000", apiKey: "sk-file" } }, { TOMO_LITELLM_BASE_URL: "", TOMO_LITELLM_API_KEY: "" },
+      (m) => m.config.litellm && { baseUrl: m.config.litellm.baseUrl, apiKey: m.config.litellm.apiKey },
+      { baseUrl: "http://127.0.0.1:4000", apiKey: "sk-file" }],
+    ["keeps the configured model when CLAUDE_MODEL is empty, with no config issue",
+      { model: "claude-sonnet-5" }, { CLAUDE_MODEL: "" },
+      (m) => [m.config.model, m.configIssues.join("\n").includes("model")], ["claude-sonnet-5", false]],
+    ["still lets a non-empty CLAUDE_MODEL override the file",
+      { model: "claude-sonnet-5" }, { CLAUDE_MODEL: "claude-opus-5" },
+      (m) => m.config.model, "claude-opus-5"],
+    ["keeps the configured city when TOMO_CITY is empty",
+      { city: "Brooklyn" }, { TOMO_CITY: "" }, (m) => m.config.city, "Brooklyn"],
+    ["keeps the configured locale when TOMO_LOCALE is empty",
+      { locale: "zh-Hans" }, { TOMO_LOCALE: "" }, (m) => m.config.locale, "zh-Hans"],
+    ["keeps the configured continuity script when TOMO_CONTINUITY_SCRIPT is empty",
+      { continuityScript: { path: "/tmp/continuity.sh" } }, { TOMO_CONTINUITY_SCRIPT: "" },
+      (m) => m.config.continuityScript?.path, "/tmp/continuity.sh"],
+    // `FOO=" "` reaches the process as a non-empty string, but there is no
+    // path in it — the old code trimmed it to "" and returned null, disabling
+    // a configured script.
+    ["treats a whitespace-only TOMO_CONTINUITY_SCRIPT as unset too",
+      { continuityScript: { path: "/tmp/continuity.sh" } }, { TOMO_CONTINUITY_SCRIPT: "   " },
+      (m) => m.config.continuityScript?.path, "/tmp/continuity.sh"],
+    // An empty mode used to fall through inferLiteLlmMode's "no explicit
+    // value" branch, which infers from the model — silently routing a
+    // chatgpt-subscription gateway as a generic anthropic-compatible proxy.
+    ["keeps the configured LiteLLM mode when TOMO_LITELLM_MODE is empty",
+      { model: "claude-sonnet-5", litellm: { baseUrl: "http://127.0.0.1:4000", mode: "chatgpt-subscription" } }, { TOMO_LITELLM_MODE: "" },
+      (m) => m.config.litellm?.mode, "chatgpt-subscription"],
+    // resolve("") is the CURRENT WORKING DIRECTORY: a blank TOMO_WORKSPACE
+    // used to make whatever directory the daemon was launched from the
+    // workspace, and sdkSessionsDir is derived from that path.
+    ["keeps the default workspace when TOMO_WORKSPACE is empty",
+      {}, { TOMO_WORKSPACE: "" }, (m, home) => relative(home, m.config.workspaceDir), ".tomo/workspace"],
+    ["keeps the default sessions dir when SESSIONS_DIR is empty",
+      {}, { SESSIONS_DIR: "" }, (m, home) => relative(home, m.config.sessionsDir), ".tomo/data/sessions"],
+  ])("%s", async (_title, file, env, read, expected) => {
+    const loaded = await load(file, env);
+    expect(read(loaded, currentHome())).toEqual(expected);
+  });
+
+  it.each<[title: string, file: unknown, env: Record<string, string>, ignored: string[]]>([
+    // The fallback is right, but it is invisible: no surface prints the
+    // effective model, so the daemon logs these once at startup.
+    ["records every blank override it ignored, for the startup log line",
+      { model: "claude-sonnet-5", city: "Brooklyn" }, { CLAUDE_MODEL: "", TOMO_CITY: "   " }, ["CLAUDE_MODEL", "TOMO_CITY"]],
+    ["records nothing when the overrides are absent or genuinely set",
+      { model: "claude-sonnet-5" }, { CLAUDE_MODEL: "claude-opus-5" }, []],
+    // runtime-paths.ts cannot import config.ts; it reports what it ignored on
+    // its result and config.ts folds that into the same registry.
+    ["records the blank path overrides too, so the startup notice names them",
+      {}, { TOMO_WORKSPACE: "", SESSIONS_DIR: "  " }, ["SESSIONS_DIR", "TOMO_WORKSPACE"]],
+  ])("%s", async (_title, file, env, ignored) => {
+    const { ignoredEnvOverrideNames } = await load(file, env);
+    expect([...ignoredEnvOverrideNames].sort()).toEqual(ignored);
+  });
+
+  it("leaves locale unset by default, so chat stays English", async () => {
+    const { config, configIssues } = await load({}, {});
+    expect(config.locale).toBeNull();
+    expect(configIssues.join("\n")).not.toContain("locale");
+  });
+
+  it("lets TOMO_LOCALE override the file, and reports a locale Tomo does not ship", async () => {
+    expect((await load({ locale: "en" }, { TOMO_LOCALE: "zh-Hans" })).config.locale).toBe("zh-Hans");
+    const bad = await load({ locale: "zh-CN" }, {});
+    expect(bad.config.locale).toBeNull();
+    expect(bad.configIssues.join("\n")).toContain("locale");
+  });
+
+  it("renders the startup notice naming every ignored variable, and nothing when there are none", async () => {
+    // `tomo start` prints this on BOTH paths — as a log line on a good boot,
+    // and after the error when a config assertion fails — so the wording is
+    // pinned here rather than in start.ts, which has no test harness.
+    const withBlanks = await load({ model: "claude-sonnet-5" }, { CLAUDE_MODEL: "", TOMO_CITY: "" });
+    const notice = withBlanks.ignoredEnvOverridesNotice();
+    expect(notice).toMatch(/^Ignoring blank environment overrides/);
+    expect(notice).toContain("CLAUDE_MODEL");
+    expect(notice).toContain("TOMO_CITY");
+
+    const clean = await load({ model: "claude-sonnet-5" }, { CLAUDE_MODEL: "claude-opus-5" });
+    expect(clean.ignoredEnvOverridesNotice()).toBeUndefined();
   });
 });

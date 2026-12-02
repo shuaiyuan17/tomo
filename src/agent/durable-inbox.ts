@@ -359,6 +359,11 @@ function isCompactionTemp(path: string, name: string): boolean {
   return name.startsWith(`${basename(path)}.`) && name.endsWith(".tmp");
 }
 
+/** Where a rollback export is written before it is published (see exportInboxToFile). */
+export function stagedExportPath(path: string): string {
+  return `${path}.export-staged`;
+}
+
 /** A free `<path>.migrated-<ts>[-n]`. */
 function asideName(path: string): string {
   const ts = fileTimestamp();
@@ -397,18 +402,32 @@ export function exportInboxToFile(db: TomoDb, out: string, opts: { mark?: boolea
     if (rec.status === "started") lines.push({ op: "start", id: rec.id, at: startedAt ?? rec.receivedAt });
     if (rec.status === "started" && selfRestart) lines.push({ op: "selfRestart", id: rec.id, at: startedAt ?? rec.receivedAt, ...selfRestart });
   }
-  // The file first, then the mark: a mark without its whole file would let
-  // some other file replace the table. A file without its mark (a crash in
-  // between) is merged forward like the first import, which loses nothing.
-  writeFileAtomicSync(out, lines.map((l) => `${JSON.stringify(l)}\n`).join(""), { fsync: true });
-  if (opts.mark) {
-    try {
-      setMeta(db, INBOX_EXPORTED_KEY, new Date().toISOString());
-    } catch (err) {
-      try { unlinkSync(out); } catch { /* left: merged forward at the next start */ }
-      throw err;
-    }
+  const body = lines.map((l) => `${JSON.stringify(l)}\n`).join("");
+  if (!opts.mark) {
+    writeFileAtomicSync(out, body, { fsync: true });
+    return live;
   }
+  // STAGED, MARKED, THEN PUBLISHED, so the file an older Tomo reads never
+  // exists without the mark: a crash before the mark leaves only the staged
+  // file (nobody reads it; the next start removes it); one after it leaves
+  // the mark without the file, which the next start of this version drops
+  // (the table is kept, see importLegacy).
+  const staged = stagedExportPath(out);
+  writeFileAtomicSync(staged, body, { fsync: true });
+  try {
+    setMeta(db, INBOX_EXPORTED_KEY, new Date().toISOString());
+  } catch (err) {
+    try { unlinkSync(staged); } catch { /* removed at the next start */ }
+    throw err;
+  }
+  try {
+    renameSync(staged, out);
+  } catch (err) {
+    try { deleteMeta(db, INBOX_EXPORTED_KEY); } catch { /* dropped at the next start: no file */ }
+    try { unlinkSync(staged); } catch { /* removed at the next start */ }
+    throw err;
+  }
+  fsyncDirQuietly(dirname(out));
   return live;
 }
 
@@ -769,8 +788,9 @@ export class DurableInbox {
     }
   }
 
-  /** A compaction of the old log that died before its rename left a temp file behind. */
+  /** A compaction of the old log, or a rollback export, that died before its rename left a file behind. */
   private removeStaleTemps(): void {
+    try { unlinkSync(stagedExportPath(this.legacyPath)); } catch { /* none */ }
     const dir = dirname(this.legacyPath);
     let names: string[];
     try { names = readdirSync(dir); } catch { return; }

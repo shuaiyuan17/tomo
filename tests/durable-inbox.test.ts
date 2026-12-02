@@ -520,6 +520,21 @@ describe("DurableInbox: the old inbox.jsonl", () => {
     expect(reopen({ now: () => t, dedupRetentionMs: 500 }).pending()).toEqual([]);
   });
 
+  it("an export that stopped before publishing its file leaves no mark behind for a file it did not write", async () => {
+    const inbox = reopen();
+    const w = acceptOk(inbox, "w");
+    // The rename that publishes the file fails, as a crash right before it would leave things.
+    mkdirSync(path);
+    expect(() => exportInboxToFile(sharedTomoDb(dbPath), path, { mark: true })).toThrow();
+    rmSync(path, { recursive: true });
+    expect(existsSync(`${path}.export-staged`)).toBe(false);
+    expect(metaValue(sharedTomoDb(dbPath), "legacy_inbox_exported")).toBeUndefined();
+    // An older Tomo that ran meanwhile wrote a log of its own: merged, never a replacement.
+    writeFileSync(path, recv("n", Date.now()));
+    expect(reopen().pending().map((r) => r.message.id).sort()).toEqual(["n", "w"]);
+    expect(reopen().has(w)).toBe(true);
+  });
+
   it("writes tombstones oldest consumed first (the order the old log caps by)", () => {
     let t = 100;
     const inbox = reopen({ now: () => t });

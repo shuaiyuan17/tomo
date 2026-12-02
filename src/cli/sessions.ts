@@ -1,6 +1,12 @@
 import { Command } from "commander";
 import { SessionStore } from "../sessions/store.js";
 import { config } from "../config.js";
+import {
+  archiveImageStripStatePath,
+  ARCHIVE_IMAGE_STRIP_DAYS_DEFAULT,
+  formatStripReport,
+  runArchiveImageStrip,
+} from "../sessions/archive-image-strip.js";
 
 export const sessionsCommand = new Command("sessions")
   .description("Manage chat sessions");
@@ -88,6 +94,36 @@ sessionsCommand
       }
       console.log(`Cleared ${entries.length} session(s) (linked sessions will be deleted in 30 days)`);
     }
+  });
+
+sessionsCommand
+  .command("strip-images")
+  .description("Blank the base64 image bytes in old compaction archives (_archive_<sdkSessionId>.jsonl). Text is untouched; linked sessions are skipped.")
+  .option("--dry-run", "Report what would be saved; change nothing")
+  .option("--days <n>", "Only archives not written for this many days (default: lcm.archiveImageStripDays, or 14)")
+  .option("--json", "Print the full report as JSON")
+  .action(async (opts: { dryRun?: boolean; days?: string; json?: boolean }) => {
+    const configured = config.lcm.archiveImageStripDays;
+    const days = opts.days !== undefined ? Number(opts.days)
+      : configured > 0 ? configured : ARCHIVE_IMAGE_STRIP_DAYS_DEFAULT;
+    if (!Number.isInteger(days) || days < 1) {
+      console.error("--days must be a positive integer");
+      process.exit(1);
+    }
+    const store = new SessionStore(config.sessionsDir, 0, config.sdkSessionsDir);
+    const report = await runArchiveImageStrip(store, {
+      sessionsDir: config.sessionsDir,
+      olderThanDays: days,
+      statePath: archiveImageStripStatePath(config.tomoHome),
+      dryRun: opts.dryRun === true,
+    });
+    if (opts.json) {
+      console.log(JSON.stringify(report, null, 2));
+    } else {
+      console.log(`Archives older than ${days} day(s): ${formatStripReport(report)}`);
+      for (const e of report.errors) console.error(`  ${e.file}: ${e.error}`);
+    }
+    if (report.errors.length > 0) process.exitCode = 1;
   });
 
 function formatAge(ms: number): string {

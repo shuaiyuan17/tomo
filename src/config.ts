@@ -80,6 +80,11 @@ export interface LcmConfig {
   forceCompactAtPct: number;
   /** Model for the forced compaction's summary call. Default "sonnet". */
   forceCompactModel: string;
+  /** Days after its last write at which a compaction archive
+   *  (`sessions/_archive_<sdkSessionId>.jsonl`) has its base64 image bytes
+   *  stripped by the daily sweep (`sessions/archive-image-strip.ts`). Text is
+   *  untouched. 0 turns the sweep off. Default 14. */
+  archiveImageStripDays: number;
 }
 
 export interface MetricsConfig {
@@ -657,6 +662,7 @@ const DEFAULT_LCM: LcmConfig = {
   blockSpawnAtPct: 80,
   forceCompactAtPct: 95,
   forceCompactModel: "sonnet",
+  archiveImageStripDays: 14,
 };
 
 /** An extra directory for a group: absolute or `~`-rooted, no `..` segment,
@@ -694,6 +700,7 @@ const lcmSchema = z.object({
   blockSpawnAtPct: z.coerce.number().min(0).max(100, "expected a percentage in [0, 100]").optional(),
   forceCompactAtPct: z.coerce.number().min(0).max(100, "expected a percentage in [0, 100]").optional(),
   forceCompactModel: z.string().min(1, "expected a model alias or id").default(DEFAULT_LCM.forceCompactModel),
+  archiveImageStripDays: z.coerce.number().int().min(0, "expected a non-negative integer (0 = off)").default(DEFAULT_LCM.archiveImageStripDays),
 }).transform((lcm, ctx) => {
   // An omitted reset derives from the (possibly custom) nudge threshold: the
   // stock 60 when that sits below it, else 10 points under the threshold.

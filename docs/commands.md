@@ -18,6 +18,7 @@ tomo logs              # View logs (pretty-printed)
 tomo logs -f           # Follow logs live
 tomo sessions list     # Show active sessions
 tomo sessions clear [key]  # Unlink one session (or all sessions)
+tomo sessions strip-images [--dry-run] [--days N]  # Blank image bytes in old compaction archives (daily in the daemon)
 tomo cron              # Manage scheduled tasks (add / list / edit / enable / disable / remove / run <id>)
 tomo todo due          # Print todos past their review date (max 3; prints nothing when none are due)
 tomo todo list         # Print every open todo

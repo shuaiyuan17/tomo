@@ -67,7 +67,8 @@ Security-related settings (`groupSandbox`, `credentialBroker`, `agentProfiles`) 
     "blockSpawnAtPct": 80,
     "forceCompactAtPct": 95,
     "forceCompactModel": "sonnet",
-    "groupCompactStyle": "lcm"
+    "groupCompactStyle": "lcm",
+    "archiveImageStripDays": 14
   },
   "todos": { "maxOpen": 30, "maxSnoozes": 3 },
   "memory": { "storeGuard": "enforce", "contentFileRoots": [] },
@@ -315,6 +316,8 @@ What a cloud task gets: the brief, the owner's quoted words, the `task_*` tools 
 Instead of lossy auto-compaction, long conversations are rolled up into hierarchical summary blocks (daily → weekly → monthly → yearly), so old context degrades gracefully rather than disappearing. Anything compacted out stays searchable with the `recall_conversation` tool.
 
 The `lcm` block controls the housekeeping nudges: at `nudgeAtPct` context usage (default 70%) Tomo is prompted to prune bulky tool results or run a rollup, re-arming once usage drops below `nudgeResetPct`; at `blockSpawnAtPct` (default 80, never below `nudgeAtPct`; `0` or `100` turns it off) a session may not start a new background subagent until it is compacted — a compact waits for running background tasks, so a stream of new ones would hold it off indefinitely. Running agents, `SendMessage` to them and foreground subagents are unaffected, and the block lifts as soon as usage is back under the threshold. At `forceCompactAtPct` (default 95, never below `blockSpawnAtPct`; `0` or `100` turns it off), or when a turn ends on "Prompt is too long", Tomo stops waiting for the session to clean up after itself and compacts it on its own: it stops the session's background work (recorded and resumed afterwards, as after a restart), prunes tool results, and if that is not enough summarizes the oldest days with a separate call to `forceCompactModel` (default `"sonnet"`) that sees only those days — archiving them with a one-line placeholder if the summary fails (still searchable). The session gets a note of what was done, and you get one message (for a group, only its name). `groupCompactStyle` chooses hierarchical rollups (`"lcm"`, default) or SDK auto-compact (`"sdk"`) for group chats. `tomo lcm` has the manual tools ([commands.md](commands.md#cli)).
+
+What compaction moves out of a session is appended to `data/sessions/_archive_<sdkSessionId>.jsonl`, which `recall_conversation` searches. Screenshots and photos make up a large share of those files, and recall only ever reads their text, so once a day Tomo blanks the base64 bytes of every image in archives not written for `archiveImageStripDays` days (default 14; `0` turns it off). The image block stays in place with `"data": ""` and `"tomo_stripped": true`; text is untouched, and archives of linked sessions (and of unlinked ones not yet expired) are never touched. The originals of images you sent are still in `memory/incoming-images/`. `tomo sessions strip-images --dry-run` shows what it would save.
 
 ## Logging and observability
 

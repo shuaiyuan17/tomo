@@ -110,6 +110,8 @@ import { OwnerNotices } from "./agent/owner-notices.js";
 import { oauthLabel, type McpOAuthLabel } from "./mcp/status-merge.js";
 import { McpAuthPrompts } from "./agent/mcp-auth-prompts.js";
 import { memoryHistoryDir, sweepMemoryHistory } from "./memory/history.js";
+import { archiveImageStripStatePath } from "./sessions/archive-image-strip.js";
+import { startArchiveImageStripSweep, type ArchiveImageStripSweep } from "./sessions/archive-image-strip-sweep.js";
 
 /** How often expired memory versions are swept (also once at start). */
 const MEMORY_HISTORY_SWEEP_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -278,6 +280,8 @@ export class Agent {
   /** Background sweep that refreshes OAuth tokens before they expire (start/stop). */
   private mcpTokenRefreshTimer: ReturnType<typeof setInterval> | undefined;
   private memoryHistoryTimer: ReturnType<typeof setInterval> | undefined;
+  /** Daily strip of image bytes from old compaction archives (`lcm.archiveImageStripDays`). */
+  private archiveImageStrip: ArchiveImageStripSweep | undefined;
   /** Re-logs the full migration status once, after the first keys have been
    *  touched (see `start`). Unref'd, and cleared by `stop`. */
   private migrationStatusTimer: ReturnType<typeof setTimeout> | undefined;
@@ -3727,6 +3731,12 @@ export class Agent {
     }
     this.startMcpTokenRefreshSweep();
     this.startMemoryHistorySweep();
+    this.archiveImageStrip = startArchiveImageStripSweep({
+      registry: this.sessions,
+      sessionsDir: config.sessionsDir,
+      statePath: archiveImageStripStatePath(config.tomoHome),
+      olderThanDays: config.lcm.archiveImageStripDays,
+    });
     log.info("Tomo is running");
 
     // WHAT THE TRANSCRIPT MIGRATION STILL OWES. `ambiguous`, `sidecars` and
@@ -3871,6 +3881,8 @@ export class Agent {
       clearInterval(this.memoryHistoryTimer);
       this.memoryHistoryTimer = undefined;
     }
+    this.archiveImageStrip?.stop();
+    this.archiveImageStrip = undefined;
     if (this.migrationStatusTimer) {
       clearTimeout(this.migrationStatusTimer);
       this.migrationStatusTimer = undefined;

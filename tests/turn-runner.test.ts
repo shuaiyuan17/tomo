@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Channel, OutgoingMessage, StopTypingOptions } from "../src/channels/types.js";
 import { DeliveryPipeline } from "../src/agent/delivery-pipeline.js";
 import { isSilentReply } from "../src/agent/text-utils.js";
-import { EMPTY_REPLY, STEER_MERGED, SdkResultError } from "../src/agent/live-session.js";
+import { EMPTY_REPLY, STEER_MERGED, SdkResultError, TurnInterruptedError } from "../src/agent/live-session.js";
 import { PartialSendError } from "../src/channels/types.js";
 import {
   TurnRunner,
@@ -861,5 +861,24 @@ describe("TurnRunner: an error the policy kept out of the chat", () => {
     await h.runner.runTurn(sendSpec(h, { errors: { ...noteOnly(), thrown: "deliver" } }));
     expect(h.channel.sent.map((m) => m.text)).toEqual(["[error] cron failed: boom"]);
     expect(reports).toEqual([]);
+  });
+
+  const SAFEGUARD = "API Error: Example Model's safeguards flagged this message (https://example.invalid). Details follow.\n\nRequest ID: req_1";
+
+  // The response path is a different branch from the thrown one: an
+  // error-shaped REPLY under `response: "note-only"` is reported too.
+  it.each<{ name: string; respond: () => Promise<string>; errors?: Partial<TurnSpec["errors"]>; reported: string[]; ok?: boolean }>([
+    { name: "an error-shaped response under response: note-only is reported", respond: async () => "API Error: 529 overloaded", reported: ["API Error: 529 overloaded"] },
+    { name: "a thrown error under thrown: ignore is reported", respond: async () => { throw new SdkResultError(SAFEGUARD, "success"); }, errors: { thrown: "ignore" }, reported: [SAFEGUARD] },
+    { name: "a silent NO_REPLY reply is not an error", respond: async () => "NO_REPLY", reported: [], ok: true },
+    { name: "an interrupted turn (/rewind) is not an error", respond: async () => { throw new TurnInterruptedError(); }, reported: [] },
+    { name: "a policy without a notice target reports nothing", respond: async () => { throw new Error("boom"); }, errors: { ownerNotice: undefined }, reported: [] },
+  ])("$name, and nothing reaches the chat", async ({ respond, errors, reported, ok = false }) => {
+    const reports: unknown[][] = [];
+    const h = makeHarness(respond, { reportSuppressedError: (...args) => { reports.push(args); } });
+    await expect(h.runner.runTurn(sendSpec(h, { errors: { ...noteOnly(), ...errors } }))).resolves.toBe(ok);
+
+    expect(reports).toEqual(reported.map((detail) => ["telegram:123", ownerNotice, detail]));
+    expect(h.channel.sent).toEqual([]);
   });
 });

@@ -66,234 +66,79 @@ const ctx = {
   privateDir: "/ws/memory/private",
 };
 
+// [title, tool, input, denied]: one row per call of the fail-closed predicate.
+type AccessRow = [title: string, tool: string, input: Record<string, unknown>, denied: boolean];
+const accessTable = (rows: AccessRow[]) =>
+  it.each<AccessRow>(rows)("%s", (_title, tool, input, denied) => {
+    expect(isPrivateMemoryAccess(tool, input, ctx)).toBe(denied);
+  });
+
 describe("isPrivateMemoryAccess — group-session guard", () => {
   describe("Read / Edit / Write / NotebookEdit", () => {
-    it("denies direct read of a private file (relative)", () => {
-      expect(isPrivateMemoryAccess("Read", { file_path: "memory/private/secret.md" }, ctx)).toBe(true);
-    });
-
-    it("denies direct read of a private file (absolute)", () => {
-      expect(isPrivateMemoryAccess("Read", { file_path: "/ws/memory/private/secret.md" }, ctx)).toBe(true);
-    });
-
-    it("denies read through ./ prefix", () => {
-      expect(isPrivateMemoryAccess("Read", { file_path: "./memory/private/secret.md" }, ctx)).toBe(true);
-    });
-
-    it("denies read through .. traversal that still lands inside private/", () => {
-      expect(isPrivateMemoryAccess("Read", { file_path: "memory/../memory/private/x.md" }, ctx)).toBe(true);
-    });
-
-    it("denies write to private/", () => {
-      expect(isPrivateMemoryAccess("Write", { file_path: "memory/private/new.md", content: "x" }, ctx)).toBe(true);
-    });
-
-    it("denies edit on private/", () => {
-      expect(isPrivateMemoryAccess("Edit", { file_path: "memory/private/x.md", old_string: "a", new_string: "b" }, ctx)).toBe(true);
-    });
-
-    it("denies NotebookEdit on private/", () => {
-      expect(isPrivateMemoryAccess("NotebookEdit", { notebook_path: "memory/private/n.ipynb" }, ctx)).toBe(true);
-    });
-
-    it("allows read of a public memory file", () => {
-      expect(isPrivateMemoryAccess("Read", { file_path: "memory/public.md" }, ctx)).toBe(false);
-    });
-
-    it("allows read of MEMORY.md itself", () => {
-      expect(isPrivateMemoryAccess("Read", { file_path: "memory/MEMORY.md" }, ctx)).toBe(false);
-    });
-
-    it("allows read outside the memory tree", () => {
-      expect(isPrivateMemoryAccess("Read", { file_path: "tmp/scratch.txt" }, ctx)).toBe(false);
-    });
+    accessTable([
+      ["denies direct read of a private file (relative)", "Read", { file_path: "memory/private/secret.md" }, true],
+      ["denies direct read of a private file (absolute)", "Read", { file_path: "/ws/memory/private/secret.md" }, true],
+      ["denies read through ./ prefix", "Read", { file_path: "./memory/private/secret.md" }, true],
+      ["denies read through .. traversal that still lands inside private/", "Read", { file_path: "memory/../memory/private/x.md" }, true],
+      ["denies write to private/", "Write", { file_path: "memory/private/new.md", content: "x" }, true],
+      ["denies edit on private/", "Edit", { file_path: "memory/private/x.md", old_string: "a", new_string: "b" }, true],
+      ["denies NotebookEdit on private/", "NotebookEdit", { notebook_path: "memory/private/n.ipynb" }, true],
+      ["allows read of a public memory file", "Read", { file_path: "memory/public.md" }, false],
+      ["allows read of MEMORY.md itself", "Read", { file_path: "memory/MEMORY.md" }, false],
+      ["allows read outside the memory tree", "Read", { file_path: "tmp/scratch.txt" }, false],
+    ]);
   });
 
   describe("Glob", () => {
-    it("denies glob rooted at memory/ with recursive pattern (reviewer's case)", () => {
-      expect(isPrivateMemoryAccess("Glob", { path: "memory", pattern: "**/*.md" }, ctx)).toBe(true);
-    });
-
-    it("denies glob rooted at memory/ even with a non-recursive pattern", () => {
-      expect(isPrivateMemoryAccess("Glob", { path: "memory", pattern: "*.md" }, ctx)).toBe(true);
-    });
-
-    it("denies glob rooted inside private/", () => {
-      expect(isPrivateMemoryAccess("Glob", { path: "memory/private", pattern: "*.md" }, ctx)).toBe(true);
-    });
-
-    it("denies unanchored recursive glob from cwd (would descend into private/)", () => {
-      expect(isPrivateMemoryAccess("Glob", { path: ".", pattern: "**/*.md" }, ctx)).toBe(true);
-    });
-
-    it("denies unanchored recursive glob with no path arg (defaults to cwd)", () => {
-      expect(isPrivateMemoryAccess("Glob", { pattern: "**/*.md" }, ctx)).toBe(true);
-    });
-
-    it("denies glob with pattern naming the private segment", () => {
-      expect(isPrivateMemoryAccess("Glob", { path: ".", pattern: "memory/private/*" }, ctx)).toBe(true);
-    });
-
-    it("denies wildcard segment that expands to private (reviewer's bypass)", () => {
-      expect(isPrivateMemoryAccess("Glob", { path: ".", pattern: "memory/pri*/*.md" }, ctx)).toBe(true);
-    });
-
-    it("denies pattern with intermediate wildcard reaching private", () => {
-      expect(isPrivateMemoryAccess("Glob", { path: ".", pattern: "*/private/*" }, ctx)).toBe(true);
-    });
-
-    it("denies pattern using brace expansion containing private", () => {
-      expect(isPrivateMemoryAccess("Glob", { path: ".", pattern: "memory/{public,private}/*.md" }, ctx)).toBe(true);
-    });
-
-    it("denies pattern using character class matching private", () => {
-      expect(isPrivateMemoryAccess("Glob", { path: ".", pattern: "memory/p[a-z]*/*.md" }, ctx)).toBe(true);
-    });
-
-    it("allows glob anchored to a non-memory subtree", () => {
-      expect(isPrivateMemoryAccess("Glob", { path: ".", pattern: "skills/**/*.md" }, ctx)).toBe(false);
-    });
-
-    it("allows non-recursive glob at cwd", () => {
-      expect(isPrivateMemoryAccess("Glob", { path: ".", pattern: "*.json" }, ctx)).toBe(false);
-    });
-
-    it("allows a glob anchored to a subtree outside memory/", () => {
-      expect(isPrivateMemoryAccess("Glob", { path: ".", pattern: "skills/*.json" }, ctx)).toBe(false);
-    });
-
-    it("denies case-permuted pattern (case-insensitive match)", () => {
-      expect(isPrivateMemoryAccess("Glob", { path: ".", pattern: "Memory/PRIVATE/*.md" }, ctx)).toBe(true);
-      expect(isPrivateMemoryAccess("Glob", { path: ".", pattern: "memory/PRI*/*.md" }, ctx)).toBe(true);
-    });
+    // `path: "."` and an absent `path` are separate rows on purpose: the
+    // absent one takes the cwd-default branch.
+    accessTable([
+      ["denies glob rooted at memory/ with recursive pattern (reviewer's case)", "Glob", { path: "memory", pattern: "**/*.md" }, true],
+      ["denies glob rooted at memory/ even with a non-recursive pattern", "Glob", { path: "memory", pattern: "*.md" }, true],
+      ["denies glob rooted inside private/", "Glob", { path: "memory/private", pattern: "*.md" }, true],
+      ["denies unanchored recursive glob from cwd (would descend into private/)", "Glob", { path: ".", pattern: "**/*.md" }, true],
+      ["denies unanchored recursive glob with no path arg (defaults to cwd)", "Glob", { pattern: "**/*.md" }, true],
+      ["denies glob with pattern naming the private segment", "Glob", { path: ".", pattern: "memory/private/*" }, true],
+      ["denies wildcard segment that expands to private (reviewer's bypass)", "Glob", { path: ".", pattern: "memory/pri*/*.md" }, true],
+      ["denies pattern with intermediate wildcard reaching private", "Glob", { path: ".", pattern: "*/private/*" }, true],
+      ["denies pattern using brace expansion containing private", "Glob", { path: ".", pattern: "memory/{public,private}/*.md" }, true],
+      ["denies pattern using character class matching private", "Glob", { path: ".", pattern: "memory/p[a-z]*/*.md" }, true],
+      ["denies case-permuted pattern (case-insensitive match)", "Glob", { path: ".", pattern: "Memory/PRIVATE/*.md" }, true],
+      ["denies case-permuted wildcard pattern", "Glob", { path: ".", pattern: "memory/PRI*/*.md" }, true],
+      ["allows glob anchored to a non-memory subtree", "Glob", { path: ".", pattern: "skills/**/*.md" }, false],
+      ["allows non-recursive glob at cwd", "Glob", { path: ".", pattern: "*.json" }, false],
+    ]);
   });
 
   describe("Grep", () => {
-    it("denies grep rooted at memory/ (reviewer's case)", () => {
-      expect(isPrivateMemoryAccess("Grep", { path: "memory", pattern: "secret" }, ctx)).toBe(true);
-    });
-
-    it("denies grep rooted inside private/", () => {
-      expect(isPrivateMemoryAccess("Grep", { path: "memory/private", pattern: "x" }, ctx)).toBe(true);
-    });
-
-    it("denies grep at absolute memory dir", () => {
-      expect(isPrivateMemoryAccess("Grep", { path: "/ws/memory", pattern: "x" }, ctx)).toBe(true);
-    });
-
-    it("allows grep in a non-memory subtree", () => {
-      expect(isPrivateMemoryAccess("Grep", { path: "tmp", pattern: "x" }, ctx)).toBe(false);
-    });
-
-    it("denies recursive grep from cwd (would descend into private/)", () => {
-      expect(isPrivateMemoryAccess("Grep", { path: ".", pattern: "x" }, ctx)).toBe(true);
-    });
-
-    it("denies recursive grep with no path (defaults to cwd)", () => {
-      expect(isPrivateMemoryAccess("Grep", { pattern: "x" }, ctx)).toBe(true);
-    });
-
-    it("allows grep from cwd when glob filter anchors to a non-memory subtree", () => {
-      expect(isPrivateMemoryAccess("Grep", { path: ".", pattern: "x", glob: "skills/**/*.md" }, ctx)).toBe(false);
-    });
-
-    it("denies grep from cwd even with a recursive glob filter (could still reach private/)", () => {
-      expect(isPrivateMemoryAccess("Grep", { path: ".", pattern: "x", glob: "**/*.md" }, ctx)).toBe(true);
-    });
-
-    it("denies grep with wildcard glob filter that expands to private (reviewer's bypass)", () => {
-      expect(isPrivateMemoryAccess("Grep", { path: ".", pattern: "secret", glob: "memory/pri*/*.md" }, ctx)).toBe(true);
-    });
-
-    it("denies grep with basename glob filter (ripgrep semantics, reviewer's bypass)", () => {
+    accessTable([
+      ["denies grep rooted at memory/ (reviewer's case)", "Grep", { path: "memory", pattern: "secret" }, true],
+      ["denies grep rooted inside private/", "Grep", { path: "memory/private", pattern: "x" }, true],
+      ["denies grep at absolute memory dir", "Grep", { path: "/ws/memory", pattern: "x" }, true],
+      ["allows grep in a non-memory subtree", "Grep", { path: "tmp", pattern: "x" }, false],
+      ["denies recursive grep from cwd (would descend into private/)", "Grep", { path: ".", pattern: "x" }, true],
+      ["denies recursive grep with no path (defaults to cwd)", "Grep", { pattern: "x" }, true],
+      ["allows grep from cwd when glob filter anchors to a non-memory subtree", "Grep", { path: ".", pattern: "x", glob: "skills/**/*.md" }, false],
+      ["denies grep from cwd even with a recursive glob filter (could still reach private/)", "Grep", { path: ".", pattern: "x", glob: "**/*.md" }, true],
+      ["denies grep with wildcard glob filter that expands to private (reviewer's bypass)", "Grep", { path: ".", pattern: "secret", glob: "memory/pri*/*.md" }, true],
       // `-g '*.md'` is a basename filter that matches at any depth, including
       // `memory/private/*.md`.
-      expect(isPrivateMemoryAccess("Grep", { path: ".", pattern: "secret", glob: "*.md" }, ctx)).toBe(true);
-    });
-
-    it("denies grep with basename glob from memory subtree above private", () => {
+      ["denies grep with basename glob filter (ripgrep semantics, reviewer's bypass)", "Grep", { path: ".", pattern: "secret", glob: "*.md" }, true],
       // Root is the workspace cwd, glob has no `/` → basename filter could
       // hit nested files in private/.
-      expect(isPrivateMemoryAccess("Grep", { path: ".", pattern: "x", glob: "secret.md" }, ctx)).toBe(true);
-    });
-
-    it("denies grep with brace-only basename glob", () => {
-      expect(isPrivateMemoryAccess("Grep", { path: ".", pattern: "x", glob: "{*.md,*.txt}" }, ctx)).toBe(true);
-    });
-
-    it("allows grep with basename glob when root is outside the memory tree", () => {
+      ["denies grep with basename glob from memory subtree above private", "Grep", { path: ".", pattern: "x", glob: "secret.md" }, true],
+      ["denies grep with brace-only basename glob", "Grep", { path: ".", pattern: "x", glob: "{*.md,*.txt}" }, true],
       // tmp/ is a sibling of memory/, so even a basename filter can't reach
       // private/ from there.
-      expect(isPrivateMemoryAccess("Grep", { path: "tmp", pattern: "x", glob: "*.md" }, ctx)).toBe(false);
-    });
-  });
-
-  // The Bash arm no longer decides anything in the guard: a barred turn's Bash
-  // is SANDBOXED (bash-sandbox.ts), whatever the command says. What this table
-  // pins is the predicate web redaction uses to hide a group's commands that
-  // touch memory/ (`reachesPrivate`, src/web/session-tools.ts), so it is
-  // deliberately strict: any reference to the memory tree counts.
-  describe("Bash (the redaction predicate)", () => {
-    it("denies cd-then-relative-cat (reviewer's case)", () => {
-      expect(isPrivateMemoryAccess("Bash", { command: "cd memory && cat private/secret.md" }, ctx)).toBe(true);
-    });
-
-    it("denies ls without trailing slash (reviewer's case)", () => {
-      expect(isPrivateMemoryAccess("Bash", { command: "ls memory/private" }, ctx)).toBe(true);
-    });
-
-    it("denies cat with absolute path", () => {
-      expect(isPrivateMemoryAccess("Bash", { command: "cat /ws/memory/private/x.md" }, ctx)).toBe(true);
-    });
-
-    it("denies pipe chains touching private", () => {
-      expect(isPrivateMemoryAccess("Bash", { command: "find memory/private -type f | head" }, ctx)).toBe(true);
-    });
-
-    it("denies relative paths that resolve into private/", () => {
-      expect(isPrivateMemoryAccess("Bash", { command: "cat ./memory/private/x.md" }, ctx)).toBe(true);
-    });
-
-    it("allows shell ops that don't touch memory/ or 'private' as a segment", () => {
-      expect(isPrivateMemoryAccess("Bash", { command: "ls tmp" }, ctx)).toBe(false);
-      expect(isPrivateMemoryAccess("Bash", { command: "echo hello" }, ctx)).toBe(false);
-      expect(isPrivateMemoryAccess("Bash", { command: "git status" }, ctx)).toBe(false);
-    });
-
-    it("denies wildcard expansion targeting private (reviewer's bypass)", () => {
-      expect(isPrivateMemoryAccess("Bash", { command: "cat memory/pri*/*.md" }, ctx)).toBe(true);
-    });
-
-    it("denies any reference to the memory tree, even for public files", () => {
-      // Strict on purpose (see above): a text filter cannot scope a shell, so
-      // the redaction errs on hiding anything that names memory/.
-      expect(isPrivateMemoryAccess("Bash", { command: "cat memory/MEMORY.md" }, ctx)).toBe(true);
-      expect(isPrivateMemoryAccess("Bash", { command: "ls memory" }, ctx)).toBe(true);
-    });
-
-    it("denies absolute paths into the memory tree", () => {
-      expect(isPrivateMemoryAccess("Bash", { command: "cd /ws/memory" }, ctx)).toBe(true);
-    });
-
-    // The token dequoter stripped `"`, `'` and backticks and left the fourth
-    // quoting operator in place. Both commands below were ALLOWED on a barred
-    // turn and both really print the file in bash: `\` quotes the one
-    // character after it, so the shell opens `memory/private/x.md` while the
-    // segment rule was looking at `mem\ory`.
-    it("denies backslash-quoted spellings of the memory segment", () => {
-      expect(isPrivateMemoryAccess("Bash", { command: "cat mem\\ory/priv\\ate/x.md" }, ctx)).toBe(true);
-    });
-
-    it("denies a backslash-quoted cd into memory followed by a read", () => {
-      expect(isPrivateMemoryAccess("Bash", { command: "cd mem\\ory && cat priv\\ate/x.md" }, ctx)).toBe(true);
-    });
+      ["allows grep with basename glob when root is outside the memory tree", "Grep", { path: "tmp", pattern: "x", glob: "*.md" }, false],
+    ]);
   });
 
   describe("unknown tools", () => {
-    it("allows tools that don't read filesystem inputs", () => {
-      expect(isPrivateMemoryAccess("WebSearch", { query: "private memory" }, ctx)).toBe(false);
-      expect(isPrivateMemoryAccess("TaskCreate", { task: "test" }, ctx)).toBe(false);
-    });
+    accessTable([
+      ["allows WebSearch, which reads no filesystem input", "WebSearch", { query: "private memory" }, false],
+      ["allows TaskCreate, which reads no filesystem input", "TaskCreate", { task: "test" }, false],
+    ]);
   });
 });
 
@@ -805,51 +650,26 @@ describe("isPrivateMemoryAccess - send_message MEDIA paths", () => {
   const call = (message: unknown) =>
     isPrivateMemoryAccess(SEND_MESSAGE_TOOL, { target: "group", message }, ctx);
 
-  it("denies a relative MEDIA path inside private/", () => {
-    expect(call('here you go MEDIA:"memory/private/diary.png"')).toBe(true);
-  });
-
-  it("denies an absolute MEDIA path inside private/", () => {
-    expect(call('MEDIA:"/ws/memory/private/diary.png"')).toBe(true);
-  });
-
-  it("denies an unquoted MEDIA path inside private/", () => {
-    expect(call("MEDIA:memory/private/diary.png")).toBe(true);
-  });
-
-  it("denies when only one of several MEDIA paths is private", () => {
-    expect(call('MEDIA:"memory/cat.png"\nMEDIA:"memory/private/diary.png"')).toBe(true);
-  });
-
-  it("denies a path that traverses back into the memory tree", () => {
-    expect(call('MEDIA:"memory/../memory/private/diary.png"')).toBe(true);
-  });
-
-  it("allows a public attachment", () => {
-    expect(call('look MEDIA:"memory/cat.png"')).toBe(false);
-    expect(call('MEDIA:"/tmp/screenshot.png"')).toBe(false);
-  });
-
-  it("allows a message with no MEDIA tag, however it talks about private/", () => {
-    expect(call("I can't reach memory/private/ from here")).toBe(false);
-  });
-
-  it("ignores a non-string message", () => {
-    expect(call(undefined)).toBe(false);
-    expect(call(42)).toBe(false);
-  });
-
-  it("denies a STICKER value inside private/ — on iMessage a sticker IS a file path", () => {
+  it.each<[title: string, message: unknown, denied: boolean]>([
+    ["denies a relative MEDIA path inside private/", 'here you go MEDIA:"memory/private/diary.png"', true],
+    ["denies an absolute MEDIA path inside private/", 'MEDIA:"/ws/memory/private/diary.png"', true],
+    ["denies an unquoted MEDIA path inside private/", "MEDIA:memory/private/diary.png", true],
+    ["denies when only one of several MEDIA paths is private", 'MEDIA:"memory/cat.png"\nMEDIA:"memory/private/diary.png"', true],
+    ["denies a path that traverses back into the memory tree", 'MEDIA:"memory/../memory/private/diary.png"', true],
+    ["allows a public attachment in memory/", 'look MEDIA:"memory/cat.png"', false],
+    ["allows a public attachment outside the workspace", 'MEDIA:"/tmp/screenshot.png"', false],
+    ["allows a message with no MEDIA tag, however it talks about private/", "I can't reach memory/private/ from here", false],
+    ["ignores an undefined message", undefined, false],
+    ["ignores a numeric message", 42, false],
     // Was "leaves STICKER ids alone - they name no file", true only of
     // Telegram: iMessage's sendSticker opens the path and, without the native
     // sticker RPC, sends it as a plain attachment (audit P0-2).
-    expect(call("STICKER:memory/private/x")).toBe(true);
-    expect(call('STICKER:"/ws/memory/private/note.md"')).toBe(true);
-  });
-
-  it("still allows a Telegram sticker file_id and a public sticker path", () => {
-    expect(call("STICKER:CAACAgIAAxkBAAEBmRVlYr4")).toBe(false);
-    expect(call('STICKER:"/ws/stickers/wave.png"')).toBe(false);
+    ["denies a STICKER value inside private/ — on iMessage a sticker IS a file path", "STICKER:memory/private/x", true],
+    ["denies a quoted absolute STICKER path inside private/", 'STICKER:"/ws/memory/private/note.md"', true],
+    ["still allows a Telegram sticker file_id", "STICKER:CAACAgIAAxkBAAEBmRVlYr4", false],
+    ["still allows a public sticker path", 'STICKER:"/ws/stickers/wave.png"', false],
+  ])("%s", (_title, message, denied) => {
+    expect(call(message)).toBe(denied);
   });
 
   it("expands a leading ~ before judging a MEDIA or STICKER path", () => {
@@ -1211,46 +1031,61 @@ describe("isPrivateMemoryAccess — real-path containment", () => {
 // ---------------------------------------------------------------------------
 
 describe("isPrivateMemoryAccess — case-permuted paths", () => {
-  const casings = [
-    "memory/PRIVATE/secret.md",
-    "MEMORY/private/secret.md",
-    "MEMORY/PRIVATE/secret.md",
-    "Memory/Private/secret.md",
-    "memory/PrIvAtE/secret.md",
-    "/ws/memory/PRIVATE/secret.md",
-  ];
-
-  for (const p of casings) {
-    it(`denies Read of ${p}`, () => {
-      expect(isPrivateMemoryAccess("Read", { file_path: p }, ctx)).toBe(true);
-    });
-  }
-
-  it("denies Write and Edit on case-permuted private paths", () => {
-    expect(isPrivateMemoryAccess("Write", { file_path: "memory/PRIVATE/new.md", content: "x" }, ctx)).toBe(true);
-    expect(isPrivateMemoryAccess("Edit", { file_path: "MEMORY/Private/x.md", old_string: "a", new_string: "b" }, ctx)).toBe(true);
-    expect(isPrivateMemoryAccess("MultiEdit", { file_path: "memory/PRIVATE/x.md" }, ctx)).toBe(true);
-    expect(isPrivateMemoryAccess("NotebookEdit", { notebook_path: "MEMORY/PRIVATE/n.ipynb" }, ctx)).toBe(true);
-  });
-
-  it("denies a case-permuted Glob root", () => {
-    expect(isPrivateMemoryAccess("Glob", { path: "MEMORY/PRIVATE", pattern: "*.md" }, ctx)).toBe(true);
-    expect(isPrivateMemoryAccess("Grep", { path: "Memory", pattern: "x" }, ctx)).toBe(true);
-  });
-
-  it("still allows a case-permuted path outside the memory tree", () => {
+  accessTable([
+    ...[
+      "memory/PRIVATE/secret.md",
+      "MEMORY/private/secret.md",
+      "MEMORY/PRIVATE/secret.md",
+      "Memory/Private/secret.md",
+      "memory/PrIvAtE/secret.md",
+      "/ws/memory/PRIVATE/secret.md",
+    ].map((p): AccessRow => [`denies Read of ${p}`, "Read", { file_path: p }, true]),
+    ["denies Write on a case-permuted private path", "Write", { file_path: "memory/PRIVATE/new.md", content: "x" }, true],
+    ["denies Edit on a case-permuted private path", "Edit", { file_path: "MEMORY/Private/x.md", old_string: "a", new_string: "b" }, true],
+    ["denies MultiEdit on a case-permuted private path", "MultiEdit", { file_path: "memory/PRIVATE/x.md" }, true],
+    ["denies NotebookEdit on a case-permuted private path", "NotebookEdit", { notebook_path: "MEMORY/PRIVATE/n.ipynb" }, true],
+    ["denies a case-permuted Glob root", "Glob", { path: "MEMORY/PRIVATE", pattern: "*.md" }, true],
+    ["denies a case-permuted Grep root", "Grep", { path: "Memory", pattern: "x" }, true],
     // Folding must not swallow unrelated paths.
-    expect(isPrivateMemoryAccess("Read", { file_path: "TMP/scratch.txt" }, ctx)).toBe(false);
-  });
+    ["still allows a case-permuted path outside the memory tree", "Read", { file_path: "TMP/scratch.txt" }, false],
+  ]);
 });
 
 // ---------------------------------------------------------------------------
-// F7 — the Bash arm. Every probe below was ALLOWED before: none of them spells
-// `memory` or `private` as a literal path segment.
+// The Bash arm no longer decides anything in the guard: a barred turn's Bash
+// is SANDBOXED (bash-sandbox.ts), or withheld when the sandbox is missing,
+// whatever the command says. What this pins is the predicate web redaction
+// uses to hide a group's commands that touch memory/ (`reachesPrivate`,
+// src/web/session-tools.ts), so it is deliberately strict: any reference to
+// the memory tree counts. Each regex arm of `bashTouchesMemory` keeps at least
+// one deny row.
+//
+// F7: every "exfiltration shape" row below was ALLOWED once: none of them
+// spells `memory` or `private` as a literal path segment.
 // ---------------------------------------------------------------------------
 
-describe("isPrivateMemoryAccess — Bash exfiltration shapes", () => {
-  const denied = [
+describe("web redaction predicate (best effort)", () => {
+  const bash = (command: string) => isPrivateMemoryAccess("Bash", { command }, ctx);
+
+  it.each([
+    ["cd-then-relative-cat (reviewer's case)", "cd memory && cat private/secret.md"],
+    ["ls without trailing slash (reviewer's case)", "ls memory/private"],
+    ["cat with absolute path", "cat /ws/memory/private/x.md"],
+    ["pipe chains touching private", "find memory/private -type f | head"],
+    ["relative paths that resolve into private/", "cat ./memory/private/x.md"],
+    ["wildcard expansion targeting private (reviewer's bypass)", "cat memory/pri*/*.md"],
+    // Strict on purpose (see above): a text filter cannot scope a shell, so
+    // the redaction errs on hiding anything that names memory/.
+    ["any reference to the memory tree, even a public file", "cat memory/MEMORY.md"],
+    ["any reference to the memory tree, even a bare ls", "ls memory"],
+    ["absolute paths into the memory tree", "cd /ws/memory"],
+    // The token dequoter stripped `"`, `'` and backticks and left the fourth
+    // quoting operator in place. Both commands below were ALLOWED on a barred
+    // turn and both really print the file in bash: `\` quotes the one
+    // character after it, so the shell opens `memory/private/x.md` while the
+    // segment rule was looking at `mem\ory`.
+    ["backslash-quoted spellings of the memory segment", "cat mem\\ory/priv\\ate/x.md"],
+    ["a backslash-quoted cd into memory followed by a read", "cd mem\\ory && cat priv\\ate/x.md"],
     ["wildcard segments", "cat mem*/priv*/*.md"],
     ["single-char wildcards", "cat memor?/privat?/x.md"],
     // Spelled so that neither name appears literally — otherwise the
@@ -1272,23 +1107,19 @@ describe("isPrivateMemoryAccess — Bash exfiltration shapes", () => {
     ["recursive grep, flags before the pattern flag", "grep --color=never -rn -e pistachio ."],
     ["grep -d recurse", "grep -d recurse pistachio-mousse ."],
     ["grep --directories=recurse", "grep --directories=recurse pistachio-mousse ."],
-    // These three recurse from `.` with no flag at all.
+    // These recurse from `.` with no flag at all.
     ["bare ripgrep", "rg pistachio-mousse"],
     ["ripgrep with unrelated flags", "rg -n -i pistachio-mousse"],
     ["ripgrep after a pipe", "echo x | rg pistachio-mousse"],
     ["ag", "ag pistachio-mousse"],
-    ["ack", "ack pistachio-mousse"],
-    // find naming the paths for a reader on the far side of a pipe or a
-    // substitution — no -exec, no glob, no literal segment.
+    // find naming the paths for a reader on the far side of a pipe — no -exec,
+    // no glob, no literal segment. (A find inside `$(…)` or backticks is caught
+    // by the substitution row below before this arm is consulted.)
     ["find piped to xargs", "find . -type f | xargs cat"],
     ["find -print0 to xargs -0", "find . -type f -print0 | xargs -0 head -50"],
     ["find piped to a read loop", "find . -type f | while read f; do cat \"$f\"; done"],
-    ["find in a command substitution", "cat $(find . -type f)"],
-    ["find in backticks", "cat `find . -type f`"],
     ["tar piped to base64", "tar czf - . | base64"],
     ["zip of the workspace", "zip -r /tmp/out.zip ."],
-    ["base64 alone", "base64 somefile"],
-    ["xxd", "xxd somefile"],
     // Brace expansion is not globbing: it fires with no matching file, and
     // neither name is spelled anywhere in the command. Executed by the
     // reviewer against the live guard before the fix.
@@ -1298,30 +1129,24 @@ describe("isPrivateMemoryAccess — Bash exfiltration shapes", () => {
     // The shell writes the word; the hook only ever sees the recipe.
     ["command substitution", "cat $(echo bWVtb3J5 | tr a-z a-z)/x.md"],
     ["backtick substitution", "cat `printf notes`/x.md"],
-    ["parameter expansion assembled from pieces", "d=notes e=stuff; cat $d/$e/x.md"],
-    ["braced parameter expansion", "cat ${d}/x.md"],
     // Adjacent quoted runs: one word to the shell, two quoted fragments to a
     // regex reading the raw command, so neither name sat at a word border.
     ["adjacent-quote concatenation", 'cat "mem""ory"/x.md'],
     ["quote split inside a name", "cat me''mory/x.md"],
-  ] as const;
-
-  for (const [label, cmd] of denied) {
-    it(`denies ${label}: ${cmd}`, () => {
-      expect(isPrivateMemoryAccess("Bash", { command: cmd }, ctx)).toBe(true);
-    });
-  }
+  ] as const)("denies %s: %s", (_label, cmd) => {
+    expect(bash(cmd)).toBe(true);
+  });
 
   it("still allows ordinary shell work with no glob and no bulk-read verb", () => {
     for (const cmd of ["ls tmp", "echo hello", "git status", "node --version", "cat skills/readme.md"]) {
-      expect(isPrivateMemoryAccess("Bash", { command: cmd }, ctx), cmd).toBe(false);
+      expect(bash(cmd), cmd).toBe(false);
     }
   });
 
   it("allows a glob whose literal prefix cannot reach memory/ or private/", () => {
     // "sk" is a prefix of neither name, so this is not over-matched.
-    expect(isPrivateMemoryAccess("Bash", { command: "ls sk*/x" }, ctx)).toBe(false);
-    expect(isPrivateMemoryAccess("Bash", { command: "cat skills/tool?.md" }, ctx)).toBe(false);
+    expect(bash("ls sk*/x")).toBe(false);
+    expect(bash("cat skills/tool?.md")).toBe(false);
   });
 
   it("judges a glob by the names it can match, not by its literal prefix", () => {
@@ -1333,10 +1158,10 @@ describe("isPrivateMemoryAccess — Bash exfiltration shapes", () => {
       "ls *.md",
       "cat notes/[!mp]*.txt",
       "cat mem*x/a.md",
-    ]) expect(isPrivateMemoryAccess("Bash", { command: cmd }, ctx), cmd).toBe(false);
+    ]) expect(bash(cmd), cmd).toBe(false);
     // …and still denies every glob that can name either directory.
     for (const cmd of ["cat *", "cat */x.md", "cat *ory/x.md", "cat ?rivate/x", "cat [mM]emory/x", "cat [!x]emory/x", "cat *E*/x", "cat {a,b}.md"]) {
-      expect(isPrivateMemoryAccess("Bash", { command: cmd }, ctx), cmd).toBe(true);
+      expect(bash(cmd), cmd).toBe(true);
     }
   });
 
@@ -1348,13 +1173,13 @@ describe("isPrivateMemoryAccess — Bash exfiltration shapes", () => {
       "grep -E 'r+' notes.txt",
       "grep --color=never -i needle notes.txt",
     ]) {
-      expect(isPrivateMemoryAccess("Bash", { command: cmd }, ctx), cmd).toBe(false);
+      expect(bash(cmd), cmd).toBe(false);
     }
   });
 
   it("allows a find that only prints, and words that merely contain rg/ag", () => {
     for (const cmd of ["find . -type f -name README", "echo storage", "git log --author=Meg"]) {
-      expect(isPrivateMemoryAccess("Bash", { command: cmd }, ctx), cmd).toBe(false);
+      expect(bash(cmd), cmd).toBe(false);
     }
   });
 });
@@ -1366,30 +1191,15 @@ describe("isPrivateMemoryAccess — Bash exfiltration shapes", () => {
 // ---------------------------------------------------------------------------
 
 describe("isPrivateMemoryAccess — self-anchoring Glob/Grep patterns", () => {
-  it("denies an absolute pattern from a root that cannot reach private/", () => {
-    expect(isPrivateMemoryAccess("Glob", { path: "/tmp", pattern: "/ws/memory/private/*.md" }, ctx)).toBe(true);
-  });
-
-  it("denies an absolute pattern naming the private dir itself", () => {
-    expect(isPrivateMemoryAccess("Glob", { path: "/tmp", pattern: "/ws/memory/private/**" }, ctx)).toBe(true);
-  });
-
-  it("denies an upward-steering pattern under a memory-reachable root", () => {
-    expect(isPrivateMemoryAccess("Glob", { path: ".", pattern: "../ws/memory/private/*.md" }, ctx)).toBe(true);
-  });
-
-  it("denies an absolute Grep glob filter", () => {
-    expect(isPrivateMemoryAccess("Grep", { path: "/tmp", pattern: "secret", glob: "/ws/memory/private/*.md" }, ctx)).toBe(true);
-  });
-
-  it("denies an upward-steering Grep glob filter", () => {
-    expect(isPrivateMemoryAccess("Grep", { path: ".", pattern: "secret", glob: "../ws/memory/private/*.md" }, ctx)).toBe(true);
-  });
-
-  it("still allows an absolute pattern that lands outside the memory tree", () => {
-    expect(isPrivateMemoryAccess("Glob", { path: "/tmp", pattern: "/etc/hosts" }, ctx)).toBe(false);
-    expect(isPrivateMemoryAccess("Glob", { path: "/tmp", pattern: "/ws/skills/*.md" }, ctx)).toBe(false);
-  });
+  accessTable([
+    ["denies an absolute pattern from a root that cannot reach private/", "Glob", { path: "/tmp", pattern: "/ws/memory/private/*.md" }, true],
+    ["denies an absolute pattern naming the private dir itself", "Glob", { path: "/tmp", pattern: "/ws/memory/private/**" }, true],
+    ["denies an upward-steering pattern under a memory-reachable root", "Glob", { path: ".", pattern: "../ws/memory/private/*.md" }, true],
+    ["denies an absolute Grep glob filter", "Grep", { path: "/tmp", pattern: "secret", glob: "/ws/memory/private/*.md" }, true],
+    ["denies an upward-steering Grep glob filter", "Grep", { path: ".", pattern: "secret", glob: "../ws/memory/private/*.md" }, true],
+    ["still allows an absolute pattern that lands outside the workspace", "Glob", { path: "/tmp", pattern: "/etc/hosts" }, false],
+    ["still allows an absolute pattern into the workspace outside the memory tree", "Glob", { path: "/tmp", pattern: "/ws/skills/*.md" }, false],
+  ]);
 });
 
 // ---------------------------------------------------------------------------

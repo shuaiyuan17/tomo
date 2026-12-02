@@ -235,7 +235,9 @@ describe("config file validation", () => {
     // groupCompactStyle is read by sdk-options' usesLcmCompact; this is the
     // one check of the schema's default (sdk-options.test.ts mocks config).
     ["stock thresholds: spawn gate 80, forced compaction 95 with sonnet, groups compacted by LCM", undefined,
-      { nudgeAtPct: 70, nudgeResetPct: 60, blockSpawnAtPct: 80, forceCompactAtPct: 95, forceCompactModel: "sonnet", groupCompactStyle: "lcm" }, null],
+      { nudgeAtPct: 70, nudgeResetPct: 60, blockSpawnAtPct: 80, forceCompactAtPct: 95, forceCompactModel: "sonnet", groupCompactStyle: "lcm", archiveImageStripDays: 14 }, null],
+    ["archiveImageStripDays 0 turns the archive image strip off", { archiveImageStripDays: 0 }, { archiveImageStripDays: 0 }, null],
+    ["rejects a negative archiveImageStripDays", { archiveImageStripDays: -1 }, {}, "archiveImageStripDays"],
     // nudgeAtPct below the stock reset (60): reset derives to nudgeAtPct - 10.
     ["derives the reset threshold below the stock one", { nudgeAtPct: 50 }, { nudgeAtPct: 50, nudgeResetPct: 40 }, null],
     // nudgeAtPct above the stock reset: the stock reset still applies.

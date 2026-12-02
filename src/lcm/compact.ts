@@ -7,6 +7,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { getSdkSessionPath } from "../sessions/index.js";
 import { writeFileAtomicSync, isEnoent } from "../fs-utils.js";
 import { log } from "../logger.js";
+import { withArchiveLockSync } from "../sessions/archive-lock.js";
 import { isRawJsonlLine, parseJsonl, reportRawJsonlLines, serializeJsonlRecord } from "../jsonl.js";
 import { errorMessage } from "../error-text.js";
 import { removedLoaderIds } from "./loader-ids.js";
@@ -891,5 +892,6 @@ function archiveEvents(
     log.info({ transcriptPath, skipped, archived: archiveLines.length }, "Archive skipped events already in the transcript");
   }
   if (archiveLines.length === 0) return;
-  appendFileSync(transcriptPath, archiveLines.join("\n") + "\n");
+  // Under the archive lock: the image strip swaps this file by rename.
+  withArchiveLockSync(transcriptPath, () => appendFileSync(transcriptPath, archiveLines.join("\n") + "\n"));
 }

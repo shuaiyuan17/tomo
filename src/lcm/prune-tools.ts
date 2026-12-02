@@ -11,6 +11,7 @@ import {
   type SdkEntry,
 } from "./compact.js";
 import { log } from "../logger.js";
+import { withArchiveLockSync } from "../sessions/archive-lock.js";
 import type { TranscriptEvent } from "../sessions/transcript-event.js";
 import { isRawJsonlLine, parseJsonl, reportRawJsonlLines, serializeJsonlRecord } from "../jsonl.js";
 import { errorMessage } from "../error-text.js";
@@ -296,6 +297,9 @@ function pruneToolsWithFd(req: PruneToolsRequest, path: string, sourceFd: number
 function archiveOriginals(archivePath: string, snapshotText: string, sessionId: string): void {
   const dir = dirname(archivePath);
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-  appendFileSync(archivePath, `# pre-prune snapshot of ${sessionId} at ${new Date().toISOString()}\n`);
-  appendFileSync(archivePath, snapshotText);
+  // Under the archive lock: the image strip swaps this file by rename.
+  withArchiveLockSync(archivePath, () => {
+    appendFileSync(archivePath, `# pre-prune snapshot of ${sessionId} at ${new Date().toISOString()}\n`);
+    appendFileSync(archivePath, snapshotText);
+  });
 }

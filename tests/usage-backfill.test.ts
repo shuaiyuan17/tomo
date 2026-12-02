@@ -201,14 +201,14 @@ describe("backfillUsage", () => {
 
   it("the CLI exits 1 with the reason while another backfill holds the lock", () => {
     startedLate();
-    // Another live process (the test runner's parent) holds it.
-    writeFileSync(join(usage, BACKFILL_LOCK_FILE), `${process.ppid}\n`);
+    // Another live process holds it (this one: alive, and the CLI checks only that).
+    writeFileSync(join(usage, BACKFILL_LOCK_FILE), `${process.pid}\n`);
     const exit = vi.spyOn(process, "exit").mockImplementation(((code?: number) => { throw new Error(`exit ${code}`); }) as never);
     const stderr = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       expect(() => usageCommand.parse(["backfill", "--logs-dir", logs, "--usage-dir", usage, "--timezone", LA], { from: "user" })).toThrow("exit 1");
       expect(exit).toHaveBeenCalledWith(1);
-      expect(stderr).toHaveBeenCalledWith(expect.stringContaining(`Another backfill is running (pid ${process.ppid})`));
+      expect(stderr).toHaveBeenCalledWith(expect.stringContaining(`Another backfill is running (pid ${process.pid})`));
       expect(existsSync(join(usage, BACKFILL_FILE))).toBe(false);
     } finally {
       exit.mockRestore(); stderr.mockRestore();

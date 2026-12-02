@@ -337,6 +337,8 @@ function race(): Racer {
  */
 async function raceSix(): Promise<Racer[]> {
   const racers = Array.from({ length: 6 }, () => race());
+  // Observed here so a racer killed after another failed does not add an unhandled rejection.
+  for (const r of racers) r.result.catch(() => {});
   try {
     await Promise.all(racers.map((r) => r.ready));
   } catch (err) {

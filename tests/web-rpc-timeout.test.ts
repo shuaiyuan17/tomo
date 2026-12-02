@@ -78,7 +78,7 @@ function bootstrap(daemon: Daemon): Promise<{ status: number; body: string }> {
 
 // Production deadlines scaled by 1/10: the 20 s RPC deadline is 2 s, and the
 // old hard-coded 5 s one (#731) would be 0.5 s. A 1.2 s stall stands for a
-// 12 s one, a 2.5 s stall for one past the deadline.
+// 12 s one, a 3.5 s stall for one well past the deadline.
 const SCALE = 0.1;
 
 describe("a daemon that stalls (production deadlines, scaled by 1/10)", () => {
@@ -108,7 +108,7 @@ describe("a daemon that stalls (production deadlines, scaled by 1/10)", () => {
 
   it("a message stuck past the deadline answers 503 daemon_timeout, still lands once the daemon catches up: its requestId finds it, a resend does not repeat it", async () => {
     const requestId = randomUUID();
-    daemon.stall("message", 2_500);
+    daemon.stall("message", 3_500);
     const sent = await daemon.child.post("/api/v1/messages", message(requestId));
     expect(sent.status).toBe(503);
     expect(JSON.parse(sent.body)).toEqual({ error: "daemon_timeout" });
@@ -125,6 +125,12 @@ describe("a daemon that stalls (production deadlines, scaled by 1/10)", () => {
     expect(daemon.handled.filter((id) => id === requestId)).toEqual([requestId]);
     expect(daemon.web.snapshot().requests.filter((r) => r.requestId === requestId)).toHaveLength(1);
   }, 20_000);
+  it("a bootstrap stuck past the deadline answers 503 daemon_timeout", async () => {
+    daemon.stall("snapshot", 3_500);
+    const response = await bootstrap(daemon);
+    expect(response.status).toBe(503);
+    expect(JSON.parse(response.body)).toEqual({ error: "daemon_timeout" });
+  }, 15_000);
 });
 
 describe("RPC deadlines within one HTTP request", () => {

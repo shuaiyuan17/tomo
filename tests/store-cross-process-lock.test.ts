@@ -348,6 +348,8 @@ function race(mode: "cron" | "sessions", path: string, index: number): Racer {
  */
 async function raceAll(mode: "cron" | "sessions", path: string): Promise<RacerLine[]> {
   const racers = Array.from({ length: RACERS }, (_, i) => race(mode, path, i));
+  // Observed here so a racer killed after another failed does not add an unhandled rejection.
+  for (const r of racers) r.result.catch(() => {});
   try {
     await Promise.all(racers.map((r) => r.ready));
     const goAt = Date.now() + 100;

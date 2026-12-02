@@ -10,7 +10,7 @@ import { MODEL_ALIASES } from "../../models.js";
 import { DbDamagedError } from "../../db/index.js";
 import { SubsessionStoreError, type SubsessionStore, type TransitionOptions, type TransitionOutcome } from "./store.js";
 import type { SubsessionEvent } from "./state-machine.js";
-import { LocalBackend, type TaskBackend } from "./backend.js";
+import { LocalBackend, UnavailableBackend, type TaskBackend } from "./backend.js";
 import {
   compactInstructions,
   formatContinueEvent,
@@ -54,6 +54,12 @@ export interface TaskTurnOutcome {
   answerUndelivered?: boolean;
   /** A failed turn: what it left of why (see ./failure.ts). */
   failure?: TurnFailure;
+  /**
+   * The turn stopped at the task's spend cap (a cloud-hosted task's session
+   * budget), in US cents: the task pauses for the owner, whose word alone
+   * raises the cap.
+   */
+  budget?: { spentCents: number; capCents: number };
 }
 
 /** Where a task's outward message landed: provider ids, for reply threading. */
@@ -184,7 +190,15 @@ export interface SubsessionServiceDeps {
    * queued; it runs only if such a note is still unread when it starts.
    */
   messageWake?(parentKey: string): void;
+  /**
+   * The backend for cloud-hosted tasks (records with `backend: "managed"`),
+   * or undefined while it is not set up (switch off, no key).
+   */
+  managedBackend?(): TaskBackend | undefined;
 }
+
+/** A cloud-hosted task's backend while none is set up. */
+const MANAGED_OFF = new UnavailableBackend("cloud tasks (managedAgents) are turned off or have no API key");
 
 export const STOP_TIMEOUT_MS = 30_000;
 export const FINISHED_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
@@ -579,9 +593,10 @@ export class SubsessionService {
     this.local = new LocalBackend(deps);
   }
 
-  /** The backend a task's turns run on. */
-  private backendFor(_record: Pick<SubsessionRecord, "id" | "sessionKey">): TaskBackend {
-    return this.local;
+  /** The backend a task's turns run on: the record says, set at spawn. */
+  private backendFor(record: Pick<SubsessionRecord, "id" | "sessionKey"> & { backend?: SubsessionRecord["backend"] }): TaskBackend {
+    if (record.backend !== "managed") return this.local;
+    return this.deps.managedBackend?.() ?? MANAGED_OFF;
   }
 
   private now(): number {
@@ -605,7 +620,7 @@ export class SubsessionService {
    * Display only: the status stays waiting(external), and slots, quota and
    * the caps read the status as before.
    */
-  backgroundRunning(record: Pick<SubsessionRecord, "id" | "status" | "waitingOn" | "sessionKey">): boolean {
+  backgroundRunning(record: Pick<SubsessionRecord, "id" | "status" | "waitingOn" | "sessionKey" | "backend">): boolean {
     if (record.status !== "waiting" || record.waitingOn !== "external") return false;
     try {
       return this.backendFor(record).hasBackgroundWork?.(record) === true;

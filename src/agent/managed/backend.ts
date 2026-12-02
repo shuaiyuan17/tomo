@@ -1,0 +1,572 @@
+/**
+ * A task whose turns run on Claude Managed Agents (beta): the agent loop and
+ * a fresh Linux sandbox in Anthropic's cloud. Tomo stays the client: it
+ * opens the session's event stream, and when the agent calls one of its
+ * task_* tools (declared as custom tools) it runs the same handler a local
+ * task would, here, and sends the result back. Nothing listens for inbound
+ * connections.
+ *
+ * One turn = from the user.message the service hands over to the session's
+ * next idle that is not waiting on us (`requires_action`). On every connect
+ * the stream is opened first and the history read after, de-duplicated by
+ * event id (the stream does not replay), so a dropped connection or a
+ * restart picks the session up where it is and never sends the same
+ * message or runs the same tool call twice:
+ * - a custom tool call with no result in the history is run (or, when this
+ *   process already ran it, its stored result is sent again);
+ * - one that was mid-run when the process died is answered as "may or may
+ *   not have taken effect", never run a second time;
+ * - a remote turn still running is drained before anything new is sent.
+ *
+ * The API key is read from the keychain per client and handed to the SDK
+ * client explicitly (see ./api.ts): never put in process.env.
+ */
+import { log } from "../../logger.js";
+import { MODEL_ALIASES, normalizeModelId } from "../../models.js";
+import { registerSecretValue } from "../../credentials/redactor.js";
+import type { BackendRecord, BackendTurn, TaskBackend } from "../subsessions/backend.js";
+import type { TaskTurnOutcome } from "../subsessions/service.js";
+import type { ManagedRemoteState, SubsessionRecord } from "../subsessions/types.js";
+import { createSdkManagedApi, isNotFound, type ManagedApi, type ManagedEvent, type ManagedStream } from "./api.js";
+import type { AgentSpec, ManagedProvisioner } from "./provision.js";
+import { runTaskTool, type TaskToolDefinition, type ToolResultText } from "./tools.js";
+
+export interface ManagedBackendConfig {
+  /** Keychain item (credential broker name) holding the Anthropic API key. */
+  credentialName: string;
+  /** Model for a task that names none. */
+  defaultModel: string;
+  /** Each owner go-ahead past a budget pause raises the cap by this much, in US cents. */
+  budgetStepCents: number;
+  /** API base URL (default https://api.anthropic.com). */
+  baseURL?: string;
+}
+
+export interface ManagedUsage {
+  /** List cost added since the last reading, in US cents (never negative). */
+  deltaCents: number;
+  /** The session's list cost so far, in US cents. */
+  spentCents: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheCreationTokens: number;
+}
+
+export interface ManagedBackendDeps {
+  config(): ManagedBackendConfig;
+  /** The API key from the keychain; null when there is none. */
+  readApiKey(name: string): Promise<string | null>;
+  /** Tests inject a fake; default: the real SDK client. */
+  createApi?(opts: { apiKey: string; baseURL?: string }): ManagedApi;
+  provisioner: ManagedProvisioner;
+  /** The agent's system prompt and custom tool declarations. */
+  agentSpec(): AgentSpec;
+  /** The task_* tools bound to one task's key (buildTaskSelfTools with `managed`). */
+  tools(key: string): readonly TaskToolDefinition[];
+  getRecord(id: string): SubsessionRecord | undefined;
+  /** Change the record's remote state (persisted before it returns); undefined when there is no such record. */
+  updateRemote(id: string, patch: (remote: ManagedRemoteState) => void): ManagedRemoteState | undefined;
+  /** A tool call ran on the task (the no-progress count). */
+  noteToolUse?(key: string): void;
+  /** What a turn cost (read from the session after each turn). */
+  onUsage?(record: BackendRecord, usage: ManagedUsage): void;
+  /** The platform compacted the session's context. */
+  onCompacted?(record: BackendRecord): void;
+  /** How long the stream may stay silent before the session is looked at again (ms). */
+  quietMs?: number;
+  /** Pause between reconnect attempts (ms, doubled each time). */
+  reconnectDelayMs?: number;
+  sleep?(ms: number): Promise<void>;
+}
+
+/** Something about the setup, not the turn: no key, no record. */
+export class ManagedUnavailableError extends Error {}
+
+const RECONNECT_TRIES = 5;
+const DEFAULT_QUIET_MS = 5 * 60_000;
+const DEFAULT_RECONNECT_MS = 1_000;
+const RESULT_MAX = 100_000;
+
+/** What a restart that died mid-call tells the agent about that call. */
+export const UNCERTAIN_RESULT = "Tomo restarted while this call was running, so it may or may not have taken effect. Check with task_status before calling it again.";
+
+interface TurnControl {
+  stopRequested: boolean;
+  stopDeadline?: number;
+  stream?: ManagedStream;
+}
+
+type Status = "idle" | "running" | "rescheduling" | "terminated" | undefined;
+
+/** What one runTurn has learned about the session so far. */
+class SessionView {
+  seen = new Set<string>();
+  answered = new Set<string>();
+  pending = new Map<string, { id: string; name: string; input: unknown }>();
+  confirmations = new Map<string, string>();
+  confirmed = new Set<string>();
+  status: Status;
+  stop: string | undefined;
+  /** Ids the send of our user.message returned. */
+  sentIds = new Set<string>();
+  sent = false;
+  /** Sent, and no idle since: only an idle that comes after our message can end the turn. */
+  awaitingIdle = false;
+  /** A budget raise was just made: the stale budget_reached idle does not count until the session runs again. */
+  resuming = false;
+  texts: string[] = [];
+  error: string | undefined;
+  terminated = false;
+  usage = { input: 0, output: 0, cacheRead: 0, cacheCreation: 0 };
+}
+
+export class ManagedBackend implements TaskBackend {
+  readonly kind = "managed" as const;
+  private client: { key: string; api: ManagedApi } | undefined;
+  private readonly turns = new Map<string, TurnControl>();
+
+  constructor(private readonly deps: ManagedBackendDeps) {}
+
+  /** The client, made with the key as it is in the keychain now (a replaced key makes a new one). */
+  async api(): Promise<ManagedApi> {
+    const cfg = this.deps.config();
+    const key = await this.deps.readApiKey(cfg.credentialName);
+    if (!key) throw new ManagedUnavailableError(`no Anthropic API key in the keychain under "${cfg.credentialName}"`);
+    if (this.client?.key === key) return this.client.api;
+    registerSecretValue(key, cfg.credentialName);
+    const api = (this.deps.createApi ?? createSdkManagedApi)({ apiKey: key, ...(cfg.baseURL ? { baseURL: cfg.baseURL } : {}) });
+    this.client = { key, api };
+    return api;
+  }
+
+  /** The model id a task runs: its own (alias or id), else the configured default. */
+  modelFor(record: Pick<SubsessionRecord, "model">): string {
+    const name = (record.model ?? this.deps.config().defaultModel).trim();
+    return normalizeModelId(MODEL_ALIASES[name] ?? name);
+  }
+
+  hasTurnInFlight(record: BackendRecord): boolean {
+    return this.turns.has(record.id);
+  }
+
+  hasSession(record: BackendRecord): boolean {
+    const r = this.deps.getRecord(record.id) ?? record;
+    return !!r.remote?.sessionId && !r.remote.deleted;
+  }
+
+  /** A remote session is created on the first turn; nothing to set up before. */
+  ensureSession(): void {}
+
+  /** The record keeps the session id; the session itself is deleted when the task ends (deleteRemote). */
+  unlinkSession(): void {}
+
+  /** The platform compacts on its own: no reading, so the service never asks for a /compact turn. */
+  contextUsage(): undefined {
+    return undefined;
+  }
+
+  async stop(record: BackendRecord, timeoutMs: number): Promise<void> {
+    const ctl = this.turns.get(record.id);
+    const sessionId = (this.deps.getRecord(record.id) ?? record).remote?.sessionId;
+    if (!sessionId) return;
+    if (ctl) {
+      ctl.stopRequested = true;
+      ctl.stopDeadline = Date.now() + timeoutMs;
+    }
+    try {
+      const api = await this.api();
+      await api.sendEvents(sessionId, [{ type: "user.interrupt" }]);
+    } catch (err) {
+      log.warn({ err: errText(err), id: record.id }, "Managed task: interrupt failed");
+    }
+    // The running turn drains to idle and returns `stopped`; wait for it, bounded.
+    const end = Date.now() + timeoutMs;
+    while (this.turns.has(record.id) && Date.now() < end) await this.sleep(100);
+    const still = this.turns.get(record.id);
+    if (still) still.stream?.close();
+  }
+
+  /**
+   * Delete the remote session (its history, events and sandbox): the task
+   * ended. Interrupts it first when it is still running. Idempotent.
+   */
+  async deleteRemote(record: BackendRecord): Promise<boolean> {
+    const remote = (this.deps.getRecord(record.id) ?? record).remote;
+    if (!remote?.sessionId || remote.deleted) return true;
+    const api = await this.api();
+    try {
+      let session = await api.retrieveSession(remote.sessionId);
+      if (session.status === "running" || session.status === "rescheduling") {
+        await api.sendEvents(remote.sessionId, [{ type: "user.interrupt" }]).catch(() => undefined);
+        for (let i = 0; i < 50 && (session.status === "running" || session.status === "rescheduling"); i++) {
+          await this.sleep(200);
+          session = await api.retrieveSession(remote.sessionId);
+        }
+      }
+      await api.deleteSession(remote.sessionId);
+    } catch (err) {
+      if (!isNotFound(err)) throw err;
+    }
+    this.deps.updateRemote(record.id, (r) => { r.deleted = true; });
+    log.info({ id: record.id, sessionId: remote.sessionId }, "Managed task: remote session deleted");
+    return true;
+  }
+
+  async runTurn(record: BackendRecord, turn: BackendTurn): Promise<TaskTurnOutcome> {
+    // The platform compacts the context itself; a /compact turn has nothing to do.
+    if (turn.bare) return { ok: true };
+    if (this.turns.has(record.id)) return { ok: false, failure: { detail: "a turn is already running on this task" } };
+    const ctl: TurnControl = { stopRequested: false };
+    this.turns.set(record.id, ctl);
+    try {
+      return await this.turn(record, turn, ctl);
+    } catch (err) {
+      log.warn({ err: errText(err), id: record.id }, "Managed task turn failed");
+      return { ok: false, failure: { detail: errText(err).slice(0, 300) } };
+    } finally {
+      ctl.stream?.close();
+      this.turns.delete(record.id);
+    }
+  }
+
+  private async turn(record: BackendRecord, turn: BackendTurn, ctl: TurnControl): Promise<TaskTurnOutcome> {
+    const api = await this.api();
+    const sessionId = await this.ensureRemote(api, record);
+    const tools = this.deps.tools(record.sessionKey);
+    const view = new SessionView();
+    let raised = false;
+    let tries = 0;
+    let first = true;
+    for (;;) {
+      // (Re)connect: stream first, then history, de-duplicated by id.
+      let iterator: AsyncIterator<ManagedEvent>;
+      try {
+        ctl.stream?.close();
+        const stream = await api.openStream(sessionId);
+        ctl.stream = stream;
+        iterator = stream[Symbol.asyncIterator]();
+        const history = await api.listEvents(sessionId);
+        for (const ev of history) this.see(record, view, ev, false);
+        if (first && view.status === undefined) {
+          // A session with no status event yet (just created): ask it.
+          const session = await api.retrieveSession(sessionId);
+          view.status = session.status;
+        }
+        first = false;
+        tries = 0;
+      } catch (err) {
+        if (isNotFound(err)) return this.gone(record);
+        if (++tries > RECONNECT_TRIES) return { ok: false, failure: { detail: `lost the connection to the cloud session: ${errText(err).slice(0, 200)}` } };
+        await this.sleep((this.deps.reconnectDelayMs ?? DEFAULT_RECONNECT_MS) * 2 ** (tries - 1));
+        continue;
+      }
+      // Drive the session from what is known, then wait for the next event.
+      for (;;) {
+        const done = await this.step(api, sessionId, record, turn, ctl, view, tools, raised);
+        if (done === "raised") { raised = true; continue; }
+        if (done) return await this.finish(api, sessionId, record, view, done);
+        const next = await this.nextEvent(iterator, ctl);
+        if (next === "quiet" || next === "ended") break;
+        this.see(record, view, next, true);
+      }
+      if (view.terminated) return this.gone(record);
+      if (ctl.stopRequested && ctl.stopDeadline !== undefined && Date.now() > ctl.stopDeadline) return { ok: false, stopped: true };
+    }
+  }
+
+  /** Create the remote session when the task has none. Its id is written to the record before anything is sent to it. */
+  private async ensureRemote(api: ManagedApi, record: BackendRecord): Promise<string> {
+    const current = this.deps.getRecord(record.id);
+    if (!current) throw new ManagedUnavailableError("no task record");
+    const remote = current.remote ?? { budgetCents: 0 };
+    if (remote.sessionId && !remote.deleted) return remote.sessionId;
+    if (!(remote.budgetCents > 0)) throw new ManagedUnavailableError("the task has no budget");
+    const agent = await this.deps.provisioner.ensure(api, this.deps.agentSpec());
+    const model = this.modelFor(current);
+    const effort = current.effort && ["low", "medium", "high", "xhigh", "max"].includes(current.effort) ? current.effort as "low" | "medium" | "high" | "xhigh" | "max" : undefined;
+    const session = await api.createSession({
+      agent: { type: "agent_with_overrides", id: agent.agentId, version: agent.agentVersion, model: { id: model, ...(effort ? { effort } : {}) } },
+      environment_id: agent.environmentId,
+      title: `${current.id}: ${current.title}`.slice(0, 200),
+      budget: { type: "limit", max_list_cost: { amount: String(remote.budgetCents), currency: "USD" } },
+      metadata: { tomoTask: current.id },
+    });
+    this.deps.updateRemote(record.id, (r) => {
+      r.sessionId = session.id;
+      r.agentId = agent.agentId;
+      r.agentVersion = agent.agentVersion;
+      r.environmentId = agent.environmentId;
+      r.model = model;
+      delete r.deleted;
+    });
+    log.info({ id: record.id, sessionId: session.id, model }, "Managed task: remote session created");
+    return session.id;
+  }
+
+  /** Fold one event into the view. `live`: it came on the stream (counted as work now). */
+  private see(record: BackendRecord, view: SessionView, ev: ManagedEvent, live: boolean): void {
+    const id = (ev as { id?: string }).id;
+    if (id) {
+      if (view.seen.has(id)) return;
+      view.seen.add(id);
+    }
+    switch (ev.type) {
+      case "agent.custom_tool_use":
+        if (!view.answered.has(ev.id)) view.pending.set(ev.id, { id: ev.id, name: ev.name, input: ev.input });
+        break;
+      case "user.custom_tool_result":
+        view.answered.add(ev.custom_tool_use_id);
+        view.pending.delete(ev.custom_tool_use_id);
+        this.forgetResult(record, ev.custom_tool_use_id);
+        break;
+      case "agent.tool_use":
+      case "agent.mcp_tool_use":
+        if (live) this.deps.noteToolUse?.(record.sessionKey);
+        if (ev.evaluated_permission === "ask" && !view.confirmed.has(ev.id)) view.confirmations.set(ev.id, ev.name);
+        break;
+      case "user.tool_confirmation":
+        view.confirmed.add(ev.tool_use_id);
+        view.confirmations.delete(ev.tool_use_id);
+        break;
+      case "agent.message":
+        if (view.sent) for (const block of ev.content) if (block.type === "text") view.texts.push(block.text);
+        break;
+      case "agent.thread_context_compacted":
+        if (live) this.deps.onCompacted?.(record);
+        break;
+      case "session.status_running":
+        view.status = "running";
+        view.resuming = false;
+        break;
+      case "session.status_rescheduled":
+        view.status = "rescheduling";
+        break;
+      case "session.status_idle":
+        view.status = "idle";
+        view.stop = ev.stop_reason.type;
+        view.awaitingIdle = false;
+        view.resuming = false;
+        break;
+      case "session.status_terminated":
+      case "session.deleted":
+        view.status = "terminated";
+        view.terminated = true;
+        break;
+      case "session.error":
+        if (view.sent) view.error = errorText(ev.error);
+        break;
+      case "span.model_request_end":
+        if (view.sent && ev.model_usage) {
+          view.usage.input += ev.model_usage.input_tokens ?? 0;
+          view.usage.output += ev.model_usage.output_tokens ?? 0;
+          view.usage.cacheRead += ev.model_usage.cache_read_input_tokens ?? 0;
+          view.usage.cacheCreation += ev.model_usage.cache_creation_input_tokens ?? 0;
+        }
+        break;
+      case "session.usage": {
+        const cents = centsOf(ev.usage.list_cost?.amount);
+        if (cents !== undefined) this.deps.updateRemote(record.id, (r) => { r.spentCents = Math.max(r.spentCents ?? 0, cents); });
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  /**
+   * One decision on the session as the view has it: answer what waits on
+   * us, send the turn's message once the session is settled, or say the
+   * turn is over. Returns a finish reason, "raised" after a budget raise, or
+   * undefined to wait for the next event.
+   */
+  private async step(
+    api: ManagedApi, sessionId: string, record: BackendRecord, turn: BackendTurn, ctl: TurnControl,
+    view: SessionView, tools: readonly TaskToolDefinition[], raised: boolean,
+  ): Promise<FinishReason | "raised" | undefined> {
+    if (view.terminated) return "gone";
+    // Waiting on us: custom tool calls first, in order.
+    for (const call of [...view.pending.values()]) {
+      const result = ctl.stopRequested ? { text: "The owner stopped this turn; the call was not run.", isError: true } : await this.callTool(record, call, tools);
+      await this.sendResult(api, sessionId, record, call.id, result);
+      view.pending.delete(call.id);
+      view.answered.add(call.id);
+    }
+    // A built-in tool paused for approval (it should not: the toolset is
+    // always_allow): nobody is watching, so it is denied, never left hanging.
+    for (const [toolId] of [...view.confirmations]) {
+      await api.sendEvents(sessionId, [{ type: "user.tool_confirmation", tool_use_id: toolId, result: "deny", deny_message: "Tool approvals are not available for this task; carry on without it." }]);
+      view.confirmations.delete(toolId);
+      view.confirmed.add(toolId);
+    }
+    const settled = view.status === "idle" && view.stop !== "requires_action" && !view.resuming && view.pending.size === 0;
+    if (ctl.stopRequested) return settled || view.status === undefined ? "stopped" : undefined;
+    if (!view.sent) {
+      // Settle what the session was doing before (a remote turn still
+      // running after a restart, a tool call left waiting) before anything new.
+      if (!settled && view.status !== undefined) return undefined;
+      if (view.stop === "budget_reached") {
+        if (turn.ownerApproved && !raised) {
+          await this.raiseBudget(api, sessionId, record);
+          view.resuming = true;
+          return "raised";
+        }
+        return "budget";
+      }
+      if (turn.resumeOnly) return view.stop === "retries_exhausted" ? "failed" : "done";
+      await this.send(api, sessionId, record, turn, view);
+      return undefined;
+    }
+    if (view.awaitingIdle || !settled) return undefined;
+    if (view.stop === "budget_reached") return "budget";
+    if (view.stop === "end_turn") return "done";
+    if (view.stop === "refusal") return "refused";
+    return "failed";
+  }
+
+  private async send(api: ManagedApi, sessionId: string, record: BackendRecord, turn: BackendTurn, view: SessionView): Promise<void> {
+    const response = await api.sendEvents(sessionId, [{ type: "user.message", content: [{ type: "text", text: turn.prompt }] }]);
+    for (const ev of response.data ?? []) if (ev.id) view.sentIds.add(ev.id);
+    view.sent = true;
+    view.awaitingIdle = true;
+    // What reached the session: never sent again after a restart.
+    this.deps.updateRemote(record.id, (r) => {
+      if (turn.start) r.startSent = true;
+      if (turn.throughSeq !== undefined) r.deliveredThrough = Math.max(r.deliveredThrough ?? 0, turn.throughSeq);
+    });
+  }
+
+  /** Run one custom tool call once: a stored result is sent again; a call cut short by a restart is not run twice. */
+  private async callTool(record: BackendRecord, call: { id: string; name: string; input: unknown }, tools: readonly TaskToolDefinition[]): Promise<ToolResultText> {
+    const remote = this.deps.getRecord(record.id)?.remote;
+    const stored = remote?.toolResults?.[call.id];
+    if (stored) return stored;
+    if (remote?.toolInflight === call.id) {
+      log.warn({ id: record.id, call: call.id, tool: call.name }, "Managed task: a tool call was cut short by a restart; answering it as uncertain");
+      const result = { text: UNCERTAIN_RESULT, isError: true };
+      this.deps.updateRemote(record.id, (r) => { delete r.toolInflight; (r.toolResults ??= {})[call.id] = result; });
+      return result;
+    }
+    this.deps.updateRemote(record.id, (r) => { r.toolInflight = call.id; });
+    this.deps.noteToolUse?.(record.sessionKey);
+    const raw = await runTaskTool(tools, call.name, call.input);
+    const result = { text: raw.text.length > RESULT_MAX ? `${raw.text.slice(0, RESULT_MAX)}…` : raw.text, ...(raw.isError ? { isError: true } : {}) };
+    this.deps.updateRemote(record.id, (r) => { delete r.toolInflight; (r.toolResults ??= {})[call.id] = result; });
+    return result;
+  }
+
+  private async sendResult(api: ManagedApi, sessionId: string, record: BackendRecord, callId: string, result: ToolResultText): Promise<void> {
+    await api.sendEvents(sessionId, [{
+      type: "user.custom_tool_result",
+      custom_tool_use_id: callId,
+      content: [{ type: "text", text: result.text }],
+      ...(result.isError ? { is_error: true } : {}),
+    }]);
+    this.forgetResult(record, callId);
+  }
+
+  private forgetResult(record: BackendRecord, callId: string): void {
+    const remote = this.deps.getRecord(record.id)?.remote;
+    if (!remote?.toolResults?.[callId] && remote?.toolInflight !== callId) return;
+    this.deps.updateRemote(record.id, (r) => {
+      if (r.toolResults) {
+        delete r.toolResults[callId];
+        if (Object.keys(r.toolResults).length === 0) delete r.toolResults;
+      }
+      if (r.toolInflight === callId) delete r.toolInflight;
+    });
+  }
+
+  /** The owner's go-ahead past a budget pause: the cap moves to what was spent plus one step. */
+  private async raiseBudget(api: ManagedApi, sessionId: string, record: BackendRecord): Promise<void> {
+    const session = await api.retrieveSession(sessionId);
+    const spent = Math.max(centsOf(session.usage.list_cost?.amount) ?? 0, this.deps.getRecord(record.id)?.remote?.spentCents ?? 0);
+    const cap = spent + Math.max(1, this.deps.config().budgetStepCents);
+    await api.updateSession(sessionId, { budget: { type: "limit", max_list_cost: { amount: String(cap), currency: "USD" } } });
+    this.deps.updateRemote(record.id, (r) => { r.budgetCents = cap; r.spentCents = spent; delete r.budgetPaused; });
+    log.info({ id: record.id, spentCents: spent, budgetCents: cap }, "Managed task: budget raised on the owner's word");
+  }
+
+  private async nextEvent(iterator: AsyncIterator<ManagedEvent>, ctl: TurnControl): Promise<ManagedEvent | "quiet" | "ended"> {
+    const quietMs = this.deps.quietMs ?? DEFAULT_QUIET_MS;
+    const wait = ctl.stopRequested && ctl.stopDeadline !== undefined ? Math.max(0, Math.min(quietMs, ctl.stopDeadline - Date.now())) : quietMs;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const result = await Promise.race([
+        iterator.next().then((r) => (r.done ? "ended" as const : r.value), () => "ended" as const),
+        new Promise<"quiet">((resolve) => { timer = setTimeout(() => resolve("quiet"), wait); }),
+      ]);
+      return result;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  /** The turn is over: read what it cost, then say how it ended. */
+  private async finish(api: ManagedApi, sessionId: string, record: BackendRecord, view: SessionView, reason: FinishReason): Promise<TaskTurnOutcome> {
+    if (reason === "gone") return this.gone(record);
+    let spentCents: number | undefined;
+    let budgetCents: number | undefined;
+    try {
+      const session = await api.retrieveSession(sessionId);
+      spentCents = centsOf(session.usage.list_cost?.amount);
+      budgetCents = centsOf(session.budget?.max_list_cost.amount);
+    } catch (err) {
+      log.warn({ err: errText(err), id: record.id }, "Managed task: could not read the session's usage");
+    }
+    const before = this.deps.getRecord(record.id)?.remote?.spentCents ?? 0;
+    const updated = this.deps.updateRemote(record.id, (r) => {
+      if (spentCents !== undefined) r.spentCents = Math.max(r.spentCents ?? 0, spentCents);
+      if (budgetCents !== undefined) r.budgetCents = budgetCents;
+      if (reason === "budget") r.budgetPaused = true;
+    });
+    const spent = updated?.spentCents ?? spentCents ?? before;
+    this.deps.onUsage?.(record, {
+      deltaCents: Math.max(0, spent - before), spentCents: spent,
+      inputTokens: view.usage.input, outputTokens: view.usage.output,
+      cacheReadTokens: view.usage.cacheRead, cacheCreationTokens: view.usage.cacheCreation,
+    });
+    const response = view.texts.join("\n\n").trim();
+    switch (reason) {
+      case "stopped":
+        return { ok: false, stopped: true };
+      case "budget":
+        return { ok: true, budget: { spentCents: spent, capCents: updated?.budgetCents ?? budgetCents ?? 0 }, ...(response ? { response } : {}) };
+      case "done":
+        return { ok: true, ...(response ? { response } : {}) };
+      case "refused":
+        return { ok: false, failure: { refusal: "refusal", ...(view.error ? { detail: view.error } : {}) } };
+      default:
+        return { ok: false, failure: { detail: view.error ?? `the cloud session stopped: ${view.stop ?? "unknown"}` } };
+    }
+  }
+
+  /** The remote session is gone (deleted or terminated): the task cannot go on there. */
+  private gone(record: BackendRecord): TaskTurnOutcome {
+    log.warn({ id: record.id }, "Managed task: the remote session is gone");
+    return { ok: false, failure: { detail: "the cloud session ended or was deleted" } };
+  }
+
+  private sleep(ms: number): Promise<void> {
+    return this.deps.sleep ? this.deps.sleep(ms) : new Promise((resolve) => setTimeout(resolve, ms));
+  }
+}
+
+type FinishReason = "done" | "budget" | "stopped" | "failed" | "refused" | "gone";
+
+/** "2500" (cents) → 2500; undefined for anything else. */
+export function centsOf(amount: string | undefined | null): number | undefined {
+  if (typeof amount !== "string" || !/^\d+$/.test(amount)) return undefined;
+  return Number(amount);
+}
+
+function errorText(error: unknown): string {
+  const e = error as { type?: unknown; message?: unknown } | null;
+  const type = typeof e?.type === "string" ? e.type : "error";
+  const message = typeof e?.message === "string" ? e.message : "";
+  return `${type}${message ? `: ${message}` : ""}`.slice(0, 300);
+}
+
+function errText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}

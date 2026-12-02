@@ -16,6 +16,18 @@ export interface BackendTurn {
   prompt: string;
   /** A `/compact` command: send the prompt exactly as given (see SubsessionServiceDeps.runTaskTurn). */
   bare: boolean;
+  /** The prompt carries the start event (brief and the owner's words). */
+  start?: boolean;
+  /** The highest input seq the prompt carries (0 or unset: none). */
+  throughSeq?: number;
+  /**
+   * Nothing new to say: the turn only picks up work cut short (a restart).
+   * A backend whose work went on without this process (a remote session)
+   * finishes that work and sends nothing.
+   */
+  resumeOnly?: boolean;
+  /** The turn carries the owner's own words: a remote budget pause may be raised on them. */
+  ownerApproved?: boolean;
 }
 
 export interface TaskBackend {
@@ -98,5 +110,30 @@ export class LocalBackend implements TaskBackend {
 
   contextUsage(record: BackendRecord): { used: number; estimated: boolean } | undefined {
     return this.deps.contextUsage(record.sessionKey);
+  }
+}
+
+/**
+ * Stands in for the managed backend while it is not set up (the switch is
+ * off, or no key): a cloud-hosted task's turns fail with a plain reason, and
+ * nothing about its remote session is forgotten, so it picks up again once
+ * the backend is back.
+ */
+export class UnavailableBackend implements TaskBackend {
+  readonly kind = "managed" as const;
+  constructor(private readonly reason: string) {}
+  runTurn(): Promise<TaskTurnOutcome> {
+    return Promise.resolve({ ok: false, failure: { detail: this.reason } });
+  }
+  stop(): Promise<void> {
+    return Promise.resolve();
+  }
+  hasSession(record: BackendRecord): boolean {
+    return !!record.remote?.sessionId && !record.remote.deleted;
+  }
+  ensureSession(): void {}
+  unlinkSession(): void {}
+  contextUsage(): undefined {
+    return undefined;
   }
 }

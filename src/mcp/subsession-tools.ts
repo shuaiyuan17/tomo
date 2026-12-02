@@ -3,6 +3,7 @@ import { z } from "zod";
 import { EFFORT_LEVELS } from "../config.js";
 import { NOTIFY_WAKE_WINDOW_MS, type SubsessionService } from "../agent/subsessions/service.js";
 import type { OwnerTurnMessage } from "../agent/audience.js";
+import { MEDIA_RE } from "../agent/text-utils.js";
 import { CHECKPOINT_MAX, currentStep, DONE_STEPS_KEEP, joinedLine, needsOwner, oneLine, OPEN_STATUSES, OWNER_ACTION_MAX, PLAN_MAX_STEPS, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, reportNumber, STEP_RESULT_MAX, type SubsessionRecord } from "../agent/subsessions/types.js";
 
 /** The task_* tools a sub-session reports through (its own session only). */
@@ -98,8 +99,11 @@ export function formatTaskDetail(r: SubsessionRecord, now = Date.now(), backgrou
  * its own record, and speaks only to its owning scope (resolved from the
  * record's parentKey by the service, never chosen by the model).
  */
-export function buildTaskSelfTools(deps: { service: () => SubsessionService | undefined; key: string; ownerMessages?: "via-main" | "direct" }) {
+export function buildTaskSelfTools(deps: { service: () => SubsessionService | undefined; key: string; ownerMessages?: "via-main" | "direct"; managed?: boolean }) {
   const viaMain = (deps.ownerMessages ?? "via-main") === "via-main";
+  // A cloud-hosted task (backend managed): its files are in the sandbox, not
+  // here, and a MEDIA: path would name a file on this machine.
+  const managed = deps.managed === true;
   const service = (name: string): { ok: true; s: SubsessionService } | { ok: false; error: ReturnType<typeof fail> } => {
     const s = deps.service();
     return s ? { ok: true, s } : { ok: false, error: fail(name, "sub-sessions are not available right now.") };
@@ -107,11 +111,12 @@ export function buildTaskSelfTools(deps: { service: () => SubsessionService | un
   return [
     tool(
       "task_reply",
-      `Send the owner a message: your answer to a message they sent you (once per message), or, unprompted, a result, a decision they must make, or something that blocks you. Never for progress (that is task_plan).${viaMain ? " It goes to the main session, which decides whether, when and how the owner hears it; in a turn answering a message the owner wrote in the web task panel, every task_reply stays in that panel, where they are reading." : ""} A MEDIA:/path line attaches a file.`,
+      `Send the owner a message: your answer to a message they sent you (once per message), or, unprompted, a result, a decision they must make, or something that blocks you. Never for progress (that is task_plan).${viaMain ? " It goes to the main session, which decides whether, when and how the owner hears it; in a turn answering a message the owner wrote in the web task panel, every task_reply stays in that panel, where they are reading." : ""}${managed ? " Text only." : " A MEDIA:/path line attaches a file."}`,
       { text: z.string().min(1).max(4000).describe("The message. Lead with the point.") },
       async ({ text }) => {
         const r = service("task_reply");
         if (!r.ok) return r.error;
+        if (managed && new RegExp(MEDIA_RE.source, "i").test(text)) return fail("task_reply", "files can't be attached from the cloud sandbox. Put what matters in the text and send it again without the MEDIA: line.");
         const result = await r.s.reply(deps.key, text);
         if (!result.ok) return fail("task_reply", result.error ?? "the message did not go out.");
         return ok(result.heldUntil === undefined ? sentText(result.via) : heldText(result.heldUntil));

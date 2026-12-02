@@ -2,7 +2,7 @@ import { closeSync, existsSync, fsyncSync, openSync, readdirSync, readFileSync, 
 import { basename, dirname, join } from "node:path";
 import type { DocumentAttachment, ImageAttachment, IncomingMessage } from "../channels/types.js";
 import { sharedTomoDb, type TomoDb } from "../db/index.js";
-import { digestOf, metaValue, setMeta } from "../db/legacy.js";
+import { deleteMeta, digestOf, metaValue, setMeta } from "../db/legacy.js";
 import { isEnoent, writeFileAtomicSync } from "../fs-utils.js";
 import { isRawJsonlLine, parseJsonl } from "../jsonl.js";
 import { log } from "../logger.js";
@@ -149,6 +149,12 @@ const DEFAULT_PRUNE_EVERY = 500;
 
 /** `meta` row: the digest of the last old log file imported (so it is never imported twice). */
 export const INBOX_IMPORTED_KEY = "legacy_inbox_imported";
+
+/**
+ * `meta` row: the ids a rollback export wrote as waiting or started (JSON
+ * array). Read, and cleared, by the next import (see exportInboxToFile).
+ */
+export const INBOX_EXPORTED_KEY = "legacy_inbox_exported";
 
 /** The old log's file name, in `data/`. */
 export const LEGACY_INBOX_FILENAME = "inbox.jsonl";
@@ -370,20 +376,32 @@ function asideName(path: string): string {
 /**
  * `tomo db export inbox`: write the table back as the old log, for a
  * rollback to a Tomo that reads `inbox.jsonl`. Consumed ids become `seen`
- * tombstones; waiting and started messages their `recv` (+ `start`,
- * `selfRestart`) lines. Nothing in the database changes: a later start of
- * this version merges the file back, forward only (see the class comment).
- * Returns how many messages were still waiting or started.
+ * tombstones (oldest consumed first, the order the old log keeps them in);
+ * waiting and started messages their `recv` (+ `start`, `selfRestart`) lines.
+ *
+ * With `mark` (the rollback file): the ids of the messages still waiting or
+ * started are recorded in `meta` first. The older Tomo may consume one of
+ * them and later prune its tombstone, so when this version merges the file
+ * back, such a message is simply not in it: the mark is how the import tells
+ * "consumed and forgotten" from "never heard of" (see importLegacy). Nothing
+ * else in the database changes. Returns how many messages were still waiting
+ * or started.
  */
-export function exportInboxToFile(db: TomoDb, out: string): number {
-  const rows = db.snapshot(() => db.all<Row>(`SELECT ${ROW_COLUMNS} FROM inbox ORDER BY received_at, seq`));
-  const lines: LogLine[] = [];
+export function exportInboxToFile(db: TomoDb, out: string, opts: { mark?: boolean } = {}): number {
+  const read = () => ({
+    done: db.all<Row>(`SELECT ${ROW_COLUMNS} FROM inbox WHERE status = 'done' ORDER BY done_at, seq`),
+    live: db.all<Row>(`SELECT ${ROW_COLUMNS} FROM inbox WHERE status != 'done' ORDER BY received_at, seq`),
+  });
+  const rows = opts.mark
+    ? db.transaction(() => {
+      const r = read();
+      setMeta(db, INBOX_EXPORTED_KEY, JSON.stringify(r.live.map((row) => row.id)));
+      return r;
+    })
+    : db.snapshot(read);
+  const lines: LogLine[] = rows.done.map((row) => ({ op: "seen", id: row.id, at: row.done_at ?? row.received_at }));
   let live = 0;
-  for (const row of rows) {
-    if (row.status === "done") {
-      lines.push({ op: "seen", id: row.id, at: row.done_at ?? row.received_at });
-      continue;
-    }
+  for (const row of rows.live) {
     const rec = rowToRecord(row);
     if (!rec) continue;
     live++;
@@ -392,7 +410,14 @@ export function exportInboxToFile(db: TomoDb, out: string): number {
     if (rec.status === "started") lines.push({ op: "start", id: rec.id, at: startedAt ?? rec.receivedAt });
     if (rec.status === "started" && selfRestart) lines.push({ op: "selfRestart", id: rec.id, at: startedAt ?? rec.receivedAt, ...selfRestart });
   }
-  writeFileAtomicSync(out, lines.map((l) => `${JSON.stringify(l)}\n`).join(""), { fsync: true });
+  try {
+    writeFileAtomicSync(out, lines.map((l) => `${JSON.stringify(l)}\n`).join(""), { fsync: true });
+  } catch (err) {
+    if (opts.mark) {
+      try { deleteMeta(db, INBOX_EXPORTED_KEY); } catch { /* the next start without the file clears it */ }
+    }
+    throw err;
+  }
   return live;
 }
 
@@ -696,15 +721,32 @@ export class DurableInbox {
     try {
       raw = readFileSync(path, "utf8");
     } catch (err) {
-      if (!isEnoent(err)) log.error({ err, path }, "Durable inbox: the old inbox log is unreadable; left in place, tried again at the next start");
+      if (!isEnoent(err)) {
+        log.error({ err, path }, "Durable inbox: the old inbox log is unreadable; left in place, tried again at the next start");
+        return;
+      }
+      // No file: a rollback export that was never used (or was deleted). Its
+      // ids stay as they are; the mark must not apply to some later file.
+      try { deleteMeta(this.db, INBOX_EXPORTED_KEY); } catch { /* tried again next start */ }
       return;
     }
     try {
       const digest = digestOf(raw);
       if (metaValue(this.db, INBOX_IMPORTED_KEY) !== digest) {
         const { messages, unreadable } = replayLegacyInboxLog(raw, this.now);
+        const at = this.now();
         this.db.transaction(() => {
           for (const msg of messages) mergeRow(this.db, msg);
+          // A rollback export's waiting messages the file no longer mentions:
+          // the older Tomo consumed them and pruned the tombstone.
+          const exported = metaValue(this.db, INBOX_EXPORTED_KEY);
+          if (exported !== undefined) {
+            const mentioned = new Set(messages.map((m) => m.id));
+            for (const id of JSON.parse(exported) as string[]) {
+              if (!mentioned.has(id)) mergeRow(this.db, { id, status: "done", at });
+            }
+            deleteMeta(this.db, INBOX_EXPORTED_KEY);
+          }
           setMeta(this.db, INBOX_IMPORTED_KEY, digest);
         });
         log.info({ path, messages: messages.length, unreadable }, "Durable inbox: imported the old inbox log into the database");

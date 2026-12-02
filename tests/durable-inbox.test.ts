@@ -460,4 +460,30 @@ describe("DurableInbox: the old inbox.jsonl", () => {
     expect(fresh.pending().map((r) => [r.id, r.status, r.selfRestart])).toEqual([[w, "received", undefined], [s, "started", { reason: "deploy" }]]);
     expect(fresh.has(d)).toBe(true);
   });
+
+  it("without the file, a rollback export's mark is dropped and its messages stay waiting", () => {
+    const inbox = reopen();
+    const w = acceptOk(inbox, "w");
+    exportInboxToFile(sharedTomoDb(dbPath), path, { mark: true });
+    rmSync(path);
+    expect(reopen().pending().map((r) => r.id)).toEqual([w]);
+    // A later file that does not mention it does not consume it either.
+    writeFileSync(path, "");
+    expect(reopen().pending().map((r) => r.id)).toEqual([w]);
+  });
+
+  it("writes tombstones oldest consumed first (the order the old log caps by)", () => {
+    let t = 100;
+    const inbox = reopen({ now: () => t });
+    const a = acceptOk(inbox, "a");
+    t = 200;
+    const b = acceptOk(inbox, "b");
+    inbox.markDone([b]);
+    t = 300;
+    inbox.markDone([a]);
+    const out = join(dir, "export.jsonl");
+    exportInboxToFile(sharedTomoDb(dbPath), out);
+    const ids = readFileSync(out, "utf8").trim().split("\n").map((l) => (JSON.parse(l) as { id: string }).id);
+    expect(ids).toEqual([b, a]);
+  });
 });

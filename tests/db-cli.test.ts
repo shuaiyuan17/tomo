@@ -218,10 +218,13 @@ describe("tomo db export inbox (the rollback path)", () => {
     // A second export does not overwrite the file an older Tomo may have written since.
     expect((await run(["export", "inbox"])).exitCodes).toEqual([1]);
 
-    // The older Tomo answered "w" (its log says so); this version starts again.
-    writeFileSync(inboxFile, `${readFileSync(inboxFile, "utf8")}${JSON.stringify({ op: "done", id: waiting.id, at: Date.now() })}\n`);
+    // The older Tomo answered "w" and its compaction has since forgotten it
+    // (pruned), and it took a new message; then this version starts again.
+    const fresh = { op: "recv", v: 1, rec: { id: "new", channel: "imessage", resolution, message: msg("n"), receivedAt: Date.now() } };
+    writeFileSync(inboxFile, `${JSON.stringify(fresh)}\n`);
     const again = new DurableInbox({ dbPath, legacyPath: inboxFile });
-    expect(again.pending()).toEqual([]);
+    // "w" is not replayed: the export's mark says it was handed over.
+    expect(again.pending().map((r) => r.id)).toEqual(["new"]);
     expect(again.has(waiting.id) && again.has(done.id)).toBe(true);
     expect(existsSync(inboxFile)).toBe(false);
     closeSharedTomoDbs();

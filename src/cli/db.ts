@@ -180,10 +180,11 @@ const EXPORTS: Record<string, {
   },
   inbox: {
     file: () => join(config.tomoHome, "data", LEGACY_INBOX_FILENAME),
-    // No mark: the next start of this version merges the file back, and the
-    // merge only moves a message forward (received, started, done), so what
-    // the older Tomo consumed stays consumed and nothing is lost either way.
-    write: (db, out) => exportInboxToFile(db, out),
+    // The next start of this version merges the file back, and the merge only
+    // moves a message forward (received, started, done), so what the older
+    // Tomo consumed stays consumed. The mark (the ids still waiting) lets it
+    // tell a message consumed and forgotten there from one never seen.
+    write: (db, out, mark) => exportInboxToFile(db, out, { mark }),
     noun: "waiting message(s) (and the ids of recent consumed ones)",
     rollbackNotes: [
       "If you start this version again instead, it merges the file back into the database (forward only) and moves it aside.",

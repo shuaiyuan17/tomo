@@ -10,6 +10,7 @@ import { MODEL_ALIASES } from "../../models.js";
 import { DbDamagedError } from "../../db/index.js";
 import { SubsessionStoreError, type SubsessionStore, type TransitionOptions, type TransitionOutcome } from "./store.js";
 import type { SubsessionEvent } from "./state-machine.js";
+import { LocalBackend, type TaskBackend } from "./backend.js";
 import {
   compactInstructions,
   formatContinueEvent,
@@ -571,7 +572,17 @@ export class SubsessionService {
   /** The table could not be read at start: the feature stays off until the next start. */
   private broken = false;
 
-  constructor(private readonly deps: SubsessionServiceDeps) {}
+  /** The Claude Agent SDK session in this process: every task's backend today. */
+  private readonly local: TaskBackend;
+
+  constructor(private readonly deps: SubsessionServiceDeps) {
+    this.local = new LocalBackend(deps);
+  }
+
+  /** The backend a task's turns run on. */
+  private backendFor(_record: Pick<SubsessionRecord, "id" | "sessionKey">): TaskBackend {
+    return this.local;
+  }
 
   private now(): number {
     return this.deps.now?.() ?? Date.now();
@@ -594,10 +605,10 @@ export class SubsessionService {
    * Display only: the status stays waiting(external), and slots, quota and
    * the caps read the status as before.
    */
-  backgroundRunning(record: Pick<SubsessionRecord, "status" | "waitingOn" | "sessionKey">): boolean {
+  backgroundRunning(record: Pick<SubsessionRecord, "id" | "status" | "waitingOn" | "sessionKey">): boolean {
     if (record.status !== "waiting" || record.waitingOn !== "external") return false;
     try {
-      return this.deps.hasBackgroundWork?.(record.sessionKey) === true;
+      return this.backendFor(record).hasBackgroundWork?.(record) === true;
     } catch {
       return false;
     }
@@ -671,7 +682,7 @@ export class SubsessionService {
       return { ok: false, error: "The session registry can't be read right now, so no new sub-session can be started safely. Try again later." };
     }
     const record = this.store.create({ parentKey, ...input, ...(input.model ? { model: input.model.trim() } : {}) });
-    this.deps.ensureRegistryEntry(record.sessionKey);
+    this.backendFor(record).ensureSession(record);
     this.schedule();
     return { ok: true, record: this.store.get(record.id) ?? record };
   }
@@ -705,7 +716,7 @@ export class SubsessionService {
     if (!outcome.ok || !outcome.changed) return outcome;
     this.continueOwed.delete(id);
     this.safely(() => this.deps.removeCronJobs(outcome.record.sessionKey), "remove cron jobs");
-    await this.deps.stopSession(outcome.record.sessionKey, STOP_TIMEOUT_MS).catch((err) => {
+    await this.backendFor(outcome.record).stop(outcome.record, STOP_TIMEOUT_MS).catch((err) => {
       log.warn({ err, id }, "Stopping a cancelled sub-session's live session failed");
     });
     this.schedule();
@@ -970,10 +981,10 @@ export class SubsessionService {
     if (TERMINAL_STATUSES.has(record.status)) return { ok: false, error: "ended" };
     const problem = validateTaskModel(model);
     if (problem) return { ok: false, error: "invalid", detail: problem };
-    if (this.deps.hasTurnInFlight?.(record.sessionKey) || this.driving.has(id)) return { ok: false, error: "busy" };
+    if (this.backendFor(record).hasTurnInFlight?.(record) === true || this.driving.has(id)) return { ok: false, error: "busy" };
     const updated = this.store.update(id, (r) => { r.model = model.trim(); });
     if (!updated) return { ok: false, error: "unknown" };
-    this.deps.closeSession?.(record.sessionKey);
+    this.backendFor(updated).close?.(updated);
     return { ok: true, record: updated };
   }
 
@@ -2116,7 +2127,7 @@ export class SubsessionService {
         // on disk, so the wake is owed again.
         this.wakeForReport(task);
       }
-      if (registryReadable && OPEN_STATUSES.has(task.status) && !this.deps.hasSdkSession(task.sessionKey)) {
+      if (registryReadable && OPEN_STATUSES.has(task.status) && !this.backendFor(task).hasSession(task)) {
         if (task.startDelivered) {
           // A turn completed, so it did things, and the registry came back
           // without its conversation: it cannot resume, and starting it over
@@ -2130,7 +2141,7 @@ export class SubsessionService {
         // tool call), so without one that turn almost surely did nothing; it
         // starts over, and recovery has set resumeNeeded, so the new first
         // turn also tells it to check for side effects first.
-        this.safely(() => this.deps.ensureRegistryEntry(task.sessionKey), "registry entry");
+        this.safely(() => this.backendFor(task).ensureSession(task), "registry entry");
       }
     }
     // Queues what it wakes; start() schedules once everything here is done.
@@ -2155,7 +2166,7 @@ export class SubsessionService {
         // that is gone with no report reaching it (a restart ends it; a
         // report that landed while its turn was still ending) would leave it
         // waiting forever.
-        if (this.deps.hasBackgroundWork?.(task.sessionKey) === true) {
+        if (this.backendFor(task).hasBackgroundWork?.(task) === true) {
           // Background work that never ends (a dev server, a watcher left
           // running) would keep it waiting for good, uncounted by
           // maxActiveHours: once an hour it gets a turn to look.
@@ -2241,7 +2252,7 @@ export class SubsessionService {
       if (task.status === "finished" && task.reportDelivered && task.pendingInput.length === 0
         && now - (task.endedAt ?? task.lastActivityAt) > FINISHED_KEEP_MS) {
         const outcome = this.transition(task.id, "archive", { reason: "finished more than 7 days ago" });
-        if (outcome.ok) this.safely(() => this.deps.unlinkRegistryEntry(task.sessionKey), "unlink archived");
+        if (outcome.ok) this.safely(() => this.backendFor(task).unlinkSession(task), "unlink archived");
       } else if (TERMINAL_STATUSES.has(task.status) && now - (task.endedAt ?? task.lastActivityAt) > ENDED_KEEP_MS) {
         // A failed task's unanswered owner input goes only once it is handed
         // back in full; a handback that could not be written is tried again here.
@@ -2253,7 +2264,7 @@ export class SubsessionService {
     // can still show them; dropped together with the record.
     for (const id of forget) {
       const task = this.store.get(id);
-      if (task && task.status !== "archived") this.safely(() => this.deps.unlinkRegistryEntry(task.sessionKey), "unlink ended");
+      if (task && task.status !== "archived") this.safely(() => this.backendFor(task).unlinkSession(task), "unlink ended");
     }
     this.store.remove(forget);
   }
@@ -2379,7 +2390,8 @@ export class SubsessionService {
    * every driver turn) asks here first.
    */
   private mayRun(record: SubsessionRecord): "run" | "held" | "failed" {
-    if (this.deps.hasLiveSession?.(record.sessionKey)) return "run";
+    const backend = this.backendFor(record);
+    if (backend.hasLiveSession?.(record) === true) return "run";
     if (!this.deps.registryReadable()) {
       log.error({ id: record.id }, "Session registry unreadable; holding a sub-session turn rather than start it without its history");
       if (!this.registryHoldTold) {
@@ -2390,7 +2402,7 @@ export class SubsessionService {
       this.armRegistryRecheck();
       return "held";
     }
-    if (record.startDelivered && !this.deps.hasSdkSession(record.sessionKey)) {
+    if (record.startDelivered && !backend.hasSession(record)) {
       const failed = this.transition(record.id, "fail", { reason: "its conversation could not be found" });
       if (failed.ok) this.reportFailure(failed.record, ownerT("subsessions")("failedNoSession", { id: record.id, title: record.title }), NO_SESSION_CAUSE);
       return "failed";
@@ -2588,7 +2600,7 @@ export class SubsessionService {
       this.inflightTurn.set(id, serial);
       let outcome: TaskTurnOutcome;
       try {
-        outcome = await this.deps.runTaskTurn(record.sessionKey, turn.prompt, { bare: turn.kind === "compact" });
+        outcome = await this.backendFor(record).runTurn(record, { prompt: turn.prompt, bare: turn.kind === "compact" });
         if (turn.kind !== "compact") {
           if (outcome.ok) this.lastTurnFailed.delete(id);
           else this.lastTurnFailed.add(id);
@@ -2779,7 +2791,7 @@ export class SubsessionService {
         // a wait whose turn ended for a turn cut short, and requeue the task
         // without their answer (a restart is not the owner).
         if (r.status === "waiting" && r.waitingOn === "owner" && (keep || r.pendingInput.length > 0)) r.heldThrough = Math.max(r.heldThrough ?? 0, lastInputSeq(r));
-        const usage = this.deps.contextUsage(r.sessionKey);
+        const usage = this.backendFor(r).contextUsage(r);
         if (outcome.ok && usage && !usage.estimated && usage.used > this.deps.config().maxContextTokens && !r.compactPending) {
           log.info({ id, used: usage.used, limit: this.deps.config().maxContextTokens }, "Sub-session context over its limit; compacting before the next turn");
           r.compactPending = true;
@@ -2862,7 +2874,7 @@ export class SubsessionService {
       this.schedule();
       return;
     }
-    if (this.deps.hasBackgroundWork?.(record.sessionKey) === true) {
+    if (this.backendFor(record).hasBackgroundWork?.(record) === true) {
       // No check-back, and its own background work (a subagent, a background
       // command) is still running: the task waits for it, and its report wakes it
       // (onBackgroundReport). Neither a "continue" that could only poll, nor

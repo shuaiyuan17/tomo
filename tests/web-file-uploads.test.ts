@@ -291,14 +291,13 @@ describe("POST /uploads with files on: the same gate as images", () => {
     cookie = response.headers["set-cookie"]![0].split(";")[0];
   });
   afterEach(async () => { await service?.close(); });
-  it("offers files, stages a .md as a file, and refuses without CSRF, for another conversation, on a new epoch, or over the cap", async () => {
+  // The write gate (CSRF, epoch) is tested for every route in web-http.test.ts.
+  it("offers files, stages a .md as a file, and refuses one for another conversation or over the cap", async () => {
     expect(bootstrap.capabilities).toMatchObject({ uploads: true, files: true });
     const ok = await upload(MD);
     expect(ok.status).toBe(201);
     expect(JSON.parse(ok.text)).toMatchObject({ kind: "file", size: MD.length });
-    expect((await upload(MD, { "x-tomo-csrf": "nope" })).status).toBe(403);
     expect((await upload(MD, {}, "someone-else")).status).toBe(403);
-    expect((await upload(MD, { "x-tomo-epoch": "99999999-2222-3333-4444-555555555555" })).status).toBe(409);
     const big = await upload(Buffer.alloc(MAX_FILE_BYTES + 1, 0x61));
     expect(big.status).toBe(413);
     expect(JSON.parse(big.text).error).toBe("too_large");
@@ -314,12 +313,7 @@ describe("POST /uploads with files on: the same gate as images", () => {
     const info = await call(`/api/v1/uploads/${file}`);
     expect(info.status).toBe(200);
     expect(JSON.parse(info.text)).toEqual({ kind: "file", size: MD.length });
-    // Not the access cookie: refused like any API read.
-    const saved = cookie; cookie = "";
-    expect((await call(`/api/v1/uploads/${image}`)).status).toBe(401);
-    cookie = saved;
-    // Without the API header (an <img> or a navigation from another site): refused.
-    expect((await call(`/api/v1/uploads/${image}`, { headers: { "x-tomo-request": "" } })).status).toBeGreaterThanOrEqual(400);
+    // Without the access cookie or the API header it is refused like any API read: web-http.test.ts.
     for (const bad of ["0".repeat(32), "../uploads", `${image}.png`, image.toUpperCase()]) expect((await call(`/api/v1/uploads/${encodeURIComponent(bad)}`)).status).toBe(404);
     // An id with no file and no record of going: not taken for gone (it may be mid-claim) — the page keeps it, with Retry.
     const unknown = await call(`/api/v1/uploads/${Date.now().toString(16).padStart(12, "0")}${"0".repeat(20)}`);

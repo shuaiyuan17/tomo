@@ -99,20 +99,16 @@ describe("Study HTTP", () => {
   });
   afterEach(async () => { await web?.close(); await channel?.stop(); });
 
-  it("requires authentication on every Study read", async () => {
+  // The read and write gates in front of these routes (cookie, same-origin
+  // header, Origin, CSRF, JSON, epoch) are tested once for every route in
+  // web-http.test.ts; these tests check the routes themselves.
+  it("answers every Study read to the owner", async () => {
     for (const path of ["/todos", "/memory/tree", "/memory/file?path=TODO.md", "/memory/search?q=test", "/cron", "/config", "/mcp", `/sessions/${boot.ownerId}/context`]) {
-      expect((await call(path, { cookie: "" })).status, path).toBe(401);
-      expect((await call(path, { "x-tomo-request": "" })).status, path).toBe(403);
       expect((await call(path)).status, path).toBe(200);
     }
   });
 
-  it("reconnects an MCP server only behind the write gate: origin, cookie, CSRF, JSON, the current epoch", async () => {
-    expect((await reconnect({ server: "search" }, { cookie: "" })).status).toBe(401);
-    expect((await reconnect({ server: "search" }, { origin: "http://127.0.0.1:1" })).status).toBe(403);
-    expect((await reconnect({ server: "search" }, { "x-tomo-csrf": "bad" })).value).toEqual({ error: "invalid_csrf" });
-    expect((await reconnect({ server: "search" }, { "content-type": "text/plain" })).status).toBe(415);
-    expect((await reconnect({ server: "search" }, { "x-tomo-epoch": "00000000-0000-4000-8000-000000000000" })).value).toEqual({ error: "epoch_changed" });
+  it("reconnects only a well-formed MCP server name", async () => {
     expect((await reconnect({ server: "../etc" })).value).toEqual({ error: "invalid_mcp_reconnect" });
     expect((await reconnect({ server: "search", extra: 1 })).value).toEqual({ error: "invalid_mcp_reconnect" });
     expect(reconnects).toEqual([]);

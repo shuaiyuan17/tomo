@@ -1,9 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// Root-safe read and quarantine failures (chmod stops neither for root): a
-// test names the path whose readFileSync throws EACCES, or whose
-// appendFileSync throws ENOSPC.
-const fail = vi.hoisted(() => ({ read: null as string | null, append: null as RegExp | null }));
+// Root-safe read failure (chmod does not stop root): a test names the path
+// whose readFileSync throws EACCES.
+const fail = vi.hoisted(() => ({ read: null as string | null }));
 vi.mock("node:fs", async (importOriginal) => {
   const orig = await importOriginal<typeof import("node:fs")>();
   return {
@@ -14,16 +13,10 @@ vi.mock("node:fs", async (importOriginal) => {
       }
       return orig.readFileSync(...args);
     }) as typeof orig.readFileSync,
-    appendFileSync: ((...args: Parameters<typeof orig.appendFileSync>) => {
-      if (fail.append !== null && fail.append.test(String(args[0]))) {
-        throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
-      }
-      return orig.appendFileSync(...args);
-    }) as typeof orig.appendFileSync,
   };
 });
 
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -32,25 +25,34 @@ vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js"
 import {
   ATTACHMENT_NOT_RESTORED,
   DurableInbox,
+  INBOX_IMPORTED_KEY,
+  exportInboxToFile,
   persistableMessage,
   restoreMessage,
-  type WriteFn,
+  type InboxWrite,
 } from "../src/agent/durable-inbox.js";
+import { closeSharedTomoDbs, relaxDurabilityForTests, sharedTomoDb } from "../src/db/index.js";
+import { metaValue } from "../src/db/legacy.js";
 import type { IncomingMessage } from "../src/channels/types.js";
 import type { SessionResolution } from "../src/router.js";
 
+relaxDurabilityForTests();
+
 let dir: string;
+let dbPath: string;
+/** The pre-database log, imported on first use. */
 let path: string;
 
 beforeEach(() => {
   dir = join(tmpdir(), `tomo-inbox-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
-  mkdirSync(dir, { recursive: true });
+  mkdirSync(join(dir, "data"), { recursive: true });
+  dbPath = join(dir, "data", "tomo.db");
   path = join(dir, "data", "inbox.jsonl");
 });
 
 afterEach(() => {
   fail.read = null;
-  fail.append = null;
+  closeSharedTomoDbs();
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -64,9 +66,20 @@ const resolution: SessionResolution = {
   identityName: "owner",
 };
 
-/** A fresh instance over the same file — what the next daemon start sees. */
+/**
+ * A fresh instance over the same database — what the next daemon start sees.
+ * The connection is reopened too: nothing carries over in memory.
+ */
 function reopen(opts: Partial<ConstructorParameters<typeof DurableInbox>[0]> = {}): DurableInbox {
-  return new DurableInbox({ path, fsync: false, ...opts });
+  closeSharedTomoDbs();
+  return new DurableInbox({ dbPath, legacyPath: path, ...opts });
+}
+
+/** A fault seam that fails the named writes while `on()` says so. */
+function failing(writes: InboxWrite[], on: () => boolean = () => true): (w: InboxWrite) => void {
+  return (w) => {
+    if (on() && writes.includes(w)) throw Object.assign(new Error("SQLITE_IOERR"), { code: "ERR_SQLITE_ERROR" });
+  };
 }
 
 /** Accept `id` on iMessage, failing the test unless it was accepted; returns the record id. */
@@ -113,7 +126,7 @@ describe("DurableInbox: crash and replay", () => {
     expect(next.isPending(rec.id)).toBe(false);
   });
 
-  it("keeps a started record's self-restart mark across a restart and a compaction", () => {
+  it("keeps a started record's self-restart mark across restarts", () => {
     const first = reopen();
     const a = first.accept("imessage", msg("a"), resolution);
     const b = first.accept("imessage", msg("b"), resolution);
@@ -122,7 +135,7 @@ describe("DurableInbox: crash and replay", () => {
     // Only a started record can have been cut short by its own turn's restart.
     first.markSelfRestart([a.id, b.id], "deploy");
 
-    const next = reopen(); // load() compacts
+    const next = reopen();
     expect(next.pending().map((r) => [r.message.id, r.status, r.selfRestart])).toEqual([
       ["a", "started", { reason: "deploy" }],
       ["b", "received", undefined],
@@ -215,57 +228,48 @@ describe("DurableInbox: dedup on (channel, chat, message id)", () => {
   });
 });
 
-describe("DurableInbox: retention and compaction", () => {
-  it("compacts the log down to live state plus tombstones", () => {
-    const inbox = reopen({ compactEvery: 4 });
-    const ids: string[] = [];
-    for (const id of ["a", "b", "c"]) {
-      const res = inbox.accept("imessage", msg(id), resolution);
-      if (res.status === "accepted") ids.push(res.id);
-    }
+describe("DurableInbox: what is written", () => {
+  it("keeps a consumed message only as its id (a dedup tombstone)", () => {
+    const inbox = reopen();
+    const ids = ["a", "b", "c"].map((id) => acceptOk(inbox, id));
     inbox.markStarted(ids.slice(0, 2));
     inbox.markDone(ids.slice(0, 2));
 
-    const lines = readFileSync(path, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { op: string });
-    // Two tombstones and the one record still waiting — no start/done history.
-    expect(lines.map((l) => l.op).sort()).toEqual(["recv", "seen", "seen"]);
+    const rows = sharedTomoDb(dbPath).all<{ status: string; record: string | null }>("SELECT status, record FROM inbox ORDER BY seq");
+    expect(rows.map((r) => [r.status, r.record === null])).toEqual([["done", true], ["done", true], ["received", false]]);
     expect(reopen().pending().map((r) => r.message.id)).toEqual(["c"]);
   });
 
-  it("keeps a torn line from a crash mid-append instead of compacting it away", () => {
-    const first = reopen();
-    first.accept("imessage", msg("a"), resolution);
-    appendFileSync(path, "{\"op\":\"recv\",\"v\":1,\"rec\":{\"id\":");
-
-    const next = reopen();
-    expect(next.pending().map((r) => r.message.id)).toEqual(["a"]);
-    const corrupt = readdirSync(join(dir, "data")).filter((f) => f.startsWith("inbox.jsonl.corrupt-"));
-    expect(corrupt).toHaveLength(1);
-    expect(readFileSync(join(dir, "data", corrupt[0]), "utf8")).toContain("{\"op\":\"recv\",\"v\":1,\"rec\":{\"id\":");
-  });
-
-  it("does not create a file before anything is accepted", () => {
-    reopen();
-    expect(existsSync(path)).toBe(false);
-  });
-
   it("reports a write it cannot make instead of pretending it persisted", () => {
-    // A directory where the log should be: unreadable AND unwritable.
-    mkdirSync(path, { recursive: true });
-    const inbox = reopen();
+    const inbox = reopen({ fault: failing(["accept"]) });
     expect(inbox.accept("imessage", msg("a"), resolution)).toEqual({ status: "unpersisted", reason: "failed" });
+    expect(reopen().pending()).toEqual([]);
   });
 
-  it("a read-only instance neither compacts nor writes", () => {
-    const owner = reopen();
-    owner.accept("imessage", msg("a"), resolution);
-    const before = readFileSync(path, "utf8");
-    appendFileSync(path, "torn");
-    const reader = new DurableInbox({ path, readOnly: true });
-    expect(reader.pending().map((r) => r.message.id)).toEqual(["a"]);
+  it("a consumed mark that cannot be written leaves the record waiting (replayed, never lost)", () => {
+    const inbox = reopen({ fault: failing(["done"]) });
+    const id = acceptOk(inbox, "a");
+    inbox.markDone([id]);
+    expect(reopen().pending().map((r) => r.id)).toEqual([id]);
+  });
+
+  it("markDoneOrThrow inside a transaction that rolls back leaves the record waiting", () => {
+    const inbox = reopen();
+    const id = acceptOk(inbox, "a");
+    const db = sharedTomoDb(dbPath);
+    expect(() => db.transaction(() => {
+      inbox.markDoneOrThrow([id]);
+      throw new Error("the other half failed");
+    })).toThrow("the other half failed");
+    expect(reopen().pending().map((r) => r.id)).toEqual([id]);
+  });
+
+  it("a read-only instance neither imports nor writes", () => {
+    writeFileSync(path, `${JSON.stringify({ op: "recv", v: 1, rec: { id: "x", channel: "imessage", resolution, message: msg("x"), receivedAt: 1 } })}\n`);
+    const reader = new DurableInbox({ dbPath, legacyPath: path, readOnly: true });
+    expect(reader.pending()).toEqual([]);
     expect(reader.accept("imessage", msg("b"), resolution)).toEqual({ status: "unpersisted", reason: "closed" });
-    expect(readFileSync(path, "utf8")).toBe(`${before}torn`);
-    expect(readdirSync(join(dir, "data")).some((f) => f.includes(".corrupt-"))).toBe(false);
+    expect(existsSync(path)).toBe(true);
   });
 
   it("refuses new writes once closed", () => {
@@ -284,7 +288,9 @@ describe("DurableInbox: attachments", () => {
       images: [{ data: Buffer.from("jpeg-bytes").toString("base64"), mediaType: "image/jpeg", savedPath: imgPath }],
     }), resolution);
 
-    expect(readFileSync(path, "utf8")).not.toContain(Buffer.from("jpeg-bytes").toString("base64"));
+    const row = sharedTomoDb(dbPath).get<{ record: string }>("SELECT record FROM inbox");
+    expect(row?.record).toContain(imgPath);
+    expect(row?.record).not.toContain(Buffer.from("jpeg-bytes").toString("base64"));
     const [rec] = reopen().pending();
     const restored = restoreMessage(rec.message);
     expect(restored.images).toEqual([{ data: Buffer.from("jpeg-bytes").toString("base64"), mediaType: "image/jpeg", savedPath: imgPath }]);
@@ -303,81 +309,11 @@ describe("DurableInbox: attachments", () => {
   });
 });
 
-const realWrite: WriteFn = (fd, buf, off, len) => writeSync(fd, buf, off, len);
-
-describe("DurableInbox: short writes", () => {
-  it("an append that the kernel only half-writes is finished, not truncated", () => {
-    // Every call writes at most half of what it is asked for.
-    const halfWrite: WriteFn = (fd, buf, off, len) => realWrite(fd, buf, off, Math.max(1, Math.floor(len / 2)));
-    const inbox = reopen({ writeSync: halfWrite });
-    expect(inbox.accept("imessage", msg("half", { text: "x".repeat(500) }), resolution).status).toBe("accepted");
-    expect(reopen().pending().map((r) => r.message.text)).toEqual(["x".repeat(500)]);
-  });
-
-  it("a write that makes no progress is a failure, not a success", () => {
-    const inbox = reopen({ writeSync: () => 0 });
-    expect(inbox.accept("imessage", msg("zero"), resolution)).toEqual({ status: "unpersisted", reason: "failed" });
-  });
-
-  it("a compaction whose temp file came out short keeps the original log", () => {
-    let lie = false;
-    // Reports the whole buffer written but writes only half of it.
-    const lying: WriteFn = (fd, buf, off, len) => {
-      if (!lie) return realWrite(fd, buf, off, len);
-      realWrite(fd, buf, off, Math.floor(len / 2));
-      return len;
-    };
-    const inbox = reopen({ writeSync: lying, compactEvery: 1 });
-    inbox.accept("imessage", msg("keep1"), resolution);
-    inbox.accept("imessage", msg("keep2"), resolution);
-    const before = readFileSync(path, "utf8");
-    lie = true;
-    inbox.markDone([inbox.pending()[0].id]); // the `done` append is short too…
-    lie = false;
-    // …so the line torn by it is set apart on the next append, and the
-    // compaction that followed it never replaced the log.
-    expect(readFileSync(path, "utf8").startsWith(before)).toBe(true);
-    expect(readdirSync(join(dir, "data")).filter((f) => f.endsWith(".tmp"))).toEqual([]);
-    expect(reopen().pending().map((r) => r.message.id)).toContain("keep2");
-  });
-
-  it("a compaction temp file of the wrong length is discarded and the log kept", () => {
-    const first = reopen();
-    acceptOk(first, "c1");
-    acceptOk(first, "c2");
-    first.close();
-    const before = readFileSync(path, "utf8");
-    // The start-up compaction is the one write that carries several records;
-    // it comes out half as long as reported. Single-record appends are honest.
-    let shortWrites = 0;
-    const shortCompaction: WriteFn = (fd, buf, off, len) => {
-      const text = Buffer.from(buf).subarray(off, off + len).toString("utf8");
-      if ((text.match(/"op":/g) ?? []).length < 2) return realWrite(fd, buf, off, len);
-      shortWrites++;
-      realWrite(fd, buf, off, Math.floor(len / 2));
-      return len;
-    };
-    const next = reopen({ writeSync: shortCompaction });
-    expect(shortWrites).toBe(1);
-    expect(readFileSync(path, "utf8")).toBe(before);
-    expect(readdirSync(join(dir, "data")).filter((f) => f.endsWith(".tmp"))).toEqual([]);
-    expect(next.pending().map((r) => r.message.id)).toEqual(["c1", "c2"]);
-    expect(reopen().pending().map((r) => r.message.id)).toEqual(["c1", "c2"]);
-  });
-});
-
 describe("DurableInbox: a start that cannot be written", () => {
-  it("retries, then rewrites the log with the start, so nothing is left replayable", () => {
+  it("retries once, so a single failure leaves nothing replayable", () => {
     let startFails = 0;
-    const failStart: WriteFn = (fd, buf, off, len) => {
-      if (Buffer.from(buf).subarray(off, off + len).toString("utf8").replace(/^\n/, "").startsWith('{"op":"start"')) {
-        startFails++;
-        throw new Error("EIO");
-      }
-      return realWrite(fd, buf, off, len);
-    };
-    const inbox = reopen({ writeSync: failStart });
-    const id = (inbox.accept("imessage", msg("s"), resolution) as { id: string }).id;
+    const inbox = reopen({ fault: (w) => { if (w === "start" && startFails++ === 0) throw new Error("SQLITE_IOERR"); } });
+    const id = acceptOk(inbox, "s");
     expect(inbox.markStarted([id])).toEqual([]);
     expect(startFails).toBe(2);
     expect(reopen().pending()[0]).toMatchObject({ id, status: "started" });
@@ -385,76 +321,232 @@ describe("DurableInbox: a start that cannot be written", () => {
 
   it("when nothing can be written, marks it unreplayable and records it started once the disk is back", () => {
     let broken = false;
-    const write: WriteFn = (fd, buf, off, len) => {
-      if (broken) throw new Error("EIO");
-      return realWrite(fd, buf, off, len);
-    };
-    const inbox = reopen({ writeSync: write, compactEvery: 1 });
-    const id = (inbox.accept("imessage", msg("u"), resolution) as { id: string }).id;
-    const other = (inbox.accept("imessage", msg("v"), resolution) as { id: string }).id;
+    const inbox = reopen({ fault: failing(["start", "done"], () => broken) });
+    const id = acceptOk(inbox, "u");
+    const other = acceptOk(inbox, "v");
     broken = true;
     expect(inbox.markStarted([id])).toEqual([id]);
     expect(inbox.get(id)).toMatchObject({ status: "started", unreplayable: true });
     expect(inbox.isPending(id)).toBe(false);
+    expect(inbox.pending().find((r) => r.id === id)).toMatchObject({ status: "started", unreplayable: true });
 
     broken = false;
-    inbox.markDone([other]); // its compaction rewrites the log from memory
-    expect(reopen().pending()).toEqual([expect.objectContaining({ id, status: "started" })]);
+    inbox.markDone([other]); // the next write that lands records the start too
     expect(inbox.get(id)?.unreplayable).toBeUndefined();
+    closeSharedTomoDbs();
+    expect(new DurableInbox({ dbPath, legacyPath: path, readOnly: true }).pending()).toEqual([expect.objectContaining({ id, status: "started" })]);
   });
 });
 
-describe("DurableInbox: an unreadable log is not an empty one", () => {
-  it("keeps appending but never compacts a log it could not read", () => {
-    const first = reopen();
-    acceptOk(first, "old");
-    first.close();
-    const before = readFileSync(path, "utf8");
+/** One line of the old log. */
+const line = (l: unknown): string => `${JSON.stringify(l)}\n`;
+const recv = (id: string, receivedAt = 10) => line({
+  op: "recv", v: 1,
+  rec: { id: DurableInbox.idFor("imessage", "+15550001", id), channel: "imessage", resolution, message: msg(id), receivedAt },
+});
+const mark = (op: string, id: string, at = 20, extra: Record<string, unknown> = {}) => line({ op, id: DurableInbox.idFor("imessage", "+15550001", id), at, ...extra });
 
-    // EACCES/EIO on the read: the bytes are fine, just out of reach.
+function migratedFiles(): string[] {
+  return readdirSync(join(dir, "data")).filter((f) => f.startsWith("inbox.jsonl.migrated-"));
+}
+
+describe("DurableInbox: the old inbox.jsonl", () => {
+  it("is imported on first start (waiting, started, self-restart, consumed) and renamed aside", () => {
+    const now = Date.now();
+    const log = recv("w", now - 3) + recv("s", now - 2) + mark("start", "s", now - 1) + mark("selfRestart", "s", now - 1, { reason: "deploy" })
+      + recv("d", now - 2) + mark("done", "d", now - 1) + mark("seen", "old", now - 5);
+    writeFileSync(path, log);
+
+    const inbox = reopen();
+    expect(inbox.pending().map((r) => [r.message.id, r.status, r.selfRestart])).toEqual([
+      ["w", "received", undefined],
+      ["s", "started", { reason: "deploy" }],
+    ]);
+    // Consumed ones are remembered for dedup.
+    expect(inbox.accept("imessage", msg("d"), resolution).status).toBe("duplicate");
+    expect(inbox.accept("imessage", msg("old"), resolution).status).toBe("duplicate");
+    // The file is gone from its path, kept byte for byte beside it.
+    expect(existsSync(path)).toBe(false);
+    const aside = migratedFiles();
+    expect(aside).toHaveLength(1);
+    expect(readFileSync(join(dir, "data", aside[0]), "utf8")).toBe(log);
+  });
+
+  it("a start that stopped between the import's commit and the rename only renames it next time", () => {
+    const now = Date.now();
+    writeFileSync(path, recv("a", now) + recv("b", now));
+    reopen().markDone([DurableInbox.idFor("imessage", "+15550001", "a")]);
+    // Put the very file back, as a crash before the rename would have left it.
+    const aside = migratedFiles()[0];
+    writeFileSync(path, readFileSync(join(dir, "data", aside)));
+    rmSync(join(dir, "data", aside));
+
+    const next = reopen();
+    // Not imported again: "a" stays consumed.
+    expect(next.pending().map((r) => r.message.id)).toEqual(["b"]);
+    expect(existsSync(path)).toBe(false);
+    expect(migratedFiles()).toHaveLength(1);
+  });
+
+  it("a start that stopped before the import committed imports it again", () => {
+    const now = Date.now();
+    writeFileSync(path, recv("a", now));
+    // The import's transaction fails: nothing committed, the file stays.
+    const db = sharedTomoDb(dbPath);
+    db.exec("CREATE TEMP TRIGGER no_import BEFORE INSERT ON inbox BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+    const first = new DurableInbox({ dbPath, legacyPath: path });
+    expect(first.pending()).toEqual([]);
+    expect(existsSync(path)).toBe(true);
+    expect(metaValue(db, INBOX_IMPORTED_KEY)).toBeUndefined();
+
+    expect(reopen().pending().map((r) => r.message.id)).toEqual(["a"]);
+    expect(existsSync(path)).toBe(false);
+  });
+
+  it("an unreadable file is left in place and tried again", () => {
+    writeFileSync(path, recv("a", Date.now()));
     fail.read = path;
-    const blind = reopen({ compactEvery: 1 });
+    expect(reopen().pending()).toEqual([]);
     fail.read = null;
-    // Replay and dedup are off for this run...
-    expect(blind.pending()).toEqual([]);
-    // ...appends still land, after what was there...
-    blind.markDone([acceptOk(blind, "new")]); // a markDone past compactEvery would compact
-    const after = readFileSync(path, "utf8");
-    expect(after.startsWith(before)).toBe(true);
-    expect(after.length).toBeGreaterThan(before.length);
-
-    // ...so the next start that can read it still has the old record.
-    expect(reopen().pending().map((r) => r.message.id)).toEqual(["old"]);
+    expect(existsSync(path)).toBe(true);
+    expect(reopen().pending().map((r) => r.message.id)).toEqual(["a"]);
   });
 
-  it("disables compaction when unreadable lines cannot be set aside", () => {
-    const first = reopen();
-    acceptOk(first, "a");
-    first.close();
-    appendFileSync(path, "{\"op\":\"recv\",\"v\":1,\"rec\":{\"id\":");
-    const before = readFileSync(path, "utf8");
-
-    // The `.corrupt-` copy cannot be written: rewriting the log now would
-    // drop the torn line with nothing left to show for it.
-    fail.append = /inbox\.jsonl\.corrupt-/;
-    const next = reopen({ compactEvery: 1 });
-    fail.append = null;
-    expect(next.pending().map((r) => r.message.id)).toEqual(["a"]);
-    expect(readFileSync(path, "utf8")).toBe(before);
-    expect(readdirSync(join(dir, "data")).some((f) => f.includes(".corrupt-"))).toBe(false);
-
-    // Appends still work, and still do not compact.
-    next.markDone([acceptOk(next, "b")]);
-    expect(readFileSync(path, "utf8").startsWith(before)).toBe(true);
+  it("skips a torn tail line (the copy aside keeps it)", () => {
+    const torn = "{\"op\":\"recv\",\"v\":1,\"rec\":{\"id\":";
+    writeFileSync(path, recv("a", Date.now()) + torn);
+    expect(reopen().pending().map((r) => r.message.id)).toEqual(["a"]);
+    expect(readFileSync(join(dir, "data", migratedFiles()[0]), "utf8")).toContain(torn);
   });
-});
 
-describe("DurableInbox: leftovers", () => {
-  it("removes a compaction temp file a crash left behind", () => {
-    mkdirSync(join(dir, "data"), { recursive: true });
+  it("merges forward only: a file never brings a consumed message back", () => {
+    const now = Date.now();
+    const inbox = reopen();
+    const a = acceptOk(inbox, "a");
+    inbox.markDone([a]);
+    const b = acceptOk(inbox, "b");
+    // An older Tomo's file (after a rollback) that still has both waiting, and a new one.
+    writeFileSync(path, recv("a", now) + recv("b", now) + mark("start", "b", now) + recv("c", now));
+    const next = reopen();
+    expect(next.pending().map((r) => [r.message.id, r.status]).sort()).toEqual([["b", "started"], ["c", "received"]]);
+    expect(next.has(a)).toBe(true);
+    expect(next.isPending(b)).toBe(false);
+  });
+
+  it("removes a compaction temp file the old log left behind", () => {
     const stale = `${path}.123.abc.tmp`;
     writeFileSync(stale, "partial");
     reopen();
     expect(existsSync(stale)).toBe(false);
+  });
+
+  it("round-trips through the rollback export", () => {
+    const inbox = reopen();
+    const w = acceptOk(inbox, "w");
+    const s = acceptOk(inbox, "s");
+    const d = acceptOk(inbox, "d");
+    inbox.markStarted([s]);
+    inbox.markSelfRestart([s], "deploy");
+    inbox.markDone([d]);
+    const out = join(dir, "export.jsonl");
+    expect(exportInboxToFile(sharedTomoDb(dbPath), out)).toBe(2);
+
+    // A fresh install that only has the exported file.
+    const other = join(dir, "other");
+    mkdirSync(other);
+    writeFileSync(join(other, "inbox.jsonl"), readFileSync(out));
+    closeSharedTomoDbs();
+    const fresh = new DurableInbox({ dbPath: join(other, "tomo.db"), legacyPath: join(other, "inbox.jsonl") });
+    expect(fresh.pending().map((r) => [r.id, r.status, r.selfRestart])).toEqual([[w, "received", undefined], [s, "started", { reason: "deploy" }]]);
+    expect(fresh.has(d)).toBe(true);
+  });
+
+  it("without the file, a rollback export's mark is dropped and its messages stay waiting", () => {
+    const inbox = reopen();
+    const w = acceptOk(inbox, "w");
+    exportInboxToFile(sharedTomoDb(dbPath), path, { mark: true });
+    rmSync(path);
+    expect(reopen().pending().map((r) => r.id)).toEqual([w]);
+    // A later file that does not mention it does not consume it either.
+    writeFileSync(path, "");
+    expect(reopen().pending().map((r) => r.id)).toEqual([w]);
+  });
+
+  it("takes a rollback file as the truth, even when it is byte for byte one imported before", () => {
+    writeFileSync(path, "");
+    const inbox = reopen();
+    acceptOk(inbox, "a");
+    exportInboxToFile(sharedTomoDb(dbPath), path, { mark: true });
+    // The older Tomo consumed "a" and forgot it: its log is empty again.
+    writeFileSync(path, "");
+    expect(reopen().pending()).toEqual([]);
+    expect(existsSync(path)).toBe(false);
+  });
+
+  it("after a rollback, a message the older Tomo took again (its tombstone pruned there) is replayed", () => {
+    const inbox = reopen();
+    const a = acceptOk(inbox, "a");
+    inbox.markDone([a]);
+    exportInboxToFile(sharedTomoDb(dbPath), path, { mark: true });
+    // The older Tomo pruned the tombstone, then accepted a redelivery of "a".
+    writeFileSync(path, recv("a", Date.now()));
+    expect(reopen().pending().map((r) => [r.id, r.status])).toEqual([[a, "received"]]);
+  });
+
+  it("after a rollback, a file that cannot be read makes the inbox unavailable instead of replaying the old table", () => {
+    const inbox = reopen();
+    acceptOk(inbox, "a");
+    exportInboxToFile(sharedTomoDb(dbPath), path, { mark: true });
+    // The older Tomo started "a" (it may have run tools); its file is unreadable now.
+    writeFileSync(path, recv("a", Date.now()) + mark("start", "a"));
+    fail.read = path;
+    expect(() => reopen()).toThrow(/exported for a rollback/);
+    fail.read = null;
+    expect(reopen().pending().map((r) => r.status)).toEqual(["started"]);
+  });
+
+  it("keeps every dedup id while the old file could not be imported", () => {
+    let t = 1_000;
+    writeFileSync(path, recv("a", 1_000));
+    fail.read = path;
+    const blind = reopen({ now: () => t, dedupRetentionMs: 500, pruneEvery: 1 });
+    // "a" arrives again (redelivered) and is consumed here.
+    const a = acceptOk(blind, "a");
+    blind.markDone([a]);
+    t = 10_000;
+    reopen({ now: () => t, dedupRetentionMs: 500 });
+    fail.read = null;
+    // Readable at last: the file's "received" does not bring it back.
+    expect(reopen({ now: () => t, dedupRetentionMs: 500 }).pending()).toEqual([]);
+  });
+
+  it("an export that stopped before publishing its file leaves no mark behind for a file it did not write", async () => {
+    const inbox = reopen();
+    const w = acceptOk(inbox, "w");
+    // The rename that publishes the file fails, as a crash right before it would leave things.
+    mkdirSync(path);
+    expect(() => exportInboxToFile(sharedTomoDb(dbPath), path, { mark: true })).toThrow();
+    rmSync(path, { recursive: true });
+    expect(existsSync(`${path}.export-staged`)).toBe(false);
+    expect(metaValue(sharedTomoDb(dbPath), "legacy_inbox_exported")).toBeUndefined();
+    // An older Tomo that ran meanwhile wrote a log of its own: merged, never a replacement.
+    writeFileSync(path, recv("n", Date.now()));
+    expect(reopen().pending().map((r) => r.message.id).sort()).toEqual(["n", "w"]);
+    expect(reopen().has(w)).toBe(true);
+  });
+
+  it("writes tombstones oldest consumed first (the order the old log caps by)", () => {
+    let t = 100;
+    const inbox = reopen({ now: () => t });
+    const a = acceptOk(inbox, "a");
+    t = 200;
+    const b = acceptOk(inbox, "b");
+    inbox.markDone([b]);
+    t = 300;
+    inbox.markDone([a]);
+    const out = join(dir, "export.jsonl");
+    exportInboxToFile(sharedTomoDb(dbPath), out);
+    const ids = readFileSync(out, "utf8").trim().split("\n").map((l) => (JSON.parse(l) as { id: string }).id);
+    expect(ids).toEqual([b, a]);
   });
 });

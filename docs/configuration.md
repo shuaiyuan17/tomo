@@ -237,7 +237,7 @@ By default, messages you send while Tomo is mid-task are steered into the in-fli
 
 ## Durable inbox
 
-Every message Tomo accepts is written to `~/.tomo/data/inbox.jsonl` (fsynced) before the channel is told it was received, and stays there until a turn has consumed it. If the daemon crashes, is killed or restarts while messages are waiting behind a turn, the next start answers them, with a note to the model that they are late. Messages that pile up still coalesce into one turn, as they would have live.
+Every message Tomo accepts is written to the `inbox` table of `~/.tomo/data/tomo.db` (committed) before the channel is told it was received, and stays there until a turn has consumed it. (Before the database it was `data/inbox.jsonl`: imported once, then renamed `inbox.jsonl.migrated-<ts>`; `tomo db export inbox` writes it back for a rollback.) If the daemon crashes, is killed or restarts while messages are waiting behind a turn, the next start answers them, with a note to the model that they are late. Messages that pile up still coalesce into one turn, as they would have live.
 
 - A redelivered message (same channel, chat and message id) is answered once.
 - A turn that was already running when the daemon died is not re-run, because it may have called tools or sent part of a reply already. The session is told to check instead.
@@ -379,11 +379,11 @@ If LiteLLM returns `System messages are not allowed`, use a LiteLLM build that i
     secrets/                  # Harness-managed credentials (e.g. MCP OAuth tokens, mode 0600)
     .claude/skills/           # Agent skills
   data/
-    tomo.db                   # SQLite database (+ -wal/-shm): pending prompt notes, scheduled tasks (cron_jobs). `tomo db check|dump|export`
+    tomo.db                   # SQLite database (+ -wal/-shm): pending prompt notes, scheduled tasks (cron_jobs), sub-session tasks, the durable inbox. `tomo db check|dump|export`
     cron/jobs.json            # Placeholder only: the old jobs file, imported into tomo.db (renamed .migrated-<ts>)
     todos/                    # Todo store (todos.json + done.ndjson)
     sessions/                 # Transcript logs and session registry
-    inbox.jsonl               # Durable inbox
+    inbox.jsonl.migrated-<ts> # The old durable inbox log, kept after its import into tomo.db
     running-agents.json       # Subagents running right now (for crash recovery)
     subsessions.json          # Placeholder: the sub-session tasks are in tomo.db (imported once; the old file kept as .migrated-<ts>)
     permissions/              # Group permission request log

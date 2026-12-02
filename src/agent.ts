@@ -71,7 +71,7 @@ import { isSilentReply } from "./agent/text-utils.js";
 import { audienceOf, audienceSwitchNote, TurnAudienceRegistry, type OwnerTurnMessage, type TurnOrigin } from "./agent/audience.js";
 import { InboundBatcher, type InboundItem } from "./agent/inbound-batcher.js";
 import { formatInterruptedAgentsNotice, isResumable, MAX_AUTO_RESUMES, RunningAgentsLedger, type RunningTaskRecord } from "./agent/running-agents-ledger.js";
-import { DurableInbox, INBOX_STALE_NOT_PROCESSED, restoreMessage, type InboxRecord } from "./agent/durable-inbox.js";
+import { DurableInbox, INBOX_STALE_NOT_PROCESSED, LEGACY_INBOX_FILENAME, restoreMessage, type InboxRecord } from "./agent/durable-inbox.js";
 import { ChatCommandHandler, backupConfigFile } from "./agent/commands.js";
 import type { TaskBoard } from "./web/tasks.js";
 import { describeSessionModel, switchSessionModel, type ModelSwitchOutcome } from "./agent/model-switch.js";
@@ -313,7 +313,7 @@ export class Agent {
     this.sessions.onPendingNotesQuarantined = () => this.tellPendingNotesQuarantined();
     if (config.inbox) {
       try {
-        this.inbox = new DurableInbox({ path: join(config.tomoHome, "data", "inbox.jsonl") });
+        this.inbox = new DurableInbox({ dbPath: config.dbPath, legacyPath: join(config.tomoHome, "data", LEGACY_INBOX_FILENAME) });
       } catch (err) {
         log.error({ err }, "Durable inbox unavailable; inbound messages are held in memory only");
       }

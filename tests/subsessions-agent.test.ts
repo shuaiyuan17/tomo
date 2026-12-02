@@ -375,7 +375,7 @@ describe("sub-sessions through the Agent", () => {
       store.transition(t.id, "start");
       store.transition(t.id, "ask", { reason: "asked" });
       // In the inbox when the last run died: an owner reply, unmatched, sent while s1 was sending.
-      const inbox = new DurableInbox({ path: join(mockConfig.tomoHome, "data", "inbox.jsonl") });
+      const inbox = new DurableInbox({ dbPath: mockConfig.dbPath });
       inbox.accept("telegram", { ...owner("main", { id: "r3", replyToId: "provider-8" }), taskSendsInFlight: [t.id] },
         { sessionKey: "dm:alex", replyTarget: { channelName: "telegram", chatId: "12345" }, identityName: "alex" });
       inbox.close();
@@ -403,7 +403,7 @@ describe("sub-sessions through the Agent", () => {
       // A table that cannot be parsed: sub-sessions stay unavailable this run.
       mkdirSync(join(mockConfig.tomoHome, "data"), { recursive: true });
       writeFileSync(join(mockConfig.tomoHome, "data", "subsessions.json"), "{ not json");
-      const inbox = new DurableInbox({ path: join(mockConfig.tomoHome, "data", "inbox.jsonl") });
+      const inbox = new DurableInbox({ dbPath: mockConfig.dbPath });
       inbox.accept("telegram", { ...owner("main", { id: "r4", replyToId: "provider-9" }), taskSendsInFlight: ["s7"] },
         { sessionKey: "dm:alex", replyTarget: { channelName: "telegram", chatId: "12345" }, identityName: "alex" });
       inbox.close();
@@ -497,13 +497,12 @@ describe("sub-sessions through the Agent", () => {
       await agent.start();
       return agent;
     };
-    const inboxPath = () => join(mockConfig.tomoHome, "data", "inbox.jsonl");
     const leaveInInbox = (message = makeMsg({ id: "late", chatId: "12345", senderId: "12345", text: "use plan B" }), sessionKey = "task:s1") => {
-      const inbox = new DurableInbox({ path: inboxPath() });
+      const inbox = new DurableInbox({ dbPath: mockConfig.dbPath });
       inbox.accept("telegram", message, { sessionKey, replyTarget: { channelName: "telegram", chatId: "12345" }, ...(sessionKey === "dm:alex" ? { identityName: "alex" } : {}) });
       inbox.close();
     };
-    const pendingInbox = () => new DurableInbox({ path: inboxPath(), readOnly: true }).pending();
+    const pendingInbox = () => new DurableInbox({ dbPath: mockConfig.dbPath, readOnly: true }).pending();
     const transcript = (key: string) => {
       const file = join(mockConfig.sessionsDir, `${key.replace(/[^a-zA-Z0-9_-]/g, "_")}.jsonl`);
       return existsSync(file) ? readFileSync(file, "utf8") : "";

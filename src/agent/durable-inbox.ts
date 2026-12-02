@@ -1,24 +1,13 @@
-import {
-  appendFileSync,
-  closeSync,
-  existsSync,
-  fstatSync,
-  fsyncSync,
-  mkdirSync,
-  openSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  unlinkSync,
-  writeSync,
-} from "node:fs";
-import { randomUUID } from "node:crypto";
+import { closeSync, existsSync, fsyncSync, openSync, readdirSync, readFileSync, renameSync, unlinkSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { DocumentAttachment, ImageAttachment, IncomingMessage } from "../channels/types.js";
-import { isRawJsonlLine, parseJsonl, reportRawJsonlLines, serializeJsonlRecord } from "../jsonl.js";
+import { sharedTomoDb, type TomoDb } from "../db/index.js";
+import { deleteMeta, digestOf, metaValue, setMeta } from "../db/legacy.js";
+import { isEnoent, writeFileAtomicSync } from "../fs-utils.js";
+import { isRawJsonlLine, parseJsonl } from "../jsonl.js";
 import { log } from "../logger.js";
 import type { SessionResolution } from "../router.js";
-import { isEnoent } from "../fs-utils.js";
+import { fileTimestamp } from "../sessions/transcript-names.js";
 
 /**
  * DURABLE INBOUND INBOX.
@@ -34,37 +23,38 @@ import { isEnoent } from "../fs-utils.js";
  * in the transcript as "not processed"; a SIGKILL, an OOM, a power cut or a
  * native crash records nothing.
  *
- * The inbox closes that gap with an append-only JSONL log, written and
- * fsynced BEFORE custody is returned to the channel:
+ * The inbox closes that gap with one row per message in the `inbox` table of
+ * Tomo's database (`tomo.db`), committed BEFORE custody is returned to the
+ * channel. Its status moves one way:
  *
- *   recv   — accepted; carries everything needed to re-dispatch the message
- *   start  — a turn (or a steer into one) began consuming it
- *   done   — it was consumed, or deliberately dropped / recorded
- *   seen   — compaction tombstone: kept only so a redelivery is deduped
+ *   received — accepted; the row carries everything needed to re-dispatch it
+ *   started  — a turn (or a steer into one) began consuming it
+ *   done     — consumed, or deliberately dropped / recorded; kept (without the
+ *              message) only so a redelivery is deduped, then pruned
  *
- * State on load is a replay of that log. `received` records are re-dispatched
- * on the next daemon start; `started` records are NOT (the turn may already
- * have run tools, sent replies — re-running it risks doing it twice) — the
- * agent tells the session instead. Dedup is on (channel, chatId, provider
- * message id), which is what makes persist-before-ack safe: a channel that
- * redelivers a message whose ack we never got to commit finds it already
- * known.
+ * `received` rows are re-dispatched on the next daemon start; `started` rows
+ * are NOT (the turn may already have run tools, sent replies — re-running it
+ * risks doing it twice) — the agent tells the session instead. Dedup is on
+ * (channel, chatId, provider message id), which is what makes
+ * persist-before-ack safe: a channel that redelivers a message whose ack we
+ * never got to commit finds it already known.
  *
- * One writer: the daemon. The CLI never touches this file and the PID file
- * keeps a second daemon out, so there is no cross-process lock. Compaction is
- * an atomic rewrite; a torn tail line from a crash mid-append is preserved in
- * a `.corrupt-<ts>` sibling rather than silently dropped.
+ * ONE DATABASE. The table shares this process's connection with the pending
+ * notes and the sub-session table (see sharedTomoDb), so a write here called
+ * inside another store's transaction joins it: "this message is done" and
+ * "the note that now carries it" commit together, or neither does.
  *
- * KNOWN LIMITS (accepted). Both need a disk fault followed by a crash. In
- * that double fault the inbox picks "maybe answered twice" over "lost" — the
- * at-least-once side:
- *   - `start` fails twice and the compaction fallback fails too, then the
- *     daemon crashes before `done`: the log still says `received`, so the
- *     next start replays a message whose turn may already have replied
- *     (raised loudly when it happens; see markStarted).
- *   - An append's fsync reports an error although the bytes did reach disk
- *     (a Telegram message is then answered in memory, and the owner told):
- *     a crash before `done` replays the persisted record and answers again.
+ * THE OLD FILE. `data/inbox.jsonl` (an append-only log, before the database)
+ * is imported on first use: replayed, merged into the table in one
+ * transaction (forward only: received < started < done), then renamed to
+ * `inbox.jsonl.migrated-<ts>`. After a rollback (`tomo db export inbox`) the
+ * file the older Tomo left replaces the table instead (see importLegacy).
+ *
+ * KNOWN LIMIT (accepted): a `start` that cannot be written twice in a row
+ * leaves the row `received` on disk (it is `unreplayable` in memory, and
+ * written as started at the next write that lands). A crash in that window
+ * replays a message whose turn may already have replied: the at-least-once
+ * side, raised loudly when it happens (see markStarted).
  */
 
 export type InboxStatus = "received" | "started";
@@ -106,18 +96,16 @@ export interface InboxRecord {
    */
   selfRestart?: { reason?: string };
   /**
-   * In memory only: the `start` mark could not be written, so the log on disk
-   * may still say `received`. The record is treated as started everywhere in
-   * this process (never handed to a replay, rewritten as started by the next
-   * compaction) — see {@link DurableInbox.markStarted}.
+   * In memory only: the `start` mark could not be written, so the row may
+   * still say `received`. The record is treated as started everywhere in
+   * this process (never handed to a replay, written as started by the next
+   * write that lands) — see {@link DurableInbox.markStarted}.
    */
   unreplayable?: boolean;
 }
 
-type RecvLine = { op: "recv"; v: 1; rec: Omit<InboxRecord, "status" | "startedAt"> };
-type MarkLine = { op: "start" | "done" | "seen"; id: string; at: number };
-type SelfRestartLine = { op: "selfRestart"; id: string; at: number; reason?: string };
-type LogLine = RecvLine | MarkLine | SelfRestartLine;
+/** What a row's `record` column holds: the record without its status. */
+type StoredRecord = Omit<InboxRecord, "status" | "startedAt" | "selfRestart" | "unreplayable">;
 
 export type AcceptResult =
   | { status: "accepted"; id: string }
@@ -130,33 +118,42 @@ export type AcceptResult =
    */
   | { status: "unpersisted"; reason: "closed" | "failed" };
 
-/** Byte writer, injectable so tests can simulate short writes. */
-export type WriteFn = (fd: number, buffer: Uint8Array, offset: number, length: number) => number;
+/** A write the inbox makes, as named to the test fault seam. */
+export type InboxWrite = "accept" | "start" | "selfRestart" | "done";
 
 export interface DurableInboxOptions {
-  path: string;
+  /** Tomo's database (`RuntimePaths.dbPath`). */
+  dbPath: string;
+  /** The pre-database log (`data/inbox.jsonl`), imported on first use. Default: `inbox.jsonl` beside the database. */
+  legacyPath?: string;
   /** How long a consumed message's id is remembered for dedup. Default 7 days. */
   dedupRetentionMs?: number;
   /** Hard cap on remembered consumed ids (newest kept). Default 10 000. */
   maxSeen?: number;
-  /** Appends between in-process compactions. Default 500. */
-  compactEvery?: number;
-  /** fsync every append. Default true; tests may turn it off. */
-  fsync?: boolean;
+  /** Consumed marks between two prunes of old dedup ids. Default 500. */
+  pruneEvery?: number;
   /**
-   * Inspect without owning: no compaction on load, no writes. For a reader
-   * other than the daemon (a status command, a test) — a second instance that
-   * compacted would replace the file under the daemon's open descriptor.
+   * Inspect without owning: no import of the old file, no prune, no writes.
+   * For a reader other than the daemon (a status command, a test).
    */
   readOnly?: boolean;
   now?: () => number;
-  /** Test seam for `fs.writeSync` (short writes, failures). */
-  writeSync?: WriteFn;
+  /** Test seam: called inside each write's transaction, before it writes; a throw is a failed write. */
+  fault?: (write: InboxWrite, ids: readonly string[]) => void;
 }
 
 const DEFAULT_DEDUP_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 const DEFAULT_MAX_SEEN = 10_000;
-const DEFAULT_COMPACT_EVERY = 500;
+const DEFAULT_PRUNE_EVERY = 500;
+
+/** `meta` row: the digest of the last old log file imported (so it is never imported twice). */
+export const INBOX_IMPORTED_KEY = "legacy_inbox_imported";
+
+/** `meta` row: when a rollback export was written (see exportInboxToFile). Cleared by the import of its file. */
+export const INBOX_EXPORTED_KEY = "legacy_inbox_exported";
+
+/** The old log's file name, in `data/`. */
+export const LEGACY_INBOX_FILENAME = "inbox.jsonl";
 
 /** Strip attachment bytes; keep what a replay needs to reload them. */
 export function persistableMessage(message: IncomingMessage): PersistedMessage {
@@ -231,106 +228,251 @@ export function restoreMessage(persisted: PersistedMessage): IncomingMessage {
   return message;
 }
 
-const defaultWrite: WriteFn = (fd, buffer, offset, length) => writeSync(fd, buffer, offset, length);
+/** How far along a row is: a merge never moves one back. */
+const RANK = { received: 0, started: 1, done: 2 } as const;
+type RowStatus = keyof typeof RANK;
+
+interface Row {
+  id: string;
+  status: RowStatus;
+  received_at: number;
+  started_at: number | null;
+  done_at: number | null;
+  self_restart: string | null;
+  record: string | null;
+}
+
+/** One message as the old log, or a row, describes it (for the merge). */
+export interface LegacyInboxMessage {
+  id: string;
+  status: RowStatus;
+  at: number;
+  record?: StoredRecord;
+  startedAt?: number;
+  selfRestart?: { reason?: string };
+}
+
+const ROW_COLUMNS = "id, status, received_at, started_at, done_at, self_restart, record";
+
+/** What a row's `record` column holds of a record (no status fields). */
+function storedPart(rec: StoredRecord): StoredRecord {
+  return { id: rec.id, channel: rec.channel, resolution: rec.resolution, message: rec.message, receivedAt: rec.receivedAt };
+}
+
+function rowToRecord(row: Row): InboxRecord | undefined {
+  if (row.status === "done" || row.record === null) return undefined;
+  const base = JSON.parse(row.record) as StoredRecord;
+  const rec: InboxRecord = { ...base, id: row.id, receivedAt: row.received_at, status: row.status };
+  if (row.status === "started" && row.started_at !== null) rec.startedAt = row.started_at;
+  if (row.status === "started" && row.self_restart !== null) rec.selfRestart = JSON.parse(row.self_restart) as { reason?: string };
+  return rec;
+}
 
 /**
- * Write all of `buffer`. `write(2)` may write fewer bytes than asked (a full
- * disk, a signal, a quota): the remainder is written in a loop, and a write
- * that makes no progress at all is an error, never a silent truncation.
+ * Write what `msg` says about one message, moving the row forward only
+ * (received < started < done): a consumed message is never brought back, and
+ * the same input merged twice changes nothing.
  */
-function writeAllSync(fd: number, buffer: Uint8Array, write: WriteFn): void {
-  let offset = 0;
-  while (offset < buffer.length) {
-    const n = write(fd, buffer, offset, buffer.length - offset);
-    if (!Number.isInteger(n) || n <= 0) throw new Error(`short write: ${offset} of ${buffer.length} bytes written`);
-    offset += n;
+function mergeRow(db: TomoDb, msg: LegacyInboxMessage): void {
+  const cur = db.get<Row>(`SELECT ${ROW_COLUMNS} FROM inbox WHERE id = ?`, msg.id);
+  const selfRestart = msg.status === "started" && msg.selfRestart ? JSON.stringify(msg.selfRestart) : null;
+  if (!cur) {
+    if (msg.status === "done") {
+      db.run("INSERT INTO inbox (id, status, received_at, done_at) VALUES (?, 'done', ?, ?)", msg.id, msg.at, msg.at);
+    } else if (msg.record) {
+      db.run(
+        "INSERT INTO inbox (id, status, received_at, started_at, self_restart, record) VALUES (?, ?, ?, ?, ?, ?)",
+        msg.id, msg.status, msg.record.receivedAt, msg.status === "started" ? (msg.startedAt ?? msg.record.receivedAt) : null,
+        selfRestart, JSON.stringify(msg.record),
+      );
+    }
+    return;
+  }
+  if (RANK[msg.status] > RANK[cur.status]) {
+    if (msg.status === "done") {
+      db.run("UPDATE inbox SET status = 'done', done_at = ?, record = NULL, self_restart = NULL WHERE id = ?", msg.at, msg.id);
+    } else {
+      db.run("UPDATE inbox SET status = 'started', started_at = ?, self_restart = ? WHERE id = ?", msg.startedAt ?? msg.at, selfRestart, msg.id);
+    }
+  } else if (msg.status === "started" && cur.status === "started" && selfRestart !== null && cur.self_restart === null) {
+    db.run("UPDATE inbox SET self_restart = ? WHERE id = ?", selfRestart, msg.id);
   }
 }
 
-/** fsync a directory so a create or rename in it survives a power loss. */
-function fsyncDir(dir: string): void {
-  try {
-    const dirFd = openSync(dir, "r");
-    try { fsyncSync(dirFd); } finally { closeSync(dirFd); }
-  } catch {
-    // Some platforms refuse fsync on a directory; the entry itself is there.
+// --- The old log -------------------------------------------------------------
+
+type RecvLine = { op: "recv"; v: 1; rec: StoredRecord };
+type MarkLine = { op: "start" | "done" | "seen"; id: string; at: number };
+type SelfRestartLine = { op: "selfRestart"; id: string; at: number; reason?: string };
+type LogLine = RecvLine | MarkLine | SelfRestartLine;
+
+/**
+ * Replay the old append-only log (`inbox.jsonl`) into what it says about each
+ * message, the way the log-based inbox loaded it. Lines that do not parse (a
+ * torn tail) are counted and skipped: the file itself is kept aside.
+ */
+export function replayLegacyInboxLog(text: string, now: () => number = Date.now): { messages: LegacyInboxMessage[]; unreadable: number } {
+  const live = new Map<string, LegacyInboxMessage>();
+  const seen = new Map<string, number>();
+  let unreadable = 0;
+  for (const line of parseJsonl<LogLine>(text, { preserveUnparseable: true })) {
+    if (isRawJsonlLine(line) || typeof line !== "object" || line === null) {
+      unreadable++;
+      continue;
+    }
+    switch (line.op) {
+      case "recv": {
+        const rec = line.rec;
+        if (!rec || typeof rec.id !== "string" || !rec.message || !rec.resolution) continue;
+        if (live.has(rec.id) || seen.has(rec.id)) continue;
+        live.set(rec.id, { id: rec.id, status: "received", at: rec.receivedAt, record: storedPart(rec) });
+        continue;
+      }
+      case "start": {
+        const msg = live.get(line.id);
+        if (msg) { msg.status = "started"; msg.startedAt = line.at; }
+        continue;
+      }
+      case "selfRestart": {
+        const msg = live.get(line.id);
+        if (msg && msg.status === "started") msg.selfRestart = typeof line.reason === "string" ? { reason: line.reason } : {};
+        continue;
+      }
+      case "done":
+      case "seen": {
+        live.delete(line.id);
+        seen.delete(line.id);
+        seen.set(line.id, typeof line.at === "number" ? line.at : now());
+        continue;
+      }
+      default:
+        continue;
+    }
   }
+  const messages: LegacyInboxMessage[] = [...seen].map(([id, at]) => ({ id, status: "done" as const, at }));
+  messages.push(...live.values());
+  return { messages, unreadable };
 }
 
-/** Temp-file name of a compaction of `path` (see writeFileDurableSync). */
+/** Temp-file name a compaction of the old log left behind (`inbox.jsonl.<pid>.<uuid>.tmp`). */
 function isCompactionTemp(path: string, name: string): boolean {
   return name.startsWith(`${basename(path)}.`) && name.endsWith(".tmp");
 }
 
-/**
- * Replace `path` so that a power loss leaves either the old file or the whole
- * new one: write and fsync a temp file, check it holds every byte, rename it
- * over, fsync the directory. (`writeFileAtomicSync` renames without syncing,
- * which is fine for a config file and not for a log that holds messages we
- * have already acknowledged.) A temp file of the wrong length is discarded
- * and the original kept: renaming a truncated log over a whole one would
- * delete acknowledged messages.
- */
-function writeFileDurableSync(path: string, content: string, sync: boolean, write: WriteFn): void {
-  const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
-  const bytes = Buffer.from(content, "utf8");
-  let fd: number | undefined;
-  try {
-    fd = openSync(tmp, "w", 0o600);
-    writeAllSync(fd, bytes, write);
-    if (sync) fsyncSync(fd);
-    const size = fstatSync(fd).size;
-    if (size !== bytes.length) throw new Error(`compaction temp file is ${size} bytes, expected ${bytes.length}`);
-    closeSync(fd);
-    fd = undefined;
-    renameSync(tmp, path);
-  } catch (err) {
-    if (fd !== undefined) { try { closeSync(fd); } catch { /* best effort */ } }
-    try { unlinkSync(tmp); } catch { /* best effort */ }
-    throw err;
-  }
-  if (sync) fsyncDir(dirname(path));
+/** Where a rollback export is written before it is published (see exportInboxToFile). */
+export function stagedExportPath(path: string): string {
+  return `${path}.export-staged`;
 }
 
+/** A free `<path>.migrated-<ts>[-n]`. */
+function asideName(path: string): string {
+  const ts = fileTimestamp();
+  for (let n = 0; n < 100; n++) {
+    const to = n === 0 ? `${path}.migrated-${ts}` : `${path}.migrated-${ts}-${n}`;
+    if (!existsSync(to)) return to;
+  }
+  throw new Error(`no free name to move ${path} aside`);
+}
+
+/**
+ * `tomo db export inbox`: write the table back as the old log, for a
+ * rollback to a Tomo that reads `inbox.jsonl`. Consumed ids become `seen`
+ * tombstones (oldest consumed first, the order the old log keeps them in);
+ * waiting and started messages their `recv` (+ `start`, `selfRestart`) lines.
+ *
+ * With `mark` (the rollback file) that is recorded in `meta` once the file is in place: the
+ * next start of this version then takes the file as the truth (the older
+ * Tomo continued from it) and replaces the table with it (see importLegacy).
+ * Nothing else in the database changes. Returns how many messages were still
+ * waiting or started.
+ */
+export function exportInboxToFile(db: TomoDb, out: string, opts: { mark?: boolean } = {}): number {
+  const rows = db.snapshot(() => ({
+    done: db.all<Row>(`SELECT ${ROW_COLUMNS} FROM inbox WHERE status = 'done' ORDER BY done_at, seq`),
+    live: db.all<Row>(`SELECT ${ROW_COLUMNS} FROM inbox WHERE status != 'done' ORDER BY received_at, seq`),
+  }));
+  const lines: LogLine[] = rows.done.map((row) => ({ op: "seen", id: row.id, at: row.done_at ?? row.received_at }));
+  let live = 0;
+  for (const row of rows.live) {
+    const rec = rowToRecord(row);
+    if (!rec) continue;
+    live++;
+    const { startedAt, selfRestart } = rec;
+    lines.push({ op: "recv", v: 1, rec: storedPart(rec) });
+    if (rec.status === "started") lines.push({ op: "start", id: rec.id, at: startedAt ?? rec.receivedAt });
+    if (rec.status === "started" && selfRestart) lines.push({ op: "selfRestart", id: rec.id, at: startedAt ?? rec.receivedAt, ...selfRestart });
+  }
+  const body = lines.map((l) => `${JSON.stringify(l)}\n`).join("");
+  if (!opts.mark) {
+    writeFileAtomicSync(out, body, { fsync: true });
+    return live;
+  }
+  // STAGED, MARKED, THEN PUBLISHED, so the file an older Tomo reads never
+  // exists without the mark: a crash before the mark leaves only the staged
+  // file (nobody reads it; the next start removes it); one after it leaves
+  // the mark without the file, which the next start of this version drops
+  // (the table is kept, see importLegacy).
+  const staged = stagedExportPath(out);
+  writeFileAtomicSync(staged, body, { fsync: true });
+  try {
+    setMeta(db, INBOX_EXPORTED_KEY, new Date().toISOString());
+  } catch (err) {
+    try { unlinkSync(staged); } catch { /* removed at the next start */ }
+    throw err;
+  }
+  try {
+    renameSync(staged, out);
+  } catch (err) {
+    try { deleteMeta(db, INBOX_EXPORTED_KEY); } catch { /* dropped at the next start: no file */ }
+    try { unlinkSync(staged); } catch { /* removed at the next start */ }
+    throw err;
+  }
+  fsyncDirQuietly(dirname(out));
+  return live;
+}
+
+// --- The inbox -----------------------------------------------------------------
+
 export class DurableInbox {
-  readonly path: string;
-  private readonly live = new Map<string, InboxRecord>();
-  /** Consumed ids → when they were consumed. Insertion order ≈ consumption order. */
-  private readonly seen = new Map<string, number>();
-  private fd: number | undefined;
-  private appendsSinceCompact = 0;
+  readonly dbPath: string;
+  readonly legacyPath: string;
+  private readonly db: TomoDb;
+  private closed: boolean;
   /**
-   * The log existed but could not be read. An unreadable source is not an
-   * empty one: compaction would rewrite it from nothing, so it is disabled
-   * for this process. Appends continue — the log is append-only, so nothing
-   * already in it is touched.
+   * `start` marks that could not be written (id → when the turn started):
+   * started for every purpose in this process, written by the next write
+   * that lands (see markStarted).
    */
-  private readFailed = false;
-  private closed = false;
+  private readonly unwrittenStarts = new Map<string, number>();
+  private donesSincePrune = 0;
   /**
-   * The last append failed part-way, so the file may end in a torn line. The
-   * next append starts on a fresh line, or it would be glued to the fragment
-   * and lost with it.
+   * The old log is still there, not imported (it could not be read, or the
+   * import failed). Until it is, no dedup id is pruned: a message it holds as
+   * waiting may have been consumed here since, and the tombstone is what
+   * keeps the import from bringing it back.
    */
-  private tornTail = false;
-  private readonly write: WriteFn;
+  private legacyPending = false;
   private readonly dedupRetentionMs: number;
   private readonly maxSeen: number;
-  private readonly compactEvery: number;
-  private readonly fsync: boolean;
+  private readonly pruneEvery: number;
   private readonly now: () => number;
+  private readonly fault: DurableInboxOptions["fault"];
 
+  /** Opens (and migrates) the database: throws when it cannot be used (DbDamagedError, …). */
   constructor(opts: DurableInboxOptions) {
-    this.path = opts.path;
+    this.dbPath = opts.dbPath;
+    this.legacyPath = opts.legacyPath ?? join(dirname(opts.dbPath), LEGACY_INBOX_FILENAME);
     this.dedupRetentionMs = opts.dedupRetentionMs ?? DEFAULT_DEDUP_RETENTION_MS;
     this.maxSeen = opts.maxSeen ?? DEFAULT_MAX_SEEN;
-    this.compactEvery = opts.compactEvery ?? DEFAULT_COMPACT_EVERY;
-    this.fsync = opts.fsync ?? true;
+    this.pruneEvery = opts.pruneEvery ?? DEFAULT_PRUNE_EVERY;
     this.now = opts.now ?? Date.now;
-    this.write = opts.writeSync ?? defaultWrite;
+    this.fault = opts.fault;
     this.closed = opts.readOnly ?? false;
-    if (!this.closed) this.removeStaleTemps();
-    this.load();
+    this.db = sharedTomoDb(this.dbPath);
+    if (!this.closed) {
+      this.importLegacy();
+      this.prune();
+    }
   }
 
   /**
@@ -342,39 +484,69 @@ export class DurableInbox {
     return JSON.stringify(inboxKey ? [channel, chatId, messageId, inboxKey] : [channel, chatId, messageId]);
   }
 
-  /** Is this message already known — pending or consumed? */
+  /** Is this message already known — pending or consumed? Throws when the table cannot be read. */
   has(id: string): boolean {
-    return this.live.has(id) || this.seen.has(id);
+    return this.db.get("SELECT 1 AS one FROM inbox WHERE id = ?", id) !== undefined;
   }
 
   /** Is this record still waiting for a turn (accepted, never started)? */
   isPending(id: string): boolean {
-    return this.live.get(id)?.status === "received";
+    if (this.unwrittenStarts.has(id)) return false;
+    try {
+      return this.db.get<{ status: string }>("SELECT status FROM inbox WHERE id = ?", id)?.status === "received";
+    } catch (err) {
+      log.warn({ err, id }, "Durable inbox: could not read a record");
+      return false;
+    }
   }
 
-  /** The live record for `id`, if any (a copy). */
+  /** The live record for `id`, if any. */
   get(id: string): InboxRecord | undefined {
-    const rec = this.live.get(id);
-    return rec ? { ...rec } : undefined;
+    try {
+      const row = this.db.get<Row>(`SELECT ${ROW_COLUMNS} FROM inbox WHERE id = ?`, id);
+      return row ? this.withMemory(rowToRecord(row)) : undefined;
+    } catch (err) {
+      log.warn({ err, id }, "Durable inbox: could not read a record");
+      return undefined;
+    }
   }
 
-  /** Snapshot of every unconsumed record, oldest first. */
+  /** Every unconsumed record, oldest first. Empty (and logged) when the table cannot be read. */
   pending(): InboxRecord[] {
-    return [...this.live.values()]
-      .map((rec) => ({ ...rec }))
-      .sort((a, b) => a.receivedAt - b.receivedAt);
+    let rows: Row[];
+    try {
+      rows = this.db.all<Row>(`SELECT ${ROW_COLUMNS} FROM inbox WHERE status != 'done' ORDER BY received_at, seq`);
+    } catch (err) {
+      log.error({ err, path: this.dbPath }, "Durable inbox: table unreadable; nothing is replayed this run");
+      return [];
+    }
+    const out: InboxRecord[] = [];
+    for (const row of rows) {
+      try {
+        const rec = this.withMemory(rowToRecord(row));
+        if (rec) out.push(rec);
+      } catch (err) {
+        log.error({ err, id: row.id }, "Durable inbox: a record does not parse; it is left in the table");
+      }
+    }
+    return out;
   }
 
   /**
-   * Persist a message before custody is acknowledged. Synchronous and fsynced
-   * on return, so a `true` handed back to the channel afterwards is backed by
-   * disk.
+   * Persist a message before custody is acknowledged. Synchronous and
+   * committed on return, so a `true` handed back to the channel afterwards is
+   * backed by disk.
    */
   accept(channelName: string, message: IncomingMessage, resolution: SessionResolution): AcceptResult {
     const id = DurableInbox.idFor(channelName, message.chatId, message.id, message.inboxKey);
-    if (this.has(id)) return { status: "duplicate", id };
+    try {
+      if (this.has(id)) return { status: "duplicate", id };
+    } catch (err) {
+      log.error({ err, path: this.dbPath, channel: channelName }, "Durable inbox: could not read the table to persist an inbound message");
+      return { status: "unpersisted", reason: "failed" };
+    }
     if (this.closed) return { status: "unpersisted", reason: "closed" };
-    const rec: RecvLine["rec"] = {
+    const rec: StoredRecord = {
       id,
       channel: channelName,
       resolution: { ...resolution, replyTarget: { ...resolution.replyTarget } },
@@ -382,49 +554,64 @@ export class DurableInbox {
       receivedAt: this.now(),
     };
     try {
-      this.append({ op: "recv", v: 1, rec });
+      this.write("accept", [id], () => {
+        this.db.run(
+          "INSERT INTO inbox (id, status, received_at, record) VALUES (?, 'received', ?, ?)",
+          id, rec.receivedAt, JSON.stringify(rec),
+        );
+      });
     } catch (err) {
-      log.error({ err, path: this.path, channel: channelName }, "Durable inbox: could not persist inbound message");
+      log.error({ err, path: this.dbPath, channel: channelName }, "Durable inbox: could not persist inbound message");
       return { status: "unpersisted", reason: "failed" };
     }
-    this.live.set(id, { ...rec, status: "received" });
+    this.flushUnwrittenStarts();
     return { status: "accepted", id };
   }
 
   /**
    * A turn began consuming these. From here a crash is NOT replayed.
    *
-   * A `start` that cannot be written is the dangerous direction: the log
+   * A `start` that cannot be written is the dangerous direction: the row
    * still says `received`, so a crash before `done` would re-run a turn that
    * may already have replied. The write is retried once; if it still fails,
-   * the whole log is rewritten (a different path to the disk — a fresh file
-   * and a rename) with these records started. If that fails too, they are
-   * marked `unreplayable` in memory — started for every purpose in this
-   * process, so nothing here ever hands them to a replay and the next
-   * successful compaction records them as started — and their ids are
-   * returned so the caller can raise it.
+   * the records are `unreplayable` in memory — started for every purpose in
+   * this process, so nothing here ever hands them to a replay, and the next
+   * write that lands records them as started — and their ids are returned so
+   * the caller can raise it.
    *
    * @returns ids whose `start` is NOT on disk (empty when all were written).
    */
   markStarted(ids: readonly string[]): string[] {
-    const unwritten: InboxRecord[] = [];
-    for (const id of ids) {
-      const rec = this.live.get(id);
-      if (!rec || rec.status === "started") continue;
-      const at = this.now();
-      rec.status = "started";
-      rec.startedAt = at;
-      if (this.tryAppend({ op: "start", id, at }) || this.tryAppend({ op: "start", id, at })) continue;
-      unwritten.push(rec);
+    this.flushUnwrittenStarts();
+    let todo: string[];
+    try {
+      todo = ids.filter((id) => !this.unwrittenStarts.has(id)
+        && this.db.get<{ status: string }>("SELECT status FROM inbox WHERE id = ?", id)?.status === "received");
+    } catch {
+      // Unreadable: try the writes anyway (they only touch received rows).
+      todo = ids.filter((id) => !this.unwrittenStarts.has(id));
     }
-    if (unwritten.length === 0) return [];
-    if (this.compact()) return [];
-    for (const rec of unwritten) rec.unreplayable = true;
+    if (todo.length === 0) return [];
+    const at = this.now();
+    const attempt = (): boolean => {
+      if (this.closed) return false;
+      try {
+        this.write("start", todo, () => {
+          for (const id of todo) this.db.run("UPDATE inbox SET status = 'started', started_at = ? WHERE id = ? AND status = 'received'", at, id);
+        });
+        return true;
+      } catch (err) {
+        log.warn({ err, path: this.dbPath }, "Durable inbox: could not record that a turn started");
+        return false;
+      }
+    };
+    if (attempt() || attempt()) return [];
+    for (const id of todo) this.unwrittenStarts.set(id, at);
     log.error(
-      { path: this.path, ids: unwritten.map((r) => r.id) },
+      { path: this.dbPath, ids: todo },
       "Durable inbox: could not record that a turn started; a crash before it ends could answer these messages twice",
     );
-    return unwritten.map((r) => r.id);
+    return todo;
   }
 
   /**
@@ -433,194 +620,191 @@ export class DurableInbox {
    * interrupted record, which is the old behaviour.
    */
   markSelfRestart(ids: readonly string[], reason?: string): void {
-    for (const id of ids) {
-      const rec = this.live.get(id);
-      if (!rec || rec.status !== "started") continue;
-      const mark = reason ? { reason } : {};
-      if (this.tryAppend({ op: "selfRestart", id, at: this.now(), ...mark })) rec.selfRestart = mark;
-    }
-  }
-
-  /** Consumed (answered, dropped, or recorded). Kept only as a dedup tombstone. */
-  markDone(ids: readonly string[]): void {
-    let changed = false;
-    for (const id of ids) {
-      if (!this.live.has(id)) continue;
-      const at = this.now();
-      // A failed write leaves the record live: the worst case is a replay of
-      // something already handled, which is the safer of the two errors.
-      if (!this.tryAppend({ op: "done", id, at })) continue;
-      this.live.delete(id);
-      this.seen.set(id, at);
-      changed = true;
-    }
-    if (changed && this.appendsSinceCompact >= this.compactEvery) this.compact();
-  }
-
-  close(): void {
-    this.closed = true;
-    if (this.fd !== undefined) {
-      try { closeSync(this.fd); } catch { /* best effort */ }
-      this.fd = undefined;
-    }
-  }
-
-  // -------------------------------------------------------------------------
-
-  private tryAppend(line: LogLine): boolean {
-    if (this.closed) return false;
+    if (this.closed || ids.length === 0) return;
+    this.flushUnwrittenStarts();
+    const mark = JSON.stringify(reason ? { reason } : {});
     try {
-      this.append(line);
-      return true;
+      this.write("selfRestart", ids, () => {
+        for (const id of ids) this.db.run("UPDATE inbox SET self_restart = ? WHERE id = ? AND status = 'started'", mark, id);
+      });
     } catch (err) {
-      log.warn({ err, path: this.path, op: line.op }, "Durable inbox: append failed");
-      return false;
-    }
-  }
-
-  private append(line: LogLine): void {
-    if (this.fd === undefined) {
-      const dir = dirname(this.path);
-      mkdirSync(dir, { recursive: true });
-      const created = !existsSync(this.path);
-      this.fd = openSync(this.path, "a", 0o600);
-      // A new file's directory entry is not durable until the directory is:
-      // without this, a power loss can take the whole log with it even though
-      // every line in it was fsynced.
-      if (created && this.fsync) fsyncDir(dir);
-    }
-    const text = `${this.tornTail ? "\n" : ""}${JSON.stringify(line)}\n`;
-    try {
-      writeAllSync(this.fd, Buffer.from(text, "utf8"), this.write);
-      if (this.fsync) fsyncSync(this.fd);
-    } catch (err) {
-      this.tornTail = true;
-      throw err;
-    }
-    this.tornTail = false;
-    this.appendsSinceCompact++;
-  }
-
-  /** A compaction that died between writing its temp file and the rename leaves the temp behind. */
-  private removeStaleTemps(): void {
-    const dir = dirname(this.path);
-    let names: string[];
-    try { names = readdirSync(dir); } catch { return; }
-    for (const name of names) {
-      if (!isCompactionTemp(this.path, name)) continue;
-      try { unlinkSync(join(dir, name)); } catch { /* best effort */ }
-    }
-  }
-
-  private load(): void {
-    let text: string;
-    try {
-      text = readFileSync(this.path, "utf8");
-    } catch (err) {
-      if (isEnoent(err)) return;
-      this.readFailed = true;
-      log.error({ err, path: this.path }, "Durable inbox: log unreadable; replay and dedup are off for this run, compaction disabled");
-      return;
-    }
-
-    const records = parseJsonl<LogLine>(text, { preserveUnparseable: true });
-    const raw = records.filter(isRawJsonlLine);
-    if (raw.length > 0 && !this.closed) {
-      reportRawJsonlLines(records, { file: this.path });
-      this.quarantine(raw.map((line) => serializeJsonlRecord(line)));
-    }
-
-    for (const line of records) {
-      if (isRawJsonlLine(line) || typeof line !== "object" || line === null) continue;
-      this.applyLine(line);
-    }
-    this.compact();
-  }
-
-  private applyLine(line: LogLine): void {
-    switch (line.op) {
-      case "recv": {
-        const rec = line.rec;
-        if (!rec || typeof rec.id !== "string" || !rec.message || !rec.resolution) return;
-        if (this.has(rec.id)) return;
-        this.live.set(rec.id, { ...rec, status: "received" });
-        return;
-      }
-      case "start": {
-        const rec = this.live.get(line.id);
-        if (rec) { rec.status = "started"; rec.startedAt = line.at; }
-        return;
-      }
-      case "selfRestart": {
-        const rec = this.live.get(line.id);
-        if (rec && rec.status === "started") rec.selfRestart = typeof line.reason === "string" ? { reason: line.reason } : {};
-        return;
-      }
-      case "done":
-      case "seen": {
-        this.live.delete(line.id);
-        this.seen.delete(line.id);
-        this.seen.set(line.id, typeof line.at === "number" ? line.at : this.now());
-        return;
-      }
-      default:
-        return;
-    }
-  }
-
-  /** Keep a line we could not read, instead of letting compaction erase it. */
-  private quarantine(lines: string[]): void {
-    const target = `${this.path}.corrupt-${new Date(this.now()).toISOString().replace(/[:.]/g, "-")}`;
-    try {
-      appendFileSync(target, `${lines.join("\n")}\n`, { mode: 0o600 });
-    } catch (err) {
-      // Without the copy the rewrite would lose them; keep the log as it is.
-      this.readFailed = true;
-      log.error({ err, path: this.path }, "Durable inbox: could not quarantine unreadable lines; compaction disabled");
+      log.warn({ err, path: this.dbPath }, "Durable inbox: could not record a self-restart");
     }
   }
 
   /**
-   * Rewrite the log as just its live state plus recent dedup tombstones.
-   * @returns whether the rewrite landed.
+   * Consumed (answered, dropped, or recorded). Kept only as a dedup
+   * tombstone. Best effort: a failed write leaves the records live — the
+   * worst case is a replay of something already handled, which is the safer
+   * of the two errors.
    */
-  private compact(): boolean {
-    if (this.readFailed || this.closed) return false;
-    const cutoff = this.now() - this.dedupRetentionMs;
-    for (const [id, at] of this.seen) {
-      if (at < cutoff) this.seen.delete(id);
-    }
-    while (this.seen.size > this.maxSeen) {
-      const oldest = this.seen.keys().next().value;
-      if (oldest === undefined) break;
-      this.seen.delete(oldest);
-    }
-
-    const lines: LogLine[] = [];
-    for (const [id, at] of this.seen) lines.push({ op: "seen", id, at });
-    for (const rec of this.pending()) {
-      const { status, startedAt, selfRestart, ...base } = rec;
-      lines.push({ op: "recv", v: 1, rec: base });
-      if (status === "started") lines.push({ op: "start", id: rec.id, at: startedAt ?? rec.receivedAt });
-      if (status === "started" && selfRestart) lines.push({ op: "selfRestart", id: rec.id, at: startedAt ?? rec.receivedAt, ...selfRestart });
-    }
-
-    if (lines.length === 0 && !existsSync(this.path)) return true;
+  markDone(ids: readonly string[]): void {
+    if (this.closed || ids.length === 0) return;
+    this.flushUnwrittenStarts();
     try {
-      writeFileDurableSync(this.path, lines.map((l) => `${JSON.stringify(l)}\n`).join(""), this.fsync, this.write);
+      this.markDoneOrThrow(ids);
     } catch (err) {
-      log.warn({ err, path: this.path }, "Durable inbox: compaction failed; the original log is kept and keeps growing until the next one");
-      return false;
+      log.warn({ err, path: this.dbPath }, "Durable inbox: could not record messages as consumed");
     }
-    // Only now: the descriptor points at the replaced file, so the next append
-    // must reopen. Closed after a failed rewrite it would merely be reopened.
-    if (this.fd !== undefined) {
-      try { closeSync(this.fd); } catch { /* best effort */ }
-      this.fd = undefined;
-    }
-    this.tornTail = false;
-    this.appendsSinceCompact = 0;
-    for (const rec of this.live.values()) delete rec.unreplayable;
-    return true;
   }
+
+  /**
+   * {@link markDone}, but a write that fails throws, so a caller can make it
+   * part of a bigger transaction on the same database (it joins one that is
+   * open): it commits with that transaction, or not at all. Refused (throws)
+   * once the inbox is closed.
+   */
+  markDoneOrThrow(ids: readonly string[]): void {
+    if (this.closed) throw new Error("The durable inbox is closed");
+    if (ids.length === 0) return;
+    const at = this.now();
+    this.write("done", ids, () => {
+      for (const id of ids) {
+        this.db.run("UPDATE inbox SET status = 'done', done_at = ?, record = NULL, self_restart = NULL WHERE id = ? AND status != 'done'", at, id);
+      }
+    });
+    this.db.afterCommit(() => {
+      for (const id of ids) this.unwrittenStarts.delete(id);
+      this.donesSincePrune += ids.length;
+      if (this.donesSincePrune >= this.pruneEvery) this.prune();
+    });
+  }
+
+  close(): void {
+    this.closed = true;
+  }
+
+  // -------------------------------------------------------------------------
+
+  private write(kind: InboxWrite, ids: readonly string[], fn: () => void): void {
+    this.db.transaction(() => {
+      this.fault?.(kind, ids);
+      fn();
+    });
+  }
+
+  /** The record as this process sees it: a start that could not be written counts as started. */
+  private withMemory(rec: InboxRecord | undefined): InboxRecord | undefined {
+    if (!rec) return rec;
+    const at = this.unwrittenStarts.get(rec.id);
+    if (at === undefined || rec.status === "started") return rec;
+    return { ...rec, status: "started", startedAt: at, unreplayable: true };
+  }
+
+  /** Best effort: write the `start` marks that could not be written before. Never inside another transaction. */
+  private flushUnwrittenStarts(): void {
+    if (this.unwrittenStarts.size === 0 || this.closed || this.db.inWriteTransaction()) return;
+    const marks = [...this.unwrittenStarts];
+    try {
+      this.write("start", marks.map(([id]) => id), () => {
+        for (const [id, at] of marks) this.db.run("UPDATE inbox SET status = 'started', started_at = ? WHERE id = ? AND status = 'received'", at, id);
+      });
+    } catch {
+      return;
+    }
+    for (const [id] of marks) this.unwrittenStarts.delete(id);
+    log.info({ ids: marks.map(([id]) => id) }, "Durable inbox: recorded turn starts that could not be written before");
+  }
+
+  /** Forget consumed ids past the retention window, and beyond the cap (newest kept). Best effort. */
+  private prune(): void {
+    if (this.closed || this.legacyPending || this.db.inWriteTransaction()) return;
+    this.donesSincePrune = 0;
+    try {
+      this.db.transaction(() => {
+        this.db.run("DELETE FROM inbox WHERE status = 'done' AND done_at < ?", this.now() - this.dedupRetentionMs);
+        this.db.run(
+          "DELETE FROM inbox WHERE seq IN (SELECT seq FROM inbox WHERE status = 'done' ORDER BY done_at DESC, seq DESC LIMIT -1 OFFSET ?)",
+          this.maxSeen,
+        );
+      });
+    } catch (err) {
+      log.warn({ err, path: this.dbPath }, "Durable inbox: could not prune old dedup ids");
+    }
+  }
+
+  /**
+   * The old log (`inbox.jsonl`), imported in one transaction, then renamed to
+   * `.migrated-<ts>`. Safe to stop anywhere: before the commit nothing
+   * changed; after it, the file's digest is in `meta` (and the export mark
+   * gone), so the next start only renames it.
+   *
+   * - After a rollback export (its mark in `meta`): the file is what the
+   *   older Tomo left, and it is the truth — it REPLACES the table. If it
+   *   cannot be read or imported this throws: working from the table would
+   *   replay what the older Tomo already started or answered. Without the
+   *   file the export was not used: the mark is dropped.
+   * - Otherwise (the first start after the upgrade): MERGED, forward only
+   *   (see mergeRow). A file that cannot be read or imported is left where it
+   *   is and tried again at the next start, as the old log did when it could
+   *   not be read; until then no dedup id is pruned (see legacyPending).
+   */
+  private importLegacy(): void {
+    const path = this.legacyPath;
+    this.removeStaleTemps();
+    const rollback = metaValue(this.db, INBOX_EXPORTED_KEY) !== undefined;
+    let raw: string;
+    try {
+      raw = readFileSync(path, "utf8");
+    } catch (err) {
+      if (isEnoent(err)) {
+        if (rollback) {
+          deleteMeta(this.db, INBOX_EXPORTED_KEY);
+          log.warn({ path }, "Durable inbox: a rollback export was never imported (its file is gone); the table is used as it is");
+        }
+        return;
+      }
+      if (rollback) throw new Error(`The inbox was exported for a rollback, and ${path} (what the older Tomo left) cannot be read`, { cause: err });
+      this.legacyPending = true;
+      log.error({ err, path }, "Durable inbox: the old inbox log is unreadable; left in place, tried again at the next start (old dedup ids are kept until then)");
+      return;
+    }
+    try {
+      const digest = digestOf(raw);
+      if (rollback || metaValue(this.db, INBOX_IMPORTED_KEY) !== digest) {
+        const { messages, unreadable } = replayLegacyInboxLog(raw, this.now);
+        this.db.transaction(() => {
+          if (rollback) this.db.run("DELETE FROM inbox");
+          for (const msg of messages) mergeRow(this.db, msg);
+          deleteMeta(this.db, INBOX_EXPORTED_KEY);
+          setMeta(this.db, INBOX_IMPORTED_KEY, digest);
+        });
+        log.info({ path, messages: messages.length, unreadable, replaced: rollback }, "Durable inbox: imported the old inbox log into the database");
+      }
+    } catch (err) {
+      if (rollback) throw new Error(`The inbox was exported for a rollback, and ${path} (what the older Tomo left) could not be imported`, { cause: err });
+      this.legacyPending = true;
+      log.error({ err, path }, "Durable inbox: could not import the old inbox log; left in place, tried again at the next start (old dedup ids are kept until then)");
+      return;
+    }
+    try {
+      const aside = asideName(path);
+      renameSync(path, aside);
+      fsyncDirQuietly(dirname(path));
+      log.info({ from: path, to: aside }, "Durable inbox: old inbox log moved aside");
+    } catch (err) {
+      // Imported: the next start finds its digest and only renames it.
+      log.warn({ err, path }, "Durable inbox: imported the old inbox log but could not move it aside; tried again at the next start");
+    }
+  }
+
+  /** A compaction of the old log, or a rollback export, that died before its rename left a file behind. */
+  private removeStaleTemps(): void {
+    try { unlinkSync(stagedExportPath(this.legacyPath)); } catch { /* none */ }
+    const dir = dirname(this.legacyPath);
+    let names: string[];
+    try { names = readdirSync(dir); } catch { return; }
+    for (const name of names) {
+      if (!isCompactionTemp(this.legacyPath, name)) continue;
+      try { unlinkSync(join(dir, name)); } catch { /* best effort */ }
+    }
+  }
+}
+
+/** fsync a directory so a rename in it survives a power loss. Some platforms refuse; the entry is there either way. */
+function fsyncDirQuietly(dir: string): void {
+  try {
+    const fd = openSync(dir, "r");
+    try { fsyncSync(fd); } finally { closeSync(fd); }
+  } catch { /* best effort */ }
 }

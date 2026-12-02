@@ -53,7 +53,7 @@ describe("tomo db check", () => {
     store().setPendingNotes("dm:alice", ["a", "b"]);
     const r = await run(["check"]);
     expect(r.exitCodes).toEqual([]);
-    expect(r.logs.join("\n")).toMatch(/Schema version: 3/);
+    expect(r.logs.join("\n")).toMatch(/Schema version: 4/);
     expect(r.logs.join("\n")).toContain("pending_notes: 2 row(s)");
     expect(r.logs.join("\n")).toContain("integrity_check: ok");
   });
@@ -194,6 +194,39 @@ describe("tomo db repair", () => {
     vi.stubEnv("TOMO_SESSION_KEY", "dm:alice");
     expect((await run(["repair"])).exitCodes).toEqual([1]);
     expect(readFileSync(dbPath, "utf8")).toBe("garbage ".repeat(600));
+  });
+});
+
+describe("tomo db export inbox (the rollback path)", () => {
+  it("writes the old log, which this version merges back (forward only) and moves aside", async () => {
+    const { DurableInbox } = await import("../src/agent/durable-inbox.js");
+    const { closeSharedTomoDbs } = await import("../src/db/index.js");
+    const inboxFile = join(paths.tomoHome, "data", "inbox.jsonl");
+    const resolution = { sessionKey: "dm:alice", replyTarget: { channelName: "imessage", chatId: "+1" } };
+    const msg = (id: string) => ({ id, chatId: "+1", senderName: "A", text: `t ${id}`, timestamp: 1 });
+    const inbox = new DurableInbox({ dbPath, legacyPath: inboxFile });
+    const waiting = inbox.accept("imessage", msg("w"), resolution);
+    const done = inbox.accept("imessage", msg("d"), resolution);
+    if (waiting.status !== "accepted" || done.status !== "accepted") throw new Error("not accepted");
+    inbox.markDone([done.id]);
+    closeSharedTomoDbs();
+
+    const r = await run(["export", "inbox"]);
+    expect(r.exitCodes).toEqual([]);
+    const ops = readFileSync(inboxFile, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { op: string });
+    expect(ops.map((l) => l.op).sort()).toEqual(["recv", "seen"]);
+    // A second export does not overwrite the file an older Tomo may have written since.
+    expect((await run(["export", "inbox"])).exitCodes).toEqual([1]);
+
+    // The older Tomo answered "w" and its compaction has since forgotten it
+    // (pruned), and it took a new message; then this version starts again.
+    const fresh = { op: "recv", v: 1, rec: { id: "new", channel: "imessage", resolution, message: msg("n"), receivedAt: Date.now() } };
+    writeFileSync(inboxFile, `${JSON.stringify(fresh)}\n`);
+    const again = new DurableInbox({ dbPath, legacyPath: inboxFile });
+    // The file is the truth: "w" is not replayed, "new" is.
+    expect(again.pending().map((r) => r.id)).toEqual(["new"]);
+    expect(existsSync(inboxFile)).toBe(false);
+    closeSharedTomoDbs();
   });
 });
 

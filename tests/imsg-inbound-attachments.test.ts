@@ -1,11 +1,10 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { ImsgChannel, type ImsgChannelConfig } from "../src/channels/imessage-imsg.js";
 import { log } from "../src/logger.js";
 import {
-  makeChannel,
+  startChannel,
   DM_GUID,
   GROUP_GUID,
   inboundMessage,
@@ -32,16 +31,12 @@ afterEach(() => {
 
 describe("imsg inbound message mapping", () => {
   it("reads image attachments from their local path and marks the text, with no HEIC conversion", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-att-"));
-    const imgPath = join(dir, "photo.png");
-    writeFileSync(imgPath, PNG_BYTES);
+    await withTempDir("tomo-imsg-att-", async (dir) => {
+      const imgPath = join(dir, "photo.png");
+      writeFileSync(imgPath, PNG_BYTES);
 
-    try {
       const convertHeic = vi.fn(async (_src: string) => null);
-      const { channel, children } = makeChannel({ config: { convertHeic } });
-      await channel.start();
-      const handler = vi.fn(async () => true);
-      channel.onMessage(handler);
+      const { channel, children, handler } = await startChannel({ config: { convertHeic } });
 
       children[0].notifyMessage(inboundMessage({
         guid: "img-guid-1",
@@ -65,21 +60,15 @@ describe("imsg inbound message mapping", () => {
       expect(msg.images![0].mediaType).toBe("image/png");
       expect(Buffer.from(msg.images![0].data, "base64").toString("hex")).toBe("89504e470d0a1a0a");
       await channel.stop();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
   it("prefers the converted attachment flavor when present", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-att-"));
-    const convertedPath = join(dir, "photo.png");
-    writeFileSync(convertedPath, Buffer.from("cafe", "hex"));
+    await withTempDir("tomo-imsg-att-", async (dir) => {
+      const convertedPath = join(dir, "photo.png");
+      writeFileSync(convertedPath, Buffer.from("cafe", "hex"));
 
-    try {
-      const { channel, children } = makeChannel();
-      await channel.start();
-      const handler = vi.fn(async () => true);
-      channel.onMessage(handler);
+      const { channel, children, handler } = await startChannel();
 
       children[0].notifyMessage(inboundMessage({
         guid: "img-guid-2",
@@ -98,27 +87,21 @@ describe("imsg inbound message mapping", () => {
       expect(msg.images).toHaveLength(1);
       expect(msg.images![0].mediaType).toBe("image/png");
       await channel.stop();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
   it("converts an inbound HEIC attachment (by mime/extension) to JPEG on the group path", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-heic-"));
-    const heicPath = join(dir, "photo.heic");
-    // Minimal HEIC: ftyp box with the `heic` major brand.
-    writeFileSync(heicPath, HEIC_BYTES);
+    await withTempDir("tomo-imsg-heic-", async (dir) => {
+      const heicPath = join(dir, "photo.heic");
+      // Minimal HEIC: ftyp box with the `heic` major brand.
+      writeFileSync(heicPath, HEIC_BYTES);
 
-    try {
       const convertHeic = vi.fn(async (_src: string) => {
         const out = join(dir, "converted.jpg");
         writeFileSync(out, Buffer.from("ffd8ffe000104a46494600010100000100010000", "hex"));
         return out;
       });
-      const { channel, children } = makeChannel({ config: { convertHeic, probeHeicAlpha: async () => false, imageStoreBaseDir: dir } });
-      await channel.start();
-      const handler = vi.fn(async () => true);
-      channel.onMessage(handler);
+      const { channel, children, handler } = await startChannel({ config: { convertHeic, probeHeicAlpha: async () => false, imageStoreBaseDir: dir } });
 
       children[0].notifyMessage(inboundMessage({
         guid: "heic-guid-1",
@@ -141,17 +124,14 @@ describe("imsg inbound message mapping", () => {
       expect(msg.images![0].savedPath).toMatch(/\.jpg$/);
       expect(msg.text).not.toContain("could not be converted");
       await channel.stop();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
   it("converts a HEIC attachment detected only by magic bytes (mislabeled mime, no .heic extension)", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-heic-"));
-    const srcPath = join(dir, "IMG_0001.jpg"); // wrong extension
-    writeFileSync(srcPath, HEIC_BYTES);
+    await withTempDir("tomo-imsg-heic-", async (dir) => {
+      const srcPath = join(dir, "IMG_0001.jpg"); // wrong extension
+      writeFileSync(srcPath, HEIC_BYTES);
 
-    try {
       const convertHeic = vi.fn(async (_src: string) => {
         const out = join(dir, "converted.jpg");
         writeFileSync(out, Buffer.from("ffd8ffe000104a46494600010100000100010000", "hex"));
@@ -159,10 +139,7 @@ describe("imsg inbound message mapping", () => {
       });
       // Mime lies ("image/jpeg") and the extension is .jpg; only the ftyp magic
       // bytes reveal it's really HEIC.
-      const { channel, children } = makeChannel({ config: { convertHeic, probeHeicAlpha: async () => null, imageStoreBaseDir: dir } });
-      await channel.start();
-      const handler = vi.fn(async () => true);
-      channel.onMessage(handler);
+      const { channel, children, handler } = await startChannel({ config: { convertHeic, probeHeicAlpha: async () => null, imageStoreBaseDir: dir } });
 
       children[0].notifyMessage(inboundMessage({
         guid: "heic-guid-2",
@@ -178,9 +155,7 @@ describe("imsg inbound message mapping", () => {
       expect(msg.images).toHaveLength(1);
       expect(msg.images![0].mediaType).toBe("image/jpeg");
       await channel.stop();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
   it("falls back to the original HEIC bytes when conversion fails, and tells the agent it could not be converted", async () => {
@@ -188,16 +163,12 @@ describe("imsg inbound message mapping", () => {
     // like any other conversion failure. The message must still be delivered —
     // blocking on it stalls the whole inbound FIFO — but the agent is holding
     // HEIC bytes the harness image reader cannot display, so the marker says so.
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-heic-"));
-    const heicPath = join(dir, "photo.heic");
-    writeFileSync(heicPath, HEIC_BYTES);
+    await withTempDir("tomo-imsg-heic-", async (dir) => {
+      const heicPath = join(dir, "photo.heic");
+      writeFileSync(heicPath, HEIC_BYTES);
 
-    try {
       const convertHeic = vi.fn(async (_src: string) => null); // timed out / failed
-      const { channel, children } = makeChannel({ config: { convertHeic, probeHeicAlpha: async () => false, imageStoreBaseDir: dir } });
-      await channel.start();
-      const handler = vi.fn(async () => true);
-      channel.onMessage(handler);
+      const { channel, children, handler } = await startChannel({ config: { convertHeic, probeHeicAlpha: async () => false, imageStoreBaseDir: dir } });
 
       children[0].notifyMessage(inboundMessage({
         guid: "heic-guid-3",
@@ -221,9 +192,7 @@ describe("imsg inbound message mapping", () => {
       expect(msg.text).toContain("1 attachment could not be converted from HEIC");
       expect(msg.text).toContain("look at this");
       await channel.stop();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
   it("shares one conversion budget across a message instead of resetting per attachment", async () => {
@@ -232,23 +201,19 @@ describe("imsg inbound message mapping", () => {
     // The budget is Date.now()-based, so each conversion "takes" its time by
     // moving a fake Date forward instead of sleeping.
     vi.useFakeTimers({ toFake: ["Date"] });
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-budget-"));
-    const a = join(dir, "a.heic");
-    const b = join(dir, "b.heic");
-    writeFileSync(a, HEIC_BYTES);
-    writeFileSync(b, HEIC_BYTES);
+    await withTempDir("tomo-imsg-budget-", async (dir) => {
+      const a = join(dir, "a.heic");
+      const b = join(dir, "b.heic");
+      writeFileSync(a, HEIC_BYTES);
+      writeFileSync(b, HEIC_BYTES);
 
-    try {
       const budgets: number[] = [];
       const convertHeic = vi.fn(async (_src: string, _fmt: string, timeoutMs?: number) => {
         budgets.push(timeoutMs!);
         vi.setSystemTime(Date.now() + 60);
         return null;
       });
-      const { channel, children } = makeChannel({ config: { convertHeic, probeHeicAlpha: async () => false, imageStoreBaseDir: dir } });
-      await channel.start();
-      const handler = vi.fn(async () => true);
-      channel.onMessage(handler);
+      const { channel, children, handler } = await startChannel({ config: { convertHeic, probeHeicAlpha: async () => false, imageStoreBaseDir: dir } });
 
       children[0].notifyMessage(inboundMessage({
         guid: "budget-guid-1",
@@ -266,32 +231,26 @@ describe("imsg inbound message mapping", () => {
       // budget is the message's, not the attachment's.
       expect(budgets[1]).toBeLessThan(budgets[0]);
       await channel.stop();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
   it("stops converting once the message budget is exhausted, and still delivers", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-budget-"));
-    const paths = ["a", "b", "c"].map((n) => {
-      const p = join(dir, `${n}.heic`);
-      writeFileSync(p, HEIC_BYTES);
-      return p;
-    });
+    await withTempDir("tomo-imsg-budget-", async (dir) => {
+      const paths = ["a", "b", "c"].map((n) => {
+        const p = join(dir, `${n}.heic`);
+        writeFileSync(p, HEIC_BYTES);
+        return p;
+      });
 
-    try {
       // 40ms of budget; the first conversion alone burns 80ms.
       const convertHeic = vi.fn(async () => {
         vi.setSystemTime(Date.now() + 80);
         return null;
       });
-      const { channel, children } = makeChannel({ config: {
+      const { channel, children, handler } = await startChannel({ config: {
         convertHeic, probeHeicAlpha: async () => false, imageStoreBaseDir: dir, conversionBudgetMs: 40,
       } });
-      await channel.start();
-      const handler = vi.fn(async () => true);
-      channel.onMessage(handler);
 
       children[0].notifyMessage(inboundMessage({
         guid: "budget-guid-2",
@@ -312,29 +271,23 @@ describe("imsg inbound message mapping", () => {
       expect(msg.images).toHaveLength(3);
       expect(msg.text).toContain("3 attachments could not be converted from HEIC");
       await channel.stop();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
   it("describes an inbound sticker as a sticker and converts its HEIC to PNG (alpha preserved)", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-sticker-in-"));
-    // chat.db points a received sticker at ~/Library/Messages/StickerCache/
-    // <hash>-<guid>/<guid>.heic — transparent HEIC. Simulate with a local file.
-    const heicPath = join(dir, "19EE35CB.heic");
-    writeFileSync(heicPath, HEIC_BYTES);
+    await withTempDir("tomo-imsg-sticker-in-", async (dir) => {
+      // chat.db points a received sticker at ~/Library/Messages/StickerCache/
+      // <hash>-<guid>/<guid>.heic — transparent HEIC. Simulate with a local file.
+      const heicPath = join(dir, "19EE35CB.heic");
+      writeFileSync(heicPath, HEIC_BYTES);
 
-    try {
       const probeHeicAlpha = vi.fn(async () => true);
       const convertHeic = vi.fn(async (_src: string, format: string) => {
         const out = join(dir, `converted.${format === "png" ? "png" : "jpg"}`);
         writeFileSync(out, PNG_BYTES);
         return out;
       });
-      const { channel, children } = makeChannel({ config: { convertHeic, probeHeicAlpha, imageStoreBaseDir: dir } });
-      await channel.start();
-      const handler = vi.fn(async () => true);
-      channel.onMessage(handler);
+      const { channel, children, handler } = await startChannel({ config: { convertHeic, probeHeicAlpha, imageStoreBaseDir: dir } });
 
       children[0].notifyMessage(inboundMessage({
         guid: "sticker-in-1",
@@ -363,28 +316,22 @@ describe("imsg inbound message mapping", () => {
       expect(msg.images![0].isSticker).toBe(true);
       expect(msg.images![0].savedPath).toMatch(/\.png$/);
       await channel.stop();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
   it("keeps sticker and plain-image markers separate on a mixed message", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-sticker-mix-"));
-    const stickerPath = join(dir, "sticker.heic");
-    writeFileSync(stickerPath, HEIC_BYTES);
-    const photoPath = join(dir, "photo.png");
-    writeFileSync(photoPath, PNG_BYTES);
+    await withTempDir("tomo-imsg-sticker-mix-", async (dir) => {
+      const stickerPath = join(dir, "sticker.heic");
+      writeFileSync(stickerPath, HEIC_BYTES);
+      const photoPath = join(dir, "photo.png");
+      writeFileSync(photoPath, PNG_BYTES);
 
-    try {
       const convertHeic = vi.fn(async (_src: string, format: string) => {
         const out = join(dir, `converted.${format === "png" ? "png" : "jpg"}`);
         writeFileSync(out, PNG_BYTES);
         return out;
       });
-      const { channel, children } = makeChannel({ config: { convertHeic, probeHeicAlpha: async () => null, imageStoreBaseDir: dir } });
-      await channel.start();
-      const handler = vi.fn(async () => true);
-      channel.onMessage(handler);
+      const { channel, children, handler } = await startChannel({ config: { convertHeic, probeHeicAlpha: async () => null, imageStoreBaseDir: dir } });
 
       children[0].notifyMessage(inboundMessage({
         guid: "sticker-in-2",
@@ -401,27 +348,21 @@ describe("imsg inbound message mapping", () => {
       expect(msg.images).toHaveLength(2);
       expect(msg.images!.filter((i: { isSticker?: boolean }) => i.isSticker)).toHaveLength(1);
       await channel.stop();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
   it("converts a non-sticker HEIC to PNG when the alpha probe reports transparency", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-alpha-"));
-    const heicPath = join(dir, "cutout.heic");
-    writeFileSync(heicPath, HEIC_BYTES);
+    await withTempDir("tomo-imsg-alpha-", async (dir) => {
+      const heicPath = join(dir, "cutout.heic");
+      writeFileSync(heicPath, HEIC_BYTES);
 
-    try {
       const probeHeicAlpha = vi.fn(async () => true);
       const convertHeic = vi.fn(async (_src: string, format: string) => {
         const out = join(dir, `converted.${format === "png" ? "png" : "jpg"}`);
         writeFileSync(out, PNG_BYTES);
         return out;
       });
-      const { channel, children } = makeChannel({ config: { convertHeic, probeHeicAlpha, imageStoreBaseDir: dir } });
-      await channel.start();
-      const handler = vi.fn(async () => true);
-      channel.onMessage(handler);
+      const { channel, children, handler } = await startChannel({ config: { convertHeic, probeHeicAlpha, imageStoreBaseDir: dir } });
 
       children[0].notifyMessage(inboundMessage({
         guid: "alpha-guid-1",
@@ -437,9 +378,7 @@ describe("imsg inbound message mapping", () => {
       expect(msg.images![0].isSticker).toBeUndefined();
       expect(msg.text).toBe(`[Sent an image, saved to: ${msg.images![0].savedPath}]`);
       await channel.stop();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
   // Messages can surface the message row before the attachment file has been
@@ -475,12 +414,9 @@ describe("imsg inbound message mapping", () => {
     type Handler = ReturnType<typeof vi.fn<(m: import("../src/channels/types.js").IncomingMessage) => Promise<boolean>>>;
     const followUps = (handler: Handler) => handler.mock.calls.map(([m]) => m).filter((m) => m.text.includes("finished downloading"));
     const setup = async (config: Partial<ImsgChannelConfig> = {}) => {
-      const made = makeChannel({ config });
+      const made = await startChannel({ config });
       current = made.channel;
-      await made.channel.start();
-      const handler: Handler = vi.fn(async () => true);
-      made.channel.onMessage(handler);
-      return { ...made, handler };
+      return made;
     };
 
     it("delivers the message now, then the image once it has landed and held its size for one poll", async () => {
@@ -1479,15 +1415,11 @@ describe("imsg arbitrary file attachments", () => {
   }
 
   it("persists an unsupported attachment and announces it with an absolute path", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-file-"));
-    const zipPath = join(dir, "220446_imessage_abcd.bin"); // on-disk name is useless
-    writeFileSync(zipPath, Buffer.from("PK ssh keys in here"));
+    await withTempDir("tomo-imsg-file-", async (dir) => {
+      const zipPath = join(dir, "220446_imessage_abcd.bin"); // on-disk name is useless
+      writeFileSync(zipPath, Buffer.from("PK ssh keys in here"));
 
-    try {
-      const { channel, children } = makeChannel({ config: { imageStoreBaseDir: dir, fileStoreBaseDir: dir } });
-      await channel.start();
-      const handler = vi.fn(async () => true);
-      channel.onMessage(handler);
+      const { channel, children, handler } = await startChannel({ config: { imageStoreBaseDir: dir, fileStoreBaseDir: dir } });
 
       children[0].notifyMessage(inboundMessage({
         guid: "zip-guid-1",
@@ -1512,22 +1444,16 @@ describe("imsg arbitrary file attachments", () => {
       expect(msg.text).toContain("application/zip");
       expect(msg.text).toContain(stored[0]);
       await channel.stop();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
   it("keeps the file contents out of the model's context entirely", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-file-"));
-    const zipPath = join(dir, "blob.bin");
-    const secret = "SUPERSECRETZIPPAYLOAD";
-    writeFileSync(zipPath, Buffer.from(secret));
+    await withTempDir("tomo-imsg-file-", async (dir) => {
+      const zipPath = join(dir, "blob.bin");
+      const secret = "SUPERSECRETZIPPAYLOAD";
+      writeFileSync(zipPath, Buffer.from(secret));
 
-    try {
-      const { channel, children } = makeChannel({ config: { imageStoreBaseDir: dir, fileStoreBaseDir: dir } });
-      await channel.start();
-      const handler = vi.fn(async () => true);
-      channel.onMessage(handler);
+      const { channel, children, handler } = await startChannel({ config: { imageStoreBaseDir: dir, fileStoreBaseDir: dir } });
 
       children[0].notifyMessage(inboundMessage({
         guid: "zip-guid-2",
@@ -1544,22 +1470,16 @@ describe("imsg arbitrary file attachments", () => {
       expect(serialized).not.toContain(secret);
       expect(serialized).not.toContain(Buffer.from(secret).toString("base64"));
       await channel.stop();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
   it("rejects an oversize file without writing anything, and still says it arrived", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-file-"));
-    const bigPath = join(dir, "big.bin");
-    writeFileSync(bigPath, "");
-    truncateSync(bigPath, 33 * 1024 * 1024); // sparse; 1 MB over the 32 MB cap
+    await withTempDir("tomo-imsg-file-", async (dir) => {
+      const bigPath = join(dir, "big.bin");
+      writeFileSync(bigPath, "");
+      truncateSync(bigPath, 33 * 1024 * 1024); // sparse; 1 MB over the 32 MB cap
 
-    try {
-      const { channel, children } = makeChannel({ config: { imageStoreBaseDir: dir, fileStoreBaseDir: dir } });
-      await channel.start();
-      const handler = vi.fn(async () => true);
-      channel.onMessage(handler);
+      const { channel, children, handler } = await startChannel({ config: { imageStoreBaseDir: dir, fileStoreBaseDir: dir } });
 
       children[0].notifyMessage(inboundMessage({
         guid: "zip-guid-3",
@@ -1574,9 +1494,7 @@ describe("imsg arbitrary file attachments", () => {
       expect(msg.text).toContain("33.0 MB");
       expect(msg.text).toContain("NOT saved");
       await channel.stop();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
   // A hostile `transfer_name` and two same-named files in one message reach
@@ -1584,15 +1502,11 @@ describe("imsg arbitrary file attachments", () => {
   // they stay in the day folder and never overwrite each other.
 
   it("leaves the image path untouched — a PNG still becomes an image attachment", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-file-"));
-    const pngPath = join(dir, "shot.png");
-    writeFileSync(pngPath, PNG_BYTES);
+    await withTempDir("tomo-imsg-file-", async (dir) => {
+      const pngPath = join(dir, "shot.png");
+      writeFileSync(pngPath, PNG_BYTES);
 
-    try {
-      const { channel, children } = makeChannel({ config: { imageStoreBaseDir: dir, fileStoreBaseDir: dir } });
-      await channel.start();
-      const handler = vi.fn(async () => true);
-      channel.onMessage(handler);
+      const { channel, children, handler } = await startChannel({ config: { imageStoreBaseDir: dir, fileStoreBaseDir: dir } });
 
       children[0].notifyMessage(inboundMessage({
         guid: "png-unchanged-1",
@@ -1609,21 +1523,15 @@ describe("imsg arbitrary file attachments", () => {
       // The new path must not have claimed it.
       expect(storedFiles(dir)).toHaveLength(0);
       await channel.stop();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
   it("leaves the document path untouched — a PDF still becomes a document attachment", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-file-"));
-    const pdfPath = join(dir, "report.pdf");
-    writeFileSync(pdfPath, Buffer.from("%PDF-1.7 fake"));
+    await withTempDir("tomo-imsg-file-", async (dir) => {
+      const pdfPath = join(dir, "report.pdf");
+      writeFileSync(pdfPath, Buffer.from("%PDF-1.7 fake"));
 
-    try {
-      const { channel, children } = makeChannel({ config: { imageStoreBaseDir: dir, fileStoreBaseDir: dir } });
-      await channel.start();
-      const handler = vi.fn(async () => true);
-      channel.onMessage(handler);
+      const { channel, children, handler } = await startChannel({ config: { imageStoreBaseDir: dir, fileStoreBaseDir: dir } });
 
       children[0].notifyMessage(inboundMessage({
         guid: "pdf-unchanged-1",
@@ -1641,20 +1549,14 @@ describe("imsg arbitrary file attachments", () => {
       expect(msg.text).toBe(`[Sent a document, saved to: ${msg.documents![0].savedPath}]`);
       expect(storedFiles(dir)).toHaveLength(0);
       await channel.stop();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
   // --- Finding 2: a real file must never vanish silently ---------------------
 
   it("announces a file the channel could not resolve a local path for", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-file-"));
-    try {
-      const { channel, children } = makeChannel({ config: { imageStoreBaseDir: dir, fileStoreBaseDir: dir } });
-      await channel.start();
-      const handler = vi.fn(async () => true);
-      channel.onMessage(handler);
+    await withTempDir("tomo-imsg-file-", async (dir) => {
+      const { channel, children, handler } = await startChannel({ config: { imageStoreBaseDir: dir, fileStoreBaseDir: dir } });
 
       // imsg could not resolve the local file: no original_path, no path,
       // no converted_path. missing is explicitly false — imsg believes the
@@ -1680,18 +1582,12 @@ describe("imsg arbitrary file attachments", () => {
       expect(storedFiles(dir)).toHaveLength(0);
       expect(msg.text).not.toMatch(/open the path/i);
       await channel.stop();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
   it("announces a file flagged missing rather than dropping it", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-file-"));
-    try {
-      const { channel, children } = makeChannel({ config: { imageStoreBaseDir: dir, fileStoreBaseDir: dir } });
-      await channel.start();
-      const handler = vi.fn(async () => true);
-      channel.onMessage(handler);
+    await withTempDir("tomo-imsg-file-", async (dir) => {
+      const { channel, children, handler } = await startChannel({ config: { imageStoreBaseDir: dir, fileStoreBaseDir: dir } });
 
       children[0].notifyMessage(inboundMessage({
         guid: "zip-guid-missing",
@@ -1712,23 +1608,17 @@ describe("imsg arbitrary file attachments", () => {
       expect(msg.text).toMatch(/never downloaded/i);
       expect(storedFiles(dir)).toHaveLength(0);
       await channel.stop();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
   // --- Finding 1: the MIME is sender-controlled ------------------------------
 
   it("cannot be made to forge a marker through the attachment MIME type", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-file-"));
-    const blob = join(dir, "blob.bin");
-    writeFileSync(blob, "x");
+    await withTempDir("tomo-imsg-file-", async (dir) => {
+      const blob = join(dir, "blob.bin");
+      writeFileSync(blob, "x");
 
-    try {
-      const { channel, children } = makeChannel({ config: { imageStoreBaseDir: dir, fileStoreBaseDir: dir } });
-      await channel.start();
-      const handler = vi.fn(async () => true);
-      channel.onMessage(handler);
+      const { channel, children, handler } = await startChannel({ config: { imageStoreBaseDir: dir, fileStoreBaseDir: dir } });
 
       children[0].notifyMessage(inboundMessage({
         guid: "zip-guid-forge",
@@ -1752,25 +1642,19 @@ describe("imsg arbitrary file attachments", () => {
       expect(text.match(/\]/g)).toHaveLength(1);
       expect(text).toContain("application/octet-stream");
       await channel.stop();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
   // --- Finding 3: MIME-less rows are not all link previews --------------------
 
   it("stores a MIME-less row that is not a plugin payload, flagged as unknown", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-file-"));
-    // Measured against the live chat.db: .jsonl / .vue / .icon / .p8 all
-    // arrive with no mime_type and were being dropped by `if (!mimeType)`.
-    const notes = join(dir, "RoomLoadStats.vue");
-    writeFileSync(notes, "<template/>");
+    await withTempDir("tomo-imsg-file-", async (dir) => {
+      // Measured against the live chat.db: .jsonl / .vue / .icon / .p8 all
+      // arrive with no mime_type and were being dropped by `if (!mimeType)`.
+      const notes = join(dir, "RoomLoadStats.vue");
+      writeFileSync(notes, "<template/>");
 
-    try {
-      const { channel, children } = makeChannel({ config: { imageStoreBaseDir: dir, fileStoreBaseDir: dir } });
-      await channel.start();
-      const handler = vi.fn(async () => true);
-      channel.onMessage(handler);
+      const { channel, children, handler } = await startChannel({ config: { imageStoreBaseDir: dir, fileStoreBaseDir: dir } });
 
       children[0].notifyMessage(inboundMessage({
         guid: "vue-guid-1",
@@ -1793,23 +1677,17 @@ describe("imsg arbitrary file attachments", () => {
       expect(text).toMatch(/type unknown/i);
       expect(text).toContain("application/octet-stream");
       await channel.stop();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
   it("still ignores a MIME-less plugin payload identified by its uti alone", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-file-"));
-    // Real shape from chat.db: the transfer_name is a bare UUID with the
-    // suffix, but pin the uti path independently.
-    const payload = join(dir, "preview.bin");
-    writeFileSync(payload, "plist");
+    await withTempDir("tomo-imsg-file-", async (dir) => {
+      // Real shape from chat.db: the transfer_name is a bare UUID with the
+      // suffix, but pin the uti path independently.
+      const payload = join(dir, "preview.bin");
+      writeFileSync(payload, "plist");
 
-    try {
-      const { channel, children } = makeChannel({ config: { imageStoreBaseDir: dir, fileStoreBaseDir: dir } });
-      await channel.start();
-      const handler = vi.fn(async () => true);
-      channel.onMessage(handler);
+      const { channel, children, handler } = await startChannel({ config: { imageStoreBaseDir: dir, fileStoreBaseDir: dir } });
 
       children[0].notifyMessage(inboundMessage({
         guid: "preview-uti",
@@ -1827,21 +1705,15 @@ describe("imsg arbitrary file attachments", () => {
       expect(storedFiles(dir).filter((p) => p.includes("incoming-files"))).toHaveLength(0);
       expect(handler.mock.calls[0][0].text).toBe("https://example.com");
       await channel.stop();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
   it("ignores attachments with no declared mime (link-preview payload rows)", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-file-"));
-    const payload = join(dir, "preview.pluginPayloadAttachment");
-    writeFileSync(payload, "plist");
+    await withTempDir("tomo-imsg-file-", async (dir) => {
+      const payload = join(dir, "preview.pluginPayloadAttachment");
+      writeFileSync(payload, "plist");
 
-    try {
-      const { channel, children } = makeChannel({ config: { imageStoreBaseDir: dir, fileStoreBaseDir: dir } });
-      await channel.start();
-      const handler = vi.fn(async () => true);
-      channel.onMessage(handler);
+      const { channel, children, handler } = await startChannel({ config: { imageStoreBaseDir: dir, fileStoreBaseDir: dir } });
 
       children[0].notifyMessage(inboundMessage({
         guid: "preview-1",
@@ -1853,9 +1725,7 @@ describe("imsg arbitrary file attachments", () => {
       expect(storedFiles(dir)).toHaveLength(0);
       expect(handler.mock.calls[0][0].text).toBe("https://example.com");
       await channel.stop();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
   // The opt-out has to survive the constructor. start.ts translates
@@ -1865,19 +1735,15 @@ describe("imsg arbitrary file attachments", () => {
   // for every operator who never touched the new key's counterpart. Inheritance
   // belongs to the config parser and only there.
   it("does not store files when the file store is off but the image store is on", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-file-"));
-    const zipPath = join(dir, "220446_imessage_abcd.bin");
-    writeFileSync(zipPath, Buffer.from("PK ssh keys in here"));
+    await withTempDir("tomo-imsg-file-", async (dir) => {
+      const zipPath = join(dir, "220446_imessage_abcd.bin");
+      writeFileSync(zipPath, Buffer.from("PK ssh keys in here"));
 
-    try {
       // Exactly the shape start.ts produces for saveInboundImages=true +
       // saveInboundFiles=false: images on, files explicitly undefined.
-      const { channel, children } = makeChannel({
+      const { channel, children, handler } = await startChannel({
         config: { imageStoreBaseDir: dir, fileStoreBaseDir: undefined },
       });
-      await channel.start();
-      const handler = vi.fn(async () => true);
-      channel.onMessage(handler);
 
       children[0].notifyMessage(inboundMessage({
         guid: "zip-guid-optout",
@@ -1903,8 +1769,6 @@ describe("imsg arbitrary file attachments", () => {
       // No path is offered, because none exists.
       expect(text).not.toContain("incoming-files");
       await channel.stop();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 });

@@ -1,7 +1,6 @@
 import type { IncomingMessage } from "../src/channels/types.js";
-import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, writeFileSync, writeSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { type ServiceLookup } from "../src/channels/imsg-satellite.js";
@@ -9,6 +8,7 @@ import { SATELLITE_MARKER } from "../src/channels/text-utils.js";
 import {
   CAPS_FULL,
   makeChannel,
+  startChannel,
   DM_GUID,
   GROUP_GUID,
   inboundMessage,
@@ -34,10 +34,7 @@ afterEach(() => {
 
 describe("imsg inbound message mapping", () => {
   it("maps a DM to an IncomingMessage with the chat.db chat_guid as chatId", async () => {
-    const { channel, children } = makeChannel();
-    await channel.start();
-    const handler = vi.fn(async () => true);
-    channel.onMessage(handler);
+    const { channel, children, handler } = await startChannel();
 
     children[0].notifyMessage(inboundMessage());
     await settle();
@@ -58,10 +55,7 @@ describe("imsg inbound message mapping", () => {
   });
 
   it("normalizes formatted sender handles into senderId", async () => {
-    const { channel, children } = makeChannel();
-    await channel.start();
-    const handler = vi.fn(async () => true);
-    channel.onMessage(handler);
+    const { channel, children, handler } = await startChannel();
 
     children[0].notifyMessage(inboundMessage({ sender: "+1 (555) 123-4567" }));
     await settle();
@@ -71,10 +65,7 @@ describe("imsg inbound message mapping", () => {
   });
 
   it("maps a group message as mentioned with its chat title", async () => {
-    const { channel, children } = makeChannel();
-    await channel.start();
-    const handler = vi.fn(async () => true);
-    channel.onMessage(handler);
+    const { channel, children, handler } = await startChannel();
 
     children[0].notifyMessage(inboundMessage({
       chat_guid: GROUP_GUID,
@@ -95,10 +86,7 @@ describe("imsg inbound message mapping", () => {
   });
 
   it("prefixes reply context from the inline reply_to_text (no lookup round-trip)", async () => {
-    const { channel, children } = makeChannel();
-    await channel.start();
-    const handler = vi.fn(async () => true);
-    channel.onMessage(handler);
+    const { channel, children, handler } = await startChannel();
 
     children[0].notifyMessage(inboundMessage({
       guid: "reply-guid-1",
@@ -120,10 +108,7 @@ describe("imsg inbound message mapping", () => {
     // imsg resolves reply_to_text from it. Keying reply context on it tagged
     // every plain inbound send as [replying to: "<our latest message>"].
     // Only thread_originator_guid marks a genuine long-press → Reply.
-    const { channel, children } = makeChannel();
-    await channel.start();
-    const handler = vi.fn(async () => true);
-    channel.onMessage(handler);
+    const { channel, children, handler } = await startChannel();
 
     children[0].notifyMessage(inboundMessage({
       guid: "plain-guid-1",
@@ -139,10 +124,7 @@ describe("imsg inbound message mapping", () => {
   });
 
   it("quotes the thread originator from the recent ring when imsg left reply_to_text unresolved", async () => {
-    const { channel, children } = makeChannel();
-    await channel.start();
-    const handler = vi.fn(async () => true);
-    channel.onMessage(handler);
+    const { channel, children, handler } = await startChannel();
 
     // Seed the ring with the originator (an is_from_me watch row).
     children[0].notifyMessage(inboundMessage({
@@ -165,10 +147,7 @@ describe("imsg inbound message mapping", () => {
   });
 
   it("degrades to a quote-less reply marker when the originator text is unavailable", async () => {
-    const { channel, children } = makeChannel();
-    await channel.start();
-    const handler = vi.fn(async () => true);
-    channel.onMessage(handler);
+    const { channel, children, handler } = await startChannel();
 
     children[0].notifyMessage(inboundMessage({
       guid: "reply-guid-2",
@@ -182,10 +161,7 @@ describe("imsg inbound message mapping", () => {
   });
 
   it("drops empty ghost rows", async () => {
-    const { channel, children } = makeChannel();
-    await channel.start();
-    const handler = vi.fn(async () => true);
-    channel.onMessage(handler);
+    const { channel, children, handler } = await startChannel();
 
     children[0].notifyMessage(inboundMessage({ guid: "ghost-1", text: "   " }));
     await settle();
@@ -237,10 +213,7 @@ describe("imsg inbound message mapping", () => {
 
 describe("imsg echo and replay dedupe", () => {
   it("never dispatches is_from_me rows but records them for substring targeting", async () => {
-    const { channel, children } = makeChannel();
-    await channel.start();
-    const handler = vi.fn(async () => true);
-    channel.onMessage(handler);
+    const { channel, children, handler } = await startChannel();
 
     children[0].notifyMessage(inboundMessage({ guid: "own-1", text: "our own send", is_from_me: true }));
     await settle();
@@ -254,29 +227,22 @@ describe("imsg echo and replay dedupe", () => {
   });
 
   it("drops a replayed GUID across channel restarts via the persistent store", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-dedupe-"));
-    const dedupeStorePath = join(dir, "seen.json");
-    try {
-      const first = makeChannel({ config: { dedupeStorePath } });
-      await first.channel.start();
-      const firstHandler = vi.fn(async () => true);
-      first.channel.onMessage(firstHandler);
+    await withTempDir("tomo-imsg-dedupe-", async (dir) => {
+      const dedupeStorePath = join(dir, "seen.json");
+      const first = await startChannel({ config: { dedupeStorePath } });
+      const firstHandler = first.handler;
       first.children[0].notifyMessage(inboundMessage({ guid: "persist-1" }));
       await settle();
       expect(firstHandler).toHaveBeenCalledTimes(1);
       await first.channel.stop();
 
-      const second = makeChannel({ config: { dedupeStorePath } });
-      await second.channel.start();
-      const secondHandler = vi.fn(async () => true);
-      second.channel.onMessage(secondHandler);
+      const second = await startChannel({ config: { dedupeStorePath } });
+      const secondHandler = second.handler;
       second.children[0].notifyMessage(inboundMessage({ guid: "persist-1" }));
       await settle();
       expect(secondHandler).not.toHaveBeenCalled();
       await second.channel.stop();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
 });
@@ -285,10 +251,7 @@ describe("imsg echo and replay dedupe", () => {
 
 describe("imsg inbound tapbacks", () => {
   it("surfaces another sender's tapback add with the original excerpt", async () => {
-    const { channel, children } = makeChannel();
-    await channel.start();
-    const handler = vi.fn(async () => true);
-    channel.onMessage(handler);
+    const { channel, children, handler } = await startChannel();
 
     children[0].notifyMessage(inboundMessage({ guid: "orig-1", text: "pizza tonight?" }));
     children[0].notifyMessage(inboundMessage({
@@ -312,10 +275,7 @@ describe("imsg inbound tapbacks", () => {
   });
 
   it("ignores tapback removals and our own tapbacks", async () => {
-    const { channel, children } = makeChannel();
-    await channel.start();
-    const handler = vi.fn(async () => true);
-    channel.onMessage(handler);
+    const { channel, children, handler } = await startChannel();
 
     children[0].notifyMessage(inboundMessage({
       id: 102, guid: "react-2", is_reaction: true, reaction_type: "like", is_reaction_add: false, reacted_to_guid: "x",
@@ -334,9 +294,7 @@ describe("imsg inbound tapbacks", () => {
 
 describe("imsg recent-message cache addressing", () => {
   it("resolves a bare DM handle to its chat-GUID ring, but never a group", async () => {
-    const { channel, children } = makeChannel();
-    await channel.start();
-    channel.onMessage(vi.fn(async () => true));
+    const { channel, children } = await startChannel();
 
     children[0].notifyMessage(inboundMessage({ guid: "g-dm", text: "direct message" }));
     children[0].notifyMessage(inboundMessage({
@@ -368,10 +326,7 @@ describe("imsg satellite detection", () => {
     ["does not tag standard iMessage rows", "iMessage", "we are off-grid"],
   ])("%s", async (_, service, expected) => {
     const { lookup } = makeLookup({ "row-1": service });
-    const { channel, children } = makeChannel({ config: { serviceLookup: lookup } });
-    await channel.start();
-    const handler = vi.fn(async () => true);
-    channel.onMessage(handler);
+    const { channel, children, handler } = await startChannel({ config: { serviceLookup: lookup } });
 
     children[0].notifyMessage(inboundMessage({ guid: "row-1", text: "we are off-grid" }));
     await waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
@@ -381,15 +336,11 @@ describe("imsg satellite detection", () => {
   });
 
   it("skips the sqlite lookup entirely for attachment-only rows (no text)", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-sat-"));
-    const imgPath = join(dir, "photo.png");
-    writeFileSync(imgPath, PNG_BYTES);
-    try {
+    await withTempDir("tomo-imsg-sat-", async (dir) => {
+      const imgPath = join(dir, "photo.png");
+      writeFileSync(imgPath, PNG_BYTES);
       const { lookup, spy } = makeLookup({});
-      const { channel, children } = makeChannel({ config: { serviceLookup: lookup } });
-      await channel.start();
-      const handler = vi.fn(async () => true);
-      channel.onMessage(handler);
+      const { channel, children, handler } = await startChannel({ config: { serviceLookup: lookup } });
 
       children[0].notifyMessage(inboundMessage({
         guid: "att-only-1",
@@ -400,9 +351,7 @@ describe("imsg satellite detection", () => {
 
       expect(spy).not.toHaveBeenCalled();
       await channel.stop();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 });
 
@@ -410,13 +359,9 @@ describe("imsg satellite detection", () => {
 
 describe("imsg at-least-once persist ordering", () => {
   it("advances the cursor and records the GUID only AFTER a successful dispatch", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-atleastonce-"));
-    const cursorStorePath = join(dir, "cursor.json");
-    try {
-      const { channel, children } = makeChannel({ config: { cursorStorePath } });
-      await channel.start();
-      const handler = vi.fn(async () => true);
-      channel.onMessage(handler);
+    await withTempDir("tomo-imsg-atleastonce-", async (dir) => {
+      const cursorStorePath = join(dir, "cursor.json");
+      const { channel, children, handler } = await startChannel({ config: { cursorStorePath } });
 
       children[0].notifyMessage(inboundMessage({ id: 900, guid: "ok-1", text: "delivered" }));
       await waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
@@ -430,15 +375,12 @@ describe("imsg at-least-once persist ordering", () => {
         expect(JSON.parse(readFileSync(cursorStorePath, "utf-8")).lastRowId).toBe(900);
       });
       await channel.stop();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
   it("does NOT advance the cursor when dispatch throws, so the row replays", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-replay-"));
-    const cursorStorePath = join(dir, "cursor.json");
-    try {
+    await withTempDir("tomo-imsg-replay-", async (dir) => {
+      const cursorStorePath = join(dir, "cursor.json");
       const { channel, children } = makeChannel({ config: { cursorStorePath } });
       await channel.start();
       // Succeeds for row 400, throws for row 500.
@@ -461,16 +403,13 @@ describe("imsg at-least-once persist ordering", () => {
       const resubscribe = second.requests().find((r) => r.method === "watch.subscribe");
       expect(resubscribe?.params.since_rowid).toBe(400);
       await second.channel.stop();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
   it("does NOT let a LATER row commit the cursor past a failed row (round-2 #1)", async () => {
     vi.useFakeTimers();
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-gap-"));
-    const cursorStorePath = join(dir, "cursor.json");
-    try {
+    await withTempDir("tomo-imsg-gap-", async (dir) => {
+      const cursorStorePath = join(dir, "cursor.json");
       // Long backoff so the gap-recovery restart doesn't fire during the test.
       const { channel, children } = makeChannel({ config: { cursorStorePath, restartDelaysMs: [60_000] } });
       await channel.start();
@@ -495,15 +434,12 @@ describe("imsg at-least-once persist ordering", () => {
       expect(JSON.parse(readFileSync(cursorStorePath, "utf-8")).lastRowId).toBe(400);
       expect(seen).toEqual(["good-1"]);
       await channel.stop();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
   it("does not wedge the cursor floor when a row WITHOUT a rowid fails to dispatch", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-norowid-"));
-    const cursorStorePath = join(dir, "cursor.json");
-    try {
+    await withTempDir("tomo-imsg-norowid-", async (dir) => {
+      const cursorStorePath = join(dir, "cursor.json");
       const { channel, children } = makeChannel({ config: { cursorStorePath } });
       await channel.start();
       channel.onMessage(async (m) => { if (m.id === "no-rowid") throw new Error("boom"); return true; });
@@ -520,9 +456,7 @@ describe("imsg at-least-once persist ordering", () => {
       });
       expect(children[0].killed).toBe(false);
       await channel.stop();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
   it("advanceCursor refuses to skip a known-failed lower rowid, then clears on replay", () => {
@@ -553,9 +487,8 @@ describe("imsg at-least-once persist ordering", () => {
 
   it("halts on a failing COMMAND row so a later row can't advance past it (round-3 #2)", async () => {
     vi.useFakeTimers();
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-cmdgap-"));
-    const cursorStorePath = join(dir, "cursor.json");
-    try {
+    await withTempDir("tomo-imsg-cmdgap-", async (dir) => {
+      const cursorStorePath = join(dir, "cursor.json");
       const { channel, children } = makeChannel({ config: { cursorStorePath, restartDelaysMs: [60_000] } });
       await channel.start();
       const seen: string[] = [];
@@ -576,16 +509,13 @@ describe("imsg at-least-once persist ordering", () => {
       expect(JSON.parse(readFileSync(cursorStorePath, "utf-8")).lastRowId).toBe(400);
       expect(seen).toEqual(["good-1"]); // "later-1" not delivered out of order
       await channel.stop();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
   it("ignores a STALE-generation row failure that rejects after replay advanced the cursor (round-4 #1)", async () => {
     vi.useFakeTimers();
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-stalegen-"));
-    const cursorStorePath = join(dir, "cursor.json");
-    try {
+    await withTempDir("tomo-imsg-stalegen-", async (dir) => {
+      const cursorStorePath = join(dir, "cursor.json");
       const { channel, watchChildren } = makeChannel({ config: { cursorStorePath, restartDelaysMs: [1_000] } });
       await channel.start();
 
@@ -634,21 +564,18 @@ describe("imsg at-least-once persist ordering", () => {
         expect(JSON.parse(readFileSync(cursorStorePath, "utf-8")).lastRowId).toBe(700);
       });
       await channel.stop();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
   it("does NOT dispatch a stale-generation row that blocked in attachment load (round-5)", async () => {
     // Real timers: the row blocks on a real readFile of a FIFO (no fake-timer
     // control over that IO), and restart backoff is tiny.
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-r5-"));
-    const fifoPath = join(dir, "blocking.png");
-    execFileSync("mkfifo", [fifoPath]);
-    const normalPath = join(dir, "replay.png");
-    writeFileSync(normalPath, PNG_BYTES);
-    const cursorStorePath = join(dir, "cursor.json");
-    try {
+    await withTempDir("tomo-imsg-r5-", async (dir) => {
+      const fifoPath = join(dir, "blocking.png");
+      execFileSync("mkfifo", [fifoPath]);
+      const normalPath = join(dir, "replay.png");
+      writeFileSync(normalPath, PNG_BYTES);
+      const cursorStorePath = join(dir, "cursor.json");
       const { channel, children } = makeChannel({ config: { cursorStorePath, restartDelaysMs: [10] } });
       await channel.start();
       const rpc = (channel as unknown as { rpc: { isStaleGeneration(generation: number, rowId: number): boolean } }).rpc;
@@ -697,9 +624,7 @@ describe("imsg at-least-once persist ordering", () => {
       expect(seen).toEqual(["row-500", "row-600"]);
       expect(JSON.parse(readFileSync(cursorStorePath, "utf-8")).lastRowId).toBe(600);
       await channel.stop();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 });
 
@@ -746,13 +671,12 @@ describe("imsg watch FIFO serialization", () => {
 
 describe("imsg shutdown quiesces rows that are mid-parse", () => {
   it("lets a row parked in attachment loading finish into the agent, then advances its cursor", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-quiesce-"));
-    const cursorStorePath = join(dir, "cursor.json");
-    const heicPath = join(dir, "photo.heic");
-    // Minimal HEIC: ftyp box with the `heic` major brand.
-    writeFileSync(heicPath, HEIC_BYTES);
+    await withTempDir("tomo-imsg-quiesce-", async (dir) => {
+      const cursorStorePath = join(dir, "cursor.json");
+      const heicPath = join(dir, "photo.heic");
+      // Minimal HEIC: ftyp box with the `heic` major brand.
+      writeFileSync(heicPath, HEIC_BYTES);
 
-    try {
       // The HEIC converter is the parked point: a real await inside
       // loadAttachments, i.e. squarely inside processWatchRow and past the
       // entry guard.
@@ -767,12 +691,9 @@ describe("imsg shutdown quiesces rows that are mid-parse", () => {
         return out;
       });
 
-      const { channel, children } = makeChannel({
+      const { channel, children, handler } = await startChannel({
         config: { cursorStorePath, convertHeic, probeHeicAlpha: async () => false, imageStoreBaseDir: dir },
       });
-      await channel.start();
-      const handler = vi.fn(async () => true);
-      channel.onMessage(handler);
 
       children[0].notifyMessage(inboundMessage({
         id: 500,
@@ -803,15 +724,12 @@ describe("imsg shutdown quiesces rows that are mid-parse", () => {
       expect(JSON.parse(readFileSync(cursorStorePath, "utf-8")).lastRowId).toBe(500);
 
       await channel.teardown();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
   it("does NOT record the GUID or advance the cursor when the agent REFUSES the row", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-refused-"));
-    const cursorStorePath = join(dir, "cursor.json");
-    try {
+    await withTempDir("tomo-imsg-refused-", async (dir) => {
+      const cursorStorePath = join(dir, "cursor.json");
       const { channel, children } = makeChannel({ config: { cursorStorePath } });
       await channel.start();
 
@@ -840,19 +758,13 @@ describe("imsg shutdown quiesces rows that are mid-parse", () => {
       });
 
       await channel.stop();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
   it("still refuses — and leaves replayable — a row that had not started when ingestion closed", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-entryguard-"));
-    const cursorStorePath = join(dir, "cursor.json");
-    try {
-      const { channel, children } = makeChannel({ config: { cursorStorePath } });
-      await channel.start();
-      const handler = vi.fn(async () => true);
-      channel.onMessage(handler);
+    await withTempDir("tomo-imsg-entryguard-", async (dir) => {
+      const cursorStorePath = join(dir, "cursor.json");
+      const { channel, children, handler } = await startChannel({ config: { cursorStorePath } });
 
       channel.closeIngestion();
       children[0].notifyMessage(inboundMessage({ id: 700, guid: "too-late", text: "after the door closed" }));
@@ -863,22 +775,16 @@ describe("imsg shutdown quiesces rows that are mid-parse", () => {
       expect(existsSync(cursorStorePath)).toBe(false);
 
       await channel.teardown();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 });
 
 describe("imsg admission before spending anything on a chat", () => {
   it("does not load attachments or send a read receipt for a chat the agent will refuse, but still dispatches", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-adm-"));
-    const imgPath = join(dir, "photo.png");
-    writeFileSync(imgPath, PNG_BYTES);
-    try {
-      const { channel, children, requests } = makeChannel({ caps: CAPS_FULL });
-      await channel.start();
-      const handler = vi.fn(async () => true);
-      channel.onMessage(handler);
+    await withTempDir("tomo-imsg-adm-", async (dir) => {
+      const imgPath = join(dir, "photo.png");
+      writeFileSync(imgPath, PNG_BYTES);
+      const { channel, children, requests, handler } = await startChannel({ caps: CAPS_FULL });
       const asked: string[] = [];
       channel.onAdmission((chatId) => { asked.push(chatId); return false; });
 
@@ -895,20 +801,14 @@ describe("imsg admission before spending anything on a chat", () => {
       expect(msg.text).toBe("hi, look at this");
       expect(requests().map((r) => r.method)).not.toContain("read");
       await channel.stop();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
   it("loads attachments and marks read for an admitted chat", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "tomo-imsg-adm-"));
-    const imgPath = join(dir, "photo.png");
-    writeFileSync(imgPath, PNG_BYTES);
-    try {
-      const { channel, children, requests } = makeChannel({ caps: CAPS_FULL });
-      await channel.start();
-      const handler = vi.fn(async () => true);
-      channel.onMessage(handler);
+    await withTempDir("tomo-imsg-adm-", async (dir) => {
+      const imgPath = join(dir, "photo.png");
+      writeFileSync(imgPath, PNG_BYTES);
+      const { channel, children, requests, handler } = await startChannel({ caps: CAPS_FULL });
       channel.onAdmission(() => true);
 
       children[0].notifyMessage(inboundMessage({
@@ -921,9 +821,7 @@ describe("imsg admission before spending anything on a chat", () => {
       expect(msg.images).toHaveLength(1);
       expect(requests().find((r) => r.method === "read")?.params).toEqual({ chat_guid: DM_GUID });
       await channel.stop();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
   it("fails closed when the admission predicate throws", async () => {
@@ -932,10 +830,7 @@ describe("imsg admission before spending anything on a chat", () => {
     await withTempDir("tomo-imsg-adm-", async (dir) => {
       const imgPath = join(dir, "photo.png");
       writeFileSync(imgPath, PNG_BYTES);
-      const { channel, children, requests } = makeChannel({ caps: CAPS_FULL });
-      await channel.start();
-      const handler = vi.fn(async () => true);
-      channel.onMessage(handler);
+      const { channel, children, requests, handler } = await startChannel({ caps: CAPS_FULL });
       channel.onAdmission(() => { throw new Error("boom"); });
 
       children[0].notifyMessage(inboundMessage({
@@ -955,10 +850,7 @@ describe("imsg admission before spending anything on a chat", () => {
 
 describe("what the credential broker needs from an inbound row", () => {
   it("carries what was typed apart from the markers, the thread id, and the attachment count", async () => {
-    const { channel, children } = makeChannel();
-    await channel.start();
-    const handler = vi.fn(async () => true);
-    channel.onMessage(handler);
+    const { channel, children, handler } = await startChannel();
     children[0].notifyMessage(inboundMessage({ guid: "reply-1", text: "fake-typed-value", thread_originator_guid: "prompt-guid" }));
     await settle();
     const message = handler.mock.calls[0][0] as IncomingMessage;
@@ -970,10 +862,7 @@ describe("what the credential broker needs from an inbound row", () => {
   });
 
   it("gives a tapback no rawText, so it cannot be captured as a value, and names its target", async () => {
-    const { channel, children } = makeChannel();
-    await channel.start();
-    const handler = vi.fn(async () => true);
-    channel.onMessage(handler);
+    const { channel, children, handler } = await startChannel();
     children[0].notifyMessage(inboundMessage({ id: 101, guid: "react-1", is_reaction: true, reaction_type: "like", is_reaction_add: true, reacted_to_guid: "target-guid" }));
     await waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
     const message = handler.mock.calls[0][0] as IncomingMessage;
@@ -983,9 +872,7 @@ describe("what the credential broker needs from an inbound row", () => {
   });
 
   it("forgetMessage removes a row from the ring that substring targeting and reply quoting read", async () => {
-    const { channel, children } = makeChannel();
-    await channel.start();
-    channel.onMessage(vi.fn(async () => true));
+    const { channel, children } = await startChannel();
     children[0].notifyMessage(inboundMessage({ guid: "secret-row", text: "fake-ring-value" }));
     await settle();
     expect(channel.recentMessages(DM_GUID).map((m) => m.id)).toContain("secret-row");

@@ -163,12 +163,20 @@ describe("readQuotaGateReading (the sub-session quota gate: the fuller of 5-hour
   it("a 5-hour reading reads 0 once the window has reset, or when the newest usage read has no 5-hour window", async () => {
     const log = new LimitsLog(home, () => clock);
     await log.recordSignal(RATE);
-    // Past its resetsAt, and (with no reset passed) five hours after the sample.
+    // Past its resetsAt.
     expect(readQuotaGateReading(log.path, Date.parse("2026-11-15T22:00:01Z"))).toEqual({ window: "five_hour", percent: 0 });
-    expect(readQuotaGateReading(log.path, NOW + 5 * 3_600_000)).toEqual({ window: "five_hour", percent: 0 });
     clock += 60_000;
     await log.recordOAuthUsage({ limits: [OAUTH.limits[1]] });
     expect(readQuotaGateReading(log.path, clock)?.percent).toBe(0);
+  });
+
+  it("a 5-hour reading with no reset time reads 0 once the sample is five hours old", async () => {
+    const log = new LimitsLog(home, () => clock);
+    await log.recordOAuthUsage({ five_hour: { utilization: 88, resets_at: null } });
+    // Both inside the gate's sample age, so only the window's own span decides.
+    expect(QUOTA_GATE_SAMPLE_MAX_AGE_MS).toBeGreaterThan(5 * 3_600_000);
+    expect(readQuotaGateReading(log.path, NOW + 4 * 3_600_000)).toEqual({ window: "five_hour", percent: 88 });
+    expect(readQuotaGateReading(log.path, NOW + 5 * 3_600_000)).toEqual({ window: "five_hour", percent: 0 });
   });
 
   it("takes whichever window is fuller when both are there", async () => {

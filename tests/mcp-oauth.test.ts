@@ -767,11 +767,12 @@ describe("McpOAuthManager", () => {
     // asserts every caller's OWN outcome, not just the exchange count: a
     // caller that answered "skipped" would also leave one exchange.
     type Via = "sweep" | "401" | "build";
-    it.each<{ name: string; calls: Array<[Via, string[]]>; flushBetween?: boolean }>([
+    it.each<{ name: string; calls: Array<[Via, string[]]>; flushBetween?: boolean; remounted?: string[] }>([
       // Codex review, objection 1: serialization was keyed by server name, so
       // two servers sharing one tokenStoreKey could each spend the same
-      // rotating refresh token. ONE sweep over both siblings, re-mounting both.
-      { name: "one sweep over two servers sharing the key", calls: [["sweep", ["alpha", "beta"]]] },
+      // rotating refresh token. ONE sweep over both siblings, re-mounting each
+      // of them exactly once.
+      { name: "one sweep over two servers sharing the key", calls: [["sweep", ["alpha", "beta"]]], remounted: ["alpha", "beta"] },
       { name: "a 401 on each of two sibling servers at once", calls: [["401", ["alpha"]], ["401", ["beta"]]] },
       // Codex round 3, finding 1: the build path (getFreshToken) never
       // registered its own exchange, so two sibling session builds could spend
@@ -782,7 +783,7 @@ describe("McpOAuthManager", () => {
       // The flush lets the build reach its exchange before the 401 arrives.
       { name: "a sibling 401 while a build's refresh is out", calls: [["build", ["alpha"]], ["401", ["beta"]]], flushBetween: true },
       { name: "a sweep and a 401 on the same server", calls: [["sweep", ["alpha"]], ["401", ["alpha"]]] },
-    ])("performs one exchange for $name", async ({ calls, flushBetween }) => {
+    ])("performs one exchange for $name", async ({ calls, flushBetween, remounted }) => {
       const tokenStorePath = seedStore({ cloudflare: record({ expiresAt: NOW - 1_000 }) });
       const { gate, release } = tokenGate();
       const refreshTokensSent: string[] = [];
@@ -819,6 +820,7 @@ describe("McpOAuthManager", () => {
       }
       release();
       await Promise.all(running);
+      if (remounted) expect(ready.map((r) => r.name).sort()).toEqual(remounted);
 
       expect(refreshTokensSent).toEqual(["refresh-1"]);
       expect(storedRecord(tokenStorePath, "cloudflare").refreshToken).toBe("rotated-refresh");

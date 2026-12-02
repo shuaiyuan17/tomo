@@ -836,11 +836,15 @@ describe("CronStore unreadable file", () => {
     // `{"jobs":[null]}` used to pass the array check and then blow up as a
     // TypeError on the first `job.id` — in the scheduler's due-scan, not at
     // load — so nothing recognised it as the unreadable store it is.
-    for (const jobs of [undefined, [null], ["water"], [{ id: "abc12345" }], [{
+    // Any un-imported jobs file at the legacy path refuses, a well-formed one
+    // too ("has not been imported"), so each row checks the error is the
+    // shape check's own, and the control row (a valid record) is the one that
+    // gets past it.
+    const record = {
       id: "abc12345",
       name: "x",
       enabled: true,
-      schedule: { kind: "weekly" },
+      schedule: { kind: "every", everyMs: 60_000 },
       message: "x",
       sessionKey: "dm:alice",
       deleteAfterRun: false,
@@ -848,13 +852,34 @@ describe("CronStore unreadable file", () => {
       nextRunAt: null,
       lastRunAt: null,
       lastStatus: null,
-    }]]) {
+    };
+    const shapeError = (store: CronStore): string | undefined => {
+      try {
+        store.list();
+      } catch (err) {
+        expect(err).toBeInstanceOf(CronStoreReadError);
+        expect(() => store.getDueJobs()).toThrow(CronStoreReadError);
+        expect(readCronJobsSafely(store).unreadablePath).toBe(LEGACY);
+        return (err as CronStoreReadError).detail;
+      }
+      return undefined;
+    };
+    for (const [jobs, detail] of [
+      [undefined, "missing or malformed `jobs` array"],
+      [[null], "jobs[0] is not a job record"],
+      [["water"], "jobs[0] is not a job record"],
+      [[{ id: "abc12345" }], "jobs[0] is not a job record"],
+      [[{ ...record, schedule: { kind: "weekly" } }], "jobs[0] is not a job record"],
+      // Control: a valid record passes the shape check and is refused only
+      // because it is not imported yet.
+      [[record], "this jobs file has not been imported into the database yet; Tomo imports it when it starts"],
+    ] as const) {
       writeLegacy(JSON.stringify({ version: 1, jobs }));
-      const store = new CronStore(TEST_PATH);
-      expect(() => store.list()).toThrow(CronStoreReadError);
-      expect(() => store.getDueJobs()).toThrow(CronStoreReadError);
-      expect(readCronJobsSafely(store).unreadablePath).toBe(LEGACY);
+      expect(shapeError(new CronStore(TEST_PATH))).toBe(detail);
     }
+    // ...and the daemon's import takes it.
+    expect(importLegacyCronJobs(TEST_PATH)).toMatchObject({ kind: "imported", jobs: 1 });
+    expect(new CronStore(TEST_PATH).list().map((j) => j.id)).toEqual(["abc12345"]);
   });
 
   // The legacy check runs on every call, not once per store: one long-lived

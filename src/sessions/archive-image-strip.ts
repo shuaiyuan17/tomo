@@ -48,7 +48,7 @@
 //     so the daily run does not re-read gigabytes that have nothing left to
 //     strip.
 
-import { closeSync, createReadStream, fsyncSync, openSync, renameSync, statSync } from "node:fs";
+import { closeSync, createReadStream, existsSync, fsyncSync, openSync, renameSync, statSync } from "node:fs";
 import { open, readdir, readFile, rename, stat, unlink, utimes, chmod, writeFile, mkdir } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { dirname, join } from "node:path";
@@ -560,8 +560,8 @@ export interface RegistryReader {
 
 /** The registry could not be read, so nothing can be known to be inactive. */
 export class RegistryUnreadableError extends Error {
-  constructor() {
-    super("session registry could not be read; not stripping any archive");
+  constructor(why = "session registry could not be read") {
+    super(`${why}; not stripping any archive`);
     this.name = "RegistryUnreadableError";
   }
 }
@@ -596,6 +596,11 @@ export async function runArchiveImageStrip(
     const at = opts.now ?? Date.now();
     return new Set([...protectedSessionIds(first, at), ...protectedSessionIds(second, at)]);
   };
+  // A registry still in the pre-`_sessions.json` format holds links a
+  // read-only store does not see (only a writable one migrates it).
+  if (existsSync(join(opts.sessionsDir, "_sdk_sessions.json"))) {
+    throw new RegistryUnreadableError("the session registry has not been migrated yet (start Tomo once)");
+  }
   const protectedIds = current();
   if (!protectedIds) throw new RegistryUnreadableError();
   return stripOldArchiveImages({

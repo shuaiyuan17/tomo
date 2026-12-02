@@ -516,6 +516,17 @@ describe("which archives are protected", () => {
     expect(statSync(old).size).toBeLessThan(liveBytes.length);
   });
 
+  it("refuses to run while a legacy registry is waiting to be migrated", async () => {
+    const p = writeArchive(OLD_ID);
+    const bytes = readFileSync(p);
+    writeFileSync(join(dir, "_sdk_sessions.json"), JSON.stringify({ "dm:x": OLD_ID }));
+    await expect(runArchiveImageStrip(
+      { registryReadable: () => true, listAllSessions: () => [] },
+      { sessionsDir: dir, olderThanDays: 14, now: NOW, isOpen: async () => false },
+    )).rejects.toThrow(/not been migrated/);
+    expect(readFileSync(p).equals(bytes)).toBe(true);
+  });
+
   it("refuses to run when the registry cannot be read", async () => {
     const p = writeArchive(OLD_ID);
     const bytes = readFileSync(p);

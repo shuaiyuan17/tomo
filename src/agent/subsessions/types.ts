@@ -429,6 +429,8 @@ export interface ManagedRemoteState {
   spentCents?: number;
   /** The session sits paused at its budget (`stop_reason: budget_reached`). */
   budgetPaused?: boolean;
+  /** The owner input seq the last budget raise was made on: that go-ahead raises nothing again. */
+  raisedFor?: number;
   /** The start event reached the session (sent, and the send was accepted). */
   startSent?: boolean;
   /** Inputs with seq up to this reached the session. */

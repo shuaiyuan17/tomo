@@ -28,6 +28,8 @@ export interface BackendTurn {
   resumeOnly?: boolean;
   /** The turn carries the owner's own words: a remote budget pause may be raised on them. */
   ownerApproved?: boolean;
+  /** The newest owner input seq behind `ownerApproved`: one go-ahead raises the cap at most once, across retries. */
+  approvalSeq?: number;
 }
 
 export interface TaskBackend {

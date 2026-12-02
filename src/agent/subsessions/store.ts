@@ -896,7 +896,7 @@ function parseRemote(value: unknown): { remote?: ManagedRemoteState } {
     remote: {
       budgetCents: typeof v.budgetCents === "number" && Number.isFinite(v.budgetCents) && v.budgetCents > 0 ? Math.floor(v.budgetCents) : 0,
       ...str("sessionId"), ...str("agentId"), ...int("agentVersion"), ...str("environmentId"), ...str("model"),
-      ...int("spentCents"), ...flag("budgetPaused"), ...flag("startSent"), ...int("deliveredThrough"),
+      ...int("spentCents"), ...flag("budgetPaused"), ...int("raisedFor"), ...flag("startSent"), ...int("deliveredThrough"),
       ...(Object.keys(results).length > 0 ? { toolResults: results } : {}),
       ...str("toolInflight"), ...flag("deleted"),
       ...parsePendingSend(v.pendingSend),

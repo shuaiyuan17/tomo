@@ -533,8 +533,11 @@ export class ManagedBackend implements TaskBackend {
       // running after a restart, a tool call left waiting) before anything new.
       if (!settled && view.status !== undefined) return undefined;
       if (view.stop === "budget_reached") {
-        if (turn.ownerApproved && !raised) {
-          await this.raiseBudget(api, sessionId, record);
+        // One owner go-ahead raises the cap once, even when the turn that
+        // made the raise failed afterwards and is tried again.
+        const approval = turn.approvalSeq ?? 0;
+        if (turn.ownerApproved && !raised && approval > (this.deps.getRecord(record.id)?.remote?.raisedFor ?? 0)) {
+          await this.raiseBudget(api, sessionId, record, approval);
           // The paused work resumes by itself; the idle it paused on is now stale.
           view.staleThrough = view.latest?.seq ?? -1;
           return "raised";
@@ -643,10 +646,12 @@ export class ManagedBackend implements TaskBackend {
   }
 
   /** The owner's go-ahead past a budget pause: the cap moves to what was spent plus one step. */
-  private async raiseBudget(api: ManagedApi, sessionId: string, record: BackendRecord): Promise<void> {
+  private async raiseBudget(api: ManagedApi, sessionId: string, record: BackendRecord, approvalSeq: number): Promise<void> {
     const session = await api.retrieveSession(sessionId);
     const spent = Math.max(centsOf(session.usage.list_cost?.amount) ?? 0, this.deps.getRecord(record.id)?.remote?.spentCents ?? 0);
     const cap = spent + Math.max(1, this.deps.config().budgetStepCents);
+    // Recorded before the update: a raise whose answer is lost is not made twice on the same word.
+    this.deps.updateRemote(record.id, (r) => { r.raisedFor = Math.max(r.raisedFor ?? 0, approvalSeq); });
     await api.updateSession(sessionId, { budget: { type: "limit", max_list_cost: { amount: String(cap), currency: "USD" } } });
     this.deps.updateRemote(record.id, (r) => { r.budgetCents = cap; r.spentCents = spent; delete r.budgetPaused; });
     log.info({ id: record.id, spentCents: spent, budgetCents: cap }, "Managed task: budget raised on the owner's word");

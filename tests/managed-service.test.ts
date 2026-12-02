@@ -317,7 +317,7 @@ describe("cloud tasks: a run", () => {
     const h = harness();
     h.service.start();
     (h.service as unknown as { deps: { managedSecretsKnown: () => boolean } }).deps.managedSecretsKnown = () => false;
-    expect(h.service.spawn("dm:owner", { title: "t", brief: "b", backend: "managed" })).toMatchObject({ ok: false, error: expect.stringContaining("hasn't loaded the credentials") });
+    expect(h.service.spawn("dm:owner", { title: "t", brief: "b", backend: "managed" })).toMatchObject({ ok: false, error: expect.stringContaining("can't check the brief against the credentials") });
   });
 
   it("after a restart, a remote turn that went on without Tomo is picked up, and nothing is sent again", async () => {

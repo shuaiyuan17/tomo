@@ -631,7 +631,8 @@ export class Agent {
       managedBackend: () => (config.managedAgents.enabled ? managed : undefined),
       managedLimits: () => (config.managedAgents.enabled ? { budgetCents: Math.round(config.managedAgents.perTaskBudgetUsd * 100) } : undefined),
       managedCleanup: () => managed,
-      managedSecretsKnown: () => !config.credentialBroker.enabled || redactionReady(),
+      // With the broker off, stored credentials are never loaded into the redactor: unknown, so refused.
+      managedSecretsKnown: () => config.credentialBroker.enabled && redactionReady(),
       runTaskTurn: (key, prompt, opts) => this.runTaskTurn(key, prompt, opts),
       sendToScope: async (parentKey, text, taskKey, noteFrom, harnessPrefix) => {
         // No direct-send note: the owning session sees what its tasks say through the mirror.

@@ -312,6 +312,8 @@ interface PlannedTurn {
    * sends nothing.
    */
   resumeOnly?: boolean;
+  /** A cloud task: the newest owner input seq that approves a budget raise in this turn. */
+  approvalSeq?: number;
 }
 
 type SpeakKind = "notify" | "reply" | "ask" | "fallback";
@@ -710,7 +712,7 @@ export class SubsessionService {
       }
       // The brief leaves this machine and stays on Anthropic's servers until the task ends.
       if (this.deps.managedSecretsKnown?.() === false) {
-        return { ok: false, error: "Tomo hasn't loaded the credentials it holds yet, so it can't check the brief for them. Try again in a minute." };
+        return { ok: false, error: "Tomo can't check the brief against the credentials it holds: the credential broker is off (credentialBroker.enabled) or hasn't loaded them yet. Turn it on, or try again in a minute." };
       }
       const secret = findSecret([input.title, input.brief, ...(input.quote ?? [])]);
       if (secret) {
@@ -2687,8 +2689,9 @@ export class SubsessionService {
           start: turn.start,
           throughSeq: turn.throughSeq,
           ...(turn.resumeOnly ? { resumeOnly: true } : {}),
-          // Only the owner's own words in this turn may raise a spend cap.
+          // Only the owner's own words in this turn may raise a spend cap, once each.
           ownerApproved: turn.fromOwner,
+          ...(turn.approvalSeq !== undefined ? { approvalSeq: turn.approvalSeq } : {}),
         });
         if (turn.kind !== "compact") {
           if (outcome.ok) this.lastTurnFailed.delete(id);
@@ -2880,10 +2883,12 @@ export class SubsessionService {
     // that was used up): only their next word approves again.
     const held = record.heldThrough ?? 0;
     const ownerMessage = fresh.some((i) => i.seq > held && isOwnerMessageInput(i));
-    const fromOwner = fresh.some((i) => i.seq > held && isOwnerInput(i));
+    const approving = fresh.filter((i) => i.seq > held && isOwnerInput(i));
+    const fromOwner = approving.length > 0;
     return {
       kind, prompt: parts.join("\n\n"), throughSeq: t.throughSeq, afterCompact: t.afterCompact,
       fromOwner, ownerMessage, resume: t.resume, start: t.start,
+      ...(fromOwner ? { approvalSeq: approving.at(-1)!.seq } : {}),
       resumeOnly: kind === "wake" && parts.length === 0,
       retry: t.resume || this.lastTurnFailed.has(record.id),
     };

@@ -35,6 +35,7 @@ import {
   type SubsessionStatus,
   type SubsessionTable,
   type InputOrigin,
+  type ManagedRemoteState,
 } from "./types.js";
 
 /**
@@ -80,6 +81,8 @@ export interface CreateTaskInput {
   quote?: string[];
   model?: string;
   effort?: string;
+  /** Run it on Claude Managed Agents, with this spend cap (US cents). */
+  managed?: { budgetCents: number };
 }
 
 export interface TransitionOptions {
@@ -203,6 +206,7 @@ export class SubsessionStore {
         status: "queued",
         ...(input.model ? { model: input.model } : {}),
         ...(input.effort ? { effort: input.effort } : {}),
+        ...(input.managed ? { backend: "managed" as const, remote: { budgetCents: input.managed.budgetCents } } : {}),
         createdAt: now,
         lastActivityAt: now,
         activeMs: 0,
@@ -850,12 +854,53 @@ function parseRecord(raw: unknown, index: number): SubsessionRecord {
     ...parseAskViaMain(r.askViaMain, status, r.waitingOn),
     ...parsePausedBy(r.pausedBy, status, r.waitingOn),
     ...(status !== "finished" && !TERMINAL_STATUSES.has(status) && parseQuotaPass(r.quotaPass) ? { quotaPass: parseQuotaPass(r.quotaPass) } : { quotaPass: undefined }),
+    ...(r.backend === "managed" ? { backend: "managed" as const, ...parseRemote(r.remote) } : { backend: undefined, remote: undefined }),
     // An entry not shaped like a transition (or with a time no Date can show) is dropped.
     transitions: Array.isArray(r.transitions)
       ? (r.transitions as unknown[]).filter((t): t is SubsessionRecord["transitions"][number] => !!t && typeof t === "object"
         && isTimestamp((t as Record<string, unknown>).at) && typeof (t as Record<string, unknown>).event === "string"
         && typeof (t as Record<string, unknown>).to === "string")
       : [],
+  };
+}
+
+function parsePendingSend(value: unknown): { pendingSend?: NonNullable<ManagedRemoteState["pendingSend"]> } {
+  if (!value || typeof value !== "object") return {};
+  const v = value as Record<string, unknown>;
+  if (typeof v.marker !== "string" || !v.marker || typeof v.at !== "number" || !Number.isFinite(v.at)) return {};
+  return {
+    pendingSend: {
+      marker: v.marker, at: v.at,
+      ...(v.start === true ? { start: true } : {}),
+      ...(typeof v.throughSeq === "number" && Number.isFinite(v.throughSeq) ? { throughSeq: Math.max(0, Math.floor(v.throughSeq)) } : {}),
+    },
+  };
+}
+
+/** A managed task's remote state, with every field checked (a bad one is dropped, not guessed). */
+function parseRemote(value: unknown): { remote?: ManagedRemoteState } {
+  if (!value || typeof value !== "object") return { remote: { budgetCents: 0 } };
+  const v = value as Record<string, unknown>;
+  const str = (k: string) => (typeof v[k] === "string" && v[k] ? { [k]: v[k] as string } : {});
+  const int = (k: string) => (typeof v[k] === "number" && Number.isFinite(v[k]) && (v[k] as number) >= 0 ? { [k]: Math.floor(v[k] as number) } : {});
+  const flag = (k: string) => (v[k] === true ? { [k]: true } : {});
+  const results: Record<string, { text: string; isError?: boolean }> = {};
+  if (v.toolResults && typeof v.toolResults === "object") {
+    for (const [id, res] of Object.entries(v.toolResults as Record<string, unknown>)) {
+      if (res && typeof res === "object" && typeof (res as { text?: unknown }).text === "string") {
+        results[id] = { text: (res as { text: string }).text, ...((res as { isError?: unknown }).isError === true ? { isError: true } : {}) };
+      }
+    }
+  }
+  return {
+    remote: {
+      budgetCents: typeof v.budgetCents === "number" && Number.isFinite(v.budgetCents) && v.budgetCents > 0 ? Math.floor(v.budgetCents) : 0,
+      ...str("sessionId"), ...str("agentId"), ...int("agentVersion"), ...str("environmentId"), ...str("model"),
+      ...int("spentCents"), ...flag("budgetPaused"), ...int("raisedFor"), ...flag("startSent"), ...int("deliveredThrough"),
+      ...(Object.keys(results).length > 0 ? { toolResults: results } : {}),
+      ...str("toolInflight"), ...flag("deleted"),
+      ...parsePendingSend(v.pendingSend),
+    },
   };
 }
 

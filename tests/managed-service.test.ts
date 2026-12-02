@@ -1,0 +1,357 @@
+/**
+ * A cloud-hosted task end to end: the real SubsessionService, the real
+ * task_* tools (managed variant) and ManagedBackend, against the in-process
+ * fake of the Managed Agents API.
+ */
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_SUBSESSIONS, type SubsessionConfig } from "../src/config.js";
+import { SubsessionService } from "../src/agent/subsessions/service.js";
+import { SubsessionStore } from "../src/agent/subsessions/store.js";
+import { ManagedBackend } from "../src/agent/managed/backend.js";
+import { ManagedProvisioner } from "../src/agent/managed/provision.js";
+import { customToolsFrom, type TaskToolDefinition } from "../src/agent/managed/tools.js";
+import { buildTaskSelfTools } from "../src/mcp/subsession-tools.js";
+import { buildTaskOwnerTools } from "../src/mcp/subsession-tools.js";
+import { FakeManagedApi, type FakeSession } from "./helpers/fake-managed-api.js";
+import type { ManagedEvent } from "../src/agent/managed/api.js";
+
+let dir = "";
+beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "tomo-managed-svc-")); });
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+interface H {
+  service: SubsessionService;
+  store: SubsessionStore;
+  api: FakeManagedApi;
+  backend: ManagedBackend;
+  notes: Map<string, string[]>;
+  notices: string[];
+  localTurns: string[];
+  enabled: boolean;
+}
+
+function harness(opts: { api?: FakeManagedApi; store?: SubsessionStore; cfg?: Partial<SubsessionConfig> } = {}): H {
+  const store = opts.store ?? new SubsessionStore(join(dir, "subsessions.json"), { strictTransitions: true });
+  const api = opts.api ?? new FakeManagedApi();
+  const h = { store, api, notes: new Map<string, string[]>(), notices: [] as string[], localTurns: [] as string[], enabled: true } as H;
+  const tools = (key: string) => buildTaskSelfTools({ service: () => h.service, key, ownerMessages: "direct", managed: true }) as unknown as TaskToolDefinition[];
+  h.backend = new ManagedBackend({
+    config: () => ({ credentialName: "anthropic-managed", defaultModel: "claude-opus-5-5", budgetStepCents: 500 }),
+    readApiKey: async () => "sk-ant-api03-test-key-0123456789abcdef",
+    createApi: () => api,
+    provisioner: new ManagedProvisioner(join(dir, "managed-agents.json")),
+    agentSpec: () => ({ system: "sys", customTools: customToolsFrom(tools("task:s0")), model: "claude-opus-5-5" }),
+    tools,
+    getRecord: (id) => store.get(id),
+    updateRemote: (id, patch) => store.update(id, (r) => { r.remote ??= { budgetCents: 0 }; patch(r.remote); })?.remote,
+    noteToolUse: (key) => h.service.noteToolUse(key),
+    quietMs: 2_000,
+    reconnectDelayMs: 1,
+  });
+  h.service = new SubsessionService({
+    store,
+    config: () => ({ ...DEFAULT_SUBSESSIONS, ownerMessages: "direct", enabled: true, ...opts.cfg }),
+    runTaskTurn: async (key) => { h.localTurns.push(key); return { ok: true }; },
+    sendToScope: async () => ({ ok: true }),
+    noticeToScope: async (_to, text) => { h.notices.push(text); },
+    noticeOwner: async (text) => { h.notices.push(text); },
+    queuePendingNote: (key, note) => { h.notes.set(key, [...(h.notes.get(key) ?? []), note]); return true; },
+    persistPendingNotes: () => true,
+    hasPendingNote: (key, pred) => (h.notes.get(key) ?? []).some(pred),
+    wakeScope: () => {},
+    contextUsage: () => undefined,
+    cronJobCount: () => 0,
+    removeCronJobs: () => {},
+    stopSession: async () => {},
+    registryReadable: () => true,
+    hasSdkSession: () => false,
+    ensureRegistryEntry: () => {},
+    unlinkRegistryEntry: () => {},
+    registryTaskKeys: () => [],
+    isStopping: () => false,
+    // The subscription's quota is nearly gone: a cloud task does not care.
+    quotaReading: () => ({ window: "five_hour", percent: 99 }),
+    managedBackend: () => (h.enabled ? h.backend : undefined),
+    managedLimits: () => (h.enabled ? { budgetCents: 500 } : undefined),
+    managedCleanup: () => h.backend,
+  });
+  return h;
+}
+
+/** The agent: on its start message, plan, then finish with a report. */
+function finishingAgent(report: string) {
+  return (api: FakeManagedApi, s: FakeSession, sent: ManagedEvent) => {
+    if (sent.type === "user.message") {
+      api.emit(s.id, { type: "session.status_running" });
+      const plan = api.emit(s.id, { type: "agent.custom_tool_use", name: "task_plan", input: { steps: [{ step: "Read the README", status: "in_progress" }] } });
+      api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "requires_action", event_ids: [plan.id] } });
+    } else if (sent.type === "user.custom_tool_result") {
+      const answered = (sent as { custom_tool_use_id: string }).custom_tool_use_id;
+      const finished = s.events.some((e) => e.type === "agent.custom_tool_use" && e.name === "task_finish" && e.id === answered);
+      api.emit(s.id, { type: "session.status_running" });
+      if (finished) {
+        api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "end_turn" } });
+      } else {
+        const fin = api.emit(s.id, { type: "agent.custom_tool_use", name: "task_finish", input: { report } });
+        api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "requires_action", event_ids: [fin.id] } });
+      }
+    }
+  };
+}
+
+const messages = (api: FakeManagedApi) => api.sent.filter((s) => s.event.type === "user.message").map((s) => (s.event as { content: Array<{ text: string }> }).content[0].text);
+
+describe("cloud tasks: spawn", () => {
+  it("is refused while the backend is off, for a brief with a secret, and over the budget cap", () => {
+    const h = harness();
+    h.service.start();
+    h.enabled = false;
+    expect(h.service.spawn("dm:owner", { title: "t", brief: "b", backend: "managed" })).toMatchObject({ ok: false, error: expect.stringContaining("Cloud tasks are off") });
+    h.enabled = true;
+    expect(h.service.spawn("dm:owner", { title: "t", brief: "use sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123", backend: "managed" }))
+      .toMatchObject({ ok: false, error: expect.stringContaining("an Anthropic API key") });
+    expect(h.service.spawn("dm:owner", { title: "t", brief: "b", quote: ["token ghp_abcdefghijklmnopqrstuvwxyz0123456789"], backend: "managed" }))
+      .toMatchObject({ ok: false, error: expect.stringContaining("a GitHub token") });
+    expect(h.service.spawn("dm:owner", { title: "t", brief: "b", backend: "managed", budgetCents: 501 }))
+      .toMatchObject({ ok: false, error: expect.stringContaining("at most $5.00") });
+    expect(h.store.list()).toHaveLength(0);
+  });
+
+  it("task_spawn with backend managed needs the owner's own message in the turn and a ready backend", async () => {
+    const h = harness();
+    h.service.start();
+    let owner: Array<{ text: string; at: number; channel: string }> = [];
+    let ready: string | undefined = "there is no Anthropic API key in the keychain";
+    const spawnTool = buildTaskOwnerTools({ service: () => h.service, scope: () => "dm:owner", ownerMessages: () => owner, managedReady: async () => ready })
+      .find((t) => t.name === "task_spawn")!;
+    const call = (args: Record<string, unknown>) => spawnTool.handler({ title: "t", brief: "b", ...args } as never, {});
+    expect((await call({ backend: "managed" })).content[0].text).toContain("only when the owner asks");
+    // Their message has to ask for the cloud: any message of theirs is not that.
+    owner = [{ text: "how is the other task going?", at: Date.now(), channel: "imessage" }];
+    expect((await call({ backend: "managed" })).content[0].text).toContain("only when the owner asks");
+    owner = [{ text: "这个丢到云端跑吧", at: Date.now(), channel: "imessage" }];
+    expect((await call({ backend: "managed" })).content[0].text).toContain("no Anthropic API key");
+    owner = [{ text: "run it in the cloud", at: Date.now(), channel: "imessage" }];
+    expect((await call({ backend: "managed" })).content[0].text).toContain("no Anthropic API key");
+    expect((await call({ budget_usd: 1 })).content[0].text).toContain("only for backend");
+    ready = undefined;
+    h.api.script = finishingAgent("done");
+    const ok = await call({ backend: "managed", budget_usd: 1 });
+    expect(ok.isError).toBeFalsy();
+    expect(ok.content[0].text).toContain("spend cap of $1.00");
+    expect(h.store.get("s1")).toMatchObject({ backend: "managed", remote: { budgetCents: 100 } });
+  });
+});
+
+describe("cloud tasks: a run", () => {
+  it("runs on the remote session, its task_* calls land in the service, and the report is delivered", async () => {
+    const h = harness();
+    h.api.script = finishingAgent("The README says hello.");
+    h.service.start();
+    const r = h.service.spawn("dm:owner", { title: "Read a README", brief: "Read the README of a public repo.", backend: "managed" });
+    expect(r.ok).toBe(true);
+    await vi.waitFor(() => expect(h.store.get("s1")?.status).toBe("finished"), { timeout: 3_000 });
+    const done = h.store.get("s1")!;
+    expect(done).toMatchObject({ report: "The README says hello.", reportDelivered: true, startDelivered: true });
+    expect(done.doneSteps ?? []).toEqual([]);
+    expect(done.remote).toMatchObject({ startSent: true, budgetCents: 500 });
+    expect(done.remote?.sessionId).toMatch(/^sesn_/);
+    expect(h.notes.get("dm:owner")!.some((n) => n.includes("The README says hello."))).toBe(true);
+    // One message: the start event (no local turn ever ran).
+    expect(messages(h.api)).toHaveLength(1);
+    expect(messages(h.api)[0]).toContain('type="subsession-start"');
+    expect(h.localTurns).toEqual([]);
+    // The subscription quota at 99% did not pause it.
+    expect(done.transitions.some((t) => t.event === "stuck")).toBe(false);
+  });
+
+  it("stops at its spend cap and waits for the owner; the main session's note does not raise it, the owner's word does", async () => {
+    const h = harness();
+    h.api.script = (api, s, sent) => {
+      if (sent.type === "user.message" && s.budgetCents === 500) {
+        s.spentCents = 502;
+        api.emit(s.id, { type: "session.status_running" });
+        api.emit(s.id, { type: "session.usage", usage: { list_cost: { amount: "502", currency: "USD" } } });
+        api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "budget_reached" } });
+      } else if (sent.type === "session.updated") {
+        setTimeout(() => {
+          api.emit(s.id, { type: "session.status_running" });
+          api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "end_turn" } });
+        }, 0);
+      } else if (sent.type === "user.message" || sent.type === "user.custom_tool_result") {
+        finishingAgent("finished after the raise")(api, s, sent);
+      }
+    };
+    h.service.start();
+    h.service.spawn("dm:owner", { title: "Big job", brief: "b", backend: "managed" });
+    await vi.waitFor(() => expect(h.store.get("s1")?.status).toBe("waiting"), { timeout: 3_000 });
+    expect(h.store.get("s1")).toMatchObject({ waitingOn: "owner", pausedBy: { kind: "budget" }, remote: { budgetPaused: true, spentCents: 502 } });
+    expect(h.notices.some((n) => n.includes("spend cap") && n.includes("$5.02"))).toBe(true);
+    // The owning session's own note: kept, the task stays paused, no raise.
+    const relayed = h.service.relay("s1", "go on, it's fine");
+    expect(relayed).toMatchObject({ ok: true, held: "paused" });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(h.api.calls.some((c) => c.startsWith("update:"))).toBe(false);
+    expect(h.store.get("s1")?.status).toBe("waiting");
+    // The owner's own word: the cap goes to spent + one step, and it carries on.
+    const said = h.service.ownerMessage("dm:owner", "s1", "ok, another $5");
+    expect(said.ok).toBe(true);
+    await vi.waitFor(() => expect(h.store.get("s1")?.status).toBe("finished"), { timeout: 3_000 });
+    expect(h.api.calls).toContain("update:1002");
+    expect(h.store.get("s1")).toMatchObject({ report: "finished after the raise", remote: { budgetCents: 1002 } });
+    // The owner's message went out with the main session's note it was held with.
+    expect(messages(h.api).at(-1)).toContain("ok, another $5");
+  });
+
+  it("a cancel interrupts the remote turn and deletes the remote session", async () => {
+    const h = harness();
+    h.api.script = (api, s, sent) => {
+      if (sent.type === "user.message") api.emit(s.id, { type: "session.status_running" });
+      if (sent.type === "user.interrupt") { s.status = "idle"; api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "end_turn" } }); }
+    };
+    h.service.start();
+    h.service.spawn("dm:owner", { title: "t", brief: "b", backend: "managed" });
+    await vi.waitFor(() => expect(messages(h.api)).toHaveLength(1), { timeout: 3_000 });
+    const sessionId = h.store.get("s1")!.remote!.sessionId!;
+    await h.service.cancel("s1", "not needed");
+    await vi.waitFor(() => expect(h.store.get("s1")?.remote?.deleted).toBe(true), { timeout: 3_000 });
+    expect(h.api.sessions.get(sessionId)?.deleted).toBe(true);
+    expect(h.store.get("s1")?.status).toBe("cancelled");
+  });
+
+  it("with the switch turned off, cancelling a cloud task still deletes its remote session", async () => {
+    const h = harness();
+    h.api.script = (api, s, sent) => {
+      if (sent.type === "user.message") { api.emit(s.id, { type: "session.status_running" }); api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "end_turn" } }); }
+    };
+    h.service.start();
+    h.service.spawn("dm:owner", { title: "t", brief: "b", backend: "managed" });
+    await vi.waitFor(() => expect(h.store.get("s1")?.remote?.startSent).toBe(true), { timeout: 3_000 });
+    h.enabled = false;
+    await h.service.cancel("s1", "switch is off now");
+    await vi.waitFor(() => expect(h.store.get("s1")?.remote?.deleted).toBe(true), { timeout: 3_000 });
+  });
+
+  it("an owner go-ahead whose raise is used up by the earlier work before their message goes out keeps the message, paused again", async () => {
+    const h = harness();
+    let raises = 0;
+    h.api.script = (api, s, sent) => {
+      if (sent.type === "user.message" && raises === 0) {
+        s.spentCents = 502;
+        api.emit(s.id, { type: "session.status_running" });
+        api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "budget_reached" } });
+      } else if (sent.type === "session.updated") {
+        raises += 1;
+        setTimeout(() => {
+          api.emit(s.id, { type: "session.status_running" });
+          if (raises === 1) { s.spentCents = 1003; api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "budget_reached" } }); }
+          else api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "end_turn" } });
+        }, 0);
+      } else if (sent.type === "user.message" || sent.type === "user.custom_tool_result") {
+        finishingAgent("done at last")(api, s, sent);
+      }
+    };
+    h.service.start();
+    h.service.spawn("dm:owner", { title: "t", brief: "b", backend: "managed" });
+    await vi.waitFor(() => expect(h.store.get("s1")?.pausedBy?.kind).toBe("budget"), { timeout: 3_000 });
+    h.service.ownerMessage("dm:owner", "s1", "first go-ahead");
+    // The raise went to the earlier work, which hit the new cap: paused again, the message not consumed.
+    await vi.waitFor(() => expect(raises).toBe(1), { timeout: 3_000 });
+    await vi.waitFor(() => expect(h.store.get("s1")?.pausedBy?.kind).toBe("budget"), { timeout: 3_000 });
+    expect(h.store.get("s1")!.pendingInput.some((i) => i.text.includes("first go-ahead"))).toBe(true);
+    expect(messages(h.api)).toHaveLength(1);
+    h.service.ownerMessage("dm:owner", "s1", "second go-ahead");
+    await vi.waitFor(() => expect(h.store.get("s1")?.status).toBe("finished"), { timeout: 3_000 });
+    const last = messages(h.api).at(-1)!;
+    expect(last).toContain("first go-ahead");
+    expect(last).toContain("second go-ahead");
+    expect(raises).toBe(2);
+  });
+
+  it("a finished task answering at its cap holds what it was sent, and one go-ahead raises the cap once", async () => {
+    const h = harness();
+    let raises = 0;
+    let userMessages = 0;
+    h.api.script = (api, s, sent) => {
+      if (sent.type === "user.message") userMessages += 1;
+      if (sent.type === "user.message" && userMessages === 1) return finishingAgent("first report")(api, s, sent);
+      if (sent.type === "user.custom_tool_result") return finishingAgent("first report")(api, s, sent);
+      if (sent.type === "user.message") {
+        s.spentCents = 600;
+        api.emit(s.id, { type: "session.status_running" });
+        api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "budget_reached" } });
+      } else if (sent.type === "session.updated") {
+        raises += 1;
+        // The resumed work spends the whole raise before the new message goes out.
+        setTimeout(() => {
+          s.spentCents = 1200;
+          api.emit(s.id, { type: "session.status_running" });
+          api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "budget_reached" } });
+        }, 0);
+      }
+    };
+    h.service.start();
+    h.service.spawn("dm:owner", { title: "t", brief: "b", backend: "managed" });
+    await vi.waitFor(() => expect(h.store.get("s1")?.status).toBe("finished"), { timeout: 3_000 });
+    h.service.ownerMessage("dm:owner", "s1", "one more thing");
+    await vi.waitFor(() => expect(h.notices.some((n) => n.includes("spend cap"))).toBe(true), { timeout: 3_000 });
+    h.service.ownerMessage("dm:owner", "s1", "ok, go on");
+    await vi.waitFor(() => expect(raises).toBe(1), { timeout: 3_000 });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    // One raise for one go-ahead, no loop; it stays finished with both messages held.
+    expect(raises).toBe(1);
+    const r = h.store.get("s1")!;
+    expect(r.status).toBe("finished");
+    expect(r.pendingInput.some((i) => i.text.includes("ok, go on"))).toBe(true);
+    expect(r.heldThrough).toBeGreaterThanOrEqual(r.pendingInput.at(-1)!.seq);
+    // A note from the main session alone wakes it, but the held go-ahead does not raise the cap again.
+    h.service.relay("s1", "carry on");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(raises).toBe(1);
+  });
+
+  it("refuses a cloud spawn while the credential list is not loaded (the brief can't be checked for them)", () => {
+    const h = harness();
+    h.service.start();
+    (h.service as unknown as { deps: { managedSecretsKnown: () => boolean } }).deps.managedSecretsKnown = () => false;
+    expect(h.service.spawn("dm:owner", { title: "t", brief: "b", backend: "managed" })).toMatchObject({ ok: false, error: expect.stringContaining("can't check the brief against the credentials") });
+  });
+
+  it("after a restart, a remote turn that went on without Tomo is picked up, and nothing is sent again", async () => {
+    const api = new FakeManagedApi();
+    const store = new SubsessionStore(join(dir, "subsessions.json"), { strictTransitions: true });
+    // First life: the task starts; its remote turn keeps running when the process dies.
+    const first = harness({ api, store });
+    api.script = (a, s, sent) => { if (sent.type === "user.message") a.emit(s.id, { type: "session.status_running" }); };
+    first.service.start();
+    first.service.spawn("dm:owner", { title: "t", brief: "b", backend: "managed" });
+    await vi.waitFor(() => expect(store.get("s1")?.remote?.startSent).toBe(true), { timeout: 3_000 });
+    first.service.stop?.();
+    // Second life, on the same table and remote session.
+    const second = harness({ api, store: new SubsessionStore(join(dir, "subsessions.json"), { strictTransitions: true }) });
+    api.script = finishingAgent("finished while Tomo was away");
+    second.service.start();
+    // The remote turn goes on: it calls task_finish, which the new process answers.
+    const sessionId = store.get("s1")!.remote!.sessionId!;
+    const fin = api.emit(sessionId, { type: "agent.custom_tool_use", name: "task_finish", input: { report: "finished while Tomo was away" } });
+    api.emit(sessionId, { type: "session.status_idle", stop_reason: { type: "requires_action", event_ids: [fin.id] } });
+    await vi.waitFor(() => expect(second.store.get("s1")?.status).toBe("finished"), { timeout: 3_000 });
+    expect(second.store.get("s1")?.report).toBe("finished while Tomo was away");
+    // Only the first life's start message ever went out.
+    expect(messages(api)).toHaveLength(1);
+  });
+});
+
+describe("the API key stays out of the environment", () => {
+  it("no source file of the managed backend reads or writes process.env", () => {
+    const root = join(__dirname, "..", "src", "agent", "managed");
+    for (const file of readdirSync(root)) {
+      // Code only: comments may name it (to say why it is never used).
+      const code = readFileSync(join(root, file), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+      expect(code, file).not.toMatch(/process\.env/);
+    }
+  });
+});

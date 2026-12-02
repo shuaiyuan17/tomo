@@ -3,7 +3,11 @@ import { z } from "zod";
 import { EFFORT_LEVELS } from "../config.js";
 import { NOTIFY_WAKE_WINDOW_MS, type SubsessionService } from "../agent/subsessions/service.js";
 import type { OwnerTurnMessage } from "../agent/audience.js";
+import { MEDIA_RE } from "../agent/text-utils.js";
 import { CHECKPOINT_MAX, currentStep, DONE_STEPS_KEEP, joinedLine, needsOwner, oneLine, OPEN_STATUSES, OWNER_ACTION_MAX, PLAN_MAX_STEPS, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, reportNumber, STEP_RESULT_MAX, type SubsessionRecord } from "../agent/subsessions/types.js";
+
+/** The owner's own message asks for a cloud task (the words a request for one uses). */
+export const ASKS_FOR_CLOUD = /cloud|managed|云/i;
 
 /** The task_* tools a sub-session reports through (its own session only). */
 export const SUBSESSION_SELF_TOOL_NAMES = ["task_reply", "task_ask", "task_plan", "task_update", "task_checkpoint", "task_finish", "task_reopen", "task_status"] as const;
@@ -98,8 +102,11 @@ export function formatTaskDetail(r: SubsessionRecord, now = Date.now(), backgrou
  * its own record, and speaks only to its owning scope (resolved from the
  * record's parentKey by the service, never chosen by the model).
  */
-export function buildTaskSelfTools(deps: { service: () => SubsessionService | undefined; key: string; ownerMessages?: "via-main" | "direct" }) {
+export function buildTaskSelfTools(deps: { service: () => SubsessionService | undefined; key: string; ownerMessages?: "via-main" | "direct"; managed?: boolean }) {
   const viaMain = (deps.ownerMessages ?? "via-main") === "via-main";
+  // A cloud-hosted task (backend managed): its files are in the sandbox, not
+  // here, and a MEDIA: path would name a file on this machine.
+  const managed = deps.managed === true;
   const service = (name: string): { ok: true; s: SubsessionService } | { ok: false; error: ReturnType<typeof fail> } => {
     const s = deps.service();
     return s ? { ok: true, s } : { ok: false, error: fail(name, "sub-sessions are not available right now.") };
@@ -107,11 +114,12 @@ export function buildTaskSelfTools(deps: { service: () => SubsessionService | un
   return [
     tool(
       "task_reply",
-      `Send the owner a message: your answer to a message they sent you (once per message), or, unprompted, a result, a decision they must make, or something that blocks you. Never for progress (that is task_plan).${viaMain ? " It goes to the main session, which decides whether, when and how the owner hears it; in a turn answering a message the owner wrote in the web task panel, every task_reply stays in that panel, where they are reading." : ""} A MEDIA:/path line attaches a file.`,
+      `Send the owner a message: your answer to a message they sent you (once per message), or, unprompted, a result, a decision they must make, or something that blocks you. Never for progress (that is task_plan).${viaMain ? " It goes to the main session, which decides whether, when and how the owner hears it; in a turn answering a message the owner wrote in the web task panel, every task_reply stays in that panel, where they are reading." : ""}${managed ? " Text only." : " A MEDIA:/path line attaches a file."}`,
       { text: z.string().min(1).max(4000).describe("The message. Lead with the point.") },
       async ({ text }) => {
         const r = service("task_reply");
         if (!r.ok) return r.error;
+        if (managed && new RegExp(MEDIA_RE.source, "i").test(text)) return fail("task_reply", "files can't be attached from the cloud sandbox. Put what matters in the text and send it again without the MEDIA: line.");
         const result = await r.s.reply(deps.key, text);
         if (!result.ok) return fail("task_reply", result.error ?? "the message did not go out.");
         return ok(result.heldUntil === undefined ? sentText(result.via) : heldText(result.heldUntil));
@@ -252,6 +260,11 @@ export function buildTaskOwnerTools(deps: {
   scope: () => string | undefined;
   /** The owner's own messages in the turn in flight (empty unless it is theirs). */
   ownerMessages?: () => OwnerTurnMessage[];
+  /**
+   * Cloud tasks: why one can't be spawned right now (switch off, no key in
+   * the keychain), or undefined when it can. Absent: they are off.
+   */
+  managedReady?: () => Promise<string | undefined>;
 }) {
   const context = (name: string): { ok: true; s: SubsessionService; scope: string } | { ok: false; error: ReturnType<typeof fail> } => {
     const s = deps.service();
@@ -273,6 +286,8 @@ export function buildTaskOwnerTools(deps: {
         "The task gets no memory and none of this conversation: `brief` must say everything it needs (goal, where things are, what done looks like, what it may do without asking). Put the owner's own words about the task in `quote`, verbatim, so the task sees what they actually asked.",
         "",
         "It starts when a slot is free. It reports with task_finish; you get the report as a note and tell the owner.",
+        "",
+        "backend \"managed\" runs it in Anthropic's cloud instead (Claude Managed Agents): a fresh Linux sandbox with internet access, billed to the API account, with a spend cap. Only when the owner asks for a cloud task, in this turn. It has none of the owner's files, memory, accounts or keys, so it suits work whose inputs are all public (research, a public repository, a design draft). The brief leaves this machine and is kept on Anthropic's servers until the task ends: nothing private, no secrets.",
       ].join("\n"),
       {
         title: z.string().min(1).max(80).describe("A few words naming the task, in the owner's language."),
@@ -280,13 +295,31 @@ export function buildTaskOwnerTools(deps: {
         quote: z.array(z.string().min(1).max(4000)).max(10).optional().describe("The owner's messages about this task, verbatim."),
         model: z.string().optional().describe("opus (default), sonnet for routine work, fable when the owner asks for it. No haiku."),
         effort: z.enum(EFFORT_LEVELS).optional(),
+        backend: z.enum(["local", "managed"]).optional().describe("local (default): on this machine. managed: in Anthropic's cloud, only when the owner asks for it."),
+        budget_usd: z.number().positive().optional().describe("managed only: the spend cap in US dollars; at most the configured default, which is used when omitted."),
       },
-      async ({ title, brief, quote, model, effort }) => {
+      async ({ title, brief, quote, model, effort, backend, budget_usd }) => {
         const c = context("task_spawn");
         if (!c.ok) return c.error;
-        const result = c.s.spawn(c.scope, { title: title.trim(), brief, ...(quote ? { quote } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
+        const managed = backend === "managed";
+        if (budget_usd !== undefined && !managed) return fail("task_spawn", "budget_usd is only for backend \"managed\".");
+        if (managed) {
+          // The owner's own call: a cloud task spends real money and sends the brief off this machine.
+          if (!(deps.ownerMessages?.() ?? []).some((m) => ASKS_FOR_CLOUD.test(m.text))) {
+            return fail("task_spawn", "a cloud task (backend \"managed\") is started only when the owner asks for one in their own message in this turn (saying cloud / 云端 / managed). Ask them first, or spawn it locally.");
+          }
+          const notReady = deps.managedReady ? await deps.managedReady() : "cloud tasks are not set up";
+          if (notReady) return fail("task_spawn", `${notReady}.`);
+        }
+        const result = c.s.spawn(c.scope, {
+          title: title.trim(), brief, ...(quote ? { quote } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}),
+          ...(managed ? { backend: "managed" as const, ...(budget_usd !== undefined ? { budgetCents: Math.round(budget_usd * 100) } : {}) } : {}),
+        });
         if (!result.ok) return fail("task_spawn", result.error);
-        return ok(`Started ${result.record.id} (${result.record.status}). Its messages show as [${result.record.id} · ${result.record.title}].`);
+        const cloud = result.record.backend === "managed"
+          ? ` It runs in the cloud with a spend cap of $${((result.record.remote?.budgetCents ?? 0) / 100).toFixed(2)}; its remote session is deleted when it ends.`
+          : "";
+        return ok(`Started ${result.record.id} (${result.record.status}). Its messages show as [${result.record.id} · ${result.record.title}].${cloud}`);
       },
       { alwaysLoad: true, searchHint: "sub-session spawn start background long task delegate" },
     ),

@@ -360,7 +360,36 @@ export interface TomoConfig {
   /** Sub-sessions (`task:<id>` sessions for long tasks, src/agent/subsessions/).
    *  On by default. File key `subsessions: { enabled?, maxRunning?, ... }`. */
   subsessions: SubsessionConfig;
+  /** Cloud-hosted sub-sessions on Claude Managed Agents (src/agent/managed/).
+   *  Off by default. File key `managedAgents: { enabled?, credentialName?, ... }`. */
+  managedAgents: ManagedAgentsConfig;
 }
+
+/**
+ * A task spawned with `backend: "managed"` runs on Claude Managed Agents:
+ * Anthropic hosts its agent loop and a fresh cloud sandbox, billed to the
+ * API account (not the subscription). Only when the owner asks for it.
+ */
+export interface ManagedAgentsConfig {
+  /** Off: task_spawn refuses `backend: "managed"`. Existing cloud tasks keep their records. */
+  enabled: boolean;
+  /** The keychain item (credential broker name) holding the Anthropic API key. Never an env var. */
+  credentialName: string;
+  /** Model for a cloud task that names none. */
+  defaultModel: string;
+  /** Each cloud task's spend cap, in US dollars (list price); each owner go-ahead past it adds this much again. */
+  perTaskBudgetUsd: number;
+  /** API base URL. */
+  baseUrl: string;
+}
+
+export const DEFAULT_MANAGED_AGENTS: ManagedAgentsConfig = {
+  enabled: false,
+  credentialName: "anthropic-managed-agents-key",
+  defaultModel: "claude-opus-5-5",
+  perTaskBudgetUsd: 5,
+  baseUrl: "https://api.anthropic.com",
+};
 
 export interface SubsessionConfig {
   /** Off: no task tools, no task turns; existing task records are left alone. */
@@ -701,6 +730,19 @@ const DEFAULT_METRICS: MetricsConfig = {
   activityLog: true,
   includeMessageText: true,
 };
+
+/** Field by field: one bad value falls back alone. */
+function parseManagedAgentsConfig(raw: unknown): ManagedAgentsConfig {
+  const entry = validated("managedAgents", z.looseObject({}), raw, {}) as Record<string, unknown>;
+  const d = DEFAULT_MANAGED_AGENTS;
+  return {
+    enabled: validated("managedAgents.enabled", boolLike, entry.enabled, d.enabled),
+    credentialName: validated("managedAgents.credentialName", z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/, "expected a credential name"), entry.credentialName, d.credentialName),
+    defaultModel: validated("managedAgents.defaultModel", z.string().trim().regex(/^claude-[a-z0-9.-]+$/, "expected a full claude-… model id"), entry.defaultModel, d.defaultModel),
+    perTaskBudgetUsd: validated("managedAgents.perTaskBudgetUsd", z.number().finite().gt(0).max(1000), entry.perTaskBudgetUsd, d.perTaskBudgetUsd),
+    baseUrl: validated("managedAgents.baseUrl", z.string().url().startsWith("https://"), entry.baseUrl, d.baseUrl),
+  };
+}
 
 /** Field by field: one bad value falls back alone. */
 function parseSubsessionConfig(raw: unknown): SubsessionConfig {
@@ -1255,6 +1297,7 @@ function buildConfig(): TomoConfig {
     todos: parseTodoConfig(file.todos),
     memory: parseMemoryConfig(file.memory),
     subsessions: parseSubsessionConfig(file.subsessions),
+    managedAgents: parseManagedAgentsConfig(file.managedAgents),
   };
 }
 

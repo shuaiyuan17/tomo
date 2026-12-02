@@ -114,7 +114,7 @@ export interface QuotaPass { until: number }
 export const QUOTA_PASS_FALLBACK_MS = 60 * 60_000;
 
 /** The kinds of pause the harness makes (`SubsessionService.pause`). */
-export const PAUSE_KINDS = ["stopped_by_owner", "turns_failing", "no_progress", "active_hours_cap", "quota"] as const;
+export const PAUSE_KINDS = ["stopped_by_owner", "turns_failing", "no_progress", "active_hours_cap", "quota", "budget"] as const;
 export type PauseKind = typeof PAUSE_KINDS[number];
 
 /**
@@ -124,6 +124,8 @@ export type PauseKind = typeof PAUSE_KINDS[number];
  * which speaks for the owner. Not a stop the owner made themselves.
  */
 export const MAIN_RELEASABLE_PAUSES: ReadonlySet<PauseKind> = new Set<PauseKind>(["quota", "active_hours_cap", "no_progress", "turns_failing"]);
+// Not "budget": a cloud task at its spend cap goes on only on the owner's
+// own word (it spends real money), never on the owning session's note.
 
 export type InputOrigin = { from: "owner"; words: string; source?: "panel" } | { from: "main"; words: string } | { from: "harness" };
 
@@ -399,6 +401,58 @@ export interface SubsessionRecord {
   quotaPass?: QuotaPass;
   /** The newest status changes, oldest first. */
   transitions: SubsessionTransition[];
+  /**
+   * Where its turns run. Unset: this process (the Claude Agent SDK, `local`).
+   * `managed`: a Claude Managed Agents session in Anthropic's cloud
+   * (src/agent/managed/). Set at spawn, never changed.
+   */
+  backend?: "managed";
+  /** backend `managed`: the remote session and what has crossed the wire (ManagedBackend owns it). */
+  remote?: ManagedRemoteState;
+}
+
+/**
+ * A cloud-hosted task's remote side, kept on its record so a restart picks
+ * the same session up again and never repeats what already went out.
+ */
+export interface ManagedRemoteState {
+  /** The remote session (`sesn_…`), written before anything is sent to it. Unset: none created yet. */
+  sessionId?: string;
+  agentId?: string;
+  agentVersion?: number;
+  environmentId?: string;
+  /** The model id the session runs. */
+  model?: string;
+  /** The session's spend cap, in US cents (the API's `budget.max_list_cost`). */
+  budgetCents: number;
+  /** The session's list cost as last read, in US cents. */
+  spentCents?: number;
+  /** The session sits paused at its budget (`stop_reason: budget_reached`). */
+  budgetPaused?: boolean;
+  /** The owner input seq the last budget raise was made on: that go-ahead raises nothing again. */
+  raisedFor?: number;
+  /** The start event reached the session (sent, and the send was accepted). */
+  startSent?: boolean;
+  /** Inputs with seq up to this reached the session. */
+  deliveredThrough?: number;
+  /**
+   * A message being sent, written before the send: if this process never
+   * learns whether it landed, the session's history says (by the one-off
+   * `marker` the message carries). `at`: when it went out (ms epoch).
+   */
+  pendingSend?: { marker: string; at: number; start?: boolean; throughSeq?: number };
+  /**
+   * Custom tool calls this process has run whose result the API has not yet
+   * acknowledged, by event id: sent again, never run again.
+   */
+  toolResults?: Record<string, { text: string; isError?: boolean }>;
+  /**
+   * The custom tool call being run right now. Still set after a restart: it
+   * may or may not have taken effect, and is answered as such, not run twice.
+   */
+  toolInflight?: string;
+  /** The remote session was deleted (the task ended). */
+  deleted?: boolean;
 }
 
 export interface SubsessionTable {

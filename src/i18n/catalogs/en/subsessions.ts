@@ -6,6 +6,7 @@ export const subsessions = {
   stopped: "[{{id}} · {{title}}] Stopped. Tell it to go on (/s {{id}} …), or /s {{id}} stop.",
   activeCap: "[{{id}} · {{title}}] Paused: it has been working on its own for {{hours}} hours (subsessions.maxActiveHours). Tell me it should go on, or write to it yourself (/s {{id}} …), or /s {{id}} stop.",
   quotaHigh: "[{{id}} · {{title}}] Paused: {{percent}}% of the 5-hour usage window is used, so it stops to leave room for our conversation. Tell me when it should go on, or write to it yourself (/s {{id}} …); it then keeps going until that usage window resets.",
+  budgetCap: "[{{id}} · {{title}}] Paused: this cloud task reached its spend cap (${{spent}} of ${{cap}}, list price, billed to the API account). Write to it yourself (/s {{id}} …) or tell me, in your own words, that it should go on: that raises the cap by ${{step}}. Or /s {{id}} stop.",
   releasedByMain: "Pause lifted by the main session; it goes on.",
   quotaHighWeekly: "[{{id}} · {{title}}] Paused: {{percent}}% of this week's usage (all models) is used, so it stops to leave room for our conversation. Tell me when it should go on, or write to it yourself (/s {{id}} …); it then keeps going until that usage window resets.",
   withUnanswered_one: "{{notice}}\n\nIt never answered this message (the main conversation has it in full):\n{{list}}",

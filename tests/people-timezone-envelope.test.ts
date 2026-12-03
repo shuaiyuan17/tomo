@@ -72,10 +72,10 @@ const OWNER = { name: "owner", channels: { telegram: "12345" }, replyPolicy: "la
 /** A zone that is never the host's here, and never observes daylight saving. */
 const SENDER_TZ = "Asia/Tokyo";
 
-/** The stamp shape as it was BEFORE this feature: no sender segment at all. */
-const STAMP_WITHOUT_SENDER = /^\[telegram · \w{3} \d{2}\/\d{2} \d{2}:\d{2} [^\]]{2,8}\] /;
+/** The host timestamp without a sender segment. */
+const STAMP_WITHOUT_SENDER = /^\[telegram · \w{3} \d{4}\/\d{2}\/\d{2} \d{2}:\d{2} [^\]]{2,8}\] /;
 /** The stamp shape WITH one: `· sender <mm/dd> <hh:mm> <zone>` before the `]`. */
-const STAMP_WITH_SENDER = /^\[telegram · \w{3} \d{2}\/\d{2} \d{2}:\d{2} [A-Z]{2,5} · sender (\d{2}\/\d{2} \d{2}:\d{2} \S+)\] /;
+const STAMP_WITH_SENDER = /^\[telegram · \w{3} \d{4}\/\d{2}\/\d{2} \d{2}:\d{2} [A-Z]{2,5} · sender (\d{2}\/\d{2} \d{2}:\d{2} \S+)\] /;
 
 function writePerson(dir: string, file: string, content: string): void {
   mkdirSync(dir, { recursive: true });

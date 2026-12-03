@@ -134,6 +134,11 @@ it("reads the owner from a Mac's status, and Serve's encoded logins", () => {
   expect(decodeHeaderValue("=?utf-8?q?j=C3=B6rg@example.com?=")).toBe("jörg@example.com");
   expect(decodeHeaderValue("owner@example.com")).toBe("owner@example.com");
   expect(decodeHeaderValue("=?utf-8?q?=C3?=")).toBeUndefined();
+  // A literal percent is not an escape: another login must not decode to the owner's.
+  expect(decodeHeaderValue("=?utf-8?q?j=C3=B6rg%2Ea@example.com?=")).toBe("jörg%2Ea@example.com");
+  // A long login, split into several encoded words.
+  expect(decodeHeaderValue("=?utf-8?q?j=C3=B6rg-with-a-?= =?utf-8?q?long-name@example.com?=")).toBe("jörg-with-a-long-name@example.com");
+  expect(decodeHeaderValue("=?utf-8?q?ok?= trailing")).toBeUndefined();
 });
 
 it("takes web.tailnetPairing and web.tailnetOwner from the config, off by default", () => {

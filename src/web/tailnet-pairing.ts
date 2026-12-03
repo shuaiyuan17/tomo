@@ -89,14 +89,33 @@ export function ownerLogin(status: unknown): string | null {
   return typeof login === "string" && login.trim() ? login.trim().toLowerCase() : null;
 }
 
-/** Serve sends a non-ASCII login RFC 2047 Q-encoded (`=?utf-8?q?...?=`). */
+/** Serve sends a non-ASCII login RFC 2047 Q-encoded (`=?utf-8?q?...?=`, long ones split into
+ * several words separated by spaces). Decoded byte by byte: a literal `%` stays a `%`. */
 export function decodeHeaderValue(value: string): string | undefined {
-  const encoded = /^=\?utf-8\?q\?(.*)\?=$/i.exec(value);
-  if (!encoded) return value.trim() || undefined;
-  try {
-    const bytes = encoded[1].replace(/_/g, " ").replace(/=([0-9A-F]{2})/gi, (_, hex: string) => `%${hex}`);
-    return decodeURIComponent(bytes).trim() || undefined;
-  } catch { return undefined; }
+  const trimmed = value.trim();
+  if (!trimmed.startsWith("=?")) return trimmed || undefined;
+  const words = trimmed.split(/\s+/);
+  const bytes: number[] = [];
+  for (const word of words) {
+    const encoded = /^=\?utf-8\?q\?([^?]*)\?=$/i.exec(word);
+    if (!encoded) return undefined;
+    const text = encoded[1];
+    for (let i = 0; i < text.length; i++) {
+      const char = text[i];
+      if (char === "_") bytes.push(0x20);
+      else if (char === "=") {
+        const hex = text.slice(i + 1, i + 3);
+        if (!/^[0-9a-f]{2}$/i.test(hex)) return undefined;
+        bytes.push(parseInt(hex, 16)); i += 2;
+      } else {
+        const code = char.charCodeAt(0);
+        if (code > 0x7e || code < 0x21) return undefined;
+        bytes.push(code);
+      }
+    }
+  }
+  try { return new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(bytes)).trim() || undefined; }
+  catch { return undefined; }
 }
 
 async function tailscaleStatus(): Promise<string> {

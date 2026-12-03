@@ -823,6 +823,18 @@ describe("backup", () => {
     expect(config.backup).toEqual({ dir: "/mnt/disk/backups", error: null });
   });
 
+  it("does not let a config.json that cannot be read stand for an unset backup.dir", async () => {
+    const { config } = await load('{"backup": {"dir": "/mnt/disk/backups"}');
+    expect(config.backup.dir).toBeNull();
+    expect(config.backup.error).toContain("not valid JSON");
+  });
+
+  it("does not expand $VARIABLES in backup.dir (an unset one would quietly become \"\")", async () => {
+    const { config } = await load({ backup: { dir: "~/$TOMO_TEST_UNSET_DISK/backups" } });
+    expect(config.backup.dir).toBeNull();
+    expect(config.backup.error).toContain("$VARIABLES");
+  });
+
   it.each<[string, unknown]>([
     ["a relative path", { dir: "backups" }],
     ["an empty path", { dir: "  " }],

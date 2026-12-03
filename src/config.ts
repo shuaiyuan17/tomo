@@ -842,11 +842,15 @@ function parseMetricsConfig(raw: unknown): MetricsConfig {
  *  base, and resolving it against `~/.tomo` would put the backups inside the
  *  tree they copy. */
 const backupDirSchema = z.string().trim().min(1, "expected a non-empty path").refine(
-  (p) => p.startsWith("/") || p === "~" || p.startsWith("~/"),
-  "must be an absolute (or ~/) path",
+  (p) => (p.startsWith("/") || p === "~" || p.startsWith("~/")) && !p.includes("$"),
+  "must be an absolute (or ~/) path, without $VARIABLES",
 );
 
-function parseBackupConfig(raw: unknown): BackupConfig {
+function parseBackupConfig(raw: unknown, fileProblems: readonly string[]): BackupConfig {
+  // A config.json that could not be read says nothing about `backup.dir`,
+  // including whether it was set. Using the default then could put the
+  // archive on the disk the setting exists to keep it off, so refuse instead.
+  if (fileProblems.length > 0) return { dir: null, error: fileProblems.join("; ") };
   const before = issues.length;
   const entry = validated("backup", z.looseObject({}), raw, {}) as Record<string, unknown>;
   const dirRaw = validated("backup.dir", backupDirSchema, entry.dir, null);
@@ -855,7 +859,11 @@ function parseBackupConfig(raw: unknown): BackupConfig {
   // also carried on the value for `tomo backup` to refuse on.
   const error = issues.length > before ? issues.slice(before).join("; ") : null;
   if (error) return { dir: null, error };
-  return { dir: dirRaw === null ? null : expandUserPath(dirRaw), error: null };
+  if (dirRaw === null) return { dir: null, error: null };
+  // `~` only. Not expandUserPath: its `$VAR` expansion turns an unset
+  // variable into "", so `~/$DISK/backups` could quietly become a directory
+  // on the home disk.
+  return { dir: dirRaw === "~" ? HOME : dirRaw.startsWith("~/") ? join(HOME, dirRaw.slice(2)) : dirRaw, error: null };
 }
 
 const continuityScriptEntrySchema = z.union([
@@ -1166,7 +1174,9 @@ function checkWorkspaceDirRenderable(workspaceDir: string): void {
 }
 
 function buildConfig(): TomoConfig {
+  const issuesBeforeFile = issues.length;
   const file = loadConfigFile();
+  const fileProblems = issues.slice(issuesBeforeFile);
   if (file.maxTurns !== undefined && file.maxTurns !== null) retiredKeys.push("maxTurns");
   if (envVar("TOMO_MAX_TURNS") !== undefined) retiredKeys.push("TOMO_MAX_TURNS");
   const paths = defaultRuntimePaths;
@@ -1335,7 +1345,7 @@ function buildConfig(): TomoConfig {
     credentialBroker: validated("credentialBroker", z.object({ enabled: z.boolean().default(false) }), file.credentialBroker, { enabled: false }),
     lcm: validated("lcm", lcmSchema, file.lcm, DEFAULT_LCM),
     metrics: parseMetricsConfig(file.metrics),
-    backup: parseBackupConfig(file.backup),
+    backup: parseBackupConfig(file.backup, fileProblems),
     todos: parseTodoConfig(file.todos),
     memory: parseMemoryConfig(file.memory),
     subsessions: parseSubsessionConfig(file.subsessions),

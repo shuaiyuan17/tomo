@@ -59,6 +59,7 @@ vi.mock("../src/runtime-paths.js", () => ({
   },
 }));
 
+const { statSync } = await import("node:fs");
 const { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } = await import("node:fs");
 const { backupCommand, setPromptOutput } = await import("../src/cli/backup.js");
 
@@ -230,7 +231,7 @@ describe("backup.dir set but unusable: create refuses, nothing at the default", 
     const { errors, exitCodes } = await run(["create"]);
 
     expect(exitCodes).toEqual([1]);
-    expect(errors.join("\n")).toContain("which the backup copies");
+    expect(errors.join("\n")).toContain("which backups copy and restores replace");
     expect(readdirSync(inside)).toEqual([]);
     expectDefaultUntouched();
   });
@@ -246,12 +247,60 @@ describe("backup.dir set but unusable: create refuses, nothing at the default", 
 
       expect(exitCodes).toEqual([1]);
       expect(errors.join("\n")).toContain("backup.dir");
-      expect(errors.join("\n")).toContain("is invalid");
+      expect(errors.join("\n")).toContain("Cannot tell where backups go");
       expect(logs.join("\n")).not.toMatch(/Backup complete|Found \d+ backup|Restore complete/);
       expect(readdirSync(paths.defaultBackups)).toEqual(["2026-01-02_0300"]);
       expect(readFileSync(join(paths.tomoHome, "data", "cron", "jobs.json"), "utf-8")).toBe('{"jobs":["live"]}');
     },
   );
+});
+
+describe("backup.dir set but unusable: list and restore say so", () => {
+  it.each([["list"], ["restore", "2026-01-02_0300"]])("`%s` on a missing directory names it and exits 1", async (...argv) => {
+    paths.backup = { dir: EXTERNAL, error: null };
+    const { errors, exitCodes } = await run(argv);
+    expect(exitCodes).toEqual([1]);
+    expect(errors.join("\n")).toContain(`${EXTERNAL} does not exist`);
+    expectDefaultUntouched();
+  });
+
+  it("restore refuses a backup.dir inside a tree it would replace, before touching anything", async () => {
+    // A genuine backup, sitting inside the live workspace.
+    const inside = join(paths.tomoHome, "workspace", "backups");
+    mkdirSync(join(inside, "2026-01-02_0300", "workspace"), { recursive: true });
+    writeFileSync(join(inside, "2026-01-02_0300", "workspace", "x.md"), "from backup");
+    paths.backup = { dir: inside, error: null };
+
+    const { errors, exitCodes } = await run(["restore", "2026-01-02_0300"]);
+
+    expect(exitCodes).toEqual([1]);
+    expect(errors.join("\n")).toContain("which backups copy and restores replace");
+    expect(readFileSync(join(paths.tomoHome, "workspace", "memory", "MEMORY.md"), "utf-8")).toBe("# memory");
+    expect(existsSync(join(inside, "2026-01-02_0300", "workspace", "x.md"))).toBe(true);
+  });
+});
+
+/**
+ * A mount point is refused outright: an unmounted disk can leave an empty
+ * directory at its mount point on the system disk that passes every other
+ * check. `/dev` is a mount point (devfs / devtmpfs) on macOS and Linux alike.
+ */
+const devIsMountPoint = (() => {
+  try {
+    return statSync("/dev").dev !== statSync("/").dev;
+  } catch {
+    return false;
+  }
+})();
+
+describe("backup.dir is a mount point", () => {
+  it.skipIf(!devIsMountPoint)("create refuses and asks for a folder inside it", async () => {
+    paths.backup = { dir: "/dev", error: null };
+    const { errors, exitCodes } = await run(["create"]);
+    expect(exitCodes).toEqual([1]);
+    expect(errors.join("\n")).toContain("is the mount point of a disk");
+    expectDefaultUntouched();
+  });
 });
 
 describe("backup.dir not set", () => {

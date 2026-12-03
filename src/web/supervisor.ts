@@ -9,7 +9,7 @@ import type { McpConnection } from "../mcp/live-status.js";
 import { MAX_BUFFER_BYTES, rpcSchema, WebError, type WebMcpLive, type WebMcpReconnectResult } from "./protocol.js";
 import { validAccessToken } from "./access.js";
 import { describeUnreadable } from "./sdk-transcript.js";
-import { describePairRefusal, RepeatLimiter } from "./tailnet-pairing.js";
+import { describePairRefusal } from "./tailnet-pairing.js";
 import { writeWebStatus, type WebState, type WebStatusRecord } from "./status-file.js";
 
 export type DiagnosticLevel = "info" | "warn" | "error";
@@ -93,8 +93,6 @@ export class WebSupervisor implements WebLifecycle {
   /** Load per CPU when the last failure was noted (the exit that follows may come after the load fell). */
   private failureLoad = 0;
   private portInUseReported = false;
-  /** Pairing refusals logged lately: each line once a minute, and at most 20 lines a minute. */
-  private readonly pairRefusals = new RepeatLimiter(60_000);
   private unsubscribe?: () => void;
   private boundPort: number | null = null;
   private starting?: Promise<void>;
@@ -367,7 +365,8 @@ export class WebSupervisor implements WebLifecycle {
         }
         if (value.type === "tailnet_pair_refused") {
           const line = describePairRefusal(value);
-          if (line && this.pairRefusals.fresh(line, this.now())) this.report(line, "warn");
+          // The web process already limits these (each refusal once a minute, at most 20 a minute).
+          if (line) this.report(line, "warn");
           return;
         }
         if (value.type === "transcript_unreadable") { const line = describeUnreadable(value); if (line) this.report(line, "warn"); return; }

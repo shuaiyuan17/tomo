@@ -18,6 +18,7 @@ import { restoreWorkspaceFromBackup } from "./backup-workspace.js";
 import { acquireMaintenanceLock, maintenanceLockBusyMessage, maintenanceLockPath } from "../db/lock.js";
 import {
   acquireRestoreLock,
+  formatBytes,
   RestoreLockHeldError,
   restoreLegsStaged,
   StagedRestoreError,
@@ -176,13 +177,6 @@ function dirSize(dir: string): number {
     }
   }
   return total;
-}
-
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
 /**
@@ -434,7 +428,7 @@ backupCommand
     const pruned = pruneOldBackups();
 
     const size = dirSize(dest);
-    console.log(`\nBackup complete: ${formatSize(size)}`);
+    console.log(`\nBackup complete: ${formatBytes(size)}`);
     if (pruned > 0) {
       console.log(`Pruned ${pruned} backup(s) older than ${RETENTION_DAYS} days.`);
     }
@@ -460,7 +454,7 @@ backupCommand
         hour: "2-digit",
         minute: "2-digit",
       });
-      console.log(`  ${b.name}  ${dateStr}  ${formatSize(b.size)}`);
+      console.log(`  ${b.name}  ${dateStr}  ${formatBytes(b.size)}`);
     }
   });
 

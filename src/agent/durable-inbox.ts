@@ -1,9 +1,9 @@
-import { closeSync, existsSync, fsyncSync, openSync, readdirSync, readFileSync, renameSync, unlinkSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, renameSync, unlinkSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { DocumentAttachment, ImageAttachment, IncomingMessage } from "../channels/types.js";
 import { sharedTomoDb, type TomoDb } from "../db/index.js";
 import { deleteMeta, digestOf, metaValue, setMeta } from "../db/legacy.js";
-import { isEnoent, writeFileAtomicSync } from "../fs-utils.js";
+import { fsyncDirQuietly, isEnoent, writeFileAtomicSync } from "../fs-utils.js";
 import { isRawJsonlLine, parseJsonl } from "../jsonl.js";
 import { log } from "../logger.js";
 import type { SessionResolution } from "../router.js";
@@ -802,10 +802,3 @@ export class DurableInbox {
   }
 }
 
-/** fsync a directory so a rename in it survives a power loss. Some platforms refuse; the entry is there either way. */
-function fsyncDirQuietly(dir: string): void {
-  try {
-    const fd = openSync(dir, "r");
-    try { fsyncSync(fd); } finally { closeSync(fd); }
-  } catch { /* best effort */ }
-}

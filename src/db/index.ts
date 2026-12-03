@@ -1,6 +1,6 @@
 import { closeSync, constants, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { dirname } from "node:path";
-import { isEnoent } from "../fs-utils.js";
+import { fsyncDirQuietly, isEnoent } from "../fs-utils.js";
 import { log } from "../logger.js";
 import { fileTimestamp } from "../sessions/transcript-names.js";
 import { loadNodeSqlite, type SqliteDatabase, type SqliteStatement, type SqliteValue } from "./sqlite.js";
@@ -498,7 +498,7 @@ export function repairDb(path: string): string | null {
         copied.push(`${aside}${suffix}`);
         fsyncFile(`${aside}${suffix}`);
       }
-      fsyncDir(dirname(path));
+      fsyncDirQuietly(dirname(path));
     } catch (err) {
       for (const p of copied) rmSync(p, { force: true });
       throw new Error(`Could not copy the damaged database ${path} aside; nothing was changed`, { cause: err });
@@ -510,7 +510,7 @@ export function repairDb(path: string): string | null {
         if (!isEnoent(err)) throw new Error(`Copied the damaged database to ${aside} but could not remove ${path}${suffix}; run repair again`, { cause: err });
       }
     }
-    fsyncDir(dirname(path));
+    fsyncDirQuietly(dirname(path));
     log.warn({ err: failure, file: path, aside }, "Damaged database copied aside; a fresh one starts");
     openTomoDb(path).close();
     return aside;
@@ -525,14 +525,5 @@ function fsyncFile(path: string): void {
     fsyncSync(fd);
   } finally {
     closeSync(fd);
-  }
-}
-
-/** fsync a directory: advisory, as some filesystems refuse it. */
-function fsyncDir(path: string): void {
-  try {
-    fsyncFile(path);
-  } catch {
-    /* see above */
   }
 }

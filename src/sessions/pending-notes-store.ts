@@ -1,8 +1,8 @@
-import { closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, unlinkSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DbDamagedError, openTomoDb, sharedTomoDb, type TomoDb } from "../db/index.js";
 import { deleteMeta, digestOf, metaValue, setMeta } from "../db/legacy.js";
-import { isEnoent, writeJsonAtomicSync } from "../fs-utils.js";
+import { fsyncDirQuietly, isEnoent, writeJsonAtomicSync } from "../fs-utils.js";
 import { log } from "../logger.js";
 import { fileTimestamp } from "./transcript-names.js";
 import type { PendingNotesFile } from "./store-support.js";
@@ -541,10 +541,4 @@ function takeBack(db: TomoDb, staged: string): void {
   }
 }
 
-function fsyncDirQuietly(dir: string): void {
-  try {
-    const fd = openSync(dir, "r");
-    try { fsyncSync(fd); } finally { closeSync(fd); }
-  } catch { /* advisory on filesystems that refuse it */ }
-}
 

@@ -128,12 +128,16 @@ export function describePairRefusal(value: Record<string, unknown>): string | nu
   const reason = PAIR_REFUSALS.find((known) => known === value.reason);
   if (!reason) return null;
   const cause = OWNER_CAUSES.find((known) => known === value.cause);
-  // Control and format characters (line breaks, escapes, bidirectional overrides) are dropped.
-  const login = typeof value.login === "string" ? value.login.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "").slice(0, 320) : "";
+  const login = typeof value.login === "string" ? cleanLogin(value.login) : "";
   const who = login ? ` for Tailscale login ${login}` : "";
   const why = reason === "tailnet_owner_unknown" && cause ? ` (${cause}: ${OWNER_HINTS[cause]})`
     : reason === "tailnet_identity_refused" ? " (not this machine's owner)" : "";
   return `Tailnet pairing refused: ${reason}${why}${who}.`;
+}
+
+/** A login for the log: control and format characters (line breaks, escapes, bidirectional overrides) dropped, cut short. */
+export function cleanLogin(login: string): string {
+  return login.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "").slice(0, 320);
 }
 
 /** Lets each distinct line through once per window, and at most `limit` lines in any window. */

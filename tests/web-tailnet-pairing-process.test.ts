@@ -80,8 +80,9 @@ it.skipIf(process.platform === "win32")("pairs the owner when the only CLI is th
   expect(JSON.parse(refused.text)).toEqual({ error: "tailnet_identity_refused" });
   await expect.poll(() => diagnostic.find(([text]) => text.startsWith("Tailnet pairing refused"))).toEqual([
     "Tailnet pairing refused: tailnet_identity_refused (not this machine's owner) for Tailscale login friend@example.com.", "warn"]);
-  // A second refusal like it within the minute is not logged again.
+  // A second refusal like it within the minute is not logged again, nor one that differs only in invisible characters.
   await pair(port, "friend@example.com");
+  await pair(port, "=?utf-8?q?friend=E2=80=8B@example.com?=");
   await new Promise((resolve) => setTimeout(resolve, 200));
   expect(diagnostic.filter(([text]) => text.startsWith("Tailnet pairing refused"))).toHaveLength(1);
   expect(diagnostic.filter(([text]) => text.startsWith("Tailnet pairing refused")).some(([text]) => text.includes(token))).toBe(false);

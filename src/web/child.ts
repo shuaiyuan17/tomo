@@ -5,7 +5,7 @@ import { macScreenSource, ScreenLoop } from "./screen.js";
 import { rpcTimeoutMs, WebError, type EventEnvelope, type Rpc } from "./protocol.js";
 import { loadWebToken, writeWebAccessLinks } from "./token-store.js";
 import { setUnreadableReporter } from "./sdk-transcript.js";
-import { pairingOptions, RepeatLimiter } from "./tailnet-pairing.js";
+import { cleanLogin, pairingOptions, RepeatLimiter } from "./tailnet-pairing.js";
 
 interface Init { type: "init"; options: WebDataOptions & { port: number; assetsDir: string; tomoHome: string; externalOrigin?: string; tailnetPairing?: boolean; tailnetOwner?: string; uploadsEnabled?: boolean; fileUploadsEnabled?: boolean;
   /** Test-only seam: multiplies every RPC deadline (default 1), so a real-process stall test can run the 20 s one as 2 s. */
@@ -65,8 +65,8 @@ process.on("message", (value: Message) => {
     onPaired: () => send({ type: "tailnet_paired" }),
     onPairRefused: ({ reason, login, cause }) => {
       // Limited here, before IPC: a burst of refused requests must not queue messages for the daemon.
-      const cut = login?.slice(0, 320);
-      if (pairRefusals.fresh(JSON.stringify([reason, cause, cut]), performance.now())) send({ type: "tailnet_pair_refused", reason, login: cut, cause });
+      const clean = login === undefined ? undefined : cleanLogin(login);
+      if (pairRefusals.fresh(JSON.stringify([reason, cause, clean]), performance.now())) send({ type: "tailnet_pair_refused", reason, login: clean, cause });
     },
     data,
     ...(value.options.uploadsEnabled !== false || value.options.fileUploadsEnabled === true ? { uploadsDir: uploadsDir(value.options.tomoHome),

@@ -378,10 +378,13 @@ describe("local HTTP boundary", () => {
     expect((await send({ "x-tomo-client": "ios" })).status).toBe(202);
     expect(handoff).toHaveBeenLastCalledWith(expect.objectContaining({ client: "ios" }));
     // The browser, an older app, an unknown client, or a body that claims it: the web, as before.
-    for (const [headers, extra] of [[{}, {}], [{ "x-tomo-client": "android/1" }, {}], [{ "x-tomo-client": "ios/1 2" }, {}], [{}, { client: "ios" }]] as const) {
+    for (const [headers, extra] of [[{}, {}], [{ "x-tomo-client": "android/1" }, {}], [{ "x-tomo-client": "ios/1 2" }, {}], [{}, { client: "ios" }], [{}, { client: "android" }], [{}, { client: null }]] as const) {
       expect((await send(headers, extra)).status).toBe(202);
       expect(handoff.mock.lastCall![0]).not.toHaveProperty("client");
     }
+    // With the header, a body's own value (any value) neither counts nor refuses the message.
+    expect((await send({ "x-tomo-client": "ios/0.1.28" }, { client: "android" })).status).toBe(202);
+    expect(handoff).toHaveBeenLastCalledWith(expect.objectContaining({ client: "ios" }));
   });
   it.each(["€".repeat(16_000), "😀".repeat(8_000), "\u0000".repeat(16_000)])("accepts every advertised UTF-16 unit within the JSON byte limit %#", async (text) => {
     const response = await call("/api/v1/messages", { method: "POST", headers: mutationHeaders(), body: JSON.stringify({ requestId: randomUUID(), text }) });

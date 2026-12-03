@@ -480,14 +480,16 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         return;
       } else if (req.method === "POST" && url.pathname === "/api/v1/messages") {
         csrf.verify(req, session!);
-        const parsed = messageInputSchema.safeParse(await body(req));
+        // Which client sent it comes from its header alone: a body's own `client`, whatever it is, is dropped unread.
+        const raw = await body(req);
+        if (raw && typeof raw === "object" && !Array.isArray(raw)) delete (raw as Record<string, unknown>).client;
+        const parsed = messageInputSchema.safeParse(raw);
         if (!parsed.success) throw new WebError(400, "invalid_message");
         const { ownerId } = deps.data.catalog();
         if (!ownerId) throw new WebError(409, "owner_setup_required");
         if (parsed.data.targetId !== undefined && parsed.data.targetId !== ownerId) throw new WebError(403, "owner_dm_only");
         const epoch = req.headers["x-tomo-epoch"];
         if (typeof epoch !== "string" || !/^[a-f0-9-]{36}$/.test(epoch)) throw new WebError(409, "epoch_required");
-        // Which client sent it comes from its header alone, never from the body.
         const input = { ...parsed.data, client: webClient(req.headers["x-tomo-client"]) };
         if (!input.client) delete input.client;
         json(res, 202, await rpc({ method: "message", input, epoch }));

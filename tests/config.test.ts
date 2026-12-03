@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { homedir } from "node:os";
 import { join, relative } from "node:path";
 import { configLoader, type ConfigModule } from "./helpers/config-loader.js";
@@ -827,6 +827,26 @@ describe("backup", () => {
     const { config } = await load('{"backup": {"dir": "/mnt/disk/backups"}');
     expect(config.backup.dir).toBeNull();
     expect(config.backup.error).toContain("not valid JSON");
+  });
+
+  it("does not let a dangling config.json symlink stand for an unset backup.dir", async () => {
+    // A config kept on a disk that is not mounted: existsSync says "no file".
+    const { mkdtempSync, mkdirSync, rmSync, symlinkSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const home = mkdtempSync(join(tmpdir(), "tomo-config-dangling-"));
+    try {
+      mkdirSync(join(home, ".tomo"));
+      symlinkSync(join(home, "unmounted", "config.json"), join(home, ".tomo", "config.json"));
+      vi.resetModules();
+      vi.stubEnv("HOME", home);
+      vi.stubEnv("TOMO_HOME", undefined as unknown as string);
+      const { config } = await import("../src/config.js");
+      expect(config.backup.dir).toBeNull();
+      expect(config.backup.error).toContain("dangling symlink");
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   it("does not expand $VARIABLES in backup.dir (an unset one would quietly become \"\")", async () => {

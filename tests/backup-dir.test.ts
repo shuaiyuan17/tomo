@@ -31,6 +31,8 @@ const paths = vi.hoisted(() => {
     tomoHome,
     /** What the config mock answers for `config.backup`; set per test. */
     backup: { dir: null as string | null, error: null as string | null },
+    /** What the config mock answers for `config.workspaceDir`. */
+    workspaceDir: `${tomoHome}/workspace`,
   };
 });
 
@@ -42,7 +44,7 @@ vi.mock("node:os", async (orig) => {
 vi.mock("../src/config.js", () => ({
   config: {
     tomoHome: paths.tomoHome,
-    workspaceDir: join(paths.tomoHome, "workspace"),
+    get workspaceDir() { return paths.workspaceDir; },
     sessionsDir: join(paths.tomoHome, "data", "sessions"),
     sdkSessionsDir: join(paths.tomoHome, "sdk-sessions"),
     dbPath: join(paths.tomoHome, "data", "tomo.db"),
@@ -63,7 +65,7 @@ const { statSync } = await import("node:fs");
 const { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } = await import("node:fs");
 const { backupCommand, setPromptOutput } = await import("../src/cli/backup.js");
 
-const run = (argv: string[], answer?: string[]) => runBackupCommand(backupCommand, setPromptOutput, argv, answer);
+const run = (argv: string[], answer?: Iterable<string> | AsyncIterable<string>) => runBackupCommand(backupCommand, setPromptOutput, argv, answer);
 
 /** The configured directory, on "another disk". */
 const EXTERNAL = `${paths.home}/external-disk/backups`;
@@ -78,6 +80,7 @@ afterAll(() => {
 beforeEach(() => {
   rmSync(paths.home, { recursive: true, force: true });
   paths.backup = { dir: null, error: null };
+  paths.workspaceDir = join(paths.tomoHome, "workspace");
   mkdirSync(join(paths.tomoHome, "data", "cron"), { recursive: true });
   writeFileSync(join(paths.tomoHome, "data", "cron", "jobs.json"), '{"jobs":["live"]}');
   writeFileSync(join(paths.tomoHome, "config.json"), '{"channels":{}}');
@@ -256,6 +259,34 @@ describe("backup.dir set but unusable: create refuses, nothing at the default", 
 });
 
 describe("backup.dir set but unusable: list and restore say so", () => {
+  it("restore re-checks containment after the prompt (a symlinked workspace re-pointed meanwhile)", async () => {
+    mkdirSync(EXTERNAL, { recursive: true });
+    paths.backup = { dir: EXTERNAL, error: null };
+    expect((await run(["create"])).exitCodes).toEqual([]);
+    const name = readdirSync(EXTERNAL)[0];
+
+    // The live workspace is reached through a link, which at first points at
+    // the real one: the backups directory is not inside it...
+    const link = join(paths.home, "ws-link");
+    symlinkSync(join(paths.tomoHome, "workspace"), link);
+    paths.workspaceDir = link;
+
+    // ...until, while the prompt waits, the link is re-pointed at the disk
+    // that holds the backups. The backup itself is untouched, so the
+    // identity re-check alone would pass.
+    async function* answer(): AsyncGenerator<string> {
+      rmSync(link);
+      symlinkSync(join(paths.home, "external-disk"), link);
+      yield "y\n";
+    }
+    const { errors, exitCodes, logs } = await run(["restore", name], answer());
+
+    expect(exitCodes).toEqual([1]);
+    expect(errors.join("\n")).toContain("which backups copy and restores replace");
+    expect(logs.join("\n")).not.toContain("Restore complete");
+    expect(existsSync(join(EXTERNAL, name, "workspace", "memory", "MEMORY.md"))).toBe(true);
+  });
+
   it.each([["list"], ["restore", "2026-01-02_0300"]])("`%s` on a missing directory names it and exits 1", async (...argv) => {
     paths.backup = { dir: EXTERNAL, error: null };
     const { errors, exitCodes } = await run(argv);

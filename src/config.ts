@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve as resolvePath } from "node:path";
 import { homedir } from "node:os";
 import { z } from "zod";
@@ -846,6 +846,31 @@ const backupDirSchema = z.string().trim().min(1, "expected a non-empty path").re
   "must be an absolute (or ~/) path, without $VARIABLES",
 );
 
+/**
+ * Why config.json could not be looked at, when `loadConfigFile` would read
+ * that as "no config file". `existsSync` is false for a missing file, but
+ * also for a dangling symlink (a config kept on a disk that is not mounted)
+ * or an untraversable directory. Only `backup.dir` asks: elsewhere "no file"
+ * means defaults, but here the default is the disk the setting avoids.
+ */
+function configFileInaccessible(): string | null {
+  try {
+    statSync(CONFIG_PATH);
+    return null;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") {
+      try {
+        lstatSync(CONFIG_PATH);
+        return `${CONFIG_PATH} is a dangling symlink`;
+      } catch {
+        return null; // simply absent
+      }
+    }
+    return `${CONFIG_PATH} cannot be read (${code ?? errorMessage(err)})`;
+  }
+}
+
 function parseBackupConfig(raw: unknown, fileProblems: readonly string[]): BackupConfig {
   // A config.json that could not be read says nothing about `backup.dir`,
   // including whether it was set. Using the default then could put the
@@ -1176,7 +1201,8 @@ function checkWorkspaceDirRenderable(workspaceDir: string): void {
 function buildConfig(): TomoConfig {
   const issuesBeforeFile = issues.length;
   const file = loadConfigFile();
-  const fileProblems = issues.slice(issuesBeforeFile);
+  const inaccessible = configFileInaccessible();
+  const fileProblems = [...issues.slice(issuesBeforeFile), ...(inaccessible ? [inaccessible] : [])];
   if (file.maxTurns !== undefined && file.maxTurns !== null) retiredKeys.push("maxTurns");
   if (envVar("TOMO_MAX_TURNS") !== undefined) retiredKeys.push("TOMO_MAX_TURNS");
   const paths = defaultRuntimePaths;

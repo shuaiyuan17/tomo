@@ -768,6 +768,11 @@ backupCommand
         process.exit(1);
         return;
       }
+      // And the containment check, again: where the live trees resolve to can
+      // also move while the prompt waits (a symlinked workspace re-pointed),
+      // and a backup that has come to sit inside one would be deleted by the
+      // very restore reading it.
+      if (target.configured && !backupsDirOrExit("restore", { write: false })) return;
 
       // Each restore leg is read with `existsSync`, which FOLLOWS a symlink and
       // answers about the target. So a `data` symlink inside an otherwise

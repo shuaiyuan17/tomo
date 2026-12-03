@@ -61,6 +61,7 @@ process.on("message", (value: Message) => {
     externalOrigin: value.options.externalOrigin,
     tailnetPairing: pairingOptions(value.options),
     onPaired: () => send({ type: "tailnet_paired" }),
+    onPairRefused: ({ reason, login, cause }) => send({ type: "tailnet_pair_refused", reason, login, cause }),
     data,
     ...(value.options.uploadsEnabled !== false || value.options.fileUploadsEnabled === true ? { uploadsDir: uploadsDir(value.options.tomoHome),
       uploadKinds: { images: value.options.uploadsEnabled !== false, files: value.options.fileUploadsEnabled === true } } : {}),

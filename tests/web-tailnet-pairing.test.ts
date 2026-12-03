@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WebData } from "../src/web/data.js";
-import { decodeHeaderValue, ownerLogin, pairingOptions, type TailnetPairingOptions } from "../src/web/tailnet-pairing.js";
+import { decodeHeaderValue, describePairRefusal, OwnerLookupError, ownerLogin, pairingOptions, RepeatLimiter, tailscaleStatus, type CommandRunner, type TailnetPairingOptions } from "../src/web/tailnet-pairing.js";
 import { parseWebConfig } from "../src/web/config.js";
 import { startWebService, WEB_TEST_TOKEN, type Headers, type WebService } from "./helpers/web-http.js";
 
@@ -20,15 +20,15 @@ let root = "";
 let web: WebService | undefined;
 afterEach(async () => { await web?.close(); web = undefined; if (root) rmSync(root, { recursive: true, force: true }); });
 
-async function start(tailnetPairing: TailnetPairingOptions, onPaired = vi.fn()) {
+async function start(tailnetPairing: TailnetPairingOptions, onPaired = vi.fn(), onPairRefused = vi.fn()) {
   root = mkdtempSync(join(tmpdir(), "tomo-web-pair-"));
   const assetsDir = join(root, "assets"); mkdirSync(assetsDir, { recursive: true });
   writeFileSync(join(assetsDir, "index.html"), "<!doctype html>");
   const owner = { name: "owner", telegram: ["test-owner"], imessage: [] as string[] };
-  web = await startWebService({ externalOrigin, assetsDir, tailnetPairing, onPaired,
+  web = await startWebService({ externalOrigin, assetsDir, tailnetPairing, onPaired, onPairRefused,
     rpc: async (input) => { if (input.method === "snapshot") return { snapshot: {} }; throw new Error("unexpected rpc"); },
     data: new WebData({ sessionsDir: join(root, "sessions"), sdkSessionsDir: join(root, "sdk"), owner, cronDbPath: join(root, "jobs.json") }) });
-  return { web, onPaired };
+  return { web, onPaired, onPairRefused };
 }
 
 /** A request as Serve forwards it from a tailnet device: no cookie, the Serve Host and Origin. */
@@ -91,12 +91,70 @@ it("keeps the API's own gates: a cross-site page cannot ask", async () => {
   }
 });
 
-it("does not pair when it cannot tell who the owner is: a tagged Mac, or no Tailscale CLI", async () => {
-  await start({ enabled: true, status: async () => macStatus({ Tags: ["tag:server"] }) });
-  expect((await viaServe("POST", { "tailscale-user-login": OWNER })).json()).toEqual({ error: "tailnet_owner_unknown" });
-  await web!.close(); web = undefined; rmSync(root, { recursive: true, force: true });
-  await start({ enabled: true, status: async () => { throw new Error("no tailscale"); } });
-  expect((await viaServe("POST", { "tailscale-user-login": OWNER })).json()).toEqual({ error: "tailnet_owner_unknown" });
+it("does not pair when it cannot tell who the owner is, and reports why", async () => {
+  const cases: Array<[TailnetPairingOptions["status"], string]> = [
+    [async () => macStatus({ Tags: ["tag:server"] }), "tagged"],
+    [async () => JSON.stringify({ Self: { UserID: 7 }, User: {} }), "no_owner"],
+    [async () => "not json", "unreadable"],
+    [async () => { throw new OwnerLookupError("cli_unavailable"); }, "cli_unavailable"],
+    [async () => { throw new OwnerLookupError("cli_failed"); }, "cli_failed"],
+    [async () => { throw new Error("anything else"); }, "cli_failed"],
+  ];
+  for (const [status, cause] of cases) {
+    const { onPairRefused } = await start({ enabled: true, status });
+    expect((await viaServe("POST", { "tailscale-user-login": OWNER })).json()).toEqual({ error: "tailnet_owner_unknown" });
+    expect(onPairRefused).toHaveBeenCalledWith({ ok: false, reason: "tailnet_owner_unknown", login: OWNER, cause });
+    await web!.close(); web = undefined; rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("reports every refusal with its reason and the login Serve gave, never the token", async () => {
+  const { onPairRefused, onPaired } = await start({ enabled: true, status: async () => macStatus() });
+  await viaServe("POST", { "tailscale-user-login": "friend@example.com" });
+  await viaServe("POST", {});
+  expect(onPairRefused.mock.calls).toEqual([
+    [{ ok: false, reason: "tailnet_identity_refused", login: "friend@example.com" }],
+    [{ ok: false, reason: "tailnet_identity_required" }],
+  ]);
+  await viaServe("POST", { "tailscale-user-login": OWNER });
+  expect(onPairRefused).toHaveBeenCalledTimes(2);
+  expect(onPaired).toHaveBeenCalledOnce();
+});
+
+it("runs the CLI with SHLVL set, which the Mac app's binary needs to act as one, and tells missing from failing", async () => {
+  const saved = process.env.SHLVL; delete process.env.SHLVL;
+  try {
+    const seen: Array<[string, string | undefined]> = [];
+    const missing = Object.assign(new Error("spawn ENOENT"), { code: "ENOENT" });
+    const run: CommandRunner = async (command, _args, options) => {
+      seen.push([command, options.env.SHLVL]);
+      // As the app's binary does without SHLVL: no JSON, exit status 0.
+      if (command === "app") return options.env.SHLVL ? "{}" : "The Tailscale GUI failed to start.\n";
+      throw missing;
+    };
+    await expect(tailscaleStatus(run, ["tailscale", "app"])).resolves.toBe("{}");
+    expect(seen).toEqual([["tailscale", "1"], ["app", "1"]]);
+    await expect(tailscaleStatus(run, ["tailscale", "brew"])).rejects.toEqual(new OwnerLookupError("cli_unavailable"));
+    const failing: CommandRunner = async (command) => { if (command === "app") throw new Error("exit 1"); throw missing; };
+    await expect(tailscaleStatus(failing, ["tailscale", "app"])).rejects.toMatchObject({ cause: "cli_failed" });
+    // Output that is not JSON: a failure, and the next place is asked.
+    const gui: CommandRunner = async (command) => command === "app" ? "The Tailscale GUI failed to start.\n" : "{\"Self\":{}}";
+    await expect(tailscaleStatus(gui, ["app", "brew"])).resolves.toBe("{\"Self\":{}}");
+    await expect(tailscaleStatus(gui, ["app"])).rejects.toMatchObject({ cause: "cli_failed" });
+  } finally { if (saved !== undefined) process.env.SHLVL = saved; }
+});
+
+it("writes a refusal's log line from known reasons only, with the login cleaned", () => {
+  expect(describePairRefusal({ reason: "tailnet_owner_unknown", cause: "cli_failed", login: "owner@example.com" }))
+    .toBe("Tailnet pairing refused: tailnet_owner_unknown (cli_failed: the Tailscale CLI did not answer; check `tailscale status`, or set web.tailnetOwner) for Tailscale login owner@example.com.");
+  expect(describePairRefusal({ reason: "tailnet_identity_required" })).toBe("Tailnet pairing refused: tailnet_identity_required.");
+  expect(describePairRefusal({ reason: "made_up" })).toBeNull();
+  expect(describePairRefusal({ reason: "tailnet_owner_unknown", cause: "made_up" })).toBe("Tailnet pairing refused: tailnet_owner_unknown.");
+  expect(describePairRefusal({ reason: "tailnet_identity_refused", login: "a\nFAKE LINE\u001b[31m" + "x".repeat(400) }))
+    .toBe(`Tailnet pairing refused: tailnet_identity_refused (not this machine's owner) for Tailscale login aFAKE LINE[31m${"x".repeat(306)}.`);
+  const limiter = new RepeatLimiter(60_000, 2);
+  expect([limiter.fresh("a", 0), limiter.fresh("a", 59_999), limiter.fresh("a", 60_000)]).toEqual([true, false, true]);
+  expect([limiter.fresh("b", 1), limiter.fresh("c", 2), limiter.fresh("a", 3)]).toEqual([true, true, true]); // "a" was forgotten
 });
 
 it("takes the owner's login from web.tailnetOwner instead, without asking Tailscale", async () => {

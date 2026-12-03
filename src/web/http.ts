@@ -10,7 +10,7 @@ import { checkRequest, CsrfTokens, securityHeaders } from "./security.js";
 import { CompressedAssets, IMMUTABLE_CACHE, localizeIndexHtml, pickEncoding } from "./static-assets.js";
 import { WebAccess } from "./access.js";
 import { webConfigSchema } from "./config.js";
-import { PAIR_PATH, TailnetPairing, type TailnetPairingOptions } from "./tailnet-pairing.js";
+import { PAIR_PATH, TailnetPairing, type PairDecision, type TailnetPairingOptions } from "./tailnet-pairing.js";
 import { credentialSubmitSchema, permissionDecisionSchema, permissionRevokeSchema, cronChangeSchema, HOME_SNAPSHOT_MAX_BYTES, homeSnapshotSchema, MAX_BODY_BYTES, MAX_BUFFER_BYTES, mcpReconnectSchema, messageInputSchema, modelChangeSchema, rpcTimeoutMs, WebError,
   type EventEnvelope, type Rpc, type TaskAction, type WebCompaction, type WebHome, type WebMcpLive, type WebRequest, type WebSync, type WebTaskAccess, type WebUsage, SUBSESSION_ID, subsessionDoneSchema, subsessionMessageSchema } from "./protocol.js";
 import { homeSceneSchema } from "../home/scene.js";
@@ -52,6 +52,8 @@ export interface HttpDependencies {
   tailnetPairing?: TailnetPairingOptions;
   /** A device was given the access token by its Tailscale identity (for the daemon log). */
   onPaired?: () => void;
+  /** A pairing was refused, and why (for the daemon log; never the token). */
+  onPairRefused?: (refusal: Extract<PairDecision, { ok: false }>) => void;
 }
 
 /** Idle socket timeout; every RPC deadline (e.g. USAGE_RPC_TIMEOUT_MS) stays under it. */
@@ -125,7 +127,11 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
       req.resume();
       if (req.method === "GET") { json(res, 200, { service: "tomo", pairing: pairing.offered(origin) }); return; }
       if (req.method !== "POST") throw new WebError(405, "method_not_allowed");
-      await pairing.authorize(req, origin);
+      const decision = await pairing.decide(req, origin);
+      if (!decision.ok) {
+        deps.onPairRefused?.(decision);
+        throw new WebError(403, decision.reason);
+      }
       deps.onPaired?.();
       json(res, 200, { accessToken: deps.accessToken });
       return;

@@ -1,6 +1,5 @@
 import { execFile } from "node:child_process";
 import type { IncomingMessage } from "node:http";
-import { WebError } from "./protocol.js";
 
 /**
  * Pairing by Tailscale identity (`web.tailnetPairing`, on unless set to false): a
@@ -28,7 +27,7 @@ export interface TailnetPairingOptions {
   enabled: boolean;
   /** `web.tailnetOwner`: the owner's Tailscale login, instead of asking Tailscale. */
   owner?: string;
-  /** Test seam: this machine's `tailscale status --json`. */
+  /** Test seam: this machine's `tailscale status --json` (throws an `OwnerLookupError`). */
   status?: () => Promise<string>;
   now?: () => number;
 }
@@ -44,10 +43,28 @@ const FAILURE_TTL_MS = 30_000;
 /** Where the CLI is: on PATH (Homebrew, or the app's "Install CLI"), else inside the Mac app. */
 const TAILSCALE_COMMANDS = ["tailscale", "/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale"];
 
+/** Why a pairing was refused: the 403's error code, and the daemon log's reason. */
+export type PairRefusal = "tailnet_pairing_off" | "tailnet_pairing_unavailable" | "tailnet_identity_required"
+  | "tailnet_owner_unknown" | "tailnet_identity_refused";
+export const PAIR_REFUSALS: readonly PairRefusal[] = ["tailnet_pairing_off", "tailnet_pairing_unavailable", "tailnet_identity_required",
+  "tailnet_owner_unknown", "tailnet_identity_refused"];
+/** Why the owner's login is unknown (with `tailnet_owner_unknown`). */
+export type OwnerCause = "cli_unavailable" | "cli_failed" | "unreadable" | "tagged" | "no_owner";
+export const OWNER_CAUSES: readonly OwnerCause[] = ["cli_unavailable", "cli_failed", "unreadable", "tagged", "no_owner"];
+
+export type PairDecision = { ok: true; login: string } | { ok: false; reason: PairRefusal; login?: string; cause?: OwnerCause };
+
+/** How `tailscale status --json` failed: none of the places had it, or it ran and failed. */
+export class OwnerLookupError extends Error {
+  constructor(readonly cause: "cli_unavailable" | "cli_failed") { super(cause); }
+}
+
+type Owner = { login: string; cause?: undefined } | { login: null; cause: OwnerCause };
+
 export class TailnetPairing {
-  private cached?: { login: string | null; until: number };
+  private cached?: { owner: Owner; until: number };
   /** The lookup under way: requests meanwhile share it (one CLI process at a time). */
-  private looking?: Promise<string | null>;
+  private looking?: Promise<Owner>;
   private readonly now: () => number;
 
   constructor(private readonly options: TailnetPairingOptions, private readonly externalOrigin: string | undefined) {
@@ -59,41 +76,93 @@ export class TailnetPairing {
     return this.options.enabled && !!this.externalOrigin && origin === this.externalOrigin;
   }
 
-  /** Throws unless the request comes through Serve from a device of the owner's. */
-  async authorize(req: IncomingMessage, origin: string): Promise<void> {
-    if (!this.options.enabled) throw new WebError(403, "tailnet_pairing_off");
-    if (!this.externalOrigin || origin !== this.externalOrigin) throw new WebError(403, "tailnet_pairing_unavailable");
-    if (req.headers["tailscale-funnel-request"] !== undefined) throw new WebError(403, "tailnet_identity_required");
+  /** Whether the request comes through Serve from a device of the owner's, and if not, why. */
+  async decide(req: IncomingMessage, origin: string): Promise<PairDecision> {
+    if (!this.options.enabled) return { ok: false, reason: "tailnet_pairing_off" };
+    if (!this.externalOrigin || origin !== this.externalOrigin) return { ok: false, reason: "tailnet_pairing_unavailable" };
+    if (req.headers["tailscale-funnel-request"] !== undefined) return { ok: false, reason: "tailnet_identity_required" };
     const values = req.headersDistinct["tailscale-user-login"] ?? [];
     const login = values.length === 1 ? decodeHeaderValue(values[0]) : undefined;
-    if (!login) throw new WebError(403, "tailnet_identity_required");
+    if (!login) return { ok: false, reason: "tailnet_identity_required" };
     const owner = await this.owner();
-    if (!owner) throw new WebError(403, "tailnet_owner_unknown");
-    if (login.toLowerCase() !== owner) throw new WebError(403, "tailnet_identity_refused");
+    if (owner.login === null) return { ok: false, reason: "tailnet_owner_unknown", login, cause: owner.cause };
+    if (login.toLowerCase() !== owner.login) return { ok: false, reason: "tailnet_identity_refused", login };
+    return { ok: true, login };
   }
 
-  private async owner(): Promise<string | null> {
-    if (this.options.owner) return this.options.owner.trim().toLowerCase();
+  private async owner(): Promise<Owner> {
+    if (this.options.owner) return { login: this.options.owner.trim().toLowerCase() };
     const now = this.now();
-    if (this.cached && this.cached.until > now) return this.cached.login;
+    if (this.cached && this.cached.until > now) return this.cached.owner;
     this.looking ??= (async () => {
-      let login: string | null;
-      try { login = ownerLogin(JSON.parse(await (this.options.status ?? tailscaleStatus)())); } catch { login = null; }
-      this.cached = { login, until: this.now() + (login ? OWNER_TTL_MS : FAILURE_TTL_MS) };
-      return login;
+      let owner: Owner;
+      try {
+        const text = await (this.options.status ?? tailscaleStatus)();
+        let status: unknown;
+        try { status = JSON.parse(text); } catch { status = undefined; }
+        owner = status === undefined ? { login: null, cause: "unreadable" } : ownerOf(status);
+      } catch (error) {
+        owner = { login: null, cause: error instanceof OwnerLookupError ? error.cause : "cli_failed" };
+      }
+      this.cached = { owner, until: this.now() + (owner.login ? OWNER_TTL_MS : FAILURE_TTL_MS) };
+      return owner;
     })().finally(() => { this.looking = undefined; });
     return this.looking;
   }
 }
 
+const OWNER_HINTS: Record<OwnerCause, string> = {
+  cli_unavailable: "no Tailscale CLI found on this machine; install it, or set web.tailnetOwner",
+  cli_failed: "the Tailscale CLI did not answer; check `tailscale status`, or set web.tailnetOwner",
+  unreadable: "the Tailscale CLI's status could not be read; set web.tailnetOwner",
+  tagged: "this machine's node is tagged, so it has no owner; set web.tailnetOwner",
+  no_owner: "this machine's node shows no owner; set web.tailnetOwner",
+};
+
+/**
+ * The daemon log's line for a refusal the web process reported, or null for a
+ * malformed one. The reason and cause must be known ones; the login (from a
+ * Serve header) is cut short and stripped of control characters.
+ */
+export function describePairRefusal(value: Record<string, unknown>): string | null {
+  const reason = PAIR_REFUSALS.find((known) => known === value.reason);
+  if (!reason) return null;
+  const cause = OWNER_CAUSES.find((known) => known === value.cause);
+  // eslint-disable-next-line no-control-regex
+  const login = typeof value.login === "string" ? value.login.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, "").slice(0, 320) : "";
+  const who = login ? ` for Tailscale login ${login}` : "";
+  const why = reason === "tailnet_owner_unknown" && cause ? ` (${cause}: ${OWNER_HINTS[cause]})`
+    : reason === "tailnet_identity_refused" ? " (not this machine's owner)" : "";
+  return `Tailnet pairing refused: ${reason}${why}${who}.`;
+}
+
+/** Lets each distinct line through once per window. */
+export class RepeatLimiter {
+  private readonly seen = new Map<string, number>();
+  constructor(private readonly windowMs: number, private readonly limit = 100) {}
+  fresh(key: string, now: number): boolean {
+    const last = this.seen.get(key);
+    if (last !== undefined && now - last < this.windowMs) return false;
+    this.seen.delete(key);
+    this.seen.set(key, now);
+    if (this.seen.size > this.limit) this.seen.delete(this.seen.keys().next().value as string);
+    return true;
+  }
+}
+
 /** The login of the user owning this machine's node; none for a tagged node. */
 export function ownerLogin(status: unknown): string | null {
-  if (!status || typeof status !== "object") return null;
+  return ownerOf(status).login;
+}
+
+function ownerOf(status: unknown): Owner {
+  if (!status || typeof status !== "object") return { login: null, cause: "unreadable" };
   const { Self: self, User: users } = status as { Self?: { UserID?: unknown; Tags?: unknown }; User?: Record<string, { LoginName?: unknown }> };
-  if (!self || (Array.isArray(self.Tags) && self.Tags.length > 0)) return null;
-  if (typeof self.UserID !== "number" || self.UserID <= 0) return null;
+  if (!self) return { login: null, cause: "unreadable" };
+  if (Array.isArray(self.Tags) && self.Tags.length > 0) return { login: null, cause: "tagged" };
+  if (typeof self.UserID !== "number" || self.UserID <= 0) return { login: null, cause: "no_owner" };
   const login = users?.[String(self.UserID)]?.LoginName;
-  return typeof login === "string" && login.trim() ? login.trim().toLowerCase() : null;
+  return typeof login === "string" && login.trim() ? { login: login.trim().toLowerCase() } : { login: null, cause: "no_owner" };
 }
 
 /** Serve sends a non-ASCII login RFC 2047 Q-encoded (`=?utf-8?q?...?=`, long ones split into
@@ -125,15 +194,34 @@ export function decodeHeaderValue(value: string): string | undefined {
   catch { return undefined; }
 }
 
-async function tailscaleStatus(): Promise<string> {
-  for (const command of TAILSCALE_COMMANDS) {
+export type CommandRunner = (command: string, args: string[], options: { timeout: number; maxBuffer: number; env: NodeJS.ProcessEnv }) => Promise<string>;
+
+const runCommand: CommandRunner = (command, args, options) => new Promise((resolve, reject) => {
+  execFile(command, args, options, (error, stdout) => { if (error) reject(error); else resolve(stdout); });
+});
+
+/**
+ * This machine's `tailscale status --json`, from the first place the CLI is.
+ *
+ * `SHLVL` is set because the Mac app's own binary (the CLI of the App Store
+ * and standalone apps, when no `tailscale` shim is installed) decides whether
+ * it was run as the CLI by that variable: without it, as the web process's
+ * pared-down environment is, it tries to start its GUI, fails, and says so on
+ * stdout with exit status 0. So output that is not JSON counts as a failure
+ * too, and the next place is tried.
+ */
+export async function tailscaleStatus(run: CommandRunner = runCommand, commands: readonly string[] = TAILSCALE_COMMANDS): Promise<string> {
+  const env = { ...process.env, SHLVL: process.env.SHLVL || "1" };
+  let ran = false;
+  for (const command of commands) {
     try {
-      return await new Promise<string>((resolve, reject) => {
-        execFile(command, ["status", "--json"], { timeout: 3_000, maxBuffer: 8 * 1024 * 1024 }, (error, stdout) => {
-          if (error) reject(error); else resolve(stdout);
-        });
-      });
-    } catch { /* Not there, or it failed: the next place. */ }
+      const output = await run(command, ["status", "--json"], { timeout: 3_000, maxBuffer: 8 * 1024 * 1024, env });
+      JSON.parse(output);
+      return output;
+    } catch (error) {
+      // Not there: the next place. There but failing: the next place too, remembered.
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") ran = true;
+    }
   }
-  throw new Error("tailscale unavailable");
+  throw new OwnerLookupError(ran ? "cli_failed" : "cli_unavailable");
 }

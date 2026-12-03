@@ -1,6 +1,4 @@
-import { createHash } from "node:crypto";
 import { log } from "../../logger.js";
-import { INTERRUPTED_NOTE_MARKER } from "../pending-notes-queue.js";
 import { ownerT, type OwnerText } from "../../i18n/index.js";
 import type { SubsessionConfig } from "../../config.js";
 import { isTaskSessionKey } from "../../sessions/keys.js";
@@ -27,7 +25,8 @@ import {
   formatStartEvent,
 } from "./prompt.js";
 import type { OwnerTurnMessage } from "../audience.js";
-import { classifyFailure, failureDetail, failureHint, type TurnFailure } from "./failure.js";
+import { classifyFailure, failureDetail, type TurnFailure } from "./failure.js";
+import { INPUT_FULL_CAUSE, MESSAGE_NOTE_MARKER, NO_SESSION_CAUSE, askNoteName, formatMessageNote, formatNoticeNote, messageNoteName, messageNoteNameOf, noticeNoteName, parseMessageNoteName, type NoticeCause, type SpeakKind } from "./notes.js";
 import { MAIN_RELEASABLE_PAUSES, QUOTA_PASS_FALLBACK_MS, type PauseKind, OPEN_STATUSES, OWNER_ACTION_MAX, OWNER_MESSAGE_MARKER, PENDING_INPUT_MAX, PENDING_INPUT_OWNER_RESERVE, needsOwner, reportNumber, CHECKPOINT_MAX, PLAN_MAX_STEPS, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, STEP_RESULT_MAX, TERMINAL_STATUSES, joinedLine, oneLine, type SubsessionPlanStep, activeTotalMs, appendInput, HARNESS, type InputOrigin, lastInputSeq, type SubsessionConversationEntry, type SubsessionInput, type SubsessionRecord, type SubsessionStatus } from "./types.js";
 
 
@@ -206,6 +205,8 @@ export interface SubsessionServiceDeps {
 }
 
 /** A cloud-hosted task's backend while none is set up. */
+export { MESSAGE_NOTE_MARKER, messageNoteNameOf };
+
 const MANAGED_OFF = new UnavailableBackend("cloud tasks (managedAgents) are turned off or have no API key");
 
 export const STOP_TIMEOUT_MS = 30_000;
@@ -316,8 +317,6 @@ interface PlannedTurn {
   approvalSeq?: number;
 }
 
-type SpeakKind = "notify" | "reply" | "ask" | "fallback";
-
 /**
  * How a task's words went: `direct` to the owner's chat, `main` as a note to
  * the owning session, `panel` kept in the web task panel. `waiting`
@@ -358,118 +357,6 @@ export const NOTIFY_WAKE_WINDOW_MS = 15 * 60_000;
 function sameQuestion(before: NonNullable<SubsessionRecord["askViaMain"]>, after: SubsessionRecord["askViaMain"]): boolean {
   if (!after) return false;
   return before.note !== undefined || after.note !== undefined ? before.note === after.note : before.at === after.at;
-}
-
-/** A message note's name: the task, the tool, the highest input seq its turn answers, and a digest of the words. */
-function messageNoteName(id: string, kind: SpeakKind, body: string, through: number): string {
-  return `${id}:${kind}:${through}:${createHash("sha256").update(body).digest("hex").slice(0, 16)}`;
-}
-
-/** A message note name's parts (see messageNoteName); undefined for any other name. */
-function parseMessageNoteName(name: string): { id: string; kind: string; through: number; digest: string } | undefined {
-  const m = /^([^:]+):([a-z]+):(\d+):([0-9a-f]+)$/.exec(name);
-  return m ? { id: m[1], kind: m[2], through: Number(m[3]), digest: m[4] } : undefined;
-}
-
-/** The name of a task_ask note, or undefined for any other note. */
-function askNoteName(note: string): string | undefined {
-  const name = messageNoteNameOf(note);
-  return name && /^[^:]+:ask:/.test(name) ? name : undefined;
-}
-
-/**
- * The name of a `subsession-message` note, read from its OUTER envelope only
- * (after an interrupted-note marker, if any): the body may quote a tag.
- * Undefined for any other note.
- */
-export function messageNoteNameOf(note: string): string | undefined {
-  const head = note.startsWith(INTERRUPTED_NOTE_MARKER) ? note.slice(INTERRUPTED_NOTE_MARKER.length).replace(/^\n/, "") : note;
-  const tag = /^<tomo-event\b[^>]*>/.exec(head)?.[0];
-  if (!tag || !tag.startsWith(MESSAGE_NOTE_MARKER)) return undefined;
-  return /\bname="([^"]*)"/.exec(tag)?.[1] ?? "";
-}
-
-/** Every `subsession-message` note starts its opening tag with this. */
-export const MESSAGE_NOTE_MARKER = '<tomo-event type="subsession-message"';
-
-/**
- * A task's task_reply / task_ask (or the fallback answer) for
- * the owning session: labeled with the task, quoting the words in full,
- * with what is expected of the session.
- */
-function formatMessageNote(record: SubsessionRecord, kind: SpeakKind, body: string, name: string, retry = false): string {
-  const who = `Sub-session ${record.id} ("${record.title}")`;
-  const head = kind === "ask"
-    ? `${who} asks the owner (task_ask) and waits for their answer:`
-    : kind === "notify"
-      ? `${who} has news for the owner:`
-      : `${who} answers the owner's message to it${kind === "fallback" ? " (its turn's text; it sent no task_reply)" : ""}:`;
-  const tail = kind === "ask"
-    ? `Put this question to the owner (keep its options; send_message, and its MEDIA: lines if any); don't answer it for them, even if you think you know. When they answer, pass it on with task_message ${record.id} and attach_owner_message, in the turn of their answer, so the task gets their own words: that ends the wait. task_status ${record.id} shows the question while it waits.`
-    : `Decide whether, when and how the owner hears it (send_message, in your own words or as is; its MEDIA: lines if a file should go with it). Nothing else delivers it.`;
-  // The harness never hands the same words over twice while a note is
-  // unread; past that, the session that tells the owner is where a repeat
-  // from a retried turn is caught.
-  const repeat = retry
-    ? ["", "Its previous turn did not complete and this one runs again: this may repeat something it already handed you. Don't tell the owner the same thing twice."]
-    : [];
-  return formatTomoEvent("subsession-message", [head, body, "", tail, ...repeat].join("\n"), { name });
-}
-
-/** Why the harness gives a notice, for the owning session's note. */
-interface NoticeCause {
-  /** A short machine-readable kind (no_progress, turns_failing, quota, …). */
-  kind: string;
-  reason: string;
-  /** The failed turns' cause (category, error text), when the notice is about failures. */
-  failure?: { category?: string; refused?: boolean; detail?: string };
-  /** The task has ended (failed): nothing resumes it. */
-  ended?: boolean;
-  /** The task is finished; a message to it reopens it. */
-  finished?: boolean;
-  /** More for the session, appended as is. */
-  detail?: string;
-}
-
-const NO_SESSION_CAUSE: NoticeCause = { kind: "conversation_lost", reason: "its conversation could not be found, and starting over could repeat what it already did", ended: true };
-const INPUT_FULL_CAUSE: NoticeCause = { kind: "input_full", reason: "a scheduled check-back was dropped: too many messages are already waiting for it" };
-
-/**
- * A notice note's name: the task (or "subsessions"), the kind "notice", the
- * occurrence, and a digest of its words. A task's notice is one event each
- * time (two check-backs dropped are two notes): it is always queued, and
- * `occurrence` only labels it. A notice about the list itself, said again at
- * each start while it holds, is 0 and matched by name: the same one still
- * unread is not handed over twice.
- */
-function noticeNoteName(id: string | undefined, notice: string, cause: NoticeCause, occurrence: number): string {
-  return `${id ?? "subsessions"}:notice:${occurrence}:${createHash("sha256").update(`${notice}\n${JSON.stringify(cause)}`).digest("hex").slice(0, 16)}`;
-}
-
-/** A harness notice, handed to the owning session instead of the owner's chat (ownerMessages "via-main"). */
-function formatNoticeNote(notice: string, cause: NoticeCause, name: string, record?: SubsessionRecord): string {
-  const lines: string[] = [];
-  if (record) {
-    const id = record.id;
-    lines.push(`The harness has news about sub-session ${id} ("${record.title}") and hands it to you instead of the owner's chat:`, notice, "");
-    lines.push(`Why: ${cause.reason} (kind: ${cause.kind}).`);
-    if (cause.failure) {
-      const category = cause.failure.category;
-      lines.push(`Failure category: ${category ?? "unknown"}${cause.failure.detail ? ` (last error: ${cause.failure.detail})` : ""}.`, failureHint(category, cause.failure.refused === true));
-    }
-    if (cause.detail) lines.push("", cause.detail);
-    lines.push("");
-    if (cause.ended) lines.push(`It has ended; nothing resumes it. If the work is still needed, start it again with task_spawn. task_status ${id} shows what it did.`);
-    else if (cause.finished) lines.push(`task_message ${id} reopens it with what you write (the owner can also write /s ${id} …). task_status ${id} shows its record.`);
-    else if ((MAIN_RELEASABLE_PAUSES as ReadonlySet<string>).has(cause.kind)) lines.push(`It is paused so that the owner knows, not to keep you out. task_message ${id} with what it should do lifts the pause (your own note is enough, no attach_owner_message needed; it is recorded as lifted by you): do that when the owner says it should go on, in whatever words and whichever turn, or when they already told you how to handle this; otherwise tell them first.${cause.kind === "quota" ? " Once lifted, it is not paused for usage again until the window that paused it resets." : ""} The owner can also write /s ${id} …. To end it: task_cancel ${id}. task_status ${id} shows its plan and steps.`);
-    else if (cause.kind === "budget") lines.push(`It runs in the cloud on the API account and stopped at its spend cap. Only the owner's own word lets it go on, and each go-ahead raises the cap by one more step: they write /s ${id} …, or tell you and you pass it with task_message ${id} and attach_owner_message in the turn of their message. A note of your own does not raise it. To end it: task_cancel ${id}. task_status ${id} shows its plan and steps.`);
-    else if (cause.kind === "stopped_by_owner" || cause.kind === "self_restart") lines.push(`Only the owner's own word lets it go on: they write /s ${id} …, or tell you and you pass it with task_message ${id} and attach_owner_message in the turn of their message. A note of your own is kept for it until then. To end it: task_cancel ${id}. task_status ${id} shows its plan and steps.`);
-    else lines.push(`To go on: task_message ${id} with what it should do (the owner can also write /s ${id} …). To end it: task_cancel ${id}. task_status ${id} shows its plan and steps.`);
-  } else {
-    lines.push("The harness has news about the sub-sessions and hands it to you instead of the owner's chat:", notice, "", `Why: ${cause.reason}.`, "Any /s command it names is the owner's to send.");
-  }
-  lines.push("Decide whether, when and how the owner hears it (send_message, in your own words). Nothing else tells them.");
-  return formatTomoEvent("subsession-message", lines.join("\n"), { name });
 }
 
 /**

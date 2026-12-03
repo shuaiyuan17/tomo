@@ -158,7 +158,7 @@ The web child generates a random 32-byte token in the runtime home's `web-token`
 
 Bootstrap requires the token or an existing signed cookie. Every other API, including history and SSE, also requires authentication. Cookies are bound to the exact origin, last 30 days, and survive web/daemon restarts when the token is unchanged. HTTPS cookies are Secure. CSRF tokens expire after 12 hours; a definite `invalid_csrf` rejection refreshes bootstrap and retries once with the same request ID and daemon epoch. Network failures and epoch changes never trigger automatic resubmission.
 
-A private token file prevents another OS account, or a sandbox/container without access to that file, from obtaining web access. It cannot stop a process already running as the owner or an environment sharing the owner's files. Exact Host/Origin checks, same-origin Fetch Metadata, a required API header, CSRF, and a restrictive CSP also protect against hostile websites. This requires a browser that sends `Sec-Fetch-Site`; older browsers without Fetch Metadata are rejected. Chromium is covered by the browser E2E suite. Assets are packaged locally; markdown cannot execute HTML/scripts or automatically fetch remote images.
+A private token file prevents another OS account, or a sandbox/container without access to that file, from obtaining web access (unless [pairing by Tailscale identity](#pairing-by-tailscale-identity-opt-in) is turned on). It cannot stop a process already running as the owner or an environment sharing the owner's files. Exact Host/Origin checks, same-origin Fetch Metadata, a required API header, CSRF, and a restrictive CSP also protect against hostile websites. This requires a browser that sends `Sec-Fetch-Site`; older browsers without Fetch Metadata are rejected. Chromium is covered by the browser E2E suite. Assets are packaged locally; markdown cannot execute HTML/scripts or automatically fetch remote images.
 
 HTTP, asset serving, and history reads run in a supervised process with memory, startup, IPC, and connection limits. A busy port, a crashed process, or a hung startup is retried with capped exponential backoff (up to 5 minutes) for as long as the daemon runs; the failure counter resets after 5 minutes of health. Entering backoff logs an error, and `tomo status` shows the web line (listening, or down with the next retry time and last failure). Messaging channels continue operating. No UI request can call a generic file, command, or Agent RPC.
 
@@ -176,9 +176,24 @@ Copy the exact HTTPS origin reported by Serve into `web.externalOrigin` and rest
 { "web": { "externalOrigin": "https://test-node.test-tailnet.ts.net" } }
 ```
 
-Use the Tailscale access link from `web-access.log` on a device in that tailnet. Preserve the original Host and Origin through the proxy. The allowlist consists of the exact local origin and this single configured HTTPS `.ts.net` origin; no wildcard, suffix-based request matching, LAN listener, or forwarded-header trust is used. Authentication remains mandatory for both origins, and cookies cannot cross between them. Tailnet access rules should also restrict who can reach the service.
+Use the Tailscale access link from `web-access.log` on a device in that tailnet. Preserve the original Host and Origin through the proxy. The allowlist consists of the exact local origin and this single configured HTTPS `.ts.net` origin; no wildcard, suffix-based request matching, LAN listener, or forwarded-header trust is used (the one opt-in exception is pairing, below). Authentication remains mandatory for both origins, and cookies cannot cross between them. Tailnet access rules should also restrict who can reach the service.
 
 **Never use Tailscale Funnel.** Funnel exposes a service to the public internet; public deployment is unsupported. Tomo does not configure Tailscale or infer whether an operator enabled Funnel. Use Serve restricted to the tailnet and check its configuration. The implementation is tested with equivalent proxy Host/Origin requests; a live tailnet smoke test remains an operator check.
+
+### Pairing by Tailscale identity (opt-in)
+
+With `web.tailnetPairing: true`, a device signed in to Tailscale as the owner can get the access token without typing it: the Tomo iOS app, signed in to Tailscale, finds Tomo on the tailnet and pairs in one step.
+
+```json
+{ "web": { "externalOrigin": "https://test-node.test-tailnet.ts.net", "tailnetPairing": true } }
+```
+
+- `GET /api/v1/pair` (no login, the usual API headers) answers `{"service":"tomo","pairing":true|false}`: enough to recognise Tomo, nothing about it. `pairing` is true only with the setting on and the request on the `externalOrigin` Host.
+- `POST /api/v1/pair` (the usual API headers and exact Origin) answers `{"accessToken":"tomo_web_…"}` only when the request came on the `externalOrigin` Host, carries no `Tailscale-Funnel-Request`, and carries exactly one `Tailscale-User-Login` equal (case-insensitively) to the owner's Tailscale login. Otherwise 403 with `tailnet_pairing_off`, `tailnet_pairing_unavailable`, `tailnet_identity_required`, `tailnet_owner_unknown` or `tailnet_identity_refused`, and no token.
+- The owner's login is `web.tailnetOwner` when set, else the user that owns this machine's own node, from `tailscale status --json` (looked up at most every 5 minutes; the CLI on PATH, in Homebrew's or /usr/local/bin, or inside /Applications/Tailscale.app). A tagged machine has no owning user: pairing then needs `web.tailnetOwner`.
+- Who is trusted: only devices of the owner's own Tailscale login. Tailscale Serve deletes any client-sent `Tailscale-User-*` headers and sets them from its own WhoIs of the connection, for devices owned by a user only: a tagged device gets none, a device shared in from another tailnet carries its own user's login, and Funnel traffic is marked `Tailscale-Funnel-Request` instead. All of those are refused, and the token is never given on the loopback origin.
+- The trade-off, and why it is off by default: the listener is loopback-only, so nothing on the network can forge the header, but any other process on this machine can connect to loopback and send it. That includes another OS account or a sandboxed app, which cannot read `web-token` and so could not get web access before. Leave it off on a shared machine.
+- What is given is the existing access token, not a new credential. Each grant is logged by the daemon (without the token). To revoke, rotate as usual: stop Tomo, remove `web-token`, restart. Every device must pair again; one still signed in to Tailscale as the owner just pairs again.
 
 ## Development and validation
 

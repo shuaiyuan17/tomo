@@ -20,6 +20,9 @@ export interface WebSupervisorOptions extends WebDataOptions {
   /** Other files are offered only when they are kept (config saveInboundFiles). */
   fileUploadsEnabled?: boolean;
   externalOrigin?: string;
+  /** web.tailnetPairing / web.tailnetOwner (tailnet-pairing.ts). */
+  tailnetPairing?: boolean;
+  tailnetOwner?: string;
   port: number;
   assetsDir?: string;
   /** SDK-reported MCP connection state of live sessions, per daemon key. */
@@ -355,6 +358,10 @@ export class WebSupervisor implements WebLifecycle {
         if (ready) overdue = false;
         if (value.type === "pong") return;
         if (value.type === "token_created") { this.report("Web access token created or replaced; use the new access link."); return; }
+        if (value.type === "tailnet_paired") {
+          this.report("Web access token given to a device signed in to Tailscale as the owner (web.tailnetPairing). To revoke: stop Tomo, remove web-token, restart.");
+          return;
+        }
         if (value.type === "transcript_unreadable") { const line = describeUnreadable(value); if (line) this.report(line, "warn"); return; }
         if (value.type === "ready" && typeof value.port === "number" && validAccessToken(value.accessToken)) {
           // Too late: the startup deadline already gave up on (and killed) this child.
@@ -512,8 +519,8 @@ export class WebSupervisor implements WebLifecycle {
         settle();
       });
       child.once("exit", onGone);
-      const { sessionsDir, sdkSessionsDir, owner, port, tomoHome, externalOrigin, workspaceDir, cronDbPath, todoLimits, agentName, locale, uploadsEnabled, fileUploadsEnabled } = this.options;
-      send({ type: "init", options: { sessionsDir, sdkSessionsDir, owner, port, tomoHome, externalOrigin, workspaceDir, cronDbPath, todoLimits, agentName, locale, uploadsEnabled, fileUploadsEnabled,
+      const { sessionsDir, sdkSessionsDir, owner, port, tomoHome, externalOrigin, tailnetPairing, tailnetOwner, workspaceDir, cronDbPath, todoLimits, agentName, locale, uploadsEnabled, fileUploadsEnabled } = this.options;
+      send({ type: "init", options: { sessionsDir, sdkSessionsDir, owner, port, tomoHome, externalOrigin, tailnetPairing, tailnetOwner, workspaceDir, cronDbPath, todoLimits, agentName, locale, uploadsEnabled, fileUploadsEnabled,
         assetsDir: this.options.assetsDir ?? fileURLToPath(new URL("../../dist/web-assets/", import.meta.url)),
         ...(this.runtime.rpcDeadlineScale !== undefined ? { rpcDeadlineScale: this.runtime.rpcDeadlineScale } : {}) } });
     });

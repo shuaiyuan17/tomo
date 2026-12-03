@@ -4,7 +4,7 @@ export const webConfigSchema = z.object({
   enabled: z.boolean().default(true),
   port: z.number().int().min(1).max(65535).default(9465),
   ownerIdentity: z.string().trim().min(1).optional(),
-  /** Give the access token to the owner's own devices by their Tailscale identity (Serve). Off by default. */
+  /** Give the access token to the owner's own devices by their Tailscale identity (Serve). On unless false. */
   tailnetPairing: z.boolean().optional(),
   /** The owner's Tailscale login, instead of the login owning this machine's node. */
   tailnetOwner: z.string().trim().min(1).max(320).optional(),

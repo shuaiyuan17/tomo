@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WebData } from "../src/web/data.js";
-import { decodeHeaderValue, ownerLogin, type TailnetPairingOptions } from "../src/web/tailnet-pairing.js";
+import { decodeHeaderValue, ownerLogin, pairingOptions, type TailnetPairingOptions } from "../src/web/tailnet-pairing.js";
 import { parseWebConfig } from "../src/web/config.js";
 import { startWebService, WEB_TEST_TOKEN, type Headers, type WebService } from "./helpers/web-http.js";
 
@@ -46,8 +46,11 @@ it("gives the token to the owner's own device, through Serve, and says so in the
   expect(onPaired).toHaveBeenCalledOnce();
 });
 
-it("is off unless turned on, and says so without the token", async () => {
-  const { onPaired } = await start({ status: async () => macStatus() });
+it("is on unless web.tailnetPairing is false; off, it says so without the token", async () => {
+  expect(pairingOptions({}).enabled).toBe(true);
+  expect(pairingOptions({ tailnetPairing: false }).enabled).toBe(false);
+  expect(pairingOptions({ tailnetOwner: "owner@example.com" })).toEqual({ enabled: true, owner: "owner@example.com" });
+  const { onPaired } = await start({ enabled: false, status: async () => macStatus() });
   expect((await viaServe("GET")).json()).toEqual({ service: "tomo", pairing: false });
   const refused = await viaServe("POST", { "tailscale-user-login": OWNER });
   expect(refused.status).toBe(403);
@@ -141,7 +144,7 @@ it("reads the owner from a Mac's status, and Serve's encoded logins", () => {
   expect(decodeHeaderValue("=?utf-8?q?ok?= trailing")).toBeUndefined();
 });
 
-it("takes web.tailnetPairing and web.tailnetOwner from the config, off by default", () => {
+it("takes web.tailnetPairing and web.tailnetOwner from the config", () => {
   expect(parseWebConfig(undefined).tailnetPairing).toBeUndefined();
   expect(parseWebConfig({ tailnetPairing: true, tailnetOwner: "owner@example.com" })).toMatchObject({ enabled: true, tailnetPairing: true, tailnetOwner: "owner@example.com" });
   expect(parseWebConfig({ tailnetPairing: "yes" }).enabled).toBe(false);

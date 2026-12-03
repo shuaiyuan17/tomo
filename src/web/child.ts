@@ -5,6 +5,7 @@ import { macScreenSource, ScreenLoop } from "./screen.js";
 import { rpcTimeoutMs, WebError, type EventEnvelope, type Rpc } from "./protocol.js";
 import { loadWebToken, writeWebAccessLinks } from "./token-store.js";
 import { setUnreadableReporter } from "./sdk-transcript.js";
+import { pairingOptions } from "./tailnet-pairing.js";
 
 interface Init { type: "init"; options: WebDataOptions & { port: number; assetsDir: string; tomoHome: string; externalOrigin?: string; tailnetPairing?: boolean; tailnetOwner?: string; uploadsEnabled?: boolean; fileUploadsEnabled?: boolean;
   /** Test-only seam: multiplies every RPC deadline (default 1), so a real-process stall test can run the 20 s one as 2 s. */
@@ -58,7 +59,7 @@ process.on("message", (value: Message) => {
     return startWebHttp(value.options.port, {
     accessToken,
     externalOrigin: value.options.externalOrigin,
-    tailnetPairing: { enabled: value.options.tailnetPairing, owner: value.options.tailnetOwner },
+    tailnetPairing: pairingOptions(value.options),
     onPaired: () => send({ type: "tailnet_paired" }),
     data,
     ...(value.options.uploadsEnabled !== false || value.options.fileUploadsEnabled === true ? { uploadsDir: uploadsDir(value.options.tomoHome),

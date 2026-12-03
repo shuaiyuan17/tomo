@@ -3,7 +3,7 @@ import type { IncomingMessage } from "node:http";
 import { WebError } from "./protocol.js";
 
 /**
- * Pairing by Tailscale identity (`web.tailnetPairing`, off by default): a
+ * Pairing by Tailscale identity (`web.tailnetPairing`, on unless set to false): a
  * device signed in to Tailscale as the owner, reaching Tomo through Tailscale
  * Serve, is given the web access token without typing it.
  *
@@ -15,21 +15,28 @@ import { WebError } from "./protocol.js";
  * it names the owner's own Tailscale login: `web.tailnetOwner`, else the user
  * that owns this Mac's node (`tailscale status --json`).
  *
- * The trade-off, why it is opt-in: the listener is loopback-only, so the
- * network cannot forge the header, but another process on this Mac (another
- * OS account, a sandboxed app) can connect to loopback and send it, and so
- * obtain the token it could not read from `web-token`.
+ * The trade-off (documented, accepted by the owner; `false` turns it off):
+ * the listener is loopback-only, so the network cannot forge the header, but
+ * another process on this Mac (another OS account, a sandboxed app) can
+ * connect to loopback and send it, and so obtain the token it could not read
+ * from `web-token`.
  */
 export const PAIR_PATH = "/api/v1/pair";
 
 export interface TailnetPairingOptions {
-  /** `web.tailnetPairing`. */
-  enabled?: boolean;
+  /** `web.tailnetPairing !== false` (see `pairingOptions`). */
+  enabled: boolean;
   /** `web.tailnetOwner`: the owner's Tailscale login, instead of asking Tailscale. */
   owner?: string;
   /** Test seam: this machine's `tailscale status --json`. */
   status?: () => Promise<string>;
   now?: () => number;
+}
+
+/** From the web config: on unless `web.tailnetPairing` is false (and only ever reachable on the
+ * `web.externalOrigin` Host, so without Serve configured there is nothing to pair through). */
+export function pairingOptions(config: { tailnetPairing?: boolean; tailnetOwner?: string }): TailnetPairingOptions {
+  return { enabled: config.tailnetPairing !== false, ...(config.tailnetOwner ? { owner: config.tailnetOwner } : {}) };
 }
 
 const OWNER_TTL_MS = 5 * 60_000;
@@ -49,12 +56,12 @@ export class TailnetPairing {
 
   /** Whether a request on `origin` may pair at all (the discovery answer). */
   offered(origin: string): boolean {
-    return this.options.enabled === true && !!this.externalOrigin && origin === this.externalOrigin;
+    return this.options.enabled && !!this.externalOrigin && origin === this.externalOrigin;
   }
 
   /** Throws unless the request comes through Serve from a device of the owner's. */
   async authorize(req: IncomingMessage, origin: string): Promise<void> {
-    if (this.options.enabled !== true) throw new WebError(403, "tailnet_pairing_off");
+    if (!this.options.enabled) throw new WebError(403, "tailnet_pairing_off");
     if (!this.externalOrigin || origin !== this.externalOrigin) throw new WebError(403, "tailnet_pairing_unavailable");
     if (req.headers["tailscale-funnel-request"] !== undefined) throw new WebError(403, "tailnet_identity_required");
     const values = req.headersDistinct["tailscale-user-login"] ?? [];

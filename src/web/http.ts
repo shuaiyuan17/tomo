@@ -48,7 +48,7 @@ export interface HttpDependencies {
   /** Which uploads `uploadsDir` takes (default: images only). Images follow
    *  saveInboundImages, other files saveInboundFiles. */
   uploadKinds?: { images: boolean; files: boolean };
-  /** Pairing by Tailscale identity (tailnet-pairing.ts); off unless `enabled`. */
+  /** Pairing by Tailscale identity (tailnet-pairing.ts); off when absent. */
   tailnetPairing?: TailnetPairingOptions;
   /** A device was given the access token by its Tailscale identity (for the daemon log). */
   onPaired?: () => void;
@@ -74,7 +74,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
   const uploadKinds = deps.uploadKinds ?? { images: true, files: false };
   const access = new WebAccess(deps.accessToken, deps.now);
   const externalOrigin = webConfigSchema.shape.externalOrigin.parse(deps.externalOrigin);
-  const pairing = new TailnetPairing(deps.tailnetPairing ?? {}, externalOrigin);
+  const pairing = new TailnetPairing(deps.tailnetPairing ?? { enabled: false }, externalOrigin);
   const streams = new Set<ServerResponse>();
   const screenStreams = new Set<ServerResponse>();
   let active = 0;

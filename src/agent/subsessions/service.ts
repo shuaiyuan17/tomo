@@ -39,6 +39,12 @@ export interface TaskTurnOutcome {
   ok: boolean;
   /** The owner stopped it. */
   stopped?: boolean;
+  /**
+   * Set by the service, not the runner: the turn was stopped to take newer
+   * input (task_message's interrupt), not by the owner. No failure and no
+   * pause: its inputs go out again with the new one.
+   */
+  interrupted?: boolean;
   /** Shutdown refused or cut it short: not an outcome at all. */
   shutdown?: boolean;
   /**
@@ -151,6 +157,8 @@ export interface SubsessionServiceDeps {
   removeCronJobs(key: string): void;
   /** Soft-stop the key's live session, then close it; hard close after `timeoutMs`. */
   stopSession(key: string, timeoutMs: number): Promise<void>;
+  /** Soft-stop only the key's running turn (the session stays); false when none runs. */
+  stopTurn?(key: string): Promise<boolean>;
   /**
    * Registry: could it be read? An unreadable registry answers from an empty
    * or stale state, so nothing it says about task sessions is acted on.
@@ -246,6 +254,10 @@ export const REPORT_RETRY_MAX = 5;
 export const SETTLE_RETRY_MS = 60_000;
 /** Turns held while the session registry cannot be read: how soon it is looked at again. */
 export const REGISTRY_RECHECK_MS = 60_000;
+/** How long past its window's reset a usage pause is let go (armQuotaResume). */
+const QUOTA_RESUME_SLACK_MS = 60_000;
+/** The longest delay setTimeout takes. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
 /** Default of `subsessions.quotaPauseAtPct`: at this share of the fuller quota window, a task's own turns pause for the owner. */
 export const QUOTA_PAUSE_PERCENT = 85;
 /** How much of each unanswered message a failure notice quotes. */
@@ -400,6 +412,10 @@ export class SubsessionService {
   private readonly inflightThrough = new Map<string, number>();
   /** Which turn is in flight, per task: a serial, so two turns that carry the same seq still differ. */
   private readonly inflightTurn = new Map<string, number>();
+  /** The serial of each task's turn in flight that an interrupt may stop (not a compact). */
+  private readonly interruptible = new Map<string, number>();
+  /** The serial of each task's turn stopped by an interrupt (see TaskTurnOutcome.interrupted). */
+  private readonly interrupted = new Map<string, number>();
   /** Tasks whose turn in flight is a retry (PlannedTurn.retry). */
   private readonly inflightRetry = new Set<string>();
   /** Tasks whose last turn did not complete (its start or "continue" runs again, with no input to mark it). */
@@ -435,6 +451,8 @@ export class SubsessionService {
   private readonly unsavedSeen = new Map<string, number>();
   /** Tasks whose last result could not be written: no turn until the retry timer. */
   private readonly settleTimers = new Map<string, NodeJS.Timeout>();
+  /** Per task paused for usage: the timer that lets it go on once that window resets (see armQuotaResume). */
+  private readonly quotaResumeTimers = new Map<string, NodeJS.Timeout>();
   /**
    * Messages the task sent in the turn in flight that could not be delivered,
    * by their text: the turn's result keeps the inputs it carried (a
@@ -760,8 +778,11 @@ export class SubsessionService {
   }
 
   /** The owning session passes something on. */
-  relay(id: string, text: string, ownerMessages: readonly OwnerTurnMessage[] = []): TransitionOutcome & { held?: "answer" | "paused"; released?: MainRelease } {
+  relay(id: string, text: string, ownerMessages: readonly OwnerTurnMessage[] = [], opts: { interrupt?: boolean } = {}): TransitionOutcome & { held?: "answer" | "paused"; released?: MainRelease; interrupted?: boolean } {
     if (!this.available()) return { ok: false, from: null };
+    // The turn to interrupt is the one running before this input lands: the
+    // delivery can start a new turn (carrying it), which must not be stopped.
+    const inFlight = opts.interrupt ? this.interruptible.get(id) : undefined;
     if (ownerMessages.length === 0) {
       // A pause the harness made at one of its limits (usage, time on its
       // own, no progress, failing turns) is there so the owner knows, not to
@@ -791,7 +812,33 @@ export class SubsessionService {
     // a question the task sent the owner directly was not put by it. A note
     // with none of the owner's words is the session's own (autonomous) work:
     // it queues a task waiting on something external, never past the cap.
-    return this.deliverInput(id, ownerMessages.length > 0 ? "relay" : "note", (r) => formatRelayEvent(text, r.askViaMain && !r.askViaMain.direct ? r.askViaMain.text : undefined, ownerMessages), origin);
+    const outcome = this.deliverInput(id, ownerMessages.length > 0 ? "relay" : "note", (r) => formatRelayEvent(text, r.askViaMain && !r.askViaMain.direct ? r.askViaMain.text : undefined, ownerMessages), origin);
+    if (!outcome.ok || !opts.interrupt) return outcome;
+    return { ...outcome, interrupted: inFlight !== undefined && this.interruptTurn(id, inFlight) };
+  }
+
+  /**
+   * Stop the task's turn in flight so the input just delivered goes in the
+   * next one (task_message's interrupt). The session and what the turn did
+   * stay; drive() reads the stopped turn as interrupted (no failure, no
+   * pause) and runs the next turn with its inputs and the new one. False
+   * when no turn of it runs (the input waits for its turn as usual).
+   */
+  private interruptTurn(id: string, serial: number): boolean {
+    // That turn ended while the input was delivered: nothing to stop.
+    if (this.interruptible.get(id) !== serial) return false;
+    const record = this.safeGet(id);
+    const backend = record ? this.backendFor(record) : undefined;
+    if (!record || !backend?.interruptTurn) return false;
+    this.interrupted.set(id, serial);
+    backend.interruptTurn(record).then((stopped) => {
+      if (!stopped && this.interrupted.get(id) === serial) this.interrupted.delete(id);
+    }, (err) => {
+      if (this.interrupted.get(id) === serial) this.interrupted.delete(id);
+      log.warn({ err, id }, "Could not interrupt a sub-session's turn; the message waits for the next one");
+    });
+    log.info({ id }, "Interrupting a sub-session's turn for a message from the main session");
+    return true;
   }
 
   /**
@@ -1766,6 +1813,18 @@ export class SubsessionService {
     }
   }
 
+  /**
+   * The owner stopped the task's running turn (web Stop): that stop is
+   * theirs, never read as an interrupt that raced it, so it pauses the task.
+   */
+  onOwnerStoppedTurn(key: string): void {
+    const record = this.safeByKey(key);
+    if (!record) return;
+    this.interrupted.delete(record.id);
+    // Nor can an interrupt that comes after it take that turn over.
+    this.interruptible.delete(record.id);
+  }
+
   /** The task itself asked for the daemon restart: remembered before the restart starts. */
   onRestartClaimed(key: string): void {
     const record = this.safeByKey(key);
@@ -1871,6 +1930,8 @@ export class SubsessionService {
         if (task.status !== "queued" && !TERMINAL_STATUSES.has(task.status) && this.plan(task)) this.kick(task.id);
       }
     }, "resume owed turns");
+    // Usage pauses made before the restart still go on at their window's reset.
+    this.safely(() => { for (const task of this.store.list()) this.armQuotaResume(task); }, "arm usage-reset resumes");
     this.sweepTimer = setInterval(() => this.safely(() => this.sweep(), "sweep"), SWEEP_INTERVAL_MS);
     this.sweepTimer.unref?.();
     this.externalWaitTimer = setInterval(() => {
@@ -1921,6 +1982,8 @@ export class SubsessionService {
     this.unpersistedReports.clear();
     for (const timer of this.settleTimers.values()) clearTimeout(timer);
     this.settleTimers.clear();
+    for (const timer of this.quotaResumeTimers.values()) clearTimeout(timer);
+    this.quotaResumeTimers.clear();
     if (this.cronRecheckTimer) clearTimeout(this.cronRecheckTimer);
     this.cronRecheckTimer = undefined;
     if (this.registryRecheckTimer) clearTimeout(this.registryRecheckTimer);
@@ -2597,6 +2660,7 @@ export class SubsessionService {
       if (turn.retry) this.inflightRetry.add(id);
       const serial = ++this.turnSerial;
       this.inflightTurn.set(id, serial);
+      if (turn.kind !== "compact") this.interruptible.set(id, serial);
       let outcome: TaskTurnOutcome;
       try {
         outcome = await this.backendFor(record).runTurn(record, {
@@ -2609,6 +2673,8 @@ export class SubsessionService {
           ownerApproved: turn.fromOwner,
           ...(turn.approvalSeq !== undefined ? { approvalSeq: turn.approvalSeq } : {}),
         });
+        // Stopped by an interrupt, not by the owner: it ends for the input that interrupted it.
+        if (outcome.stopped && this.interrupted.get(id) === serial) outcome = { ...outcome, stopped: false, interrupted: true };
         if (turn.kind !== "compact") {
           if (outcome.ok) this.lastTurnFailed.delete(id);
           else this.lastTurnFailed.add(id);
@@ -2621,6 +2687,8 @@ export class SubsessionService {
         this.panelRepeatsUsed.delete(id);
         this.notesUsed.delete(id);
         this.inflightTurn.delete(id);
+        if (this.interruptible.get(id) === serial) this.interruptible.delete(id);
+        if (this.interrupted.get(id) === serial) this.interrupted.delete(id);
         // Refused turns count only in a row: a turn with no refusal ends the
         // streak. Not a compact turn: it is not the task choosing to go on,
         // and with the context over its limit one runs before every turn.
@@ -2870,6 +2938,10 @@ export class SubsessionService {
           r.failStreak = 0;
           r.lastFailure = undefined;
           r.pendingInput = r.pendingInput.filter((i) => i.seq > turn.throughSeq);
+        } else if (outcome.interrupted) {
+          // Stopped for newer input: no failure. What it carried goes out
+          // again with that input, marked as possibly seen.
+          r.seenThrough = Math.max(r.seenThrough, turn.throughSeq);
         } else {
           r.failStreak += 1;
           if (!outcome.ok && !outcome.stopped) {
@@ -3065,6 +3137,7 @@ export class SubsessionService {
     });
     if (outcome.ok) {
       this.continueOwed.delete(record.id);
+      this.armQuotaResume(outcome.record);
       this.tellScope(outcome.record, notice, {
         kind: why.kind, reason,
         ...(why.failure ? { failure: outcome.record.lastFailure ?? {} } : {}),
@@ -3072,6 +3145,63 @@ export class SubsessionService {
     }
     this.schedule();
     return outcome.ok;
+  }
+
+  /**
+   * A task paused for usage (`pausedBy.kind` "quota") with its window's reset
+   * time known goes on by itself once that window resets: a timer releases
+   * the pause (→ queued, through the scheduler like any release), and the
+   * gate looks at the usage again before its turn. Armed at the pause and,
+   * for pauses made before a restart, at start(). A task no longer in that
+   * same pause when the timer fires (lifted, cancelled, paused anew) is left
+   * alone. Without a reset time it waits for a word, as before.
+   */
+  private armQuotaResume(record: SubsessionRecord): void {
+    const resetsAt = record.pausedBy?.kind === "quota" ? record.pausedBy.resetsAt : undefined;
+    if (!this.open || resetsAt === undefined || record.status !== "waiting" || record.waitingOn !== "owner") return;
+    const id = record.id;
+    this.clearQuotaResume(id);
+    // A little past the reset, so the provider's window has rolled over; capped at what setTimeout takes (re-armed then).
+    const delay = Math.min(Math.max(0, resetsAt - this.now()) + QUOTA_RESUME_SLACK_MS, MAX_TIMER_MS);
+    const timer = setTimeout(() => {
+      this.quotaResumeTimers.delete(id);
+      this.safely(() => this.resumeAfterQuotaReset(id, resetsAt), "resume after a usage reset");
+    }, delay);
+    timer.unref?.();
+    this.quotaResumeTimers.set(id, timer);
+  }
+
+  private clearQuotaResume(id: string): void {
+    const timer = this.quotaResumeTimers.get(id);
+    if (!timer) return;
+    clearTimeout(timer);
+    this.quotaResumeTimers.delete(id);
+  }
+
+  private resumeAfterQuotaReset(id: string, resetsAt: number): void {
+    if (!this.open || this.deps.isStopping()) return;
+    const record = this.store.get(id);
+    const samePause = (r: SubsessionRecord) => r.status === "waiting" && r.waitingOn === "owner" && r.pausedBy?.kind === "quota" && r.pausedBy.resetsAt === resetsAt;
+    if (!record || !samePause(record)) return;
+    if (this.now() < resetsAt) {
+      this.armQuotaResume(record);
+      return;
+    }
+    const outcome = this.transition(id, "release", {
+      reason: "its usage window reset",
+      expectFrom: ["waiting"],
+      guard: (r) => (samePause(r) ? inputQueueFull(r) : NOT_RELEASABLE),
+      patch: (r) => {
+        appendInput(r, formatTomoEvent("subsession-continue", "The usage window that paused you has reset. Continue with the task."), HARNESS);
+        (r.updates ??= []).push({ at: this.now(), text: ownerT("subsessions")("resumedAfterQuotaReset"), kind: "release" });
+      },
+    });
+    if (!outcome.ok) {
+      if (outcome.refused !== NOT_RELEASABLE) log.warn({ id, refused: outcome.refused }, "Could not resume a sub-session after its usage window reset; it waits for a word");
+      return;
+    }
+    log.info({ id }, "A sub-session's usage window reset; it goes on");
+    this.schedule();
   }
 
   // ---------------------------------------------------------------------
@@ -3187,6 +3317,8 @@ export class SubsessionService {
       patch: (r) => { ask = r.askViaMain; userPatch?.(r); },
     });
     const after = (): void => {
+      // Out of its usage pause: the timer that would have let it go on goes too.
+      if (outcome.ok && outcome.record.pausedBy?.kind !== "quota") this.clearQuotaResume(id);
       // Ended by anything but the relay that answers it, or replaced by a new
       // question: it no longer stands. A question sent to the owner directly
       // has nothing at the main session to take back.
@@ -3364,7 +3496,7 @@ export class SubsessionService {
 
   private wakeForReport(record: SubsessionRecord): void {
     this.outward(() => this.deps.wakeScope(record.parentKey, formatTomoEvent("subsession-report",
-      "A sub-session finished; its report is in a note above. Tell the owner the result in a few lines, in your own words, and read the full report with task_status if they will want details. Decide what, if anything, belongs in memory.",
+      "A sub-session finished; its report is in a note above. First check the report and what it produced against what you asked for (task_status shows its brief and full report): if it falls short, send it back with task_message saying what is missing, and tell the owner only once it is done. Otherwise tell the owner the result in a few lines, in your own words. Decide what, if anything, belongs in memory.",
       { name: "check" }), record.id));
   }
 
@@ -3482,7 +3614,11 @@ export class SubsessionService {
       log.info({ id: record.id, window: reading.window, percent: reading.percent, threshold }, "Quota window nearly used; pausing a sub-session for the owner");
       const windowName = reading.window === "weekly" ? "weekly (all models)" : "5-hour";
       const vars = { id: record.id, title: record.title, percent };
-      const notice = reading.window === "weekly" ? ownerT("subsessions")("quotaHighWeekly", vars) : ownerT("subsessions")("quotaHigh", vars);
+      // With the reset time known it goes on by itself then (armQuotaResume).
+      const t = ownerT("subsessions");
+      const notice = reading.resetsAt !== undefined
+        ? (reading.window === "weekly" ? t("quotaHighWeeklyResumes", vars) : t("quotaHighResumes", vars))
+        : (reading.window === "weekly" ? t("quotaHighWeekly", vars) : t("quotaHigh", vars));
       // Kept with the pause: a go-ahead is good until this window resets.
       return this.pause(record, { kind: "quota", ...(reading.resetsAt !== undefined ? { resetsAt: reading.resetsAt } : {}), reason: `the ${windowName} quota window is at ${percent}% (pauses at ${threshold}%, subsessions.quotaPauseAtPct)` },
         notice, newOwnerInputPending) ? "paused" : "again";

@@ -38,6 +38,12 @@ export interface TaskBackend {
   runTurn(record: BackendRecord, turn: BackendTurn): Promise<TaskTurnOutcome>;
   /** Stop the task's turn in flight, if any, and close its session; hard stop after `timeoutMs`. */
   stop(record: BackendRecord, timeoutMs: number): Promise<void>;
+  /**
+   * Stop only the turn in flight (task_message's interrupt): the session and
+   * what the turn already did stay, and the turn ends `stopped`. False when
+   * no turn runs.
+   */
+  interruptTurn?(record: BackendRecord): Promise<boolean>;
   /** Close the session (idle), so the next turn is built afresh (a model change). */
   close?(record: BackendRecord): void;
   hasTurnInFlight?(record: BackendRecord): boolean;
@@ -63,6 +69,7 @@ export interface TaskBackend {
 export interface LocalBackendDeps {
   runTaskTurn(key: string, prompt: string, opts: { bare: boolean }): Promise<TaskTurnOutcome>;
   stopSession(key: string, timeoutMs: number): Promise<void>;
+  stopTurn?(key: string): Promise<boolean>;
   closeSession?(key: string): void;
   hasTurnInFlight?(key: string): boolean;
   hasBackgroundWork?(key: string): boolean;
@@ -84,6 +91,10 @@ export class LocalBackend implements TaskBackend {
 
   stop(record: BackendRecord, timeoutMs: number): Promise<void> {
     return this.deps.stopSession(record.sessionKey, timeoutMs);
+  }
+
+  interruptTurn(record: BackendRecord): Promise<boolean> {
+    return this.deps.stopTurn?.(record.sessionKey) ?? Promise.resolve(false);
   }
 
   close(record: BackendRecord): void {

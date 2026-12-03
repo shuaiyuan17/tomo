@@ -674,6 +674,7 @@ export class Agent {
       cronJobCount: (key) => cron.count(key),
       removeCronJobs: (key) => cron.removeAll(key),
       stopSession: (key, timeoutMs) => this.stopTaskSession(key, timeoutMs),
+      stopTurn: (key) => this.liveSessionManager.stopTurn(key),
       hasTurnInFlight: (key) => this.liveSessionManager.hasTurnInFlight(key),
       hasBackgroundWork: (key) => this.hasBackgroundWork(key),
       closeSession: (key) => this.liveSessionManager.closeLiveSession(key),
@@ -3461,6 +3462,7 @@ export class Agent {
 
   /** Stop the session's running turn at the owner's request (web Stop). False when nothing runs. */
   stopTurn(sessionKey: string): Promise<boolean> {
+    if (isTaskSessionKey(sessionKey)) this.subsessions?.onOwnerStoppedTurn(sessionKey);
     return this.liveSessionManager.stopTurn(sessionKey);
   }
 

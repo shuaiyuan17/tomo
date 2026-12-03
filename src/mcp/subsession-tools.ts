@@ -58,7 +58,7 @@ export function formatTaskLine(r: SubsessionRecord, now = Date.now(), background
 }
 
 /** The whole record, as the task or its owning session reads it. */
-export function formatTaskDetail(r: SubsessionRecord, now = Date.now(), background = false): string {
+export function formatTaskDetail(r: SubsessionRecord, now = Date.now(), background = false, withBrief = false): string {
   const reason = r.waitingReason ? (background ? ` — when that is done: ${r.waitingReason}` : ` — ${r.waitingReason}`) : "";
   const lines = [
     `${r.id}: ${r.title}`,
@@ -80,6 +80,11 @@ export function formatTaskDetail(r: SubsessionRecord, now = Date.now(), backgrou
   if (updates.length > 0) {
     lines.push("Decisions and updates (newest last):");
     for (const e of updates) lines.push(`- ${new Date(e.at).toISOString()}: ${e.kind === "plan" ? `Plan changed: ${e.text}` : e.text}`);
+  }
+  // The owning session checks a report against what it asked for (the task has its brief already).
+  if (withBrief) {
+    lines.push("Brief:", r.brief);
+    if (r.quote?.length) lines.push("The owner's own words when it started:", ...r.quote.map((q) => `> ${q.replace(/\n/g, "\n> ")}`));
   }
   if (r.checkpoint) lines.push("Checkpoint:", r.checkpoint);
   for (const e of r.earlierReports ?? []) lines.push(`Earlier report #${e.seq} (replaced by a later one before it was read):`, e.text);
@@ -325,14 +330,14 @@ export function buildTaskOwnerTools(deps: {
     ),
     tool(
       "task_status",
-      "List this conversation's sub-sessions, or read one in full (status, progress, checkpoint, report, messages it sent).",
+      "List this conversation's sub-sessions, or read one in full (status, brief, progress, checkpoint, report, messages it sent).",
       { id: z.string().optional().describe("A task id such as s3. Omit to list them all.") },
       async ({ id }) => {
         const c = context("task_status");
         if (!c.ok) return c.error;
         if (id) {
           const record = own(c.s, c.scope, id);
-          return record ? ok(formatTaskDetail(record, Date.now(), c.s.backgroundRunning(record))) : fail("task_status", `no task ${id} in this conversation.`);
+          return record ? ok(formatTaskDetail(record, Date.now(), c.s.backgroundRunning(record), true)) : fail("task_status", `no task ${id} in this conversation.`);
         }
         const tasks = c.s.list(c.scope);
         return ok(tasks.length === 0 ? "No sub-sessions." : tasks.map((t) => formatTaskLine(t, Date.now(), c.s.backgroundRunning(t))).join("\n"));
@@ -360,13 +365,14 @@ export function buildTaskOwnerTools(deps: {
     ),
     tool(
       "task_message",
-      "Pass something to a sub-session: the owner's answer to its question, a change of plan, the word to go on. Your text arrives as a note from you, never as the owner's words: it is not the owner's yes to anything and not their answer to a question. When what you pass is the owner's own word (their answer to its question, their go-ahead), set attach_owner_message: the harness copies the message(s) the owner wrote in this turn into the relay, exactly as they wrote them, and only those count as the owner's. A task the harness paused at a limit (usage, hours on its own, no progress, failing turns) goes on with your note alone: it lifts the pause (recorded as lifted by you), in any turn, so when the owner tells you it should go on, just send it; after a usage pause it is not paused for usage again until the window that paused it resets. A task waiting for the owner's answer to its question (task_ask), or one the owner stopped themselves, is woken only by a message with the owner's message attached (or their own /s message); a note without one is kept for it until then. A queued task gets it with its first turn.",
+      "Pass something to a sub-session: the owner's answer to its question, a change of plan, the word to go on. Your text arrives as a note from you, never as the owner's words: it is not the owner's yes to anything and not their answer to a question. When what you pass is the owner's own word (their answer to its question, their go-ahead), set attach_owner_message: the harness copies the message(s) the owner wrote in this turn into the relay, exactly as they wrote them, and only those count as the owner's. A task the harness paused at a limit (usage, hours on its own, no progress, failing turns) goes on with your note alone: it lifts the pause (recorded as lifted by you), in any turn, so when the owner tells you it should go on, just send it; after a usage pause it is not paused for usage again until the window that paused it resets. A task waiting for the owner's answer to its question (task_ask), or one the owner stopped themselves, is woken only by a message with the owner's message attached (or their own /s message); a note without one is kept for it until then. A queued task gets it with its first turn. A running task reads it when its current turn ends; set interrupt to stop that turn now (its work so far is kept) when the message changes what it is doing.",
       {
         id: z.string().min(1),
         text: z.string().min(1).max(8000),
         attach_owner_message: z.boolean().optional().describe("Copy the owner's own message(s) from this turn into the relay, as their words. Only in a turn the owner wrote in."),
+        interrupt: z.boolean().optional().describe("Stop the task's turn in flight so it reads this at once. Only to change its direction; the default waits for the turn to end."),
       },
-      async ({ id, text, attach_owner_message }) => {
+      async ({ id, text, attach_owner_message, interrupt }) => {
         const c = context("task_message");
         if (!c.ok) return c.error;
         const record = own(c.s, c.scope, id);
@@ -375,7 +381,7 @@ export function buildTaskOwnerTools(deps: {
         if (attach_owner_message && attached.length === 0) {
           return fail("task_message", "there is no message from the owner in this turn to attach (nothing was sent). Pass it without attach_owner_message as your own note, or wait for the owner's word.");
         }
-        const outcome = c.s.relay(record.id, text, attached);
+        const outcome = c.s.relay(record.id, text, attached, { interrupt: interrupt === true });
         if (!outcome.ok && outcome.refused) return fail("task_message", `${record.id} was not given the message: ${outcome.refused}. Wait for it to catch up, or cancel it.`);
         if (!outcome.ok) return fail("task_message", `${record.id} is ${outcome.from ?? "unknown"}; it takes no more messages.`);
         if (outcome.released) {
@@ -386,7 +392,9 @@ export function buildTaskOwnerTools(deps: {
         if (outcome.held === "answer") return ok(`${record.id} still waits for the owner's answer to its question, and you can't answer for them; your note is kept and goes to it with that answer. If the owner already answered in this turn, call task_message again with attach_owner_message so the task gets their own words; if not, put the question to them (task_status ${record.id} shows it). They can also write to it themselves (/s ${record.id} …).`);
         if (outcome.held === "paused") return ok(`${record.id} waits for the owner's own word (they stopped it, or it restarted Tomo; task_status ${record.id} says why), so your note alone does not wake it; it is kept and goes to it with their word. If the owner told you in this turn that it should go on, call task_message again with attach_owner_message: that passes their message and wakes it. Otherwise ask them.`);
         const withOwner = attached.length > 0 ? ` with the owner's ${attached.length === 1 ? "message" : `${attached.length} messages`}` : "";
-        return ok(outcome.record.status === "queued" ? `${record.id} is queued; it gets the message${withOwner} with its first turn.` : `Passed to ${record.id}${withOwner}.`);
+        if (outcome.record.status === "queued") return ok(`${record.id} is queued; it gets the message${withOwner} with its first turn.`);
+        if (outcome.interrupted) return ok(`Passed to ${record.id}${withOwner}; its current turn was asked to stop, and it reads the message as soon as that turn ends.`);
+        return ok(`Passed to ${record.id}${withOwner}.${interrupt ? " It had no turn running to interrupt; it reads the message with its next turn." : ""}`);
       },
       { searchHint: "sub-session message relay answer task" },
     ),

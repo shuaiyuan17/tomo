@@ -3508,3 +3508,306 @@ describe("progress, plan and updates", () => {
     expect(loaded.transitions.map((x) => x.event)).toEqual(events);
   });
 });
+
+describe("SubsessionService: interrupting a task's turn (task_message interrupt)", () => {
+  /** A turn that waits until stopTurn stops it, then ends stopped (as the SDK interrupt does). */
+  function stoppable(h: Harness): { started: Promise<void> } {
+    let started!: () => void;
+    const startedP = new Promise<void>((r) => { started = r; });
+    let stop!: () => void;
+    const stoppedP = new Promise<void>((r) => { stop = r; });
+    h.onStopTurn = () => { stop(); return true; };
+    let n = 0;
+    h.onTurn = async (turn, hh) => {
+      n += 1;
+      if (n === 1) {
+        hh.service.noteToolUse(turn.key);
+        started();
+        await stoppedP;
+        return { ok: false, stopped: true };
+      }
+      hh.service.noteToolUse(turn.key);
+      hh.service.finish(turn.key, "done its new way");
+      return { ok: true };
+    };
+    return { started: startedP };
+  }
+
+  it("stops the turn in flight; the next turn carries the message with what the stopped one held, with no pause or failure", async () => {
+    const h = harness();
+    const { started } = stoppable(h);
+    h.service.start();
+    const t = spawn(h);
+    await started;
+    expect(h.store.get(t.id)?.status).toBe("active");
+    const out = h.service.relay(t.id, "change course: use the other API", [], { interrupt: true });
+    expect(out).toMatchObject({ ok: true, interrupted: true });
+    expect(h.turnStops).toEqual([t.sessionKey]);
+    await flush();
+    expect(h.turns).toHaveLength(2);
+    // The message, and what the stopped turn was carrying (its start), go out again.
+    expect(h.turns[1].prompt).toContain("| change course: use the other API");
+    expect(h.turns[1].prompt).toContain("Do the thing.");
+    const record = h.store.get(t.id)!;
+    expect(record).toMatchObject({ status: "finished", report: "done its new way", failStreak: 0 });
+    expect(record.pausedBy).toBeUndefined();
+    expect(record.lastFailure).toBeUndefined();
+    expect(record.transitions.map((x) => x.event)).not.toContain("stuck");
+    // Only stopped, never closed: the owner was not told anything went wrong.
+    expect(h.stopped).toEqual([]);
+    expect(h.notices).toEqual([]);
+  });
+
+  it("the default waits for the turn to end: no stop", async () => {
+    const h = harness();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let n = 0;
+    h.onTurn = async (turn, hh) => {
+      n += 1;
+      hh.service.noteToolUse(turn.key);
+      if (n === 1) await gate; else hh.service.finish(turn.key, "ok");
+      return { ok: true };
+    };
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    const out = h.service.relay(t.id, "also do this");
+    expect(out.ok).toBe(true);
+    expect(out.interrupted).toBeUndefined();
+    release();
+    await flush();
+    expect(h.turnStops).toEqual([]);
+    expect(h.turns[1].prompt).toContain("| also do this");
+    expect(h.store.get(t.id)?.status).toBe("finished");
+  });
+
+  it("with no turn running there is nothing to stop: the message just waits for its turn", async () => {
+    const h = harness({}, working());
+    h.service.start();
+    const t = spawn(h);
+    h.cron.set(t.sessionKey, 1); // its check-back: it waits on something external after its turn
+    await flush();
+    expect(h.store.get(t.id)).toMatchObject({ status: "waiting", waitingOn: "external" });
+    h.onTurn = working((turn, hh) => hh.service.finish(turn.key, "ok"));
+    const out = h.service.relay(t.id, "check the logs too", [], { interrupt: true });
+    expect(out).toMatchObject({ ok: true, interrupted: false });
+    expect(h.turnStops).toEqual([]);
+    await flush();
+    expect(h.turns.at(-1)?.prompt).toContain("| check the logs too");
+    expect(h.store.get(t.id)?.status).toBe("finished");
+  });
+
+  it("a stop that finds the turn already over changes nothing: that turn's result stands", async () => {
+    const h = harness();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let n = 0;
+    h.onStopTurn = () => false;
+    h.onTurn = async (turn, hh) => {
+      n += 1;
+      hh.service.noteToolUse(turn.key);
+      if (n === 1) await gate; else hh.service.finish(turn.key, "ok");
+      return { ok: true };
+    };
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    expect(h.service.relay(t.id, "one more", [], { interrupt: true })).toMatchObject({ ok: true, interrupted: true });
+    await flush();
+    release();
+    await flush();
+    expect(h.turnStops).toEqual([t.sessionKey]);
+    // The first turn completed as usual (its start delivered); the message got the next one.
+    expect(h.store.get(t.id)).toMatchObject({ status: "finished", startDelivered: true, failStreak: 0 });
+    expect(h.turns[1].prompt).toContain("| one more");
+    expect(h.turns[1].prompt).not.toContain("subsession-redelivery");
+  });
+
+  it("the owner's own Stop on that turn wins over an interrupt, whichever came first", async () => {
+    for (const ownerFirst of [false, true]) {
+      rmSync(path, { force: true });
+      const h = harness();
+      let stop!: () => void;
+      const stoppedP = new Promise<void>((r) => { stop = r; });
+      h.onStopTurn = () => true;
+      h.onTurn = async (turn, hh) => { hh.service.noteToolUse(turn.key); await stoppedP; return { ok: false, stopped: true }; };
+      h.service.start();
+      const t = spawn(h);
+      await flush();
+      if (ownerFirst) h.service.onOwnerStoppedTurn(t.sessionKey);
+      const out = h.service.relay(t.id, "go another way", [], { interrupt: true });
+      expect(out.interrupted).toBe(!ownerFirst);
+      if (!ownerFirst) h.service.onOwnerStoppedTurn(t.sessionKey);
+      stop();
+      await flush();
+      expect(h.store.get(t.id)).toMatchObject({ status: "waiting", waitingOn: "owner", pausedBy: { kind: "stopped_by_owner" } });
+      h.service.stop();
+    }
+  });
+
+  it("an owner's stop during the same turn is still the owner's stop: it pauses", async () => {
+    const h = harness();
+    let stop!: () => void;
+    const stoppedP = new Promise<void>((r) => { stop = r; });
+    h.onStopTurn = () => false; // the interrupt found nothing (the owner's stop got there first)
+    h.onTurn = async (turn, hh) => { hh.service.noteToolUse(turn.key); await stoppedP; return { ok: false, stopped: true }; };
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    h.service.relay(t.id, "go another way", [], { interrupt: true });
+    await flush();
+    stop();
+    await flush();
+    expect(h.store.get(t.id)).toMatchObject({ status: "waiting", waitingOn: "owner", pausedBy: { kind: "stopped_by_owner" } });
+  });
+});
+
+describe("SubsessionService: a usage pause goes on by itself at its window's reset", () => {
+  function clocked(h: Harness, start = Date.now()): { set: (t: number) => void; now: () => number } {
+    let clock = start;
+    (h.service as unknown as { deps: { now: () => number } }).deps.now = () => clock;
+    return { set: (t) => { clock = t; }, now: () => clock };
+  }
+
+  it("releases the pause a minute after the reset; the gate reads usage again before the turn", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const h = harness({}, working((turn, hh) => hh.service.finish(turn.key, "ok")));
+      const clock = clocked(h);
+      const resetsAt = clock.now() + 3_600_000;
+      h.quota = { window: "five_hour", percent: 90, resetsAt };
+      h.service.start();
+      const t = spawn(h);
+      await flush();
+      expect(h.turns).toHaveLength(0);
+      expect(h.store.get(t.id)).toMatchObject({ status: "waiting", waitingOn: "owner", pausedBy: { kind: "quota", resetsAt } });
+      // The owner is told it goes on by itself.
+      expect(h.notices).toHaveLength(1);
+      expect(h.notices[0].text).toContain("goes on by itself");
+      // Not before the reset.
+      vi.advanceTimersByTime(3_600_000);
+      await flush();
+      expect(h.store.get(t.id)?.status).toBe("waiting");
+      clock.set(resetsAt + 60_000);
+      h.quota = { window: "five_hour", percent: 5, resetsAt: resetsAt + 5 * 3_600_000 };
+      vi.advanceTimersByTime(60_000);
+      await flush();
+      const record = h.store.get(t.id)!;
+      expect(record.status).toBe("finished");
+      expect(h.turns).toHaveLength(1);
+      expect(h.turns[0].prompt).toContain("The usage window that paused you has reset");
+      expect(record.transitions.find((x) => x.event === "release")).toMatchObject({ from: "waiting", to: "queued", reason: expect.stringContaining("its usage window reset") });
+      expect(record.updates?.map((u) => [u.text, u.kind])).toEqual([["The usage window that paused it reset; it goes on.", "release"]]);
+      // No go-ahead: the gate was not told to look away.
+      expect(record.quotaPass).toBeUndefined();
+      h.service.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a window still full after its reset pauses the task again (one more notice)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const h = harness({}, working());
+      const clock = clocked(h);
+      const resetsAt = clock.now() + 60_000;
+      h.quota = { window: "five_hour", percent: 90, resetsAt };
+      h.service.start();
+      const t = spawn(h);
+      await flush();
+      clock.set(resetsAt + 60_000);
+      const next = resetsAt + 5 * 3_600_000;
+      h.quota = { window: "five_hour", percent: 95, resetsAt: next };
+      vi.advanceTimersByTime(120_000);
+      await flush();
+      expect(h.turns).toHaveLength(0);
+      expect(h.store.get(t.id)).toMatchObject({ status: "waiting", pausedBy: { kind: "quota", resetsAt: next } });
+      expect(h.notices).toHaveLength(2);
+      h.service.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("with no reset time known it waits for a word, as before", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const h = harness({}, working());
+      clocked(h);
+      h.quota = 90;
+      h.service.start();
+      const t = spawn(h);
+      await flush();
+      expect(h.notices[0].text).not.toContain("goes on by itself");
+      vi.advanceTimersByTime(7 * 24 * 3_600_000);
+      await flush();
+      expect(h.store.get(t.id)).toMatchObject({ status: "waiting", waitingOn: "owner", pausedBy: { kind: "quota" } });
+      expect(h.turns).toHaveLength(0);
+      h.service.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("leaves alone a task the main session released, or one cancelled, before the reset", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const h = harness({}, working((turn, hh) => hh.service.finish(turn.key, "ok")));
+      const clock = clocked(h);
+      const resetsAt = clock.now() + 3_600_000;
+      h.quota = { window: "five_hour", percent: 90, resetsAt };
+      h.service.start();
+      const a = spawn(h, "released");
+      const b = spawn(h, "cancelled");
+      await flush();
+      expect(h.store.get(a.id)?.pausedBy).toMatchObject({ kind: "quota" });
+      expect(h.store.get(b.id)?.pausedBy).toMatchObject({ kind: "quota" });
+      expect(h.service.relay(a.id, "go on")).toMatchObject({ ok: true, released: { kind: "quota" } });
+      await h.service.cancel(b.id, "no longer needed");
+      await flush();
+      expect(h.store.get(a.id)?.status).toBe("finished");
+      const before = [h.store.get(a.id)!.transitions.length, h.store.get(b.id)!.transitions.length];
+      clock.set(resetsAt + 60_000);
+      vi.advanceTimersByTime(3_660_000);
+      await flush();
+      expect([h.store.get(a.id)!.transitions.length, h.store.get(b.id)!.transitions.length]).toEqual(before);
+      expect(h.store.get(b.id)?.status).toBe("cancelled");
+      expect(h.turns).toHaveLength(1);
+      h.service.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a pause made before a restart still goes on at its reset", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const h = harness({}, working());
+      const clock = clocked(h);
+      const resetsAt = clock.now() + 3_600_000;
+      h.quota = { window: "five_hour", percent: 90, resetsAt };
+      h.service.start();
+      const t = spawn(h);
+      await flush();
+      expect(h.store.get(t.id)?.pausedBy).toMatchObject({ kind: "quota", resetsAt });
+      h.service.stop();
+
+      const h2 = harness({}, working((turn, hh) => hh.service.finish(turn.key, "ok")));
+      const clock2 = clocked(h2, clock.now());
+      h2.quota = 5;
+      h2.service.start();
+      await flush();
+      expect(h2.store.get(t.id)?.status).toBe("waiting");
+      clock2.set(resetsAt + 60_000);
+      vi.advanceTimersByTime(3_660_000);
+      await flush();
+      expect(h2.store.get(t.id)?.status).toBe("finished");
+      expect(h2.turns).toHaveLength(1);
+      h2.service.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

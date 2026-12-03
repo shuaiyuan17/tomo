@@ -128,24 +128,26 @@ export function describePairRefusal(value: Record<string, unknown>): string | nu
   const reason = PAIR_REFUSALS.find((known) => known === value.reason);
   if (!reason) return null;
   const cause = OWNER_CAUSES.find((known) => known === value.cause);
-  // eslint-disable-next-line no-control-regex
-  const login = typeof value.login === "string" ? value.login.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, "").slice(0, 320) : "";
+  // Control and format characters (line breaks, escapes, bidirectional overrides) are dropped.
+  const login = typeof value.login === "string" ? value.login.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "").slice(0, 320) : "";
   const who = login ? ` for Tailscale login ${login}` : "";
   const why = reason === "tailnet_owner_unknown" && cause ? ` (${cause}: ${OWNER_HINTS[cause]})`
     : reason === "tailnet_identity_refused" ? " (not this machine's owner)" : "";
   return `Tailnet pairing refused: ${reason}${why}${who}.`;
 }
 
-/** Lets each distinct line through once per window. */
+/** Lets each distinct line through once per window, and at most `limit` lines in any window. */
 export class RepeatLimiter {
+  /** The lines let through within the window, oldest first. */
   private readonly seen = new Map<string, number>();
-  constructor(private readonly windowMs: number, private readonly limit = 100) {}
+  constructor(private readonly windowMs: number, private readonly limit = 20) {}
   fresh(key: string, now: number): boolean {
-    const last = this.seen.get(key);
-    if (last !== undefined && now - last < this.windowMs) return false;
-    this.seen.delete(key);
+    for (const [line, at] of this.seen) {
+      if (now - at < this.windowMs) break;
+      this.seen.delete(line);
+    }
+    if (this.seen.has(key) || this.seen.size >= this.limit) return false;
     this.seen.set(key, now);
-    if (this.seen.size > this.limit) this.seen.delete(this.seen.keys().next().value as string);
     return true;
   }
 }

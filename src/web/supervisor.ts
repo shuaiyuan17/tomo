@@ -93,7 +93,7 @@ export class WebSupervisor implements WebLifecycle {
   /** Load per CPU when the last failure was noted (the exit that follows may come after the load fell). */
   private failureLoad = 0;
   private portInUseReported = false;
-  /** Pairing refusals logged lately: one line per kind a minute, not per request. */
+  /** Pairing refusals logged lately: each line once a minute, and at most 20 lines a minute. */
   private readonly pairRefusals = new RepeatLimiter(60_000);
   private unsubscribe?: () => void;
   private boundPort: number | null = null;

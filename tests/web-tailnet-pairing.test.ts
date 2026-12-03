@@ -150,11 +150,18 @@ it("writes a refusal's log line from known reasons only, with the login cleaned"
   expect(describePairRefusal({ reason: "tailnet_identity_required" })).toBe("Tailnet pairing refused: tailnet_identity_required.");
   expect(describePairRefusal({ reason: "made_up" })).toBeNull();
   expect(describePairRefusal({ reason: "tailnet_owner_unknown", cause: "made_up" })).toBe("Tailnet pairing refused: tailnet_owner_unknown.");
-  expect(describePairRefusal({ reason: "tailnet_identity_refused", login: "a\nFAKE LINE\u001b[31m" + "x".repeat(400) }))
-    .toBe(`Tailnet pairing refused: tailnet_identity_refused (not this machine's owner) for Tailscale login aFAKE LINE[31m${"x".repeat(306)}.`);
+  expect(describePairRefusal({ reason: "tailnet_identity_refused", login: "a\nFAKE LINE\u001b[31m\u202egro.elpmaxe\u200b" + "x".repeat(400) }))
+    .toBe(`Tailnet pairing refused: tailnet_identity_refused (not this machine's owner) for Tailscale login aFAKE LINE[31mgro.elpmaxe${"x".repeat(295)}.`);
+});
+
+it("logs each refusal line once a minute, and no more than its cap a minute however the lines vary", () => {
   const limiter = new RepeatLimiter(60_000, 2);
   expect([limiter.fresh("a", 0), limiter.fresh("a", 59_999), limiter.fresh("a", 60_000)]).toEqual([true, false, true]);
-  expect([limiter.fresh("b", 1), limiter.fresh("c", 2), limiter.fresh("a", 3)]).toEqual([true, true, true]); // "a" was forgotten
+  // Varying lines (forged logins) do not get past the cap by pushing old ones out.
+  expect([limiter.fresh("b", 60_001), limiter.fresh("c", 60_002), limiter.fresh("a", 60_003), limiter.fresh("d", 60_004)])
+    .toEqual([true, false, false, false]);
+  expect(limiter.fresh("c", 120_000)).toBe(true); // "a" (60 000) has aged out
+  expect(limiter.fresh("d", 120_001)).toBe(true); // and now "b" too
 });
 
 it("takes the owner's login from web.tailnetOwner instead, without asking Tailscale", async () => {

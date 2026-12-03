@@ -114,6 +114,18 @@ it("asks Tailscale for the owner once in a while, not on every request", async (
   expect(status).toHaveBeenCalledTimes(2);
 });
 
+it("asks Tailscale once for a burst of requests, however many", async () => {
+  let answer: (value: string) => void = () => {};
+  const status = vi.fn(() => new Promise<string>((resolve) => { answer = resolve; }));
+  await start({ enabled: true, status });
+  const burst = Array.from({ length: 6 }, () => viaServe("POST", { "tailscale-user-login": "friend@example.com" }));
+  await vi.waitFor(() => expect(status).toHaveBeenCalled());
+  answer(macStatus());
+  const responses = await Promise.all(burst);
+  expect(responses.every((response) => response.status === 403)).toBe(true);
+  expect(status).toHaveBeenCalledOnce();
+});
+
 it("reads the owner from a Mac's status, and Serve's encoded logins", () => {
   expect(ownerLogin(JSON.parse(macStatus()))).toBe(OWNER);
   expect(ownerLogin(JSON.parse(macStatus({ Tags: ["tag:x"] })))).toBeNull();

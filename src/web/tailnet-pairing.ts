@@ -39,6 +39,8 @@ const TAILSCALE_COMMANDS = ["tailscale", "/opt/homebrew/bin/tailscale", "/usr/lo
 
 export class TailnetPairing {
   private cached?: { login: string | null; until: number };
+  /** The lookup under way: requests meanwhile share it (one CLI process at a time). */
+  private looking?: Promise<string | null>;
   private readonly now: () => number;
 
   constructor(private readonly options: TailnetPairingOptions, private readonly externalOrigin: string | undefined) {
@@ -67,10 +69,13 @@ export class TailnetPairing {
     if (this.options.owner) return this.options.owner.trim().toLowerCase();
     const now = this.now();
     if (this.cached && this.cached.until > now) return this.cached.login;
-    let login: string | null;
-    try { login = ownerLogin(JSON.parse(await (this.options.status ?? tailscaleStatus)())); } catch { login = null; }
-    this.cached = { login, until: now + (login ? OWNER_TTL_MS : FAILURE_TTL_MS) };
-    return login;
+    this.looking ??= (async () => {
+      let login: string | null;
+      try { login = ownerLogin(JSON.parse(await (this.options.status ?? tailscaleStatus)())); } catch { login = null; }
+      this.cached = { login, until: this.now() + (login ? OWNER_TTL_MS : FAILURE_TTL_MS) };
+      return login;
+    })().finally(() => { this.looking = undefined; });
+    return this.looking;
   }
 }
 

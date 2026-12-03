@@ -125,7 +125,7 @@ function sendSpec(h: Harness, overrides: Partial<TurnSpec> = {}): TurnSpec {
 
 describe("injectTimestamp", () => {
   it("stamps a channel-labeled timestamp prefix", () => {
-    expect(injectTimestamp("hi", "telegram")).toMatch(/^\[telegram · .+ \d{2}\/\d{2} \d{2}:\d{2} .+\] hi$/);
+    expect(injectTimestamp("hi", "telegram")).toMatch(/^\[telegram · \w{3} \d{4}\/\d{2}\/\d{2} \d{2}:\d{2} .+\] hi$/);
   });
 
   it("omits the channel label when none is given", () => {

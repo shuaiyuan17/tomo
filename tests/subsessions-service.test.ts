@@ -3624,34 +3624,21 @@ describe("SubsessionService: interrupting a task's turn (task_message interrupt)
     expect(h.turns[1].prompt).not.toContain("subsession-redelivery");
   });
 
-  it("the owner's own Stop on that turn wins over an interrupt, whichever came first", async () => {
-    for (const ownerFirst of [false, true]) {
-      rmSync(path, { force: true });
-      const h = harness();
-      let stop!: () => void;
-      const stoppedP = new Promise<void>((r) => { stop = r; });
-      h.onStopTurn = () => true;
-      h.onTurn = async (turn, hh) => { hh.service.noteToolUse(turn.key); await stoppedP; return { ok: false, stopped: true }; };
-      h.service.start();
-      const t = spawn(h);
-      await flush();
-      if (ownerFirst) h.service.onOwnerStoppedTurn(t.sessionKey);
-      const out = h.service.relay(t.id, "go another way", [], { interrupt: true });
-      expect(out.interrupted).toBe(!ownerFirst);
-      if (!ownerFirst) h.service.onOwnerStoppedTurn(t.sessionKey);
-      stop();
-      await flush();
-      expect(h.store.get(t.id)).toMatchObject({ status: "waiting", waitingOn: "owner", pausedBy: { kind: "stopped_by_owner" } });
-      h.service.stop();
-    }
-  });
-
-  it("an owner's stop during the same turn is still the owner's stop: it pauses", async () => {
+  it("a stop the interrupt did not make is not read as one: it counts as a stopped turn, and the message still gets its turn", async () => {
     const h = harness();
     let stop!: () => void;
     const stoppedP = new Promise<void>((r) => { stop = r; });
     h.onStopTurn = () => false; // the interrupt found nothing (the owner's stop got there first)
-    h.onTurn = async (turn, hh) => { hh.service.noteToolUse(turn.key); await stoppedP; return { ok: false, stopped: true }; };
+    let failStreakSeen: number | undefined;
+    let n = 0;
+    h.onTurn = async (turn, hh) => {
+      n += 1;
+      hh.service.noteToolUse(turn.key);
+      if (n === 1) { await stoppedP; return { ok: false, stopped: true }; }
+      failStreakSeen = hh.store.get("s1")?.failStreak;
+      hh.service.finish(turn.key, "ok");
+      return { ok: true };
+    };
     h.service.start();
     const t = spawn(h);
     await flush();
@@ -3659,7 +3646,10 @@ describe("SubsessionService: interrupting a task's turn (task_message interrupt)
     await flush();
     stop();
     await flush();
-    expect(h.store.get(t.id)).toMatchObject({ status: "waiting", waitingOn: "owner", pausedBy: { kind: "stopped_by_owner" } });
+    // Input that arrived during a stopped turn gets a turn first, as for any stop.
+    expect(h.turns[1].prompt).toContain("| go another way");
+    expect(failStreakSeen).toBe(1);
+    expect(h.store.get(t.id)?.status).toBe("finished");
   });
 });
 

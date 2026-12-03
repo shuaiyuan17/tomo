@@ -236,8 +236,9 @@ export class ManagedBackend implements TaskBackend {
     ctl.stopDeadline = Date.now() + INTERRUPT_TIMEOUT_MS;
     const sessionId = (this.deps.getRecord(record.id) ?? record).remote?.sessionId;
     if (sessionId) {
+      // Sent only while that turn runs: an interrupt reaching the next one would stop it.
       await this.api()
-        .then((api) => api.sendEvents(sessionId, [{ type: "user.interrupt" }]))
+        .then((api) => (this.turns.get(record.id) === ctl ? api.sendEvents(sessionId, [{ type: "user.interrupt" }]) : undefined))
         .catch((err) => { log.warn({ err: errText(err), id: record.id }, "Managed task: interrupt failed"); });
     }
     return true;

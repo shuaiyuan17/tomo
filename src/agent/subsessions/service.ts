@@ -1813,18 +1813,6 @@ export class SubsessionService {
     }
   }
 
-  /**
-   * The owner stopped the task's running turn (web Stop): that stop is
-   * theirs, never read as an interrupt that raced it, so it pauses the task.
-   */
-  onOwnerStoppedTurn(key: string): void {
-    const record = this.safeByKey(key);
-    if (!record) return;
-    this.interrupted.delete(record.id);
-    // Nor can an interrupt that comes after it take that turn over.
-    this.interruptible.delete(record.id);
-  }
-
   /** The task itself asked for the daemon restart: remembered before the restart starts. */
   onRestartClaimed(key: string): void {
     const record = this.safeByKey(key);

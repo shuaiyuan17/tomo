@@ -3462,7 +3462,6 @@ export class Agent {
 
   /** Stop the session's running turn at the owner's request (web Stop). False when nothing runs. */
   stopTurn(sessionKey: string): Promise<boolean> {
-    if (isTaskSessionKey(sessionKey)) this.subsessions?.onOwnerStoppedTurn(sessionKey);
     return this.liveSessionManager.stopTurn(sessionKey);
   }
 

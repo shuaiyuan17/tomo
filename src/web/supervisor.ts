@@ -9,6 +9,7 @@ import type { McpConnection } from "../mcp/live-status.js";
 import { MAX_BUFFER_BYTES, rpcSchema, WebError, type WebMcpLive, type WebMcpReconnectResult } from "./protocol.js";
 import { validAccessToken } from "./access.js";
 import { describeUnreadable } from "./sdk-transcript.js";
+import { describePairRefusal } from "./tailnet-pairing.js";
 import { writeWebStatus, type WebState, type WebStatusRecord } from "./status-file.js";
 
 export type DiagnosticLevel = "info" | "warn" | "error";
@@ -360,6 +361,12 @@ export class WebSupervisor implements WebLifecycle {
         if (value.type === "token_created") { this.report("Web access token created or replaced; use the new access link."); return; }
         if (value.type === "tailnet_paired") {
           this.report("Web access token given to a device signed in to Tailscale as the owner (web.tailnetPairing). To revoke: stop Tomo, remove web-token, restart.");
+          return;
+        }
+        if (value.type === "tailnet_pair_refused") {
+          const line = describePairRefusal(value);
+          // The web process already limits these (each refusal once a minute, at most 20 a minute).
+          if (line) this.report(line, "warn");
           return;
         }
         if (value.type === "transcript_unreadable") { const line = describeUnreadable(value); if (line) this.report(line, "warn"); return; }

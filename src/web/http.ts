@@ -10,7 +10,7 @@ import { checkRequest, CsrfTokens, securityHeaders } from "./security.js";
 import { CompressedAssets, IMMUTABLE_CACHE, localizeIndexHtml, pickEncoding } from "./static-assets.js";
 import { WebAccess } from "./access.js";
 import { webConfigSchema } from "./config.js";
-import { PAIR_PATH, TailnetPairing, type TailnetPairingOptions } from "./tailnet-pairing.js";
+import { PAIR_PATH, TailnetPairing, type PairDecision, type TailnetPairingOptions } from "./tailnet-pairing.js";
 import { credentialSubmitSchema, permissionDecisionSchema, permissionRevokeSchema, cronChangeSchema, HOME_SNAPSHOT_MAX_BYTES, homeSnapshotSchema, MAX_BODY_BYTES, MAX_BUFFER_BYTES, mcpReconnectSchema, messageInputSchema, modelChangeSchema, rpcTimeoutMs, WebError,
   type EventEnvelope, type Rpc, type TaskAction, type WebCompaction, type WebHome, type WebMcpLive, type WebRequest, type WebSync, type WebTaskAccess, type WebUsage, SUBSESSION_ID, subsessionDoneSchema, subsessionMessageSchema } from "./protocol.js";
 import { homeSceneSchema } from "../home/scene.js";
@@ -52,6 +52,8 @@ export interface HttpDependencies {
   tailnetPairing?: TailnetPairingOptions;
   /** A device was given the access token by its Tailscale identity (for the daemon log). */
   onPaired?: () => void;
+  /** A pairing was refused, and why (for the daemon log; never the token). */
+  onPairRefused?: (refusal: Extract<PairDecision, { ok: false }>) => void;
 }
 
 /** Idle socket timeout; every RPC deadline (e.g. USAGE_RPC_TIMEOUT_MS) stays under it. */
@@ -125,7 +127,11 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
       req.resume();
       if (req.method === "GET") { json(res, 200, { service: "tomo", pairing: pairing.offered(origin) }); return; }
       if (req.method !== "POST") throw new WebError(405, "method_not_allowed");
-      await pairing.authorize(req, origin);
+      const decision = await pairing.decide(req, origin);
+      if (!decision.ok) {
+        deps.onPairRefused?.(decision);
+        throw new WebError(403, decision.reason);
+      }
       deps.onPaired?.();
       json(res, 200, { accessToken: deps.accessToken });
       return;
@@ -474,14 +480,19 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         return;
       } else if (req.method === "POST" && url.pathname === "/api/v1/messages") {
         csrf.verify(req, session!);
-        const parsed = messageInputSchema.safeParse(await body(req));
+        // Which client sent it comes from its header alone: a body's own `client`, whatever it is, is dropped unread.
+        const raw = await body(req);
+        if (raw && typeof raw === "object" && !Array.isArray(raw)) delete (raw as Record<string, unknown>).client;
+        const parsed = messageInputSchema.safeParse(raw);
         if (!parsed.success) throw new WebError(400, "invalid_message");
         const { ownerId } = deps.data.catalog();
         if (!ownerId) throw new WebError(409, "owner_setup_required");
         if (parsed.data.targetId !== undefined && parsed.data.targetId !== ownerId) throw new WebError(403, "owner_dm_only");
         const epoch = req.headers["x-tomo-epoch"];
         if (typeof epoch !== "string" || !/^[a-f0-9-]{36}$/.test(epoch)) throw new WebError(409, "epoch_required");
-        json(res, 202, await rpc({ method: "message", input: parsed.data, epoch }));
+        const input = { ...parsed.data, client: webClient(req.headers["x-tomo-client"]) };
+        if (!input.client) delete input.client;
+        json(res, 202, await rpc({ method: "message", input, epoch }));
         return;
       } else if (req.method === "POST" && /^\/api\/v1\/messages\/[a-f0-9-]{36}\/dismiss$/.test(url.pathname)) {
         csrf.verify(req, session!);
@@ -676,4 +687,13 @@ async function body(req: IncomingMessage, limit = MAX_BODY_BYTES): Promise<unkno
 function required<T>(value: T | undefined): T {
   if (!value) throw new WebError(503, "service_unavailable");
   return value;
+}
+
+/**
+ * The client a message came from, by its `X-Tomo-Client` header: `ios/<version>`
+ * (or bare `ios`) is Tomo for iOS. Anything else, or none (the browser, an older
+ * app), is the web UI itself.
+ */
+export function webClient(header: string | string[] | undefined): "ios" | undefined {
+  return typeof header === "string" && /^ios(?:\/[0-9A-Za-z.+-]{1,32})?$/.test(header) ? "ios" : undefined;
 }

@@ -843,6 +843,14 @@ describe("backup", () => {
       const { config } = await import("../src/config.js");
       expect(config.backup.dir).toBeNull();
       expect(config.backup.error).toContain("dangling symlink");
+
+      // And when the dangling link is a directory on the way, not the file.
+      rmSync(join(home, ".tomo"), { recursive: true });
+      symlinkSync(join(home, "unmounted", ".tomo"), join(home, ".tomo"));
+      vi.resetModules();
+      const again = await import("../src/config.js");
+      expect(again.config.backup.dir).toBeNull();
+      expect(again.config.backup.error).toContain(`${join(home, ".tomo")} is a dangling symlink`);
     } finally {
       vi.unstubAllEnvs();
       rmSync(home, { recursive: true, force: true });

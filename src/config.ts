@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
-import { isAbsolute, join, resolve as resolvePath } from "node:path";
+import { dirname, isAbsolute, join, resolve as resolvePath } from "node:path";
 import { homedir } from "node:os";
 import { z } from "zod";
 import { DEFAULT_TODOS, type TodoConfig } from "./todos/limits.js";
@@ -860,11 +860,22 @@ function configFileInaccessible(): string | null {
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
     if (code === "ENOENT") {
-      try {
-        lstatSync(CONFIG_PATH);
-        return `${CONFIG_PATH} is a dangling symlink`;
-      } catch {
-        return null; // simply absent
+      // Absent, or behind a dangling link: the file itself or any directory
+      // on the way (`~/.tomo` linked onto an unmounted disk). Find the deepest
+      // component that is there; it is a dangling link, or the file is absent.
+      for (let p = CONFIG_PATH; ; p = dirname(p)) {
+        try {
+          const entry = lstatSync(p);
+          if (!entry.isSymbolicLink()) return null; // simply absent
+          try {
+            statSync(p);
+            return null; // a working link; what is missing is below it
+          } catch {
+            return `${p} is a dangling symlink, so ${CONFIG_PATH} cannot be read`;
+          }
+        } catch {
+          if (dirname(p) === p) return null;
+        }
       }
     }
     return `${CONFIG_PATH} cannot be read (${code ?? errorMessage(err)})`;

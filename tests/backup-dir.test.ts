@@ -226,8 +226,8 @@ describe("backup.dir set but unusable: create refuses, nothing at the default", 
     }
   });
 
-  it("a directory inside the tree the backup copies", async () => {
-    const inside = join(paths.tomoHome, "workspace", "backups");
+  it.each([["backups"], ["..backups"]])("a directory inside the tree the backup copies (workspace/%s)", async (leaf) => {
+    const inside = join(paths.tomoHome, "workspace", leaf);
     mkdirSync(inside, { recursive: true });
     paths.backup = { dir: inside, error: null };
 

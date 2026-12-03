@@ -217,7 +217,8 @@ function timestamp(): string {
 /** True when `child` is `parent` or sits under it. Both resolved first. */
 function isInsideDir(child: string, parent: string): boolean {
   const rel = relative(resolve(parent), resolve(child));
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  // `..` as a path COMPONENT, not as a prefix: `..backups` is a child.
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
 /**

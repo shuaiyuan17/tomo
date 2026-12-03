@@ -226,8 +226,8 @@ describe("backup.dir set but unusable: create refuses, nothing at the default", 
     }
   });
 
-  it.each([["backups"], ["..backups"]])("a directory inside the tree the backup copies (workspace/%s)", async (leaf) => {
-    const inside = join(paths.tomoHome, "workspace", leaf);
+  it("a directory inside the tree the backup copies", async () => {
+    const inside = join(paths.tomoHome, "workspace", "backups");
     mkdirSync(inside, { recursive: true });
     paths.backup = { dir: inside, error: null };
 
@@ -238,6 +238,28 @@ describe("backup.dir set but unusable: create refuses, nothing at the default", 
     expect(readdirSync(inside)).toEqual([]);
     expectDefaultUntouched();
   });
+
+  it.each([["create"], ["restore", "2026-01-02_0300"]])(
+    "`%s`: a child named `..backups` of a workspace outside ~/.tomo counts as inside it",
+    async (...argv) => {
+      // Outside TOMO_HOME, so only the workspace check can catch it, and a
+      // prefix test on `..` would wave it through.
+      const workspace = join(paths.home, "projects", "workspace");
+      mkdirSync(join(workspace, "memory"), { recursive: true });
+      writeFileSync(join(workspace, "memory", "MEMORY.md"), "# live");
+      paths.workspaceDir = workspace;
+      const inside = join(workspace, "..backups");
+      mkdirSync(join(inside, "2026-01-02_0300", "workspace"), { recursive: true });
+      paths.backup = { dir: inside, error: null };
+
+      const { errors, exitCodes } = await run(argv);
+
+      expect(exitCodes).toEqual([1]);
+      expect(errors.join("\n")).toContain("which backups copy and restores replace");
+      expect(readdirSync(inside)).toEqual(["2026-01-02_0300"]);
+      expect(readFileSync(join(workspace, "memory", "MEMORY.md"), "utf-8")).toBe("# live");
+    },
+  );
 
   it.each([["create"], ["list"], ["restore", "2026-01-02_0300"]])(
     "an invalid backup.dir in config.json refuses `%s` instead of using the default",

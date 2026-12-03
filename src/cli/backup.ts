@@ -1,8 +1,10 @@
 import { Command } from "commander";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { homedir } from "node:os";
 import {
   cpSync,
+  accessSync,
+  constants as fsConstants,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -13,7 +15,7 @@ import {
   statSync,
 } from "node:fs";
 import { createInterface } from "node:readline";
-import { config } from "../config.js";
+import { config, CONFIG_PATH } from "../config.js";
 import { restoreWorkspaceFromBackup } from "./backup-workspace.js";
 import { acquireMaintenanceLock, maintenanceLockBusyMessage, maintenanceLockPath } from "../db/lock.js";
 import {
@@ -31,7 +33,135 @@ import { isRecordedProcessLive, readPidFileRecord } from "./pidfile.js";
 
 const TOMO_HOME = config.tomoHome;
 const PID_FILE = defaultRuntimePaths.pidFile;
-const BACKUPS_DIR = join(homedir(), "Backups", "tomo");
+/** Where backups go when `backup.dir` is not set. */
+export function defaultBackupsDir(): string {
+  return join(homedir(), "Backups", "tomo");
+}
+
+/** A `backup.dir` that cannot be used. Every subcommand refuses on it. */
+export class BackupDirError extends Error {}
+
+/**
+ * The backups directory: `backup.dir` from config.json when set, otherwise
+ * `~/Backups/tomo`. create, list, prune and restore all go through this, so
+ * they can never disagree about where the backups are.
+ *
+ * An unusable setting throws rather than falling back to the default: an
+ * invalid `backup.dir`, and also a config.json that could not be read at all
+ * (then nobody can say whether `backup.dir` was set). The setting exists to
+ * move multi-gigabyte archives off a disk; quietly writing them back onto
+ * that disk is the outcome it was set to prevent.
+ */
+export function resolveBackupsDir(): { dir: string; configured: boolean } {
+  const backup = config.backup;
+  if (backup?.error) {
+    throw new BackupDirError(
+      `Cannot tell where backups go (backup.dir in ${CONFIG_PATH}): ${backup.error}.\n`
+      + `Fix it (backup.dir must be an absolute or ~/ path), or remove backup.dir to use the default ${defaultBackupsDir()}.`,
+    );
+  }
+  if (backup?.dir) return { dir: resolve(backup.dir), configured: true };
+  return { dir: defaultBackupsDir(), configured: false };
+}
+
+/**
+ * Check a CONFIGURED backups directory before any subcommand uses it. The
+ * default directory is not checked and keeps its old behaviour (created on
+ * demand by `create`).
+ *
+ * - It must already EXIST, and is never created. When the disk it lives on
+ *   is not mounted, its parent can still exist, or be creatable, on the
+ *   system disk, and `mkdir -p` would put the whole backup exactly where the
+ *   setting was meant to keep it off. Making the directory once by hand is
+ *   the price of that guarantee.
+ * - It must NOT BE A MOUNT POINT itself. An unmounted disk can leave an empty
+ *   directory at its mount point on the system disk, indistinguishable from
+ *   the real thing by any check made then. A folder INSIDE the disk simply
+ *   vanishes with it, which the existence check above catches.
+ * - It must not sit inside anything a backup copies or a restore replaces,
+ *   or a backup would copy itself and a restore would delete its own source.
+ * - For `create`, it must be writable.
+ */
+export function assertUsableBackupsDir(
+  dir: string,
+  sources: readonly string[],
+  opts: { write: boolean },
+): void {
+  const fix = `Mount the disk or create the directory, or change backup.dir in ${CONFIG_PATH} `
+    + `(remove it to use the default ${defaultBackupsDir()}).`;
+  for (const src of sources) {
+    // Lexically AND on real paths: either side may sit behind a symlink.
+    if (isInsideDir(dir, src) || isInsideDir(realOrSelf(dir), realOrSelf(src))) {
+      throw new BackupDirError(
+        `Backup directory ${dir} is inside ${src}, which backups copy and restores replace. Change backup.dir in ${CONFIG_PATH}.`,
+      );
+    }
+  }
+  let st;
+  try {
+    st = statSync(dir);
+  } catch {
+    throw new BackupDirError(`Backup directory ${dir} does not exist (is its disk mounted?). ${fix}`);
+  }
+  if (!st.isDirectory()) {
+    throw new BackupDirError(`Backup directory ${dir} is not a directory. ${fix}`);
+  }
+  const real = realOrSelf(dir);
+  const parent = dirname(real);
+  if (parent !== real) {
+    let parentDev: number | null = null;
+    try {
+      parentDev = statSync(parent).dev;
+    } catch {
+      // Unreadable parent: nothing to compare, the other checks still apply.
+    }
+    if (parentDev !== null && parentDev !== st.dev) {
+      throw new BackupDirError(
+        `Backup directory ${dir} is the mount point of a disk. Point backup.dir at a folder inside it `
+        + `(e.g. ${join(dir, "backups")}), so that an unmounted disk shows up as a missing folder `
+        + `instead of an empty one on the system disk. Change backup.dir in ${CONFIG_PATH}.`,
+      );
+    }
+  }
+  if (opts.write) {
+    try {
+      accessSync(dir, fsConstants.W_OK | fsConstants.X_OK);
+    } catch {
+      throw new BackupDirError(`Backup directory ${dir} is not writable. ${fix}`);
+    }
+  }
+}
+
+function realOrSelf(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+/** Everything a backup copies from or a restore writes to. */
+function liveTrees(): string[] {
+  return [TOMO_HOME, config.workspaceDir, config.sdkSessionsDir, config.sessionsDir, externalSessionsDir()]
+    .filter((p): p is string => typeof p === "string" && p !== "");
+}
+
+/**
+ * Resolve the backups directory and, when it is configured, check it; or
+ * print why not and exit non-zero.
+ */
+function backupsDirOrExit(action: string, opts: { write: boolean }): { dir: string; configured: boolean } | null {
+  try {
+    const target = resolveBackupsDir();
+    if (target.configured) assertUsableBackupsDir(target.dir, liveTrees(), opts);
+    return target;
+  } catch (err) {
+    if (!(err instanceof BackupDirError)) throw err;
+    console.error(`Cannot ${action}: ${err.message}`);
+    process.exit(1);
+    return null;
+  }
+}
 // Local backups are one leg of three (local / iCloud / R2), and each one is a
 // full copy — they do not dedupe. A daily archive grew from 1.7 GB to 2.8 GB
 // over two weeks, so 14 days was holding 32 GB on a disk that was down to 21 GB
@@ -87,7 +217,8 @@ function timestamp(): string {
 /** True when `child` is `parent` or sits under it. Both resolved first. */
 function isInsideDir(child: string, parent: string): boolean {
   const rel = relative(resolve(parent), resolve(child));
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  // `..` as a path COMPONENT, not as a prefix: `..backups` is a child.
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
 /**
@@ -184,7 +315,7 @@ function dirSize(dir: string): number {
  * produced by `timestamp()`.
  *
  * `listBackups` has always filtered on this, but `tomo backup restore <date>`
- * joined its argument onto BACKUPS_DIR unchecked — so `restore ../../..` named
+ * joined its argument onto the backups directory unchecked — so `restore ../../..` named
  * an arbitrary directory, which the restore then treats as a backup: it
  * `rmSync`s the live `~/.tomo/data` and `sdk-sessions` and copies whatever it
  * finds (or nothing) over them. Same predicate, both places.
@@ -193,12 +324,12 @@ export function isBackupName(name: string): boolean {
   return /^\d{4}-\d{2}-\d{2}_\d{4}$/.test(name);
 }
 
-function listBackups(): { name: string; path: string; date: Date; size: number }[] {
-  if (!existsSync(BACKUPS_DIR)) return [];
-  const entries = readdirSync(BACKUPS_DIR, { withFileTypes: true })
+function listBackups(backupsDir: string): { name: string; path: string; date: Date; size: number }[] {
+  if (!existsSync(backupsDir)) return [];
+  const entries = readdirSync(backupsDir, { withFileTypes: true })
     .filter((e) => e.isDirectory() && isBackupName(e.name))
     .map((e) => {
-      const full = join(BACKUPS_DIR, e.name);
+      const full = join(backupsDir, e.name);
       // Parse date from folder name: YYYY-MM-DD_HHMM
       const [datePart, timePart] = e.name.split("_");
       const [y, m, d] = datePart.split("-").map(Number);
@@ -215,9 +346,9 @@ function listBackups(): { name: string; path: string; date: Date; size: number }
   return entries;
 }
 
-function pruneOldBackups(): number {
+function pruneOldBackups(backupsDir: string): number {
   const cutoff = Date.now() - RETENTION_DAYS * 86_400_000;
-  const backups = listBackups();
+  const backups = listBackups(backupsDir);
   let removed = 0;
   for (const b of backups) {
     if (b.date.getTime() < cutoff) {
@@ -300,9 +431,9 @@ export interface ResolvedBackup {
  *    caller can prove later that it is still looking at the same directory
  *    and not a replacement wearing its name.
  */
-export function resolveBackupPath(date: string): ResolvedBackup | null {
+export function resolveBackupPath(date: string, backupsDir: string): ResolvedBackup | null {
   if (!isBackupName(date)) return null;
-  const candidate = join(BACKUPS_DIR, date);
+  const candidate = join(backupsDir, date);
   try {
     // Refuses a symlink, a file, a socket — anything that is not a directory
     // in its own right. The same stat supplies the identity below, so the
@@ -314,7 +445,7 @@ export function resolveBackupPath(date: string): ResolvedBackup | null {
     // it is the same residual as content changing under the copy itself.
     const entry = lstatSync(candidate);
     if (!entry.isDirectory()) return null;
-    const realRoot = realpathSync(BACKUPS_DIR);
+    const realRoot = realpathSync(backupsDir);
     const realCandidate = realpathSync(candidate);
     // Directly inside, not merely underneath: a backup is always one level
     // down, so there is nothing to gain from accepting deeper paths.
@@ -345,8 +476,14 @@ backupCommand
   .command("create", { isDefault: true })
   .description("Create a backup of all tomo data")
   .action(() => {
+    const target = backupsDirOrExit("create backup", { write: true });
+    if (!target) return;
+    const backupsDir = target.dir;
+    const externalSessions = externalSessionsDir();
     const ts = timestamp();
-    const dest = join(BACKUPS_DIR, ts);
+    // Staged as a sibling, `<stamp>.tmp` next to `<stamp>`, so the final
+    // rename never crosses a filesystem wherever the directory lives.
+    const dest = join(backupsDir, ts);
     const tmpDest = dest + ".tmp";
 
     // Clean up any leftover partial backup
@@ -354,7 +491,11 @@ backupCommand
       rmSync(tmpDest, { recursive: true, force: true });
     }
 
-    mkdirSync(tmpDest, { recursive: true });
+    // A configured directory was checked above and is never created: a plain
+    // mkdir fails if its disk went away since, where a recursive one could
+    // rebuild the path on the system disk.
+    if (target.configured) mkdirSync(tmpDest);
+    else mkdirSync(tmpDest, { recursive: true });
 
     console.log(`Creating backup: ${dest}\n`);
 
@@ -403,7 +544,6 @@ backupCommand
 
     // 3b. sessions/ — only when SESSIONS_DIR has moved them out of data/,
     // which the leg above already carries.
-    const externalSessions = externalSessionsDir();
     if (externalSessions) {
       if (copyIfExists(externalSessions, join(tmpDest, "sessions"))) {
         console.log("  [ok] sessions/");
@@ -425,7 +565,7 @@ backupCommand
     renameSync(tmpDest, dest);
 
     // Prune old backups
-    const pruned = pruneOldBackups();
+    const pruned = pruneOldBackups(backupsDir);
 
     const size = dirSize(dest);
     console.log(`\nBackup complete: ${formatBytes(size)}`);
@@ -438,13 +578,15 @@ backupCommand
   .command("list")
   .description("List existing backups")
   .action(() => {
-    const backups = listBackups();
+    const target = backupsDirOrExit("list backups", { write: false });
+    if (!target) return;
+    const backups = listBackups(target.dir);
     if (backups.length === 0) {
-      console.log("No backups found.");
+      console.log(`No backups found in ${target.dir}.`);
       return;
     }
 
-    console.log(`Found ${backups.length} backup(s) in ${BACKUPS_DIR}:\n`);
+    console.log(`Found ${backups.length} backup(s) in ${target.dir}:\n`);
     for (const b of backups) {
       const dateStr = b.date.toLocaleDateString("en-US", {
         weekday: "short",
@@ -476,10 +618,13 @@ backupCommand
       }
     }
 
-    const backup = resolveBackupPath(date);
+    const target = backupsDirOrExit("restore", { write: false });
+    if (!target) return;
+    const backupsDir = target.dir;
+    const backup = resolveBackupPath(date, backupsDir);
     if (!backup) {
       console.error(`Not a restorable backup: ${date}`);
-      console.error("Expected YYYY-MM-DD_HHMM naming a real directory directly inside " + BACKUPS_DIR + ".");
+      console.error("Expected YYYY-MM-DD_HHMM naming a real directory directly inside " + backupsDir + ".");
       console.error("Run 'tomo backup list' to see available backups.");
       process.exit(1);
       return;
@@ -599,7 +744,7 @@ backupCommand
       // RE-CHECK AFTER THE PROMPT. What survived the checks above describes the
       // directory as it was, and `confirm()` is an unbounded wait — the prompt
       // sits there until a human answers. That window belongs to whoever can
-      // write to `~/Backups/tomo`: swap the validated directory out and every
+      // write to the backups directory: swap the validated directory out and every
       // `existsSync`/`cpSync` below follows the replacement, while the `rmSync`s
       // still delete the live destinations.
       //
@@ -616,13 +761,19 @@ backupCommand
       // rewritten at any moment. Neither needs a race to exploit — a backup
       // directory that was already hostile when it was written stays hostile.
       // The `lstat` sweep below closes the top-level symlink case, which is the
-      // cheap half; deep content is out of scope, and `~/Backups/tomo` is
-      // trusted to the extent that anything under the invoking user's home is.
-      if (!sameBackup(backup, resolveBackupPath(date))) {
+      // cheap half; deep content is out of scope, and the backups directory
+      // (`~/Backups/tomo`, or `backup.dir`) is trusted to the extent that
+      // anything the invoking user can write is.
+      if (!sameBackup(backup, resolveBackupPath(date, backupsDir))) {
         console.error(`Backup ${date} changed while waiting for confirmation; aborting without restoring.`);
         process.exit(1);
         return;
       }
+      // And the containment check, again: where the live trees resolve to can
+      // also move while the prompt waits (a symlinked workspace re-pointed),
+      // and a backup that has come to sit inside one would be deleted by the
+      // very restore reading it.
+      if (target.configured && !backupsDirOrExit("restore", { write: false })) return;
 
       // Each restore leg is read with `existsSync`, which FOLLOWS a symlink and
       // answers about the target. So a `data` symlink inside an otherwise

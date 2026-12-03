@@ -1,5 +1,5 @@
-import { existsSync, readFileSync } from "node:fs";
-import { isAbsolute, join, resolve as resolvePath } from "node:path";
+import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join, resolve as resolvePath } from "node:path";
 import { homedir } from "node:os";
 import { z } from "zod";
 import { DEFAULT_TODOS, type TodoConfig } from "./todos/limits.js";
@@ -85,6 +85,19 @@ export interface LcmConfig {
    *  stripped by the daily sweep (`sessions/archive-image-strip.ts`). Text is
    *  untouched. 0 turns the sweep off. Default 14. */
   archiveImageStripDays: number;
+}
+
+export interface BackupConfig {
+  /** Where `tomo backup` writes, lists, prunes and restores from: the
+   *  `backup.dir` key, `~` expanded. Null = not set, the default
+   *  `~/Backups/tomo`. */
+  dir: string | null;
+  /** Why a `backup.dir` that WAS set could not be used, or null. Kept apart
+   *  from the usual fall-back-to-default: a backup that quietly fell back to
+   *  the default directory would write a multi-gigabyte archive onto exactly
+   *  the disk the setting was meant to keep it off, so `tomo backup` refuses
+   *  instead (src/cli/backup.ts). */
+  error: string | null;
 }
 
 export interface MetricsConfig {
@@ -354,6 +367,7 @@ export interface TomoConfig {
   credentialBroker: { enabled: boolean };
   lcm: LcmConfig;
   metrics: MetricsConfig;
+  backup: BackupConfig;
   todos: TodoConfig;
   /** Memory. `storeGuard`: what happens to a direct file write to
    *  `memory/**\/*.md` (src/agent/memory-store-guard.ts): `enforce` (default)
@@ -824,6 +838,70 @@ function parseMetricsConfig(raw: unknown): MetricsConfig {
   };
 }
 
+/** `backup.dir`: absolute or `~`-rooted. A relative path has no obvious
+ *  base, and resolving it against `~/.tomo` would put the backups inside the
+ *  tree they copy. */
+const backupDirSchema = z.string().trim().min(1, "expected a non-empty path").refine(
+  (p) => (p.startsWith("/") || p === "~" || p.startsWith("~/")) && !p.includes("$"),
+  "must be an absolute (or ~/) path, without $VARIABLES",
+);
+
+/**
+ * Why config.json could not be looked at, when `loadConfigFile` would read
+ * that as "no config file". `existsSync` is false for a missing file, but
+ * also for a dangling symlink (a config kept on a disk that is not mounted)
+ * or an untraversable directory. Only `backup.dir` asks: elsewhere "no file"
+ * means defaults, but here the default is the disk the setting avoids.
+ */
+function configFileInaccessible(): string | null {
+  try {
+    statSync(CONFIG_PATH);
+    return null;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") {
+      // Absent, or behind a dangling link: the file itself or any directory
+      // on the way (`~/.tomo` linked onto an unmounted disk). Find the deepest
+      // component that is there; it is a dangling link, or the file is absent.
+      for (let p = CONFIG_PATH; ; p = dirname(p)) {
+        try {
+          const entry = lstatSync(p);
+          if (!entry.isSymbolicLink()) return null; // simply absent
+          try {
+            statSync(p);
+            return null; // a working link; what is missing is below it
+          } catch {
+            return `${p} is a dangling symlink, so ${CONFIG_PATH} cannot be read`;
+          }
+        } catch {
+          if (dirname(p) === p) return null;
+        }
+      }
+    }
+    return `${CONFIG_PATH} cannot be read (${code ?? errorMessage(err)})`;
+  }
+}
+
+function parseBackupConfig(raw: unknown, fileProblems: readonly string[]): BackupConfig {
+  // A config.json that could not be read says nothing about `backup.dir`,
+  // including whether it was set. Using the default then could put the
+  // archive on the disk the setting exists to keep it off, so refuse instead.
+  if (fileProblems.length > 0) return { dir: null, error: fileProblems.join("; ") };
+  const before = issues.length;
+  const entry = validated("backup", z.looseObject({}), raw, {}) as Record<string, unknown>;
+  const dirRaw = validated("backup.dir", backupDirSchema, entry.dir, null);
+  // `validated` records the problem and falls back; for this key the fallback
+  // (the default directory) is the one outcome to avoid, so the problem is
+  // also carried on the value for `tomo backup` to refuse on.
+  const error = issues.length > before ? issues.slice(before).join("; ") : null;
+  if (error) return { dir: null, error };
+  if (dirRaw === null) return { dir: null, error: null };
+  // `~` only. Not expandUserPath: its `$VAR` expansion turns an unset
+  // variable into "", so `~/$DISK/backups` could quietly become a directory
+  // on the home disk.
+  return { dir: dirRaw === "~" ? HOME : dirRaw.startsWith("~/") ? join(HOME, dirRaw.slice(2)) : dirRaw, error: null };
+}
+
 const continuityScriptEntrySchema = z.union([
   z.string().transform((path) => ({ path }) as { path?: string; timeoutMs?: unknown; maxOutputChars?: unknown }),
   z.looseObject({ path: z.string().optional(), timeoutMs: z.unknown().optional(), maxOutputChars: z.unknown().optional() }),
@@ -1132,7 +1210,10 @@ function checkWorkspaceDirRenderable(workspaceDir: string): void {
 }
 
 function buildConfig(): TomoConfig {
+  const issuesBeforeFile = issues.length;
   const file = loadConfigFile();
+  const inaccessible = configFileInaccessible();
+  const fileProblems = [...issues.slice(issuesBeforeFile), ...(inaccessible ? [inaccessible] : [])];
   if (file.maxTurns !== undefined && file.maxTurns !== null) retiredKeys.push("maxTurns");
   if (envVar("TOMO_MAX_TURNS") !== undefined) retiredKeys.push("TOMO_MAX_TURNS");
   const paths = defaultRuntimePaths;
@@ -1301,6 +1382,7 @@ function buildConfig(): TomoConfig {
     credentialBroker: validated("credentialBroker", z.object({ enabled: z.boolean().default(false) }), file.credentialBroker, { enabled: false }),
     lcm: validated("lcm", lcmSchema, file.lcm, DEFAULT_LCM),
     metrics: parseMetricsConfig(file.metrics),
+    backup: parseBackupConfig(file.backup, fileProblems),
     todos: parseTodoConfig(file.todos),
     memory: parseMemoryConfig(file.memory),
     subsessions: parseSubsessionConfig(file.subsessions),

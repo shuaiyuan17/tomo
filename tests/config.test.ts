@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { homedir } from "node:os";
 import { join, relative } from "node:path";
 import { configLoader, type ConfigModule } from "./helpers/config-loader.js";
@@ -796,5 +796,82 @@ describe("empty-string env overrides", () => {
 
     const clean = await load({ model: "claude-sonnet-5" }, { CLAUDE_MODEL: "claude-opus-5" });
     expect(clean.ignoredEnvOverridesNotice()).toBeUndefined();
+  });
+});
+
+/**
+ * `backup.dir` moves `tomo backup` off the default `~/Backups/tomo`. An
+ * invalid value must not quietly become the default: that would write the
+ * archive onto the very disk the setting was meant to spare. It is carried
+ * as `backup.error` for `tomo backup` to refuse on.
+ */
+describe("backup", () => {
+  it("defaults to no directory and no error", async () => {
+    const { config, configIssues } = await load({});
+    expect(config.backup).toEqual({ dir: null, error: null });
+    expect(configIssues).toEqual([]);
+  });
+
+  it("expands ~ in backup.dir", async () => {
+    const { config, configIssues } = await load({ backup: { dir: "~/elsewhere/backups" } });
+    expect(config.backup).toEqual({ dir: join(currentHome(), "elsewhere", "backups"), error: null });
+    expect(configIssues).toEqual([]);
+  });
+
+  it("keeps an absolute backup.dir as is", async () => {
+    const { config } = await load({ backup: { dir: "/mnt/disk/backups" } });
+    expect(config.backup).toEqual({ dir: "/mnt/disk/backups", error: null });
+  });
+
+  it("does not let a config.json that cannot be read stand for an unset backup.dir", async () => {
+    const { config } = await load('{"backup": {"dir": "/mnt/disk/backups"}');
+    expect(config.backup.dir).toBeNull();
+    expect(config.backup.error).toContain("not valid JSON");
+  });
+
+  it("does not let a dangling config.json symlink stand for an unset backup.dir", async () => {
+    // A config kept on a disk that is not mounted: existsSync says "no file".
+    const { mkdtempSync, mkdirSync, rmSync, symlinkSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const home = mkdtempSync(join(tmpdir(), "tomo-config-dangling-"));
+    try {
+      mkdirSync(join(home, ".tomo"));
+      symlinkSync(join(home, "unmounted", "config.json"), join(home, ".tomo", "config.json"));
+      vi.resetModules();
+      vi.stubEnv("HOME", home);
+      vi.stubEnv("TOMO_HOME", undefined as unknown as string);
+      const { config } = await import("../src/config.js");
+      expect(config.backup.dir).toBeNull();
+      expect(config.backup.error).toContain("dangling symlink");
+
+      // And when the dangling link is a directory on the way, not the file.
+      rmSync(join(home, ".tomo"), { recursive: true });
+      symlinkSync(join(home, "unmounted", ".tomo"), join(home, ".tomo"));
+      vi.resetModules();
+      const again = await import("../src/config.js");
+      expect(again.config.backup.dir).toBeNull();
+      expect(again.config.backup.error).toContain(`${join(home, ".tomo")} is a dangling symlink`);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("does not expand $VARIABLES in backup.dir (an unset one would quietly become \"\")", async () => {
+    const { config } = await load({ backup: { dir: "~/$TOMO_TEST_UNSET_DISK/backups" } });
+    expect(config.backup.dir).toBeNull();
+    expect(config.backup.error).toContain("$VARIABLES");
+  });
+
+  it.each<[string, unknown]>([
+    ["a relative path", { dir: "backups" }],
+    ["an empty path", { dir: "  " }],
+    ["a non-string", { dir: 42 }],
+    ["a non-object block", "/mnt/disk"],
+  ])("reports %s as an issue and as backup.error, with no directory", async (_title, raw) => {
+    const { config, configIssues } = await load({ backup: raw });
+    expect(config.backup.dir).toBeNull();
+    expect(config.backup.error).toMatch(/^backup/);
+    expect(configIssues.join("\n")).toContain("backup");
   });
 });

@@ -180,6 +180,10 @@ Use the Tailscale access link from `web-access.log` on a device in that tailnet.
 
 **Never use Tailscale Funnel.** Funnel exposes a service to the public internet; public deployment is unsupported. Tomo does not configure Tailscale or infer whether an operator enabled Funnel. Use Serve restricted to the tailnet and check its configuration. The implementation is tested with equivalent proxy Host/Origin requests; a live tailnet smoke test remains an operator check.
 
+### Messages from Tomo for iOS
+
+The iOS app sends its messages through the same API as the browser, with an `X-Tomo-Client: ios/<version>` header. The message's inbound stamp then names its source `tomo-ios` instead of `web` (`[tomo-ios · Wed 2026/12/02 17:12 PST] …`), so the agent can tell the phone from the browser. That is all it changes: the channel stays `web`, on the same owner session, with the same replies, receipts and transcript. Only the header counts (a `client` in the body is dropped), and only `ios` or `ios/<version>`; without it (the browser, an older app) the stamp says `web` as before.
+
 ### Pairing by Tailscale identity
 
 Once `web.externalOrigin` is set, a device signed in to Tailscale as the owner can get the access token without typing it: the Tomo iOS app, signed in to Tailscale, finds Tomo on the tailnet and pairs in one step. Turn it off with `web.tailnetPairing: false`:

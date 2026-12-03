@@ -82,7 +82,7 @@ import { PendingNotesQueue } from "./agent/pending-notes-queue.js";
 import { DeliveryPipeline, isAgentErrorResponse, deliveredEntry, failedDeliveryEntry } from "./agent/delivery-pipeline.js";
 import { TurnRunner, type OwnerNoticeTarget, type RunWithRetryRequest, type ShutdownTurnEnd } from "./agent/turn-runner.js";
 import { OwnerErrorNotifier } from "./agent/owner-error-notice.js";
-import { formatGroupTag } from "./agent/inbound-markers.js";
+import { formatGroupTag, stampSource } from "./agent/inbound-markers.js";
 import { CredentialBroker } from "./credentials/broker.js";
 import { captureChannelFor } from "./credentials/capture.js";
 import { BrokerStateFile, KeychainBackend } from "./credentials/store.js";
@@ -2483,7 +2483,7 @@ export class Agent {
       // A summoned group's messages run on the owner's dm: session.
       ...(req.audiences?.some((a) => isGroupSessionKey(a)) ? { usage: { source: "group" as const } } : {}),
       prompt: req.promptText,
-      stampChannelName: req.sourceChannelName,
+      stampChannelName: req.stampSource ?? req.sourceChannelName,
       stampSenderTimeZone: req.senderTimeZone,
       typing: { channel: req.replyChannel, chatId: req.replyChatId, passiveListen: req.passiveListen },
       delivery: {
@@ -2620,6 +2620,7 @@ export class Agent {
         key,
         promptText,
         sourceChannelName: channel.name,
+        stampSource: stampSource(channel.name, message.client),
         senderTimeZone: this.senderTimeZone(channel, message, people),
         replyChannel,
         // Reply-threading only makes sense when the reply lands in the chat the
@@ -2792,6 +2793,7 @@ export class Agent {
       key,
       promptText: combined,
       sourceChannelName: lastChannel.name,
+      stampSource: stampSource(lastChannel.name, lastMessage.client),
       senderTimeZone,
       replyChannel,
       replyChatId,

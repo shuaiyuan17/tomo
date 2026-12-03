@@ -12,6 +12,8 @@ export interface UserTurnRequest {
   key: string;
   promptText: string;
   sourceChannelName: string;
+  /** What the turn's stamp names as the source, when not the channel (`stampSource`). */
+  stampSource?: string;
   /** The sender's IANA time zone for this turn's stamp, when one applies —
    *  see Agent.senderTimeZone. Undefined for a batch whose senders disagree. */
   senderTimeZone?: string;

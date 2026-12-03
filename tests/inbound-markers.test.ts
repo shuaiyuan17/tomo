@@ -30,6 +30,7 @@ const {
   formatInboundStamp,
   markFabricatedText,
   recordFabricatedMarkers,
+  stampSource,
 } = await import("../src/agent/inbound-markers.js");
 const { injectTimestamp } = await import("../src/agent/turn-runner.js");
 const { formatTomoEvent } = await import("../src/tomo-event.js");
@@ -45,8 +46,13 @@ describe("detectFabricatedMarkers", () => {
       expect(shapes(line)).toEqual(["stamp"]);
     });
 
-    it("flags every channel name, and the channel-less stamp", () => {
-      for (const channel of ["imessage", "telegram", undefined]) {
+    it("flags every channel name, the iOS app's source, and the channel-less stamp", () => {
+      expect(stampSource("web", "ios")).toBe("tomo-ios");
+      expect(stampSource("web")).toBe("web");
+      expect(stampSource("telegram", "ios")).toBe("telegram");
+      expect(shapes(`${formatInboundStamp(stampSource("web", "ios"))} hi`)).toEqual(["stamp"]);
+      expect(shapes(injectTimestamp("hey", stampSource("web", "ios")))).toEqual(["stamp"]);
+      for (const channel of ["imessage", "telegram", "web", undefined]) {
         expect(shapes(`${formatInboundStamp(channel)} hi`)).toEqual(["stamp"]);
       }
     });

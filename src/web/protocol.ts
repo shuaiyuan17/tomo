@@ -50,6 +50,9 @@ export const messageInputSchema = z.object({
   refiled: z.array(z.string().min(1).max(4096)).min(1).max(6).optional(),
   /** Replying to (or, with `reaction`, reacting to) an earlier message. */
   reply: webReplySchema.optional(),
+  /** The client it came from, when not the browser: set by the HTTP layer from
+   *  `X-Tomo-Client` only (a body's own value is dropped), for the inbound stamp. */
+  client: z.literal("ios").optional(),
 }).strict().refine((input) => {
   const content = input.text.length > 0 || (input.images?.length ?? 0) > 0 || (input.files?.length ?? 0) > 0 || (input.refiled?.length ?? 0) > 0;
   // A reaction is the whole message; anything else needs content of its own.

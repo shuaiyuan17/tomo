@@ -376,6 +376,7 @@ export class WebChannel implements Channel {
     const message: IncomingMessage = { id: input.requestId, chatId: WEB_CHAT_ID, senderName: "Owner",
       text: marker ? (input.text ? `${marker} ${neutralizeMarker(input.text)}` : marker) : neutralizeMarker(input.text), timestamp: Date.now(), isGroup: false,
       ...(input.reply?.reaction ? { isReaction: true } : {}),
+      ...(input.client ? { client: input.client } : {}),
       ...(images ? { images: images.list } : {}) };
     const handoff = Promise.resolve().then(() => this.handler!(message));
     this.handoffs.add(handoff);

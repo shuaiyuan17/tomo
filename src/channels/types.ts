@@ -61,6 +61,12 @@ export interface IncomingMessage {
   /** Whether the bot was mentioned or replied to */
   isMentioned?: boolean;
   /**
+   * The web channel's client, when not the browser: `ios` for Tomo for iOS
+   * (its `X-Tomo-Client` header). Only the inbound stamp shows it; the
+   * channel, session and routing stay the web's.
+   */
+  client?: "ios";
+  /**
    * What the sender typed, before the channel prefixed any `[replying to ...]`
    * or attachment markers to `text`. Absent on a tapback, which nobody typed.
    * The credential broker takes a value from here: an owner answering a prompt

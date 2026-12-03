@@ -487,7 +487,10 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         if (parsed.data.targetId !== undefined && parsed.data.targetId !== ownerId) throw new WebError(403, "owner_dm_only");
         const epoch = req.headers["x-tomo-epoch"];
         if (typeof epoch !== "string" || !/^[a-f0-9-]{36}$/.test(epoch)) throw new WebError(409, "epoch_required");
-        json(res, 202, await rpc({ method: "message", input: parsed.data, epoch }));
+        // Which client sent it comes from its header alone, never from the body.
+        const input = { ...parsed.data, client: webClient(req.headers["x-tomo-client"]) };
+        if (!input.client) delete input.client;
+        json(res, 202, await rpc({ method: "message", input, epoch }));
         return;
       } else if (req.method === "POST" && /^\/api\/v1\/messages\/[a-f0-9-]{36}\/dismiss$/.test(url.pathname)) {
         csrf.verify(req, session!);
@@ -682,4 +685,13 @@ async function body(req: IncomingMessage, limit = MAX_BODY_BYTES): Promise<unkno
 function required<T>(value: T | undefined): T {
   if (!value) throw new WebError(503, "service_unavailable");
   return value;
+}
+
+/**
+ * The client a message came from, by its `X-Tomo-Client` header: `ios/<version>`
+ * (or bare `ios`) is Tomo for iOS. Anything else, or none (the browser, an older
+ * app), is the web UI itself.
+ */
+export function webClient(header: string | string[] | undefined): "ios" | undefined {
+  return typeof header === "string" && /^ios(?:\/[0-9A-Za-z.+-]{1,32})?$/.test(header) ? "ios" : undefined;
 }

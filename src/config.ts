@@ -87,6 +87,19 @@ export interface LcmConfig {
   archiveImageStripDays: number;
 }
 
+export interface BackupConfig {
+  /** Where `tomo backup` writes, lists, prunes and restores from: the
+   *  `backup.dir` key, `~` expanded. Null = not set, the default
+   *  `~/Backups/tomo`. */
+  dir: string | null;
+  /** Why a `backup.dir` that WAS set could not be used, or null. Kept apart
+   *  from the usual fall-back-to-default: a backup that quietly fell back to
+   *  the default directory would write a multi-gigabyte archive onto exactly
+   *  the disk the setting was meant to keep it off, so `tomo backup` refuses
+   *  instead (src/cli/backup.ts). */
+  error: string | null;
+}
+
 export interface MetricsConfig {
   /** Serve Prometheus metrics + write the activity log. Default false. */
   enabled: boolean;
@@ -354,6 +367,7 @@ export interface TomoConfig {
   credentialBroker: { enabled: boolean };
   lcm: LcmConfig;
   metrics: MetricsConfig;
+  backup: BackupConfig;
   todos: TodoConfig;
   /** Memory. `storeGuard`: what happens to a direct file write to
    *  `memory/**\/*.md` (src/agent/memory-store-guard.ts): `enforce` (default)
@@ -822,6 +836,26 @@ function parseMetricsConfig(raw: unknown): MetricsConfig {
       DEFAULT_METRICS.port,
     ),
   };
+}
+
+/** `backup.dir`: absolute or `~`-rooted. A relative path has no obvious
+ *  base, and resolving it against `~/.tomo` would put the backups inside the
+ *  tree they copy. */
+const backupDirSchema = z.string().trim().min(1, "expected a non-empty path").refine(
+  (p) => p.startsWith("/") || p === "~" || p.startsWith("~/"),
+  "must be an absolute (or ~/) path",
+);
+
+function parseBackupConfig(raw: unknown): BackupConfig {
+  const before = issues.length;
+  const entry = validated("backup", z.looseObject({}), raw, {}) as Record<string, unknown>;
+  const dirRaw = validated("backup.dir", backupDirSchema, entry.dir, null);
+  // `validated` records the problem and falls back; for this key the fallback
+  // (the default directory) is the one outcome to avoid, so the problem is
+  // also carried on the value for `tomo backup` to refuse on.
+  const error = issues.length > before ? issues.slice(before).join("; ") : null;
+  if (error) return { dir: null, error };
+  return { dir: dirRaw === null ? null : expandUserPath(dirRaw), error: null };
 }
 
 const continuityScriptEntrySchema = z.union([
@@ -1301,6 +1335,7 @@ function buildConfig(): TomoConfig {
     credentialBroker: validated("credentialBroker", z.object({ enabled: z.boolean().default(false) }), file.credentialBroker, { enabled: false }),
     lcm: validated("lcm", lcmSchema, file.lcm, DEFAULT_LCM),
     metrics: parseMetricsConfig(file.metrics),
+    backup: parseBackupConfig(file.backup),
     todos: parseTodoConfig(file.todos),
     memory: parseMemoryConfig(file.memory),
     subsessions: parseSubsessionConfig(file.subsessions),

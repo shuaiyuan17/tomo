@@ -798,3 +798,40 @@ describe("empty-string env overrides", () => {
     expect(clean.ignoredEnvOverridesNotice()).toBeUndefined();
   });
 });
+
+/**
+ * `backup.dir` moves `tomo backup` off the default `~/Backups/tomo`. An
+ * invalid value must not quietly become the default: that would write the
+ * archive onto the very disk the setting was meant to spare. It is carried
+ * as `backup.error` for `tomo backup` to refuse on.
+ */
+describe("backup", () => {
+  it("defaults to no directory and no error", async () => {
+    const { config, configIssues } = await load({});
+    expect(config.backup).toEqual({ dir: null, error: null });
+    expect(configIssues).toEqual([]);
+  });
+
+  it("expands ~ in backup.dir", async () => {
+    const { config, configIssues } = await load({ backup: { dir: "~/elsewhere/backups" } });
+    expect(config.backup).toEqual({ dir: join(currentHome(), "elsewhere", "backups"), error: null });
+    expect(configIssues).toEqual([]);
+  });
+
+  it("keeps an absolute backup.dir as is", async () => {
+    const { config } = await load({ backup: { dir: "/mnt/disk/backups" } });
+    expect(config.backup).toEqual({ dir: "/mnt/disk/backups", error: null });
+  });
+
+  it.each<[string, unknown]>([
+    ["a relative path", { dir: "backups" }],
+    ["an empty path", { dir: "  " }],
+    ["a non-string", { dir: 42 }],
+    ["a non-object block", "/mnt/disk"],
+  ])("reports %s as an issue and as backup.error, with no directory", async (_title, raw) => {
+    const { config, configIssues } = await load({ backup: raw });
+    expect(config.backup.dir).toBeNull();
+    expect(config.backup.error).toMatch(/^backup/);
+    expect(configIssues.join("\n")).toContain("backup");
+  });
+});

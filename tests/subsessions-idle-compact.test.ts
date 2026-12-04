@@ -146,6 +146,33 @@ describe("idle reminder (subsessions.idleCompact)", () => {
     await flush();
   });
 
+  it("a task busy when its reminder came due is looked at again a minute later, not only by the five-minute recheck", async () => {
+    const h = harness(bigTurn(300_000));
+    await finishedTask(h);
+    h.clock = T0 + 55 * MIN;
+    h.inFlight = true;
+    h.service.checkIdleTasks();
+    expect(idleNotes(h)).toHaveLength(0);
+    expect(h.service.nextIdleCheckAt).toBe(T0 + 56 * MIN);
+    h.inFlight = false;
+    h.clock = T0 + 56 * MIN;
+    h.service.checkIdleTasks();
+    expect(idleNotes(h)).toHaveLength(1);
+    expect(h.service.nextIdleCheckAt).toBeUndefined();
+  });
+
+  it("takes an unread reminder back once the task is busy again (its own background work started)", async () => {
+    const h = harness(bigTurn(300_000));
+    const t = await finishedTask(h);
+    h.clock = T0 + 55 * MIN;
+    h.service.checkIdleTasks();
+    expect(idleNotes(h)).toHaveLength(1);
+    h.background.add(t.sessionKey);
+    h.clock = T0 + 56 * MIN;
+    h.service.checkIdleTasks();
+    expect(idleNotes(h)).toHaveLength(0);
+  });
+
   it("says nothing for an ended, archived or cloud task", async () => {
     const h = harness(bigTurn(300_000));
     const t = await finishedTask(h);
@@ -282,6 +309,33 @@ describe("task_compact", () => {
     h.store.transition(t.id, "archive");
     expect((await call(owner, "task_compact", { id: t.id })).content[0].text).toContain("is archived and will not run again");
     expect(h.turns.some((x) => x.bare)).toBe(false);
+  });
+
+  it("compacts a waiting task too, and leaves it waiting on its check-back", async () => {
+    let n = 0;
+    const h = harness((turn, hh) => {
+      n += 1;
+      if (turn.bare) { hh.context.set(turn.key, { used: 30_000, estimated: false }); return { ok: true }; }
+      hh.service.noteToolUse(turn.key);
+      hh.context.set(turn.key, { used: 280_000, estimated: false });
+      hh.cron.set(turn.key, 1);
+      return { ok: true };
+    });
+    h.service.start();
+    const t = spawnTask(h, { title: "Watch CI" });
+    await flush();
+    expect(h.store.get(t.id)).toMatchObject({ status: "waiting", waitingOn: "external" });
+    h.clock = T0 + 55 * MIN;
+    h.service.checkIdleTasks();
+    expect(idleNotes(h)[0]).toContain("Status: waiting on something outside");
+    const before = h.turns.length;
+    expect(h.service.compactNow("dm:owner", t.id, "CI takes a while")).toMatchObject({ ok: true, before: 280_000 });
+    await flush();
+    expect(h.turns.slice(before).map((x) => x.bare)).toEqual([true]);
+    expect(n).toBe(2);
+    const record = h.store.get(t.id)!;
+    expect(record).toMatchObject({ status: "waiting", waitingOn: "external", pendingInput: [] });
+    expect(record.compactions?.at(-1)).toMatchObject({ by: "main", ok: true, before: 280_000, after: 30_000, reason: "CI takes a while" });
   });
 
   it("a task compacted since its last turn gets no reminder for that stretch", async () => {

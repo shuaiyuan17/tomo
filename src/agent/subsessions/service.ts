@@ -272,6 +272,8 @@ export const ACTIVE_HEARTBEAT_MS = 60_000;
  * would save.
  */
 export const PROMPT_CACHE_TTL_MS = 60 * 60_000;
+/** A task whose idle reminder is due but could not be given yet (it was busy) is looked at again this soon. */
+export const IDLE_RECHECK_MS = 60_000;
 /** How much of a task's checkpoint (or last step) the idle reminder quotes. */
 const IDLE_NOTE_EXCERPT = 600;
 
@@ -2769,8 +2771,11 @@ export class SubsessionService {
 
   /** What the task's next turn is, if it has one. */
   private plan(record: SubsessionRecord): PlannedTurn | undefined {
-    // Waiting: only the events that wake it (and move it out of waiting) give it a turn.
-    if (record.status === "queued" || record.status === "waiting" || TERMINAL_STATUSES.has(record.status)) return undefined;
+    if (record.status === "queued" || TERMINAL_STATUSES.has(record.status)) return undefined;
+    // Waiting: only the events that wake it (and move it out of waiting) give
+    // it a turn, and a compact the owning session asked for (task_compact),
+    // which wakes nothing and leaves it waiting.
+    if (record.status === "waiting") return this.compactRequested.has(record.id) && record.backend !== "managed" ? compactTurn(record) : undefined;
     // Finished: it answers what it is sent (a message, a relay), nothing more.
     const active = record.status === "active";
     const start = active && !record.startDelivered;
@@ -2782,7 +2787,7 @@ export class SubsessionService {
     // again (a restart did not cut the remote turn short; it is picked up).
     const remote = record.backend === "managed" ? record.remote ?? { budgetCents: 0 } : undefined;
     const throughSeq = inputs.at(-1)?.seq ?? 0;
-    const compact: PlannedTurn = { kind: "compact", prompt: `/compact ${compactInstructions(record)}`, throughSeq: 0, afterCompact: false, fromOwner: false, ownerMessage: false, resume: false, start: false };
+    const compact = compactTurn(record);
     // The owning session asked for a compact (task_compact): that turn alone,
     // with nothing else owed. It wakes nothing: the task gets no prompt.
     const requested = this.compactRequested.has(record.id) && !remote;
@@ -3672,8 +3677,12 @@ export class SubsessionService {
     let next: number | undefined;
     for (const task of this.store.list()) {
       const due = this.idleDueAt(task, cfg);
-      if (due === undefined || due <= now || due - task.lastTurnAt! >= PROMPT_CACHE_TTL_MS) continue;
-      if (next === undefined || due < next) next = due;
+      if (due === undefined || now - task.lastTurnAt! >= PROMPT_CACHE_TTL_MS) continue;
+      // Due already but not told (it was busy, or its note could not be
+      // saved): looked at again shortly, while its cache is still warm.
+      const at = due > now ? due : now + IDLE_RECHECK_MS;
+      if (at - task.lastTurnAt! >= PROMPT_CACHE_TTL_MS) continue;
+      if (next === undefined || at < next) next = at;
     }
     if (next === undefined) return;
     this.idleTimerAt = next;
@@ -3749,7 +3758,9 @@ export class SubsessionService {
       if (!record || record.parentKey !== parentKey || record.lastTurnAt !== idle.turnAt) return true;
       if (now - idle.turnAt >= PROMPT_CACHE_TTL_MS) return true;
       if ((record.compactions ?? []).some((c) => c.ok && c.at >= idle.turnAt)) return true;
-      return TERMINAL_STATUSES.has(record.status) || record.status === "active" || record.status === "queued" || this.driving.has(record.id);
+      // Busy again (a turn, its own background work, a turn owed), or ended:
+      // compacting it is refused now, and its next turn starts a new stretch.
+      return !this.isIdle(record);
     };
     while (this.withdrawMessageNote(parentKey, stale)) { /* next */ }
   }
@@ -3881,6 +3892,11 @@ export class SubsessionService {
   private safely(fn: () => void, what: string): void {
     try { fn(); } catch (err) { log.error({ err }, "Sub-session %s failed", what); }
   }
+}
+
+/** The `/compact` turn: the prompt goes as is, carries no input and wakes nothing. */
+function compactTurn(record: SubsessionRecord): PlannedTurn {
+  return { kind: "compact", prompt: `/compact ${compactInstructions(record)}`, throughSeq: 0, afterCompact: false, fromOwner: false, ownerMessage: false, resume: false, start: false };
 }
 
 /** A task's status in a few words, for the idle reminder. */

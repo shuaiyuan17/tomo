@@ -2,30 +2,22 @@
  * GitHub repositories for cloud tasks (Claude Managed Agents).
  *
  * A cloud task may work on one repository from the owner's list
- * (`managedAgents.repos`). The repository is mounted with the platform's
- * `github_repository` resource: Anthropic clones it into the sandbox, and
- * its git proxy adds the token to the sandbox's git traffic on its own
- * side. The token comes from the keychain (one fine-grained PAT per
- * repository, stored with request_credential) and goes only to that
- * resource and to this file's GitHub client. It is never in a brief, a
- * prompt, a tool result, a log line or this process's environment.
+ * (`managedAgents.repos`). Each repository has up to two fine-grained
+ * tokens in the keychain (stored with request_credential):
  *
- * What Tomo can hold the line on, and what it can't:
- * - It picks the repository, the checkout and the token. A repository off
- *   the list, or one with no token in the keychain, is refused at spawn.
- * - A repository marked `read` must have a token that can't push (probed at
- *   spawn). One marked `write` must have a token that can.
- * - Pull requests are opened here (open_pr), by this process, with the same
- *   token: only on the task's own repository, only from a branch the task
- *   pushed under its own prefix, never into that branch, and never merged.
- * - A token that can push can push to any branch, from the sandbox, and
- *   Tomo can't see that traffic. So a `write` repository's default branch
- *   must be under a ruleset that requires a pull request (or blocks
- *   updates) and that this token's user can't bypass for a push, checked at
- *   spawn, unless the owner turns that check off for it
- *   (`allowUnprotected`). Classic branch protection doesn't count: admins
- *   bypass it by default. Other branches stay pushable. Whether the default
- *   branch moved while the task ran is checked again when it finishes.
+ * - a read-only one (Contents: Read). It goes to the session's
+ *   `github_repository` resource, where Anthropic's git proxy clones with
+ *   it. The sandbox never holds it, and since it can't push, nothing the
+ *   sandbox runs can change the repository.
+ * - for a `write` repository, a read-and-write one (Contents and Pull
+ *   requests: Read and write). It never leaves this machine: Tomo uses it
+ *   for push_branch (the task hands over the files it changed; Tomo makes
+ *   the commit, on the task's own branch only) and open_pr.
+ *
+ * So a task can only ever change its own branch, `tomo/<id>-<slug>`, made
+ * from the commit it was checked out at; never the default branch or any
+ * other. Neither token is ever in a brief, a prompt, a tool result, a log
+ * line or this process's environment.
  */
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
@@ -37,14 +29,10 @@ import { repoKey, validBranchName, repoCredentialName, type ManagedRepoEntry } f
 
 export { REPO_RE, repoCredentialName, repoKey, validBranchName, type ManagedRepoEntry } from "./repo-names.js";
 
-/** The branch prefix a write task may push under: tomo/<task id>-<6 hex>. */
-export function pushPrefixFor(taskId: string, nonce = randomBytes(3).toString("hex")): string {
-  return `tomo/${taskId}-${nonce}`;
-}
-
-/** The task's own branches: the prefix itself, or the prefix and a `-suffix`. */
-export function isOwnBranch(prefix: string, branch: string): boolean {
-  return branch === prefix || (branch.startsWith(`${prefix}-`) && validBranchName(branch));
+/** A write task's own branch: tomo/<task id>-<slug of its title> (6 hex when the title has no latin words). */
+export function pushBranchFor(taskId: string, title: string, nonce = randomBytes(3).toString("hex")): string {
+  const slug = title.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32).replace(/-+$/, "");
+  return `tomo/${taskId}-${slug || nonce}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -57,31 +45,39 @@ export class GitHubError extends Error {
 
 export interface GitHubPull { number: number; url: string; head: string; base: string }
 
+/** One file of a commit Tomo makes: new contents (base64), or deleted. */
+export type TreeChange = { path: string; mode: "100644" | "100755"; blob: string } | { path: string; delete: true };
+
 /** The few GitHub REST calls Tomo makes for a cloud task's repository. */
 export interface GitHubApi {
   getRepo(repo: string): Promise<{ fullName: string; defaultBranch: string; archived: boolean }>;
   /** undefined: no such branch. */
-  getBranch(repo: string, branch: string): Promise<{ sha: string; protected: boolean } | undefined>;
-  /** The ruleset rules that apply to a branch; empty when none, or when they can't be read. */
-  branchRules(repo: string, branch: string): Promise<Array<{ type: string; rulesetId?: number }>>;
-  /** Whether the token's user may bypass a ruleset: "always", "pull_requests_only", "never"; undefined when unknown. */
-  rulesetBypass(repo: string, rulesetId: number): Promise<string | undefined>;
+  getBranch(repo: string, branch: string): Promise<{ sha: string } | undefined>;
   /**
    * Whether the token may write the repository's contents, found without
    * writing anything: creating a ref at an object that doesn't exist is
    * refused before validation (403) when it may not, after (422) when it may.
    */
   canPush(repo: string): Promise<boolean | undefined>;
+  /** The tree of a commit. */
+  commitTree(repo: string, sha: string): Promise<string>;
+  /** A blob from base64 content; its sha. */
+  createBlob(repo: string, base64: string): Promise<string>;
+  /** A tree: `base` with these changes; its sha. */
+  createTree(repo: string, base: string, changes: TreeChange[]): Promise<string>;
+  createCommit(repo: string, message: string, tree: string, parent: string): Promise<string>;
+  /** Create the branch at a commit (fails if it exists). */
+  createBranch(repo: string, branch: string, sha: string): Promise<void>;
+  /** Move the branch to a commit, fast-forward only. */
+  moveBranch(repo: string, branch: string, sha: string): Promise<void>;
   /** Pull requests (any state) from this head branch. */
   pullsFrom(repo: string, head: string): Promise<GitHubPull[]>;
-  /** Branch names under `refs/heads/<prefix>`. */
-  branchesUnder(repo: string, prefix: string): Promise<string[]>;
   openPulls(repo: string, head: string): Promise<GitHubPull[]>;
   createPull(repo: string, pr: { title: string; body: string; head: string; base: string; draft?: boolean }): Promise<GitHubPull>;
 }
 
 const API = "https://api.github.com";
-const TIMEOUT_MS = 20_000;
+const TIMEOUT_MS = 30_000;
 
 /** Path segments of a branch name, each escaped (a name may hold slashes). */
 const branchPath = (branch: string) => branch.split("/").map(encodeURIComponent).join("/");
@@ -117,6 +113,13 @@ export function createGitHubApi(token: string, fetchImpl: typeof fetch = fetch):
       : [];
     throw new GitHubError(status, scrubKnownSecrets([message, ...errors].join(": ")).slice(0, 500));
   };
+  const sha = (data: unknown): string => String((data as { sha?: unknown } | undefined)?.sha ?? "");
+  const pull = (p: Record<string, unknown>): GitHubPull => ({
+    number: Number(p.number),
+    url: String(p.html_url),
+    head: String((p.head as { ref?: unknown } | undefined)?.ref ?? ""),
+    base: String((p.base as { ref?: unknown } | undefined)?.ref ?? ""),
+  });
   /** Every page (100 a page, at most 10 pages) of a head branch's pull requests. */
   const pulls = async (repo: string, head: string, state: "open" | "all"): Promise<GitHubPull[]> => {
     const owner = repo.split("/")[0];
@@ -130,12 +133,6 @@ export function createGitHubApi(token: string, fetchImpl: typeof fetch = fetch):
     }
     return out;
   };
-  const pull = (p: Record<string, unknown>): GitHubPull => ({
-    number: Number(p.number),
-    url: String(p.html_url),
-    head: String((p.head as { ref?: unknown } | undefined)?.ref ?? ""),
-    base: String((p.base as { ref?: unknown } | undefined)?.ref ?? ""),
-  });
   return {
     async getRepo(repo) {
       const { status, data } = await call("GET", `/repos/${repo}`);
@@ -147,23 +144,10 @@ export function createGitHubApi(token: string, fetchImpl: typeof fetch = fetch):
       const { status, data } = await call("GET", `/repos/${repo}/branches/${branchPath(branch)}`);
       if (status === 404) return undefined;
       if (status !== 200) return fail(status, data);
-      const d = data as { commit?: { sha?: unknown }; protected?: unknown; name?: unknown };
+      const d = data as { commit?: { sha?: unknown }; name?: unknown };
       // GitHub answers a renamed branch with the new one: not the branch asked for.
       if (typeof d.name === "string" && d.name !== branch) return undefined;
-      return { sha: String(d.commit?.sha ?? ""), protected: d.protected === true };
-    },
-    async branchRules(repo, branch) {
-      const { status, data } = await call("GET", `/repos/${repo}/rules/branches/${branchPath(branch)}`);
-      if (status !== 200 || !Array.isArray(data)) return [];
-      return data
-        .filter((r): r is { type: string; ruleset_id?: unknown } => !!r && typeof r === "object" && typeof (r as { type?: unknown }).type === "string")
-        .map((r) => ({ type: r.type, ...(Number.isInteger(r.ruleset_id) ? { rulesetId: r.ruleset_id as number } : {}) }));
-    },
-    async rulesetBypass(repo, rulesetId) {
-      const { status, data } = await call("GET", `/repos/${repo}/rulesets/${rulesetId}`);
-      if (status !== 200 || !data || typeof data !== "object") return undefined;
-      const v = (data as { current_user_can_bypass?: unknown }).current_user_can_bypass;
-      return typeof v === "string" ? v : undefined;
+      return { sha: String(d.commit?.sha ?? "") };
     },
     async canPush(repo) {
       const { status, data } = await call("POST", `/repos/${repo}/git/refs`, { ref: "refs/heads/tomo-permission-probe", sha: "0".repeat(40) });
@@ -175,12 +159,36 @@ export function createGitHubApi(token: string, fetchImpl: typeof fetch = fetch):
       if (status === 403 && /resource not accessible by (personal access token|integration)/i.test(message)) return false;
       return undefined;
     },
-    async branchesUnder(repo, prefix) {
-      const { status, data } = await call("GET", `/repos/${repo}/git/matching-refs/heads/${branchPath(prefix)}`);
+    async commitTree(repo, commit) {
+      const { status, data } = await call("GET", `/repos/${repo}/git/commits/${encodeURIComponent(commit)}`);
       if (status !== 200) return fail(status, data);
-      return (Array.isArray(data) ? data : [])
-        .map((r) => String((r as { ref?: unknown }).ref ?? "").replace(/^refs\/heads\//, ""))
-        .filter((name) => name === prefix || name.startsWith(`${prefix}-`));
+      return String((data as { tree?: { sha?: unknown } }).tree?.sha ?? "");
+    },
+    async createBlob(repo, base64) {
+      const { status, data } = await call("POST", `/repos/${repo}/git/blobs`, { content: base64, encoding: "base64" });
+      if (status !== 201) return fail(status, data);
+      return sha(data);
+    },
+    async createTree(repo, base, changes) {
+      const tree = changes.map((c) => ("delete" in c
+        ? { path: c.path, mode: "100644", type: "blob", sha: null }
+        : { path: c.path, mode: c.mode, type: "blob", sha: c.blob }));
+      const { status, data } = await call("POST", `/repos/${repo}/git/trees`, { base_tree: base, tree });
+      if (status !== 201) return fail(status, data);
+      return sha(data);
+    },
+    async createCommit(repo, message, tree, parent) {
+      const { status, data } = await call("POST", `/repos/${repo}/git/commits`, { message, tree, parents: [parent] });
+      if (status !== 201) return fail(status, data);
+      return sha(data);
+    },
+    async createBranch(repo, branch, commit) {
+      const { status, data } = await call("POST", `/repos/${repo}/git/refs`, { ref: `refs/heads/${branch}`, sha: commit });
+      if (status !== 201) fail(status, data);
+    },
+    async moveBranch(repo, branch, commit) {
+      const { status, data } = await call("PATCH", `/repos/${repo}/git/refs/heads/${branchPath(branch)}`, { sha: commit, force: false });
+      if (status !== 200) fail(status, data);
     },
     pullsFrom: (repo, head) => pulls(repo, head, "all"),
     openPulls: (repo, head) => pulls(repo, head, "open"),
@@ -197,7 +205,7 @@ export function createGitHubApi(token: string, fetchImpl: typeof fetch = fetch):
 }
 
 // ---------------------------------------------------------------------------
-// Spawn: is this repository allowed, and is it set up?
+// Spawn and mount: is this repository allowed, and are its tokens right?
 // ---------------------------------------------------------------------------
 
 export interface RepoDeps {
@@ -209,12 +217,12 @@ export interface RepoDeps {
   github?(token: string): GitHubApi;
 }
 
-/** What task_spawn passes on for a repository (the record keeps it; the token stays in the keychain). */
-export type RepoSpawn = Omit<ManagedRepoState, "pushPrefix" | "pullRequests">;
+/** What task_spawn passes on for a repository (the record keeps it; the tokens stay in the keychain). */
+export type RepoSpawn = Pick<ManagedRepoState, "name" | "access" | "checkout" | "baseSha" | "defaultBranch" | "readCredential" | "writeCredential">;
 
-const patHowTo = (repo: string, access: "read" | "write") => access === "write"
-  ? `a fine-grained personal access token with access to ${repo} alone, Contents: Read and write, and Pull requests: Read and write (for open_pr); expiry 30–90 days`
-  : `a fine-grained personal access token with access to ${repo} alone and Contents: Read-only; expiry 30–90 days`;
+const patHowTo = (repo: string, kind: "read" | "write") => kind === "write"
+  ? `a fine-grained personal access token with access to ${repo} alone, Contents: Read and write, and Pull requests: Read and write; expiry 30–90 days`
+  : `a fine-grained personal access token with access to ${repo} alone and Contents: Read-only (nothing else); expiry 30–90 days`;
 
 async function tokenFor(deps: RepoDeps, credential: string): Promise<{ token: string; gh: GitHubApi } | undefined> {
   const token = await deps.readToken(credential);
@@ -223,58 +231,56 @@ async function tokenFor(deps: RepoDeps, credential: string): Promise<{ token: st
   return { token, gh: (deps.github ?? createGitHubApi)(token) };
 }
 
+const hidden = (err: unknown) => err instanceof GitHubError && (err.status === 401 || err.status === 403 || err.status === 404);
+
 /**
- * Check a repository a cloud task is to work on: on the list, its token in
- * the keychain and able to see it, the checkout there, the token's push
- * right matching the access the list gives, and (write) the default
- * branch protected. Never throws.
+ * Check a repository a cloud task is to work on: on the list; its read-only
+ * token in the keychain, able to see it, and unable to push (it goes to the
+ * sandbox's git proxy); the checkout there (its commit is where the task
+ * starts); and, for `write`, its read-and-write token in the keychain and
+ * able to push. Never throws.
  */
 export async function checkRepo(deps: RepoDeps, repo: string, branch?: string): Promise<{ ok: true; repo: RepoSpawn } | { ok: false; error: string }> {
   const key = repoKey(repo);
   if (!key) return { ok: false, error: `"${repo}" is not a GitHub repository name (owner/name)` };
   const entry = deps.repos()[key];
   if (!entry) {
-    return { ok: false, error: `${key} is not on the cloud tasks' repository list. Add it to managedAgents.repos in the config ({"${key}": {"access": "read"}}, or "write" to let tasks push branches and open pull requests), and store its token` };
+    return { ok: false, error: `${key} is not on the cloud tasks' repository list. Add it to managedAgents.repos in the config ({"${key}": {"access": "read"}}, or "write" to let tasks commit to their own branch and open a pull request), and store its tokens` };
   }
   if (branch !== undefined && !validBranchName(branch)) return { ok: false, error: `"${branch}" is not a branch name Tomo accepts` };
-  const credential = repoCredentialName(key, entry);
-  if (!credential) return { ok: false, error: `${key} needs a credential name: set managedAgents.repos["${key}"].credential (lower-case letters, digits, . _ -, at most 64)` };
+  const readCredential = repoCredentialName(key, entry, "read");
+  const writeCredential = entry.access === "write" ? repoCredentialName(key, entry, "write") : undefined;
+  if (!readCredential || (entry.access === "write" && !writeCredential)) {
+    return { ok: false, error: `${key}'s default credential names are too long: set readCredential${entry.access === "write" ? " and writeCredential" : ""} in managedAgents.repos["${key}"]` };
+  }
   try {
-    const t = await tokenFor(deps, credential);
-    if (!t) {
-      return { ok: false, error: `there is no GitHub token in the keychain under "${credential}". Ask the owner to store ${patHowTo(key, entry.access)}, with request_credential under that name` };
-    }
-    const info = await t.gh.getRepo(key).catch((err: unknown) => {
-      if (err instanceof GitHubError && (err.status === 401 || err.status === 403 || err.status === 404)) return undefined;
-      throw err;
-    });
-    if (!info) return { ok: false, error: `the token under "${credential}" can't see ${key} (wrong repository, expired, or without access to it). Ask the owner to store a new one: ${patHowTo(key, entry.access)}` };
-    if (info.archived) return { ok: false, error: `${info.fullName} is archived: nothing can be pushed to it` };
+    const r = await tokenFor(deps, readCredential);
+    if (!r) return { ok: false, error: `there is no read-only GitHub token in the keychain under "${readCredential}". Ask the owner to store ${patHowTo(key, "read")}, with request_credential under that name` };
+    const info = await r.gh.getRepo(key).catch((err: unknown) => { if (hidden(err)) return undefined; throw err; });
+    if (!info) return { ok: false, error: `the token under "${readCredential}" can't see ${key} (wrong repository, expired, or without access to it). Ask the owner to store a new one: ${patHowTo(key, "read")}` };
     const checkout = branch ?? info.defaultBranch;
-    if (branch !== undefined && !(await t.gh.getBranch(key, branch))) return { ok: false, error: `${info.fullName} has no branch "${branch}"` };
-    const canPush = await t.gh.canPush(key);
-    if (canPush === undefined) return { ok: false, error: `Tomo couldn't tell whether the token under "${credential}" can push to ${info.fullName}. Try again in a minute` };
-    if (entry.access === "read" && canPush) {
-      return { ok: false, error: `the token under "${credential}" can push to ${info.fullName}, which is on the list as read-only. Store a read-only token there (${patHowTo(key, "read")}), or mark the repository "write"` };
+    const base = await r.gh.getBranch(key, checkout);
+    if (!base?.sha) return { ok: false, error: `${info.fullName} has no branch "${checkout}"` };
+    const readPushes = await r.gh.canPush(key);
+    if (readPushes === undefined) return { ok: false, error: `Tomo couldn't tell whether the token under "${readCredential}" can push to ${info.fullName}. Try again in a minute` };
+    if (readPushes) {
+      return { ok: false, error: `the token under "${readCredential}" can push to ${info.fullName}. It goes to the cloud sandbox's git proxy, so it must be read-only: ask the owner to store ${patHowTo(key, "read")} there` };
     }
-    if (entry.access === "write" && !canPush) {
-      return { ok: false, error: `the token under "${credential}" can't push to ${info.fullName} (it needs Contents: Read and write). Ask the owner to store a new one: ${patHowTo(key, "write")}` };
-    }
-    let defaultHeadAtStart: string | undefined;
     if (entry.access === "write") {
-      const head = await t.gh.getBranch(key, info.defaultBranch);
-      // Without where it stood, the report couldn't tell whether the task moved it.
-      if (!head?.sha) return { ok: false, error: `Tomo couldn't read ${info.fullName}'s default branch ${info.defaultBranch}. Try again in a minute` };
-      defaultHeadAtStart = head.sha;
-      if (!entry.allowUnprotected && !(await guardsDefaultBranch(t.gh, key, info.defaultBranch))) {
-        return { ok: false, error: `the default branch ${info.defaultBranch} of ${info.fullName} has no ruleset that stops this token from pushing to it. The token can push any branch from the cloud sandbox, where Tomo can't stop it, so ${info.defaultBranch} needs a ruleset that requires a pull request (repository Settings → Rules → Rulesets → New branch ruleset, target the default branch, "Require a pull request before merging"), with the owner not on its bypass list (classic branch protection doesn't count: admins bypass it). Or, if the owner accepts the risk, set "allowUnprotected": true for it in managedAgents.repos` };
-      }
+      if (info.archived) return { ok: false, error: `${info.fullName} is archived: nothing can be pushed to it` };
+      const w = await tokenFor(deps, writeCredential!);
+      if (!w) return { ok: false, error: `there is no read-and-write GitHub token in the keychain under "${writeCredential}". Ask the owner to store ${patHowTo(key, "write")}, with request_credential under that name` };
+      const seen = await w.gh.getRepo(key).catch((err: unknown) => { if (hidden(err)) return undefined; throw err; });
+      if (!seen) return { ok: false, error: `the token under "${writeCredential}" can't see ${key}. Ask the owner to store a new one: ${patHowTo(key, "write")}` };
+      const writePushes = await w.gh.canPush(key);
+      if (writePushes === undefined) return { ok: false, error: `Tomo couldn't tell whether the token under "${writeCredential}" can push to ${info.fullName}. Try again in a minute` };
+      if (!writePushes) return { ok: false, error: `the token under "${writeCredential}" can't push to ${info.fullName} (it needs Contents: Read and write). Ask the owner to store a new one: ${patHowTo(key, "write")}` };
     }
     return {
       ok: true,
       repo: {
-        name: info.fullName, access: entry.access, checkout, defaultBranch: info.defaultBranch, credential,
-        ...(defaultHeadAtStart ? { defaultHeadAtStart } : {}),
+        name: info.fullName, access: entry.access, checkout, baseSha: base.sha, defaultBranch: info.defaultBranch, readCredential,
+        ...(writeCredential ? { writeCredential } : {}),
       },
     };
   } catch (err) {
@@ -283,57 +289,34 @@ export async function checkRepo(deps: RepoDeps, repo: string, branch?: string): 
 }
 
 /**
- * Whether a ruleset keeps this token from pushing to the branch: a
- * `pull_request` or `update` rule whose ruleset the token's user can't
- * bypass for a push ("never", or "pull_requests_only": only by merging).
- */
-async function guardsDefaultBranch(gh: GitHubApi, repo: string, branch: string): Promise<boolean> {
-  const rules = (await gh.branchRules(repo, branch)).filter((r) => (r.type === "pull_request" || r.type === "update") && r.rulesetId !== undefined);
-  for (const id of new Set(rules.map((r) => r.rulesetId!))) {
-    const bypass = await gh.rulesetBypass(repo, id);
-    if (bypass === "never" || bypass === "pull_requests_only") return true;
-  }
-  return false;
-}
-
-/**
- * The token to mount a task's repository with, checked again right before
- * the session is created: the repository still on the list with the same
- * access and credential, and the token now in the keychain still pushing
- * exactly when that access says so (it may have been replaced since spawn).
+ * The token to mount a task's repository with (its read-only one), checked
+ * again right before the session is created: the repository still on the
+ * list with the same access and credentials, and the token now in the
+ * keychain still unable to push (it may have been replaced since spawn).
  */
 export async function mountToken(deps: RepoDeps, repo: ManagedRepoState): Promise<{ ok: true; token: string } | { ok: false; error: string }> {
   const key = repoKey(repo.name);
   const entry = key ? deps.repos()[key] : undefined;
   if (!key || !entry) return { ok: false, error: `${repo.name} is no longer on the cloud tasks' repository list` };
-  if (entry.access !== repo.access || repoCredentialName(key, entry) !== repo.credential) {
-    return { ok: false, error: `${repo.name}'s entry on the repository list changed since the task was spawned (access or credential); spawn it again` };
+  const sameWrite = repo.access === "write" ? repoCredentialName(key, entry, "write") === repo.writeCredential : true;
+  if (entry.access !== repo.access || repoCredentialName(key, entry, "read") !== repo.readCredential || !sameWrite) {
+    return { ok: false, error: `${repo.name}'s entry on the repository list changed since the task was spawned (access or credentials); spawn it again` };
   }
-  const t = await tokenFor(deps, repo.credential);
-  if (!t) return { ok: false, error: `no GitHub token in the keychain under "${repo.credential}" for ${repo.name}` };
-  const canPush = await t.gh.canPush(key);
-  if (canPush === undefined) throw new Error(`couldn't tell whether the token under "${repo.credential}" can push to ${repo.name}`);
-  if (canPush !== (repo.access === "write")) {
-    return { ok: false, error: `the token under "${repo.credential}" ${canPush ? "can push to" : "can't push to"} ${repo.name}, which is listed as ${repo.access}; store the right one and spawn again` };
-  }
-  // The guard on the default branch, again, as this token sees it now (the
-  // token, the ruleset or the default branch may have changed since spawn).
-  if (repo.access === "write" && !entry.allowUnprotected) {
-    const info = await t.gh.getRepo(key);
-    if (!(await guardsDefaultBranch(t.gh, key, info.defaultBranch))) {
-      return { ok: false, error: `${repo.name}'s default branch ${info.defaultBranch} is no longer under a ruleset that stops the token under "${repo.credential}" from pushing to it` };
-    }
-  }
+  const t = await tokenFor(deps, repo.readCredential);
+  if (!t) return { ok: false, error: `no read-only GitHub token in the keychain under "${repo.readCredential}" for ${repo.name}` };
+  const pushes = await t.gh.canPush(key);
+  if (pushes === undefined) throw new Error(`couldn't tell whether the token under "${repo.readCredential}" can push to ${repo.name}`);
+  if (pushes) return { ok: false, error: `the token under "${repo.readCredential}" can push to ${repo.name}; the sandbox gets only a read-only one. Store a read-only token there and spawn again` };
   return { ok: true, token: t.token };
 }
 
-/** The github_repository resource a session mounts the task's repository with. */
-export function repoResource(repo: Pick<ManagedRepoState, "name" | "checkout">, token: string) {
+/** The github_repository resource a session mounts the task's repository with: read-only token, at the task's starting commit. */
+export function repoResource(repo: Pick<ManagedRepoState, "name" | "baseSha">, token: string) {
   return {
     type: "github_repository" as const,
     url: `https://github.com/${repo.name}`,
     authorization_token: token,
-    checkout: { type: "branch" as const, name: repo.checkout },
+    checkout: { type: "commit" as const, sha: repo.baseSha },
   };
 }
 
@@ -341,51 +324,141 @@ export function repoResource(repo: Pick<ManagedRepoState, "name" | "checkout">, 
 export const repoMountPath = (repo: Pick<ManagedRepoState, "name">) => `/workspace/${repo.name.split("/")[1]}`;
 
 // ---------------------------------------------------------------------------
-// open_pr, and the repository's state for the report
+// push_branch, open_pr, and the repository's state for the report
 // ---------------------------------------------------------------------------
 
 export interface TaskRepoDeps extends RepoDeps {
   /** The task's repository, as its record keeps it. */
   repoOf(key: string): ManagedRepoState | undefined;
-  /** Note a pull request on the record (persisted before it returns). */
-  notePull(key: string, pr: GitHubPull): void;
-  /** Note a head branch a pull request is about to be opened from (persisted before it returns): the report finds its PR even if the answer is lost. */
-  noteHead(key: string, head: string): void;
+  /** Change the record's repository state (persisted before it returns). */
+  updateRepo(key: string, patch: (repo: ManagedRepoState) => void): void;
 }
 
-const MAX_PULLS = 5;
+export const PUSH_LIMITS = { files: 200, bytes: 2_000_000, fileBytes: 1_000_000 } as const;
+const MAX_PULLS = 3;
 
-/** The open_pr custom tool of a cloud task (refused unless the task may push to a repository). */
+/** A path Tomo will write in a commit: relative, no `..`, no `.git`. */
+export function validRepoPath(path: string): boolean {
+  if (path.length === 0 || path.length > 400 || path.startsWith("/") || path.endsWith("/") || path.includes("\\") || path.includes("//")) return false;
+  // eslint-disable-next-line no-control-regex
+  if (/[\x00-\x1f]/.test(path)) return false;
+  return !path.split("/").some((part) => part === "." || part === ".." || part.toLowerCase() === ".git");
+}
+
+const fileSchema = z.object({
+  path: z.string().min(1).max(400).describe("Relative to the repository root, e.g. docs/README.md."),
+  content: z.string().optional().describe("The file's whole new content. Omit with delete."),
+  encoding: z.enum(["utf-8", "base64"]).optional().describe("Of content: utf-8 (default) or base64 (binary files)."),
+  executable: z.boolean().optional(),
+  delete: z.boolean().optional().describe("Remove the file."),
+});
+
+/**
+ * The push_branch custom tool of a write task: the task hands over the
+ * files it changed, and Tomo commits them to the task's own branch with the
+ * read-and-write token that never leaves this machine. Each call is one
+ * commit, on top of the branch's last commit (the task's starting commit at
+ * first). Nothing else is ever written.
+ */
+export function pushBranchTool(deps: TaskRepoDeps, key: string): TaskToolDefinition {
+  const fail = (text: string) => ({ content: [{ type: "text", text: `push_branch failed: ${text}` }], isError: true });
+  return {
+    name: "push_branch",
+    description: `Commit files to your own branch of the task's repository (git push does not work from the sandbox: its token is read-only). Send the whole new content of each changed file, or delete: true. Each call is one commit on your branch, starting from the commit you were checked out at. At most ${PUSH_LIMITS.files} files and ${PUSH_LIMITS.bytes / 1_000_000} MB a call. Only when the start message says you may push.`,
+    inputSchema: {
+      message: z.string().min(1).max(5000).describe("The commit message."),
+      files: z.array(fileSchema).min(1).max(PUSH_LIMITS.files),
+    },
+    handler: (async (args: { message: string; files: Array<z.infer<typeof fileSchema>> }) => {
+      const repo = deps.repoOf(key);
+      if (!repo || repo.access !== "write" || !repo.pushBranch || !repo.writeCredential) return fail("this task has no repository it may push to.");
+      const seen = new Set<string>();
+      const blobs: Array<{ path: string; base64: string; mode: "100644" | "100755" } | { path: string; delete: true }> = [];
+      let total = 0;
+      for (const f of args.files) {
+        if (!validRepoPath(f.path)) return fail(`"${f.path}" is not a path Tomo writes (relative to the repository root, no .. or .git).`);
+        if (seen.has(f.path)) return fail(`${f.path} is listed twice.`);
+        seen.add(f.path);
+        if (f.delete) {
+          if (f.content !== undefined) return fail(`${f.path}: give content or delete, not both.`);
+          blobs.push({ path: f.path, delete: true });
+          continue;
+        }
+        if (f.content === undefined) return fail(`${f.path}: no content (send the file's whole new content, or delete: true).`);
+        const bytes = f.encoding === "base64" ? Buffer.from(f.content, "base64") : Buffer.from(f.content, "utf8");
+        if (bytes.length > PUSH_LIMITS.fileBytes) return fail(`${f.path} is ${bytes.length} bytes; at most ${PUSH_LIMITS.fileBytes} a file.`);
+        total += bytes.length;
+        if (total > PUSH_LIMITS.bytes) return fail(`more than ${PUSH_LIMITS.bytes} bytes in one call. Split the change into several push_branch calls, or say in your report that it is too large.`);
+        blobs.push({ path: f.path, base64: bytes.toString("base64"), mode: f.executable ? "100755" : "100644" });
+      }
+      try {
+        const t = await tokenFor(deps, repo.writeCredential);
+        if (!t) return fail("the repository's read-and-write token is no longer in the keychain. Say so in your report.");
+        const branch = repo.pushBranch;
+        const current = await t.gh.getBranch(repo.name, branch);
+        // The branch is the task's own: absent (nothing pushed, or deleted
+        // since), or at the commit Tomo made for it last. Anything else is
+        // someone else's work, and is left alone.
+        let parent = repo.pushedSha ?? repo.baseSha;
+        if (current && current.sha !== repo.pushedSha) {
+          if (repo.pushingSha && current.sha === repo.pushingSha) {
+            deps.updateRepo(key, (r) => { r.pushedSha = current.sha; delete r.pushingSha; });
+            parent = current.sha;
+          } else {
+            return fail(`${branch} is at ${current.sha.slice(0, 7)}, not at a commit this task made. Tomo won't overwrite it; say so in your report.`);
+          }
+        }
+        const parentTree = await t.gh.commitTree(repo.name, parent);
+        const changes: TreeChange[] = [];
+        for (const b of blobs) changes.push("delete" in b ? b : { path: b.path, mode: b.mode, blob: await t.gh.createBlob(repo.name, b.base64) });
+        const tree = await t.gh.createTree(repo.name, parentTree, changes);
+        if (tree === parentTree) {
+          return { content: [{ type: "text", text: `Nothing to commit: ${branch} already has these contents (at ${parent.slice(0, 7)}).` }] };
+        }
+        const commit = await t.gh.createCommit(repo.name, args.message, tree, parent);
+        // Written before the branch moves: a restart in between finds the branch at it, and takes it as its own.
+        deps.updateRepo(key, (r) => { r.pushingSha = commit; });
+        if (current) await t.gh.moveBranch(repo.name, branch, commit);
+        else await t.gh.createBranch(repo.name, branch, commit);
+        deps.updateRepo(key, (r) => { r.pushedSha = commit; delete r.pushingSha; r.pushes = (r.pushes ?? 0) + 1; });
+        log.info({ key, repo: repo.name, branch, commit, files: blobs.length }, "Cloud task: committed to its branch");
+        return { content: [{ type: "text", text: `Committed ${commit.slice(0, 7)} to ${branch} (${blobs.length} file${blobs.length === 1 ? "" : "s"}). Open the pull request with open_pr when it's ready.` }] };
+      } catch (err) {
+        return fail(err instanceof GitHubError ? `GitHub said: ${err.message} (HTTP ${err.status}).` : `${err instanceof Error ? scrubKnownSecrets(err.message) : "unknown error"}.`);
+      }
+    }) as TaskToolDefinition["handler"],
+  };
+}
+
+/** The open_pr custom tool of a write task: a pull request from its own branch, opened by Tomo; never merged. */
 export function openPrTool(deps: TaskRepoDeps, key: string): TaskToolDefinition {
   const fail = (text: string) => ({ content: [{ type: "text", text: `open_pr failed: ${text}` }], isError: true });
   return {
     name: "open_pr",
-    description: "Open a pull request on the task's repository, from a branch you pushed under your own prefix (the start message names both). Tomo opens it for you; it never merges. Only when the start message says you may push.",
+    description: "Open a pull request from your own branch (after push_branch) on the task's repository. Tomo opens it for you; nobody merges it but the owner. Only when the start message says you may push.",
     inputSchema: {
       title: z.string().min(1).max(256),
       body: z.string().max(20000).describe("What changed and why; how it was checked."),
-      head: z.string().min(1).max(200).describe("The branch you pushed: your prefix, or your prefix and a -suffix."),
-      base: z.string().min(1).max(200).optional().describe("The branch to merge into. Default: the branch the repository was checked out at."),
+      base: z.string().min(1).max(200).optional().describe("The branch to merge into. Default: the branch the repository was checked out from."),
       draft: z.boolean().optional(),
     },
-    handler: (async (args: { title: string; body: string; head: string; base?: string; draft?: boolean }) => {
+    handler: (async (args: { title: string; body: string; base?: string; draft?: boolean }) => {
       const repo = deps.repoOf(key);
-      if (!repo || repo.access !== "write" || !repo.pushPrefix) return fail("this task has no repository it may push to.");
-      const head = args.head.trim();
+      if (!repo || repo.access !== "write" || !repo.pushBranch || !repo.writeCredential) return fail("this task has no repository it may push to.");
+      const head = repo.pushBranch;
       const base = (args.base ?? repo.checkout).trim();
-      if (!isOwnBranch(repo.pushPrefix, head)) return fail(`head must be a branch you pushed under your prefix: ${repo.pushPrefix} (or ${repo.pushPrefix}-something).`);
-      if (!validBranchName(base) || base === head || isOwnBranch(repo.pushPrefix, base)) return fail(`base must be another branch of ${repo.name}, such as ${repo.checkout}.`);
-      if ((repo.pullRequests?.length ?? 0) >= MAX_PULLS && !repo.pullRequests?.some((p) => p.head === head)) return fail(`this task has opened ${MAX_PULLS} pull requests already.`);
+      if (!validBranchName(base) || base === head) return fail(`base must be another branch of ${repo.name}, such as ${repo.checkout}.`);
+      if (!repo.pushedSha) return fail("nothing has been committed to your branch yet: use push_branch first.");
       try {
-        const t = await tokenFor(deps, repo.credential);
-        if (!t) return fail(`the repository's token is no longer in the keychain. Say so in your report.`);
-        if (!(await t.gh.getBranch(repo.name, head))) return fail(`${repo.name} has no branch ${head}. Push it first (git push origin HEAD:${head}).`);
+        const t = await tokenFor(deps, repo.writeCredential);
+        if (!t) return fail("the repository's read-and-write token is no longer in the keychain. Say so in your report.");
+        if (!(await t.gh.getBranch(repo.name, head))) return fail(`${repo.name} has no branch ${head} any more.`);
         if (!(await t.gh.getBranch(repo.name, base))) return fail(`${repo.name} has no branch ${base}.`);
         // Asked again (a lost answer, a restart): the one already open is the answer.
         const existing = (await t.gh.openPulls(repo.name, head)).find((p) => p.base === base);
-        if (!existing) deps.noteHead(key, head);
+        if (!existing && (repo.pullRequests?.length ?? 0) >= MAX_PULLS) return fail(`this task has opened ${MAX_PULLS} pull requests already.`);
         const pr = existing ?? await t.gh.createPull(repo.name, { title: args.title, body: args.body, head, base, ...(args.draft ? { draft: true } : {}) });
-        deps.notePull(key, pr);
+        deps.updateRepo(key, (r) => { const list = (r.pullRequests ??= []); if (!list.some((p) => p.number === pr.number)) list.push(pr); });
         log.info({ key, repo: repo.name, pr: pr.number, head, base }, existing ? "Cloud task: pull request already open" : "Cloud task: pull request opened");
         return { content: [{ type: "text", text: `${existing ? "Already open" : "Opened"}: #${pr.number} ${pr.url} (${head} → ${base}). Put the link in your report.` }] };
       } catch (err) {
@@ -396,53 +469,41 @@ export function openPrTool(deps: TaskRepoDeps, key: string): TaskToolDefinition 
 }
 
 /**
- * What the report says about the repository, added by Tomo: the branches
- * the task pushed, its pull requests, and whether the default branch moved
- * while it ran. Never throws; a check that fails says so.
+ * What the report says about the repository, added by Tomo: the task's
+ * branch and its last commit, and its pull requests (from GitHub too, so a
+ * PR whose answer a restart lost is listed). Never throws.
  */
 export async function repoSummary(deps: RepoDeps, repo: ManagedRepoState): Promise<string> {
-  const lines = [`[Tomo] Repository ${repo.name} (${repo.access === "write" ? "push allowed" : "read-only"}, checked out at ${repo.checkout}):`];
-  if (repo.access === "write" && repo.pushPrefix) {
+  const lines = [`[Tomo] Repository ${repo.name} (${repo.access === "write" ? "commits to its own branch allowed" : "read-only"}, started from ${repo.checkout} at ${repo.baseSha.slice(0, 7)}):`];
+  if (repo.access !== "write" || !repo.pushBranch) return lines.join("\n");
+  const sha = repo.pushedSha ?? repo.pushingSha;
+  lines.push(sha ? `- Branch: ${repo.pushBranch} (last commit ${sha.slice(0, 7)})` : `- Branch: nothing committed (${repo.pushBranch} not made)`);
+  const pulls = new Map((repo.pullRequests ?? []).map((p) => [p.number, p]));
+  if (sha && repo.writeCredential) {
     try {
-      const t = await tokenFor(deps, repo.credential);
-      if (!t) throw new Error("its token is no longer in the keychain");
-      const branches = await t.gh.branchesUnder(repo.name, repo.pushPrefix);
-      lines.push(`- Branches pushed under its prefix ${repo.pushPrefix}: ${branches.length > 0 ? branches.join(", ") : "none"} (it could push other branches too; Tomo doesn't see those)`);
-      // From GitHub, not only from the record: a PR opened by a call a restart
-      // cut short is listed too, even when its branch is gone by now.
-      const pulls = new Map((repo.pullRequests ?? []).map((p) => [p.number, p]));
-      const heads = new Set([...branches, ...(repo.prHeads ?? []), ...(repo.pullRequests ?? []).map((p) => p.head)]);
-      for (const branch of heads) for (const p of await t.gh.pullsFrom(repo.name, branch)) if (!pulls.has(p.number)) pulls.set(p.number, p);
-      for (const pr of [...pulls.values()].sort((a, b) => a.number - b.number)) lines.push(`- Pull request #${pr.number}: ${pr.url} (${pr.head} → ${pr.base})`);
-      if (pulls.size === 0) lines.push("- Pull requests: none");
-      const head = await t.gh.getBranch(repo.name, repo.defaultBranch);
-      if (!head) {
-        lines.push(`- WARNING: Tomo couldn't read the default branch ${repo.defaultBranch} (deleted or renamed?), so it can't tell whether the task pushed to it.`);
-      } else if (repo.defaultHeadAtStart && head.sha !== repo.defaultHeadAtStart) {
-        lines.push(`- WARNING: the default branch ${repo.defaultBranch} moved while the task ran (${repo.defaultHeadAtStart.slice(0, 7)} → ${head.sha.slice(0, 7)}). Check that the task did not push to it.`);
-      } else if (repo.defaultHeadAtStart) {
-        lines.push(`- Default branch ${repo.defaultBranch}: unchanged`);
-      } else {
-        lines.push(`- WARNING: Tomo has no record of where the default branch ${repo.defaultBranch} stood at the start, so it can't tell whether the task pushed to it.`);
-      }
+      const t = await tokenFor(deps, repo.writeCredential);
+      if (!t) throw new Error("its read-and-write token is no longer in the keychain");
+      for (const p of await t.gh.pullsFrom(repo.name, repo.pushBranch)) if (!pulls.has(p.number)) pulls.set(p.number, p);
     } catch (err) {
-      for (const pr of repo.pullRequests ?? []) lines.push(`- Pull request #${pr.number}: ${pr.url} (${pr.head} → ${pr.base})`);
-      lines.push(`- Tomo couldn't check the branches on GitHub: ${err instanceof Error ? scrubKnownSecrets(err.message) : "unknown error"}`);
+      lines.push(`- Tomo couldn't look up its pull requests on GitHub: ${err instanceof Error ? scrubKnownSecrets(err.message) : "unknown error"}`);
     }
   }
+  for (const pr of [...pulls.values()].sort((a, b) => a.number - b.number)) lines.push(`- Pull request #${pr.number}: ${pr.url} (${pr.head} → ${pr.base})`);
+  if (pulls.size === 0) lines.push("- Pull requests: none");
   return lines.join("\n");
 }
 
 /**
  * A cloud task's custom tools: its task_* tools, with task_finish adding
- * what the repository holds to the report, and open_pr (refused unless the
- * task may push).
+ * what the repository holds to the report, then push_branch and open_pr
+ * (both refused unless the task may push).
  */
 export function withRepoTools(tools: readonly TaskToolDefinition[], key: string, deps: TaskRepoDeps): TaskToolDefinition[] {
   return [
     ...tools.map((t) => (t.name === "task_finish"
       ? withRepoSummary(t, async () => { const repo = deps.repoOf(key); return repo ? repoSummary(deps, repo) : undefined; })
       : t)),
+    pushBranchTool(deps, key),
     openPrTool(deps, key),
   ];
 }

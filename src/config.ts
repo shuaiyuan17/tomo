@@ -778,10 +778,11 @@ function parseManagedAgentsConfig(raw: unknown): ManagedAgentsConfig {
 function parseManagedRepos(raw: unknown): Record<string, ManagedRepoEntry> {
   const entries = validated("managedAgents.repos", z.record(z.string(), z.unknown()), raw, {});
   const out: Record<string, ManagedRepoEntry> = {};
+  const credentialName = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/, "expected a credential name");
   const schema = z.strictObject({
     access: z.enum(["read", "write"]).optional(),
-    credential: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/, "expected a credential name").optional(),
-    allowUnprotected: z.boolean().optional(),
+    readCredential: credentialName.optional(),
+    writeCredential: credentialName.optional(),
   });
   for (const [name, value] of Object.entries(entries)) {
     const key = repoKey(name);
@@ -792,10 +793,10 @@ function parseManagedRepos(raw: unknown): Record<string, ManagedRepoEntry> {
     const parsed = validated(`managedAgents.repos["${key}"]`, schema, value, undefined);
     if (!parsed) continue;
     const entry: ManagedRepoEntry = { access: parsed.access ?? "read" };
-    if (parsed.credential) entry.credential = parsed.credential;
-    if (parsed.allowUnprotected === true) entry.allowUnprotected = true;
-    if (!repoCredentialName(key, entry)) {
-      issues.push(`managedAgents.repos["${key}"]: its default credential name is too long; set "credential" (left out)`);
+    if (parsed.readCredential) entry.readCredential = parsed.readCredential;
+    if (parsed.writeCredential) entry.writeCredential = parsed.writeCredential;
+    if (!repoCredentialName(key, entry, "read") || (entry.access === "write" && !repoCredentialName(key, entry, "write"))) {
+      issues.push(`managedAgents.repos["${key}"]: its default credential names are too long; set "readCredential" / "writeCredential" (left out)`);
       continue;
     }
     out[key] = entry;

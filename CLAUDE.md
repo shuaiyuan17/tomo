@@ -53,8 +53,8 @@ src/
                             #   event id, one-off send markers, budget pause/raise, delete on end), api.ts (the
                             #   SDK slice; the API key is passed explicitly, NEVER via process.env), provision.ts,
                             #   tools.ts, secrets.ts (brief secret check), repos.ts + repo-names.ts (GitHub repos:
-                            #   `managedAgents.repos` list, per-repo PAT from the keychain only to the session resource
-                            #   and open_pr, push prefix tomo/<id>-<hex>, report lines)
+                            #   `managedAgents.repos` list; read-only PAT only to the session resource, read-write PAT
+                            #   local only for push_branch/open_pr on the task branch tomo/<id>-<slug>; report lines)
     bash-sandbox.ts         # sandbox-exec wrap for Bash on a private-memory-barred turn (default-deny profile)
     group-fs-policy.ts      # the group-turn path policy shared by the Bash profile and the file-tool guard
     setting-sources.ts      # which settings files the query loads (and the hook guard scans)

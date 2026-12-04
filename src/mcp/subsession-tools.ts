@@ -300,7 +300,7 @@ export function buildTaskOwnerTools(deps: {
         effort: z.enum(EFFORT_LEVELS).optional(),
         backend: z.enum(["local", "managed"]).optional().describe("local (default): on this machine. managed: in Anthropic's cloud, only when the owner asks for it."),
         budget_usd: z.number().positive().optional().describe("managed only: the spend cap in US dollars; at most the configured default, which is used when omitted."),
-        repo: z.string().min(3).max(150).optional().describe("managed only: a GitHub repository (owner/name) from the owner's list, cloned into the sandbox. The list says whether the task may push branches and open a pull request."),
+        repo: z.string().min(3).max(150).optional().describe("managed only: a GitHub repository (owner/name) from the owner's list, cloned into the sandbox (read-only). The list says whether the task may also have Tomo commit to its own branch and open a pull request."),
         branch: z.string().min(1).max(200).optional().describe("managed only, with repo: the branch to check out. Default: the repository's default branch."),
       },
       async ({ title, brief, quote, model, effort, backend, budget_usd, repo, branch }) => {
@@ -332,7 +332,7 @@ export function buildTaskOwnerTools(deps: {
         if (!result.ok) return fail("task_spawn", result.error);
         const mounted = result.record.remote?.repo;
         const cloud = result.record.backend === "managed"
-          ? ` It runs in the cloud with a spend cap of $${((result.record.remote?.budgetCents ?? 0) / 100).toFixed(2)}; its remote session is deleted when it ends.${mounted ? ` ${mounted.name} is mounted at ${mounted.checkout}${mounted.access === "write" ? `; it may push branches under ${mounted.pushPrefix} and open a pull request (never merged by it)` : ", read-only"}.` : ""}`
+          ? ` It runs in the cloud with a spend cap of $${((result.record.remote?.budgetCents ?? 0) / 100).toFixed(2)}; its remote session is deleted when it ends.${mounted ? ` ${mounted.name} is mounted at ${mounted.checkout}${mounted.access === "write" ? `; Tomo commits its changes to ${mounted.pushBranch} (push_branch) and opens its pull request (open_pr), never merged by it` : ", read-only"}.` : ""}`
           : "";
         return ok(`Started ${result.record.id} (${result.record.status}). Its messages show as [${result.record.id} · ${result.record.title}].${cloud}`);
       },

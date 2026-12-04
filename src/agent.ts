@@ -710,23 +710,10 @@ export class Agent {
       repos: () => m().repos,
       readToken: (name) => keychain.get(name),
       repoOf: (key) => record(key)?.remote?.repo,
-      notePull: (key, pr) => {
+      updateRepo: (key, patch) => {
         const id = taskIdFromSessionKey(key);
         if (!id) return;
-        store.update(id, (r) => {
-          const repo = r.remote?.repo;
-          if (!repo) return;
-          const pulls = (repo.pullRequests ??= []);
-          if (!pulls.some((p) => p.number === pr.number)) pulls.push(pr);
-        });
-      },
-      noteHead: (key, head) => {
-        const id = taskIdFromSessionKey(key);
-        if (!id) return;
-        store.update(id, (r) => {
-          const repo = r.remote?.repo;
-          if (repo && !(repo.prHeads ??= []).includes(head)) repo.prHeads.push(head);
-        });
+        store.update(id, (r) => { if (r.remote?.repo) patch(r.remote.repo); });
       },
     };
     // The task_* tools, task_finish adding what the repository holds to the

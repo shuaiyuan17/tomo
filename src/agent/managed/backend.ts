@@ -418,7 +418,7 @@ export class ManagedBackend implements TaskBackend {
     if (remote.repo) {
       const mount = this.deps.repoToken ? await this.deps.repoToken(remote.repo) : { ok: false as const, error: "repositories are not set up for cloud tasks" };
       if (!mount.ok) throw new ManagedUnavailableError(mount.error);
-      registerSecretValue(mount.token, remote.repo.credential);
+      registerSecretValue(mount.token, remote.repo.readCredential);
       resources = [repoResource(remote.repo, mount.token)];
     }
     const session = await api.createSession({

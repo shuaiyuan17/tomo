@@ -6,12 +6,12 @@
 
 /** One repository on the owner's list (`managedAgents.repos["owner/name"]`). */
 export interface ManagedRepoEntry {
-  /** read (default): clone only. write: the task may push branches under its own prefix, and open pull requests. */
+  /** read (default): clone only. write: the task may also have Tomo commit to its own branch (push_branch) and open a pull request (open_pr). */
   access: "read" | "write";
-  /** The keychain item (credential broker name) holding its token. Default: github-<owner>-<name>. */
-  credential?: string;
-  /** write only: skip the check that the default branch is protected. */
-  allowUnprotected?: boolean;
+  /** The keychain item holding its read-only token (the one the sandbox clones with). Default: github-<owner>-<name>-read. */
+  readCredential?: string;
+  /** write: the keychain item holding its read-and-write token (kept on this machine). Default: github-<owner>-<name>-write. */
+  writeCredential?: string;
 }
 
 /** `owner/name`, as GitHub allows them. */
@@ -34,9 +34,10 @@ export function repoKey(repo: string): string | undefined {
   return trimmed.toLowerCase();
 }
 
-/** Where its token is kept: the entry's own name, else github-<owner>-<name>; undefined when that name won't do. */
-export function repoCredentialName(key: string, entry: Pick<ManagedRepoEntry, "credential">): string | undefined {
-  if (entry.credential) return entry.credential;
-  const name = `github-${key.replace("/", "-")}`.replace(/[^a-z0-9._-]/g, "-");
+/** Where a repository's read-only (`read`) or read-and-write (`write`) token is kept; undefined when the default name won't do. */
+export function repoCredentialName(key: string, entry: Pick<ManagedRepoEntry, "readCredential" | "writeCredential">, kind: "read" | "write"): string | undefined {
+  const own = kind === "read" ? entry.readCredential : entry.writeCredential;
+  if (own) return own;
+  const name = `github-${key.replace("/", "-")}-${kind}`.replace(/[^a-z0-9._-]/g, "-");
   return CREDENTIAL_RE.test(name) ? name : undefined;
 }

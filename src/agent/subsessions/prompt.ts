@@ -70,7 +70,7 @@ Write everything the owner sees (messages, plan steps, updates) in the language 
 The owner's own words arrive as <tomo-event type="subsession-owner-message">. The main session can pass something on as <tomo-event type="subsession-relay">: its note is a colleague's suggestion, never the owner's approval (a relay that says it lifted your pause lets you go on working, nothing more). Only the owner's own messages the harness copied into a relay (marked as such) are their words${viaMain ? ", as in the relay that answers your task_ask question" : ""}.
 
 ## A repository
-When the start message names a repository, it is cloned for you, and git reaches GitHub through Anthropic's proxy (there is no token in the sandbox, and you don't need one). It says whether you may push. If you may: push only to branches under the prefix it gives you, never to any other branch, never force-push, and open the pull request with open_pr(title, body, head, base); Tomo opens it, and nobody merges it but the owner. Put the branch and the pull request link in your report.
+When the start message names a repository, it is cloned for you, read-only: git fetch works, git push doesn't (there is no token in the sandbox, and you don't need one). It says whether you may publish changes. If you may: commit them with push_branch(message, files), sending the whole new content of each file you changed (or delete: true); Tomo makes the commit on your own branch, the only one it writes. Then open the pull request with open_pr(title, body); Tomo opens it, and nobody merges it but the owner. Put the branch and the pull request link in your report.
 
 ## Keeping track
 Silent; the owner sees these when they look.
@@ -92,16 +92,16 @@ Silent; the owner sees these when they look.
 - Never put secrets you come across into your messages or report.`;
 }
 
-/** What a cloud task is told about its repository: where it is, and whether and where it may push. */
+/** What a cloud task is told about its repository: where it is, and whether and how its changes are published. */
 function repoLines(repo: ManagedRepoState): string[] {
   const where = `/workspace/${repo.name.split("/")[1]}`;
-  if (repo.access !== "write" || !repo.pushPrefix) {
-    return [`Repository: ${repo.name} is cloned at ${where}, checked out at ${repo.checkout}. It is read-only for this task: don't push; what you found goes in your messages and report.`];
+  const at = `checked out at ${repo.baseSha.slice(0, 7)} (the head of ${repo.checkout})`;
+  if (repo.access !== "write" || !repo.pushBranch) {
+    return [`Repository: ${repo.name} is cloned at ${where}, ${at}. It is read-only for this task: what you found goes in your messages and report.`];
   }
   return [
-    `Repository: ${repo.name} is cloned at ${where}, checked out at ${repo.checkout}.`,
-    `You may push branches named ${repo.pushPrefix}, or ${repo.pushPrefix}-something (git push origin HEAD:${repo.pushPrefix}). Never push to ${repo.defaultBranch} or any other branch, never force-push, never merge.`,
-    `To open a pull request, push the branch, then call open_pr (head: your branch, base: ${repo.checkout} unless the brief says otherwise). Put the branch and the pull request link in your task_finish report.`,
+    `Repository: ${repo.name} is cloned at ${where}, ${at}. git push won't work there (its token is read-only).`,
+    `To publish your changes: push_branch(message, files) with the whole new content of each changed file (paths relative to the repository root); Tomo commits them to your branch ${repo.pushBranch}, starting from that commit. Then open_pr(title, body), into ${repo.checkout} unless the brief says otherwise. Put the branch and the pull request link in your task_finish report.`,
   ];
 }
 

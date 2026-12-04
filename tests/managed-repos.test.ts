@@ -1,9 +1,10 @@
 /**
- * Cloud tasks on a GitHub repository: the owner's list, the token kept in
- * the keychain and handed only to the session's github_repository resource
- * and to Tomo's own GitHub client, open_pr's rules, and what the report
- * says about the branch and the pull request.
+ * Cloud tasks on a GitHub repository: the owner's list, two tokens per
+ * writable repository (a read-only one for the sandbox's git proxy, a
+ * read-and-write one that never leaves this machine), push_branch and
+ * open_pr (the task's own branch only), and what the report says.
  */
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,8 +18,9 @@ import { ManagedProvisioner } from "../src/agent/managed/provision.js";
 import { createSdkManagedApi } from "../src/agent/managed/api.js";
 import { customToolsFrom, type TaskToolDefinition } from "../src/agent/managed/tools.js";
 import {
-  checkRepo, createGitHubApi, GitHubError, isOwnBranch, mountToken, openPrTool, pushPrefixFor, repoCredentialName, repoKey, repoSummary, validBranchName, withRepoTools,
-  type GitHubApi, type GitHubPull, type ManagedRepoEntry, type RepoDeps, type TaskRepoDeps,
+  checkRepo, createGitHubApi, GitHubError, mountToken, openPrTool, pushBranchFor, pushBranchTool, repoCredentialName, repoKey, repoSummary,
+  validBranchName, validRepoPath, withRepoTools,
+  type GitHubApi, type GitHubPull, type ManagedRepoEntry, type RepoDeps, type TaskRepoDeps, type TreeChange,
 } from "../src/agent/managed/repos.js";
 import { buildTaskOwnerTools, buildTaskSelfTools } from "../src/mcp/subsession-tools.js";
 import type { ManagedRepoState } from "../src/agent/subsessions/types.js";
@@ -26,47 +28,73 @@ import { FakeManagedApi, type FakeSession } from "./helpers/fake-managed-api.js"
 import { configLoader } from "./helpers/config-loader.js";
 import type { ManagedEvent } from "../src/agent/managed/api.js";
 
-const TOKEN = "github_pat_11TESTTOKEN0123456789_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUV";
-const SHA_A = "a".repeat(40);
-const SHA_B = "b".repeat(40);
+const READ = "github_pat_11READTOKEN0123456789_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUV";
+const WRITE = "github_pat_11WRITETOKEN012345678_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUV";
+const TOKENS = { "github-owner-repo-read": READ, "github-owner-repo-write": WRITE };
+const sha = (s: string) => createHash("sha1").update(s).digest("hex");
+const ROOT = sha("root");
 
-/** GitHub as one repository's token sees it. */
-class FakeGitHub implements GitHubApi {
+/** GitHub with a small object store: blobs, trees (path → blob), commits, branches. `as(token)` is that token's view. */
+class FakeGitHub {
   calls: string[] = [];
-  visible = true;
+  visible = new Set([READ, WRITE]);
+  push = new Map<string, boolean | undefined>([[READ, false], [WRITE, true]]);
   archived = false;
-  push: boolean | undefined = true;
-  rules: Array<{ type: string; rulesetId?: number }> = [{ type: "pull_request", rulesetId: 1 }];
-  bypass: Record<number, string> = { 1: "never" };
-  branches = new Map<string, { sha: string; protected: boolean }>([["main", { sha: SHA_A, protected: true }], ["dev", { sha: SHA_A, protected: false }]]);
+  blobs = new Map<string, string>();
+  trees = new Map<string, Record<string, string>>();
+  commits = new Map<string, { tree: string; parent?: string; message: string }>();
+  branches = new Map<string, string>();
   pulls: GitHubPull[] = [];
-  failCreate?: GitHubError;
-  async getRepo(repo: string) {
-    this.calls.push(`getRepo ${repo}`);
-    if (!this.visible) throw new GitHubError(404, "Not Found");
-    return { fullName: "Owner/Repo", defaultBranch: "main", archived: this.archived };
+  failCreatePull?: GitHubError;
+  constructor() {
+    this.commits.set(ROOT, { tree: this.tree({ "README.md": this.blob("hello\n") }), message: "init" });
+    this.branches.set("main", ROOT);
+    this.branches.set("dev", ROOT);
   }
-  async getBranch(_repo: string, branch: string) { this.calls.push(`getBranch ${branch}`); return this.branches.get(branch); }
-  async branchRules() { this.calls.push("branchRules"); return this.rules; }
-  async rulesetBypass(_repo: string, id: number) { this.calls.push(`rulesetBypass ${id}`); return this.bypass[id]; }
-  async canPush() { this.calls.push("canPush"); return this.push; }
-  async branchesUnder(_repo: string, prefix: string) {
-    this.calls.push(`branchesUnder ${prefix}`);
-    return [...this.branches.keys()].filter((b) => b === prefix || b.startsWith(`${prefix}-`));
-  }
-  async openPulls(_repo: string, head: string) { this.calls.push(`openPulls ${head}`); return this.pulls.filter((p) => p.head === head); }
-  async pullsFrom(_repo: string, head: string) { this.calls.push(`pullsFrom ${head}`); return this.pulls.filter((p) => p.head === head); }
-  async createPull(_repo: string, pr: { title: string; body: string; head: string; base: string }) {
-    this.calls.push(`createPull ${pr.head}->${pr.base}`);
-    if (this.failCreate) throw this.failCreate;
-    const made = { number: this.pulls.length + 7, url: `https://github.com/Owner/Repo/pull/${this.pulls.length + 7}`, head: pr.head, base: pr.base };
-    this.pulls.push(made);
-    return made;
+  blob(content: string) { const s = sha(`blob:${content}`); this.blobs.set(s, content); return s; }
+  tree(files: Record<string, string>) { const s = sha(`tree:${JSON.stringify(Object.entries(files).sort())}`); this.trees.set(s, { ...files }); return s; }
+  head(branch: string) { return this.commits.get(this.branches.get(branch)!)!; }
+  filesAt(branch: string) { return Object.fromEntries(Object.entries(this.trees.get(this.head(branch).tree)!).map(([p, b]) => [p, this.blobs.get(b)])); }
+  ancestors(commit: string) { const out: string[] = []; let c: string | undefined = commit; while (c) { out.push(c); c = this.commits.get(c)?.parent; } return out; }
+  as(token: string): GitHubApi {
+    const note = (c: string) => this.calls.push(`${token === WRITE ? "W" : "R"} ${c}`);
+    return {
+      getRepo: async (repo) => { note(`getRepo ${repo}`); if (!this.visible.has(token)) throw new GitHubError(404, "Not Found"); return { fullName: "Owner/Repo", defaultBranch: "main", archived: this.archived }; },
+      getBranch: async (_r, b) => { note(`getBranch ${b}`); const s = this.branches.get(b); return s ? { sha: s } : undefined; },
+      canPush: async () => { note("canPush"); return this.push.get(token); },
+      commitTree: async (_r, c) => { note("commitTree"); const x = this.commits.get(c); if (!x) throw new GitHubError(404, "Not Found"); return x.tree; },
+      createBlob: async (_r, b64) => { note("createBlob"); return this.blob(Buffer.from(b64, "base64").toString("utf8")); },
+      createTree: async (_r, base, changes: TreeChange[]) => {
+        note("createTree");
+        const files = { ...this.trees.get(base)! };
+        for (const c of changes) { if ("delete" in c) delete files[c.path]; else files[c.path] = c.blob; }
+        return this.tree(files);
+      },
+      createCommit: async (_r, message, tree, parent) => { note("createCommit"); const s = sha(`commit:${tree}:${parent}:${message}:${this.commits.size}`); this.commits.set(s, { tree, parent, message }); return s; },
+      createBranch: async (_r, b, s) => { note(`createBranch ${b}`); if (this.branches.has(b)) throw new GitHubError(422, "Reference already exists"); this.branches.set(b, s); },
+      moveBranch: async (_r, b, s) => {
+        note(`moveBranch ${b}`);
+        const cur = this.branches.get(b);
+        if (!cur) throw new GitHubError(422, "Reference does not exist");
+        if (!this.ancestors(s).includes(cur)) throw new GitHubError(422, "Update is not a fast forward");
+        this.branches.set(b, s);
+      },
+      pullsFrom: async (_r, head) => { note(`pullsFrom ${head}`); return this.pulls.filter((p) => p.head === head); },
+      openPulls: async (_r, head) => { note(`openPulls ${head}`); return this.pulls.filter((p) => p.head === head); },
+      createPull: async (_r, pr) => {
+        note(`createPull ${pr.head}->${pr.base}`);
+        if (this.failCreatePull) throw this.failCreatePull;
+        const n = this.pulls.length + 7;
+        const made = { number: n, url: `https://github.com/Owner/Repo/pull/${n}`, head: pr.head, base: pr.base };
+        this.pulls.push(made);
+        return made;
+      },
+    };
   }
 }
 
-function repoDeps(gh: FakeGitHub, repos: Record<string, ManagedRepoEntry>, tokens: Record<string, string> = { "github-owner-repo": TOKEN }): RepoDeps {
-  return { repos: () => repos, readToken: async (name) => tokens[name] ?? null, github: () => gh };
+function repoDeps(gh: FakeGitHub, repos: Record<string, ManagedRepoEntry>, tokens: Record<string, string> = { ...TOKENS }): RepoDeps {
+  return { repos: () => repos, readToken: async (name) => tokens[name] ?? null, github: (token) => gh.as(token) };
 }
 
 describe("repository names", () => {
@@ -76,283 +104,300 @@ describe("repository names", () => {
     for (const bad of ["owner", "owner/", "/repo", "a/b/c", "owner/..", "-x/repo", "owner/re po"]) expect(repoKey(bad)).toBeUndefined();
   });
 
-  it("keeps a token under github-<owner>-<name> unless the entry names one, and says when that name won't do", () => {
-    expect(repoCredentialName("owner/my.repo", {})).toBe("github-owner-my.repo");
-    expect(repoCredentialName("owner/repo", { credential: "gh-x" })).toBe("gh-x");
-    expect(repoCredentialName(`owner/${"r".repeat(60)}`, {})).toBeUndefined();
+  it("keeps the tokens under github-<owner>-<name>-read / -write unless the entry names them, and says when those names won't do", () => {
+    expect(repoCredentialName("owner/my.repo", {}, "read")).toBe("github-owner-my.repo-read");
+    expect(repoCredentialName("owner/repo", {}, "write")).toBe("github-owner-repo-write");
+    expect(repoCredentialName("owner/repo", { readCredential: "r", writeCredential: "w" }, "write")).toBe("w");
+    expect(repoCredentialName(`owner/${"r".repeat(55)}`, {}, "write")).toBeUndefined();
   });
 
-  it("accepts ordinary branch names only, and a task's own branches are its prefix or its prefix and a -suffix", () => {
+  it("names a write task's branch from its id and title, and accepts ordinary branch names and repository paths only", () => {
+    expect(pushBranchFor("s3", "Fix the README typo!")).toBe("tomo/s3-fix-the-readme-typo");
+    expect(pushBranchFor("s3", "修一下错别字", "ab12cd")).toBe("tomo/s3-ab12cd");
+    expect(pushBranchFor("s3", "x".repeat(50))).toBe(`tomo/s3-${"x".repeat(32)}`);
     for (const ok of ["main", "feature/x-1", "tomo/s3-ab12cd"]) expect(validBranchName(ok)).toBe(true);
     for (const bad of ["", "-x", "a..b", "a b", "x.lock", "a//b", "a/.b", "/a", "a/"]) expect(validBranchName(bad)).toBe(false);
-    const prefix = pushPrefixFor("s3", "ab12cd");
-    expect(prefix).toBe("tomo/s3-ab12cd");
-    expect(isOwnBranch(prefix, prefix)).toBe(true);
-    expect(isOwnBranch(prefix, `${prefix}-fix`)).toBe(true);
-    for (const other of ["main", "tomo/s3-ab12c", `${prefix}x`, `${prefix}/x`, "tomo/s4-ab12cd"]) expect(isOwnBranch(prefix, other)).toBe(false);
+    for (const ok of ["README.md", "docs/a b.md", ".github/workflows/ci.yml"]) expect(validRepoPath(ok)).toBe(true);
+    for (const bad of ["", "/etc/passwd", "../x", "a/../b", ".git/config", "a/.GIT/x", "a//b", "a/", "a\\b", "a\nb", "./a"]) expect(validRepoPath(bad)).toBe(false);
   });
 });
 
 describe("managedAgents.repos in the config", () => {
   const { load } = configLoader("tomo-managed-repos-");
-  it("reads each entry alone: read by default, write and allowUnprotected when given; a bad one is left out and reported", async () => {
+  it("reads each entry alone: read by default, write and credential names when given; a bad one is left out and reported", async () => {
     const { config, configIssues } = await load({
       managedAgents: {
         repos: {
-          "Owner/Repo": { access: "write", allowUnprotected: true },
+          "Owner/Repo": { access: "write" },
           "owner/docs": {},
-          "owner/named": { credential: "my-token" },
+          "owner/named": { readCredential: "my-read", writeCredential: "my-write" },
           "not-a-repo": { access: "read" },
           "owner/bad": { access: "admin" },
-          "owner/extra": { access: "read", token: "x" },
+          "owner/old": { access: "write", allowUnprotected: true },
         },
       },
     });
     expect(config.managedAgents.repos).toEqual({
-      "owner/repo": { access: "write", allowUnprotected: true },
+      "owner/repo": { access: "write" },
       "owner/docs": { access: "read" },
-      "owner/named": { access: "read", credential: "my-token" },
+      "owner/named": { access: "read", readCredential: "my-read", writeCredential: "my-write" },
     });
     const issues = configIssues.join("\n");
-    expect(issues).toContain("not-a-repo");
-    expect(issues).toContain("owner/bad");
-    expect(issues).toContain("owner/extra");
+    for (const name of ["not-a-repo", "owner/bad", "owner/old"]) expect(issues).toContain(name);
   });
 
   it("is empty by default", async () => {
-    const { config } = await load({});
-    expect(config.managedAgents.repos).toEqual({});
+    expect((await load({})).config.managedAgents.repos).toEqual({});
   });
 });
 
 describe("checkRepo (task_spawn repo)", () => {
   it("refuses a repository that is not on the list, saying how to add it", async () => {
-    const r = await checkRepo(repoDeps(new FakeGitHub(), {}), "owner/repo");
-    expect(r).toMatchObject({ ok: false, error: expect.stringContaining("managedAgents.repos") });
+    expect(await checkRepo(repoDeps(new FakeGitHub(), {}), "owner/repo")).toMatchObject({ ok: false, error: expect.stringContaining("managedAgents.repos") });
   });
 
-  it("refuses when the keychain has no token, saying the name and the permissions to store", async () => {
-    const r = await checkRepo(repoDeps(new FakeGitHub(), { "owner/repo": { access: "write" } }, {}), "Owner/Repo");
-    expect(r.ok).toBe(false);
+  it("refuses without the read-only token, saying its name and permissions", async () => {
+    const r = await checkRepo(repoDeps(new FakeGitHub(), { "owner/repo": { access: "read" } }, {}), "Owner/Repo");
     const error = (r as { error: string }).error;
-    expect(error).toContain('"github-owner-repo"');
+    expect(error).toContain('"github-owner-repo-read"');
+    expect(error).toContain("Contents: Read-only (nothing else)");
     expect(error).toContain("request_credential");
-    expect(error).toContain("Contents: Read and write");
-    expect(error).toContain("Pull requests: Read and write");
-    const read = await checkRepo(repoDeps(new FakeGitHub(), { "owner/repo": { access: "read" } }, {}), "owner/repo");
-    expect((read as { error: string }).error).toContain("Contents: Read-only");
   });
 
-  it("refuses a token that can't see the repository, a missing checkout branch, an archived repository", async () => {
+  it("refuses a read-only token that can see nothing, a missing branch, one that can push, or a push right it can't tell", async () => {
     const gh = new FakeGitHub();
     const deps = repoDeps(gh, { "owner/repo": { access: "read" } });
-    gh.push = false;
-    gh.visible = false;
+    gh.visible.delete(READ);
     expect(await checkRepo(deps, "owner/repo")).toMatchObject({ ok: false, error: expect.stringContaining("can't see") });
-    gh.visible = true;
+    gh.visible.add(READ);
     expect(await checkRepo(deps, "owner/repo", "nope")).toMatchObject({ ok: false, error: expect.stringContaining('no branch "nope"') });
     expect(await checkRepo(deps, "owner/repo", "a..b")).toMatchObject({ ok: false, error: expect.stringContaining("not a branch name") });
+    gh.push.set(READ, true);
+    expect(await checkRepo(deps, "owner/repo")).toMatchObject({ ok: false, error: expect.stringContaining("must be read-only") });
+    gh.push.set(READ, undefined);
+    expect(await checkRepo(deps, "owner/repo")).toMatchObject({ ok: false, error: expect.stringContaining("couldn't tell") });
+    gh.push.set(READ, false);
+    expect(await checkRepo(deps, "owner/repo", "dev")).toEqual({
+      ok: true,
+      repo: { name: "Owner/Repo", access: "read", checkout: "dev", baseSha: ROOT, defaultBranch: "main", readCredential: "github-owner-repo-read" },
+    });
+    // A read repository never touches a write token.
+    expect(gh.calls.some((c) => c.startsWith("W "))).toBe(false);
+  });
+
+  it("a write repository also needs its read-and-write token, able to push", async () => {
+    const gh = new FakeGitHub();
+    const list = { "owner/repo": { access: "write" as const } };
+    const noWrite = await checkRepo(repoDeps(gh, list, { "github-owner-repo-read": READ }), "owner/repo");
+    expect((noWrite as { error: string }).error).toContain('"github-owner-repo-write"');
+    expect((noWrite as { error: string }).error).toContain("Contents: Read and write, and Pull requests: Read and write");
+    gh.push.set(WRITE, false);
+    expect(await checkRepo(repoDeps(gh, list), "owner/repo")).toMatchObject({ ok: false, error: expect.stringContaining("can't push") });
+    gh.push.set(WRITE, true);
     gh.archived = true;
-    expect(await checkRepo(deps, "owner/repo")).toMatchObject({ ok: false, error: expect.stringContaining("archived") });
-  });
-
-  it("a read-only repository needs a token that can't push; a write one, a token that can", async () => {
-    const gh = new FakeGitHub();
-    gh.push = true;
-    expect(await checkRepo(repoDeps(gh, { "owner/repo": { access: "read" } }), "owner/repo")).toMatchObject({ ok: false, error: expect.stringContaining("can push") });
-    gh.push = false;
-    expect(await checkRepo(repoDeps(gh, { "owner/repo": { access: "read" } }), "owner/repo"))
-      .toEqual({ ok: true, repo: { name: "Owner/Repo", access: "read", checkout: "main", defaultBranch: "main", credential: "github-owner-repo" } });
-    expect(await checkRepo(repoDeps(gh, { "owner/repo": { access: "write" } }), "owner/repo")).toMatchObject({ ok: false, error: expect.stringContaining("can't push") });
-    gh.push = undefined;
-    expect(await checkRepo(repoDeps(gh, { "owner/repo": { access: "write" } }), "owner/repo")).toMatchObject({ ok: false, error: expect.stringContaining("couldn't tell") });
-  });
-
-  it("a write repository whose default branch can't be read is refused (no starting point to compare)", async () => {
-    const gh = new FakeGitHub();
-    gh.branches.delete("main");
-    expect(await checkRepo(repoDeps(gh, { "owner/repo": { access: "write", allowUnprotected: true } }), "owner/repo")).toMatchObject({ ok: false, error: expect.stringContaining("couldn't read") });
-  });
-
-  it("a write repository's default branch needs a pull-request ruleset the token's user can't bypass, unless the owner turned that check off", async () => {
-    const gh = new FakeGitHub();
-    const write = repoDeps(gh, { "owner/repo": { access: "write" } });
-    // Classic protection alone: admins bypass it by default, and the token is the owner's.
-    gh.rules = [];
-    gh.branches.set("main", { sha: SHA_A, protected: true });
-    expect(await checkRepo(write, "owner/repo")).toMatchObject({ ok: false, error: expect.stringContaining("has no ruleset that stops this token") });
-    gh.rules = [{ type: "non_fast_forward", rulesetId: 1 }];
-    gh.bypass = { 1: "never" };
-    expect(await checkRepo(write, "owner/repo")).toMatchObject({ ok: false });
-    // A pull-request rule the owner may bypass, or whose bypass can't be read, doesn't count.
-    gh.rules = [{ type: "pull_request", rulesetId: 2 }];
-    gh.bypass = { 2: "always" };
-    expect(await checkRepo(write, "owner/repo")).toMatchObject({ ok: false });
-    gh.bypass = {};
-    expect(await checkRepo(write, "owner/repo")).toMatchObject({ ok: false });
-    gh.rules = [{ type: "pull_request" }];
-    expect(await checkRepo(write, "owner/repo")).toMatchObject({ ok: false });
-    gh.rules = [{ type: "pull_request", rulesetId: 2 }];
-    for (const ok of ["never", "pull_requests_only"]) {
-      gh.bypass = { 2: ok };
-      expect(await checkRepo(write, "owner/repo", "dev")).toEqual({
-        ok: true,
-        repo: { name: "Owner/Repo", access: "write", checkout: "dev", defaultBranch: "main", credential: "github-owner-repo", defaultHeadAtStart: SHA_A },
-      });
-    }
-    gh.rules = [{ type: "update", rulesetId: 3 }];
-    gh.bypass = { 3: "never" };
-    expect(await checkRepo(write, "owner/repo")).toMatchObject({ ok: true });
-    gh.rules = [];
-    expect(await checkRepo(repoDeps(gh, { "owner/repo": { access: "write", allowUnprotected: true } }), "owner/repo")).toMatchObject({ ok: true });
+    expect(await checkRepo(repoDeps(gh, list), "owner/repo")).toMatchObject({ ok: false, error: expect.stringContaining("archived") });
+    gh.archived = false;
+    expect(await checkRepo(repoDeps(gh, list), "owner/repo")).toEqual({
+      ok: true,
+      repo: { name: "Owner/Repo", access: "write", checkout: "main", baseSha: ROOT, defaultBranch: "main", readCredential: "github-owner-repo-read", writeCredential: "github-owner-repo-write" },
+    });
   });
 });
 
-/** A write task's repository on its record, and the deps open_pr and the summary use. */
-function taskRepo(gh: FakeGitHub, repo: Partial<ManagedRepoState> = {}): { deps: TaskRepoDeps; state: ManagedRepoState } {
+describe("mountToken (right before the session is made)", () => {
+  const repo: ManagedRepoState = { name: "Owner/Repo", access: "read", checkout: "main", baseSha: ROOT, defaultBranch: "main", readCredential: "github-owner-repo-read" };
+  it("gives the read-only token, and refuses a replaced one that can push, a changed or removed entry, or an unknown push right", async () => {
+    const gh = new FakeGitHub();
+    const list: Record<string, ManagedRepoEntry> = { "owner/repo": { access: "read" } };
+    const deps = repoDeps(gh, list);
+    expect(await mountToken(deps, repo)).toEqual({ ok: true, token: READ });
+    gh.push.set(READ, true);
+    expect(await mountToken(deps, repo)).toMatchObject({ ok: false, error: expect.stringContaining("only a read-only one") });
+    gh.push.set(READ, undefined);
+    await expect(mountToken(deps, repo)).rejects.toThrow("couldn't tell");
+    gh.push.set(READ, false);
+    list["owner/repo"] = { access: "write" };
+    expect(await mountToken(deps, repo)).toMatchObject({ ok: false, error: expect.stringContaining("changed since the task was spawned") });
+    list["owner/repo"] = { access: "read", readCredential: "other" };
+    expect(await mountToken(deps, repo)).toMatchObject({ ok: false, error: expect.stringContaining("changed since") });
+    delete list["owner/repo"];
+    expect(await mountToken(deps, repo)).toMatchObject({ ok: false, error: expect.stringContaining("no longer on") });
+    // A write repository mounts the read-only token too, never the other one.
+    list["owner/repo"] = { access: "write" };
+    expect(await mountToken(deps, { ...repo, access: "write", writeCredential: "github-owner-repo-write", pushBranch: "tomo/s1-x" })).toEqual({ ok: true, token: READ });
+    expect(gh.calls.some((c) => c.startsWith("W "))).toBe(false);
+  });
+});
+
+/** A write task's repository on its record, and the deps the tools use. */
+function taskRepo(gh: FakeGitHub, over: Partial<ManagedRepoState> = {}): { deps: TaskRepoDeps; state: ManagedRepoState } {
   const state: ManagedRepoState = {
-    name: "Owner/Repo", access: "write", checkout: "main", defaultBranch: "main", credential: "github-owner-repo",
-    pushPrefix: "tomo/s3-ab12cd", defaultHeadAtStart: SHA_A, ...repo,
+    name: "Owner/Repo", access: "write", checkout: "main", baseSha: ROOT, defaultBranch: "main",
+    readCredential: "github-owner-repo-read", writeCredential: "github-owner-repo-write", pushBranch: "tomo/s3-fix-typo", ...over,
   };
-  const deps: TaskRepoDeps = {
-    ...repoDeps(gh, { "owner/repo": { access: "write" } }),
-    repoOf: () => state,
-    notePull: (_key, pr) => { (state.pullRequests ??= []).push(pr); },
-    noteHead: (_key, head) => { (state.prHeads ??= []).push(head); },
-  };
+  const deps: TaskRepoDeps = { ...repoDeps(gh, { "owner/repo": { access: "write" } }), repoOf: () => state, updateRepo: (_k, patch) => patch(state) };
   return { deps, state };
 }
 
-const openPr = async (tool: TaskToolDefinition, args: Record<string, unknown>) => {
-  const r = await tool.handler({ title: "Fix a typo", body: "One word.", ...args } as never, {});
+const call = async (tool: TaskToolDefinition, args: Record<string, unknown>) => {
+  const r = await tool.handler(args as never, {});
   return { text: r.content.map((c) => c.text ?? "").join(""), isError: r.isError === true };
 };
+const push = (tool: TaskToolDefinition, files: unknown[], message = "Fix a typo") => call(tool, { message, files });
 
-describe("open_pr", () => {
-  it("is refused on a task with no repository it may push to", async () => {
+describe("push_branch", () => {
+  it("is refused on a task with no repository it may write", async () => {
     const gh = new FakeGitHub();
-    for (const repo of [undefined, { access: "read" as const, pushPrefix: undefined }]) {
-      const { deps } = taskRepo(gh, repo ?? {});
-      const tool = openPrTool(repo ? deps : { ...deps, repoOf: () => undefined }, "task:s3");
-      expect(await openPr(tool, { head: "tomo/s3-ab12cd" })).toMatchObject({ isError: true, text: expect.stringContaining("no repository it may push to") });
-    }
+    const read = taskRepo(gh, { access: "read", pushBranch: undefined, writeCredential: undefined }).deps;
+    expect(await push(pushBranchTool(read, "task:s3"), [{ path: "a", content: "x" }])).toMatchObject({ isError: true, text: expect.stringContaining("no repository it may push to") });
+    const none = { ...taskRepo(gh).deps, repoOf: () => undefined };
+    expect(await push(pushBranchTool(none, "task:s3"), [{ path: "a", content: "x" }])).toMatchObject({ isError: true, text: expect.stringContaining("no repository it may push to") });
     expect(gh.calls).toEqual([]);
   });
 
-  it("takes only the task's own pushed branch as head, and another branch as base", async () => {
+  it("refuses bad paths, a path twice, content with delete, no content, and too much at once, before touching GitHub", async () => {
     const gh = new FakeGitHub();
-    const tool = openPrTool(taskRepo(gh).deps, "task:s3");
-    for (const head of ["main", "dev", "tomo/s4-ab12cd", "tomo/s3-ab12cdx"]) {
-      expect(await openPr(tool, { head })).toMatchObject({ isError: true, text: expect.stringContaining("under your prefix") });
-    }
-    expect(await openPr(tool, { head: "tomo/s3-ab12cd", base: "tomo/s3-ab12cd" })).toMatchObject({ isError: true, text: expect.stringContaining("base must be another branch") });
-    expect(await openPr(tool, { head: "tomo/s3-ab12cd", base: "tomo/s3-ab12cd-2" })).toMatchObject({ isError: true });
-    // Not pushed yet.
-    expect(await openPr(tool, { head: "tomo/s3-ab12cd" })).toMatchObject({ isError: true, text: expect.stringContaining("Push it first") });
-    expect(gh.calls.some((c) => c.startsWith("createPull"))).toBe(false);
+    const tool = pushBranchTool(taskRepo(gh).deps, "task:s3");
+    expect((await push(tool, [{ path: "../x", content: "x" }])).text).toContain("not a path Tomo writes");
+    expect((await push(tool, [{ path: ".git/config", content: "x" }])).text).toContain("not a path Tomo writes");
+    expect((await push(tool, [{ path: "a", content: "x" }, { path: "a", content: "y" }])).text).toContain("listed twice");
+    expect((await push(tool, [{ path: "a", content: "x", delete: true }])).text).toContain("not both");
+    expect((await push(tool, [{ path: "a" }])).text).toContain("no content");
+    expect((await push(tool, [{ path: "a", content: "x".repeat(1_000_001) }])).text).toContain("at most 1000000 a file");
+    const big = Array.from({ length: 3 }, (_, i) => ({ path: `f${i}`, content: "x".repeat(900_000) }));
+    expect((await push(tool, big))).toMatchObject({ isError: true, text: expect.stringContaining("Split the change") });
+    expect(gh.calls).toEqual([]);
   });
 
-  it("opens the pull request with the task's token, notes it, and answers a repeat with the one already open", async () => {
+  it("commits to the task's own branch from its starting commit, then on top of its last commit, with the write token; nothing else moves", async () => {
     const gh = new FakeGitHub();
-    gh.branches.set("tomo/s3-ab12cd", { sha: SHA_B, protected: false });
     const { deps, state } = taskRepo(gh);
+    const tool = pushBranchTool(deps, "task:s3");
+    const first = await push(tool, [{ path: "README.md", content: "hello world\n" }, { path: "docs/new.md", content: "new\n" }]);
+    expect(first).toMatchObject({ isError: false, text: expect.stringContaining("to tomo/s3-fix-typo (2 files)") });
+    expect(gh.filesAt("tomo/s3-fix-typo")).toEqual({ "README.md": "hello world\n", "docs/new.md": "new\n" });
+    expect(gh.head("tomo/s3-fix-typo").parent).toBe(ROOT);
+    const firstSha = gh.branches.get("tomo/s3-fix-typo")!;
+    expect(state).toMatchObject({ pushedSha: firstSha, pushes: 1 });
+    expect(state.pushingSha).toBeUndefined();
+
+    expect((await push(tool, [{ path: "docs/new.md", delete: true }], "Drop the new file")).isError).toBe(false);
+    expect(gh.filesAt("tomo/s3-fix-typo")).toEqual({ "README.md": "hello world\n" });
+    expect(gh.head("tomo/s3-fix-typo")).toMatchObject({ parent: firstSha, message: "Drop the new file" });
+    expect(state).toMatchObject({ pushedSha: gh.branches.get("tomo/s3-fix-typo"), pushes: 2 });
+
+    // main and dev never moved; every write was the write token's, on the task's branch.
+    expect(gh.branches.get("main")).toBe(ROOT);
+    expect(gh.branches.get("dev")).toBe(ROOT);
+    expect(gh.calls.filter((c) => /createBranch|moveBranch/.test(c))).toEqual(["W createBranch tomo/s3-fix-typo", "W moveBranch tomo/s3-fix-typo"]);
+    expect(gh.calls.every((c) => c.startsWith("W "))).toBe(true);
+    // The same contents again: nothing to commit, and the branch stays.
+    const before = gh.branches.get("tomo/s3-fix-typo");
+    expect((await push(tool, [{ path: "README.md", content: "hello world\n" }])).text).toContain("Nothing to commit");
+    expect(gh.branches.get("tomo/s3-fix-typo")).toBe(before);
+  });
+
+  it("takes binary content as base64, and keeps an executable bit", async () => {
+    const gh = new FakeGitHub();
+    const tool = pushBranchTool(taskRepo(gh).deps, "task:s3");
+    let tree: TreeChange[] = [];
+    const as = gh.as.bind(gh);
+    gh.as = (token) => { const api = as(token); return { ...api, createTree: async (r, base, changes) => { tree = changes; return api.createTree(r, base, changes); } }; };
+    await push(tool, [{ path: "bin/run", content: Buffer.from("#!/bin/sh\n").toString("base64"), encoding: "base64", executable: true }]);
+    expect(tree).toEqual([{ path: "bin/run", mode: "100755", blob: sha("blob:#!/bin/sh\n") }]);
+  });
+
+  it("leaves a branch someone else moved alone, takes over one a restart left at its own new commit, and makes a deleted one again", async () => {
+    const gh = new FakeGitHub();
+    const { deps, state } = taskRepo(gh);
+    const tool = pushBranchTool(deps, "task:s3");
+    // Someone else's branch by that name.
+    gh.branches.set("tomo/s3-fix-typo", ROOT);
+    expect(await push(tool, [{ path: "a", content: "x" }])).toMatchObject({ isError: true, text: expect.stringContaining("not at a commit this task made") });
+    expect(gh.branches.get("tomo/s3-fix-typo")).toBe(ROOT);
+    gh.branches.delete("tomo/s3-fix-typo");
+    await push(tool, [{ path: "a", content: "x" }]);
+    const made = state.pushedSha!;
+    // A restart after the branch moved to a new commit, before the record said so.
+    const lost = sha("lost");
+    gh.commits.set(lost, { tree: gh.commits.get(made)!.tree, parent: made, message: "lost" });
+    gh.branches.set("tomo/s3-fix-typo", lost);
+    state.pushingSha = lost;
+    expect((await push(tool, [{ path: "b", content: "y" }])).isError).toBe(false);
+    expect(gh.head("tomo/s3-fix-typo").parent).toBe(lost);
+    expect(state.pushingSha).toBeUndefined();
+    // Deleted by someone: made again on top of the task's last commit.
+    const last = state.pushedSha!;
+    gh.branches.delete("tomo/s3-fix-typo");
+    expect((await push(tool, [{ path: "c", content: "z" }])).isError).toBe(false);
+    expect(gh.head("tomo/s3-fix-typo").parent).toBe(last);
+  });
+});
+
+describe("open_pr", () => {
+  it("is refused with no write repository, before anything was committed, or into its own branch", async () => {
+    const gh = new FakeGitHub();
+    expect(await call(openPrTool(taskRepo(gh, { access: "read", pushBranch: undefined }).deps, "task:s3"), { title: "t", body: "b" })).toMatchObject({ isError: true, text: expect.stringContaining("no repository it may push to") });
+    expect(await call(openPrTool(taskRepo(gh).deps, "task:s3"), { title: "t", body: "b" })).toMatchObject({ isError: true, text: expect.stringContaining("use push_branch first") });
+    expect(await call(openPrTool(taskRepo(gh, { pushedSha: ROOT }).deps, "task:s3"), { title: "t", body: "b", base: "tomo/s3-fix-typo" })).toMatchObject({ isError: true, text: expect.stringContaining("base must be another branch") });
+    expect(gh.calls.some((c) => c.includes("createPull"))).toBe(false);
+  });
+
+  it("opens one from the task's branch with the write token, notes it, and answers a repeat with the one already open", async () => {
+    const gh = new FakeGitHub();
+    const { deps, state } = taskRepo(gh);
+    await push(pushBranchTool(deps, "task:s3"), [{ path: "README.md", content: "x\n" }]);
     const tool = openPrTool(deps, "task:s3");
-    const first = await openPr(tool, { head: "tomo/s3-ab12cd" });
-    expect(first).toEqual({ isError: false, text: expect.stringContaining("Opened: #7 https://github.com/Owner/Repo/pull/7 (tomo/s3-ab12cd → main)") });
-    expect(state.pullRequests).toEqual([{ number: 7, url: "https://github.com/Owner/Repo/pull/7", head: "tomo/s3-ab12cd", base: "main" }]);
-    const again = await openPr(tool, { head: "tomo/s3-ab12cd" });
-    expect(again.text).toContain("Already open: #7");
-    expect(gh.calls.filter((c) => c.startsWith("createPull"))).toEqual(["createPull tomo/s3-ab12cd->main"]);
-    // Nothing but reads and the one create: no merge, no ref update, no other repository.
-    expect(gh.calls.every((c) => /^(getBranch|openPulls|createPull) /.test(c))).toBe(true);
-    expect(first.text).not.toContain(TOKEN);
+    expect(await call(tool, { title: "Fix a typo", body: "One word." })).toEqual({ isError: false, text: expect.stringContaining("Opened: #7 https://github.com/Owner/Repo/pull/7 (tomo/s3-fix-typo → main)") });
+    expect(state.pullRequests).toEqual([{ number: 7, url: "https://github.com/Owner/Repo/pull/7", head: "tomo/s3-fix-typo", base: "main" }]);
+    expect((await call(tool, { title: "Fix a typo", body: "One word." })).text).toContain("Already open: #7");
+    expect(gh.calls.filter((c) => c.includes("createPull"))).toEqual(["W createPull tomo/s3-fix-typo->main"]);
+    expect(state.pullRequests).toHaveLength(1);
   });
 
-  it("says what GitHub said when it refuses, without the token", async () => {
-    const gh = new FakeGitHub();
-    gh.branches.set("tomo/s3-ab12cd-docs", { sha: SHA_B, protected: false });
-    gh.failCreate = new GitHubError(403, "Resource not accessible by personal access token");
-    const r = await openPr(openPrTool(taskRepo(gh).deps, "task:s3"), { head: "tomo/s3-ab12cd-docs", base: "dev" });
-    expect(r).toEqual({ isError: true, text: "open_pr failed: GitHub said: Resource not accessible by personal access token (HTTP 403)." });
-  });
-
-  it("opens at most five per task", async () => {
+  it("says what GitHub said when it refuses, and opens at most three", async () => {
     const gh = new FakeGitHub();
     const { deps, state } = taskRepo(gh);
-    state.pullRequests = [1, 2, 3, 4, 5].map((n) => ({ number: n, url: `u${n}`, head: `tomo/s3-ab12cd-${n}`, base: "main" }));
-    gh.branches.set("tomo/s3-ab12cd-6", { sha: SHA_B, protected: false });
-    expect(await openPr(openPrTool(deps, "task:s3"), { head: "tomo/s3-ab12cd-6" })).toMatchObject({ isError: true, text: expect.stringContaining("5 pull requests") });
+    await push(pushBranchTool(deps, "task:s3"), [{ path: "README.md", content: "x\n" }]);
+    gh.failCreatePull = new GitHubError(403, "Resource not accessible by personal access token");
+    expect(await call(openPrTool(deps, "task:s3"), { title: "t", body: "b", base: "dev" })).toEqual({ isError: true, text: "open_pr failed: GitHub said: Resource not accessible by personal access token (HTTP 403)." });
+    gh.failCreatePull = undefined;
+    state.pullRequests = [1, 2, 3].map((n) => ({ number: n, url: `u${n}`, head: "tomo/s3-fix-typo", base: `b${n}` }));
+    expect(await call(openPrTool(deps, "task:s3"), { title: "t", body: "b", base: "dev" })).toMatchObject({ isError: true, text: expect.stringContaining("3 pull requests") });
   });
 });
 
 describe("the report's repository lines", () => {
-  it("names the pushed branches and pull requests, and says the default branch did not move", async () => {
+  it("name the branch and its last commit, and its pull requests, including one GitHub has that the record missed", async () => {
     const gh = new FakeGitHub();
-    gh.branches.set("tomo/s3-ab12cd", { sha: SHA_B, protected: false });
-    const { deps, state } = taskRepo(gh, { pullRequests: [{ number: 7, url: "https://github.com/Owner/Repo/pull/7", head: "tomo/s3-ab12cd", base: "main" }] });
+    const { deps, state } = taskRepo(gh, { pushedSha: "c".repeat(40), pullRequests: [{ number: 7, url: "https://github.com/Owner/Repo/pull/7", head: "tomo/s3-fix-typo", base: "main" }] });
+    gh.pulls.push({ number: 9, url: "https://github.com/Owner/Repo/pull/9", head: "tomo/s3-fix-typo", base: "dev" });
     const text = await repoSummary(deps, state);
-    expect(text).toContain("[Tomo] Repository Owner/Repo (push allowed, checked out at main):");
-    expect(text).toContain("- Branches pushed under its prefix tomo/s3-ab12cd: tomo/s3-ab12cd (it could push other branches too; Tomo doesn't see those)");
-    expect(text).toContain("- Pull request #7: https://github.com/Owner/Repo/pull/7 (tomo/s3-ab12cd → main)");
-    expect(text).toContain("- Default branch main: unchanged");
+    expect(text).toContain(`[Tomo] Repository Owner/Repo (commits to its own branch allowed, started from main at ${ROOT.slice(0, 7)}):`);
+    expect(text).toContain("- Branch: tomo/s3-fix-typo (last commit ccccccc)");
+    expect(text).toContain("- Pull request #7: https://github.com/Owner/Repo/pull/7 (tomo/s3-fix-typo → main)");
+    expect(text).toContain("- Pull request #9: https://github.com/Owner/Repo/pull/9 (tomo/s3-fix-typo → dev)");
   });
 
-  it("warns when the default branch moved while the task ran, and says so when GitHub can't be read", async () => {
+  it("say so when nothing was committed, and when GitHub can't be asked", async () => {
     const gh = new FakeGitHub();
-    gh.branches.set("main", { sha: SHA_B, protected: true });
     const { deps, state } = taskRepo(gh);
-    const moved = await repoSummary(deps, state);
-    expect(moved).toContain("WARNING: the default branch main moved while the task ran (aaaaaaa → bbbbbbb)");
-    expect(moved).toContain("- Branches pushed under its prefix tomo/s3-ab12cd: none");
-    const gone = await repoSummary({ ...deps, readToken: async () => null }, state);
-    expect(gone).toContain("couldn't check the branches");
+    expect(await repoSummary(deps, state)).toContain("- Branch: nothing committed (tomo/s3-fix-typo not made)");
+    state.pushedSha = "c".repeat(40);
+    expect(await repoSummary({ ...deps, readToken: async () => null }, state)).toContain("couldn't look up its pull requests");
   });
 
-  it("lists a pull request GitHub has for the task's branch even when the record missed it (a restart mid-call)", async () => {
-    const gh = new FakeGitHub();
-    gh.branches.set("tomo/s3-ab12cd", { sha: SHA_B, protected: false });
-    gh.pulls.push({ number: 9, url: "https://github.com/Owner/Repo/pull/9", head: "tomo/s3-ab12cd", base: "main" });
-    const { deps, state } = taskRepo(gh);
-    expect(await repoSummary(deps, state)).toContain("- Pull request #9: https://github.com/Owner/Repo/pull/9 (tomo/s3-ab12cd → main)");
-  });
-
-  it("finds a PR whose answer was lost even after its branch was deleted, and says when there is no starting point to compare", async () => {
-    const gh = new FakeGitHub();
-    gh.pulls.push({ number: 11, url: "https://github.com/Owner/Repo/pull/11", head: "tomo/s3-ab12cd-x", base: "main" });
-    const { deps, state } = taskRepo(gh, { prHeads: ["tomo/s3-ab12cd-x"], defaultHeadAtStart: undefined });
-    const text = await repoSummary(deps, state);
-    expect(text).toContain("- Pull request #11: https://github.com/Owner/Repo/pull/11");
-    expect(text).toContain("no record of where the default branch main stood");
-  });
-
-  it("open_pr notes the head before creating, so a lost answer is recoverable", async () => {
-    const gh = new FakeGitHub();
-    gh.branches.set("tomo/s3-ab12cd", { sha: SHA_B, protected: false });
-    gh.failCreate = new GitHubError(502, "Bad Gateway");
-    const { deps, state } = taskRepo(gh);
-    await openPr(openPrTool(deps, "task:s3"), { head: "tomo/s3-ab12cd" });
-    expect(state.prHeads).toEqual(["tomo/s3-ab12cd"]);
-  });
-
-  it("warns when the default branch can't be read any more", async () => {
-    const gh = new FakeGitHub();
-    gh.branches.delete("main");
-    const { deps, state } = taskRepo(gh);
-    expect(await repoSummary(deps, state)).toContain("WARNING: Tomo couldn't read the default branch main");
-  });
-
-  it("task_finish carries them into the report; every other tool is the same object, and open_pr is added", async () => {
+  it("task_finish carries them into the report; the other tools are the same objects, then push_branch and open_pr", async () => {
     const gh = new FakeGitHub();
     const { deps } = taskRepo(gh);
     const seen: string[] = [];
     const finish: TaskToolDefinition = { name: "task_finish", description: "d", inputSchema: {}, handler: (async (a: { report: string }) => { seen.push(a.report); return { content: [{ type: "text", text: "ok" }] }; }) as TaskToolDefinition["handler"] };
     const other: TaskToolDefinition = { name: "task_plan", description: "d", inputSchema: {}, handler: (async () => ({ content: [] })) as TaskToolDefinition["handler"] };
     const tools = withRepoTools([other, finish], "task:s3", deps);
-    expect(tools.map((t) => t.name)).toEqual(["task_plan", "task_finish", "open_pr"]);
+    expect(tools.map((t) => t.name)).toEqual(["task_plan", "task_finish", "push_branch", "open_pr"]);
     expect(tools[0]).toBe(other);
     await tools[1].handler({ report: "Done." } as never, {});
     expect(seen[0]).toMatch(/^Done\.\n\n\[Tomo\] Repository Owner\/Repo/);
-    // No repository: the report is left as it is.
     await withRepoTools([finish], "task:s3", { ...deps, repoOf: () => undefined })[0].handler({ report: "Plain." } as never, {});
     expect(seen[1]).toBe("Plain.");
   });
@@ -370,16 +415,15 @@ function harness(gh: FakeGitHub) {
   const store = new SubsessionStore(join(dir, "subsessions.json"), { strictTransitions: true });
   const api = new FakeManagedApi();
   const notes: string[] = [];
-  const keychain: Record<string, string> = { "anthropic-managed": "sk-ant-api03-test-key-0123456789abcdef", "github-owner-repo": TOKEN };
+  const keychain: Record<string, string> = { "anthropic-managed": "sk-ant-api03-test-key-0123456789abcdef", ...TOKENS };
   const repos: Record<string, ManagedRepoEntry> = { "owner/repo": { access: "write" } };
   const h = { store, api, notes } as { store: SubsessionStore; api: FakeManagedApi; notes: string[]; service: SubsessionService; backend: ManagedBackend };
   const taskRepos: TaskRepoDeps = {
     repos: () => repos,
     readToken: async (name) => keychain[name] ?? null,
-    github: () => gh,
+    github: (token) => gh.as(token),
     repoOf: (key) => store.get(key.replace("task:", ""))?.remote?.repo,
-    notePull: (key, pr) => store.update(key.replace("task:", ""), (r) => { if (r.remote?.repo) (r.remote.repo.pullRequests ??= []).push(pr); }),
-    noteHead: (key, head) => store.update(key.replace("task:", ""), (r) => { if (r.remote?.repo) (r.remote.repo.prHeads ??= []).push(head); }),
+    updateRepo: (key, patch) => { store.update(key.replace("task:", ""), (r) => { if (r.remote?.repo) patch(r.remote.repo); }); },
   };
   const tools = (key: string) => withRepoTools(buildTaskSelfTools({ service: () => h.service, key, ownerMessages: "direct", managed: true }) as unknown as TaskToolDefinition[], key, taskRepos);
   h.backend = new ManagedBackend({
@@ -423,32 +467,29 @@ function harness(gh: FakeGitHub) {
   return { ...h, taskRepos, repos, keychain };
 }
 
-/** The agent: pushes its branch (GitHub sees it), opens a pull request, then finishes. */
-function pushingAgent(gh: FakeGitHub) {
-  return (api: FakeManagedApi, s: FakeSession, sent: ManagedEvent) => {
-    const start = (s.events.find((e) => e.type === "user.message") as { content?: Array<{ text: string }> } | undefined)?.content?.[0]?.text ?? "";
-    const prefix = /push branches named (tomo\/s\d+-[0-9a-f]{6})/.exec(start)?.[1] ?? "none";
-    if (sent.type === "user.message") {
-      api.emit(s.id, { type: "session.status_running" });
-      gh.branches.set(prefix, { sha: SHA_B, protected: false });
-      const call = api.emit(s.id, { type: "agent.custom_tool_use", name: "open_pr", input: { title: "Fix a typo", body: "One word.", head: prefix } });
-      api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "requires_action", event_ids: [call.id] } });
-    } else if (sent.type === "user.custom_tool_result") {
-      const answered = (sent as { custom_tool_use_id: string }).custom_tool_use_id;
-      const finished = s.events.some((e) => e.type === "agent.custom_tool_use" && e.name === "task_finish" && e.id === answered);
-      api.emit(s.id, { type: "session.status_running" });
-      if (finished) {
-        api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "end_turn" } });
-      } else {
-        const fin = api.emit(s.id, { type: "agent.custom_tool_use", name: "task_finish", input: { report: "Fixed the typo." } });
-        api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "requires_action", event_ids: [fin.id] } });
-      }
-    }
+/** The agent: commits a change with push_branch, opens a pull request, then finishes. */
+function publishingAgent(api: FakeManagedApi, s: FakeSession, sent: ManagedEvent) {
+  const toolCall = (name: string, input: unknown) => {
+    const c = api.emit(s.id, { type: "agent.custom_tool_use", name, input });
+    api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "requires_action", event_ids: [c.id] } });
   };
+  if (sent.type === "user.message") {
+    api.emit(s.id, { type: "session.status_running" });
+    toolCall("push_branch", { message: "Fix a typo", files: [{ path: "README.md", content: "hello, world\n" }] });
+  } else if (sent.type === "user.custom_tool_result") {
+    const answered = (sent as { custom_tool_use_id: string }).custom_tool_use_id;
+    const name = (s.events.find((e) => e.id === answered) as { name?: string } | undefined)?.name;
+    api.emit(s.id, { type: "session.status_running" });
+    if (name === "push_branch") toolCall("open_pr", { title: "Fix a typo", body: "One word." });
+    else if (name === "open_pr") toolCall("task_finish", { report: "Fixed the typo." });
+    else api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "end_turn" } });
+  }
 }
 
+const readRepo = (): ManagedRepoState => ({ name: "Owner/Repo", access: "read", checkout: "main", baseSha: ROOT, defaultBranch: "main", readCredential: "github-owner-repo-read" });
+
 describe("a cloud task on a repository, end to end", () => {
-  it("mounts it with the token, pushes under its prefix, opens the PR through Tomo, and the token is nowhere else", async () => {
+  it("mounts it read-only at its starting commit; Tomo commits and opens the PR with the write token; neither token is anywhere else", async () => {
     const lines: string[] = [];
     for (const level of ["trace", "debug", "info", "warn", "error", "fatal"] as const) {
       vi.spyOn(log, level).mockImplementation(((...args: unknown[]) => { lines.push(JSON.stringify(args)); }) as never);
@@ -458,7 +499,7 @@ describe("a cloud task on a repository, end to end", () => {
     }
     const gh = new FakeGitHub();
     const h = harness(gh);
-    h.api.script = pushingAgent(gh);
+    h.api.script = publishingAgent;
     h.service.start();
     const checked = await checkRepo(h.taskRepos, "owner/repo");
     expect(checked.ok).toBe(true);
@@ -466,38 +507,36 @@ describe("a cloud task on a repository, end to end", () => {
     expect(r.ok).toBe(true);
     await vi.waitFor(() => expect(h.store.get("s1")).toMatchObject({ status: "finished", reportDelivered: true }), { timeout: 3_000 });
 
-    const prefix = h.store.get("s1")!.remote!.repo!.pushPrefix!;
-    expect(prefix).toMatch(/^tomo\/s1-[0-9a-f]{6}$/);
-    // The one place the token goes: the session's repository resource.
+    const repo = h.store.get("s1")!.remote!.repo!;
+    expect(repo.pushBranch).toBe("tomo/s1-fix-a-typo");
+    // The sandbox gets the read-only token, at the commit the task started from.
     const session = [...h.api.sessions.values()][0];
-    expect((session as unknown as { createParams: { resources: unknown } }).createParams.resources).toEqual([
-      { type: "github_repository", url: "https://github.com/Owner/Repo", authorization_token: TOKEN, checkout: { type: "branch", name: "main" } },
+    const created = (session as unknown as { createParams: Record<string, unknown> }).createParams;
+    expect(created.resources).toEqual([
+      { type: "github_repository", url: "https://github.com/Owner/Repo", authorization_token: READ, checkout: { type: "commit", sha: ROOT } },
     ]);
-    // The start message says where it may push, and the PR was opened from there.
     const start = (session.events.find((e) => e.type === "user.message") as { content: Array<{ text: string }> }).content[0].text;
-    expect(start).toContain(`Repository: Owner/Repo is cloned at /workspace/Repo, checked out at main.`);
-    expect(start).toContain(`You may push branches named ${prefix}`);
-    expect(gh.calls).toContain(`createPull ${prefix}->main`);
-    // The report carries the branch and the link.
+    expect(start).toContain(`Repository: Owner/Repo is cloned at /workspace/Repo, checked out at ${ROOT.slice(0, 7)} (the head of main). git push won't work there`);
+    expect(start).toContain("Tomo commits them to your branch tomo/s1-fix-a-typo");
+    // Tomo made the commit on that branch, and nothing else moved.
+    expect(gh.filesAt("tomo/s1-fix-a-typo")).toEqual({ "README.md": "hello, world\n" });
+    expect(gh.branches.get("main")).toBe(ROOT);
+    expect(gh.calls).toContain("W createPull tomo/s1-fix-a-typo->main");
     const report = h.store.get("s1")!.report!;
     expect(report).toMatch(/^Fixed the typo\.\n\n\[Tomo\] Repository Owner\/Repo/);
-    expect(report).toContain(`- Branches pushed under its prefix ${prefix}: ${prefix}`);
-    expect(report).toContain(`- Pull request #7: https://github.com/Owner/Repo/pull/7 (${prefix} → main)`);
-    expect(h.store.get("s1")!.remote!.repo!.pullRequests).toEqual([{ number: 7, url: "https://github.com/Owner/Repo/pull/7", head: prefix, base: "main" }]);
+    expect(report).toContain(`- Branch: tomo/s1-fix-a-typo (last commit ${repo.pushedSha!.slice(0, 7)})`);
+    expect(report).toContain("- Pull request #7: https://github.com/Owner/Repo/pull/7 (tomo/s1-fix-a-typo → main)");
 
-    // Nowhere else: not a message or tool result sent, not the agent, not the record on disk, not a log line, not the environment.
-    const createdElsewhere = { ...(session as unknown as { createParams: Record<string, unknown> }).createParams, resources: undefined };
-    const everywhere = [
-      JSON.stringify(h.api.sent), JSON.stringify(h.api.agents), JSON.stringify(createdElsewhere), JSON.stringify(session.events),
-      readFileSync(join(dir, "subsessions.json"), "utf8"), lines.join("\n"), h.notes.join("\n"), JSON.stringify(process.env),
-    ];
-    for (const text of everywhere) expect(text).not.toContain(TOKEN);
+    // The write token never leaves Tomo's own GitHub calls; the read-only one only goes in the resource.
+    const local = [readFileSync(join(dir, "subsessions.json"), "utf8"), lines.join("\n"), h.notes.join("\n"), JSON.stringify(process.env)];
+    const sentOff = [JSON.stringify(h.api.sent), JSON.stringify(h.api.agents), JSON.stringify(session.events)];
+    for (const text of [...sentOff, JSON.stringify(created), ...local]) expect(text).not.toContain(WRITE);
+    for (const text of [...sentOff, JSON.stringify({ ...created, resources: undefined }), ...local]) expect(text).not.toContain(READ);
     expect(lines.length).toBeGreaterThan(0);
   });
 
-  it("a read-only repository is mounted for reading: no push prefix, and open_pr is refused", async () => {
+  it("a read-only repository: no branch of its own, and push_branch and open_pr are refused", async () => {
     const gh = new FakeGitHub();
-    gh.push = false;
     const h = harness(gh);
     h.repos["owner/repo"] = { access: "read" };
     h.api.script = (api, s, sent) => {
@@ -507,82 +546,48 @@ describe("a cloud task on a repository, end to end", () => {
       }
     };
     h.service.start();
-    const r = h.service.spawn("dm:owner", {
-      title: "Read", brief: "Read the code.", backend: "managed",
-      repo: { name: "Owner/Repo", access: "read", checkout: "dev", defaultBranch: "main", credential: "github-owner-repo" },
-    });
-    expect(r.ok).toBe(true);
+    const checked = await checkRepo(h.taskRepos, "owner/repo", "dev");
+    expect(h.service.spawn("dm:owner", { title: "Read", brief: "Read the code.", backend: "managed", repo: (checked as { repo: never }).repo }).ok).toBe(true);
     await vi.waitFor(() => expect(h.api.sent.some((s) => s.event.type === "user.message")).toBe(true), { timeout: 3_000 });
-    expect(h.store.get("s1")!.remote!.repo).toEqual({ name: "Owner/Repo", access: "read", checkout: "dev", defaultBranch: "main", credential: "github-owner-repo" });
+    expect(h.store.get("s1")!.remote!.repo).toEqual({ ...readRepo(), checkout: "dev" });
     const start = (h.api.sent.find((s) => s.event.type === "user.message")!.event as { content: Array<{ text: string }> }).content[0].text;
-    expect(start).toContain("It is read-only for this task: don't push");
-    const open = h.backend["deps"].tools("task:s1").find((t) => t.name === "open_pr")!;
-    expect(await openPr(open, { head: "tomo/s1-000000" })).toMatchObject({ isError: true, text: expect.stringContaining("no repository it may push to") });
+    expect(start).toContain("It is read-only for this task");
+    const tools = h.backend["deps"].tools("task:s1");
+    expect(await call(tools.find((t) => t.name === "push_branch")!, { message: "m", files: [{ path: "a", content: "x" }] })).toMatchObject({ isError: true, text: expect.stringContaining("no repository it may push to") });
+    expect(await call(tools.find((t) => t.name === "open_pr")!, { title: "t", body: "b" })).toMatchObject({ isError: true, text: expect.stringContaining("no repository it may push to") });
+    expect(gh.calls.some((c) => c.startsWith("W "))).toBe(false);
   });
 
-  it("a task whose token left the keychain fails to start instead of mounting the repository without it", async () => {
+  it.each([
+    ["was replaced by one that can push", "only a read-only one"],
+    ["left the keychain", "no read-only GitHub token in the keychain"],
+  ])("is not mounted when its read-only token %s", async (change, error) => {
     const gh = new FakeGitHub();
     const h = harness(gh);
-    gh.push = false;
     h.repos["owner/repo"] = { access: "read" };
-    delete h.keychain["github-owner-repo"];
+    if (change.startsWith("was replaced")) gh.push.set(READ, true);
+    else delete h.keychain["github-owner-repo-read"];
     h.service.start();
-    h.service.spawn("dm:owner", { title: "t", brief: "b", backend: "managed", repo: { name: "Owner/Repo", access: "read", checkout: "main", defaultBranch: "main", credential: "github-owner-repo" } });
-    await vi.waitFor(() => expect(JSON.stringify(h.store.get("s1"))).toContain("no GitHub token in the keychain under \\\"github-owner-repo\\\""), { timeout: 3_000 });
-    expect(h.api.calls).not.toContain("createSession");
-  });
-
-  it("checks the repository again when the session is made: a replaced token, a changed or removed entry are not mounted", async () => {
-    const gh = new FakeGitHub();
-    const h = harness(gh);
-    const repo = { name: "Owner/Repo", access: "read" as const, checkout: "main", defaultBranch: "main", credential: "github-owner-repo" };
-    h.repos["owner/repo"] = { access: "read" };
-    // Spawned with a read-only token; by the first turn, one that can push is in its place.
-    gh.push = true;
-    expect(await mountToken(h.taskRepos, repo)).toMatchObject({ ok: false, error: expect.stringContaining("can push to Owner/Repo, which is listed as read") });
-    gh.push = false;
-    expect(await mountToken(h.taskRepos, repo)).toEqual({ ok: true, token: TOKEN });
-    h.repos["owner/repo"] = { access: "write" };
-    expect(await mountToken(h.taskRepos, repo)).toMatchObject({ ok: false, error: expect.stringContaining("changed since the task was spawned") });
-    delete h.repos["owner/repo"];
-    expect(await mountToken(h.taskRepos, repo)).toMatchObject({ ok: false, error: expect.stringContaining("no longer on the cloud tasks' repository list") });
-    h.repos["owner/repo"] = { access: "read" };
-    gh.push = undefined;
-    await expect(mountToken(h.taskRepos, repo)).rejects.toThrow("couldn't tell");
-    // A write repository: the ruleset is checked again as the token now sees it.
-    const write = { ...repo, access: "write" as const, pushPrefix: "tomo/s9-abcdef", defaultHeadAtStart: SHA_A };
-    h.repos["owner/repo"] = { access: "write" };
-    gh.push = true;
-    expect(await mountToken(h.taskRepos, write)).toEqual({ ok: true, token: TOKEN });
-    gh.bypass = { 1: "always" };
-    expect(await mountToken(h.taskRepos, write)).toMatchObject({ ok: false, error: expect.stringContaining("no longer under a ruleset") });
-    h.repos["owner/repo"] = { access: "write", allowUnprotected: true };
-    expect(await mountToken(h.taskRepos, write)).toMatchObject({ ok: true });
-    gh.bypass = { 1: "never" };
-    h.repos["owner/repo"] = { access: "read" };
-    // End to end: the swapped token stops the session from being made at all.
-    gh.push = true;
-    h.service.start();
-    h.service.spawn("dm:owner", { title: "t", brief: "b", backend: "managed", repo });
-    await vi.waitFor(() => expect(JSON.stringify(h.store.get("s1"))).toContain("which is listed as read"), { timeout: 3_000 });
+    h.service.spawn("dm:owner", { title: "t", brief: "b", backend: "managed", repo: readRepo() });
+    await vi.waitFor(() => expect(JSON.stringify(h.store.get("s1"))).toContain(error), { timeout: 3_000 });
     expect(h.api.calls).not.toContain("createSession");
   });
 
   it("an error from the session's create call never carries the token into the record", async () => {
     const gh = new FakeGitHub();
     const h = harness(gh);
-    h.api.createSession = async () => { throw new Error(`400 invalid resources: authorization_token ${TOKEN} was rejected`); };
+    h.repos["owner/repo"] = { access: "read" };
+    h.api.createSession = async () => { throw new Error(`400 invalid resources: authorization_token ${READ} was rejected`); };
     h.service.start();
-    h.service.spawn("dm:owner", { title: "t", brief: "b", backend: "managed", repo: { name: "Owner/Repo", access: "write", checkout: "main", defaultBranch: "main", credential: "github-owner-repo" } });
+    h.service.spawn("dm:owner", { title: "t", brief: "b", backend: "managed", repo: readRepo() });
     await vi.waitFor(() => expect(JSON.stringify(h.store.get("s1"))).toContain("was rejected"), { timeout: 3_000 });
-    expect(readFileSync(join(dir, "subsessions.json"), "utf8")).not.toContain(TOKEN);
+    expect(readFileSync(join(dir, "subsessions.json"), "utf8")).not.toContain(READ);
   });
 
   it("a repository is only for a cloud task", () => {
     const h = harness(new FakeGitHub());
     h.service.start();
-    expect(h.service.spawn("dm:owner", { title: "t", brief: "b", repo: { name: "Owner/Repo", access: "read", checkout: "main", defaultBranch: "main", credential: "c" } }))
-      .toMatchObject({ ok: false, error: expect.stringContaining("only for a cloud task") });
+    expect(h.service.spawn("dm:owner", { title: "t", brief: "b", repo: readRepo() })).toMatchObject({ ok: false, error: expect.stringContaining("only for a cloud task") });
   });
 });
 
@@ -598,35 +603,45 @@ describe("task_spawn repo", () => {
       managedReady: async () => undefined,
       managedRepo: async (...args) => { checkedWith = args; return answer; },
     }).find((t) => t.name === "task_spawn")!;
-    const call = async (args: Record<string, unknown>) => (await spawnTool.handler({ title: "t", brief: "b", ...args } as never, {})).content[0].text;
-    expect(await call({ repo: "owner/repo" })).toContain("only for backend");
-    expect(await call({ backend: "managed", branch: "dev" })).toContain("branch needs repo");
-    expect(await call({ backend: "managed", repo: "owner/repo", branch: "dev" })).toContain("not on the cloud tasks' repository list");
+    const spawn = async (args: Record<string, unknown>) => (await spawnTool.handler({ title: "Fix it", brief: "b", ...args } as never, {})).content[0].text;
+    expect(await spawn({ repo: "owner/repo" })).toContain("only for backend");
+    expect(await spawn({ backend: "managed", branch: "dev" })).toContain("branch needs repo");
+    expect(await spawn({ backend: "managed", repo: "owner/repo", branch: "dev" })).toContain("not on the cloud tasks' repository list");
     expect(checkedWith).toEqual(["owner/repo", "dev"]);
     expect(h.store.list()).toHaveLength(0);
-    answer = { ok: true, repo: { name: "Owner/Repo", access: "write", checkout: "dev", defaultBranch: "main", credential: "github-owner-repo", defaultHeadAtStart: SHA_A } as never };
-    const text = await call({ backend: "managed", repo: "owner/repo", branch: "dev" });
-    expect(text).toMatch(/Owner\/Repo is mounted at dev; it may push branches under tomo\/s1-[0-9a-f]{6} and open a pull request/);
-    expect(h.store.get("s1")!.remote!.repo).toMatchObject({ name: "Owner/Repo", access: "write", checkout: "dev", pushPrefix: expect.stringMatching(/^tomo\/s1-/) });
+    answer = { ok: true, repo: { ...readRepo(), access: "write", checkout: "dev", writeCredential: "github-owner-repo-write" } as never };
+    const text = await spawn({ backend: "managed", repo: "owner/repo", branch: "dev" });
+    expect(text).toContain("Owner/Repo is mounted at dev; Tomo commits its changes to tomo/s1-fix-it (push_branch)");
+    expect(h.store.get("s1")!.remote!.repo).toMatchObject({ name: "Owner/Repo", access: "write", checkout: "dev", pushBranch: "tomo/s1-fix-it" });
   });
 });
 
 describe("the record keeps the repository whole or not at all", () => {
-  it("drops a write repository with no push prefix after a reload, and keeps a good one with its pull requests", () => {
+  it("drops a write repository with no branch after a reload, and keeps a good one with its state", () => {
     const path = join(dir, "subsessions.json");
     const store = new SubsessionStore(path, { strictTransitions: true });
-    const repo = { name: "Owner/Repo", access: "write" as const, checkout: "main", defaultBranch: "main", credential: "github-owner-repo", defaultHeadAtStart: SHA_A };
-    store.create({ parentKey: "dm:o", title: "a", brief: "b", managed: { budgetCents: 100, repo: { ...repo, pushPrefix: (id) => `tomo/${id}-abcdef` } } });
+    const repo = { ...readRepo(), access: "write" as const, writeCredential: "github-owner-repo-write" };
+    store.create({ parentKey: "dm:o", title: "a", brief: "b", managed: { budgetCents: 100, repo: { ...repo, pushBranch: (id) => `tomo/${id}-a` } } });
     store.create({ parentKey: "dm:o", title: "a", brief: "b", managed: { budgetCents: 100, repo } });
-    store.update("s1", (r) => { r.remote!.repo!.pullRequests = [{ number: 1, url: "u", head: "tomo/s1-abcdef", base: "main" }]; });
+    const pulls = [{ number: 1, url: "u", head: "tomo/s1-a", base: "main" }];
+    store.update("s1", (r) => { Object.assign(r.remote!.repo!, { pushedSha: "c".repeat(40), pushingSha: "d".repeat(40), pushes: 2, pullRequests: pulls }); });
     const reread = new SubsessionStore(path, { strictTransitions: true });
-    expect(reread.get("s1")!.remote!.repo).toEqual({ ...repo, pushPrefix: "tomo/s1-abcdef", pullRequests: [{ number: 1, url: "u", head: "tomo/s1-abcdef", base: "main" }] });
+    expect(reread.get("s1")!.remote!.repo).toEqual({ ...repo, pushBranch: "tomo/s1-a", pushedSha: "c".repeat(40), pushingSha: "d".repeat(40), pushes: 2, pullRequests: pulls });
     expect(reread.get("s2")!.remote!.repo).toBeUndefined();
   });
 });
 
-describe("pull request lookups", () => {
-  it("read every page", async () => {
+describe("GitHub client details", () => {
+  it("the push probe is yes on 422, no only on GitHub's own refusal, and unknown otherwise (a rate limit is a 403 too)", async () => {
+    const probe = (status: number, body: unknown) => createGitHubApi(READ, (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch).canPush("owner/repo");
+    expect(await probe(422, { message: "Object does not exist" })).toBe(true);
+    expect(await probe(403, { message: "Resource not accessible by personal access token" })).toBe(false);
+    expect(await probe(403, { message: "You have exceeded a secondary rate limit." })).toBeUndefined();
+    expect(await probe(404, { message: "Not Found" })).toBeUndefined();
+    expect(await probe(500, {})).toBeUndefined();
+  });
+
+  it("pull request lookups read every page", async () => {
     const urls: string[] = [];
     const fetchFake = (async (url: string) => {
       urls.push(url);
@@ -634,21 +649,21 @@ describe("pull request lookups", () => {
       const rows = Array.from({ length: page === 1 ? 100 : 3 }, (_, i) => ({ number: page * 1000 + i, html_url: "u", head: { ref: "h" }, base: { ref: "main" } }));
       return new Response(JSON.stringify(rows), { status: 200 });
     }) as unknown as typeof fetch;
-    const pulls = await createGitHubApi(TOKEN, fetchFake).pullsFrom("owner/repo", "tomo/s3-ab12cd");
-    expect(pulls).toHaveLength(103);
+    expect(await createGitHubApi(WRITE, fetchFake).pullsFrom("owner/repo", "tomo/s3-x")).toHaveLength(103);
     expect(urls).toHaveLength(2);
-    expect(urls[0]).toContain("per_page=100&page=1");
   });
-});
 
-describe("the push probe", () => {
-  const probe = (status: number, body: unknown) => createGitHubApi(TOKEN, (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch).canPush("owner/repo");
-  it("is yes on 422, no only on GitHub's own refusal, and unknown otherwise (a rate limit is a 403 too)", async () => {
-    expect(await probe(422, { message: "Object does not exist" })).toBe(true);
-    expect(await probe(403, { message: "Resource not accessible by personal access token" })).toBe(false);
-    expect(await probe(403, { message: "You have exceeded a secondary rate limit." })).toBeUndefined();
-    expect(await probe(404, { message: "Not Found" })).toBeUndefined();
-    expect(await probe(500, {})).toBeUndefined();
+  it("a branch moves fast-forward only, and a deletion goes into the tree as a null sha", async () => {
+    const seen: Array<{ url: string; method: string; body: unknown }> = [];
+    const fetchFake = (async (url: string, init: { method: string; body?: string }) => {
+      seen.push({ url, method: init.method, body: init.body ? JSON.parse(init.body) : undefined });
+      return new Response(JSON.stringify({ sha: "t" }), { status: init.method === "PATCH" ? 200 : 201 });
+    }) as unknown as typeof fetch;
+    const api = createGitHubApi(WRITE, fetchFake);
+    await api.moveBranch("owner/repo", "tomo/s3-x", "abc");
+    await api.createTree("owner/repo", "base", [{ path: "gone.md", delete: true }]);
+    expect(seen[0]).toEqual({ url: "https://api.github.com/repos/owner/repo/git/refs/heads/tomo/s3-x", method: "PATCH", body: { sha: "abc", force: false } });
+    expect(seen[1].body).toEqual({ base_tree: "base", tree: [{ path: "gone.md", mode: "100644", type: "blob", sha: null }] });
   });
 });
 
@@ -667,9 +682,9 @@ describe("the SDK client never writes a request out", () => {
     const api = createSdkManagedApi({ apiKey: "sk-ant-api03-test-key-0123456789abcdef", fetch: fetchFake });
     await api.createSession({
       agent: "agent_1", environment_id: "env_1",
-      resources: [{ type: "github_repository", url: "https://github.com/Owner/Repo", authorization_token: TOKEN }],
+      resources: [{ type: "github_repository", url: "https://github.com/Owner/Repo", authorization_token: READ }],
     } as never);
-    expect(bodies.join("")).toContain(TOKEN);
-    expect(printed.join("\n")).not.toContain(TOKEN);
+    expect(bodies.join("")).toContain(READ);
+    expect(printed.join("\n")).not.toContain(READ);
   });
 });

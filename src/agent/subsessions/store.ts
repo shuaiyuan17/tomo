@@ -84,10 +84,10 @@ export interface CreateTaskInput {
   effort?: string;
   /**
    * Run it on Claude Managed Agents, with this spend cap (US cents), and
-   * this repository mounted. `pushPrefix` names a write task's own branches
+   * this repository mounted. `pushBranch` names a write task's own branch
    * from the id it gets.
    */
-  managed?: { budgetCents: number; repo?: Omit<ManagedRepoState, "pushPrefix"> & { pushPrefix?: (id: string) => string } };
+  managed?: { budgetCents: number; repo?: Omit<ManagedRepoState, "pushBranch"> & { pushBranch?: (id: string) => string } };
 }
 
 export interface TransitionOptions {
@@ -886,36 +886,37 @@ function parsePendingSend(value: unknown): { pendingSend?: NonNullable<ManagedRe
 function managedRemote(id: string, managed: NonNullable<CreateTaskInput["managed"]>): ManagedRemoteState {
   const remote: ManagedRemoteState = { budgetCents: managed.budgetCents };
   if (managed.repo) {
-    const { pushPrefix, ...repo } = managed.repo;
-    remote.repo = { ...repo, ...(repo.access === "write" && pushPrefix ? { pushPrefix: pushPrefix(id) } : {}) };
+    const { pushBranch, ...repo } = managed.repo;
+    remote.repo = { ...repo, ...(repo.access === "write" && pushBranch ? { pushBranch: pushBranch(id) } : {}) };
   }
   return remote;
 }
 
-/** A cloud task's repository, whole or not at all (a task must never push under a guessed prefix). */
+/** A cloud task's repository, whole or not at all (a task must never write to a guessed branch). */
 function parseRepo(value: unknown): { repo?: ManagedRepoState } {
   if (!value || typeof value !== "object") return {};
   const v = value as Record<string, unknown>;
   const text = (k: string) => (typeof v[k] === "string" && v[k] ? v[k] as string : undefined);
-  const name = text("name"), checkout = text("checkout"), defaultBranch = text("defaultBranch"), credential = text("credential");
+  const name = text("name"), checkout = text("checkout"), baseSha = text("baseSha"), defaultBranch = text("defaultBranch"), readCredential = text("readCredential");
   const access = v.access === "write" ? "write" : v.access === "read" ? "read" : undefined;
-  if (!name || !checkout || !defaultBranch || !credential || !access) return {};
-  const pushPrefix = text("pushPrefix");
-  if (access === "write" && !pushPrefix) return {};
+  if (!name || !checkout || !baseSha || !defaultBranch || !readCredential || !access) return {};
+  const writeCredential = text("writeCredential"), pushBranch = text("pushBranch");
+  if (access === "write" && (!writeCredential || !pushBranch)) return {};
   const pulls = Array.isArray(v.pullRequests)
     ? v.pullRequests.filter((p): p is { number: number; url: string; head: string; base: string } => !!p && typeof p === "object"
       && Number.isInteger((p as { number?: unknown }).number) && typeof (p as { url?: unknown }).url === "string"
       && typeof (p as { head?: unknown }).head === "string" && typeof (p as { base?: unknown }).base === "string")
       .map((p) => ({ number: p.number, url: p.url, head: p.head, base: p.base }))
     : [];
-  const head = text("defaultHeadAtStart");
-  const prHeads = Array.isArray(v.prHeads) ? v.prHeads.filter((h): h is string => typeof h === "string" && h.length > 0) : [];
+  const pushedSha = text("pushedSha"), pushingSha = text("pushingSha");
+  const pushes = typeof v.pushes === "number" && Number.isInteger(v.pushes) && v.pushes > 0 ? v.pushes : undefined;
   return {
     repo: {
-      name, access, checkout, defaultBranch, credential,
-      ...(pushPrefix ? { pushPrefix } : {}),
-      ...(head ? { defaultHeadAtStart: head } : {}),
-      ...(prHeads.length > 0 ? { prHeads } : {}),
+      name, access, checkout, baseSha, defaultBranch, readCredential,
+      ...(access === "write" ? { writeCredential, pushBranch } : {}),
+      ...(pushedSha ? { pushedSha } : {}),
+      ...(pushingSha ? { pushingSha } : {}),
+      ...(pushes ? { pushes } : {}),
       ...(pulls.length > 0 ? { pullRequests: pulls } : {}),
     },
   };

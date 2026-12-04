@@ -10,7 +10,7 @@ import { SubsessionStoreError, type CreateTaskInput, type SubsessionStore, type 
 import type { SubsessionEvent } from "./state-machine.js";
 import { LocalBackend, UnavailableBackend, type TaskBackend } from "./backend.js";
 import { findSecret } from "../managed/secrets.js";
-import { pushPrefixFor, type RepoSpawn } from "../managed/repos.js";
+import { pushBranchFor, type RepoSpawn } from "../managed/repos.js";
 import {
   compactInstructions,
   formatContinueEvent,
@@ -613,8 +613,8 @@ export class SubsessionService {
       }
       managed = {
         budgetCents: Math.floor(cap),
-        // A write task pushes only under its own prefix, named from its id.
-        ...(input.repo ? { repo: { ...input.repo, ...(input.repo.access === "write" ? { pushPrefix: (id: string) => pushPrefixFor(id) } : {}) } } : {}),
+        // A write task's one branch, named from its id and title.
+        ...(input.repo ? { repo: { ...input.repo, ...(input.repo.access === "write" ? { pushBranch: (id: string) => pushBranchFor(id, input.title) } : {}) } } : {}),
       };
     }
     const open = this.store.list().filter((t) => OPEN_STATUSES.has(t.status)).length;

@@ -457,24 +457,30 @@ export interface ManagedRemoteState {
   repo?: ManagedRepoState;
 }
 
-/** A cloud task's repository (src/agent/managed/repos.ts). Never the token: only where it is kept. */
+/** A cloud task's repository (src/agent/managed/repos.ts). Never a token: only where they are kept. */
 export interface ManagedRepoState {
   /** owner/name, as GitHub spells it. */
   name: string;
-  /** read: clone only. write: push branches under `pushPrefix`, open pull requests (open_pr). */
+  /** read: clone only. write: Tomo commits to the task's own branch (push_branch) and opens its pull request (open_pr). */
   access: "read" | "write";
-  /** The branch the session checks out. */
+  /** The branch the task started from. */
   checkout: string;
+  /** The commit the sandbox is checked out at, and the task's branch starts from. */
+  baseSha: string;
   /** The repository's default branch when the task was spawned. */
   defaultBranch: string;
-  /** The keychain item holding its token. */
-  credential: string;
-  /** write: the task's own branches are this, or this and a `-suffix` (tomo/<id>-<hex>). */
-  pushPrefix?: string;
-  /** write: the default branch's head commit at spawn (to tell whether it moved while the task ran). */
-  defaultHeadAtStart?: string;
-  /** Head branches open_pr was about to open a pull request from (a lost answer's PR is still found). */
-  prHeads?: string[];
+  /** The keychain item holding its read-only token (the sandbox's git proxy clones with it). */
+  readCredential: string;
+  /** write: the keychain item holding its read-and-write token (used on this machine only). */
+  writeCredential?: string;
+  /** write: the task's own branch, tomo/<id>-<slug>: the only one Tomo writes. */
+  pushBranch?: string;
+  /** write: the commit Tomo last moved the branch to. */
+  pushedSha?: string;
+  /** write: a commit Tomo made and is moving the branch to (a restart in between takes the branch at it as its own). */
+  pushingSha?: string;
+  /** write: how many commits push_branch made. */
+  pushes?: number;
   /** Pull requests open_pr opened (or found open) for the task. */
   pullRequests?: Array<{ number: number; url: string; head: string; base: string }>;
 }

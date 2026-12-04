@@ -24,13 +24,14 @@
 import { randomUUID } from "node:crypto";
 import { log } from "../../logger.js";
 import { MODEL_ALIASES, normalizeModelId } from "../../models.js";
-import { registerSecretValue } from "../../credentials/redactor.js";
+import { registerSecretValue, scrubKnownSecrets } from "../../credentials/redactor.js";
 import type { BackendRecord, BackendTurn, TaskBackend } from "../subsessions/backend.js";
 import type { TaskTurnOutcome } from "../subsessions/service.js";
-import type { ManagedRemoteState, SubsessionRecord } from "../subsessions/types.js";
+import type { ManagedRemoteState, ManagedRepoState, SubsessionRecord } from "../subsessions/types.js";
 import { createSdkManagedApi, isNotFound, type ManagedApi, type ManagedEvent, type ManagedStream } from "./api.js";
 import type { AgentSpec, ManagedProvisioner } from "./provision.js";
 import { runTaskTool, type TaskToolDefinition, type ToolResultText } from "./tools.js";
+import { repoResource } from "./repos.js";
 
 export interface ManagedBackendConfig {
   /** Keychain item (credential broker name) holding the Anthropic API key. */
@@ -58,6 +59,11 @@ export interface ManagedBackendDeps {
   config(): ManagedBackendConfig;
   /** The API key from the keychain; null when there is none. */
   readApiKey(name: string): Promise<string | null>;
+  /**
+   * The token to mount a task's repository with, its listing and push right
+   * checked again now (repos.ts mountToken). Absent: no task may mount one.
+   */
+  repoToken?(repo: ManagedRepoState): Promise<{ ok: true; token: string } | { ok: false; error: string }>;
   /** Tests inject a fake; default: the real SDK client. */
   createApi?(opts: { apiKey: string; baseURL?: string }): ManagedApi;
   provisioner: ManagedProvisioner;
@@ -406,7 +412,17 @@ export class ManagedBackend implements TaskBackend {
     const agent = await this.deps.provisioner.ensure(api, this.deps.agentSpec());
     const model = this.modelFor(current);
     const effort = current.effort && ["low", "medium", "high", "xhigh", "max"].includes(current.effort) ? current.effort as "low" | "medium" | "high" | "xhigh" | "max" : undefined;
+    // The repository's token goes to the platform's git proxy in this one
+    // call, and nowhere else: not the record, a prompt or a log line.
+    let resources: ReturnType<typeof repoResource>[] | undefined;
+    if (remote.repo) {
+      const mount = this.deps.repoToken ? await this.deps.repoToken(remote.repo) : { ok: false as const, error: "repositories are not set up for cloud tasks" };
+      if (!mount.ok) throw new ManagedUnavailableError(mount.error);
+      registerSecretValue(mount.token, remote.repo.readCredential);
+      resources = [repoResource(remote.repo, mount.token)];
+    }
     const session = await api.createSession({
+      ...(resources ? { resources } : {}),
       agent: { type: "agent_with_overrides", id: agent.agentId, version: agent.agentVersion, model: { id: model, ...(effort ? { effort } : {}) } },
       environment_id: agent.environmentId,
       title: `${current.id}: ${current.title}`.slice(0, 200),
@@ -752,6 +768,7 @@ function errorText(error: unknown): string {
   return `${type}${message ? `: ${message}` : ""}`.slice(0, 300);
 }
 
+/** An error's text, with every secret Tomo knows taken out (a create call's error may echo its request). */
 function errText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+  return scrubKnownSecrets(err instanceof Error ? err.message : String(err));
 }

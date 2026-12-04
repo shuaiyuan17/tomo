@@ -38,6 +38,7 @@ import { buildManagedSubsessionPrompt, buildSubsessionPrompt } from "./agent/sub
 import { ManagedBackend } from "./agent/managed/backend.js";
 import { ManagedProvisioner } from "./agent/managed/provision.js";
 import { customToolsFrom, type TaskToolDefinition } from "./agent/managed/tools.js";
+import { checkRepo, mountToken, withRepoTools, type RepoSpawn, type TaskRepoDeps } from "./agent/managed/repos.js";
 import { buildTaskSelfTools } from "./mcp/subsession-tools.js";
 import { createTaskCronLink } from "./agent/subsessions/cron-link.js";
 import { EFFORT_LEVELS, type EffortLevel } from "./config.js";
@@ -701,9 +702,25 @@ export class Agent {
   private createManagedBackend(store: SubsessionStore): ManagedBackend {
     const keychain = new KeychainBackend();
     const m = () => config.managedAgents;
-    const tools = (key: string) => buildTaskSelfTools({
+    const record = (key: string) => {
+      const id = taskIdFromSessionKey(key);
+      try { return id ? store.get(id) : undefined; } catch { return undefined; }
+    };
+    const taskRepos: TaskRepoDeps = {
+      repos: () => m().repos,
+      readToken: (name) => keychain.get(name),
+      repoOf: (key) => record(key)?.remote?.repo,
+      updateRepo: (key, patch) => {
+        const id = taskIdFromSessionKey(key);
+        if (!id) return;
+        store.update(id, (r) => { if (r.remote?.repo) patch(r.remote.repo); });
+      },
+    };
+    // The task_* tools, task_finish adding what the repository holds to the
+    // report, and open_pr (refused unless the task may push).
+    const tools = (key: string) => withRepoTools(buildTaskSelfTools({
       service: () => this.subsessions, key, ownerMessages: config.subsessions.ownerMessages, managed: true,
-    }) as unknown as TaskToolDefinition[];
+    }) as unknown as TaskToolDefinition[], key, taskRepos);
     return new ManagedBackend({
       config: () => ({
         credentialName: m().credentialName,
@@ -712,6 +729,7 @@ export class Agent {
         baseURL: m().baseUrl,
       }),
       readApiKey: (name) => keychain.get(name),
+      repoToken: (repo) => mountToken(taskRepos, repo),
       provisioner: new ManagedProvisioner(join(config.tomoHome, "data", "managed-agents.json")),
       agentSpec: () => ({
         system: buildManagedSubsessionPrompt({
@@ -743,6 +761,12 @@ export class Agent {
     } catch {
       return "the keychain could not be read";
     }
+  }
+
+  /** Whether a cloud task may work on this repository, and what its record keeps of it (task_spawn `repo`). */
+  managedRepo(repo: string, branch?: string): Promise<{ ok: true; repo: RepoSpawn } | { ok: false; error: string }> {
+    const keychain = new KeychainBackend();
+    return checkRepo({ repos: () => config.managedAgents.repos, readToken: (name) => keychain.get(name) }, repo, branch);
   }
 
   /** A sub-session's prompt and limits; undefined for every other key (see LiveSessionManager). */

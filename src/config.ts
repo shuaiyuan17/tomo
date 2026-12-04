@@ -2,6 +2,7 @@ import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve as resolvePath } from "node:path";
 import { homedir } from "node:os";
 import { z } from "zod";
+import { repoCredentialName, repoKey, type ManagedRepoEntry } from "./agent/managed/repo-names.js";
 import { DEFAULT_TODOS, type TodoConfig } from "./todos/limits.js";
 export { DEFAULT_TODOS, type TodoConfig };
 import { type ExternalMcpServerConfig, parseExternalMcpServers } from "./mcp/external-config.js";
@@ -400,6 +401,12 @@ export interface ManagedAgentsConfig {
   perTaskBudgetUsd: number;
   /** API base URL. */
   baseUrl: string;
+  /**
+   * The GitHub repositories a cloud task may work on (task_spawn `repo`),
+   * keyed by lower-case owner/name. Each has its own fine-grained token in
+   * the keychain. Empty: no repositories.
+   */
+  repos: Record<string, ManagedRepoEntry>;
 }
 
 export const DEFAULT_MANAGED_AGENTS: ManagedAgentsConfig = {
@@ -408,6 +415,7 @@ export const DEFAULT_MANAGED_AGENTS: ManagedAgentsConfig = {
   defaultModel: "claude-opus-5-5",
   perTaskBudgetUsd: 5,
   baseUrl: "https://api.anthropic.com",
+  repos: {},
 };
 
 export interface SubsessionConfig {
@@ -762,7 +770,38 @@ function parseManagedAgentsConfig(raw: unknown): ManagedAgentsConfig {
     defaultModel: validated("managedAgents.defaultModel", z.string().trim().regex(/^claude-[a-z0-9.-]+$/, "expected a full claude-… model id"), entry.defaultModel, d.defaultModel),
     perTaskBudgetUsd: validated("managedAgents.perTaskBudgetUsd", z.number().finite().gt(0).max(1000), entry.perTaskBudgetUsd, d.perTaskBudgetUsd),
     baseUrl: validated("managedAgents.baseUrl", z.string().url().startsWith("https://"), entry.baseUrl, d.baseUrl),
+    repos: parseManagedRepos(entry.repos),
   };
+}
+
+/** Repository by repository: a bad entry is left out alone (with an issue), never guessed. */
+function parseManagedRepos(raw: unknown): Record<string, ManagedRepoEntry> {
+  const entries = validated("managedAgents.repos", z.record(z.string(), z.unknown()), raw, {});
+  const out: Record<string, ManagedRepoEntry> = {};
+  const credentialName = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/, "expected a credential name");
+  const schema = z.strictObject({
+    access: z.enum(["read", "write"]).optional(),
+    readCredential: credentialName.optional(),
+    writeCredential: credentialName.optional(),
+  });
+  for (const [name, value] of Object.entries(entries)) {
+    const key = repoKey(name);
+    if (!key || key !== name.trim().toLowerCase()) {
+      issues.push(`managedAgents.repos: "${name}" is not owner/name (left out)`);
+      continue;
+    }
+    const parsed = validated(`managedAgents.repos["${key}"]`, schema, value, undefined);
+    if (!parsed) continue;
+    const entry: ManagedRepoEntry = { access: parsed.access ?? "read" };
+    if (parsed.readCredential) entry.readCredential = parsed.readCredential;
+    if (parsed.writeCredential) entry.writeCredential = parsed.writeCredential;
+    if (!repoCredentialName(key, entry, "read") || (entry.access === "write" && !repoCredentialName(key, entry, "write"))) {
+      issues.push(`managedAgents.repos["${key}"]: its default credential names are too long; set "readCredential" / "writeCredential" (left out)`);
+      continue;
+    }
+    out[key] = entry;
+  }
+  return out;
 }
 
 /** Field by field: one bad value falls back alone. */

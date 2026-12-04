@@ -453,6 +453,36 @@ export interface ManagedRemoteState {
   toolInflight?: string;
   /** The remote session was deleted (the task ended). */
   deleted?: boolean;
+  /** The GitHub repository the session mounts (its token stays in the keychain, under `credential`). */
+  repo?: ManagedRepoState;
+}
+
+/** A cloud task's repository (src/agent/managed/repos.ts). Never a token: only where they are kept. */
+export interface ManagedRepoState {
+  /** owner/name, as GitHub spells it. */
+  name: string;
+  /** read: clone only. write: Tomo commits to the task's own branch (push_branch) and opens its pull request (open_pr). */
+  access: "read" | "write";
+  /** The branch the task started from. */
+  checkout: string;
+  /** The commit the sandbox is checked out at, and the task's branch starts from. */
+  baseSha: string;
+  /** The repository's default branch when the task was spawned. */
+  defaultBranch: string;
+  /** The keychain item holding its read-only token (the sandbox's git proxy clones with it). */
+  readCredential: string;
+  /** write: the keychain item holding its read-and-write token (used on this machine only). */
+  writeCredential?: string;
+  /** write: the task's own branch, tomo/<id>-<slug>: the only one Tomo writes. */
+  pushBranch?: string;
+  /** write: the commit Tomo last moved the branch to. */
+  pushedSha?: string;
+  /** write: the commits Tomo made for the branch (newest last, at most 50): the branch found at any of them is the task's, even if the update landed late (a timeout, a restart). */
+  pushingShas?: string[];
+  /** write: how many commits push_branch made. */
+  pushes?: number;
+  /** Pull requests open_pr opened (or found open) for the task. */
+  pullRequests?: Array<{ number: number; url: string; head: string; base: string }>;
 }
 
 export interface SubsessionTable {

@@ -5,6 +5,7 @@ import { NOTIFY_WAKE_WINDOW_MS, type SubsessionService } from "../agent/subsessi
 import type { OwnerTurnMessage } from "../agent/audience.js";
 import { MEDIA_RE } from "../agent/text-utils.js";
 import { CHECKPOINT_MAX, currentStep, DONE_STEPS_KEEP, joinedLine, needsOwner, oneLine, OPEN_STATUSES, OWNER_ACTION_MAX, PLAN_MAX_STEPS, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, reportNumber, STEP_RESULT_MAX, type SubsessionRecord } from "../agent/subsessions/types.js";
+import type { RepoSpawn } from "../agent/managed/repos.js";
 
 /** The owner's own message asks for a cloud task (the words a request for one uses). */
 export const ASKS_FOR_CLOUD = /cloud|managed|云/i;
@@ -265,6 +266,8 @@ export function buildTaskOwnerTools(deps: {
    * the keychain), or undefined when it can. Absent: they are off.
    */
   managedReady?: () => Promise<string | undefined>;
+  /** Cloud tasks: whether one may work on this repository (on the list, its token stored), and what it keeps of it. Absent: none may. */
+  managedRepo?: (repo: string, branch?: string) => Promise<{ ok: true; repo: RepoSpawn } | { ok: false; error: string }>;
 }) {
   const context = (name: string): { ok: true; s: SubsessionService; scope: string } | { ok: false; error: ReturnType<typeof fail> } => {
     const s = deps.service();
@@ -297,12 +300,16 @@ export function buildTaskOwnerTools(deps: {
         effort: z.enum(EFFORT_LEVELS).optional(),
         backend: z.enum(["local", "managed"]).optional().describe("local (default): on this machine. managed: in Anthropic's cloud, only when the owner asks for it."),
         budget_usd: z.number().positive().optional().describe("managed only: the spend cap in US dollars; at most the configured default, which is used when omitted."),
+        repo: z.string().min(3).max(150).optional().describe("managed only: a GitHub repository (owner/name) from the owner's list, cloned into the sandbox (read-only). The list says whether the task may also have Tomo commit to its own branch and open a pull request."),
+        branch: z.string().min(1).max(200).optional().describe("managed only, with repo: the branch to check out. Default: the repository's default branch."),
       },
-      async ({ title, brief, quote, model, effort, backend, budget_usd }) => {
+      async ({ title, brief, quote, model, effort, backend, budget_usd, repo, branch }) => {
         const c = context("task_spawn");
         if (!c.ok) return c.error;
         const managed = backend === "managed";
         if (budget_usd !== undefined && !managed) return fail("task_spawn", "budget_usd is only for backend \"managed\".");
+        if ((repo !== undefined || branch !== undefined) && !managed) return fail("task_spawn", "repo and branch are only for backend \"managed\" (a local task works in the owner's own checkouts).");
+        if (branch !== undefined && repo === undefined) return fail("task_spawn", "branch needs repo.");
         if (managed) {
           // The owner's own call: a cloud task spends real money and sends the brief off this machine.
           if (!(deps.ownerMessages?.() ?? []).some((m) => ASKS_FOR_CLOUD.test(m.text))) {
@@ -311,13 +318,21 @@ export function buildTaskOwnerTools(deps: {
           const notReady = deps.managedReady ? await deps.managedReady() : "cloud tasks are not set up";
           if (notReady) return fail("task_spawn", `${notReady}.`);
         }
+        let repoSpawn: RepoSpawn | undefined;
+        if (managed && repo !== undefined) {
+          const checked = deps.managedRepo ? await deps.managedRepo(repo, branch) : { ok: false as const, error: "repositories are not set up for cloud tasks" };
+          if (!checked.ok) return fail("task_spawn", `${checked.error}.`);
+          repoSpawn = checked.repo;
+        }
         const result = c.s.spawn(c.scope, {
           title: title.trim(), brief, ...(quote ? { quote } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}),
           ...(managed ? { backend: "managed" as const, ...(budget_usd !== undefined ? { budgetCents: Math.round(budget_usd * 100) } : {}) } : {}),
+          ...(repoSpawn ? { repo: repoSpawn } : {}),
         });
         if (!result.ok) return fail("task_spawn", result.error);
+        const mounted = result.record.remote?.repo;
         const cloud = result.record.backend === "managed"
-          ? ` It runs in the cloud with a spend cap of $${((result.record.remote?.budgetCents ?? 0) / 100).toFixed(2)}; its remote session is deleted when it ends.`
+          ? ` It runs in the cloud with a spend cap of $${((result.record.remote?.budgetCents ?? 0) / 100).toFixed(2)}; its remote session is deleted when it ends.${mounted ? ` ${mounted.name} is mounted at ${mounted.checkout}${mounted.access === "write" ? `; Tomo commits its changes to ${mounted.pushBranch} (push_branch) and opens its pull request (open_pr), never merged by it` : ", read-only"}.` : ""}`
           : "";
         return ok(`Started ${result.record.id} (${result.record.status}). Its messages show as [${result.record.id} · ${result.record.title}].${cloud}`);
       },

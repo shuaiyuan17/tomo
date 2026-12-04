@@ -346,6 +346,7 @@ export function createTomoInternalMcpServer(agent: Agent, callerSessionKey: stri
         scope: () => (isOwnAudience() ? callerSessionKey : undefined),
         ownerMessages: () => agent.turnOwnerMessages(callerSessionKey),
         managedReady: () => agent.managedReady(),
+        managedRepo: (repo, branch) => agent.managedRepo(repo, branch),
       }) : []),
       ...buildPetTools(),
       ...buildLcmTools({

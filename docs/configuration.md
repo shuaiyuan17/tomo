@@ -311,6 +311,48 @@ Off by default. With it on, a task can run in Anthropic's cloud instead of on th
 
 What a cloud task gets: the brief, the owner's quoted words, the `task_*` tools (`task_reply` text only, no attachments), and the sandbox's own tools (shell, files, web search and fetch). It has none of your files, memory, accounts or keys, and can't schedule check-backs. The brief leaves this machine and is kept on Anthropic's servers until the task ends, so `task_spawn` refuses one that holds a stored credential or anything shaped like a well-known secret. The remote session (its history and sandbox) is deleted when the task is cancelled, fails, or is archived (a week after it finished); a finished task keeps its session until then so you can still write to it. Tomo is the client throughout: it follows the session's event stream and runs the `task_*` calls itself; nothing listens for inbound connections. After a restart it picks the remote session up where it is, without sending anything twice. Cloud tasks count toward `subsessions.maxRunning` and `maxOpen` like any other, and the subscription's quota pause does not apply to them.
 
+#### Repositories for cloud tasks
+
+A cloud task can work on a GitHub repository, read-only or with permission to publish its changes as a branch and a pull request. List each repository it may use:
+
+```json
+{ "managedAgents": { "repos": {
+  "owner/docs-site": { "access": "read" },
+  "owner/tomo-managed-test": { "access": "write" }
+} } }
+```
+
+- Keys are `owner/name`, in any case. Repositories that aren't listed are refused.
+- `access`: `"read"` (the default) only clones the repository. `"write"` also lets Tomo commit the task's changes to the task's own branch and open a pull request from it.
+- `readCredential` / `writeCredential`: the keychain items holding the repository's tokens. The defaults are `github-<owner>-<name>-read` and `github-<owner>-<name>-write`, lower-cased, e.g. `github-owner-docs-site-read`.
+
+**Two tokens.** Every listed repository needs a read-only token. A `"write"` repository needs a second, read-and-write token as well. Store each with `request_credential` under its credential name. Create them at GitHub → Settings → Developer settings → Fine-grained tokens, with Repository access set to **Only select repositories** and this one repository selected:
+
+| Token | Name | Permissions | Where it goes |
+| --- | --- | --- | --- |
+| read-only | `github-<owner>-<name>-read` | Contents: **Read-only**, nothing else | Anthropic's git proxy, which clones the repository into the sandbox |
+| read-and-write (`"write"` only) | `github-<owner>-<name>-write` | Contents: **Read and write**, Pull requests: **Read and write** | Stays on this machine, for `push_branch` and `open_pr` |
+
+Set them to expire in 30 to 90 days, and store a new token under the same name when one runs out.
+
+**What a write task can change: its own branch, nothing else.** The sandbox only ever has the read-only token, so `git push` from it fails. The task publishes through two tools that Tomo runs on this machine with the read-and-write token:
+
+- `push_branch(message, files)` takes the whole new content of each changed file (or `delete: true`) and makes one commit on the task's own branch, `tomo/<task id>-<slug of its title>`. The branch starts from the commit the sandbox was checked out at. Tomo writes no other branch. It leaves this one alone if someone else has moved it or made it the default branch. Only regular files are written: a file keeps its executable bit unless the call says otherwise, and symbolic links and submodules are refused. Each call is limited to 200 files, 2 MB in total and 1 MB per file, and refuses anything over that with a clear error.
+- `open_pr(title, body, base?)` opens a pull request from that branch, only while it is at the task's own commit (into the branch the task started from, unless told otherwise). It never merges. A repeated call returns the pull request that is already open.
+
+The default branch and every other branch stay out of reach, whatever the repository's protection settings are. (Tomo checks that the task's branch hasn't been made the default branch right before each write; GitHub can't make the check and the write one step, so a change of default branch in the same second could still slip between them.)
+
+`task_spawn` takes `repo` (`owner/name`) and optionally `branch` (the branch to start from; the default is the repository's default branch). It checks the following before the task starts, and says what to fix when one fails:
+
+- the repository is on the list;
+- the read-only token is in the keychain, can see the repository, and **can't push**. Tomo finds this out without writing anything.
+- the branch exists. Its current commit is where the task starts.
+- for `"write"`, the read-and-write token is in the keychain and can push.
+
+When the session is created, Tomo checks the entry and the read-only token again, in case either was replaced since the spawn.
+
+Neither token reaches the sandbox, the brief, the prompt, a tool result, a log line or Tomo's environment. Only the read-only token leaves this machine, and only inside the session's [`github_repository`](https://platform.claude.com/docs/en/managed-agents/github) resource. When the task finishes, Tomo adds to its report the task's branch and last commit, and its pull request links.
+
 ## Context management (LCM)
 
 Instead of lossy auto-compaction, long conversations are rolled up into hierarchical summary blocks (daily → weekly → monthly → yearly), so old context degrades gracefully rather than disappearing. Anything compacted out stays searchable with the `recall_conversation` tool.

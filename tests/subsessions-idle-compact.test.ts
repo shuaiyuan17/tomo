@@ -1,10 +1,10 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type SubsessionConfig } from "../src/config.js";
 import { flush, spawnTask, subsessionHarness, type SubsessionHarness, type TurnHandler } from "./helpers/subsession-harness.js";
-import { PROMPT_CACHE_TTL_MS, type SubsessionServiceDeps } from "../src/agent/subsessions/service.js";
+import { PROMPT_CACHE_TTL_MS, SETTLE_RETRY_MS, type SubsessionServiceDeps } from "../src/agent/subsessions/service.js";
 import { messageNoteNameOf } from "../src/agent/subsessions/notes.js";
 import { buildTaskOwnerTools } from "../src/mcp/subsession-tools.js";
 
@@ -158,7 +158,25 @@ describe("idle reminder (subsessions.idleCompact)", () => {
     h.clock = T0 + 56 * MIN;
     h.service.checkIdleTasks();
     expect(idleNotes(h)).toHaveLength(1);
+    // Next: the moment its cache expires, to take the note back if still unread.
+    expect(h.service.nextIdleCheckAt).toBe(T0 + PROMPT_CACHE_TTL_MS);
+    h.clock = T0 + PROMPT_CACHE_TTL_MS;
+    h.service.checkIdleTasks();
+    expect(idleNotes(h)).toHaveLength(0);
     expect(h.service.nextIdleCheckAt).toBeUndefined();
+  });
+
+  it("other tasks re-arming the timer never push a due task's recheck back", async () => {
+    const h = harness(bigTurn(300_000));
+    await finishedTask(h);
+    h.clock = T0 + 55 * MIN;
+    h.inFlight = true;
+    h.service.checkIdleTasks();
+    expect(h.service.nextIdleCheckAt).toBe(T0 + 56 * MIN);
+    // Another driver ends 30 s later and re-arms: the recheck stays where it was.
+    h.clock = T0 + 55 * MIN + 30_000;
+    h.service.checkIdleTasks();
+    expect(h.service.nextIdleCheckAt).toBe(T0 + 56 * MIN);
   });
 
   it("takes an unread reminder back once the task is busy again (its own background work started)", async () => {
@@ -171,6 +189,11 @@ describe("idle reminder (subsessions.idleCompact)", () => {
     h.clock = T0 + 56 * MIN;
     h.service.checkIdleTasks();
     expect(idleNotes(h)).toHaveLength(0);
+    // The work ends with no turn, inside the same warm hour: it is told again.
+    h.background.clear();
+    h.clock = T0 + 57 * MIN;
+    h.service.checkIdleTasks();
+    expect(idleNotes(h)).toHaveLength(1);
   });
 
   it("says nothing for an ended, archived or cloud task", async () => {
@@ -350,6 +373,56 @@ describe("task_compact", () => {
     h.clock = T0 + 56 * MIN;
     h.service.checkIdleTasks();
     expect(idleNotes(h)).toHaveLength(0);
+  });
+
+  it("does not run a requested compact if the task got busy before its driver got to it", async () => {
+    let releaseQuota!: () => void;
+    let held = false;
+    const h = harness(bigTurn(300_000), {}, { deps: { freshenQuota: () => (held ? new Promise<void>((r) => { releaseQuota = r; }) : Promise.resolve()) } });
+    const t = await finishedTask(h);
+    held = true;
+    expect(h.service.compactNow("dm:owner", t.id)).toMatchObject({ ok: true });
+    await flush();
+    h.background.add(t.sessionKey);
+    held = false;
+    releaseQuota();
+    await flush();
+    expect(h.turns.some((x) => x.bare)).toBe(false);
+    expect(h.store.get(t.id)?.compactions).toBeUndefined();
+    // Not stuck: once idle again it can be asked again.
+    h.background.clear();
+    expect(h.service.compactNow("dm:owner", t.id)).toMatchObject({ ok: true });
+    await flush();
+    expect(h.turns.filter((x) => x.bare)).toHaveLength(1);
+  });
+
+  it("a compact whose result could not be written runs again, and its record says so once", async () => {
+    const h = harness(bigTurn(300_000));
+    const t = await finishedTask(h);
+    const store = h.store as unknown as { update: (id: string, fn: (r: unknown) => void) => unknown };
+    const real = store.update.bind(h.store);
+    let failNext = false;
+    h.onTurn = (turn, hh) => {
+      if (turn.bare) { hh.context.set(turn.key, { used: 40_000, estimated: false }); failNext = h.turns.filter((x) => x.bare).length === 1; }
+      return { ok: true };
+    };
+    store.update = (id, fn) => {
+      if (failNext) { failNext = false; throw new Error("disk full"); }
+      return real(id, fn);
+    };
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      expect(h.service.compactNow("dm:owner", t.id)).toMatchObject({ ok: true });
+      await flush();
+      expect(h.store.get(t.id)?.compactions).toBeUndefined();
+      vi.advanceTimersByTime(SETTLE_RETRY_MS);
+    } finally {
+      vi.useRealTimers();
+    }
+    await flush();
+    expect(h.turns.filter((x) => x.bare)).toHaveLength(2);
+    expect(h.store.get(t.id)?.compactions).toHaveLength(1);
+    expect(h.store.get(t.id)?.compactions?.[0]).toMatchObject({ by: "main", ok: true, before: 300_000 });
   });
 
   it("does not wait for a slot behind running tasks", async () => {

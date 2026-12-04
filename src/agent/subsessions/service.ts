@@ -2528,8 +2528,9 @@ export class SubsessionService {
       .finally(() => {
         this.driving.delete(id);
         // A compact asked for that this driver never ran (the task moved on
-        // first) is not owed any more: the next idle stretch asks again.
-        this.compactRequested.delete(id);
+        // first) is not owed any more: the next idle stretch asks again. Not
+        // when a retry is owed (its result could not be written): that runs it.
+        if (!threw && !this.settleTimers.has(id)) this.compactRequested.delete(id);
         // A driver that threw leaves its turn owed. Asked again by the retry
         // timer, never at once: a failure that persists (a table that reads
         // but will not write) would otherwise re-run it in a loop, before
@@ -2632,6 +2633,16 @@ export class SubsessionService {
       this.undelivered.delete(id);
       this.progressChanged.delete(id);
       this.spoke.delete(id);
+      // A compact asked for while it was idle: not if it got busy since (its
+      // own background work, a turn from elsewhere) while this driver waited.
+      if (turn.kind === "compact" && this.compactRequested.has(id) && !record.compactPending) {
+        const backend = this.backendFor(record);
+        if (backend.hasTurnInFlight?.(record) === true || backend.hasBackgroundWork?.(record) === true) {
+          log.info({ id }, "Sub-session got busy before its requested compact ran; not compacting it");
+          this.compactRequested.delete(id);
+          continue;
+        }
+      }
       // The task runs again: an unread idle reminder about it no longer holds.
       if (turn.kind !== "compact") this.withdrawMessageNote(record.parentKey, (n) => parseIdleNoteName(messageNoteNameOf(n))?.id === id);
       // While the turn runs, a heartbeat: a crash banks active time up to
@@ -2882,8 +2893,8 @@ export class SubsessionService {
     this.mirrorAfterRound(id);
 
     if (turn.kind === "compact") {
+      // Left until its result is written: a write that fails runs it again, like compactPending.
       const asked = this.compactRequested.get(id);
-      this.compactRequested.delete(id);
       try {
         this.store.update(id, (r) => {
           r.compactPending = false;
@@ -2903,6 +2914,7 @@ export class SubsessionService {
             else delete r.lastContextTokens;
           }
         });
+        this.compactRequested.delete(id);
       } catch (err) {
         log.error({ err, id }, "Could not record a sub-session compact; trying again later");
         this.retryAfterSettleFailure(id);
@@ -3676,13 +3688,22 @@ export class SubsessionService {
     const now = this.now();
     let next: number | undefined;
     for (const task of this.store.list()) {
+      const turnAt = task.lastTurnAt;
+      if (turnAt === undefined || now - turnAt >= PROMPT_CACHE_TTL_MS) continue;
+      const expiresAt = turnAt + PROMPT_CACHE_TTL_MS;
       const due = this.idleDueAt(task, cfg);
-      if (due === undefined || now - task.lastTurnAt! >= PROMPT_CACHE_TTL_MS) continue;
-      // Due already but not told (it was busy, or its note could not be
-      // saved): looked at again shortly, while its cache is still warm.
-      const at = due > now ? due : now + IDLE_RECHECK_MS;
-      if (at - task.lastTurnAt! >= PROMPT_CACHE_TTL_MS) continue;
-      if (next === undefined || at < next) next = at;
+      let at: number | undefined;
+      if (due !== undefined) {
+        // Due already but not told (it was busy, or its note could not be
+        // saved): looked at again every IDLE_RECHECK_MS from when it came
+        // due (a fixed grid, so other tasks re-arming never push it back).
+        at = due > now ? due : due + (Math.floor((now - due) / IDLE_RECHECK_MS) + 1) * IDLE_RECHECK_MS;
+        if (at >= expiresAt) at = undefined;
+      } else if (task.idleNotifiedFor === turnAt) {
+        // Told: its note is taken back the moment its cache expires, if still unread.
+        at = expiresAt;
+      }
+      if (at !== undefined && (next === undefined || at < next)) next = at;
     }
     if (next === undefined) return;
     this.idleTimerAt = next;
@@ -3751,6 +3772,9 @@ export class SubsessionService {
    */
   private withdrawStaleIdleNotes(parentKey: string): void {
     const now = this.now();
+    // Taken back only because it is busy for now, in the same warm stretch:
+    // it may be told again once idle (the work may end with no turn).
+    const busy = new Map<string, number>();
     const stale = (n: string): boolean => {
       const idle = parseIdleNoteName(messageNoteNameOf(n));
       if (!idle) return false;
@@ -3758,11 +3782,17 @@ export class SubsessionService {
       if (!record || record.parentKey !== parentKey || record.lastTurnAt !== idle.turnAt) return true;
       if (now - idle.turnAt >= PROMPT_CACHE_TTL_MS) return true;
       if ((record.compactions ?? []).some((c) => c.ok && c.at >= idle.turnAt)) return true;
-      // Busy again (a turn, its own background work, a turn owed), or ended:
-      // compacting it is refused now, and its next turn starts a new stretch.
-      return !this.isIdle(record);
+      if (TERMINAL_STATUSES.has(record.status)) return true;
+      // Busy again (a turn, its own background work, a turn owed): compacting
+      // it is refused now.
+      if (this.isIdle(record)) return false;
+      if (!this.compactRequested.has(record.id)) busy.set(record.id, idle.turnAt);
+      return true;
     };
     while (this.withdrawMessageNote(parentKey, stale)) { /* next */ }
+    for (const [id, turnAt] of busy) {
+      this.safely(() => this.store.update(id, (r) => { if (r.idleNotifiedFor === turnAt && r.lastTurnAt === turnAt) delete r.idleNotifiedFor; }), "let an idle reminder be given again");
+    }
   }
 
   /**

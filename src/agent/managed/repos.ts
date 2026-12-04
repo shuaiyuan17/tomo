@@ -45,6 +45,9 @@ export class GitHubError extends Error {
 
 export interface GitHubPull { number: number; url: string; head: string; base: string }
 
+/** One entry of a tree, one level deep. */
+export interface GitHubTreeEntry { name: string; mode: string; type: string; sha: string }
+
 /** One file of a commit Tomo makes: new contents (base64), or deleted. */
 export type TreeChange = { path: string; mode: "100644" | "100755"; blob: string } | { path: string; delete: true };
 
@@ -61,6 +64,8 @@ export interface GitHubApi {
   canPush(repo: string): Promise<boolean | undefined>;
   /** The tree of a commit. */
   commitTree(repo: string, sha: string): Promise<string>;
+  /** A tree's entries, one level deep. */
+  getTree(repo: string, sha: string): Promise<GitHubTreeEntry[]>;
   /** A blob from base64 content; its sha. */
   createBlob(repo: string, base64: string): Promise<string>;
   /** A tree: `base` with these changes; its sha. */
@@ -163,6 +168,13 @@ export function createGitHubApi(token: string, fetchImpl: typeof fetch = fetch):
       const { status, data } = await call("GET", `/repos/${repo}/git/commits/${encodeURIComponent(commit)}`);
       if (status !== 200) return fail(status, data);
       return String((data as { tree?: { sha?: unknown } }).tree?.sha ?? "");
+    },
+    async getTree(repo, tree) {
+      const { status, data } = await call("GET", `/repos/${repo}/git/trees/${encodeURIComponent(tree)}`);
+      if (status !== 200) return fail(status, data);
+      const d = data as { tree?: Array<Record<string, unknown>>; truncated?: boolean };
+      if (d.truncated) throw new GitHubError(status, "a directory too large to read in one call");
+      return (d.tree ?? []).map((e) => ({ name: String(e.path), mode: String(e.mode), type: String(e.type), sha: String(e.sha) }));
     },
     async createBlob(repo, base64) {
       const { status, data } = await call("POST", `/repos/${repo}/git/blobs`, { content: base64, encoding: "base64" });
@@ -345,11 +357,67 @@ export function validRepoPath(path: string): boolean {
   return !path.split("/").some((part) => part === "." || part === ".." || part.toLowerCase() === ".git");
 }
 
+/**
+ * Where the task's branch really is, against what the record says: `ours`
+ * at the task's last commit (or at the one a restart left half-recorded,
+ * which is then recorded), `absent`, or `foreign` (someone else's commit;
+ * Tomo neither moves it nor opens a pull request from it).
+ */
+type BranchState = { kind: "ours"; sha: string } | { kind: "absent" } | { kind: "foreign"; sha: string };
+
+async function branchState(deps: TaskRepoDeps, key: string, repo: ManagedRepoState, gh: GitHubApi): Promise<BranchState> {
+  const branch = repo.pushBranch!;
+  const current = await gh.getBranch(repo.name, branch);
+  if (!current) {
+    // Nothing moved it there (the ref call failed), or it was deleted since.
+    if (repo.pushingSha) deps.updateRepo(key, (r) => { delete r.pushingSha; });
+    return { kind: "absent" };
+  }
+  if (current.sha === repo.pushedSha) {
+    if (repo.pushingSha) deps.updateRepo(key, (r) => { delete r.pushingSha; });
+    return { kind: "ours", sha: current.sha };
+  }
+  if (repo.pushingSha && current.sha === repo.pushingSha) {
+    deps.updateRepo(key, (r) => { r.pushedSha = current.sha; delete r.pushingSha; r.pushes = (r.pushes ?? 0) + 1; });
+    return { kind: "ours", sha: current.sha };
+  }
+  return { kind: "foreign", sha: current.sha };
+}
+
+/** What a path is in a tree: nothing, an entry, or under something that is not a directory. */
+type PathEntry = { kind: "absent" } | { kind: "entry"; mode: string; type: string } | { kind: "blocked"; at: string };
+
+/** Look paths up in a tree, one directory level at a time (only the directories on the way are read). */
+async function lookUp(gh: GitHubApi, repo: string, root: string, paths: readonly string[]): Promise<Map<string, PathEntry>> {
+  const dirs = new Map<string, Promise<Map<string, GitHubTreeEntry>>>();
+  const list = (dir: string, sha: string) => {
+    let p = dirs.get(dir);
+    if (!p) { p = gh.getTree(repo, sha).then((entries) => new Map(entries.map((e) => [e.name, e]))); dirs.set(dir, p); }
+    return p;
+  };
+  const out = new Map<string, PathEntry>();
+  for (const path of paths) {
+    const parts = path.split("/");
+    let sha = root;
+    let found: PathEntry | undefined;
+    for (let i = 0; i < parts.length && !found; i++) {
+      const dir = parts.slice(0, i).join("/");
+      const entry = (await list(dir, sha)).get(parts[i]);
+      if (!entry) found = { kind: "absent" };
+      else if (i === parts.length - 1) found = { kind: "entry", mode: entry.mode, type: entry.type };
+      else if (entry.type !== "tree") found = { kind: "blocked", at: parts.slice(0, i + 1).join("/") };
+      else sha = entry.sha;
+    }
+    out.set(path, found ?? { kind: "absent" });
+  }
+  return out;
+}
+
 const fileSchema = z.object({
   path: z.string().min(1).max(400).describe("Relative to the repository root, e.g. docs/README.md."),
   content: z.string().optional().describe("The file's whole new content. Omit with delete."),
   encoding: z.enum(["utf-8", "base64"]).optional().describe("Of content: utf-8 (default) or base64 (binary files)."),
-  executable: z.boolean().optional(),
+  executable: z.boolean().optional().describe("Set the executable bit. Default: as the file already is (off for a new file)."),
   delete: z.boolean().optional().describe("Remove the file."),
 });
 
@@ -358,13 +426,14 @@ const fileSchema = z.object({
  * files it changed, and Tomo commits them to the task's own branch with the
  * read-and-write token that never leaves this machine. Each call is one
  * commit, on top of the branch's last commit (the task's starting commit at
- * first). Nothing else is ever written.
+ * first). Nothing else is ever written, and never the default branch.
  */
 export function pushBranchTool(deps: TaskRepoDeps, key: string): TaskToolDefinition {
   const fail = (text: string) => ({ content: [{ type: "text", text: `push_branch failed: ${text}` }], isError: true });
+  const ok = (text: string) => ({ content: [{ type: "text", text }] });
   return {
     name: "push_branch",
-    description: `Commit files to your own branch of the task's repository (git push does not work from the sandbox: its token is read-only). Send the whole new content of each changed file, or delete: true. Each call is one commit on your branch, starting from the commit you were checked out at. At most ${PUSH_LIMITS.files} files and ${PUSH_LIMITS.bytes / 1_000_000} MB a call. Only when the start message says you may push.`,
+    description: `Commit files to your own branch of the task's repository (git push does not work from the sandbox: its token is read-only). Send the whole new content of each changed file, or delete: true. Each call is one commit on your branch, starting from the commit you were checked out at. Regular files only (not symbolic links or submodules). At most ${PUSH_LIMITS.files} files and ${PUSH_LIMITS.bytes / 1_000_000} MB a call. Only when the start message says you may push.`,
     inputSchema: {
       message: z.string().min(1).max(5000).describe("The commit message."),
       files: z.array(fileSchema).min(1).max(PUSH_LIMITS.files),
@@ -373,7 +442,7 @@ export function pushBranchTool(deps: TaskRepoDeps, key: string): TaskToolDefinit
       const repo = deps.repoOf(key);
       if (!repo || repo.access !== "write" || !repo.pushBranch || !repo.writeCredential) return fail("this task has no repository it may push to.");
       const seen = new Set<string>();
-      const blobs: Array<{ path: string; base64: string; mode: "100644" | "100755" } | { path: string; delete: true }> = [];
+      const files: Array<{ path: string; base64: string; executable?: boolean } | { path: string; delete: true }> = [];
       let total = 0;
       for (const f of args.files) {
         if (!validRepoPath(f.path)) return fail(`"${f.path}" is not a path Tomo writes (relative to the repository root, no .. or .git).`);
@@ -381,7 +450,7 @@ export function pushBranchTool(deps: TaskRepoDeps, key: string): TaskToolDefinit
         seen.add(f.path);
         if (f.delete) {
           if (f.content !== undefined) return fail(`${f.path}: give content or delete, not both.`);
-          blobs.push({ path: f.path, delete: true });
+          files.push({ path: f.path, delete: true });
           continue;
         }
         if (f.content === undefined) return fail(`${f.path}: no content (send the file's whole new content, or delete: true).`);
@@ -389,40 +458,58 @@ export function pushBranchTool(deps: TaskRepoDeps, key: string): TaskToolDefinit
         if (bytes.length > PUSH_LIMITS.fileBytes) return fail(`${f.path} is ${bytes.length} bytes; at most ${PUSH_LIMITS.fileBytes} a file.`);
         total += bytes.length;
         if (total > PUSH_LIMITS.bytes) return fail(`more than ${PUSH_LIMITS.bytes} bytes in one call. Split the change into several push_branch calls, or say in your report that it is too large.`);
-        blobs.push({ path: f.path, base64: bytes.toString("base64"), mode: f.executable ? "100755" : "100644" });
+        files.push({ path: f.path, base64: bytes.toString("base64"), ...(f.executable !== undefined ? { executable: f.executable } : {}) });
+      }
+      for (const path of seen) {
+        const parts = path.split("/");
+        for (let i = 1; i < parts.length; i++) {
+          const dir = parts.slice(0, i).join("/");
+          if (seen.has(dir)) return fail(`${dir} and ${path} can't both be in one call (one is inside the other).`);
+        }
       }
       try {
         const t = await tokenFor(deps, repo.writeCredential);
         if (!t) return fail("the repository's read-and-write token is no longer in the keychain. Say so in your report.");
         const branch = repo.pushBranch;
-        const current = await t.gh.getBranch(repo.name, branch);
-        // The branch is the task's own: absent (nothing pushed, or deleted
-        // since), or at the commit Tomo made for it last. Anything else is
-        // someone else's work, and is left alone.
-        let parent = repo.pushedSha ?? repo.baseSha;
-        if (current && current.sha !== repo.pushedSha) {
-          if (repo.pushingSha && current.sha === repo.pushingSha) {
-            deps.updateRepo(key, (r) => { r.pushedSha = current.sha; delete r.pushingSha; });
-            parent = current.sha;
-          } else {
-            return fail(`${branch} is at ${current.sha.slice(0, 7)}, not at a commit this task made. Tomo won't overwrite it; say so in your report.`);
-          }
-        }
+        // The task's branch may have been made the default since: then it is not the task's to write.
+        if ((await t.gh.getRepo(repo.name)).defaultBranch === branch) return fail(`${branch} is now ${repo.name}'s default branch. Tomo won't write to it; say so in your report.`);
+        const state = await branchState(deps, key, repo, t.gh);
+        if (state.kind === "foreign") return fail(`${branch} is at ${state.sha.slice(0, 7)}, not at a commit this task made. Tomo won't overwrite it; say so in your report.`);
+        const parent = state.kind === "ours" ? state.sha : (repo.pushedSha ?? repo.baseSha);
         const parentTree = await t.gh.commitTree(repo.name, parent);
+        const entries = await lookUp(t.gh, repo.name, parentTree, [...seen]);
         const changes: TreeChange[] = [];
-        for (const b of blobs) changes.push("delete" in b ? b : { path: b.path, mode: b.mode, blob: await t.gh.createBlob(repo.name, b.base64) });
-        const tree = await t.gh.createTree(repo.name, parentTree, changes);
+        for (const f of files) {
+          const e = entries.get(f.path)!;
+          if (e.kind === "entry" && e.type !== "blob") return fail(`${f.path} is a ${e.type === "tree" ? "directory" : "submodule"} there; push_branch only writes files.`);
+          if (e.kind === "entry" && e.mode === "120000") return fail(`${f.path} is a symbolic link there; push_branch doesn't change those.`);
+          if ("delete" in f) {
+            // Already gone (a retried call, say): nothing to delete.
+            if (e.kind === "entry") changes.push(f);
+            continue;
+          }
+          if (e.kind === "blocked") return fail(`${f.path}: ${e.at} is a file there, not a directory.`);
+          const executable = f.executable ?? (e.kind === "entry" && e.mode === "100755");
+          changes.push({ path: f.path, mode: executable ? "100755" : "100644", blob: await t.gh.createBlob(repo.name, f.base64) });
+        }
+        const tree = changes.length > 0 ? await t.gh.createTree(repo.name, parentTree, changes) : parentTree;
         if (tree === parentTree) {
-          return { content: [{ type: "text", text: `Nothing to commit: ${branch} already has these contents (at ${parent.slice(0, 7)}).` }] };
+          if (state.kind === "ours") return ok(`Nothing to commit: ${branch} already has these contents (at ${parent.slice(0, 7)}).`);
+          if (parent !== repo.baseSha) {
+            // The task's branch was deleted; its last commit already has these contents.
+            await t.gh.createBranch(repo.name, branch, parent);
+            return ok(`Nothing to commit: your last commit ${parent.slice(0, 7)} already has these contents. ${branch} had been deleted, so Tomo made it again there.`);
+          }
+          return ok(`Nothing to commit: the commit you started from (${parent.slice(0, 7)}) already has these contents, so ${branch} wasn't made.`);
         }
         const commit = await t.gh.createCommit(repo.name, args.message, tree, parent);
         // Written before the branch moves: a restart in between finds the branch at it, and takes it as its own.
         deps.updateRepo(key, (r) => { r.pushingSha = commit; });
-        if (current) await t.gh.moveBranch(repo.name, branch, commit);
+        if (state.kind === "ours") await t.gh.moveBranch(repo.name, branch, commit);
         else await t.gh.createBranch(repo.name, branch, commit);
         deps.updateRepo(key, (r) => { r.pushedSha = commit; delete r.pushingSha; r.pushes = (r.pushes ?? 0) + 1; });
-        log.info({ key, repo: repo.name, branch, commit, files: blobs.length }, "Cloud task: committed to its branch");
-        return { content: [{ type: "text", text: `Committed ${commit.slice(0, 7)} to ${branch} (${blobs.length} file${blobs.length === 1 ? "" : "s"}). Open the pull request with open_pr when it's ready.` }] };
+        log.info({ key, repo: repo.name, branch, commit, files: changes.length }, "Cloud task: committed to its branch");
+        return ok(`Committed ${commit.slice(0, 7)} to ${branch} (${changes.length} file${changes.length === 1 ? "" : "s"} changed). Open the pull request with open_pr when it's ready.`);
       } catch (err) {
         return fail(err instanceof GitHubError ? `GitHub said: ${err.message} (HTTP ${err.status}).` : `${err instanceof Error ? scrubKnownSecrets(err.message) : "unknown error"}.`);
       }
@@ -430,7 +517,7 @@ export function pushBranchTool(deps: TaskRepoDeps, key: string): TaskToolDefinit
   };
 }
 
-/** The open_pr custom tool of a write task: a pull request from its own branch, opened by Tomo; never merged. */
+/** The open_pr custom tool of a write task: a pull request from its own branch, at its own commit, opened by Tomo; never merged. */
 export function openPrTool(deps: TaskRepoDeps, key: string): TaskToolDefinition {
   const fail = (text: string) => ({ content: [{ type: "text", text: `open_pr failed: ${text}` }], isError: true });
   return {
@@ -448,11 +535,14 @@ export function openPrTool(deps: TaskRepoDeps, key: string): TaskToolDefinition 
       const head = repo.pushBranch;
       const base = (args.base ?? repo.checkout).trim();
       if (!validBranchName(base) || base === head) return fail(`base must be another branch of ${repo.name}, such as ${repo.checkout}.`);
-      if (!repo.pushedSha) return fail("nothing has been committed to your branch yet: use push_branch first.");
+      if (!repo.pushedSha && !repo.pushingSha) return fail("nothing has been committed to your branch yet: use push_branch first.");
       try {
         const t = await tokenFor(deps, repo.writeCredential);
         if (!t) return fail("the repository's read-and-write token is no longer in the keychain. Say so in your report.");
-        if (!(await t.gh.getBranch(repo.name, head))) return fail(`${repo.name} has no branch ${head} any more.`);
+        // The head must hold the task's own commit, not whatever someone put there since.
+        const state = await branchState(deps, key, repo, t.gh);
+        if (state.kind === "foreign") return fail(`${head} is at ${state.sha.slice(0, 7)}, not at a commit this task made. Tomo won't open a pull request from it; say so in your report.`);
+        if (state.kind === "absent") return fail(deps.repoOf(key)?.pushedSha ? `${head} no longer exists on ${repo.name}. Use push_branch to make it again.` : "nothing has been committed to your branch yet: use push_branch first.");
         if (!(await t.gh.getBranch(repo.name, base))) return fail(`${repo.name} has no branch ${base}.`);
         // Asked again (a lost answer, a restart): the one already open is the answer.
         const existing = (await t.gh.openPulls(repo.name, head)).find((p) => p.base === base);
@@ -469,23 +559,29 @@ export function openPrTool(deps: TaskRepoDeps, key: string): TaskToolDefinition 
 }
 
 /**
- * What the report says about the repository, added by Tomo: the task's
- * branch and its last commit, and its pull requests (from GitHub too, so a
- * PR whose answer a restart lost is listed). Never throws.
+ * What the report says about the repository, added by Tomo: where the
+ * task's branch really is, and its pull requests (from GitHub too, so a PR
+ * whose answer a restart lost is listed). Never throws.
  */
-export async function repoSummary(deps: RepoDeps, repo: ManagedRepoState): Promise<string> {
+export async function repoSummary(deps: TaskRepoDeps, key: string, repo: ManagedRepoState): Promise<string> {
   const lines = [`[Tomo] Repository ${repo.name} (${repo.access === "write" ? "commits to its own branch allowed" : "read-only"}, started from ${repo.checkout} at ${repo.baseSha.slice(0, 7)}):`];
   if (repo.access !== "write" || !repo.pushBranch) return lines.join("\n");
-  const sha = repo.pushedSha ?? repo.pushingSha;
-  lines.push(sha ? `- Branch: ${repo.pushBranch} (last commit ${sha.slice(0, 7)})` : `- Branch: nothing committed (${repo.pushBranch} not made)`);
+  const branch = repo.pushBranch;
   const pulls = new Map((repo.pullRequests ?? []).map((p) => [p.number, p]));
-  if (sha && repo.writeCredential) {
+  if (!repo.pushedSha && !repo.pushingSha) {
+    lines.push(`- Branch: nothing committed (${branch} not made)`);
+  } else {
     try {
-      const t = await tokenFor(deps, repo.writeCredential);
+      const t = repo.writeCredential ? await tokenFor(deps, repo.writeCredential) : undefined;
       if (!t) throw new Error("its read-and-write token is no longer in the keychain");
-      for (const p of await t.gh.pullsFrom(repo.name, repo.pushBranch)) if (!pulls.has(p.number)) pulls.set(p.number, p);
+      const state = await branchState(deps, key, repo, t.gh);
+      const last = deps.repoOf(key)?.pushedSha ?? repo.pushedSha;
+      if (state.kind === "ours") lines.push(`- Branch: ${branch} (last commit ${state.sha.slice(0, 7)})`);
+      else if (state.kind === "foreign") lines.push(`- Branch: ${branch} is at ${state.sha.slice(0, 7)}, which is not a commit this task made${last ? ` (its last was ${last.slice(0, 7)})` : ""}`);
+      else lines.push(last ? `- Branch: ${branch} no longer exists on GitHub (its last commit was ${last.slice(0, 7)})` : `- Branch: nothing committed (${branch} not made)`);
+      for (const p of await t.gh.pullsFrom(repo.name, branch)) if (!pulls.has(p.number)) pulls.set(p.number, p);
     } catch (err) {
-      lines.push(`- Tomo couldn't look up its pull requests on GitHub: ${err instanceof Error ? scrubKnownSecrets(err.message) : "unknown error"}`);
+      lines.push(`- Branch: ${branch}${repo.pushedSha ? ` (last commit recorded: ${repo.pushedSha.slice(0, 7)})` : ""}. Tomo couldn't check it and its pull requests on GitHub: ${err instanceof Error ? scrubKnownSecrets(err.message) : "unknown error"}`);
     }
   }
   for (const pr of [...pulls.values()].sort((a, b) => a.number - b.number)) lines.push(`- Pull request #${pr.number}: ${pr.url} (${pr.head} → ${pr.base})`);
@@ -501,7 +597,7 @@ export async function repoSummary(deps: RepoDeps, repo: ManagedRepoState): Promi
 export function withRepoTools(tools: readonly TaskToolDefinition[], key: string, deps: TaskRepoDeps): TaskToolDefinition[] {
   return [
     ...tools.map((t) => (t.name === "task_finish"
-      ? withRepoSummary(t, async () => { const repo = deps.repoOf(key); return repo ? repoSummary(deps, repo) : undefined; })
+      ? withRepoSummary(t, async () => { const repo = deps.repoOf(key); return repo ? repoSummary(deps, key, repo) : undefined; })
       : t)),
     pushBranchTool(deps, key),
     openPrTool(deps, key),

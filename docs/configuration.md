@@ -337,8 +337,8 @@ Set them to expire in 30 to 90 days, and store a new token under the same name w
 
 **What a write task can change: its own branch, nothing else.** The sandbox only ever has the read-only token, so `git push` from it fails. The task publishes through two tools that Tomo runs on this machine with the read-and-write token:
 
-- `push_branch(message, files)` takes the whole new content of each changed file (or `delete: true`) and makes one commit on the task's own branch, `tomo/<task id>-<slug of its title>`. The branch starts from the commit the sandbox was checked out at. Tomo writes no other branch. It refuses to move this one if someone else has moved it. Each call is limited to 200 files, 2 MB in total and 1 MB per file, and refuses anything over that with a clear error.
-- `open_pr(title, body, base?)` opens a pull request from that branch (into the branch the task started from, unless told otherwise). It never merges. A repeated call returns the pull request that is already open.
+- `push_branch(message, files)` takes the whole new content of each changed file (or `delete: true`) and makes one commit on the task's own branch, `tomo/<task id>-<slug of its title>`. The branch starts from the commit the sandbox was checked out at. Tomo writes no other branch. It leaves this one alone if someone else has moved it or made it the default branch. Only regular files are written: a file keeps its executable bit unless the call says otherwise, and symbolic links and submodules are refused. Each call is limited to 200 files, 2 MB in total and 1 MB per file, and refuses anything over that with a clear error.
+- `open_pr(title, body, base?)` opens a pull request from that branch, only while it is at the task's own commit (into the branch the task started from, unless told otherwise). It never merges. A repeated call returns the pull request that is already open.
 
 The default branch and every other branch stay out of reach, whatever the repository's protection settings are.
 

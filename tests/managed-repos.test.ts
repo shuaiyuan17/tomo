@@ -34,40 +34,81 @@ const TOKENS = { "github-owner-repo-read": READ, "github-owner-repo-write": WRIT
 const sha = (s: string) => createHash("sha1").update(s).digest("hex");
 const ROOT = sha("root");
 
-/** GitHub with a small object store: blobs, trees (path → blob), commits, branches. `as(token)` is that token's view. */
+type FakeFile = { blob: string; mode: string };
+
+/**
+ * GitHub with a small object store: blobs, trees (path → blob and mode; a
+ * directory's tree is `<root>|<dir>`), commits, branches. It refuses what
+ * GitHub refuses: deleting a path that isn't there, a non-fast-forward move.
+ * `as(token)` is that token's view.
+ */
 class FakeGitHub {
   calls: string[] = [];
   visible = new Set([READ, WRITE]);
   push = new Map<string, boolean | undefined>([[READ, false], [WRITE, true]]);
   archived = false;
+  defaultBranch = "main";
   blobs = new Map<string, string>();
-  trees = new Map<string, Record<string, string>>();
+  trees = new Map<string, Record<string, FakeFile>>();
   commits = new Map<string, { tree: string; parent?: string; message: string }>();
   branches = new Map<string, string>();
   pulls: GitHubPull[] = [];
   failCreatePull?: GitHubError;
-  constructor() {
-    this.commits.set(ROOT, { tree: this.tree({ "README.md": this.blob("hello\n") }), message: "init" });
+  constructor(extra: Record<string, FakeFile> = {}) {
+    this.commits.set(ROOT, { tree: this.tree({ "README.md": { blob: this.blob("hello\n"), mode: "100644" }, ...extra }), message: "init" });
     this.branches.set("main", ROOT);
     this.branches.set("dev", ROOT);
   }
   blob(content: string) { const s = sha(`blob:${content}`); this.blobs.set(s, content); return s; }
-  tree(files: Record<string, string>) { const s = sha(`tree:${JSON.stringify(Object.entries(files).sort())}`); this.trees.set(s, { ...files }); return s; }
+  tree(files: Record<string, FakeFile>) { const s = sha(`tree:${JSON.stringify(Object.entries(files).sort())}`); this.trees.set(s, { ...files }); return s; }
   head(branch: string) { return this.commits.get(this.branches.get(branch)!)!; }
-  filesAt(branch: string) { return Object.fromEntries(Object.entries(this.trees.get(this.head(branch).tree)!).map(([p, b]) => [p, this.blobs.get(b)])); }
+  entriesAt(branch: string) { return this.trees.get(this.head(branch).tree)!; }
+  filesAt(branch: string) { return Object.fromEntries(Object.entries(this.entriesAt(branch)).map(([p, f]) => [p, this.blobs.get(f.blob)])); }
   ancestors(commit: string) { const out: string[] = []; let c: string | undefined = commit; while (c) { out.push(c); c = this.commits.get(c)?.parent; } return out; }
+  /** A commit on top of a branch's head, made by someone else; the branch moves to it. */
+  someoneCommits(branch: string, files: Record<string, string>) {
+    const tree = this.tree({ ...this.entriesAt(branch), ...Object.fromEntries(Object.entries(files).map(([p, c]) => [p, { blob: this.blob(c), mode: "100644" }])) });
+    const c = sha(`someone:${branch}:${tree}`);
+    this.commits.set(c, { tree, parent: this.branches.get(branch), message: "someone" });
+    this.branches.set(branch, c);
+    return c;
+  }
   as(token: string): GitHubApi {
     const note = (c: string) => this.calls.push(`${token === WRITE ? "W" : "R"} ${c}`);
     return {
-      getRepo: async (repo) => { note(`getRepo ${repo}`); if (!this.visible.has(token)) throw new GitHubError(404, "Not Found"); return { fullName: "Owner/Repo", defaultBranch: "main", archived: this.archived }; },
+      getRepo: async (repo) => { note(`getRepo ${repo}`); if (!this.visible.has(token)) throw new GitHubError(404, "Not Found"); return { fullName: "Owner/Repo", defaultBranch: this.defaultBranch, archived: this.archived }; },
       getBranch: async (_r, b) => { note(`getBranch ${b}`); const s = this.branches.get(b); return s ? { sha: s } : undefined; },
       canPush: async () => { note("canPush"); return this.push.get(token); },
       commitTree: async (_r, c) => { note("commitTree"); const x = this.commits.get(c); if (!x) throw new GitHubError(404, "Not Found"); return x.tree; },
+      getTree: async (_r, t) => {
+        note("getTree");
+        const [rootSha, dir] = t.split("|");
+        const files = this.trees.get(rootSha);
+        if (!files) throw new GitHubError(404, "Not Found");
+        const prefix = dir ? `${dir}/` : "";
+        const out = new Map<string, { name: string; mode: string; type: string; sha: string }>();
+        for (const [path, f] of Object.entries(files)) {
+          if (!path.startsWith(prefix)) continue;
+          const rest = path.slice(prefix.length);
+          const name = rest.split("/")[0];
+          out.set(name, rest.includes("/")
+            ? { name, mode: "040000", type: "tree", sha: `${rootSha}|${prefix}${name}` }
+            : { name, mode: f.mode, type: f.mode === "160000" ? "commit" : "blob", sha: f.blob });
+        }
+        return [...out.values()];
+      },
       createBlob: async (_r, b64) => { note("createBlob"); return this.blob(Buffer.from(b64, "base64").toString("utf8")); },
       createTree: async (_r, base, changes: TreeChange[]) => {
         note("createTree");
         const files = { ...this.trees.get(base)! };
-        for (const c of changes) { if ("delete" in c) delete files[c.path]; else files[c.path] = c.blob; }
+        for (const c of changes) {
+          if ("delete" in c) {
+            if (!files[c.path]) throw new GitHubError(422, `GitHub::Error: path ${c.path} not found`);
+            delete files[c.path];
+          } else {
+            files[c.path] = { blob: c.blob, mode: c.mode };
+          }
+        }
         return this.tree(files);
       },
       createCommit: async (_r, message, tree, parent) => { note("createCommit"); const s = sha(`commit:${tree}:${parent}:${message}:${this.commits.size}`); this.commits.set(s, { tree, parent, message }); return s; },
@@ -274,7 +315,7 @@ describe("push_branch", () => {
     const { deps, state } = taskRepo(gh);
     const tool = pushBranchTool(deps, "task:s3");
     const first = await push(tool, [{ path: "README.md", content: "hello world\n" }, { path: "docs/new.md", content: "new\n" }]);
-    expect(first).toMatchObject({ isError: false, text: expect.stringContaining("to tomo/s3-fix-typo (2 files)") });
+    expect(first).toMatchObject({ isError: false, text: expect.stringContaining("to tomo/s3-fix-typo (2 files changed)") });
     expect(gh.filesAt("tomo/s3-fix-typo")).toEqual({ "README.md": "hello world\n", "docs/new.md": "new\n" });
     expect(gh.head("tomo/s3-fix-typo").parent).toBe(ROOT);
     const firstSha = gh.branches.get("tomo/s3-fix-typo")!;
@@ -305,6 +346,7 @@ describe("push_branch", () => {
     gh.as = (token) => { const api = as(token); return { ...api, createTree: async (r, base, changes) => { tree = changes; return api.createTree(r, base, changes); } }; };
     await push(tool, [{ path: "bin/run", content: Buffer.from("#!/bin/sh\n").toString("base64"), encoding: "base64", executable: true }]);
     expect(tree).toEqual([{ path: "bin/run", mode: "100755", blob: sha("blob:#!/bin/sh\n") }]);
+    expect(gh.entriesAt("tomo/s3-fix-typo")["bin/run"].mode).toBe("100755");
   });
 
   it("leaves a branch someone else moved alone, takes over one a restart left at its own new commit, and makes a deleted one again", async () => {
@@ -331,6 +373,113 @@ describe("push_branch", () => {
     gh.branches.delete("tomo/s3-fix-typo");
     expect((await push(tool, [{ path: "c", content: "z" }])).isError).toBe(false);
     expect(gh.head("tomo/s3-fix-typo").parent).toBe(last);
+  });
+});
+
+describe("push_branch and open_pr against what GitHub really has", () => {
+  it("won't write the task's branch once it is the default branch", async () => {
+    const gh = new FakeGitHub();
+    const { deps } = taskRepo(gh);
+    const tool = pushBranchTool(deps, "task:s3");
+    await push(tool, [{ path: "a", content: "x" }]);
+    const at = gh.branches.get("tomo/s3-fix-typo");
+    gh.defaultBranch = "tomo/s3-fix-typo";
+    expect(await push(tool, [{ path: "a", content: "y" }])).toMatchObject({ isError: true, text: expect.stringContaining("is now Owner/Repo's default branch") });
+    expect(gh.branches.get("tomo/s3-fix-typo")).toBe(at);
+  });
+
+  it("keeps a file's mode, refuses symbolic links, submodules, directories and a path under a file, and a path inside another in one call", async () => {
+    const gh = new FakeGitHub({
+      "scripts/run.sh": { blob: sha("blob:run"), mode: "100755" },
+      "docs/link.md": { blob: sha("blob:target"), mode: "120000" },
+      "vendor/sub": { blob: sha("commit:sub"), mode: "160000" },
+    });
+    const { deps } = taskRepo(gh);
+    const tool = pushBranchTool(deps, "task:s3");
+    expect((await push(tool, [{ path: "docs/link.md", content: "x" }])).text).toContain("is a symbolic link");
+    expect((await push(tool, [{ path: "docs/link.md", delete: true }])).text).toContain("is a symbolic link");
+    expect((await push(tool, [{ path: "vendor/sub", content: "x" }])).text).toContain("is a submodule");
+    expect((await push(tool, [{ path: "scripts", content: "x" }])).text).toContain("is a directory");
+    expect((await push(tool, [{ path: "README.md/x", content: "x" }])).text).toContain("README.md is a file there");
+    expect((await push(tool, [{ path: "a", content: "x" }, { path: "a/b", content: "y" }])).text).toContain("one is inside the other");
+    expect(gh.branches.has("tomo/s3-fix-typo")).toBe(false);
+    expect((await push(tool, [{ path: "scripts/run.sh", content: "run2" }, { path: "new.sh", content: "n", executable: true }])).isError).toBe(false);
+    expect(gh.entriesAt("tomo/s3-fix-typo")["scripts/run.sh"].mode).toBe("100755");
+    expect(gh.entriesAt("tomo/s3-fix-typo")["new.sh"].mode).toBe("100755");
+    expect(gh.entriesAt("tomo/s3-fix-typo")["docs/link.md"].mode).toBe("120000");
+    await push(tool, [{ path: "scripts/run.sh", content: "run2", executable: false }]);
+    expect(gh.entriesAt("tomo/s3-fix-typo")["scripts/run.sh"].mode).toBe("100644");
+  });
+
+  it("a deletion retried after its answer was lost is nothing to commit, not GitHub's error", async () => {
+    const gh = new FakeGitHub({ "old.txt": { blob: sha("blob:old"), mode: "100644" } });
+    const { deps, state } = taskRepo(gh);
+    const tool = pushBranchTool(deps, "task:s3");
+    await push(tool, [{ path: "a", content: "x" }]);
+    const before = state.pushedSha!;
+    expect((await push(tool, [{ path: "old.txt", delete: true }])).isError).toBe(false);
+    // The answer was lost: the record still says the commit before, with the new one half-recorded.
+    state.pushingSha = state.pushedSha;
+    state.pushedSha = before;
+    expect(await push(tool, [{ path: "old.txt", delete: true }])).toMatchObject({ isError: false, text: expect.stringContaining("Nothing to commit") });
+    expect(state.pushedSha).toBe(gh.branches.get("tomo/s3-fix-typo"));
+    expect(state.pushingSha).toBeUndefined();
+  });
+
+  it("says plainly when a first push changes nothing, and remakes a deleted branch at the task's last commit", async () => {
+    const gh = new FakeGitHub();
+    const { deps, state } = taskRepo(gh);
+    const tool = pushBranchTool(deps, "task:s3");
+    expect((await push(tool, [{ path: "README.md", content: "hello\n" }])).text).toContain("so tomo/s3-fix-typo wasn't made");
+    expect(gh.branches.has("tomo/s3-fix-typo")).toBe(false);
+    expect(state.pushedSha).toBeUndefined();
+    await push(tool, [{ path: "README.md", content: "hi\n" }]);
+    const last = state.pushedSha!;
+    gh.branches.delete("tomo/s3-fix-typo");
+    expect((await push(tool, [{ path: "README.md", content: "hi\n" }])).text).toContain("made it again there");
+    expect(gh.branches.get("tomo/s3-fix-typo")).toBe(last);
+  });
+
+  it("open_pr takes a branch a restart left half-recorded as the task's, and refuses one someone else moved", async () => {
+    const gh = new FakeGitHub();
+    const { deps, state } = taskRepo(gh);
+    await push(pushBranchTool(deps, "task:s3"), [{ path: "a", content: "x" }]);
+    // The branch was made, but the answer was lost before the record said so.
+    state.pushingSha = state.pushedSha;
+    delete state.pushedSha;
+    expect((await call(openPrTool(deps, "task:s3"), { title: "t", body: "b" })).text).toContain("Opened: #7");
+    expect(state.pushedSha).toBe(gh.branches.get("tomo/s3-fix-typo"));
+    // Someone else's commit on the task's branch: no pull request from it.
+    const gh2 = new FakeGitHub();
+    const other = taskRepo(gh2);
+    await push(pushBranchTool(other.deps, "task:s3"), [{ path: "a", content: "x" }]);
+    gh2.someoneCommits("tomo/s3-fix-typo", { evil: "1" });
+    expect(await call(openPrTool(other.deps, "task:s3"), { title: "t", body: "b" })).toMatchObject({ isError: true, text: expect.stringContaining("not at a commit this task made") });
+    expect(gh2.calls.some((c) => c.includes("createPull"))).toBe(false);
+    // Gone: say so.
+    gh2.branches.delete("tomo/s3-fix-typo");
+    expect((await call(openPrTool(other.deps, "task:s3"), { title: "t", body: "b" })).text).toContain("no longer exists");
+  });
+
+  it("the report says where the branch really is: a lost answer's commit, a failed first push, a foreign or deleted branch", async () => {
+    const gh = new FakeGitHub();
+    const { deps, state } = taskRepo(gh);
+    // A first push whose branch call failed: the commit is recorded as in flight, the branch was never made.
+    state.pushingSha = sha("never-landed");
+    expect(await repoSummary(deps, "task:s3", state)).toContain("- Branch: nothing committed (tomo/s3-fix-typo not made)");
+    expect(state.pushingSha).toBeUndefined();
+    await push(pushBranchTool(deps, "task:s3"), [{ path: "a", content: "x" }]);
+    const first = state.pushedSha!;
+    await push(pushBranchTool(deps, "task:s3"), [{ path: "a", content: "y" }]);
+    const second = state.pushedSha!;
+    // The second push's answer was lost.
+    state.pushedSha = first;
+    state.pushingSha = second;
+    expect(await repoSummary(deps, "task:s3", state)).toContain(`- Branch: tomo/s3-fix-typo (last commit ${second.slice(0, 7)})`);
+    const theirs = gh.someoneCommits("tomo/s3-fix-typo", { b: "1" });
+    expect(await repoSummary(deps, "task:s3", state)).toContain(`- Branch: tomo/s3-fix-typo is at ${theirs.slice(0, 7)}, which is not a commit this task made (its last was ${second.slice(0, 7)})`);
+    gh.branches.delete("tomo/s3-fix-typo");
+    expect(await repoSummary(deps, "task:s3", state)).toContain(`- Branch: tomo/s3-fix-typo no longer exists on GitHub (its last commit was ${second.slice(0, 7)})`);
   });
 });
 
@@ -372,7 +521,8 @@ describe("the report's repository lines", () => {
     const gh = new FakeGitHub();
     const { deps, state } = taskRepo(gh, { pushedSha: "c".repeat(40), pullRequests: [{ number: 7, url: "https://github.com/Owner/Repo/pull/7", head: "tomo/s3-fix-typo", base: "main" }] });
     gh.pulls.push({ number: 9, url: "https://github.com/Owner/Repo/pull/9", head: "tomo/s3-fix-typo", base: "dev" });
-    const text = await repoSummary(deps, state);
+    gh.branches.set("tomo/s3-fix-typo", "c".repeat(40));
+    const text = await repoSummary(deps, "task:s3", state);
     expect(text).toContain(`[Tomo] Repository Owner/Repo (commits to its own branch allowed, started from main at ${ROOT.slice(0, 7)}):`);
     expect(text).toContain("- Branch: tomo/s3-fix-typo (last commit ccccccc)");
     expect(text).toContain("- Pull request #7: https://github.com/Owner/Repo/pull/7 (tomo/s3-fix-typo → main)");
@@ -382,9 +532,9 @@ describe("the report's repository lines", () => {
   it("say so when nothing was committed, and when GitHub can't be asked", async () => {
     const gh = new FakeGitHub();
     const { deps, state } = taskRepo(gh);
-    expect(await repoSummary(deps, state)).toContain("- Branch: nothing committed (tomo/s3-fix-typo not made)");
+    expect(await repoSummary(deps, "task:s3", state)).toContain("- Branch: nothing committed (tomo/s3-fix-typo not made)");
     state.pushedSha = "c".repeat(40);
-    expect(await repoSummary({ ...deps, readToken: async () => null }, state)).toContain("couldn't look up its pull requests");
+    expect(await repoSummary({ ...deps, readToken: async () => null }, "task:s3", state)).toContain("- Branch: tomo/s3-fix-typo (last commit recorded: ccccccc). Tomo couldn't check it");
   });
 
   it("task_finish carries them into the report; the other tools are the same objects, then push_branch and open_pr", async () => {

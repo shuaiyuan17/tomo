@@ -1,6 +1,6 @@
 import { log } from "../../logger.js";
 import { ownerT, type OwnerText } from "../../i18n/index.js";
-import type { SubsessionConfig } from "../../config.js";
+import { DEFAULT_IDLE_COMPACT, type IdleCompactConfig, type SubsessionConfig } from "../../config.js";
 import { isTaskSessionKey } from "../../sessions/keys.js";
 import { formatTomoEvent } from "../../tomo-event.js";
 import type { QuotaGateReading } from "../../usage/limits-log.js";
@@ -27,8 +27,8 @@ import {
 } from "./prompt.js";
 import type { OwnerTurnMessage } from "../audience.js";
 import { classifyFailure, failureDetail, type TurnFailure } from "./failure.js";
-import { INPUT_FULL_CAUSE, MESSAGE_NOTE_MARKER, NO_SESSION_CAUSE, askNoteName, formatMessageNote, formatNoticeNote, messageNoteName, messageNoteNameOf, noticeNoteName, parseMessageNoteName, type NoticeCause, type SpeakKind } from "./notes.js";
-import { MAIN_RELEASABLE_PAUSES, QUOTA_PASS_FALLBACK_MS, type PauseKind, OPEN_STATUSES, OWNER_ACTION_MAX, OWNER_MESSAGE_MARKER, PENDING_INPUT_MAX, PENDING_INPUT_OWNER_RESERVE, needsOwner, reportNumber, CHECKPOINT_MAX, PLAN_MAX_STEPS, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, STEP_RESULT_MAX, TERMINAL_STATUSES, joinedLine, oneLine, type SubsessionPlanStep, activeTotalMs, appendInput, HARNESS, type InputOrigin, lastInputSeq, type SubsessionConversationEntry, type SubsessionInput, type SubsessionRecord, type SubsessionStatus } from "./types.js";
+import { INPUT_FULL_CAUSE, MESSAGE_NOTE_MARKER, NO_SESSION_CAUSE, askNoteName, formatIdleNote, formatMessageNote, idleNoteName, parseIdleNoteName, formatNoticeNote, messageNoteName, messageNoteNameOf, noticeNoteName, parseMessageNoteName, type NoticeCause, type SpeakKind } from "./notes.js";
+import { COMPACTIONS_KEEP, type SubsessionCompaction, MAIN_RELEASABLE_PAUSES, QUOTA_PASS_FALLBACK_MS, type PauseKind, OPEN_STATUSES, OWNER_ACTION_MAX, OWNER_MESSAGE_MARKER, PENDING_INPUT_MAX, PENDING_INPUT_OWNER_RESERVE, needsOwner, reportNumber, CHECKPOINT_MAX, PLAN_MAX_STEPS, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, STEP_RESULT_MAX, TERMINAL_STATUSES, joinedLine, oneLine, type SubsessionPlanStep, activeTotalMs, appendInput, HARNESS, type InputOrigin, lastInputSeq, type SubsessionConversationEntry, type SubsessionInput, type SubsessionRecord, type SubsessionStatus } from "./types.js";
 
 
 /** How a task turn ended, as the agent's turn runner saw it. */
@@ -265,6 +265,17 @@ const UNREAD_AT_FINISH_FULL_MAX = 20000;
 const CONVERSATION_TEXT_MAX = 4000;
 /** While a task's turn runs, how often its `activeSeenAt` is refreshed. */
 export const ACTIVE_HEARTBEAT_MS = 60_000;
+/**
+ * How long a task's prompt cache lasts after its last turn. The idle
+ * reminder (`subsessions.idleCompact`) is given only inside it: past it, a
+ * compact reads the whole conversation at the full price, like the turn it
+ * would save.
+ */
+export const PROMPT_CACHE_TTL_MS = 60 * 60_000;
+/** A task whose idle reminder is due but could not be given yet (it was busy) is looked at again this soon. */
+export const IDLE_RECHECK_MS = 60_000;
+/** How much of a task's checkpoint (or last step) the idle reminder quotes. */
+const IDLE_NOTE_EXCERPT = 600;
 
 /** Models a task may use: aliases opus / sonnet / fable, or any full id that is not a Haiku model. */
 export function validateTaskModel(model: string): string | null {
@@ -428,6 +439,17 @@ export class SubsessionService {
   private readonly unpersistedReports = new Set<string>();
   private cronRecheckTimer?: NodeJS.Timeout;
   private externalWaitTimer?: NodeJS.Timeout;
+  /** The one timer for the idle reminder, armed for the earliest task due (`armIdleCheck`). */
+  private idleTimer?: NodeJS.Timeout;
+  /** When `idleTimer` fires (ms epoch on the service clock), for tests and logs. */
+  private idleTimerAt?: number;
+  /**
+   * task_compact asked for a `/compact` of these tasks, with the context
+   * reading before it and the reason given: plan() gives each one a compact
+   * turn even with nothing else owed. In memory: a restart drops it (the
+   * cache it was meant to use is gone by then too).
+   */
+  private readonly compactRequested = new Map<string, { before?: number; reason?: string }>();
   /**
    * Inputs a completed turn carried whose result could not be written: they
    * are still on the record, and the next turn in this process says they may
@@ -1883,8 +1905,11 @@ export class SubsessionService {
       if (!this.open || this.deps.isStopping()) return;
       this.safely(() => this.checkExternalWaits("while Tomo was running"), "check-back recheck");
       this.safely(() => this.schedule(), "schedule after the check-back recheck");
+      // A task the idle timer found busy, and still idle since, is looked at here too.
+      this.safely(() => this.checkIdleTasks(), "idle reminder check");
     }, EXTERNAL_WAIT_CHECK_MS);
     this.externalWaitTimer.unref?.();
+    this.safely(() => this.checkIdleTasks(), "idle reminder check");
   }
 
   /** Run an outward effect now, or once start() has the channels up. */
@@ -1920,6 +1945,10 @@ export class SubsessionService {
     this.sweepTimer = undefined;
     if (this.externalWaitTimer) clearInterval(this.externalWaitTimer);
     this.externalWaitTimer = undefined;
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.idleTimer = undefined;
+    this.idleTimerAt = undefined;
+    this.compactRequested.clear();
     for (const timer of this.reportTimers.values()) clearTimeout(timer);
     this.reportTimers.clear();
     this.reportAttempts.clear();
@@ -2097,6 +2126,8 @@ export class SubsessionService {
       this.safely(() => {
         while (this.withdrawMessageNote(parentKey, (n) => { const ask = askNoteName(n); return ask !== undefined && !standing.has(ask); })) { /* next */ }
       }, "take back stale question notes");
+      // An idle reminder whose cache has expired since (or whose task ran) is not woken for again.
+      this.safely(() => this.withdrawStaleIdleNotes(parentKey), "take back stale idle reminders");
       this.safely(() => { if (this.hasMessageNote(parentKey)) this.wakeForMessages(parentKey); }, "wake for unread task messages");
     }
     for (const task of this.store.list()) {
@@ -2496,6 +2527,10 @@ export class SubsessionService {
       })
       .finally(() => {
         this.driving.delete(id);
+        // A compact asked for that this driver never ran (the task moved on
+        // first) is not owed any more: the next idle stretch asks again. Not
+        // when a retry is owed (its result could not be written): that runs it.
+        if (!threw && !this.settleTimers.has(id)) this.dropCompactRequest(id);
         // A driver that threw leaves its turn owed. Asked again by the retry
         // timer, never at once: a failure that persists (a table that reads
         // but will not write) would otherwise re-run it in a loop, before
@@ -2507,6 +2542,8 @@ export class SubsessionService {
           if (record && record.status !== "queued" && !TERMINAL_STATUSES.has(record.status) && this.plan(record)) this.kick(id);
         }
         this.schedule();
+        // A turn ended: its idle stretch starts now.
+        this.safely(() => this.armIdleCheck(), "arm the idle reminder");
       });
   }
 
@@ -2536,6 +2573,9 @@ export class SubsessionService {
     try {
       const record = this.store.get(id);
       if (record?.status !== "finished" || !this.plan(record)) return false;
+      // A compact the owning session asked for (task_compact) is short, and
+      // only worth it while the cache is warm: it does not wait for a slot.
+      if (this.compactRequested.has(id) && record.pendingInput.every((i) => i.seq <= (record.heldThrough ?? 0))) return false;
       const held = record.heldThrough ?? 0;
       if (record.pendingInput.some((i) => i.seq > held && isOwnerInput(i))) return false;
       return this.busyCount(this.store.list()) - (self && this.driving.has(id) ? 1 : 0) >= this.deps.config().maxRunning;
@@ -2593,6 +2633,19 @@ export class SubsessionService {
       this.undelivered.delete(id);
       this.progressChanged.delete(id);
       this.spoke.delete(id);
+      // A compact asked for while it was idle: not if it got busy since (its
+      // own background work, a turn from elsewhere) while this driver waited.
+      // A compactPending of its own then waits for a turn the task has anyway.
+      if (turn.kind === "compact" && this.compactRequested.has(id)) {
+        const backend = this.backendFor(record);
+        if (backend.hasTurnInFlight?.(record) === true || backend.hasBackgroundWork?.(record) === true) {
+          log.info({ id }, "Sub-session got busy before its requested compact ran; not compacting it");
+          this.dropCompactRequest(id);
+          continue;
+        }
+      }
+      // The task runs again: an unread idle reminder about it no longer holds.
+      if (turn.kind !== "compact") this.withdrawMessageNote(record.parentKey, (n) => parseIdleNoteName(messageNoteNameOf(n))?.id === id);
       // While the turn runs, a heartbeat: a crash banks active time up to
       // here. (Not a dispatch marker: restart recovery reads only the time.)
       const heartbeat = setInterval(() => this.safely(() => this.store.update(id, (r) => {
@@ -2730,8 +2783,11 @@ export class SubsessionService {
 
   /** What the task's next turn is, if it has one. */
   private plan(record: SubsessionRecord): PlannedTurn | undefined {
-    // Waiting: only the events that wake it (and move it out of waiting) give it a turn.
-    if (record.status === "queued" || record.status === "waiting" || TERMINAL_STATUSES.has(record.status)) return undefined;
+    if (record.status === "queued" || TERMINAL_STATUSES.has(record.status)) return undefined;
+    // Waiting: only the events that wake it (and move it out of waiting) give
+    // it a turn, and a compact the owning session asked for (task_compact),
+    // which wakes nothing and leaves it waiting.
+    if (record.status === "waiting") return this.compactRequested.has(record.id) && record.backend !== "managed" ? compactTurn(record) : undefined;
     // Finished: it answers what it is sent (a message, a relay), nothing more.
     const active = record.status === "active";
     const start = active && !record.startDelivered;
@@ -2743,16 +2799,18 @@ export class SubsessionService {
     // again (a restart did not cut the remote turn short; it is picked up).
     const remote = record.backend === "managed" ? record.remote ?? { budgetCents: 0 } : undefined;
     const throughSeq = inputs.at(-1)?.seq ?? 0;
+    const compact = compactTurn(record);
+    // The owning session asked for a compact (task_compact): that turn alone,
+    // with nothing else owed. It wakes nothing: the task gets no prompt.
+    const requested = this.compactRequested.has(record.id) && !remote;
     // A finished task's inputs it gave up answering are kept, held for the
     // owner's next message, which brings them all back.
-    if (!active && throughSeq <= (record.heldThrough ?? 0)) return undefined;
+    if (!active && throughSeq <= (record.heldThrough ?? 0)) return requested ? compact : undefined;
     const owed = record.status === "active" && this.continueOwed.has(record.id);
-    if (!start && !resume && inputs.length === 0 && !owed) return undefined;
+    if (!start && !resume && inputs.length === 0 && !owed) return requested ? compact : undefined;
     // Compact first, but only ahead of a turn the task has anyway: an idle or
-    // finished task is not woken just to be compacted.
-    if (record.compactPending) {
-      return { kind: "compact", prompt: `/compact ${compactInstructions(record)}`, throughSeq: 0, afterCompact: false, fromOwner: false, ownerMessage: false, resume: false, start: false };
-    }
+    // finished task is not woken just to be compacted (task_compact aside).
+    if (record.compactPending || requested) return compact;
     const afterCompact = record.postCompactReminder;
     if (remote) return this.planRemote(record, remote, { start, resume, inputs, throughSeq, afterCompact });
     const parts: string[] = [];
@@ -2836,11 +2894,28 @@ export class SubsessionService {
     this.mirrorAfterRound(id);
 
     if (turn.kind === "compact") {
+      // Left until its result is written: a write that fails runs it again, like compactPending.
+      const asked = this.compactRequested.get(id);
       try {
         this.store.update(id, (r) => {
           r.compactPending = false;
           if (outcome.ok) r.postCompactReminder = true;
+          // Kept on the record (task_status): when, who asked, and the
+          // context before and after. `after` only from a fresh reading the
+          // compact itself gave (smaller than before); an unchanged one is
+          // the turn before it.
+          const before = asked ? asked.before : r.lastContextTokens;
+          const usage = this.backendFor(r).contextUsage(r);
+          const after = outcome.ok && usage && !usage.estimated && (before === undefined || usage.used < before) ? usage.used : undefined;
+          const entry: SubsessionCompaction = { at: this.now(), by: asked ? "main" : "limit", ok: outcome.ok,
+            ...(before !== undefined ? { before } : {}), ...(after !== undefined ? { after } : {}), ...(asked?.reason ? { reason: asked.reason } : {}) };
+          r.compactions = [...(r.compactions ?? []), entry].slice(-COMPACTIONS_KEEP);
+          if (outcome.ok) {
+            if (after !== undefined) r.lastContextTokens = after;
+            else delete r.lastContextTokens;
+          }
         });
+        this.compactRequested.delete(id);
       } catch (err) {
         log.error({ err, id }, "Could not record a sub-session compact; trying again later");
         this.retryAfterSettleFailure(id);
@@ -2866,6 +2941,12 @@ export class SubsessionService {
     try {
       record = this.store.update(id, (r) => {
         if (r.status === "active") r.activeSeenAt = this.now();
+        // Its idle stretch (subsessions.idleCompact) starts again from here,
+        // on the context this turn read (an estimate is not known).
+        r.lastTurnAt = this.now();
+        const reading = this.backendFor(r).contextUsage(r);
+        if (reading && !reading.estimated) r.lastContextTokens = reading.used;
+        else delete r.lastContextTokens;
         if (outcome.ok) {
           r.interruptStreak = 0;
           if (turn.start) r.startDelivered = true;
@@ -3529,6 +3610,242 @@ export class SubsessionService {
     return this.noticeSeq;
   }
 
+  // ---------------------------------------------------------------------
+  // Idle reminder and task_compact (subsessions.idleCompact)
+  // ---------------------------------------------------------------------
+
+  private idleConfig(): IdleCompactConfig {
+    return { ...DEFAULT_IDLE_COMPACT, ...this.deps.config().idleCompact };
+  }
+
+  /**
+   * Is the task idle, with nothing running or owed? Only a local task that
+   * is waiting or finished: no driver, no turn in flight, no background work
+   * of its own, no turn planned (nothing owed that would run), and nothing
+   * held back for a retry or the registry.
+   */
+  private isIdle(record: SubsessionRecord): boolean {
+    if (record.backend === "managed") return false;
+    if (record.status !== "waiting" && record.status !== "finished") return false;
+    if (this.driving.has(record.id) || this.settleTimers.has(record.id) || this.registryHeld.has(record.id) || this.compactRequested.has(record.id)) return false;
+    const backend = this.backendFor(record);
+    if (backend.hasTurnInFlight?.(record) === true || backend.hasBackgroundWork?.(record) === true) return false;
+    return this.plan(record) === undefined;
+  }
+
+  /**
+   * When the task's idle reminder is due (ms epoch), or undefined when it
+   * gets none for this stretch: told already, compacted since its last turn,
+   * too small (or its size not known), or a cloud or ended task. Whether it
+   * is running is asked when it is due (`isIdle`).
+   */
+  private idleDueAt(record: SubsessionRecord, cfg: IdleCompactConfig): number | undefined {
+    if (record.backend === "managed" || TERMINAL_STATUSES.has(record.status)) return undefined;
+    const turnAt = record.lastTurnAt;
+    if (turnAt === undefined || record.idleNotifiedFor === turnAt) return undefined;
+    if (record.lastContextTokens === undefined || record.lastContextTokens < cfg.minTokens) return undefined;
+    if ((record.compactions ?? []).some((c) => c.ok && c.at >= turnAt)) return undefined;
+    return turnAt + cfg.idleMinutes * 60_000;
+  }
+
+  /**
+   * The idle reminder's one pass: every task whose reminder is due and whose
+   * prompt cache is still warm (less than PROMPT_CACHE_TTL_MS since its last
+   * turn: after a restart, nothing is said about stretches already past it),
+   * and that is idle now, gets one note on its owning session. Unread
+   * reminders that no longer hold (the task ran, was compacted, or its cache
+   * expired) are taken back. Then the timer is armed for the next one due.
+   * Public for tests; the timer and the five-minute recheck call it.
+   */
+  checkIdleTasks(): void {
+    if (!this.open || !this.available() || this.deps.isStopping()) return;
+    const cfg = this.idleConfig();
+    const tasks = this.store.list();
+    for (const parentKey of new Set(tasks.map((t) => t.parentKey))) this.safely(() => this.withdrawStaleIdleNotes(parentKey), "take back stale idle reminders");
+    if (cfg.enabled) {
+      const now = this.now();
+      for (const task of tasks) {
+        const due = this.idleDueAt(task, cfg);
+        if (due === undefined || now < due || now - task.lastTurnAt! >= PROMPT_CACHE_TTL_MS) continue;
+        if (!this.isIdle(task)) continue;
+        this.safely(() => this.remindIdle(task, now), "idle reminder");
+      }
+    }
+    this.armIdleCheck();
+  }
+
+  /**
+   * One timer for the idle reminder, armed for the earliest reminder still
+   * ahead (a task that was busy when its came up is looked at again by the
+   * five-minute recheck, and a new turn starts its stretch again).
+   */
+  private armIdleCheck(): void {
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.idleTimer = undefined;
+    this.idleTimerAt = undefined;
+    if (!this.open || this.deps.isStopping() || !this.available()) return;
+    const cfg = this.idleConfig();
+    if (!cfg.enabled) return;
+    const now = this.now();
+    let next: number | undefined;
+    for (const task of this.store.list()) {
+      const turnAt = task.lastTurnAt;
+      if (turnAt === undefined || now - turnAt >= PROMPT_CACHE_TTL_MS) continue;
+      const expiresAt = turnAt + PROMPT_CACHE_TTL_MS;
+      const due = this.idleDueAt(task, cfg);
+      let at: number | undefined;
+      if (due !== undefined) {
+        // Due already but not told (it was busy, or its note could not be
+        // saved): looked at again every IDLE_RECHECK_MS from when it came
+        // due (a fixed grid, so other tasks re-arming never push it back).
+        at = due > now ? due : due + (Math.floor((now - due) / IDLE_RECHECK_MS) + 1) * IDLE_RECHECK_MS;
+        if (at >= expiresAt) at = undefined;
+      } else if (task.idleNotifiedFor === turnAt) {
+        // Told: its note is taken back the moment its cache expires, if still unread.
+        at = expiresAt;
+      }
+      if (at !== undefined && (next === undefined || at < next)) next = at;
+    }
+    if (next === undefined) return;
+    this.idleTimerAt = next;
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = undefined;
+      this.idleTimerAt = undefined;
+      this.safely(() => this.checkIdleTasks(), "idle reminder check");
+    }, Math.max(0, next - now));
+    this.idleTimer.unref?.();
+  }
+
+  /**
+   * A compact asked for that will not run after all. Its reminder was taken
+   * back for it, so the task may be told again in the same stretch once idle.
+   */
+  private dropCompactRequest(id: string): void {
+    if (!this.compactRequested.delete(id)) return;
+    this.safely(() => this.store.update(id, (r) => { if (r.lastTurnAt !== undefined && r.idleNotifiedFor === r.lastTurnAt) delete r.idleNotifiedFor; }), "let an idle reminder be given again");
+  }
+
+  /** When the idle reminder's timer fires next (ms epoch), if it is armed. */
+  get nextIdleCheckAt(): number | undefined {
+    return this.idleTimerAt;
+  }
+
+  /** The note for an idle task, on its owning session (a group's task: that group), and the wake for it. */
+  private remindIdle(record: SubsessionRecord, now: number): void {
+    const turnAt = record.lastTurnAt!;
+    const idleMinutes = Math.floor((now - turnAt) / 60_000);
+    const expiresAt = turnAt + PROMPT_CACHE_TTL_MS;
+    const lastStep = record.doneSteps?.at(-1);
+    const lastWork = record.checkpoint
+      ? { label: "Its last checkpoint", text: truncate(record.checkpoint.trim(), IDLE_NOTE_EXCERPT) }
+      : lastStep ? { label: "Its last step done", text: truncate(`${lastStep.text}${lastStep.result ? ` — ${lastStep.result}` : ""}`, IDLE_NOTE_EXCERPT) } : undefined;
+    const facts = {
+      status: idleStatus(record),
+      contextTokens: record.lastContextTokens!,
+      idleMinutes,
+      cacheMinutesLeft: Math.max(1, Math.floor((expiresAt - now) / 60_000)),
+      cacheExpiresAt: expiresAt,
+      ...(lastWork ? { lastWork } : {}),
+    };
+    const name = idleNoteName(record.id, turnAt, JSON.stringify(facts));
+    const note = formatIdleNote(record, facts, name);
+    // The mark and the note together where they can be: told exactly once
+    // per stretch. A mark that could not be written takes the note back.
+    const mark = () => {
+      this.store.update(record.id, (r) => { if (r.lastTurnAt === turnAt) r.idleNotifiedFor = turnAt; });
+    };
+    let saved = false;
+    if (this.deps.queuePendingNoteWith) {
+      saved = this.deps.queuePendingNoteWith(record.parentKey, note, mark);
+    } else if (this.deps.queuePendingNote(record.parentKey, note)) {
+      try { mark(); saved = true; } catch (err) {
+        this.withdrawMessageNote(record.parentKey, (n) => messageNoteNameOf(n) === name);
+        throw err;
+      }
+    }
+    if (!saved) {
+      log.warn({ id: record.id }, "Could not hand the idle reminder to the owning session; trying again at the next check");
+      this.withdrawMessageNote(record.parentKey, (n) => messageNoteNameOf(n) === name);
+      return;
+    }
+    log.info({ id: record.id, idleMinutes, contextTokens: record.lastContextTokens }, "Sub-session idle with a warm cache; asked its owning session whether to compact it");
+    if (this.deps.messageWake) this.wakeForMessages(record.parentKey);
+    else this.outward(() => this.deps.wakeScope(record.parentKey, formatTomoEvent("subsession-message",
+      "A note above says a sub-session is idle with its prompt cache about to expire. Decide whether to task_compact it; there is nothing to tell the owner. If you leave it, end with NO_REPLY.",
+      { name: "check" }), record.id));
+  }
+
+  /**
+   * Take back unread idle reminders on `parentKey` that no longer hold: the
+   * task is gone, ran again (another `lastTurnAt`), was compacted since, is
+   * running, or its cache has expired (a compact then saves nothing).
+   */
+  private withdrawStaleIdleNotes(parentKey: string): void {
+    const now = this.now();
+    // Taken back only because it is busy for now, in the same warm stretch:
+    // it may be told again once idle (the work may end with no turn).
+    const busy = new Map<string, number>();
+    const stale = (n: string): boolean => {
+      const idle = parseIdleNoteName(messageNoteNameOf(n));
+      if (!idle) return false;
+      const record = this.safeGet(idle.id);
+      if (!record || record.parentKey !== parentKey || record.lastTurnAt !== idle.turnAt) return true;
+      if (now - idle.turnAt >= PROMPT_CACHE_TTL_MS) return true;
+      if ((record.compactions ?? []).some((c) => c.ok && c.at >= idle.turnAt)) return true;
+      if (TERMINAL_STATUSES.has(record.status)) return true;
+      // Busy again (a turn, its own background work, a turn owed): compacting
+      // it is refused now.
+      if (this.isIdle(record)) return false;
+      if (!this.compactRequested.has(record.id)) busy.set(record.id, idle.turnAt);
+      return true;
+    };
+    while (this.withdrawMessageNote(parentKey, stale)) { /* next */ }
+    for (const [id, turnAt] of busy) {
+      this.safely(() => this.store.update(id, (r) => { if (r.idleNotifiedFor === turnAt && r.lastTurnAt === turnAt) delete r.idleNotifiedFor; }), "let an idle reminder be given again");
+    }
+  }
+
+  /**
+   * task_compact: a `/compact` of an idle local task now, through the same
+   * compact turn as `compactPending`, with nothing else: the task is not
+   * woken and gets no prompt. Refused for a task that is running or has a
+   * turn owed, an ended one, a cloud one, or one with no conversation yet.
+   * The result lands on its record (`compactions`).
+   */
+  compactNow(scope: string, id: string, reason?: string): { ok: true; record: SubsessionRecord; before?: number } | { ok: false; error: string } {
+    if (!this.open) return { ok: false, error: "sub-sessions are still starting up; try again in a moment." };
+    let record: SubsessionRecord | undefined;
+    try { record = this.store.get(id); } catch { return { ok: false, error: "the task table can't be read right now; try again later." }; }
+    if (!record || record.parentKey !== scope) return { ok: false, error: `no task ${id} in this conversation.` };
+    if (record.backend === "managed") return { ok: false, error: `${id} runs in the cloud, whose sessions compact on their own; task_compact is for tasks on this machine.` };
+    if (TERMINAL_STATUSES.has(record.status)) return { ok: false, error: `${id} is ${record.status} and will not run again; there is nothing worth compacting.` };
+    if (this.compactRequested.has(id)) return { ok: false, error: `${id} is already being compacted; task_status ${id} shows the result once it is done.` };
+    if (!this.isIdle(record)) {
+      const background = this.backendFor(record).hasBackgroundWork?.(record) === true;
+      return { ok: false, error: background
+        ? `${id}'s own background work is still running; it can't be compacted until that is done.`
+        : `${id} is ${record.status === "queued" ? "queued" : "running or has a turn about to start"}; it can't be compacted now. Between its turns it is compacted on its own when over subsessions.maxContextTokens; try again once it is idle (waiting or finished, with nothing running).` };
+    }
+    if (!this.backendFor(record).hasSession(record)) return { ok: false, error: `${id} has no conversation yet; there is nothing to compact.` };
+    // Its turn would be held for the registry (mayRun): not accepted now, rather than dropped later.
+    if (this.backendFor(record).hasLiveSession?.(record) !== true && !this.deps.registryReadable()) {
+      return { ok: false, error: "the session registry can't be read right now, so its conversation can't be loaded; try again later." };
+    }
+    const before = record.lastContextTokens;
+    const said = reason?.trim() ? oneLine(reason, PROGRESS_TEXT_MAX) : undefined;
+    this.compactRequested.set(id, { ...(before !== undefined ? { before } : {}), ...(said ? { reason: said } : {}) });
+    // Its reminder is answered: an unread one is taken back.
+    this.withdrawMessageNote(record.parentKey, (n) => parseIdleNoteName(messageNoteNameOf(n))?.id === id);
+    log.info({ id, before, reason: said }, "Compacting an idle sub-session for its owning session (task_compact)");
+    this.kick(id);
+    if (!this.driving.has(id)) {
+      // Nothing took it (a settle retry or the registry hold got there first): not asked after all.
+      this.compactRequested.delete(id);
+      return { ok: false, error: `${id} can't be compacted right now; try again later.` };
+    }
+    return { ok: true, record, ...(before !== undefined ? { before } : {}) };
+  }
+
   private viaMain(): boolean {
     return this.deps.config().ownerMessages !== "direct";
   }
@@ -3619,6 +3936,21 @@ export class SubsessionService {
   private safely(fn: () => void, what: string): void {
     try { fn(); } catch (err) { log.error({ err }, "Sub-session %s failed", what); }
   }
+}
+
+/** The `/compact` turn: the prompt goes as is, carries no input and wakes nothing. */
+function compactTurn(record: SubsessionRecord): PlannedTurn {
+  return { kind: "compact", prompt: `/compact ${compactInstructions(record)}`, throughSeq: 0, afterCompact: false, fromOwner: false, ownerMessage: false, resume: false, start: false };
+}
+
+/** A task's status in a few words, for the idle reminder. */
+function idleStatus(record: SubsessionRecord): string {
+  if (record.status === "waiting") {
+    const on = record.waitingOn === "external" ? "waiting on something outside (a check-back or its own background work)" : "waiting for the owner";
+    return record.waitingReason ? `${on}: ${truncate(record.waitingReason, 200)}` : on;
+  }
+  const ask = needsOwner(record);
+  return ask ? `finished; needs the owner to: ${truncate(ask, 200)}` : record.status;
 }
 
 /**

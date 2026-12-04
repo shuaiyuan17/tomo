@@ -180,6 +180,21 @@ export interface SubsessionUpdate {
   kind?: "plan" | "release";
 }
 
+/**
+ * One `/compact` of the task's conversation. `by`: "main", the owning
+ * session's task_compact; "limit", over `subsessions.maxContextTokens`.
+ * `before` / `after`: context readings in tokens, when known (`after` is
+ * unset when no fresh reading came back from the compact itself).
+ */
+export interface SubsessionCompaction {
+  at: number;
+  by: "main" | "limit";
+  ok: boolean;
+  before?: number;
+  after?: number;
+  reason?: string;
+}
+
 /** A step still ahead in a task's plan (task_plan). Done steps leave the plan for the history. */
 export interface SubsessionPlanStep {
   text: string;
@@ -301,6 +316,18 @@ export interface SubsessionRecord {
   compactPending: boolean;
   /** The next turn carries the task-record reminder and does not count. */
   postCompactReminder: boolean;
+  /**
+   * When its last turn (not a `/compact`) ended: the idle reminder counts
+   * from here (`subsessions.idleCompact`). Unset: no turn ended since this
+   * was kept.
+   */
+  lastTurnAt?: number;
+  /** That turn's context reading, in tokens; unset when it was an estimate or not known. */
+  lastContextTokens?: number;
+  /** The `lastTurnAt` the owning session was told it is idle for: one reminder per idle stretch. */
+  idleNotifiedFor?: number;
+  /** Its `/compact` runs, oldest first (at most COMPACTIONS_KEEP). */
+  compactions?: SubsessionCompaction[];
   /**
    * Prompts owed to the task (a cron check-back, a relay, a message), in the
    * order they arrived. APPEND-ONLY: a turn only reads them and remembers, in
@@ -512,6 +539,7 @@ export const REPLY_MAP_KEEP = 200;
 export const OWNER_MESSAGE_IDS_KEEP = 50;
 export const CONVERSATION_KEEP = 40;
 export const DONE_STEPS_KEEP = 20;
+export const COMPACTIONS_KEEP = 10;
 export const UPDATES_KEEP = 40;
 /** A progress or update line is one line of at most this many characters (an update's lines are joined first). */
 export const PROGRESS_TEXT_MAX = 300;

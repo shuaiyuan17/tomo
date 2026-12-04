@@ -455,7 +455,24 @@ export interface SubsessionConfig {
    * week alone. Default 85.
    */
   quotaPauseAtPct: number;
+  /**
+   * The idle reminder: a local task whose last turn ended `idleMinutes` ago
+   * with at least `minTokens` of context, while its prompt cache (1 hour)
+   * is still warm, is brought to the owning session once, which decides
+   * whether to compact it (task_compact). Default on, 55 minutes, 150000.
+   */
+  idleCompact: IdleCompactConfig;
 }
+
+export interface IdleCompactConfig {
+  enabled: boolean;
+  /** Minutes after a task's last turn; more than 0 and less than 60 (the prompt cache's lifetime). */
+  idleMinutes: number;
+  /** The last known context reading (never an estimate) must be at least this. */
+  minTokens: number;
+}
+
+export const DEFAULT_IDLE_COMPACT: IdleCompactConfig = { enabled: true, idleMinutes: 55, minTokens: 150_000 };
 
 export const DEFAULT_SUBSESSIONS: SubsessionConfig = {
   enabled: true,
@@ -467,6 +484,7 @@ export const DEFAULT_SUBSESSIONS: SubsessionConfig = {
   ownerMessages: "via-main",
   maxActiveHours: 24,
   quotaPauseAtPct: 85,
+  idleCompact: DEFAULT_IDLE_COMPACT,
 };
 
 // ---------------------------------------------------------------------------
@@ -819,6 +837,18 @@ function parseSubsessionConfig(raw: unknown): SubsessionConfig {
     ownerMessages: validated("subsessions.ownerMessages", z.enum(["via-main", "direct"]), entry.ownerMessages, DEFAULT_SUBSESSIONS.ownerMessages),
     maxActiveHours: validated("subsessions.maxActiveHours", z.number().finite().min(0), entry.maxActiveHours, DEFAULT_SUBSESSIONS.maxActiveHours),
     quotaPauseAtPct: validated("subsessions.quotaPauseAtPct", z.number().finite().gt(0).max(100), entry.quotaPauseAtPct, DEFAULT_SUBSESSIONS.quotaPauseAtPct),
+    idleCompact: parseIdleCompact(entry.idleCompact),
+  };
+}
+
+/** Field by field: one bad value falls back alone. */
+function parseIdleCompact(raw: unknown): IdleCompactConfig {
+  const entry = validated("subsessions.idleCompact", z.looseObject({}), raw, {}) as Record<string, unknown>;
+  return {
+    enabled: validated("subsessions.idleCompact.enabled", boolLike, entry.enabled, DEFAULT_IDLE_COMPACT.enabled),
+    // Under 60: past the prompt cache's hour, a compact costs as much as the turn it would save.
+    idleMinutes: validated("subsessions.idleCompact.idleMinutes", z.number().finite().gt(0).lt(60), entry.idleMinutes, DEFAULT_IDLE_COMPACT.idleMinutes),
+    minTokens: validated("subsessions.idleCompact.minTokens", positiveInt, entry.minTokens, DEFAULT_IDLE_COMPACT.minTokens),
   };
 }
 

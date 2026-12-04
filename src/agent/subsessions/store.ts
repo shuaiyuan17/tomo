@@ -13,6 +13,7 @@ import {
   PAUSE_KINDS,
   type PauseKind,
   type QuotaPass,
+  COMPACTIONS_KEEP,
   CONVERSATION_KEEP,
   DONE_STEPS_KEEP,
   UPDATES_KEEP,
@@ -27,6 +28,7 @@ import {
   SUBSESSION_STATUSES,
   TERMINAL_STATUSES,
   TRANSITION_LOG_KEEP,
+  type SubsessionCompaction,
   type SubsessionInput,
   type SubsessionPlanStep,
   type SubsessionDoneStep,
@@ -828,6 +830,10 @@ function parseRecord(raw: unknown, index: number): SubsessionRecord {
     reportDelivered: r.reportDelivered === true,
     compactPending: r.compactPending === true,
     postCompactReminder: r.postCompactReminder === true,
+    ...(isTimestamp(r.lastTurnAt) ? { lastTurnAt: r.lastTurnAt } : { lastTurnAt: undefined }),
+    ...(typeof r.lastContextTokens === "number" && Number.isFinite(r.lastContextTokens) && r.lastContextTokens >= 0 ? { lastContextTokens: r.lastContextTokens } : { lastContextTokens: undefined }),
+    ...(isTimestamp(r.idleNotifiedFor) ? { idleNotifiedFor: r.idleNotifiedFor } : { idleNotifiedFor: undefined }),
+    ...(Array.isArray(r.compactions) ? { compactions: parseCompactions(r.compactions) } : { compactions: undefined }),
     pendingInput,
     nextInputSeq: Math.max(lastSeq + 1, Math.floor(num("nextInputSeq", 1))),
     seenThrough: Math.max(0, Math.floor(num("seenThrough", 0))),
@@ -867,6 +873,21 @@ function parseRecord(raw: unknown, index: number): SubsessionRecord {
         && typeof (t as Record<string, unknown>).to === "string")
       : [],
   };
+}
+
+/** Compaction entries shaped like one (a time a Date can show, who asked); anything else is dropped. */
+function parseCompactions(value: unknown[]): SubsessionCompaction[] {
+  const tokens = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined);
+  const out: SubsessionCompaction[] = [];
+  for (const e of value) {
+    if (!e || typeof e !== "object") continue;
+    const c = e as Record<string, unknown>;
+    if (!isTimestamp(c.at) || (c.by !== "main" && c.by !== "limit")) continue;
+    const before = tokens(c.before), after = tokens(c.after);
+    out.push({ at: c.at, by: c.by, ok: c.ok === true, ...(before !== undefined ? { before } : {}), ...(after !== undefined ? { after } : {}),
+      ...(typeof c.reason === "string" && c.reason ? { reason: c.reason } : {}) });
+  }
+  return out.slice(-COMPACTIONS_KEEP);
 }
 
 function parsePendingSend(value: unknown): { pendingSend?: NonNullable<ManagedRemoteState["pendingSend"]> } {

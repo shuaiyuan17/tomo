@@ -117,6 +117,19 @@ export function createGitHubApi(token: string, fetchImpl: typeof fetch = fetch):
       : [];
     throw new GitHubError(status, scrubKnownSecrets([message, ...errors].join(": ")).slice(0, 500));
   };
+  /** Every page (100 a page, at most 10 pages) of a head branch's pull requests. */
+  const pulls = async (repo: string, head: string, state: "open" | "all"): Promise<GitHubPull[]> => {
+    const owner = repo.split("/")[0];
+    const out: GitHubPull[] = [];
+    for (let page = 1; page <= 10; page++) {
+      const { status, data } = await call("GET", `/repos/${repo}/pulls?state=${state}&per_page=100&page=${page}&head=${encodeURIComponent(`${owner}:${head}`)}`);
+      if (status !== 200) return fail(status, data);
+      const rows = Array.isArray(data) ? data : [];
+      out.push(...rows.map((p) => pull(p as Record<string, unknown>)));
+      if (rows.length < 100) break;
+    }
+    return out;
+  };
   const pull = (p: Record<string, unknown>): GitHubPull => ({
     number: Number(p.number),
     url: String(p.html_url),
@@ -169,18 +182,8 @@ export function createGitHubApi(token: string, fetchImpl: typeof fetch = fetch):
         .map((r) => String((r as { ref?: unknown }).ref ?? "").replace(/^refs\/heads\//, ""))
         .filter((name) => name === prefix || name.startsWith(`${prefix}-`));
     },
-    async pullsFrom(repo, head) {
-      const owner = repo.split("/")[0];
-      const { status, data } = await call("GET", `/repos/${repo}/pulls?state=all&head=${encodeURIComponent(`${owner}:${head}`)}`);
-      if (status !== 200) return fail(status, data);
-      return (Array.isArray(data) ? data : []).map((p) => pull(p as Record<string, unknown>));
-    },
-    async openPulls(repo, head) {
-      const owner = repo.split("/")[0];
-      const { status, data } = await call("GET", `/repos/${repo}/pulls?state=open&head=${encodeURIComponent(`${owner}:${head}`)}`);
-      if (status !== 200) return fail(status, data);
-      return (Array.isArray(data) ? data : []).map((p) => pull(p as Record<string, unknown>));
-    },
+    pullsFrom: (repo, head) => pulls(repo, head, "all"),
+    openPulls: (repo, head) => pulls(repo, head, "open"),
     async createPull(repo, pr) {
       const { status, data } = await call("POST", `/repos/${repo}/pulls`, {
         title: pr.title, body: pr.body, head: pr.head, base: pr.base,
@@ -260,7 +263,9 @@ export async function checkRepo(deps: RepoDeps, repo: string, branch?: string): 
     let defaultHeadAtStart: string | undefined;
     if (entry.access === "write") {
       const head = await t.gh.getBranch(key, info.defaultBranch);
-      defaultHeadAtStart = head?.sha || undefined;
+      // Without where it stood, the report couldn't tell whether the task moved it.
+      if (!head?.sha) return { ok: false, error: `Tomo couldn't read ${info.fullName}'s default branch ${info.defaultBranch}. Try again in a minute` };
+      defaultHeadAtStart = head.sha;
       if (!entry.allowUnprotected && !(await guardsDefaultBranch(t.gh, key, info.defaultBranch))) {
         return { ok: false, error: `the default branch ${info.defaultBranch} of ${info.fullName} has no ruleset that stops this token from pushing to it. The token can push any branch from the cloud sandbox, where Tomo can't stop it, so ${info.defaultBranch} needs a ruleset that requires a pull request (repository Settings → Rules → Rulesets → New branch ruleset, target the default branch, "Require a pull request before merging"), with the owner not on its bypass list (classic branch protection doesn't count: admins bypass it). Or, if the owner accepts the risk, set "allowUnprotected": true for it in managedAgents.repos` };
       }
@@ -311,6 +316,14 @@ export async function mountToken(deps: RepoDeps, repo: ManagedRepoState): Promis
   if (canPush !== (repo.access === "write")) {
     return { ok: false, error: `the token under "${repo.credential}" ${canPush ? "can push to" : "can't push to"} ${repo.name}, which is listed as ${repo.access}; store the right one and spawn again` };
   }
+  // The guard on the default branch, again, as this token sees it now (the
+  // token, the ruleset or the default branch may have changed since spawn).
+  if (repo.access === "write" && !entry.allowUnprotected) {
+    const info = await t.gh.getRepo(key);
+    if (!(await guardsDefaultBranch(t.gh, key, info.defaultBranch))) {
+      return { ok: false, error: `${repo.name}'s default branch ${info.defaultBranch} is no longer under a ruleset that stops the token under "${repo.credential}" from pushing to it` };
+    }
+  }
   return { ok: true, token: t.token };
 }
 
@@ -336,6 +349,8 @@ export interface TaskRepoDeps extends RepoDeps {
   repoOf(key: string): ManagedRepoState | undefined;
   /** Note a pull request on the record (persisted before it returns). */
   notePull(key: string, pr: GitHubPull): void;
+  /** Note a head branch a pull request is about to be opened from (persisted before it returns): the report finds its PR even if the answer is lost. */
+  noteHead(key: string, head: string): void;
 }
 
 const MAX_PULLS = 5;
@@ -368,6 +383,7 @@ export function openPrTool(deps: TaskRepoDeps, key: string): TaskToolDefinition 
         if (!(await t.gh.getBranch(repo.name, base))) return fail(`${repo.name} has no branch ${base}.`);
         // Asked again (a lost answer, a restart): the one already open is the answer.
         const existing = (await t.gh.openPulls(repo.name, head)).find((p) => p.base === base);
+        if (!existing) deps.noteHead(key, head);
         const pr = existing ?? await t.gh.createPull(repo.name, { title: args.title, body: args.body, head, base, ...(args.draft ? { draft: true } : {}) });
         deps.notePull(key, pr);
         log.info({ key, repo: repo.name, pr: pr.number, head, base }, existing ? "Cloud task: pull request already open" : "Cloud task: pull request opened");
@@ -391,10 +407,12 @@ export async function repoSummary(deps: RepoDeps, repo: ManagedRepoState): Promi
       const t = await tokenFor(deps, repo.credential);
       if (!t) throw new Error("its token is no longer in the keychain");
       const branches = await t.gh.branchesUnder(repo.name, repo.pushPrefix);
-      lines.push(`- Branches pushed: ${branches.length > 0 ? branches.join(", ") : "none"}`);
-      // From GitHub, not only from the record: a PR opened by a call a restart cut short is listed too.
+      lines.push(`- Branches pushed under its prefix ${repo.pushPrefix}: ${branches.length > 0 ? branches.join(", ") : "none"} (it could push other branches too; Tomo doesn't see those)`);
+      // From GitHub, not only from the record: a PR opened by a call a restart
+      // cut short is listed too, even when its branch is gone by now.
       const pulls = new Map((repo.pullRequests ?? []).map((p) => [p.number, p]));
-      for (const branch of branches) for (const p of await t.gh.pullsFrom(repo.name, branch)) if (!pulls.has(p.number)) pulls.set(p.number, p);
+      const heads = new Set([...branches, ...(repo.prHeads ?? []), ...(repo.pullRequests ?? []).map((p) => p.head)]);
+      for (const branch of heads) for (const p of await t.gh.pullsFrom(repo.name, branch)) if (!pulls.has(p.number)) pulls.set(p.number, p);
       for (const pr of [...pulls.values()].sort((a, b) => a.number - b.number)) lines.push(`- Pull request #${pr.number}: ${pr.url} (${pr.head} → ${pr.base})`);
       if (pulls.size === 0) lines.push("- Pull requests: none");
       const head = await t.gh.getBranch(repo.name, repo.defaultBranch);
@@ -404,6 +422,8 @@ export async function repoSummary(deps: RepoDeps, repo: ManagedRepoState): Promi
         lines.push(`- WARNING: the default branch ${repo.defaultBranch} moved while the task ran (${repo.defaultHeadAtStart.slice(0, 7)} → ${head.sha.slice(0, 7)}). Check that the task did not push to it.`);
       } else if (repo.defaultHeadAtStart) {
         lines.push(`- Default branch ${repo.defaultBranch}: unchanged`);
+      } else {
+        lines.push(`- WARNING: Tomo has no record of where the default branch ${repo.defaultBranch} stood at the start, so it can't tell whether the task pushed to it.`);
       }
     } catch (err) {
       for (const pr of repo.pullRequests ?? []) lines.push(`- Pull request #${pr.number}: ${pr.url} (${pr.head} → ${pr.base})`);

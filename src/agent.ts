@@ -720,6 +720,14 @@ export class Agent {
           if (!pulls.some((p) => p.number === pr.number)) pulls.push(pr);
         });
       },
+      noteHead: (key, head) => {
+        const id = taskIdFromSessionKey(key);
+        if (!id) return;
+        store.update(id, (r) => {
+          const repo = r.remote?.repo;
+          if (repo && !(repo.prHeads ??= []).includes(head)) repo.prHeads.push(head);
+        });
+      },
     };
     // The task_* tools, task_finish adding what the repository holds to the
     // report, and open_pr (refused unless the task may push).

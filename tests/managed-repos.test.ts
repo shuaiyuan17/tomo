@@ -168,6 +168,12 @@ describe("checkRepo (task_spawn repo)", () => {
     expect(await checkRepo(repoDeps(gh, { "owner/repo": { access: "write" } }), "owner/repo")).toMatchObject({ ok: false, error: expect.stringContaining("couldn't tell") });
   });
 
+  it("a write repository whose default branch can't be read is refused (no starting point to compare)", async () => {
+    const gh = new FakeGitHub();
+    gh.branches.delete("main");
+    expect(await checkRepo(repoDeps(gh, { "owner/repo": { access: "write", allowUnprotected: true } }), "owner/repo")).toMatchObject({ ok: false, error: expect.stringContaining("couldn't read") });
+  });
+
   it("a write repository's default branch needs a pull-request ruleset the token's user can't bypass, unless the owner turned that check off", async () => {
     const gh = new FakeGitHub();
     const write = repoDeps(gh, { "owner/repo": { access: "write" } });
@@ -212,6 +218,7 @@ function taskRepo(gh: FakeGitHub, repo: Partial<ManagedRepoState> = {}): { deps:
     ...repoDeps(gh, { "owner/repo": { access: "write" } }),
     repoOf: () => state,
     notePull: (_key, pr) => { (state.pullRequests ??= []).push(pr); },
+    noteHead: (_key, head) => { (state.prHeads ??= []).push(head); },
   };
   return { deps, state };
 }
@@ -285,7 +292,7 @@ describe("the report's repository lines", () => {
     const { deps, state } = taskRepo(gh, { pullRequests: [{ number: 7, url: "https://github.com/Owner/Repo/pull/7", head: "tomo/s3-ab12cd", base: "main" }] });
     const text = await repoSummary(deps, state);
     expect(text).toContain("[Tomo] Repository Owner/Repo (push allowed, checked out at main):");
-    expect(text).toContain("- Branches pushed: tomo/s3-ab12cd");
+    expect(text).toContain("- Branches pushed under its prefix tomo/s3-ab12cd: tomo/s3-ab12cd (it could push other branches too; Tomo doesn't see those)");
     expect(text).toContain("- Pull request #7: https://github.com/Owner/Repo/pull/7 (tomo/s3-ab12cd → main)");
     expect(text).toContain("- Default branch main: unchanged");
   });
@@ -296,7 +303,7 @@ describe("the report's repository lines", () => {
     const { deps, state } = taskRepo(gh);
     const moved = await repoSummary(deps, state);
     expect(moved).toContain("WARNING: the default branch main moved while the task ran (aaaaaaa → bbbbbbb)");
-    expect(moved).toContain("- Branches pushed: none");
+    expect(moved).toContain("- Branches pushed under its prefix tomo/s3-ab12cd: none");
     const gone = await repoSummary({ ...deps, readToken: async () => null }, state);
     expect(gone).toContain("couldn't check the branches");
   });
@@ -307,6 +314,24 @@ describe("the report's repository lines", () => {
     gh.pulls.push({ number: 9, url: "https://github.com/Owner/Repo/pull/9", head: "tomo/s3-ab12cd", base: "main" });
     const { deps, state } = taskRepo(gh);
     expect(await repoSummary(deps, state)).toContain("- Pull request #9: https://github.com/Owner/Repo/pull/9 (tomo/s3-ab12cd → main)");
+  });
+
+  it("finds a PR whose answer was lost even after its branch was deleted, and says when there is no starting point to compare", async () => {
+    const gh = new FakeGitHub();
+    gh.pulls.push({ number: 11, url: "https://github.com/Owner/Repo/pull/11", head: "tomo/s3-ab12cd-x", base: "main" });
+    const { deps, state } = taskRepo(gh, { prHeads: ["tomo/s3-ab12cd-x"], defaultHeadAtStart: undefined });
+    const text = await repoSummary(deps, state);
+    expect(text).toContain("- Pull request #11: https://github.com/Owner/Repo/pull/11");
+    expect(text).toContain("no record of where the default branch main stood");
+  });
+
+  it("open_pr notes the head before creating, so a lost answer is recoverable", async () => {
+    const gh = new FakeGitHub();
+    gh.branches.set("tomo/s3-ab12cd", { sha: SHA_B, protected: false });
+    gh.failCreate = new GitHubError(502, "Bad Gateway");
+    const { deps, state } = taskRepo(gh);
+    await openPr(openPrTool(deps, "task:s3"), { head: "tomo/s3-ab12cd" });
+    expect(state.prHeads).toEqual(["tomo/s3-ab12cd"]);
   });
 
   it("warns when the default branch can't be read any more", async () => {
@@ -354,6 +379,7 @@ function harness(gh: FakeGitHub) {
     github: () => gh,
     repoOf: (key) => store.get(key.replace("task:", ""))?.remote?.repo,
     notePull: (key, pr) => store.update(key.replace("task:", ""), (r) => { if (r.remote?.repo) (r.remote.repo.pullRequests ??= []).push(pr); }),
+    noteHead: (key, head) => store.update(key.replace("task:", ""), (r) => { if (r.remote?.repo) (r.remote.repo.prHeads ??= []).push(head); }),
   };
   const tools = (key: string) => withRepoTools(buildTaskSelfTools({ service: () => h.service, key, ownerMessages: "direct", managed: true }) as unknown as TaskToolDefinition[], key, taskRepos);
   h.backend = new ManagedBackend({
@@ -455,7 +481,7 @@ describe("a cloud task on a repository, end to end", () => {
     // The report carries the branch and the link.
     const report = h.store.get("s1")!.report!;
     expect(report).toMatch(/^Fixed the typo\.\n\n\[Tomo\] Repository Owner\/Repo/);
-    expect(report).toContain(`- Branches pushed: ${prefix}`);
+    expect(report).toContain(`- Branches pushed under its prefix ${prefix}: ${prefix}`);
     expect(report).toContain(`- Pull request #7: https://github.com/Owner/Repo/pull/7 (${prefix} → main)`);
     expect(h.store.get("s1")!.remote!.repo!.pullRequests).toEqual([{ number: 7, url: "https://github.com/Owner/Repo/pull/7", head: prefix, base: "main" }]);
 
@@ -523,6 +549,17 @@ describe("a cloud task on a repository, end to end", () => {
     h.repos["owner/repo"] = { access: "read" };
     gh.push = undefined;
     await expect(mountToken(h.taskRepos, repo)).rejects.toThrow("couldn't tell");
+    // A write repository: the ruleset is checked again as the token now sees it.
+    const write = { ...repo, access: "write" as const, pushPrefix: "tomo/s9-abcdef", defaultHeadAtStart: SHA_A };
+    h.repos["owner/repo"] = { access: "write" };
+    gh.push = true;
+    expect(await mountToken(h.taskRepos, write)).toEqual({ ok: true, token: TOKEN });
+    gh.bypass = { 1: "always" };
+    expect(await mountToken(h.taskRepos, write)).toMatchObject({ ok: false, error: expect.stringContaining("no longer under a ruleset") });
+    h.repos["owner/repo"] = { access: "write", allowUnprotected: true };
+    expect(await mountToken(h.taskRepos, write)).toMatchObject({ ok: true });
+    gh.bypass = { 1: "never" };
+    h.repos["owner/repo"] = { access: "read" };
     // End to end: the swapped token stops the session from being made at all.
     gh.push = true;
     h.service.start();
@@ -585,6 +622,22 @@ describe("the record keeps the repository whole or not at all", () => {
     const reread = new SubsessionStore(path, { strictTransitions: true });
     expect(reread.get("s1")!.remote!.repo).toEqual({ ...repo, pushPrefix: "tomo/s1-abcdef", pullRequests: [{ number: 1, url: "u", head: "tomo/s1-abcdef", base: "main" }] });
     expect(reread.get("s2")!.remote!.repo).toBeUndefined();
+  });
+});
+
+describe("pull request lookups", () => {
+  it("read every page", async () => {
+    const urls: string[] = [];
+    const fetchFake = (async (url: string) => {
+      urls.push(url);
+      const page = Number(new URL(url).searchParams.get("page"));
+      const rows = Array.from({ length: page === 1 ? 100 : 3 }, (_, i) => ({ number: page * 1000 + i, html_url: "u", head: { ref: "h" }, base: { ref: "main" } }));
+      return new Response(JSON.stringify(rows), { status: 200 });
+    }) as unknown as typeof fetch;
+    const pulls = await createGitHubApi(TOKEN, fetchFake).pullsFrom("owner/repo", "tomo/s3-ab12cd");
+    expect(pulls).toHaveLength(103);
+    expect(urls).toHaveLength(2);
+    expect(urls[0]).toContain("per_page=100&page=1");
   });
 });
 

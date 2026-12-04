@@ -909,11 +909,13 @@ function parseRepo(value: unknown): { repo?: ManagedRepoState } {
       .map((p) => ({ number: p.number, url: p.url, head: p.head, base: p.base }))
     : [];
   const head = text("defaultHeadAtStart");
+  const prHeads = Array.isArray(v.prHeads) ? v.prHeads.filter((h): h is string => typeof h === "string" && h.length > 0) : [];
   return {
     repo: {
       name, access, checkout, defaultBranch, credential,
       ...(pushPrefix ? { pushPrefix } : {}),
       ...(head ? { defaultHeadAtStart: head } : {}),
+      ...(prHeads.length > 0 ? { prHeads } : {}),
       ...(pulls.length > 0 ? { pullRequests: pulls } : {}),
     },
   };

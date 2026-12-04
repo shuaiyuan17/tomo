@@ -473,6 +473,8 @@ export interface ManagedRepoState {
   pushPrefix?: string;
   /** write: the default branch's head commit at spawn (to tell whether it moved while the task ran). */
   defaultHeadAtStart?: string;
+  /** Head branches open_pr was about to open a pull request from (a lost answer's PR is still found). */
+  prHeads?: string[];
   /** Pull requests open_pr opened (or found open) for the task. */
   pullRequests?: Array<{ number: number; url: string; head: string; base: string }>;
 }

@@ -310,6 +310,9 @@ describe("task_compact", () => {
     const owner = buildTaskOwnerTools({ service: () => h.service, scope: () => "dm:owner" });
     const group = buildTaskOwnerTools({ service: () => h.service, scope: () => "telegram:-100123" });
     expect((await call(group, "task_compact", { id: t.id })).content[0].text).toContain("no task s1 in this conversation");
+    h.registryReadable = false;
+    expect((await call(owner, "task_compact", { id: t.id })).content[0].text).toContain("session registry can't be read");
+    h.registryReadable = true;
     h.inFlight = true;
     const busy = await call(owner, "task_compact", { id: t.id });
     expect(busy.isError).toBe(true);

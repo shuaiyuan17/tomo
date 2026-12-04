@@ -2530,7 +2530,7 @@ export class SubsessionService {
         // A compact asked for that this driver never ran (the task moved on
         // first) is not owed any more: the next idle stretch asks again. Not
         // when a retry is owed (its result could not be written): that runs it.
-        if (!threw && !this.settleTimers.has(id)) this.compactRequested.delete(id);
+        if (!threw && !this.settleTimers.has(id)) this.dropCompactRequest(id);
         // A driver that threw leaves its turn owed. Asked again by the retry
         // timer, never at once: a failure that persists (a table that reads
         // but will not write) would otherwise re-run it in a loop, before
@@ -2640,10 +2640,7 @@ export class SubsessionService {
         const backend = this.backendFor(record);
         if (backend.hasTurnInFlight?.(record) === true || backend.hasBackgroundWork?.(record) === true) {
           log.info({ id }, "Sub-session got busy before its requested compact ran; not compacting it");
-          this.compactRequested.delete(id);
-          // Its reminder was taken back for this compact: it may be told again once idle.
-          const turnAt = record.lastTurnAt;
-          this.safely(() => this.store.update(id, (r) => { if (turnAt !== undefined && r.lastTurnAt === turnAt && r.idleNotifiedFor === turnAt) delete r.idleNotifiedFor; }), "let an idle reminder be given again");
+          this.dropCompactRequest(id);
           continue;
         }
       }
@@ -3719,6 +3716,15 @@ export class SubsessionService {
     this.idleTimer.unref?.();
   }
 
+  /**
+   * A compact asked for that will not run after all. Its reminder was taken
+   * back for it, so the task may be told again in the same stretch once idle.
+   */
+  private dropCompactRequest(id: string): void {
+    if (!this.compactRequested.delete(id)) return;
+    this.safely(() => this.store.update(id, (r) => { if (r.lastTurnAt !== undefined && r.idleNotifiedFor === r.lastTurnAt) delete r.idleNotifiedFor; }), "let an idle reminder be given again");
+  }
+
   /** When the idle reminder's timer fires next (ms epoch), if it is armed. */
   get nextIdleCheckAt(): number | undefined {
     return this.idleTimerAt;
@@ -3821,6 +3827,10 @@ export class SubsessionService {
         : `${id} is ${record.status === "queued" ? "queued" : "running or has a turn about to start"}; it can't be compacted now. Between its turns it is compacted on its own when over subsessions.maxContextTokens; try again once it is idle (waiting or finished, with nothing running).` };
     }
     if (!this.backendFor(record).hasSession(record)) return { ok: false, error: `${id} has no conversation yet; there is nothing to compact.` };
+    // Its turn would be held for the registry (mayRun): not accepted now, rather than dropped later.
+    if (this.backendFor(record).hasLiveSession?.(record) !== true && !this.deps.registryReadable()) {
+      return { ok: false, error: "the session registry can't be read right now, so its conversation can't be loaded; try again later." };
+    }
     const before = record.lastContextTokens;
     const said = reason?.trim() ? oneLine(reason, PROGRESS_TEXT_MAX) : undefined;
     this.compactRequested.set(id, { ...(before !== undefined ? { before } : {}), ...(said ? { reason: said } : {}) });

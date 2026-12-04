@@ -340,7 +340,7 @@ Each repository has its own token, stored with `request_credential` under its cr
 - its token is in the keychain and can see the repository;
 - the branch exists;
 - the token's push right matches `access`. A `"read"` repository with a token that can push is refused, and so is a `"write"` one whose token can't. Tomo finds this out without writing anything.
-- for `"write"`, the default branch is protected (see below).
+- for `"write"`, the default branch is guarded by a ruleset (see below).
 
 The token never reaches the sandbox, the brief, the prompt, a tool result, a log line or Tomo's environment. Tomo hands it only to the session's [`github_repository`](https://platform.claude.com/docs/en/managed-agents/github) resource, where Anthropic's git proxy uses it to clone and push, and to its own GitHub client for `open_pr`.
 
@@ -353,7 +353,9 @@ The token never reaches the sandbox, the brief, the prompt, a tool result, a log
 
 A repeated call returns the pull request that is already open. When the task finishes, Tomo adds to its report the branches it pushed, its pull request links, and whether the default branch moved while it ran.
 
-**The default-branch rule.** A token that can push can push to any branch, including the default one. The push comes from the cloud sandbox, so Tomo can't block it. That is why a `"write"` repository's default branch must have a protection rule (a ruleset or classic branch protection) that requires a pull request: Settings → Rules → Rulesets → New branch ruleset, target the default branch, turn on "Require a pull request before merging". Rulesets on private repositories need a paid GitHub plan. Without one, set `"allowUnprotected": true` for the repository to accept the risk; the warning in the report is then the only check.
+**What a write task can push.** A token that can push can push to any branch. The push comes from the cloud sandbox, through Anthropic's git proxy, so Tomo can't block it. The task is told to push only under its own prefix, but nothing enforces that for branches other than the default one: **a write task can push to every other branch of the repository.**
+
+**The default-branch rule.** The default branch is guarded by GitHub, not by Tomo. A `"write"` repository's default branch must be under a ruleset with "Require a pull request before merging" (or "Restrict updates"), and the token's user must not be able to bypass it. To set this up: Settings → Rules → Rulesets → New branch ruleset, target the default branch, turn the rule on, and leave yourself off the bypass list. Tomo reads the ruleset's `current_user_can_bypass` and accepts `never` or `pull_requests_only`. Classic branch protection doesn't count, because admins bypass it by default and the token is yours. Rulesets on private repositories need a paid GitHub plan. Without one, set `"allowUnprotected": true` for the repository to accept the risk. The report's check of whether the default branch moved is then the only safeguard.
 
 ## Context management (LCM)
 

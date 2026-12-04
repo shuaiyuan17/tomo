@@ -20,9 +20,12 @@
  *   pushed under its own prefix, never into that branch, and never merged.
  * - A token that can push can push to any branch, from the sandbox, and
  *   Tomo can't see that traffic. So a `write` repository's default branch
- *   must have a protection rule (checked at spawn) unless the owner turns
- *   that check off for it (`allowUnprotected`). Whether the default branch
- *   moved while the task ran is checked again when it finishes.
+ *   must be under a ruleset that requires a pull request (or blocks
+ *   updates) and that this token's user can't bypass for a push, checked at
+ *   spawn, unless the owner turns that check off for it
+ *   (`allowUnprotected`). Classic branch protection doesn't count: admins
+ *   bypass it by default. Other branches stay pushable. Whether the default
+ *   branch moved while the task ran is checked again when it finishes.
  */
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
@@ -59,8 +62,10 @@ export interface GitHubApi {
   getRepo(repo: string): Promise<{ fullName: string; defaultBranch: string; archived: boolean }>;
   /** undefined: no such branch. */
   getBranch(repo: string, branch: string): Promise<{ sha: string; protected: boolean } | undefined>;
-  /** The rule types that apply to a branch (rulesets); empty when none, or when they can't be read. */
-  branchRules(repo: string, branch: string): Promise<string[]>;
+  /** The ruleset rules that apply to a branch; empty when none, or when they can't be read. */
+  branchRules(repo: string, branch: string): Promise<Array<{ type: string; rulesetId?: number }>>;
+  /** Whether the token's user may bypass a ruleset: "always", "pull_requests_only", "never"; undefined when unknown. */
+  rulesetBypass(repo: string, rulesetId: number): Promise<string | undefined>;
   /**
    * Whether the token may write the repository's contents, found without
    * writing anything: creating a ref at an object that doesn't exist is
@@ -137,7 +142,15 @@ export function createGitHubApi(token: string, fetchImpl: typeof fetch = fetch):
     async branchRules(repo, branch) {
       const { status, data } = await call("GET", `/repos/${repo}/rules/branches/${branchPath(branch)}`);
       if (status !== 200 || !Array.isArray(data)) return [];
-      return data.map((r) => (r && typeof r === "object" && typeof (r as { type?: unknown }).type === "string" ? (r as { type: string }).type : "")).filter(Boolean);
+      return data
+        .filter((r): r is { type: string; ruleset_id?: unknown } => !!r && typeof r === "object" && typeof (r as { type?: unknown }).type === "string")
+        .map((r) => ({ type: r.type, ...(Number.isInteger(r.ruleset_id) ? { rulesetId: r.ruleset_id as number } : {}) }));
+    },
+    async rulesetBypass(repo, rulesetId) {
+      const { status, data } = await call("GET", `/repos/${repo}/rulesets/${rulesetId}`);
+      if (status !== 200 || !data || typeof data !== "object") return undefined;
+      const v = (data as { current_user_can_bypass?: unknown }).current_user_can_bypass;
+      return typeof v === "string" ? v : undefined;
     },
     async canPush(repo) {
       const { status, data } = await call("POST", `/repos/${repo}/git/refs`, { ref: "refs/heads/tomo-permission-probe", sha: "0".repeat(40) });
@@ -248,11 +261,8 @@ export async function checkRepo(deps: RepoDeps, repo: string, branch?: string): 
     if (entry.access === "write") {
       const head = await t.gh.getBranch(key, info.defaultBranch);
       defaultHeadAtStart = head?.sha || undefined;
-      if (!entry.allowUnprotected) {
-        const rules = head?.protected ? [] : await t.gh.branchRules(key, info.defaultBranch);
-        if (!head?.protected && !rules.some((r) => r === "pull_request" || r === "update")) {
-          return { ok: false, error: `the default branch ${info.defaultBranch} of ${info.fullName} has no protection rule. A token that can push branches can push to it too, from the cloud sandbox, where Tomo can't stop it. Add a ruleset that requires a pull request for ${info.defaultBranch} (repository Settings → Rules → Rulesets), or, if the owner accepts that risk, set "allowUnprotected": true for it in managedAgents.repos` };
-        }
+      if (!entry.allowUnprotected && !(await guardsDefaultBranch(t.gh, key, info.defaultBranch))) {
+        return { ok: false, error: `the default branch ${info.defaultBranch} of ${info.fullName} has no ruleset that stops this token from pushing to it. The token can push any branch from the cloud sandbox, where Tomo can't stop it, so ${info.defaultBranch} needs a ruleset that requires a pull request (repository Settings → Rules → Rulesets → New branch ruleset, target the default branch, "Require a pull request before merging"), with the owner not on its bypass list (classic branch protection doesn't count: admins bypass it). Or, if the owner accepts the risk, set "allowUnprotected": true for it in managedAgents.repos` };
       }
     }
     return {
@@ -265,6 +275,20 @@ export async function checkRepo(deps: RepoDeps, repo: string, branch?: string): 
   } catch (err) {
     return { ok: false, error: `Tomo couldn't check ${key} on GitHub: ${err instanceof Error ? scrubKnownSecrets(err.message) : "unknown error"}. Try again in a minute` };
   }
+}
+
+/**
+ * Whether a ruleset keeps this token from pushing to the branch: a
+ * `pull_request` or `update` rule whose ruleset the token's user can't
+ * bypass for a push ("never", or "pull_requests_only": only by merging).
+ */
+async function guardsDefaultBranch(gh: GitHubApi, repo: string, branch: string): Promise<boolean> {
+  const rules = (await gh.branchRules(repo, branch)).filter((r) => (r.type === "pull_request" || r.type === "update") && r.rulesetId !== undefined);
+  for (const id of new Set(rules.map((r) => r.rulesetId!))) {
+    const bypass = await gh.rulesetBypass(repo, id);
+    if (bypass === "never" || bypass === "pull_requests_only") return true;
+  }
+  return false;
 }
 
 /**

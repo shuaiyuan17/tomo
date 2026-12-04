@@ -36,7 +36,8 @@ class FakeGitHub implements GitHubApi {
   visible = true;
   archived = false;
   push: boolean | undefined = true;
-  rules: string[] = [];
+  rules: Array<{ type: string; rulesetId?: number }> = [{ type: "pull_request", rulesetId: 1 }];
+  bypass: Record<number, string> = { 1: "never" };
   branches = new Map<string, { sha: string; protected: boolean }>([["main", { sha: SHA_A, protected: true }], ["dev", { sha: SHA_A, protected: false }]]);
   pulls: GitHubPull[] = [];
   failCreate?: GitHubError;
@@ -47,6 +48,7 @@ class FakeGitHub implements GitHubApi {
   }
   async getBranch(_repo: string, branch: string) { this.calls.push(`getBranch ${branch}`); return this.branches.get(branch); }
   async branchRules() { this.calls.push("branchRules"); return this.rules; }
+  async rulesetBypass(_repo: string, id: number) { this.calls.push(`rulesetBypass ${id}`); return this.bypass[id]; }
   async canPush() { this.calls.push("canPush"); return this.push; }
   async branchesUnder(_repo: string, prefix: string) {
     this.calls.push(`branchesUnder ${prefix}`);
@@ -166,22 +168,37 @@ describe("checkRepo (task_spawn repo)", () => {
     expect(await checkRepo(repoDeps(gh, { "owner/repo": { access: "write" } }), "owner/repo")).toMatchObject({ ok: false, error: expect.stringContaining("couldn't tell") });
   });
 
-  it("a write repository's default branch must be protected (classic or a ruleset), unless the owner turned that check off", async () => {
+  it("a write repository's default branch needs a pull-request ruleset the token's user can't bypass, unless the owner turned that check off", async () => {
     const gh = new FakeGitHub();
-    gh.branches.set("main", { sha: SHA_A, protected: false });
     const write = repoDeps(gh, { "owner/repo": { access: "write" } });
-    expect(await checkRepo(write, "owner/repo")).toMatchObject({ ok: false, error: expect.stringContaining("no protection rule") });
-    gh.rules = ["non_fast_forward"];
+    // Classic protection alone: admins bypass it by default, and the token is the owner's.
+    gh.rules = [];
+    gh.branches.set("main", { sha: SHA_A, protected: true });
+    expect(await checkRepo(write, "owner/repo")).toMatchObject({ ok: false, error: expect.stringContaining("has no ruleset that stops this token") });
+    gh.rules = [{ type: "non_fast_forward", rulesetId: 1 }];
+    gh.bypass = { 1: "never" };
     expect(await checkRepo(write, "owner/repo")).toMatchObject({ ok: false });
-    gh.rules = ["pull_request"];
-    expect(await checkRepo(write, "owner/repo", "dev")).toEqual({
-      ok: true,
-      repo: { name: "Owner/Repo", access: "write", checkout: "dev", defaultBranch: "main", credential: "github-owner-repo", defaultHeadAtStart: SHA_A },
-    });
+    // A pull-request rule the owner may bypass, or whose bypass can't be read, doesn't count.
+    gh.rules = [{ type: "pull_request", rulesetId: 2 }];
+    gh.bypass = { 2: "always" };
+    expect(await checkRepo(write, "owner/repo")).toMatchObject({ ok: false });
+    gh.bypass = {};
+    expect(await checkRepo(write, "owner/repo")).toMatchObject({ ok: false });
+    gh.rules = [{ type: "pull_request" }];
+    expect(await checkRepo(write, "owner/repo")).toMatchObject({ ok: false });
+    gh.rules = [{ type: "pull_request", rulesetId: 2 }];
+    for (const ok of ["never", "pull_requests_only"]) {
+      gh.bypass = { 2: ok };
+      expect(await checkRepo(write, "owner/repo", "dev")).toEqual({
+        ok: true,
+        repo: { name: "Owner/Repo", access: "write", checkout: "dev", defaultBranch: "main", credential: "github-owner-repo", defaultHeadAtStart: SHA_A },
+      });
+    }
+    gh.rules = [{ type: "update", rulesetId: 3 }];
+    gh.bypass = { 3: "never" };
+    expect(await checkRepo(write, "owner/repo")).toMatchObject({ ok: true });
     gh.rules = [];
     expect(await checkRepo(repoDeps(gh, { "owner/repo": { access: "write", allowUnprotected: true } }), "owner/repo")).toMatchObject({ ok: true });
-    gh.branches.set("main", { sha: SHA_A, protected: true });
-    expect(await checkRepo(write, "owner/repo")).toMatchObject({ ok: true });
   });
 });
 

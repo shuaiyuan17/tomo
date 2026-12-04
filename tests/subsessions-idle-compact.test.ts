@@ -380,8 +380,14 @@ describe("task_compact", () => {
     let held = false;
     const h = harness(bigTurn(300_000), {}, { deps: { freshenQuota: () => (held ? new Promise<void>((r) => { releaseQuota = r; }) : Promise.resolve()) } });
     const t = await finishedTask(h);
+    // Over maxContextTokens too: its own compactPending does not let the asked-for compact past the check.
+    h.store.update(t.id, (r) => { r.compactPending = true; });
+    h.clock = T0 + 55 * MIN;
+    h.service.checkIdleTasks();
+    expect(idleNotes(h)).toHaveLength(1);
     held = true;
     expect(h.service.compactNow("dm:owner", t.id)).toMatchObject({ ok: true });
+    expect(idleNotes(h)).toHaveLength(0);
     await flush();
     h.background.add(t.sessionKey);
     held = false;
@@ -389,6 +395,11 @@ describe("task_compact", () => {
     await flush();
     expect(h.turns.some((x) => x.bare)).toBe(false);
     expect(h.store.get(t.id)?.compactions).toBeUndefined();
+    // Its reminder was taken back for the compact that did not run: once idle again, it is told again.
+    h.background.clear();
+    h.clock = T0 + 56 * MIN;
+    h.service.checkIdleTasks();
+    expect(idleNotes(h)).toHaveLength(1);
     // Not stuck: once idle again it can be asked again.
     h.background.clear();
     expect(h.service.compactNow("dm:owner", t.id)).toMatchObject({ ok: true });

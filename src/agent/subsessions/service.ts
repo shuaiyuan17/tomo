@@ -2635,11 +2635,15 @@ export class SubsessionService {
       this.spoke.delete(id);
       // A compact asked for while it was idle: not if it got busy since (its
       // own background work, a turn from elsewhere) while this driver waited.
-      if (turn.kind === "compact" && this.compactRequested.has(id) && !record.compactPending) {
+      // A compactPending of its own then waits for a turn the task has anyway.
+      if (turn.kind === "compact" && this.compactRequested.has(id)) {
         const backend = this.backendFor(record);
         if (backend.hasTurnInFlight?.(record) === true || backend.hasBackgroundWork?.(record) === true) {
           log.info({ id }, "Sub-session got busy before its requested compact ran; not compacting it");
           this.compactRequested.delete(id);
+          // Its reminder was taken back for this compact: it may be told again once idle.
+          const turnAt = record.lastTurnAt;
+          this.safely(() => this.store.update(id, (r) => { if (turnAt !== undefined && r.lastTurnAt === turnAt && r.idleNotifiedFor === turnAt) delete r.idleNotifiedFor; }), "let an idle reminder be given again");
           continue;
         }
       }

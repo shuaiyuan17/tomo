@@ -908,14 +908,15 @@ function parseRepo(value: unknown): { repo?: ManagedRepoState } {
       && typeof (p as { head?: unknown }).head === "string" && typeof (p as { base?: unknown }).base === "string")
       .map((p) => ({ number: p.number, url: p.url, head: p.head, base: p.base }))
     : [];
-  const pushedSha = text("pushedSha"), pushingSha = text("pushingSha");
+  const pushedSha = text("pushedSha");
+  const pushingShas = Array.isArray(v.pushingShas) ? v.pushingShas.filter((s): s is string => typeof s === "string" && s.length > 0).slice(-10) : [];
   const pushes = typeof v.pushes === "number" && Number.isInteger(v.pushes) && v.pushes > 0 ? v.pushes : undefined;
   return {
     repo: {
       name, access, checkout, baseSha, defaultBranch, readCredential,
       ...(access === "write" ? { writeCredential, pushBranch } : {}),
       ...(pushedSha ? { pushedSha } : {}),
-      ...(pushingSha ? { pushingSha } : {}),
+      ...(pushingShas.length > 0 ? { pushingShas } : {}),
       ...(pushes ? { pushes } : {}),
       ...(pulls.length > 0 ? { pullRequests: pulls } : {}),
     },

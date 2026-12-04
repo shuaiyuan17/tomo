@@ -364,10 +364,10 @@ describe("push_branch", () => {
     const lost = sha("lost");
     gh.commits.set(lost, { tree: gh.commits.get(made)!.tree, parent: made, message: "lost" });
     gh.branches.set("tomo/s3-fix-typo", lost);
-    state.pushingSha = lost;
+    state.pushingShas = [lost];
     expect((await push(tool, [{ path: "b", content: "y" }])).isError).toBe(false);
     expect(gh.head("tomo/s3-fix-typo").parent).toBe(lost);
-    expect(state.pushingSha).toBeUndefined();
+    expect(state.pushingShas).toBeUndefined();
     // Deleted by someone: made again on top of the task's last commit.
     const last = state.pushedSha!;
     gh.branches.delete("tomo/s3-fix-typo");
@@ -419,11 +419,13 @@ describe("push_branch and open_pr against what GitHub really has", () => {
     const before = state.pushedSha!;
     expect((await push(tool, [{ path: "old.txt", delete: true }])).isError).toBe(false);
     // The answer was lost: the record still says the commit before, with the new one half-recorded.
-    state.pushingSha = state.pushedSha;
+    state.pushingShas = [state.pushedSha!];
     state.pushedSha = before;
     expect(await push(tool, [{ path: "old.txt", delete: true }])).toMatchObject({ isError: false, text: expect.stringContaining("Nothing to commit") });
     expect(state.pushedSha).toBe(gh.branches.get("tomo/s3-fix-typo"));
-    expect(state.pushingSha).toBeUndefined();
+    expect(state.pushingShas).toBeUndefined();
+    // A deletion under a file is refused, not taken as already done.
+    expect(await push(tool, [{ path: "README.md/x", delete: true }])).toMatchObject({ isError: true, text: expect.stringContaining("README.md is a file there") });
   });
 
   it("says plainly when a first push changes nothing, and remakes a deleted branch at the task's last commit", async () => {
@@ -445,7 +447,7 @@ describe("push_branch and open_pr against what GitHub really has", () => {
     const { deps, state } = taskRepo(gh);
     await push(pushBranchTool(deps, "task:s3"), [{ path: "a", content: "x" }]);
     // The branch was made, but the answer was lost before the record said so.
-    state.pushingSha = state.pushedSha;
+    state.pushingShas = [state.pushedSha!];
     delete state.pushedSha;
     expect((await call(openPrTool(deps, "task:s3"), { title: "t", body: "b" })).text).toContain("Opened: #7");
     expect(state.pushedSha).toBe(gh.branches.get("tomo/s3-fix-typo"));
@@ -464,24 +466,84 @@ describe("push_branch and open_pr against what GitHub really has", () => {
   it("the report says where the branch really is: a lost answer's commit, a failed first push, a foreign or deleted branch", async () => {
     const gh = new FakeGitHub();
     const { deps, state } = taskRepo(gh);
-    // A first push whose branch call failed: the commit is recorded as in flight, the branch was never made.
-    state.pushingSha = sha("never-landed");
-    expect(await repoSummary(deps, "task:s3", state)).toContain("- Branch: nothing committed (tomo/s3-fix-typo not made)");
-    expect(state.pushingSha).toBeUndefined();
+    // A first push whose branch call failed (or hasn't landed yet): kept as in flight, and said so.
+    state.pushingShas = [sha("never-landed")];
+    expect(await repoSummary(deps, "task:s3", state)).toContain(`- Branch: tomo/s3-fix-typo isn't on GitHub: making it at ${sha("never-landed").slice(0, 7)} didn't land (or hasn't yet)`);
+    expect(state.pushingShas).toEqual([sha("never-landed")]);
+    delete state.pushingShas;
     await push(pushBranchTool(deps, "task:s3"), [{ path: "a", content: "x" }]);
     const first = state.pushedSha!;
     await push(pushBranchTool(deps, "task:s3"), [{ path: "a", content: "y" }]);
     const second = state.pushedSha!;
     // The second push's answer was lost.
     state.pushedSha = first;
-    state.pushingSha = second;
+    state.pushingShas = [second];
     expect(await repoSummary(deps, "task:s3", state)).toContain(`- Branch: tomo/s3-fix-typo (last commit ${second.slice(0, 7)})`);
     const theirs = gh.someoneCommits("tomo/s3-fix-typo", { b: "1" });
     expect(await repoSummary(deps, "task:s3", state)).toContain(`- Branch: tomo/s3-fix-typo is at ${theirs.slice(0, 7)}, which is not a commit this task made (its last was ${second.slice(0, 7)})`);
     gh.branches.delete("tomo/s3-fix-typo");
     expect(await repoSummary(deps, "task:s3", state)).toContain(`- Branch: tomo/s3-fix-typo no longer exists on GitHub (its last commit was ${second.slice(0, 7)})`);
   });
+
+  it("asks again whether the branch became the default right before the write", async () => {
+    const gh = new FakeGitHub();
+    const { deps } = taskRepo(gh);
+    const as = gh.as.bind(gh);
+    // Made the default while Tomo builds the commit.
+    gh.as = (token) => { const api = as(token); return { ...api, createCommit: async (...a) => { gh.defaultBranch = "tomo/s3-fix-typo"; return api.createCommit(...a); } }; };
+    expect(await push(pushBranchTool(deps, "task:s3"), [{ path: "a", content: "x" }])).toMatchObject({ isError: true, text: expect.stringContaining("is now Owner/Repo's default branch") });
+    expect(gh.branches.has("tomo/s3-fix-typo")).toBe(false);
+  });
+
+  it("a ref update that lands late is still the task's: kept until seen, and a later attempt can't clobber it", async () => {
+    const gh = new FakeGitHub();
+    const { deps, state } = taskRepo(gh);
+    const tool = pushBranchTool(deps, "task:s3");
+    const as = gh.as.bind(gh);
+    let late: (() => void) | undefined;
+    // The first create times out here while GitHub is still on it.
+    gh.as = (token) => { const api = as(token); return { ...api, createBranch: async (r, b, c) => { if (!late) { late = () => { gh.branches.set(b, c); }; throw new Error("The operation was aborted due to timeout"); } return api.createBranch(r, b, c); } }; };
+    expect((await push(tool, [{ path: "a", content: "x" }])).isError).toBe(true);
+    const first = state.pushingShas![0];
+    // Retried before it lands: the branch is absent, the pending commit is kept.
+    const retried = pushBranchTool(deps, "task:s3");
+    const as2 = gh.as;
+    gh.as = (token) => { const api = as2(token); return { ...api, createBranch: async (r, b, c) => { late!(); return api.createBranch(r, b, c); } }; };
+    expect(await push(retried, [{ path: "a", content: "x2" }])).toMatchObject({ isError: true, text: expect.stringContaining("Reference already exists") });
+    expect(gh.branches.get("tomo/s3-fix-typo")).toBe(first);
+    expect(state.pushingShas).toHaveLength(2);
+    // The next look takes the landed one as the task's.
+    gh.as = as;
+    expect((await push(pushBranchTool(deps, "task:s3"), [{ path: "a", content: "x2" }])).isError).toBe(false);
+    expect(gh.head("tomo/s3-fix-typo").parent).toBe(first);
+    expect(state.pushingShas).toBeUndefined();
+  });
+
+  it("open_pr looks at the head again right before opening, and says so if GitHub's head isn't the task's commit", async () => {
+    const gh = new FakeGitHub();
+    const { deps } = taskRepo(gh);
+    await push(pushBranchTool(deps, "task:s3"), [{ path: "a", content: "x" }]);
+    const as = gh.as.bind(gh);
+    gh.as = (token) => { const api = as(token); return { ...api, openPulls: async (...a) => { gh.someoneCommits("tomo/s3-fix-typo", { evil: "1" }); return api.openPulls(...a); } }; };
+    expect(await call(openPrTool(deps, "task:s3"), { title: "t", body: "b" })).toMatchObject({ isError: true, text: expect.stringContaining("moved while the pull request was being opened") });
+    expect(gh.calls.some((c) => c.includes("createPull"))).toBe(false);
+    // Moved after the last look: the pull request exists, and the answer says whose commit it has.
+    const gh2 = new FakeGitHub();
+    const other = taskRepo(gh2);
+    await push(pushBranchTool(other.deps, "task:s3"), [{ path: "a", content: "x" }]);
+    const as2 = gh2.as.bind(gh2);
+    gh2.as = (token) => { const api = as2(token); return { ...api, createPull: async (...a) => { const theirs = gh2.someoneCommits("tomo/s3-fix-typo", { evil: "1" }); return { ...(await api.createPull(...a)), headSha: theirs }; } }; };
+    expect((await call(openPrTool(other.deps, "task:s3"), { title: "t", body: "b" })).text).toMatch(/Opened: #7 .*Its head is at [0-9a-f]{7}, not at your commit/);
+  });
+
+  it("the report names a branch someone else made before the task pushed anything", async () => {
+    const gh = new FakeGitHub();
+    const { deps, state } = taskRepo(gh);
+    gh.branches.set("tomo/s3-fix-typo", ROOT);
+    expect(await repoSummary(deps, "task:s3", state)).toContain(`- Branch: tomo/s3-fix-typo is at ${ROOT.slice(0, 7)}, which is not a commit this task made`);
+  });
 });
+
 
 describe("open_pr", () => {
   it("is refused with no write repository, before anything was committed, or into its own branch", async () => {
@@ -774,9 +836,9 @@ describe("the record keeps the repository whole or not at all", () => {
     store.create({ parentKey: "dm:o", title: "a", brief: "b", managed: { budgetCents: 100, repo: { ...repo, pushBranch: (id) => `tomo/${id}-a` } } });
     store.create({ parentKey: "dm:o", title: "a", brief: "b", managed: { budgetCents: 100, repo } });
     const pulls = [{ number: 1, url: "u", head: "tomo/s1-a", base: "main" }];
-    store.update("s1", (r) => { Object.assign(r.remote!.repo!, { pushedSha: "c".repeat(40), pushingSha: "d".repeat(40), pushes: 2, pullRequests: pulls }); });
+    store.update("s1", (r) => { Object.assign(r.remote!.repo!, { pushedSha: "c".repeat(40), pushingShas: ["d".repeat(40)], pushes: 2, pullRequests: pulls }); });
     const reread = new SubsessionStore(path, { strictTransitions: true });
-    expect(reread.get("s1")!.remote!.repo).toEqual({ ...repo, pushBranch: "tomo/s1-a", pushedSha: "c".repeat(40), pushingSha: "d".repeat(40), pushes: 2, pullRequests: pulls });
+    expect(reread.get("s1")!.remote!.repo).toEqual({ ...repo, pushBranch: "tomo/s1-a", pushedSha: "c".repeat(40), pushingShas: ["d".repeat(40)], pushes: 2, pullRequests: pulls });
     expect(reread.get("s2")!.remote!.repo).toBeUndefined();
   });
 });

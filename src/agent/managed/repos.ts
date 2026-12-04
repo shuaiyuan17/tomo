@@ -43,7 +43,7 @@ export class GitHubError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
-export interface GitHubPull { number: number; url: string; head: string; base: string }
+export interface GitHubPull { number: number; url: string; head: string; base: string; headSha?: string }
 
 /** One entry of a tree, one level deep. */
 export interface GitHubTreeEntry { name: string; mode: string; type: string; sha: string }
@@ -124,6 +124,7 @@ export function createGitHubApi(token: string, fetchImpl: typeof fetch = fetch):
     url: String(p.html_url),
     head: String((p.head as { ref?: unknown } | undefined)?.ref ?? ""),
     base: String((p.base as { ref?: unknown } | undefined)?.ref ?? ""),
+    ...(typeof (p.head as { sha?: unknown } | undefined)?.sha === "string" ? { headSha: (p.head as { sha: string }).sha } : {}),
   });
   /** Every page (100 a page, at most 10 pages) of a head branch's pull requests. */
   const pulls = async (repo: string, head: string, state: "open" | "all"): Promise<GitHubPull[]> => {
@@ -359,29 +360,36 @@ export function validRepoPath(path: string): boolean {
 
 /**
  * Where the task's branch really is, against what the record says: `ours`
- * at the task's last commit (or at the one a restart left half-recorded,
- * which is then recorded), `absent`, or `foreign` (someone else's commit;
- * Tomo neither moves it nor opens a pull request from it).
+ * at the task's last commit, or at a commit whose ref update Tomo started
+ * but never saw land (a timeout, a restart; it is then recorded as the
+ * last); `absent`; or `foreign` (someone else's commit: Tomo neither moves
+ * it nor opens a pull request from it).
+ *
+ * Such pending commits are kept until one of them, or a later commit, is
+ * seen on the branch: an update GitHub is still working on may land after
+ * this look. One that lands later can't clobber anything: creating a
+ * branch that exists, and moving it other than forward, both fail.
  */
 type BranchState = { kind: "ours"; sha: string } | { kind: "absent" } | { kind: "foreign"; sha: string };
 
+const MAX_PENDING = 10;
+
 async function branchState(deps: TaskRepoDeps, key: string, repo: ManagedRepoState, gh: GitHubApi): Promise<BranchState> {
-  const branch = repo.pushBranch!;
-  const current = await gh.getBranch(repo.name, branch);
-  if (!current) {
-    // Nothing moved it there (the ref call failed), or it was deleted since.
-    if (repo.pushingSha) deps.updateRepo(key, (r) => { delete r.pushingSha; });
-    return { kind: "absent" };
-  }
-  if (current.sha === repo.pushedSha) {
-    if (repo.pushingSha) deps.updateRepo(key, (r) => { delete r.pushingSha; });
-    return { kind: "ours", sha: current.sha };
-  }
-  if (repo.pushingSha && current.sha === repo.pushingSha) {
-    deps.updateRepo(key, (r) => { r.pushedSha = current.sha; delete r.pushingSha; r.pushes = (r.pushes ?? 0) + 1; });
+  const current = await gh.getBranch(repo.name, repo.pushBranch!);
+  if (!current) return { kind: "absent" };
+  if (current.sha === repo.pushedSha) return { kind: "ours", sha: current.sha };
+  if (repo.pushingShas?.includes(current.sha)) {
+    deps.updateRepo(key, (r) => { r.pushedSha = current.sha; delete r.pushingShas; r.pushes = (r.pushes ?? 0) + 1; });
     return { kind: "ours", sha: current.sha };
   }
   return { kind: "foreign", sha: current.sha };
+}
+
+/** Refuse when the task's branch has been made the repository's default since. */
+async function notDefault(gh: GitHubApi, repo: ManagedRepoState): Promise<string | undefined> {
+  return (await gh.getRepo(repo.name)).defaultBranch === repo.pushBranch
+    ? `${repo.pushBranch} is now ${repo.name}'s default branch. Tomo won't write to it; say so in your report.`
+    : undefined;
 }
 
 /** What a path is in a tree: nothing, an entry, or under something that is not a directory. */
@@ -472,7 +480,8 @@ export function pushBranchTool(deps: TaskRepoDeps, key: string): TaskToolDefinit
         if (!t) return fail("the repository's read-and-write token is no longer in the keychain. Say so in your report.");
         const branch = repo.pushBranch;
         // The task's branch may have been made the default since: then it is not the task's to write.
-        if ((await t.gh.getRepo(repo.name)).defaultBranch === branch) return fail(`${branch} is now ${repo.name}'s default branch. Tomo won't write to it; say so in your report.`);
+        const isDefault = await notDefault(t.gh, repo);
+        if (isDefault) return fail(isDefault);
         const state = await branchState(deps, key, repo, t.gh);
         if (state.kind === "foreign") return fail(`${branch} is at ${state.sha.slice(0, 7)}, not at a commit this task made. Tomo won't overwrite it; say so in your report.`);
         const parent = state.kind === "ours" ? state.sha : (repo.pushedSha ?? repo.baseSha);
@@ -483,12 +492,12 @@ export function pushBranchTool(deps: TaskRepoDeps, key: string): TaskToolDefinit
           const e = entries.get(f.path)!;
           if (e.kind === "entry" && e.type !== "blob") return fail(`${f.path} is a ${e.type === "tree" ? "directory" : "submodule"} there; push_branch only writes files.`);
           if (e.kind === "entry" && e.mode === "120000") return fail(`${f.path} is a symbolic link there; push_branch doesn't change those.`);
+          if (e.kind === "blocked") return fail(`${f.path}: ${e.at} is a file there, not a directory.`);
           if ("delete" in f) {
             // Already gone (a retried call, say): nothing to delete.
             if (e.kind === "entry") changes.push(f);
             continue;
           }
-          if (e.kind === "blocked") return fail(`${f.path}: ${e.at} is a file there, not a directory.`);
           const executable = f.executable ?? (e.kind === "entry" && e.mode === "100755");
           changes.push({ path: f.path, mode: executable ? "100755" : "100644", blob: await t.gh.createBlob(repo.name, f.base64) });
         }
@@ -497,17 +506,22 @@ export function pushBranchTool(deps: TaskRepoDeps, key: string): TaskToolDefinit
           if (state.kind === "ours") return ok(`Nothing to commit: ${branch} already has these contents (at ${parent.slice(0, 7)}).`);
           if (parent !== repo.baseSha) {
             // The task's branch was deleted; its last commit already has these contents.
+            const again = await notDefault(t.gh, repo);
+            if (again) return fail(again);
             await t.gh.createBranch(repo.name, branch, parent);
             return ok(`Nothing to commit: your last commit ${parent.slice(0, 7)} already has these contents. ${branch} had been deleted, so Tomo made it again there.`);
           }
           return ok(`Nothing to commit: the commit you started from (${parent.slice(0, 7)}) already has these contents, so ${branch} wasn't made.`);
         }
         const commit = await t.gh.createCommit(repo.name, args.message, tree, parent);
-        // Written before the branch moves: a restart in between finds the branch at it, and takes it as its own.
-        deps.updateRepo(key, (r) => { r.pushingSha = commit; });
+        // Written before the branch moves: if the answer is lost (a timeout, a restart), the branch found at it is the task's.
+        deps.updateRepo(key, (r) => { r.pushingShas = [...(r.pushingShas ?? []), commit].slice(-MAX_PENDING); });
+        // Asked again as close to the write as it can be: GitHub can't make the two one step.
+        const nowDefault = await notDefault(t.gh, repo);
+        if (nowDefault) return fail(nowDefault);
         if (state.kind === "ours") await t.gh.moveBranch(repo.name, branch, commit);
         else await t.gh.createBranch(repo.name, branch, commit);
-        deps.updateRepo(key, (r) => { r.pushedSha = commit; delete r.pushingSha; r.pushes = (r.pushes ?? 0) + 1; });
+        deps.updateRepo(key, (r) => { r.pushedSha = commit; delete r.pushingShas; r.pushes = (r.pushes ?? 0) + 1; });
         log.info({ key, repo: repo.name, branch, commit, files: changes.length }, "Cloud task: committed to its branch");
         return ok(`Committed ${commit.slice(0, 7)} to ${branch} (${changes.length} file${changes.length === 1 ? "" : "s"} changed). Open the pull request with open_pr when it's ready.`);
       } catch (err) {
@@ -535,22 +549,27 @@ export function openPrTool(deps: TaskRepoDeps, key: string): TaskToolDefinition 
       const head = repo.pushBranch;
       const base = (args.base ?? repo.checkout).trim();
       if (!validBranchName(base) || base === head) return fail(`base must be another branch of ${repo.name}, such as ${repo.checkout}.`);
-      if (!repo.pushedSha && !repo.pushingSha) return fail("nothing has been committed to your branch yet: use push_branch first.");
+      if (!repo.pushedSha && !repo.pushingShas?.length) return fail("nothing has been committed to your branch yet: use push_branch first.");
       try {
         const t = await tokenFor(deps, repo.writeCredential);
         if (!t) return fail("the repository's read-and-write token is no longer in the keychain. Say so in your report.");
         // The head must hold the task's own commit, not whatever someone put there since.
         const state = await branchState(deps, key, repo, t.gh);
         if (state.kind === "foreign") return fail(`${head} is at ${state.sha.slice(0, 7)}, not at a commit this task made. Tomo won't open a pull request from it; say so in your report.`);
-        if (state.kind === "absent") return fail(deps.repoOf(key)?.pushedSha ? `${head} no longer exists on ${repo.name}. Use push_branch to make it again.` : "nothing has been committed to your branch yet: use push_branch first.");
+        if (state.kind === "absent") return fail(repo.pushedSha ? `${head} no longer exists on ${repo.name}. Use push_branch to make it again.` : `${head} isn't on ${repo.name}: your last push_branch didn't land. Use push_branch again.`);
         if (!(await t.gh.getBranch(repo.name, base))) return fail(`${repo.name} has no branch ${base}.`);
         // Asked again (a lost answer, a restart): the one already open is the answer.
         const existing = (await t.gh.openPulls(repo.name, head)).find((p) => p.base === base);
         if (!existing && (repo.pullRequests?.length ?? 0) >= MAX_PULLS) return fail(`this task has opened ${MAX_PULLS} pull requests already.`);
+        // Looked at again right before the pull request is made (GitHub takes a branch name, not a commit, as its head).
+        if (!existing && (await t.gh.getBranch(repo.name, head))?.sha !== state.sha) return fail(`${head} moved while the pull request was being opened. Tomo won't open one from someone else's commit; say so in your report.`);
         const pr = existing ?? await t.gh.createPull(repo.name, { title: args.title, body: args.body, head, base, ...(args.draft ? { draft: true } : {}) });
-        deps.updateRepo(key, (r) => { const list = (r.pullRequests ??= []); if (!list.some((p) => p.number === pr.number)) list.push(pr); });
+        deps.updateRepo(key, (r) => { const list = (r.pullRequests ??= []); if (!list.some((p) => p.number === pr.number)) list.push({ number: pr.number, url: pr.url, head: pr.head, base: pr.base }); });
         log.info({ key, repo: repo.name, pr: pr.number, head, base }, existing ? "Cloud task: pull request already open" : "Cloud task: pull request opened");
-        return { content: [{ type: "text", text: `${existing ? "Already open" : "Opened"}: #${pr.number} ${pr.url} (${head} → ${base}). Put the link in your report.` }] };
+        const moved = pr.headSha && pr.headSha !== state.sha
+          ? ` Its head is at ${pr.headSha.slice(0, 7)}, not at your commit ${state.sha.slice(0, 7)}: someone moved ${head}. Say so in your report.`
+          : "";
+        return { content: [{ type: "text", text: `${existing ? "Already open" : "Opened"}: #${pr.number} ${pr.url} (${head} → ${base}).${moved} Put the link in your report.` }] };
       } catch (err) {
         return fail(err instanceof GitHubError ? `GitHub said: ${err.message} (HTTP ${err.status}).` : `${err instanceof Error ? scrubKnownSecrets(err.message) : "unknown error"}.`);
       }
@@ -568,21 +587,21 @@ export async function repoSummary(deps: TaskRepoDeps, key: string, repo: Managed
   if (repo.access !== "write" || !repo.pushBranch) return lines.join("\n");
   const branch = repo.pushBranch;
   const pulls = new Map((repo.pullRequests ?? []).map((p) => [p.number, p]));
-  if (!repo.pushedSha && !repo.pushingSha) {
-    lines.push(`- Branch: nothing committed (${branch} not made)`);
-  } else {
-    try {
-      const t = repo.writeCredential ? await tokenFor(deps, repo.writeCredential) : undefined;
-      if (!t) throw new Error("its read-and-write token is no longer in the keychain");
-      const state = await branchState(deps, key, repo, t.gh);
-      const last = deps.repoOf(key)?.pushedSha ?? repo.pushedSha;
-      if (state.kind === "ours") lines.push(`- Branch: ${branch} (last commit ${state.sha.slice(0, 7)})`);
-      else if (state.kind === "foreign") lines.push(`- Branch: ${branch} is at ${state.sha.slice(0, 7)}, which is not a commit this task made${last ? ` (its last was ${last.slice(0, 7)})` : ""}`);
-      else lines.push(last ? `- Branch: ${branch} no longer exists on GitHub (its last commit was ${last.slice(0, 7)})` : `- Branch: nothing committed (${branch} not made)`);
-      for (const p of await t.gh.pullsFrom(repo.name, branch)) if (!pulls.has(p.number)) pulls.set(p.number, p);
-    } catch (err) {
-      lines.push(`- Branch: ${branch}${repo.pushedSha ? ` (last commit recorded: ${repo.pushedSha.slice(0, 7)})` : ""}. Tomo couldn't check it and its pull requests on GitHub: ${err instanceof Error ? scrubKnownSecrets(err.message) : "unknown error"}`);
-    }
+  try {
+    const t = repo.writeCredential ? await tokenFor(deps, repo.writeCredential) : undefined;
+    if (!t) throw new Error("its read-and-write token is no longer in the keychain");
+    const state = await branchState(deps, key, repo, t.gh);
+    const last = deps.repoOf(key)?.pushedSha ?? repo.pushedSha;
+    const pending = repo.pushingShas?.at(-1);
+    if (state.kind === "ours") lines.push(`- Branch: ${branch} (last commit ${state.sha.slice(0, 7)})`);
+    else if (state.kind === "foreign") lines.push(`- Branch: ${branch} is at ${state.sha.slice(0, 7)}, which is not a commit this task made${last ? ` (its last was ${last.slice(0, 7)})` : ""}`);
+    else if (last) lines.push(`- Branch: ${branch} no longer exists on GitHub (its last commit was ${last.slice(0, 7)})`);
+    else if (pending) lines.push(`- Branch: ${branch} isn't on GitHub: making it at ${pending.slice(0, 7)} didn't land (or hasn't yet)`);
+    else lines.push(`- Branch: nothing committed (${branch} not made)`);
+    if (state.kind !== "absent") for (const p of await t.gh.pullsFrom(repo.name, branch)) if (!pulls.has(p.number)) pulls.set(p.number, p);
+  } catch (err) {
+    const recorded = repo.pushedSha ? ` (last commit recorded: ${repo.pushedSha.slice(0, 7)})` : repo.pushingShas?.length ? "" : " (nothing committed, as far as Tomo knows)";
+    lines.push(`- Branch: ${branch}${recorded}. Tomo couldn't check it and its pull requests on GitHub: ${err instanceof Error ? scrubKnownSecrets(err.message) : "unknown error"}`);
   }
   for (const pr of [...pulls.values()].sort((a, b) => a.number - b.number)) lines.push(`- Pull request #${pr.number}: ${pr.url} (${pr.head} → ${pr.base})`);
   if (pulls.size === 0) lines.push("- Pull requests: none");

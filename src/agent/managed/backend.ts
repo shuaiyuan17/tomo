@@ -24,10 +24,10 @@
 import { randomUUID } from "node:crypto";
 import { log } from "../../logger.js";
 import { MODEL_ALIASES, normalizeModelId } from "../../models.js";
-import { registerSecretValue } from "../../credentials/redactor.js";
+import { registerSecretValue, scrubKnownSecrets } from "../../credentials/redactor.js";
 import type { BackendRecord, BackendTurn, TaskBackend } from "../subsessions/backend.js";
 import type { TaskTurnOutcome } from "../subsessions/service.js";
-import type { ManagedRemoteState, SubsessionRecord } from "../subsessions/types.js";
+import type { ManagedRemoteState, ManagedRepoState, SubsessionRecord } from "../subsessions/types.js";
 import { createSdkManagedApi, isNotFound, type ManagedApi, type ManagedEvent, type ManagedStream } from "./api.js";
 import type { AgentSpec, ManagedProvisioner } from "./provision.js";
 import { runTaskTool, type TaskToolDefinition, type ToolResultText } from "./tools.js";
@@ -59,8 +59,11 @@ export interface ManagedBackendDeps {
   config(): ManagedBackendConfig;
   /** The API key from the keychain; null when there is none. */
   readApiKey(name: string): Promise<string | null>;
-  /** A repository's GitHub token from the keychain; null when there is none. Absent: no task may mount one. */
-  readRepoToken?(name: string): Promise<string | null>;
+  /**
+   * The token to mount a task's repository with, its listing and push right
+   * checked again now (repos.ts mountToken). Absent: no task may mount one.
+   */
+  repoToken?(repo: ManagedRepoState): Promise<{ ok: true; token: string } | { ok: false; error: string }>;
   /** Tests inject a fake; default: the real SDK client. */
   createApi?(opts: { apiKey: string; baseURL?: string }): ManagedApi;
   provisioner: ManagedProvisioner;
@@ -413,10 +416,10 @@ export class ManagedBackend implements TaskBackend {
     // call, and nowhere else: not the record, a prompt or a log line.
     let resources: ReturnType<typeof repoResource>[] | undefined;
     if (remote.repo) {
-      const token = await this.deps.readRepoToken?.(remote.repo.credential);
-      if (!token) throw new ManagedUnavailableError(`no GitHub token in the keychain under "${remote.repo.credential}" for ${remote.repo.name}`);
-      registerSecretValue(token, remote.repo.credential);
-      resources = [repoResource(remote.repo, token)];
+      const mount = this.deps.repoToken ? await this.deps.repoToken(remote.repo) : { ok: false as const, error: "repositories are not set up for cloud tasks" };
+      if (!mount.ok) throw new ManagedUnavailableError(mount.error);
+      registerSecretValue(mount.token, remote.repo.credential);
+      resources = [repoResource(remote.repo, mount.token)];
     }
     const session = await api.createSession({
       ...(resources ? { resources } : {}),
@@ -765,6 +768,7 @@ function errorText(error: unknown): string {
   return `${type}${message ? `: ${message}` : ""}`.slice(0, 300);
 }
 
+/** An error's text, with every secret Tomo knows taken out (a create call's error may echo its request). */
 function errText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+  return scrubKnownSecrets(err instanceof Error ? err.message : String(err));
 }

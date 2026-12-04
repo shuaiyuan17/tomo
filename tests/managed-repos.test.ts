@@ -17,7 +17,7 @@ import { ManagedProvisioner } from "../src/agent/managed/provision.js";
 import { createSdkManagedApi } from "../src/agent/managed/api.js";
 import { customToolsFrom, type TaskToolDefinition } from "../src/agent/managed/tools.js";
 import {
-  checkRepo, GitHubError, isOwnBranch, openPrTool, pushPrefixFor, repoCredentialName, repoKey, repoSummary, validBranchName, withRepoTools,
+  checkRepo, createGitHubApi, GitHubError, isOwnBranch, mountToken, openPrTool, pushPrefixFor, repoCredentialName, repoKey, repoSummary, validBranchName, withRepoTools,
   type GitHubApi, type GitHubPull, type ManagedRepoEntry, type RepoDeps, type TaskRepoDeps,
 } from "../src/agent/managed/repos.js";
 import { buildTaskOwnerTools, buildTaskSelfTools } from "../src/mcp/subsession-tools.js";
@@ -53,6 +53,7 @@ class FakeGitHub implements GitHubApi {
     return [...this.branches.keys()].filter((b) => b === prefix || b.startsWith(`${prefix}-`));
   }
   async openPulls(_repo: string, head: string) { this.calls.push(`openPulls ${head}`); return this.pulls.filter((p) => p.head === head); }
+  async pullsFrom(_repo: string, head: string) { this.calls.push(`pullsFrom ${head}`); return this.pulls.filter((p) => p.head === head); }
   async createPull(_repo: string, pr: { title: string; body: string; head: string; base: string }) {
     this.calls.push(`createPull ${pr.head}->${pr.base}`);
     if (this.failCreate) throw this.failCreate;
@@ -283,6 +284,21 @@ describe("the report's repository lines", () => {
     expect(gone).toContain("couldn't check the branches");
   });
 
+  it("lists a pull request GitHub has for the task's branch even when the record missed it (a restart mid-call)", async () => {
+    const gh = new FakeGitHub();
+    gh.branches.set("tomo/s3-ab12cd", { sha: SHA_B, protected: false });
+    gh.pulls.push({ number: 9, url: "https://github.com/Owner/Repo/pull/9", head: "tomo/s3-ab12cd", base: "main" });
+    const { deps, state } = taskRepo(gh);
+    expect(await repoSummary(deps, state)).toContain("- Pull request #9: https://github.com/Owner/Repo/pull/9 (tomo/s3-ab12cd → main)");
+  });
+
+  it("warns when the default branch can't be read any more", async () => {
+    const gh = new FakeGitHub();
+    gh.branches.delete("main");
+    const { deps, state } = taskRepo(gh);
+    expect(await repoSummary(deps, state)).toContain("WARNING: Tomo couldn't read the default branch main");
+  });
+
   it("task_finish carries them into the report; every other tool is the same object, and open_pr is added", async () => {
     const gh = new FakeGitHub();
     const { deps } = taskRepo(gh);
@@ -313,9 +329,10 @@ function harness(gh: FakeGitHub) {
   const api = new FakeManagedApi();
   const notes: string[] = [];
   const keychain: Record<string, string> = { "anthropic-managed": "sk-ant-api03-test-key-0123456789abcdef", "github-owner-repo": TOKEN };
+  const repos: Record<string, ManagedRepoEntry> = { "owner/repo": { access: "write" } };
   const h = { store, api, notes } as { store: SubsessionStore; api: FakeManagedApi; notes: string[]; service: SubsessionService; backend: ManagedBackend };
   const taskRepos: TaskRepoDeps = {
-    repos: () => ({ "owner/repo": { access: "write" } }),
+    repos: () => repos,
     readToken: async (name) => keychain[name] ?? null,
     github: () => gh,
     repoOf: (key) => store.get(key.replace("task:", ""))?.remote?.repo,
@@ -325,7 +342,7 @@ function harness(gh: FakeGitHub) {
   h.backend = new ManagedBackend({
     config: () => ({ credentialName: "anthropic-managed", defaultModel: "claude-opus-5-5", budgetStepCents: 500 }),
     readApiKey: async (name) => keychain[name] ?? null,
-    readRepoToken: async (name) => keychain[name] ?? null,
+    repoToken: (repo) => mountToken(taskRepos, repo),
     createApi: () => api,
     provisioner: new ManagedProvisioner(join(dir, "managed-agents.json")),
     agentSpec: () => ({ system: "sys", customTools: customToolsFrom(tools("task:s0")), model: "claude-opus-5-5" }),
@@ -360,7 +377,7 @@ function harness(gh: FakeGitHub) {
     managedLimits: () => ({ budgetCents: 500 }),
     managedCleanup: () => h.backend,
   });
-  return { ...h, taskRepos };
+  return { ...h, taskRepos, repos, keychain };
 }
 
 /** The agent: pushes its branch (GitHub sees it), opens a pull request, then finishes. */
@@ -437,7 +454,9 @@ describe("a cloud task on a repository, end to end", () => {
 
   it("a read-only repository is mounted for reading: no push prefix, and open_pr is refused", async () => {
     const gh = new FakeGitHub();
+    gh.push = false;
     const h = harness(gh);
+    h.repos["owner/repo"] = { access: "read" };
     h.api.script = (api, s, sent) => {
       if (sent.type === "user.message") {
         api.emit(s.id, { type: "session.status_running" });
@@ -461,11 +480,48 @@ describe("a cloud task on a repository, end to end", () => {
   it("a task whose token left the keychain fails to start instead of mounting the repository without it", async () => {
     const gh = new FakeGitHub();
     const h = harness(gh);
-    h.backend["deps"].readRepoToken = async () => null;
+    gh.push = false;
+    h.repos["owner/repo"] = { access: "read" };
+    delete h.keychain["github-owner-repo"];
     h.service.start();
     h.service.spawn("dm:owner", { title: "t", brief: "b", backend: "managed", repo: { name: "Owner/Repo", access: "read", checkout: "main", defaultBranch: "main", credential: "github-owner-repo" } });
     await vi.waitFor(() => expect(JSON.stringify(h.store.get("s1"))).toContain("no GitHub token in the keychain under \\\"github-owner-repo\\\""), { timeout: 3_000 });
     expect(h.api.calls).not.toContain("createSession");
+  });
+
+  it("checks the repository again when the session is made: a replaced token, a changed or removed entry are not mounted", async () => {
+    const gh = new FakeGitHub();
+    const h = harness(gh);
+    const repo = { name: "Owner/Repo", access: "read" as const, checkout: "main", defaultBranch: "main", credential: "github-owner-repo" };
+    h.repos["owner/repo"] = { access: "read" };
+    // Spawned with a read-only token; by the first turn, one that can push is in its place.
+    gh.push = true;
+    expect(await mountToken(h.taskRepos, repo)).toMatchObject({ ok: false, error: expect.stringContaining("can push to Owner/Repo, which is listed as read") });
+    gh.push = false;
+    expect(await mountToken(h.taskRepos, repo)).toEqual({ ok: true, token: TOKEN });
+    h.repos["owner/repo"] = { access: "write" };
+    expect(await mountToken(h.taskRepos, repo)).toMatchObject({ ok: false, error: expect.stringContaining("changed since the task was spawned") });
+    delete h.repos["owner/repo"];
+    expect(await mountToken(h.taskRepos, repo)).toMatchObject({ ok: false, error: expect.stringContaining("no longer on the cloud tasks' repository list") });
+    h.repos["owner/repo"] = { access: "read" };
+    gh.push = undefined;
+    await expect(mountToken(h.taskRepos, repo)).rejects.toThrow("couldn't tell");
+    // End to end: the swapped token stops the session from being made at all.
+    gh.push = true;
+    h.service.start();
+    h.service.spawn("dm:owner", { title: "t", brief: "b", backend: "managed", repo });
+    await vi.waitFor(() => expect(JSON.stringify(h.store.get("s1"))).toContain("which is listed as read"), { timeout: 3_000 });
+    expect(h.api.calls).not.toContain("createSession");
+  });
+
+  it("an error from the session's create call never carries the token into the record", async () => {
+    const gh = new FakeGitHub();
+    const h = harness(gh);
+    h.api.createSession = async () => { throw new Error(`400 invalid resources: authorization_token ${TOKEN} was rejected`); };
+    h.service.start();
+    h.service.spawn("dm:owner", { title: "t", brief: "b", backend: "managed", repo: { name: "Owner/Repo", access: "write", checkout: "main", defaultBranch: "main", credential: "github-owner-repo" } });
+    await vi.waitFor(() => expect(JSON.stringify(h.store.get("s1"))).toContain("was rejected"), { timeout: 3_000 });
+    expect(readFileSync(join(dir, "subsessions.json"), "utf8")).not.toContain(TOKEN);
   });
 
   it("a repository is only for a cloud task", () => {
@@ -512,6 +568,17 @@ describe("the record keeps the repository whole or not at all", () => {
     const reread = new SubsessionStore(path, { strictTransitions: true });
     expect(reread.get("s1")!.remote!.repo).toEqual({ ...repo, pushPrefix: "tomo/s1-abcdef", pullRequests: [{ number: 1, url: "u", head: "tomo/s1-abcdef", base: "main" }] });
     expect(reread.get("s2")!.remote!.repo).toBeUndefined();
+  });
+});
+
+describe("the push probe", () => {
+  const probe = (status: number, body: unknown) => createGitHubApi(TOKEN, (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch).canPush("owner/repo");
+  it("is yes on 422, no only on GitHub's own refusal, and unknown otherwise (a rate limit is a 403 too)", async () => {
+    expect(await probe(422, { message: "Object does not exist" })).toBe(true);
+    expect(await probe(403, { message: "Resource not accessible by personal access token" })).toBe(false);
+    expect(await probe(403, { message: "You have exceeded a secondary rate limit." })).toBeUndefined();
+    expect(await probe(404, { message: "Not Found" })).toBeUndefined();
+    expect(await probe(500, {})).toBeUndefined();
   });
 });
 

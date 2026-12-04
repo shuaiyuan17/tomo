@@ -38,7 +38,7 @@ import { buildManagedSubsessionPrompt, buildSubsessionPrompt } from "./agent/sub
 import { ManagedBackend } from "./agent/managed/backend.js";
 import { ManagedProvisioner } from "./agent/managed/provision.js";
 import { customToolsFrom, type TaskToolDefinition } from "./agent/managed/tools.js";
-import { checkRepo, withRepoTools, type RepoSpawn, type TaskRepoDeps } from "./agent/managed/repos.js";
+import { checkRepo, mountToken, withRepoTools, type RepoSpawn, type TaskRepoDeps } from "./agent/managed/repos.js";
 import { buildTaskSelfTools } from "./mcp/subsession-tools.js";
 import { createTaskCronLink } from "./agent/subsessions/cron-link.js";
 import { EFFORT_LEVELS, type EffortLevel } from "./config.js";
@@ -734,7 +734,7 @@ export class Agent {
         baseURL: m().baseUrl,
       }),
       readApiKey: (name) => keychain.get(name),
-      readRepoToken: (name) => keychain.get(name),
+      repoToken: (repo) => mountToken(taskRepos, repo),
       provisioner: new ManagedProvisioner(join(config.tomoHome, "data", "managed-agents.json")),
       agentSpec: () => ({
         system: buildManagedSubsessionPrompt({

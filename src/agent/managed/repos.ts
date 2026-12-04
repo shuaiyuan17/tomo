@@ -67,6 +67,8 @@ export interface GitHubApi {
    * refused before validation (403) when it may not, after (422) when it may.
    */
   canPush(repo: string): Promise<boolean | undefined>;
+  /** Pull requests (any state) from this head branch. */
+  pullsFrom(repo: string, head: string): Promise<GitHubPull[]>;
   /** Branch names under `refs/heads/<prefix>`. */
   branchesUnder(repo: string, prefix: string): Promise<string[]>;
   openPulls(repo: string, head: string): Promise<GitHubPull[]>;
@@ -138,9 +140,13 @@ export function createGitHubApi(token: string, fetchImpl: typeof fetch = fetch):
       return data.map((r) => (r && typeof r === "object" && typeof (r as { type?: unknown }).type === "string" ? (r as { type: string }).type : "")).filter(Boolean);
     },
     async canPush(repo) {
-      const { status } = await call("POST", `/repos/${repo}/git/refs`, { ref: "refs/heads/tomo-permission-probe", sha: "0".repeat(40) });
+      const { status, data } = await call("POST", `/repos/${repo}/git/refs`, { ref: "refs/heads/tomo-permission-probe", sha: "0".repeat(40) });
       if (status === 422) return true;
-      if (status === 403 || status === 404) return false;
+      // Only GitHub's own "this token may not" counts as no: a rate limit or
+      // anything else is a 403 too, and must not let a token that can push
+      // pass as read-only.
+      const message = data && typeof data === "object" && typeof (data as { message?: unknown }).message === "string" ? (data as { message: string }).message : "";
+      if (status === 403 && /resource not accessible by (personal access token|integration)/i.test(message)) return false;
       return undefined;
     },
     async branchesUnder(repo, prefix) {
@@ -149,6 +155,12 @@ export function createGitHubApi(token: string, fetchImpl: typeof fetch = fetch):
       return (Array.isArray(data) ? data : [])
         .map((r) => String((r as { ref?: unknown }).ref ?? "").replace(/^refs\/heads\//, ""))
         .filter((name) => name === prefix || name.startsWith(`${prefix}-`));
+    },
+    async pullsFrom(repo, head) {
+      const owner = repo.split("/")[0];
+      const { status, data } = await call("GET", `/repos/${repo}/pulls?state=all&head=${encodeURIComponent(`${owner}:${head}`)}`);
+      if (status !== 200) return fail(status, data);
+      return (Array.isArray(data) ? data : []).map((p) => pull(p as Record<string, unknown>));
     },
     async openPulls(repo, head) {
       const owner = repo.split("/")[0];
@@ -255,6 +267,29 @@ export async function checkRepo(deps: RepoDeps, repo: string, branch?: string): 
   }
 }
 
+/**
+ * The token to mount a task's repository with, checked again right before
+ * the session is created: the repository still on the list with the same
+ * access and credential, and the token now in the keychain still pushing
+ * exactly when that access says so (it may have been replaced since spawn).
+ */
+export async function mountToken(deps: RepoDeps, repo: ManagedRepoState): Promise<{ ok: true; token: string } | { ok: false; error: string }> {
+  const key = repoKey(repo.name);
+  const entry = key ? deps.repos()[key] : undefined;
+  if (!key || !entry) return { ok: false, error: `${repo.name} is no longer on the cloud tasks' repository list` };
+  if (entry.access !== repo.access || repoCredentialName(key, entry) !== repo.credential) {
+    return { ok: false, error: `${repo.name}'s entry on the repository list changed since the task was spawned (access or credential); spawn it again` };
+  }
+  const t = await tokenFor(deps, repo.credential);
+  if (!t) return { ok: false, error: `no GitHub token in the keychain under "${repo.credential}" for ${repo.name}` };
+  const canPush = await t.gh.canPush(key);
+  if (canPush === undefined) throw new Error(`couldn't tell whether the token under "${repo.credential}" can push to ${repo.name}`);
+  if (canPush !== (repo.access === "write")) {
+    return { ok: false, error: `the token under "${repo.credential}" ${canPush ? "can push to" : "can't push to"} ${repo.name}, which is listed as ${repo.access}; store the right one and spawn again` };
+  }
+  return { ok: true, token: t.token };
+}
+
 /** The github_repository resource a session mounts the task's repository with. */
 export function repoResource(repo: Pick<ManagedRepoState, "name" | "checkout">, token: string) {
   return {
@@ -333,12 +368,17 @@ export async function repoSummary(deps: RepoDeps, repo: ManagedRepoState): Promi
       if (!t) throw new Error("its token is no longer in the keychain");
       const branches = await t.gh.branchesUnder(repo.name, repo.pushPrefix);
       lines.push(`- Branches pushed: ${branches.length > 0 ? branches.join(", ") : "none"}`);
-      for (const pr of repo.pullRequests ?? []) lines.push(`- Pull request #${pr.number}: ${pr.url} (${pr.head} → ${pr.base})`);
-      if ((repo.pullRequests ?? []).length === 0) lines.push("- Pull requests: none");
+      // From GitHub, not only from the record: a PR opened by a call a restart cut short is listed too.
+      const pulls = new Map((repo.pullRequests ?? []).map((p) => [p.number, p]));
+      for (const branch of branches) for (const p of await t.gh.pullsFrom(repo.name, branch)) if (!pulls.has(p.number)) pulls.set(p.number, p);
+      for (const pr of [...pulls.values()].sort((a, b) => a.number - b.number)) lines.push(`- Pull request #${pr.number}: ${pr.url} (${pr.head} → ${pr.base})`);
+      if (pulls.size === 0) lines.push("- Pull requests: none");
       const head = await t.gh.getBranch(repo.name, repo.defaultBranch);
-      if (repo.defaultHeadAtStart && head && head.sha !== repo.defaultHeadAtStart) {
+      if (!head) {
+        lines.push(`- WARNING: Tomo couldn't read the default branch ${repo.defaultBranch} (deleted or renamed?), so it can't tell whether the task pushed to it.`);
+      } else if (repo.defaultHeadAtStart && head.sha !== repo.defaultHeadAtStart) {
         lines.push(`- WARNING: the default branch ${repo.defaultBranch} moved while the task ran (${repo.defaultHeadAtStart.slice(0, 7)} → ${head.sha.slice(0, 7)}). Check that the task did not push to it.`);
-      } else if (repo.defaultHeadAtStart && head) {
+      } else if (repo.defaultHeadAtStart) {
         lines.push(`- Default branch ${repo.defaultBranch}: unchanged`);
       }
     } catch (err) {

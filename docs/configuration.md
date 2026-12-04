@@ -311,6 +311,50 @@ Off by default. With it on, a task can run in Anthropic's cloud instead of on th
 
 What a cloud task gets: the brief, the owner's quoted words, the `task_*` tools (`task_reply` text only, no attachments), and the sandbox's own tools (shell, files, web search and fetch). It has none of your files, memory, accounts or keys, and can't schedule check-backs. The brief leaves this machine and is kept on Anthropic's servers until the task ends, so `task_spawn` refuses one that holds a stored credential or anything shaped like a well-known secret. The remote session (its history and sandbox) is deleted when the task is cancelled, fails, or is archived (a week after it finished); a finished task keeps its session until then so you can still write to it. Tomo is the client throughout: it follows the session's event stream and runs the `task_*` calls itself; nothing listens for inbound connections. After a restart it picks the remote session up where it is, without sending anything twice. Cloud tasks count toward `subsessions.maxRunning` and `maxOpen` like any other, and the subscription's quota pause does not apply to them.
 
+#### Repositories for cloud tasks
+
+A cloud task can work on a GitHub repository, read-only or with permission to push a branch and open a pull request. List each repository it may use:
+
+```json
+{ "managedAgents": { "repos": {
+  "owner/docs-site": { "access": "read" },
+  "owner/tomo-managed-test": { "access": "write" }
+} } }
+```
+
+- Keys are `owner/name`, in any case. Repositories that aren't listed are refused.
+- `access`: `"read"` (the default) only clones the repository. `"write"` also lets the task push branches whose names start with its own prefix (`tomo/<task id>-<6 hex>`) and open a pull request with `open_pr`.
+- `credential`: the keychain item holding the repository's token. The default is `github-<owner>-<name>`, lower-cased, e.g. `github-owner-docs-site`.
+- `allowUnprotected`: `"write"` only. See the default-branch rule below.
+
+Each repository has its own token, stored with `request_credential` under its credential name. Create it at GitHub → Settings → Developer settings → Fine-grained tokens:
+
+- Repository access: **Only select repositories**, and select this one alone.
+- Permissions → Contents: **Read-only** for a `"read"` repository, **Read and write** for a `"write"` one.
+- Pull requests: **Read and write**, but only when tasks should open pull requests (`open_pr`). Leave it off otherwise.
+- Expiration: 30 to 90 days. Store a new token under the same name when it runs out.
+
+`task_spawn` takes `repo` (`owner/name`) and optionally `branch` (the branch to check out; the default is the repository's default branch). It checks the following before the task starts, and says what to fix when one fails:
+
+- the repository is on the list;
+- its token is in the keychain and can see the repository;
+- the branch exists;
+- the token's push right matches `access`. A `"read"` repository with a token that can push is refused, and so is a `"write"` one whose token can't. Tomo finds this out without writing anything.
+- for `"write"`, the default branch is protected (see below).
+
+The token never reaches the sandbox, the brief, the prompt, a tool result, a log line or Tomo's environment. Tomo hands it only to the session's [`github_repository`](https://platform.claude.com/docs/en/managed-agents/github) resource, where Anthropic's git proxy uses it to clone and push, and to its own GitHub client for `open_pr`.
+
+`open_pr` runs on this machine, with the same token. It:
+
+- opens a pull request on the task's own repository only;
+- takes as head only a branch under the task's prefix that the task has already pushed;
+- doesn't accept that same branch as the base;
+- never merges.
+
+A repeated call returns the pull request that is already open. When the task finishes, Tomo adds to its report the branches it pushed, its pull request links, and whether the default branch moved while it ran.
+
+**The default-branch rule.** A token that can push can push to any branch, including the default one. The push comes from the cloud sandbox, so Tomo can't block it. That is why a `"write"` repository's default branch must have a protection rule (a ruleset or classic branch protection) that requires a pull request: Settings → Rules → Rulesets → New branch ruleset, target the default branch, turn on "Require a pull request before merging". Rulesets on private repositories need a paid GitHub plan. Without one, set `"allowUnprotected": true` for the repository to accept the risk; the warning in the report is then the only check.
+
 ## Context management (LCM)
 
 Instead of lossy auto-compaction, long conversations are rolled up into hierarchical summary blocks (daily → weekly → monthly → yearly), so old context degrades gracefully rather than disappearing. Anything compacted out stays searchable with the `recall_conversation` tool.

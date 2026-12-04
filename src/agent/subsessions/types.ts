@@ -453,6 +453,28 @@ export interface ManagedRemoteState {
   toolInflight?: string;
   /** The remote session was deleted (the task ended). */
   deleted?: boolean;
+  /** The GitHub repository the session mounts (its token stays in the keychain, under `credential`). */
+  repo?: ManagedRepoState;
+}
+
+/** A cloud task's repository (src/agent/managed/repos.ts). Never the token: only where it is kept. */
+export interface ManagedRepoState {
+  /** owner/name, as GitHub spells it. */
+  name: string;
+  /** read: clone only. write: push branches under `pushPrefix`, open pull requests (open_pr). */
+  access: "read" | "write";
+  /** The branch the session checks out. */
+  checkout: string;
+  /** The repository's default branch when the task was spawned. */
+  defaultBranch: string;
+  /** The keychain item holding its token. */
+  credential: string;
+  /** write: the task's own branches are this, or this and a `-suffix` (tomo/<id>-<hex>). */
+  pushPrefix?: string;
+  /** write: the default branch's head commit at spawn (to tell whether it moved while the task ran). */
+  defaultHeadAtStart?: string;
+  /** Pull requests open_pr opened (or found open) for the task. */
+  pullRequests?: Array<{ number: number; url: string; head: string; base: string }>;
 }
 
 export interface SubsessionTable {

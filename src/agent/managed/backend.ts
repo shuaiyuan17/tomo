@@ -31,6 +31,7 @@ import type { ManagedRemoteState, SubsessionRecord } from "../subsessions/types.
 import { createSdkManagedApi, isNotFound, type ManagedApi, type ManagedEvent, type ManagedStream } from "./api.js";
 import type { AgentSpec, ManagedProvisioner } from "./provision.js";
 import { runTaskTool, type TaskToolDefinition, type ToolResultText } from "./tools.js";
+import { repoResource } from "./repos.js";
 
 export interface ManagedBackendConfig {
   /** Keychain item (credential broker name) holding the Anthropic API key. */
@@ -58,6 +59,8 @@ export interface ManagedBackendDeps {
   config(): ManagedBackendConfig;
   /** The API key from the keychain; null when there is none. */
   readApiKey(name: string): Promise<string | null>;
+  /** A repository's GitHub token from the keychain; null when there is none. Absent: no task may mount one. */
+  readRepoToken?(name: string): Promise<string | null>;
   /** Tests inject a fake; default: the real SDK client. */
   createApi?(opts: { apiKey: string; baseURL?: string }): ManagedApi;
   provisioner: ManagedProvisioner;
@@ -406,7 +409,17 @@ export class ManagedBackend implements TaskBackend {
     const agent = await this.deps.provisioner.ensure(api, this.deps.agentSpec());
     const model = this.modelFor(current);
     const effort = current.effort && ["low", "medium", "high", "xhigh", "max"].includes(current.effort) ? current.effort as "low" | "medium" | "high" | "xhigh" | "max" : undefined;
+    // The repository's token goes to the platform's git proxy in this one
+    // call, and nowhere else: not the record, a prompt or a log line.
+    let resources: ReturnType<typeof repoResource>[] | undefined;
+    if (remote.repo) {
+      const token = await this.deps.readRepoToken?.(remote.repo.credential);
+      if (!token) throw new ManagedUnavailableError(`no GitHub token in the keychain under "${remote.repo.credential}" for ${remote.repo.name}`);
+      registerSecretValue(token, remote.repo.credential);
+      resources = [repoResource(remote.repo, token)];
+    }
     const session = await api.createSession({
+      ...(resources ? { resources } : {}),
       agent: { type: "agent_with_overrides", id: agent.agentId, version: agent.agentVersion, model: { id: model, ...(effort ? { effort } : {}) } },
       environment_id: agent.environmentId,
       title: `${current.id}: ${current.title}`.slice(0, 200),

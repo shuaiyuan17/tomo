@@ -6,10 +6,11 @@ import { formatTomoEvent } from "../../tomo-event.js";
 import type { QuotaGateReading } from "../../usage/limits-log.js";
 import { MODEL_ALIASES } from "../../models.js";
 import { DbDamagedError } from "../../db/index.js";
-import { SubsessionStoreError, type SubsessionStore, type TransitionOptions, type TransitionOutcome } from "./store.js";
+import { SubsessionStoreError, type CreateTaskInput, type SubsessionStore, type TransitionOptions, type TransitionOutcome } from "./store.js";
 import type { SubsessionEvent } from "./state-machine.js";
 import { LocalBackend, UnavailableBackend, type TaskBackend } from "./backend.js";
 import { findSecret } from "../managed/secrets.js";
+import { pushPrefixFor, type RepoSpawn } from "../managed/repos.js";
 import {
   compactInstructions,
   formatContinueEvent,
@@ -584,14 +585,15 @@ export class SubsessionService {
   // Owning-session side (task_spawn / task_status / task_cancel / task_message)
   // ---------------------------------------------------------------------
 
-  spawn(parentKey: string, input: { title: string; brief: string; quote?: string[]; model?: string; effort?: string; backend?: "local" | "managed"; budgetCents?: number }): SpawnResult {
+  spawn(parentKey: string, input: { title: string; brief: string; quote?: string[]; model?: string; effort?: string; backend?: "local" | "managed"; budgetCents?: number; repo?: RepoSpawn }): SpawnResult {
     if (!this.available()) return { ok: false, error: "Sub-sessions are not available right now." };
     const cfg = this.deps.config();
     if (input.model !== undefined) {
       const problem = validateTaskModel(input.model);
       if (problem) return { ok: false, error: problem };
     }
-    let managed: { budgetCents: number } | undefined;
+    let managed: CreateTaskInput["managed"];
+    if (input.repo && input.backend !== "managed") return { ok: false, error: "A repository is only for a cloud task (backend \"managed\")." };
     if (input.backend === "managed") {
       const limits = this.deps.managedLimits?.();
       if (!limits || !this.deps.managedBackend?.()) {
@@ -609,7 +611,11 @@ export class SubsessionService {
       if (!Number.isFinite(cap) || cap < 1 || cap > limits.budgetCents) {
         return { ok: false, error: `A cloud task's budget is more than $0 and at most $${(limits.budgetCents / 100).toFixed(2)} (managedAgents.perTaskBudgetUsd).` };
       }
-      managed = { budgetCents: Math.floor(cap) };
+      managed = {
+        budgetCents: Math.floor(cap),
+        // A write task pushes only under its own prefix, named from its id.
+        ...(input.repo ? { repo: { ...input.repo, ...(input.repo.access === "write" ? { pushPrefix: (id: string) => pushPrefixFor(id) } : {}) } } : {}),
+      };
     }
     const open = this.store.list().filter((t) => OPEN_STATUSES.has(t.status)).length;
     if (open >= cfg.maxOpen) {

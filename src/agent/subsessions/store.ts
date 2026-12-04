@@ -36,6 +36,7 @@ import {
   type SubsessionTable,
   type InputOrigin,
   type ManagedRemoteState,
+  type ManagedRepoState,
 } from "./types.js";
 
 /**
@@ -81,8 +82,12 @@ export interface CreateTaskInput {
   quote?: string[];
   model?: string;
   effort?: string;
-  /** Run it on Claude Managed Agents, with this spend cap (US cents). */
-  managed?: { budgetCents: number };
+  /**
+   * Run it on Claude Managed Agents, with this spend cap (US cents), and
+   * this repository mounted. `pushPrefix` names a write task's own branches
+   * from the id it gets.
+   */
+  managed?: { budgetCents: number; repo?: Omit<ManagedRepoState, "pushPrefix"> & { pushPrefix?: (id: string) => string } };
 }
 
 export interface TransitionOptions {
@@ -206,7 +211,7 @@ export class SubsessionStore {
         status: "queued",
         ...(input.model ? { model: input.model } : {}),
         ...(input.effort ? { effort: input.effort } : {}),
-        ...(input.managed ? { backend: "managed" as const, remote: { budgetCents: input.managed.budgetCents } } : {}),
+        ...(input.managed ? { backend: "managed" as const, remote: managedRemote(id, input.managed) } : {}),
         createdAt: now,
         lastActivityAt: now,
         activeMs: 0,
@@ -877,6 +882,43 @@ function parsePendingSend(value: unknown): { pendingSend?: NonNullable<ManagedRe
   };
 }
 
+/** A new cloud task's remote state: its cap, and its repository with the push prefix its id gives. */
+function managedRemote(id: string, managed: NonNullable<CreateTaskInput["managed"]>): ManagedRemoteState {
+  const remote: ManagedRemoteState = { budgetCents: managed.budgetCents };
+  if (managed.repo) {
+    const { pushPrefix, ...repo } = managed.repo;
+    remote.repo = { ...repo, ...(repo.access === "write" && pushPrefix ? { pushPrefix: pushPrefix(id) } : {}) };
+  }
+  return remote;
+}
+
+/** A cloud task's repository, whole or not at all (a task must never push under a guessed prefix). */
+function parseRepo(value: unknown): { repo?: ManagedRepoState } {
+  if (!value || typeof value !== "object") return {};
+  const v = value as Record<string, unknown>;
+  const text = (k: string) => (typeof v[k] === "string" && v[k] ? v[k] as string : undefined);
+  const name = text("name"), checkout = text("checkout"), defaultBranch = text("defaultBranch"), credential = text("credential");
+  const access = v.access === "write" ? "write" : v.access === "read" ? "read" : undefined;
+  if (!name || !checkout || !defaultBranch || !credential || !access) return {};
+  const pushPrefix = text("pushPrefix");
+  if (access === "write" && !pushPrefix) return {};
+  const pulls = Array.isArray(v.pullRequests)
+    ? v.pullRequests.filter((p): p is { number: number; url: string; head: string; base: string } => !!p && typeof p === "object"
+      && Number.isInteger((p as { number?: unknown }).number) && typeof (p as { url?: unknown }).url === "string"
+      && typeof (p as { head?: unknown }).head === "string" && typeof (p as { base?: unknown }).base === "string")
+      .map((p) => ({ number: p.number, url: p.url, head: p.head, base: p.base }))
+    : [];
+  const head = text("defaultHeadAtStart");
+  return {
+    repo: {
+      name, access, checkout, defaultBranch, credential,
+      ...(pushPrefix ? { pushPrefix } : {}),
+      ...(head ? { defaultHeadAtStart: head } : {}),
+      ...(pulls.length > 0 ? { pullRequests: pulls } : {}),
+    },
+  };
+}
+
 /** A managed task's remote state, with every field checked (a bad one is dropped, not guessed). */
 function parseRemote(value: unknown): { remote?: ManagedRemoteState } {
   if (!value || typeof value !== "object") return { remote: { budgetCents: 0 } };
@@ -900,6 +942,7 @@ function parseRemote(value: unknown): { remote?: ManagedRemoteState } {
       ...(Object.keys(results).length > 0 ? { toolResults: results } : {}),
       ...str("toolInflight"), ...flag("deleted"),
       ...parsePendingSend(v.pendingSend),
+      ...parseRepo(v.repo),
     },
   };
 }

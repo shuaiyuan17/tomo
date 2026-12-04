@@ -13,7 +13,7 @@ export const ASKS_FOR_CLOUD = /cloud|managed|云/i;
 /** The task_* tools a sub-session reports through (its own session only). */
 export const SUBSESSION_SELF_TOOL_NAMES = ["task_reply", "task_ask", "task_plan", "task_update", "task_checkpoint", "task_finish", "task_reopen", "task_status"] as const;
 /** The owning session's tools (the owner's DM only, for now). */
-export const SUBSESSION_OWNER_TOOL_NAMES = ["task_spawn", "task_status", "task_cancel", "task_message", "task_done"] as const;
+export const SUBSESSION_OWNER_TOOL_NAMES = ["task_spawn", "task_status", "task_cancel", "task_message", "task_done", "task_compact"] as const;
 /** Every task tool name, once: for the SDK's allowedTools. */
 export const SUBSESSION_TASK_TOOL_NAMES = [...new Set([...SUBSESSION_SELF_TOOL_NAMES, ...SUBSESSION_OWNER_TOOL_NAMES])];
 
@@ -83,6 +83,16 @@ export function formatTaskDetail(r: SubsessionRecord, now = Date.now(), backgrou
     for (const e of updates) lines.push(`- ${new Date(e.at).toISOString()}: ${e.kind === "plan" ? `Plan changed: ${e.text}` : e.text}`);
   }
   if (r.checkpoint) lines.push("Checkpoint:", r.checkpoint);
+  const compactions = (r.compactions ?? []).slice(-3);
+  if (compactions.length > 0) {
+    lines.push("Compactions (newest last):");
+    const k = (n: number | undefined) => (n === undefined ? "?" : `${Math.round(n / 1000)}k`);
+    for (const c of compactions) {
+      const who = c.by === "main" ? `asked by the main session${c.reason ? ` (${c.reason})` : ""}` : "over subsessions.maxContextTokens";
+      const size = c.ok ? `context ${k(c.before)} → ${c.after === undefined ? "not known until its next turn" : k(c.after)} tokens` : "failed";
+      lines.push(`- ${new Date(c.at).toISOString()}: ${who}; ${size}`);
+    }
+  }
   for (const e of r.earlierReports ?? []) lines.push(`Earlier report #${e.seq} (replaced by a later one before it was read):`, e.text);
   if (r.report) lines.push(r.reportSeq ? `Report #${r.reportSeq}:` : "Report:", r.report);
   if (r.askViaMain) lines.push(r.askViaMain.direct ? "Question waiting for the owner's answer (sent to them directly):" : "Question waiting for the owner's answer (pass it on with task_message):", r.askViaMain.text);
@@ -404,6 +414,22 @@ export function buildTaskOwnerTools(deps: {
         return ok(outcome.record.status === "queued" ? `${record.id} is queued; it gets the message${withOwner} with its first turn.` : `Passed to ${record.id}${withOwner}.`);
       },
       { searchHint: "sub-session message relay answer task" },
+    ),
+    tool(
+      "task_compact",
+      "Compact an idle sub-session's conversation now (/compact), while its prompt cache is still warm, so its later turns read a smaller context. Usually after a note that it is idle. It only compacts: the task is not woken and gets no message. Refused for a task that is running or about to run, an ended one, or a cloud one. task_status shows the result (the context before and after).",
+      { id: z.string().min(1), reason: z.string().max(300).optional().describe("Why, in a few words (kept on its record).") },
+      async ({ id, reason }) => {
+        const c = context("task_compact");
+        if (!c.ok) return c.error;
+        const record = own(c.s, c.scope, id);
+        if (!record) return fail("task_compact", `no task ${id} in this conversation.`);
+        const result = c.s.compactNow(c.scope, record.id, reason);
+        if (!result.ok) return fail("task_compact", result.error);
+        const size = result.before !== undefined ? ` (about ${Math.round(result.before / 1000)}k tokens of context)` : "";
+        return ok(`Compacting ${record.id}${size}. It is not woken; task_status ${record.id} shows the result once it is done.`);
+      },
+      { searchHint: "sub-session compact context idle cache shrink task" },
     ),
     tool(
       "task_done",

@@ -367,7 +367,7 @@ describe("push_branch", () => {
     state.pushingShas = [lost];
     expect((await push(tool, [{ path: "b", content: "y" }])).isError).toBe(false);
     expect(gh.head("tomo/s3-fix-typo").parent).toBe(lost);
-    expect(state.pushingShas).toBeUndefined();
+    expect(state.pushingShas).toContain(state.pushedSha);
     // Deleted by someone: made again on top of the task's last commit.
     const last = state.pushedSha!;
     gh.branches.delete("tomo/s3-fix-typo");
@@ -423,7 +423,6 @@ describe("push_branch and open_pr against what GitHub really has", () => {
     state.pushedSha = before;
     expect(await push(tool, [{ path: "old.txt", delete: true }])).toMatchObject({ isError: false, text: expect.stringContaining("Nothing to commit") });
     expect(state.pushedSha).toBe(gh.branches.get("tomo/s3-fix-typo"));
-    expect(state.pushingShas).toBeUndefined();
     // A deletion under a file is refused, not taken as already done.
     expect(await push(tool, [{ path: "README.md/x", delete: true }])).toMatchObject({ isError: true, text: expect.stringContaining("README.md is a file there") });
   });
@@ -516,7 +515,36 @@ describe("push_branch and open_pr against what GitHub really has", () => {
     gh.as = as;
     expect((await push(pushBranchTool(deps, "task:s3"), [{ path: "a", content: "x2" }])).isError).toBe(false);
     expect(gh.head("tomo/s3-fix-typo").parent).toBe(first);
-    expect(state.pushingShas).toBeUndefined();
+    expect(state.pushingShas).toHaveLength(3);
+  });
+
+  it("a ref update that lands after a later push and a deletion is still the task's", async () => {
+    const gh = new FakeGitHub();
+    const { deps, state } = taskRepo(gh);
+    const as = gh.as.bind(gh);
+    let late: (() => void) | undefined;
+    gh.as = (token) => { const api = as(token); return { ...api, createBranch: async (r, b, c) => { if (!late) { late = () => { gh.branches.set(b, c); }; throw new Error("The operation was aborted due to timeout"); } return api.createBranch(r, b, c); } }; };
+    await push(pushBranchTool(deps, "task:s3"), [{ path: "a", content: "x" }]);
+    const first = state.pushingShas![0];
+    expect((await push(pushBranchTool(deps, "task:s3"), [{ path: "a", content: "x2" }])).isError).toBe(false);
+    gh.branches.delete("tomo/s3-fix-typo");
+    late!();
+    expect(await repoSummary(deps, "task:s3", state)).toContain(`- Branch: tomo/s3-fix-typo (last commit ${first.slice(0, 7)})`);
+  });
+
+  it("the report lists a pull request GitHub has for the branch even after the branch was deleted, and never says none when it couldn't look", async () => {
+    const gh = new FakeGitHub();
+    const { deps, state } = taskRepo(gh);
+    await push(pushBranchTool(deps, "task:s3"), [{ path: "a", content: "x" }]);
+    gh.pulls.push({ number: 9, url: "https://github.com/Owner/Repo/pull/9", head: "tomo/s3-fix-typo", base: "main" });
+    gh.branches.delete("tomo/s3-fix-typo");
+    expect(await repoSummary(deps, "task:s3", state)).toContain("- Pull request #9: https://github.com/Owner/Repo/pull/9");
+    const as = gh.as.bind(gh);
+    gh.pulls = [];
+    gh.as = (token) => ({ ...as(token), pullsFrom: async () => { throw new GitHubError(502, "Bad Gateway"); } });
+    const text = await repoSummary(deps, "task:s3", state);
+    expect(text).toContain("couldn't look up its pull requests on GitHub: Bad Gateway");
+    expect(text).not.toContain("Pull requests: none");
   });
 
   it("open_pr looks at the head again right before opening, and says so if GitHub's head isn't the task's commit", async () => {
@@ -596,7 +624,7 @@ describe("the report's repository lines", () => {
     const { deps, state } = taskRepo(gh);
     expect(await repoSummary(deps, "task:s3", state)).toContain("- Branch: nothing committed (tomo/s3-fix-typo not made)");
     state.pushedSha = "c".repeat(40);
-    expect(await repoSummary({ ...deps, readToken: async () => null }, "task:s3", state)).toContain("- Branch: tomo/s3-fix-typo (last commit recorded: ccccccc). Tomo couldn't check it");
+    expect(await repoSummary({ ...deps, readToken: async () => null }, "task:s3", state)).toContain("- Branch: tomo/s3-fix-typo (last commit recorded: ccccccc). Tomo couldn't check it on GitHub");
   });
 
   it("task_finish carries them into the report; the other tools are the same objects, then push_branch and open_pr", async () => {

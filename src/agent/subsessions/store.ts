@@ -909,7 +909,7 @@ function parseRepo(value: unknown): { repo?: ManagedRepoState } {
       .map((p) => ({ number: p.number, url: p.url, head: p.head, base: p.base }))
     : [];
   const pushedSha = text("pushedSha");
-  const pushingShas = Array.isArray(v.pushingShas) ? v.pushingShas.filter((s): s is string => typeof s === "string" && s.length > 0).slice(-10) : [];
+  const pushingShas = Array.isArray(v.pushingShas) ? v.pushingShas.filter((s): s is string => typeof s === "string" && s.length > 0).slice(-50) : [];
   const pushes = typeof v.pushes === "number" && Number.isInteger(v.pushes) && v.pushes > 0 ? v.pushes : undefined;
   return {
     repo: {

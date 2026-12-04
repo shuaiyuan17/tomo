@@ -477,7 +477,7 @@ export interface ManagedRepoState {
   pushBranch?: string;
   /** write: the commit Tomo last moved the branch to. */
   pushedSha?: string;
-  /** write: commits Tomo made and started moving the branch to without seeing it land (a timeout, a restart); the branch found at one is the task's. */
+  /** write: the commits Tomo made for the branch (newest last, at most 50): the branch found at any of them is the task's, even if the update landed late (a timeout, a restart). */
   pushingShas?: string[];
   /** write: how many commits push_branch made. */
   pushes?: number;

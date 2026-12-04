@@ -365,21 +365,22 @@ export function validRepoPath(path: string): boolean {
  * last); `absent`; or `foreign` (someone else's commit: Tomo neither moves
  * it nor opens a pull request from it).
  *
- * Such pending commits are kept until one of them, or a later commit, is
- * seen on the branch: an update GitHub is still working on may land after
- * this look. One that lands later can't clobber anything: creating a
- * branch that exists, and moving it other than forward, both fail.
+ * Every commit Tomo made for the branch stays known (the last
+ * MAX_KNOWN): an update GitHub is still working on may land after any
+ * later look, even after a later push or a deletion of the branch. One
+ * that lands late can't clobber anything: creating a branch that exists,
+ * and moving it other than forward, both fail.
  */
 type BranchState = { kind: "ours"; sha: string } | { kind: "absent" } | { kind: "foreign"; sha: string };
 
-const MAX_PENDING = 10;
+const MAX_KNOWN = 50;
 
 async function branchState(deps: TaskRepoDeps, key: string, repo: ManagedRepoState, gh: GitHubApi): Promise<BranchState> {
   const current = await gh.getBranch(repo.name, repo.pushBranch!);
   if (!current) return { kind: "absent" };
   if (current.sha === repo.pushedSha) return { kind: "ours", sha: current.sha };
   if (repo.pushingShas?.includes(current.sha)) {
-    deps.updateRepo(key, (r) => { r.pushedSha = current.sha; delete r.pushingShas; r.pushes = (r.pushes ?? 0) + 1; });
+    deps.updateRepo(key, (r) => { r.pushedSha = current.sha; r.pushes = (r.pushes ?? 0) + 1; });
     return { kind: "ours", sha: current.sha };
   }
   return { kind: "foreign", sha: current.sha };
@@ -515,13 +516,13 @@ export function pushBranchTool(deps: TaskRepoDeps, key: string): TaskToolDefinit
         }
         const commit = await t.gh.createCommit(repo.name, args.message, tree, parent);
         // Written before the branch moves: if the answer is lost (a timeout, a restart), the branch found at it is the task's.
-        deps.updateRepo(key, (r) => { r.pushingShas = [...(r.pushingShas ?? []), commit].slice(-MAX_PENDING); });
+        deps.updateRepo(key, (r) => { r.pushingShas = [...(r.pushingShas ?? []), commit].slice(-MAX_KNOWN); });
         // Asked again as close to the write as it can be: GitHub can't make the two one step.
         const nowDefault = await notDefault(t.gh, repo);
         if (nowDefault) return fail(nowDefault);
         if (state.kind === "ours") await t.gh.moveBranch(repo.name, branch, commit);
         else await t.gh.createBranch(repo.name, branch, commit);
-        deps.updateRepo(key, (r) => { r.pushedSha = commit; delete r.pushingShas; r.pushes = (r.pushes ?? 0) + 1; });
+        deps.updateRepo(key, (r) => { r.pushedSha = commit; r.pushes = (r.pushes ?? 0) + 1; });
         log.info({ key, repo: repo.name, branch, commit, files: changes.length }, "Cloud task: committed to its branch");
         return ok(`Committed ${commit.slice(0, 7)} to ${branch} (${changes.length} file${changes.length === 1 ? "" : "s"} changed). Open the pull request with open_pr when it's ready.`);
       } catch (err) {
@@ -598,13 +599,22 @@ export async function repoSummary(deps: TaskRepoDeps, key: string, repo: Managed
     else if (last) lines.push(`- Branch: ${branch} no longer exists on GitHub (its last commit was ${last.slice(0, 7)})`);
     else if (pending) lines.push(`- Branch: ${branch} isn't on GitHub: making it at ${pending.slice(0, 7)} didn't land (or hasn't yet)`);
     else lines.push(`- Branch: nothing committed (${branch} not made)`);
-    if (state.kind !== "absent") for (const p of await t.gh.pullsFrom(repo.name, branch)) if (!pulls.has(p.number)) pulls.set(p.number, p);
   } catch (err) {
     const recorded = repo.pushedSha ? ` (last commit recorded: ${repo.pushedSha.slice(0, 7)})` : repo.pushingShas?.length ? "" : " (nothing committed, as far as Tomo knows)";
-    lines.push(`- Branch: ${branch}${recorded}. Tomo couldn't check it and its pull requests on GitHub: ${err instanceof Error ? scrubKnownSecrets(err.message) : "unknown error"}`);
+    lines.push(`- Branch: ${branch}${recorded}. Tomo couldn't check it on GitHub: ${err instanceof Error ? scrubKnownSecrets(err.message) : "unknown error"}`);
+  }
+  // By branch name, so a pull request whose answer was lost is listed even after its branch was deleted.
+  let lookedUp = false;
+  try {
+    const t = repo.writeCredential ? await tokenFor(deps, repo.writeCredential) : undefined;
+    if (!t) throw new Error("its read-and-write token is no longer in the keychain");
+    for (const p of await t.gh.pullsFrom(repo.name, branch)) if (!pulls.has(p.number)) pulls.set(p.number, p);
+    lookedUp = true;
+  } catch (err) {
+    lines.push(`- Tomo couldn't look up its pull requests on GitHub: ${err instanceof Error ? scrubKnownSecrets(err.message) : "unknown error"}`);
   }
   for (const pr of [...pulls.values()].sort((a, b) => a.number - b.number)) lines.push(`- Pull request #${pr.number}: ${pr.url} (${pr.head} → ${pr.base})`);
-  if (pulls.size === 0) lines.push("- Pull requests: none");
+  if (pulls.size === 0 && lookedUp) lines.push("- Pull requests: none");
   return lines.join("\n");
 }
 

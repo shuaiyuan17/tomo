@@ -432,6 +432,22 @@ export const SUBSESSION_SDK_ENV = {
   CLAUDE_CODE_SILENT_TURN_REMINDER: "0",
 } as const;
 
+/**
+ * Variables that describe THIS daemon process and must not reach a session's
+ * shell. `TOMO_LOG_FILE` is the one that bit: launchd sets it for the daemon,
+ * every Bash command a session ran inherited it, and a development checkout
+ * started from such a shell (`node dist/cli.js start --foreground` in a
+ * worktree) wrote its whole log, test bot's fatal errors included, into the
+ * production `~/.tomo/logs/tomo.log` — a second writer the log rotation would
+ * otherwise have to share the file with.
+ */
+export const DAEMON_ONLY_ENV = ["TOMO_LOG_FILE"] as const;
+
+function withoutDaemonOnlyEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  for (const name of DAEMON_ONLY_ENV) delete env[name];
+  return env;
+}
+
 export function buildSdkEnv(args: {
   disableAutoCompact: boolean;
   model: string;
@@ -452,13 +468,13 @@ export function buildSdkEnv(args: {
   // Nothing session-specific to wire: pass the daemon's env through unchanged
   // (credentials included, as before), plus the always-on flags.
   if (!args.disableAutoCompact && !useGateway && !useDirectApiKey && !args.sessionKey && !args.unattended) {
-    return { ...process.env, ...ALWAYS_ON_SDK_ENV };
+    return withoutDaemonOnlyEnv({ ...process.env, ...ALWAYS_ON_SDK_ENV });
   }
 
   // Note: SDK `env` fully replaces the child's env (not merged despite the
   // d.ts claim), so we must spread process.env ourselves — otherwise the
   // child CLI spawns with an empty env and fails to locate its runtime.
-  const env: NodeJS.ProcessEnv = { ...process.env };
+  const env: NodeJS.ProcessEnv = withoutDaemonOnlyEnv({ ...process.env });
   Object.assign(env, ALWAYS_ON_SDK_ENV);
   if (useGateway && litellm) {
     env.ANTHROPIC_BASE_URL = litellm.baseUrl;

@@ -113,6 +113,7 @@ import { McpAuthPrompts } from "./agent/mcp-auth-prompts.js";
 import { memoryHistoryDir, sweepMemoryHistory } from "./memory/history.js";
 import { archiveImageStripStatePath } from "./sessions/archive-image-strip.js";
 import { startArchiveImageStripSweep, type ArchiveImageStripSweep } from "./sessions/archive-image-strip-sweep.js";
+import { diskPressure } from "./disk-guard.js";
 
 /** How often expired memory versions are swept (also once at start). */
 const MEMORY_HISTORY_SWEEP_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -3763,6 +3764,9 @@ export class Agent {
       statePath: archiveImageStripStatePath(config.tomoHome),
       olderThanDays: config.lcm.archiveImageStripDays,
       isLive: (sdkSessionId) => this.liveSessionManager.keyForSdkSession(sdkSessionId) !== undefined,
+      // Only on a CRITICALLY full disk: the strip frees space, but each file
+      // it rewrites needs room for a temporary copy first.
+      deferReason: () => (diskPressure() === "critical" ? "disk space critically low" : null),
     });
     log.info("Tomo is running");
 

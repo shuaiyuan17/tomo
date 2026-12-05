@@ -110,7 +110,10 @@ async function startForeground(): Promise<void> {
   }
 
   const { Agent } = await import("../agent.js");
-  const { log } = await import("../logger.js");
+  const { log, configureLogRotation } = await import("../logger.js");
+  // Size rotation of tomo.log (config `logs`). Only the daemon rotates; a log
+  // already over the limit is rotated right here.
+  configureLogRotation({ maxBytes: config.logs.maxSizeMB * 1024 * 1024, keep: config.logs.keep });
   if (envNotice) log.info({ vars: [...ignoredEnvOverrideNames] }, envNotice);
   const retiredNotice = retiredConfigNotice();
   if (retiredNotice) log.warn({ keys: [...retiredConfigKeys] }, retiredNotice);
@@ -399,6 +402,22 @@ async function startForeground(): Promise<void> {
   const rollupRunner = new RollupRunner(agent);
   rollupRunner.start();
 
+  // Free-space guard for the disk holding ~/.tomo (config `diskGuard`): warns
+  // in the log and `tomo status` when it runs low, defers heavy optional work,
+  // and tells the owner once when it is critically low. See src/disk-guard.ts.
+  const { DiskGuard, formatGiB, diskGuardStatePath } = await import("../disk-guard.js");
+  const { ownerT } = await import("../i18n/index.js");
+  const diskGuard = new DiskGuard({
+    config: config.diskGuard,
+    path: config.diskGuard.path ?? TOMO_HOME,
+    statePath: diskGuardStatePath(TOMO_HOME),
+    notifyCritical: (state) => agent.notifyOwner(ownerT("notices")("diskCritical", {
+      free: formatGiB(state.freeBytes),
+      critical: state.criticalFreeGB,
+    })),
+  });
+  diskGuard.start();
+
   // Watch server: event socket for the `tomo watch` TUI. The daemon never
   // depends on clients — see src/watch/server.ts.
   const { WatchServer } = await import("../watch/server.js");
@@ -456,6 +475,7 @@ async function startForeground(): Promise<void> {
     home.stop();
     versionChecker.stop();
     rollupRunner.stop();
+    diskGuard.stop();
     continuity.stop();
     petScheduler.stop();
     scheduler.stop();

@@ -894,3 +894,28 @@ describe("backup", () => {
     expect(configIssues.join("\n")).toContain("backup");
   });
 });
+
+describe("logs and diskGuard", () => {
+  it("defaults to 50 MB × 5 log files and an 8 GB / 3 GB disk guard", async () => {
+    const { config, configIssues } = await load({});
+    expect(config.logs).toEqual({ maxSizeMB: 50, keep: 5 });
+    expect(config.diskGuard).toEqual({ enabled: true, lowFreeGB: 8, criticalFreeGB: 3, checkMinutes: 5, path: null });
+    expect(configIssues.join("\n")).not.toMatch(/logs|diskGuard/);
+  });
+
+  it("takes overrides and drops only a bad field", async () => {
+    const { config, configIssues } = await load({ logs: { maxSizeMB: 20, keep: 0 }, diskGuard: { lowFreeGB: 12, checkMinutes: 0, path: "~/x" } });
+    expect(config.logs).toEqual({ maxSizeMB: 20, keep: 5 });
+    expect(config.diskGuard).toMatchObject({ lowFreeGB: 12, criticalFreeGB: 3, checkMinutes: 5 });
+    expect(config.diskGuard.path).toMatch(/\/x$/);
+    expect(config.diskGuard.path).not.toContain("~");
+    expect(configIssues.join("\n")).toContain("logs.keep");
+    expect(configIssues.join("\n")).toContain("diskGuard.checkMinutes");
+  });
+
+  it("refuses a critical level above the low one", async () => {
+    const { config, configIssues } = await load({ diskGuard: { lowFreeGB: 2, criticalFreeGB: 5 } });
+    expect(config.diskGuard).toMatchObject({ lowFreeGB: 8, criticalFreeGB: 3 });
+    expect(configIssues.join("\n")).toContain("criticalFreeGB");
+  });
+});

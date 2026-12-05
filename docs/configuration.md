@@ -366,6 +366,8 @@ What compaction moves out of a session is appended to `data/sessions/_archive_<s
 ## Logging and observability
 
 - Structured logs via [pino](https://github.com/pinojs/pino) in `~/.tomo/logs/tomo.log` (`tomo logs`, `tomo logs -f`): tool call summaries, token usage and cost per message, context window tracking.
+- The log is rotated by size: at `logs.maxSizeMB` (default 50) `tomo.log` becomes `tomo.log.1` (kept plain, so `tail` / `grep` on it still work) and older files are gzipped (`tomo.log.2.gz` …), `logs.keep` files in all (default 5). Search everything with `zgrep PATTERN ~/.tomo/logs/tomo.log*`. `/cost` and `tomo watch` read costs from the usage ledger, never from the log.
+- Disk space: `diskGuard` watches free space on the disk holding `~/.tomo` (or `diskGuard.path`) every `checkMinutes` (default 5). Under `lowFreeGB` (default 8) it warns in the log and `tomo status`, and `tomo backup create` onto that disk refuses unless `--force`; under `criticalFreeGB` (default 3) it also messages you once (again only after the disk has been back above `lowFreeGB`) and the archive image strip waits. `"diskGuard": { "enabled": false }` turns it off.
 - `tomo watch` opens a live terminal view of the running daemon (activity feed, vitals sidebar, chat line, log tail) over `~/.tomo/watch.sock`.
 - `"metrics": { "enabled": true }` serves Prometheus metrics on `http://127.0.0.1:9464/metrics` (`metrics.port` to change it) and writes an NDJSON activity log to `~/.tomo/logs/activity.ndjson` (`metrics.activityLog`, default `true`; `metrics.includeMessageText`, default `true` — turn it off if the log leaves this machine). A ready-made Grafana / Prometheus / Loki stack is in [`contrib/observability/`](../contrib/observability/README.md).
 - Cost and usage: `/cost` and `/usage` in chat; per-turn history is kept in `~/.tomo/data/usage/` and shown in the web UI's Study.
@@ -439,7 +441,7 @@ If LiteLLM returns `System messages are not allowed`, use a LiteLLM build that i
     usage/YYYY-MM.ndjson      # Usage ledger: estimated cost and tokens per turn, per model
     usage/backfill.ndjson     # History from before the ledger started (`tomo usage backfill`)
   logs/
-    tomo.log                  # Daemon logs
+    tomo.log                  # Daemon logs (size-rotated: tomo.log.1, tomo.log.2.gz, …)
     activity.ndjson           # Activity log (with metrics enabled)
 ```
 

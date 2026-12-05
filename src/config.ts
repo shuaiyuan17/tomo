@@ -101,6 +101,34 @@ export interface BackupConfig {
   error: string | null;
 }
 
+/** The daemon log (`logs/tomo.log`) rotation, src/log-rotation.ts. */
+export interface LogsConfig {
+  /** Rotate the live file once it reaches this many megabytes (MiB). Default 50. */
+  maxSizeMB: number;
+  /** Rotated files kept: `tomo.log.1` plain, the older ones gzipped. Default 5. */
+  keep: number;
+}
+
+export const DEFAULT_LOGS: LogsConfig = { maxSizeMB: 50, keep: 5 };
+
+/** Free-space guard for the disk holding `~/.tomo`, src/disk-guard.ts. */
+export interface DiskGuardConfig {
+  enabled: boolean;
+  /** Below this many GB free: warn in the log and `tomo status`, and defer
+   *  heavy optional work (the archive image strip, `tomo backup create` onto
+   *  the same disk). Default 8. */
+  lowFreeGB: number;
+  /** Below this many GB free: also tell the owner, once until the disk is
+   *  back above `lowFreeGB`. Default 3. Never above `lowFreeGB`. */
+  criticalFreeGB: number;
+  /** Minutes between checks. Default 5. */
+  checkMinutes: number;
+  /** The path whose volume is watched. Null: the Tomo home directory. */
+  path: string | null;
+}
+
+export const DEFAULT_DISK_GUARD: DiskGuardConfig = { enabled: true, lowFreeGB: 8, criticalFreeGB: 3, checkMinutes: 5, path: null };
+
 export interface MetricsConfig {
   /** Serve Prometheus metrics + write the activity log. Default false. */
   enabled: boolean;
@@ -368,6 +396,10 @@ export interface TomoConfig {
   credentialBroker: { enabled: boolean };
   lcm: LcmConfig;
   metrics: MetricsConfig;
+  /** Daemon log rotation. File key `logs: { maxSizeMB?, keep? }`. */
+  logs: LogsConfig;
+  /** Free-space guard. File key `diskGuard: { enabled?, lowFreeGB?, criticalFreeGB?, checkMinutes?, path? }`. */
+  diskGuard: DiskGuardConfig;
   backup: BackupConfig;
   todos: TodoConfig;
   /** Memory. `storeGuard`: what happens to a direct file write to
@@ -951,6 +983,37 @@ function configFileInaccessible(): string | null {
   }
 }
 
+/** Field by field: one bad value falls back alone. */
+function parseLogsConfig(raw: unknown): LogsConfig {
+  const entry = validated("logs", z.looseObject({}), raw, {}) as Record<string, unknown>;
+  return {
+    maxSizeMB: validated("logs.maxSizeMB", z.coerce.number().finite().min(1, "expected at least 1 (MB)").max(4096), entry.maxSizeMB, DEFAULT_LOGS.maxSizeMB),
+    keep: validated("logs.keep", z.coerce.number().int("expected a whole number").min(1).max(100), entry.keep, DEFAULT_LOGS.keep),
+  };
+}
+
+/** Field by field: one bad value falls back alone; a critical level above the low one falls back to the defaults for both. */
+function parseDiskGuardConfig(raw: unknown): DiskGuardConfig {
+  const entry = validated("diskGuard", z.looseObject({}), raw, {}) as Record<string, unknown>;
+  const d = DEFAULT_DISK_GUARD;
+  const gb = z.coerce.number().finite().min(0, "expected a non-negative number of GB");
+  let lowFreeGB = validated("diskGuard.lowFreeGB", gb, entry.lowFreeGB, d.lowFreeGB);
+  let criticalFreeGB = validated("diskGuard.criticalFreeGB", gb, entry.criticalFreeGB, d.criticalFreeGB);
+  if (criticalFreeGB > lowFreeGB) {
+    issues.push(`diskGuard: criticalFreeGB (${criticalFreeGB}) must not be above lowFreeGB (${lowFreeGB})`);
+    lowFreeGB = d.lowFreeGB;
+    criticalFreeGB = d.criticalFreeGB;
+  }
+  const pathRaw = validated("diskGuard.path", z.string().trim().min(1).nullable(), entry.path ?? null, d.path);
+  return {
+    enabled: validated("diskGuard.enabled", boolLike, entry.enabled, d.enabled),
+    lowFreeGB,
+    criticalFreeGB,
+    checkMinutes: validated("diskGuard.checkMinutes", z.coerce.number().finite().min(1, "expected at least 1 minute").max(1440), entry.checkMinutes, d.checkMinutes),
+    path: pathRaw === null ? null : pathRaw === "~" ? HOME : pathRaw.startsWith("~/") ? join(HOME, pathRaw.slice(2)) : pathRaw,
+  };
+}
+
 function parseBackupConfig(raw: unknown, fileProblems: readonly string[]): BackupConfig {
   // A config.json that could not be read says nothing about `backup.dir`,
   // including whether it was set. Using the default then could put the
@@ -1451,6 +1514,8 @@ function buildConfig(): TomoConfig {
     credentialBroker: validated("credentialBroker", z.object({ enabled: z.boolean().default(false) }), file.credentialBroker, { enabled: false }),
     lcm: validated("lcm", lcmSchema, file.lcm, DEFAULT_LCM),
     metrics: parseMetricsConfig(file.metrics),
+    logs: parseLogsConfig(file.logs),
+    diskGuard: parseDiskGuardConfig(file.diskGuard),
     backup: parseBackupConfig(file.backup, fileProblems),
     todos: parseTodoConfig(file.todos),
     memory: parseMemoryConfig(file.memory),

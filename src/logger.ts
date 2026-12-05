@@ -2,6 +2,7 @@ import pino from "pino";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { watchBus } from "./watch/bus.js";
+import { RotatingLogFile, type LogRotationLimits } from "./log-rotation.js";
 import { LOG_REDACT_PATHS, redactLogRecord, redactSerializedError, scrubSecretValues } from "./redact.js";
 
 // Blank is unset here too: `TOMO_LOG_FILE="  "` is truthy as a string and
@@ -37,35 +38,67 @@ const logFile = process.env.TOMO_LOG_FILE?.trim() || undefined;
  */
 const logInline = process.env.TOMO_LOG_INLINE !== undefined;
 
-// When running as daemon, log to file; otherwise pretty-print to stdout
-const transport = logInline
+// When running as daemon, log to file (see `fileStream` below); otherwise
+// pretty-print to stdout.
+const transport = logInline || logFile
   ? undefined
-  : logFile
-    ? (() => {
-        mkdirSync(dirname(logFile), { recursive: true });
-        return {
-          target: "pino/file",
-          options: { destination: logFile, mkdir: true },
-        };
-      })()
-    : {
-        target: "pino-pretty",
-        options: {
-          colorize: true,
-          ignore: "pid,hostname",
-          translateTime: "HH:MM:ss",
-        },
-      };
+  : {
+      target: "pino-pretty",
+      options: {
+        colorize: true,
+        ignore: "pid,hostname",
+        translateTime: "HH:MM:ss",
+      },
+    };
 
-/** In-process stand-in for the transport, used only when `logInline`. */
-const destination: pino.DestinationStream | undefined = !logInline
+/**
+ * THE DAEMON LOG FILE: an asynchronous sonic-boom destination in this
+ * thread, wrapped in a size rotation (src/log-rotation.ts), not a `pino/file`
+ * transport. A transport's writer lives in a worker thread this process cannot
+ * reach, so it could never be told to reopen after a rotation: it would have
+ * gone on appending to the renamed file. Writes still never block the event
+ * loop (sonic-boom hands them to libuv), pino registers the flush on exit for
+ * an async destination, and `maxLength` bounds what a stalled disk can make
+ * it buffer in memory (past it lines are dropped, never the daemon).
+ *
+ * Rotation is OFF until the daemon calls `configureLogRotation` with the
+ * configured limits; until then (and in any other process that logs here) the
+ * stream only follows the path when someone else rotates it.
+ */
+const fileStream: RotatingLogFile | undefined = !logInline && logFile
+  ? (() => {
+      mkdirSync(dirname(logFile), { recursive: true });
+      const dest = pino.destination({ dest: logFile, sync: false, mkdir: true, maxLength: 64 * 1024 * 1024 });
+      // A write error (ENOSPC on a full disk) must not become an uncaught
+      // exception: pino's own listener re-emits anything but EPIPE, which
+      // throws when nobody else listens. Say it once on stderr and go on.
+      let reported = false;
+      dest.on("error", (err: Error) => {
+        if (reported) return;
+        reported = true;
+        try { process.stderr.write(`[tomo] writing ${logFile} failed: ${err.message}; further write errors are not reported\n`); } catch { /* nowhere left */ }
+      });
+      return new RotatingLogFile(logFile, dest);
+    })()
+  : undefined;
+
+/** In-process stand-in, used only when `logInline`. */
+const destination: pino.DestinationStream | undefined = fileStream ?? (!logInline
   ? undefined
   : logFile
     ? (() => {
         mkdirSync(dirname(logFile), { recursive: true });
         return pino.destination({ dest: logFile, sync: true });
       })()
-    : { write: () => { /* discard */ } };
+    : { write: () => { /* discard */ } });
+
+/**
+ * Turn on size rotation of the daemon log with the configured limits
+ * (config `logs`). A no-op when this process does not log to a file.
+ */
+export function configureLogRotation(limits: LogRotationLimits): void {
+  fileStream?.configure(limits);
+}
 
 /** Flatten a pino call's args into one short line for the watch feed. */
 function issueMessage(args: unknown[]): string {

@@ -1,5 +1,5 @@
 import type { CronJob } from "../cron/types.js";
-import { filterCostEntriesByRange, parseCostEntries, type CostEntry } from "../costs.js";
+import { costRangeStart, filterCostEntriesByRange, readCostEntries, type CostEntry } from "../costs.js";
 import { watchBus } from "./bus.js";
 import {
   WATCH_PROTOCOL_VERSION,
@@ -17,8 +17,8 @@ export interface SnapshotSources {
   overview(): { channels: string[]; sessions: WatchSessionInfo[] };
   cronJobs(): CronJob[];
   nextHeartbeatAt(): number | null;
-  /** Override for tests; defaults to the daemon log (see costs.ts). */
-  costLogPath?: string;
+  /** Override for tests; defaults to the usage ledger directory (see costs.ts). */
+  usageDir?: string;
 }
 
 function totalCost(entries: CostEntry[]): number {
@@ -27,11 +27,11 @@ function totalCost(entries: CostEntry[]): number {
 
 /**
  * Build the connect-time snapshot for a watch client. Runs per connect, not
- * per event — the cost-log parse reads the whole daemon log, which is fine
- * at that cadence.
+ * per event. Costs come from the usage ledger's last week (a cached,
+ * incremental read), never from the daemon log.
  */
 export function buildWatchSnapshot(src: SnapshotSources): WatchSnapshot {
-  const costEntries = parseCostEntries(src.costLogPath);
+  const costEntries = readCostEntries({ usageDir: src.usageDir, since: costRangeStart("week") });
   const day = filterCostEntriesByRange(costEntries, "day");
   const week = filterCostEntriesByRange(costEntries, "week");
   const { channels, sessions } = src.overview();

@@ -117,6 +117,52 @@ export function validateTaskModel(model: string): string | null {
   return `unknown model "${name}"; use opus, sonnet or fable`;
 }
 
+/**
+ * What the service keeps about a task's turn in flight. One object per turn,
+ * set when the driver starts the turn and dropped in its `finally`: nothing
+ * of a turn outlives it (invariant S8). A call that arrives with no driver
+ * turn running (a background turn) finds none.
+ */
+interface TurnInFlight {
+  /** Which turn it is: two turns that carry the same seq still differ. */
+  serial: number;
+  /** The highest input seq the turn carries (0: none). */
+  through: number;
+  /** The turn is a retry (PlannedTurn.retry). */
+  retry: boolean;
+  /** An interrupt may stop it (not a compact). */
+  interruptible: boolean;
+  /** An interrupt stopped it, or is stopping it (see TaskTurnOutcome.interrupted). */
+  interrupted: boolean;
+  /** The message notes the turn already wrote or matched (see handToMain). */
+  notesUsed: Set<string>;
+  /** The panel answers the turn has already matched as repeats, by their time (see keepInPanel). */
+  panelRepeatsUsed: Set<number>;
+}
+
+/**
+ * What a task did since its turn began, read when the turn is settled
+ * (afterTurn). Dropped when the driver starts a turn and when it settles
+ * one. Unlike TurnInFlight it is kept by task, not by turn: the task's tools
+ * also add to it in a background turn, and the next driver turn starts clean.
+ */
+interface TurnTally {
+  /** Tool calls seen. */
+  tools: number;
+  /** The plan, the checkpoint or an update changed. */
+  progressChanged: boolean;
+  /** It spoke outward (reply / notify / ask / finish). */
+  spoke: boolean;
+  /**
+   * Messages it sent that could not be delivered, by their text: the turn's
+   * result keeps the inputs it carried (a completed turn whose answer was
+   * lost is not an answered turn). Only a later send of the SAME text clears
+   * one: a send of anything else answers something else, and leaves the lost
+   * one lost.
+   */
+  undelivered: Set<string>;
+}
+
 interface PlannedTurn {
   kind: "compact" | "wake" | "continue";
   prompt: string;
@@ -191,10 +237,8 @@ export class SubsessionService {
   /** Cloud tasks whose remote session is being deleted. */
   private readonly releasing = new Set<string>();
   private readonly continueOwed = new Set<string>();
-  private readonly toolCalls = new Map<string, number>();
-  private readonly progressChanged = new Set<string>();
-  /** Tasks that spoke outward (reply / notify / ask / finish) in their current turn. */
-  private readonly spoke = new Set<string>();
+  /** Per task, what it did since its turn began (see TurnTally). */
+  private readonly tally = new Map<string, TurnTally>();
   private readonly inFlightSends = new Map<string, Set<Promise<unknown>>>();
   /** Which task each send in flight belongs to (see `sendingTasks`). */
   private readonly sendOwners = new Map<Promise<unknown>, string>();
@@ -207,26 +251,14 @@ export class SubsessionService {
     outward: (effect) => this.outward(effect),
     safeGet: (id) => this.safeGet(id),
   });
-  /** The highest input seq the turn in flight carries, per task (runtime only). */
-  private readonly inflightThrough = new Map<string, number>();
-  /** Which turn is in flight, per task: a serial, so two turns that carry the same seq still differ. */
-  private readonly inflightTurn = new Map<string, number>();
-  /** The serial of each task's turn in flight that an interrupt may stop (not a compact). */
-  private readonly interruptible = new Map<string, number>();
-  /** The serial of each task's turn stopped by an interrupt (see TaskTurnOutcome.interrupted). */
-  private readonly interrupted = new Map<string, number>();
-  /** Tasks whose turn in flight is a retry (PlannedTurn.retry). */
-  private readonly inflightRetry = new Set<string>();
+  /** Per task, its turn in flight (see TurnInFlight): set when the driver starts the turn, gone when it ends. */
+  private readonly inflight = new Map<string, TurnInFlight>();
   /** Tasks whose last turn did not complete (its start or "continue" runs again, with no input to mark it). */
   private readonly lastTurnFailed = new Set<string>();
-  /** Per task, the message notes the turn in flight already wrote or matched (see handToMain). */
-  private readonly notesUsed = new Map<string, Set<string>>();
   /** Per task, when an unprompted message of it last woke the main session (see NOTIFY_WAKE_WINDOW_MS). */
   private readonly notifyWokeAt = new Map<string, number>();
   /** Per task, unprompted messages handed over without a wake, and the timer that wakes for them. */
   private readonly heldNotify = new Map<string, { parentKey: string; names: Set<string>; timer: NodeJS.Timeout; at: number }>();
-  /** Per task, the panel answers the turn in flight has already matched as repeats (by their time). */
-  private readonly panelRepeatsUsed = new Map<string, Set<number>>();
   private turnSerial = 0;
   /**
    * task_finish refused for unread input, per task (runtime only): in how
@@ -261,14 +293,6 @@ export class SubsessionService {
   private readonly settleTimers = new Map<string, NodeJS.Timeout>();
   /** Per task paused for usage: the timer that lets it go on once that window resets (see armQuotaResume). */
   private readonly quotaResumeTimers = new Map<string, NodeJS.Timeout>();
-  /**
-   * Messages the task sent in the turn in flight that could not be delivered,
-   * by their text: the turn's result keeps the inputs it carried (a
-   * completed turn whose answer was lost is not an answered turn). Only a
-   * later send of the SAME text clears one: a send of anything else answers
-   * something else, and leaves the lost one lost.
-   */
-  private readonly undelivered = new Map<string, Set<string>>();
   /** The last turn's messages that could not be delivered: the next turn is shown them. */
   private readonly answerLost = new Map<string, string[]>();
   /** Turns held because the session registry could not be read (see mayRun). */
@@ -337,6 +361,16 @@ export class SubsessionService {
 
   private get store(): SubsessionStore {
     return this.deps.store;
+  }
+
+  /** The task's tally, started if it has none. */
+  private tallyOf(id: string): TurnTally {
+    let tally = this.tally.get(id);
+    if (!tally) {
+      tally = { tools: 0, progressChanged: false, spoke: false, undelivered: new Set() };
+      this.tally.set(id, tally);
+    }
+    return tally;
   }
 
   /**
@@ -595,7 +629,8 @@ export class SubsessionService {
     if (!this.available()) return { ok: false, from: null };
     // The turn to interrupt is the one running before this input lands: the
     // delivery can start a new turn (carrying it), which must not be stopped.
-    const inFlight = opts.interrupt ? this.interruptible.get(id) : undefined;
+    const running = opts.interrupt ? this.inflight.get(id) : undefined;
+    const inFlight = running?.interruptible ? running : undefined;
     if (ownerMessages.length === 0) {
       // A pause the harness made at one of its limits (usage, time on its
       // own, no progress, failing turns) is there so the owner knows, not to
@@ -637,17 +672,17 @@ export class SubsessionService {
    * pause) and runs the next turn with its inputs and the new one. False
    * when no turn of it runs (the input waits for its turn as usual).
    */
-  private interruptTurn(id: string, serial: number): boolean {
+  private interruptTurn(id: string, turn: TurnInFlight): boolean {
     // That turn ended while the input was delivered: nothing to stop.
-    if (this.interruptible.get(id) !== serial) return false;
+    if (this.inflight.get(id) !== turn) return false;
     const record = this.safeGet(id);
     const backend = record ? this.backendFor(record) : undefined;
     if (!record || !backend?.interruptTurn) return false;
-    this.interrupted.set(id, serial);
+    turn.interrupted = true;
     backend.interruptTurn(record).then((stopped) => {
-      if (!stopped && this.interrupted.get(id) === serial) this.interrupted.delete(id);
+      if (!stopped) turn.interrupted = false;
     }, (err) => {
-      if (this.interrupted.get(id) === serial) this.interrupted.delete(id);
+      turn.interrupted = false;
       log.warn({ err, id }, "Could not interrupt a sub-session's turn; the message waits for the next one");
     });
     log.info({ id }, "Interrupting a sub-session's turn for a message from the main session");
@@ -840,7 +875,7 @@ export class SubsessionService {
     // Waiting now would strand it (nothing autonomous wakes waiting(owner)),
     // so the guard, judged under the lock, keeps the task as it is and that
     // input is its next turn.
-    const guard = (r: SubsessionRecord) => (r.pendingInput.some((i) => i.seq > (this.inflightThrough.get(r.id) ?? 0))
+    const guard = (r: SubsessionRecord) => (r.pendingInput.some((i) => i.seq > (this.inflight.get(r.id)?.through ?? 0))
       ? "input is pending that this turn does not carry" : undefined);
     if (this.deps.config().ownerMessages !== "direct") return this.askViaMain(record, question.trim(), guard);
     const sent = await this.speak(key, "ask", question);
@@ -912,7 +947,7 @@ export class SubsessionService {
     const work = (async () => {
       const result = await this.sendOut(record, `${prefix} ${body}`, prefix);
       if (result.ok) {
-        if (kind !== "fallback") this.spoke.add(record.id);
+        if (kind !== "fallback") this.tallyOf(record.id).spoke = true;
         const at = this.now();
         try {
           this.store.update(record.id, (r) => {
@@ -971,7 +1006,7 @@ export class SubsessionService {
 
   /** The owner's inputs the turn in flight carries. */
   private ownerInputsInFlight(record: SubsessionRecord): SubsessionInput[] {
-    const through = this.inflightThrough.get(record.id);
+    const through = this.inflight.get(record.id)?.through;
     if (through === undefined) return [];
     let current: SubsessionRecord | undefined;
     try { current = this.store.get(record.id); } catch { current = record; }
@@ -990,7 +1025,7 @@ export class SubsessionService {
    */
   private keepInPanel(record: SubsessionRecord, kind: SpeakKind, body: string): SpeakResult {
     const at = this.now();
-    const through = this.inflightThrough.get(record.id) ?? 0;
+    const through = this.inflight.get(record.id)?.through ?? 0;
     let written = false;
     try {
       written = !!this.store.update(record.id, (r) => {
@@ -1001,12 +1036,11 @@ export class SubsessionService {
         const text = truncate(body, CONVERSATION_TEXT_MAX);
         const first = r.pendingInput.at(0)?.seq ?? Infinity;
         const seenThrough = Math.max(r.seenThrough, this.unsavedSeen.get(r.id) ?? 0);
-        const used = this.panelRepeatsUsed.get(r.id) ?? new Set<number>();
+        const used = this.inflight.get(r.id)?.panelRepeatsUsed ?? new Set<number>();
         const repeat = r.sent.find((m) => m.via === "panel" && m.kind === kind && m.text === body && m.answers !== undefined
           && m.answers >= first && m.answers <= seenThrough && !used.has(m.at));
         if (repeat) {
           used.add(repeat.at);
-          this.panelRepeatsUsed.set(r.id, used);
           return;
         }
         r.sent.push({ at, kind, text: body, via: "panel", answers: through });
@@ -1017,7 +1051,7 @@ export class SubsessionService {
     }
     this.markDelivery(record.id, body, written);
     if (!written) return { ok: false, error: "the answer could not be saved for the web panel; try again." };
-    if (kind !== "fallback") this.spoke.add(record.id);
+    if (kind !== "fallback") this.tallyOf(record.id).spoke = true;
     // The round's end wakes the owning session to see it (mirrorAfterRound), as for any panel message.
     return { ok: true, via: "panel" };
   }
@@ -1044,7 +1078,7 @@ export class SubsessionService {
     const at = this.now();
     // The inputs the turn answers name it too: the same words answering
     // another message are another message.
-    const through = this.inflightThrough.get(record.id) ?? 0;
+    const through = this.inflight.get(record.id)?.through ?? 0;
     const name = messageNoteName(record.id, kind, body, through);
     // An unread note of the same words from an earlier attempt of this turn
     // (named by inputs this turn carries again, the ones that may have been
@@ -1054,8 +1088,7 @@ export class SubsessionService {
     const seenThrough = Math.max(current.seenThrough, this.unsavedSeen.get(record.id) ?? 0);
     // Each unread note stands for one message per turn: the same words said
     // twice in a turn (two messages answered alike) are two.
-    const used = this.notesUsed.get(record.id) ?? new Set<string>();
-    if (this.inflightTurn.has(record.id)) this.notesUsed.set(record.id, used);
+    const used = this.inflight.get(record.id)?.notesUsed ?? new Set<string>();
     const exact = (n: string) => messageNoteNameOf(n) === name;
     let matched: string | undefined;
     const own = (n: string) => {
@@ -1076,7 +1109,7 @@ export class SubsessionService {
     const together = !already && !!commit && !!this.deps.queuePendingNoteWith;
     let refused = false;
     if (!already) {
-      const note = formatMessageNote(record, kind, body, name, this.inflightRetry.has(record.id));
+      const note = formatMessageNote(record, kind, body, name, this.inflight.get(record.id)?.retry === true);
       let saved = false;
       try {
         saved = together
@@ -1113,7 +1146,7 @@ export class SubsessionService {
       if (!committed) return { ok: true, via: "main", withdrawn: true };
     }
     this.markDelivery(record.id, body, true);
-    if (kind !== "fallback") this.spoke.add(record.id);
+    if (kind !== "fallback") this.tallyOf(record.id).spoke = true;
     if (!already) {
       // The note is the durable copy; the record's log is for task_status and
       // the panel (marked so the mirror does not show it twice).
@@ -1240,15 +1273,8 @@ export class SubsessionService {
 
   /** Track a message that did or did not reach its destination (see sendOut). */
   private markDelivery(id: string, words: string, delivered: boolean): void {
-    const failed = this.undelivered.get(id);
-    if (delivered) {
-      failed?.delete(words);
-      if (failed?.size === 0) this.undelivered.delete(id);
-    } else if (failed) {
-      failed.add(words);
-    } else {
-      this.undelivered.set(id, new Set([words]));
-    }
+    if (delivered) this.tally.get(id)?.undelivered.delete(words);
+    else this.tallyOf(id).undelivered.add(words);
   }
 
   /**
@@ -1295,7 +1321,7 @@ export class SubsessionService {
       (r.updates ??= []).push({ at, text: value });
       changed = true;
     });
-    if (updated && changed) this.progressChanged.add(record.id);
+    if (updated && changed) this.tallyOf(record.id).progressChanged = true;
     return updated;
   }
 
@@ -1368,14 +1394,14 @@ export class SubsessionService {
     });
     if (!updated) return { ok: false, error: "no_record" };
     if (refused) return { ok: false, error: "reason_required", missing };
-    if (changed) this.progressChanged.add(record.id);
+    if (changed) this.tallyOf(record.id).progressChanged = true;
     return { ok: true, record: updated };
   }
 
   checkpoint(key: string, summary: string): SubsessionRecord | undefined {
     const record = this.store.byKey(key);
     if (!record) return undefined;
-    this.progressChanged.add(record.id);
+    this.tallyOf(record.id).progressChanged = true;
     return this.store.update(record.id, (r) => { r.checkpoint = Array.from(summary.trim()).slice(0, CHECKPOINT_MAX).join(""); });
   }
 
@@ -1401,8 +1427,8 @@ export class SubsessionService {
     const record = this.store.byKey(key);
     if (!record) return { ok: false, from: null };
     const id = record.id;
-    const turn = this.inflightTurn.get(id);
-    const through = this.inflightThrough.get(id) ?? 0;
+    const turn = this.inflight.get(id)?.serial;
+    const through = this.inflight.get(id)?.through ?? 0;
     let unread: SubsessionInput[] = [];
     let forced = false;
     const outcome = this.transition(id, "finish", {
@@ -1463,7 +1489,7 @@ export class SubsessionService {
     this.reports.markOwed.delete(id);
     if (forced) log.warn({ id, unread: unread.length }, "Sub-session finished with input it has not read, after refusals in a row; the input stays pending");
     this.continueOwed.delete(record.id);
-    this.spoke.add(record.id);
+    this.tallyOf(record.id).spoke = true;
     this.safely(() => this.deps.removeCronJobs(key), "remove cron jobs");
     this.reports.deliverReport(outcome.record);
     this.schedule();
@@ -1490,7 +1516,7 @@ export class SubsessionService {
   noteToolUse(key: string): void {
     const record = this.safeByKey(key);
     if (!record) return;
-    this.toolCalls.set(record.id, (this.toolCalls.get(record.id) ?? 0) + 1);
+    this.tallyOf(record.id).tools += 1;
   }
 
   /** A cron job fired on a task key. Returns true when the task took it. */
@@ -2463,10 +2489,7 @@ export class SubsessionService {
       // Nothing is written before the turn, and nothing it owes is forgotten
       // before it: its inputs, and a "continue" owed, leave with the write
       // that records its result (a retry after a failed write finds them).
-      this.toolCalls.delete(id);
-      this.undelivered.delete(id);
-      this.progressChanged.delete(id);
-      this.spoke.delete(id);
+      this.tally.delete(id);
       // A compact asked for while it was idle: not if it got busy since (its
       // own background work, a turn from elsewhere) while this driver waited.
       // A compactPending of its own then waits for a turn the task has anyway.
@@ -2486,11 +2509,17 @@ export class SubsessionService {
         if (r.status === "active") r.activeSeenAt = this.now();
       }), "active heartbeat"), ACTIVE_HEARTBEAT_MS);
       heartbeat.unref?.();
-      this.inflightThrough.set(id, turn.throughSeq);
-      if (turn.retry) this.inflightRetry.add(id);
       const serial = ++this.turnSerial;
-      this.inflightTurn.set(id, serial);
-      if (turn.kind !== "compact") this.interruptible.set(id, serial);
+      const inFlight: TurnInFlight = {
+        serial,
+        through: turn.throughSeq,
+        retry: turn.retry === true,
+        interruptible: turn.kind !== "compact",
+        interrupted: false,
+        notesUsed: new Set(),
+        panelRepeatsUsed: new Set(),
+      };
+      this.inflight.set(id, inFlight);
       let outcome: TaskTurnOutcome;
       try {
         outcome = await this.backendFor(record).runTurn(record, {
@@ -2504,7 +2533,7 @@ export class SubsessionService {
           ...(turn.approvalSeq !== undefined ? { approvalSeq: turn.approvalSeq } : {}),
         });
         // Stopped by an interrupt, not by the owner: it ends for the input that interrupted it.
-        if (outcome.stopped && this.interrupted.get(id) === serial) outcome = { ...outcome, stopped: false, interrupted: true };
+        if (outcome.stopped && inFlight.interrupted) outcome = { ...outcome, stopped: false, interrupted: true };
         if (turn.kind !== "compact") {
           if (outcome.ok) this.lastTurnFailed.delete(id);
           else this.lastTurnFailed.add(id);
@@ -2512,13 +2541,7 @@ export class SubsessionService {
         if (!outcome.shutdown) outcome = await this.answerUnanswered(id, turn, outcome);
       } finally {
         clearInterval(heartbeat);
-        this.inflightThrough.delete(id);
-        this.inflightRetry.delete(id);
-        this.panelRepeatsUsed.delete(id);
-        this.notesUsed.delete(id);
-        this.inflightTurn.delete(id);
-        if (this.interruptible.get(id) === serial) this.interruptible.delete(id);
-        if (this.interrupted.get(id) === serial) this.interrupted.delete(id);
+        this.inflight.delete(id);
         // Refused turns count only in a row: a turn with no refusal ends the
         // streak. Not a compact turn: it is not the task choosing to go on,
         // and with the context over its limit one runs before every turn.
@@ -2599,7 +2622,7 @@ export class SubsessionService {
    */
   private async answerUnanswered(id: string, turn: PlannedTurn, outcome: TaskTurnOutcome): Promise<TaskTurnOutcome> {
     const text = outcome.response?.trim();
-    if (!outcome.ok || !turn.fromOwner || this.spoke.has(id)) return outcome;
+    if (!outcome.ok || !turn.fromOwner || this.tally.get(id)?.spoke === true) return outcome;
     if (!text) {
       if (!turn.ownerMessage) return outcome;
       // It said nothing at all: the owner's message is unanswered, and stays
@@ -2724,11 +2747,14 @@ export class SubsessionService {
       // start's recovery marks them as possibly seen.
       return false;
     }
-    const tools = this.toolCalls.get(id) ?? 0;
-    const progressed = tools > 0 || this.progressChanged.has(id);
-    this.toolCalls.delete(id);
-    this.progressChanged.delete(id);
-    this.spoke.delete(id);
+    const tally = this.tally.get(id);
+    const tools = tally?.tools ?? 0;
+    const progressed = tools > 0 || tally?.progressChanged === true;
+    if (tally) {
+      tally.tools = 0;
+      tally.progressChanged = false;
+      tally.spoke = false;
+    }
 
     this.mirrorAfterRound(id);
 
@@ -2768,9 +2794,9 @@ export class SubsessionService {
     // delivered, or that gave the owner no answer at all, did not answer
     // what it carried: like a failed turn, it keeps its inputs. A turn that
     // carried none has nothing to keep.
-    const failedTexts = [...(this.undelivered.get(id) ?? [])];
+    const failedTexts = [...(this.tally.get(id)?.undelivered ?? [])];
     const lost = (failedTexts.length > 0 && turn.throughSeq > 0) || outcome.answerUndelivered === true;
-    this.undelivered.delete(id);
+    this.tally.delete(id);
     const keep = !outcome.ok || lost;
     // A finished task's answer that keeps failing (or that the owner
     // stopped) is held, never deleted: plan() would run a finished task

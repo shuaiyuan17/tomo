@@ -3895,11 +3895,16 @@ describe("SubsessionService: a usage pause goes on by itself at its window's res
   });
 });
 
-/** The service's memory of a turn in flight that is not empty, by name. */
+/** What the service holds of turns in flight: per turn, "turn" and each thing it has noted on it. */
 function turnStateLeft(h: Harness): string[] {
-  const service = h.service as unknown as Record<string, { size: number }>;
-  return ["inflightThrough", "inflightTurn", "inflightRetry", "notesUsed", "panelRepeatsUsed", "interruptible", "interrupted"]
-    .filter((name) => service[name].size > 0);
+  const inflight = (h.service as unknown as { inflight: Map<string, { interruptible: boolean; interrupted: boolean; notesUsed: Set<string>; panelRepeatsUsed: Set<number> }> }).inflight;
+  return [...inflight.values()].flatMap((t) => [
+    "turn",
+    ...(t.interruptible ? ["interruptible"] : []),
+    ...(t.interrupted ? ["interrupted"] : []),
+    ...(t.notesUsed.size > 0 ? ["notesUsed"] : []),
+    ...(t.panelRepeatsUsed.size > 0 ? ["panelRepeatsUsed"] : []),
+  ]);
 }
 
 describe("SubsessionService: nothing of a turn is left once it ends (S8)", () => {
@@ -3928,7 +3933,7 @@ describe("SubsessionService: nothing of a turn is left once it ends (S8)", () =>
         h.service.start();
         spawn(h);
         await flush();
-        expect(during).toEqual(expect.arrayContaining(["inflightThrough", "inflightTurn", "notesUsed", "interruptible"]));
+        expect(during).toEqual(["turn", "interruptible", "notesUsed"]);
         expect(turnStateLeft(h)).toEqual([]);
         // Whatever follows (a retry, the next turn) leaves nothing either.
         await vi.advanceTimersByTimeAsync(SETTLE_RETRY_MS * 2);
@@ -3953,7 +3958,7 @@ describe("SubsessionService: nothing of a turn is left once it ends (S8)", () =>
     h.service.start();
     const t = spawn(h);
     await flush();
-    expect(turnStateLeft(h)).toEqual(expect.arrayContaining(["inflightTurn", "interruptible"]));
+    expect(turnStateLeft(h)).toEqual(["turn", "interruptible"]);
     expect(h.service.relay(t.id, "look at this first", [], { interrupt: true })).toMatchObject({ ok: true, interrupted: true });
     await flush();
     expect(h.turns.length).toBeGreaterThan(1);

@@ -181,8 +181,13 @@ export interface WebSubsessionDetail extends WebSubsession {
   report?: string;
   reportTruncated?: boolean;
 }
-/** `available: false`: sub-sessions are off, or their table cannot be read right now. */
-export interface WebSubsessionList { available: boolean; tasks: WebSubsession[] }
+/**
+ * `available: false`: sub-sessions are off, or their table cannot be read right now.
+ * `searched`: the answer to a search (`?q=`), so `tasks` are the matches and not the rail's
+ * list. A client reads it to tell a tomo that searched from an older one, which ignores `q`
+ * and answers with its list.
+ */
+export interface WebSubsessionList { available: boolean; searched?: true; tasks: WebSubsession[] }
 /** The owner's message to one of their sub-sessions (the same as `/s <id> <text>` in their DM). */
 export const subsessionMessageSchema = z.object({ requestId: z.uuid(), text: z.string().trim().min(1).max(16_000) }).strict();
 export type SubsessionMessageInput = z.infer<typeof subsessionMessageSchema>;

@@ -2085,7 +2085,8 @@ export class Agent {
         if (!scope || !service.available()) return { available: false, tasks: [] };
         try {
           const records = service.list(scope);
-          return { available: true, tasks: query === undefined ? subsessionList(records, scope, Date.now(), working, live) : subsessionSearch(records, scope, Date.now(), query, working, live) };
+          if (query === undefined) return { available: true, tasks: subsessionList(records, scope, Date.now(), working, live) };
+          return { available: true, searched: true, tasks: subsessionSearch(records, scope, Date.now(), query, working, live) };
         }
         catch { return { available: false, tasks: [] }; }
       },

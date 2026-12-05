@@ -1,10 +1,13 @@
-import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import pino from "pino";
 import { listRotated, RotatingLogFile } from "../src/log-rotation.js";
+
+// Real files, real timers: give a loaded machine room.
+vi.setConfig({ testTimeout: 60_000 });
 
 const ROOT = mkdtempSync(join(tmpdir(), "tomo-test-log-rotation-"));
 afterAll(() => rmSync(ROOT, { recursive: true, force: true }));
@@ -21,12 +24,12 @@ afterEach(() => {
 });
 
 /** A real sonic-boom destination (what the daemon uses), wrapped. */
-function stream(opts: { sync?: boolean; report?: (line: string) => void; isAlive?: (pid: number) => boolean } = {}) {
+function stream(opts: { sync?: boolean; settleMs?: number; report?: (line: string) => void; isAlive?: (pid: number) => boolean } = {}) {
   const dest = pino.destination({ dest: path, sync: opts.sync ?? true, mkdir: true });
   // A clock that moves a few seconds per reading, so the write-triggered size
   // check (throttled to once a second) runs on every write here.
   let t = 0;
-  const s = new RotatingLogFile(path, dest, { checkIntervalMs: 0, report: opts.report ?? (() => {}), isAlive: opts.isAlive, now: () => (t += 5_000) });
+  const s = new RotatingLogFile(path, dest, { checkIntervalMs: 0, settleMs: opts.settleMs ?? 0, report: opts.report ?? (() => {}), isAlive: opts.isAlive, now: () => (t += 5_000) });
   open.push(s);
   return { s, dest };
 }
@@ -163,5 +166,26 @@ describe("RotatingLogFile", () => {
     s.check();
     expect(reports).toHaveLength(1);
     expect(reports[0]).toContain("log rotation");
+  });
+
+  it("does not compress a rotated file that was written to moments ago (another process may still hold it)", async () => {
+    writeFileSync(path, Array.from({ length: 200 }, (_, i) => line(i)).join(""));
+    const { s, dest } = stream({ settleMs: 60_000 });
+    s.configure({ maxBytes: 1_000, keep: 5 });
+    s.write(line(200));
+    await flushed(dest, s);
+    // Oversized, but fresh: kept plain for now.
+    expect(existsSync(`${path}.1`)).toBe(true);
+    expect(existsSync(`${path}.1.gz`)).toBe(false);
+  });
+
+  it("drops a line instead of throwing when the destination cannot write", () => {
+    const reports: string[] = [];
+    const dest = { fd: -1, write: () => { throw new RangeError("fd out of range"); }, reopen: () => {}, once: () => undefined };
+    const s = new RotatingLogFile(path, dest, { checkIntervalMs: 0, report: (l) => reports.push(l) });
+    open.push(s);
+    expect(s.write(line(1))).toBe(false);
+    expect(s.write(line(2))).toBe(false);
+    expect(reports).toHaveLength(1);
   });
 });

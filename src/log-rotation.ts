@@ -1,4 +1,4 @@
-import { createReadStream, createWriteStream, fstatSync, openSync, closeSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeSync, type Stats } from "node:fs";
+import { createReadStream, createWriteStream, fstatSync, linkSync, openSync, closeSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeSync, type Stats } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createGzip } from "node:zlib";
@@ -73,6 +73,13 @@ export interface RotatingLogFileOptions {
   /** Liveness of a lock holder. Defaults to `process.kill(pid, 0)`. */
   isAlive?: (pid: number) => boolean;
   now?: () => number;
+  /**
+   * A rotated file is compressed (and so unlinked) only once nothing has
+   * written to it for this long: another process still holding the old file
+   * notices the rotation at its next check and reopens, and its last lines
+   * must land before the plain file goes. Defaults to two check intervals.
+   */
+  settleMs?: number;
 }
 
 const ROTATED_RE = /^(.*)\.(\d+)(\.gz)?$/;
@@ -118,14 +125,19 @@ export class RotatingLogFile {
   private readonly report: (line: string) => void;
   private readonly isAlive: (pid: number) => boolean;
   private readonly now: () => number;
+  private readonly settleMs: number;
+  private readonly createdAt: number;
+  private settleTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(readonly path: string, private readonly dest: ReopenableDestination, options: RotatingLogFileOptions = {}) {
     this.lockPath = `${path}.rotate-lock`;
     this.report = options.report ?? ((line) => { try { process.stderr.write(line.endsWith("\n") ? line : `${line}\n`); } catch { /* nowhere left */ } });
     this.isAlive = options.isAlive ?? defaultIsAlive;
     this.now = options.now ?? Date.now;
+    this.createdAt = this.now();
     try { this.bytes = statSync(path).size; } catch { this.bytes = 0; }
     const interval = options.checkIntervalMs ?? LOG_CHECK_INTERVAL_MS;
+    this.settleMs = options.settleMs ?? 2 * LOG_CHECK_INTERVAL_MS;
     if (interval > 0) {
       this.timer = setInterval(() => this.check(), interval);
       this.timer.unref?.();
@@ -146,7 +158,16 @@ export class RotatingLogFile {
   }
 
   write(chunk: string): boolean {
-    const ok = this.dest.write(chunk);
+    let ok: boolean;
+    try {
+      ok = this.dest.write(chunk);
+    } catch (err) {
+      // sonic-boom throws synchronously when it has no descriptor (its open
+      // failed, e.g. on a full disk). A log line is never worth the daemon:
+      // drop it, say so once, and let check() try to open the file again.
+      this.fail("write", err);
+      return false;
+    }
     this.bytes += chunk.length;
     // Throttled: while a rotation cannot happen (another process holds the
     // lock, the disk refuses the rename) this must not stat on every line.
@@ -167,6 +188,8 @@ export class RotatingLogFile {
   stop(): void {
     if (this.timer) clearInterval(this.timer);
     this.timer = undefined;
+    if (this.settleTimer) clearTimeout(this.settleTimer);
+    this.settleTimer = undefined;
   }
 
   /** Resolves once no compression is running (tests, shutdown). */
@@ -187,7 +210,12 @@ export class RotatingLogFile {
     // Still opening (at start, or after a reopen): the path may not exist
     // yet, and that is not someone else's doing.
     const fd = this.dest.fd;
-    if (this.reopenInFlight() || (typeof fd === "number" && fd < 0)) return;
+    if (this.reopenInFlight()) return;
+    if (typeof fd === "number" && fd < 0) {
+      // Normally still opening; long after start, the open failed: try again.
+      if (this.now() - this.createdAt > READY_FALLBACK_MS * 2) this.reopen();
+      return;
+    }
     let st: Stats;
     try {
       st = statSync(this.path);
@@ -302,11 +330,21 @@ export class RotatingLogFile {
     const limits = this.limits;
     if (!limits || this.compressing) return;
     const dir = dirname(this.path);
+    let unsettled = false;
     const todo = listRotated(this.path).filter((r) => {
       if (r.gz) return false;
-      if (r.index >= 2) return true;
-      try { return statSync(join(dir, r.name)).size > limits.maxBytes * OVERSIZE_FACTOR; } catch { return false; }
+      let st: Stats;
+      try { st = statSync(join(dir, r.name)); } catch { return false; }
+      if (r.index < 2 && st.size <= limits.maxBytes * OVERSIZE_FACTOR) return false;
+      // Wall clock: file times are.
+      if (Date.now() - st.mtimeMs < this.settleMs) { unsettled = true; return false; }
+      return true;
     });
+    // Come back for the files still being written to (see settleMs).
+    if (unsettled && !this.settleTimer) {
+      this.settleTimer = setTimeout(() => { this.settleTimer = undefined; this.compressBacklog(); }, this.settleMs + 1_000);
+      this.settleTimer.unref?.();
+    }
     if (todo.length === 0) return;
     const release = this.lock();
     if (!release) return;
@@ -347,8 +385,13 @@ export class RotatingLogFile {
   private lock(): (() => void) | null {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        const fd = openSync(this.lockPath, "wx", 0o600);
+        // Written whole, then linked into place: link() fails if the lock
+        // exists, and nobody ever sees a lock file without its pid in it
+        // (an empty one would read as stale and be taken over).
+        const tmp = `${this.lockPath}.${process.pid}`;
+        const fd = openSync(tmp, "w", 0o600);
         try { writeSync(fd, String(process.pid)); } finally { closeSync(fd); }
+        try { linkSync(tmp, this.lockPath); } finally { try { unlinkSync(tmp); } catch { /* gone */ } }
         return () => {
           try {
             if (readFileSync(this.lockPath, "utf8").trim() === String(process.pid)) unlinkSync(this.lockPath);

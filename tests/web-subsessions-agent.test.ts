@@ -43,6 +43,11 @@ describe("the web's access to sub-sessions", () => {
     expect(web.list()).toMatchObject({ available: true, tasks: [{ id: "s1", title: "Mine", status: "active" }] });
     expect(web.get("s2")).toBeUndefined();
     expect(web.get("s1")).toMatchObject({ id: "s1", brief: "Do mine.", conversation: [] });
+    // A search is of the owner's tasks only too (by the brief here), and is not the plain list.
+    expect(web.list("do MINE").tasks.map((t) => t.id)).toEqual(["s1"]);
+    expect(web.list("theirs").tasks).toEqual([]);
+    expect(web.list("nothing like it")).toEqual({ available: true, searched: true, tasks: [] });
+    expect(web.list()).not.toHaveProperty("searched");
 
     const requestId = randomUUID();
     expect(web.message("s1", "use plan B", requestId)).toMatchObject({ ok: true, duplicate: false, task: { id: "s1", revision: 1 } });

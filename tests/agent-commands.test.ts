@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { hostname } from "node:os";
 
@@ -36,6 +36,7 @@ import {
   resetConfig,
 } from "./helpers/agent-harness.js";
 import { PetStore } from "../src/mcp/pet-store.js";
+import { ledgerFileName } from "../src/usage/ledger.js";
 
 
 installAgentTestHooks();
@@ -452,21 +453,17 @@ describe("chat commands", () => {
   });
 
   it("/cost shows current-session cost windows", async () => {
-    const logsDir = join(agentEnv.tmpDir, "logs");
-    mkdirSync(logsDir, { recursive: true });
+    // From the usage ledger (data/usage/YYYY-MM.ndjson), never the daemon log.
+    const usageDir = join(agentEnv.tmpDir, "data", "usage");
+    mkdirSync(usageDir, { recursive: true });
     const now = Date.now();
-    const run = (time: number, session: string, cost: string) => JSON.stringify({
-      time,
-      session,
-      cost,
-      msg: "Run completed (end_turn)",
-    });
-    writeFileSync(join(logsDir, "tomo.log"), [
-      run(now - 2 * 60 * 60 * 1000, "telegram:12345", "$0.1000"),
-      run(now - 3 * 24 * 60 * 60 * 1000, "telegram:12345", "$0.2000"),
-      run(now - 20 * 24 * 60 * 60 * 1000, "telegram:12345", "$0.3000"),
-      run(now - 2 * 60 * 60 * 1000, "telegram:99999", "$9.0000"),
-    ].join("\n") + "\n");
+    const run = (ts: number, sessionKey: string, costUsd: number) => {
+      appendFileSync(join(usageDir, ledgerFileName(ts)), `${JSON.stringify({ v: 1, ts, sessionKey, source: "owner", costUsd })}\n`);
+    };
+    run(now - 2 * 60 * 60 * 1000, "telegram:12345", 0.1);
+    run(now - 3 * 24 * 60 * 60 * 1000, "telegram:12345", 0.2);
+    run(now - 20 * 24 * 60 * 60 * 1000, "telegram:12345", 0.3);
+    run(now - 2 * 60 * 60 * 1000, "telegram:99999", 9);
 
     const agent = new Agent();
     const tg = new MockChannel("telegram");

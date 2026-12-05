@@ -153,3 +153,15 @@ describe("renderStatusReport", () => {
     });
   });
 });
+
+describe("renderStatusReport: disk", () => {
+  it("shows free space, and says what is deferred when it is low", () => {
+    const r = baseReport();
+    r.disk = { level: "ok", freeBytes: 35.2 * 1024 ** 3, lowFreeGB: 8, criticalFreeGB: 3 };
+    expect(renderStatusReport(r, NOW)).toContain("Disk: 35.2 GB free");
+    r.disk = { level: "low", freeBytes: 6.1 * 1024 ** 3, lowFreeGB: 8, criticalFreeGB: 3 };
+    expect(renderStatusReport(r, NOW)).toContain("Disk: LOW — 6.1 GB free (below 8 GB); backups and archive maintenance are deferred");
+    r.disk = { level: "critical", freeBytes: 1 * 1024 ** 3, lowFreeGB: 8, criticalFreeGB: 3 };
+    expect(renderStatusReport(r, NOW)).toContain("Disk: CRITICAL — 1.0 GB free (below 3 GB)");
+  });
+});

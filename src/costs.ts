@@ -1,7 +1,8 @@
 import { joinText, ownerLocale, ownerT, type Locale, type OwnerText } from "./i18n/index.js";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { defaultRuntimePaths } from "./runtime-paths.js";
+import { usageDataDir } from "./usage/dir.js";
+import { LedgerReader } from "./usage/ledger-reader.js";
+import { ledgerFileName, readLedgerStarted } from "./usage/ledger.js";
 
 export interface CostEntry {
   time: number;
@@ -11,32 +12,57 @@ export interface CostEntry {
 
 export type CostRange = "day" | "week" | "month" | "total";
 
-export const DEFAULT_COST_LOG_PATH = join(defaultRuntimePaths.logsDir, "tomo.log");
+export const DEFAULT_USAGE_DIR = usageDataDir(defaultRuntimePaths.tomoHome);
 
-export function parseCostEntries(logPath = DEFAULT_COST_LOG_PATH): CostEntry[] {
-  if (!existsSync(logPath)) return [];
+const DAY_MS = 24 * 60 * 60 * 1000;
 
-  const raw = readFileSync(logPath, "utf-8");
+/** One reader per ledger directory, so repeat calls read only rows appended since (see LedgerReader). */
+const readers = new Map<string, LedgerReader>();
+function readerFor(dir: string): LedgerReader {
+  let reader = readers.get(dir);
+  if (!reader) { reader = new LedgerReader(dir); readers.set(dir, reader); }
+  return reader;
+}
+
+/**
+ * Per-turn costs from the usage ledger (`data/usage/YYYY-MM.ndjson`, plus the
+ * `backfill.ndjson` history from before it started), oldest first.
+ *
+ * This used to parse "Run completed" lines out of the daemon log: a
+ * synchronous read of the whole of `tomo.log` (hundreds of MB, and growing
+ * toward V8's string limit) on the daemon's event loop for every `/cost` and
+ * every `tomo watch` attach. The ledger is the record of cost anyway; only
+ * the month files that can hold rows at or after `since` are read, through a
+ * cached reader that reads each file once and then only what was appended.
+ */
+export function readCostEntries(opts: { usageDir?: string; since?: number } = {}): CostEntry[] {
+  const dir = opts.usageDir ?? DEFAULT_USAGE_DIR;
+  const since = opts.since ?? 0;
+  const reader = readerFor(dir);
+  // A month file is named by the writer's local month; a day of slack covers a zone change.
+  const firstMonth = since > 0 ? ledgerFileName(since - DAY_MS) : "";
+  const files = reader.files().filter((f) => f >= firstMonth);
+  const groups = reader.rows(files);
+  const startedAt = readLedgerStarted(dir);
+  if (startedAt !== undefined && since < startedAt) groups.unshift(reader.backfillRows());
   const entries: CostEntry[] = [];
-
-  for (const line of raw.split("\n")) {
-    if (!line || !line.includes("Run completed")) continue;
-    try {
-      const obj = JSON.parse(line) as Record<string, unknown>;
-      if (typeof obj.time !== "number") continue;
-      const cost = parseCostValue(obj.cost);
-      if (cost === null) continue;
-      entries.push({
-        time: obj.time,
-        session: typeof obj.session === "string" && obj.session ? obj.session : "unknown",
-        cost,
-      });
-    } catch {
-      // skip malformed lines
+  for (const rows of groups) {
+    for (const row of rows) {
+      if (row.ts < since) continue;
+      entries.push({ time: row.ts, session: row.sessionKey || "unknown", cost: row.costUsd });
     }
   }
+  return entries.sort((a, b) => a.time - b.time);
+}
 
-  return entries;
+/** The earliest time a range covers (see filterCostEntriesByRange). */
+export function costRangeStart(range: CostRange, now = Date.now()): number {
+  switch (range) {
+    case "day": return now - DAY_MS;
+    case "week": return now - 7 * DAY_MS;
+    case "month": return now - 30 * DAY_MS;
+    default: return 0;
+  }
 }
 
 export function filterCostEntriesByRange(
@@ -44,13 +70,7 @@ export function filterCostEntriesByRange(
   range: CostRange,
   now = Date.now(),
 ): CostEntry[] {
-  let cutoff: number;
-  switch (range) {
-    case "day": cutoff = now - 24 * 60 * 60 * 1000; break;
-    case "week": cutoff = now - 7 * 24 * 60 * 60 * 1000; break;
-    case "month": cutoff = now - 30 * 24 * 60 * 60 * 1000; break;
-    default: cutoff = 0;
-  }
+  const cutoff = costRangeStart(range, now);
   return entries.filter((e) => e.time >= cutoff);
 }
 
@@ -90,12 +110,12 @@ export function buildCostSummary(entries: CostEntry[]): string {
 
 export function buildSessionCostReport(
   sessionKey: string,
-  opts: { logPath?: string; entries?: CostEntry[]; now?: number; locale?: Locale } = {},
+  opts: { usageDir?: string; entries?: CostEntry[]; now?: number; locale?: Locale } = {},
 ): OwnerText {
   const t = ownerT("cost", opts.locale ?? ownerLocale());
-  const allEntries = opts.entries ?? parseCostEntries(opts.logPath);
-  const sessionEntries = allEntries.filter((e) => e.session === sessionKey);
   const now = opts.now ?? Date.now();
+  const allEntries = opts.entries ?? readCostEntries({ usageDir: opts.usageDir, since: costRangeStart("month", now) });
+  const sessionEntries = allEntries.filter((e) => e.session === sessionKey);
   const ranges: Array<{ label: OwnerText; range: CostRange }> = [
     { label: t("range.day"), range: "day" },
     { label: t("range.week"), range: "week" },
@@ -113,13 +133,6 @@ export function buildSessionCostReport(
   }
 
   return joinText(lines);
-}
-
-function parseCostValue(raw: unknown): number | null {
-  if (typeof raw === "number" && Number.isFinite(raw)) return raw;
-  if (typeof raw !== "string") return null;
-  const cost = Number(raw.trim().replace(/^\$/, ""));
-  return Number.isFinite(cost) ? cost : null;
 }
 
 function totalCostFor(entries: CostEntry[]): number {

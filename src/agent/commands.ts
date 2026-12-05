@@ -17,6 +17,7 @@ import { errorDetail } from "../i18n/error-detail.js";
 import { formatDateTime, formatLocale, formatNumber, joinText, ownerT, raw, type OwnerT, type OwnerText } from "../i18n/index.js";
 import { switchSessionModel, type ModelSwitchRefusal } from "./model-switch.js";
 import { buildSessionCostReport } from "../costs.js";
+import { usageDataDir } from "../usage/dir.js";
 import {
   CHATGPT_SUBSCRIPTION_DEFAULT_MODEL,
   liteLlmModeLabel,
@@ -272,8 +273,7 @@ export class ChatCommandHandler {
     }
 
     if (command === "cost") {
-      const logPath = join(config.logsDir, "tomo.log");
-      await this.reply(channel, chatId, buildSessionCostReport(key, { logPath }));
+      await this.reply(channel, chatId, buildSessionCostReport(key, { usageDir: usageDataDir(config.tomoHome) }));
       return;
     }
 

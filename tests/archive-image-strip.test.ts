@@ -581,6 +581,35 @@ describe("the daemon's daily sweep", () => {
     }
   });
 
+  it("defers a run while deferReason says so, and runs on the retry once it clears", async () => {
+    const p = writeArchive(OLD_ID, { ageDays: 400 });
+    const size = statSync(p).size;
+    const results: unknown[] = [];
+    let reason: string | null = "disk space critically low";
+    let asked = 0;
+    const sweep = startArchiveImageStripSweep({
+      registry: { registryReadable: () => true, listAllSessions: () => [] },
+      sessionsDir: dir,
+      statePath: join(dir, "state.json"),
+      olderThanDays: 14,
+      firstDelayMs: 1,
+      deferRetryMs: 20,
+      deferReason: () => { asked++; return reason; },
+      onRun: (r) => results.push(r),
+    });
+    try {
+      await vi.waitFor(() => expect(asked).toBeGreaterThanOrEqual(1));
+      // Deferred: nothing ran, the file is untouched.
+      expect(results).toHaveLength(0);
+      expect(statSync(p).size).toBe(size);
+      reason = null;
+      await vi.waitFor(() => expect(results).toHaveLength(1), { timeout: 10_000 });
+      expect(statSync(p).size).toBeLessThan(size);
+    } finally {
+      sweep?.stop();
+    }
+  });
+
   it("schedules nothing when turned off (0 days)", () => {
     expect(startArchiveImageStripSweep({
       registry: { registryReadable: () => true, listAllSessions: () => [] },

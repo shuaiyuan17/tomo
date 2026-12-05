@@ -63,6 +63,7 @@ vi.mock("../src/config.js", () => ({
     sessionsDir: join(paths.tomoHome, "data", "sessions"),
     sdkSessionsDir: join(paths.tomoHome, "sdk-sessions"),
     dbPath: join(paths.tomoHome, "data", "tomo.db"),
+    diskGuard: { enabled: false, lowFreeGB: 8, criticalFreeGB: 3, checkMinutes: 5, path: null },
   },
   CONFIG_PATH: join(paths.tomoHome, "config.json"),
 }));

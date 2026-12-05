@@ -15,7 +15,8 @@ import {
   statSync,
 } from "node:fs";
 import { createInterface } from "node:readline";
-import { config, CONFIG_PATH } from "../config.js";
+import { config, CONFIG_PATH, type DiskGuardConfig } from "../config.js";
+import { diskLevel, formatGiB, freeBytesAt } from "../disk-guard.js";
 import { restoreWorkspaceFromBackup } from "./backup-workspace.js";
 import { acquireMaintenanceLock, maintenanceLockBusyMessage, maintenanceLockPath } from "../db/lock.js";
 import {
@@ -162,6 +163,43 @@ function backupsDirOrExit(action: string, opts: { write: boolean }): { dir: stri
     return null;
   }
 }
+/**
+ * Why a backup into `targetDir` should not run now, or null. Only when the
+ * target is on the disk the disk guard watches (config `diskGuard`, by default
+ * the one holding ~/.tomo) and that disk is under `lowFreeGB`: a multi-gigabyte
+ * copy is the last thing a nearly full disk needs. A backup onto another disk
+ * (an external drive) is never refused, however full the system disk is.
+ */
+export function backupDiskRefusal(input: {
+  targetDir: string;
+  guard: Pick<DiskGuardConfig, "enabled" | "lowFreeGB" | "criticalFreeGB" | "path">;
+  tomoHome: string;
+  deviceOf?: (path: string) => string | null;
+  freeAt?: (path: string) => number | null;
+}): string | null {
+  const { guard } = input;
+  if (!guard.enabled) return null;
+  const deviceOf = input.deviceOf ?? deviceOfNearest;
+  const freeAt = input.freeAt ?? ((p: string) => freeBytesAt(p));
+  const watched = guard.path ?? input.tomoHome;
+  const targetDevice = deviceOf(input.targetDir);
+  if (targetDevice === null || targetDevice !== deviceOf(watched)) return null;
+  const free = freeAt(input.targetDir);
+  if (free === null || diskLevel(free, guard) === "ok") return null;
+  return `only ${formatGiB(free)} GB free on the disk holding ${input.targetDir} (the low-space line is ${guard.lowFreeGB} GB, config diskGuard.lowFreeGB). Free some space, or run \`tomo backup create --force\` to back up anyway.`;
+}
+
+function deviceOfNearest(path: string): string | null {
+  let p = resolve(path);
+  for (;;) {
+    try { return String(statSync(p).dev); } catch {
+      const parent = dirname(p);
+      if (parent === p) return null;
+      p = parent;
+    }
+  }
+}
+
 // Local backups are one leg of three (local / iCloud / R2), and each one is a
 // full copy — they do not dedupe. A daily archive grew from 1.7 GB to 2.8 GB
 // over two weeks, so 14 days was holding 32 GB on a disk that was down to 21 GB
@@ -475,9 +513,16 @@ export const backupCommand = new Command("backup")
 backupCommand
   .command("create", { isDefault: true })
   .description("Create a backup of all tomo data")
-  .action(() => {
+  .option("--force", "Back up even when the disk it goes to is low on space (config diskGuard)")
+  .action((opts: { force?: boolean }) => {
     const target = backupsDirOrExit("create backup", { write: true });
     if (!target) return;
+    const refusal = opts.force ? null : backupDiskRefusal({ targetDir: target.dir, guard: config.diskGuard, tomoHome: TOMO_HOME });
+    if (refusal) {
+      console.error(`Backup skipped: ${refusal}`);
+      process.exit(1);
+      return;
+    }
     const backupsDir = target.dir;
     const externalSessions = externalSessionsDir();
     const ts = timestamp();

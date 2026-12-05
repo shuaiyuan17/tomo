@@ -3598,12 +3598,18 @@ export class SubsessionService {
   private creditLoadHold(id: string): void {
     const since = this.loadHeldSince.get(id);
     if (since === undefined) return;
-    this.loadHeldSince.delete(id);
     const held = Math.max(0, this.now() - since);
-    if (held === 0) return;
-    this.safely(() => this.store.update(id, (r) => {
-      if (r.status === "active") r.activeAtOwnerInputMs = (r.activeAtOwnerInputMs ?? 0) + held;
-    }), "credit a load hold");
+    if (held === 0) {
+      this.loadHeldSince.delete(id);
+      return;
+    }
+    // Forgotten only once written: a failed write is tried again on the next pass.
+    this.safely(() => {
+      this.store.update(id, (r) => {
+        if (r.status === "active") r.activeAtOwnerInputMs = (r.activeAtOwnerInputMs ?? 0) + held;
+      });
+      this.loadHeldSince.delete(id);
+    }, "credit a load hold");
   }
 
   /** The load came back down: what the gate held goes on. */

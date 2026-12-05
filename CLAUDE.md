@@ -40,11 +40,15 @@ src/
     audience.ts             # DM-session audience tracking (private DM vs summoned group); turnOrigin: the one
                             #   chat a live turn came in on (null for cron/heartbeat/mixed), for request_credential
     inbound-batcher.ts      # Coalesces messages that pile up behind an in-flight turn
+    inbound-replay.ts       # Settles what the durable inbox still holds at start (replayInbox)
+    interrupted-agent-notices.ts # Tells sessions which subagents a restart or forced compaction cut off
     proactive-send.ts       # send_message service (direct + delegate modes)
     subsessions/            # Sub-sessions (config `subsessions`, on by default): one long task per `task:<id>` key.
                             #   store.ts (data/subsessions.json: lock, fsync, .bak, unreadable ≠ empty),
                             #   state-machine.ts (the one transition table), service.ts (scheduler, driver,
-                            #   restart recovery, reconcile, report delivery), prompt.ts, memory-guard.ts.
+                            #   restart recovery, reconcile), report-delivery.ts, service-types.ts,
+                            #   record-helpers.ts, prompt.ts, memory-guard.ts.
+                            #   owner-routing.ts (owner messages addressed to a task: /s, replies).
                             #   Tools in mcp/subsession-tools.ts. See "Sub-sessions" below
                             #   backend.ts: TaskBackend (LocalBackend = the SDK session here); a record with
                             #   `backend: "managed"` runs on managed/ instead
@@ -54,7 +58,8 @@ src/
                             #   SDK slice; the API key is passed explicitly, NEVER via process.env), provision.ts,
                             #   tools.ts, secrets.ts (brief secret check), repos.ts + repo-names.ts (GitHub repos:
                             #   `managedAgents.repos` list; read-only PAT only to the session resource, read-write PAT
-                            #   local only for push_branch/open_pr on the task branch tomo/<id>-<slug>; report lines)
+                            #   local only for push_branch/open_pr on the task branch tomo/<id>-<slug>; report lines,
+                            #   wiring.ts (how the daemon builds the backend; task_spawn's readiness checks)
     bash-sandbox.ts         # sandbox-exec wrap for Bash on a private-memory-barred turn (default-deny profile)
     group-fs-policy.ts      # the group-turn path policy shared by the Bash profile and the file-tool guard
     setting-sources.ts      # which settings files the query loads (and the hook guard scans)
@@ -264,6 +269,8 @@ Users ask Tomo to schedule things via chat. The agent CRUDs jobs with the `sched
 ### Sub-sessions
 
 A long task runs in its own SDK session under `task:<id>` (`s1`, `s2`…, ids global across scopes). `sessionKind(key)` (`src/sessions/keys.ts`) is `owner-dm | group | task | raw`; a task key is not a DM, not a group and has no chat (no reply target, no `send_message` target). The task's OWNING scope lives only in its record (`parentKey`, today always the owner's `dm:` key): delivery, notices, the report and the privacy bar are all resolved from it, an unknown task counting as a group (fail closed).
+
+- **A feature with its own state gets its own file, not `service.ts`.** `service.ts` is the state machine at work (schedule, drive, plan, settle a turn) and stays one file: its invariants (`docs/subsessions-invariants.md`) only read well together. Anything around it that keeps state of its own (timers, retries, a throttle, a reminder) goes in a class in its own file under `subsessions/` and reaches the service through a small host object, as `report-delivery.ts` does. Per-turn state goes on `TurnInFlight` or `TurnTally`, never in a new collection keyed by task.
 
 - **The table is the truth.** `data/subsessions.json` holds the lifecycle (`queued | active | waiting(owner|external) | finished | cancelled | failed | archived`); whether a turn is in flight is runtime state, never persisted. Every status change goes through `SubsessionStore.transition` (compare-and-set under the lock, table in `state-machine.ts`, the last 50 changes kept on the record). Strict mode (tests) throws on an illegal transition; production logs and refuses. A driver that throws is tried again by the `SETTLE_RETRY_MS` timer, never re-kicked at once (a failure that persists, like a table that reads but will not write, would loop before any timer or I/O runs).
 - **One scheduler.** Every autonomous start (spawn, cron check-back, background report on a task waiting on something external, the owning session's own note to one, resume after a restart) lands in `queued` and only `schedule()` makes it `active`, under `maxRunning`. A relay that carries the owner's own messages is never queued; it wakes a waiting task. `task_message` with `interrupt` also soft-stops the task's turn in flight (`TaskBackend.interruptTurn`, the one captured by serial before the input lands; never a compact turn): that turn is kept, like a failed one, but counts no failure and makes no pause. The owning session's note alone is the `note` event: it queues a `waiting(external)` task. To a task the harness paused at one of its limits (`pausedBy.kind` in `MAIN_RELEASABLE_PAUSES`: `quota`, `active_hours_cap`, `no_progress`, `turns_failing`; set by `pause()`, dropped by the store on any move out of `waiting(owner)` and when a question replaces the pause) it is the `release` event (`releaseByMain` → `queued`, `released` on the result): the pause is there so the owner knows, and the owning session speaks for them. The record says who lifted it (the transition's reason, and a line in `updates`), the input stays `from: "main"`, a cap pause counts from the release, and a quota pause leaves `quotaPass`. To any other `waiting(owner)` task (a question, a stop the owner made, a self-restart, a wait that recorded nothing: fail closed) it is not a transition: `relay()` appends it held (`heldThrough`) and goes with the owner's wake (`relay` → `held: "answer"` with a recorded question, else `"paused"`). Nothing autonomous wakes `waiting(owner)` (but the quota-reset timer, below): a cron check-back that fires then is a legal no-op transition (`cron_wake` → same) that keeps the check-back as held input (deduped per job), never a failed fire.

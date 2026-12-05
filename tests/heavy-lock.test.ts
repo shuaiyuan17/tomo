@@ -29,7 +29,7 @@ describe("heavy-lock", () => {
     expect(heavyLockPath({})).toBe(DEFAULT_HEAVY_LOCK_PATH);
     expect(heavyLockPath({ TOMO_HEAVY_LOCK: "/tmp/x.lock" })).toBe("/tmp/x.lock");
     expect(lockInvocation("darwin", "/tmp/l", 30, ["xcodebuild", "test"])).toEqual({ command: "/usr/bin/lockf", args: ["-k", "-t", "30", "/tmp/l", "xcodebuild", "test"] });
-    expect(lockInvocation("linux", "/tmp/l", 30, ["make"])).toEqual({ command: "flock", args: ["-w", "30", "/tmp/l", "make"] });
+    expect(lockInvocation("linux", "/tmp/l", 30, ["make"])).toEqual({ command: "flock", args: ["-o", "-w", "30", "/tmp/l", "make"] });
   });
 
   it.skipIf(!hasLockTool)("runs two heavy commands one after the other, never together", async () => {

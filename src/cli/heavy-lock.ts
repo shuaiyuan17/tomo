@@ -44,9 +44,11 @@ export interface HolderRecord {
 /** The command that runs `inner` while holding the lock, or null where there is no lock tool. */
 export function lockInvocation(platform: NodeJS.Platform, lockPath: string, waitSec: number, inner: readonly string[]): { command: string; args: string[] } | null {
   // -k: keep the file. Unlinking it on release lets a waiter lock the old
-  // inode while a newcomer locks a new one: two holders.
+  // inode while a newcomer locks a new one: two holders. flock -o: the lock
+  // fd is not handed to the command, so a process it leaves behind cannot
+  // keep holding the lock (lockf never hands it on).
   if (platform === "darwin" || platform === "freebsd") return { command: "/usr/bin/lockf", args: ["-k", "-t", String(waitSec), lockPath, ...inner] };
-  if (platform === "linux") return { command: "flock", args: ["-w", String(waitSec), lockPath, ...inner] };
+  if (platform === "linux") return { command: "flock", args: ["-o", "-w", String(waitSec), lockPath, ...inner] };
   return null;
 }
 

@@ -54,6 +54,24 @@ describe("sdkOptions: the session key in the child env", () => {
  * reach EVERY SDK child — including the branch that used to return no env at
  * all (no session context, subscription auth, no gateway).
  */
+describe("sdkOptions: the id of a new conversation", () => {
+  const id = "0b9c2e1a-7a0f-4d55-9c3e-2f6f3c1d8a10";
+  it("passes newSdkSessionId as the SDK's sessionId for a new conversation", () => {
+    const opts = sdkOptions(internalServer, undefined, undefined, { sessionKey: "dm:owner", newSdkSessionId: id }) as { sessionId?: string; resume?: string };
+    expect(opts.sessionId).toBe(id);
+    expect(opts.resume).toBeUndefined();
+  });
+  it("never together with a resume (the SDK refuses both)", () => {
+    const opts = sdkOptions(internalServer, "sdk-old", undefined, { sessionKey: "dm:owner", newSdkSessionId: id }) as { sessionId?: string; resume?: string };
+    expect(opts.resume).toBe("sdk-old");
+    expect(opts.sessionId).toBeUndefined();
+  });
+  it("sets neither when none is given", () => {
+    const opts = sdkOptions(internalServer, undefined, undefined, { sessionKey: "dm:owner" }) as { sessionId?: string; resume?: string };
+    expect(opts.sessionId).toBeUndefined();
+  });
+});
+
 describe("sdkOptions disables @file mentions", () => {
   const cases: Array<[string, () => ReturnType<typeof sdkOptions>]> = [
     ["no session context", () => sdkOptions(internalServer)],

@@ -342,6 +342,23 @@ describe("lazy migration of legacy transcript files", () => {
     expect(readFileSync(legacyPath, "utf-8").trimEnd().split("\n")).toHaveLength(1);
   });
 
+  it("corrects a link stored before the first turn in place, keeping the entry's title", () => {
+    const store = newStore();
+    const key = "telegram:-100group";
+    store.setChatTitle(key, "Team");
+    // Stored before the first turn (an id chosen for the new conversation)...
+    store.setSdkSessionId(key, "planned-id");
+    expect(store.listActiveEntries().find((e) => e.channelKey === key)).toMatchObject({ sdkSessionId: "planned-id", chatTitle: "Team" });
+    // ...and the SDK ran it under another: same entry, same title.
+    store.setSdkSessionId(key, "sdk-real", "planned-id");
+    const entries = store.listActiveEntries().filter((e) => e.channelKey === key);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ sdkSessionId: "sdk-real", chatTitle: "Team" });
+    // `replaces` naming another id than the entry holds: an ordinary relink (a new entry).
+    store.setSdkSessionId(key, "sdk-other", "not-the-current-id");
+    expect(store.getSdkSessionId(key)).toBe("sdk-other");
+  });
+
   it("treats a `migratedFrom` key as an owner of the legacy name", () => {
     const store = newStore();
     // `dm:alex` was unified out of the dotted address; the underscore address

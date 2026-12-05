@@ -631,10 +631,24 @@ export class SessionStore {
   }
 
   /** Link a new SDK session to a channel key */
-  setSdkSessionId(key: string, sessionId: string): void {
+  setSdkSessionId(key: string, sessionId: string, replaces?: string): void {
     // Link change: mutateRegistry refuses (throws) before anything is mutated
     // in memory, both for an unreadable file and for a lock we could not take.
     this.mutateRegistry("setSdkSessionId", "link", () => {
+      // The key's entry was linked to `replaces` before its first turn ran
+      // (an id chosen for a new conversation) and the SDK ran it under another
+      // id: the same conversation, so the entry is corrected in place and
+      // keeps its title, participants and stats.
+      const early = replaces !== undefined
+        ? this.registry.find((e) => e.channelKey === key && e.unlinkedAt === null && e.sdkSessionId === replaces)
+        : undefined;
+      if (early) {
+        early.sdkSessionId = sessionId;
+        early.usageBaseline = this.takeLinkBaseline(key, sessionId);
+        early.lastActiveAt = Date.now();
+        this.saveRegistry();
+        return;
+      }
       // A metadata-only stub (created by setChatTitle/addParticipant before any
       // SDK session existed — e.g. a freshly summoned group) is upgraded in
       // place so its title/participants survive the first real session.

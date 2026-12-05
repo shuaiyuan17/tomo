@@ -1537,6 +1537,73 @@ describe("LiveSessionManager.runWithRetry", () => {
     expect(deps.setSdkSessionId).toHaveBeenCalledTimes(3);
   });
 
+  describe("a new conversation's link is stored when its first turn starts (the SDK's init), not only at its result", () => {
+    function linked() {
+      const links = new Map<string, string>();
+      const deps = makeDeps({
+        getSdkSessionId: vi.fn((key: string) => links.get(key)),
+        setSdkSessionId: vi.fn((key: string, id: string) => { links.set(key, id); }),
+      });
+      return { links, deps, manager: new LiveSessionManager(deps) };
+    }
+    const plannedId = () => (mockState.sessionContexts.find((c) => c.sessionKey === "telegram:1") as { newSdkSessionId?: string }).newSdkSessionId;
+    const init = () => (mockState.instances.at(-1)!.settings.onInit as () => void)();
+    const writeTranscript = async (id: string) => {
+      const { writeFileSync } = await import("node:fs");
+      const { join } = await import("node:path");
+      writeFileSync(join(mockConfig.sdkSessionsDir, `${id}.jsonl`), "{}\n");
+    };
+
+    it("the id is chosen here and given to the SDK; a turn that dies with no result leaves the conversation linked", async () => {
+      const { links, manager } = linked();
+      let linkedDuringTurn: string | undefined;
+      mockState.sendImpl = async () => {
+        await writeTranscript(plannedId()!); // the CLI, before it says init
+        init();
+        linkedDuringTurn = links.get("telegram:1");
+        throw new Error("the daemon died here");
+      };
+      await expect(manager.runWithRetry({ key: "telegram:1", prompt: "hi" })).rejects.toThrow();
+      expect(plannedId()).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+      expect(linkedDuringTurn).toBe(plannedId());
+      expect(links.get("telegram:1")).toBe(plannedId());
+    });
+
+    it("stores nothing at init while no transcript is written (no link to a conversation that does not exist)", async () => {
+      const { links, deps, manager } = linked();
+      mockState.sendImpl = async () => { init(); throw new Error("died before writing"); };
+      await expect(manager.runWithRetry({ key: "telegram:1", prompt: "hi" })).rejects.toThrow();
+      expect(links.has("telegram:1")).toBe(false);
+      expect(deps.setSdkSessionId).not.toHaveBeenCalled();
+    });
+
+    it("a registry that refuses the write at init does not fail the turn; the result stores the link", async () => {
+      const { deps, manager } = linked();
+      let refuse = true;
+      deps.setSdkSessionId = vi.fn(() => { if (refuse) { refuse = false; throw new Error("session registry could not be read"); } });
+      mockState.sendImpl = async () => { await writeTranscript(plannedId()!); init(); return "hello"; };
+      await expect(manager.runWithRetry({ key: "telegram:1", prompt: "hi" })).resolves.toBe("hello");
+      expect(deps.setSdkSessionId).toHaveBeenCalledTimes(2);
+    });
+
+    it("corrects the link in place when the SDK ran the conversation under another id than it was given", async () => {
+      const { links, deps, manager } = linked();
+      mockState.sendImpl = async () => { await writeTranscript(plannedId()!); init(); return "ok"; }; // the fake session reports "sdk-1"
+      await manager.runWithRetry({ key: "telegram:1", prompt: "hi" });
+      expect(deps.setSdkSessionId).toHaveBeenLastCalledWith("telegram:1", "sdk-1", plannedId());
+      expect(links.get("telegram:1")).toBe("sdk-1");
+    });
+
+    it("a resumed conversation gets no new id, and its init stores nothing", async () => {
+      const deps = makeDeps({ getSdkSessionId: vi.fn(() => "sdk-1") });
+      const manager = new LiveSessionManager(deps);
+      mockState.sendImpl = async () => { init(); return "ok"; };
+      await manager.runWithRetry({ key: "telegram:1", prompt: "hi" });
+      expect(plannedId()).toBeUndefined();
+      expect(deps.setSdkSessionId).not.toHaveBeenCalled();
+    });
+  });
+
   it("skips per-turn bookkeeping when a steered message merges (STEER_MERGED)", async () => {
     const deps = makeDeps();
     const manager = new LiveSessionManager(deps);

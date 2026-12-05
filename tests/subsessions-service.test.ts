@@ -3894,3 +3894,74 @@ describe("SubsessionService: a usage pause goes on by itself at its window's res
     }
   });
 });
+
+/** What the service holds of turns in flight: per turn, "turn" and each thing it has noted on it. */
+function turnStateLeft(h: Harness): string[] {
+  const inflight = (h.service as unknown as { inflight: Map<string, { interruptible: boolean; interrupted: boolean; notesUsed: Set<string>; panelRepeatsUsed: Set<number> }> }).inflight;
+  return [...inflight.values()].flatMap((t) => [
+    "turn",
+    ...(t.interruptible ? ["interruptible"] : []),
+    ...(t.interrupted ? ["interrupted"] : []),
+    ...(t.notesUsed.size > 0 ? ["notesUsed"] : []),
+    ...(t.panelRepeatsUsed.size > 0 ? ["panelRepeatsUsed"] : []),
+  ]);
+}
+
+describe("SubsessionService: nothing of a turn is left once it ends (S8)", () => {
+  const endings: Array<[string, () => TaskTurnOutcome]> = [
+    ["ends well", () => ({ ok: true })],
+    ["fails", () => ({ ok: false })],
+    ["throws", () => { throw new Error("the turn runner broke"); }],
+    ["is stopped", () => ({ ok: false, stopped: true })],
+  ];
+  for (const [name, end] of endings) {
+    it(`a turn that ${name} leaves none of what the service kept for it`, async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+      try {
+        let during: string[] = [];
+        const h = harness({ ownerMessages: "via-main" }, async (turn, hh) => {
+          hh.service.noteToolUse(turn.key);
+          if (hh.turns.length > 1) {
+            hh.service.finish(turn.key, "done");
+            return { ok: true };
+          }
+          // Words handed to the owning session: the turn remembers the note it wrote.
+          expect((await hh.service.notify(turn.key, "halfway there")).ok).toBe(true);
+          during = turnStateLeft(hh);
+          return end();
+        });
+        h.service.start();
+        spawn(h);
+        await flush();
+        expect(during).toEqual(["turn", "interruptible", "notesUsed"]);
+        expect(turnStateLeft(h)).toEqual([]);
+        // Whatever follows (a retry, the next turn) leaves nothing either.
+        await vi.advanceTimersByTimeAsync(SETTLE_RETRY_MS * 2);
+        await flush();
+        expect(turnStateLeft(h)).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  }
+
+  it("a turn stopped by an interrupt leaves no mark of the interrupt", async () => {
+    let release!: (o: TaskTurnOutcome) => void;
+    const h = harness({ ownerMessages: "via-main" }, (turn, hh) => {
+      hh.service.noteToolUse(turn.key);
+      if (hh.turns.length > 1) {
+        hh.service.finish(turn.key, "done");
+        return { ok: true };
+      }
+      return new Promise<TaskTurnOutcome>((resolve) => { release = resolve; });
+    }, { stopTurn: async () => { release({ ok: false, stopped: true }); return true; } });
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    expect(turnStateLeft(h)).toEqual(["turn", "interruptible"]);
+    expect(h.service.relay(t.id, "look at this first", [], { interrupt: true })).toMatchObject({ ok: true, interrupted: true });
+    await flush();
+    expect(h.turns.length).toBeGreaterThan(1);
+    expect(turnStateLeft(h)).toEqual([]);
+  });
+});

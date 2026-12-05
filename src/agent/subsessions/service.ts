@@ -403,6 +403,8 @@ export class SubsessionService {
   private readonly progressChanged = new Set<string>();
   /** Tasks that spoke outward (reply / notify / ask / finish) in their current turn. */
   private readonly spoke = new Set<string>();
+  /** Tasks the SDK compacted since their turn began (noteCompacted); a turn's start clears it. */
+  private readonly compactedInTurn = new Set<string>();
   private readonly inFlightSends = new Map<string, Set<Promise<unknown>>>();
   /** Which task each send in flight belongs to (see `sendingTasks`). */
   private readonly sendOwners = new Map<Promise<unknown>, string>();
@@ -1708,6 +1710,28 @@ export class SubsessionService {
     this.toolCalls.set(record.id, (this.toolCalls.get(record.id) ?? 0) + 1);
   }
 
+  /**
+   * The task's conversation was compacted outside a `/compact` turn of the
+   * harness: the SDK's own auto-compact (or the platform's, for a cloud
+   * task), in the middle of a turn. That summary was not written with the
+   * task's own instructions, so the task is shown its record again on its
+   * next turn, as after a `/compact`, and the compaction is kept on the record.
+   */
+  noteCompacted(key: string): void {
+    const record = this.safeByKey(key);
+    if (!record) return;
+    // Before the write: a reminder this very turn carried must not be taken for read by its result.
+    this.compactedInTurn.add(record.id);
+    this.safely(() => {
+      this.store.update(record.id, (r) => {
+        r.postCompactReminder = true;
+        const entry: SubsessionCompaction = { at: this.now(), by: "sdk", ok: true, ...(r.lastContextTokens !== undefined ? { before: r.lastContextTokens } : {}) };
+        r.compactions = [...(r.compactions ?? []), entry].slice(-COMPACTIONS_KEEP);
+      });
+      log.info({ id: record.id }, "Sub-session was compacted by the SDK in the middle of a turn; its next turn shows it the task record again");
+    }, "note of an SDK compaction");
+  }
+
   /** A cron job fired on a task key. Returns true when the task took it. */
   onCronFire(key: string, prompt: string, depth = 0): boolean {
     const record = this.safeByKey(key);
@@ -2686,6 +2710,7 @@ export class SubsessionService {
       this.undelivered.delete(id);
       this.progressChanged.delete(id);
       this.spoke.delete(id);
+      this.compactedInTurn.delete(id);
       // A compact asked for while it was idle: not if it got busy since (its
       // own background work, a turn from elsewhere) while this driver waited.
       // A compactPending of its own then waits for a turn the task has anyway.
@@ -3009,7 +3034,8 @@ export class SubsessionService {
           r.interruptStreak = 0;
           if (turn.start) r.startDelivered = true;
           if (turn.resume) r.resumeNeeded = false;
-          if (turn.afterCompact) r.postCompactReminder = false;
+          // Compacted again by the SDK after it read the record: shown once more.
+          if (turn.afterCompact && !this.compactedInTurn.has(id)) r.postCompactReminder = false;
         }
         if (!keep) {
           r.failStreak = 0;

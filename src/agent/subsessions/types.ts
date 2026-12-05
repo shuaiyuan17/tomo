@@ -181,14 +181,16 @@ export interface SubsessionUpdate {
 }
 
 /**
- * One `/compact` of the task's conversation. `by`: "main", the owning
- * session's task_compact; "limit", over `subsessions.maxContextTokens`.
+ * One compaction of the task's conversation. `by`: "main", the owning
+ * session's task_compact; "limit", over `subsessions.maxContextTokens` (both
+ * a `/compact` turn of the harness); "sdk", the SDK's or the platform's own
+ * auto-compact, in the middle of a turn.
  * `before` / `after`: context readings in tokens, when known (`after` is
  * unset when no fresh reading came back from the compact itself).
  */
 export interface SubsessionCompaction {
   at: number;
-  by: "main" | "limit";
+  by: "main" | "limit" | "sdk";
   ok: boolean;
   before?: number;
   after?: number;

@@ -1,6 +1,6 @@
 import type { ElicitationRequest, ElicitationResult, McpSdkServerConfigWithInstance, McpServerConfig } from "@anthropic-ai/claude-agent-sdk";
 import { backgroundLaunchGuardHooks } from "./compact-reservations.js";
-import { compactedHooks } from "./spawn-gate.js";
+import { compactedHooks, type CompactTrigger } from "./spawn-gate.js";
 import { resumeGateHooks } from "./running-agents-ledger.js";
 import { config } from "../config.js";
 import { log } from "../logger.js";
@@ -42,8 +42,10 @@ import { ensureRedactionReady, redactionReady, scrubDeep, WITHHELD_OUTPUT, withh
  *  in charge and the harness skips its compaction nudges. */
 export function usesLcmCompact(sessionKey: string): boolean {
   // A sub-session is compacted by the harness with `/compact` at
-  // subsessions.maxContextTokens; SDK auto-compact stays on as the backstop
-  // for a model whose window is smaller than that limit.
+  // subsessions.maxContextTokens, whose default sits below the SDK's own
+  // auto-compact point (near 400K on a 1M model). SDK auto-compact stays on
+  // as the backstop: a smaller window, a limit configured above it, or one
+  // long turn that grows past it (the service is told: noteCompacted).
   if (isTaskSessionKey(sessionKey)) return false;
   if (!isGroupSessionKey(sessionKey)) return true;
   return config.lcm.groupCompactStyle !== "sdk";
@@ -115,7 +117,7 @@ export interface SessionContext {
    */
   spawnDenial?: () => string | null;
   /** The SDK compacted the session (PostCompact hook): the spawn gate's reading is stale. */
-  onCompacted?: () => void;
+  onCompacted?: (trigger: CompactTrigger) => void;
   /**
    * Per SendMessage: null to allow, or why a resume of an interrupted subagent
    * is refused (running-agents-ledger.ts, RESUME CAP). Undefined ⇒ the hook is
@@ -570,7 +572,7 @@ export function buildHooksOption(args: {
   /** Per-call reason to deny a new background subagent (high context), or null. */
   spawnDenial?: () => string | null;
   /** Called from a PostCompact hook (spawn-gate.ts compactedHooks). */
-  onCompacted?: () => void;
+  onCompacted?: (trigger: CompactTrigger) => void;
   /** Per-SendMessage reason to deny a resume (the resume cap), or null. */
   resumeGate?: (taskId: string) => string | null;
   /** A sub-session: memory and the workspace prompt files are read-only to it. */

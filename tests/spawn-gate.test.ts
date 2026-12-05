@@ -117,5 +117,10 @@ describe("PostCompact hook", () => {
     const hooks = (buildHooksOption({ onCompacted }) as { hooks?: { PostCompact?: { hooks: (() => Promise<unknown>)[] }[] } }).hooks;
     await hooks!.PostCompact![0].hooks[0]();
     expect(onCompacted).toHaveBeenCalledTimes(2);
+    // Which kind it was: "manual" only when the hook's input says so.
+    const hook = compactedHooks(onCompacted).PostCompact[0].hooks[0];
+    await hook({ trigger: "manual" });
+    await hook({ trigger: "auto" });
+    expect(onCompacted.mock.calls.map((c) => c[0])).toEqual(["auto", "auto", "manual", "auto"]);
   });
 });

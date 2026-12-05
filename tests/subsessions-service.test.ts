@@ -502,6 +502,52 @@ describe("SubsessionService", () => {
     expect(h.store.get(t.id)).toMatchObject({ status: "finished", compactPending: false, postCompactReminder: false });
   });
 
+  it("shows the task its record again after the SDK compacted it in the middle of a turn, and keeps that compaction on the record", async () => {
+    let n = 0;
+    const h = harness({}, (turn, hh) => {
+      n += 1;
+      hh.service.noteToolUse(turn.key);
+      if (n === 1) { hh.context.set(turn.key, { used: 300_000, estimated: false }); }
+      if (n === 2) { hh.service.noteCompacted(turn.key); hh.context.set(turn.key, { used: 40_000, estimated: false }); }
+      if (n === 4) hh.service.finish(turn.key, "done");
+      return { ok: true };
+    });
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    expect(h.turns).toHaveLength(4);
+    expect(h.turns.some((turn) => turn.bare)).toBe(false);
+    expect(h.turns[1].prompt).not.toContain('type="subsession-record"');
+    // The turn after the one the SDK compacted, and only that one.
+    expect(h.turns[2].prompt).toContain('type="subsession-record"');
+    expect(h.turns[3].prompt).not.toContain('type="subsession-record"');
+    const record = h.store.get(t.id)!;
+    expect(record.postCompactReminder).toBe(false);
+    expect(record.compactions).toEqual([{ at: expect.any(Number), by: "sdk", ok: true, before: 300_000 }]);
+  });
+
+  it("an SDK compaction in the very turn that carried the record shows the record once more", async () => {
+    let n = 0;
+    const h = harness({}, (turn, hh) => {
+      n += 1;
+      hh.service.noteToolUse(turn.key);
+      if (n === 1 || n === 2) hh.service.noteCompacted(turn.key);
+      if (n === 4) hh.service.finish(turn.key, "done");
+      return { ok: true };
+    });
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    expect(h.turns.map((turn) => turn.prompt.includes('type="subsession-record"'))).toEqual([false, true, true, false]);
+    expect(h.store.get(t.id)?.compactions?.map((c) => c.by)).toEqual(["sdk", "sdk"]);
+  });
+
+  it("noteCompacted on a key that is no task does nothing", () => {
+    const h = harness();
+    h.service.start();
+    expect(() => h.service.noteCompacted("dm:owner")).not.toThrow();
+  });
+
   it("does not wake a finished task just to compact it", async () => {
     const h = harness({ maxContextTokens: 1000 }, working((turn, hh) => {
       hh.context.set(turn.key, { used: 5000, estimated: false });

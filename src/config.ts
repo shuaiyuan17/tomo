@@ -459,7 +459,8 @@ export interface SubsessionConfig {
   /** Tasks not yet finished, cancelled or failed; task_spawn refuses beyond it. Default 5. */
   maxOpen: number;
   /** Between turns, a task whose context is over this many tokens is compacted
-   *  with `/compact`. Default 500000. */
+   *  with `/compact`. Default 350000: below the point where the SDK compacts
+   *  on its own (near 400K on a 1M model), so the task's own compact runs first. */
   maxContextTokens: number;
   /** Model for a task that names none; unset follows `model`. */
   defaultModel: string | null;
@@ -510,7 +511,7 @@ export const DEFAULT_SUBSESSIONS: SubsessionConfig = {
   enabled: true,
   maxRunning: 2,
   maxOpen: 5,
-  maxContextTokens: 500_000,
+  maxContextTokens: 350_000,
   defaultModel: null,
   mirror: "turn",
   ownerMessages: "via-main",

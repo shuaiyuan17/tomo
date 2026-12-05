@@ -570,7 +570,7 @@ describe("subsessions", () => {
     const { config, DEFAULT_SUBSESSIONS } = await load({});
     expect(config.subsessions).toEqual(DEFAULT_SUBSESSIONS);
     expect(config.subsessions.enabled).toBe(true);
-    expect(DEFAULT_SUBSESSIONS).toEqual({ enabled: true, maxRunning: 2, maxOpen: 5, maxContextTokens: 500_000, defaultModel: null, mirror: "turn", ownerMessages: "via-main", maxActiveHours: 24, quotaPauseAtPct: 85,
+    expect(DEFAULT_SUBSESSIONS).toEqual({ enabled: true, maxRunning: 2, maxOpen: 5, maxContextTokens: 350_000, defaultModel: null, mirror: "turn", ownerMessages: "via-main", maxActiveHours: 24, quotaPauseAtPct: 85,
       idleCompact: { enabled: true, idleMinutes: 55, minTokens: 150_000 } });
   });
 

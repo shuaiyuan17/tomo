@@ -534,6 +534,8 @@ export class Agent {
       },
       maybeNudgeCompact: (key, ctx) => this.maybeNudgeCompact(key, ctx),
       onContextOverflow: (key, reading, reason) => this.forceCompactor.maybeStart(key, reading, reason),
+      // A `/compact` turn is the harness's own and recorded by the service itself.
+      onSessionCompacted: (key, trigger) => { if (trigger === "auto") this.subsessions?.noteCompacted(key); },
       refreshExternalMcpToken: (serverName) => this.mcpOAuthManager
         .refreshServerToken(serverName, config.mcpServers ?? {})
         .catch((err) => {
@@ -750,6 +752,7 @@ export class Agent {
         patch(r.remote);
       })?.remote,
       noteToolUse: (key) => this.subsessions?.noteToolUse(key),
+      onCompacted: (record) => this.subsessions?.noteCompacted(record.sessionKey),
     });
   }
 

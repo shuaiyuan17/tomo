@@ -90,6 +90,9 @@ export function spawnDenial(reading: ContextReading | null | undefined, blockAtP
   return spawnGateMessage(Math.round(usedFrac * 100), lcmManaged);
 }
 
+/** What set a compaction off: a `/compact` that was sent ("manual"), or the SDK's own auto-compact. */
+export type CompactTrigger = "manual" | "auto";
+
 /**
  * PostCompact hook: the SDK just compacted this session, so the gate's last
  * reading is stale. A hook, not only the `compact_boundary` stream event: the
@@ -97,11 +100,12 @@ export function spawnDenial(reading: ContextReading | null | undefined, blockAtP
  * tool call's PreToolUse decision — while the stream event can still sit
  * queued behind block delivery when that tool call's hook runs.
  */
-export function compactedHooks(onCompacted: () => void) {
+export function compactedHooks(onCompacted: (trigger: CompactTrigger) => void) {
   return {
     PostCompact: [{
-      hooks: [async () => {
-        onCompacted();
+      hooks: [async (input?: unknown) => {
+        // "manual" only when the hook says so: a `/compact` someone sent (the harness's own compact turn).
+        onCompacted((input as { trigger?: unknown } | undefined)?.trigger === "manual" ? "manual" : "auto");
         return {};
       }],
     }],

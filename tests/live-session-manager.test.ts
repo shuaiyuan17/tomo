@@ -597,7 +597,8 @@ describe("LiveSessionManager session lifecycle", () => {
   });
 
   it("the spawn gate reads the live session's last turn result (the nudger's reading), per call", async () => {
-    const manager = new LiveSessionManager(makeDeps());
+    const onSessionCompacted = vi.fn();
+    const manager = new LiveSessionManager(makeDeps({ onSessionCompacted }));
     await manager.getOrCreateLiveSession("telegram:1");
     const ctx = mockState.sessionContexts.find((c) => c.sessionKey === "telegram:1")!;
     expect(ctx.spawnDenial).toBeTypeOf("function");
@@ -613,8 +614,9 @@ describe("LiveSessionManager session lifecycle", () => {
     // unknown — no block — until the next turn's reading replaces it.
     session.lastResult = { contextUsed: 950, contextMax: 1000 };
     expect(ctx.spawnDenial!()).toContain("95%");
-    ctx.onCompacted!(); // the PostCompact hook
+    ctx.onCompacted!("auto"); // the PostCompact hook
     expect(ctx.spawnDenial!()).toBeNull();
+    expect(onSessionCompacted).toHaveBeenCalledWith("telegram:1", "auto");
     (session as unknown as { compactedSinceLastResult: boolean }).compactedSinceLastResult = false;
     session.lastResult = { contextUsed: 790, contextMax: 1000 };
     // The threshold is read per call (a config reload applies at once).

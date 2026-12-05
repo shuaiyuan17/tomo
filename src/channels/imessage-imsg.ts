@@ -10,11 +10,11 @@ import { MessageGuidDedupeStore } from "./imessage-dedupe.js";
 import { ChatDbServiceLookup, type ServiceLookup } from "./imsg-satellite.js";
 import { isStickerStagingRefusal, stickerStagingDiagnosis } from "./imsg-sticker-staging.js";
 import { normalizeImessageHandle } from "../sessions/keys.js";
-import { CHAT_COMMAND_NAMES, parseTasksCommand, TASKS_COMMAND } from "./chat-commands.js";
 import type { ImsgChannelConfig } from "./imsg-channel-config.js";
 import { ImsgAttachmentIntake } from "./imsg-inbound-attachments.js";
 import { DEFAULT_CHAT_DB_PATH, ImsgRpcClient, ImsgRpcResponseError } from "./imsg-rpc.js";
 import { startTypingLoop } from "./typing-loop.js";
+import { composeInboundText, parseWatchRowCommand, readWatchRowFields, type ImsgWatchRowFields } from "./imsg-watch-row.js";
 
 export type { ImsgChannelConfig } from "./imsg-channel-config.js";
 export type { ImsgCapabilities } from "./imsg-rpc.js";
@@ -30,9 +30,6 @@ export {
 
 const TEXT_CHUNK_LIMIT = 4000;
 const RECENT_MESSAGES_PER_CHAT = 50;
-
-/** Slash commands recognized by all channels. */
-const KNOWN_COMMANDS = new Set(CHAT_COMMAND_NAMES);
 
 /**
  * True when an outbound message part is exactly one http(s) URL and nothing
@@ -658,27 +655,20 @@ export class ImsgChannel implements Channel {
     // record the GUID, or advance the cursor (that would double-deliver, deliver
     // out of order, or dedupe the authoritative replay away as "seen"). We
     // re-check `generation` after every await point that precedes a side effect.
-    const chatGuid = typeof data.chat_guid === "string" ? data.chat_guid : "";
+    const row = readWatchRowFields(data);
+    const { chatGuid, guid, text, isFromMe, sender, senderName, timestampMs, isGroup, threadOriginatorGuid } = row;
     if (!chatGuid) {
       // Malformed/unjoined row: nothing to dispatch, deterministic on replay.
       this.rpc.advanceCursor(rowId);
       return;
     }
 
-    const guid = typeof data.guid === "string" ? data.guid : "";
-    const text = typeof data.text === "string" ? data.text : "";
-    const isFromMe = data.is_from_me === true;
-    const sender = typeof data.sender === "string" ? data.sender : "";
-    const senderName = (typeof data.sender_name === "string" && data.sender_name) || sender || "Unknown";
-    const timestamp = typeof data.created_at === "string" ? Date.parse(data.created_at) : NaN;
-    const timestampMs = Number.isFinite(timestamp) ? timestamp : Date.now();
-
     // Inbound tapbacks surface as reaction events (include_reactions: true).
     // Handled before ring recording so a reaction row never pollutes substring
     // targeting. Tapbacks are ambient;
     // dispatch is best-effort and the cursor always advances past them.
     if (data.is_reaction === true) {
-      await this.handleInboundReaction(chatGuid, data, { guid, isFromMe, sender, senderName, timestampMs });
+      await this.handleInboundReaction(data, row);
       if (this.rpc.isStaleGeneration(generation, rowId)) return;
       this.rpc.advanceCursor(rowId);
       return;
@@ -717,33 +707,26 @@ export class ImsgChannel implements Channel {
       return;
     }
 
-    // Group chats: GUIDs contain ";+;" (e.g. "any;+;<hex>").
-    const isGroup = data.is_group === true || chatGuid.includes(";+;");
     // iMessage has no @mention system — treat all group messages as mentioned.
     const isMentioned = isGroup;
 
     // Handle slash commands. `/task` / `/tasks` also match in any case, with
     // surrounding whitespace (the phone may capitalize or pad it).
-    const tasksCommand = parseTasksCommand(text);
-    if (tasksCommand || text.startsWith("/")) {
-      const parts = text.slice(1).split(/\s+/);
-      const command = tasksCommand ? TASKS_COMMAND : parts[0];
-      const args = tasksCommand ? tasksCommand.args : parts.slice(1).join(" ");
-      if (KNOWN_COMMANDS.has(command)) {
-        const senderId = sender ? this.normalizeAddress(sender) : undefined;
-        for (const handler of this.commandHandlers) {
-          // A throwing command handler propagates to handleWatchMessage →
-          // recoverFromGap (halt + floor + resubscribe), so the command row is
-          // replayed rather than skipped when a later row advances the cursor.
-          await handler(command, chatGuid, senderName, args, senderId);
-        }
-        // If the child restarted while a handler ran, the replay owns this row —
-        // don't record/advance (recording would dedupe the authoritative replay).
-        if (this.rpc.isStaleGeneration(generation, rowId)) return;
-        if (guid) this.messageGuidDedupe.record(guid);
-        this.rpc.advanceCursor(rowId);
-        return;
+    const slashCommand = parseWatchRowCommand(text);
+    if (slashCommand) {
+      const senderId = sender ? this.normalizeAddress(sender) : undefined;
+      for (const handler of this.commandHandlers) {
+        // A throwing command handler propagates to handleWatchMessage →
+        // recoverFromGap (halt + floor + resubscribe), so the command row is
+        // replayed rather than skipped when a later row advances the cursor.
+        await handler(slashCommand.command, chatGuid, senderName, slashCommand.args, senderId);
       }
+      // If the child restarted while a handler ran, the replay owns this row —
+      // don't record/advance (recording would dedupe the authoritative replay).
+      if (this.rpc.isStaleGeneration(generation, rowId)) return;
+      if (guid) this.messageGuidDedupe.record(guid);
+      this.rpc.advanceCursor(rowId);
+      return;
     }
 
     // Attachments arrive as local file paths (imsg reads chat.db directly).
@@ -813,7 +796,6 @@ export class ImsgChannel implements Channel {
     // message; when imsg couldn't resolve it, fall back to the recent-message
     // ring before degrading to the quote-less marker. Only tag rows with real
     // content so a ghost row can't become a prompt.
-    const threadOriginatorGuid = typeof data.thread_originator_guid === "string" ? data.thread_originator_guid : "";
     const hasContent = Boolean(text.trim()) || images.length > 0 || documents.length > 0 || files.length > 0;
     const replyMarker = threadOriginatorGuid && hasContent
       ? formatReplyContextMarker(
@@ -822,10 +804,7 @@ export class ImsgChannel implements Channel {
       )
       : "";
 
-    const markers = [satelliteMarker, replyMarker, stickerMarker, imageMarker, docMarker, fileMarker].filter(Boolean).join(" ");
-    const composedText = text
-      ? (markers ? `${markers} ${text}` : text)
-      : markers;
+    const composedText = composeInboundText(text, [satelliteMarker, replyMarker, stickerMarker, imageMarker, docMarker, fileMarker]);
 
     // Ghost, poll, and system rows can arrive with no text or usable
     // attachment. Do not turn them into blank agent prompts.
@@ -857,7 +836,7 @@ export class ImsgChannel implements Channel {
       timestamp: timestampMs,
       isGroup,
       isMentioned,
-      chatTitle: (typeof data.chat_name === "string" && data.chat_name) || undefined,
+      chatTitle: row.chatTitle,
       rawText: text,
       attachmentCount: rawAttachments.length,
       ...(threadOriginatorGuid ? { replyToId: threadOriginatorGuid } : {}),
@@ -928,18 +907,18 @@ export class ImsgChannel implements Channel {
   }
 
   private async handleInboundReaction(
-    chatGuid: string,
     data: Record<string, unknown>,
-    meta: { guid: string; isFromMe: boolean; sender: string; senderName: string; timestampMs: number },
+    row: ImsgWatchRowFields,
   ): Promise<void> {
+    const { chatGuid } = row;
     // Only surface tapbacks other people ADD; removals and our own reactions
     // are noise. Dedupe by reaction-row GUID so watch replays don't re-fire.
     // Reactions are ambient, so checkAndRecord (record-before-dispatch) is
     // fine: a dropped tapback on a mid-dispatch crash is acceptable, unlike a
     // dropped message.
-    if (meta.isFromMe) return;
+    if (row.isFromMe) return;
     if (data.is_reaction_add !== true) return;
-    if (meta.guid && this.messageGuidDedupe.checkAndRecord(meta.guid)) return;
+    if (row.guid && this.messageGuidDedupe.checkAndRecord(row.guid)) return;
 
     const reactionType = typeof data.reaction_type === "string" ? data.reaction_type : "";
     const reactionEmoji = typeof data.reaction_emoji === "string" ? data.reaction_emoji : "";
@@ -952,18 +931,18 @@ export class ImsgChannel implements Channel {
       : undefined;
 
     const message: IncomingMessage = {
-      id: meta.guid,
+      id: row.guid,
       chatId: chatGuid,
-      senderName: meta.senderName,
-      senderId: meta.sender ? this.normalizeAddress(meta.sender) : undefined,
+      senderName: row.senderName,
+      senderId: row.sender ? this.normalizeAddress(row.sender) : undefined,
       text: formatReactionMarker(reaction, original),
-      timestamp: meta.timestampMs,
-      isGroup: data.is_group === true || chatGuid.includes(";+;"),
+      timestamp: row.timestampMs,
+      isGroup: row.isGroup,
       isReaction: true,
       // Tapbacks are ambient signals, not summons — never treat as mentioned,
       // so group sessions can stay silent without an explicit NO_REPLY.
       isMentioned: false,
-      chatTitle: (typeof data.chat_name === "string" && data.chat_name) || undefined,
+      chatTitle: row.chatTitle,
       ...(reactedToGuid ? { reactedToId: reactedToGuid } : {}),
     };
 

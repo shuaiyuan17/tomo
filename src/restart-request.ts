@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { isEnoent } from "./fs-utils.js";
 import { defaultRuntimePaths } from "./runtime-paths.js";
 import { TOMO_SESSION_KEY_ENV } from "./restart-reason.js";
 
@@ -408,7 +409,7 @@ export function consumeRestartRequestFromToolResult(
     // The marker is proof the CLI filed this request and told the owner a
     // restart is coming. A file that is gone by now was claimed by someone
     // else — say so, or the promised restart vanishes without a trace.
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") onDiscard?.({ path, reason: "missing", requestId: id });
+    if (isEnoent(err)) onDiscard?.({ path, reason: "missing", requestId: id });
     return null;
   }
   const request = parseRequest(raw);
@@ -423,7 +424,7 @@ export function consumeRestartRequestFromToolResult(
     } catch (err) {
       // Gone before we could drop it: claimed elsewhere, which is the news.
       // Any other failure leaves the file for the startup sweep, as before.
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") onDiscard?.({ path, reason: "missing", requestId: id });
+      if (isEnoent(err)) onDiscard?.({ path, reason: "missing", requestId: id });
     }
     return null;
   }
@@ -431,7 +432,7 @@ export function consumeRestartRequestFromToolResult(
     unlinkSync(path);
   } catch (err) {
     // Claimed by someone else between our read and our unlink: as missing.
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") onDiscard?.({ path, reason: "missing", requestId: id });
+    if (isEnoent(err)) onDiscard?.({ path, reason: "missing", requestId: id });
     return null;
   }
   return request;

@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { defaultRuntimePaths } from "../runtime-paths.js";
 import { DAEMON_STOP_TIMEOUT_MS, isPidAlive, isRecordedProcessLive, readPidFileRecord, stopRecordedDaemon } from "./pidfile.js";
 import { sleep } from "../sleep.js";
+import { isEnoent } from "../fs-utils.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -45,7 +46,7 @@ export async function enableAutostart(): Promise<void> {
   try {
     previous = readFileSync(LAUNCH_AGENT_PLIST_PATH);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+    if (!isEnoent(err)) {
       throw new Error(`Cannot back up the installed LaunchAgent before replacing it: ${(err as Error).message}`, { cause: err });
     }
   }
@@ -499,7 +500,7 @@ export function checkAutostartDrift(
     installed = (opts.readInstalled ?? ((p: string) => readFileSync(p, "utf-8")))(plistPath);
   } catch (err) {
     // Gone between the existence check and the read: nothing installed.
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+    if (isEnoent(err)) return null;
     // Anything else is not "up to date": it could not be compared at all.
     return {
       plistPath,

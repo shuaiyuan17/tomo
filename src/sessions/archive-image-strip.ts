@@ -54,6 +54,8 @@ import { execFile } from "node:child_process";
 import { dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { log } from "../logger.js";
+import { errorMessage } from "../error-text.js";
+import { isEnoent } from "../fs-utils.js";
 import { withArchiveLockSync } from "./archive-lock.js";
 import type { FileLockOptions } from "../file-lock.js";
 
@@ -344,7 +346,7 @@ export function isOpenByAnyProcess(path: string): Promise<boolean> {
       if (!err) { resolve(stdout.trim().length > 0); return; }
       // lsof exits 1 with no output when nobody has the file open.
       if ((err as { code?: unknown }).code === 1) { resolve(false); return; }
-      if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      if (!isEnoent(err)) {
         log.debug({ err, path }, "lsof failed; treating the archive as not open");
       }
       resolve(false);
@@ -451,7 +453,7 @@ export async function stripOldArchiveImages(opts: StripArchivesOptions): Promise
   try {
     names = await readdir(opts.sessionsDir);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return report;
+    if (isEnoent(err)) return report;
     throw err;
   }
   names.sort();
@@ -502,7 +504,7 @@ export async function stripOldArchiveImages(opts: StripArchivesOptions): Promise
         }
       }
     } catch (err) {
-      report.errors.push({ file: name, error: err instanceof Error ? err.message : String(err) });
+      report.errors.push({ file: name, error: errorMessage(err) });
     }
   }
   report.savedBytes = report.bytesBefore - report.bytesAfter;

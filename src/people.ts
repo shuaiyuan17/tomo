@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, renameSync } from "node:fs";
 import { join, basename, dirname } from "node:path";
-import { writeFileAtomicSync } from "./fs-utils.js";
+import { isEnoent, writeFileAtomicSync } from "./fs-utils.js";
 import { defaultRuntimePaths } from "./runtime-paths.js";
 import { log } from "./logger.js";
 import { canonicalTimeZone, validTimeZone } from "./timezone.js";
@@ -213,7 +213,7 @@ function loadDir(dir: string, isPrivate: boolean, budget: { remaining: number },
   try {
     files = readdirSync(dir).filter((f) => f.endsWith(".md")).sort();
   } catch (err) {
-    if (strict && (err as NodeJS.ErrnoException).code === "ENOENT") return [];
+    if (strict && isEnoent(err)) return [];
     warnOncePerPath(dir, "unreadable-dir", () => log.warn({ err, dir }, "Failed to read people directory"));
     if (strict) throw err;
     return [];

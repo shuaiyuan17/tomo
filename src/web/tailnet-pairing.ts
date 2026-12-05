@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import type { IncomingMessage } from "node:http";
+import { isEnoent } from "../fs-utils.js";
 
 /**
  * Pairing by Tailscale identity (`web.tailnetPairing`, on unless set to false): a
@@ -226,7 +227,7 @@ export async function tailscaleStatus(run: CommandRunner = runCommand, commands:
       return output;
     } catch (error) {
       // Not there: the next place. There but failing: the next place too, remembered.
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") ran = true;
+      if (!isEnoent(error)) ran = true;
     }
   }
   throw new OwnerLookupError(ran ? "cli_failed" : "cli_unavailable");

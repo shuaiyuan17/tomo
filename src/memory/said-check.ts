@@ -4,6 +4,7 @@
 // daemon's event loop, right before the nudge is sent.
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
+import { isEnoent } from "../fs-utils.js";
 import { isoWeekTag } from "../lcm/blocks.js";
 import {
   collectMemoryFiles,
@@ -76,7 +77,7 @@ export function collectSaidLines(memoryDir: string, week: string, opts: { max?: 
   // collectMemoryFiles compares real paths: the root must be one too.
   let root: string;
   try { root = realpathSync(memoryDir); } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return { lines: [], more: 0, truncated: false };
+    if (isEnoent(err)) return { lines: [], more: 0, truncated: false };
     throw err;
   }
   const files: Array<{ path: string; content: Buffer }> = [];

@@ -6,6 +6,7 @@ import { log } from "../logger.js";
 import { appendLineSerial } from "./append.js";
 import { usageDataDir } from "./dir.js";
 import { errorMessage } from "../error-text.js";
+import { isEnoent } from "../fs-utils.js";
 
 /** Bump when a line's shape changes incompatibly. */
 export const LIMITS_LOG_VERSION = 1;
@@ -184,7 +185,7 @@ function readTailSamples(path: string): LimitSample[] {
     }
     text = buffer.toString("utf8", 0, read);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
+    if (isEnoent(err)) return [];
     throw err;
   } finally {
     if (fd !== undefined) closeSync(fd);

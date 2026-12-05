@@ -8,6 +8,7 @@
  */
 import { z } from "zod";
 import type { BetaManagedAgentsCustomToolParams } from "@anthropic-ai/sdk/resources/beta/agents/agents";
+import { errorMessage } from "../../error-text.js";
 
 /** What a task tool object exposes (the Agent SDK's SdkMcpToolDefinition, loosely typed). */
 export interface TaskToolDefinition {
@@ -53,6 +54,6 @@ export async function runTaskTool(tools: readonly TaskToolDefinition[], name: st
     const text = result.content.map((c) => (c.type === "text" ? c.text ?? "" : "")).filter(Boolean).join("\n");
     return { text: text || (result.isError ? `${name} failed.` : "Done."), ...(result.isError ? { isError: true } : {}) };
   } catch (err) {
-    return { text: `${name} failed: ${err instanceof Error ? err.message : String(err)}`, isError: true };
+    return { text: `${name} failed: ${errorMessage(err)}`, isError: true };
   }
 }

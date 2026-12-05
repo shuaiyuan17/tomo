@@ -509,6 +509,8 @@ export class SubsessionService {
   private readonly ownerStarted = new Set<string>();
   /** Tasks whose own turn the load gate put off (runtime only; kicked again by loadRecovered). */
   private readonly loadDeferred = new Set<string>();
+  /** When the load gate first held each task's turn (credited back against its active-hours cap). */
+  private readonly loadHeldSince = new Map<string, number>();
   /** Outward effects (notices, wakes) recovery produced before start(): sent once the channels are up. */
   private live = false;
   private deferred: Array<() => void> = [];
@@ -2630,6 +2632,8 @@ export class SubsessionService {
       // While the machine is overloaded, a turn nobody is waiting on waits
       // (the owner's words, and the owner's own start, go on).
       if (this.putOffForLoad(record, turn)) return;
+      // A hold that just ended was credited back on the record: the gates below read that.
+      record = this.safeGet(id) ?? record;
       // A turn the task gives itself (a continue, a check-back, its start)
       // first passes the wall-clock cap and the quota gate.
       let gate: "run" | "paused" | "again";
@@ -3571,15 +3575,35 @@ export class SubsessionService {
    * owed; loadRecovered (or the five-minute recheck) kicks it again.
    */
   private putOffForLoad(record: SubsessionRecord, turn: PlannedTurn): boolean {
-    if (turn.fromOwner || record.backend === "managed" || this.ownerStarted.has(record.id) || hasNewOwnerInput(record)) return false;
-    const reason = this.loadReason();
+    const ownerTurn = turn.fromOwner || this.ownerStarted.has(record.id) || hasNewOwnerInput(record);
+    const reason = ownerTurn || record.backend === "managed" ? null : this.loadReason();
     if (!reason) {
       this.loadDeferred.delete(record.id);
+      this.creditLoadHold(record.id);
       return false;
     }
-    if (!this.loadDeferred.has(record.id)) log.info({ id: record.id, reason }, "Machine overloaded; putting off a sub-session's own turn");
+    if (!this.loadHeldSince.has(record.id)) {
+      log.info({ id: record.id, reason }, "Machine overloaded; putting off a sub-session's own turn");
+      this.loadHeldSince.set(record.id, this.now());
+    }
     this.loadDeferred.add(record.id);
     return true;
+  }
+
+  /**
+   * A hold is not the task's own active time: what it waited is credited
+   * back against maxActiveHours (as if the owner had spoken that much
+   * later), so a long overload never pauses it at its cap.
+   */
+  private creditLoadHold(id: string): void {
+    const since = this.loadHeldSince.get(id);
+    if (since === undefined) return;
+    this.loadHeldSince.delete(id);
+    const held = Math.max(0, this.now() - since);
+    if (held === 0) return;
+    this.safely(() => this.store.update(id, (r) => {
+      if (r.status === "active") r.activeAtOwnerInputMs = (r.activeAtOwnerInputMs ?? 0) + held;
+    }), "credit a load hold");
   }
 
   /** The load came back down: what the gate held goes on. */

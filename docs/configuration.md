@@ -365,7 +365,7 @@ When the machine is overloaded, the work nobody is waiting on waits: a sub-sessi
 
 - `maxLoadPerCore`: overloaded when the 1-minute load average divided by the core count is at least this (default 4). It counts as recovered under 75% of it.
 - `minSwapFreeMb`: overloaded when free swap is under this many MB (default 1024) while at least a quarter of physical memory is swapped out (macOS grows swap a file at a time, so a little swap in use often shows little free). Recovered over 1.5× it. `0` ignores swap.
-- A recurring cron run waits at most half its staleness window (so waiting never makes it skipped), a job that always catches up at most 6 hours. No slot is handed to a queued task while overloaded; time a task waits while active still counts toward `maxActiveHours`.
+- A recurring cron run waits at most half its staleness window (so waiting never makes it skipped), a job that always catches up at most 6 hours. No slot is handed to a queued task while overloaded; time a task waits does not count toward `maxActiveHours`.
 - The reading is taken every 30 seconds in the background.
 
 ## Context management (LCM)

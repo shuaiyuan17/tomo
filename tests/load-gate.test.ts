@@ -147,6 +147,36 @@ describe("load gate: sub-sessions", () => {
     await vi.waitFor(() => expect(h.turns.some((x) => x.prompt.includes("third"))).toBe(true));
   });
 
+  it("a long hold does not count toward maxActiveHours: the held turn runs when the load comes down", async () => {
+    let reason: string | null = null;
+    let clock = Date.now();
+    let calls = 0;
+    const h = subsessionHarness({
+      path: join(dir, "subsessions.json"),
+      cfg: { ownerMessages: "direct", maxActiveHours: 1 },
+      onTurn: (turn, hh) => {
+        calls += 1;
+        hh.service.noteToolUse(turn.key);
+        if (calls === 2) hh.service.finish(turn.key, "done");
+        return { ok: true };
+      },
+      deps: { overloaded: () => reason, now: () => clock },
+    });
+    h.service.start();
+    reason = null;
+    const t = spawnTask(h, { title: "build", brief: "b" });
+    // Overloaded before its continue: held for three hours.
+    reason = "load 30.0 per core (limit 4)";
+    await flush();
+    expect(h.turns).toHaveLength(1);
+    clock += 3 * 3_600_000;
+    reason = null;
+    h.service.loadRecovered();
+    await flush();
+    expect(h.turns).toHaveLength(2);
+    expect(h.store.get(t.id)?.status).toBe("finished");
+  });
+
   it("resumes a held turn once the load is back down", async () => {
     let reason: string | null = null;
     let calls = 0;

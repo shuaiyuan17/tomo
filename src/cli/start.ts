@@ -76,6 +76,12 @@ async function startForeground(): Promise<void> {
     process.exit(1);
   }
 
+  // A daemon started from a session's shell would hand that session's tag to
+  // every child it starts, and the sub-session reaper finds a task's
+  // processes by that tag (process-reaper.ts): the daemon itself has none.
+  delete process.env.TOMO_SESSION_KEY;
+  delete process.env.TOMO_DAEMON_PID;
+
   // Before the config and agent imports, but AFTER the synchronous pid-file
   // claim above (an await in front of the exclusion gate would re-open the
   // double-start window): a module-level throw or a rejected top-level import
@@ -278,6 +284,13 @@ async function startForeground(): Promise<void> {
       });
       await written;
     });
+  }
+
+  // What ended sub-sessions leave running (background scripts, simulators) is
+  // stopped when they end, and on the sweep at start and every hour.
+  {
+    const { TaskProcessReaper, systemReaperIo } = await import("../agent/subsessions/process-reaper.js");
+    agent.setTaskReaper(new TaskProcessReaper(systemReaperIo));
   }
 
   // Optional UI failures must not become a messaging startup prerequisite.

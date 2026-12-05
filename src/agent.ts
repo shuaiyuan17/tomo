@@ -23,6 +23,7 @@ import {
   taskSessionKey,
 } from "./sessions/keys.js";
 import { SubsessionService, type OwnerMessageResult, type TaskTurnOutcome } from "./agent/subsessions/service.js";
+import type { TaskProcessReaper } from "./agent/subsessions/process-reaper.js";
 import type { TurnFailure } from "./agent/subsessions/failure.js";
 import { SubsessionWakes } from "./agent/subsessions/wakes.js";
 import { dropLegacyTaskTodos } from "./agent/subsessions/legacy-todos.js";
@@ -215,6 +216,7 @@ export class Agent {
   private usageLedger: UsageLedger;
   /** The sub-session quota gate's reading, with a usage read of its own when the samples go stale. */
   private quotaGate: QuotaGateReader;
+  private taskReaper?: Pick<TaskProcessReaper, "request">;
   private modelOverrides = new Map<string, string>();
   private readonly ownerAdoption: OwnerAdoption;
   private readonly contextNudger: ContextNudger;
@@ -690,6 +692,7 @@ export class Agent {
       freshenQuota: () => this.quotaGate.ensureFresh(),
       mirrorWake: (parentKey) => this.wakes.mirror(parentKey),
       messageWake: (parentKey) => this.wakes.message(parentKey),
+      reapTaskProcesses: (isEnded, reason) => { void this.taskReaper?.request(isEnded, reason); },
     });
   }
 
@@ -2357,6 +2360,15 @@ export class Agent {
    */
   setQuotaRefresh(refresh: () => Promise<unknown>): void {
     this.quotaGate.setRefresh(refresh);
+  }
+
+  /**
+   * What stops the processes and simulators ended sub-sessions left running
+   * (process-reaper.ts). Set once by the daemon's start, before `start()`;
+   * never in tests (it signals real processes on the machine).
+   */
+  setTaskReaper(reaper: Pick<TaskProcessReaper, "request">): void {
+    this.taskReaper = reaper;
   }
 
   webModelView(sessionKey: string): ReturnType<typeof describeSessionModel> {

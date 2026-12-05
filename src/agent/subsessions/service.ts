@@ -193,6 +193,13 @@ export interface SubsessionServiceDeps {
    */
   messageWake?(parentKey: string): void;
   /**
+   * Stop what ended tasks left running on this machine (process-reaper.ts):
+   * processes tagged with the task's session key, and simulators named for
+   * it. `isEnded` is asked per task, at the moment of each signal. Never
+   * throws; runs in the background.
+   */
+  reapTaskProcesses?(isEnded: (id: string) => boolean, reason: string): void;
+  /**
    * The backend for cloud-hosted tasks (records with `backend: "managed"`),
    * or undefined while it is not set up (switch off, no key).
    */
@@ -696,6 +703,7 @@ export class SubsessionService {
       log.warn({ err, id }, "Stopping a cancelled sub-session's live session failed");
     });
     this.releaseRemote(outcome.record);
+    this.reapEnded(`${id} cancelled`);
     this.schedule();
     return outcome;
   }
@@ -2291,6 +2299,36 @@ export class SubsessionService {
       if (task && task.status !== "archived") this.safely(() => this.backendFor(task).unlinkSession(task), "unlink ended");
     }
     this.store.remove(forget);
+    // Startup and hourly: also what an earlier process left (a background
+    // script orphaned by a restart, a simulator nobody shut down).
+    this.reapEnded("sweep");
+  }
+
+  /** Has this task ended, with nothing of it running here (a local task, no driver)? */
+  private isEndedHere(record: SubsessionRecord): boolean {
+    return (record.status === "finished" || TERMINAL_STATUSES.has(record.status))
+      && record.backend !== "managed" && !this.driving.has(record.id);
+  }
+
+  /**
+   * Ask the reaper to stop what ended tasks left running. A task the table
+   * does not know (forgotten after 30 days) counts as ended only when the
+   * table may be cleaned up against (mayCleanUp): a lost or restored table
+   * reaps nothing it cannot vouch for.
+   */
+  private reapEnded(reason: string): void {
+    if (!this.deps.reapTaskProcesses || this.deps.isStopping() || !this.trustedAtStart) return;
+    const isEnded = (id: string): boolean => {
+      if (this.deps.isStopping()) return false;
+      try {
+        const record = this.store.get(id);
+        if (record) return !record.restored && this.isEndedHere(record);
+        return this.mayCleanUp();
+      } catch {
+        return false;
+      }
+    };
+    this.safely(() => this.deps.reapTaskProcesses!(isEnded, reason), "reap ended tasks' processes");
   }
 
   // ---------------------------------------------------------------------
@@ -2540,6 +2578,7 @@ export class SubsessionService {
           // Input that arrived while the last turn was ending.
           const record = this.safeGet(id);
           if (record && record.status !== "queued" && !TERMINAL_STATUSES.has(record.status) && this.plan(record)) this.kick(id);
+          else if (record && this.isEndedHere(record)) this.reapEnded(`${id} ended`);
         }
         this.schedule();
         // A turn ended: its idle stretch starts now.

@@ -52,8 +52,8 @@ export const LOAD_SAMPLE_MS = 30_000;
  * Why the machine is (still) overloaded, or null. `was`: whether it was
  * overloaded at the last reading (the way back needs headroom).
  */
-export function overloadReason(reading: LoadReading, cfg: LoadGateConfig, was: boolean, ramMb: number): string | null {
-  if (!cfg.enabled) return null;
+export function overloadReason(reading: LoadReading, cfg: LoadGateConfig | undefined, was: boolean, ramMb: number): string | null {
+  if (!cfg?.enabled) return null;
   const loadLimit = was ? cfg.maxLoadPerCore * LOAD_RECOVER_FACTOR : cfg.maxLoadPerCore;
   const reasons: string[] = [];
   if (cfg.maxLoadPerCore > 0 && Number.isFinite(reading.loadPerCore) && reading.loadPerCore >= loadLimit) {
@@ -70,7 +70,8 @@ export function overloadReason(reading: LoadReading, cfg: LoadGateConfig, was: b
 }
 
 export interface LoadGateOptions {
-  config: () => LoadGateConfig;
+  /** Undefined (a config without the section) counts as off. */
+  config: () => LoadGateConfig | undefined;
   read: () => Promise<LoadReading>;
   ramMb?: number;
   intervalMs?: number;
@@ -92,7 +93,7 @@ export class LoadGate {
 
   /** Why work is being put off right now, or null (also null while the gate is off). */
   overloaded(): string | null {
-    return this.opts.config().enabled ? this.reason : null;
+    return this.opts.config()?.enabled ? this.reason : null;
   }
 
   /** Be told when the state changes (`false`: the load came back down). */
@@ -117,25 +118,31 @@ export class LoadGate {
     if (this.sampling) return;
     this.sampling = true;
     try {
-      const cfg = this.opts.config();
-      let reading: LoadReading;
-      try {
-        reading = await this.opts.read();
-      } catch (err) {
-        log.debug({ err }, "Load reading failed; keeping the last state");
-        return;
-      }
-      const was = this.reason !== null;
-      const next = overloadReason(reading, cfg, was, this.ramMb);
-      this.reason = next;
-      if ((next !== null) === was) return;
-      if (next) log.warn({ reading, reason: next }, "Machine overloaded: putting off sub-session turns and recurring cron runs (the owner's messages go on)");
-      else log.info({ reading }, "Machine load back to normal: resuming sub-session turns and cron runs");
-      for (const l of this.listeners) {
-        try { l(next !== null, next); } catch (err) { log.warn({ err }, "Load gate listener failed"); }
-      }
+      await this.sampleOnce();
+    } catch (err) {
+      log.warn({ err }, "Load gate sample failed; keeping the last state");
     } finally {
       this.sampling = false;
+    }
+  }
+
+  private async sampleOnce(): Promise<void> {
+    const cfg = this.opts.config();
+    let reading: LoadReading;
+    try {
+      reading = await this.opts.read();
+    } catch (err) {
+      log.debug({ err }, "Load reading failed; keeping the last state");
+      return;
+    }
+    const was = this.reason !== null;
+    const next = overloadReason(reading, cfg, was, this.ramMb);
+    this.reason = next;
+    if ((next !== null) === was) return;
+    if (next) log.warn({ reading, reason: next }, "Machine overloaded: putting off sub-session turns and recurring cron runs (the owner's messages go on)");
+    else log.info({ reading }, "Machine load back to normal: resuming sub-session turns and cron runs");
+    for (const l of this.listeners) {
+      try { l(next !== null, next); } catch (err) { log.warn({ err }, "Load gate listener failed"); }
     }
   }
 }

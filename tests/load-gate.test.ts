@@ -33,8 +33,9 @@ describe("load gate: when the machine counts as overloaded", () => {
     expect(overloadReason({ loadPerCore: 1, swapUsedMb: 13_400, swapFreeMb: 900 }, { ...cfg, minSwapFreeMb: 0 }, false, RAM)).toBeNull();
   });
 
-  it("never while switched off", () => {
+  it("never while switched off, or with no config section at all", () => {
     expect(overloadReason({ loadPerCore: 50, swapUsedMb: 14_000, swapFreeMb: 10 }, { ...cfg, enabled: false }, false, RAM)).toBeNull();
+    expect(overloadReason({ loadPerCore: 50 }, undefined, false, RAM)).toBeNull();
   });
 
   it("reads macOS and Linux swap", () => {

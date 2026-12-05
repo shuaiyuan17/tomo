@@ -34,12 +34,9 @@ import { subsessionDetail, subsessionList, subsessionView, type SubsessionLive }
 import { resolveModelName } from "./models.js";
 import type { SubsessionRecord } from "./agent/subsessions/types.js";
 import type { WebSubsessionAccess } from "./channels/web.js";
-import { buildManagedSubsessionPrompt, buildSubsessionPrompt } from "./agent/subsessions/prompt.js";
-import { ManagedBackend } from "./agent/managed/backend.js";
-import { ManagedProvisioner } from "./agent/managed/provision.js";
-import { customToolsFrom, type TaskToolDefinition } from "./agent/managed/tools.js";
-import { checkRepo, mountToken, withRepoTools, type RepoSpawn, type TaskRepoDeps } from "./agent/managed/repos.js";
-import { buildTaskSelfTools } from "./mcp/subsession-tools.js";
+import { buildSubsessionPrompt } from "./agent/subsessions/prompt.js";
+import { createManagedBackend, managedReady, managedRepo } from "./agent/managed/wiring.js";
+import type { RepoSpawn } from "./agent/managed/repos.js";
 import { createTaskCronLink } from "./agent/subsessions/cron-link.js";
 import { EFFORT_LEVELS, type EffortLevel } from "./config.js";
 import { UNDELIVERED_REPLY_TURN_END_NOTICE, type SessionContext } from "./agent/sdk-options.js";
@@ -637,7 +634,7 @@ export class Agent {
     // Built whether or not the switch is on, so a cloud task spawned while it
     // was on keeps its remote session's id and can still be cleaned up; it
     // is offered to the service (new spawns, turns) only while the switch is on.
-    const managed = this.createManagedBackend(store);
+    const managed = createManagedBackend(store, () => this.subsessions);
     return new SubsessionService({
       store,
       config: () => config.subsessions,
@@ -702,80 +699,14 @@ export class Agent {
     });
   }
 
-  /**
-   * The backend for cloud-hosted tasks (Claude Managed Agents). The API key
-   * is read from the keychain when a client is made and handed to that
-   * client alone: it never goes into process.env, where auth.ts would take
-   * it over every local session (API billing for everything).
-   */
-  private createManagedBackend(store: SubsessionStore): ManagedBackend {
-    const keychain = new KeychainBackend();
-    const m = () => config.managedAgents;
-    const record = (key: string) => {
-      const id = taskIdFromSessionKey(key);
-      try { return id ? store.get(id) : undefined; } catch { return undefined; }
-    };
-    const taskRepos: TaskRepoDeps = {
-      repos: () => m().repos,
-      readToken: (name) => keychain.get(name),
-      repoOf: (key) => record(key)?.remote?.repo,
-      updateRepo: (key, patch) => {
-        const id = taskIdFromSessionKey(key);
-        if (!id) return;
-        store.update(id, (r) => { if (r.remote?.repo) patch(r.remote.repo); });
-      },
-    };
-    // The task_* tools, task_finish adding what the repository holds to the
-    // report, and open_pr (refused unless the task may push).
-    const tools = (key: string) => withRepoTools(buildTaskSelfTools({
-      service: () => this.subsessions, key, ownerMessages: config.subsessions.ownerMessages, managed: true,
-    }) as unknown as TaskToolDefinition[], key, taskRepos);
-    return new ManagedBackend({
-      config: () => ({
-        credentialName: m().credentialName,
-        defaultModel: m().defaultModel,
-        budgetStepCents: Math.round(m().perTaskBudgetUsd * 100),
-        baseURL: m().baseUrl,
-      }),
-      readApiKey: (name) => keychain.get(name),
-      repoToken: (repo) => mountToken(taskRepos, repo),
-      provisioner: new ManagedProvisioner(join(config.tomoHome, "data", "managed-agents.json")),
-      agentSpec: () => ({
-        system: buildManagedSubsessionPrompt({
-          agentName: config.agentName ?? "Tomo",
-          ownerName: config.owner?.displayName ?? config.owner?.name ?? "the owner",
-          ownerMessages: config.subsessions.ownerMessages,
-        }),
-        // The descriptions do not depend on the key; one set for the agent object.
-        customTools: customToolsFrom(tools("task:s0")),
-        model: m().defaultModel,
-      }),
-      tools,
-      getRecord: (id) => { try { return store.get(id); } catch { return undefined; } },
-      updateRemote: (id, patch) => store.update(id, (r) => {
-        r.remote ??= { budgetCents: 0 };
-        patch(r.remote);
-      })?.remote,
-      noteToolUse: (key) => this.subsessions?.noteToolUse(key),
-    });
-  }
-
   /** Why a cloud task can't be spawned right now, or undefined when it can (task_spawn backend "managed"). */
-  async managedReady(): Promise<string | undefined> {
-    const m = config.managedAgents;
-    if (!m.enabled) return "cloud tasks are off (managedAgents.enabled is false in the config)";
-    try {
-      const key = await new KeychainBackend().get(m.credentialName);
-      return key ? undefined : `there is no Anthropic API key in the keychain under "${m.credentialName}"`;
-    } catch {
-      return "the keychain could not be read";
-    }
+  managedReady(): Promise<string | undefined> {
+    return managedReady();
   }
 
   /** Whether a cloud task may work on this repository, and what its record keeps of it (task_spawn `repo`). */
   managedRepo(repo: string, branch?: string): Promise<{ ok: true; repo: RepoSpawn } | { ok: false; error: string }> {
-    const keychain = new KeychainBackend();
-    return checkRepo({ repos: () => config.managedAgents.repos, readToken: (name) => keychain.get(name) }, repo, branch);
+    return managedRepo(repo, branch);
   }
 
   /** A sub-session's prompt and limits; undefined for every other key (see LiveSessionManager). */

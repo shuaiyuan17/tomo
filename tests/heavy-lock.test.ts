@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Command } from "commander";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_HEAVY_LOCK_PATH, describeHolder, heavyLockCommand, heavyLockPath, holderPath, lockInvocation, readHolder, runHeavyLocked, runInsideLock,
 } from "../src/cli/heavy-lock.js";
@@ -57,6 +57,35 @@ describe("heavy-lock", () => {
     expect(code).not.toBe(0);
     expect(await holder).toBe(0);
     expect(await runHeavyLocked({ lockPath, waitSec: 5, command: ["/bin/sh", "-c", "exit 3"] })).toBe(3);
+  }, 30_000);
+
+  it.skipIf(!hasLockTool || process.platform !== "darwin")("says it gave up only when the wait ran out, not when the command itself exits 75", async () => {
+    const lockPath = join(dir, "heavy.lock");
+    const marker = ["/bin/sh", "-c", 'touch "$TOMO_HEAVY_LOCK_STARTED"; exec "$@"', "inside"];
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(await runHeavyLocked({ lockPath, waitSec: 5, insidePrefix: marker, command: ["/bin/sh", "-c", "exit 75"] })).toBe(75);
+      expect(errors.mock.calls.flat().join(" ")).not.toMatch(/gave up/);
+      const holder = runHeavyLocked({ lockPath, waitSec: 60, command: ["/bin/sh", "-c", "sleep 1.5"] });
+      await new Promise((r) => setTimeout(r, 400));
+      expect(await runHeavyLocked({ lockPath, waitSec: 0, insidePrefix: marker, command: ["true"] })).toBe(75);
+      expect(errors.mock.calls.flat().join(" ")).toMatch(/gave up/);
+      await holder;
+    } finally {
+      errors.mockRestore();
+    }
+  }, 30_000);
+
+  it.skipIf(!hasLockTool)("a SIGTERM to the waiting CLI stops the locked command too, so the lock is never free while it runs", async () => {
+    const lockPath = join(dir, "heavy.lock");
+    const out = join(dir, "term.txt");
+    const running = runHeavyLocked({ lockPath, waitSec: 60, command: ["/bin/sh", "-c", `sleep 3; echo survived > ${out}`] });
+    await new Promise((r) => setTimeout(r, 500));
+    process.emit("SIGTERM", "SIGTERM");
+    const code = await running;
+    expect(code).not.toBe(0);
+    await new Promise((r) => setTimeout(r, 3_500));
+    expect(() => readFileSync(out, "utf8")).toThrow();
   }, 30_000);
 
   it("records who holds the lock while the command runs, and clears it after", async () => {

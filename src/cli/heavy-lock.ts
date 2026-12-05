@@ -31,6 +31,8 @@ export function heavyLockPath(env: NodeJS.ProcessEnv = process.env): string {
 }
 
 export const holderPath = (lockPath: string): string => `${lockPath}.holder`;
+/** Env var naming a file the command's side touches once it holds the lock: lockf's 75 is then the command's own. */
+export const HEAVY_LOCK_STARTED_ENV = "TOMO_HEAVY_LOCK_STARTED";
 
 export interface HolderRecord {
   pid: number;
@@ -68,18 +70,31 @@ export function describeHolder(h: HolderRecord, now = Date.now()): string {
   return `${h.session ?? "a shell"} (pid ${h.pid}, ${mins} min): ${h.command.slice(0, 200)}`;
 }
 
-/** Run a child with our stdio, passing on the signals a terminal or a parent sends; resolves its exit status. */
-function runChild(command: string, args: readonly string[], env: NodeJS.ProcessEnv): Promise<number> {
+/**
+ * Run a child with our stdio, passing on the signals a terminal or a parent
+ * sends; resolves its exit status. `group`: the child gets a process group
+ * of its own and a signal goes to the whole group. That is how the lock tool
+ * is run: lockf releases the lock on SIGTERM without passing it on (and
+ * ignores SIGINT once its command runs), so a signal for it alone would let
+ * the build go on unlocked. In its own group it cannot read the terminal,
+ * so its stdin is closed (heavy commands read none).
+ */
+function runChild(command: string, args: readonly string[], env: NodeJS.ProcessEnv, group = false): Promise<number> {
   return new Promise((resolve) => {
     let child: ChildProcess;
     try {
-      child = spawn(command, args, { stdio: "inherit", env });
+      child = spawn(command, args, { stdio: group ? ["ignore", "inherit", "inherit"] : "inherit", env, detached: group });
     } catch (err) {
       console.error(`heavy-lock: could not start ${command}: ${(err as Error).message}`);
       resolve(127);
       return;
     }
-    const forward = (sig: NodeJS.Signals) => () => { try { child.kill(sig); } catch { /* gone */ } };
+    const forward = (sig: NodeJS.Signals) => () => {
+      try {
+        if (group && child.pid !== undefined) process.kill(-child.pid, sig);
+        else child.kill(sig);
+      } catch { /* gone */ }
+    };
     const handlers: Array<[NodeJS.Signals, () => void]> = (["SIGINT", "SIGTERM", "SIGHUP"] as const).map((s) => [s, forward(s)]);
     for (const [s, h] of handlers) process.on(s, h);
     const done = (code: number) => {
@@ -113,6 +128,10 @@ export async function runInsideLock(lockPath: string, command: readonly string[]
     command: command.join(" "),
     since: Date.now(),
   };
+  const started = env[HEAVY_LOCK_STARTED_ENV];
+  if (started) {
+    try { writeFileSync(started, ""); } catch { /* only the timeout message depends on it */ }
+  }
   const file = holderPath(lockPath);
   try {
     const tmp = `${file}.${process.pid}.tmp`;
@@ -148,8 +167,15 @@ export async function runHeavyLocked(run: HeavyLockRun): Promise<number> {
   }
   const holder = readHolder(run.lockPath);
   if (holder) console.error(`heavy-lock: waiting for the heavy lock, held by ${describeHolder(holder)}`);
-  const code = await runChild(inv.command, inv.args, run.env ?? process.env);
-  if (code === LOCK_TIMEOUT_EXIT && inv.command.endsWith("lockf")) {
+  // Whether the command side ever started: lockf passes the command's own
+  // exit status through, so 75 alone does not say the wait ran out.
+  const startedFile = run.insidePrefix ? `${run.lockPath}.started.${process.pid}` : undefined;
+  const env = { ...(run.env ?? process.env), ...(startedFile ? { [HEAVY_LOCK_STARTED_ENV]: startedFile } : {}) };
+  if (startedFile) rmSync(startedFile, { force: true });
+  const code = await runChild(inv.command, inv.args, env, true);
+  const ran = startedFile ? existsSync(startedFile) : true;
+  if (startedFile) rmSync(startedFile, { force: true });
+  if (code === LOCK_TIMEOUT_EXIT && inv.command.endsWith("lockf") && !ran) {
     const now = readHolder(run.lockPath);
     console.error(`heavy-lock: gave up after ${run.waitSec}s waiting for ${run.lockPath}${now ? `, held by ${describeHolder(now)}` : ""}`);
   }

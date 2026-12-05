@@ -145,6 +145,11 @@ describe("plistDrift", () => {
     expect(plistDrift(OLD_PLIST, rendered).some((d) => d.startsWith("ProgramArguments[1]"))).toBe(true);
   });
 
+  it("counts whitespace inside a string as part of its value", () => {
+    const spaced = rendered.replace("<string>/opt/homebrew/opt/node@22/bin/node</string>", "<string>/opt/homebrew/opt/node@22/bin/node </string>");
+    expect(plistDrift(spaced, rendered)).toHaveLength(1);
+  });
+
   it("reports keys the current version no longer writes", () => {
     const extra = rendered.replace("<key>RunAtLoad</key>", "<key>Nice</key>\n    <integer>5</integer>\n    <key>RunAtLoad</key>");
     expect(plistDrift(extra, rendered)).toEqual(["Nice: not expected (installed 5)"]);

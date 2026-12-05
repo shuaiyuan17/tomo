@@ -44,8 +44,15 @@ export async function enableAutostart(): Promise<void> {
   mkdirSync(dirname(LAUNCH_AGENT_PLIST_PATH), { recursive: true });
   // A reinstall replaces a working agent: keep it, so a failed bootstrap
   // puts it back instead of leaving the owner with no autostart at all.
-  let previous: string | null = null;
-  try { previous = readFileSync(LAUNCH_AGENT_PLIST_PATH, "utf-8"); } catch { /* first install */ }
+  // Kept as bytes: the installed copy may be a binary plist.
+  let previous: Buffer | null = null;
+  try {
+    previous = readFileSync(LAUNCH_AGENT_PLIST_PATH);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw new Error(`Cannot back up the installed LaunchAgent before replacing it: ${(err as Error).message}`, { cause: err });
+    }
+  }
   writePlistAtomically(LAUNCH_AGENT_PLIST_PATH, plist);
 
   const domain = guiDomain();
@@ -71,7 +78,7 @@ export async function enableAutostart(): Promise<void> {
 
 /** Write-then-rename, so a failed write (a full disk) never leaves a
  *  truncated plist where a working one was. */
-function writePlistAtomically(path: string, content: string): void {
+function writePlistAtomically(path: string, content: string | Buffer): void {
   const tmp = `${path}.tmp-${process.pid}`;
   try {
     writeFileSync(tmp, content);
@@ -377,7 +384,7 @@ export function parsePlist(xml: string): Record<string, PlistValue> {
   const value = (): PlistValue => {
     const open = next();
     switch (open) {
-      case "<string>": return textUntil("</string>").trim();
+      case "<string>": return textUntil("</string>");
       case "<string/>": return "";
       case "<integer>":
       case "<real>": {

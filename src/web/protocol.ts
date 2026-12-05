@@ -181,8 +181,13 @@ export interface WebSubsessionDetail extends WebSubsession {
   report?: string;
   reportTruncated?: boolean;
 }
-/** `available: false`: sub-sessions are off, or their table cannot be read right now. */
-export interface WebSubsessionList { available: boolean; tasks: WebSubsession[] }
+/**
+ * `available: false`: sub-sessions are off, or their table cannot be read right now.
+ * `searched`: the answer to a search (`?q=`), so `tasks` are the matches and not the rail's
+ * list. A client reads it to tell a tomo that searched from an older one, which ignores `q`
+ * and answers with its list.
+ */
+export interface WebSubsessionList { available: boolean; searched?: true; tasks: WebSubsession[] }
 /** The owner's message to one of their sub-sessions (the same as `/s <id> <text>` in their DM). */
 export const subsessionMessageSchema = z.object({ requestId: z.uuid(), text: z.string().trim().min(1).max(16_000) }).strict();
 export type SubsessionMessageInput = z.infer<typeof subsessionMessageSchema>;
@@ -753,6 +758,19 @@ export class WebError extends Error {
 export const TASK_ACTIONS = ["stop", "background"] as const;
 export type TaskAction = (typeof TASK_ACTIONS)[number];
 /** This is a closed RPC protocol, never a generic method/file/command proxy. */
+/** A sub-session search query (`GET /api/v1/subsessions?q=`) is cut to this many UTF-16 units, at a whole character. */
+export const SEARCH_QUERY_MAX = 200;
+
+/** `query` cut to SEARCH_QUERY_MAX, never through the middle of a character (half an emoji would match other emoji). */
+export function clipSearchQuery(query: string): string {
+  let out = "";
+  for (const point of query) {
+    if (out.length + point.length > SEARCH_QUERY_MAX) break;
+    out += point;
+  }
+  return out;
+}
+
 export const rpcSchema = z.discriminatedUnion("method", [
   z.object({ method: z.literal("message"), epoch: z.uuid(), input: messageInputSchema }).strict(),
   /** The daemon's current epoch, for local (web-process) mutations. */
@@ -790,8 +808,8 @@ export const rpcSchema = z.discriminatedUnion("method", [
   z.object({ method: z.literal("credential-submit"), epoch: z.uuid(), id: z.uuid(), input: credentialSubmitSchema }).strict(),
   /** The permission card's answer, for the permission broker. */
   z.object({ method: z.literal("permission-decide"), epoch: z.uuid(), id: z.uuid(), decision: permissionDecisionSchema.shape.decision }).strict(),
-  /** The owner's sub-sessions, for the Tasks rail. */
-  z.object({ method: z.literal("subsessions") }).strict(),
+  /** The owner's sub-sessions, for the Tasks rail; with `query`, those matching it instead (older ones included). */
+  z.object({ method: z.literal("subsessions"), query: z.string().max(SEARCH_QUERY_MAX).optional() }).strict(),
   /** One of the owner's sub-sessions, with its conversation. */
   z.object({ method: z.literal("subsession"), id: z.string().regex(SUBSESSION_ID) }).strict(),
   /** The owner writes to one of their sub-sessions (task: keys only; groups stay read-only). */

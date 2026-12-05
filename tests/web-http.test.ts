@@ -55,7 +55,7 @@ beforeEach(async () => {
       if (input.method === "task-action") return channel.taskAction(input.sessionId, input.taskId, input.action);
       if (input.method === "task") return channel.task(input.sessionId, input.taskId, input.output);
       if (input.method === "usage") return channel.usage(input.refresh);
-      if (input.method === "subsessions") return channel.subsessionList();
+      if (input.method === "subsessions") return channel.subsessionList(input.query);
       if (input.method === "subsession") return channel.subsession(input.id);
       if (input.method === "subsession-message") return channel.messageSubsession(input.id, input.input);
       if (input.method === "subsession-done") return channel.markSubsessionDone(input.id, input.input);
@@ -255,8 +255,12 @@ describe("local HTTP boundary", () => {
     const task = { id: "s1", title: "T", status: "waiting" as const, waitingOn: "owner" as const, working: false, createdAt: 1, lastActivityAt: 1, activeMs: 0, revision: 1, writable: true };
     const message = vi.fn((_id: string, _text: string, _requestId: string) => ({ ok: true as const, duplicate: false, task }));
     const get = vi.fn((id: string) => id === "s1" ? { ...task, brief: "b", conversation: [] } : undefined);
-    (channel as unknown as { subsessionAccess: unknown }).subsessionAccess = { list: () => ({ available: true, tasks: [task] }), get, message };
+    (channel as unknown as { subsessionAccess: unknown }).subsessionAccess = { list: (query?: string) => ({ available: true, tasks: query === undefined || query === "waiting" ? [task] : [] }), get, message };
     expect(JSON.parse((await call("/api/v1/subsessions")).text)).toEqual({ available: true, tasks: [task] });
+    // `?q=` is a search, answered by the daemon; an empty one is the plain list.
+    expect(JSON.parse((await call("/api/v1/subsessions?q=%20waiting%20")).text)).toEqual({ available: true, tasks: [task] });
+    expect(JSON.parse((await call("/api/v1/subsessions?q=nothing")).text)).toEqual({ available: true, tasks: [] });
+    expect(JSON.parse((await call("/api/v1/subsessions?q=")).text)).toEqual({ available: true, tasks: [task] });
     expect(JSON.parse((await call("/api/v1/subsessions/s1")).text)).toMatchObject({ id: "s1", brief: "b" });
     expect((await call("/api/v1/subsessions/s2")).status).toBe(404);
     for (const bad of ["dm:owner", "task:s1", "s0", "..%2Fs1"]) expect((await call(`/api/v1/subsessions/${bad}`)).status).toBe(404);

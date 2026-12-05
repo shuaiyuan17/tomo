@@ -461,7 +461,7 @@ export class WebSupervisor implements WebLifecycle {
             return this.channel.taskAction(input.sessionId, input.taskId, input.action);
           }
           if (input.method === "model") return this.channel.model(input.sessionId);
-          if (input.method === "subsessions") return this.channel.subsessionList();
+          if (input.method === "subsessions") return this.channel.subsessionList(input.query);
           if (input.method === "subsession") return this.channel.subsession(input.id);
           if (input.method === "subsession-message") {
             if (input.epoch !== this.channel.events.epoch) throw new WebError(409, "epoch_changed");

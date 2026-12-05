@@ -11,7 +11,7 @@ import { CompressedAssets, IMMUTABLE_CACHE, localizeIndexHtml, pickEncoding } fr
 import { WebAccess } from "./access.js";
 import { webConfigSchema } from "./config.js";
 import { PAIR_PATH, TailnetPairing, type PairDecision, type TailnetPairingOptions } from "./tailnet-pairing.js";
-import { credentialSubmitSchema, permissionDecisionSchema, permissionRevokeSchema, cronChangeSchema, HOME_SNAPSHOT_MAX_BYTES, homeSnapshotSchema, MAX_BODY_BYTES, MAX_BUFFER_BYTES, mcpReconnectSchema, messageInputSchema, modelChangeSchema, rpcTimeoutMs, WebError,
+import { clipSearchQuery, credentialSubmitSchema, permissionDecisionSchema, permissionRevokeSchema, cronChangeSchema, HOME_SNAPSHOT_MAX_BYTES, homeSnapshotSchema, MAX_BODY_BYTES, MAX_BUFFER_BYTES, mcpReconnectSchema, messageInputSchema, modelChangeSchema, rpcTimeoutMs, WebError,
   type EventEnvelope, type Rpc, type TaskAction, type WebCompaction, type WebHome, type WebMcpLive, type WebRequest, type WebSync, type WebTaskAccess, type WebUsage, SUBSESSION_ID, subsessionDoneSchema, subsessionMessageSchema } from "./protocol.js";
 import { homeSceneSchema } from "../home/scene.js";
 import { decodeSnapshotPng } from "../home/snapshot.js";
@@ -289,7 +289,12 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
           json(res, 200, home);
           return;
         }
-        if (url.pathname === "/api/v1/subsessions") { json(res, 200, await rpc({ method: "subsessions" })); return; }
+        if (url.pathname === "/api/v1/subsessions") {
+          // `?q=`: the tasks matching it, older ones included (a client's search). Cut, not refused: a search field is typed into.
+          const query = clipSearchQuery(url.searchParams.get("q")?.trim() ?? "");
+          json(res, 200, await rpc(query ? { method: "subsessions", query } : { method: "subsessions" }));
+          return;
+        }
         const subsession = SUBSESSION_PATH.exec(url.pathname);
         if (subsession) { json(res, 200, await rpc({ method: "subsession", id: subsession[1] })); return; }
         const homeAsset = /^\/api\/v1\/home\/assets\/([^/]+)$/.exec(url.pathname);

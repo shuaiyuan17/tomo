@@ -87,7 +87,10 @@ export async function gatherStatus(): Promise<StatusReport> {
     .sort((a, b) => a.nextRunAt - b.nextRunAt)
     .map((j) => ({ name: j.name, nextRunAt: j.nextRunAt }));
 
-  const autostartDrift = checkAutostartDrift();
+  // Status is what gets run when something is broken; a failed comparison
+  // must not take the rest of the report down with it.
+  let autostartDrift: AutostartDrift | null = null;
+  try { autostartDrift = checkAutostartDrift(); } catch { /* reported nowhere else either */ }
   return {
     version: pkg.version,
     daemon: { ...daemon, autostart: isAutostartEnabled() },

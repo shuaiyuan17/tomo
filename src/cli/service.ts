@@ -39,7 +39,13 @@ export async function enableAutostart(): Promise<void> {
   await stopRecordedDaemon(PID_FILE);
 
   const plist = buildPlist();
+  // launchd opens the log files before the daemon runs; their directory must exist.
+  mkdirSync(join(homedir(), ".tomo", "logs"), { recursive: true });
   mkdirSync(dirname(LAUNCH_AGENT_PLIST_PATH), { recursive: true });
+  // A reinstall replaces a working agent: keep it, so a failed bootstrap
+  // puts it back instead of leaving the owner with no autostart at all.
+  let previous: string | null = null;
+  try { previous = readFileSync(LAUNCH_AGENT_PLIST_PATH, "utf-8"); } catch { /* first install */ }
   writeFileSync(LAUNCH_AGENT_PLIST_PATH, plist);
 
   const domain = guiDomain();
@@ -49,6 +55,14 @@ export async function enableAutostart(): Promise<void> {
   try {
     await runLaunchctl(["bootstrap", domain, LAUNCH_AGENT_PLIST_PATH]);
   } catch (err) {
+    if (previous !== null) {
+      // Put the agent that was working back, loaded, rather than none.
+      try {
+        writeFileSync(LAUNCH_AGENT_PLIST_PATH, previous);
+        await runLaunchctl(["bootstrap", domain, LAUNCH_AGENT_PLIST_PATH], { ignoreFailure: true });
+      } catch { /* the original error is the one worth reporting */ }
+      throw err;
+    }
     // Roll back the plist so isAutostartEnabled() doesn't report a half-installed state.
     try { unlinkSync(LAUNCH_AGENT_PLIST_PATH); } catch { /* ignore */ }
     throw err;
@@ -185,7 +199,6 @@ export function buildPlist(inputs: PlistInputs = {}): string {
   const cliPath = escapeXml(inputs.cliPath ?? resolveCliPath());
   const home = escapeXml(homeDir);
   const logDir = join(homeDir, ".tomo", "logs");
-  if (inputs.home === undefined) mkdirSync(logDir, { recursive: true });
   const tomoLogPath = escapeXml(join(logDir, "tomo.log"));
   const stdoutPath = escapeXml(join(logDir, "launchd.out.log"));
   const stderrPath = escapeXml(join(logDir, "launchd.err.log"));
@@ -332,7 +345,10 @@ export function parsePlist(xml: string): Record<string, PlistValue> {
     .replace(/<\?[\s\S]*?\?>/g, "")
     .replace(/<!DOCTYPE[\s\S]*?>/g, "")
     .match(/<[^>]+>|[^<]+/g)
-    ?.filter((t) => t.trim() !== "") ?? [];
+    ?.filter((t) => t.trim() !== "")
+    // `<true />` and `<true/>` are the same element; tools that rewrite
+    // plists are free to emit either.
+    .map((t) => (t.startsWith("<") ? t.replace(/\s+(\/?)>$/, "$1>") : t)) ?? [];
   let i = 0;
   const next = (): string => {
     const t = tokens[i++];
@@ -452,8 +468,15 @@ export function checkAutostartDrift(
   let installed: string;
   try {
     installed = (opts.readInstalled ?? ((p: string) => readFileSync(p, "utf-8")))(plistPath);
-  } catch {
-    return null;
+  } catch (err) {
+    // Gone between the existence check and the read: nothing installed.
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+    // Anything else is not "up to date": it could not be compared at all.
+    return {
+      plistPath,
+      differences: [`installed plist could not be read (${(err as Error).message})`],
+      reinstallCommand: AUTOSTART_REINSTALL_COMMAND,
+    };
   }
   const differences = plistDrift(installed, (opts.render ?? (() => buildPlist()))(), sameFile);
   return differences.length === 0 ? null : { plistPath, differences, reinstallCommand: AUTOSTART_REINSTALL_COMMAND };
@@ -466,6 +489,8 @@ function sameFile(a: string, b: string): boolean {
 
 function unescapeXml(value: string): string {
   return value
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#([0-9]+);/g, (_, dec: string) => String.fromCodePoint(parseInt(dec, 10)))
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, "\"")

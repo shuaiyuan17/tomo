@@ -154,6 +154,13 @@ describe("plistDrift", () => {
     expect(plistDrift("not a plist", rendered)).toEqual([expect.stringContaining("unreadable")]);
   });
 
+  it("accepts equivalent XML spellings without reporting drift", () => {
+    const respelled = rendered
+      .replace(/<true\/>/g, "<true />")
+      .replace("/Volumes/disk/tomo/dist/cli.js", "/Volumes/disk/tomo&#47;dist/cli.js");
+    expect(plistDrift(respelled, rendered)).toEqual([]);
+  });
+
   it("reads back what buildPlist writes, escapes included", () => {
     const odd = buildPlist({ ...inputs, home: "/Users/a&b" });
     expect(parsePlist(odd).WorkingDirectory).toBe("/Users/a&b");
@@ -169,11 +176,20 @@ describe("checkAutostartDrift", () => {
     expect(drift?.differences).toContain(`ExitTimeOut: missing, expected ${LAUNCH_AGENT_EXIT_TIMEOUT_SEC}`);
   });
 
+  it("reports a plist it cannot read instead of calling it up to date", () => {
+    const drift = checkAutostartDrift({
+      plistPath: "/p.plist",
+      readInstalled: () => { throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" }); },
+      render: () => rendered,
+    });
+    expect(drift?.differences).toEqual([expect.stringContaining("could not be read")]);
+  });
+
   it("returns null when they agree or nothing is installed", () => {
     expect(checkAutostartDrift({ plistPath: "/p.plist", readInstalled: () => rendered, render: () => rendered })).toBeNull();
     expect(checkAutostartDrift({
       plistPath: "/p.plist",
-      readInstalled: () => { throw new Error("ENOENT"); },
+      readInstalled: () => { throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); },
       render: () => rendered,
     })).toBeNull();
   });

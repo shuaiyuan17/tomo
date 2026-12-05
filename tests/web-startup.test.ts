@@ -32,6 +32,7 @@ vi.mock("../src/agent.js", () => ({ Agent: class {
   webSubsessions() { return undefined; }
   onSubsessionsChanged() { return () => {}; }
   setQuotaRefresh() {}
+  setLoadGate() {}
   addChannel(channel: Channel) { fixture.registered.push(channel); channel.onMessage(async () => true); }
   async start() { for (const channel of fixture.registered) await channel.start(); }
 } }));
@@ -45,7 +46,7 @@ vi.mock("../src/web/supervisor.js", async (original) => {
     }
   } };
 });
-vi.mock("../src/cron/scheduler.js", () => ({ CronScheduler: class { start() {} } }));
+vi.mock("../src/cron/scheduler.js", () => ({ CronScheduler: class { start() {} setLoadGate() {} } }));
 vi.mock("../src/cron/store.js", async (original) => ({ ...await original<typeof import("../src/cron/store.js")>(), CronStore: class {} }));
 vi.mock("../src/mcp/pet-scheduler.js", () => ({ PetScheduler: class { start() {} } }));
 vi.mock("../src/continuity.js", () => ({ ContinuityRunner: class {} }));

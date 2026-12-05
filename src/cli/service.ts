@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { existsSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { defaultRuntimePaths } from "../runtime-paths.js";
@@ -46,7 +46,7 @@ export async function enableAutostart(): Promise<void> {
   // puts it back instead of leaving the owner with no autostart at all.
   let previous: string | null = null;
   try { previous = readFileSync(LAUNCH_AGENT_PLIST_PATH, "utf-8"); } catch { /* first install */ }
-  writeFileSync(LAUNCH_AGENT_PLIST_PATH, plist);
+  writePlistAtomically(LAUNCH_AGENT_PLIST_PATH, plist);
 
   const domain = guiDomain();
 
@@ -58,13 +58,26 @@ export async function enableAutostart(): Promise<void> {
     if (previous !== null) {
       // Put the agent that was working back, loaded, rather than none.
       try {
-        writeFileSync(LAUNCH_AGENT_PLIST_PATH, previous);
+        writePlistAtomically(LAUNCH_AGENT_PLIST_PATH, previous);
         await runLaunchctl(["bootstrap", domain, LAUNCH_AGENT_PLIST_PATH], { ignoreFailure: true });
       } catch { /* the original error is the one worth reporting */ }
       throw err;
     }
     // Roll back the plist so isAutostartEnabled() doesn't report a half-installed state.
     try { unlinkSync(LAUNCH_AGENT_PLIST_PATH); } catch { /* ignore */ }
+    throw err;
+  }
+}
+
+/** Write-then-rename, so a failed write (a full disk) never leaves a
+ *  truncated plist where a working one was. */
+function writePlistAtomically(path: string, content: string): void {
+  const tmp = `${path}.tmp-${process.pid}`;
+  try {
+    writeFileSync(tmp, content);
+    renameSync(tmp, path);
+  } catch (err) {
+    try { unlinkSync(tmp); } catch { /* never created */ }
     throw err;
   }
 }
@@ -398,6 +411,9 @@ export function parsePlist(xml: string): Record<string, PlistValue> {
   };
   if (!next().startsWith("<plist")) throw new Error("not a plist");
   const root = value();
+  // A file cut off after the root dict parses fine but launchd rejects it.
+  if (next() !== "</plist>") throw new Error("expected </plist>");
+  if (i !== tokens.length) throw new Error("content after </plist>");
   if (typeof root !== "object" || root === null || Array.isArray(root)) throw new Error("plist root is not a dict");
   return root;
 }

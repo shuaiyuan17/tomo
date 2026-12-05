@@ -152,6 +152,8 @@ describe("plistDrift", () => {
 
   it("reports an unreadable plist instead of throwing", () => {
     expect(plistDrift("not a plist", rendered)).toEqual([expect.stringContaining("unreadable")]);
+    // Cut off right after the root dict: parses, but launchd would reject it.
+    expect(plistDrift(rendered.replace(/<\/plist>\s*$/, ""), rendered)).toEqual([expect.stringContaining("unreadable")]);
   });
 
   it("accepts equivalent XML spellings without reporting drift", () => {

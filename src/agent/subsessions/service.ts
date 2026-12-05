@@ -1954,6 +1954,8 @@ export class SubsessionService {
       if (!this.open || this.deps.isStopping()) return;
       this.safely(() => this.checkExternalWaits("while Tomo was running"), "check-back recheck");
       this.safely(() => this.schedule(), "schedule after the check-back recheck");
+      // A usage pause whose timer was never set (the table could not be read at start) gets it here.
+      this.safely(() => { for (const task of this.store.list()) if (!this.quotaResumeTimers.has(task.id)) this.armQuotaResume(task); }, "arm usage-reset resumes");
       // A task the idle timer found busy, and still idle since, is looked at here too.
       this.safely(() => this.checkIdleTasks(), "idle reminder check");
     }, EXTERNAL_WAIT_CHECK_MS);

@@ -3755,6 +3755,40 @@ describe("SubsessionService: a usage pause goes on by itself at its window's res
     }
   });
 
+  it("a pause whose timer could not be set at start (table unreadable) is picked up by the periodic check", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    try {
+      const h = harness({}, working());
+      const clock = clocked(h);
+      const resetsAt = clock.now() + 3_600_000;
+      h.quota = { window: "five_hour", percent: 90, resetsAt };
+      h.service.start();
+      const t = spawn(h);
+      await flush();
+      expect(h.store.get(t.id)?.pausedBy).toMatchObject({ kind: "quota", resetsAt });
+      h.service.stop();
+
+      const h2 = harness({}, working((turn, hh) => hh.service.finish(turn.key, "ok")));
+      const clock2 = clocked(h2, clock.now());
+      h2.quota = 5;
+      h2.service.recoverAtStartup();
+      // Every table scan in start() fails; recovery itself was done before.
+      const realList = h2.store.list.bind(h2.store);
+      let fail = true;
+      h2.store.list = (() => { if (fail) throw new Error("disk busy"); return realList(); }) as typeof realList;
+      h2.service.start();
+      fail = false;
+      await flush();
+      clock2.set(resetsAt + 60_000);
+      vi.advanceTimersByTime(EXTERNAL_WAIT_CHECK_MS + 3_660_000);
+      await flush();
+      expect(h2.store.get(t.id)?.status).toBe("finished");
+      h2.service.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("a full input queue does not keep the pause: the task goes on with what it holds", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {

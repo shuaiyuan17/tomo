@@ -66,12 +66,18 @@ export const DEFAULT_MANAGED_BASE_URL = "https://api.anthropic.com";
  * ANTHROPIC_BASE_URL in the daemon's environment (a proxy for the local
  * sessions, say) change nothing here.
  */
-export function createSdkManagedApi(opts: { apiKey: string; baseURL?: string }): ManagedApi {
+export function createSdkManagedApi(opts: { apiKey: string; baseURL?: string; fetch?: typeof fetch }): ManagedApi {
   const client = new Anthropic({
     apiKey: opts.apiKey,
     authToken: null,
     baseURL: opts.baseURL ?? DEFAULT_MANAGED_BASE_URL,
     maxRetries: 2,
+    // A session's create call carries a repository's GitHub token: the SDK
+    // must never write a request out, whatever ANTHROPIC_LOG says, nor put
+    // one in a trace span.
+    logLevel: "off",
+    openTelemetry: false,
+    ...(opts.fetch ? { fetch: opts.fetch } : {}),
   });
   const beta = client.beta;
   return {

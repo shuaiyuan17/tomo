@@ -20,12 +20,13 @@ vi.mock("../src/config.js", () => ({
     tomoHome: fixture.root, dbPath: `${fixture.root}/scheduler-db/data/tomo.db`, workspaceDir: `${fixture.root}/workspace`, sessionsDir: `${fixture.root}/sessions`,
     sdkSessionsDir: `${fixture.root}/sdk`, logsDir: `${fixture.root}/logs`, telegramToken: "synthetic-token",
     metrics: { enabled: false }, continuity: false,
+    logs: { maxSizeMB: 50, keep: 5 }, diskGuard: { enabled: false, lowFreeGB: 8, criticalFreeGB: 3, checkMinutes: 5, path: null },
   },
   assertConfigValid: () => {}, assertAuthConfigured: () => {}, assertChannelsConfigured: assertChannels,
   ignoredEnvOverrideNames: [], ignoredEnvOverridesNotice: () => "",
   retiredConfigKeys: [], retiredConfigNotice: () => undefined,
 }));
-vi.mock("../src/logger.js", () => ({ log: { info: (message: string) => fixture.messages.push(message), warn: () => {}, error: () => {} } }));
+vi.mock("../src/logger.js", () => ({ log: { info: (message: string) => fixture.messages.push(message), warn: () => {}, error: () => {}, debug: () => {} }, configureLogRotation: () => {} }));
 vi.mock("../src/process-handlers.js", () => ({ installBootstrapErrorHandlers: () => {}, installProcessErrorHandlers: () => {}, raiseFatal: (err: unknown) => { throw err; } }));
 vi.mock("../src/agent.js", () => ({ Agent: class {
   prepareOwner() {}

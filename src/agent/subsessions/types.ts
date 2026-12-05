@@ -180,6 +180,21 @@ export interface SubsessionUpdate {
   kind?: "plan" | "release";
 }
 
+/**
+ * One `/compact` of the task's conversation. `by`: "main", the owning
+ * session's task_compact; "limit", over `subsessions.maxContextTokens`.
+ * `before` / `after`: context readings in tokens, when known (`after` is
+ * unset when no fresh reading came back from the compact itself).
+ */
+export interface SubsessionCompaction {
+  at: number;
+  by: "main" | "limit";
+  ok: boolean;
+  before?: number;
+  after?: number;
+  reason?: string;
+}
+
 /** A step still ahead in a task's plan (task_plan). Done steps leave the plan for the history. */
 export interface SubsessionPlanStep {
   text: string;
@@ -301,6 +316,18 @@ export interface SubsessionRecord {
   compactPending: boolean;
   /** The next turn carries the task-record reminder and does not count. */
   postCompactReminder: boolean;
+  /**
+   * When its last turn (not a `/compact`) ended: the idle reminder counts
+   * from here (`subsessions.idleCompact`). Unset: no turn ended since this
+   * was kept.
+   */
+  lastTurnAt?: number;
+  /** That turn's context reading, in tokens; unset when it was an estimate or not known. */
+  lastContextTokens?: number;
+  /** The `lastTurnAt` the owning session was told it is idle for: one reminder per idle stretch. */
+  idleNotifiedFor?: number;
+  /** Its `/compact` runs, oldest first (at most COMPACTIONS_KEEP). */
+  compactions?: SubsessionCompaction[];
   /**
    * Prompts owed to the task (a cron check-back, a relay, a message), in the
    * order they arrived. APPEND-ONLY: a turn only reads them and remembers, in
@@ -453,6 +480,36 @@ export interface ManagedRemoteState {
   toolInflight?: string;
   /** The remote session was deleted (the task ended). */
   deleted?: boolean;
+  /** The GitHub repository the session mounts (its token stays in the keychain, under `credential`). */
+  repo?: ManagedRepoState;
+}
+
+/** A cloud task's repository (src/agent/managed/repos.ts). Never a token: only where they are kept. */
+export interface ManagedRepoState {
+  /** owner/name, as GitHub spells it. */
+  name: string;
+  /** read: clone only. write: Tomo commits to the task's own branch (push_branch) and opens its pull request (open_pr). */
+  access: "read" | "write";
+  /** The branch the task started from. */
+  checkout: string;
+  /** The commit the sandbox is checked out at, and the task's branch starts from. */
+  baseSha: string;
+  /** The repository's default branch when the task was spawned. */
+  defaultBranch: string;
+  /** The keychain item holding its read-only token (the sandbox's git proxy clones with it). */
+  readCredential: string;
+  /** write: the keychain item holding its read-and-write token (used on this machine only). */
+  writeCredential?: string;
+  /** write: the task's own branch, tomo/<id>-<slug>: the only one Tomo writes. */
+  pushBranch?: string;
+  /** write: the commit Tomo last moved the branch to. */
+  pushedSha?: string;
+  /** write: the commits Tomo made for the branch (newest last, at most 50): the branch found at any of them is the task's, even if the update landed late (a timeout, a restart). */
+  pushingShas?: string[];
+  /** write: how many commits push_branch made. */
+  pushes?: number;
+  /** Pull requests open_pr opened (or found open) for the task. */
+  pullRequests?: Array<{ number: number; url: string; head: string; base: string }>;
 }
 
 export interface SubsessionTable {
@@ -482,6 +539,7 @@ export const REPLY_MAP_KEEP = 200;
 export const OWNER_MESSAGE_IDS_KEEP = 50;
 export const CONVERSATION_KEEP = 40;
 export const DONE_STEPS_KEEP = 20;
+export const COMPACTIONS_KEEP = 10;
 export const UPDATES_KEEP = 40;
 /** A progress or update line is one line of at most this many characters (an update's lines are joined first). */
 export const PROGRESS_TEXT_MAX = 300;

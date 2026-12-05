@@ -5,6 +5,7 @@ import { NOTIFY_WAKE_WINDOW_MS, type SubsessionService } from "../agent/subsessi
 import type { OwnerTurnMessage } from "../agent/audience.js";
 import { MEDIA_RE } from "../agent/text-utils.js";
 import { CHECKPOINT_MAX, currentStep, DONE_STEPS_KEEP, joinedLine, needsOwner, oneLine, OPEN_STATUSES, OWNER_ACTION_MAX, PLAN_MAX_STEPS, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, reportNumber, STEP_RESULT_MAX, type SubsessionRecord } from "../agent/subsessions/types.js";
+import type { RepoSpawn } from "../agent/managed/repos.js";
 
 /** The owner's own message asks for a cloud task (the words a request for one uses). */
 export const ASKS_FOR_CLOUD = /cloud|managed|云/i;
@@ -12,7 +13,7 @@ export const ASKS_FOR_CLOUD = /cloud|managed|云/i;
 /** The task_* tools a sub-session reports through (its own session only). */
 export const SUBSESSION_SELF_TOOL_NAMES = ["task_reply", "task_ask", "task_plan", "task_update", "task_checkpoint", "task_finish", "task_reopen", "task_status"] as const;
 /** The owning session's tools (the owner's DM only, for now). */
-export const SUBSESSION_OWNER_TOOL_NAMES = ["task_spawn", "task_status", "task_cancel", "task_message", "task_done"] as const;
+export const SUBSESSION_OWNER_TOOL_NAMES = ["task_spawn", "task_status", "task_cancel", "task_message", "task_done", "task_compact"] as const;
 /** Every task tool name, once: for the SDK's allowedTools. */
 export const SUBSESSION_TASK_TOOL_NAMES = [...new Set([...SUBSESSION_SELF_TOOL_NAMES, ...SUBSESSION_OWNER_TOOL_NAMES])];
 
@@ -87,6 +88,16 @@ export function formatTaskDetail(r: SubsessionRecord, now = Date.now(), backgrou
     if (r.quote?.length) lines.push("The owner's own words when it started:", ...r.quote.map((q) => `> ${q.replace(/\n/g, "\n> ")}`));
   }
   if (r.checkpoint) lines.push("Checkpoint:", r.checkpoint);
+  const compactions = (r.compactions ?? []).slice(-3);
+  if (compactions.length > 0) {
+    lines.push("Compactions (newest last):");
+    const k = (n: number | undefined) => (n === undefined ? "?" : `${Math.round(n / 1000)}k`);
+    for (const c of compactions) {
+      const who = c.by === "main" ? `asked by the main session${c.reason ? ` (${c.reason})` : ""}` : "over subsessions.maxContextTokens";
+      const size = c.ok ? `context ${k(c.before)} → ${c.after === undefined ? "not known until its next turn" : k(c.after)} tokens` : "failed";
+      lines.push(`- ${new Date(c.at).toISOString()}: ${who}; ${size}`);
+    }
+  }
   for (const e of r.earlierReports ?? []) lines.push(`Earlier report #${e.seq} (replaced by a later one before it was read):`, e.text);
   if (r.report) lines.push(r.reportSeq ? `Report #${r.reportSeq}:` : "Report:", r.report);
   if (r.askViaMain) lines.push(r.askViaMain.direct ? "Question waiting for the owner's answer (sent to them directly):" : "Question waiting for the owner's answer (pass it on with task_message):", r.askViaMain.text);
@@ -270,6 +281,8 @@ export function buildTaskOwnerTools(deps: {
    * the keychain), or undefined when it can. Absent: they are off.
    */
   managedReady?: () => Promise<string | undefined>;
+  /** Cloud tasks: whether one may work on this repository (on the list, its token stored), and what it keeps of it. Absent: none may. */
+  managedRepo?: (repo: string, branch?: string) => Promise<{ ok: true; repo: RepoSpawn } | { ok: false; error: string }>;
 }) {
   const context = (name: string): { ok: true; s: SubsessionService; scope: string } | { ok: false; error: ReturnType<typeof fail> } => {
     const s = deps.service();
@@ -302,12 +315,16 @@ export function buildTaskOwnerTools(deps: {
         effort: z.enum(EFFORT_LEVELS).optional(),
         backend: z.enum(["local", "managed"]).optional().describe("local (default): on this machine. managed: in Anthropic's cloud, only when the owner asks for it."),
         budget_usd: z.number().positive().optional().describe("managed only: the spend cap in US dollars; at most the configured default, which is used when omitted."),
+        repo: z.string().min(3).max(150).optional().describe("managed only: a GitHub repository (owner/name) from the owner's list, cloned into the sandbox (read-only). The list says whether the task may also have Tomo commit to its own branch and open a pull request."),
+        branch: z.string().min(1).max(200).optional().describe("managed only, with repo: the branch to check out. Default: the repository's default branch."),
       },
-      async ({ title, brief, quote, model, effort, backend, budget_usd }) => {
+      async ({ title, brief, quote, model, effort, backend, budget_usd, repo, branch }) => {
         const c = context("task_spawn");
         if (!c.ok) return c.error;
         const managed = backend === "managed";
         if (budget_usd !== undefined && !managed) return fail("task_spawn", "budget_usd is only for backend \"managed\".");
+        if ((repo !== undefined || branch !== undefined) && !managed) return fail("task_spawn", "repo and branch are only for backend \"managed\" (a local task works in the owner's own checkouts).");
+        if (branch !== undefined && repo === undefined) return fail("task_spawn", "branch needs repo.");
         if (managed) {
           // The owner's own call: a cloud task spends real money and sends the brief off this machine.
           if (!(deps.ownerMessages?.() ?? []).some((m) => ASKS_FOR_CLOUD.test(m.text))) {
@@ -316,13 +333,21 @@ export function buildTaskOwnerTools(deps: {
           const notReady = deps.managedReady ? await deps.managedReady() : "cloud tasks are not set up";
           if (notReady) return fail("task_spawn", `${notReady}.`);
         }
+        let repoSpawn: RepoSpawn | undefined;
+        if (managed && repo !== undefined) {
+          const checked = deps.managedRepo ? await deps.managedRepo(repo, branch) : { ok: false as const, error: "repositories are not set up for cloud tasks" };
+          if (!checked.ok) return fail("task_spawn", `${checked.error}.`);
+          repoSpawn = checked.repo;
+        }
         const result = c.s.spawn(c.scope, {
           title: title.trim(), brief, ...(quote ? { quote } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}),
           ...(managed ? { backend: "managed" as const, ...(budget_usd !== undefined ? { budgetCents: Math.round(budget_usd * 100) } : {}) } : {}),
+          ...(repoSpawn ? { repo: repoSpawn } : {}),
         });
         if (!result.ok) return fail("task_spawn", result.error);
+        const mounted = result.record.remote?.repo;
         const cloud = result.record.backend === "managed"
-          ? ` It runs in the cloud with a spend cap of $${((result.record.remote?.budgetCents ?? 0) / 100).toFixed(2)}; its remote session is deleted when it ends.`
+          ? ` It runs in the cloud with a spend cap of $${((result.record.remote?.budgetCents ?? 0) / 100).toFixed(2)}; its remote session is deleted when it ends.${mounted ? ` ${mounted.name} is mounted at ${mounted.checkout}${mounted.access === "write" ? `; Tomo commits its changes to ${mounted.pushBranch} (push_branch) and opens its pull request (open_pr), never merged by it` : ", read-only"}.` : ""}`
           : "";
         return ok(`Started ${result.record.id} (${result.record.status}). Its messages show as [${result.record.id} · ${result.record.title}].${cloud}`);
       },
@@ -397,6 +422,22 @@ export function buildTaskOwnerTools(deps: {
         return ok(`Passed to ${record.id}${withOwner}.${interrupt ? " It had no turn running to interrupt; it reads the message with its next turn." : ""}`);
       },
       { searchHint: "sub-session message relay answer task" },
+    ),
+    tool(
+      "task_compact",
+      "Compact an idle sub-session's conversation now (/compact), while its prompt cache is still warm, so its later turns read a smaller context. Usually after a note that it is idle. It only compacts: the task is not woken and gets no message. Refused for a task that is running or about to run, an ended one, or a cloud one. task_status shows the result (the context before and after).",
+      { id: z.string().min(1), reason: z.string().max(300).optional().describe("Why, in a few words (kept on its record).") },
+      async ({ id, reason }) => {
+        const c = context("task_compact");
+        if (!c.ok) return c.error;
+        const record = own(c.s, c.scope, id);
+        if (!record) return fail("task_compact", `no task ${id} in this conversation.`);
+        const result = c.s.compactNow(c.scope, record.id, reason);
+        if (!result.ok) return fail("task_compact", result.error);
+        const size = result.before !== undefined ? ` (about ${Math.round(result.before / 1000)}k tokens of context)` : "";
+        return ok(`Compacting ${record.id}${size}. It is not woken; task_status ${record.id} shows the result once it is done.`);
+      },
+      { searchHint: "sub-session compact context idle cache shrink task" },
     ),
     tool(
       "task_done",

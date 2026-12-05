@@ -18,13 +18,6 @@ export function secretRefFor(name: string): string {
   return `${REF_PREFIX}${name}`;
 }
 
-/** The name a ref points at, or null when it is not a well-formed ref. */
-export function parseSecretRef(ref: string): string | null {
-  if (!ref.startsWith(REF_PREFIX)) return null;
-  const name = ref.slice(REF_PREFIX.length);
-  return isCredentialName(name) ? name : null;
-}
-
 /**
  * The shell expression that yields a stored value, for use INSIDE a command
  * substitution in Bash: the value then reaches the command's argv or stdin but

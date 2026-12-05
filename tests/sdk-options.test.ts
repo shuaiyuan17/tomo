@@ -146,6 +146,16 @@ describe("buildSdkEnv: gateway and API-key routing", () => {
     expect({ ANTHROPIC_BASE_URL: env.ANTHROPIC_BASE_URL, ANTHROPIC_API_KEY: env.ANTHROPIC_API_KEY }).toEqual(expected);
   });
 
+  it("never passes the daemon's own log file to a session (its shell would log into production)", () => {
+    resetConfig();
+    vi.stubEnv("TOMO_LOG_FILE", "/tmp/prod-tomo.log");
+    // Both paths: the plain pass-through and the per-session env.
+    expect(buildSdkEnv({ disableAutoCompact: false, model: mockConfig.model })).not.toHaveProperty("TOMO_LOG_FILE");
+    expect(buildSdkEnv({ disableAutoCompact: true, model: mockConfig.model, sessionKey: "task:s1" })).not.toHaveProperty("TOMO_LOG_FILE");
+    // The daemon keeps it.
+    expect(process.env.TOMO_LOG_FILE).toBe("/tmp/prod-tomo.log");
+  });
+
   it("sets DISABLE_AUTO_COMPACT only for a session whose compaction Tomo runs (LCM)", () => {
     resetConfig();
     expect(buildSdkEnv({ disableAutoCompact: true, model: mockConfig.model, sessionKey: "dm:shuai" }).DISABLE_AUTO_COMPACT).toBe("1");

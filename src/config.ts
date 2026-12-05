@@ -2,6 +2,7 @@ import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve as resolvePath } from "node:path";
 import { homedir } from "node:os";
 import { z } from "zod";
+import { repoCredentialName, repoKey, type ManagedRepoEntry } from "./agent/managed/repo-names.js";
 import { DEFAULT_TODOS, type TodoConfig } from "./todos/limits.js";
 export { DEFAULT_TODOS, type TodoConfig };
 import { type ExternalMcpServerConfig, parseExternalMcpServers } from "./mcp/external-config.js";
@@ -99,6 +100,34 @@ export interface BackupConfig {
    *  instead (src/cli/backup.ts). */
   error: string | null;
 }
+
+/** The daemon log (`logs/tomo.log`) rotation, src/log-rotation.ts. */
+export interface LogsConfig {
+  /** Rotate the live file once it reaches this many megabytes (MiB). Default 50. */
+  maxSizeMB: number;
+  /** Rotated files kept: `tomo.log.1` plain, the older ones gzipped. Default 5. */
+  keep: number;
+}
+
+export const DEFAULT_LOGS: LogsConfig = { maxSizeMB: 50, keep: 5 };
+
+/** Free-space guard for the disk holding `~/.tomo`, src/disk-guard.ts. */
+export interface DiskGuardConfig {
+  enabled: boolean;
+  /** Below this many GB free: warn in the log and `tomo status`, and defer
+   *  heavy optional work (the archive image strip, `tomo backup create` onto
+   *  the same disk). Default 8. */
+  lowFreeGB: number;
+  /** Below this many GB free: also tell the owner, once until the disk is
+   *  back above `lowFreeGB`. Default 3. Never above `lowFreeGB`. */
+  criticalFreeGB: number;
+  /** Minutes between checks. Default 5. */
+  checkMinutes: number;
+  /** The path whose volume is watched. Null: the Tomo home directory. */
+  path: string | null;
+}
+
+export const DEFAULT_DISK_GUARD: DiskGuardConfig = { enabled: true, lowFreeGB: 8, criticalFreeGB: 3, checkMinutes: 5, path: null };
 
 export interface MetricsConfig {
   /** Serve Prometheus metrics + write the activity log. Default false. */
@@ -367,6 +396,10 @@ export interface TomoConfig {
   credentialBroker: { enabled: boolean };
   lcm: LcmConfig;
   metrics: MetricsConfig;
+  /** Daemon log rotation. File key `logs: { maxSizeMB?, keep? }`. */
+  logs: LogsConfig;
+  /** Free-space guard. File key `diskGuard: { enabled?, lowFreeGB?, criticalFreeGB?, checkMinutes?, path? }`. */
+  diskGuard: DiskGuardConfig;
   backup: BackupConfig;
   todos: TodoConfig;
   /** Memory. `storeGuard`: what happens to a direct file write to
@@ -400,6 +433,12 @@ export interface ManagedAgentsConfig {
   perTaskBudgetUsd: number;
   /** API base URL. */
   baseUrl: string;
+  /**
+   * The GitHub repositories a cloud task may work on (task_spawn `repo`),
+   * keyed by lower-case owner/name. Each has its own fine-grained token in
+   * the keychain. Empty: no repositories.
+   */
+  repos: Record<string, ManagedRepoEntry>;
 }
 
 export const DEFAULT_MANAGED_AGENTS: ManagedAgentsConfig = {
@@ -408,6 +447,7 @@ export const DEFAULT_MANAGED_AGENTS: ManagedAgentsConfig = {
   defaultModel: "claude-opus-5-5",
   perTaskBudgetUsd: 5,
   baseUrl: "https://api.anthropic.com",
+  repos: {},
 };
 
 export interface SubsessionConfig {
@@ -447,7 +487,24 @@ export interface SubsessionConfig {
    * week alone. Default 85.
    */
   quotaPauseAtPct: number;
+  /**
+   * The idle reminder: a local task whose last turn ended `idleMinutes` ago
+   * with at least `minTokens` of context, while its prompt cache (1 hour)
+   * is still warm, is brought to the owning session once, which decides
+   * whether to compact it (task_compact). Default on, 55 minutes, 150000.
+   */
+  idleCompact: IdleCompactConfig;
 }
+
+export interface IdleCompactConfig {
+  enabled: boolean;
+  /** Minutes after a task's last turn; more than 0 and less than 60 (the prompt cache's lifetime). */
+  idleMinutes: number;
+  /** The last known context reading (never an estimate) must be at least this. */
+  minTokens: number;
+}
+
+export const DEFAULT_IDLE_COMPACT: IdleCompactConfig = { enabled: true, idleMinutes: 55, minTokens: 150_000 };
 
 export const DEFAULT_SUBSESSIONS: SubsessionConfig = {
   enabled: true,
@@ -459,6 +516,7 @@ export const DEFAULT_SUBSESSIONS: SubsessionConfig = {
   ownerMessages: "via-main",
   maxActiveHours: 24,
   quotaPauseAtPct: 85,
+  idleCompact: DEFAULT_IDLE_COMPACT,
 };
 
 // ---------------------------------------------------------------------------
@@ -762,7 +820,38 @@ function parseManagedAgentsConfig(raw: unknown): ManagedAgentsConfig {
     defaultModel: validated("managedAgents.defaultModel", z.string().trim().regex(/^claude-[a-z0-9.-]+$/, "expected a full claude-… model id"), entry.defaultModel, d.defaultModel),
     perTaskBudgetUsd: validated("managedAgents.perTaskBudgetUsd", z.number().finite().gt(0).max(1000), entry.perTaskBudgetUsd, d.perTaskBudgetUsd),
     baseUrl: validated("managedAgents.baseUrl", z.string().url().startsWith("https://"), entry.baseUrl, d.baseUrl),
+    repos: parseManagedRepos(entry.repos),
   };
+}
+
+/** Repository by repository: a bad entry is left out alone (with an issue), never guessed. */
+function parseManagedRepos(raw: unknown): Record<string, ManagedRepoEntry> {
+  const entries = validated("managedAgents.repos", z.record(z.string(), z.unknown()), raw, {});
+  const out: Record<string, ManagedRepoEntry> = {};
+  const credentialName = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/, "expected a credential name");
+  const schema = z.strictObject({
+    access: z.enum(["read", "write"]).optional(),
+    readCredential: credentialName.optional(),
+    writeCredential: credentialName.optional(),
+  });
+  for (const [name, value] of Object.entries(entries)) {
+    const key = repoKey(name);
+    if (!key || key !== name.trim().toLowerCase()) {
+      issues.push(`managedAgents.repos: "${name}" is not owner/name (left out)`);
+      continue;
+    }
+    const parsed = validated(`managedAgents.repos["${key}"]`, schema, value, undefined);
+    if (!parsed) continue;
+    const entry: ManagedRepoEntry = { access: parsed.access ?? "read" };
+    if (parsed.readCredential) entry.readCredential = parsed.readCredential;
+    if (parsed.writeCredential) entry.writeCredential = parsed.writeCredential;
+    if (!repoCredentialName(key, entry, "read") || (entry.access === "write" && !repoCredentialName(key, entry, "write"))) {
+      issues.push(`managedAgents.repos["${key}"]: its default credential names are too long; set "readCredential" / "writeCredential" (left out)`);
+      continue;
+    }
+    out[key] = entry;
+  }
+  return out;
 }
 
 /** Field by field: one bad value falls back alone. */
@@ -780,6 +869,18 @@ function parseSubsessionConfig(raw: unknown): SubsessionConfig {
     ownerMessages: validated("subsessions.ownerMessages", z.enum(["via-main", "direct"]), entry.ownerMessages, DEFAULT_SUBSESSIONS.ownerMessages),
     maxActiveHours: validated("subsessions.maxActiveHours", z.number().finite().min(0), entry.maxActiveHours, DEFAULT_SUBSESSIONS.maxActiveHours),
     quotaPauseAtPct: validated("subsessions.quotaPauseAtPct", z.number().finite().gt(0).max(100), entry.quotaPauseAtPct, DEFAULT_SUBSESSIONS.quotaPauseAtPct),
+    idleCompact: parseIdleCompact(entry.idleCompact),
+  };
+}
+
+/** Field by field: one bad value falls back alone. */
+function parseIdleCompact(raw: unknown): IdleCompactConfig {
+  const entry = validated("subsessions.idleCompact", z.looseObject({}), raw, {}) as Record<string, unknown>;
+  return {
+    enabled: validated("subsessions.idleCompact.enabled", boolLike, entry.enabled, DEFAULT_IDLE_COMPACT.enabled),
+    // Under 60: past the prompt cache's hour, a compact costs as much as the turn it would save.
+    idleMinutes: validated("subsessions.idleCompact.idleMinutes", z.number().finite().gt(0).lt(60), entry.idleMinutes, DEFAULT_IDLE_COMPACT.idleMinutes),
+    minTokens: validated("subsessions.idleCompact.minTokens", positiveInt, entry.minTokens, DEFAULT_IDLE_COMPACT.minTokens),
   };
 }
 
@@ -880,6 +981,37 @@ function configFileInaccessible(): string | null {
     }
     return `${CONFIG_PATH} cannot be read (${code ?? errorMessage(err)})`;
   }
+}
+
+/** Field by field: one bad value falls back alone. */
+function parseLogsConfig(raw: unknown): LogsConfig {
+  const entry = validated("logs", z.looseObject({}), raw, {}) as Record<string, unknown>;
+  return {
+    maxSizeMB: validated("logs.maxSizeMB", z.coerce.number().finite().min(1, "expected at least 1 (MB)").max(4096), entry.maxSizeMB, DEFAULT_LOGS.maxSizeMB),
+    keep: validated("logs.keep", z.coerce.number().int("expected a whole number").min(1).max(100), entry.keep, DEFAULT_LOGS.keep),
+  };
+}
+
+/** Field by field: one bad value falls back alone; a critical level above the low one falls back to the defaults for both. */
+function parseDiskGuardConfig(raw: unknown): DiskGuardConfig {
+  const entry = validated("diskGuard", z.looseObject({}), raw, {}) as Record<string, unknown>;
+  const d = DEFAULT_DISK_GUARD;
+  const gb = z.coerce.number().finite().min(0, "expected a non-negative number of GB");
+  let lowFreeGB = validated("diskGuard.lowFreeGB", gb, entry.lowFreeGB, d.lowFreeGB);
+  let criticalFreeGB = validated("diskGuard.criticalFreeGB", gb, entry.criticalFreeGB, d.criticalFreeGB);
+  if (criticalFreeGB > lowFreeGB) {
+    issues.push(`diskGuard: criticalFreeGB (${criticalFreeGB}) must not be above lowFreeGB (${lowFreeGB})`);
+    lowFreeGB = d.lowFreeGB;
+    criticalFreeGB = d.criticalFreeGB;
+  }
+  const pathRaw = validated("diskGuard.path", z.string().trim().min(1).nullable(), entry.path ?? null, d.path);
+  return {
+    enabled: validated("diskGuard.enabled", boolLike, entry.enabled, d.enabled),
+    lowFreeGB,
+    criticalFreeGB,
+    checkMinutes: validated("diskGuard.checkMinutes", z.coerce.number().finite().min(1, "expected at least 1 minute").max(1440), entry.checkMinutes, d.checkMinutes),
+    path: pathRaw === null ? null : pathRaw === "~" ? HOME : pathRaw.startsWith("~/") ? join(HOME, pathRaw.slice(2)) : pathRaw,
+  };
 }
 
 function parseBackupConfig(raw: unknown, fileProblems: readonly string[]): BackupConfig {
@@ -1382,6 +1514,8 @@ function buildConfig(): TomoConfig {
     credentialBroker: validated("credentialBroker", z.object({ enabled: z.boolean().default(false) }), file.credentialBroker, { enabled: false }),
     lcm: validated("lcm", lcmSchema, file.lcm, DEFAULT_LCM),
     metrics: parseMetricsConfig(file.metrics),
+    logs: parseLogsConfig(file.logs),
+    diskGuard: parseDiskGuardConfig(file.diskGuard),
     backup: parseBackupConfig(file.backup, fileProblems),
     todos: parseTodoConfig(file.todos),
     memory: parseMemoryConfig(file.memory),

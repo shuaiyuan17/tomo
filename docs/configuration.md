@@ -261,17 +261,19 @@ Set `"interruptedAgents": false` (or `{ "enabled": false }`) or `TOMO_INTERRUPTE
 
 ## Sub-sessions
 
-On by default (`"subsessions": { "enabled": false }` turns them off). The owner's own conversation gets `task_spawn`, `task_status`, `task_cancel`, `task_message` and `task_done`: Tomo can hand a long task (a PR to write and see through review, a long investigation) to a separate session that works in the background, survives restarts, and reports back. Each runs under the key `task:<id>` (`s1`, `s2`, …); What it has to say to you (answers, news, questions) goes to the main conversation first, which decides whether, when and how to tell you (see `ownerMessages`), and its report comes back to the main conversation too, which tells you the result and decides what to remember. Sub-sessions write memory only under `memory/projects/`, through the memory tools ([Memory writes](#memory-writes)); everything else goes in their report. With them on, the owner conversation's system prompt gets a short section on when to answer in the turn, when to use a subagent and when to start a sub-session.
+On by default (`"subsessions": { "enabled": false }` turns them off). The owner's own conversation gets `task_spawn`, `task_status`, `task_cancel`, `task_message`, `task_done` and `task_compact`: Tomo can hand a long task (a PR to write and see through review, a long investigation) to a separate session that works in the background, survives restarts, and reports back. Each runs under the key `task:<id>` (`s1`, `s2`, …); What it has to say to you (answers, news, questions) goes to the main conversation first, which decides whether, when and how to tell you (see `ownerMessages`), and its report comes back to the main conversation too, which tells you the result and decides what to remember. Sub-sessions write memory only under `memory/projects/`, through the memory tools ([Memory writes](#memory-writes)); everything else goes in their report. With them on, the owner conversation's system prompt gets a short section on when to answer in the turn, when to use a subagent and when to start a sub-session.
 
 ```json
 { "subsessions": { "enabled": true, "maxRunning": 2, "maxOpen": 5, "maxContextTokens": 500000, "defaultModel": null,
-  "mirror": "turn", "ownerMessages": "via-main", "maxActiveHours": 24, "quotaPauseAtPct": 85 } }
+  "mirror": "turn", "ownerMessages": "via-main", "maxActiveHours": 24, "quotaPauseAtPct": 85,
+  "idleCompact": { "enabled": true, "idleMinutes": 55, "minTokens": 150000 } } }
 ```
 
 - `maxRunning`: tasks working on their own at once; more wait queued. The owner's message to a task is never queued; a note from the main session to a task waiting on something external waits for a slot like any autonomous start.
 - `maxOpen`: tasks not yet finished, cancelled or failed; `task_spawn` refuses beyond it.
 - `maxTurns`: **deprecated, ignored.** A task's turns are not capped: one turn runs until the model ends it (or it goes silent past `liveSessionTimeoutMs`). What stops a task that keeps going is checked between its turns: `maxActiveHours` and `quotaPauseAtPct` before a turn it gives itself, and the pauses after turns with no progress or failing turns. An old config that still sets it starts as before, with a warning in the log.
 - `maxContextTokens`: between turns, a task over this is compacted with `/compact`.
+- `idleCompact`: a task's prompt cache lasts an hour; a large task woken after that pays to read its whole conversation again. So when a task on this machine (not a cloud task) has been idle `idleMinutes` (default 55, more than 0 and under 60) since its last turn, with nothing running or owed, and that turn's context reading (never an estimate) was at least `minTokens` (default 150000), the conversation that started it (the main conversation, or the group) gets one note: the task's status, its size, how long it has been idle, about how many minutes its cache has left, and its last checkpoint or step. That conversation decides whether to compact it now, while the cache makes it cheap, with `task_compact` (only a `/compact`: the task is not woken and gets no message; refused for a task that is running, ended or in the cloud; its record keeps when, and the context before and after, which `task_status` shows). The note is for that conversation, whatever `ownerMessages` says; you hear about it only if Tomo decides to tell you. One note per idle stretch: a new turn of the task starts the count again, and a task already compacted since its last turn gets none. A stretch already past the hour gets none either (after a restart, nothing is sent for old tasks), and an unread note whose cache has expired, or whose task has run since, is taken back. `"enabled": false` turns it off.
 - `defaultModel`: model for a task that names none (unset follows `model`). Haiku is refused.
 - `mirror`: how the main conversation follows what you and a task say to each other. `"turn"` (default): after you write to a task directly, the main conversation takes a short silent turn to read the exchange, so it can act on it (for example tell another task); what a task says on its own (you already read it) waits for the main conversation's next turn, and there is no silent turn while the quota pause is on (`quotaPauseAtPct`). `"note"`: it reads the exchange only on its next turn. Either way it is shown each exchange once and sends nothing by itself. A silent turn costs a little (it reuses the conversation's prompt cache); switch to `"note"` if that adds up.
 - `ownerMessages`: where a task's `task_reply` and `task_ask` go. `"via-main"` (default): to the conversation that started the task (the main conversation, or the group that started it: a group's task never reaches your DM), as a note plus a short silent turn there, which passes it on to you, holds it, or folds it into other news. A question is put to you by the main conversation, and your answer goes back to the task with `task_message`, which ends its wait. When you write to a task in the web Tasks panel, its answer stays in that panel (the main conversation still sees the exchange, as `mirror` says). The harness's own notices about a task (paused: no progress, failing turns, stopped, the `maxActiveHours` cap, the quota; gave up; a dropped check-back) and about the sub-session list itself (unreadable, restored from its backup, waiting for `/s trust`) go the same way, with why it stopped and, for failing turns, the failure category (a refusal such as `reasoning_extraction`, an API error such as `invalid_request`), so the main conversation can tell a task worth resuming from one to start over. Only when the session registry can't be read does a notice still go straight to your DM (the main conversation could not load its own history then either), and a note that can't be saved falls back to your chat rather than being lost. A note is kept on disk until a turn has read it, also across a restart. `"direct"`: each one goes straight to your chat with the `[s1 · title]` prefix, and replying to it reaches the task, as before; so do the harness's notices.
@@ -311,6 +313,48 @@ Off by default. With it on, a task can run in Anthropic's cloud instead of on th
 
 What a cloud task gets: the brief, the owner's quoted words, the `task_*` tools (`task_reply` text only, no attachments), and the sandbox's own tools (shell, files, web search and fetch). It has none of your files, memory, accounts or keys, and can't schedule check-backs. The brief leaves this machine and is kept on Anthropic's servers until the task ends, so `task_spawn` refuses one that holds a stored credential or anything shaped like a well-known secret. The remote session (its history and sandbox) is deleted when the task is cancelled, fails, or is archived (a week after it finished); a finished task keeps its session until then so you can still write to it. Tomo is the client throughout: it follows the session's event stream and runs the `task_*` calls itself; nothing listens for inbound connections. After a restart it picks the remote session up where it is, without sending anything twice. Cloud tasks count toward `subsessions.maxRunning` and `maxOpen` like any other, and the subscription's quota pause does not apply to them.
 
+#### Repositories for cloud tasks
+
+A cloud task can work on a GitHub repository, read-only or with permission to publish its changes as a branch and a pull request. List each repository it may use:
+
+```json
+{ "managedAgents": { "repos": {
+  "owner/docs-site": { "access": "read" },
+  "owner/tomo-managed-test": { "access": "write" }
+} } }
+```
+
+- Keys are `owner/name`, in any case. Repositories that aren't listed are refused.
+- `access`: `"read"` (the default) only clones the repository. `"write"` also lets Tomo commit the task's changes to the task's own branch and open a pull request from it.
+- `readCredential` / `writeCredential`: the keychain items holding the repository's tokens. The defaults are `github-<owner>-<name>-read` and `github-<owner>-<name>-write`, lower-cased, e.g. `github-owner-docs-site-read`.
+
+**Two tokens.** Every listed repository needs a read-only token. A `"write"` repository needs a second, read-and-write token as well. Store each with `request_credential` under its credential name. Create them at GitHub → Settings → Developer settings → Fine-grained tokens, with Repository access set to **Only select repositories** and this one repository selected:
+
+| Token | Name | Permissions | Where it goes |
+| --- | --- | --- | --- |
+| read-only | `github-<owner>-<name>-read` | Contents: **Read-only**, nothing else | Anthropic's git proxy, which clones the repository into the sandbox |
+| read-and-write (`"write"` only) | `github-<owner>-<name>-write` | Contents: **Read and write**, Pull requests: **Read and write** | Stays on this machine, for `push_branch` and `open_pr` |
+
+Set them to expire in 30 to 90 days, and store a new token under the same name when one runs out.
+
+**What a write task can change: its own branch, nothing else.** The sandbox only ever has the read-only token, so `git push` from it fails. The task publishes through two tools that Tomo runs on this machine with the read-and-write token:
+
+- `push_branch(message, files)` takes the whole new content of each changed file (or `delete: true`) and makes one commit on the task's own branch, `tomo/<task id>-<slug of its title>`. The branch starts from the commit the sandbox was checked out at. Tomo writes no other branch. It leaves this one alone if someone else has moved it or made it the default branch. Only regular files are written: a file keeps its executable bit unless the call says otherwise, and symbolic links and submodules are refused. Each call is limited to 200 files, 2 MB in total and 1 MB per file, and refuses anything over that with a clear error.
+- `open_pr(title, body, base?)` opens a pull request from that branch, only while it is at the task's own commit (into the branch the task started from, unless told otherwise). It never merges. A repeated call returns the pull request that is already open.
+
+The default branch and every other branch stay out of reach, whatever the repository's protection settings are. (Tomo checks that the task's branch hasn't been made the default branch right before each write; GitHub can't make the check and the write one step, so a change of default branch in the same second could still slip between them.)
+
+`task_spawn` takes `repo` (`owner/name`) and optionally `branch` (the branch to start from; the default is the repository's default branch). It checks the following before the task starts, and says what to fix when one fails:
+
+- the repository is on the list;
+- the read-only token is in the keychain, can see the repository, and **can't push**. Tomo finds this out without writing anything.
+- the branch exists. Its current commit is where the task starts.
+- for `"write"`, the read-and-write token is in the keychain and can push.
+
+When the session is created, Tomo checks the entry and the read-only token again, in case either was replaced since the spawn.
+
+Neither token reaches the sandbox, the brief, the prompt, a tool result, a log line or Tomo's environment. Only the read-only token leaves this machine, and only inside the session's [`github_repository`](https://platform.claude.com/docs/en/managed-agents/github) resource. When the task finishes, Tomo adds to its report the task's branch and last commit, and its pull request links.
+
 ## Context management (LCM)
 
 Instead of lossy auto-compaction, long conversations are rolled up into hierarchical summary blocks (daily → weekly → monthly → yearly), so old context degrades gracefully rather than disappearing. Anything compacted out stays searchable with the `recall_conversation` tool.
@@ -322,6 +366,8 @@ What compaction moves out of a session is appended to `data/sessions/_archive_<s
 ## Logging and observability
 
 - Structured logs via [pino](https://github.com/pinojs/pino) in `~/.tomo/logs/tomo.log` (`tomo logs`, `tomo logs -f`): tool call summaries, token usage and cost per message, context window tracking.
+- The log is rotated by size: at `logs.maxSizeMB` (default 50) `tomo.log` becomes `tomo.log.1` (kept plain, so `tail` / `grep` on it still work) and older files are gzipped (`tomo.log.2.gz` …), `logs.keep` files in all (default 5). Search everything with `zgrep PATTERN ~/.tomo/logs/tomo.log*`. `/cost` and `tomo watch` read costs from the usage ledger, never from the log.
+- Disk space: `diskGuard` watches free space on the disk holding `~/.tomo` (or `diskGuard.path`) every `checkMinutes` (default 5). Under `lowFreeGB` (default 8) it warns in the log and `tomo status`, and `tomo backup create` onto that disk refuses unless `--force`; under `criticalFreeGB` (default 3) it also messages you once (again only after the disk has been back above `lowFreeGB`) and the archive image strip waits. `"diskGuard": { "enabled": false }` turns it off.
 - `tomo watch` opens a live terminal view of the running daemon (activity feed, vitals sidebar, chat line, log tail) over `~/.tomo/watch.sock`.
 - `"metrics": { "enabled": true }` serves Prometheus metrics on `http://127.0.0.1:9464/metrics` (`metrics.port` to change it) and writes an NDJSON activity log to `~/.tomo/logs/activity.ndjson` (`metrics.activityLog`, default `true`; `metrics.includeMessageText`, default `true` — turn it off if the log leaves this machine). A ready-made Grafana / Prometheus / Loki stack is in [`contrib/observability/`](../contrib/observability/README.md).
 - Cost and usage: `/cost` and `/usage` in chat; per-turn history is kept in `~/.tomo/data/usage/` and shown in the web UI's Study.
@@ -395,7 +441,7 @@ If LiteLLM returns `System messages are not allowed`, use a LiteLLM build that i
     usage/YYYY-MM.ndjson      # Usage ledger: estimated cost and tokens per turn, per model
     usage/backfill.ndjson     # History from before the ledger started (`tomo usage backfill`)
   logs/
-    tomo.log                  # Daemon logs
+    tomo.log                  # Daemon logs (size-rotated: tomo.log.1, tomo.log.2.gz, …)
     activity.ndjson           # Activity log (with metrics enabled)
 ```
 

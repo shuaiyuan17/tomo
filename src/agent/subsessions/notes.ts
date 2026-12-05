@@ -125,3 +125,53 @@ export function formatNoticeNote(notice: string, cause: NoticeCause, name: strin
   lines.push("Decide whether, when and how the owner hears it (send_message, in your own words). Nothing else tells them.");
   return formatTomoEvent("subsession-message", lines.join("\n"), { name });
 }
+
+/** An idle reminder's name: the task, "idle", the `lastTurnAt` it is for, and a digest of the note. */
+export function idleNoteName(id: string, turnAt: number, body: string): string {
+  return `${id}:idle:${turnAt}:${createHash("sha256").update(body).digest("hex").slice(0, 16)}`;
+}
+
+/** The task and the `lastTurnAt` of an idle reminder's name; undefined for any other name. */
+export function parseIdleNoteName(name: string | undefined): { id: string; turnAt: number } | undefined {
+  const parsed = name ? parseMessageNoteName(name) : undefined;
+  return parsed?.kind === "idle" ? { id: parsed.id, turnAt: parsed.through } : undefined;
+}
+
+/** What the idle reminder says about the task (see `formatIdleNote`). */
+export interface IdleNoteFacts {
+  /** Its status in a few words: "waiting for …", "finished", "finished; needs the owner to: …". */
+  status: string;
+  contextTokens: number;
+  idleMinutes: number;
+  /** Whole minutes until its prompt cache expires (at least 1). */
+  cacheMinutesLeft: number;
+  /** When the cache expires (ms epoch). */
+  cacheExpiresAt: number;
+  /** Its last checkpoint, or its last step done, already cut to length. */
+  lastWork?: { label: string; text: string };
+}
+
+/**
+ * The idle reminder (`subsessions.idleCompact`): a task with a large
+ * conversation has been idle long enough that its prompt cache is about to
+ * expire. For the owning session alone, which decides whether to compact it
+ * (task_compact). A `subsession-message` note, so it is pinned and wakes
+ * the session like the task's own messages.
+ */
+export function formatIdleNote(record: SubsessionRecord, facts: IdleNoteFacts, name: string): string {
+  const id = record.id;
+  const k = Math.round(facts.contextTokens / 1000);
+  const at = new Date(facts.cacheExpiresAt).toISOString().slice(11, 16);
+  const lines = [
+    `Sub-session ${id} ("${record.title}") has been idle for ${facts.idleMinutes} minutes, with about ${k}k tokens of context.`,
+    `Status: ${facts.status}.`,
+    `Its prompt cache expires in about ${facts.cacheMinutesLeft} minute${facts.cacheMinutesLeft === 1 ? "" : "s"} (${at} UTC, an hour after its last turn). After that, its next turn reads all ${k}k tokens again at the full price.`,
+  ];
+  if (facts.lastWork) lines.push("", `${facts.lastWork.label}:`, facts.lastWork.text);
+  lines.push(
+    "",
+    `If it is likely to run again (it waits on a check-back or on the owner, or the owner may follow up on its report), task_compact ${id} now: while the cache is warm the compact costs little, and every later turn reads a much smaller context. If its work is over for good, leave it. task_compact only compacts: it does not wake the task or send it anything. task_status ${id} shows its record.`,
+    "This note is for you: there is nothing to tell the owner. If you leave it, end with NO_REPLY.",
+  );
+  return formatTomoEvent("subsession-message", lines.join("\n"), { name });
+}

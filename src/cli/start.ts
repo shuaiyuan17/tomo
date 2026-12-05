@@ -110,10 +110,14 @@ async function startForeground(): Promise<void> {
   }
 
   const { Agent } = await import("../agent.js");
-  const { log } = await import("../logger.js");
+  const { log, configureLogRotation } = await import("../logger.js");
+  // Size rotation of tomo.log (config `logs`). Only the daemon rotates; a log
+  // already over the limit is rotated right here.
+  configureLogRotation({ maxBytes: config.logs.maxSizeMB * 1024 * 1024, keep: config.logs.keep });
   if (envNotice) log.info({ vars: [...ignoredEnvOverrideNames] }, envNotice);
   const retiredNotice = retiredConfigNotice();
   if (retiredNotice) log.warn({ keys: [...retiredConfigKeys] }, retiredNotice);
+  await warnOnAutostartDrift(log);
 
   // Upgrade the bootstrap handlers to pino, and give the exception path its
   // one salvage step. The hook is read through a mutable holder because the
@@ -398,6 +402,22 @@ async function startForeground(): Promise<void> {
   const rollupRunner = new RollupRunner(agent);
   rollupRunner.start();
 
+  // Free-space guard for the disk holding ~/.tomo (config `diskGuard`): warns
+  // in the log and `tomo status` when it runs low, defers heavy optional work,
+  // and tells the owner once when it is critically low. See src/disk-guard.ts.
+  const { DiskGuard, formatGiB, diskGuardStatePath } = await import("../disk-guard.js");
+  const { ownerT } = await import("../i18n/index.js");
+  const diskGuard = new DiskGuard({
+    config: config.diskGuard,
+    path: config.diskGuard.path ?? TOMO_HOME,
+    statePath: diskGuardStatePath(TOMO_HOME),
+    notifyCritical: (state) => agent.notifyOwner(ownerT("notices")("diskCritical", {
+      free: formatGiB(state.freeBytes),
+      critical: state.criticalFreeGB,
+    })),
+  });
+  diskGuard.start();
+
   // Watch server: event socket for the `tomo watch` TUI. The daemon never
   // depends on clients — see src/watch/server.ts.
   const { WatchServer } = await import("../watch/server.js");
@@ -455,6 +475,7 @@ async function startForeground(): Promise<void> {
     home.stop();
     versionChecker.stop();
     rollupRunner.stop();
+    diskGuard.stop();
     continuity.stop();
     petScheduler.stop();
     scheduler.stop();
@@ -592,5 +613,28 @@ export async function awaitBackgroundClaim(opts: {
     const waitedMs = Date.now() - started;
     if (waitedMs >= timeoutMs) return { kind: "timeout", waitedMs };
     await sleep(Math.min(pollMs, timeoutMs - waitedMs));
+  }
+}
+
+/**
+ * When this daemon is the one launchd started, say so in the log if the
+ * installed LaunchAgent no longer matches what this build would install (a
+ * node path pinned to an upgraded-away Homebrew keg, a missing ExitTimeOut).
+ * Only a warning: rewriting it means restarting the daemon, which is the
+ * owner's call. A daemon started by hand (a dev checkout) is skipped, since
+ * its own CLI path would always look like drift.
+ */
+async function warnOnAutostartDrift(log: { warn: (obj: object, msg: string) => void }): Promise<void> {
+  try {
+    const service = await import("./service.js");
+    if (!service.isMacOS() || process.env.XPC_SERVICE_NAME !== service.LAUNCH_AGENT_LABEL) return;
+    const drift = service.checkAutostartDrift();
+    if (!drift) return;
+    log.warn(
+      { plist: drift.plistPath, differences: drift.differences, fix: drift.reinstallCommand },
+      `The installed LaunchAgent is out of date; reinstall it with \`${drift.reinstallCommand}\` (restarts Tomo)`,
+    );
+  } catch (err) {
+    log.warn({ err }, "Could not compare the installed LaunchAgent with the current one");
   }
 }

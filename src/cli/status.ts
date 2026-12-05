@@ -2,7 +2,8 @@ import { Command } from "commander";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { isAutostartEnabled } from "./service.js";
+import { checkAutostartDrift, isAutostartEnabled, type AutostartDrift } from "./service.js";
+import { renderAutostartDrift } from "./autostart.js";
 import { getDaemonStatus } from "./status-info.js";
 import { defaultRuntimePaths } from "../runtime-paths.js";
 import { SessionStore } from "../sessions/store.js";
@@ -12,10 +13,13 @@ import type { CronJob } from "../cron/types.js";
 import { formatDuration, formatRelative } from "../cron/format.js";
 import { connect } from "node:net";
 import { readWebStatus, type WebStatusRecord } from "../web/status-file.js";
+import { diskLevel, formatGiB, freeBytesAt, type DiskLevel } from "../disk-guard.js";
 
 export interface StatusReport {
   version: string;
   daemon: { pid: number | null; uptimeMs: number | null; autostart: boolean };
+  /** Set when the installed LaunchAgent differs from what this build would install. */
+  autostartDrift?: AutostartDrift;
   configIssues: readonly string[];
   channels: Array<{ name: string; configured: boolean }>;
   /**
@@ -25,6 +29,8 @@ export interface StatusReport {
    */
   web?: { port: number; listening: boolean | null; record: WebStatusRecord | null };
   sessions: Array<{ key: string; contextPct: number; queries: number; costUsd: number }>;
+  /** Free space on the disk the disk guard watches (config `diskGuard`), read live. Absent when the guard is off or unreadable. */
+  disk?: { level: DiskLevel; freeBytes: number; lowFreeGB: number; criticalFreeGB: number };
   cron: {
     total: number;
     enabled: number;
@@ -79,14 +85,24 @@ export async function gatherStatus(): Promise<StatusReport> {
     const port = record?.port ?? record?.targetPort ?? config.web.port;
     web = { port, listening: daemon.pid === null ? null : await probePort(port), record };
   }
+  let disk: StatusReport["disk"];
+  if (config.diskGuard.enabled) {
+    const free = freeBytesAt(config.diskGuard.path ?? config.tomoHome);
+    if (free !== null) disk = { level: diskLevel(free, config.diskGuard), freeBytes: free, lowFreeGB: config.diskGuard.lowFreeGB, criticalFreeGB: config.diskGuard.criticalFreeGB };
+  }
   const upcoming = jobs
     .filter((j): j is CronJob & { nextRunAt: number } => j.enabled && j.nextRunAt !== null)
     .sort((a, b) => a.nextRunAt - b.nextRunAt)
     .map((j) => ({ name: j.name, nextRunAt: j.nextRunAt }));
 
+  // Status is what gets run when something is broken; a failed comparison
+  // must not take the rest of the report down with it.
+  let autostartDrift: AutostartDrift | null = null;
+  try { autostartDrift = checkAutostartDrift(); } catch { /* reported nowhere else either */ }
   return {
     version: pkg.version,
     daemon: { ...daemon, autostart: isAutostartEnabled() },
+    ...(autostartDrift ? { autostartDrift } : {}),
     configIssues,
     channels: [
       { name: "telegram", configured: Boolean(config.telegramToken) },
@@ -94,6 +110,7 @@ export async function gatherStatus(): Promise<StatusReport> {
     ],
     ...(web ? { web } : {}),
     sessions,
+    ...(disk ? { disk } : {}),
     cron: {
       ...(unreadablePath ? { unreadable: unreadablePath } : {}),
       total: jobs.length,
@@ -116,6 +133,11 @@ export function renderStatusReport(r: StatusReport, now = Date.now()): string {
     lines.push(`Tomo v${r.version} — not running${note}`);
   }
 
+  if (r.autostartDrift) {
+    lines.push("");
+    lines.push(...renderAutostartDrift(r.autostartDrift));
+  }
+
   if (r.configIssues.length > 0) {
     lines.push("");
     lines.push(`Config: ${r.configIssues.length} issue${r.configIssues.length === 1 ? "" : "s"} (daemon will refuse to start)`);
@@ -129,6 +151,13 @@ export function renderStatusReport(r: StatusReport, now = Date.now()): string {
   }
 
   if (r.web) lines.push(`  ${"web".padEnd(10)} ${renderWeb(r.web, now)}`);
+
+  if (r.disk) {
+    lines.push("");
+    const free = formatGiB(r.disk.freeBytes);
+    if (r.disk.level === "ok") lines.push(`Disk: ${free} GB free`);
+    else lines.push(`Disk: ${r.disk.level === "critical" ? "CRITICAL" : "LOW"} — ${free} GB free (below ${r.disk.level === "critical" ? r.disk.criticalFreeGB : r.disk.lowFreeGB} GB); backups and archive maintenance are deferred`);
+  }
 
   lines.push("");
   if (r.sessions.length === 0) {

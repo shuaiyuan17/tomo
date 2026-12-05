@@ -3,16 +3,16 @@ import {
   buildCostSummary,
   filterCostEntriesByRange,
   formatCost,
-  parseCostEntries,
+  readCostEntries,
   type CostEntry,
   type CostRange,
 } from "../../costs.js";
 
 export async function configCostAnalysis(): Promise<void> {
-  const allEntries = parseCostEntries();
+  const allEntries = readCostEntries();
 
   if (allEntries.length === 0) {
-    p.log.info("No cost data found. Cost data is recorded when Tomo runs as a daemon.");
+    p.log.info("No cost data found. Cost data is recorded in ~/.tomo/data/usage/ as Tomo runs.");
     return;
   }
 

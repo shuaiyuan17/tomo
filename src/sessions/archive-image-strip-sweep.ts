@@ -10,6 +10,8 @@ import {
 /** First run this long after start, so it never competes with boot. */
 export const ARCHIVE_IMAGE_STRIP_FIRST_DELAY_MS = 10 * 60 * 1000;
 export const ARCHIVE_IMAGE_STRIP_INTERVAL_MS = 24 * 60 * 60 * 1000;
+/** A deferred run is tried again this much later (not a whole day later). */
+export const ARCHIVE_IMAGE_STRIP_DEFER_RETRY_MS = 60 * 60 * 1000;
 
 export interface ArchiveImageStripSweepOptions {
   registry: RegistryReader;
@@ -21,6 +23,14 @@ export interface ArchiveImageStripSweepOptions {
   olderThanDays: number;
   firstDelayMs?: number;
   intervalMs?: number;
+  /**
+   * Why a run should wait, or null to go ahead. Checked at each run; a
+   * deferred run is retried after `deferRetryMs`. The daemon defers on a
+   * critically full disk (src/disk-guard.ts): a strip writes a temporary copy
+   * of each archive it rewrites.
+   */
+  deferReason?: () => string | null;
+  deferRetryMs?: number;
   /** Test seam: called with each run's report (or error). */
   onRun?: (result: StripArchivesReport | Error) => void;
 }
@@ -37,9 +47,19 @@ export function startArchiveImageStripSweep(opts: ArchiveImageStripSweepOptions)
   const abort = new AbortController();
   let inFlight: Promise<void> | undefined;
   let interval: ReturnType<typeof setInterval> | undefined;
+  let retry: ReturnType<typeof setTimeout> | undefined;
 
   const run = () => {
     if (inFlight || abort.signal.aborted) return;
+    const deferred = opts.deferReason?.() ?? null;
+    if (deferred) {
+      log.info({ reason: deferred }, "Archive image strip deferred");
+      if (!retry) {
+        retry = setTimeout(() => { retry = undefined; run(); }, opts.deferRetryMs ?? ARCHIVE_IMAGE_STRIP_DEFER_RETRY_MS);
+        retry.unref();
+      }
+      return;
+    }
     const started = Date.now();
     inFlight = runArchiveImageStrip(opts.registry, {
       sessionsDir: opts.sessionsDir,
@@ -74,6 +94,7 @@ export function startArchiveImageStripSweep(opts: ArchiveImageStripSweepOptions)
     stop() {
       clearTimeout(first);
       if (interval) clearInterval(interval);
+      if (retry) clearTimeout(retry);
       abort.abort();
     },
     get inFlight() { return inFlight; },

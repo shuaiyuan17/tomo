@@ -14,7 +14,6 @@
  * only the categories it has: `_other` is required wherever English has
  * one, the rest are optional (Chinese has no `_one`).
  */
-export const PLURAL_SUFFIXES = ["_zero", "_one", "_two", "_few", "_many", "_other"] as const;
 const OPTIONAL_PLURAL_SUFFIXES = ["_zero", "_one", "_two", "_few", "_many"] as const;
 
 /** `K` without an optional plural suffix (`msgs_one` → `msgs`); never when it has none. */

@@ -570,7 +570,26 @@ describe("subsessions", () => {
     const { config, DEFAULT_SUBSESSIONS } = await load({});
     expect(config.subsessions).toEqual(DEFAULT_SUBSESSIONS);
     expect(config.subsessions.enabled).toBe(true);
-    expect(DEFAULT_SUBSESSIONS).toEqual({ enabled: true, maxRunning: 2, maxOpen: 5, maxContextTokens: 500_000, defaultModel: null, mirror: "turn", ownerMessages: "via-main", maxActiveHours: 24, quotaPauseAtPct: 85 });
+    expect(DEFAULT_SUBSESSIONS).toEqual({ enabled: true, maxRunning: 2, maxOpen: 5, maxContextTokens: 500_000, defaultModel: null, mirror: "turn", ownerMessages: "via-main", maxActiveHours: 24, quotaPauseAtPct: 85,
+      idleCompact: { enabled: true, idleMinutes: 55, minTokens: 150_000 } });
+  });
+
+  it("takes the idle reminder's settings field by field, idleMinutes under the cache's hour", async () => {
+    const { config, configIssues } = await load({ subsessions: { idleCompact: { enabled: false, idleMinutes: 50, minTokens: 200000 } } });
+    expect(config.subsessions.idleCompact).toEqual({ enabled: false, idleMinutes: 50, minTokens: 200_000 });
+    expect(configIssues.join("\n")).not.toContain("subsessions.idleCompact");
+    for (const bad of [0, 60, 90, "soon"]) {
+      const out = await load({ subsessions: { idleCompact: { idleMinutes: bad, minTokens: 100000 } } });
+      // Only the bad field falls back.
+      expect(out.config.subsessions.idleCompact).toEqual({ enabled: true, idleMinutes: 55, minTokens: 100_000 });
+      expect(out.configIssues.join("\n")).toContain("subsessions.idleCompact.idleMinutes");
+    }
+    const tokens = await load({ subsessions: { idleCompact: { minTokens: -5 } } });
+    expect(tokens.config.subsessions.idleCompact.minTokens).toBe(150_000);
+    expect(tokens.configIssues.join("\n")).toContain("subsessions.idleCompact.minTokens");
+    const notObject = await load({ subsessions: { idleCompact: "yes" } });
+    expect(notObject.config.subsessions.idleCompact).toEqual({ enabled: true, idleMinutes: 55, minTokens: 150_000 });
+    expect(notObject.configIssues.join("\n")).toContain("subsessions.idleCompact");
   });
 
   it("takes a quota pause threshold, 0 < pct <= 100, a bad one falling back to 85", async () => {
@@ -873,5 +892,30 @@ describe("backup", () => {
     expect(config.backup.dir).toBeNull();
     expect(config.backup.error).toMatch(/^backup/);
     expect(configIssues.join("\n")).toContain("backup");
+  });
+});
+
+describe("logs and diskGuard", () => {
+  it("defaults to 50 MB × 5 log files and an 8 GB / 3 GB disk guard", async () => {
+    const { config, configIssues } = await load({});
+    expect(config.logs).toEqual({ maxSizeMB: 50, keep: 5 });
+    expect(config.diskGuard).toEqual({ enabled: true, lowFreeGB: 8, criticalFreeGB: 3, checkMinutes: 5, path: null });
+    expect(configIssues.join("\n")).not.toMatch(/logs|diskGuard/);
+  });
+
+  it("takes overrides and drops only a bad field", async () => {
+    const { config, configIssues } = await load({ logs: { maxSizeMB: 20, keep: 0 }, diskGuard: { lowFreeGB: 12, checkMinutes: 0, path: "~/x" } });
+    expect(config.logs).toEqual({ maxSizeMB: 20, keep: 5 });
+    expect(config.diskGuard).toMatchObject({ lowFreeGB: 12, criticalFreeGB: 3, checkMinutes: 5 });
+    expect(config.diskGuard.path).toMatch(/\/x$/);
+    expect(config.diskGuard.path).not.toContain("~");
+    expect(configIssues.join("\n")).toContain("logs.keep");
+    expect(configIssues.join("\n")).toContain("diskGuard.checkMinutes");
+  });
+
+  it("refuses a critical level above the low one", async () => {
+    const { config, configIssues } = await load({ diskGuard: { lowFreeGB: 2, criticalFreeGB: 5 } });
+    expect(config.diskGuard).toMatchObject({ lowFreeGB: 8, criticalFreeGB: 3 });
+    expect(configIssues.join("\n")).toContain("criticalFreeGB");
   });
 });

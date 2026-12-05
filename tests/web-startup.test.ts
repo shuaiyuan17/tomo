@@ -32,6 +32,7 @@ vi.mock("../src/agent.js", () => ({ Agent: class {
   webSubsessions() { return undefined; }
   onSubsessionsChanged() { return () => {}; }
   setQuotaRefresh() {}
+  setTaskReaper() {}
   addChannel(channel: Channel) { fixture.registered.push(channel); channel.onMessage(async () => true); }
   async start() { for (const channel of fixture.registered) await channel.start(); }
 } }));

@@ -2,7 +2,8 @@ import { Command } from "commander";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { isAutostartEnabled } from "./service.js";
+import { checkAutostartDrift, isAutostartEnabled, type AutostartDrift } from "./service.js";
+import { renderAutostartDrift } from "./autostart.js";
 import { getDaemonStatus } from "./status-info.js";
 import { defaultRuntimePaths } from "../runtime-paths.js";
 import { SessionStore } from "../sessions/store.js";
@@ -16,6 +17,8 @@ import { readWebStatus, type WebStatusRecord } from "../web/status-file.js";
 export interface StatusReport {
   version: string;
   daemon: { pid: number | null; uptimeMs: number | null; autostart: boolean };
+  /** Set when the installed LaunchAgent differs from what this build would install. */
+  autostartDrift?: AutostartDrift;
   configIssues: readonly string[];
   channels: Array<{ name: string; configured: boolean }>;
   /**
@@ -84,9 +87,14 @@ export async function gatherStatus(): Promise<StatusReport> {
     .sort((a, b) => a.nextRunAt - b.nextRunAt)
     .map((j) => ({ name: j.name, nextRunAt: j.nextRunAt }));
 
+  // Status is what gets run when something is broken; a failed comparison
+  // must not take the rest of the report down with it.
+  let autostartDrift: AutostartDrift | null = null;
+  try { autostartDrift = checkAutostartDrift(); } catch { /* reported nowhere else either */ }
   return {
     version: pkg.version,
     daemon: { ...daemon, autostart: isAutostartEnabled() },
+    ...(autostartDrift ? { autostartDrift } : {}),
     configIssues,
     channels: [
       { name: "telegram", configured: Boolean(config.telegramToken) },
@@ -114,6 +122,11 @@ export function renderStatusReport(r: StatusReport, now = Date.now()): string {
   } else {
     const note = r.daemon.autostart ? " — autostart is enabled, it will start at next login" : "";
     lines.push(`Tomo v${r.version} — not running${note}`);
+  }
+
+  if (r.autostartDrift) {
+    lines.push("");
+    lines.push(...renderAutostartDrift(r.autostartDrift));
   }
 
   if (r.configIssues.length > 0) {

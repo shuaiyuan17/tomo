@@ -41,6 +41,21 @@ describe("renderStatusReport", () => {
   });
 
 
+  it("flags a stale LaunchAgent with each difference and the reinstall command", () => {
+    const r = baseReport();
+    r.daemon = { ...r.daemon, autostart: true };
+    r.autostartDrift = {
+      plistPath: "/Users/me/Library/LaunchAgents/ai.tomo.plist",
+      differences: ["ExitTimeOut: missing, expected 60"],
+      reinstallCommand: "tomo autostart reinstall",
+    };
+    const out = renderStatusReport(r, NOW);
+    expect(out).toContain("Autostart: the installed LaunchAgent is out of date (/Users/me/Library/LaunchAgents/ai.tomo.plist)");
+    expect(out).toContain("≠ ExitTimeOut: missing, expected 60");
+    expect(out).toContain("`tomo autostart reinstall`");
+    expect(renderStatusReport(baseReport(), NOW)).not.toContain("out of date");
+  });
+
   it("renders a running daemon with uptime", () => {
     const out = renderStatusReport(baseReport(), NOW);
     expect(out).toContain("Tomo v1.2.3 — running (PID 4321, up 2h 30m)");

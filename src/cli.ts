@@ -19,6 +19,7 @@ import { watchCommand } from "./cli/watch.js";
 import { usageCommand } from "./cli/usage.js";
 import { todoCommand } from "./cli/todo.js";
 import { dbCommand } from "./cli/db.js";
+import { autostartCommand } from "./cli/autostart.js";
 
 // Read version at runtime from package.json (works in dev via tsx and after
 // build under dist/) so it can't drift from package.json on release bumps.
@@ -50,5 +51,6 @@ program.addCommand(updateCommand);
 program.addCommand(usageCommand);
 program.addCommand(todoCommand);
 program.addCommand(dbCommand);
+program.addCommand(autostartCommand);
 
 program.parse();

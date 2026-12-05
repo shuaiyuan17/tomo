@@ -1,4 +1,4 @@
-import { createReadStream, createWriteStream, fstatSync, linkSync, openSync, closeSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeSync, type Stats } from "node:fs";
+import { createReadStream, createWriteStream, fstatSync, linkSync, mkdirSync, openSync, closeSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeSync, type Stats } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createGzip } from "node:zlib";
@@ -58,8 +58,8 @@ const WRITE_CHECK_MIN_GAP_MS = 1_000;
 export interface ReopenableDestination {
   write(chunk: string): boolean;
   reopen(file?: string): void;
-  /** sonic-boom sets this public field (its typings omit it): -1 while opening. */
-  readonly fd?: number;
+  /** sonic-boom's public descriptor field (its typings omit it): -1 while opening or after a failed open. */
+  fd?: number;
   /** sonic-boom's saved path: still null when its first open failed, and then its reopen() refuses. */
   file?: string | null;
   once(event: "ready", listener: () => void): unknown;
@@ -226,7 +226,7 @@ export class RotatingLogFile {
     if (this.reopenInFlight()) return;
     if (typeof fd === "number" && fd < 0) {
       // Normally still opening; if the open failed, try again.
-      if (this.openFailed) this.reopen();
+      if (this.openFailed) this.recoverFailedOpen();
       return;
     }
     let st: Stats;
@@ -269,13 +269,32 @@ export class RotatingLogFile {
     this.reopenFrom = typeof from === "number" ? from : -1;
     this.reopenAt = this.now();
     try {
-      // A destination whose first open failed has no path saved, and its
-      // reopen() throws before looking at the argument.
-      if (!this.dest.file) this.dest.file = this.path;
-      this.dest.reopen(this.path);
+      this.dest.reopen();
     } catch (err) {
       this.reopenFrom = null;
       this.fail("reopen", err);
+    }
+  }
+
+  /**
+   * Give a destination whose open failed a descriptor directly. Not through
+   * sonic-boom's reopen(): with no saved path it throws, and once the new
+   * file is open it closes the old descriptor, which here is -1 — a
+   * synchronous ERR_OUT_OF_RANGE inside an event listener. Nothing was
+   * written to it meanwhile (write() drops lines while the open is failed),
+   * so it has no buffered data and is not mid-write: handing it an fd is all
+   * a successful open would have done.
+   */
+  private recoverFailedOpen(): void {
+    try {
+      mkdirSync(dirname(this.path), { recursive: true });
+      const fd = openSync(this.path, "a", 0o600);
+      this.dest.file = this.path;
+      this.dest.fd = fd;
+      this.openFailed = false;
+      this.bytes = fstatSync(fd).size;
+    } catch (err) {
+      this.fail("open", err);
     }
   }
 
@@ -354,7 +373,7 @@ export class RotatingLogFile {
       if (r.index < 2 && st.size <= limits.maxBytes * OVERSIZE_FACTOR) return false;
       // Wall clock: file times are. ctime too: a rename does not touch
       // mtime, so a file rotated a moment ago may still look old by mtime.
-      if (Date.now() - Math.max(st.mtimeMs, st.ctimeMs) < this.settleMs) { unsettled = true; return false; }
+      if (this.settleMs > 0 && Date.now() - Math.max(st.mtimeMs, st.ctimeMs) < this.settleMs) { unsettled = true; return false; }
       return true;
     });
     // Come back for the files still being written to (see settleMs).

@@ -1801,6 +1801,72 @@ describe("LiveSessionManager.runWithRetry", () => {
     expect(mockState.instances).toHaveLength(2);
   });
 
+  describe("a first turn that dies on a session error", () => {
+    function linked() {
+      const links = new Map<string, string>();
+      const deps = makeDeps({
+        getSdkSessionId: vi.fn((key: string) => links.get(key)),
+        setSdkSessionId: vi.fn((key: string, id: string) => { links.set(key, id); }),
+        clearSdkSessionId: vi.fn((key: string) => { links.delete(key); }),
+      });
+      return { links, deps, manager: new LiveSessionManager(deps) };
+    }
+    const newIds = () => mockState.sessionContexts.filter((c) => c.sessionKey === "telegram:1").map((c) => (c as { newSdkSessionId?: string }).newSdkSessionId);
+
+    it("with nothing written: the link stored at the send is dropped and the retry starts a new conversation", async () => {
+      const { links, deps, manager } = linked();
+      let calls = 0;
+      mockState.sendImpl = async () => {
+        calls++;
+        if (calls === 1) throw new Error("Session is closed");
+        return "recovered";
+      };
+      await expect(manager.runWithRetry({ key: "telegram:1", prompt: "hi" })).resolves.toBe("recovered");
+      expect(deps.clearSdkSessionId).toHaveBeenCalledTimes(1);
+      const [first, second] = newIds();
+      // The retry was given an id of its own (not a resume of the first, which has no transcript).
+      expect(first).toBeTruthy();
+      expect(second).toBeTruthy();
+      expect(second).not.toBe(first);
+      expect(links.get("telegram:1")).toBe("sdk-1");
+    });
+
+    it("with its transcript written: the link stays and the retry resumes it", async () => {
+      const { writeFileSync } = await import("node:fs");
+      const { join } = await import("node:path");
+      const { links, deps, manager } = linked();
+      let calls = 0;
+      mockState.sendImpl = async () => {
+        calls++;
+        if (calls === 1) {
+          writeFileSync(join(mockConfig.sdkSessionsDir, `${links.get("telegram:1")}.jsonl`), "{}\n");
+          throw new Error("Session is closed");
+        }
+        return "recovered";
+      };
+      await expect(manager.runWithRetry({ key: "telegram:1", prompt: "hi" })).resolves.toBe("recovered");
+      expect(deps.clearSdkSessionId).not.toHaveBeenCalled();
+      const [first, second] = newIds();
+      expect(first).toBeTruthy();
+      expect(second).toBeUndefined(); // a resume
+    });
+
+    it("dropUnwrittenLink: true for a link stored at the send with nothing written; false once a result is in, and for a key it stored nothing for", async () => {
+      const { links, manager } = linked();
+      expect(manager.dropUnwrittenLink("telegram:1")).toBe(false);
+      mockState.sendImpl = async () => { throw new Error("stopped"); };
+      await expect(manager.runWithRetry({ key: "telegram:1", prompt: "hi" })).rejects.toThrow("stopped");
+      expect(links.has("telegram:1")).toBe(true);
+      expect(manager.dropUnwrittenLink("telegram:1")).toBe(true);
+      expect(links.has("telegram:1")).toBe(false);
+
+      mockState.sendImpl = async () => "ok";
+      await manager.runWithRetry({ key: "telegram:2", prompt: "hi" });
+      expect(manager.dropUnwrittenLink("telegram:2")).toBe(false);
+      expect(links.has("telegram:2")).toBe(true);
+    });
+  });
+
   it("rethrows without retrying when an error merely mentions a session", async () => {
     // Retrying re-runs the whole turn (duplicating its side effects), so only
     // genuine session-lifecycle failures may trip the reset-and-retry branch —

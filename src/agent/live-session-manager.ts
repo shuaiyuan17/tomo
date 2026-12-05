@@ -19,6 +19,7 @@ import { existsSync } from "node:fs";
 import { CompactReservations, type BackgroundState, type ReserveResult } from "./compact-reservations.js";
 import { TOMO_INTERNAL_MCP_NAME } from "../mcp/internal-server.js";
 import { repairSdkSessionForResume } from "../sessions/repair.js";
+import { getSdkSessionPath } from "../sessions/store.js";
 import type { SessionMessage, UsageBaseline } from "../sessions/types.js";
 import { isTaskSessionKey } from "../sessions/keys.js";
 import type { UsageLedgerRow } from "../usage/ledger.js";
@@ -320,6 +321,8 @@ export class LiveSessionManager {
   private unpersistedLinks = new Set<string>();
   /** The id each session started as a NEW conversation was given (sdkOptions newSdkSessionId). */
   private readonly plannedIds = new WeakMap<LiveSession, string>();
+  /** Per key: the link stored before a first turn, until that turn's result is in (dropUnwrittenLink). */
+  private readonly earlyLinks = new Map<string, string>();
   private externalMcpServersBySession = new Map<string, ReadonlySet<string>>();
   private mcpServerConfigsBySession = new Map<string, Record<string, McpServerConfig>>();
   private hotMountQueue: Promise<void> = Promise.resolve();
@@ -1705,6 +1708,11 @@ export class LiveSessionManager {
         // retry resumes it instead of discarding the conversation.
         if (errMsg.includes("No conversation found")) {
           this.deps.clearSdkSessionId(key);
+        } else {
+          // A first turn whose CLI died before it wrote anything: the link
+          // stored when it was sent points at no conversation, and the retry
+          // must start one, not resume that.
+          this.dropUnwrittenLink(key);
         }
 
         const retrySession = await this.getOrCreateLiveSession(key);
@@ -1902,6 +1910,7 @@ export class LiveSessionManager {
     try {
       if (this.deps.getSdkSessionId(key)) return;
       this.deps.setSdkSessionId(key, planned);
+      this.earlyLinks.set(key, planned);
       log.info({ sessionId: planned, key }, "Session ID stored before the first turn");
     } catch (err) {
       log.warn({ err, sessionId: planned, key }, "Could not store the SDK session link before the first turn; the turn's result stores it");
@@ -1914,6 +1923,32 @@ export class LiveSessionManager {
    * and the SDK ran the conversation under another (the SDK's is the one
    * that can be resumed).
    */
+  /**
+   * Drop the key's link if it is one stored before a first turn
+   * (linkBeforeFirstTurn) whose conversation was never written: no result
+   * came back and there is no transcript file. True when it was dropped.
+   * Only links this process stored are looked at; one left by a daemon that
+   * died is found by the next resume ("No conversation found").
+   */
+  dropUnwrittenLink(key: string): boolean {
+    const planned = this.earlyLinks.get(key);
+    if (!planned) return false;
+    try {
+      if (this.deps.getSdkSessionId(key) !== planned) {
+        this.earlyLinks.delete(key);
+        return false;
+      }
+      if (existsSync(getSdkSessionPath(planned, config.sdkSessionsDir))) return false;
+      this.deps.clearSdkSessionId(key);
+      this.earlyLinks.delete(key);
+      log.info({ key, sessionId: planned }, "Dropped the link of a conversation that was never written");
+      return true;
+    } catch (err) {
+      log.warn({ err, key }, "Could not check a link stored before the first turn");
+      return false;
+    }
+  }
+
   /** Store the session's id; one that differs from the id stored before its first turn corrects that entry in place. */
   private setLink(key: string, session: LiveSession, sid: string): void {
     const planned = this.plannedIds.get(session);
@@ -1941,6 +1976,8 @@ export class LiveSessionManager {
     // and try again after the next turn; until then the live session keeps
     // working and only the durable link is missing.
     const sid = session.getSessionId();
+    // A result came back: the conversation is written.
+    if (sid) this.earlyLinks.delete(key);
     if (sid && this.linkOwed(key, session, sid)) {
       try {
         this.setLink(key, session, sid);

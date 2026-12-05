@@ -1241,8 +1241,11 @@ export class Agent {
     const suspension = await this.liveSessionManager.suspendForRewind(key);
     try {
       if (this.stopping) throw stopping();
+      // A first turn stopped before the SDK wrote anything: its link (stored
+      // when the turn was sent) points at no conversation. As stop-only.
+      const unwritten = this.liveSessionManager.dropUnwrittenLink(key);
       const sid = this.sessions.getSdkSessionId(key);
-      if (stopOnly && !sid) {
+      if ((stopOnly || unwritten) && !sid) {
         if (!suspension.stoppedTurn) throw new RewindError({ kind: "no_conversation" });
         return { count: 0, preview: "", stoppedTurn: suspension.stoppedTurn, droppedMessages: suspension.droppedMessages, nothingToRewind: true };
       }

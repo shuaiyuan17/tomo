@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { existsSync, mkdirSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { defaultRuntimePaths } from "../runtime-paths.js";
@@ -170,12 +170,22 @@ async function runLaunchctl(
  *  exactly as long as one a human starts. */
 export const LAUNCH_AGENT_EXIT_TIMEOUT_SEC = Math.ceil(DAEMON_STOP_TIMEOUT_MS / 1000);
 
-export function buildPlist(): string {
-  const nodePath = escapeXml(process.execPath);
-  const cliPath = escapeXml(resolveCliPath());
-  const home = escapeXml(homedir());
-  const logDir = join(homedir(), ".tomo", "logs");
-  mkdirSync(logDir, { recursive: true });
+export interface PlistInputs {
+  /** The node binary launchd runs. Default: a stable alias of `process.execPath`. */
+  nodePath?: string;
+  /** The tomo CLI script. Default: the real path of `process.argv[1]`. */
+  cliPath?: string;
+  /** Home directory. Default: `os.homedir()`. */
+  home?: string;
+}
+
+export function buildPlist(inputs: PlistInputs = {}): string {
+  const homeDir = inputs.home ?? homedir();
+  const nodePath = escapeXml(inputs.nodePath ?? stableNodePath(process.execPath));
+  const cliPath = escapeXml(inputs.cliPath ?? resolveCliPath());
+  const home = escapeXml(homeDir);
+  const logDir = join(homeDir, ".tomo", "logs");
+  if (inputs.home === undefined) mkdirSync(logDir, { recursive: true });
   const tomoLogPath = escapeXml(join(logDir, "tomo.log"));
   const stdoutPath = escapeXml(join(logDir, "launchd.out.log"));
   const stderrPath = escapeXml(join(logDir, "launchd.err.log"));
@@ -220,6 +230,13 @@ export function buildPlist(): string {
     <key>ExitTimeOut</key>
     <integer>${EXIT_TIMEOUT_SEC}</integer>
 
+    <!-- Tomo is what answers the owner's messages, so it is scheduled like
+         an app in the foreground rather than as a background job: launchd
+         would otherwise let it be throttled behind whatever heavy work
+         (builds, simulators) happens to be running on the machine. -->
+    <key>ProcessType</key>
+    <string>Interactive</string>
+
     <key>EnvironmentVariables</key>
     <dict>
         <key>HOME</key>
@@ -262,4 +279,196 @@ function escapeXml(value: string): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&apos;");
+}
+
+/** What a stale LaunchAgent is fixed with. Restarts the daemon. */
+export const AUTOSTART_REINSTALL_COMMAND = "tomo autostart reinstall";
+
+interface PathDeps {
+  exists: (path: string) => boolean;
+  realpath: (path: string) => string;
+}
+
+const defaultPathDeps: PathDeps = {
+  exists: existsSync,
+  realpath: (path) => realpathSync(path),
+};
+
+/**
+ * A path to the running node binary that survives a package-manager upgrade.
+ *
+ * `process.execPath` is the resolved binary, which under Homebrew is a
+ * versioned keg (`<prefix>/Cellar/node@22/22.22.0/bin/node`). Written into the
+ * plist as is, the daemon stops starting the moment an upgrade removes that
+ * keg. Homebrew keeps two version-free links to it: `<prefix>/opt/<formula>`
+ * (follows upgrades of the same formula, so the major version stays put) and
+ * `<prefix>/bin/node` (whatever node is linked). The first one that resolves
+ * to the very binary we are running wins; anything else is left untouched.
+ */
+export function stableNodePath(execPath: string, deps: PathDeps = defaultPathDeps): string {
+  const match = /^(.*)\/Cellar\/([^/]+)\/[^/]+\/bin\/node$/.exec(execPath);
+  if (!match) return execPath;
+  const [, prefix, formula] = match;
+  let target: string;
+  try { target = deps.realpath(execPath); } catch { return execPath; }
+  for (const candidate of [`${prefix}/opt/${formula}/bin/node`, `${prefix}/bin/node`]) {
+    try {
+      if (deps.exists(candidate) && deps.realpath(candidate) === target) return candidate;
+    } catch { /* dangling link: try the next one */ }
+  }
+  return execPath;
+}
+
+export type PlistValue = string | number | boolean | PlistValue[] | { [key: string]: PlistValue };
+
+/**
+ * Parse the subset of the XML property-list format that `buildPlist` writes
+ * (dict, array, string, integer, real, true, false). Not a general plist
+ * reader; anything else throws, which the drift check reports as unreadable.
+ */
+export function parsePlist(xml: string): Record<string, PlistValue> {
+  const tokens = xml
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<\?[\s\S]*?\?>/g, "")
+    .replace(/<!DOCTYPE[\s\S]*?>/g, "")
+    .match(/<[^>]+>|[^<]+/g)
+    ?.filter((t) => t.trim() !== "") ?? [];
+  let i = 0;
+  const next = (): string => {
+    const t = tokens[i++];
+    if (t === undefined) throw new Error("unexpected end of plist");
+    return t.trim();
+  };
+  const textUntil = (close: string): string => {
+    let text = "";
+    if (tokens[i] !== undefined && !tokens[i].startsWith("<")) text = tokens[i++];
+    if (next() !== close) throw new Error(`expected ${close}`);
+    return unescapeXml(text);
+  };
+  const value = (): PlistValue => {
+    const open = next();
+    switch (open) {
+      case "<string>": return textUntil("</string>").trim();
+      case "<string/>": return "";
+      case "<integer>":
+      case "<real>": {
+        const text = textUntil(open === "<integer>" ? "</integer>" : "</real>");
+        const n = Number(text.trim());
+        if (!Number.isFinite(n)) throw new Error(`bad number ${text}`);
+        return n;
+      }
+      case "<true/>": return true;
+      case "<false/>": return false;
+      case "<array/>": return [];
+      case "<dict/>": return {};
+      case "<array>": {
+        const items: PlistValue[] = [];
+        while (tokens[i]?.trim() !== "</array>") items.push(value());
+        i++;
+        return items;
+      }
+      case "<dict>": {
+        const dict: Record<string, PlistValue> = {};
+        while (tokens[i]?.trim() !== "</dict>") {
+          if (next() !== "<key>") throw new Error("expected <key>");
+          const key = textUntil("</key>").trim();
+          dict[key] = value();
+        }
+        i++;
+        return dict;
+      }
+      default: throw new Error(`unsupported plist element ${open}`);
+    }
+  };
+  if (!next().startsWith("<plist")) throw new Error("not a plist");
+  const root = value();
+  if (typeof root !== "object" || root === null || Array.isArray(root)) throw new Error("plist root is not a dict");
+  return root;
+}
+
+/**
+ * Where an installed LaunchAgent plist differs from the one this build would
+ * write, one line per difference ("" means none). `samePath` decides whether
+ * two spellings of the CLI script are the same file (a symlinked checkout);
+ * the node path is compared literally on purpose, since a versioned keg and
+ * its stable alias resolve to the same file today and only one survives an
+ * upgrade.
+ */
+export function plistDrift(
+  installed: string,
+  rendered: string,
+  samePath: (a: string, b: string) => boolean = (a, b) => a === b,
+): string[] {
+  let have: Record<string, PlistValue>;
+  try {
+    have = parsePlist(installed);
+  } catch (err) {
+    return [`installed plist is unreadable (${(err as Error).message})`];
+  }
+  const want = parsePlist(rendered);
+  const diffs: string[] = [];
+  const show = (v: PlistValue | undefined): string => (v === undefined ? "missing" : JSON.stringify(v));
+  const walk = (path: string, a: PlistValue | undefined, b: PlistValue | undefined): void => {
+    if (path === "ProgramArguments[1]" && typeof a === "string" && typeof b === "string" && samePath(a, b)) return;
+    const bothDicts = isDict(a) && isDict(b);
+    if (bothDicts) {
+      for (const key of new Set([...Object.keys(b), ...Object.keys(a)])) {
+        walk(path ? `${path}.${key}` : key, a[key], b[key]);
+      }
+      return;
+    }
+    if (Array.isArray(a) && Array.isArray(b) && a.length === b.length) {
+      a.forEach((item, idx) => walk(`${path}[${idx}]`, item, b[idx]));
+      return;
+    }
+    if (JSON.stringify(a) !== JSON.stringify(b)) {
+      diffs.push(b === undefined ? `${path}: not expected (installed ${show(a)})` : `${path}: ${show(a)}, expected ${show(b)}`);
+    }
+  };
+  walk("", have, want);
+  return diffs;
+}
+
+function isDict(v: PlistValue | undefined): v is { [key: string]: PlistValue } {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+export interface AutostartDrift {
+  plistPath: string;
+  differences: string[];
+  reinstallCommand: string;
+}
+
+/**
+ * Compare the installed LaunchAgent with what this build would install.
+ * Null when autostart is off or the two agree. Never rewrites anything:
+ * reinstalling restarts the daemon, so that is left to the owner.
+ */
+export function checkAutostartDrift(
+  opts: { plistPath?: string; render?: () => string; readInstalled?: (path: string) => string } = {},
+): AutostartDrift | null {
+  const plistPath = opts.plistPath ?? LAUNCH_AGENT_PLIST_PATH;
+  if (opts.plistPath === undefined && !isAutostartEnabled()) return null;
+  let installed: string;
+  try {
+    installed = (opts.readInstalled ?? ((p: string) => readFileSync(p, "utf-8")))(plistPath);
+  } catch {
+    return null;
+  }
+  const differences = plistDrift(installed, (opts.render ?? (() => buildPlist()))(), sameFile);
+  return differences.length === 0 ? null : { plistPath, differences, reinstallCommand: AUTOSTART_REINSTALL_COMMAND };
+}
+
+function sameFile(a: string, b: string): boolean {
+  if (a === b) return true;
+  try { return realpathSync(a) === realpathSync(b); } catch { return false; }
+}
+
+function unescapeXml(value: string): string {
+  return value
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, "\"")
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&");
 }

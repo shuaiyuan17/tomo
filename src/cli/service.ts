@@ -362,12 +362,11 @@ export type PlistValue = string | number | boolean | PlistValue[] | { [key: stri
  * reader; anything else throws, which the drift check reports as unreadable.
  */
 export function parsePlist(xml: string): Record<string, PlistValue> {
+  // Comments, the XML declaration and the DOCTYPE are tokens of their own
+  // (so a comment containing ">" stays one token) and are then skipped.
   const tokens = xml
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/<\?[\s\S]*?\?>/g, "")
-    .replace(/<!DOCTYPE[\s\S]*?>/g, "")
-    .match(/<[^>]+>|[^<]+/g)
-    ?.filter((t) => t.trim() !== "")
+    .match(/<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!DOCTYPE[^>]*>|<[^>]+>|[^<]+/g)
+    ?.filter((t) => t.trim() !== "" && !t.startsWith("<!--") && !t.startsWith("<?") && !t.startsWith("<!DOCTYPE"))
     // `<true />` and `<true/>` are the same element; tools that rewrite
     // plists are free to emit either.
     .map((t) => (t.startsWith("<") ? t.replace(/\s+(\/?)>$/, "$1>") : t)) ?? [];

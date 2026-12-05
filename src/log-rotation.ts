@@ -60,7 +60,10 @@ export interface ReopenableDestination {
   reopen(file?: string): void;
   /** sonic-boom sets this public field (its typings omit it): -1 while opening. */
   readonly fd?: number;
+  /** sonic-boom's saved path: still null when its first open failed, and then its reopen() refuses. */
+  file?: string | null;
   once(event: "ready", listener: () => void): unknown;
+  on?(event: "error" | "ready", listener: (err?: Error) => void): unknown;
   flush?(cb?: (err?: Error | null) => void): void;
   flushSync?(): void;
   end?(): void;
@@ -126,7 +129,8 @@ export class RotatingLogFile {
   private readonly isAlive: (pid: number) => boolean;
   private readonly now: () => number;
   private readonly settleMs: number;
-  private readonly createdAt: number;
+  /** The destination's open failed and it holds no descriptor: writes are dropped until a reopen succeeds. */
+  private openFailed = false;
   private settleTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(readonly path: string, private readonly dest: ReopenableDestination, options: RotatingLogFileOptions = {}) {
@@ -134,7 +138,11 @@ export class RotatingLogFile {
     this.report = options.report ?? ((line) => { try { process.stderr.write(line.endsWith("\n") ? line : `${line}\n`); } catch { /* nowhere left */ } });
     this.isAlive = options.isAlive ?? defaultIsAlive;
     this.now = options.now ?? Date.now;
-    this.createdAt = this.now();
+    // A failed open leaves sonic-boom with no descriptor, and a write then
+    // throws inside it and leaves it stuck mid-write, so that it could never
+    // reopen. Stop writing to it until it has a file again.
+    dest.on?.("error", () => { if (typeof dest.fd !== "number" || dest.fd < 0) this.openFailed = true; });
+    dest.on?.("ready", () => { this.openFailed = false; });
     try { this.bytes = statSync(path).size; } catch { this.bytes = 0; }
     const interval = options.checkIntervalMs ?? LOG_CHECK_INTERVAL_MS;
     this.settleMs = options.settleMs ?? 2 * LOG_CHECK_INTERVAL_MS;
@@ -158,6 +166,11 @@ export class RotatingLogFile {
   }
 
   write(chunk: string): boolean {
+    if (this.openFailed) {
+      this.fail("open", new Error("the log file could not be opened; lines are dropped until it can"));
+      if (this.now() - this.lastCheckAt >= WRITE_CHECK_MIN_GAP_MS) this.check();
+      return false;
+    }
     let ok: boolean;
     try {
       ok = this.dest.write(chunk);
@@ -212,8 +225,8 @@ export class RotatingLogFile {
     const fd = this.dest.fd;
     if (this.reopenInFlight()) return;
     if (typeof fd === "number" && fd < 0) {
-      // Normally still opening; long after start, the open failed: try again.
-      if (this.now() - this.createdAt > READY_FALLBACK_MS * 2) this.reopen();
+      // Normally still opening; if the open failed, try again.
+      if (this.openFailed) this.reopen();
       return;
     }
     let st: Stats;
@@ -256,7 +269,10 @@ export class RotatingLogFile {
     this.reopenFrom = typeof from === "number" ? from : -1;
     this.reopenAt = this.now();
     try {
-      this.dest.reopen();
+      // A destination whose first open failed has no path saved, and its
+      // reopen() throws before looking at the argument.
+      if (!this.dest.file) this.dest.file = this.path;
+      this.dest.reopen(this.path);
     } catch (err) {
       this.reopenFrom = null;
       this.fail("reopen", err);
@@ -336,8 +352,9 @@ export class RotatingLogFile {
       let st: Stats;
       try { st = statSync(join(dir, r.name)); } catch { return false; }
       if (r.index < 2 && st.size <= limits.maxBytes * OVERSIZE_FACTOR) return false;
-      // Wall clock: file times are.
-      if (Date.now() - st.mtimeMs < this.settleMs) { unsettled = true; return false; }
+      // Wall clock: file times are. ctime too: a rename does not touch
+      // mtime, so a file rotated a moment ago may still look old by mtime.
+      if (Date.now() - Math.max(st.mtimeMs, st.ctimeMs) < this.settleMs) { unsettled = true; return false; }
       return true;
     });
     // Come back for the files still being written to (see settleMs).

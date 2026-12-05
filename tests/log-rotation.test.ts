@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, utimesSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
@@ -170,6 +170,9 @@ describe("RotatingLogFile", () => {
 
   it("does not compress a rotated file that was written to moments ago (another process may still hold it)", async () => {
     writeFileSync(path, Array.from({ length: 200 }, (_, i) => line(i)).join(""));
+    // Idle for an hour: only the rename itself (ctime) says it was rotated just now.
+    const hourAgo = new Date(Date.now() - 3_600_000);
+    utimesSync(path, hourAgo, hourAgo);
     const { s, dest } = stream({ settleMs: 60_000 });
     s.configure({ maxBytes: 1_000, keep: 5 });
     s.write(line(200));
@@ -187,5 +190,31 @@ describe("RotatingLogFile", () => {
     expect(s.write(line(1))).toBe(false);
     expect(s.write(line(2))).toBe(false);
     expect(reports).toHaveLength(1);
+  });
+
+  it("stops writing to a destination whose open failed, and recovers once the file can be opened", async () => {
+    const blocked = join(dir, "missing-dir", "tomo.log");
+    // A file where the directory should be: the open fails (ENOTDIR), as on a full disk.
+    writeFileSync(join(dir, "missing-dir"), "");
+    const dest = pino.destination({ dest: blocked, sync: false });
+    const errors: Error[] = [];
+    dest.on("error", (e: Error) => errors.push(e));
+    const reports: string[] = [];
+    let t = 0;
+    const s = new RotatingLogFile(blocked, dest, { checkIntervalMs: 0, report: (l) => reports.push(l), now: () => (t += 5_000) });
+    open.push(s);
+    await vi.waitFor(() => expect(errors.length).toBeGreaterThan(0));
+    expect(() => { s.write(line(1)); s.write(line(2)); }).not.toThrow();
+    expect(reports).toHaveLength(1);
+    // The disk is back.
+    rmSync(join(dir, "missing-dir"));
+    mkdirSync(join(dir, "missing-dir"));
+    await vi.waitFor(() => {
+      s.check();
+      expect(existsSync(blocked)).toBe(true);
+    });
+    await vi.waitFor(() => expect(typeof dest.fd === "number" && dest.fd >= 0).toBe(true));
+    s.write(line(3));
+    await vi.waitFor(() => expect(readFileSync(blocked, "utf8")).toBe(line(3)));
   });
 });

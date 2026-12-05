@@ -46,6 +46,10 @@ export interface SubsessionHarness {
   sdk: Set<string>;
   unlinked: string[];
   stopped: string[];
+  /** stopTurn calls (task_message's interrupt), by task key. */
+  turnStops: string[];
+  /** stopTurn's answer: true once it stopped the turn in flight (default: no turn to stop). */
+  onStopTurn?: (key: string) => boolean;
   closed: string[];
   context: Map<string, { used: number; estimated: boolean }>;
   /** Enabled cron jobs per task key. */
@@ -126,6 +130,7 @@ export function subsessionHarness(opts: SubsessionHarnessOptions): SubsessionHar
     sdk: opts.sdk ?? new Set(),
     unlinked: opts.unlinked ?? [],
     stopped: [],
+    turnStops: [],
     closed: [],
     context: new Map(),
     cron: new Map(),
@@ -212,6 +217,7 @@ export function subsessionHarness(opts: SubsessionHarnessOptions): SubsessionHar
     cronJobCount: (key) => { h.onCronCount?.(key); return h.cronUnknown ? undefined : h.cron.get(key) ?? 0; },
     removeCronJobs: (key) => { h.cron.delete(key); },
     stopSession: async (key) => { h.stopped.push(key); },
+    stopTurn: async (key) => { h.turnStops.push(key); return h.onStopTurn?.(key) ?? false; },
     hasTurnInFlight: () => h.inFlight,
     closeSession: (key) => { h.closed.push(key); },
     hasBackgroundWork: (key) => h.background.has(key),

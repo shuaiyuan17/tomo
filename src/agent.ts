@@ -676,6 +676,7 @@ export class Agent {
       cronJobCount: (key) => cron.count(key),
       removeCronJobs: (key) => cron.removeAll(key),
       stopSession: (key, timeoutMs) => this.stopTaskSession(key, timeoutMs),
+      stopTurn: (key) => this.liveSessionManager.stopTurn(key),
       hasTurnInFlight: (key) => this.liveSessionManager.hasTurnInFlight(key),
       hasBackgroundWork: (key) => this.hasBackgroundWork(key),
       closeSession: (key) => this.liveSessionManager.closeLiveSession(key),

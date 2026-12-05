@@ -98,6 +98,8 @@ const RESULT_MAX = 100_000;
 const CONFIRM_DELAY_MS = 1_000;
 /** A message send that has not answered by then is given up on (and settled later from the history). */
 const SEND_TIMEOUT_MS = 60_000;
+/** How long an interrupted turn gets to drain to idle before its stream is closed. */
+const INTERRUPT_TIMEOUT_MS = 30_000;
 /** A send not found in the history this long after it went out never landed. */
 export const SEND_SETTLE_MS = 5 * 60_000;
 
@@ -228,6 +230,24 @@ export class ManagedBackend implements TaskBackend {
     while (this.turns.has(record.id) && Date.now() < deadline) await this.sleep(100);
     const still = this.turns.get(record.id);
     if (still) still.stream?.close();
+  }
+
+  /** Stop only the turn in flight (TaskBackend.interruptTurn): the remote session and its history stay. */
+  async interruptTurn(record: BackendRecord): Promise<boolean> {
+    // Only this turn: stop() waits on and closes whatever turn the task runs
+    // by then, which can be the next one (carrying the message).
+    const ctl = this.turns.get(record.id);
+    if (!ctl) return false;
+    ctl.stopRequested = true;
+    ctl.stopDeadline = Date.now() + INTERRUPT_TIMEOUT_MS;
+    const sessionId = (this.deps.getRecord(record.id) ?? record).remote?.sessionId;
+    if (sessionId) {
+      // Sent only while that turn runs: an interrupt reaching the next one would stop it.
+      await this.api()
+        .then((api) => (this.turns.get(record.id) === ctl ? api.sendEvents(sessionId, [{ type: "user.interrupt" }]) : undefined))
+        .catch((err) => { log.warn({ err: errText(err), id: record.id }, "Managed task: interrupt failed"); });
+    }
+    return true;
   }
 
   /** The task ended: its remote session goes (TaskBackend.release). */

@@ -412,6 +412,23 @@ describe("ManagedBackend: stop and delete", () => {
     expect(h.backend.hasTurnInFlight(r)).toBe(false);
   });
 
+  it("interruptTurn stops only the turn: the remote session stays; with no turn running it does nothing", async () => {
+    const h = harness();
+    h.api.script = (api, s, sent) => {
+      if (sent.type === "user.message") api.emit(s.id, { type: "session.status_running" });
+      if (sent.type === "user.interrupt") api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "end_turn" } });
+    };
+    const r = record();
+    expect(await h.backend.interruptTurn(r)).toBe(false);
+    expect(h.api.calls).not.toContain("send:user.interrupt");
+    const turn = h.backend.runTurn(r, { prompt: "go", bare: false });
+    await vi.waitFor(() => expect(userMessages(h.api)).toHaveLength(1));
+    expect(await h.backend.interruptTurn(h.records.get("s1")!)).toBe(true);
+    await expect(turn).resolves.toEqual({ ok: false, stopped: true });
+    expect(h.api.calls).toContain("send:user.interrupt");
+    expect(h.api.calls.some((c) => c.startsWith("delete"))).toBe(false);
+  });
+
   it("deletes the remote session once, interrupting it first when it runs; a gone session counts as deleted", async () => {
     const api = new FakeManagedApi();
     const s = api.addSession("sesn_x", { status: "running" });

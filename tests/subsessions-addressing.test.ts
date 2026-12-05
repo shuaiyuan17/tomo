@@ -622,6 +622,25 @@ describe("/s commands", () => {
     h.service.stop();
   });
 
+  it("the owning session's task_status shows the brief and the owner's words beside the report, to check one against the other", async () => {
+    const { formatTaskDetail } = await import("../src/mcp/subsession-tools.js");
+    const h = harness(({ prompt, key }) => {
+      if (prompt.includes("subsession-start")) h.service.finish(key, "Fixed the flaky test.");
+      return { ok: true };
+    });
+    h.service.start();
+    spawnTask(h, { brief: "Fix the flaky test and the lint error.", quote: ["fix CI\nboth failures"] });
+    await flush();
+    const record = h.service.get("s1")!;
+    const detail = formatTaskDetail(record, Date.now(), false, true);
+    expect(detail).toContain("Brief:\nFix the flaky test and the lint error.");
+    expect(detail).toContain("The owner's own words when it started:\n> fix CI\n> both failures");
+    expect(detail.indexOf("Brief:")).toBeLessThan(detail.indexOf("Report #1:"));
+    // The task's own view leaves it out: it has its brief.
+    expect(formatTaskDetail(record)).not.toContain("Brief:");
+    h.service.stop();
+  });
+
   it("/s done <n> clears only the report the owner was shown: a report that landed since still needs them", async () => {
     const h = harness(({ prompt, key }) => {
       if (prompt.includes("subsession-start")) h.service.finish(key, "PR #9 is open.", "Review and merge PR #9");

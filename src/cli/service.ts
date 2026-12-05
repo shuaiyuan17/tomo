@@ -32,12 +32,8 @@ export async function enableAutostart(): Promise<void> {
     throw new Error("Autostart is only supported on macOS.");
   }
 
-  // Wait for the manual daemon to actually exit before handing the pid file
-  // to launchd. Bootstrapping while it was still inside its graceful shutdown
-  // — and with its exclusion claim already unlinked — started a second daemon
-  // alongside it. If it will not die, refuse rather than double up.
-  await stopRecordedDaemon(PID_FILE);
-
+  // Everything that can fail on the filesystem happens before the daemon is
+  // stopped, so a failed preflight leaves Tomo running.
   const plist = buildPlist();
   // launchd opens the log files before the daemon runs; their directory must exist.
   mkdirSync(join(homedir(), ".tomo", "logs"), { recursive: true });
@@ -53,6 +49,12 @@ export async function enableAutostart(): Promise<void> {
       throw new Error(`Cannot back up the installed LaunchAgent before replacing it: ${(err as Error).message}`, { cause: err });
     }
   }
+  // Wait for the manual daemon to actually exit before handing the pid file
+  // to launchd. Bootstrapping while it was still inside its graceful shutdown
+  // — and with its exclusion claim already unlinked — started a second daemon
+  // alongside it. If it will not die, refuse rather than double up.
+  await stopRecordedDaemon(PID_FILE);
+
   writePlistAtomically(LAUNCH_AGENT_PLIST_PATH, plist);
 
   const domain = guiDomain();
@@ -407,7 +409,7 @@ export function parsePlist(xml: string): Record<string, PlistValue> {
         const dict: Record<string, PlistValue> = {};
         while (tokens[i]?.trim() !== "</dict>") {
           if (next() !== "<key>") throw new Error("expected <key>");
-          const key = textUntil("</key>").trim();
+          const key = textUntil("</key>");
           dict[key] = value();
         }
         i++;
@@ -438,6 +440,11 @@ export function plistDrift(
   rendered: string,
   samePath: (a: string, b: string) => boolean = (a, b) => a === b,
 ): string[] {
+  // A binary plist (`plutil -convert binary1`) is valid for launchd but not
+  // something this reader compares; say that rather than "unreadable".
+  if (installed.startsWith("bplist")) {
+    return ["installed plist is in binary format and was not compared (a reinstall writes it back as XML)"];
+  }
   let have: Record<string, PlistValue>;
   try {
     have = parsePlist(installed);

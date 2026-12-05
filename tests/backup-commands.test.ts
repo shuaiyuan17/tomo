@@ -50,6 +50,8 @@ vi.mock("../src/config.js", () => ({
     get sessionsDir() { return paths.sessionsDir; },
     sdkSessionsDir: join(paths.tomoHome, "sdk-sessions"),
     dbPath: join(paths.tomoHome, "data", "tomo.db"),
+    // The free-space refusal has its own tests (disk-guard.test.ts); off here so a full test disk cannot fail these.
+    diskGuard: { enabled: false, lowFreeGB: 8, criticalFreeGB: 3, checkMinutes: 5, path: null },
   },
   CONFIG_PATH: join(paths.tomoHome, "config.json"),
 }));

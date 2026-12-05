@@ -3237,10 +3237,20 @@ export class SubsessionService {
     const id = record.id;
     this.clearQuotaResume(id);
     // A little past the reset, so the provider's window has rolled over; capped at what setTimeout takes (re-armed then).
-    const delay = Math.min(Math.max(0, resetsAt - this.now()) + QUOTA_RESUME_SLACK_MS, MAX_TIMER_MS);
+    this.setQuotaResumeTimer(id, resetsAt, Math.min(Math.max(0, resetsAt - this.now()) + QUOTA_RESUME_SLACK_MS, MAX_TIMER_MS));
+  }
+
+  private setQuotaResumeTimer(id: string, resetsAt: number, delay: number): void {
     const timer = setTimeout(() => {
       this.quotaResumeTimers.delete(id);
-      this.safely(() => this.resumeAfterQuotaReset(id, resetsAt), "resume after a usage reset");
+      try {
+        this.resumeAfterQuotaReset(id, resetsAt);
+      } catch (err) {
+        // The table could not be read or written just now: asked again by a
+        // timer (never at once), or the task would wait for a word after all.
+        log.error({ err, id }, "Sub-session resume after a usage reset failed; trying again");
+        if (this.open && !this.deps.isStopping()) this.setQuotaResumeTimer(id, resetsAt, SETTLE_RETRY_MS);
+      }
     }, delay);
     timer.unref?.();
     this.quotaResumeTimers.set(id, timer);
@@ -3265,9 +3275,10 @@ export class SubsessionService {
     const outcome = this.transition(id, "release", {
       reason: "its usage window reset",
       expectFrom: ["waiting"],
-      guard: (r) => (samePause(r) ? inputQueueFull(r) : NOT_RELEASABLE),
+      guard: (r) => (samePause(r) ? undefined : NOT_RELEASABLE),
       patch: (r) => {
-        appendInput(r, formatTomoEvent("subsession-continue", "The usage window that paused you has reset. Continue with the task."), HARNESS);
+        // A full queue goes on with what it holds: the line is left out, never the release.
+        if (!inputQueueFull(r)) appendInput(r, formatTomoEvent("subsession-continue", "The usage window that paused you has reset. Continue with the task."), HARNESS);
         (r.updates ??= []).push({ at: this.now(), text: ownerT("subsessions")("resumedAfterQuotaReset"), kind: "release" });
       },
     });

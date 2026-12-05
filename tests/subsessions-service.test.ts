@@ -3721,6 +3721,65 @@ describe("SubsessionService: a usage pause goes on by itself at its window's res
     }
   });
 
+  it("asks again by a timer when the table cannot be read at the reset", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const h = harness({}, working((turn, hh) => hh.service.finish(turn.key, "ok")));
+      const clock = clocked(h);
+      const resetsAt = clock.now() + 3_600_000;
+      h.quota = { window: "five_hour", percent: 90, resetsAt };
+      h.service.start();
+      const t = spawn(h);
+      await flush();
+      expect(h.store.get(t.id)?.pausedBy).toMatchObject({ kind: "quota", resetsAt });
+      const realGet = h.store.get.bind(h.store);
+      let fail = true;
+      h.store.get = ((...args: Parameters<typeof realGet>) => {
+        if (fail) { fail = false; throw new Error("disk busy"); }
+        return realGet(...args);
+      }) as typeof realGet;
+      clock.set(resetsAt + 60_000);
+      h.quota = { window: "five_hour", percent: 5, resetsAt: resetsAt + 5 * 3_600_000 };
+      vi.advanceTimersByTime(3_660_000);
+      await flush();
+      expect(fail).toBe(false);
+      // Not at once, and not lost: the retry timer releases it.
+      expect(h.store.get(t.id)?.status).toBe("waiting");
+      vi.advanceTimersByTime(SETTLE_RETRY_MS);
+      await flush();
+      expect(h.store.get(t.id)?.status).toBe("finished");
+      expect(h.turns).toHaveLength(1);
+      h.service.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a full input queue does not keep the pause: the task goes on with what it holds", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const h = harness({}, working((turn, hh) => hh.service.finish(turn.key, "ok")));
+      const clock = clocked(h);
+      const resetsAt = clock.now() + 3_600_000;
+      h.quota = { window: "five_hour", percent: 90, resetsAt };
+      h.service.start();
+      const t = spawn(h);
+      await flush();
+      h.store.update(t.id, (r) => { while (r.pendingInput.length < PENDING_INPUT_MAX) appendInput(r, `note ${r.pendingInput.length}`, HARNESS); });
+      clock.set(resetsAt + 60_000);
+      h.quota = { window: "five_hour", percent: 5, resetsAt: resetsAt + 5 * 3_600_000 };
+      vi.advanceTimersByTime(3_660_000);
+      await flush();
+      const record = h.store.get(t.id)!;
+      expect(record.transitions.find((x) => x.event === "release")).toMatchObject({ from: "waiting", to: "queued" });
+      expect(h.turns.length).toBeGreaterThan(0);
+      expect(h.turns[0].prompt).not.toContain("The usage window that paused you has reset");
+      h.service.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("with no reset time known it waits for a word, as before", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {

@@ -1,7 +1,7 @@
 import { activeTotalMs, CHECKPOINT_MAX, currentStep, isTimestamp, joinedLine, needsOwner, OWNER_ACTION_MAX, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, reportNumber, STEP_RESULT_MAX, TRANSITION_LOG_KEEP, UPDATES_KEEP, type SubsessionRecord } from "../agent/subsessions/types.js";
 import type { SubsessionEvent } from "../agent/subsessions/state-machine.js";
 import type { HomeSubsession } from "../home/status-reducer.js";
-import type { WebSubsession, WebSubsessionDetail, WebSubsessionMilestone, WebSubsessionStatus, WebSubsessionUpdate } from "./protocol.js";
+import { clipSearchQuery, type WebSubsession, type WebSubsessionDetail, type WebSubsessionMilestone, type WebSubsessionStatus, type WebSubsessionUpdate } from "./protocol.js";
 
 /**
  * The owner's sub-sessions as the web Tasks rail shows them (daemon side).
@@ -95,8 +95,17 @@ export function subsessionList(records: readonly SubsessionRecord[], scope: stri
 
 /** A search answers with at most this many tasks (the most recently active). */
 export const MAX_SEARCH_SUBSESSIONS = 50;
-/** A search query is cut to this many characters. */
-export const SEARCH_QUERY_MAX = 200;
+/**
+ * A search answer's rows, serialized, stay under this many characters: a
+ * row's fields are clipped except the model name, and the answer shares the
+ * 2 MiB IPC budget with whatever else is in flight.
+ */
+export const SEARCH_ANSWER_MAX_CHARS = 256_000;
+
+/** For comparing in any case: lower case, with the Greek final sigma as the plain one (a title ending in Σ lowers to ς, a query's σ does not). */
+function folded(text: string): string {
+  return text.toLowerCase().replaceAll("ς", "σ");
+}
 
 /**
  * The scope's tasks matching `query`, for a client's search (`GET
@@ -105,20 +114,28 @@ export const SEARCH_QUERY_MAX = 200;
  * excepted. Every word of the query must be found, in any case, in the
  * task's id, title, status, brief, the step it is on or what its report asks
  * of the owner. The most recently active first, at most
- * MAX_SEARCH_SUBSESSIONS. A query with no word in it finds nothing.
+ * MAX_SEARCH_SUBSESSIONS and SEARCH_ANSWER_MAX_CHARS. A query with no word
+ * in it finds nothing.
  */
 export function subsessionSearch(records: readonly SubsessionRecord[], scope: string, now: number, query: string, working: (key: string) => boolean, live: (record: SubsessionRecord) => SubsessionLive = () => ({})): WebSubsession[] {
-  const words = query.slice(0, SEARCH_QUERY_MAX).toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  const words = folded(clipSearchQuery(query)).split(/\s+/).filter(Boolean);
   if (!words.length) return [];
   const found: WebSubsession[] = [];
   for (const record of records) {
     const view = subsessionView(record, scope, now, working(record.sessionKey), live(record));
     if (!view) continue;
-    const text = [view.id, view.title, view.status, record.brief, view.step ?? "", view.ownerAction ?? ""].join("\n").toLocaleLowerCase();
+    const text = folded([view.id, view.title, view.status, record.brief, view.step ?? "", view.ownerAction ?? ""].join("\n"));
     if (words.every((word) => text.includes(word))) found.push(view);
   }
   const last = (v: WebSubsession) => Math.max(v.lastActivityAt, v.endedAt ?? 0);
-  return found.sort((a, b) => last(b) - last(a) || a.id.localeCompare(b.id)).slice(0, MAX_SEARCH_SUBSESSIONS);
+  const answer: WebSubsession[] = [];
+  let size = 0;
+  for (const view of found.sort((a, b) => last(b) - last(a) || a.id.localeCompare(b.id)).slice(0, MAX_SEARCH_SUBSESSIONS)) {
+    size += JSON.stringify(view).length;
+    if (size > SEARCH_ANSWER_MAX_CHARS) break;
+    answer.push(view);
+  }
+  return answer;
 }
 
 /**

@@ -11,7 +11,7 @@ import { CompressedAssets, IMMUTABLE_CACHE, localizeIndexHtml, pickEncoding } fr
 import { WebAccess } from "./access.js";
 import { webConfigSchema } from "./config.js";
 import { PAIR_PATH, TailnetPairing, type PairDecision, type TailnetPairingOptions } from "./tailnet-pairing.js";
-import { credentialSubmitSchema, permissionDecisionSchema, permissionRevokeSchema, cronChangeSchema, HOME_SNAPSHOT_MAX_BYTES, homeSnapshotSchema, MAX_BODY_BYTES, MAX_BUFFER_BYTES, mcpReconnectSchema, messageInputSchema, modelChangeSchema, rpcTimeoutMs, WebError,
+import { clipSearchQuery, credentialSubmitSchema, permissionDecisionSchema, permissionRevokeSchema, cronChangeSchema, HOME_SNAPSHOT_MAX_BYTES, homeSnapshotSchema, MAX_BODY_BYTES, MAX_BUFFER_BYTES, mcpReconnectSchema, messageInputSchema, modelChangeSchema, rpcTimeoutMs, WebError,
   type EventEnvelope, type Rpc, type TaskAction, type WebCompaction, type WebHome, type WebMcpLive, type WebRequest, type WebSync, type WebTaskAccess, type WebUsage, SUBSESSION_ID, subsessionDoneSchema, subsessionMessageSchema } from "./protocol.js";
 import { homeSceneSchema } from "../home/scene.js";
 import { decodeSnapshotPng } from "../home/snapshot.js";
@@ -291,7 +291,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         }
         if (url.pathname === "/api/v1/subsessions") {
           // `?q=`: the tasks matching it, older ones included (a client's search). Cut, not refused: a search field is typed into.
-          const query = url.searchParams.get("q")?.trim().slice(0, 200);
+          const query = clipSearchQuery(url.searchParams.get("q")?.trim() ?? "");
           json(res, 200, await rpc(query ? { method: "subsessions", query } : { method: "subsessions" }));
           return;
         }

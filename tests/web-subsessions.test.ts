@@ -9,7 +9,8 @@ import { SubsessionStore } from "../src/agent/subsessions/store.js";
 import { TRANSITION_LOG_KEEP, UPDATES_KEEP, type SubsessionRecord } from "../src/agent/subsessions/types.js";
 import type { OwnerConfig } from "../src/owner.js";
 import { rpcSchema, type WebEvent, type WebSubsession } from "../src/web/protocol.js";
-import { BRIEF_LIMIT, EARLIER_REPORTS_LIMIT, ENTRY_LIMIT, MAX_RAIL_SUBSESSIONS, MAX_SEARCH_SUBSESSIONS, SUBSESSION_ENDED_VISIBLE_MS, UPDATES_LIMIT, subsessionDetail, subsessionUpdates, subsessionList, subsessionSearch, subsessionView } from "../src/web/subsessions-view.js";
+import { clipSearchQuery, SEARCH_QUERY_MAX } from "../src/web/protocol.js";
+import { BRIEF_LIMIT, EARLIER_REPORTS_LIMIT, ENTRY_LIMIT, MAX_RAIL_SUBSESSIONS, MAX_SEARCH_SUBSESSIONS, SEARCH_ANSWER_MAX_CHARS, SUBSESSION_ENDED_VISIBLE_MS, UPDATES_LIMIT, subsessionDetail, subsessionUpdates, subsessionList, subsessionSearch, subsessionView } from "../src/web/subsessions-view.js";
 
 const NOW = 1_800_000_000_000;
 const H = 3_600_000;
@@ -57,6 +58,17 @@ describe("the rail's view of sub-sessions", () => {
     const found = subsessionSearch(many, "dm:owner", NOW, "bulk", () => false);
     expect(found).toHaveLength(MAX_SEARCH_SUBSESSIONS);
     expect(found[0].id).toBe("s200");
+    // The answer stays inside its share of the IPC budget whatever the rows carry (a model name is not clipped).
+    const heavy = subsessionSearch(many, "dm:owner", NOW, "bulk", () => false, () => ({ model: "m".repeat(42_000) }));
+    expect(heavy.length).toBeGreaterThan(0);
+    expect(heavy.length).toBeLessThan(MAX_SEARCH_SUBSESSIONS);
+    expect(JSON.stringify(heavy).length).toBeLessThanOrEqual(SEARCH_ANSWER_MAX_CHARS + heavy.length + 1);
+    // Any case: a Greek title's final sigma is found by a plain one.
+    expect(subsessionSearch([record("s1", { title: "ΟΔΟΣ" })], "dm:owner", NOW, "οδοσ", () => false)).toHaveLength(1);
+    // A long query is cut at a whole character: half an emoji would match other emoji.
+    const long = `${"a".repeat(SEARCH_QUERY_MAX - 1)}😀`;
+    expect(clipSearchQuery(long)).toBe("a".repeat(SEARCH_QUERY_MAX - 1));
+    expect(clipSearchQuery("flaky 😀")).toBe("flaky 😀");
   });
 
   it("keeps a finished task that needs the owner with the open ones, however long ago it finished", () => {

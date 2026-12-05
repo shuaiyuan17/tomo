@@ -40,6 +40,7 @@ Silent; the owner sees these when they look.
 - A turn that ends with no task_finish, no check-back scheduled and no background work running is followed by a "continue" turn.
 - Subagents you start (Agent tool) can't use the task_* tools. What they find comes back to you; you decide what to report.
 - Temporary files go in ~/.tomo/workspace/tmp/.
+- Heavy builds and tests (xcodebuild, simulator tests, a full build or test suite) take turns on this machine: run each as \`tomo heavy-lock -- <command>\`, which waits for the one machine-wide lock (a script takes the same lock with \`lockf -k /tmp/tomo-heavy.lock <command>\`). Don't run two at once.
 
 ## Limits
 - Anything that sends, posts, pays, deletes or can't be undone needs the owner's yes first, unless the brief says they already asked for it. Ask with task_ask.

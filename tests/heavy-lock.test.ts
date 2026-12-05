@@ -88,6 +88,20 @@ describe("heavy-lock", () => {
     expect(() => readFileSync(out, "utf8")).toThrow();
   }, 30_000);
 
+  it.skipIf(!hasLockTool)("on SIGTERM the lock stays held until the command has finished its own cleanup", async () => {
+    const lockPath = join(dir, "heavy.lock");
+    const out = join(dir, "cleanup.txt");
+    const running = runHeavyLocked({ lockPath, waitSec: 60, command: ["/bin/sh", "-c", `trap 'sleep 1; echo cleaned > ${out}; exit 0' TERM; sleep 10 & wait`] });
+    await new Promise((r) => setTimeout(r, 600));
+    process.emit("SIGTERM", "SIGTERM");
+    await new Promise((r) => setTimeout(r, 200));
+    // Still cleaning up: nobody else gets the lock yet.
+    expect(await runHeavyLocked({ lockPath, waitSec: 0, command: ["true"] })).not.toBe(0);
+    await running;
+    expect(readFileSync(out, "utf8").trim()).toBe("cleaned");
+    expect(await runHeavyLocked({ lockPath, waitSec: 0, command: ["true"] })).toBe(0);
+  }, 30_000);
+
   it("records who holds the lock while the command runs, and clears it after", async () => {
     const lockPath = join(dir, "heavy.lock");
     let seen: ReturnType<typeof readHolder> = null;

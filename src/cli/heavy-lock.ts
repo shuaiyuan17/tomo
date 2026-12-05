@@ -1,5 +1,5 @@
 import { Command } from "commander";
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { constants } from "node:os";
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { TOMO_SESSION_KEY_ENV } from "../restart-reason.js";
@@ -70,30 +70,42 @@ export function describeHolder(h: HolderRecord, now = Date.now()): string {
   return `${h.session ?? "a shell"} (pid ${h.pid}, ${mins} min): ${h.command.slice(0, 200)}`;
 }
 
+/** The direct children of `pid` (pgrep -P); empty when none or unknown. */
+function childPids(pid: number): number[] {
+  try {
+    return execFileSync("/usr/bin/pgrep", ["-P", String(pid)], { encoding: "utf8", timeout: 5_000 })
+      .split("\n").map((l) => Number(l.trim())).filter((n) => Number.isInteger(n) && n > 1);
+  } catch {
+    return []; // pgrep exits 1 when there are none
+  }
+}
+
 /**
  * Run a child with our stdio, passing on the signals a terminal or a parent
- * sends; resolves its exit status. `group`: the child gets a process group
- * of its own and a signal goes to the whole group. That is how the lock tool
- * is run: lockf releases the lock on SIGTERM without passing it on (and
- * ignores SIGINT once its command runs), so a signal for it alone would let
- * the build go on unlocked. In its own group it cannot read the terminal,
- * so its stdin is closed (heavy commands read none).
+ * sends; resolves its exit status. `viaLockTool`: the child is the lock tool,
+ * and a signal goes to what it runs, not to it. lockf releases the lock on
+ * SIGTERM at once, without passing it on, so signalling it would free the
+ * lock while the build still runs (or cleans up); signalled, the command
+ * ends, and lockf exits after it, letting go of the lock only then. Still
+ * waiting for the lock (no child yet), lockf itself gets it.
  */
-function runChild(command: string, args: readonly string[], env: NodeJS.ProcessEnv, group = false): Promise<number> {
+function runChild(command: string, args: readonly string[], env: NodeJS.ProcessEnv, viaLockTool = false): Promise<number> {
   return new Promise((resolve) => {
     let child: ChildProcess;
     try {
-      child = spawn(command, args, { stdio: group ? ["ignore", "inherit", "inherit"] : "inherit", env, detached: group });
+      child = spawn(command, args, { stdio: "inherit", env });
     } catch (err) {
       console.error(`heavy-lock: could not start ${command}: ${(err as Error).message}`);
       resolve(127);
       return;
     }
     const forward = (sig: NodeJS.Signals) => () => {
-      try {
-        if (group && child.pid !== undefined) process.kill(-child.pid, sig);
-        else child.kill(sig);
-      } catch { /* gone */ }
+      const inner = viaLockTool && child.pid !== undefined ? childPids(child.pid) : [];
+      if (inner.length > 0) {
+        for (const pid of inner) { try { process.kill(pid, sig); } catch { /* gone */ } }
+        return;
+      }
+      try { child.kill(sig); } catch { /* gone */ }
     };
     const handlers: Array<[NodeJS.Signals, () => void]> = (["SIGINT", "SIGTERM", "SIGHUP"] as const).map((s) => [s, forward(s)]);
     for (const [s, h] of handlers) process.on(s, h);

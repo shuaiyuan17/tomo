@@ -321,8 +321,6 @@ export class LiveSessionManager {
   private unpersistedLinks = new Set<string>();
   /** The id each session started as a NEW conversation was given (sdkOptions newSdkSessionId). */
   private readonly plannedIds = new WeakMap<LiveSession, string>();
-  /** Per key: the link stored before a first turn, until that turn's result is in (dropUnwrittenLink). */
-  private readonly earlyLinks = new Map<string, string>();
   private externalMcpServersBySession = new Map<string, ReadonlySet<string>>();
   private mcpServerConfigsBySession = new Map<string, Record<string, McpServerConfig>>();
   private hotMountQueue: Promise<void> = Promise.resolve();
@@ -1154,8 +1152,8 @@ export class LiveSessionManager {
       }
     }
     // A new conversation gets its id from us, so its link can be stored
-    // when its first turn is sent, not only once that turn's result is in
-    // (linkBeforeFirstTurn).
+    // when its first turn starts, not only once that turn's result is in
+    // (linkAtInit).
     const plannedId = resumeId ? undefined : randomUUID();
     const model = this.deps.getModelOverride(key);
     const externalMcpServers = await this.deps.buildExternalMcpServers(key);
@@ -1194,6 +1192,7 @@ export class LiveSessionManager {
       timeoutMs: config.liveSessionTimeoutMs,
       showThinking: config.showThinking,
       onMcpAuthError: (serverName) => this.deps.refreshExternalMcpToken(serverName),
+      onInit: () => { if (session) this.linkAtInit(key, session); },
       onMcpStatus: (connections) => {
         // Only the key's current session speaks for it.
         if (session) this.observeMcpStatus(key, session, connections, "init");
@@ -1708,11 +1707,6 @@ export class LiveSessionManager {
         // retry resumes it instead of discarding the conversation.
         if (errMsg.includes("No conversation found")) {
           this.deps.clearSdkSessionId(key);
-        } else {
-          // A first turn whose CLI died before it wrote anything: the link
-          // stored when it was sent points at no conversation, and the retry
-          // must start one, not resume that.
-          this.dropUnwrittenLink(key);
         }
 
         const retrySession = await this.getOrCreateLiveSession(key);
@@ -1867,8 +1861,6 @@ export class LiveSessionManager {
     steer: boolean,
     attempt: () => Promise<string>,
   ): Promise<string> {
-    // A steered message joins a turn already sent, which did this.
-    if (!steer) this.linkBeforeFirstTurn(key, session);
     let response: string;
     try {
       response = await attempt();
@@ -1890,69 +1882,40 @@ export class LiveSessionManager {
   }
 
   /**
-   * Store a new conversation's link as its first turn is sent. Until then the
-   * registry learned the id only from that turn's result, so a daemon that
-   * died in the middle of a first turn started the next one on a blank
-   * conversation, and what the lost turn had already done could be done again.
-   * The id is ours (createLiveSession), so nothing has to arrive first.
+   * Store a new conversation's link when the SDK's `init` event of its first
+   * turn arrives. Until then the registry learned the id only from that
+   * turn's result, so a daemon that died in the middle of a first turn
+   * started the next one on a blank conversation, and what the lost turn had
+   * already done could be done again. The id is ours (createLiveSession).
    *
-   * Not at creation: a session built and never used would leave a link to a
-   * conversation that does not exist. One whose CLI dies before it writes
-   * anything still can; the next turn's resume then finds no conversation,
-   * and the reset-and-retry in dispatchTurn drops the link and starts anew.
+   * At `init`, not at the send: the CLI has written the transcript by then
+   * (checked here), and no tool call has run yet. A link stored earlier
+   * could point at a conversation that was never written.
    *
    * A registry that cannot be written must not fail the turn: the result's
    * capture (recordTurnCompletion) is still there.
    */
-  private linkBeforeFirstTurn(key: string, session: LiveSession): void {
+  private linkAtInit(key: string, session: LiveSession): void {
     const planned = this.plannedIds.get(session);
     if (!planned || this.liveSessions.get(key) !== session) return;
     try {
       if (this.deps.getSdkSessionId(key)) return;
+      if (!existsSync(getSdkSessionPath(planned, config.sdkSessionsDir))) return;
       this.deps.setSdkSessionId(key, planned);
-      this.earlyLinks.set(key, planned);
-      log.info({ sessionId: planned, key }, "Session ID stored before the first turn");
+      log.info({ sessionId: planned, key }, "Session ID stored at the first turn's start");
     } catch (err) {
-      log.warn({ err, sessionId: planned, key }, "Could not store the SDK session link before the first turn; the turn's result stores it");
+      log.warn({ err, sessionId: planned, key }, "Could not store the SDK session link at the first turn's start; the turn's result stores it");
     }
   }
 
   /**
-   * Whether the registry still has to learn this session's id: it has none,
-   * an earlier write failed, or it holds the id stored before the first turn
-   * and the SDK ran the conversation under another (the SDK's is the one
-   * that can be resumed).
+   * Store the session's id. When the registry holds the id this conversation
+   * was given (stored at its first turn's start) and the SDK ran it under
+   * another, that entry is corrected in place.
    */
-  /**
-   * Drop the key's link if it is one stored before a first turn
-   * (linkBeforeFirstTurn) whose conversation was never written: no result
-   * came back and there is no transcript file. True when it was dropped.
-   * Only links this process stored are looked at; one left by a daemon that
-   * died is found by the next resume ("No conversation found").
-   */
-  dropUnwrittenLink(key: string): boolean {
-    const planned = this.earlyLinks.get(key);
-    if (!planned) return false;
-    try {
-      if (this.deps.getSdkSessionId(key) !== planned) {
-        this.earlyLinks.delete(key);
-        return false;
-      }
-      if (existsSync(getSdkSessionPath(planned, config.sdkSessionsDir))) return false;
-      this.deps.clearSdkSessionId(key);
-      this.earlyLinks.delete(key);
-      log.info({ key, sessionId: planned }, "Dropped the link of a conversation that was never written");
-      return true;
-    } catch (err) {
-      log.warn({ err, key }, "Could not check a link stored before the first turn");
-      return false;
-    }
-  }
-
-  /** Store the session's id; one that differs from the id stored before its first turn corrects that entry in place. */
   private setLink(key: string, session: LiveSession, sid: string): void {
     const planned = this.plannedIds.get(session);
-    if (planned !== undefined && planned !== sid) {
+    if (planned !== undefined && planned !== sid && this.deps.getSdkSessionId(key) === planned) {
       log.warn({ key, planned, sessionId: sid }, "The SDK ran a new conversation under another id than the one it was given; storing the SDK's");
       this.deps.setSdkSessionId(key, sid, planned);
     } else {
@@ -1960,6 +1923,12 @@ export class LiveSessionManager {
     }
   }
 
+  /**
+   * Whether the registry still has to learn this session's id: it has none,
+   * an earlier write failed, or it holds the id stored at the first turn's
+   * start and the SDK ran the conversation under another (the SDK's is the
+   * one that can be resumed).
+   */
   private linkOwed(key: string, session: LiveSession, sid: string): boolean {
     if (this.unpersistedLinks.has(key)) return true;
     const linked = this.deps.getSdkSessionId(key);
@@ -1976,8 +1945,6 @@ export class LiveSessionManager {
     // and try again after the next turn; until then the live session keeps
     // working and only the durable link is missing.
     const sid = session.getSessionId();
-    // A result came back: the conversation is written.
-    if (sid) this.earlyLinks.delete(key);
     if (sid && this.linkOwed(key, session, sid)) {
       try {
         this.setLink(key, session, sid);

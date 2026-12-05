@@ -54,7 +54,7 @@ export interface SessionContext {
   sdkSessionId?: string;
   /**
    * The id a NEW conversation gets (the SDK's `sessionId` option), chosen by
-   * the caller so the link can be stored before the first turn's result.
+   * the caller so the link can be stored when the first turn starts.
    * Ignored on a resume: the SDK refuses the two together.
    */
   newSdkSessionId?: string;

@@ -159,7 +159,7 @@ describe("/rewind", () => {
     } finally { release(); await agent.stop(); }
   });
 
-  it("stops a stuck FIRST turn of a conversation nothing was written of yet, and forks nothing", async () => {
+  it("stops a stuck FIRST turn even though no session id is stored yet, and forks nothing", async () => {
     const { agent, channel, store } = setup();
     store.clearSdkSessionId("dm:example");
     let release!: () => void;
@@ -171,9 +171,7 @@ describe("/rewind", () => {
     try {
       await channel.simulateMessage(makeMsg({ chatId: "owner-example", senderId: "owner-example", text: "Work" }));
       await vi.waitFor(() => expect(mockSdk.promptsBySession).toHaveLength(1));
-      // The link is stored when the turn is sent, but nothing of the
-      // conversation is written yet: still stop-only, and the link goes.
-      expect(store.getSdkSessionId("dm:example")).toBeTruthy();
+      expect(store.getSdkSessionId("dm:example")).toBeFalsy();
       await command(channel);
       expect(prepare).not.toHaveBeenCalled();
       expect(store.getSdkSessionId("dm:example")).toBeFalsy();

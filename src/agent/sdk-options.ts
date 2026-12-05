@@ -52,6 +52,12 @@ export function usesLcmCompact(sessionKey: string): boolean {
 export interface SessionContext {
   sessionKey: string;
   sdkSessionId?: string;
+  /**
+   * The id a NEW conversation gets (the SDK's `sessionId` option), chosen by
+   * the caller so the link can be stored before the first turn's result.
+   * Ignored on a resume: the SDK refuses the two together.
+   */
+  newSdkSessionId?: string;
   /** Receives the MEMORY.md / roster lines the system prompt was built from
    *  (buildSystemPrompt's `onContext`): the live session's snapshot. */
   onPromptContext?: (context: PromptContextLines) => void;
@@ -367,7 +373,7 @@ export function sdkOptions(
       subagentTaskToolGuard: unattended,
       memoryStoreGuard: () => config.memory?.storeGuard ?? "enforce",
     }),
-    ...(resumeSessionId ? { resume: resumeSessionId } : {}),
+    ...(resumeSessionId ? { resume: resumeSessionId } : sessionContext?.newSdkSessionId ? { sessionId: sessionContext.newSdkSessionId } : {}),
     env: sdkEnv,
     // Steering needs the CLI to re-emit consumed user messages as
     // isReplay events — that's how LiveSession detects whether a steered

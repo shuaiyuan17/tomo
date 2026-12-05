@@ -1,6 +1,6 @@
 import { RewindError } from "./session-rewind.js";
 import type { OwnerText } from "../i18n/index.js";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type {
   ElicitationRequest,
   ElicitationResult,
@@ -203,7 +203,8 @@ export interface LiveSessionManagerDeps {
    */
   promptContextSnapshot?(key: string, opts: { strict: boolean }): PromptContextLines;
   getSdkSessionId(key: string): string | undefined;
-  setSdkSessionId(key: string, sessionId: string): void;
+  /** `replaces`: the id stored before the conversation's first turn, when the SDK ran it under another (corrected in place). */
+  setSdkSessionId(key: string, sessionId: string, replaces?: string): void;
   clearSdkSessionId(key: string): void;
   /**
    * The persisted SDK usage baseline for the session `key` links to — what a
@@ -317,6 +318,8 @@ export class LiveSessionManager {
   private backgroundingInFlight = new Map<string, number>();
   /** Keys whose current SDK session id could not be written to the registry; retried on the next turn completion. */
   private unpersistedLinks = new Set<string>();
+  /** The id each session started as a NEW conversation was given (sdkOptions newSdkSessionId). */
+  private readonly plannedIds = new WeakMap<LiveSession, string>();
   private externalMcpServersBySession = new Map<string, ReadonlySet<string>>();
   private mcpServerConfigsBySession = new Map<string, Record<string, McpServerConfig>>();
   private hotMountQueue: Promise<void> = Promise.resolve();
@@ -877,7 +880,7 @@ export class LiveSessionManager {
     const liveId = session?.getSessionId();
     if (liveId && (this.unpersistedLinks.has(key) || this.deps.getSdkSessionId(key) !== liveId)) {
       try {
-        this.deps.setSdkSessionId(key, liveId);
+        this.setLink(key, session!, liveId);
         this.unpersistedLinks.delete(key);
       } catch (err) {
         log.error({ err, key }, "Forced compaction: the session's SDK id is not stored in the registry; not compacting");
@@ -1147,6 +1150,10 @@ export class LiveSessionManager {
         log.warn({ key, sessionId: resumeId, error: repair.error }, "Could not repair SDK session before resume");
       }
     }
+    // A new conversation gets its id from us, so its link can be stored
+    // when its first turn is sent, not only once that turn's result is in
+    // (linkBeforeFirstTurn).
+    const plannedId = resumeId ? undefined : randomUUID();
     const model = this.deps.getModelOverride(key);
     const externalMcpServers = await this.deps.buildExternalMcpServers(key);
     const resumeBaseline = resumeId ? await this.deps.getUsageBaseline(key, resumeId) : undefined;
@@ -1161,6 +1168,7 @@ export class LiveSessionManager {
       sessionKey: key,
       ...(subsession ? { subsession } : { onPromptContext: (context: PromptContextLines) => { promptContext = context; } }),
       sdkSessionId: resumeId ?? undefined,
+      ...(plannedId ? { newSdkSessionId: plannedId } : {}),
       ...(sharedPrompt && !subsession ? { sharedPrompt: true } : {}),
       group: this.deps.buildGroupContext(key),
       isOwnAudienceTurn: () => this.deps.isOwnAudienceTurn(key),
@@ -1230,6 +1238,7 @@ export class LiveSessionManager {
     if (this.liveSessions.has(key)) this.mcpHealth.sessionClosed(key);
     this.liveSessions.set(key, session);
     if (sharedPrompt && !subsession) this.sharedPrompt.add(session);
+    if (plannedId) this.plannedIds.set(session, plannedId);
     if (promptContext) this.promptContext.set(session, promptContext);
     this.armIdleReaper();
     this.externalMcpServersBySession.set(key, new Set(Object.keys(externalMcpServers)));
@@ -1328,9 +1337,9 @@ export class LiveSessionManager {
     // The live session may hold the only usable id (a link the registry
     // refused after an earlier turn). Persist it before the session goes.
     const sid = session.getSessionId();
-    if (sid && (this.unpersistedLinks.has(key) || !this.deps.getSdkSessionId(key))) {
+    if (sid && this.linkOwed(key, session, sid)) {
       try {
-        this.deps.setSdkSessionId(key, sid);
+        this.setLink(key, session, sid);
         this.unpersistedLinks.delete(key);
       } catch (err) {
         log.error({ err, sessionId: sid, key }, "Could not persist the SDK session link of a timed-out session");
@@ -1818,7 +1827,7 @@ export class LiveSessionManager {
     const liveId = session.getSessionId();
     if (liveId && (this.unpersistedLinks.has(key) || this.deps.getSdkSessionId(key) !== liveId)) {
       try {
-        this.deps.setSdkSessionId(key, liveId);
+        this.setLink(key, session, liveId);
         this.unpersistedLinks.delete(key);
       } catch (err) {
         this.unpersistedLinks.add(key);
@@ -1850,6 +1859,8 @@ export class LiveSessionManager {
     steer: boolean,
     attempt: () => Promise<string>,
   ): Promise<string> {
+    // A steered message joins a turn already sent, which did this.
+    if (!steer) this.linkBeforeFirstTurn(key, session);
     let response: string;
     try {
       response = await attempt();
@@ -1870,6 +1881,58 @@ export class LiveSessionManager {
     return response;
   }
 
+  /**
+   * Store a new conversation's link as its first turn is sent. Until then the
+   * registry learned the id only from that turn's result, so a daemon that
+   * died in the middle of a first turn started the next one on a blank
+   * conversation, and what the lost turn had already done could be done again.
+   * The id is ours (createLiveSession), so nothing has to arrive first.
+   *
+   * Not at creation: a session built and never used would leave a link to a
+   * conversation that does not exist. One whose CLI dies before it writes
+   * anything still can; the next turn's resume then finds no conversation,
+   * and the reset-and-retry in dispatchTurn drops the link and starts anew.
+   *
+   * A registry that cannot be written must not fail the turn: the result's
+   * capture (recordTurnCompletion) is still there.
+   */
+  private linkBeforeFirstTurn(key: string, session: LiveSession): void {
+    const planned = this.plannedIds.get(session);
+    if (!planned || this.liveSessions.get(key) !== session) return;
+    try {
+      if (this.deps.getSdkSessionId(key)) return;
+      this.deps.setSdkSessionId(key, planned);
+      log.info({ sessionId: planned, key }, "Session ID stored before the first turn");
+    } catch (err) {
+      log.warn({ err, sessionId: planned, key }, "Could not store the SDK session link before the first turn; the turn's result stores it");
+    }
+  }
+
+  /**
+   * Whether the registry still has to learn this session's id: it has none,
+   * an earlier write failed, or it holds the id stored before the first turn
+   * and the SDK ran the conversation under another (the SDK's is the one
+   * that can be resumed).
+   */
+  /** Store the session's id; one that differs from the id stored before its first turn corrects that entry in place. */
+  private setLink(key: string, session: LiveSession, sid: string): void {
+    const planned = this.plannedIds.get(session);
+    if (planned !== undefined && planned !== sid) {
+      log.warn({ key, planned, sessionId: sid }, "The SDK ran a new conversation under another id than the one it was given; storing the SDK's");
+      this.deps.setSdkSessionId(key, sid, planned);
+    } else {
+      this.deps.setSdkSessionId(key, sid);
+    }
+  }
+
+  private linkOwed(key: string, session: LiveSession, sid: string): boolean {
+    if (this.unpersistedLinks.has(key)) return true;
+    const linked = this.deps.getSdkSessionId(key);
+    if (!linked) return true;
+    const planned = this.plannedIds.get(session);
+    return planned !== undefined && linked === planned && sid !== planned;
+  }
+
   private recordTurnCompletion(key: string, session: LiveSession, outcome: "threshold" | "prompt-too-long" | "turn-failed" = "threshold"): void {
     // Capture session ID if new — or if an earlier capture could not be
     // persisted. The registry may refuse a link change while its file is
@@ -1878,9 +1941,9 @@ export class LiveSessionManager {
     // and try again after the next turn; until then the live session keeps
     // working and only the durable link is missing.
     const sid = session.getSessionId();
-    if (sid && (this.unpersistedLinks.has(key) || !this.deps.getSdkSessionId(key))) {
+    if (sid && this.linkOwed(key, session, sid)) {
       try {
-        this.deps.setSdkSessionId(key, sid);
+        this.setLink(key, session, sid);
         if (this.unpersistedLinks.delete(key)) {
           log.info({ sessionId: sid, key }, "Session ID persisted on retry");
         } else {

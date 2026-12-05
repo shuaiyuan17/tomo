@@ -1451,7 +1451,7 @@ describe("LiveSessionManager.runWithRetry", () => {
     const response = await manager.runWithRetry({ key: "telegram:1", prompt: "hi" });
 
     expect(response).toBe("hello");
-    expect(deps.setSdkSessionId).toHaveBeenCalledWith("telegram:1", "sdk-1");
+    expect(deps.setSdkSessionId).toHaveBeenCalledWith("telegram:1", "sdk-1", expect.any(String));
     expect(deps.updateStats).toHaveBeenCalledWith("telegram:1", { contextUsed: 5, contextMax: 100 });
     expect(deps.maybeNudgeCompact).toHaveBeenCalledWith("telegram:1", { contextUsed: 5, contextMax: 100 });
     expect(deps.handleTurnComplete).toHaveBeenCalledWith("telegram:1");
@@ -1514,7 +1514,8 @@ describe("LiveSessionManager.runWithRetry", () => {
     mockState.sendImpl = async () => "hello";
 
     await expect(manager.runWithRetry({ key: "telegram:1", prompt: "hi" })).resolves.toBe("hello");
-    expect(deps.setSdkSessionId).toHaveBeenCalledTimes(1);
+    // Twice a turn while the registry holds no link: before the first turn's send, and at its result.
+    expect(deps.setSdkSessionId).toHaveBeenCalledTimes(2);
     expect(log.error).toHaveBeenCalledWith(
       expect.objectContaining({ key: "telegram:1", sessionId: "sdk-1" }),
       expect.stringContaining("will retry"),
@@ -1522,19 +1523,52 @@ describe("LiveSessionManager.runWithRetry", () => {
 
     // Still refusing: another turn, another attempt, still a good answer.
     await expect(manager.runWithRetry({ key: "telegram:1", prompt: "again" })).resolves.toBe("hello");
-    expect(deps.setSdkSessionId).toHaveBeenCalledTimes(2);
+    expect(deps.setSdkSessionId).toHaveBeenCalledTimes(4);
 
     // Registry readable again — but its last-good state names a stale link.
     refuse = false;
     deps.getSdkSessionId = vi.fn(() => "sdk-stale");
     await expect(manager.runWithRetry({ key: "telegram:1", prompt: "third" })).resolves.toBe("hello");
-    expect(deps.setSdkSessionId).toHaveBeenCalledTimes(3);
-    expect(deps.setSdkSessionId).toHaveBeenLastCalledWith("telegram:1", "sdk-1");
+    expect(deps.setSdkSessionId).toHaveBeenCalledTimes(5);
+    expect(deps.setSdkSessionId).toHaveBeenLastCalledWith("telegram:1", "sdk-1", expect.any(String));
     expect(log.info).toHaveBeenCalledWith({ sessionId: "sdk-1", key: "telegram:1" }, "Session ID persisted on retry");
 
     // Persisted: a fourth turn does not touch the link again.
     await manager.runWithRetry({ key: "telegram:1", prompt: "fourth" });
-    expect(deps.setSdkSessionId).toHaveBeenCalledTimes(3);
+    expect(deps.setSdkSessionId).toHaveBeenCalledTimes(5);
+  });
+
+  it("stores a new conversation's link before its first turn's result (the id is chosen here and given to the SDK)", async () => {
+    const links = new Map<string, string>();
+    const deps = makeDeps({
+      getSdkSessionId: vi.fn((key: string) => links.get(key)),
+      setSdkSessionId: vi.fn((key: string, id: string) => { links.set(key, id); }),
+    });
+    const manager = new LiveSessionManager(deps);
+    let linkedDuringTurn: string | undefined;
+    mockState.sendImpl = async () => { linkedDuringTurn = links.get("telegram:1"); throw new Error("the daemon died here"); };
+    await expect(manager.runWithRetry({ key: "telegram:1", prompt: "hi" })).rejects.toThrow();
+    const planned = (mockState.sessionContexts.find((c) => c.sessionKey === "telegram:1") as { newSdkSessionId?: string }).newSdkSessionId;
+    expect(planned).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    // While the turn ran, and after it died with no result: the next turn resumes it.
+    expect(linkedDuringTurn).toBe(planned);
+    expect(links.get("telegram:1")).toBe(planned);
+  });
+
+  it("gives a resumed conversation no new id, and stores nothing before its turn", async () => {
+    const deps = makeDeps({ getSdkSessionId: vi.fn(() => "sdk-1") });
+    const manager = new LiveSessionManager(deps);
+    mockState.sendImpl = async () => "ok";
+    await manager.runWithRetry({ key: "telegram:1", prompt: "hi" });
+    expect((mockState.sessionContexts.find((c) => c.sessionKey === "telegram:1") as { newSdkSessionId?: string }).newSdkSessionId).toBeUndefined();
+    expect(deps.setSdkSessionId).not.toHaveBeenCalled();
+  });
+
+  it("a session built and never used stores no link", async () => {
+    const deps = makeDeps();
+    const manager = new LiveSessionManager(deps);
+    await manager.getOrCreateLiveSession("telegram:1");
+    expect(deps.setSdkSessionId).not.toHaveBeenCalled();
   });
 
   it("skips per-turn bookkeeping when a steered message merges (STEER_MERGED)", async () => {
@@ -2138,7 +2172,7 @@ describe("LiveSessionManager.runWithRetry", () => {
     // One reset-and-retry, then the typed error propagates — and the retry's
     // NEW session id and stats are kept, exactly as on the first attempt.
     expect(mockState.instances).toHaveLength(2);
-    expect(deps.setSdkSessionId).toHaveBeenCalledWith("telegram:1", "sdk-retry");
+    expect(deps.setSdkSessionId).toHaveBeenCalledWith("telegram:1", "sdk-retry", expect.any(String));
     expect(deps.updateStats).toHaveBeenCalledWith("telegram:1", expect.objectContaining({ costUsd: 0.3 }));
   });
 

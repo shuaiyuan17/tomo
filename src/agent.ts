@@ -458,7 +458,7 @@ export class Agent {
       promptContextSnapshot: (key, { strict }) => promptContextSnapshot({ isGroup: isGroupSessionKey(key), strict }),
       promptVariant: (key) => this.promptVariantFor(key),
       getSdkSessionId: (key) => this.sessions.getSdkSessionId(key),
-      setSdkSessionId: (key, sessionId) => this.sessions.setSdkSessionId(key, sessionId),
+      setSdkSessionId: (key, sessionId, replaces) => this.sessions.setSdkSessionId(key, sessionId, replaces),
       clearSdkSessionId: (key) => this.sessions.clearSdkSessionId(key),
       getUsageBaseline: (key, sdkSessionId) => this.resumeUsageBaseline(key, sdkSessionId),
       updateStats: (key, result) => {

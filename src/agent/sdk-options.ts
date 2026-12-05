@@ -26,6 +26,7 @@ import { effectiveEffort } from "./effort.js";
 import { resolvePlugins } from "./plugins.js";
 import { SDK_SETTING_SOURCES } from "./setting-sources.js";
 import { TOMO_DAEMON_PID_ENV, TOMO_SESSION_KEY_ENV } from "../restart-reason.js";
+import { TOMO_SESSION_HOME_ENV } from "./subsessions/process-reaper.js";
 import { CREDENTIAL_TOOL_NAMES } from "../credentials/names.js";
 import { PERMISSION_TOOL_NAMES } from "../mcp/permission-tools.js";
 import { ensureRedactionReady, redactionReady, scrubDeep, WITHHELD_OUTPUT, withheldFallbackOutput, withholdDeep } from "../credentials/redactor.js";
@@ -496,6 +497,9 @@ export function buildSdkEnv(args: {
     // prove the daemon that stamped it is the one still running, rather than
     // trusting an env var that any descendant shell inherits forever.
     env[TOMO_DAEMON_PID_ENV] = String(process.pid);
+    // And our home: the sub-session reaper finds a task's processes by these
+    // tags, and another installation's `task:s5` is not this one's.
+    env[TOMO_SESSION_HOME_ENV] = config.tomoHome;
   }
   // Preserve the 1-hour prompt-cache TTL under api-key/gateway auth — without
   // this flag it silently drops to the 5-minute default, so idle-but-alive

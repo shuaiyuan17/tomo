@@ -81,6 +81,7 @@ async function startForeground(): Promise<void> {
   // processes by that tag (process-reaper.ts): the daemon itself has none.
   delete process.env.TOMO_SESSION_KEY;
   delete process.env.TOMO_DAEMON_PID;
+  delete process.env.TOMO_SESSION_HOME;
 
   // Before the config and agent imports, but AFTER the synchronous pid-file
   // claim above (an await in front of the exclusion gate would re-open the
@@ -289,8 +290,8 @@ async function startForeground(): Promise<void> {
   // What ended sub-sessions leave running (background scripts, simulators) is
   // stopped when they end, and on the sweep at start and every hour.
   {
-    const { TaskProcessReaper, systemReaperIo } = await import("../agent/subsessions/process-reaper.js");
-    agent.setTaskReaper(new TaskProcessReaper(systemReaperIo));
+    const { TaskProcessReaper, systemReaperIoFor } = await import("../agent/subsessions/process-reaper.js");
+    agent.setTaskReaper(new TaskProcessReaper(systemReaperIoFor(config.tomoHome)));
   }
 
   // Optional UI failures must not become a messaging startup prerequisite.

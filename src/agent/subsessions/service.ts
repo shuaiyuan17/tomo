@@ -198,7 +198,7 @@ export interface SubsessionServiceDeps {
    * it. `isEnded` is asked per task, at the moment of each signal. Never
    * throws; runs in the background.
    */
-  reapTaskProcesses?(isEnded: (id: string) => boolean, reason: string): void;
+  reapTaskProcesses?(isEnded: (id: string, what: "process" | "simulator") => boolean, reason: string): void;
   /**
    * The backend for cloud-hosted tasks (records with `backend: "managed"`),
    * or undefined while it is not set up (switch off, no key).
@@ -2304,26 +2304,36 @@ export class SubsessionService {
     this.reapEnded("sweep");
   }
 
-  /** Has this task ended, with nothing of it running here (a local task, no driver)? */
+  /**
+   * Has this task ended, with nothing of it running or owed here? A local
+   * task, no driver, and (finished) no input waiting: a finished task holding
+   * a message for its next turn is not done with what it has running.
+   */
   private isEndedHere(record: SubsessionRecord): boolean {
-    return (record.status === "finished" || TERMINAL_STATUSES.has(record.status))
-      && record.backend !== "managed" && !this.driving.has(record.id);
+    if (record.backend === "managed" || this.driving.has(record.id) || this.startsOwed.has(record.id)) return false;
+    if (TERMINAL_STATUSES.has(record.status)) return true;
+    return record.status === "finished" && record.pendingInput.length === 0;
   }
 
   /**
-   * Ask the reaper to stop what ended tasks left running. A task the table
-   * does not know (forgotten after 30 days) counts as ended only when the
-   * table may be cleaned up against (mayCleanUp): a lost or restored table
-   * reaps nothing it cannot vouch for.
+   * Ask the reaper to stop what ended tasks left running. Only on a table
+   * cleanup may act on (mayCleanUp, read live per question). A task the
+   * table does not know (forgotten after 30 days) counts only if its id was
+   * given out here (below nextId), and only for its processes: a simulator
+   * is shut down only for a task the table knows.
    */
   private reapEnded(reason: string): void {
     if (!this.deps.reapTaskProcesses || this.deps.isStopping() || !this.trustedAtStart) return;
-    const isEnded = (id: string): boolean => {
+    const isEnded = (id: string, what: "process" | "simulator"): boolean => {
       if (this.deps.isStopping()) return false;
       try {
-        const record = this.store.get(id);
-        if (record) return !record.restored && this.isEndedHere(record);
-        return this.mayCleanUp();
+        const table = this.store.read();
+        if (table.untrusted) return false;
+        const record = table.tasks.find((t) => t.id === id);
+        if (record) return this.mayCleanUp(record) && this.isEndedHere(record);
+        if (what === "simulator") return false;
+        const n = taskNumber(`task:${id}`);
+        return n > 0 && n < table.nextId && this.mayCleanUp();
       } catch {
         return false;
       }

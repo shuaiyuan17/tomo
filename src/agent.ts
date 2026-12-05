@@ -23,6 +23,7 @@ import {
   taskSessionKey,
 } from "./sessions/keys.js";
 import { SubsessionService, type OwnerMessageResult, type TaskTurnOutcome } from "./agent/subsessions/service.js";
+import type { LoadGate } from "./agent/load-gate.js";
 import type { TurnFailure } from "./agent/subsessions/failure.js";
 import { SubsessionWakes } from "./agent/subsessions/wakes.js";
 import { dropLegacyTaskTodos } from "./agent/subsessions/legacy-todos.js";
@@ -215,6 +216,7 @@ export class Agent {
   private usageLedger: UsageLedger;
   /** The sub-session quota gate's reading, with a usage read of its own when the samples go stale. */
   private quotaGate: QuotaGateReader;
+  private loadGate?: Pick<LoadGate, "overloaded" | "onChange">;
   private modelOverrides = new Map<string, string>();
   private readonly ownerAdoption: OwnerAdoption;
   private readonly contextNudger: ContextNudger;
@@ -690,6 +692,7 @@ export class Agent {
       freshenQuota: () => this.quotaGate.ensureFresh(),
       mirrorWake: (parentKey) => this.wakes.mirror(parentKey),
       messageWake: (parentKey) => this.wakes.message(parentKey),
+      overloaded: () => this.loadGate?.overloaded() ?? null,
     });
   }
 
@@ -2357,6 +2360,18 @@ export class Agent {
    */
   setQuotaRefresh(refresh: () => Promise<unknown>): void {
     this.quotaGate.setRefresh(refresh);
+  }
+
+  /**
+   * The load gate (load-gate.ts): while the machine is overloaded, sub-session
+   * turns of their own wait; when it recovers they go on. Set once by the
+   * daemon's start; a test sets its own.
+   */
+  setLoadGate(gate: Pick<LoadGate, "overloaded" | "onChange">): void {
+    this.loadGate = gate;
+    gate.onChange((overloaded) => {
+      if (!overloaded) this.subsessions?.loadRecovered();
+    });
   }
 
   webModelView(sessionKey: string): ReturnType<typeof describeSessionModel> {

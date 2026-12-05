@@ -383,7 +383,23 @@ export interface TomoConfig {
   /** Cloud-hosted sub-sessions on Claude Managed Agents (src/agent/managed/).
    *  Off by default. File key `managedAgents: { enabled?, credentialName?, ... }`. */
   managedAgents: ManagedAgentsConfig;
+  /** The load gate (src/agent/load-gate.ts): while the machine is overloaded,
+   *  sub-session turns of their own and recurring cron runs wait. File key
+   *  `loadGate: { enabled?, maxLoadPerCore?, minSwapFreeMb? }`. */
+  loadGate: LoadGateConfig;
 }
+
+export interface LoadGateConfig {
+  /** Off: nothing is ever put off. Default on. */
+  enabled: boolean;
+  /** Overloaded at this 1-minute load average per core or more. Default 4. */
+  maxLoadPerCore: number;
+  /** Overloaded under this much free swap (MB) while at least a quarter of
+   *  physical memory is swapped out. 0 = swap not looked at. Default 1024. */
+  minSwapFreeMb: number;
+}
+
+export const DEFAULT_LOAD_GATE: LoadGateConfig = { enabled: true, maxLoadPerCore: 4, minSwapFreeMb: 1024 };
 
 /**
  * A task spawned with `backend: "managed"` runs on Claude Managed Agents:
@@ -1456,6 +1472,17 @@ function buildConfig(): TomoConfig {
     memory: parseMemoryConfig(file.memory),
     subsessions: parseSubsessionConfig(file.subsessions),
     managedAgents: parseManagedAgentsConfig(file.managedAgents),
+    loadGate: parseLoadGateConfig(file.loadGate),
+  };
+}
+
+/** Field by field: one bad value falls back alone. */
+function parseLoadGateConfig(raw: unknown): LoadGateConfig {
+  const entry = validated("loadGate", z.looseObject({}), raw, {}) as Record<string, unknown>;
+  return {
+    enabled: validated("loadGate.enabled", boolLike, entry.enabled, DEFAULT_LOAD_GATE.enabled),
+    maxLoadPerCore: validated("loadGate.maxLoadPerCore", z.number().finite().gt(0), entry.maxLoadPerCore, DEFAULT_LOAD_GATE.maxLoadPerCore),
+    minSwapFreeMb: validated("loadGate.minSwapFreeMb", z.number().finite().min(0), entry.minSwapFreeMb, DEFAULT_LOAD_GATE.minSwapFreeMb),
   };
 }
 

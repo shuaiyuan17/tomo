@@ -193,6 +193,12 @@ export interface SubsessionServiceDeps {
    */
   messageWake?(parentKey: string): void;
   /**
+   * The load gate (load-gate.ts): why the machine is overloaded right now,
+   * or null. While it says so, a local task's own turns and slot starts wait
+   * (the owner's words never do); `loadRecovered()` lets them go on.
+   */
+  overloaded?(): string | null;
+  /**
    * The backend for cloud-hosted tasks (records with `backend: "managed"`),
    * or undefined while it is not set up (switch off, no key).
    */
@@ -501,6 +507,8 @@ export class SubsessionService {
    * quota gate like a turn carrying their message.
    */
   private readonly ownerStarted = new Set<string>();
+  /** Tasks whose own turn the load gate put off (runtime only; kicked again by loadRecovered). */
+  private readonly loadDeferred = new Set<string>();
   /** Outward effects (notices, wakes) recovery produced before start(): sent once the channels are up. */
   private live = false;
   private deferred: Array<() => void> = [];
@@ -1904,6 +1912,8 @@ export class SubsessionService {
     this.externalWaitTimer = setInterval(() => {
       if (!this.open || this.deps.isStopping()) return;
       this.safely(() => this.checkExternalWaits("while Tomo was running"), "check-back recheck");
+      // A recovery whose notice was missed still lets held turns go on.
+      if (this.loadDeferred.size > 0) this.safely(() => this.loadRecovered(), "load recheck");
       this.safely(() => this.schedule(), "schedule after the check-back recheck");
       // A task the idle timer found busy, and still idle since, is looked at here too.
       this.safely(() => this.checkIdleTasks(), "idle reminder check");
@@ -2333,6 +2343,9 @@ export class SubsessionService {
         this.armRegistryRecheck();
       }
     }
+    // While the machine is overloaded no slot is handed out: a task started
+    // now would only wait in the load gate (and count active time there).
+    if (this.loadReason()) return;
     for (const task of queued) {
       if (active >= max) break;
       // A start that cannot be written must not escape: schedule() runs in a
@@ -2538,8 +2551,9 @@ export class SubsessionService {
         if (threw) this.retryAfterSettleFailure(id);
         else {
           // Input that arrived while the last turn was ending.
+          // Not one the load gate holds: loadRecovered kicks it (a kick now would spin).
           const record = this.safeGet(id);
-          if (record && record.status !== "queued" && !TERMINAL_STATUSES.has(record.status) && this.plan(record)) this.kick(id);
+          if (record && !this.loadDeferred.has(id) && record.status !== "queued" && !TERMINAL_STATUSES.has(record.status) && this.plan(record)) this.kick(id);
         }
         this.schedule();
         // A turn ended: its idle stretch starts now.
@@ -2612,6 +2626,9 @@ export class SubsessionService {
       // A note that came in during the last turn waits for a slot like any other.
       if (this.waitsForSlot(id, true)) return;
       if (this.mayRun(record) !== "run") return;
+      // While the machine is overloaded, a turn nobody is waiting on waits
+      // (the owner's words, and the owner's own start, go on).
+      if (this.putOffForLoad(record, turn)) return;
       // A turn the task gives itself (a continue, a check-back, its start)
       // first passes the wall-clock cap and the quota gate.
       let gate: "run" | "paused" | "again";
@@ -3536,6 +3553,44 @@ export class SubsessionService {
    * again until the window that made it resets (`quotaPass`). "again": the
    * pause was refused (the owner's input just landed): plan the turn afresh.
    */
+  /** The load gate's reason, or null (no gate, or it says go). Never throws. */
+  private loadReason(): string | null {
+    try {
+      return this.deps.overloaded?.() ?? null;
+    } catch (err) {
+      log.warn({ err }, "Load gate unreadable; not holding sub-session turns");
+      return null;
+    }
+  }
+
+  /**
+   * Should this turn wait for the load to come down? Not a turn carrying the
+   * owner's own words, not the first turn of a start the owner made, and not
+   * a cloud task (it runs elsewhere). The task keeps its status and its turn
+   * owed; loadRecovered (or the five-minute recheck) kicks it again.
+   */
+  private putOffForLoad(record: SubsessionRecord, turn: PlannedTurn): boolean {
+    if (turn.fromOwner || record.backend === "managed" || this.ownerStarted.has(record.id) || hasNewOwnerInput(record)) return false;
+    const reason = this.loadReason();
+    if (!reason) {
+      this.loadDeferred.delete(record.id);
+      return false;
+    }
+    if (!this.loadDeferred.has(record.id)) log.info({ id: record.id, reason }, "Machine overloaded; putting off a sub-session's own turn");
+    this.loadDeferred.add(record.id);
+    return true;
+  }
+
+  /** The load came back down: what the gate held goes on. */
+  loadRecovered(): void {
+    if (!this.open || this.deps.isStopping() || this.loadReason()) return;
+    const held = [...this.loadDeferred];
+    this.loadDeferred.clear();
+    if (held.length > 0) log.info({ tasks: held }, "Machine load back to normal; resuming sub-session turns");
+    for (const id of held) this.safely(() => this.kick(id), "resume after load");
+    this.safely(() => this.schedule(), "schedule after load");
+  }
+
   private gateOwnTurn(record: SubsessionRecord, compact: boolean): "run" | "paused" | "again" {
     // The owner started it (/s start): its first turn is theirs, and a
     // /compact before that turn does not use the pass up.

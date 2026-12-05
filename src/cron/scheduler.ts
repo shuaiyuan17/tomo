@@ -1,5 +1,6 @@
 import { CronStore } from "./store.js";
-import type { StaleSkip } from "./schedule.js";
+import { isSingleFire, staleWindowMs, type StaleSkip } from "./schedule.js";
+import { isTaskSessionKey } from "../sessions/keys.js";
 import type { CronJob, CronOutcome, InterruptedRun } from "./types.js";
 import { log } from "../logger.js";
 import type { Agent } from "../agent.js";
@@ -20,6 +21,25 @@ export const POLL_INTERVAL_MS = 30_000; // Check every 30s
  * giving up must not look like "never ran".
  */
 const ACK_MAX_ATTEMPTS = 3;
+/**
+ * Longest the load gate puts off a recurring run whose staleness window is
+ * "always catch up" (0): past it, the run goes ahead even under load.
+ */
+export const LOAD_DEFER_MAX_MS = 6 * 3_600_000;
+
+/**
+ * May the load gate put this due run off at `now`? Only a recurring run on
+ * a session that is not a sub-session's (a sub-session's check-back is held
+ * by the sub-session's own gate, which also records it), and only for half
+ * its staleness window, so waiting never turns into a skipped run. A
+ * one-shot (a reminder someone is waiting on) never waits.
+ */
+export function loadDeferrable(job: CronJob, now: number): boolean {
+  if (isSingleFire(job) || isTaskSessionKey(job.sessionKey) || job.nextRunAt === null) return false;
+  const window = staleWindowMs(job);
+  const maxDefer = window > 0 ? window / 2 : LOAD_DEFER_MAX_MS;
+  return now - job.nextRunAt < maxDefer;
+}
 /** Retry cadence for an owner report that could not be delivered. */
 export const OWNER_REPORT_RETRY_MS = 10 * 60_000;
 
@@ -49,6 +69,10 @@ export class CronScheduler {
   private pendingAcks = new Map<string, PendingAck>();
   /** Interrupted-run recovery has completed (once per process). */
   private recovered = false;
+  /** The load gate (load-gate.ts); unset: nothing is put off. */
+  private loadGate?: { overloaded(): string | null };
+  /** Jobs the load gate is holding, logged once each per stretch. */
+  private loadHeld = new Set<string>();
   /** Earliest time the next owner report may be attempted. */
   private nextOwnerReportAt = 0;
   private reportingToOwner = false;
@@ -56,6 +80,11 @@ export class CronScheduler {
   constructor(agent: Agent, store: CronStore = new CronStore()) {
     this.store = store;
     this.agent = agent;
+  }
+
+  /** While the machine is overloaded, recurring runs on the owner's sessions wait (see loadDeferrable). */
+  setLoadGate(gate: { overloaded(): string | null }): void {
+    this.loadGate = gate;
   }
 
   start(): void {
@@ -126,7 +155,26 @@ export class CronScheduler {
     // much. Jobs on the same session still serialize through the agent's
     // per-session queue; markRun stays safe because it's fully synchronous
     // (no interleaving within a single load-mutate-save).
+    dueJobs = this.holdForLoad(dueJobs);
     await Promise.allSettled(dueJobs.map((job) => this.execute(job.id)));
+  }
+
+  /** The due jobs that run now: under load, the deferrable ones wait for a later tick. */
+  private holdForLoad(due: CronJob[]): CronJob[] {
+    let reason: string | null = null;
+    try { reason = this.loadGate?.overloaded() ?? null; } catch { reason = null; }
+    if (!reason) {
+      if (this.loadHeld.size > 0) log.info({ jobs: [...this.loadHeld] }, "Machine load back to normal; held cron runs go ahead");
+      this.loadHeld.clear();
+      return due;
+    }
+    const now = Date.now();
+    return due.filter((job) => {
+      if (!loadDeferrable(job, now)) return true;
+      if (!this.loadHeld.has(job.id)) log.info({ jobId: job.id, name: job.name, reason }, "Machine overloaded; putting off a recurring cron run");
+      this.loadHeld.add(job.id);
+      return false;
+    });
   }
 
   /** True when it is safe to scan for due jobs. Retried on every tick. */

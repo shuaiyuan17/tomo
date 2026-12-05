@@ -355,6 +355,19 @@ When the session is created, Tomo checks the entry and the read-only token again
 
 Neither token reaches the sandbox, the brief, the prompt, a tool result, a log line or Tomo's environment. Only the read-only token leaves this machine, and only inside the session's [`github_repository`](https://platform.claude.com/docs/en/managed-agents/github) resource. When the task finishes, Tomo adds to its report the task's branch and last commit, and its pull request links.
 
+## Load gate
+
+When the machine is overloaded, the work nobody is waiting on waits: a sub-session's own turns (its start, a continue, a check-back, a note from the main conversation) and recurring cron runs on your sessions. Your messages (to Tomo or to a task with `/s`), your own conversation and one-shot reminders always go through. When the load comes back down, what waited goes on by itself; both changes are logged.
+
+```json
+"loadGate": { "enabled": true, "maxLoadPerCore": 4, "minSwapFreeMb": 1024 }
+```
+
+- `maxLoadPerCore`: overloaded when the 1-minute load average divided by the core count is at least this (default 4). It counts as recovered under 75% of it.
+- `minSwapFreeMb`: overloaded when free swap is under this many MB (default 1024) while at least a quarter of physical memory is swapped out (macOS grows swap a file at a time, so a little swap in use often shows little free). Recovered over 1.5× it. `0` ignores swap.
+- A recurring cron run waits at most half its staleness window (so waiting never makes it skipped), a job that always catches up at most 6 hours. No slot is handed to a queued task while overloaded; time a task waits while active still counts toward `maxActiveHours`.
+- The reading is taken every 30 seconds in the background.
+
 ## Context management (LCM)
 
 Instead of lossy auto-compaction, long conversations are rolled up into hierarchical summary blocks (daily → weekly → monthly → yearly), so old context degrades gracefully rather than disappearing. Anything compacted out stays searchable with the `recall_conversation` tool.

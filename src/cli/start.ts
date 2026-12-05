@@ -475,6 +475,15 @@ async function startForeground(): Promise<void> {
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
 
+  // The load gate: while the machine is overloaded, sub-session turns of their
+  // own and recurring cron runs wait; the owner's messages do not.
+  {
+    const { LoadGate, readSystemLoad } = await import("../agent/load-gate.js");
+    const loadGate = new LoadGate({ config: () => config.loadGate, read: readSystemLoad });
+    agent.setLoadGate(loadGate);
+    scheduler.setLoadGate(loadGate);
+    loadGate.start();
+  }
   await agent.start();
   scheduler.start();
   petScheduler.start();

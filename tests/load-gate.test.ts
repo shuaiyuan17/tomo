@@ -7,7 +7,7 @@ import { DEFAULT_LOAD_GATE } from "../src/config.js";
 import { CronScheduler, LOAD_DEFER_MAX_MS, loadDeferrable } from "../src/cron/scheduler.js";
 import { CronStore } from "../src/cron/store.js";
 import type { Agent } from "../src/agent.js";
-import { addAt, addEvery, makeJobsDue, tick } from "./helpers/cron.js";
+import { addAt, addEvery, editJobs, makeJobsDue, tick } from "./helpers/cron.js";
 import { flush, spawnTask, subsessionHarness } from "./helpers/subsession-harness.js";
 
 const cfg = DEFAULT_LOAD_GATE; // 4 per core, 1024 MB swap
@@ -113,6 +113,40 @@ describe("load gate: sub-sessions", () => {
     expect(h.turns[1]!.prompt).toContain("check CI");
   });
 
+  it("an owner message that arrives during an owner turn of a held task is answered at once, load or not", async () => {
+    let release: (() => void) | undefined;
+    const h = subsessionHarness({
+      path: join(dir, "subsessions.json"),
+      cfg: { ownerMessages: "direct" },
+      onTurn: async (turn, hh) => {
+        hh.service.noteToolUse(turn.key);
+        // Its answer to "second" takes a while; before that nothing is scheduled, so a continue is owed after each turn.
+        if (turn.prompt.includes("second")) {
+          await new Promise<void>((r) => { release = r; });
+          // It then waits on something external: the driver stops after this turn.
+          hh.cron.set(turn.key, 1);
+        }
+        return { ok: true };
+      },
+      deps: { overloaded: () => "load 30.0 per core (limit 4)" },
+    });
+    h.service.start();
+    const t = spawnTask(h, { title: "build", brief: "b" });
+    await flush();
+    // The owner's message starts it past the load; its continue is then held.
+    h.service.ownerMessage("dm:owner", t.id, "first");
+    await flush();
+    const held = h.turns.length;
+    expect(h.turns.some((x) => x.prompt.includes("first"))).toBe(true);
+    expect(h.turns.at(-1)!.prompt).not.toContain("subsession-continue");
+    h.service.ownerMessage("dm:owner", t.id, "second");
+    await vi.waitFor(() => expect(release).toBeDefined());
+    expect(h.turns.length).toBe(held + 1);
+    h.service.ownerMessage("dm:owner", t.id, "third");
+    release!();
+    await vi.waitFor(() => expect(h.turns.some((x) => x.prompt.includes("third"))).toBe(true));
+  });
+
   it("resumes a held turn once the load is back down", async () => {
     let reason: string | null = null;
     let calls = 0;
@@ -185,5 +219,25 @@ describe("load gate: cron", () => {
     await tick(scheduler);
     expect(fired).toHaveLength(2);
     expect(fired[1]).toContain("daily-triage");
+  });
+
+  it("a held run is not skipped as stale when the next poll comes after its window", async () => {
+    const path = join(dir, "data", "tomo.db");
+    const store = new CronStore(path);
+    addEvery(store, { name: "short-window", everyMs: 3_600_000, staleAfterMs: 10_000 });
+    makeJobsDue(path);
+    const fired: string[] = [];
+    const agent = { handleCronMessage: vi.fn(async (msg: string) => { fired.push(msg); return true; }) } as unknown as Agent;
+    let reason: string | null = "load 30.0 per core (limit 4)";
+    const scheduler = new CronScheduler(agent, store);
+    scheduler.setLoadGate({ overloaded: () => reason });
+    await tick(scheduler);
+    expect(fired).toHaveLength(0);
+    // The next poll is late: the run is now past its whole 10 s window.
+    editJobs(path, (jobs) => { for (const j of jobs) j.nextRunAt = Date.now() - 20_000; });
+    reason = null;
+    await tick(scheduler);
+    expect(fired).toHaveLength(1);
+    expect(store.list()[0]!.lastSkippedAt ?? null).toBeNull();
   });
 });

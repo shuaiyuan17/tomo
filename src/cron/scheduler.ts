@@ -123,7 +123,9 @@ export class CronScheduler {
     // all firing in this one tick. Done BEFORE the owner report below so an
     // outage's skips and parked one-shots go out as ONE message.
     try {
-      const busy = new Set([...this.inFlight, ...this.pendingAcks.keys()]);
+      // A run the load gate holds is not stale: it waits for the gate, which
+      // lets it go within half its window (holdForLoad), however late the poll.
+      const busy = new Set([...this.inFlight, ...this.pendingAcks.keys(), ...this.loadHeld]);
       const skipped = this.store.skipStaleRuns(busy);
       for (const skip of skipped) logStaleSkip(skip);
       if (skipped.length > 0) this.nextOwnerReportAt = 0;
@@ -170,7 +172,10 @@ export class CronScheduler {
     }
     const now = Date.now();
     return due.filter((job) => {
-      if (!loadDeferrable(job, now)) return true;
+      if (!loadDeferrable(job, now)) {
+        this.loadHeld.delete(job.id);
+        return true;
+      }
       if (!this.loadHeld.has(job.id)) log.info({ jobId: job.id, name: job.name, reason }, "Machine overloaded; putting off a recurring cron run");
       this.loadHeld.add(job.id);
       return false;

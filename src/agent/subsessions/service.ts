@@ -2551,9 +2551,10 @@ export class SubsessionService {
         if (threw) this.retryAfterSettleFailure(id);
         else {
           // Input that arrived while the last turn was ending.
-          // Not one the load gate holds: loadRecovered kicks it (a kick now would spin).
+          // Not one the load gate holds (loadRecovered kicks it; a kick now would
+          // spin), unless the owner wrote to it meanwhile: that never waits.
           const record = this.safeGet(id);
-          if (record && !this.loadDeferred.has(id) && record.status !== "queued" && !TERMINAL_STATUSES.has(record.status) && this.plan(record)) this.kick(id);
+          if (record && (!this.loadDeferred.has(id) || hasNewOwnerInput(record)) && record.status !== "queued" && !TERMINAL_STATUSES.has(record.status) && this.plan(record)) this.kick(id);
         }
         this.schedule();
         // A turn ended: its idle stretch starts now.

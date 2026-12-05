@@ -790,8 +790,8 @@ export const rpcSchema = z.discriminatedUnion("method", [
   z.object({ method: z.literal("credential-submit"), epoch: z.uuid(), id: z.uuid(), input: credentialSubmitSchema }).strict(),
   /** The permission card's answer, for the permission broker. */
   z.object({ method: z.literal("permission-decide"), epoch: z.uuid(), id: z.uuid(), decision: permissionDecisionSchema.shape.decision }).strict(),
-  /** The owner's sub-sessions, for the Tasks rail. */
-  z.object({ method: z.literal("subsessions") }).strict(),
+  /** The owner's sub-sessions, for the Tasks rail; with `query`, those matching it instead (older ones included). */
+  z.object({ method: z.literal("subsessions"), query: z.string().max(200).optional() }).strict(),
   /** One of the owner's sub-sessions, with its conversation. */
   z.object({ method: z.literal("subsession"), id: z.string().regex(SUBSESSION_ID) }).strict(),
   /** The owner writes to one of their sub-sessions (task: keys only; groups stay read-only). */

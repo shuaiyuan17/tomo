@@ -71,7 +71,8 @@ export interface WebPermissionAccess {
  * as `/s <id> <text>` from their DM does.
  */
 export interface WebSubsessionAccess {
-  list(): WebSubsessionList;
+  /** The rail's list; with `query`, the tasks matching it (older ones included). */
+  list(query?: string): WebSubsessionList;
   /** undefined: no such task the owner may see; null: the task table cannot be read right now. */
   get(id: string): WebSubsessionDetail | undefined | null;
   message(id: string, text: string, requestId: string):
@@ -705,10 +706,10 @@ export class WebChannel implements Channel {
     return { key, owner: false };
   }
 
-  /** The owner's sub-sessions for the Tasks rail. */
-  subsessionList(): WebSubsessionList {
+  /** The owner's sub-sessions for the Tasks rail; with `query`, those matching it. */
+  subsessionList(query?: string): WebSubsessionList {
     if (!this.subsessionAccess || !this.ownerId) return { available: false, tasks: [] };
-    return this.subsessionAccess.list();
+    return this.subsessionAccess.list(query);
   }
 
   /** One of the owner's sub-sessions, opened: its brief, conversation and report. */

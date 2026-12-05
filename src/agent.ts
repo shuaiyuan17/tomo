@@ -30,7 +30,7 @@ export { interruptedNoteChunks } from "./agent/inbound-replay.js";
 import { dropLegacyTaskTodos } from "./agent/subsessions/legacy-todos.js";
 import { TodoStore } from "./todos/store.js";
 import { SubsessionStore } from "./agent/subsessions/store.js";
-import { subsessionDetail, subsessionList, subsessionView, type SubsessionLive } from "./web/subsessions-view.js";
+import { subsessionDetail, subsessionList, subsessionSearch, subsessionView, type SubsessionLive } from "./web/subsessions-view.js";
 import { resolveModelName } from "./models.js";
 import type { SubsessionRecord } from "./agent/subsessions/types.js";
 import type { WebSubsessionAccess } from "./channels/web.js";
@@ -2080,10 +2080,13 @@ export class Agent {
       return { background: service.backgroundRunning(record), model: resolveModelName(chosen) ?? chosen };
     };
     return {
-      list: () => {
+      list: (query) => {
         const scope = this.router.ownerSessionKey();
         if (!scope || !service.available()) return { available: false, tasks: [] };
-        try { return { available: true, tasks: subsessionList(service.list(scope), scope, Date.now(), working, live) }; }
+        try {
+          const records = service.list(scope);
+          return { available: true, tasks: query === undefined ? subsessionList(records, scope, Date.now(), working, live) : subsessionSearch(records, scope, Date.now(), query, working, live) };
+        }
         catch { return { available: false, tasks: [] }; }
       },
       get: (id) => {

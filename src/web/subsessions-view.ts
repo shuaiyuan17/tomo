@@ -93,6 +93,34 @@ export function subsessionList(records: readonly SubsessionRecord[], scope: stri
   return [...open, ...ended.slice(0, Math.max(0, MAX_RAIL_SUBSESSIONS - open.length))];
 }
 
+/** A search answers with at most this many tasks (the most recently active). */
+export const MAX_SEARCH_SUBSESSIONS = 50;
+/** A search query is cut to this many characters. */
+export const SEARCH_QUERY_MAX = 200;
+
+/**
+ * The scope's tasks matching `query`, for a client's search (`GET
+ * /api/v1/subsessions?q=`): every task the owner may see, however long ago
+ * it ended (the rail's list drops an ended one after 72 hours), archived ones
+ * excepted. Every word of the query must be found, in any case, in the
+ * task's id, title, status, brief, the step it is on or what its report asks
+ * of the owner. The most recently active first, at most
+ * MAX_SEARCH_SUBSESSIONS. A query with no word in it finds nothing.
+ */
+export function subsessionSearch(records: readonly SubsessionRecord[], scope: string, now: number, query: string, working: (key: string) => boolean, live: (record: SubsessionRecord) => SubsessionLive = () => ({})): WebSubsession[] {
+  const words = query.slice(0, SEARCH_QUERY_MAX).toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  const found: WebSubsession[] = [];
+  for (const record of records) {
+    const view = subsessionView(record, scope, now, working(record.sessionKey), live(record));
+    if (!view) continue;
+    const text = [view.id, view.title, view.status, record.brief, view.step ?? "", view.ownerAction ?? ""].join("\n").toLocaleLowerCase();
+    if (words.every((word) => text.includes(word))) found.push(view);
+  }
+  const last = (v: WebSubsession) => Math.max(v.lastActivityAt, v.endedAt ?? 0);
+  return found.sort((a, b) => last(b) - last(a) || a.id.localeCompare(b.id)).slice(0, MAX_SEARCH_SUBSESSIONS);
+}
+
 /**
  * The tasks of the rail's list that sit at the home's visitor seats: those
  * at work right now. That is an active task, any task with a turn running,

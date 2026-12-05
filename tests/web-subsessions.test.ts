@@ -9,7 +9,7 @@ import { SubsessionStore } from "../src/agent/subsessions/store.js";
 import { TRANSITION_LOG_KEEP, UPDATES_KEEP, type SubsessionRecord } from "../src/agent/subsessions/types.js";
 import type { OwnerConfig } from "../src/owner.js";
 import { rpcSchema, type WebEvent, type WebSubsession } from "../src/web/protocol.js";
-import { BRIEF_LIMIT, EARLIER_REPORTS_LIMIT, ENTRY_LIMIT, MAX_RAIL_SUBSESSIONS, SUBSESSION_ENDED_VISIBLE_MS, UPDATES_LIMIT, subsessionDetail, subsessionUpdates, subsessionList, subsessionView } from "../src/web/subsessions-view.js";
+import { BRIEF_LIMIT, EARLIER_REPORTS_LIMIT, ENTRY_LIMIT, MAX_RAIL_SUBSESSIONS, MAX_SEARCH_SUBSESSIONS, SUBSESSION_ENDED_VISIBLE_MS, UPDATES_LIMIT, subsessionDetail, subsessionUpdates, subsessionList, subsessionSearch, subsessionView } from "../src/web/subsessions-view.js";
 
 const NOW = 1_800_000_000_000;
 const H = 3_600_000;
@@ -30,6 +30,33 @@ describe("the rail's view of sub-sessions", () => {
     expect(subsessionView(tasks[1], "dm:owner", NOW, false)).toBeUndefined();
     expect(subsessionDetail(tasks[1], "dm:owner", NOW, false)).toBeUndefined();
     expect(subsessionDetail(tasks[2], "dm:owner", NOW, false)).toBeUndefined();
+  });
+
+  it("searches every task the owner may see, however old, by id, title, status, brief, step and ask", () => {
+    const old = NOW - SUBSESSION_ENDED_VISIBLE_MS - 30 * 24 * H;
+    const tasks = [
+      record("s104", { title: "Fix the flaky signals test", brief: "The retry loop in ci.yml", status: "active", lastActivityAt: NOW - H }),
+      record("s98", { title: "整理会议纪要", status: "finished", endedAt: old, lastActivityAt: old, ownerAction: "Merge PR #755", reportSeq: 2 }),
+      record("s7", { title: "Flaky upload", status: "failed", endedAt: old - H, lastActivityAt: old - H }),
+      record("s8", { title: "Flaky, another scope", parentKey: "telegram:-100" }),
+      record("s9", { title: "Flaky, archived", status: "archived", endedAt: old }),
+    ];
+    const ids = (query: string) => subsessionSearch(tasks, "dm:owner", NOW, query, () => false).map((t) => t.id);
+    // Old ended tasks the rail no longer lists are found; another scope's and archived ones never.
+    expect(subsessionList(tasks, "dm:owner", NOW, () => false).map((t) => t.id)).toEqual(["s104", "s98"]);
+    expect(ids("flaky")).toEqual(["s104", "s7"]);
+    expect(ids("FLAKY signals")).toEqual(["s104"]);
+    expect(ids("flaky 会议")).toEqual([]);
+    expect(ids("104")).toEqual(["s104"]);
+    expect(ids("s98")).toEqual(["s98"]);
+    expect(ids("failed")).toEqual(["s7"]);
+    expect(ids("ci.yml")).toEqual(["s104"]);
+    expect(ids("#755")).toEqual(["s98"]);
+    expect(ids("   ")).toEqual([]);
+    const many = Array.from({ length: MAX_SEARCH_SUBSESSIONS + 9 }, (_, i) => record(`s${i + 200}`, { title: "bulk", status: "finished", endedAt: old - i, lastActivityAt: old - i }));
+    const found = subsessionSearch(many, "dm:owner", NOW, "bulk", () => false);
+    expect(found).toHaveLength(MAX_SEARCH_SUBSESSIONS);
+    expect(found[0].id).toBe("s200");
   });
 
   it("keeps a finished task that needs the owner with the open ones, however long ago it finished", () => {

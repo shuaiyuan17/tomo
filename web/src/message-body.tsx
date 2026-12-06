@@ -3,6 +3,8 @@ import { Download, Eye, FileIcon, ImageIcon, X } from "lucide-react";
 import { Text } from "./markdown.js";
 import { isPreviewable, splitMessage, type SentFile } from "./attachments.js";
 import { formatSize } from "./uploads.js";
+import { trapTab } from "./layers.js";
+import { useMountedFor } from "./motion.js";
 import type { ReplyContext } from "./reply.js";
 import { splitThinking } from "./thinking.js";
 import { Thinking } from "./tool-calls.js";
@@ -32,7 +34,7 @@ export const MessageBody = memo(function MessageBody({ body, reply, sessionId, o
     {segments.map((segment, at) => segment.kind === "thinking"
       ? <Thinking key={`t${at}`} text={segment.text} className="my-1" />
       : <ReplyParts key={`r${at}`} body={segment.text} sessionId={sessionId} onView={setViewing} />)}
-    {viewing && <Lightbox src={viewing} onClose={() => setViewing(undefined)} />}
+    <Lightbox src={viewing} onClose={() => setViewing(undefined)} />
   </>;
 });
 
@@ -109,30 +111,55 @@ export function SentFileCard({ file, sessionId }: { file: SentFile; sessionId: s
       className="grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground"><Eye className="size-4" strokeWidth={1.75} /></button>}
     <button type="button" onClick={() => void download()} aria-label={i18n.t("chat:file.download", { name: file.name })} title={i18n.t("chat:file.download", { name: file.name })}
       className="grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground"><Download className="size-4" strokeWidth={1.75} /></button>
-    {preview && <TextPreview name={file.name} text={preview.text} failed={preview.failed} onClose={() => setPreview(null)} />}
+    <TextPreview name={file.name} preview={preview} onClose={() => setPreview(null)} />
   </span>;
 }
 
-/** A sent text file, read in place: plain text (never rendered as HTML or markdown), in an overlay like the Lightbox. */
-function TextPreview({ name, text, failed, onClose }: { name: string; text?: string; failed?: boolean; onClose: () => void }) {
+/**
+ * An overlay's keyboard contract: focus moves to its close button, Tab stays
+ * inside, Escape closes, and closing hands focus back to what had it.
+ */
+function useOverlayFocus(open: boolean, mounted: boolean, onClose: () => void) {
+  const dialog = useRef<HTMLDivElement>(null);
   const close = useRef<HTMLButtonElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   useEffect(() => {
+    if (!open) return;
     const previous = document.activeElement as HTMLElement | null;
-    close.current?.focus();
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); onClose(); } };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { e.preventDefault(); onCloseRef.current(); return; }
+      if (e.key === "Tab" && dialog.current) trapTab(dialog.current, e);
+    };
     document.addEventListener("keydown", onKey);
     return () => { document.removeEventListener("keydown", onKey); previous?.focus(); };
-  }, [onClose]);
-  return <div role="dialog" aria-modal="true" aria-label={i18n.t("chat:file.preview", { name })} onClick={onClose} data-file-preview=""
-    className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 animate-in fade-in-0 sm:p-8">
-    <div onClick={(e) => e.stopPropagation()} className="flex max-h-[88vh] w-full max-w-[860px] flex-col overflow-hidden rounded-xl border bg-background shadow-2xl">
+  }, [open]);
+  // After the effect above has noted what had focus. The overlay mounts a render after `open` (useMountedFor).
+  useEffect(() => { if (open && mounted) close.current?.focus(); }, [open, mounted]);
+  return { dialog, close };
+}
+
+/** A sent text file, read in place: plain text (never rendered as HTML or markdown), in an overlay like the Lightbox. */
+function TextPreview({ name, preview, onClose }: { name: string; preview: { text?: string; failed?: boolean } | null; onClose: () => void }) {
+  const open = preview !== null;
+  const motion = useMountedFor(open, 180);
+  const last = useRef<{ text?: string; failed?: boolean } | null>(null);
+  if (preview) last.current = preview;
+  const { dialog, close } = useOverlayFocus(open, motion.mounted, onClose);
+  if (!motion.mounted) return null;
+  const shown = preview ?? last.current;
+  return <div ref={dialog} role="dialog" aria-modal="true" aria-label={i18n.t("chat:file.preview", { name })} onClick={onClose} data-file-preview=""
+    data-state={motion.shown ? "open" : "closed"}
+    className="group/dialog fixed inset-0 z-50 flex items-center justify-center overscroll-contain bg-black/60 p-4 transition-opacity duration-[180ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0 sm:p-8">
+    <div onClick={(e) => e.stopPropagation()}
+      className="flex max-h-[88vh] w-full max-w-[860px] flex-col overflow-hidden rounded-xl border bg-background shadow-2xl transition-[opacity,scale] duration-[180ms] group-data-[state=closed]/dialog:scale-95 group-data-[state=closed]/dialog:opacity-0">
       <div className="flex shrink-0 items-center gap-2 border-b py-2 pr-2 pl-4">
         <FileIcon className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
         <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{name}</span>
         <button ref={close} type="button" aria-label={i18n.t("chat:file.closePreview")} onClick={onClose}
           className="grid size-8 place-items-center rounded-lg text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground"><X className="size-4" /></button></div>
       <pre className="m-0 min-h-24 flex-1 overflow-auto p-4 font-mono text-[12.5px] leading-relaxed break-words whitespace-pre-wrap text-foreground">
-        {failed ? i18n.t("chat:file.failed") : text ?? i18n.t("chat:file.loading")}</pre>
+        {shown?.failed ? i18n.t("chat:file.failed") : shown?.text ?? i18n.t("chat:file.loading")}</pre>
     </div>
   </div>;
 }
@@ -158,20 +185,20 @@ function Placeholder({ label }: { label?: string }) {
  * Full-size view. A hand-rolled overlay, not shadcn's Dialog: a modal Radix
  * dialog injects an inline <style> (scroll lock) that the CSP refuses.
  */
-function Lightbox({ src, onClose }: { src: string; onClose: () => void }) {
-  const close = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    close.current?.focus();
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); onClose(); } };
-    document.addEventListener("keydown", onKey);
-    return () => { document.removeEventListener("keydown", onKey); previous?.focus(); };
-  }, [onClose]);
-  return <div role="dialog" aria-modal="true" aria-label={i18n.t("chat:image.alt")} onClick={onClose}
-    className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-6 animate-in fade-in-0">
+function Lightbox({ src, onClose }: { src?: string; onClose: () => void }) {
+  const open = !!src;
+  const motion = useMountedFor(open, 180);
+  const last = useRef<string | undefined>(undefined);
+  if (src) last.current = src;
+  const { dialog, close } = useOverlayFocus(open, motion.mounted, onClose);
+  if (!motion.mounted || !(src ?? last.current)) return null;
+  return <div ref={dialog} role="dialog" aria-modal="true" aria-label={i18n.t("chat:image.alt")} onClick={onClose}
+    data-state={motion.shown ? "open" : "closed"}
+    className="group/dialog fixed inset-0 z-50 flex items-center justify-center overscroll-contain bg-black/70 p-6 transition-opacity duration-[180ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0">
     <button ref={close} type="button" aria-label={i18n.t("chat:image.close")} onClick={onClose}
-      className="absolute top-4 right-4 grid size-10 place-items-center rounded-xl bg-black/40 text-white hover:bg-black/60"><X className="size-5" /></button>
-    <img src={src} alt={i18n.t("chat:image.alt")} onClick={(e) => e.stopPropagation()} className="max-h-[90vh] max-w-[92vw] rounded-lg object-contain shadow-2xl" />
+      className="absolute top-4 right-4 grid size-10 place-items-center rounded-xl bg-black/40 text-white transition-colors hover:bg-black/60"><X className="size-5" /></button>
+    <img src={src ?? last.current} alt={i18n.t("chat:image.alt")} onClick={(e) => e.stopPropagation()}
+      className="max-h-[90vh] max-w-[92vw] rounded-lg object-contain shadow-2xl transition-[opacity,scale] duration-[180ms] group-data-[state=closed]/dialog:scale-95 group-data-[state=closed]/dialog:opacity-0" />
   </div>;
 }
 

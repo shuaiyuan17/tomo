@@ -183,7 +183,7 @@ describe("code blocks in replies", () => {
     expect(out).toContain('data-slot="code-block"');
     expect(out).toContain('aria-label="Copy code"');
     expect(out).toMatch(/data-slot="code-block-title"[^>]*>ts</);
-    expect(out).toContain('<code class="language-ts">const a = 1;\n</code></pre>');
+    expect(out).toContain('<code class="language-ts"><span class="tok-kw">const</span> a = <span class="tok-num">1</span>;</code></pre>');
     expect(out).not.toContain("style=");
     const bare = render("```\nplain\n```");
     expect(bare).toContain('aria-label="Copy code"');

@@ -93,6 +93,9 @@ type CronAction = "pause" | "resume" | "delete";
 function CronActions({ job, mutator, onDone }: { job: WebCronJob; mutator: Mutator; onDone: () => void }) {
   const { t } = useTranslation(["cron", "common"]);
   const [open, setOpen] = useState<CronAction | null>(null);
+  // Keep the last action's copy while Radix plays its closing animation.
+  const [lastAction, setLastAction] = useState<CronAction>("pause");
+  const show = (action: CronAction) => { setLastAction(action); setOpen(action); };
   const [busy, setBusy] = useState(false);
   /** The refusal code (worded at render); null: none. */
   const [error, setError] = useState<string | null>(null);
@@ -118,18 +121,19 @@ function CronActions({ job, mutator, onDone }: { job: WebCronJob; mutator: Mutat
     delete: { title: t("confirm.deleteTitle", { name: job.name }), action: t("confirm.delete"), body: t("confirm.deleteBody") },
   };
   const toggle: CronAction = job.enabled ? "pause" : "resume";
+  const shown = open ?? lastAction;
   const iconButton = "size-8 rounded-lg text-muted-foreground max-phone:size-10 hover:bg-foreground/[0.07] hover:text-foreground";
   return <AlertDialog open={open !== null} onOpenChange={(value) => { if (!value && !busy) { setOpen(null); setError(null); } }}>
     <div className="flex shrink-0 items-center gap-1">
-      <AlertDialogTrigger asChild><Button variant="ghost" size="icon" className={iconButton} disabled={disabled} onClick={() => setOpen(toggle)}
+      <AlertDialogTrigger asChild><Button variant="ghost" size="icon" className={iconButton} disabled={disabled} onClick={() => show(toggle)}
         aria-label={job.enabled ? t("pauseLabel", { name: job.name }) : t("resumeLabel", { name: job.name })} title={job.enabled ? t("pause") : t("resume")}>{job.enabled ? <Pause strokeWidth={1.75} /> : <Play strokeWidth={1.75} />}</Button></AlertDialogTrigger>
-      <AlertDialogTrigger asChild><Button variant="ghost" size="icon" className={cn(iconButton, "hover:text-destructive")} disabled={disabled} onClick={() => setOpen("delete")}
+      <AlertDialogTrigger asChild><Button variant="ghost" size="icon" className={cn(iconButton, "hover:text-destructive")} disabled={disabled} onClick={() => show("delete")}
         aria-label={t("deleteLabel", { name: job.name })} title={t("delete")}><Trash2 strokeWidth={1.75} /></Button></AlertDialogTrigger>
     </div>
-    {open && <AlertDialogContent className="rounded-2xl bg-card sm:max-w-md">
+    <AlertDialogContent className="rounded-2xl bg-card sm:max-w-md">
       <AlertDialogHeader>
-        <AlertDialogTitle className="font-serif text-[22px] leading-snug font-normal">{copy[open].title}</AlertDialogTitle>
-        <AlertDialogDescription className="text-[13px] leading-relaxed">{copy[open].body}</AlertDialogDescription>
+        <AlertDialogTitle className="font-serif text-[22px] leading-snug font-normal">{copy[shown].title}</AlertDialogTitle>
+        <AlertDialogDescription className="text-[13px] leading-relaxed">{copy[shown].body}</AlertDialogDescription>
       </AlertDialogHeader>
       <dl className="m-0 grid grid-cols-[88px_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1 rounded-xl bg-muted px-4 py-3 text-[13px]">
         <dt className={meta}>{t("schedule")}</dt><dd className="m-0 font-mono text-xs [overflow-wrap:anywhere]">{job.scheduleLabel}</dd>
@@ -140,9 +144,9 @@ function CronActions({ job, mutator, onDone }: { job: WebCronJob; mutator: Mutat
       <AlertDialogFooter>
         <AlertDialogCancel disabled={busy} className="rounded-xl">{t("common:action.cancel")}</AlertDialogCancel>
         <AlertDialogAction disabled={busy || error !== null} onClick={(event) => { event.preventDefault(); void confirm(); }}
-          className={cn("rounded-xl", open === "delete" && "bg-destructive text-white hover:bg-destructive/90")}>{busy ? t("working") : copy[open].action}</AlertDialogAction>
+          className={cn("rounded-xl", shown === "delete" && "bg-destructive text-primary-foreground hover:bg-destructive/90")}>{busy ? t("working") : copy[shown].action}</AlertDialogAction>
       </AlertDialogFooter>
-    </AlertDialogContent>}
+    </AlertDialogContent>
   </AlertDialog>;
 }
 

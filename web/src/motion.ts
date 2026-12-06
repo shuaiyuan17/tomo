@@ -80,6 +80,10 @@ export function useExiting<T>(items: readonly T[], key: (item: T) => string, ms 
   // `items` array (the Tasks panel does every second) must not cancel them: an item whose timer was
   // cancelled stayed in the list for good, as an invisible row holding open a gap.
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  // Compute newly departed items synchronously so they stay mounted on the very frame they leave
+  // (updating only in useEffect unmounted them for one frame and made the list jump before exiting).
+  const nowKeys = new Set(items.map(key));
+  const freshGone = previous.current.map((item, index) => ({ item, index })).filter(({ item }) => !nowKeys.has(key(item)));
   useEffect(() => {
     const now = new Set(items.map(key));
     const gone = previous.current.map((item, index) => ({ item, index })).filter(({ item }) => !now.has(key(item)));
@@ -103,8 +107,11 @@ export function useExiting<T>(items: readonly T[], key: (item: T) => string, ms 
     }
   }, [items, key, ms]);
   useEffect(() => { const all = timers.current; return () => { for (const t of all.values()) clearTimeout(t); all.clear(); }; }, []);
+  const exitingMap = new Map(leaving);
+  for (const k of nowKeys) exitingMap.delete(k);
+  for (const g of freshGone) exitingMap.set(key(g.item), g);
   const out: Array<{ item: T; exiting: boolean }> = items.map((item) => ({ item, exiting: false }));
-  for (const { item, index } of [...leaving.values()].sort((a, b) => a.index - b.index)) {
+  for (const { item, index } of [...exitingMap.values()].sort((a, b) => a.index - b.index)) {
     if (!out.some((o) => key(o.item) === key(item))) out.splice(Math.min(index, out.length), 0, { item, exiting: true });
   }
   return out;
@@ -118,8 +125,9 @@ export function useMountedFor(open: boolean, ms = 220): { mounted: boolean; show
     if (open) {
       setMounted(true);
       // Next frame: let the closed state paint first, then transition to open.
-      const frame = requestAnimationFrame(() => requestAnimationFrame(() => setShown(true)));
-      return () => cancelAnimationFrame(frame);
+      let frame2 = 0;
+      const frame1 = requestAnimationFrame(() => { frame2 = requestAnimationFrame(() => setShown(true)); });
+      return () => { cancelAnimationFrame(frame1); cancelAnimationFrame(frame2); };
     }
     setShown(false);
     const timer = setTimeout(() => setMounted(false), ms);

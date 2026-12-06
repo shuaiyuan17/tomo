@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError, postHomeSnapshot, type WebBootstrap } from "../api.js";
 import { useAgentName } from "../agent-name.js";
+import { Mark } from "../app-header.js";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { WebHome } from "../../../src/web/protocol.js";
@@ -133,7 +134,9 @@ export function HomePage({ events, bootstrap, refresh, inert }: {
           <Button variant="outline" size="sm" className="rounded-lg text-xs" onClick={() => setLocal((n) => n + 1)}>{i18n.t("home:retry")}</Button></div>
         : home && room && status ? <room.RoomView key={attempt} scene={home.scene} revision={home.revision} status={status} now={now}
           label={i18n.t("home:roomLabel", { agent, name: home.scene.name ?? i18n.t("home:smallRoom"), caption })} handle={handle} onFailure={setFailure} onReady={() => setDrawn(true)} />
-        : <p className="sr-only" role="status">{i18n.t("home:opening")}</p>}
+        : <div className="motion-wait flex size-full items-center justify-center" role="status">
+            <Mark className="size-10 animate-pulse stroke-[1.5] opacity-40" />
+            <span className="sr-only">{i18n.t("home:opening")}</span></div>}
     </div>
     <div className="w-full px-1 pt-3 max-phone:px-4">
       <p className="m-0 flex items-baseline gap-2 text-[13px] leading-relaxed text-muted-foreground" role="status" aria-live="polite">

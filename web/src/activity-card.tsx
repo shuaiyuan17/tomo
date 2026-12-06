@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { ArrowRightIcon, BracesIcon, FilePlusIcon, FileXIcon, FolderInputIcon, NotebookPenIcon, PencilLineIcon, TextCursorInputIcon, CheckIcon, CircleCheckIcon, CircleHelpIcon, ClockIcon, FileIcon, PlusIcon, Trash2Icon, UserRoundIcon } from "lucide-react";
 import type { ToolActivity, ToolOutcome, WebSubsession } from "../../src/web/protocol.js";
 import { cn } from "@/lib/utils";
+import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
 import { ToolSection } from "@/components/ai/tool";
 import { CopyButton } from "./code-block.js";
 import { IdPill } from "./subsession-view.js";
@@ -133,7 +134,7 @@ function RawCall({ row }: { row: ToolRow }) {
 /** The raw-data panel: every call of the card, and what this data is. */
 function RawPanel({ rows }: { rows: readonly ToolRow[] }) {
   const { t } = useTranslation("activity");
-  return <div data-slot="activity-raw" className="motion-enter space-y-3 border-t bg-foreground/[0.02] px-3.5 py-3">
+  return <div data-slot="activity-raw" className="space-y-3 border-t bg-foreground/[0.02] px-3.5 py-3">
     {rows.map((row) => <RawCall key={row.id} row={row} />)}
     <p className="m-0 font-mono text-[10.5px] text-muted-foreground">{t("card.rawNote")}</p>
   </div>;
@@ -174,7 +175,7 @@ function Card({ rows, state, head, children, footer, rawOpen, onRawOpen, compact
       {state === "unknown" && <p className="m-0 mt-2 text-[12px] text-muted-foreground">{t("card.unknown")}</p>}
     </div>
     {footer && state === "done" && <div className="flex min-w-0 items-center gap-2 border-t px-3.5 py-2 text-[12px] text-muted-foreground">{footer}</div>}
-    {rawOpen && <RawPanel rows={rows} />}
+    <Collapsible open={rawOpen}><CollapsibleContent><RawPanel rows={rows} /></CollapsibleContent></Collapsible>
   </section>;
 }
 

@@ -93,6 +93,25 @@ describe("motion: the CSS contract", () => {
   it("no animation library", () => {
     expect(pkg).not.toMatch(/"(framer-motion|motion)"\s*:/);
   });
+
+  it("Tailwind v4 translate-* / scale-* utilities are not paired with arbitrary transition-[...,transform]", async () => {
+    const { readdirSync, statSync } = await import("node:fs");
+    const root = new URL("../web/src/", import.meta.url);
+    const walk = (dir: URL): URL[] => readdirSync(dir).flatMap((name) => {
+      const next = new URL(name + (statSync(new URL(name, dir)).isDirectory() ? "/" : ""), dir);
+      return next.pathname.endsWith("/") ? walk(next) : /\.(ts|tsx)$/.test(name) ? [next] : [];
+    });
+    const offenders: string[] = [];
+    for (const file of walk(root)) {
+      const lines = readFileSync(file, "utf8").split("\n");
+      lines.forEach((line, i) => {
+        if (/transition-\[[^\]]*transform[^\]]*\]/.test(line) && /(translate|scale)-/.test(line)) {
+          offenders.push(`${file.pathname.split("/web/src/")[1]}:${i + 1}`);
+        }
+      });
+    }
+    expect(offenders).toEqual([]);
+  });
 });
 
 describe("motion: progress bars", () => {

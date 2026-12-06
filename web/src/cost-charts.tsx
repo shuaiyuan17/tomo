@@ -64,7 +64,7 @@ export function Columns({ columns, colors, names, height = 150, format = usd, la
           </div>;
         })}
       </div>
-      {active && hover != null && <div role="status" className="pointer-events-none absolute z-10 min-w-[150px] rounded-lg border bg-popover px-3 py-2 shadow-md"
+      {active && hover != null && <div role="tooltip" className="pointer-events-none absolute z-10 min-w-[150px] rounded-lg border bg-popover px-3 py-2 shadow-md animate-in fade-in-0 duration-150"
         style={{ bottom: `min(${(sum(active.parts) / scale) * 100}% + 8px, 100% - 60px)`, ...(hover / columns.length > 0.5 ? { right: `${(1 - hover / columns.length) * 100}%` } : { left: `${((hover + 1) / columns.length) * 100}%` }) }}>
         <p className="m-0 text-[11px] text-muted-foreground">{active.title}</p>
         <p className="m-0 text-[15px] font-semibold tabular-nums">{format(sum(active.parts))}</p>

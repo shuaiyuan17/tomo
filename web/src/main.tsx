@@ -113,8 +113,11 @@ export function App() {
 
   // On Home the conversation (the same component, its stream and state) can open beside the room:
   // a pinned column on wide screens, a modal layer over the room on narrow ones.
+  // Stays mounted through its closing transition while on Home (like the Tasks rail).
   const [homeChatOpen, setHomeChatOpen] = useStoredFlag("tomo-home-chat-open");
   const chatPanel = home && homeChatOpen;
+  const chatMotion = useMountedFor(chatPanel);
+  const chatPanelMounted = home && chatMotion.mounted;
   const chatModal = chatPanel && overlay;
   const closeChat = () => { setHomeChatOpen(false); chatButton.current?.focus(); };
   const modal = tasksModal || drawer || chatModal;
@@ -130,6 +133,7 @@ export function App() {
   const [screenOpen, setScreenOpen] = useState(false);
   const screenAllowed = !!web.bootstrap?.capabilities?.screen && session?.kind !== "group";
   const screen = screenOpen && screenAllowed;
+  const screenMotion = useMountedFor(screen, 180);
   const closeScreen = () => { setScreenOpen(false); screenButton.current?.focus(); };
 
   // Back from another app (or the back/forward cache): iOS Safari can hand
@@ -172,11 +176,12 @@ export function App() {
       {study && <ChunkBoundary what={t("nav.study")} className="min-h-0 min-w-0 flex-1"><Study page={study} onPage={(page) => setStudy(page)} session={session} reload={web.revision} inert={modal} focus={studyFocus} cronRevision={web.cronRevision}
         mutator={{ bootstrap: web.bootstrap, refresh: web.refreshBootstrap, live: web.connection === "live" }} /></ChunkBoundary>}
       {home && <HomePage events={web.home} bootstrap={web.bootstrap} refresh={web.refreshBootstrap} inert={modal} />}
-      {chatModal && <div aria-hidden="true" data-testid="chat-scrim" onClick={closeChat} className={`${scrim} motion-enter`} />}
+      {home && overlay && chatMotion.mounted && <div aria-hidden="true" data-testid="chat-scrim" onClick={closeChat} data-state={chatMotion.shown ? "open" : "closed"}
+        className={`${scrim} transition-opacity duration-[220ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0`} />}
       <ActivityEnvProvider value={activityEnv}>
       <Conversation web={web} agent={agent} session={session} sessionId={selectedId} ownerConversation={!!selectedId && selectedId === ownerId}
-        history={history} hidden={!!study || (home && !chatPanel)} inert={tasksModal || drawer}
-        panel={chatPanel ? { modal: chatModal, onClose: closeChat } : undefined} />
+        history={history} hidden={!!study || (home && !chatPanelMounted)} inert={tasksModal || drawer || (chatPanelMounted && !chatPanel)}
+        panel={chatPanelMounted ? { open: chatPanel, modal: chatModal, shown: chatMotion.shown, onClose: closeChat } : undefined} />
       </ActivityEnvProvider>
       {/* Wide screens: the rail takes its full width at once (the chat reflows
           once, not every frame) and only its content slides and fades. Narrow
@@ -184,10 +189,10 @@ export function App() {
           mounted for the closing transition. */}
       {railMotion.mounted && overlay && <div aria-hidden="true" onClick={closeTasks} data-state={railMotion.shown ? "open" : "closed"}
         className={`${scrim} transition-opacity duration-[220ms] data-[state=closed]:opacity-0`} />}
-      {railMotion.mounted && <aside ref={rail} id="tasks-rail" aria-label={t("header.tasks")} data-state={railMotion.shown ? "open" : "closed"} {...(modal ? { role: "dialog", "aria-modal": true } : {})}
+      {railMotion.mounted && <aside ref={rail} id="tasks-rail" aria-label={t("header.tasks")} data-state={railMotion.shown ? "open" : "closed"} {...(tasksModal ? { role: "dialog", "aria-modal": true } : {})}
         style={railSize.width !== null ? { width: railSize.width } : undefined}
         className="group/rail relative flex min-h-0 w-[300px] shrink-0 flex-col overflow-hidden border-l px-3.5 pt-3 pb-4 max-overlay:fixed max-overlay:top-(--app-header) max-overlay:right-0 max-overlay:bottom-0 max-overlay:z-30 max-overlay:w-[min(340px,88vw)] max-overlay:bg-background max-overlay:px-3 max-overlay:pt-3 max-overlay:shadow-2xl max-overlay:transition-transform max-overlay:duration-[220ms] max-overlay:data-[state=closed]:translate-x-full max-phone:pb-[max(1rem,env(safe-area-inset-bottom))]">
-        <div className="flex min-h-0 min-w-[246px] flex-1 flex-col transition-[opacity,transform] duration-[220ms] min-overlay:group-data-[state=closed]/rail:translate-x-4 min-overlay:group-data-[state=closed]/rail:opacity-0"><TasksPanel tasks={web.tasks} sessions={sessions} onClose={closeTasks} control={taskControl} subsessions={railSubsessions}
+        <div className="flex min-h-0 min-w-[246px] flex-1 flex-col transition-[opacity,translate] duration-[220ms] min-overlay:group-data-[state=closed]/rail:translate-x-4 min-overlay:group-data-[state=closed]/rail:opacity-0"><TasksPanel tasks={web.tasks} sessions={sessions} onClose={closeTasks} control={taskControl} subsessions={railSubsessions}
           openedSub={openedSub} openSubRequest={openSubRequest} onOpenSub={setOpenedSub}
           footer={<ScheduledSection revision={web.cronRevision} onNavigate={() => { if (overlay) setTasksOpen(false); }} />} /></div>
         {railSize.separator && <div {...railSize.separator}
@@ -196,7 +201,7 @@ export function App() {
       {/* While dragging only this guide moves (a transform); the rail and the chat resize once, on release. */}
       {railSize.separator && <div ref={railSize.guide} hidden aria-hidden="true" className="pointer-events-none fixed inset-y-0 left-0 z-40 w-0.5 bg-primary/70" />}
     </div>
-    {screen && <ChunkBoundary what={t("chunk.screen")} className="fixed right-4 bottom-4 z-40 rounded-xl border bg-card shadow-md"><ScreenWindow bootstrap={web.bootstrap} refresh={web.refreshBootstrap} live={web.connection === "live"} compact={phone} onClose={closeScreen} /></ChunkBoundary>}
+    {screenMotion.mounted && <ChunkBoundary what={t("chunk.screen")} className="fixed right-4 bottom-4 z-40 rounded-xl border bg-card shadow-md"><ScreenWindow bootstrap={web.bootstrap} refresh={web.refreshBootstrap} live={web.connection === "live"} compact={phone} shown={screenMotion.shown} onClose={closeScreen} /></ChunkBoundary>}
   </div></AgentNameContext.Provider>;
 }
 

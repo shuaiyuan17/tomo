@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
+import { cn } from "@/lib/utils";
 import type { HomeScene } from "../../../src/home/scene.js";
 import type { HomeStatus } from "../../../src/home/status.js";
 import { homeConditions, signValues } from "./evaluate.js";
@@ -51,9 +52,11 @@ export function RoomView({ scene, revision, status, now, label, handle, onFailur
     catch { failure.current("webgl"); return; }
     stage.current = made;
     // The view, rounded, on the element: for tests and anything that reads the DOM.
+    let lastView = "";
     made.onView = (view) => {
-      box.current?.setAttribute("data-view", JSON.stringify({ ...view, target: view.target.map((v) => Math.round(v * 100) / 100), distance: Math.round(view.distance * 1000) / 1000,
-        azimuth: Math.round(view.azimuth * 1000) / 1000, elevation: Math.round(view.elevation * 1000) / 1000 }));
+      const next = JSON.stringify({ ...view, target: view.target.map((v) => Math.round(v * 100) / 100), distance: Math.round(view.distance * 1000) / 1000,
+        azimuth: Math.round(view.azimuth * 1000) / 1000, elevation: Math.round(view.elevation * 1000) / 1000 });
+      if (next !== lastView) { lastView = next; box.current?.setAttribute("data-view", next); }
       setMoved(made.isMoved());
     };
     handle.current = { capture: (maxBytes) => made.capture(maxBytes) };
@@ -108,7 +111,7 @@ export function RoomView({ scene, revision, status, now, label, handle, onFailur
       event.preventDefault();
     }}
     onDoubleClick={() => stage.current?.resetView()}>
-    <canvas ref={canvas} className="block size-full cursor-grab touch-none active:cursor-grabbing" />
+    <canvas ref={canvas} className={cn("block size-full cursor-grab touch-none transition-opacity duration-[220ms] active:cursor-grabbing", ready ? "opacity-100" : "opacity-0")} />
   </div>
   {moved ? <button type="button" onClick={() => stage.current?.resetView()} onDoubleClick={(event) => event.stopPropagation()}
       className="absolute right-3 bottom-2.5 rounded-full bg-background/75 px-2 py-0.5 text-[11px] tracking-[0.02em] text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">{i18n.t("home:resetView")}</button>

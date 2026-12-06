@@ -3,6 +3,7 @@ import { ChevronRight, X } from "lucide-react";
 import type { WebSession, WebSubsession, WebTask } from "../../src/web/protocol.js";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
 import { cn } from "@/lib/utils";
 import { measureExit, useAppeared, useExiting } from "./motion.js";
 import type { TaskControl } from "./subagent-view.js";
@@ -81,7 +82,7 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
   // Before the sub-session's view: one of its own tasks opens over it, and Back returns to it.
   // Its tasks are read-only here (Stop and "to background" are the owner conversation's).
   const taskView = openTask && <div className="motion-from-right relative flex min-h-0 flex-1 flex-col">
-    <div className="absolute top-0 right-1">{close}</div>
+    <div className="absolute top-0 right-1 z-10">{close}</div>
     <ChunkBoundary what={t("view")} className="min-h-0 flex-1"><SubagentView key={`${openTask.sessionId}/${openTask.taskId}`} task={openTask} control={openTask.subsessionId === undefined ? control : undefined} onBack={() => { setCameBack(true); setOpened(undefined); }} /></ChunkBoundary>
   </div>;
   const work = openSub ? subsessionWork(tasks, openSub.id) : undefined;
@@ -114,8 +115,12 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
             {subs.shown.map((task) => <SubsessionCard key={task.id} task={task} onOpen={() => setOpenedSub(task.id)} />)}
             {subs.earlier.length > 0 && <li><button type="button" data-testid="subsessions-earlier" aria-expanded={showEarlier} onClick={() => setShowEarlier((old) => !old)}
               className={FOLD_ROW}>
-              <ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0 transition-transform", showEarlier && "rotate-90")} />{t("subsession.earlier", { count: subs.earlier.length, n: formatNumber(subs.earlier.length) })}</button></li>}
-            {showEarlier && subs.earlier.map((task) => <SubsessionCard key={task.id} task={task} onOpen={() => setOpenedSub(task.id)} />)}
+              <ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0 transition-transform", showEarlier && "rotate-90")} />{t("subsession.earlier", { count: subs.earlier.length, n: formatNumber(subs.earlier.length) })}</button>
+              <Collapsible open={showEarlier}><CollapsibleContent>
+                <ul className="m-0 mt-0.5 list-none space-y-0.5 p-0">
+                  {subs.earlier.map((task) => <SubsessionCard key={task.id} task={task} onOpen={() => setOpenedSub(task.id)} />)}
+                </ul>
+              </CollapsibleContent></Collapsible></li>}
           </ul>
         </div> : <div className="[&+&]:mt-4" key={group.sessionId}>
           <GroupHeading tag={group.kind === "group" ? t("groupTag") : undefined}>{group.title}</GroupHeading>

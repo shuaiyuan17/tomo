@@ -755,6 +755,49 @@ describe("CronScheduler", () => {
     expect(vi.mocked(log.error)).not.toHaveBeenCalledWith(expect.anything(), "Cron dispatch failed");
   });
 
+  // The due-scan and the dispatch record are two transactions: a `tomo cron
+  // disable` (or the web Study) can land between them, and the job must not
+  // run then.
+  it("dispatches nothing for a job disabled between the due-scan and its dispatch", async () => {
+    const store = new CronStore(TEST_PATH);
+    const job = addEvery(store, { name: "paused", message: "x" });
+    makeDue(TEST_PATH);
+    const realMarkStarted = store.markStarted.bind(store);
+    vi.spyOn(store, "markStarted").mockImplementationOnce((id: string, dueBy?: number) => {
+      new CronStore(TEST_PATH).setEnabled(id, false);
+      return realMarkStarted(id, dueBy);
+    });
+    const agent = { handleCronMessage: vi.fn(async () => true) } as unknown as Agent;
+
+    await tick(new CronScheduler(agent, store));
+
+    expect(agent.handleCronMessage).not.toHaveBeenCalled();
+    const after = new CronStore(TEST_PATH).get(job.id)!;
+    expect(after.enabled).toBe(false);
+    expect(after.lastRunId ?? null).toBeNull();
+    expect(isInterrupted(after)).toBe(false);
+  });
+
+  it("dispatches nothing for a job moved to a later slot between the due-scan and its dispatch", async () => {
+    const store = new CronStore(TEST_PATH);
+    const job = addEvery(store, { name: "moved", message: "x" });
+    makeDue(TEST_PATH);
+    const later = Date.now() + 3_600_000;
+    const realMarkStarted = store.markStarted.bind(store);
+    vi.spyOn(store, "markStarted").mockImplementationOnce((id: string, dueBy?: number) => {
+      editJobs(TEST_PATH, (jobs) => { for (const j of jobs) if (j.id === id) j.nextRunAt = later; });
+      return realMarkStarted(id, dueBy);
+    });
+    const agent = { handleCronMessage: vi.fn(async () => true) } as unknown as Agent;
+
+    await tick(new CronScheduler(agent, store));
+
+    expect(agent.handleCronMessage).not.toHaveBeenCalled();
+    const after = new CronStore(TEST_PATH).get(job.id)!;
+    expect(after.nextRunAt).toBe(later);
+    expect(after.lastRunId ?? null).toBeNull();
+  });
+
   it("records a turn that rejected, against its contract, as an error rather than ok", async () => {
     const store = new CronStore(TEST_PATH);
     addEvery(store, { name: "broken", message: "x" });

@@ -277,13 +277,22 @@ export class CronStore {
    * system time fix, a VM resumed from a snapshot) between dispatch and
    * completion; ids are immune.
    *
+   * `dueBy` (the scheduler always passes it) makes this the claim of a due
+   * run: the job must still be enabled with `nextRunAt` at or before it, read
+   * in the same write transaction that writes the token. The due-scan is an
+   * earlier, separate read, and a `tomo cron` CLI, the web Study or a tool call
+   * can disable the job or move its next run in between; firing it then would
+   * run a job the owner just stopped.
+   *
    * Returns the new run id, or undefined when the job vanished (removed by a
-   * concurrent CLI call between the due-scan and dispatch).
+   * concurrent CLI call between the due-scan and dispatch) or, with `dueBy`,
+   * is no longer due. Nothing is written then.
    */
-  markStarted(id: string): string | undefined {
+  markStarted(id: string, dueBy?: number): string | undefined {
     return this.mutate((jobs) => {
       const job = jobs.find((j) => j.id === id);
       if (!job) return undefined;
+      if (dueBy !== undefined && !(job.enabled && job.nextRunAt !== null && job.nextRunAt <= dueBy)) return undefined;
       const runId = randomUUID().slice(0, 8);
       job.lastStartedAt = Date.now();
       job.lastRunId = runId;

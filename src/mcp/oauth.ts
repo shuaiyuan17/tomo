@@ -717,7 +717,14 @@ export class McpOAuthManager {
     const inFlight = forceInteractive ? undefined : this.tokenRefreshes.get(storeKey);
     if (inFlight) await inFlight;
 
-    const store = this.readStore();
+    // A file that is there but can't be read says nothing about the token: fail
+    // this build rather than ask the owner to log in again.
+    let store: TokenStoreFile = {};
+    try {
+      store = this.loadStore();
+    } catch (err) {
+      if (!(err instanceof SyntaxError)) throw err;
+    }
     const existing = store.mcpOAuth?.[storeKey];
     if (!forceInteractive && existing && !this.isExpiring(existing)) return existing;
 
@@ -989,7 +996,7 @@ export class McpOAuthManager {
     }
   }
 
-  /** The stored tokens; empty only when there is no file. Throws when it cannot be read, a SyntaxError when it holds no JSON object. */
+  /** The stored tokens; empty only when there is no file. Throws when it cannot be read, a SyntaxError when it is damaged. */
   private loadStore(): TokenStoreFile {
     let text: string;
     try {
@@ -999,8 +1006,10 @@ export class McpOAuthManager {
       throw err;
     }
     const store = JSON.parse(text) as unknown;
-    if (store === null || typeof store !== "object" || Array.isArray(store)) throw new SyntaxError("the MCP OAuth token store is not a JSON object");
-    return store;
+    if (!isPlainObject(store) || (store.mcpOAuth !== undefined && !isPlainObject(store.mcpOAuth))) {
+      throw new SyntaxError("the MCP OAuth token store does not hold the expected JSON object");
+    }
+    return store as TokenStoreFile;
   }
 
   /** loadStore for a write. A damaged file is set aside, not written over: it may still hold other servers' tokens. */
@@ -1009,7 +1018,7 @@ export class McpOAuthManager {
       return this.loadStore();
     } catch (err) {
       if (!(err instanceof SyntaxError)) throw err;
-      const aside = `${this.tokenStorePath}.corrupt-${this.now()}`;
+      const aside = `${this.tokenStorePath}.corrupt-${this.now()}-${randomBytes(4).toString("hex")}`;
       renameSync(this.tokenStorePath, aside);
       log.error({ aside }, "The MCP OAuth token store was damaged; it was set aside and a new one started");
       return {};
@@ -1066,6 +1075,10 @@ export class McpOAuthManager {
     mkdirSync(dirname(this.tokenStorePath), { recursive: true, mode: 0o700 });
     writeFileAtomicSync(this.tokenStorePath, JSON.stringify(store, null, 2) + "\n", { mode: 0o600 });
   }
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 function parsePastedCallback(text: string): { code: string; state?: string } | null {

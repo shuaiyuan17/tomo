@@ -469,9 +469,12 @@ const SECRET_KEY_NAMES = "access[_-]?token|refresh[_-]?token|id[_-]?token|client
 
 /** A whole quoted value, by its own quote: the other quote and escaped ones are
  *  part of it. An opening quote follows ":", "=" or a space, never a backslash,
- *  so it ends the value before it, and the scan stays linear. */
-const DOUBLE_QUOTED = '"[^"\\\\]*(?:\\\\[^][^"\\\\]*)*"';
-const SINGLE_QUOTED = "'[^'\\\\]*(?:\\\\[^][^'\\\\]*)*'";
+ *  so it ends the value before it, and the scan stays linear. VALUE_END: a quote
+ *  with a word right after it opens the next value; this one ended earlier, in
+ *  a backslash (the plain rule below each of these takes it). */
+const VALUE_END = "(?=$|[\\s,;:.)\\]}&|<>'\"`\\\\])";
+const DOUBLE_QUOTED = `"[^"\\\\]*(?:\\\\[^][^"\\\\]*)*"${VALUE_END}`;
+const SINGLE_QUOTED = `'[^'\\\\]*(?:\\\\[^][^'\\\\]*)*'${VALUE_END}`;
 
 /**
  * Ordered: the specific issuer formats run first, then the header rules, then

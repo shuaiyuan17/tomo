@@ -22,6 +22,8 @@ export const MAX_SNAPSHOT_TASK_BYTES = MAX_BOARD_TASKS * 3 * 1024;
 export const MAX_SESSION_HISTORY = 100;
 /** An ended task older than this leaves the `/tasks` history. */
 export const HISTORY_RETENTION_MS = 36 * 60 * 60 * 1000;
+/** How often, at most, every slot's history is checked for what is past it. */
+const HISTORY_SWEEP_MS = 60_000;
 const TASK_ID = /^[A-Za-z0-9_.:-]{1,64}$/;
 
 /** One session's tasks as the `/tasks` chat command reads them (see `TaskBoard.listFor`). */
@@ -75,6 +77,8 @@ export class TaskBoard {
   private history = new Map<string, Map<string, WebTask>>();
   /** Per slot and task: when progress last changed (for `/tasks`; never published). */
   private activity = new Map<string, Map<string, number>>();
+  /** When `forget` last went through the history. */
+  private forgotAt = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private readonly now: () => number;
   private readonly retainMs: number;
@@ -243,6 +247,22 @@ export class TaskBoard {
   }
 
   /**
+   * Drops history past its retention from every slot, at most once a minute.
+   * `remember` only tidies the slot it writes; a slot that never hears of a
+   * task again (a finished sub-session, whose key is never reused) would keep
+   * its last history for as long as the daemon runs.
+   */
+  private forget(now: number): void {
+    if (now - this.forgotAt < HISTORY_SWEEP_MS) return;
+    this.forgotAt = now;
+    const cutoff = now - HISTORY_RETENTION_MS;
+    for (const [slot, history] of [...this.history]) {
+      for (const [id, task] of [...history]) if (task.endedAt! < cutoff) history.delete(id);
+      if (!history.size) this.history.delete(slot);
+    }
+  }
+
+  /**
    * THE GATE. Every send to the browser — after an event, a capacity change,
    * the retention timer, an owner-key re-check, or a reconnect snapshot —
    * goes through here, and nowhere else calls `send`.
@@ -256,6 +276,7 @@ export class TaskBoard {
    */
   publish(): void {
     const now = this.now();
+    this.forget(now);
     for (const [sessionId, tasks] of [...this.sessions]) {
       const settled = settledTimes(tasks);
       for (const [id, task] of tasks) {

@@ -37,7 +37,39 @@ describe("useHistory: an older page that settles after the history moved on", ()
     await act(async () => { calls[1].settle.reject(new ApiError(409, "history_changed")); await older; });
     expect(state.history.messages.map((m) => m.id)).toEqual(["m21", "m22"]);
     expect(state.history.nextCursor).toBe("c-r2");
+    // At most a harmless second read of the latest page, which changes nothing.
+    await act(async () => { for (const call of calls.slice(3)) call.settle.resolve(page(["m21", "m22"], "c-r2", "r2")); });
+    expect(state.history).toEqual(page(["m21", "m22"], "c-r2", "r2"));
     expect(state.status).toBe("ready");
+  });
+
+  it("a late 409 settling in the same tick as the replacing page, before any render, does not wipe it", async () => {
+    render(0);
+    await act(async () => calls[0].settle.resolve(page(["m11", "m12"], "c-r1", "r1")));
+    let older!: Promise<void>;
+    act(() => { older = state.loadOlder(); });
+    render(1);
+    await act(async () => {
+      calls[2].settle.resolve(page(["m21", "m22"], "c-r2", "r2"));
+      calls[1].settle.reject(new ApiError(409, "history_changed"));
+      await older;
+    });
+    expect(state.history.messages.map((m) => m.id)).toEqual(["m21", "m22"]);
+    expect(state.status).not.toBe("error");
+    // The extra read of the latest page (if any) changes nothing once it lands.
+    await act(async () => { for (const call of calls.slice(3)) call.settle.resolve(page(["m21", "m22"], "c-r2", "r2")); });
+    expect(state.history.messages.map((m) => m.id)).toEqual(["m21", "m22"]);
+    expect(state.status).toBe("ready");
+  });
+
+  it("keeps \"Load earlier\" disabled while an older page is on its way, even when the latest page is read again", async () => {
+    render(0);
+    await act(async () => calls[0].settle.resolve(page(["m11", "m12"], "c-r1", "r1")));
+    act(() => { void state.loadOlder(); });
+    render(1);
+    await act(async () => calls[2].settle.resolve(page(["m11", "m12", "m13"], "c-r1", "r1")));
+    expect(state.status).toBe("loading-older");
+    await act(async () => { await state.loadOlder(); });
     expect(calls).toHaveLength(3);
   });
 

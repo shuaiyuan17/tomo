@@ -50,13 +50,12 @@ export function mergeOlder(old: HistoryPage, page: HistoryPage, cursor: string):
  * and older pages on demand. Switching conversations starts afresh.
  */
 export function useHistory(sessionId: string, revision: number) {
-  const [history, setHistory] = useState<HistoryPage>(EMPTY);
-  const [status, setStatus] = useState<HistoryStatus>("loading");
+  // One state, so a response decides against what is loaded at the moment it
+  // is applied (an updater), never against a render that may lag behind it.
+  const [{ history, status }, setState] = useState<{ history: HistoryPage; status: HistoryStatus }>({ history: EMPTY, status: "loading" });
   const [reloads, setReloads] = useState(0);
   const loaded = useRef("");
-  // What is loaded now, for an older-page request that settles after it moved on.
-  const current = useRef(history);
-  current.current = history;
+  const olderRequest = useRef(0);
   const reload = useCallback(() => setReloads((value) => value + 1), []);
 
   useEffect(() => {
@@ -64,13 +63,13 @@ export function useHistory(sessionId: string, revision: number) {
     const controller = new AbortController();
     if (loaded.current !== sessionId) {
       loaded.current = sessionId;
-      setHistory(EMPTY); setStatus("loading");
+      setState({ history: EMPTY, status: "loading" });
     }
     void api<HistoryPage>(`/sessions/${sessionId}/messages`, { signal: controller.signal }).then((page) => {
       if (controller.signal.aborted) return;
-      setHistory((old) => mergeLatest(old, page));
-      setStatus("ready");
-    }).catch(() => { if (!controller.signal.aborted) setStatus("error"); });
+      // An older page still on its way keeps "Load earlier" disabled until it settles.
+      setState((old) => ({ history: mergeLatest(old.history, page), status: old.status === "loading-older" ? old.status : "ready" }));
+    }).catch(() => { if (!controller.signal.aborted) setState((old) => ({ ...old, status: "error" })); });
     return () => controller.abort();
   }, [sessionId, revision, reloads]);
 
@@ -78,22 +77,24 @@ export function useHistory(sessionId: string, revision: number) {
     const cursor = history.nextCursor;
     if (!cursor || status === "loading-older") return;
     const target = sessionId;
-    setStatus("loading-older");
+    const request = ++olderRequest.current;
+    setState((old) => ({ ...old, status: "loading-older" }));
+    const settled = () => loaded.current === target && olderRequest.current === request;
     try {
       const page = await api<HistoryPage>(`/sessions/${target}/messages?cursor=${encodeURIComponent(cursor)}`);
-      if (loaded.current !== target) return;
-      setHistory((old) => mergeOlder(old, page, cursor));
-      setStatus("ready");
+      if (!settled()) return;
+      setState((old) => ({ history: mergeOlder(old.history, page, cursor), status: "ready" }));
     } catch (error) {
-      if (loaded.current !== target) return;
-      // Whatever it says is about a history no longer shown (a new revision
-      // or a reconnect replaced it meanwhile): what is shown stays.
-      if (current.current.nextCursor !== cursor) { setStatus("ready"); return; }
-      // The transcript rotated under the cursor: start again from the latest page.
-      if (error instanceof ApiError && error.status === 409 && error.code === "history_changed") {
-        setHistory(EMPTY); setStatus("loading");
-        reload();
-      } else setStatus("error");
+      if (!settled()) return;
+      const rotated = error instanceof ApiError && error.status === 409 && error.code === "history_changed";
+      setState((old) =>
+        // About a history no longer shown (a new revision or a reconnect
+        // replaced it meanwhile): what is shown stays.
+        old.history.nextCursor !== cursor ? { ...old, status: "ready" }
+        // The transcript rotated under the cursor: start again from the latest page.
+        : rotated ? { history: EMPTY, status: "loading" }
+        : { ...old, status: "error" });
+      if (rotated) reload();
     }
   };
 

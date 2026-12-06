@@ -37,7 +37,7 @@ export function Conversation({ web, agent, session, sessionId, ownerConversation
   history: ReturnType<typeof useHistory>;
   hidden: boolean;
   /** Another modal layer (Tasks overlay, phone drawer) is over it. */ inert: boolean;
-  panel?: { modal: boolean; shown: boolean; onClose: () => void };
+  panel?: { open: boolean; modal: boolean; shown: boolean; onClose: () => void };
 }) {
   const { history, status: historyStatus, reload, loadOlder } = loaded;
   const main = useRef<HTMLElement>(null);
@@ -52,7 +52,8 @@ export function Conversation({ web, agent, session, sessionId, ownerConversation
 
   // Beside the room: Escape closes it. Narrow, it is modal like the Tasks overlay
   // (focus moves in and stays); wide, it is pinned and only takes the composer's focus on opening.
-  const panelOpen = !!panel, panelModal = !!panel?.modal;
+  // Gated on `panel.open` (logical open state), not mount, so closing never refocuses the composer.
+  const panelOpen = !!panel?.open, panelModal = !!panel?.modal;
   const closePanel = useRef(panel?.onClose);
   closePanel.current = panel?.onClose;
   useEffect(() => {

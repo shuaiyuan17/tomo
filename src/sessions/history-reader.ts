@@ -7,7 +7,14 @@ import { z } from "zod";
 import { SessionStore } from "./store.js";
 import type { SessionMessage } from "./types.js";
 
-const cursorSchema = z.object({ time: z.number().finite(), order: z.number().int().nonnegative(), revision: z.string().max(64) }).strict();
+/**
+ * `v` is the meaning of `order` (2: file index × FILE_ORDER_STRIDE + line).
+ * A cursor without it was issued by an older reader whose `order` counted
+ * lines across files; it reads as `history_changed`, so the page starts again
+ * from the latest page instead of paging with a mismatched tie-break.
+ */
+const CURSOR_VERSION = 2;
+const cursorSchema = z.object({ v: z.number().int().optional(), time: z.number().finite(), order: z.number().int().nonnegative(), revision: z.string().max(64) }).strict();
 const MAX_SCAN_BYTES = 64 * 1024 * 1024;
 /**
  * A record's timestamp is set before it is written, so a file last modified
@@ -42,7 +49,7 @@ export async function readHistoryPage(
   const files = SessionStore.readHistoryFiles(dirs.sessionsDir, dirs.sdkSessionsDir, key).reverse();
   if (files.length > 1024) throw new HistoryReadError("history_too_large");
   const revision = createHash("sha256").update(files.map((file) => basename(file)).join("\n")).digest("base64url");
-  if (before && before.revision !== revision) throw new HistoryReadError("history_changed");
+  if (before && (before.revision !== revision || before.v !== CURSOR_VERSION)) throw new HistoryReadError("history_changed");
   // Bytes actually read count against MAX_SCAN_BYTES; a file the page cannot
   // reach is not read at all. A record's `order` (the tie-break among equal
   // timestamps, and part of the cursor) is its file's place in the read set
@@ -106,5 +113,5 @@ export async function readHistoryPage(
   const messages = selected.map(({ order, ...message }) => { void order; return message; });
   if (Buffer.byteLength(JSON.stringify(messages)) > 2 * 1024 * 1024) throw new HistoryReadError("history_too_large");
   return { messages, revision, nextCursor: hasMore
-    ? Buffer.from(JSON.stringify({ ...position(selected[0]), revision })).toString("base64url") : null };
+    ? Buffer.from(JSON.stringify({ v: CURSOR_VERSION, ...position(selected[0]), revision })).toString("base64url") : null };
 }

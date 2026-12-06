@@ -78,18 +78,30 @@ describe("store-owned web history reads", () => {
     const newest = await readHistoryPage(dirs, key);
     expect(newest.messages.at(-1)?.content).toBe("late arrival");
   });
-  it("a cursor still pages without gaps or repeats after the newest file grows", async () => {
+  it("pages without gaps or repeats between a read that skipped an old archive and one that read it", async () => {
     const stem = transcriptFileStem(key);
-    const active = join(dirs.sessionsDir, `${stem}.jsonl`);
-    // Equal timestamps everywhere: only the order tie-break separates records.
-    writeFileSync(active, Array.from({ length: 30 }, (_, i) => row(`active ${i}`, timestamp, i + 1)).join(""));
-    writeFileSync(join(dirs.sessionsDir, `${stem}.legacy-20260901-000000.jsonl`), Array.from({ length: 90 }, (_, i) => row(`sidecar ${i}`, timestamp, i + 1)).join(""));
-    const newest = await readHistoryPage(dirs, key);
-    writeFileSync(active, Array.from({ length: 5 }, (_, i) => row(`new ${i}`, timestamp + 1, 31 + i)).join(""), { flag: "a" });
-    const older = await readHistoryPage(dirs, key, newest.nextCursor!);
+    const now = Date.now();
+    // The oldest file in the read set, last written a month ago.
+    const archive = join(dirs.sessionsDir, `_archive_${stem}_2026-07.jsonl`);
+    writeFileSync(archive, Array.from({ length: 10 }, (_, i) => row(`archived ${i}`, now - 40 * 86_400_000 + i, i + 1)).join(""));
+    const old = new Date(now - 30 * 86_400_000);
+    utimesSync(archive, old, old);
+    // Equal timestamps in the newer files: only the order tie-break separates them.
+    writeFileSync(join(dirs.sessionsDir, `${stem}.legacy-20260901-000000.jsonl`), Array.from({ length: 100 }, (_, i) => row(`sidecar ${i}`, now, i + 1)).join(""));
+    writeFileSync(join(dirs.sessionsDir, `${stem}.jsonl`), Array.from({ length: 50 }, (_, i) => row(`active ${i}`, now, i + 1)).join(""));
+    const newest = await readHistoryPage(dirs, key); // full without the archive: it is skipped
+    const older = await readHistoryPage(dirs, key, newest.nextCursor!); // not full: the archive is read
     const seen = [...older.messages, ...newest.messages].map((m) => m.content);
-    expect(new Set(seen).size).toBe(120);
-    expect(seen).toHaveLength(120);
+    expect(seen).toHaveLength(160);
+    expect(new Set(seen).size).toBe(160);
+    expect(seen.slice(0, 10)).toEqual(Array.from({ length: 10 }, (_, i) => `archived ${i}`));
+    expect(older.nextCursor).toBeNull();
+  });
+  it("a cursor from before the order change reads as a changed history, not a wrong page", async () => {
+    writeFileSync(join(dirs.sessionsDir, `${transcriptFileStem(key)}.jsonl`), Array.from({ length: 120 }, (_, i) => row(`active ${i}`, timestamp, i + 1)).join(""));
+    const { revision } = await readHistoryPage(dirs, key);
+    const legacy = Buffer.from(JSON.stringify({ time: timestamp, order: 30, revision })).toString("base64url");
+    await expect(readHistoryPage(dirs, key, legacy)).rejects.toMatchObject({ code: "history_changed" });
   });
   it("reads full messages beyond watch clipping and fresh context metadata", async () => {
     const content = "detail ".repeat(1000);

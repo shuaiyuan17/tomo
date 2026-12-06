@@ -135,6 +135,9 @@ export class TaskBoard {
     return false;
   }
 
+  /** Whether the board holds any task of this slot (live or recently ended). */
+  hasSlot(slot: string): boolean { return this.sessions.has(slot); }
+
   /** Whether the board still holds this task (live or recently ended). */
   holds(slot: string, taskId: string): boolean { return this.sessions.get(slot)?.has(taskId) ?? false; }
 

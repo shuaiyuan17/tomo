@@ -33,8 +33,8 @@ import { MAX_BUFFER_BYTES, messageInputSchema, WEB_CHAT_ID, WEB_REACTIONS, WEB_R
 export const TOOL_PROGRESS_EVERY_MS = 10_000;
 /** A shell task's full command is served up to this many characters. */
 const COMMAND_LIMIT = 16_000;
-/** Kept answers of "did the owner conversation start this sub-session": far more than a board holds at once. */
-const SUBSESSION_OWNED_MAX = 4_096;
+/** Kept answers of "did the owner conversation start this sub-session": past this many, those of keys the board no longer has are dropped. */
+const SUBSESSION_OWNED_TIDY = 512;
 /** Task types whose output tail the SDK serves (`get_task_output`). */
 const OUTPUT_TASK_TYPES = new Set(["local_bash", "monitor"]);
 /** A subagent whose transcript names no model yet is looked up again after these delays, then given up. */
@@ -85,11 +85,13 @@ export interface WebSubsessionAccess {
     | { ok: true; task: WebSubsession }
     | { ok: false; reason: "unknown" | "nothing" | "newer" | "unreadable" };
   /**
-   * Is `id` a sub-session the owner's own conversation started (archived or
-   * not)? undefined: the table cannot be read right now. What decides whether
-   * its subagents and background commands reach the browser.
+   * Is `id` a sub-session that the conversation `ownerKey` started (archived
+   * or not), `ownerKey` being the owner conversation the browser shows? False
+   * when that is not the conversation whose tasks `list` gives. undefined: the
+   * table cannot be read right now. What decides whether its subagents and
+   * background commands reach the browser.
    */
-  owns?(id: string): boolean | undefined;
+  owns?(id: string, ownerKey: string): boolean | undefined;
 }
 /** HTTP status of each refused sub-session message; the code names the reason. */
 const SUBSESSION_REFUSAL: Record<"unknown" | "ended" | "full" | "unreadable", [number, string]> = {
@@ -164,6 +166,7 @@ export class WebChannel implements Channel {
   private compactions = new Map<string, WebCompaction[]>();
   /** Per sub-session key: whether the owner conversation `ownerKey` started it (see ownsSubsession). */
   private subsessionOwned = new Map<string, { ownerKey: string; owned: boolean }>();
+  private subsessionOwnedTidyAt = SUBSESSION_OWNED_TIDY;
   private readonly usageReader: ((refresh: boolean) => Promise<WebUsage>) | undefined;
   private readonly taskModel: ((sessionKey: string, taskId: string) => Promise<string | undefined>) | undefined;
   /** Model lookups in progress (or given up), per key and task. */
@@ -1060,10 +1063,14 @@ export class WebChannel implements Channel {
     const known = this.subsessionOwned.get(key);
     if (known && known.ownerKey === ownerKey) return known.owned;
     let owned: boolean | undefined;
-    try { owned = this.subsessionAccess.owns(id); } catch { owned = undefined; }
+    try { owned = this.subsessionAccess.owns(id, ownerKey); } catch { owned = undefined; }
     if (owned === undefined) return false;
-    // One out for one in, oldest first: emptying it whole would have every key of a larger board re-read on each send.
-    if (this.subsessionOwned.size >= SUBSESSION_OWNED_MAX && !this.subsessionOwned.has(key)) this.subsessionOwned.delete(this.subsessionOwned.keys().next().value!);
+    // Only the answers for keys the board still has are kept, so there are never fewer kept than a send
+    // asks for (a cap would have a larger board re-read the table for every key, on every send).
+    if (this.subsessionOwned.size >= this.subsessionOwnedTidyAt) {
+      for (const old of [...this.subsessionOwned.keys()]) if (!this.tasks.hasSlot(old)) this.subsessionOwned.delete(old);
+      this.subsessionOwnedTidyAt = Math.max(SUBSESSION_OWNED_TIDY, this.subsessionOwned.size * 2);
+    }
     this.subsessionOwned.set(key, { ownerKey, owned });
     return owned;
   }

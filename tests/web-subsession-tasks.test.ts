@@ -20,7 +20,7 @@ function access(mine: string[], calls: string[] = []): WebSubsessionAccess {
     get: () => undefined,
     message: () => ({ ok: false, reason: "unknown" }),
     done: () => ({ ok: false, reason: "unknown" }),
-    owns: (id) => { calls.push(id); return mine.includes(id); },
+    owns: (id, ownerKey) => { calls.push(id); return ownerKey === "dm:owner" && mine.includes(id); },
   };
 }
 
@@ -88,10 +88,22 @@ describe("a sub-session's background work in the browser", () => {
     expect(calls).toEqual(["s12", "s40"]);
   });
 
+  it("asks for the owner conversation the browser shows: one that did not start the task shows none of its work", () => {
+    let current = "dm:legacy";
+    const { channel, bus } = webChannel({ subsessions: access(["s12"]), ownerKey: () => current });
+    bus.publish({ type: "tasks", sessionKey: "task:s12", tasks: [live("a")] });
+    expect(channel.snapshot().tasks).toEqual([]);
+    // Not kept for another key: the conversation that started it is shown its work.
+    current = "dm:owner";
+    expect(channel.snapshot().tasks.map((t) => t.taskId)).toEqual(["a"]);
+    current = "dm:legacy";
+    expect(channel.snapshot().tasks).toEqual([]);
+  });
+
   it("keeps the answers of a board with many sub-sessions: a send does not ask for all of them again", () => {
     const calls: string[] = [];
     const { channel, bus } = webChannel({ subsessions: access([], calls), ownerKey: () => "dm:owner" });
-    // More slots than the kept answers were once emptied at (512).
+    // More slots than the kept answers are tidied at: none of a key the board still has is dropped.
     for (let i = 1; i <= 600; i++) bus.publish({ type: "tasks", sessionKey: `task:s${i}`, tasks: [live("a")] });
     calls.length = 0;
     for (let i = 0; i < 3; i++) channel.snapshot();

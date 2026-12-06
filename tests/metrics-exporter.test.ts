@@ -1,3 +1,4 @@
+import { get } from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WatchBus } from "../src/watch/bus.js";
 import { MetricsExporter } from "../src/metrics/exporter.js";
@@ -184,6 +185,14 @@ describe("MetricsExporter", () => {
 
     const miss = await fetch(`http://127.0.0.1:${port}/other`);
     expect(miss.status).toBe(404);
+  });
+
+  it("answers any request target, and ignores a query on /metrics", async () => {
+    const status = (path: string) => new Promise<number | undefined>((resolve, reject) => {
+      get({ host: "127.0.0.1", port: exporter.port(), path }, (res) => { res.resume(); resolve(res.statusCode); }).on("error", reject);
+    });
+    expect(await status("//")).toBe(404);
+    expect(await status("/metrics?name=x")).toBe(200);
   });
 
   it("stops cleanly: unsubscribes from the bus and frees the port", async () => {

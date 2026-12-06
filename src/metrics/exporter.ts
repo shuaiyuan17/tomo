@@ -223,7 +223,8 @@ export class MetricsExporter {
     this.unsubscribe = this.bus.subscribe((event) => this.record(event));
 
     const server = createServer((req, res) => {
-      if (req.method !== "GET" || new URL(req.url ?? "/", "http://localhost").pathname !== "/metrics") {
+      // Matched as text: one fixed path needs no URL parsing. Keep this listener from throwing.
+      if (req.method !== "GET" || req.url?.split("?", 1)[0] !== "/metrics") {
         res.writeHead(404, { "content-type": "text/plain" }).end("Not found. Try /metrics\n");
         return;
       }

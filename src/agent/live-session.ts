@@ -1142,7 +1142,8 @@ export class LiveSession {
 
     if (event.type === "system" && (event as { subtype?: string }).subtype === "compact_boundary") {
       this.compactedSinceLastResult = true;
-      const compact = event as { compact_metadata?: { pre_tokens?: number; post_tokens?: number } };
+      const compact = event as { compact_metadata?: { pre_tokens?: number; post_tokens?: number; trigger?: unknown } };
+      const trigger = compact.compact_metadata?.trigger;
       log.info(
         { pre: compact.compact_metadata?.pre_tokens, post: compact.compact_metadata?.post_tokens },
         "Context compacted",
@@ -1152,6 +1153,7 @@ export class LiveSession {
         ...(this.sessionKey ? { sessionKey: this.sessionKey } : {}),
         preTokens: compact.compact_metadata?.pre_tokens,
         postTokens: compact.compact_metadata?.post_tokens,
+        ...(trigger === "auto" || trigger === "manual" ? { trigger } : {}),
       });
     }
   }

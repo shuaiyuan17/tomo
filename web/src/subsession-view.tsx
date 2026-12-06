@@ -1,19 +1,21 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { COMPOSER_FIELD, COMPOSER_FORM, COMPOSER_SEND } from "./composer-frame.js";
 import { ArrowLeft, ArrowUp, Check, ChevronDown, Circle, CircleDot, Paperclip } from "lucide-react";
-import type { WebSubsession, WebSubsessionDetail, WebSubsessionDoneStep, WebSubsessionPlanStep, WebSubsessionUpdate } from "../../src/web/protocol.js";
+import type { WebSubsession, WebSubsessionCompaction, WebSubsessionDetail, WebSubsessionDoneStep, WebSubsessionPlanStep, WebSubsessionUpdate } from "../../src/web/protocol.js";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { Progress } from "@/components/ui/progress";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { api, ApiError } from "./api.js";
 import { Text } from "./markdown.js";
+import { formatWhen } from "./study-data.js";
 import { ModelBadge } from "./model-badge.js";
 import { useAgentName } from "./agent-name.js";
 import { RAIL_SCROLL, useScrollbarInPadding } from "./rail-scroll.js";
 import { differentDay, messageDateTime, messageTime } from "./message-meta.js";
 import { createCompositionGuard } from "./compose-keys.js";
-import { canRetrySend, folded, planStepLook, showableTime, updateText, SUBSESSIONS_RETRY_MS, subsessionChatRows, updatePending, usePending, subsessionState, subsessionStateLabel, isWorkingState, asksOwner, ownerAsk, withListBackground, hasProgress, leadsWithChat, progressSummary, type PendingSubsessionMessage, type ProgressSummary, type SubsessionChatRow } from "./subsessions.js";
+import { canRetrySend, compactionSummary, contextReading, folded, planStepLook, showableTime, updateText, SUBSESSIONS_RETRY_MS, subsessionChatRows, updatePending, usePending, subsessionState, subsessionStateLabel, isWorkingState, asksOwner, ownerAsk, withListBackground, hasProgress, leadsWithChat, progressSummary, type PendingSubsessionMessage, type ProgressSummary, type SubsessionChatRow } from "./subsessions.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
@@ -123,6 +125,7 @@ export function SubsessionView({ summary, revision, onBack, send, done }: { summ
       <p className="m-0 mt-0.5 tracking-[0.02em] text-[10px] text-muted-foreground [overflow-wrap:anywhere]" data-testid="subsession-state">
         {isWorkingState(state) ? <span className="shimmer">{subsessionStateLabel(shown)}</span> : <span className={cn(asksOwner(state) && "font-medium text-foreground/80")}>{subsessionStateLabel(shown)}</span>}
         {asksOwner(state) && ownerAsk(shown) ? <> · {ownerAsk(shown)}</> : null}</p>
+      <ContextLine context={shown.context} compactions={detail?.compactions} />
       {done && state === "needsYou" && shown.reportSeq !== undefined
         ? <MarkDone key={shown.reportSeq} id={id} report={shown.reportSeq} done={done} onDone={(task, report) => { setMarked({ task, report }); setReload((n) => n + 1); }} /> : null}
     </div>
@@ -140,6 +143,32 @@ export function SubsessionView({ summary, revision, onBack, send, done }: { summ
     {status === "gone" && detail && <p role="status" className="m-0 mx-2.5 mb-2 text-[11.5px] text-muted-foreground">{t("subsession.gone")}</p>}
     {send && <SubsessionComposer id={id} writable={writable} ended={!shown.writable} onSend={(text) => deliver({ requestId: crypto.randomUUID(), text, state: "sending" })} />}
   </section>;
+}
+
+/**
+ * How full the task's context window was when its last turn ended ("222k /
+ * 1M" over a thin bar), and under it the last time its conversation was
+ * compacted ("Compacted: 222k → 42k"). Nothing when neither is known (an
+ * older Tomo, a task that has not run, a cloud task).
+ */
+export function ContextLine({ context, compactions }: { context: WebSubsession["context"]; compactions?: WebSubsessionCompaction[] }) {
+  const { t } = useTranslation("tasks");
+  const reading = contextReading(context);
+  const compacted = compactionSummary(compactions);
+  if (!reading && !compacted) return null;
+  const compactedText = !compacted ? ""
+    : compacted.sizes ? (compacted.count > 1 ? t("subsession.context.compactedMany", { count: compacted.count, sizes: compacted.sizes }) : t("subsession.context.compacted", { sizes: compacted.sizes }))
+      : compacted.count > 1 ? t("subsession.context.compactedManyNoSizes", { count: compacted.count }) : t("subsession.context.compactedNoSizes");
+  return <div className="mt-1.5 flex flex-col gap-1 text-[10.5px] leading-snug text-muted-foreground" data-testid="subsession-context">
+    {reading ? <>
+      <p className="m-0 flex items-baseline justify-between gap-2"><span>{t("subsession.context.label")}</span>
+        <span className="tabular-nums text-foreground/80" data-testid="subsession-context-reading">{reading.text}</span></p>
+      {reading.max ? <Progress max={reading.max} value={Math.min(reading.used, reading.max)} aria-label={t("subsession.context.progress")} className="h-1 bg-border" /> : null}
+    </> : null}
+    {compacted ? <p className="m-0 flex flex-wrap items-baseline justify-between gap-x-2" data-testid="subsession-compacted">
+      <span className="tabular-nums">{compactedText}</span>
+      {showableTime(compacted.at) ? <time dateTime={new Date(compacted.at).toISOString()} title={messageDateTime(compacted.at)} className="text-[10px] tabular-nums">{formatWhen(compacted.at)}</time> : null}</p> : null}
+  </div>;
 }
 
 /** Done steps shown before "show earlier", and updates before "show all": folded under the brief, and with the view to themselves (`roomy`). */

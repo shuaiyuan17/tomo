@@ -441,6 +441,10 @@ async function boot(options: { conversation: boolean }): Promise<void> {
     // dispatch never opens (no agent.start()): the task stays queued and runs no turn into the shots.
     theAgent.subsessions?.recoverAtStartup();
     theAgent.subsessions?.spawn("dm:owner", { title: "Draft the release notes", brief: "Draft the 1.9 release notes from the merged PRs.", quote: ["start the 1.9 notes"] });
+    // Its context window as an opened task's header shows it: a reading, and one compaction the SDK made on its own.
+    (theAgent.subsessions as unknown as { store: { update: (id: string, fn: (r: { lastContextTokens?: number; lastContextMax?: number }) => void) => unknown } } | undefined)
+      ?.store.update("s1", (r) => { r.lastContextTokens = 222_000; r.lastContextMax = 1_000_000; });
+    theAgent.subsessions?.noteAutoCompaction("task:s1", { before: 368_000, after: 42_000 });
     // s2: the task the activity cards' turn started (ACTIVITY).
     theAgent.subsessions?.spawn("dm:owner", { title: "Web UI: activity cards for internal tool calls", brief: "Design the activity cards.", model: "fable" });
   }

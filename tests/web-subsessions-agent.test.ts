@@ -80,6 +80,23 @@ describe("the web's access to sub-sessions", () => {
     await agent.stop();
   });
 
+  it("puts the SDK's own compaction of a task's conversation on its record, and never a /compact's or another session's", async () => {
+    const agent = await boot();
+    agent.subsessions!.spawn("dm:alex", { title: "Mine", brief: "b" });
+    const { watchBus } = await import("../src/watch/bus.js");
+    watchBus.publish({ type: "compact", sessionKey: "task:s1", preTokens: 368_000, postTokens: 42_000, trigger: "auto" });
+    // A `/compact` turn records its own result; the owner's session is no task.
+    watchBus.publish({ type: "compact", sessionKey: "task:s1", preTokens: 100_000, postTokens: 20_000, trigger: "manual" });
+    watchBus.publish({ type: "compact", sessionKey: "task:s1", preTokens: 100_000, postTokens: 20_000 });
+    watchBus.publish({ type: "compact", sessionKey: "dm:alex", preTokens: 900_000, postTokens: 90_000, trigger: "auto" });
+    expect(agent.webSubsessions()!.get("s1")!.compactions).toMatchObject([{ by: "auto", before: 368_000, after: 42_000 }]);
+    expect(agent.webSubsessions()!.get("s1")!.compactions).toHaveLength(1);
+    await agent.stop();
+    // Stopped: nothing listens any more.
+    watchBus.publish({ type: "compact", sessionKey: "task:s1", preTokens: 368_000, postTokens: 42_000, trigger: "auto" });
+    expect(agent.subsessions!.get("s1")!.compactions).toHaveLength(1);
+  });
+
   it("names the model each task runs on, resolved: its own, else the configured default", async () => {
     const agent = await boot();
     agent.subsessions!.spawn("dm:alex", { title: "Default", brief: "b" });

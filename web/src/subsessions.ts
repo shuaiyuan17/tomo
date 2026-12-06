@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { WebSubsession, WebSubsessionDetail, WebSubsessionList, WebSubsessionMilestone, WebSubsessionUpdate } from "../../src/web/protocol.js";
+import type { WebSubsession, WebSubsessionCompaction, WebSubsessionDetail, WebSubsessionList, WebSubsessionMilestone, WebSubsessionUpdate } from "../../src/web/protocol.js";
 import { api } from "./api.js";
 import { i18n } from "./i18n/index.js";
 
@@ -79,16 +79,17 @@ export function subsessionStateLabel(task: ShownTask): string {
 
 /**
  * An opened task as shown: what the list says now wins over the last detail
- * read (it is the newer of the two). `background` and `ownerAction` are left
- * out of a view, not set empty, once they no longer hold, so they come from
- * the list alone.
+ * read (it is the newer of the two). `background`, `ownerAction` and
+ * `context` are left out of a view, not set empty, once they no longer hold,
+ * so they come from the list alone.
  */
-export function withListBackground<D extends Partial<WebSubsession>>(detail: D | undefined, summary: WebSubsession): Omit<D, "background" | "ownerAction" | "reportSeq"> & WebSubsession {
+export function withListBackground<D extends Partial<WebSubsession>>(detail: D | undefined, summary: WebSubsession): Omit<D, "background" | "ownerAction" | "reportSeq" | "context"> & WebSubsession {
   const rest: Partial<WebSubsession> = { ...(detail ?? {}) };
   delete rest.background;
   delete rest.ownerAction;
   delete rest.reportSeq;
-  return { ...rest, ...summary } as Omit<D, "background" | "ownerAction" | "reportSeq"> & WebSubsession;
+  delete rest.context;
+  return { ...rest, ...summary } as Omit<D, "background" | "ownerAction" | "reportSeq" | "context"> & WebSubsession;
 }
 
 /**
@@ -303,4 +304,32 @@ export function useSubsessions(revision: number): WebSubsessionList {
     return () => { controller.abort(); clearTimeout(timer); };
   }, [revision, retry]);
   return list;
+}
+
+/**
+ * A token count the way a context window is spoken of: 950, 42k, 222k, 1M,
+ * 1.2M. The same in every language (k and M are the unit's own names here).
+ */
+export function tokenCount(tokens: number): string {
+  const n = Math.max(0, Math.round(tokens));
+  if (n < 1000) return String(n);
+  // 999 500 and up reads as 1M, never "1000k".
+  if (n < 999_500) return `${Math.round(n / 1000)}k`;
+  return `${String(Math.round(n / 100_000) / 10)}M`;
+}
+
+/** The task's context as its header shows it: "222k / 1M" with the share used for the bar, or "222k" alone when the window is not known. */
+export function contextReading(context: WebSubsession["context"]): { text: string; used: number; max?: number } | undefined {
+  if (!context) return undefined;
+  const max = context.max !== undefined && context.max > 0 ? context.max : undefined;
+  return { text: max ? `${tokenCount(context.used)} / ${tokenCount(max)}` : tokenCount(context.used), used: context.used, ...(max ? { max } : {}) };
+}
+
+/** The newest compaction as "222k → 42k" ("222k" alone until the size after it is known; undefined when neither size is), and how many there were. */
+export function compactionSummary(compactions: readonly WebSubsessionCompaction[] | undefined): { count: number; at: number; sizes?: string } | undefined {
+  const last = compactions?.at(-1);
+  if (!compactions || !last) return undefined;
+  const sizes = last.before !== undefined && last.after !== undefined ? `${tokenCount(last.before)} → ${tokenCount(last.after)}`
+    : last.before !== undefined ? tokenCount(last.before) : last.after !== undefined ? `→ ${tokenCount(last.after)}` : undefined;
+  return { count: compactions.length, at: last.at, ...(sizes ? { sizes } : {}) };
 }

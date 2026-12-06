@@ -1,7 +1,7 @@
 import { log } from "../../logger.js";
 import { ownerT, type OwnerText } from "../../i18n/index.js";
 import { DEFAULT_IDLE_COMPACT, type IdleCompactConfig } from "../../config.js";
-import { isTaskSessionKey } from "../../sessions/keys.js";
+import { isTaskSessionKey, taskIdFromSessionKey } from "../../sessions/keys.js";
 import { formatTomoEvent } from "../../tomo-event.js";
 import type { QuotaGateReading } from "../../usage/limits-log.js";
 import { MODEL_ALIASES } from "../../models.js";
@@ -2812,6 +2812,8 @@ export class SubsessionService {
         const reading = this.backendFor(r).contextUsage(r);
         if (reading && !reading.estimated) r.lastContextTokens = reading.used;
         else delete r.lastContextTokens;
+        // The window outlives a turn whose reading failed: the model did not change.
+        if (reading?.max !== undefined && reading.max > 0) r.lastContextMax = reading.max;
         if (outcome.ok) {
           r.interruptStreak = 0;
           if (turn.start) r.startDelivered = true;
@@ -3550,6 +3552,28 @@ export class SubsessionService {
     while (this.withdrawMessageNote(parentKey, stale)) { /* next */ }
     for (const [id, turnAt] of busy) {
       this.safely(() => this.store.update(id, (r) => { if (r.idleNotifiedFor === turnAt && r.lastTurnAt === turnAt) delete r.idleNotifiedFor; }), "let an idle reminder be given again");
+    }
+  }
+
+  /**
+   * The SDK compacted a task's conversation on its own (`compact_boundary`
+   * with trigger "auto": context near the model's window, in the middle of a
+   * turn). Kept with the task's other compactions, with the sizes the SDK
+   * gave. The turn's own reading follows when it ends (`lastContextTokens`).
+   * A `/compact` turn is not told here: its result is recorded when it ends.
+   */
+  noteAutoCompaction(sessionKey: string, sizes: { before?: number; after?: number }): void {
+    const id = taskIdFromSessionKey(sessionKey);
+    if (!id) return;
+    const tokens = (n: number | undefined) => (typeof n === "number" && Number.isFinite(n) && n >= 0 ? n : undefined);
+    const before = tokens(sizes.before), after = tokens(sizes.after);
+    try {
+      this.store.update(id, (r) => {
+        const entry: SubsessionCompaction = { at: this.now(), by: "auto", ok: true, ...(before !== undefined ? { before } : {}), ...(after !== undefined ? { after } : {}) };
+        r.compactions = [...(r.compactions ?? []), entry].slice(-COMPACTIONS_KEEP);
+      });
+    } catch (err) {
+      log.warn({ err, id }, "Could not record a sub-session's automatic compaction");
     }
   }
 

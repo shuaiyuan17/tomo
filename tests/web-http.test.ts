@@ -483,7 +483,7 @@ describe("local HTTP boundary", () => {
     writeFileSync(join(root, "private.js"), "private data");
     symlinkSync(join(root, "private.js"), join(root, "assets", "assets", "escape.js"));
     for (const path of ["/config.json", "/../private.js", "/assets/escape.js", "/assets/%2e%2e/private.js"]) {
-      const response = await call(path); expect(response.status).toBe(404); expect(response.text).not.toContain("private data");
+      const response = await call(path); expect([400, 404], path).toContain(response.status); expect(response.text).not.toContain("private data");
     }
     expect((await call("/api/v1/messages", { method: "OPTIONS", headers: { origin: "https://evil.example" } })).status).toBe(403);
   });
@@ -499,6 +499,18 @@ describe("local HTTP boundary", () => {
     expect(text).toContain('"type":"block"');
     expect(channel.snapshot().blocks[0].text).toBe("completed block");
   });
+});
+
+it("refuses a path the URL parser would rewrite, with or without a login", async () => {
+  const rewritten = ["/./api/v1/events", "/x/../api/v1/events", "/%2e/api/v1/events", "/x/%2E%2e/api/v1/screen?epoch=1", "/\\api/v1/events",
+    "/.\\api/v1/events", "/./api/v1/pair", "/api/v1/x/../bootstrap", "/./"];
+  for (const path of rewritten) for (const headers of [{ cookie: undefined, "x-tomo-request": undefined, "sec-fetch-site": undefined }, {}]) {
+    const result = await call(path, { headers });
+    expect([result.status, result.text], path).toEqual([400, '{"error":"invalid_url"}']);
+  }
+  // Escapes the parser leaves alone, and anything in the query, are ordinary requests.
+  expect((await call("/api/v1/memory/search?q=/../a%20b")).status).not.toBe(400);
+  expect((await call("/%E4%BD%A0%20.png")).text).not.toContain("invalid_url");
 });
 
 it("rejects duplicate Host and absolute-form targets", () => {

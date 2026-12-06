@@ -90,7 +90,8 @@ describe("mediaFile", () => {
     expect(page.messages).toHaveLength(100);
     expect(catalog).toHaveBeenCalledTimes(1);
     catalog.mockClear();
-    await data.mediaFile(ownerId, join(images, name("web_owner", "guid-0"))).catch(() => undefined);
+    // An upload no page named yet (an interrupted request's bubble shows it): the owner check and the visibility check.
+    await data.mediaFile(ownerId, join(images, name("web_owner", "not-yet-named"))).catch(() => undefined);
     expect(catalog).toHaveBeenCalledTimes(1);
   });
   it("ignores look-alike markers: typed by the owner on the web, written by Tomo, or not leading", async () => {

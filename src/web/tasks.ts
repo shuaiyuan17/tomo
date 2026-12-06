@@ -22,8 +22,6 @@ export const MAX_SNAPSHOT_TASK_BYTES = MAX_BOARD_TASKS * 3 * 1024;
 export const MAX_SESSION_HISTORY = 100;
 /** An ended task older than this leaves the `/tasks` history. */
 export const HISTORY_RETENTION_MS = 36 * 60 * 60 * 1000;
-/** How often, at most, every slot's history is checked for what is past it. */
-const HISTORY_SWEEP_MS = 60_000;
 const TASK_ID = /^[A-Za-z0-9_.:-]{1,64}$/;
 
 /** One session's tasks as the `/tasks` chat command reads them (see `TaskBoard.listFor`). */
@@ -77,8 +75,8 @@ export class TaskBoard {
   private history = new Map<string, Map<string, WebTask>>();
   /** Per slot and task: when progress last changed (for `/tasks`; never published). */
   private activity = new Map<string, Map<string, number>>();
-  /** When `forget` last went through the history. */
-  private forgotAt = 0;
+  /** Fires when the oldest history entry is past its retention (see forget). */
+  private historyTimer: ReturnType<typeof setTimeout> | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private readonly now: () => number;
   private readonly retainMs: number;
@@ -219,7 +217,7 @@ export class TaskBoard {
     return { running, ended };
   }
 
-  dispose(): void { clearTimeout(this.timer); this.timer = undefined; }
+  dispose(): void { clearTimeout(this.timer); this.timer = undefined; clearTimeout(this.historyTimer); this.historyTimer = undefined; }
 
   private store(sessionId: string, next: Map<string, WebTask>): void {
     // Per session, live tasks first, then the most recently ended.
@@ -244,22 +242,33 @@ export class TaskBoard {
       .sort((a, b) => b.endedAt! - a.endedAt!).slice(0, MAX_SESSION_HISTORY);
     if (list.length) this.history.set(slot, new Map(list.map((task) => [task.taskId, task])));
     else this.history.delete(slot);
+    this.scheduleForget();
   }
 
   /**
-   * Drops history past its retention from every slot, at most once a minute.
-   * `remember` only tidies the slot it writes; a slot that never hears of a
-   * task again (a finished sub-session, whose key is never reused) would keep
-   * its last history for as long as the daemon runs.
+   * Drops history past its retention from every slot, on a timer of its own
+   * set for when the oldest entry is due. `remember` only tidies the slot it
+   * writes; a slot that never hears of a task again (a finished sub-session,
+   * whose key is never reused) would keep its last history for as long as the
+   * daemon runs, and nothing else here runs while the board is idle.
    */
-  private forget(now: number): void {
-    if (now - this.forgotAt < HISTORY_SWEEP_MS) return;
-    this.forgotAt = now;
-    const cutoff = now - HISTORY_RETENTION_MS;
+  private forget(): void {
+    const cutoff = this.now() - HISTORY_RETENTION_MS;
     for (const [slot, history] of [...this.history]) {
       for (const [id, task] of [...history]) if (task.endedAt! < cutoff) history.delete(id);
       if (!history.size) this.history.delete(slot);
     }
+    this.scheduleForget();
+  }
+
+  /** Sets the history timer, unless one is waiting: what is remembered later is due later. */
+  private scheduleForget(): void {
+    if (this.historyTimer) return;
+    let oldest = Infinity;
+    for (const history of this.history.values()) for (const task of history.values()) oldest = Math.min(oldest, task.endedAt!);
+    if (oldest === Infinity) return;
+    this.historyTimer = setTimeout(() => { this.historyTimer = undefined; this.forget(); }, Math.max(0, oldest + HISTORY_RETENTION_MS - this.now()) + 1);
+    this.historyTimer.unref?.();
   }
 
   /**
@@ -276,7 +285,6 @@ export class TaskBoard {
    */
   publish(): void {
     const now = this.now();
-    this.forget(now);
     for (const [sessionId, tasks] of [...this.sessions]) {
       const settled = settledTimes(tasks);
       for (const [id, task] of tasks) {

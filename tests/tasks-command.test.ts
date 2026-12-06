@@ -127,10 +127,16 @@ describe("TaskBoard.listFor", () => {
     b.apply("task:s1", [watch("a", { startedAt: NOW })]);
     b.apply("task:s1", [], [{ taskId: "a", status: "completed" }]);
     expect(b.listFor("task:s1", 0).ended.map((t) => t.taskId)).toEqual(["a"]);
-    vi.advanceTimersByTime(HISTORY_RETENTION_MS + MIN);
-    // Another slot's update is all it takes.
-    b.apply("s", [watch("b", { startedAt: NOW })]);
+    // A later one, of another slot, is not due with it.
+    vi.advanceTimersByTime(MIN);
+    b.apply("task:s2", [watch("b", { startedAt: NOW })]);
+    b.apply("task:s2", [], [{ taskId: "b", status: "completed" }]);
+    // Nothing else happens on the board: its own timer does it.
+    vi.advanceTimersByTime(HISTORY_RETENTION_MS - MIN + 2);
     expect(b.listFor("task:s1", 0).ended).toEqual([]);
+    expect(b.listFor("task:s2", 0).ended.map((t) => t.taskId)).toEqual(["b"]);
+    vi.advanceTimersByTime(MIN);
+    expect(b.listFor("task:s2", 0).ended).toEqual([]);
     b.dispose();
   });
 

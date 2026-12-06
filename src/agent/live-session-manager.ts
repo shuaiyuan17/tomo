@@ -1344,7 +1344,7 @@ export class LiveSessionManager {
         this.setLink(key, session, sid);
         this.unpersistedLinks.delete(key);
       } catch (err) {
-        log.error({ err, sessionId: sid, key }, "Could not persist the SDK session link of a timed-out session");
+        log.error({ err, sessionId: sid, key }, "Could not persist the SDK session link of a session being closed");
       }
     }
     // Only the key's current entry: a session already replaced is not closed
@@ -1367,6 +1367,19 @@ export class LiveSessionManager {
     this.closing.set(session, gone);
   }
 
+  /**
+   * Close the key's session for one that resumes its conversation (a model
+   * switch, the retry after a session error): like a timed-out one, its id is
+   * stored first if the registry still lacks it, and the next session waits
+   * for its CLI to exit. `session`: only if it is still the key's open entry.
+   * Another request's retry may already have replaced it, and after /new its
+   * id must not be linked again.
+   */
+  closeToResume(key: string, session = this.liveSessions.get(key)): void {
+    if (session && this.liveSessions.get(key) === session && !this.closingWait(key)) this.closeTimedOut(key, session);
+  }
+
+  /** Close the key's session and drop it at once (/new, a stopped task, the reload after a compact). */
   closeLiveSession(key: string): void {
     const session = this.liveSessions.get(key);
     // Already closing (reaped): its own exit removes it, and until then it
@@ -1558,6 +1571,26 @@ export class LiveSessionManager {
     return SHUTDOWN_NOT_PROCESSED;
   }
 
+  /** A turn whose session shutdown closed under it. */
+  private cutShortByShutdown(req: RunWithRetryRequest): string {
+    // FLUSH BEFORE CONVERTING, NOT AFTER — there is no after. Resolving
+    // with NO_REPLY makes this a SUCCESSFUL turn as far as TurnRunner is
+    // concerned, so its rejection path (which is what normally flushes a
+    // turn's per-block transcript slots) never runs, and its success path
+    // records the joined response — this fabricated "NO_REPLY" — as the
+    // turn's outcome. A block already on the owner's phone would be
+    // replaced in the transcript by an assertion that the turn was silent.
+    // So the sink writes what it delivered first; the sink also tells
+    // TurnRunner it has recorded, which suppresses the NO_REPLY entry.
+    const recorded = req.flushOnShutdown?.() ?? false;
+    req.onShutdownInterrupted?.();
+    log.info(
+      { key: req.key, flushedBlocks: recorded },
+      "Session closed during shutdown; preserving SDK session link",
+    );
+    return "NO_REPLY";
+  }
+
   private async dispatchTurn(req: RunWithRetryRequest): Promise<string> {
     const token = { interrupted: false };
     let tokens = this.dispatches.get(req.key);
@@ -1573,6 +1606,10 @@ export class LiveSessionManager {
 
   private async dispatchTurnOnce(req: RunWithRetryRequest, token: { interrupted: boolean }): Promise<string> {
     const { key, prompt, images, documents, steer = false, steerAudience, onBlock, onBlockAbandoned, hasShipped, origin, silentDelivery } = req;
+
+    // Did the SDK take the prompt, in any attempt?
+    let handedOff = false;
+    const onPromptHandedOff = () => { handedOff = true; req.onPromptHandedOff?.(); };
 
     let session: LiveSession | undefined;
     try {
@@ -1601,9 +1638,9 @@ export class LiveSessionManager {
       return await this.runTurnOnSession(key, session, steer, () => (steer
         ? session!.steer(sessionPrompt, images, documents, onBlock, onBlockAbandoned, origin, steerAudience, {
           replyContext: req.replyContext, onJoined: req.onJoined, onHandedOff: req.onHandedOff,
-          onPromptHandedOff: req.onPromptHandedOff,
+          onPromptHandedOff,
           canJoin: () => this.deps.isOwnAudienceTurn(key) })
-        : session!.send(sessionPrompt, images, documents, onBlock, onBlockAbandoned, origin, silentDelivery, req.replyContext, req.onPromptHandedOff)));
+        : session!.send(sessionPrompt, images, documents, onBlock, onBlockAbandoned, origin, silentDelivery, req.replyContext, onPromptHandedOff)));
     } catch (err) {
       // Declined before injection: nothing ran. The caller re-queues it.
       if (err instanceof SteerDeclinedError) throw err;
@@ -1629,22 +1666,7 @@ export class LiveSessionManager {
       const errMsg = err instanceof SdkResultError ? "No conversation found" : err instanceof Error ? err.message : "";
 
       if (this.stopping && errMsg.includes("closed")) {
-        // FLUSH BEFORE CONVERTING, NOT AFTER — there is no after. Resolving
-        // with NO_REPLY makes this a SUCCESSFUL turn as far as TurnRunner is
-        // concerned, so its rejection path (which is what normally flushes a
-        // turn's per-block transcript slots) never runs, and its success path
-        // records the joined response — this fabricated "NO_REPLY" — as the
-        // turn's outcome. A block already on the owner's phone would be
-        // replaced in the transcript by an assertion that the turn was silent.
-        // So the sink writes what it delivered first; the sink also tells
-        // TurnRunner it has recorded, which suppresses the NO_REPLY entry.
-        const recorded = req.flushOnShutdown?.() ?? false;
-        req.onShutdownInterrupted?.();
-        log.info(
-          { key, flushedBlocks: recorded },
-          "Session closed during shutdown; preserving SDK session link",
-        );
-        return "NO_REPLY";
+        return this.cutShortByShutdown(req);
       }
 
       if (errMsg.includes(QUERY_TIMEOUT_ERROR_PREFIX)) {
@@ -1703,16 +1725,24 @@ export class LiveSessionManager {
         }
 
         log.warn({ err }, "Session error, resetting and retrying");
-        this.closeLiveSession(key);
         // Only a true resume failure invalidates the persisted SDK session
         // id. "Session is closed"-style errors just mean the child process
         // went away; the JSONL history is intact and MUST be kept so the
         // retry resumes it instead of discarding the conversation.
         if (errMsg.includes("No conversation found")) {
+          this.closeLiveSession(key);
           this.deps.clearSdkSessionId(key);
+        } else if (session) {
+          this.closeToResume(key, session);
         }
 
-        const retrySession = await this.getOrCreateLiveSession(key);
+        const retrySession = await this.getOrCreateLiveSession(key, () => token.interrupted);
+        // Stopped by /rewind, or by shutdown, while it was getting its session.
+        if (token.interrupted) throw new TurnInterruptedError();
+        if (this.stopping) {
+          // Nothing ran if the SDK never took the prompt; otherwise it was cut short.
+          return handedOff ? this.cutShortByShutdown(req) : this.refuseForShutdown(req, "retry session built after stop() began");
+        }
         // Built just now for this turn, so it has the variant the turn needs;
         // one somebody else built meanwhile may not. Never the full prompt
         // for a group's turn: no retry then. The ORIGINAL error, not a
@@ -1729,10 +1759,13 @@ export class LiveSessionManager {
         const retryPrompt = this.promptForSession(key, req.contextNote, retrySession, prompt);
         try {
           return await this.runTurnOnSession(key, retrySession, false, () =>
-            retrySession.send(retryPrompt, images, documents, onBlock, onBlockAbandoned, origin, silentDelivery));
+            retrySession.send(retryPrompt, images, documents, onBlock, onBlockAbandoned, origin, silentDelivery, req.replyContext, onPromptHandedOff));
         } catch (retryErr) {
-          // The retry's own timeout: closed the same way, so the turn after
-          // it waits for this child too.
+          // Ended as a first attempt would be: by /rewind, by shutdown, or by
+          // its own timeout (closed the same way, so the turn after it waits
+          // for this child too).
+          if (token.interrupted) throw new TurnInterruptedError();
+          if (this.stopping && retryErr instanceof Error && !(retryErr instanceof SdkResultError) && retryErr.message.includes("closed")) return this.cutShortByShutdown(req);
           if (retryErr instanceof Error && retryErr.message.includes(QUERY_TIMEOUT_ERROR_PREFIX)) {
             log.warn({ err: retryErr, key }, "Retried query timed out; closed the live session, the conversation stays linked");
             this.closeTimedOut(key, retrySession);

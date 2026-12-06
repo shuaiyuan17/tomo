@@ -62,6 +62,8 @@ export interface ChatCommandDeps {
   /** Shared with the Agent — per-session model overrides read at session create time. */
   modelOverrides: Map<string, string>;
   closeLiveSession(key: string): void;
+  /** Close a session whose conversation goes on in the next one (LiveSessionManager.closeToResume). */
+  closeToResume(key: string): void;
   isSessionLive(key: string): boolean;
   /** Resolves to the number of human messages actually rewound, the earliest
    *  one's opening words, and whether a running turn had to be stopped first. */
@@ -219,7 +221,7 @@ export class ChatCommandHandler {
 
       // No turn-in-flight check here: /model has always switched at once.
       const outcome = switchSessionModel({ modelOverrides: this.deps.modelOverrides,
-        closeLiveSession: (sessionKey) => this.deps.closeLiveSession(sessionKey) }, key, arg);
+        closeToResume: (sessionKey) => this.deps.closeToResume(sessionKey) }, key, arg);
       if (!outcome.ok) {
         await this.reply(channel, chatId, modelRefusalText(t, outcome.reason, arg, outcome.model ?? arg));
         return;

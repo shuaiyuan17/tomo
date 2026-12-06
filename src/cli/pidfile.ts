@@ -50,10 +50,25 @@ export { isPidAlive };
  * pid necessarily started later.
  */
 export function processIdentity(pid: number): string | null {
+  return ps(pid, "lstart=,command=");
+}
+
+/**
+ * The same, whatever the caller's environment: `lstart` follows TZ and the
+ * locale, so a CLI in another time zone (or a shell with another LANG) than
+ * the daemon's would read the live daemon as a different process.
+ */
+function stableIdentity(pid: number): string | null {
+  return ps(pid, "lstart=,command=", true);
+}
+
+function ps(pid: number, columns: string, stable = false): string | null {
   try {
-    const res = spawnSync("ps", ["-o", "lstart=,command=", "-p", String(pid)], {
+    // -ww: COLUMNS does not cut the command off.
+    const res = spawnSync("ps", [...(stable ? ["-ww"] : []), "-o", columns, "-p", String(pid)], {
       encoding: "utf-8",
       timeout: 5_000,
+      ...(stable ? { env: { ...process.env, TZ: "UTC", LC_ALL: "C" } } : {}),
     });
     if (res.status !== 0 || !res.stdout) return null;
     const line = res.stdout.trim().replace(/\s+/g, " ");
@@ -67,11 +82,25 @@ export function processIdentity(pid: number): string | null {
 export interface PidFileRecord {
   pid: number;
   identity: string | null;
+  /** {@link stableIdentity}; absent in files written before it was recorded. */
+  stable?: string;
+}
+
+/** A pid file's text. Line 2 is what a CLI from before line 3 compares, so a downgrade still finds the daemon. */
+function pidFileText(pid: number): string {
+  return `${pid}\n${processIdentity(pid) ?? ""}\n${stableIdentity(pid) ?? ""}\n`;
+}
+
+function parsePidFile(raw: string): PidFileRecord | null {
+  const [pidLine, identityLine, stableLine] = raw.split("\n").map((line) => line.trim());
+  const pid = Number(pidLine);
+  if (!Number.isInteger(pid) || pid <= 0) return null;
+  return { pid, identity: identityLine || null, ...(stableLine ? { stable: stableLine } : {}) };
 }
 
 /**
  * Parse a pid file: line 1 is the pid, line 2 (optional) the identity from
- * {@link processIdentity}. The pid stays on its own first line precisely so an
+ * {@link processIdentity}, line 3 (optional) the stable one. The pid stays on its own first line precisely so an
  * older reader doing `Number(first line)` is unaffected.
  */
 export function readPidFileRecord(pidFile: string = PID_FILE): PidFileRecord | null {
@@ -81,11 +110,7 @@ export function readPidFileRecord(pidFile: string = PID_FILE): PidFileRecord | n
   } catch {
     return null;
   }
-  const [pidLine, identityLine] = raw.split("\n");
-  const pid = Number((pidLine ?? "").trim());
-  if (!Number.isInteger(pid) || pid <= 0) return null;
-  const identity = (identityLine ?? "").trim();
-  return { pid, identity: identity || null };
+  return parsePidFile(raw);
 }
 
 /**
@@ -101,11 +126,8 @@ export function daemonMayBeRunning(pidFile: string = PID_FILE): boolean {
   } catch (err) {
     return !isEnoent(err);
   }
-  const [pidLine, identityLine] = raw.split("\n");
-  const pid = Number((pidLine ?? "").trim());
-  if (!Number.isInteger(pid) || pid <= 0) return true;
-  const identity = (identityLine ?? "").trim();
-  return isRecordedProcessLive({ pid, identity: identity || null });
+  const record = parsePidFile(raw);
+  return record === null || isRecordedProcessLive(record);
 }
 
 /**
@@ -117,10 +139,19 @@ export function daemonMayBeRunning(pidFile: string = PID_FILE): boolean {
  */
 export function isRecordedProcessLive(record: PidFileRecord): boolean {
   if (!isPidAlive(record.pid)) return false;
+  if (record.stable !== undefined) {
+    const current = stableIdentity(record.pid);
+    return current === null || current === record.stable;
+  }
   if (record.identity === null) return true;
   const current = processIdentity(record.pid);
-  if (current === null) return true;
-  return current === record.identity;
+  if (current === null || current === record.identity) return true;
+  // A file from before the stable line, perhaps written under another time
+  // zone or locale: its start time can't be compared, its command can.
+  return [false, true].some((stable) => {
+    const command = ps(record.pid, "command=", stable);
+    return command === null || record.identity!.endsWith(` ${command}`);
+  });
 }
 
 /**
@@ -247,7 +278,7 @@ function abandonedLockOwner(lockDir: string): string | null {
  * file goes through here so that judgement and unlink are one step.
  *
  * The lock is a directory whose sole entry, `owner.<token>`, names the owner
- * (same two-line format as the pid file: pid, then identity). It is only ever
+ * (same format as the pid file). It is only ever
  * created by `rename(prepared, lockDir)`, never by `mkdir` at the path:
  * rename onto a NON-EMPTY directory fails with ENOTEMPTY (held), onto an
  * EMPTY one atomically replaces it, and onto nothing succeeds. So the path is
@@ -275,7 +306,7 @@ function withPidFileLock<T>(pidFile: string, waitMs: number, fn: () => T): T | u
   const ownerName = `owner.${token}`;
   try {
     mkdirSync(prepared);
-    writeFileSync(join(prepared, ownerName), `${process.pid}\n${processIdentity(process.pid) ?? ""}\n`);
+    writeFileSync(join(prepared, ownerName), pidFileText(process.pid));
   } catch (err) {
     rmSync(prepared, { recursive: true, force: true });
     if (isEnoent(err)) return undefined;
@@ -371,7 +402,7 @@ export function acquirePidFile(
   sweepAbandonedStaging(pidFile);
 
   const staging = `${pidFile}.${pid}.${randomUUID()}`;
-  writeFileSync(staging, `${pid}\n${processIdentity(pid) ?? ""}\n`);
+  writeFileSync(staging, pidFileText(pid));
 
   try {
     const outcome = withPidFileLock(pidFile, opts.lockWaitMs ?? LOCK_WAIT_MS, (): PidFileAcquisition => {

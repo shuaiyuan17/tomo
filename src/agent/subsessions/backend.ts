@@ -57,8 +57,8 @@ export interface TaskBackend {
   ensureSession(record: BackendRecord): void;
   /** Let go of the task's session (archived or forgotten). */
   unlinkSession(record: BackendRecord): void;
-  /** The last turn's context reading; undefined when not known (or the backend compacts on its own). */
-  contextUsage(record: BackendRecord): { used: number; estimated: boolean } | undefined;
+  /** The last turn's context reading (`max`: the model's context window, when the SDK said); undefined when not known (or the backend compacts on its own). */
+  contextUsage(record: BackendRecord): { used: number; estimated: boolean; max?: number } | undefined;
   /** Before a turn is planned: bring what the record says about the session up to date. */
   prepare?(record: BackendRecord): Promise<void>;
   /** The task ended for good: let go of anything held outside this process (a remote session). */
@@ -77,7 +77,7 @@ export interface LocalBackendDeps {
   hasSdkSession(key: string): boolean;
   ensureRegistryEntry(key: string): void;
   unlinkRegistryEntry(key: string): void;
-  contextUsage(key: string): { used: number; estimated: boolean } | undefined;
+  contextUsage(key: string): { used: number; estimated: boolean; max?: number } | undefined;
 }
 
 /** The Claude Agent SDK session in this process, keyed by the task's session key. */
@@ -125,7 +125,7 @@ export class LocalBackend implements TaskBackend {
     this.deps.unlinkRegistryEntry(record.sessionKey);
   }
 
-  contextUsage(record: BackendRecord): { used: number; estimated: boolean } | undefined {
+  contextUsage(record: BackendRecord): { used: number; estimated: boolean; max?: number } | undefined {
     return this.deps.contextUsage(record.sessionKey);
   }
 }

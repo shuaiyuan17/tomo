@@ -34,6 +34,10 @@ export const tasks = {
     conversation: "Conversation with {{id}}",
     you: "You", tag: { ask: "Question", notify: "Update" }, report: "Report", earlierReport: "Earlier report #{{seq}}",
     checkpoint: { heading: "Checkpoint" },
+    context: {
+      label: "Context", progress: "Context tokens used",
+      compacted: "Compacted: {{sizes}}", compactedNoSizes: "Compacted",
+    },
     doing: { heading: "What {{agent}}'s doing", inProgress: "In progress", pending: "Not started", done: "Done", earlier: "Show {{count}} earlier", fewer: "Show fewer" },
     progress: { label: "What {{agent}}'s doing: ", show: "Show what {{agent}}'s doing", hide: "Hide what {{agent}}'s doing", next: "Next: {{step}}", count: "{{done}} of {{total}} steps done" },
     updates: {

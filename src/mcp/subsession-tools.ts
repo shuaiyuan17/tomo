@@ -93,7 +93,8 @@ export function formatTaskDetail(r: SubsessionRecord, now = Date.now(), backgrou
     lines.push("Compactions (newest last):");
     const k = (n: number | undefined) => (n === undefined ? "?" : `${Math.round(n / 1000)}k`);
     for (const c of compactions) {
-      const who = c.by === "main" ? `asked by the main session${c.reason ? ` (${c.reason})` : ""}` : "over subsessions.maxContextTokens";
+      const who = c.by === "main" ? `asked by the main session${c.reason ? ` (${c.reason})` : ""}`
+        : c.by === "auto" ? "by the SDK on its own, in the middle of a turn (context near the model's window)" : "over subsessions.maxContextTokens";
       const size = c.ok ? `context ${k(c.before)} → ${c.after === undefined ? "not known until its next turn" : k(c.after)} tokens` : "failed";
       lines.push(`- ${new Date(c.at).toISOString()}: ${who}; ${size}`);
     }

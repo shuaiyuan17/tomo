@@ -1,7 +1,7 @@
 import { activeTotalMs, CHECKPOINT_MAX, currentStep, isTimestamp, joinedLine, needsOwner, OWNER_ACTION_MAX, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, reportNumber, STEP_RESULT_MAX, TRANSITION_LOG_KEEP, UPDATES_KEEP, type SubsessionRecord } from "../agent/subsessions/types.js";
 import type { SubsessionEvent } from "../agent/subsessions/state-machine.js";
 import type { HomeSubsession } from "../home/status-reducer.js";
-import { clipSearchQuery, type WebSubsession, type WebSubsessionDetail, type WebSubsessionMilestone, type WebSubsessionStatus, type WebSubsessionUpdate } from "./protocol.js";
+import { clipSearchQuery, type WebSubsession, type WebSubsessionCompaction, type WebSubsessionDetail, type WebSubsessionMilestone, type WebSubsessionStatus, type WebSubsessionUpdate } from "./protocol.js";
 
 /**
  * The owner's sub-sessions as the web Tasks rail shows them (daemon side).
@@ -46,11 +46,21 @@ function clip(text: string, limit: number): { text: string; cut: boolean } {
  */
 export interface SubsessionLive { background?: boolean; model?: string }
 
+const tokenCount = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0;
+
+/** The last turn's context reading, with the model's window when the record has it. */
+function contextOf(record: SubsessionRecord): WebSubsession["context"] {
+  if (!tokenCount(record.lastContextTokens)) return undefined;
+  const max = record.lastContextMax;
+  return { used: Math.round(record.lastContextTokens), ...(tokenCount(max) && max > 0 ? { max: Math.round(max) } : {}) };
+}
+
 export function subsessionView(record: SubsessionRecord, scope: string, now: number, working: boolean, live: SubsessionLive = {}): WebSubsession | undefined {
   if (record.parentKey !== scope || record.status === "archived") return undefined;
   const status = record.status as WebSubsessionStatus;
   const step = currentStep(record);
   const action = needsOwner(record);
+  const context = WRITABLE.has(status) ? contextOf(record) : undefined;
   return {
     id: record.id,
     title: clip(record.title, TITLE_LIMIT).text,
@@ -73,6 +83,7 @@ export function subsessionView(record: SubsessionRecord, scope: string, now: num
     activeMs: activeTotalMs(record, now),
     revision: record.conversationSeq,
     writable: WRITABLE.has(status),
+    ...(context ? { context } : {}),
   };
 }
 
@@ -194,6 +205,8 @@ export function subsessionDetail(record: SubsessionRecord, scope: string, now: n
     .filter((e) => !!e && typeof e.seq === "number" && typeof e.text === "string").slice(-EARLIER_REPORTS_LIMIT)
     .map((e) => { const c = clip(e.text, BRIEF_LIMIT); return { seq: e.seq, text: c.text, ...(c.cut ? { truncated: true as const } : {}) }; });
   // The steps ahead mean something only while the task can still take them.
+  const compactions = (Array.isArray(record.compactions) ? record.compactions : []).filter((c) => !!c && c.ok === true && isTimestamp(c.at))
+    .map((c): WebSubsessionCompaction => ({ at: c.at, by: c.by, ...(tokenCount(c.before) ? { before: Math.round(c.before) } : {}), ...(tokenCount(c.after) ? { after: Math.round(c.after) } : {}) }));
   const plan = OPEN.has(view.status) && record.plan?.length ? record.plan.map((step) => ({ text: clip(step.text, PLAN_STEP_MAX).text, status: step.status })) : undefined;
   return {
     ...view,
@@ -211,5 +224,6 @@ export function subsessionDetail(record: SubsessionRecord, scope: string, now: n
     ...(typeof record.checkpoint === "string" && record.checkpoint.trim() ? { checkpoint: clip(record.checkpoint, CHECKPOINT_MAX).text } : {}),
     ...(earlierReports.length > 0 ? { earlierReports } : {}),
     ...(report ? { report: report.text, ...(report.cut ? { reportTruncated: true } : {}) } : {}),
+    ...(compactions.length > 0 ? { compactions } : {}),
   };
 }

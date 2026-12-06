@@ -92,7 +92,8 @@ export type WatchEvent =
   | { type: "cron.fired"; ts: number; jobId: string; name: string }
   | { type: "cron.done"; ts: number; jobId: string; name: string; ok: boolean }
   | { type: "heartbeat"; ts: number }
-  | { type: "compact"; ts: number; sessionKey?: string; preTokens?: number; postTokens?: number }
+  /** `trigger`: "auto", the SDK compacted on its own (context near the window); "manual", a `/compact` asked for it. */
+  | { type: "compact"; ts: number; sessionKey?: string; preTokens?: number; postTokens?: number; trigger?: "manual" | "auto" }
   /** The session's live tasks after a change. REPLACE semantics, like the
    *  SDK's `background_tasks_changed`. `ended` carries end reports for tasks
    *  that already left the set (the SDK does not order the two streams). */

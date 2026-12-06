@@ -2124,8 +2124,14 @@ describe("LiveSession compactedSinceLastResult (spawn gate)", () => {
 
     const p2 = session.send("again");
     await waitFor(() => harness.inputs.length === 2);
+    const { watchBus } = await import("../src/watch/bus.js");
+    const compacts: unknown[] = [];
+    const off = watchBus.subscribe((e) => { if (e.type === "compact") compacts.push(e); });
     harness.pushEvent({ type: "system", subtype: "compact_boundary", uuid: "u-cb", session_id: "s1", compact_metadata: { trigger: "auto", pre_tokens: 900, post_tokens: 100 } });
     await waitFor(() => session.compactedSinceLastResult);
+    off();
+    // The bus says who asked for it (a task's record keeps only the SDK's own).
+    expect(compacts).toMatchObject([{ type: "compact", sessionKey: "test:session", preTokens: 900, postTokens: 100, trigger: "auto" }]);
     harness.pushEvent(assistantEvent("two"));
     harness.pushEvent(resultEvent());
     await expect(p2).resolves.toBe("two");

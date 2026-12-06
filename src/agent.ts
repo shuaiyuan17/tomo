@@ -257,6 +257,7 @@ export class Agent {
   /** The harness compacting a full session itself (lcm.forceCompactAtPct / "Prompt is too long"). */
   private forceCompactor!: ForceCompactor;
   private detachRunningAgents: (() => void) | undefined;
+  private detachTaskCompactions: (() => void) | undefined;
   /** Throttle for reportInboxFault's owner DM. */
   private lastInboxFaultNoticeAt = 0;
   private delivery: DeliveryPipeline;
@@ -630,6 +631,14 @@ export class Agent {
     }
 
     this.subsessions = config.subsessions.enabled ? this.createSubsessionService() : undefined;
+    // The SDK's own compactions of a task's conversation go on its record (a `/compact` turn records its own result).
+    if (this.subsessions) {
+      const service = this.subsessions;
+      this.detachTaskCompactions = watchBus.subscribe((event) => {
+        if (event.type !== "compact" || event.trigger !== "auto" || !event.sessionKey || !isTaskSessionKey(event.sessionKey)) return;
+        service.noteAutoCompaction(event.sessionKey, { before: event.preTokens, after: event.postTokens });
+      });
+    }
   }
 
   /**
@@ -688,7 +697,7 @@ export class Agent {
       },
       contextUsage: (key) => {
         const last = this.liveSessionManager.lastResult(key);
-        return last ? { used: last.contextUsed, estimated: last.contextEstimated === true } : undefined;
+        return last ? { used: last.contextUsed, estimated: last.contextEstimated === true, ...(last.contextMax > 0 ? { max: last.contextMax } : {}) } : undefined;
       },
       cronJobCount: (key) => cron.count(key),
       removeCronJobs: (key) => cron.removeAll(key),
@@ -3625,6 +3634,8 @@ export class Agent {
     await this.forceCompactor.stop();
     this.detachRunningAgents?.();
     this.detachRunningAgents = undefined;
+    this.detachTaskCompactions?.();
+    this.detachTaskCompactions = undefined;
     this.credentialBroker?.shutdown();
     this.permissionBroker.shutdown();
     if (this.mcpTokenRefreshTimer) {

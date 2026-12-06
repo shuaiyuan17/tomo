@@ -133,11 +133,12 @@ describe("GET /api/v1/home/assets/<name>", () => {
     for (const name of ["link.png", "hard.png", "fake.png", "fake.svg", "big.png", "notes.txt", "missing.png", "..%2Fmemory%2Fprivate%2Fsecret.png",
       "%2e%2e", "..", "Art.PNG", "%00.png", "%E0%A4%A.png"]) {
       const response = await call(`/api/v1/home/assets/${name}`, { headers: image });
-      expect([response.status, name]).toEqual([404, name]);
+      // A dot segment is refused before any route sees it.
+      expect([response.status, name]).toEqual([["%2e%2e", ".."].includes(name) ? 400 : 404, name]);
       expect(response.body.includes(PNG.subarray(8, 24))).toBe(false);
     }
     // Not even routed as a picture: refused before any file is looked at.
-    expect([403, 404]).toContain((await call("/api/v1/home/assets/../../memory/private/secret.png", { headers: image })).status);
+    expect([400]).toContain((await call("/api/v1/home/assets/../../memory/private/secret.png", { headers: image })).status);
   });
   it("a symlinked assets folder, or home folder, serves nothing", async () => {
     writeFileSync(join(workspace, "memory", "private", "a.png"), PNG);

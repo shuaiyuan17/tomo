@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.17.0 (2026-12-06)
+
+Includes security and hardening fixes; upgrading is recommended.
+
+### Features
+
+- **Cloud tasks** (#740, #742, #743, #756): a sub-session can run on Claude Managed Agents, billed to your API account with a spend cap per task. It can read listed GitHub repositories and, where allowed, push its own branch and open a pull request. Off by default; `managedAgents.enabled` turns it on.
+- **Sub-session control** (#755, #757): finished work is checked against its brief, a running turn can be interrupted with a new message, and large idle tasks can be compacted before their prompt cache expires. **Behaviour change:** a task paused for usage resumes by itself after the reset. **Idle reminders are on by default**; turn off with `subsessions.idleCompact.enabled: false`.
+- **Tailscale pairing** (#748, #750): a device signed in to Tailscale as the owner can pair with the web UI without typing the token. **On by default once `web.externalOrigin` is set**; turn off with `web.tailnetPairing: false`, advised on a machine shared with other accounts.
+- **Log rotation and disk guard** (#759): `tomo.log` rotates at 50 MB (`logs`), and low disk space is reported. **On by default**; turn the guard off with `diskGuard.enabled: false`. Costs now come from the usage ledger; `tomo usage backfill` adds older days.
+- **Archive image cleanup** (#747): image data is removed from inactive compaction archives after 14 days, and cannot be restored; text stays. **On by default**; turn off with `lcm.archiveImageStripDays: 0`.
+- **Backup directory** (#754): `backup.dir` moves backups, for example to an external disk.
+- **Autostart check** (#758): `tomo autostart check` and `reinstall` find and fix an outdated LaunchAgent, including a Node path that breaks on Homebrew upgrades.
+- **Web tasks** (#776, #790, #791): an opened task shows its context usage, last compaction, subagents and background commands; the API can search tasks.
+
+### Bug fixes
+
+- A crash during a conversation's first turn no longer loses that turn (#768).
+- A cron job disabled or moved just before its run no longer runs anyway (#779).
+- Web history loads however large the archives are (#784) and has no gaps after a reconnect (#783); Study pages no longer show the previous selection's data (#781).
+- Faster task lists and history (#737, #780); `task_finish` no longer misses unread messages in three cases (#736).
+
+### Security
+
+- Security and hardening fixes in the web server, the metrics endpoint and sub-session tool handling (#793, #794, #795).
+
+### Other
+
+- The durable inbox moves into `tomo.db`, imported on first start (#745, #746). Before downgrading, stop Tomo and run `tomo db export inbox`.
+- Web motion, accessibility and code highlighting polish (#792); message timestamps include the year (#749).
+- Faster tests and internal cleanups.
+
+### Dependencies
+
+- `@anthropic-ai/claude-agent-sdk` 0.3.332 → 0.3.337. New direct dependency: `@anthropic-ai/sdk` 1.16.0, exact-pinned, for cloud tasks.
+- Minor bumps: `i18next`, `minimatch`, `lucide-react`, `tailwind-merge`, `vite`, `@playwright/test`; transitive refresh. `npm audit`: 0 vulnerabilities.
+
 ## 0.16.0 (2026-11-30)
 
 ### Features

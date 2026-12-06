@@ -34,6 +34,33 @@ describe("highlightCode", () => {
     }
   });
 
+  it("leaves an opener that never closes as plain text, and goes on with the rest", () => {
+    const kinds = (code: string, lang: string) => highlightCode(code, lang)!.filter((t) => t.kind).map((t) => [t.kind, t.text]);
+    expect(kinds('/* open\nconst a = "b";', "ts")).toEqual([["kw", "const"], ["str", '"b"']]);
+    expect(kinds("<!-- open\n<p>don't</p>", "html")).toEqual([["kw", "<p>"], ["kw", "</p>"]]);
+    expect(kinds('"open\n"closed" 1', "ts")).toEqual([["str", '"closed"'], ["num", "1"]]);
+    expect(kinds("echo ${} ${open $HOME", "sh")).toEqual([["prop", "$HOME"]]);
+    expect(kinds('{"a" : "b"}', "json")).toEqual([["prop", '"a" :'], ["str", '"b"']]);
+    expect(kinds("a--b c: 1px", "css")).toEqual([["prop", "--b"], ["prop", "c"], ["num", "1px"]]);
+    expect(kinds("<a data-x = 'y' z>", "html")).toEqual([["kw", "<a"], ["prop", "data-x"], ["str", "'y'"], ["kw", ">"]]);
+  });
+
+  // A block is tokenized again on every update of a streaming reply. Reading the rest of the code
+  // once per opener took 40 ms to 2 s for each of these; read once, they take a few ms.
+  it.each([
+    ["ts", "", "/*a"], ["json", "", "/*a"], ["css", "", "/*a"], ["sql", "", "/*a"], ["html", "", "<!--a"],
+    ["ts", '"', '\\"'], ["ts", "'", "\\'"], ["ts", "`", "\\`"], ["json", '"', '\\"'], ["yaml", '"', '\\"'], ["css", '"', '\\"'],
+    ["html", '"', '\\"'], ["sh", '"', '\\"'], ["py", '"', '\\"'], ["py", "", '"""a\\'], ["sh", "", "${"], ["css", "", "a"], ["html", "", "a-"],
+  ])("is linear in unclosed openers: %s %s%s…", (lang, first, unit) => {
+    const sample = (length: number) => (first + unit.repeat(length)).slice(0, length);
+    const best = (code: string) => Math.min(...Array.from({ length: 5 }, () => {
+      const start = performance.now();
+      expect(highlightCode(code, lang)!.map((t) => t.text).join("") === code).toBe(true);
+      return performance.now() - start;
+    }));
+    expect(best(sample(39_999))).toBeLessThan(25);
+  });
+
   it("returns null for unknown languages, empty input, or oversized code blocks", () => {
     expect(highlightCode("hello", undefined)).toBeNull();
     expect(highlightCode("hello", "unknownlang")).toBeNull();

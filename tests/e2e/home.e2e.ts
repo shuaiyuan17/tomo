@@ -408,9 +408,17 @@ it("the conversation opens beside the room: same stream as the Conversation page
   await browserExpect(sheet.getByRole("textbox", { name: "Message Tomo" })).toBeEnabled();
   await browserExpect(sheet.getByText("Seen from the room.", { exact: true })).toBeVisible();
   await browserExpect(narrow.page.locator("#home")).toHaveAttribute("inert", "");
+  await narrow.page.evaluate(() => {
+    const seen = window as unknown as { composerFocused?: boolean };
+    seen.composerFocused = false;
+    document.addEventListener("focusin", (event) => { if ((event.target as Element).matches("#conversation textarea")) seen.composerFocused = true; });
+  });
   await narrow.page.getByTestId("chat-scrim").click({ position: { x: 20, y: 300 } });
   await browserExpect(sheet).toBeHidden();
   await browserExpect(narrow.page.locator("#home")).not.toHaveAttribute("inert", "");
+  // Focus went back to the button and stayed there: never into the closing sheet's composer (a phone's keyboard would come up).
+  await browserExpect(narrow.page.getByRole("button", { name: /^Conversation beside the room/ })).toBeFocused();
+  expect(await narrow.page.evaluate(() => (window as unknown as { composerFocused?: boolean }).composerFocused)).toBe(false);
   await narrow.page.getByRole("button", { name: /^Conversation beside the room/ }).click();
   await browserExpect(sheet).toBeVisible();
   await narrow.page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));

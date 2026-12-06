@@ -115,12 +115,11 @@ export function SentFileCard({ file, sessionId }: { file: SentFile; sessionId: s
   </span>;
 }
 
-/** A sent text file, read in place: plain text (never rendered as HTML or markdown), in an overlay like the Lightbox. */
-function TextPreview({ name, preview, onClose }: { name: string; preview: { text?: string; failed?: boolean } | null; onClose: () => void }) {
-  const open = preview !== null;
-  const motion = useMountedFor(open, 180);
-  const last = useRef<{ text?: string; failed?: boolean } | null>(null);
-  if (preview) last.current = preview;
+/**
+ * An overlay's keyboard contract: focus moves to its close button, Tab stays
+ * inside, Escape closes, and closing hands focus back to what had it.
+ */
+function useOverlayFocus(open: boolean, mounted: boolean, onClose: () => void) {
   const dialog = useRef<HTMLDivElement>(null);
   const close = useRef<HTMLButtonElement>(null);
   const onCloseRef = useRef(onClose);
@@ -128,7 +127,6 @@ function TextPreview({ name, preview, onClose }: { name: string; preview: { text
   useEffect(() => {
     if (!open) return;
     const previous = document.activeElement as HTMLElement | null;
-    close.current?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") { e.preventDefault(); onCloseRef.current(); return; }
       if (e.key === "Tab" && dialog.current) trapTab(dialog.current, e);
@@ -136,6 +134,18 @@ function TextPreview({ name, preview, onClose }: { name: string; preview: { text
     document.addEventListener("keydown", onKey);
     return () => { document.removeEventListener("keydown", onKey); previous?.focus(); };
   }, [open]);
+  // After the effect above has noted what had focus. The overlay mounts a render after `open` (useMountedFor).
+  useEffect(() => { if (open && mounted) close.current?.focus(); }, [open, mounted]);
+  return { dialog, close };
+}
+
+/** A sent text file, read in place: plain text (never rendered as HTML or markdown), in an overlay like the Lightbox. */
+function TextPreview({ name, preview, onClose }: { name: string; preview: { text?: string; failed?: boolean } | null; onClose: () => void }) {
+  const open = preview !== null;
+  const motion = useMountedFor(open, 180);
+  const last = useRef<{ text?: string; failed?: boolean } | null>(null);
+  if (preview) last.current = preview;
+  const { dialog, close } = useOverlayFocus(open, motion.mounted, onClose);
   if (!motion.mounted) return null;
   const shown = preview ?? last.current;
   return <div ref={dialog} role="dialog" aria-modal="true" aria-label={i18n.t("chat:file.preview", { name })} onClick={onClose} data-file-preview=""
@@ -180,21 +190,7 @@ function Lightbox({ src, onClose }: { src?: string; onClose: () => void }) {
   const motion = useMountedFor(open, 180);
   const last = useRef<string | undefined>(undefined);
   if (src) last.current = src;
-  const dialog = useRef<HTMLDivElement>(null);
-  const close = useRef<HTMLButtonElement>(null);
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-  useEffect(() => {
-    if (!open) return;
-    const previous = document.activeElement as HTMLElement | null;
-    close.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { e.preventDefault(); onCloseRef.current(); return; }
-      if (e.key === "Tab" && dialog.current) trapTab(dialog.current, e);
-    };
-    document.addEventListener("keydown", onKey);
-    return () => { document.removeEventListener("keydown", onKey); previous?.focus(); };
-  }, [open]);
+  const { dialog, close } = useOverlayFocus(open, motion.mounted, onClose);
   if (!motion.mounted || !(src ?? last.current)) return null;
   return <div ref={dialog} role="dialog" aria-modal="true" aria-label={i18n.t("chat:image.alt")} onClick={onClose}
     data-state={motion.shown ? "open" : "closed"}

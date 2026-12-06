@@ -30,9 +30,11 @@ export interface RailSubsessions { tasks: WebSubsession[]; revision: number; sen
  * (one opens as a chat in the rail), then other conversations. Ended sub-sessions from before
  * today stay folded under "N earlier" until asked for.
  */
-export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessions, openedSub: openedFromOutside, onOpenSub }: { tasks: WebTask[]; sessions: WebSession[]; onClose?: () => void; footer?: ReactNode; control?: TaskControl; subsessions?: RailSubsessions;
+export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessions, openedSub: openedFromOutside, openSubRequest, onOpenSub }: { tasks: WebTask[]; sessions: WebSession[]; onClose?: () => void; footer?: ReactNode; control?: TaskControl; subsessions?: RailSubsessions;
   /** The sub-session open in the rail, when the page keeps it (an activity card's "Open task" sets it); otherwise the rail keeps its own. */
-  openedSub?: string; onOpenSub?: (id: string | undefined) => void }) {
+  openedSub?: string; onOpenSub?: (id: string | undefined) => void;
+  /** Counts the page's own requests to open `openedSub`: asking again for the one already open still brings it to the front. */
+  openSubRequest?: number }) {
   const { t } = useTranslation("tasks");
   const [showAmbient, setShowAmbient] = useState(false);
   const listGutter = useScrollbarInPadding<HTMLDivElement>();
@@ -44,7 +46,8 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
   const openedSub = onOpenSub ? openedFromOutside : ownOpenedSub;
   const setOpenedSub = onOpenSub ?? setOwnOpenedSub;
   // A sub-session opened from outside (a card's "Open task") replaces a subagent view left open, so Back leads to the list.
-  useEffect(() => { if (openedFromOutside !== undefined) setOpened(undefined); }, [openedFromOutside]);
+  // Also when it is the one already open with one of its own tasks in front (the id is the same; the request count is not).
+  useEffect(() => { if (openedFromOutside !== undefined) setOpened(undefined); }, [openedFromOutside, openSubRequest]);
   /** Ended sub-sessions from before today are listed too. Not kept: the rail opens tidy again. */
   const [showEarlier, setShowEarlier] = useState(false);
   const today = useToday();

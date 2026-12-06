@@ -88,6 +88,17 @@ describe("a sub-session's background work in the browser", () => {
     expect(calls).toEqual(["s12", "s40"]);
   });
 
+  it("keeps the answers of a board with many sub-sessions: a send does not ask for all of them again", () => {
+    const calls: string[] = [];
+    const { channel, bus } = webChannel({ subsessions: access([], calls), ownerKey: () => "dm:owner" });
+    // More slots than the kept answers were once emptied at (512).
+    for (let i = 1; i <= 600; i++) bus.publish({ type: "tasks", sessionKey: `task:s${i}`, tasks: [live("a")] });
+    calls.length = 0;
+    for (let i = 0; i < 3; i++) channel.snapshot();
+    bus.publish({ type: "tasks", sessionKey: "task:s1", tasks: [live("a", { toolUses: 1 })] });
+    expect(calls).toEqual([]);
+  });
+
   it("withdraws them when the owner conversation is no longer shown, with no new event", () => {
     vi.useFakeTimers({ now: 0 });
     try {

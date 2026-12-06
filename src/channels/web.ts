@@ -33,6 +33,8 @@ import { MAX_BUFFER_BYTES, messageInputSchema, WEB_CHAT_ID, WEB_REACTIONS, WEB_R
 export const TOOL_PROGRESS_EVERY_MS = 10_000;
 /** A shell task's full command is served up to this many characters. */
 const COMMAND_LIMIT = 16_000;
+/** Kept answers of "did the owner conversation start this sub-session": far more than a board holds at once. */
+const SUBSESSION_OWNED_MAX = 4_096;
 /** Task types whose output tail the SDK serves (`get_task_output`). */
 const OUTPUT_TASK_TYPES = new Set(["local_bash", "monitor"]);
 /** A subagent whose transcript names no model yet is looked up again after these delays, then given up. */
@@ -1060,7 +1062,8 @@ export class WebChannel implements Channel {
     let owned: boolean | undefined;
     try { owned = this.subsessionAccess.owns(id); } catch { owned = undefined; }
     if (owned === undefined) return false;
-    if (this.subsessionOwned.size >= 512) this.subsessionOwned.clear();
+    // One out for one in, oldest first: emptying it whole would have every key of a larger board re-read on each send.
+    if (this.subsessionOwned.size >= SUBSESSION_OWNED_MAX && !this.subsessionOwned.has(key)) this.subsessionOwned.delete(this.subsessionOwned.keys().next().value!);
     this.subsessionOwned.set(key, { ownerKey, owned });
     return owned;
   }

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, symlinkSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, symlinkSync, statSync, truncateSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { SessionStore, transcriptFileStem } from "../src/sessions/store.js";
@@ -45,6 +45,51 @@ describe("store-owned web history reads", () => {
     expect(older.nextCursor).toBeNull();
     expect(new Set([...older.messages, ...newest.messages].map((m) => m.id)).size).toBe(122);
     expect(state()).toEqual(before);
+  });
+  it("reads the latest page however large the archives behind it have grown", async () => {
+    const stem = transcriptFileStem(key);
+    const now = Date.now();
+    writeFileSync(join(dirs.sessionsDir, `${stem}.jsonl`), Array.from({ length: 120 }, (_, i) => row(`active ${i}`, now - 120_000 + i * 1000, i + 1)).join(""));
+    // Months of archives, past the 64 MiB a single read may scan (sparse: no real disk use).
+    const archive = join(dirs.sessionsDir, `_archive_${stem}_2026-08.jsonl`);
+    writeFileSync(archive, row("archived", now - 40 * 86_400_000, 1));
+    truncateSync(archive, 65 * 1024 * 1024);
+    const old = new Date(now - 30 * 86_400_000);
+    utimesSync(archive, old, old);
+    expect(SessionStore.readHistoryFiles(dirs.sessionsDir, dirs.sdkSessionsDir, key)).toContain(archive);
+
+    const newest = await readHistoryPage(dirs, key);
+    expect(newest.messages.map((m) => m.content)).toEqual(Array.from({ length: 100 }, (_, i) => `active ${i + 20}`));
+    expect(newest.nextCursor).not.toBeNull();
+    const data = new WebData({ ...dirs, owner });
+    expect((await data.history(webSessionId(key))).messages).toHaveLength(100);
+    // A page that has to reach into them is still held to the bound.
+    await expect(readHistoryPage(dirs, key, newest.nextCursor!)).rejects.toMatchObject({ code: "history_too_large" });
+  });
+  it("still reads an older file when it may hold something newer than the page", async () => {
+    const stem = transcriptFileStem(key);
+    const now = Date.now();
+    writeFileSync(join(dirs.sessionsDir, `${stem}.jsonl`), Array.from({ length: 120 }, (_, i) => row(`active ${i}`, now - 3_600_000 + i * 1000, i + 1)).join(""));
+    // An archive whose last write is within the margin of the page: its record is the newest of all.
+    const archive = join(dirs.sessionsDir, `_archive_${stem}_2026-08.jsonl`);
+    writeFileSync(archive, row("late arrival", now, 1));
+    const recent = new Date(now - 30 * 60_000);
+    utimesSync(archive, recent, recent);
+    const newest = await readHistoryPage(dirs, key);
+    expect(newest.messages.at(-1)?.content).toBe("late arrival");
+  });
+  it("a cursor still pages without gaps or repeats after the newest file grows", async () => {
+    const stem = transcriptFileStem(key);
+    const active = join(dirs.sessionsDir, `${stem}.jsonl`);
+    // Equal timestamps everywhere: only the order tie-break separates records.
+    writeFileSync(active, Array.from({ length: 30 }, (_, i) => row(`active ${i}`, timestamp, i + 1)).join(""));
+    writeFileSync(join(dirs.sessionsDir, `${stem}.legacy-20260901-000000.jsonl`), Array.from({ length: 90 }, (_, i) => row(`sidecar ${i}`, timestamp, i + 1)).join(""));
+    const newest = await readHistoryPage(dirs, key);
+    writeFileSync(active, Array.from({ length: 5 }, (_, i) => row(`new ${i}`, timestamp + 1, 31 + i)).join(""), { flag: "a" });
+    const older = await readHistoryPage(dirs, key, newest.nextCursor!);
+    const seen = [...older.messages, ...newest.messages].map((m) => m.content);
+    expect(new Set(seen).size).toBe(120);
+    expect(seen).toHaveLength(120);
   });
   it("reads full messages beyond watch clipping and fresh context metadata", async () => {
     const content = "detail ".repeat(1000);

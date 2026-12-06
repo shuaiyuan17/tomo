@@ -407,7 +407,7 @@ export function buildTaskOwnerTools(deps: {
           return fail("task_message", "there is no message from the owner in this turn to attach (nothing was sent). Pass it without attach_owner_message as your own note, or wait for the owner's word.");
         }
         const outcome = c.s.relay(record.id, text, attached, { interrupt: interrupt === true });
-        if (!outcome.ok && outcome.refused) return fail("task_message", `${record.id} was not given the message: ${outcome.refused}.${outcome.secret ? "" : " Wait for it to catch up, or cancel it."}`);
+        if (!outcome.ok && outcome.refused) return fail("task_message", `${record.id} was not given the message: ${outcome.refused}.${outcome.kept ? "" : " Wait for it to catch up, or cancel it."}`);
         if (!outcome.ok) return fail("task_message", `${record.id} is ${outcome.from ?? "unknown"}; it takes no more messages.`);
         if (outcome.released) {
           const quota = outcome.released.kind === "quota" ? " It is not paused for usage again until the window that paused it resets." : "";

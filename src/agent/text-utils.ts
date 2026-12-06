@@ -43,9 +43,9 @@ export function endsWithTrailingNoReply(text: string): boolean {
 export const MEDIA_RE = /\bMEDIA:\s*(?:"([^"\n]+)"|([^\s\n"]+))/gi;
 export const STICKER_RE = /\bSTICKER:\s*(?:"([^"\n]+)"|([^\s\n"]+))/gi;
 
-/** Does the text hold a tag that attaches a file or sends a sticker? */
+/** Does the text hold a tag that attaches a file or sends a sticker? One with nothing after it counts: words added later would be its value. */
 export function hasAttachmentTag(text: string): boolean {
-  return [MEDIA_RE, STICKER_RE].some((re) => new RegExp(re.source, "i").test(text));
+  return /\b(?:MEDIA|STICKER):/i.test(text);
 }
 
 /** The same words with no attachment tag left in them ("MEDIA:/a.png" → "MEDIA - /a.png"). Nothing is dropped: "social media: …" is prose. */

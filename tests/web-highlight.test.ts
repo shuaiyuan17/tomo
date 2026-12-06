@@ -65,6 +65,7 @@ describe("highlightCode", () => {
   it("returns null for unknown languages, empty input, or oversized code blocks", () => {
     expect(highlightCode("hello", undefined)).toBeNull();
     expect(highlightCode("hello", "unknownlang")).toBeNull();
+    for (const inherited of ["constructor", "__proto__", "toString", "valueOf"]) expect(highlightCode('"x"', inherited), inherited).toBeNull();
     expect(highlightCode("", "ts")).toBeNull();
     expect(highlightCode("a".repeat(45_000), "ts")).toBeNull();
   });

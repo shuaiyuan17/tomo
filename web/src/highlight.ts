@@ -231,7 +231,9 @@ function tokenizeCode(code: string, family: Exclude<Family, "diff">): Token[] {
 /** Tokenizes `code` for `language`, or returns null when unsupported or over the size cap. */
 export function highlightCode(code: string, language?: string): Token[] | null {
   if (!language || !code || code.length > MAX_HIGHLIGHT_CHARS) return null;
-  const family = LANG_FAMILY[language.toLowerCase()];
-  if (!family) return null;
+  const name = language.toLowerCase();
+  // Own keys only: a fence can be named "constructor" or "__proto__".
+  if (!Object.hasOwn(LANG_FAMILY, name)) return null;
+  const family = LANG_FAMILY[name];
   return family === "diff" ? tokenizeDiff(code) : tokenizeCode(code, family);
 }

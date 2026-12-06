@@ -88,17 +88,8 @@ export function markSubsessionDone(id: string, input: SubsessionDoneInput, boots
 }
 
 /** Ask Tomo to compact the owner's session. Same CSRF/epoch rules as sending a message. */
-export async function requestCompact(bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>): Promise<WebCompactResult> {
-  const send = (csrfToken: string) => api<WebCompactResult>("/compact-request", { method: "POST", headers: {
-    "content-type": "application/json", "x-tomo-csrf": csrfToken, "x-tomo-epoch": bootstrap.epoch,
-  }, body: "{}" });
-  try { return await send(bootstrap.csrfToken); }
-  catch (error) {
-    if (!(error instanceof ApiError) || error.status !== 403 || error.code !== "invalid_csrf") throw error;
-    const fresh = await refresh();
-    if (fresh.epoch !== bootstrap.epoch) throw new ApiError(409, "epoch_changed");
-    return send(fresh.csrfToken);
-  }
+export function requestCompact(bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>): Promise<WebCompactResult> {
+  return mutate<WebCompactResult>("/compact-request", "POST", {}, bootstrap, refresh);
 }
 
 export interface StreamHandlers {

@@ -19,16 +19,16 @@ const pass = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
 const notice = () => host.querySelector("[role=status]");
 
 describe("CompactButton notices", () => {
-  it("a failure's time passes while running tasks hide it: it does not show up once they finish", () => {
+  it.each(["declined", "failed"] as const)("%s: its time passes while running tasks hide it, so it does not show up once they finish", (state) => {
     render("accepted", 1);
-    render("declined", 1);
+    render(state, 1);
     expect(notice()).toBeNull();
     pass(10 * 60_000);
-    render("declined", 0);
+    render(state, 0);
     expect(notice()).toBeNull();
   });
 
-  it.each([["declined", COMPACT_NOTICE_MS], ["unverified", COMPACT_NOTICE_MS], ["done", COMPACT_DONE_MS]] as const)("%s shows for its time, then goes, and leaves no timer behind", (state, ms) => {
+  it.each([["declined", COMPACT_NOTICE_MS], ["failed", COMPACT_NOTICE_MS], ["unverified", COMPACT_NOTICE_MS], ["done", COMPACT_DONE_MS]] as const)("%s shows for its time, then goes, and leaves no timer behind", (state, ms) => {
     render("accepted");
     render(state);
     expect(notice()).not.toBeNull();

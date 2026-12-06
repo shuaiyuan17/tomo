@@ -177,7 +177,7 @@ export function App() {
         mutator={{ bootstrap: web.bootstrap, refresh: web.refreshBootstrap, live: web.connection === "live" }} /></ChunkBoundary>}
       {home && <HomePage events={web.home} bootstrap={web.bootstrap} refresh={web.refreshBootstrap} inert={modal} />}
       {home && overlay && chatMotion.mounted && <div aria-hidden="true" data-testid="chat-scrim" onClick={closeChat} data-state={chatMotion.shown ? "open" : "closed"}
-        className={`${scrim} transition-opacity duration-[220ms] data-[state=closed]:opacity-0`} />}
+        className={`${scrim} transition-opacity duration-[220ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0`} />}
       <ActivityEnvProvider value={activityEnv}>
       <Conversation web={web} agent={agent} session={session} sessionId={selectedId} ownerConversation={!!selectedId && selectedId === ownerId}
         history={history} hidden={!!study || (home && !chatPanelMounted)} inert={tasksModal || drawer || (chatPanelMounted && !chatPanel)}

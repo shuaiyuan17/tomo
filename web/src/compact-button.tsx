@@ -31,7 +31,7 @@ export function CompactButton({ bootstrap, refresh, ownerSession, running, reque
   const button = compactButton({ ownerSession, running, request, seenAt, now });
   // Only schedule a one-shot wake-up while a timed state ("done" or a refusal/failure notice) is active. From the
   // request, not the button: running tasks hide a notice (the button is "busy"), and its time must pass meanwhile.
-  const holds = request?.state === "done" ? COMPACT_DONE_MS : request?.state === "declined" || request?.state === "unverified" ? COMPACT_NOTICE_MS : 0;
+  const holds = request?.state === "done" ? COMPACT_DONE_MS : request && request.state !== "accepted" ? COMPACT_NOTICE_MS : 0;
   const expiresIn = now - seenAt < holds ? holds - (now - seenAt) : null;
   useEffect(() => {
     if (expiresIn === null) return;

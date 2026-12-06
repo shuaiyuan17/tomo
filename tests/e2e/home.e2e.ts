@@ -421,6 +421,18 @@ it("the conversation opens beside the room: same stream as the Conversation page
   expect(await narrow.page.evaluate(() => (window as unknown as { composerFocused?: boolean }).composerFocused)).toBe(false);
   await narrow.page.getByRole("button", { name: /^Conversation beside the room/ }).click();
   await browserExpect(sheet).toBeVisible();
+  // While it fades out the scrim lets clicks through to the room.
+  expect(await narrow.page.evaluate(async () => {
+    const scrim = document.querySelector<HTMLElement>('[data-testid="chat-scrim"]')!;
+    while (scrim.dataset.state !== "open") await new Promise(requestAnimationFrame);
+    const open = getComputedStyle(scrim).pointerEvents;
+    const closing = new Promise<string>((resolve) => new MutationObserver(() => resolve(getComputedStyle(scrim).pointerEvents)).observe(scrim, { attributeFilter: ["data-state"] }));
+    scrim.click();
+    return [open, await closing];
+  })).toEqual(["auto", "none"]);
+  await browserExpect(sheet).toBeHidden();
+  await narrow.page.getByRole("button", { name: /^Conversation beside the room/ }).click();
+  await browserExpect(sheet).toBeVisible();
   await narrow.page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
   await browserExpect(sheet).toBeHidden();
 }, ROOM_TEST_TIMEOUT_MS);

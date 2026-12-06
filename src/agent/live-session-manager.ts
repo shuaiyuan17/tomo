@@ -1398,6 +1398,9 @@ export class LiveSessionManager {
     const failures: Array<{ key: string; error: string }> = [];
 
     for (const [key, session] of [...this.liveSessions]) {
+      // A sub-session runs with no external MCP server (see sdk-options.ts),
+      // and a login or token refresh while it is live must not add one.
+      if (isTaskSessionKey(key)) continue;
       if (!session.isAlive()) continue;
       const current = this.mcpServerConfigsBySession.get(key);
       if (!current) continue;

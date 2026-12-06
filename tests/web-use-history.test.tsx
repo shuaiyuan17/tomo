@@ -37,10 +37,9 @@ describe("useHistory: an older page that settles after the history moved on", ()
     await act(async () => { calls[1].settle.reject(new ApiError(409, "history_changed")); await older; });
     expect(state.history.messages.map((m) => m.id)).toEqual(["m21", "m22"]);
     expect(state.history.nextCursor).toBe("c-r2");
-    // At most a harmless second read of the latest page, which changes nothing.
-    await act(async () => { for (const call of calls.slice(3)) call.settle.resolve(page(["m21", "m22"], "c-r2", "r2")); });
-    expect(state.history).toEqual(page(["m21", "m22"], "c-r2", "r2"));
     expect(state.status).toBe("ready");
+    // Nothing to start again from: the history shown is not the one the 409 was about.
+    expect(calls).toHaveLength(3);
   });
 
   it("a late 409 settling in the same tick as the replacing page, before any render, does not wipe it", async () => {
@@ -55,11 +54,8 @@ describe("useHistory: an older page that settles after the history moved on", ()
       await older;
     });
     expect(state.history.messages.map((m) => m.id)).toEqual(["m21", "m22"]);
-    expect(state.status).not.toBe("error");
-    // The extra read of the latest page (if any) changes nothing once it lands.
-    await act(async () => { for (const call of calls.slice(3)) call.settle.resolve(page(["m21", "m22"], "c-r2", "r2")); });
-    expect(state.history.messages.map((m) => m.id)).toEqual(["m21", "m22"]);
     expect(state.status).toBe("ready");
+    expect(calls).toHaveLength(3);
   });
 
   it("keeps \"Load earlier\" disabled while an older page is on its way, even when the latest page is read again", async () => {
@@ -71,6 +67,23 @@ describe("useHistory: an older page that settles after the history moved on", ()
     expect(state.status).toBe("loading-older");
     await act(async () => { await state.loadOlder(); });
     expect(calls).toHaveLength(3);
+  });
+
+  it("a replacing latest page re-enables \"Load earlier\" for itself, even while the obsolete request hangs", async () => {
+    render(0);
+    await act(async () => calls[0].settle.resolve(page(["m11", "m12"], "c-r1", "r1")));
+    act(() => { void state.loadOlder(); });
+    render(1);
+    await act(async () => calls[2].settle.resolve(page(["m21", "m22"], "c-r2", "r2")));
+    expect(state.status).toBe("ready");
+    // Its own older page loads; the hung one, settling at last, changes nothing.
+    let older!: Promise<void>;
+    act(() => { older = state.loadOlder(); });
+    expect(calls[3].path).toContain("cursor=c-r2");
+    await act(async () => { calls[3].settle.resolve(page(["m19", "m20"], null, "r2")); await older; });
+    await act(async () => calls[1].settle.resolve(page(["m9", "m10"], null, "r1")));
+    expect(state.history).toEqual(page(["m19", "m20", "m21", "m22"], null, "r2"));
+    expect(state.status).toBe("ready");
   });
 
   it("a late page from the old revision is not mixed in", async () => {

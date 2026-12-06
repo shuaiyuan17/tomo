@@ -18,9 +18,10 @@ const cursorSchema = z.object({ v: z.number().int().optional(), time: z.number()
 const MAX_SCAN_BYTES = 64 * 1024 * 1024;
 /**
  * A record's timestamp is set before it is written, so a file last modified
- * before a time holds nothing later than it. The margin covers timestamps
- * from another clock (a platform's server time) and a local clock stepped
- * back after a write; archives are months apart, so it costs nothing.
+ * well before a time holds nothing later than it. That is an assumption about
+ * clocks, not a proof: the margin covers timestamps from another clock (a
+ * platform's server time) and a local clock stepped back by up to a day after
+ * a write. Archives are months apart, so it costs nothing.
  */
 const MTIME_MARGIN_MS = 24 * 60 * 60 * 1000;
 /** Per-file stride of a record's `order`: file index × stride + line number. */
@@ -71,7 +72,8 @@ export async function readHistoryPage(
       const stat = await fd.stat();
       if (!stat.isFile()) throw new Error("Invalid history file");
       // The page plus the one record that says there is more are already
-      // held, and everything in this file is older than all of them.
+      // held, and by its mtime everything in this file is older than all of
+      // them (see MTIME_MARGIN_MS for what that assumes).
       if (tail.length > 100 && stat.mtimeMs + MTIME_MARGIN_MS < tail[100].timestamp) continue;
       scanned += stat.size;
       if (scanned > MAX_SCAN_BYTES) throw new HistoryReadError("history_too_large");

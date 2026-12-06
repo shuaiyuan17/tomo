@@ -86,6 +86,19 @@ describe("useHistory: an older page that settles after the history moved on", ()
     expect(state.status).toBe("ready");
   });
 
+  it("an older page landing after the latest page failed to load keeps the failure shown", async () => {
+    render(0);
+    await act(async () => calls[0].settle.resolve(page(["m11", "m12"], "c-r1", "r1")));
+    let older!: Promise<void>;
+    act(() => { older = state.loadOlder(); });
+    render(1);
+    await act(async () => calls[2].settle.reject(new ApiError(503, "unavailable")));
+    expect(state.status).toBe("error");
+    await act(async () => { calls[1].settle.resolve(page(["m9", "m10"], null, "r1")); await older; });
+    expect(state.history.messages.map((m) => m.id)).toEqual(["m9", "m10", "m11", "m12"]);
+    expect(state.status).toBe("error");
+  });
+
   it("a late page from the old revision is not mixed in", async () => {
     render(0);
     await act(async () => calls[0].settle.resolve(page(["m11", "m12"], "c-r1", "r1")));

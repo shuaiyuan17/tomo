@@ -98,14 +98,15 @@ export function useHistory(sessionId: string, revision: number) {
     try {
       const page = await api<HistoryPage>(`/sessions/${target}/messages?cursor=${encodeURIComponent(cursor)}`);
       if (!current()) return;
-      setState((old) => ({ ...old, history: mergeOlder(old.history, page, cursor), status: "ready" }));
+      // A failed read of the latest page meanwhile stays on screen (its retry is what clears it).
+      setState((old) => ({ ...old, history: mergeOlder(old.history, page, cursor), status: old.status === "error" ? "error" : "ready" }));
     } catch (error) {
       if (!current()) return;
       const rotated = error instanceof ApiError && error.status === 409 && error.code === "history_changed";
       setState((old) =>
         // About a history no longer shown (a new revision or a reconnect
         // replaced it meanwhile): what is shown stays.
-        old.history.nextCursor !== cursor ? { ...old, status: "ready" }
+        old.history.nextCursor !== cursor ? { ...old, status: old.status === "error" ? "error" : "ready" }
         // The transcript rotated under the cursor: start again from the latest page.
         : rotated ? { history: EMPTY, status: "loading", restarts: old.restarts + 1 }
         : { ...old, status: "error" });

@@ -69,32 +69,37 @@ export function cronJobHash(id: string): string {
 
 export type Resource<T> = { state: "loading" } | { state: "ready"; value: T } | { state: "error"; code: string };
 
+const LOADING = { state: "loading" } as const;
+
 /**
  * One GET, re-run when `path` or `reload` changes. The server serialises disk
  * inspections across clients (429 inspection_busy): that is retried a few
- * times rather than shown as an error.
+ * times rather than shown as an error. A result belongs to the path it was
+ * read from: reading the same path again keeps it on screen until the new one
+ * lands, while a different path (another range, day or file) shows loading,
+ * never the previous path's figures under the new one's label.
  */
 export function useResource<T>(path: string | null, reload = 0): [Resource<T>, () => void] {
-  const [resource, setResource] = useState<Resource<T>>({ state: "loading" });
+  const [entry, setEntry] = useState<{ path: string | null; resource: Resource<T> }>({ path, resource: LOADING });
   const [local, setLocal] = useState(0);
   useEffect(() => {
     if (!path) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    setResource((old) => old.state === "ready" ? old : { state: "loading" });
+    setEntry((old) => old.path === path && old.resource.state === "ready" ? old : { path, resource: LOADING });
     const run = (attempt: number) => {
       api<T>(path, { signal: controller.signal }).then((value) => {
-        if (!controller.signal.aborted) setResource({ state: "ready", value });
+        if (!controller.signal.aborted) setEntry({ path, resource: { state: "ready", value } });
       }, (error: unknown) => {
         if (controller.signal.aborted) return;
         if (error instanceof ApiError && error.code === "inspection_busy" && attempt < 5) { timer = setTimeout(() => run(attempt + 1), 300 * (attempt + 1)); return; }
-        setResource({ state: "error", code: error instanceof ApiError ? error.code : "unavailable" });
+        setEntry({ path, resource: { state: "error", code: error instanceof ApiError ? error.code : "unavailable" } });
       });
     };
     run(0);
     return () => { controller.abort(); clearTimeout(timer); };
   }, [path, reload, local]);
-  return [resource, useCallback(() => setLocal((value) => value + 1), [])];
+  return [entry.path === path ? entry.resource : LOADING, useCallback(() => setLocal((value) => value + 1), [])];
 }
 
 export function formatWhen(ms: number | null | undefined, now = Date.now()): string {

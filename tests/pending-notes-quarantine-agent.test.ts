@@ -34,7 +34,7 @@ async function boot(overrides: Record<string, unknown> = owner): Promise<Agent> 
   return agent;
 }
 
-type Internals = { pendingNotesQueue: { queueNote(k: string, n: string): boolean }; pendingNotesNoticeTimer?: ReturnType<typeof setTimeout>; tellPendingNotesQuarantined(): void };
+type Internals = { pendingNotesQueue: { queueNote(k: string, n: string): boolean }; pendingNotesNotice: { timer?: ReturnType<typeof setTimeout>; tell(): void } };
 
 describe("a pending notes file that will not read", () => {
   it("is moved aside, the owner is told where it is once, and the marker goes only after the notice was sent", async () => {
@@ -73,12 +73,12 @@ describe("a pending notes file that will not read", () => {
     writeFileSync(marker(), JSON.stringify({ asides: [aside] }));
     const agent = await boot();
     const internals = agent as unknown as Internals;
-    await waitFor(() => expect(internals.pendingNotesNoticeTimer).toBeDefined());
+    await waitFor(() => expect(internals.pendingNotesNotice.timer).toBeDefined());
     expect(existsSync(marker())).toBe(true);
     // The retry timer fires.
-    clearTimeout(internals.pendingNotesNoticeTimer);
-    internals.pendingNotesNoticeTimer = undefined;
-    internals.tellPendingNotesQuarantined();
+    clearTimeout(internals.pendingNotesNotice.timer);
+    internals.pendingNotesNotice.timer = undefined;
+    internals.pendingNotesNotice.tell();
     await waitFor(() => expect(ownerNotice).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(existsSync(marker())).toBe(false));
     await agent.stop();
@@ -98,7 +98,7 @@ describe("a pending notes file that will not read", () => {
     writeFileSync(marker(), "{garbled");
     const agent = await boot({});
     await waitFor(() => expect(ownerNotice).toHaveBeenCalledTimes(1));
-    await expectNoChangeFor(() => expect((agent as unknown as Internals).pendingNotesNoticeTimer).toBeUndefined(), 50);
+    await expectNoChangeFor(() => expect((agent as unknown as Internals).pendingNotesNotice.timer).toBeUndefined(), 50);
     expect(existsSync(marker())).toBe(true);
     await agent.stop();
   });

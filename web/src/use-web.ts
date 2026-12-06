@@ -101,43 +101,58 @@ export function useWeb() {
       // Home events may have been missed too: the page re-reads /home.
       setHome((old) => ({ ...old, revision: old.revision + 1 }));
     };
+    // Content or a tool boundary means the turn moved on: a retry or a tool's progress no longer describes it.
+    const turnMovedOn = (sessionId: string) =>
+      setTurns((old) => old[sessionId] && isTransient(old[sessionId].status) ? without(old, sessionId) : old);
+    // One case per event type; `never` below makes a new type a compile error until it is handled here.
     const update = (event: WebEvent) => {
-      if (event.type === "block") setBlocks((old) => [...old.filter((b) => b.id !== event.id), event]);
-      // Content or a tool boundary means the turn moved on: a retry or a tool's progress no longer describes it.
-      if (event.type === "block" || event.type === "tool") {
-        setTurns((old) => old[event.sessionId] && isTransient(old[event.sessionId].status) ? without(old, event.sessionId) : old);
+      switch (event.type) {
+        case "block":
+          setBlocks((old) => [...old.filter((b) => b.id !== event.id), event]);
+          turnMovedOn(event.sessionId);
+          break;
+        case "tool":
+          turnMovedOn(event.sessionId);
+          // Tool calls show inline in the chat (the running one in its group's
+          // summary), not as a separate line above the composer.
+          for (const listener of toolListeners.current) listener(event.sessionId);
+          break;
+        case "turn": {
+          const { sessionId, status } = event;
+          setTurns((old) => status ? { ...old, [sessionId]: { status, at: Date.now() } } : old[sessionId] ? without(old, sessionId) : old);
+          break;
+        }
+        case "rate-limit": setRateLimit(event.limit); break;
+        case "suggestion": {
+          const { sessionId, text } = event;
+          setSuggestions((old) => text ? { ...old, [sessionId]: text } : old[sessionId] ? without(old, sessionId) : old);
+          break;
+        }
+        case "request":
+          setRequests((old) => trimRequests([...old.filter((r) => r.requestId !== event.request.requestId), event.request]));
+          if (!["queued", "running"].includes(event.request.state)) refresh();
+          break;
+        case "invalidate": refresh(); break;
+        case "cron": setCronRevision((value) => value + 1); break;
+        case "subsessions": setSubsessionRevision((value) => value + 1); break;
+        case "home": setHome((old) => ({ ...old, revision: old.revision + 1 })); break;
+        case "home-status": { const status = localizeHomeStatus(event.status, Date.now()); setHome((old) => ({ ...old, status: newerStatus(old.status, status) })); break; }
+        case "home-look": { const { requestId } = event; setHome((old) => ({ ...old, look: { requestId, seq: (old.look?.seq ?? 0) + 1 } })); break; }
+        case "compact": setCompact(event.request); break;
+        case "credential-request": setCredentialRequest(event.request); break;
+        case "permission-requests": setPermissionRequests(event.requests); break;
+        case "tasks": setTasks((old) => replaceSessionTasks(old, event.sessionId, event.tasks)); break;
+        case "reaction": {
+          const { requestId, reaction } = event;
+          setReactions((old) => reaction ? { ...old, [requestId]: reaction } : old[requestId] ? without(old, requestId) : old);
+          break;
+        }
+        case "typing": setActivity((old) => ({ ...old, [event.sessionId]: event.active ? TYPING_ACTIVITY : "" })); break;
+        default: {
+          const unhandled: never = event;
+          void unhandled;
+        }
       }
-      if (event.type === "turn") {
-        const { sessionId, status } = event;
-        setTurns((old) => status ? { ...old, [sessionId]: { status, at: Date.now() } } : old[sessionId] ? without(old, sessionId) : old);
-      }
-      if (event.type === "rate-limit") setRateLimit(event.limit);
-      if (event.type === "suggestion") {
-        const { sessionId, text } = event;
-        setSuggestions((old) => text ? { ...old, [sessionId]: text } : old[sessionId] ? without(old, sessionId) : old);
-      }
-      if (event.type === "request") {
-        setRequests((old) => trimRequests([...old.filter((r) => r.requestId !== event.request.requestId), event.request]));
-        if (!["queued", "running"].includes(event.request.state)) refresh();
-      }
-      if (event.type === "invalidate") refresh();
-      if (event.type === "cron") setCronRevision((value) => value + 1);
-      if (event.type === "subsessions") setSubsessionRevision((value) => value + 1);
-      if (event.type === "home") setHome((old) => ({ ...old, revision: old.revision + 1 }));
-      if (event.type === "home-status") { const status = localizeHomeStatus(event.status, Date.now()); setHome((old) => ({ ...old, status: newerStatus(old.status, status) })); }
-      if (event.type === "home-look") { const { requestId } = event; setHome((old) => ({ ...old, look: { requestId, seq: (old.look?.seq ?? 0) + 1 } })); }
-      // Tool calls show inline in the chat (the running one in its group's
-      // summary), not as a separate line above the composer.
-      if (event.type === "tool") for (const listener of toolListeners.current) listener(event.sessionId);
-      if (event.type === "compact") setCompact(event.request);
-      if (event.type === "credential-request") setCredentialRequest(event.request);
-      if (event.type === "permission-requests") setPermissionRequests(event.requests);
-      if (event.type === "tasks") setTasks((old) => replaceSessionTasks(old, event.sessionId, event.tasks));
-      if (event.type === "reaction") {
-        const { requestId, reaction } = event;
-        setReactions((old) => reaction ? { ...old, [requestId]: reaction } : old[requestId] ? without(old, requestId) : old);
-      }
-      if (event.type === "typing") setActivity((old) => ({ ...old, [event.sessionId]: event.active ? TYPING_ACTIVITY : "" }));
     };
     let delay = 1_000;
     /** The current connection attempt: dropped on its own when the page comes back (see below). */

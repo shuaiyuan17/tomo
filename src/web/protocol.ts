@@ -136,7 +136,20 @@ export interface WebSubsession {
   revision: number;
   /** The owner may write to it (not cancelled or failed). */
   writable: boolean;
+  /**
+   * How much of the model's context window its conversation filled when its
+   * last turn ended, in tokens. `max`: the window, when known. Absent when
+   * no reading is known (no turn yet, a cloud task, right after a compaction)
+   * or the task will not run again.
+   */
+  context?: { used: number; max?: number };
 }
+/**
+ * One compaction of a task's conversation. `by`: "main", its owning session
+ * asked; "limit", over the configured size; "auto", the SDK's own (context
+ * near the model's window). `before` / `after`: the context in tokens, when known.
+ */
+export interface WebSubsessionCompaction { at: number; by: "main" | "limit" | "auto"; before?: number; after?: number }
 /** One line of the owner ↔ task conversation (what the owner wrote, and what the task said back through its tools). */
 export interface WebSubsessionEntry {
   seq: number;
@@ -180,6 +193,8 @@ export interface WebSubsessionDetail extends WebSubsession {
   earlierReports?: Array<{ seq: number; text: string; truncated?: true }>;
   report?: string;
   reportTruncated?: boolean;
+  /** The times its conversation was compacted (failed tries left out), oldest first. Absent when none. */
+  compactions?: WebSubsessionCompaction[];
 }
 /**
  * `available: false`: sub-sessions are off, or their table cannot be read right now.
@@ -202,7 +217,14 @@ export interface WebSubsessionDoneResult { task: WebSubsession }
 export const SUBSESSION_ID = /^s[1-9]\d{0,8}$/;
 
 export interface WebTask {
+  /**
+   * The browser session it runs in. For a task of one of the owner's
+   * sub-sessions (`subsessionId` set) this is an id of its own, in no catalog:
+   * the task routes take it like any other.
+   */
   sessionId: string;
+  /** Set when it is the work of one of the owner's sub-sessions (`s12`): shown in that task's view, not as a conversation's. */
+  subsessionId?: string;
   taskId: string;
   taskType: string;
   subagentType?: string;

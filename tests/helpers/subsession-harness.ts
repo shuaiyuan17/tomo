@@ -51,7 +51,7 @@ export interface SubsessionHarness {
   /** stopTurn's answer: true once it stopped the turn in flight (default: no turn to stop). */
   onStopTurn?: (key: string) => boolean;
   closed: string[];
-  context: Map<string, { used: number; estimated: boolean }>;
+  context: Map<string, { used: number; estimated: boolean; max?: number }>;
   /** Enabled cron jobs per task key. */
   cron: Map<string, number>;
   /** The cron store is unreadable (its count is unknown). */

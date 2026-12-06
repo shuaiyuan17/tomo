@@ -181,14 +181,16 @@ export interface SubsessionUpdate {
 }
 
 /**
- * One `/compact` of the task's conversation. `by`: "main", the owning
- * session's task_compact; "limit", over `subsessions.maxContextTokens`.
+ * One compaction of the task's conversation. `by`: "main", the owning
+ * session's task_compact; "limit", over `subsessions.maxContextTokens`;
+ * "auto", the SDK's own (context near the model's window, in the middle of
+ * a turn), with the sizes its `compact_boundary` gave.
  * `before` / `after`: context readings in tokens, when known (`after` is
  * unset when no fresh reading came back from the compact itself).
  */
 export interface SubsessionCompaction {
   at: number;
-  by: "main" | "limit";
+  by: "main" | "limit" | "auto";
   ok: boolean;
   before?: number;
   after?: number;
@@ -324,9 +326,11 @@ export interface SubsessionRecord {
   lastTurnAt?: number;
   /** That turn's context reading, in tokens; unset when it was an estimate or not known. */
   lastContextTokens?: number;
+  /** The model's context window in tokens, as the SDK last reported it with a reading (display only). */
+  lastContextMax?: number;
   /** The `lastTurnAt` the owning session was told it is idle for: one reminder per idle stretch. */
   idleNotifiedFor?: number;
-  /** Its `/compact` runs, oldest first (at most COMPACTIONS_KEEP). */
+  /** Its compactions (`/compact` runs and the SDK's own), oldest first (at most COMPACTIONS_KEEP). */
   compactions?: SubsessionCompaction[];
   /**
    * Prompts owed to the task (a cron check-back, a relay, a message), in the

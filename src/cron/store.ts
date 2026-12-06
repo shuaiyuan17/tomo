@@ -96,8 +96,11 @@ export class CronStore {
       // snapshot would be in neither the exported file nor, once that file is
       // imported back, the table.
       assertLegacyImported(db, this.legacyPath);
-      const before = new Map(db.all<{ id: string; job: string }>("SELECT id, job FROM cron_jobs").map((r) => [r.id, r.job]));
-      const jobs = readJobs(db);
+      // One read: the rows as stored (to tell what changed) and, from the same
+      // rows in seq order, the jobs `fn` works on.
+      const rows = db.all<{ id: string; job: string }>("SELECT id, job FROM cron_jobs ORDER BY seq");
+      const before = new Map(rows.map((r) => [r.id, r.job]));
+      const jobs = rows.map((r) => JSON.parse(r.job) as CronJob);
       const result = fn(jobs);
       const kept = new Set(jobs.map((j) => j.id));
       for (const id of before.keys()) if (!kept.has(id)) db.run("DELETE FROM cron_jobs WHERE id = ?", id);
@@ -277,13 +280,22 @@ export class CronStore {
    * system time fix, a VM resumed from a snapshot) between dispatch and
    * completion; ids are immune.
    *
+   * `dueBy` (the scheduler always passes it) makes this the claim of a due
+   * run: the job must still be enabled with `nextRunAt` at or before it, read
+   * in the same write transaction that writes the token. The due-scan is an
+   * earlier, separate read, and a `tomo cron` CLI, the web Study or a tool call
+   * can disable the job or move its next run in between; firing it then would
+   * run a job the owner just stopped.
+   *
    * Returns the new run id, or undefined when the job vanished (removed by a
-   * concurrent CLI call between the due-scan and dispatch).
+   * concurrent CLI call between the due-scan and dispatch) or, with `dueBy`,
+   * is no longer due. Nothing is written then.
    */
-  markStarted(id: string): string | undefined {
+  markStarted(id: string, dueBy?: number): string | undefined {
     return this.mutate((jobs) => {
       const job = jobs.find((j) => j.id === id);
       if (!job) return undefined;
+      if (dueBy !== undefined && !(job.enabled && job.nextRunAt !== null && job.nextRunAt <= dueBy)) return undefined;
       const runId = randomUUID().slice(0, 8);
       job.lastStartedAt = Date.now();
       job.lastRunId = runId;

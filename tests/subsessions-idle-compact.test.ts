@@ -110,6 +110,20 @@ describe("idle reminder (subsessions.idleCompact)", () => {
     expect(idleNotes(h)[0]).toContain("about 260k tokens");
   });
 
+  it("still tells it when the SDK compacted on its own during that turn, even in the turn's last millisecond", async () => {
+    const h = harness((turn, hh) => {
+      // In the middle of the turn, at the very time the turn then ends.
+      hh.service.noteAutoCompaction(turn.key, { before: 368_000, after: 40_000 });
+      return bigTurn(312_000)(turn, hh);
+    });
+    const t = await finishedTask(h);
+    expect(h.store.get(t.id)).toMatchObject({ lastTurnAt: T0, lastContextTokens: 312_000, compactions: [{ at: T0, by: "auto", ok: true }] });
+    expect(h.service.nextIdleCheckAt).toBe(T0 + 55 * MIN);
+    h.clock = T0 + 55 * MIN;
+    h.service.checkIdleTasks();
+    expect(idleNotes(h)).toHaveLength(1);
+  });
+
   it("says nothing for a small context, or one only estimated", async () => {
     for (const [tokens, estimated] of [[149_999, false], [400_000, true]] as const) {
       const h = harness(bigTurn(tokens, estimated));

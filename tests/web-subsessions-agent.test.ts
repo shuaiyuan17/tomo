@@ -42,6 +42,11 @@ describe("the web's access to sub-sessions", () => {
     await waitFor(() => expect(web.list().tasks.find((t) => t.id === "s1")?.working).toBe(true));
     expect(web.list()).toMatchObject({ available: true, tasks: [{ id: "s1", title: "Mine", status: "active" }] });
     expect(web.get("s2")).toBeUndefined();
+    // Whose work the browser may be shown: the tasks of the conversation that is both the one it shows and the one listed here.
+    expect(web.owns!("s1", "dm:alex")).toBe(true);
+    expect(web.owns!("s2", "dm:alex")).toBe(false);
+    expect(web.owns!("s2", "telegram:-100")).toBe(false);
+    expect(web.owns!("s1", "telegram:12345")).toBe(false);
     expect(web.get("s1")).toMatchObject({ id: "s1", brief: "Do mine.", conversation: [] });
     // A search is of the owner's tasks only too (by the brief here), and is not the plain list.
     expect(web.list("do MINE").tasks.map((t) => t.id)).toEqual(["s1"]);
@@ -78,6 +83,23 @@ describe("the web's access to sub-sessions", () => {
     background.mockReturnValue(false);
     expect(web.list().tasks[0]).not.toHaveProperty("background");
     await agent.stop();
+  });
+
+  it("puts the SDK's own compaction of a task's conversation on its record, and never a /compact's or another session's", async () => {
+    const agent = await boot();
+    agent.subsessions!.spawn("dm:alex", { title: "Mine", brief: "b" });
+    const { watchBus } = await import("../src/watch/bus.js");
+    watchBus.publish({ type: "compact", sessionKey: "task:s1", preTokens: 368_000, postTokens: 42_000, trigger: "auto" });
+    // A `/compact` turn records its own result; the owner's session is no task.
+    watchBus.publish({ type: "compact", sessionKey: "task:s1", preTokens: 100_000, postTokens: 20_000, trigger: "manual" });
+    watchBus.publish({ type: "compact", sessionKey: "task:s1", preTokens: 100_000, postTokens: 20_000 });
+    watchBus.publish({ type: "compact", sessionKey: "dm:alex", preTokens: 900_000, postTokens: 90_000, trigger: "auto" });
+    expect(agent.webSubsessions()!.get("s1")!.compactions).toMatchObject([{ by: "auto", before: 368_000, after: 42_000 }]);
+    expect(agent.webSubsessions()!.get("s1")!.compactions).toHaveLength(1);
+    await agent.stop();
+    // Stopped: nothing listens any more.
+    watchBus.publish({ type: "compact", sessionKey: "task:s1", preTokens: 368_000, postTokens: 42_000, trigger: "auto" });
+    expect(agent.subsessions!.get("s1")!.compactions).toHaveLength(1);
   });
 
   it("names the model each task runs on, resolved: its own, else the configured default", async () => {

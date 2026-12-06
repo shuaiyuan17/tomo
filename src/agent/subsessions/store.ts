@@ -832,6 +832,7 @@ function parseRecord(raw: unknown, index: number): SubsessionRecord {
     postCompactReminder: r.postCompactReminder === true,
     ...(isTimestamp(r.lastTurnAt) ? { lastTurnAt: r.lastTurnAt } : { lastTurnAt: undefined }),
     ...(typeof r.lastContextTokens === "number" && Number.isFinite(r.lastContextTokens) && r.lastContextTokens >= 0 ? { lastContextTokens: r.lastContextTokens } : { lastContextTokens: undefined }),
+    ...(typeof r.lastContextMax === "number" && Number.isFinite(r.lastContextMax) && r.lastContextMax > 0 ? { lastContextMax: r.lastContextMax } : { lastContextMax: undefined }),
     ...(isTimestamp(r.idleNotifiedFor) ? { idleNotifiedFor: r.idleNotifiedFor } : { idleNotifiedFor: undefined }),
     ...(Array.isArray(r.compactions) ? { compactions: parseCompactions(r.compactions) } : { compactions: undefined }),
     pendingInput,
@@ -882,7 +883,7 @@ function parseCompactions(value: unknown[]): SubsessionCompaction[] {
   for (const e of value) {
     if (!e || typeof e !== "object") continue;
     const c = e as Record<string, unknown>;
-    if (!isTimestamp(c.at) || (c.by !== "main" && c.by !== "limit")) continue;
+    if (!isTimestamp(c.at) || (c.by !== "main" && c.by !== "limit" && c.by !== "auto")) continue;
     const before = tokens(c.before), after = tokens(c.after);
     out.push({ at: c.at, by: c.by, ok: c.ok === true, ...(before !== undefined ? { before } : {}), ...(after !== undefined ? { after } : {}),
       ...(typeof c.reason === "string" && c.reason ? { reason: c.reason } : {}) });

@@ -76,7 +76,7 @@ describe("task_spawn card", () => {
 
 describe("task_message card", () => {
   it("done: the note quoted, with the owner's message flag", () => {
-    const shown = card(row(call(note, { outcome: { delivery: "delivered" } })));
+    const shown = card(row(call(note, { outcome: { delivery: "passed" } })));
     expect(shown).toContain("Passed a note to");
     expect(shown).toContain("The owner picked A.");
     expect(shown).toContain("With your own message attached");

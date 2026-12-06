@@ -343,6 +343,12 @@ function publishTasks(): void {
   watchBus.publish({ type: "tasks", sessionKey: "telegram:-100111", tasks: [
     { taskId: "b1", taskType: "local_agent", subagentType: "general-purpose", description: "Compare campsite availability", ambient: false, background: true, startedAt: BASE - 300_000 },
   ] });
+  // What the sub-session s1 has going by itself: shown in its opened view, not in the rail's list.
+  watchBus.publish({ type: "tasks", sessionKey: "task:s1", tasks: [
+    { taskId: "c1", taskType: "local_agent", subagentType: "Explore", description: "Collect the merged PRs since 1.8", ambient: false, background: true, startedAt: BASE - 140_000, summary: "Reading the merge log", toolUses: 9, lastTool: "Bash" },
+    { taskId: "c2", taskType: "local_bash", description: "gh pr list --state merged --limit 200", parentTaskId: "c1", ambient: false, background: true, startedAt: BASE - 25_000 },
+    { taskId: "c3", taskType: "local_bash", description: "npm run build", ambient: false, background: true, startedAt: BASE - 50_000 },
+  ] });
 }
 
 /**
@@ -441,6 +447,10 @@ async function boot(options: { conversation: boolean }): Promise<void> {
     // dispatch never opens (no agent.start()): the task stays queued and runs no turn into the shots.
     theAgent.subsessions?.recoverAtStartup();
     theAgent.subsessions?.spawn("dm:owner", { title: "Draft the release notes", brief: "Draft the 1.9 release notes from the merged PRs.", quote: ["start the 1.9 notes"] });
+    // Its context window as an opened task's header shows it: a reading, and one compaction the SDK made on its own.
+    (theAgent.subsessions as unknown as { store: { update: (id: string, fn: (r: { lastContextTokens?: number; lastContextMax?: number }) => void) => unknown } } | undefined)
+      ?.store.update("s1", (r) => { r.lastContextTokens = 222_000; r.lastContextMax = 1_000_000; });
+    theAgent.subsessions?.noteAutoCompaction("task:s1", { before: 368_000, after: 42_000 });
     // s2: the task the activity cards' turn started (ACTIVITY).
     theAgent.subsessions?.spawn("dm:owner", { title: "Web UI: activity cards for internal tool calls", brief: "Design the activity cards.", model: "fable" });
   }

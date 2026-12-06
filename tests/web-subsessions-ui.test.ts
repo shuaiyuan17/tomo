@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { activeSubsessions, canRetrySend, folded, hasProgress, leadsWithChat, progressSummary, planStepLook, showableTime, updateText, pendingFor, updatePending, isOpenSubsession, subsessionChatRows, subsessionState, subsessionStateLabel, isWorkingState, subsessionsRefreshMs, SUBSESSIONS_BACKGROUND_REFRESH_MS, msToNextLocalDay, startOfLocalDay, todaysSubsessions, watchLocalDay, withListBackground } from "../web/src/subsessions.js";
+import { activeSubsessions, canRetrySend, folded, hasProgress, leadsWithChat, progressSummary, planStepLook, showableTime, updateText, pendingFor, updatePending, isOpenSubsession, subsessionChatRows, subsessionState, subsessionStateLabel, isWorkingState, subsessionsRefreshMs, SUBSESSIONS_BACKGROUND_REFRESH_MS, msToNextLocalDay, startOfLocalDay, todaysSubsessions, watchLocalDay, withListBackground, tokenCount, contextReading, lastCompaction, shownContext } from "../web/src/subsessions.js";
 import type { WebSubsession, WebSubsessionDetail } from "../src/web/protocol.js";
 
 const task = (extra: Partial<WebSubsession> = {}): WebSubsession => ({ id: "s1", title: "T", status: "active", working: false,
@@ -297,5 +297,37 @@ describe("sub-sessions in the Tasks rail", () => {
     it("has nothing to offer when there is nothing earlier", () => {
       expect(todaysSubsessions([], now)).toEqual({ shown: [], earlier: [] });
     });
+  });
+});
+
+describe("a task's context window in its header", () => {
+  it("writes token counts as k and M", () => {
+    expect([0, 950, 1_499, 42_000, 222_400, 368_000, 999_499, 999_500, 1_000_000, 1_240_000].map(tokenCount))
+      .toEqual(["0", "950", "1k", "42k", "222k", "368k", "999k", "1M", "1M", "1.2M"]);
+  });
+
+  it("reads as used / window, or the used count alone when the window is not known", () => {
+    expect(contextReading({ used: 222_000, max: 1_000_000 })).toEqual({ text: "222k / 1M", used: 222_000, max: 1_000_000 });
+    expect(contextReading({ used: 150_000, max: 200_000 })!.text).toBe("150k / 200k");
+    expect(contextReading({ used: 222_000 })).toEqual({ text: "222k", used: 222_000 });
+    expect(contextReading({ used: 222_000, max: 0 })).toEqual({ text: "222k", used: 222_000 });
+    expect(contextReading(undefined)).toBeUndefined();
+  });
+
+  it("says the newest compaction's before → after, and never counts them (the record keeps only the last few)", () => {
+    expect(lastCompaction(undefined)).toBeUndefined();
+    expect(lastCompaction([])).toBeUndefined();
+    expect(lastCompaction([{ at: 5, by: "auto", before: 222_000, after: 42_000 }])).toEqual({ at: 5, sizes: "222k → 42k" });
+    expect(lastCompaction([{ at: 5, by: "auto", before: 368_000, after: 40_000 }, { at: 9, by: "main", before: 222_000 }])).toEqual({ at: 9, sizes: "222k" });
+    expect(lastCompaction([{ at: 5, by: "limit" }])).toEqual({ at: 5 });
+  });
+
+  it("takes the reading from the detail once it is read: a task that left the list while open keeps no old one in view", () => {
+    const kept = task({ context: { used: 368_000, max: 1_000_000 } });
+    // Not read yet: the list's.
+    expect(shownContext(undefined, kept)).toEqual({ used: 368_000, max: 1_000_000 });
+    // Read after a compaction: the new reading, or none until its next turn; never the summary's old one.
+    expect(shownContext(detail({ context: { used: 42_000, max: 1_000_000 } }), kept)).toEqual({ used: 42_000, max: 1_000_000 });
+    expect(shownContext(detail(), kept)).toBeUndefined();
   });
 });

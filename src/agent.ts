@@ -97,7 +97,8 @@ import { consumeRestartReasonFile } from "./restart-reason.js";
 import { watchBus } from "./watch/bus.js";
 import type { WatchSessionInfo } from "./watch/protocol.js";
 import { join } from "node:path";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { PendingNotesNotice } from "./agent/pending-notes-notice.js";
 import { withConfigLockSync } from "./config-file.js";
 import { writeJsonAtomicSync } from "./fs-utils.js";
 import { CONTINUITY_DELIVERY_NOTE } from "./continuity-defaults.js";
@@ -153,9 +154,6 @@ const REWIND_SHUTDOWN_TIMEOUT_MS = 3_000;
  * than a "first N keys" counter because it needs no hook on the message path.
  */
 const MIGRATION_STATUS_RELOG_MS = 5 * 60_000;
-/** How soon an owner notice about a moved-aside pending notes file that could not be sent is tried again. */
-const PENDING_NOTES_NOTICE_RETRY_MS = 60_000;
-const PENDING_NOTES_NOTICE_MAX_TRIES = 30;
 
 export { MESSAGE_WAKE_RETRY_BASE_MS, MESSAGE_WAKE_RETRY_CAP_MS } from "./agent/subsessions/wakes.js";
 
@@ -259,6 +257,7 @@ export class Agent {
   /** The harness compacting a full session itself (lcm.forceCompactAtPct / "Prompt is too long"). */
   private forceCompactor!: ForceCompactor;
   private detachRunningAgents: (() => void) | undefined;
+  private detachTaskCompactions: (() => void) | undefined;
   /** Throttle for reportInboxFault's owner DM. */
   private lastInboxFaultNoticeAt = 0;
   private delivery: DeliveryPipeline;
@@ -272,10 +271,7 @@ export class Agent {
    */
   private stopping = false;
   /** Owner notices about a moved-aside pending notes file: sent once the channels are up. */
-  private pendingNotesNoticeReady = false;
-  private pendingNotesNoticeSending = false;
-  private pendingNotesNoticeTimer: ReturnType<typeof setTimeout> | undefined;
-  private pendingNotesNoticeTries = 0;
+  private readonly pendingNotesNotice: PendingNotesNotice;
   /** End time of each session's last successful turn this process saw — the
    *  start of the range an owner notice suggests compacting. */
   private readonly lastGoodTurnAt = new Map<string, number>();
@@ -330,7 +326,15 @@ export class Agent {
       getChannel: (name) => this.getChannel(name),
     });
     this.pendingNotesQueue = new PendingNotesQueue(this.sessions);
-    this.sessions.onPendingNotesQuarantined = () => this.tellPendingNotesQuarantined();
+    this.pendingNotesNotice = new PendingNotesNotice({
+      quarantined: () => this.sessions.quarantinedPendingNotes(),
+      clear: (asides) => this.sessions.clearQuarantinedPendingNotes(asides),
+      notifyOwner: (text) => this.notifyOwner(text),
+      hasOwner: () => !!this.router.ownerSessionKey(),
+      stopping: () => this.stopping,
+      sessionsDir: () => config.sessionsDir,
+    });
+    this.sessions.onPendingNotesQuarantined = () => this.pendingNotesNotice.tell();
     if (config.inbox) {
       try {
         this.inbox = new DurableInbox({ dbPath: config.dbPath, legacyPath: join(config.tomoHome, "data", LEGACY_INBOX_FILENAME) });
@@ -627,6 +631,14 @@ export class Agent {
     }
 
     this.subsessions = config.subsessions.enabled ? this.createSubsessionService() : undefined;
+    // The SDK's own compactions of a task's conversation go on its record (a `/compact` turn records its own result).
+    if (this.subsessions) {
+      const service = this.subsessions;
+      this.detachTaskCompactions = watchBus.subscribe((event) => {
+        if (event.type !== "compact" || event.trigger !== "auto" || !event.sessionKey || !isTaskSessionKey(event.sessionKey)) return;
+        service.noteAutoCompaction(event.sessionKey, { before: event.preTokens, after: event.postTokens });
+      });
+    }
   }
 
   /**
@@ -685,7 +697,7 @@ export class Agent {
       },
       contextUsage: (key) => {
         const last = this.liveSessionManager.lastResult(key);
-        return last ? { used: last.contextUsed, estimated: last.contextEstimated === true } : undefined;
+        return last ? { used: last.contextUsed, estimated: last.contextEstimated === true, ...(last.contextMax > 0 ? { max: last.contextMax } : {}) } : undefined;
       },
       cronJobCount: (key) => cron.count(key),
       removeCronJobs: (key) => cron.removeAll(key),
@@ -2080,6 +2092,14 @@ export class Agent {
       return { background: service.backgroundRunning(record), model: resolveModelName(chosen) ?? chosen };
     };
     return {
+      owns: (id, ownerKey) => {
+        const scope = this.router.ownerSessionKey();
+        if (!scope || !service.available()) return undefined;
+        // Only the scope `list` and `get` serve: a browser showing another of the owner's keys
+        // (a legacy one) is shown the work of no task, rather than of tasks that key never started.
+        if (ownerKey !== scope) return false;
+        try { return service.get(id)?.parentKey === scope; } catch { return undefined; }
+      },
       list: (query) => {
         const scope = this.router.ownerSessionKey();
         if (!scope || !service.available()) return { available: false, tasks: [] };
@@ -3398,54 +3418,6 @@ export class Agent {
   }
 
   /**
-   * Tell the owner which pending notes files were moved aside (their notes
-   * were not delivered; the file is kept for the owner session to read and
-   * resend what matters). The store's marker names them until the notice is
-   * sent, so a restart in between sends it then; a send that fails is tried
-   * again for a while, unless there is no owner to tell.
-   */
-  private tellPendingNotesQuarantined(): void {
-    if (!this.pendingNotesNoticeReady || this.stopping || this.pendingNotesNoticeSending || this.pendingNotesNoticeTimer) return;
-    const marked = this.sessions.quarantinedPendingNotes();
-    if (!marked) return;
-    // A name whose move never happened (a crash between marker and move) is
-    // dropped, not announced: the file it names does not exist.
-    const asides = marked.filter((a) => existsSync(a));
-    if (asides.length < marked.length) {
-      this.sessions.clearQuarantinedPendingNotes(marked.filter((a) => !asides.includes(a)));
-      if (asides.length === 0) return;
-    }
-    // A marker that will not read names no file.
-    const files = asides.length > 0 ? asides : [join(config.sessionsDir, "_pending_notes.json.corrupt-*")];
-    const text = ownerT("notices")("pendingNotesQuarantined", { files: files.join(", "), count: files.length });
-    this.pendingNotesNoticeSending = true;
-    const failed = (err?: unknown): void => {
-      log.warn({ err, files }, "Could not tell the owner the pending notes file was moved aside");
-      // No owner, or none reachable after a while: the marker keeps it for the next start.
-      if (this.stopping || !this.router.ownerSessionKey() || ++this.pendingNotesNoticeTries >= PENDING_NOTES_NOTICE_MAX_TRIES) return;
-      this.pendingNotesNoticeTimer = setTimeout(() => {
-        this.pendingNotesNoticeTimer = undefined;
-        this.tellPendingNotesQuarantined();
-      }, PENDING_NOTES_NOTICE_RETRY_MS);
-      this.pendingNotesNoticeTimer.unref();
-    };
-    void this.notifyOwner(text)
-      .then((sent) => {
-        if (!sent) return failed();
-        this.pendingNotesNoticeTries = 0;
-        this.sessions.clearQuarantinedPendingNotes(asides);
-      })
-      .catch((err) => failed(err))
-      .finally(() => {
-        this.pendingNotesNoticeSending = false;
-        // Another file moved aside while this one was being sent.
-        if (!this.pendingNotesNoticeTimer && (this.sessions.quarantinedPendingNotes() ?? []).some((a) => !asides.includes(a))) {
-          this.tellPendingNotesQuarantined();
-        }
-      });
-  }
-
-  /**
    * Tell the owner, once per start, that Tomo's database failed its check:
    * nothing was changed, notes are held in memory until it is repaired, and
    * `tomo db repair` (with Tomo stopped) copies it aside. Every start that
@@ -3497,8 +3469,7 @@ export class Agent {
     }
     await Promise.all(this.channels.map((ch) => ch.start()));
     // A file moved aside before now (this start, or a run that went away before telling the owner).
-    this.pendingNotesNoticeReady = true;
-    this.tellPendingNotesQuarantined();
+    this.pendingNotesNotice.start();
     this.tellDatabaseDamaged();
     try {
       this.inboxReplay.replayInbox(recovered);
@@ -3671,6 +3642,8 @@ export class Agent {
     await this.forceCompactor.stop();
     this.detachRunningAgents?.();
     this.detachRunningAgents = undefined;
+    this.detachTaskCompactions?.();
+    this.detachTaskCompactions = undefined;
     this.credentialBroker?.shutdown();
     this.permissionBroker.shutdown();
     if (this.mcpTokenRefreshTimer) {
@@ -3687,10 +3660,7 @@ export class Agent {
       clearTimeout(this.migrationStatusTimer);
       this.migrationStatusTimer = undefined;
     }
-    if (this.pendingNotesNoticeTimer) {
-      clearTimeout(this.pendingNotesNoticeTimer);
-      this.pendingNotesNoticeTimer = undefined;
-    }
+    this.pendingNotesNotice.stop();
     this.commands.stop();
 
     for (const ch of this.channels) {

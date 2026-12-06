@@ -9,7 +9,7 @@ import { markDefiniteFailure } from "./types.js";
 import { watchBus, type WatchBus } from "../watch/bus.js";
 import type { WatchEvent, WatchTask } from "../watch/protocol.js";
 import type { SdkSignal } from "../agent/sdk-signals.js";
-import { isGroupSessionKey, isTaskSessionKey, legacySessionKeysForBinding } from "../sessions/keys.js";
+import { isGroupSessionKey, isTaskSessionKey, legacySessionKeysForBinding, taskIdFromSessionKey } from "../sessions/keys.js";
 import { webSessionId } from "../web/owner.js";
 import { WebEvents } from "../web/events.js";
 import { MAX_SNAPSHOT_TASK_BYTES, TaskBoard } from "../web/tasks.js";
@@ -33,6 +33,8 @@ import { MAX_BUFFER_BYTES, messageInputSchema, WEB_CHAT_ID, WEB_REACTIONS, WEB_R
 export const TOOL_PROGRESS_EVERY_MS = 10_000;
 /** A shell task's full command is served up to this many characters. */
 const COMMAND_LIMIT = 16_000;
+/** Kept answers of "did the owner conversation start this sub-session": past this many, those of keys the board no longer has are dropped. */
+const SUBSESSION_OWNED_TIDY = 512;
 /** Task types whose output tail the SDK serves (`get_task_output`). */
 const OUTPUT_TASK_TYPES = new Set(["local_bash", "monitor"]);
 /** A subagent whose transcript names no model yet is looked up again after these delays, then given up. */
@@ -82,6 +84,14 @@ export interface WebSubsessionAccess {
   done(id: string, report: number):
     | { ok: true; task: WebSubsession }
     | { ok: false; reason: "unknown" | "nothing" | "newer" | "unreadable" };
+  /**
+   * Is `id` a sub-session that the conversation `ownerKey` started (archived
+   * or not), `ownerKey` being the owner conversation the browser shows? False
+   * when that is not the conversation whose tasks `list` gives. undefined: the
+   * table cannot be read right now. What decides whether its subagents and
+   * background commands reach the browser.
+   */
+  owns?(id: string, ownerKey: string): boolean | undefined;
 }
 /** HTTP status of each refused sub-session message; the code names the reason. */
 const SUBSESSION_REFUSAL: Record<"unknown" | "ended" | "full" | "unreadable", [number, string]> = {
@@ -154,6 +164,9 @@ export class WebChannel implements Channel {
   private blockBytes = 0;
   /** Recent compactions per browser session, for the Study's context view. */
   private compactions = new Map<string, WebCompaction[]>();
+  /** Per sub-session key: whether the owner conversation `ownerKey` started it (see ownsSubsession). */
+  private subsessionOwned = new Map<string, { ownerKey: string; owned: boolean }>();
+  private subsessionOwnedTidyAt = SUBSESSION_OWNED_TIDY;
   private readonly usageReader: ((refresh: boolean) => Promise<WebUsage>) | undefined;
   private readonly taskModel: ((sessionKey: string, taskId: string) => Promise<string | undefined>) | undefined;
   /** Model lookups in progress (or given up), per key and task. */
@@ -261,7 +274,7 @@ export class WebChannel implements Channel {
     this.ownerKey = options.ownerKey ?? (() => selectOwnerSessionKey(owner, []));
     this.tasks = new TaskBoard((sessionId, tasks) => {
       try { this.events.publish({ type: "tasks", sessionId, tasks }); } catch { /* An oversized panel update never fails the Agent. */ }
-    }, { now, router: () => this.taskRouter() });
+    }, { now, router: () => this.taskRouter(), subsessionOf: (slot) => (isTaskSessionKey(slot) ? taskIdFromSessionKey(slot) : undefined) });
     this.owner = owner;
     this.ownerId = this.owner ? webSessionId(ownerSessionKey(this.owner)) : null;
     this.unsubscribe = this.bus.subscribe((event) => this.observe(event));
@@ -775,9 +788,10 @@ export class WebChannel implements Channel {
   /**
    * May the browser already read `key`'s task text? The Tasks panel's own
    * rule (taskRouter): any group, and for DMs only the key the catalog shows
-   * as the owner conversation.
+   * as the owner conversation. Never a sub-session's own tasks: the home
+   * shows a sub-session as a visitor with its title, nothing of its work.
    */
-  mayShowTask(key: string): boolean { return this.taskRouter()(key) !== undefined; }
+  mayShowTask(key: string): boolean { return !isTaskSessionKey(key) && this.taskRouter()(key) !== undefined; }
 
   /** The model a browser session runs on and what it could switch to. Groups read it, never switch it. */
   model(sessionId: string): WebModelView {
@@ -1022,15 +1036,43 @@ export class WebChannel implements Channel {
    * The board's send gate calls this once per send: one fresh read of the
    * owner-key rule, then a router for every key in that send. Groups always
    * show (they are readable in the browser); a DM only when it is the key the
-   * catalog rule picks as the owner conversation in this snapshot.
+   * catalog rule picks as the owner conversation in this snapshot. A
+   * sub-session's key (`task:<id>`) shows only when that same owner
+   * conversation started it (the tasks the rail lists and opens), under a
+   * browser session id of its own; a group's sub-session never does.
    */
   private taskRouter(): (key: string) => string | undefined {
     const ownerKey = this.ownerKey();
     const ownerId = this.ownerId;
     return (key) => {
       if (isGroupSessionKey(key)) return webSessionId(key);
+      if (isTaskSessionKey(key)) return ownerKey !== undefined && ownerId && this.ownsSubsession(ownerKey, key) ? webSessionId(key) : undefined;
       return ownerKey !== undefined && key === ownerKey && ownerId ? ownerId : undefined;
     };
+  }
+  /**
+   * Whether the owner conversation `ownerKey` started the sub-session of
+   * `key`. Asked on every send while a sub-session has tasks on the board,
+   * so an answer is kept: a task never changes who started it, and its id
+   * is never given to another. "Cannot be read right now" is not kept (and
+   * shows nothing).
+   */
+  private ownsSubsession(ownerKey: string, key: string): boolean {
+    const id = taskIdFromSessionKey(key);
+    if (!id || !this.subsessionAccess?.owns) return false;
+    const known = this.subsessionOwned.get(key);
+    if (known && known.ownerKey === ownerKey) return known.owned;
+    let owned: boolean | undefined;
+    try { owned = this.subsessionAccess.owns(id, ownerKey); } catch { owned = undefined; }
+    if (owned === undefined) return false;
+    // Only the answers for keys the board still has are kept, so there are never fewer kept than a send
+    // asks for (a cap would have a larger board re-read the table for every key, on every send).
+    if (this.subsessionOwned.size >= this.subsessionOwnedTidyAt) {
+      for (const old of [...this.subsessionOwned.keys()]) if (!this.tasks.hasSlot(old)) this.subsessionOwned.delete(old);
+      this.subsessionOwnedTidyAt = Math.max(SUBSESSION_OWNED_TIDY, this.subsessionOwned.size * 2);
+    }
+    this.subsessionOwned.set(key, { ownerKey, owned });
+    return owned;
   }
   /**
    * Subagents (local_agent) get their model from their meta.json, else the
@@ -1104,6 +1146,8 @@ export class WebChannel implements Channel {
     // A sub-session's turn starting or ending changes only its "working" mark in the rail.
     if (isTaskSessionKey(event.sessionKey)) {
       if (event.type === "turn.start" || event.type === "turn.end") this.publishSubsessionsChanged();
+      // Its own subagents and background commands: on the board like any session's, shown only for the owner's own tasks (taskRouter).
+      else if (event.type === "tasks") this.observeTasks(event.sessionKey, event);
       return;
     }
     const sessionId = this.sessionId(event.sessionKey);

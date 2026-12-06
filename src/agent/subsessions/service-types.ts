@@ -131,7 +131,7 @@ export interface SubsessionServiceDeps {
    */
   wakeScope(parentKey: string, prompt: string, taskId?: string): void;
   /** The last turn's context reading on a key, if any. */
-  contextUsage(key: string): { used: number; estimated: boolean } | undefined;
+  contextUsage(key: string): { used: number; estimated: boolean; max?: number } | undefined;
   /** Enabled cron jobs that deliver to `key`; undefined when the cron store cannot be read (unknown, not zero). */
   cronJobCount(key: string): number | undefined;
   removeCronJobs(key: string): void;

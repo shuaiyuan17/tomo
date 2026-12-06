@@ -1,5 +1,6 @@
 /**
- * What may not leave this machine in a cloud task's brief: a value the
+ * What may not leave this machine in a cloud task's brief, or in a message to
+ * it later: a value the
  * credential broker holds (the redactor's list), or anything shaped like a
  * well-known secret. A literal check, for the accidental paste; it does not
  * judge whether a text is private (that is why cloud tasks run only when the

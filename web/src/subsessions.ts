@@ -207,13 +207,14 @@ export function usePending(id: string): PendingSubsessionMessage[] {
 }
 
 /**
- * May a failed send be tried again? Not to a task that ended or is gone; any
+ * May a failed send be tried again? Not to a task that ended or is gone, nor
+ * one a cloud task can't be given (it holds a secret); any
  * other failure may pass (the table or the task's inbox recovers, or the
  * network never delivered it). A retry reuses the request id, which the task
  * drops if it already has it.
  */
 export function canRetrySend(error: string | undefined): boolean {
-  return error !== "subsession_ended" && error !== "subsession_not_found";
+  return error !== "subsession_ended" && error !== "subsession_not_found" && error !== "subsession_secret";
 }
 
 /** Plan, done steps, a line of "Decisions and updates" or a checkpoint: something to show of what the task is doing. */

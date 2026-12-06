@@ -62,9 +62,10 @@ export type OwnerMessageResult =
   /**
    * `unknown`: no such task in this scope; `ended`: cancelled, failed or
    * archived; `unreadable`: the table; `full`: PENDING_INPUT_MAX inputs are
-   * already waiting (refused, never dropped: the caller sends it elsewhere).
+   * already waiting (refused, never dropped: the caller sends it elsewhere);
+   * `secret`: it holds one, and the task runs in the cloud.
    */
-  | { ok: false; reason: "unknown" | "ended" | "unreadable" | "full" };
+  | { ok: false; reason: "unknown" | "ended" | "unreadable" | "full" | "secret" };
 
 /** The unseen part of a scope's task conversations (see SubsessionService.mirrorNote). */
 export interface MirrorNote {

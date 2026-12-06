@@ -59,6 +59,7 @@ export const tasks = {
     error: {
       ended: "Not sent: the task has ended.", full: "Not sent: too many messages are already waiting for it.",
       gone: "Not sent: the task is gone.", unavailable: "Not sent: sub-sessions can't be reached right now.",
+      secret: "Not sent: it holds a password or key, and this task runs in the cloud.",
       network: "Not confirmed. It may not have arrived.",
     },
   },

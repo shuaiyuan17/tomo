@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { clearSecretValuesForTests, registerSecretValue } from "../src/credentials/redactor.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { ManagedBackend, UNCERTAIN_RESULT, type ManagedBackendDeps, type ManagedUsage } from "../src/agent/managed/backend.js";
@@ -517,20 +518,60 @@ describe("a cloud-hosted task's record", () => {
 });
 
 describe("task_reply on a cloud-hosted task", () => {
-  it("refuses a MEDIA: line (it would name a file on this machine) and says so in the description", async () => {
+  it("says it is text only (the service refuses a file: managed-service.test.ts)", async () => {
     const { buildTaskSelfTools } = await import("../src/mcp/subsession-tools.js");
-    const replies: string[] = [];
-    const service = { reply: async (_k: string, text: string) => { replies.push(text); return { ok: true }; } };
-    const managed = buildTaskSelfTools({ service: () => service as never, key: "task:s1", managed: true }).find((t) => t.name === "task_reply")!;
-    expect(managed.description).toContain("Text only.");
-    expect(managed.description).not.toContain("MEDIA:");
-    const refused = await managed.handler({ text: "here\nMEDIA:/Users/me/.ssh/id_ed25519" } as never, {});
-    expect(refused.isError).toBe(true);
-    expect(replies).toEqual([]);
-    await managed.handler({ text: "plain words" } as never, {});
-    expect(replies).toEqual(["plain words"]);
-    const local = buildTaskSelfTools({ service: () => service as never, key: "task:s1" }).find((t) => t.name === "task_reply")!;
-    expect(local.description).toContain("MEDIA:");
+    const reply = (managed: boolean) => buildTaskSelfTools({ service: () => undefined, key: "task:s1", managed }).find((t) => t.name === "task_reply")!.description;
+    expect(reply(true)).toContain("Text only.");
+    expect(reply(true)).not.toContain("MEDIA:");
+    expect(reply(false)).toContain("MEDIA:");
+  });
+});
+
+describe("ManagedBackend: event times", () => {
+  // The API leaves out a zero fraction, and may give more than milliseconds.
+  for (const [running, idle] of [["2026-12-06T12:00:00Z", "2026-12-06T12:00:00.500Z"], ["2026-12-06T12:00:00.1Z", "2026-12-06T12:00:00.100001Z"]]) {
+    it(`an idle at ${idle} is newer than the running at ${running}, whichever is read first`, async () => {
+      for (const order of [[running, idle], [idle, running]]) {
+        const h = harness({ deps: { quietMs: 100 } });
+        h.api.script = (api, sess, sent) => {
+          if (sent.type !== "user.message") return;
+          api.emit(sess.id, { type: "user.message", id: sent.id, content: [], processed_at: running });
+          api.emit(sess.id, { type: "agent.message", content: [{ type: "text", text: "done" }] });
+          for (const at of order) api.emit(sess.id, at === idle ? { type: "session.status_idle", stop_reason: { type: "end_turn" }, processed_at: at } : { type: "session.status_running", processed_at: at });
+        };
+        const ended = await Promise.race([h.backend.runTurn(record(), { prompt: "q", bare: false }), new Promise((resolve) => setTimeout(() => resolve("still running"), 1_500))]);
+        expect(ended).toEqual({ ok: true, response: "done" });
+      }
+    });
+  }
+});
+
+describe("ManagedBackend: stored credentials", () => {
+  it("leaves them out of a message and a tool result, whatever put them there", async () => {
+    registerSecretValue("hunter2-stored-value", "site-login");
+    try {
+      const h = harness();
+      h.api.script = (api, sess, sent) => {
+        if (sent.type === "user.message") {
+          api.emit(sess.id, { type: "session.status_running" });
+          const call = api.emit(sess.id, { type: "agent.custom_tool_use", name: "leaky", input: {} });
+          api.emit(sess.id, { type: "session.status_idle", stop_reason: { type: "requires_action", event_ids: [call.id] } });
+        } else if (sent.type === "user.custom_tool_result") {
+          api.emit(sess.id, { type: "session.status_running" });
+          api.emit(sess.id, { type: "session.status_idle", stop_reason: { type: "end_turn" } });
+        }
+      };
+      (h.backend as unknown as { deps: { tools: () => TaskToolDefinition[] } }).deps.tools = () => [{
+        name: "leaky", description: "d", inputSchema: {},
+        handler: (async () => ({ content: [{ type: "text", text: "result hunter2-stored-value" }] })) as TaskToolDefinition["handler"],
+      }];
+      await h.backend.runTurn(record(), { prompt: "use hunter2-stored-value", bare: false });
+      const out = h.api.sent.map((s) => JSON.stringify(s.event));
+      expect(out.some((e) => e.includes("user.custom_tool_result") && e.includes("result "))).toBe(true);
+      expect(out.filter((e) => e.includes("hunter2-stored-value"))).toEqual([]);
+    } finally {
+      clearSecretValuesForTests();
+    }
   });
 });
 

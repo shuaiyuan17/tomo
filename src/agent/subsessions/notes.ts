@@ -58,9 +58,11 @@ export function formatMessageNote(record: SubsessionRecord, kind: SpeakKind, bod
     : kind === "notify"
       ? `${who} has news for the owner:`
       : `${who} answers the owner's message to it${kind === "fallback" ? " (its turn's text; it sent no task_reply)" : ""}:`;
+  // A cloud task has no file on this machine to send (its words hold no MEDIA: lines, see speak()).
+  const files = record.backend !== "managed";
   const tail = kind === "ask"
-    ? `Put this question to the owner (keep its options; send_message, and its MEDIA: lines if any); don't answer it for them, even if you think you know. When they answer, pass it on with task_message ${record.id} and attach_owner_message, in the turn of their answer, so the task gets their own words: that ends the wait. task_status ${record.id} shows the question while it waits.`
-    : `Decide whether, when and how the owner hears it (send_message, in your own words or as is; its MEDIA: lines if a file should go with it). Nothing else delivers it.`;
+    ? `Put this question to the owner (keep its options; send_message${files ? ", and its MEDIA: lines if any" : ""}); don't answer it for them, even if you think you know. When they answer, pass it on with task_message ${record.id} and attach_owner_message, in the turn of their answer, so the task gets their own words: that ends the wait. task_status ${record.id} shows the question while it waits.`
+    : `Decide whether, when and how the owner hears it (send_message, in your own words or as is${files ? "; its MEDIA: lines if a file should go with it" : ""}). Nothing else delivers it.`;
   // The harness never hands the same words over twice while a note is
   // unread; past that, the session that tells the owner is where a repeat
   // from a retried turn is caught.

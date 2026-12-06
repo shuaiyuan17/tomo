@@ -10,6 +10,7 @@ import { SubsessionStoreError, type CreateTaskInput, type SubsessionStore, type 
 import type { SubsessionEvent } from "./state-machine.js";
 import { LocalBackend, UnavailableBackend, type TaskBackend } from "./backend.js";
 import { findSecret } from "../managed/secrets.js";
+import { defuseAttachmentTags, hasAttachmentTag } from "../text-utils.js";
 import { pushBranchFor, type RepoSpawn } from "../managed/repos.js";
 import {
   compactInstructions,
@@ -70,6 +71,8 @@ export const MAX_FAIL_STREAK = 2;
 export const MAX_FINISH_REFUSALS = 3;
 /** The fallback send of an unanswered owner message is cut at this length. */
 const FALLBACK_MAX = 3500;
+/** A cloud task's message named a file or a sticker. */
+const NO_CLOUD_FILES = "files and stickers can't be sent from the cloud sandbox. Put what matters in the text and send it again with no \"MEDIA:\" or \"STICKER:\" in it.";
 /** A turn whose result could not be written: how soon the task gets its next turn. */
 export const SETTLE_RETRY_MS = 60_000;
 /** Turns held while the session registry cannot be read: how soon it is looked at again. */
@@ -625,8 +628,13 @@ export class SubsessionService {
   }
 
   /** The owning session passes something on. */
-  relay(id: string, text: string, ownerMessages: readonly OwnerTurnMessage[] = [], opts: { interrupt?: boolean } = {}): TransitionOutcome & { held?: "answer" | "paused"; released?: MainRelease; interrupted?: boolean } {
+  relay(id: string, text: string, ownerMessages: readonly OwnerTurnMessage[] = [], opts: { interrupt?: boolean } = {}): TransitionOutcome & { held?: "answer" | "paused"; released?: MainRelease; interrupted?: boolean; secret?: true } {
     if (!this.available()) return { ok: false, from: null };
+    const target = this.store.get(id);
+    const secret = target?.backend === "managed" ? findSecret([text, ...ownerMessages.map((m) => m.text)]) : undefined;
+    if (target && secret) {
+      return { ok: false, from: target.status, record: target, secret: true, refused: `it holds ${secret}, and what a cloud task is told leaves this machine. Take it out and send it again` };
+    }
     // The turn to interrupt is the one running before this input lands: the
     // delivery can start a new turn (carrying it), which must not be stopped.
     const running = opts.interrupt ? this.inflight.get(id) : undefined;
@@ -762,6 +770,8 @@ export class SubsessionService {
     if (!record || record.parentKey !== scope) return { ok: false, reason: "unknown" };
     if (TERMINAL_STATUSES.has(record.status)) return { ok: false, reason: "ended" };
     if (opts.messageId && record.ownerMessageIds.includes(opts.messageId)) return { ok: true, record, duplicate: true };
+    // What a cloud task is told leaves this machine, as its brief did.
+    if (record.backend === "managed" && findSecret([text])) return { ok: false, reason: "secret" };
     let outcome: TransitionOutcome;
     try {
       outcome = this.deliverInput(id, "owner_message", formatOwnerMessageEvent(text, opts.files),
@@ -877,6 +887,7 @@ export class SubsessionService {
     // input is its next turn.
     const guard = (r: SubsessionRecord) => (r.pendingInput.some((i) => i.seq > (this.inflight.get(r.id)?.through ?? 0))
       ? "input is pending that this turn does not carry" : undefined);
+    if (record.backend === "managed" && hasAttachmentTag(question)) return { ok: false, error: NO_CLOUD_FILES };
     if (this.deps.config().ownerMessages !== "direct") return this.askViaMain(record, question.trim(), guard);
     const sent = await this.speak(key, "ask", question);
     if (!sent.ok) return sent;
@@ -935,8 +946,14 @@ export class SubsessionService {
     const record = this.store.byKey(key);
     if (!record) return { ok: false, error: "No task record for this session." };
     if (TERMINAL_STATUSES.has(record.status)) return { ok: false, error: `This task is ${record.status}; nothing more is sent.` };
-    const body = text.trim();
+    let body = text.trim();
     if (!body) return { ok: false, error: "text is empty" };
+    // A cloud task's files are in its sandbox: a tag would name a file on this
+    // machine. Its tools say so; a turn's plain text has nobody to tell.
+    if (record.backend === "managed" && hasAttachmentTag(body)) {
+      if (kind !== "fallback") return { ok: false, error: NO_CLOUD_FILES };
+      body = defuseAttachmentTags(body);
+    }
     if (this.deps.config().ownerMessages !== "direct") {
       // An answer to the owner's message from the web task panel stays there.
       // Not one with a file: the panel shows text only, so the main session sends it.
@@ -1137,7 +1154,9 @@ export class SubsessionService {
     if (commit && !together) {
       let committed = false;
       try {
-        committed = commit(name, at);
+        // The wait names the note that holds the question: the earlier
+        // attempt's when that one is still unread.
+        committed = commit(matched ?? name, at);
       } finally {
         // A wait that was refused or threw: the question does not stand
         // (a note an earlier, identical ask still holds is left alone).
@@ -1423,9 +1442,12 @@ export class SubsessionService {
    * gets a driver turn next.
    */
   finish(key: string, report: string, ownerAction?: string): FinishOutcome {
-    const action = ownerAction === undefined ? "" : oneLine(ownerAction, OWNER_ACTION_MAX);
     const record = this.store.byKey(key);
     if (!record) return { ok: false, from: null };
+    // No attachment tags from a cloud task (see speak()).
+    const plain = (text: string) => (record.backend === "managed" ? defuseAttachmentTags(text) : text);
+    report = plain(report);
+    const action = ownerAction === undefined ? "" : oneLine(plain(ownerAction), OWNER_ACTION_MAX);
     const id = record.id;
     const turn = this.inflight.get(id)?.serial;
     const through = this.inflight.get(id)?.through ?? 0;

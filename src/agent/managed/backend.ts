@@ -115,6 +115,18 @@ interface TurnControl {
 type Status = "idle" | "running" | "rescheduling" | "terminated" | undefined;
 
 /**
+ * An event time as a string that sorts by time. The API drops a zero fraction
+ * ("12:00:00Z", then "12:00:00.5Z"), which as plain strings sort the wrong way
+ * round. Not through a number: milliseconds would lose the order of two events
+ * microseconds apart. "" (the lowest) for no time, or one that can't be read.
+ */
+function timeKey(at: string | null | undefined): string {
+  const m = /^([^.]+?)(?:\.(\d+))?(Z|[+-]\d\d:?\d\d)$/i.exec(at ?? "");
+  const seconds = m ? Date.parse(`${m[1]}${m[3]}`) : NaN;
+  return Number.isNaN(seconds) ? "" : `${new Date(seconds).toISOString().slice(0, 19)}.${(m![2] ?? "").slice(0, 9).padEnd(9, "0")}`;
+}
+
+/**
  * What one runTurn has learned about the session so far. Every event is
  * folded in once (by id: the stream and the history overlap). The session's
  * state is its newest status event by `processed_at` (the order the history
@@ -127,7 +139,7 @@ class SessionView {
   confirmations = new Map<string, string>();
   confirmed = new Set<string>();
   /** `seq`: the order this view took it in (to tell "a status came after X", never which is newest). */
-  latest: { at: string; status: Status; stop?: string; seq: number } | undefined;
+  latest: { /** A timeKey. */ at: string; status: Status; stop?: string; seq: number } | undefined;
   private folds = 0;
   /** latest.seq when our message went out: a turn ends only on a status taken in after it. */
   sentSeq = -1;
@@ -138,7 +150,7 @@ class SessionView {
   /** The one-off marker our message carries. */
   marker: string | undefined;
   processed = false;
-  /** When the session processed our message: only a status from then on is this turn's. */
+  /** When the session processed our message (a timeKey): only a status from then on is this turn's. */
   processedAt = "";
   /** After a budget raise: status events at or before this time are from before it (the paused work resumes on its own). */
   staleThrough: number | undefined;
@@ -154,7 +166,7 @@ class SessionView {
   get stop(): string | undefined { return this.latest?.stop; }
 
   noteStatus(at: string | null | undefined, status: Status, stop?: string): void {
-    const t = at ?? "";
+    const t = timeKey(at);
     if (!this.latest || t >= this.latest.at) this.latest = { at: t, status, ...(stop ? { stop } : {}), seq: ++this.folds };
   }
 
@@ -470,7 +482,8 @@ export class ManagedBackend implements TaskBackend {
     // A queued message comes back twice under one id: unprocessed, then processed.
     if (ev.type === "user.message" && view.sentIds.has(ev.id) && ev.processed_at) {
       view.processed = true;
-      if (ev.processed_at > view.processedAt) view.processedAt = ev.processed_at;
+      const at = timeKey(ev.processed_at);
+      if (at > view.processedAt) view.processedAt = at;
     }
     if (id) {
       if (view.seen.has(id)) return;
@@ -621,7 +634,8 @@ export class ManagedBackend implements TaskBackend {
       ...(turn.throughSeq !== undefined ? { throughSeq: turn.throughSeq } : {}),
     };
     this.deps.updateRemote(record.id, (r) => { r.pendingSend = pending; });
-    const text = `${turn.prompt}\n\n<!-- ${marker} -->`;
+    // Not over the marker: a short stored value could match part of it.
+    const text = `${scrubKnownSecrets(turn.prompt)}\n\n<!-- ${marker} -->`;
     // Never retried by the SDK: a retry after a lost response would send it
     // twice. A failed send stays pending (it may still land) and fails the
     // turn; prepare() settles it before the next one.
@@ -663,7 +677,7 @@ export class ManagedBackend implements TaskBackend {
     await api.sendEvents(sessionId, [{
       type: "user.custom_tool_result",
       custom_tool_use_id: callId,
-      content: [{ type: "text", text: result.text }],
+      content: [{ type: "text", text: scrubKnownSecrets(result.text) }],
       ...(result.isError ? { is_error: true } : {}),
     }]);
     this.forgetResult(record, callId);

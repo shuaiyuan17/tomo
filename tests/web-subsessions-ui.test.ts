@@ -171,9 +171,9 @@ describe("sub-sessions in the Tasks rail", () => {
     expect(rows.map((r) => r.key)).toEqual(["pr1"]);
   });
 
-  it("offers a retry for any failed send except to a task that ended or is gone", () => {
+  it("offers a retry for any failed send except to a task that ended or is gone, or of a secret to a cloud task", () => {
     for (const error of ["network", "subsessions_unavailable", "subsession_inbox_full", undefined]) expect(canRetrySend(error)).toBe(true);
-    for (const error of ["subsession_ended", "subsession_not_found"]) expect(canRetrySend(error)).toBe(false);
+    for (const error of ["subsession_ended", "subsession_not_found", "subsession_secret"]) expect(canRetrySend(error)).toBe(false);
   });
   describe("only today's ended sub-sessions are listed until the earlier ones are asked for", () => {
     // Times are built on the machine's own clock, as the browser reads them: the test holds in any time zone.

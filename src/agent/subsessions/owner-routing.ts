@@ -230,6 +230,7 @@ export class TaskOwnerRouting {
     const why = result.reason === "ended" ? "has ended"
       : result.reason === "unknown" ? "does not exist"
         : result.reason === "full" ? "already has too many messages waiting"
+          : result.reason === "secret" ? "runs in the cloud and is not given secrets (the message holds one)"
           : "could not be reached (its task list is unreadable)";
     log.info({ task: where, reason: result.reason }, "Message for a sub-session goes to the owner's session instead");
     const owner = this.router.resolve(channel.name, message.chatId, false);

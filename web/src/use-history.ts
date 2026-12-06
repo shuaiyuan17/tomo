@@ -54,6 +54,9 @@ export function useHistory(sessionId: string, revision: number) {
   const [status, setStatus] = useState<HistoryStatus>("loading");
   const [reloads, setReloads] = useState(0);
   const loaded = useRef("");
+  // What is loaded now, for an older-page request that settles after it moved on.
+  const current = useRef(history);
+  current.current = history;
   const reload = useCallback(() => setReloads((value) => value + 1), []);
 
   useEffect(() => {
@@ -83,6 +86,9 @@ export function useHistory(sessionId: string, revision: number) {
       setStatus("ready");
     } catch (error) {
       if (loaded.current !== target) return;
+      // Whatever it says is about a history no longer shown (a new revision
+      // or a reconnect replaced it meanwhile): what is shown stays.
+      if (current.current.nextCursor !== cursor) { setStatus("ready"); return; }
       // The transcript rotated under the cursor: start again from the latest page.
       if (error instanceof ApiError && error.status === 409 && error.code === "history_changed") {
         setHistory(EMPTY); setStatus("loading");

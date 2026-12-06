@@ -54,6 +54,14 @@ describe("history merges keep unchanged messages, so memoized rows can skip them
     expect(next.messages.map((m) => m.id)).toEqual(latest.messages.map((m) => m.id));
     expect(next.nextCursor).toBe("before-11");
   });
+  it("an overlapping latest page keeps the loaded cursor when what is loaded reaches further back", () => {
+    // Exactly one page (100..199) loaded; the latest page is 150..249.
+    const old = page(Array.from({ length: 100 }, (_, i) => msg(`m${i + 100}`)), { nextCursor: "before-100" });
+    const latest = page(Array.from({ length: 100 }, (_, i) => msg(`m${i + 150}`)), { nextCursor: "before-150" });
+    const next = mergeLatest(old, latest);
+    expect(next.messages.map((m) => m.id)).toEqual(Array.from({ length: 150 }, (_, i) => `m${i + 100}`));
+    expect(next.nextCursor).toBe("before-100");
+  });
   it("a short history read again in full keeps nothing to load", () => {
     const old = page([msg("m1"), msg("m2")], { nextCursor: null });
     expect(mergeLatest(old, page([msg("m1"), msg("m2"), msg("m3")], { nextCursor: null })).nextCursor).toBeNull();

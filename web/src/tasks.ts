@@ -83,9 +83,12 @@ export function lastStep(task: WebTask): string | undefined {
  * Group by session (the owner's DM first, then groups by title), and within a
  * session order tasks as a tree by `parentTaskId`. A parent that is not in the
  * visible list (unknown, pruned, or a hidden ambient task) makes its child a
- * top-level row. Ambient tasks are hidden unless `showAmbient`.
+ * top-level row. Ambient tasks are hidden unless `showAmbient`. A
+ * sub-session's own tasks (`subsessionId`) are no conversation's: they are
+ * left out here and shown in that sub-session's view (`subsessionWork`).
  */
-export function buildTaskView(tasks: WebTask[], sessions: WebSession[], showAmbient: boolean): TaskView {
+export function buildTaskView(all: WebTask[], sessions: WebSession[], showAmbient: boolean): TaskView {
+  const tasks = all.filter((task) => task.subsessionId === undefined);
   const visible = tasks.filter((task) => showAmbient || !task.ambient);
   const bySession = new Map<string, WebTask[]>();
   for (const task of visible) bySession.set(task.sessionId, [...(bySession.get(task.sessionId) ?? []), task]);
@@ -100,6 +103,17 @@ export function buildTaskView(tasks: WebTask[], sessions: WebSession[], showAmbi
     running: visible.filter((task) => task.state === "running").length,
     hiddenAmbient: showAmbient ? 0 : tasks.filter((task) => task.ambient).length,
   };
+}
+
+/**
+ * The work one sub-session has going by itself (its subagents and background
+ * commands, and those that ended in the last minute), as rows in the same
+ * tree a conversation's tasks make. Watchers (ambient) are left out.
+ * `running`: how many of them still run.
+ */
+export function subsessionWork(tasks: readonly WebTask[], subsessionId: string): { rows: TaskRow[]; running: number } {
+  const own = tasks.filter((task) => task.subsessionId === subsessionId && !task.ambient);
+  return { rows: tree(own), running: own.filter((task) => task.state === "running").length };
 }
 
 /**
@@ -207,9 +221,12 @@ export function treeGuides(depths: readonly number[]): TreeGuide[] {
   }));
 }
 
-/** The topbar badge: running tasks that count as activity (not watchers). */
+/**
+ * The topbar badge: running tasks that count as activity (not watchers).
+ * Not a sub-session's own: the sub-session is counted once, as itself.
+ */
 export function runningCount(tasks: WebTask[]): number {
-  return tasks.filter((task) => task.state === "running" && !task.ambient).length;
+  return tasks.filter((task) => task.state === "running" && !task.ambient && task.subsessionId === undefined).length;
 }
 
 /**

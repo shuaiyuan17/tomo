@@ -8,7 +8,7 @@ import { measureExit, useAppeared, useExiting } from "./motion.js";
 import type { TaskControl } from "./subagent-view.js";
 import { isProseDescription, isShellTask, shellLabel } from "./shell.js";
 import { ChunkBoundary } from "./chunk-boundary.js";
-import { type TaskRow, type TreeGuide, buildTaskView, formatElapsed, lastStep, modelLabel, railSections, rowElapsed, stateLabel, taskKind, treeGuides } from "./tasks.js";
+import { type TaskRow, type TreeGuide, buildTaskView, subsessionWork, formatElapsed, lastStep, modelLabel, railSections, rowElapsed, stateLabel, taskKind, treeGuides } from "./tasks.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 import { formatNumber } from "./i18n/format.js";
 import { asksOwner, isOpenSubsession, subsessionState, subsessionStateLabel, todaysSubsessions, useToday } from "./subsessions.js";
@@ -60,7 +60,8 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
   lastOpened.current = openTask;
   const [now, setNow] = useState(() => Date.now());
   const view = buildTaskView(tasks, sessions, showAmbient);
-  const ticking = view.running > 0;
+  // A sub-session's own work ticks too, in its opened view.
+  const ticking = view.running > 0 || tasks.some((task) => task.subsessionId !== undefined && task.state === "running" && !task.ambient);
   useEffect(() => {
     if (!ticking) return;
     setNow(Date.now());
@@ -74,13 +75,19 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
     className="size-8 rounded-lg max-phone:size-10 hover:bg-foreground/[0.07] active:bg-foreground/[0.11] [&_svg:not([class*='size-'])]:size-5"><X strokeWidth={1.75} /></Button>;
   // Task list ↔ task view slide: in from the right when opening, from the left when going back.
   // Above the view: its slide-in leaves it a layer of its own, which would cover the button.
-  if (openSub && subsessions) return <div className="relative flex min-h-0 flex-1 flex-col">
-    <div className="absolute top-0 right-1 z-10">{close}</div>
-    <SubsessionView key={openSub.id} summary={openSub} revision={subsessions.revision} send={subsessions.send} done={subsessions.done} onBack={() => { setCameBack(true); setOpenedSub(undefined); }} />
-  </div>;
+  // Before the sub-session's view: one of its own tasks opens over it, and Back returns to it.
+  // Its tasks are read-only here (Stop and "to background" are the owner conversation's).
   if (openTask) return <div className="motion-from-right relative flex min-h-0 flex-1 flex-col">
     <div className="absolute top-0 right-1">{close}</div>
-    <ChunkBoundary what={t("view")} className="min-h-0 flex-1"><SubagentView key={`${openTask.sessionId}/${openTask.taskId}`} task={openTask} control={control} onBack={() => { setCameBack(true); setOpened(undefined); }} /></ChunkBoundary>
+    <ChunkBoundary what={t("view")} className="min-h-0 flex-1"><SubagentView key={`${openTask.sessionId}/${openTask.taskId}`} task={openTask} control={openTask.subsessionId === undefined ? control : undefined} onBack={() => { setCameBack(true); setOpened(undefined); }} /></ChunkBoundary>
+  </div>;
+  const work = openSub ? subsessionWork(tasks, openSub.id) : undefined;
+  if (openSub && subsessions) return <div className="relative flex min-h-0 flex-1 flex-col">
+    <div className="absolute top-0 right-1 z-10">{close}</div>
+    <SubsessionView key={openSub.id} summary={openSub} revision={subsessions.revision} send={subsessions.send} done={subsessions.done}
+      work={work && work.rows.length > 0 ? <SubsessionWork id={openSub.id} rows={work.rows} running={work.running} now={now} openFolds={openFolds} setOpenFolds={setOpenFolds}
+        onOpen={(task) => setOpened({ sessionId: task.sessionId, taskId: task.taskId })} /> : undefined}
+      onBack={() => { setCameBack(true); setOpenedSub(undefined); }} />
   </div>;
   return <section className={cn("flex min-h-0 flex-1 flex-col", cameBack && "motion-from-left")} aria-labelledby="tasks-heading">
     <div className="mb-1.5 flex items-center justify-between gap-3 pr-1 pl-2.5">
@@ -107,6 +114,23 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
             onOpen={(task) => setOpened({ sessionId: task.sessionId, taskId: task.taskId })} />
         </div>)}
       {footer}
+    </div>
+  </section>;
+}
+
+/**
+ * What a sub-session has going by itself, in its opened view: its subagents
+ * and background commands as the rail's own rows (kind, model, state, time),
+ * each opening the same view a conversation's task does.
+ */
+function SubsessionWork({ id, rows, running, now, openFolds, setOpenFolds, onOpen }: { id: string; rows: TaskRow[]; running: number; now: number;
+  openFolds: Record<string, boolean>; setOpenFolds: (update: (old: Record<string, boolean>) => Record<string, boolean>) => void; onOpen: (task: WebTask) => void }) {
+  const { t } = useTranslation("tasks");
+  return <section aria-label={t("subsession.work.heading")} data-testid="subsession-work" className="mt-2.5 -mx-2.5">
+    <p className="eyebrow mt-1 mb-1 flex min-w-0 justify-between gap-2 px-2.5"><span>{t("subsession.work.heading")}</span>
+      {running > 0 ? <span className="tabular-nums normal-case tracking-normal">{t("subsession.work.running", { count: running })}</span> : null}</p>
+    <div className="max-h-[32vh] overflow-y-auto">
+      <GroupRows sessionId={`sub/${id}`} rows={rows} now={now} openFolds={openFolds} setOpenFolds={setOpenFolds} onOpen={onOpen} />
     </div>
   </section>;
 }

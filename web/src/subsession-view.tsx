@@ -57,7 +57,9 @@ type Status = "loading" | "ready" | "gone" | "error";
  * is a message or a report, that folds into one line under the brief, above the chat (the step
  * it is on), which opens it again.
  */
-export function SubsessionView({ summary, revision, onBack, send, done }: { summary: WebSubsession; revision: number; onBack: () => void; send?: SubsessionSend; done?: SubsessionDone }) {
+export function SubsessionView({ summary, revision, onBack, send, done, work }: { summary: WebSubsession; revision: number; onBack: () => void; send?: SubsessionSend; done?: SubsessionDone;
+  /** Its own subagents and background commands, as the rail draws them (TasksPanel's SubsessionWork); absent when it has none. */
+  work?: ReactNode }) {
   const { t } = useTranslation("tasks");
   const [detail, setDetail] = useState<WebSubsessionDetail>();
   const [status, setStatus] = useState<Status>("loading");
@@ -128,6 +130,7 @@ export function SubsessionView({ summary, revision, onBack, send, done }: { summ
       <ContextLine context={shownContext(detail, current)} compactions={detail?.compactions} />
       {done && state === "needsYou" && shown.reportSeq !== undefined
         ? <MarkDone key={shown.reportSeq} id={id} report={shown.reportSeq} done={done} onDone={(task, report) => { setMarked({ task, report }); setReload((n) => n + 1); }} /> : null}
+      {work}
     </div>
     <Chat rows={rows} status={detail ? "ready" : status} id={id} onRetry={deliver} follow={chatFirst}
       fold={progress && foldLine ? <ProgressFold summary={foldLine} open={progressOpen} onOpenChange={setProgressOpen}>

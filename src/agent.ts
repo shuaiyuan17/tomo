@@ -2092,6 +2092,11 @@ export class Agent {
       return { background: service.backgroundRunning(record), model: resolveModelName(chosen) ?? chosen };
     };
     return {
+      owns: (id) => {
+        const scope = this.router.ownerSessionKey();
+        if (!scope || !service.available()) return undefined;
+        try { return service.get(id)?.parentKey === scope; } catch { return undefined; }
+      },
       list: (query) => {
         const scope = this.router.ownerSessionKey();
         if (!scope || !service.available()) return { available: false, tasks: [] };

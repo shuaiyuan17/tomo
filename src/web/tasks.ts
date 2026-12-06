@@ -45,6 +45,8 @@ export interface TaskBoardOptions {
    * nothing sent can be taken back. Hidden slots keep receiving events.
    */
   router?: () => (slot: string) => string | undefined;
+  /** The sub-session a slot is the session of (`s12` for `task:s12`), stamped on its tasks as `subsessionId`. */
+  subsessionOf?: (slot: string) => string | undefined;
 }
 
 /**
@@ -78,11 +80,13 @@ export class TaskBoard {
   private readonly retainMs: number;
 
   private readonly router: () => (slot: string) => string | undefined;
+  private readonly subsessionOf: (slot: string) => string | undefined;
 
   constructor(private readonly send: (sessionId: string, tasks: WebTask[]) => void, options: TaskBoardOptions = {}) {
     this.now = options.now ?? Date.now;
     this.retainMs = options.retainMs ?? TASK_RETENTION_MS;
     this.router = options.router ?? (() => (slot) => slot);
+    this.subsessionOf = options.subsessionOf ?? (() => undefined);
   }
 
   /**
@@ -302,7 +306,8 @@ export class TaskBoard {
     const slots = new Map<string, Map<string, string>>();
     for (const [slot, tasks] of picked) {
       const target = targets.get(slot)!;
-      out.set(target, [...(out.get(target) ?? []), ...tasks.map((task) => ({ ...task, sessionId: target }))]);
+      const subsessionId = this.subsessionOf(slot);
+      out.set(target, [...(out.get(target) ?? []), ...tasks.map((task) => ({ ...task, sessionId: target, ...(subsessionId ? { subsessionId } : {}) }))]);
       const bySlot = slots.get(target) ?? new Map<string, string>();
       for (const task of tasks) bySlot.set(task.taskId, slot);
       slots.set(target, bySlot);

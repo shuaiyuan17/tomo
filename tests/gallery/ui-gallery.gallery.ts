@@ -343,6 +343,12 @@ function publishTasks(): void {
   watchBus.publish({ type: "tasks", sessionKey: "telegram:-100111", tasks: [
     { taskId: "b1", taskType: "local_agent", subagentType: "general-purpose", description: "Compare campsite availability", ambient: false, background: true, startedAt: BASE - 300_000 },
   ] });
+  // What the sub-session s1 has going by itself: shown in its opened view, not in the rail's list.
+  watchBus.publish({ type: "tasks", sessionKey: "task:s1", tasks: [
+    { taskId: "c1", taskType: "local_agent", subagentType: "Explore", description: "Collect the merged PRs since 1.8", ambient: false, background: true, startedAt: BASE - 140_000, summary: "Reading the merge log", toolUses: 9, lastTool: "Bash" },
+    { taskId: "c2", taskType: "local_bash", description: "gh pr list --state merged --limit 200", parentTaskId: "c1", ambient: false, background: true, startedAt: BASE - 25_000 },
+    { taskId: "c3", taskType: "local_bash", description: "npm run build", ambient: false, background: true, startedAt: BASE - 50_000 },
+  ] });
 }
 
 /**

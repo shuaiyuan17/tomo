@@ -60,6 +60,19 @@ export function elevationFor(aspect: number): number {
 const FOV = 36;
 const GLOW_LIGHTS = 2;
 const RAD = Math.PI / 180;
+const RESET_GLIDE_S = 0.32;
+const STEP_GLIDE_S = 0.16;
+
+interface CameraGlide {
+  fromTarget: Vec3; toTarget: Vec3;
+  /** [radius, theta (azimuth), phi (polar)] */
+  from: [number, number, number]; to: [number, number, number];
+  start: number; duration: number;
+}
+function shortestAngle(from: number, to: number): number {
+  const d = MathUtils.euclideanModulo(to - from + Math.PI, Math.PI * 2) - Math.PI;
+  return d === -Math.PI ? Math.PI : d;
+}
 
 interface Character {
   key: string; kind: string; anchor: Group; body: Built | null;
@@ -118,6 +131,10 @@ export class HomeStage {
   private moved = false;
   /** A gesture is under way. */
   private held = false;
+  /** Smooth camera glide for resetView / keyboard turn & zoom; cancelled on pointer drag. */
+  private cameraGlide: CameraGlide | null = null;
+  private scratchVec = new Vector3();
+  private scratchColor = new Color();
   private width = 1;
   private height = 1;
   private reduced = false;
@@ -144,7 +161,7 @@ export class HomeStage {
     this.controls = new OrbitControls(this.camera, canvas);
     Object.assign(this.controls, { enableDamping: true, dampingFactor: 0.12, zoomSpeed: 0.8, rotateSpeed: 0.8,
       minPolarAngle: Math.PI / 2 - ELEVATION_MAX, maxPolarAngle: Math.PI / 2 - ELEVATION_MIN });
-    this.controls.addEventListener("start", () => { this.held = true; });
+    this.controls.addEventListener("start", () => { this.held = true; this.cameraGlide = null; });
     this.controls.addEventListener("end", () => { this.held = false; });
     this.controls.addEventListener("change", () => { if (this.held) this.moved = true; this.invalidate(); this.tellView(); });
     this.sun.castShadow = true;
@@ -418,8 +435,9 @@ export class HomeStage {
     const { factor, tint, tintAmount } = sky ? skyLight(sky) : { factor: 1, tint: "#ffffff", tintAmount: 0 };
     this.hemi.intensity = this.light.hemi * (0.35 + 0.65 * factor);
     this.sun.intensity = this.light.sun * factor;
-    this.sun.color.copy(this.light.color).lerp(new Color(tint), tintAmount);
-    this.hemi.color.set("#fff4e0").lerp(new Color(tint), tintAmount * 0.8);
+    this.scratchColor.set(tint);
+    this.sun.color.copy(this.light.color).lerp(this.scratchColor, tintAmount);
+    this.hemi.color.set("#fff4e0").lerp(this.scratchColor, tintAmount * 0.8);
   }
   /** Redraws the windows' sky: when it changed, and at ~15 fps while its weather moves (never with reduced motion). */
   private drawWindows(now: number, changed = false): boolean {
@@ -440,18 +458,24 @@ export class HomeStage {
 
   /** The first glowing parts light their surroundings a little (a lamp warms the desk). */
   private placeGlowLights(): void {
-    const glowing = this.allParts().filter((part) => part.weights.glow > 0 && part.motion.visible).slice(0, GLOW_LIGHTS);
-    const centre = new Vector3();
-    this.glowLights.forEach((light, i) => {
-      const part = glowing[i];
-      if (!part) { light.intensity = 0; return; }
-      const { min, max } = part.node.box;
-      // The box is in the motion frame, its scale already applied.
-      part.motion.localToWorld(centre.set((min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2 + 0.05));
-      light.position.copy(centre);
-      light.color.copy(part.last.glow ?? part.meshes[0]?.base ?? new Color("#ffffff"));
-      light.intensity = part.weights.glow * 1.4;
-    });
+    let used = 0;
+    const apply = (parts?: Built["parts"]) => {
+      if (!parts) return;
+      for (const part of parts) {
+        if (used >= GLOW_LIGHTS) return;
+        if (part.weights.glow <= 0 || !part.motion.visible) continue;
+        const light = this.glowLights[used++];
+        const { min, max } = part.node.box;
+        // The box is in the motion frame, its scale already applied.
+        part.motion.localToWorld(this.scratchVec.set((min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2 + 0.05));
+        light.position.copy(this.scratchVec);
+        light.color.copy(part.last.glow ?? part.meshes[0]?.base ?? this.scratchColor.set("#ffffff"));
+        light.intensity = part.weights.glow * 1.4;
+      }
+    };
+    apply(this.built?.parts);
+    for (const character of this.characters.values()) { if (used >= GLOW_LIGHTS) break; apply(character.body?.parts); }
+    for (let i = used; i < GLOW_LIGHTS; i++) this.glowLights[i].intensity = 0;
   }
 
   resize(width: number, height: number): void {
@@ -490,7 +514,7 @@ export class HomeStage {
     this.distance = distance;
     Object.assign(this.controls, viewLimits(this.size, distance));
     this.controls.cursor.copy(this.center);
-    if (!this.moved) { this.resetView(); return; }
+    if (!this.moved) { this.resetView(true); return; }
     this.camera.position.copy(kept.position); this.controls.target.copy(kept.target);
     this.settle();
   }
@@ -520,34 +544,86 @@ export class HomeStage {
   }
   private tellView(): void { try { this.onView?.(this.view()); } catch { /* a listener never breaks the drawing */ } }
 
+  private currentSpherical(): [number, number, number] {
+    const offset = this.scratchVec.copy(this.camera.position).sub(this.controls.target);
+    const spherical = new Spherical().setFromVector3(offset);
+    return [spherical.radius, spherical.theta, spherical.phi];
+  }
+  private startCameraGlide(toTarget: Vec3, to: [number, number, number], duration: number): void {
+    this.settle();
+    const from = this.currentSpherical();
+    const t = this.controls.target;
+    this.cameraGlide = {
+      fromTarget: [t.x, t.y, t.z], toTarget, from,
+      to: [to[0], from[1] + shortestAngle(from[1], to[1]), to[2]],
+      start: this.now(), duration,
+    };
+    this.invalidate();
+  }
+  private stepCameraGlide(now: number): boolean {
+    const g = this.cameraGlide;
+    if (!g) return false;
+    const u = Math.min(1, Math.max(0, (now - g.start) / g.duration));
+    const e = 1 - (1 - u) ** 3;
+    const tx = g.fromTarget[0] + (g.toTarget[0] - g.fromTarget[0]) * e;
+    const ty = g.fromTarget[1] + (g.toTarget[1] - g.fromTarget[1]) * e;
+    const tz = g.fromTarget[2] + (g.toTarget[2] - g.fromTarget[2]) * e;
+    const r = g.from[0] + (g.to[0] - g.from[0]) * e;
+    const theta = g.from[1] + (g.to[1] - g.from[1]) * e;
+    const phi = g.from[2] + (g.to[2] - g.from[2]) * e;
+    this.controls.target.set(tx, ty, tz);
+    this.camera.position.copy(this.controls.target).add(this.scratchVec.setFromSphericalCoords(r, phi, theta));
+    this.camera.lookAt(this.controls.target);
+    if (u >= 1) { this.cameraGlide = null; this.settle(); }
+    this.tellView();
+    return this.cameraGlide !== null;
+  }
+
   /** Orbit by `azimuth` radians round the room and `elevation` up (the keyboard's way), within the limits. */
   turn(azimuth: number, elevation = 0): void {
-    const offset = this.camera.position.clone().sub(this.controls.target);
-    const spherical = new Spherical().setFromVector3(offset);
-    spherical.theta += azimuth;
-    spherical.phi = MathUtils.clamp(spherical.phi - elevation, this.controls.minPolarAngle, this.controls.maxPolarAngle);
-    this.camera.position.copy(this.controls.target).add(offset.setFromSpherical(spherical));
+    const base = this.cameraGlide ? this.cameraGlide.to : this.currentSpherical();
+    const nextTheta = base[1] + azimuth;
+    const nextPhi = MathUtils.clamp(base[2] - elevation, this.controls.minPolarAngle, this.controls.maxPolarAngle);
     this.moved = true;
-    this.settle();
-    this.fastUntil = performance.now() / 1000 + 0.5;
-    this.invalidate();
+    if (this.reducedMotion) {
+      this.cameraGlide = null;
+      this.camera.position.copy(this.controls.target).add(this.scratchVec.setFromSphericalCoords(base[0], nextPhi, nextTheta));
+      this.settle();
+      this.invalidate();
+      return;
+    }
+    const target: Vec3 = this.cameraGlide ? [...this.cameraGlide.toTarget] : [this.controls.target.x, this.controls.target.y, this.controls.target.z];
+    this.startCameraGlide(target, [base[0], nextTheta, nextPhi], STEP_GLIDE_S);
   }
   /** Zoom by `factor` (below 1 closer), within the limits. */
   zoom(factor: number): void {
-    const offset = this.camera.position.clone().sub(this.controls.target).multiplyScalar(factor);
-    this.camera.position.copy(this.controls.target).add(offset);
+    const base = this.cameraGlide ? this.cameraGlide.to : this.currentSpherical();
+    const nextR = MathUtils.clamp(base[0] * factor, this.controls.minDistance || 0.1, this.controls.maxDistance || Infinity);
     this.moved = true;
-    this.settle();
-    this.invalidate();
+    if (this.reducedMotion) {
+      this.cameraGlide = null;
+      this.camera.position.copy(this.controls.target).add(this.scratchVec.setFromSphericalCoords(nextR, base[2], base[1]));
+      this.settle();
+      this.invalidate();
+      return;
+    }
+    const target: Vec3 = this.cameraGlide ? [...this.cameraGlide.toTarget] : [this.controls.target.x, this.controls.target.y, this.controls.target.z];
+    this.startCameraGlide(target, [nextR, base[1], base[2]], STEP_GLIDE_S);
   }
-  /** Back to the default view. */
-  resetView(): void {
-    this.settle();
-    this.controls.target.copy(this.center);
-    this.place(this.center, AZIMUTH_DEFAULT, this.elevation, this.distance);
+  /** Back to the default view (eased when triggered by the owner, immediate on layout fit or reduced motion). */
+  resetView(immediate = false): void {
     this.moved = false;
-    this.settle();
-    this.invalidate();
+    if (immediate || this.reducedMotion) {
+      this.cameraGlide = null;
+      this.settle();
+      this.controls.target.copy(this.center);
+      this.place(this.center, AZIMUTH_DEFAULT, this.elevation, this.distance);
+      this.settle();
+      this.invalidate();
+      this.tellView();
+      return;
+    }
+    this.startCameraGlide([this.center.x, this.center.y, this.center.z], [this.distance, AZIMUTH_DEFAULT, Math.PI / 2 - this.elevation], RESET_GLIDE_S);
     this.tellView();
   }
 
@@ -561,21 +637,26 @@ export class HomeStage {
     if (this.paused || this.disposed) return;
     const now = time / 1000;
     // Ambient motion (a bob, a breath) is drawn at 30 fps; walking, appearing and turning the view at full rate.
-    if (this.lastTime && !this.fast && now >= this.fastUntil && now - this.lastTime < 1 / 30 - 0.004) { this.invalidate(); return; }
+    if (this.lastTime && !this.fast && !this.cameraGlide && now >= this.fastUntil && now - this.lastTime < 1 / 30 - 0.004) { this.invalidate(); return; }
     const dt = this.lastTime ? Math.min(0.1, Math.max(0, now - this.lastTime)) : 1 / 60;
     this.lastTime = now;
+    const perfNow = this.now();
     let busy = false;
-    for (const part of this.allParts()) if (stepPart(part, dt, now, this.reducedMotion)) busy = true;
+    if (this.built) for (const part of this.built.parts) if (stepPart(part, dt, now, this.reducedMotion)) busy = true;
     let moving = false;
-    for (const character of [...this.characters.values()]) if (this.stepCharacter(character, performance.now() / 1000, dt)) moving = true;
-    this.fast = moving;
+    for (const character of [...this.characters.values()]) {
+      if (this.stepCharacter(character, perfNow, dt)) moving = true;
+      if (character.body) for (const part of character.body.parts) if (stepPart(part, dt, now, this.reducedMotion)) busy = true;
+    }
+    const cameraMoving = this.stepCameraGlide(perfNow);
+    this.fast = moving || cameraMoving;
     if (this.drawWindows(now)) busy = true;
     this.placeGlowLights();
     // Gliding to a stop after the owner lets go (damping).
-    const gliding = this.controls.enableDamping && this.controls.update();
+    const gliding = !this.cameraGlide && this.controls.enableDamping && this.controls.update();
     this.renderer.render(this.scene, this.camera);
     if (gliding) this.fastUntil = now + 0.1;
-    if (busy || moving || gliding) this.invalidate(); else this.lastTime = 0;
+    if (busy || moving || cameraMoving || gliding) this.invalidate(); else this.lastTime = 0;
   }
 
   pause(): void {

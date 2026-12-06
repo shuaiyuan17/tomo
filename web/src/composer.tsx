@@ -364,7 +364,7 @@ export function Composer({ handle, web, session, sessionId, agent, latest, turnA
           if (e.key === "Escape" && replyingTo && !e.nativeEvent.isComposing) { e.preventDefault(); e.stopPropagation(); setReplyingTo(null); return; }
           if (ime.current.shouldSubmit({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode })) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }} />
       {showStop ? <Button type="button" size="icon" aria-label={i18n.t("chat:composer.stopLabel", { agent })} title={i18n.t("chat:composer.stop")} aria-busy={stopping} disabled={stopping} onClick={() => void stop()}
-        className="size-9 shrink-0 rounded-[10px] bg-foreground text-background transition-[background-color,transform] hover:bg-foreground/85 active:scale-[0.94] disabled:opacity-60 [&_svg:not([class*='size-'])]:size-3.5">
+        className="size-9 shrink-0 rounded-[10px] bg-foreground text-background transition-[background-color,scale] hover:bg-foreground/85 active:scale-[0.94] disabled:opacity-60 [&_svg:not([class*='size-'])]:size-3.5">
         <Square fill="currentColor" strokeWidth={0} /></Button> :
       <Button type="submit" size="icon" aria-label={i18n.t("chat:composer.send")} aria-busy={sending}
         className={cn(COMPOSER_SEND, "[&_svg:not([class*='size-'])]:size-[18px]")}

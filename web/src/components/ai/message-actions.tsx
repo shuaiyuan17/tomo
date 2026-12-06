@@ -69,7 +69,7 @@ export function ReactAction({ current, onReact }: { current?: WebReaction; onRea
       {REACTIONS.map((reaction) => <button key={reaction.kind} type="button" aria-label={reaction.label} title={reaction.label}
         aria-pressed={current === reaction.kind}
         onClick={() => { setOpen(false); if (current !== reaction.kind) onReact(reaction.kind); }}
-        className={cn("grid size-9 place-items-center rounded-full text-[19px] leading-none transition-[background-color,transform] duration-150 hover:scale-[1.18] hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none active:scale-95",
+        className={cn("grid size-9 place-items-center rounded-full text-[19px] leading-none transition-[background-color,scale] duration-150 hover:scale-[1.18] hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none active:scale-95",
           current === reaction.kind && "bg-primary/15 hover:bg-primary/20")}>
         <span aria-hidden="true">{reaction.emoji}</span></button>)}
     </PopoverContent>

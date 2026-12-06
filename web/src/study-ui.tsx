@@ -21,7 +21,7 @@ const ERRORS: Record<string, "error.memory_not_found" | "error.memory_limit" | "
 
 export function Status({ resource, empty, children }: { resource: Resource<unknown>; empty?: ReactNode; children?: ReactNode }) {
   const { t } = useTranslation(["study", "common"]);
-  if (resource.state === "loading") return <p className="text-sm text-muted-foreground" role="status">{t("common:state.loading")}</p>;
+  if (resource.state === "loading") return <p className="motion-wait text-sm text-muted-foreground" role="status">{t("common:state.loading")}</p>;
   if (resource.state === "error") return <div className={cn(card, "px-4 py-3 text-[13px]")} role="alert">{ERRORS[resource.code] ? t(ERRORS[resource.code]!) : t("error.other")}</div>;
   return <>{empty ?? children}</>;
 }

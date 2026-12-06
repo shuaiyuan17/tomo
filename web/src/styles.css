@@ -286,9 +286,9 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
 }
 
-/* Everything clickable in the conversation and composer says so (Tailwind v4 buttons default to the arrow). */
+/* Everything clickable says so (Tailwind v4 buttons default to the arrow). */
 /* Not while the Tasks rail is being dragged: its col-resize cursor must win over a button under the pointer. */
-body:not(.rail-resizing) #conversation button:not(:disabled) { cursor: pointer; }
+body:not(.rail-resizing) button:not(:disabled) { cursor: pointer; }
 
 /* Dragging the Tasks rail's edge: one cursor everywhere, no text selection. */
-body.rail-resizing { cursor: col-resize; user-select: none; }
+body.rail-resizing, body.rail-resizing * { cursor: col-resize !important; user-select: none; }

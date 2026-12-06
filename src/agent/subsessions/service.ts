@@ -3394,7 +3394,7 @@ export class SubsessionService {
     const turnAt = record.lastTurnAt;
     if (turnAt === undefined || record.idleNotifiedFor === turnAt) return undefined;
     if (record.lastContextTokens === undefined || record.lastContextTokens < cfg.minTokens) return undefined;
-    if ((record.compactions ?? []).some((c) => c.ok && c.at >= turnAt)) return undefined;
+    if (compactedSince(record, turnAt)) return undefined;
     return turnAt + cfg.idleMinutes * 60_000;
   }
 
@@ -3541,7 +3541,7 @@ export class SubsessionService {
       const record = this.safeGet(idle.id);
       if (!record || record.parentKey !== parentKey || record.lastTurnAt !== idle.turnAt) return true;
       if (now - idle.turnAt >= PROMPT_CACHE_TTL_MS) return true;
-      if ((record.compactions ?? []).some((c) => c.ok && c.at >= idle.turnAt)) return true;
+      if (compactedSince(record, idle.turnAt)) return true;
       if (TERMINAL_STATUSES.has(record.status)) return true;
       // Busy again (a turn, its own background work, a turn owed): compacting
       // it is refused now.
@@ -3744,3 +3744,13 @@ function withUnreadAtFinish(report: string, unread: SubsessionInput[]): string {
   return [notice, report, `[Tomo: the ${n} unread message${n === 1 ? "" : "s"} in full:]\n${full.join("\n")}`].join("\n\n");
 }
 
+
+/**
+ * A `/compact` ran on the task since its turn that ended at `turnAt`. Never
+ * the SDK's own compaction: that one happens in the middle of a turn, so it
+ * is part of the turn (whose reading is taken after it), even when the two
+ * carry the same millisecond.
+ */
+function compactedSince(record: SubsessionRecord, turnAt: number): boolean {
+  return (record.compactions ?? []).some((c) => c.ok && c.by !== "auto" && c.at >= turnAt);
+}

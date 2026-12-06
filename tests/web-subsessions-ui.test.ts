@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { activeSubsessions, canRetrySend, folded, hasProgress, leadsWithChat, progressSummary, planStepLook, showableTime, updateText, pendingFor, updatePending, isOpenSubsession, subsessionChatRows, subsessionState, subsessionStateLabel, isWorkingState, subsessionsRefreshMs, SUBSESSIONS_BACKGROUND_REFRESH_MS, msToNextLocalDay, startOfLocalDay, todaysSubsessions, watchLocalDay, withListBackground, tokenCount, contextReading, compactionSummary } from "../web/src/subsessions.js";
+import { activeSubsessions, canRetrySend, folded, hasProgress, leadsWithChat, progressSummary, planStepLook, showableTime, updateText, pendingFor, updatePending, isOpenSubsession, subsessionChatRows, subsessionState, subsessionStateLabel, isWorkingState, subsessionsRefreshMs, SUBSESSIONS_BACKGROUND_REFRESH_MS, msToNextLocalDay, startOfLocalDay, todaysSubsessions, watchLocalDay, withListBackground, tokenCount, contextReading, lastCompaction } from "../web/src/subsessions.js";
 import type { WebSubsession, WebSubsessionDetail } from "../src/web/protocol.js";
 
 const task = (extra: Partial<WebSubsession> = {}): WebSubsession => ({ id: "s1", title: "T", status: "active", working: false,
@@ -314,12 +314,12 @@ describe("a task's context window in its header", () => {
     expect(contextReading(undefined)).toBeUndefined();
   });
 
-  it("sums up its compactions as the newest one's before → after, and how many", () => {
-    expect(compactionSummary(undefined)).toBeUndefined();
-    expect(compactionSummary([])).toBeUndefined();
-    expect(compactionSummary([{ at: 5, by: "auto", before: 222_000, after: 42_000 }])).toEqual({ count: 1, at: 5, sizes: "222k → 42k" });
-    expect(compactionSummary([{ at: 5, by: "auto", before: 368_000, after: 40_000 }, { at: 9, by: "main", before: 222_000 }])).toEqual({ count: 2, at: 9, sizes: "222k" });
-    expect(compactionSummary([{ at: 5, by: "limit" }])).toEqual({ count: 1, at: 5 });
+  it("says the newest compaction's before → after, and never counts them (the record keeps only the last few)", () => {
+    expect(lastCompaction(undefined)).toBeUndefined();
+    expect(lastCompaction([])).toBeUndefined();
+    expect(lastCompaction([{ at: 5, by: "auto", before: 222_000, after: 42_000 }])).toEqual({ at: 5, sizes: "222k → 42k" });
+    expect(lastCompaction([{ at: 5, by: "auto", before: 368_000, after: 40_000 }, { at: 9, by: "main", before: 222_000 }])).toEqual({ at: 9, sizes: "222k" });
+    expect(lastCompaction([{ at: 5, by: "limit" }])).toEqual({ at: 5 });
   });
 
   it("takes the reading from the list alone: a detail read before a compaction does not keep the old one in view", () => {

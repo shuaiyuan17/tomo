@@ -36,8 +36,7 @@ export const tasks = {
     checkpoint: { heading: "Checkpoint" },
     context: {
       label: "Context", progress: "Context tokens used",
-      compacted: "Compacted: {{sizes}}", compactedMany: "Compacted {{count}} times, last: {{sizes}}",
-      compactedNoSizes: "Compacted", compactedManyNoSizes: "Compacted {{count}} times",
+      compacted: "Compacted: {{sizes}}", compactedNoSizes: "Compacted",
     },
     doing: { heading: "What {{agent}}'s doing", inProgress: "In progress", pending: "Not started", done: "Done", earlier: "Show {{count}} earlier", fewer: "Show fewer" },
     progress: { label: "What {{agent}}'s doing: ", show: "Show what {{agent}}'s doing", hide: "Hide what {{agent}}'s doing", next: "Next: {{step}}", count: "{{done}} of {{total}} steps done" },

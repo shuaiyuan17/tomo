@@ -15,7 +15,7 @@ import { useAgentName } from "./agent-name.js";
 import { RAIL_SCROLL, useScrollbarInPadding } from "./rail-scroll.js";
 import { differentDay, messageDateTime, messageTime } from "./message-meta.js";
 import { createCompositionGuard } from "./compose-keys.js";
-import { canRetrySend, compactionSummary, contextReading, folded, planStepLook, showableTime, updateText, SUBSESSIONS_RETRY_MS, subsessionChatRows, updatePending, usePending, subsessionState, subsessionStateLabel, isWorkingState, asksOwner, ownerAsk, withListBackground, hasProgress, leadsWithChat, progressSummary, type PendingSubsessionMessage, type ProgressSummary, type SubsessionChatRow } from "./subsessions.js";
+import { canRetrySend, lastCompaction, contextReading, folded, planStepLook, showableTime, updateText, SUBSESSIONS_RETRY_MS, subsessionChatRows, updatePending, usePending, subsessionState, subsessionStateLabel, isWorkingState, asksOwner, ownerAsk, withListBackground, hasProgress, leadsWithChat, progressSummary, type PendingSubsessionMessage, type ProgressSummary, type SubsessionChatRow } from "./subsessions.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
@@ -154,11 +154,9 @@ export function SubsessionView({ summary, revision, onBack, send, done }: { summ
 export function ContextLine({ context, compactions }: { context: WebSubsession["context"]; compactions?: WebSubsessionCompaction[] }) {
   const { t } = useTranslation("tasks");
   const reading = contextReading(context);
-  const compacted = compactionSummary(compactions);
+  const compacted = lastCompaction(compactions);
   if (!reading && !compacted) return null;
-  const compactedText = !compacted ? ""
-    : compacted.sizes ? (compacted.count > 1 ? t("subsession.context.compactedMany", { count: compacted.count, sizes: compacted.sizes }) : t("subsession.context.compacted", { sizes: compacted.sizes }))
-      : compacted.count > 1 ? t("subsession.context.compactedManyNoSizes", { count: compacted.count }) : t("subsession.context.compactedNoSizes");
+  const compactedText = !compacted ? "" : compacted.sizes ? t("subsession.context.compacted", { sizes: compacted.sizes }) : t("subsession.context.compactedNoSizes");
   return <div className="mt-1.5 flex flex-col gap-1 text-[10.5px] leading-snug text-muted-foreground" data-testid="subsession-context">
     {reading ? <>
       <p className="m-0 flex items-baseline justify-between gap-2"><span>{t("subsession.context.label")}</span>

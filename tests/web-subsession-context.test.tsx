@@ -34,14 +34,16 @@ describe("a task's context usage in its opened view", () => {
     expect(over).toContain('aria-valuenow="200000"');
   });
 
-  it("says the last compaction's before → after, in the owner's language, and how many there were", async () => {
+  it("says the last compaction's before → after, in the owner's language", async () => {
     await i18n.changeLanguage("zh-Hans");
     const one = renderToStaticMarkup(<ContextLine context={{ used: 42_000, max: 1_000_000 }} compactions={[{ at: Date.UTC(2026, 11, 5, 10), by: "auto", before: 222_000, after: 42_000 }]} />);
     expect(one).toContain("压缩过：222k → 42k");
     expect(one).toContain("42k / 1M");
+    // The newest one only, and no bar without a reading.
     const many = renderToStaticMarkup(<ContextLine context={undefined} compactions={[
       { at: Date.UTC(2026, 11, 5, 9), by: "auto", before: 368_000, after: 40_000 }, { at: Date.UTC(2026, 11, 5, 10), by: "main", before: 222_000 }]} />);
-    expect(many).toContain("压缩过 2 次，最近：222k");
+    expect(many).toContain("压缩过：222k<");
+    expect(many).not.toContain("368k");
     expect(many).not.toContain('role="progressbar"');
     await i18n.changeLanguage("en");
     expect(renderToStaticMarkup(<ContextLine context={undefined} compactions={[{ at: Date.UTC(2026, 11, 5, 10), by: "limit" }]} />)).toContain(">Compacted<");

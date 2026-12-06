@@ -325,11 +325,15 @@ export function contextReading(context: WebSubsession["context"]): { text: strin
   return { text: max ? `${tokenCount(context.used)} / ${tokenCount(max)}` : tokenCount(context.used), used: context.used, ...(max ? { max } : {}) };
 }
 
-/** The newest compaction as "222k → 42k" ("222k" alone until the size after it is known; undefined when neither size is), and how many there were. */
-export function compactionSummary(compactions: readonly WebSubsessionCompaction[] | undefined): { count: number; at: number; sizes?: string } | undefined {
+/**
+ * The newest compaction as "222k → 42k" ("222k" alone until the size after
+ * it is known; no sizes when neither is). Only the newest: the record keeps
+ * the last few, so their number is not how often it was compacted.
+ */
+export function lastCompaction(compactions: readonly WebSubsessionCompaction[] | undefined): { at: number; sizes?: string } | undefined {
   const last = compactions?.at(-1);
-  if (!compactions || !last) return undefined;
+  if (!last) return undefined;
   const sizes = last.before !== undefined && last.after !== undefined ? `${tokenCount(last.before)} → ${tokenCount(last.after)}`
     : last.before !== undefined ? tokenCount(last.before) : last.after !== undefined ? `→ ${tokenCount(last.after)}` : undefined;
-  return { count: compactions.length, at: last.at, ...(sizes ? { sizes } : {}) };
+  return { at: last.at, ...(sizes ? { sizes } : {}) };
 }

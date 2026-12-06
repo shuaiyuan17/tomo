@@ -38,8 +38,7 @@ export const tasks = {
     checkpoint: { heading: "检查点" },
     context: {
       label: "上下文", progress: "已用的上下文 token",
-      compacted: "压缩过：{{sizes}}", compactedMany: "压缩过 {{count}} 次，最近：{{sizes}}",
-      compactedNoSizes: "压缩过", compactedManyNoSizes: "压缩过 {{count}} 次",
+      compacted: "压缩过：{{sizes}}", compactedNoSizes: "压缩过",
     },
     doing: { heading: "{{agent}} 在做什么", inProgress: "进行中", pending: "未开始", done: "已完成", earlier: "显示更早的 {{count}} 项", fewer: "收起" },
     progress: { label: "{{agent}} 在做什么：", show: "展开 {{agent}} 在做的事", hide: "收起 {{agent}} 在做的事", next: "下一步：{{step}}", count: "已完成 {{done}}/{{total}} 步" },

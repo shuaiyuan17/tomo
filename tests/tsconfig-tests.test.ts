@@ -15,8 +15,8 @@ const root = join(import.meta.dirname, "..");
 function browserSideTests(): string[] {
   return readdirSync(join(root, "tests")).filter((name) => /\.test\.tsx?$/.test(name)).filter((name) => {
     const source = readFileSync(join(root, "tests", name), "utf8");
-    if (!/(?:from |import\()"\.\.\/web\/src\//.test(source)) return false;
-    const reaches = source.split("\n").filter((line) => /"\.\.\/src\/|"\.\/helpers/.test(line) && !line.includes("src/web/protocol.js"));
+    if (!/(?:from\s*|import\s*\(\s*)["'`]\.\.\/web\/src\//.test(source)) return false;
+    const reaches = source.split("\n").filter((line) => /["'`](?:\.\.\/src\/|\.\/helpers)/.test(line) && !line.includes("src/web/protocol.js"));
     return reaches.length === 0;
   }).map((name) => `tests/${name}`).sort();
 }

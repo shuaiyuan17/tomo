@@ -13,6 +13,7 @@ import { MAX_EVERY_MS, MIN_EVERY_MS, parseScheduleString, unschedulableReason } 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { readCronJobsSafely } from "../src/cli/cron-errors.js";
 import { addAt, addEvery, editJobs } from "./helpers/cron.js";
+import { openTomoDb } from "../src/db/index.js";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -420,6 +421,26 @@ describe("CronStore interrupted-run recovery", () => {
     store.setEnabled(job.id, true);
     const next = store.get(job.id)!.nextRunAt!;
     expect(store.markStarted(job.id, next)).toMatch(/^[0-9a-f]{8}$/);
+  });
+
+  it("a change writes back only the rows it changed, and keeps the jobs in the order they were added", () => {
+    const store = new CronStore(TEST_PATH);
+    const a = addEvery(store, { name: "a", message: "x" });
+    const b = addEvery(store, { name: "b", message: "x" });
+    const c = addEvery(store, { name: "c", message: "x" });
+    const db = openTomoDb(TEST_PATH);
+    try {
+      db.exec("CREATE TABLE written (id TEXT)");
+      db.exec("CREATE TRIGGER count_writes AFTER UPDATE ON cron_jobs BEGIN INSERT INTO written VALUES (new.id); END");
+    } finally { db.close(); }
+    store.setEnabled(b.id, false);
+    store.remove(a.id);
+    const d = addEvery(store, { name: "d", message: "x" });
+    const check = openTomoDb(TEST_PATH);
+    try {
+      expect(check.all<{ id: string }>("SELECT id FROM written").map((r) => r.id)).toEqual([b.id]);
+    } finally { check.close(); }
+    expect(new CronStore(TEST_PATH).list().map((j) => j.id)).toEqual([b.id, c.id, d.id]);
   });
 
   it("markStarted on a vanished job reports undefined instead of resurrecting it", () => {

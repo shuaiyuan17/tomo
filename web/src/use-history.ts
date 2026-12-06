@@ -12,24 +12,34 @@ function keep(old: HistoryMessage | undefined, next: HistoryMessage): HistoryMes
 
 /**
  * The latest page, read again (after a turn, an invalidation, a reconnect),
- * merged into what is loaded. A rewritten history (new revision) replaces it.
- * Messages that did not change keep their identity, and a read that changed
- * nothing returns `old` itself.
+ * merged into what is loaded. A rewritten history (new revision) replaces it,
+ * and so does a latest page that shares no message with it: what lies between
+ * the two was never read, so the page starts afresh with its own cursor rather
+ * than leaving a gap no cursor leads back to. Messages that did not change
+ * keep their identity, and a read that changed nothing returns `old` itself.
  */
 export function mergeLatest(old: HistoryPage, page: HistoryPage): HistoryPage {
   if (old.revision !== page.revision) return page;
   const known = new Map(old.messages.map((m) => [m.id, m]));
+  if (page.nextCursor !== null && old.messages.length > 0 && !page.messages.some((m) => known.has(m.id))) return page;
   const fresh = page.messages.map((m) => keep(known.get(m.id), m));
   const ids = new Set(fresh.map((m) => m.id));
   const messages = [...old.messages.filter((m) => !ids.has(m.id)), ...fresh];
-  // Older pages were loaded: their cursor still stands.
-  const nextCursor = old.messages.length > 100 ? old.nextCursor : page.nextCursor;
+  // The merged list starts where the loaded one did, unless the page reaches
+  // further back: the cursor belongs to whichever holds its first message.
+  const nextCursor = old.messages.length === 0 || ids.has(old.messages[0].id) ? page.nextCursor : old.nextCursor;
   const same = nextCursor === old.nextCursor && messages.length === old.messages.length && messages.every((m, i) => m === old.messages[i]);
   return same ? old : { revision: page.revision, messages, nextCursor };
 }
 
-/** An older page ("Load earlier messages"), put in front of what is loaded. */
-export function mergeOlder(old: HistoryPage, page: HistoryPage): HistoryPage {
+/**
+ * An older page ("Load earlier messages", read from `cursor`), put in front of
+ * what is loaded. A page that comes back after the loaded history moved on (a
+ * new revision, or a reconnect that replaced it and its cursor) belongs to a
+ * history no longer shown: it is dropped, and `old` returned as it is.
+ */
+export function mergeOlder(old: HistoryPage, page: HistoryPage, cursor: string): HistoryPage {
+  if (old.nextCursor !== cursor || old.revision !== page.revision) return old;
   const known = new Set(old.messages.map((m) => m.id));
   return { revision: page.revision, messages: [...page.messages.filter((m) => !known.has(m.id)), ...old.messages], nextCursor: page.nextCursor };
 }
@@ -62,13 +72,14 @@ export function useHistory(sessionId: string, revision: number) {
   }, [sessionId, revision, reloads]);
 
   const loadOlder = async () => {
-    if (!history.nextCursor || status === "loading-older") return;
+    const cursor = history.nextCursor;
+    if (!cursor || status === "loading-older") return;
     const target = sessionId;
     setStatus("loading-older");
     try {
-      const page = await api<HistoryPage>(`/sessions/${target}/messages?cursor=${encodeURIComponent(history.nextCursor)}`);
+      const page = await api<HistoryPage>(`/sessions/${target}/messages?cursor=${encodeURIComponent(cursor)}`);
       if (loaded.current !== target) return;
-      setHistory((old) => mergeOlder(old, page));
+      setHistory((old) => mergeOlder(old, page, cursor));
       setStatus("ready");
     } catch (error) {
       if (loaded.current !== target) return;

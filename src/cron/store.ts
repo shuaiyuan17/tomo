@@ -96,8 +96,11 @@ export class CronStore {
       // snapshot would be in neither the exported file nor, once that file is
       // imported back, the table.
       assertLegacyImported(db, this.legacyPath);
-      const before = new Map(db.all<{ id: string; job: string }>("SELECT id, job FROM cron_jobs").map((r) => [r.id, r.job]));
-      const jobs = readJobs(db);
+      // One read: the rows as stored (to tell what changed) and, from the same
+      // rows in seq order, the jobs `fn` works on.
+      const rows = db.all<{ id: string; job: string }>("SELECT id, job FROM cron_jobs ORDER BY seq");
+      const before = new Map(rows.map((r) => [r.id, r.job]));
+      const jobs = rows.map((r) => JSON.parse(r.job) as CronJob);
       const result = fn(jobs);
       const kept = new Set(jobs.map((j) => j.id));
       for (const id of before.keys()) if (!kept.has(id)) db.run("DELETE FROM cron_jobs WHERE id = ?", id);

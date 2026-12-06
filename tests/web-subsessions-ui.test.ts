@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { activeSubsessions, canRetrySend, folded, hasProgress, leadsWithChat, progressSummary, planStepLook, showableTime, updateText, pendingFor, updatePending, isOpenSubsession, subsessionChatRows, subsessionState, subsessionStateLabel, isWorkingState, subsessionsRefreshMs, SUBSESSIONS_BACKGROUND_REFRESH_MS, msToNextLocalDay, startOfLocalDay, todaysSubsessions, watchLocalDay, withListBackground, tokenCount, contextReading, lastCompaction } from "../web/src/subsessions.js";
+import { activeSubsessions, canRetrySend, folded, hasProgress, leadsWithChat, progressSummary, planStepLook, showableTime, updateText, pendingFor, updatePending, isOpenSubsession, subsessionChatRows, subsessionState, subsessionStateLabel, isWorkingState, subsessionsRefreshMs, SUBSESSIONS_BACKGROUND_REFRESH_MS, msToNextLocalDay, startOfLocalDay, todaysSubsessions, watchLocalDay, withListBackground, tokenCount, contextReading, lastCompaction, shownContext } from "../web/src/subsessions.js";
 import type { WebSubsession, WebSubsessionDetail } from "../src/web/protocol.js";
 
 const task = (extra: Partial<WebSubsession> = {}): WebSubsession => ({ id: "s1", title: "T", status: "active", working: false,
@@ -322,9 +322,12 @@ describe("a task's context window in its header", () => {
     expect(lastCompaction([{ at: 5, by: "limit" }])).toEqual({ at: 5 });
   });
 
-  it("takes the reading from the list alone: a detail read before a compaction does not keep the old one in view", () => {
-    const stale = detail({ context: { used: 368_000, max: 1_000_000 } });
-    expect(withListBackground(stale, task())).not.toHaveProperty("context");
-    expect(withListBackground(stale, task({ context: { used: 42_000, max: 1_000_000 } })).context).toEqual({ used: 42_000, max: 1_000_000 });
+  it("takes the reading from the detail once it is read: a task that left the list while open keeps no old one in view", () => {
+    const kept = task({ context: { used: 368_000, max: 1_000_000 } });
+    // Not read yet: the list's.
+    expect(shownContext(undefined, kept)).toEqual({ used: 368_000, max: 1_000_000 });
+    // Read after a compaction: the new reading, or none until its next turn; never the summary's old one.
+    expect(shownContext(detail({ context: { used: 42_000, max: 1_000_000 } }), kept)).toEqual({ used: 42_000, max: 1_000_000 });
+    expect(shownContext(detail(), kept)).toBeUndefined();
   });
 });

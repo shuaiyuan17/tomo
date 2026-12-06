@@ -79,17 +79,16 @@ export function subsessionStateLabel(task: ShownTask): string {
 
 /**
  * An opened task as shown: what the list says now wins over the last detail
- * read (it is the newer of the two). `background`, `ownerAction` and
- * `context` are left out of a view, not set empty, once they no longer hold,
- * so they come from the list alone.
+ * read (it is the newer of the two). `background` and `ownerAction` are left
+ * out of a view, not set empty, once they no longer hold, so they come from
+ * the list alone.
  */
-export function withListBackground<D extends Partial<WebSubsession>>(detail: D | undefined, summary: WebSubsession): Omit<D, "background" | "ownerAction" | "reportSeq" | "context"> & WebSubsession {
+export function withListBackground<D extends Partial<WebSubsession>>(detail: D | undefined, summary: WebSubsession): Omit<D, "background" | "ownerAction" | "reportSeq"> & WebSubsession {
   const rest: Partial<WebSubsession> = { ...(detail ?? {}) };
   delete rest.background;
   delete rest.ownerAction;
   delete rest.reportSeq;
-  delete rest.context;
-  return { ...rest, ...summary } as Omit<D, "background" | "ownerAction" | "reportSeq" | "context"> & WebSubsession;
+  return { ...rest, ...summary } as Omit<D, "background" | "ownerAction" | "reportSeq"> & WebSubsession;
 }
 
 /**
@@ -316,6 +315,16 @@ export function tokenCount(tokens: number): string {
   // 999 500 and up reads as 1M, never "1000k".
   if (n < 999_500) return `${Math.round(n / 1000)}k`;
   return `${String(Math.round(n / 100_000) / 10)}M`;
+}
+
+/**
+ * The context reading an opened task shows: the detail's once it has been
+ * read, a missing one included (the detail is read again on every change of
+ * the list, and is the only reading still refreshed for a task that has left
+ * the list while open); the list's until then.
+ */
+export function shownContext(detail: Pick<WebSubsession, "context"> | undefined, summary: Pick<WebSubsession, "context">): WebSubsession["context"] {
+  return detail ? detail.context : summary.context;
 }
 
 /** The task's context as its header shows it: "222k / 1M" with the share used for the bar, or "222k" alone when the window is not known. */

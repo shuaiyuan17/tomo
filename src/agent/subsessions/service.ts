@@ -1170,8 +1170,9 @@ export class SubsessionService {
         committed = commit(matched ?? name, at);
       } finally {
         // A wait that was refused or threw: the question does not stand
-        // (a note an earlier, identical ask still holds is left alone).
-        if (!committed && !already) this.withdrawMessageNote(record.parentKey, exact);
+        // (a note an earlier, identical ask still waits on is left alone).
+        const held = matched ?? name;
+        if (!committed && (!already || current.askViaMain?.note !== held)) this.withdrawMessageNote(record.parentKey, (n) => messageNoteNameOf(n) === held);
       }
       if (!committed) return { ok: true, via: "main", withdrawn: true };
     }

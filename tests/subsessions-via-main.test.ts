@@ -622,6 +622,29 @@ describe("via-main: nothing lost, nothing twice", () => {
     expect(disk.get("dm:owner")!.filter((n) => n.includes("Merge?"))).toHaveLength(1);
   });
 
+  it("and when that repeated question is not asked after all, its note goes too", async () => {
+    let earlier = "";
+    let asked: unknown;
+    const h = harness({}, async (key, prompt, hh) => {
+      if (!prompt.includes("ship it?") || earlier) return { ok: true };
+      hh.service.noteToolUse(key);
+      hh.store.update(t.id, (r) => { r.seenThrough = r.pendingInput.at(-1)!.seq; });
+      earlier = messageNoteName(t.id, "ask", "Merge?", hh.store.get(t.id)!.pendingInput.at(-1)!.seq);
+      hh.notes.set("dm:owner", [...(hh.notes.get("dm:owner") ?? []), formatMessageNote(hh.store.get(t.id)!, "ask", "Merge?", earlier)]);
+      // Input this turn does not carry: the wait is refused.
+      hh.store.update(t.id, (r) => { appendInput(r, "wait, not yet", { from: "main", words: "wait, not yet" }); });
+      asked = await hh.service.ask(key, "Merge?");
+      return { ok: true };
+    });
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    h.service.ownerMessage("dm:owner", t.id, "ship it?");
+    await flush();
+    expect(asked).toMatchObject({ ok: true, withdrawn: true });
+    expect(messageNotes(h, "dm:owner").filter((n) => n.includes("Merge?"))).toEqual([]);
+  });
+
   it("the same words answering two different messages are two notes", async () => {
     const h = harness({}, async (key, prompt) => {
       if (prompt.includes("subsession-owner-message")) await h.service.reply(key, "Yes");

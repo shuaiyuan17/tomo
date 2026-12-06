@@ -49,6 +49,21 @@ describe("redactor", () => {
     expect(scrubKnownSecrets(encoded)).toBe(encoded);
   });
 
+  it("removes a value that contains another one whole, whichever was stored first", () => {
+    registerSecretValue("short", "a");
+    registerSecretValue("short-and-longer-tail", "b");
+    expect(scrubKnownSecrets("x short-and-longer-tail y short z")).toBe("x [REDACTED secret://b] y [REDACTED secret://a] z");
+  });
+
+  it("log records lose a stored value wherever it is in a string, however short or long", async () => {
+    registerSecretValue("pin42", "pin");
+    const { redactLogRecord } = await import("../src/redact.js");
+    const long = `${"a ".repeat(4_090)}${FAKE} ${"b ".repeat(5_000)}${FAKE}`;
+    const out = JSON.stringify(redactLogRecord({ short: "pin42", long }));
+    expect(out).not.toContain("pin42");
+    expect(out.split(REDACTED)).toHaveLength(3);
+  });
+
   it("scrubDeep keeps the shape, and identity when clean, because the CLI drops a misshapen rewrite", () => {
     const clean = { stdout: "ok", interrupted: false };
     expect(scrubDeep(clean)).toBe(clean);
@@ -114,6 +129,12 @@ describe("KeychainBackend, against a fake security binary", () => {
     await expect(new KeychainBackend(join(dir, "missing")).get("x")).rejects.toBeInstanceOf(CredentialStoreError);
     await expect(new KeychainBackend(fakeSecurity(dir, "exit 0").path).put("x", "fake-é-value")).rejects.toBeInstanceOf(CredentialStoreError);
   });
+
+  it("gives up on a security call that never answers, so the load can fail and be retried", async () => {
+    const stuck = new KeychainBackend(fakeSecurity(dir, "exec sleep 30").path, 200);
+    await expect(stuck.get("x")).rejects.toBeInstanceOf(CredentialStoreError);
+    await expect(stuck.put("x", FAKE)).rejects.toBeInstanceOf(CredentialStoreError);
+  }, 5_000);
 
   it("stores only printable ASCII, which `security -w` prints unchanged", () => {
     expect(isStorableValue("ghp_abc DEF-123!")).toBe(true);

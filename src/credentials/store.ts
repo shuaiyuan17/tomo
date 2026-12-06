@@ -29,6 +29,9 @@ export class MemoryBackend implements CredentialBackend {
 }
 
 const ERR_NOT_FOUND = 44;
+/** How long one `security` call may take: long enough for the owner to answer a
+ *  keychain prompt, and never for good (the redactor's load waits for it). */
+const SECURITY_TIMEOUT_MS = 60_000;
 
 /**
  * Values the keychain hands back unchanged from `find-generic-password -w`:
@@ -49,15 +52,21 @@ export function isStorableValue(value: string): boolean {
  * needs quoting. Reading passes only the name in argv.
  */
 export class KeychainBackend implements CredentialBackend {
-  constructor(private readonly securityPath = "/usr/bin/security") {}
+  constructor(private readonly securityPath = "/usr/bin/security", private readonly timeoutMs = SECURITY_TIMEOUT_MS) {}
 
   private run(args: string[], stdin?: string): Promise<{ code: number | null; stdout: string }> {
     return new Promise((resolve, reject) => {
       const child = spawn(this.securityPath, args, { stdio: [stdin === undefined ? "ignore" : "pipe", "pipe", "ignore"] });
       const chunks: Buffer[] = [];
       child.stdout?.on("data", (chunk: Buffer) => chunks.push(chunk));
-      child.on("error", () => reject(new CredentialStoreError()));
-      child.on("close", (code) => resolve({ code, stdout: Buffer.concat(chunks).toString("utf8") }));
+      const timer = setTimeout(() => {
+        child.kill("SIGKILL");
+        child.stdout?.destroy();
+        reject(new CredentialStoreError());
+      }, this.timeoutMs);
+      timer.unref();
+      child.on("error", () => { clearTimeout(timer); reject(new CredentialStoreError()); });
+      child.on("close", (code) => { clearTimeout(timer); resolve({ code, stdout: Buffer.concat(chunks).toString("utf8") }); });
       if (stdin !== undefined) {
         child.stdin?.on("error", () => {});
         child.stdin?.end(stdin);

@@ -1037,6 +1037,39 @@ describe("McpOAuthManager", () => {
 // the daemon with it.
 // ---------------------------------------------------------------------------
 
+describe("McpOAuthManager: a token store it cannot read", () => {
+  type Write = { writeToken(key: string, token: unknown): void; writeTokenIfUnchanged(key: string, token: unknown, revision: number): boolean };
+  const manager = () => new McpOAuthManager({ workspaceDir: TEST_DIR, now: () => 1_000 }) as unknown as Write;
+  const token = record({ expiresAt: 9_000, accessToken: "new-access" });
+
+  it("sets a damaged file aside before writing a new one", () => {
+    for (const text of ['{"mcpOAuth": {"other": {"refreshToken": "keep-me"', "null"]) {
+      const path = seedStore({});
+      writeFileSync(path, text);
+      vi.spyOn(log, "error").mockImplementation(() => {});
+      manager().writeToken("docs", token);
+      expect(storedRecord(path, "docs").accessToken).toBe("new-access");
+      expect(readFileSync(`${path}.corrupt-1000`, "utf-8")).toBe(text);
+    }
+  });
+
+  it("writes nothing when the file is there but can't be read", () => {
+    const path = seedStore({});
+    rmSync(path);
+    mkdirSync(path);
+    expect(() => manager().writeToken("docs", token)).toThrow(/EISDIR/);
+    expect(() => manager().writeTokenIfUnchanged("docs", token, 0)).toThrow(/EISDIR/);
+    expect(statSync(path).isDirectory()).toBe(true);
+  });
+
+  it("starts a new one when there is no file", () => {
+    const path = seedStore({});
+    rmSync(path);
+    manager().writeToken("docs", token);
+    expect(storedRecord(path, "docs").accessToken).toBe("new-access");
+  });
+});
+
 describe("OAuth callback listener", () => {
   /** Speak raw HTTP so the Host header can be malformed on purpose — no
    *  client library will send these. Resolves with the status line. */

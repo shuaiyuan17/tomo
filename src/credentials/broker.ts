@@ -293,11 +293,14 @@ export class CredentialBroker {
     // A tapback or a sticker has no rawText: nobody typed it, so it cannot be a value.
     if (message.rawText === undefined) return false;
 
-    const late = this.state.closedWindows.find((w) =>
+    // Sent since the open request was made, in its channel: the answer to it,
+    // though an earlier request's window (with its slack) may reach this far.
+    const pending = this.state.pending;
+    const answers = pending?.channel === channel.name && message.timestamp >= pending.expiresAt - this.timeoutMs;
+    const late = answers ? undefined : this.state.closedWindows.find((w) =>
       message.timestamp >= w.startsAt - WINDOW_SLACK_MS && message.timestamp <= w.expiresAt + WINDOW_SLACK_MS);
     if (late) return this.dropLate(channel, message, late);
 
-    const pending = this.state.pending;
     if (!pending) return false;
     return channel.name === pending.channel
       ? this.capture(channel, message, pending)
@@ -364,6 +367,8 @@ export class CredentialBroker {
   private async store(pending: PendingRequest, value: string): Promise<boolean> {
     const ref = secretRefFor(pending.name);
     this.endRequest(pending);
+    // Before the write, which can wait on the keychain (or fail after storing it).
+    registerSecretValue(value, pending.name);
     try {
       await this.deps.backend.put(pending.name, value);
     } catch {
@@ -371,7 +376,6 @@ export class CredentialBroker {
       this.deps.notifySession(pending.sessionKey, `The owner replied, but ${ref} could not be stored.`);
       return false;
     }
-    registerSecretValue(value, pending.name);
     if (!this.state.names.includes(pending.name)) this.state.names.push(pending.name);
     this.persist();
     log.info({ name: pending.name, channel: pending.channel }, "Credential captured from the owner");

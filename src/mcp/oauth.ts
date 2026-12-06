@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { writeFileAtomicSync } from "../fs-utils.js";
 import { log } from "../logger.js";
@@ -980,11 +980,38 @@ export class McpOAuthManager {
     return await response.json() as Record<string, unknown>;
   }
 
+  /** The stored tokens, or none while the file cannot be read. Only to look: what is written back comes from loadStore. */
   private readStore(): TokenStoreFile {
-    if (!existsSync(this.tokenStorePath)) return {};
     try {
-      return JSON.parse(readFileSync(this.tokenStorePath, "utf-8")) as TokenStoreFile;
+      return this.loadStore();
     } catch {
+      return {};
+    }
+  }
+
+  /** The stored tokens; empty only when there is no file. Throws when it cannot be read, a SyntaxError when it holds no JSON object. */
+  private loadStore(): TokenStoreFile {
+    let text: string;
+    try {
+      text = readFileSync(this.tokenStorePath, "utf-8");
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return {};
+      throw err;
+    }
+    const store = JSON.parse(text) as unknown;
+    if (store === null || typeof store !== "object" || Array.isArray(store)) throw new SyntaxError("the MCP OAuth token store is not a JSON object");
+    return store;
+  }
+
+  /** loadStore for a write. A damaged file is set aside, not written over: it may still hold other servers' tokens. */
+  private loadStoreForWrite(): TokenStoreFile {
+    try {
+      return this.loadStore();
+    } catch (err) {
+      if (!(err instanceof SyntaxError)) throw err;
+      const aside = `${this.tokenStorePath}.corrupt-${this.now()}`;
+      renameSync(this.tokenStorePath, aside);
+      log.error({ aside }, "The MCP OAuth token store was damaged; it was set aside and a new one started");
       return {};
     }
   }
@@ -993,10 +1020,11 @@ export class McpOAuthManager {
    * Compare-and-set variant of writeToken: stores `token` only if the record
    * under `key` still carries `expectedUpdatedAt`. The read and the write are
    * in one synchronous block, so nothing can interleave between them.
-   * Returns false when another writer won the race.
+   * Returns false when another writer won the race; throws when the store
+   * cannot be read (that says nothing about the record).
    */
   private writeTokenIfUnchanged(key: string, token: OAuthTokenRecord, expectedRevision: number): boolean {
-    const current = this.readStore().mcpOAuth?.[key];
+    const current = this.loadStore().mcpOAuth?.[key];
     // A record that VANISHED (revoked, cleared, hand-edited out) must not be
     // resurrected by an exchange that started while it still existed.
     if (!current) return false;
@@ -1023,15 +1051,13 @@ export class McpOAuthManager {
   }
 
   private writeToken(key: string, token: OAuthTokenRecord): void {
+    // Read-merge-write on the freshest copy, written atomically: a crash
+    // mid-write must not truncate a file holding every server's refresh token.
+    const store = this.loadStoreForWrite();
     // Any successful write clears the sweep's rest period: a refresh that
     // worked, and an interactive login that replaced the credential the
     // rejections were about.
     this.refreshBackoff.delete(key);
-    // Read-merge-write on the freshest copy, written atomically: a crash
-    // mid-write must not truncate a file holding every server's refresh
-    // token (readStore treats corrupt JSON as an empty store, so a torn
-    // write would otherwise silently discard all stored credentials).
-    const store = this.readStore();
     store.mcpOAuth = store.mcpOAuth ?? {};
     // Stamped here rather than by callers so EVERY path — refresh, interactive
     // grant, migration of a pre-revision record — advances it exactly once.

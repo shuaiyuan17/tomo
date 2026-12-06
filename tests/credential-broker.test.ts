@@ -196,6 +196,8 @@ describe("CredentialBroker", () => {
       expect(await broker.handleInbound(im.ch, reply())).toBe(true);
       expect(notes[0].body).toContain("could not be stored");
       expect(leakSurface()).not.toContain(FAKE);
+      // It may have been stored all the same: masked either way.
+      expect(scrubKnownSecrets(FAKE)).not.toContain(FAKE);
     });
 
     it("validates the name, cleans the purpose, allows one open request, and asks only on a channel that can capture", async () => {
@@ -372,6 +374,22 @@ describe("CredentialBroker", () => {
       expect(await late.handleInbound(im.ch, reply())).toBe(true);
       expect(backend.items.size).toBe(0);
       late.shutdown();
+    });
+
+    it("takes the answer to a new request made right after one timed out", async () => {
+      vi.useFakeTimers();
+      const broker = make();
+      await broker.request("old", "p", SESSION, IM);
+      await vi.advanceTimersByTimeAsync(CREDENTIAL_REQUEST_TIMEOUT_MS + 10_000);
+      await broker.request("new", "p", SESSION, IM);
+      // Sent before the new request: still the old one's late reply. So is one on another channel.
+      expect(await broker.handleInbound(im.ch, reply({ timestamp: Date.now() - 1_000 }))).toBe(true);
+      expect(await broker.handleInbound(tg.ch, reply({ senderId: TG_OWNER, chatId: "1001" }))).toBe(true);
+      expect(backend.items.size).toBe(0);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await broker.handleInbound(im.ch, reply())).toBe(true);
+      expect([...backend.items]).toEqual([["new", FAKE]]);
+      broker.shutdown();
     });
 
     it("judges by send time, letting through what was clearly outside the window", async () => {

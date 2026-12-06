@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -81,6 +81,17 @@ describe("mediaFile", () => {
     expect(await data.mediaFile(ownerId, viaImessage)).toMatchObject({ type: "image/png" });
     expect(await data.mediaFile(ownerId, collided)).toMatchObject({ type: "image/png" });
     await expect(data.mediaFile(webSessionId("telegram:-1"), good)).rejects.toMatchObject({ status: 404 });
+  });
+  it("reads the session catalog once per history page or media request, however many messages it holds", async () => {
+    // A page of web messages, each naming an upload: the catalog (a registry read) used to be read again per message.
+    for (let i = 0; i < 100; i++) inbound([join(images, name("web_owner", `guid-${i}`))], { channel: "web" });
+    const catalog = vi.spyOn(data, "catalog");
+    const page = await data.history(ownerId);
+    expect(page.messages).toHaveLength(100);
+    expect(catalog).toHaveBeenCalledTimes(1);
+    catalog.mockClear();
+    await data.mediaFile(ownerId, join(images, name("web_owner", "guid-0"))).catch(() => undefined);
+    expect(catalog).toHaveBeenCalledTimes(1);
   });
   it("ignores look-alike markers: typed by the owner on the web, written by Tomo, or not leading", async () => {
     const good = join(images, name("telegram_test-owner"));

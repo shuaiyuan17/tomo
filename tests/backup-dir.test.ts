@@ -63,7 +63,7 @@ vi.mock("../src/runtime-paths.js", () => ({
 }));
 
 const { statSync } = await import("node:fs");
-const { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } = await import("node:fs");
+const { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } = await import("node:fs");
 const { backupCommand, setPromptOutput } = await import("../src/cli/backup.js");
 
 const run = (argv: string[], answer?: Iterable<string> | AsyncIterable<string>) => runBackupCommand(backupCommand, setPromptOutput, argv, answer);
@@ -298,7 +298,7 @@ describe("backup.dir set but unusable: list and restore say so", () => {
     // that holds the backups. The backup itself is untouched, so the
     // identity re-check alone would pass.
     async function* answer(): AsyncGenerator<string> {
-      rmSync(link);
+      unlinkSync(link);
       symlinkSync(join(paths.home, "external-disk"), link);
       yield "y\n";
     }

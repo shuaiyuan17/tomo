@@ -90,9 +90,10 @@ export function App() {
   useEffect(() => { publishSubsessions(subsessionList.tasks, subsessionList.available); }, [subsessionList]);
   /** The sub-session open in the rail: here, so a card in the chat can open one ("Open task"). */
   const [openedSub, setOpenedSub] = useState<string>();
+  const [openSubRequest, setOpenSubRequest] = useState(0);
   const ownerConversation = !!selectedId && selectedId === ownerId;
   const activityEnv = useMemo(() => ({ sessions, sessionId: selectedId, ownerConversation,
-    openTask: (id: string) => { setOpenedSub(id); setMenuOpen(false); setTasksOpen(true); } }), [sessions, selectedId, ownerConversation, setTasksOpen]);
+    openTask: (id: string) => { setOpenedSub(id); setOpenSubRequest((n) => n + 1); setMenuOpen(false); setTasksOpen(true); } }), [sessions, selectedId, ownerConversation, setTasksOpen]);
   // A sub-session running now counts on the Tasks button like a running subagent.
   const running = runningCount(web.tasks) + activeSubsessions(subsessionList.tasks);
   // The owner writes to one of their sub-sessions from its chat in the rail, and marks what its report asked done (same gate as a message).
@@ -187,7 +188,7 @@ export function App() {
         style={railSize.width !== null ? { width: railSize.width } : undefined}
         className="group/rail relative flex min-h-0 w-[300px] shrink-0 flex-col overflow-hidden border-l px-3.5 pt-3 pb-4 max-overlay:fixed max-overlay:top-(--app-header) max-overlay:right-0 max-overlay:bottom-0 max-overlay:z-30 max-overlay:w-[min(340px,88vw)] max-overlay:bg-background max-overlay:px-3 max-overlay:pt-3 max-overlay:shadow-2xl max-overlay:transition-transform max-overlay:duration-[220ms] max-overlay:data-[state=closed]:translate-x-full max-phone:pb-[max(1rem,env(safe-area-inset-bottom))]">
         <div className="flex min-h-0 min-w-[246px] flex-1 flex-col transition-[opacity,transform] duration-[220ms] min-overlay:group-data-[state=closed]/rail:translate-x-4 min-overlay:group-data-[state=closed]/rail:opacity-0"><TasksPanel tasks={web.tasks} sessions={sessions} onClose={closeTasks} control={taskControl} subsessions={railSubsessions}
-          openedSub={openedSub} onOpenSub={setOpenedSub}
+          openedSub={openedSub} openSubRequest={openSubRequest} onOpenSub={setOpenedSub}
           footer={<ScheduledSection revision={web.cronRevision} onNavigate={() => { if (overlay) setTasksOpen(false); }} />} /></div>
         {railSize.separator && <div {...railSize.separator}
           className="group/handle absolute inset-y-0 left-0 z-10 w-2 cursor-col-resize touch-none outline-none">

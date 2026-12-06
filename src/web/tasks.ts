@@ -45,6 +45,8 @@ export interface TaskBoardOptions {
    * nothing sent can be taken back. Hidden slots keep receiving events.
    */
   router?: () => (slot: string) => string | undefined;
+  /** The sub-session a slot is the session of (`s12` for `task:s12`), stamped on its tasks as `subsessionId`. */
+  subsessionOf?: (slot: string) => string | undefined;
 }
 
 /**
@@ -73,16 +75,20 @@ export class TaskBoard {
   private history = new Map<string, Map<string, WebTask>>();
   /** Per slot and task: when progress last changed (for `/tasks`; never published). */
   private activity = new Map<string, Map<string, number>>();
+  /** Fires when the oldest history entry is past its retention (see forget). */
+  private historyTimer: ReturnType<typeof setTimeout> | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private readonly now: () => number;
   private readonly retainMs: number;
 
   private readonly router: () => (slot: string) => string | undefined;
+  private readonly subsessionOf: (slot: string) => string | undefined;
 
   constructor(private readonly send: (sessionId: string, tasks: WebTask[]) => void, options: TaskBoardOptions = {}) {
     this.now = options.now ?? Date.now;
     this.retainMs = options.retainMs ?? TASK_RETENTION_MS;
     this.router = options.router ?? (() => (slot) => slot);
+    this.subsessionOf = options.subsessionOf ?? (() => undefined);
   }
 
   /**
@@ -130,6 +136,9 @@ export class TaskBoard {
     for (const slot of this.sessions.keys()) if (match(slot)) return true;
     return false;
   }
+
+  /** Whether the board holds any task of this slot (live or recently ended). */
+  hasSlot(slot: string): boolean { return this.sessions.has(slot); }
 
   /** Whether the board still holds this task (live or recently ended). */
   holds(slot: string, taskId: string): boolean { return this.sessions.get(slot)?.has(taskId) ?? false; }
@@ -208,7 +217,7 @@ export class TaskBoard {
     return { running, ended };
   }
 
-  dispose(): void { clearTimeout(this.timer); this.timer = undefined; }
+  dispose(): void { clearTimeout(this.timer); this.timer = undefined; clearTimeout(this.historyTimer); this.historyTimer = undefined; }
 
   private store(sessionId: string, next: Map<string, WebTask>): void {
     // Per session, live tasks first, then the most recently ended.
@@ -233,6 +242,33 @@ export class TaskBoard {
       .sort((a, b) => b.endedAt! - a.endedAt!).slice(0, MAX_SESSION_HISTORY);
     if (list.length) this.history.set(slot, new Map(list.map((task) => [task.taskId, task])));
     else this.history.delete(slot);
+    this.scheduleForget();
+  }
+
+  /**
+   * Drops history past its retention from every slot, on a timer of its own
+   * set for when the oldest entry is due. `remember` only tidies the slot it
+   * writes; a slot that never hears of a task again (a finished sub-session,
+   * whose key is never reused) would keep its last history for as long as the
+   * daemon runs, and nothing else here runs while the board is idle.
+   */
+  private forget(): void {
+    const cutoff = this.now() - HISTORY_RETENTION_MS;
+    for (const [slot, history] of [...this.history]) {
+      for (const [id, task] of [...history]) if (task.endedAt! < cutoff) history.delete(id);
+      if (!history.size) this.history.delete(slot);
+    }
+    this.scheduleForget();
+  }
+
+  /** Sets the history timer, unless one is waiting: what is remembered later is due later. */
+  private scheduleForget(): void {
+    if (this.historyTimer) return;
+    let oldest = Infinity;
+    for (const history of this.history.values()) for (const task of history.values()) oldest = Math.min(oldest, task.endedAt!);
+    if (oldest === Infinity) return;
+    this.historyTimer = setTimeout(() => { this.historyTimer = undefined; this.forget(); }, Math.max(0, oldest + HISTORY_RETENTION_MS - this.now()) + 1);
+    this.historyTimer.unref?.();
   }
 
   /**
@@ -302,7 +338,8 @@ export class TaskBoard {
     const slots = new Map<string, Map<string, string>>();
     for (const [slot, tasks] of picked) {
       const target = targets.get(slot)!;
-      out.set(target, [...(out.get(target) ?? []), ...tasks.map((task) => ({ ...task, sessionId: target }))]);
+      const subsessionId = this.subsessionOf(slot);
+      out.set(target, [...(out.get(target) ?? []), ...tasks.map((task) => ({ ...task, sessionId: target, ...(subsessionId ? { subsessionId } : {}) }))]);
       const bySlot = slots.get(target) ?? new Map<string, string>();
       for (const task of tasks) bySlot.set(task.taskId, slot);
       slots.set(target, bySlot);

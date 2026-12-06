@@ -217,7 +217,14 @@ export interface WebSubsessionDoneResult { task: WebSubsession }
 export const SUBSESSION_ID = /^s[1-9]\d{0,8}$/;
 
 export interface WebTask {
+  /**
+   * The browser session it runs in. For a task of one of the owner's
+   * sub-sessions (`subsessionId` set) this is an id of its own, in no catalog:
+   * the task routes take it like any other.
+   */
   sessionId: string;
+  /** Set when it is the work of one of the owner's sub-sessions (`s12`): shown in that task's view, not as a conversation's. */
+  subsessionId?: string;
   taskId: string;
   taskType: string;
   subagentType?: string;

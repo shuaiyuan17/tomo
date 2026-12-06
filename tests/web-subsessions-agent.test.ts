@@ -42,6 +42,11 @@ describe("the web's access to sub-sessions", () => {
     await waitFor(() => expect(web.list().tasks.find((t) => t.id === "s1")?.working).toBe(true));
     expect(web.list()).toMatchObject({ available: true, tasks: [{ id: "s1", title: "Mine", status: "active" }] });
     expect(web.get("s2")).toBeUndefined();
+    // Whose work the browser may be shown: the tasks of the conversation that is both the one it shows and the one listed here.
+    expect(web.owns!("s1", "dm:alex")).toBe(true);
+    expect(web.owns!("s2", "dm:alex")).toBe(false);
+    expect(web.owns!("s2", "telegram:-100")).toBe(false);
+    expect(web.owns!("s1", "telegram:12345")).toBe(false);
     expect(web.get("s1")).toMatchObject({ id: "s1", brief: "Do mine.", conversation: [] });
     // A search is of the owner's tasks only too (by the brief here), and is not the plain list.
     expect(web.list("do MINE").tasks.map((t) => t.id)).toEqual(["s1"]);

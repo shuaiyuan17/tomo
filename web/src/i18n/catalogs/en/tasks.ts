@@ -34,6 +34,7 @@ export const tasks = {
     conversation: "Conversation with {{id}}",
     you: "You", tag: { ask: "Question", notify: "Update" }, report: "Report", earlierReport: "Earlier report #{{seq}}",
     checkpoint: { heading: "Checkpoint" },
+    work: { heading: "Running in the background", running_one: "{{count}} running", running_other: "{{count}} running" },
     context: {
       label: "Context", progress: "Context tokens used",
       compacted: "Compacted: {{sizes}}", compactedNoSizes: "Compacted",

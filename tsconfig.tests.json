@@ -41,6 +41,8 @@
     "tests/web-subsession-context.test.tsx",
     "tests/web-subsession-done.test.tsx",
     "tests/web-subsession-progress-fold.test.tsx",
+    "tests/web-subsession-work.test.tsx",
+    "tests/web-subsession-work-reopen.test.tsx",
     "tests/web-subsessions-ui.test.ts",
     "tests/web-tasks-view.test.ts",
     "tests/web-trace.test.tsx",

@@ -2092,6 +2092,14 @@ export class Agent {
       return { background: service.backgroundRunning(record), model: resolveModelName(chosen) ?? chosen };
     };
     return {
+      owns: (id, ownerKey) => {
+        const scope = this.router.ownerSessionKey();
+        if (!scope || !service.available()) return undefined;
+        // Only the scope `list` and `get` serve: a browser showing another of the owner's keys
+        // (a legacy one) is shown the work of no task, rather than of tasks that key never started.
+        if (ownerKey !== scope) return false;
+        try { return service.get(id)?.parentKey === scope; } catch { return undefined; }
+      },
       list: (query) => {
         const scope = this.router.ownerSessionKey();
         if (!scope || !service.available()) return { available: false, tasks: [] };

@@ -36,6 +36,7 @@ export const tasks = {
     conversation: "和 {{id}} 的对话",
     you: "你", tag: { ask: "提问", notify: "通知" }, report: "报告", earlierReport: "较早的报告 #{{seq}}",
     checkpoint: { heading: "检查点" },
+    work: { heading: "后台在跑", running_other: "{{count}} 个在跑" },
     context: {
       label: "上下文", progress: "已用的上下文 token",
       compacted: "压缩过：{{sizes}}", compactedNoSizes: "压缩过",

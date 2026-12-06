@@ -137,12 +137,13 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
       return;
     }
     const bootstrap = url.pathname === "/api/v1/bootstrap" && req.method === "GET";
+    // The streams below are served before the API routes: each asks for the session itself.
     const session = api ? (bootstrap ? access.bootstrap(req, res, url, origin) : access.require(req, origin)) : undefined;
-    if (url.pathname === "/api/v1/events" && req.method === "GET") {
+    if (session !== undefined && url.pathname === "/api/v1/events" && req.method === "GET") {
       await events(url, req, res, origin, rpc);
       return;
     }
-    if (url.pathname === "/api/v1/screen" && req.method === "GET") {
+    if (session !== undefined && url.pathname === "/api/v1/screen" && req.method === "GET") {
       await screen(url, req, res, origin, rpc);
       return;
     }

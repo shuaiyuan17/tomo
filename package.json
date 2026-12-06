@@ -20,6 +20,7 @@
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "lint": "eslint src/ tests/ web/",
+    "typecheck:tests": "tsc -p tsconfig.tests.json",
     "prepublishOnly": "npm run build",
     "postinstall": "echo '\n  Welcome to Tomo! 🤖\n\n  First time?  tomo init\n  Start:       tomo start\n  Upgraded?    tomo restart\n  Help:        tomo --help\n'",
     "test:e2e": "npm run build && npm run test:e2e:ci",

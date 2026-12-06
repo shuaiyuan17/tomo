@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Text } from "../web/src/markdown.js";
 
-const render = (text: string, breaks = true) => renderToStaticMarkup(createElement(Text, { breaks }, text));
+const render = (text: string, breaks = true) => renderToStaticMarkup(createElement(Text, { breaks, children: text }));
 
 describe("chat message line breaks", () => {
   it("keeps single newlines (a list typed one item per line in iMessage)", () => {

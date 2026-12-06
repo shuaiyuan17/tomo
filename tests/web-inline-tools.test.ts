@@ -69,7 +69,7 @@ describe("mergeTools", () => {
     expect(mergeTools(full, page([], 10), "newer")).toBe(full);
     expect(mergeTools(full, page(full.items, 10), "newer")).toBe(full);
     expect(mergeTools(full, page([], 12), "newer")).not.toBe(full);
-    expect(mergeTools(full, { ...page([], 10), unreadable: true }, "newer").unreadable).toBe(true);
+    expect(mergeTools(full, { ...page([], 10), unreadable: 1 }, "newer").unreadable).toBe(true);
   });
 });
 

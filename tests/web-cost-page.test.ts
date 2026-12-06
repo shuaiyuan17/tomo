@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createElement } from "react";
-import type { WebCostDay, WebCostTurn } from "../src/web/protocol.js";
+import type { WebCostDay, WebCostSplit, WebCostTurn } from "../src/web/protocol.js";
 import { addDays, bin, busiestHour, calendarStart, calendarWeeks, costDayHash, dayEyebrow, duration, pickDay, quotaWindows, resetsIn, turnMeta, turnTitle, usd,
   versusTypical, weekday } from "../web/src/cost.js";
 import { Columns, Heatmap, Ranked } from "../web/src/cost-charts.js";
 import { focusFromHash, STUDY_PAGES, viewFromHash } from "../web/src/study-data.js";
 
-const split = { you: 0, background: 0, scheduled: 0 };
+const split = { you: 0, background: 0, scheduled: 0, tasks: 0 } satisfies WebCostSplit;
 const dayOf = (date: string, costUsd: number, extra: Partial<WebCostDay> = {}): WebCostDay =>
   ({ date, costUsd, turns: costUsd ? 3 : 0, byCategory: { ...split, you: costUsd }, recorded: true, overcounted: false, backfilled: false, ...extra });
 const turn = (extra: Partial<WebCostTurn> = {}): WebCostTurn => ({ ts: 0, date: "2026-11-15", session: { label: "Shuai (DM)", kind: "dm" }, category: "you", source: "owner", costUsd: 1, ...extra });

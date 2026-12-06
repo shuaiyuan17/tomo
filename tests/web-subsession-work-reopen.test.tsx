@@ -20,8 +20,11 @@ describe("opening a sub-session again while one of its own tasks is in front", (
     model: "claude-opus-5-5", createdAt: 1, lastActivityAt: 1, activeMs: 0, revision: 1, writable: true };
   const tasks: WebTask[] = [{ sessionId: "sub-12", subsessionId: "s12", taskId: "agent", taskType: "local_agent", description: "Read the changelog",
     ambient: false, background: true, startedAt: Date.now() - 65_000, state: "running" }];
-  const panel = (openSubRequest: number) => createElement(TasksPanel, { tasks, sessions: [], subsessions: { tasks: [sub], revision: 1 }, openedSub: "s12", openSubRequest, onOpenSub: () => {} });
-  const work = () => host.querySelector('[data-testid="subsession-work"]');
+  const send = async () => sub;
+  const panel = (openSubRequest: number) => createElement(TasksPanel, { tasks, sessions: [], subsessions: { tasks: [sub], revision: 1, send }, openedSub: "s12", openSubRequest, onOpenSub: () => {} });
+  // The sub-session's own view, when it is the one in front (under one of its tasks it stays mounted, hidden).
+  const work = () => { const found = host.querySelector('[data-testid="subsession-work"]'); return found && !found.closest(".hidden") ? found : null; };
+  const input = () => host.querySelector<HTMLTextAreaElement>('[data-testid="subsession-input"]');
 
   it("returns to the sub-session's view", async () => {
     await act(async () => root.render(panel(1)));
@@ -35,5 +38,21 @@ describe("opening a sub-session again while one of its own tasks is in front", (
     expect(work()).toBeNull();
     await act(async () => root.render(panel(2)));
     expect(work()).not.toBeNull();
+  });
+
+  it("keeps what was being written to the sub-session while one of its tasks is looked at", async () => {
+    await act(async () => root.render(panel(1)));
+    const field = input()!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "use plan B");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(input()!.value).toBe("use plan B");
+    const row = [...host.querySelectorAll<HTMLElement>('[data-testid="subsession-work"] button')].find((button) => button.textContent?.includes("Read the changelog"));
+    await act(async () => row!.click());
+    expect(work()).toBeNull();
+    await act(async () => root.render(panel(2)));
+    expect(work()).not.toBeNull();
+    expect(input()!.value).toBe("use plan B");
   });
 });

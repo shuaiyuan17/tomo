@@ -80,18 +80,24 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
   // Above the view: its slide-in leaves it a layer of its own, which would cover the button.
   // Before the sub-session's view: one of its own tasks opens over it, and Back returns to it.
   // Its tasks are read-only here (Stop and "to background" are the owner conversation's).
-  if (openTask) return <div className="motion-from-right relative flex min-h-0 flex-1 flex-col">
+  const taskView = openTask && <div className="motion-from-right relative flex min-h-0 flex-1 flex-col">
     <div className="absolute top-0 right-1">{close}</div>
     <ChunkBoundary what={t("view")} className="min-h-0 flex-1"><SubagentView key={`${openTask.sessionId}/${openTask.taskId}`} task={openTask} control={openTask.subsessionId === undefined ? control : undefined} onBack={() => { setCameBack(true); setOpened(undefined); }} /></ChunkBoundary>
   </div>;
   const work = openSub ? subsessionWork(tasks, openSub.id) : undefined;
-  if (openSub && subsessions) return <div className="relative flex min-h-0 flex-1 flex-col">
-    <div className="absolute top-0 right-1 z-10">{close}</div>
-    <SubsessionView key={openSub.id} summary={openSub} revision={subsessions.revision} send={subsessions.send} done={subsessions.done}
-      work={work && work.rows.length > 0 ? <SubsessionWork id={openSub.id} rows={work.rows} running={work.running} now={now} openFolds={openFolds} setOpenFolds={setOpenFolds}
-        onOpen={(task) => setOpened({ sessionId: task.sessionId, taskId: task.taskId })} /> : undefined}
-      onBack={() => { setCameBack(true); setOpenedSub(undefined); }} />
-  </div>;
+  // Under one of its own tasks the sub-session's view stays mounted, hidden: what is being written to it is still there on Back.
+  const over = !!openTask && openTask.subsessionId !== undefined && openTask.subsessionId === openSub?.id;
+  if (openSub && subsessions && (!openTask || over)) return <>
+    {over && taskView}
+    <div className={cn("relative flex min-h-0 flex-1 flex-col", over && "hidden")}>
+      <div className="absolute top-0 right-1 z-10">{close}</div>
+      <SubsessionView key={openSub.id} summary={openSub} revision={subsessions.revision} send={subsessions.send} done={subsessions.done}
+        work={work && work.rows.length > 0 ? <SubsessionWork id={openSub.id} rows={work.rows} running={work.running} now={now} openFolds={openFolds} setOpenFolds={setOpenFolds}
+          onOpen={(task) => setOpened({ sessionId: task.sessionId, taskId: task.taskId })} /> : undefined}
+        onBack={() => { setCameBack(true); setOpenedSub(undefined); }} />
+    </div>
+  </>;
+  if (taskView) return taskView;
   return <section className={cn("flex min-h-0 flex-1 flex-col", cameBack && "motion-from-left")} aria-labelledby="tasks-heading">
     <div className="mb-1.5 flex items-center justify-between gap-3 pr-1 pl-2.5">
       <h2 id="tasks-heading" className="m-0 text-base font-semibold tracking-[-0.1px]">{t("heading")}</h2>

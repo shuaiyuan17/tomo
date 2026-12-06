@@ -313,9 +313,11 @@ export class CronScheduler {
       // as the in-flight guard: a daemon killed at any point from here on
       // leaves an unacknowledged run token, which recovery reads on the next
       // start, and settles it as interrupted (never re-run automatically).
-      const runId = this.store.markStarted(jobId);
+      const runId = this.store.markStarted(jobId, Date.now());
       if (runId === undefined) {
-        // Removed between the due-scan and dispatch (concurrent CLI/tool call).
+        // Removed, disabled or moved to a later slot between the due-scan and
+        // dispatch (a concurrent CLI, web or tool call): nothing to run.
+        log.info({ jobId, name }, "Cron job no longer due at dispatch; not run");
         return;
       }
       log.info({ jobId, name, runId }, "Cron triggered: %s", message);

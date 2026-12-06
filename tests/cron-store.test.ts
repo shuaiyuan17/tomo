@@ -407,6 +407,21 @@ describe("CronStore interrupted-run recovery", () => {
     expect(isInterrupted(new CronStore(TEST_PATH).list()[0])).toBe(false);
   });
 
+  it("markStarted with dueBy claims only a job still enabled and due, and writes nothing otherwise", () => {
+    const store = new CronStore(TEST_PATH);
+    const job = addRecurring(store);
+    const due = store.get(job.id)!.nextRunAt!;
+    expect(store.markStarted(job.id, due - 1)).toBeUndefined();
+    store.setEnabled(job.id, false);
+    expect(store.markStarted(job.id, due + 1)).toBeUndefined();
+    const untouched = new CronStore(TEST_PATH).get(job.id)!;
+    expect(untouched.lastRunId ?? null).toBeNull();
+    expect(untouched.lastStartedAt ?? null).toBeNull();
+    store.setEnabled(job.id, true);
+    const next = store.get(job.id)!.nextRunAt!;
+    expect(store.markStarted(job.id, next)).toMatch(/^[0-9a-f]{8}$/);
+  });
+
   it("markStarted on a vanished job reports undefined instead of resurrecting it", () => {
     const store = new CronStore(TEST_PATH);
     const job = addRecurring(store);

@@ -38,6 +38,7 @@ describe("highlightCode", () => {
     const kinds = (code: string, lang: string) => highlightCode(code, lang)!.filter((t) => t.kind).map((t) => [t.kind, t.text]);
     expect(kinds('/* open\nconst a = "b";', "ts")).toEqual([["kw", "const"], ["str", '"b"']]);
     expect(kinds("<!-- open\n<p>don't</p>", "html")).toEqual([["kw", "<p>"], ["kw", "</p>"]]);
+    expect(kinds("<!-- a --!><b>", "html")).toEqual([["com", "<!-- a --!>"], ["kw", "<b>"]]);
     expect(kinds('"open\n"closed" 1', "ts")).toEqual([["str", '"closed"'], ["num", "1"]]);
     expect(kinds("echo ${} ${open $HOME", "sh")).toEqual([["prop", "$HOME"]]);
     expect(kinds('{"a" : "b"}', "json")).toEqual([["prop", '"a" :'], ["str", '"b"']]);
@@ -69,7 +70,7 @@ describe("highlightCode", () => {
   });
 
   it("renders class-based spans with zero inline style attributes (CSP-safe)", () => {
-    const html = renderToStaticMarkup(createElement(CodeBlock, { language: "ts", code: 'const x = "ok";' }, createElement("code", null, 'const x = "ok";')));
+    const html = renderToStaticMarkup(createElement(CodeBlock, { language: "ts", code: 'const x = "ok";', children: createElement("code", null, 'const x = "ok";') }));
     expect(html).toContain('class="tok-kw"');
     expect(html).toContain('class="tok-str"');
     expect(html).not.toContain("style=");

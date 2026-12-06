@@ -86,7 +86,7 @@ const SPANS: Record<Exclude<Family, "diff">, Record<string, Span>> = {
   json: { "/*": BLOCK_COMMENT, '"': { ...DOUBLE, then: { kind: "prop", match: /\s*:/y } } },
   yaml: { '"': DOUBLE },
   css: { "/*": BLOCK_COMMENT, '"': DOUBLE, "'": SINGLE, name: { kind: "prop", body: /[a-z-]*/y, end: /\s*:/y, keep: false } },
-  html: { "<!--": { kind: "com", body: /[\s\S]*?(?=-->|$)/y, end: /-->/y, keep: true }, '"': DOUBLE_LINES, "'": SINGLE_LINES,
+  html: { "<!--": { kind: "com", body: /[\s\S]*?(?=--!?>|$)/y, end: /--!?>/y, keep: true }, '"': DOUBLE_LINES, "'": SINGLE_LINES,
     name: { kind: "prop", body: /[\w:-]*/y, end: /\s*=/y, keep: false } },
   sql: { "/*": BLOCK_COMMENT },
   sh: { '"': DOUBLE_LINES, "${": { kind: "prop", body: /[^}]+/y, end: /\}/y, keep: true } },

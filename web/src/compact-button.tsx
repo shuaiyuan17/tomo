@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAgentName } from "./agent-name.js";
 import { useTranslation } from "./i18n/index.js";
 import { FoldVertical } from "lucide-react";
@@ -6,7 +6,7 @@ import { ApiError, requestCompact, type WebBootstrap } from "./api.js";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
-import { compactButton, compactError } from "./compact.js";
+import { COMPACT_DONE_MS, COMPACT_NOTICE_MS, compactButton, compactError } from "./compact.js";
 import type { WebCompactState } from "../../src/web/protocol.js";
 
 /**
@@ -25,15 +25,28 @@ export function CompactButton({ bootstrap, refresh, ownerSession, running, reque
   const [now, setNow] = useState(() => Date.now());
   // When this browser saw the request reach its current state (local clock).
   const [seenAt, setSeenAt] = useState(() => Date.now());
+  const errorTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(errorTimer.current), []);
   useEffect(() => { setSeenAt(Date.now()); setNow(Date.now()); }, [request?.requestId, request?.state]);
-  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1_000); return () => clearInterval(t); }, []);
   const button = compactButton({ ownerSession, running, request, seenAt, now });
+  // Only schedule a one-shot wake-up while a timed state ("done" or a refusal/failure notice) is active.
+  const expiresIn = button.state === "done" ? COMPACT_DONE_MS - (now - seenAt)
+    : button.state === "ready" && button.note ? COMPACT_NOTICE_MS - (now - seenAt) : null;
+  useEffect(() => {
+    if (expiresIn === null) return;
+    const t = setTimeout(() => setNow(Date.now()), Math.max(0, expiresIn) + 20);
+    return () => clearTimeout(t);
+  }, [expiresIn, seenAt]);
   if (button.state === "hidden") return null;
   const confirm = async () => {
     setOpen(false); setError(null);
     if (!bootstrap) return;
     try { await requestCompact(bootstrap, refresh); }
-    catch (err) { setError(err instanceof ApiError ? err.code : ""); setTimeout(() => setError(null), 6_000); }
+    catch (err) {
+      setError(err instanceof ApiError ? err.code : "");
+      clearTimeout(errorTimer.current);
+      errorTimer.current = setTimeout(() => setError(null), COMPACT_NOTICE_MS);
+    }
   };
   return <span className="relative">
     <Popover open={open} onOpenChange={setOpen}>

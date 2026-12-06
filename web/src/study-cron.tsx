@@ -144,7 +144,7 @@ function CronActions({ job, mutator, onDone }: { job: WebCronJob; mutator: Mutat
       <AlertDialogFooter>
         <AlertDialogCancel disabled={busy} className="rounded-xl">{t("common:action.cancel")}</AlertDialogCancel>
         <AlertDialogAction disabled={busy || error !== null} onClick={(event) => { event.preventDefault(); void confirm(); }}
-          className={cn("rounded-xl", shown === "delete" && "bg-destructive text-white hover:bg-destructive/90")}>{busy ? t("working") : copy[shown].action}</AlertDialogAction>
+          className={cn("rounded-xl", shown === "delete" && "bg-destructive text-primary-foreground hover:bg-destructive/90")}>{busy ? t("working") : copy[shown].action}</AlertDialogAction>
       </AlertDialogFooter>
     </AlertDialogContent>
   </AlertDialog>;

@@ -1,21 +1,19 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { highlightCode } from "./highlight.js";
 import { useTranslation } from "./i18n/index.js";
 
 /**
  * A fenced code block in rendered markdown: the code as react-markdown
- * renders it, a copy button (top right; shown on hover or focus, always on
+ * renders it (with CSP-safe class-based syntax highlighting for known
+ * languages), a copy button (top right; shown on hover or focus, always on
  * touch screens) and, when the fence names a language, a quiet label.
  * Markup after shadcn's Code Block (header, title, actions, copy button).
- *
- * No syntax highlighting: the highlighters at hand (Shiki, Prism via
- * react-syntax-highlighter, …) colour tokens with inline `style` attributes
- * or an injected <style>, both refused by the page's CSP (`style-src
- * 'self'`).
  */
 export function CodeBlock({ language, code, children }: { language?: string; code: string; children: ReactNode }) {
   const pre = useRef<HTMLPreElement>(null);
+  const tokens = useMemo(() => highlightCode(code, language), [code, language]);
   return <div data-slot="code-block" className="group/code relative my-4 max-w-full rounded-xl border bg-card font-sans">
     {language && <div data-slot="code-block-header" className="flex h-7 items-center px-4 pt-1.5 text-[11px] leading-none tracking-[0.02em] text-muted-foreground">
       <span data-slot="code-block-title" className="min-w-0 truncate">{language}</span></div>}
@@ -23,7 +21,10 @@ export function CodeBlock({ language, code, children }: { language?: string; cod
       language ? "top-1" : "top-1.5")}>
       <CopyButton value={code} fallback={pre} />
     </div>
-    <pre ref={pre} className={cn("m-0! bg-transparent!", language ? "pt-2!" : "pr-10!")}>{children}</pre>
+    <pre ref={pre} className={cn("m-0! bg-transparent!", language ? "pt-2!" : "pr-10!")}>
+      {tokens ? <code className={`language-${language}`}>{tokens.map((token, i) => token.kind
+        ? <span key={i} className={`tok-${token.kind}`}>{token.text}</span> : token.text)}</code> : children}
+    </pre>
   </div>;
 }
 

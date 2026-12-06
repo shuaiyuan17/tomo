@@ -132,6 +132,7 @@ export function App() {
   const [screenOpen, setScreenOpen] = useState(false);
   const screenAllowed = !!web.bootstrap?.capabilities?.screen && session?.kind !== "group";
   const screen = screenOpen && screenAllowed;
+  const screenMotion = useMountedFor(screen, 180);
   const closeScreen = () => { setScreenOpen(false); screenButton.current?.focus(); };
 
   // Back from another app (or the back/forward cache): iOS Safari can hand
@@ -199,7 +200,7 @@ export function App() {
       {/* While dragging only this guide moves (a transform); the rail and the chat resize once, on release. */}
       {railSize.separator && <div ref={railSize.guide} hidden aria-hidden="true" className="pointer-events-none fixed inset-y-0 left-0 z-40 w-0.5 bg-primary/70" />}
     </div>
-    {screen && <ChunkBoundary what={t("chunk.screen")} className="fixed right-4 bottom-4 z-40 rounded-xl border bg-card shadow-md"><ScreenWindow bootstrap={web.bootstrap} refresh={web.refreshBootstrap} live={web.connection === "live"} compact={phone} onClose={closeScreen} /></ChunkBoundary>}
+    {screenMotion.mounted && <ChunkBoundary what={t("chunk.screen")} className="fixed right-4 bottom-4 z-40 rounded-xl border bg-card shadow-md"><ScreenWindow bootstrap={web.bootstrap} refresh={web.refreshBootstrap} live={web.connection === "live"} compact={phone} shown={screenMotion.shown} onClose={closeScreen} /></ChunkBoundary>}
   </div></AgentNameContext.Provider>;
 }
 

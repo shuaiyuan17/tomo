@@ -48,6 +48,16 @@
   --shimmer-base: #70665d;
   --shimmer-glint: #c3cfaf;
   --warn: #93591a; /* ≥ 4.5:1 for the small usage percentages */
+  /* Code syntax tokens on --card (#fbf8f1): ≥ 4.5:1 contrast, tuned to the paper palette. */
+  --tok-kw: #7c3f68;
+  --tok-str: #476437;
+  --tok-com: #7c7267;
+  --tok-num: #9c4b23;
+  --tok-fn: #2d5e94;
+  --tok-type: #2a6f5e;
+  --tok-prop: #6e4c2e;
+  --tok-add: #3f6a34;
+  --tok-del: #a4483a;
   --radius: 0.75rem;
   /* Serif for the brand and Tomo's replies; Chinese always in PingFang (sans). */
   --font-serif: "Source Serif 4", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", sans-serif;
@@ -78,6 +88,16 @@
   --shimmer-base: #6f675c;
   --shimmer-glint: #fbf6ec;
   --warn: #e0a15a;
+  /* Code syntax tokens on --card (#27231f): ≥ 4.5:1 contrast, muted to match dark paper. */
+  --tok-kw: #d19ec2;
+  --tok-str: #a8c28a;
+  --tok-com: #8c8174;
+  --tok-num: #dfa06c;
+  --tok-fn: #88b4e3;
+  --tok-type: #7ec2ac;
+  --tok-prop: #d9be95;
+  --tok-add: #94bd82;
+  --tok-del: #d9826f;
 }
 
 /* Motion: one ease-out curve, short durations (120–250 ms); everything is
@@ -203,6 +223,15 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   /* Long code lines scroll, never wrap (the block is on the card colour, see code-block.tsx). */
   .markdown pre { @apply my-3 max-w-full overflow-auto rounded-lg bg-muted px-4 py-3 text-[13.5px] leading-[1.6]; overflow-wrap: normal; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
   .markdown pre code { @apply text-[1em]; }
+  .tok-kw { color: var(--tok-kw); }
+  .tok-str { color: var(--tok-str); }
+  .tok-com { color: var(--tok-com); font-style: italic; }
+  .tok-num { color: var(--tok-num); }
+  .tok-fn { color: var(--tok-fn); }
+  .tok-type { color: var(--tok-type); }
+  .tok-prop { color: var(--tok-prop); }
+  .tok-add { color: var(--tok-add); }
+  .tok-del { color: var(--tok-del); }
   .markdown code { @apply font-mono text-[0.86em]; }
   .markdown :not(pre) > code { @apply rounded-[5px] bg-foreground/[0.07] px-[0.35em] py-[0.1em]; }
   /* Inside your own bubble the chip darkens against the bubble (it was the bubble's own colour). */

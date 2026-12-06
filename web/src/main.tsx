@@ -180,8 +180,8 @@ export function App() {
         className={`${scrim} transition-opacity duration-[220ms] data-[state=closed]:opacity-0`} />}
       <ActivityEnvProvider value={activityEnv}>
       <Conversation web={web} agent={agent} session={session} sessionId={selectedId} ownerConversation={!!selectedId && selectedId === ownerId}
-        history={history} hidden={!!study || (home && !chatPanelMounted)} inert={tasksModal || drawer}
-        panel={chatPanelMounted ? { modal: chatModal, shown: chatMotion.shown, onClose: closeChat } : undefined} />
+        history={history} hidden={!!study || (home && !chatPanelMounted)} inert={tasksModal || drawer || (chatPanelMounted && !chatPanel)}
+        panel={chatPanelMounted ? { open: chatPanel, modal: chatModal, shown: chatMotion.shown, onClose: closeChat } : undefined} />
       </ActivityEnvProvider>
       {/* Wide screens: the rail takes its full width at once (the chat reflows
           once, not every frame) and only its content slides and fades. Narrow

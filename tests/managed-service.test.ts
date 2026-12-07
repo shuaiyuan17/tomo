@@ -350,7 +350,31 @@ describe("cloud tasks: a run", () => {
     await vi.waitFor(() => expect(capNotices(h)).toBe(2), { timeout: 3_000 });
     expect(raised(h)).toBe(false);
     expect(h.store.get("s1")?.pausedBy?.kind).toBe("budget");
+    // The same for a message of theirs to the task that arrives late.
+    h.service.ownerMessage("dm:owner", "s1", "and the tests", { saidAt: Date.now() - 60_000 });
+    await vi.waitFor(() => expect(capNotices(h)).toBe(3), { timeout: 3_000 });
+    expect(raised(h)).toBe(false);
     h.service.relay("s1", "the owner says go", [{ text: "go on", at: Date.now(), channel: "imessage" }]);
+    await vi.waitFor(() => expect(h.store.get("s1")?.status).toBe("finished"), { timeout: 3_000 });
+    expect(raised(h)).toBe(true);
+  });
+
+  it("a cap notice that could not be sent: the owner's next word gets the notice, and the one after raises the cap", async () => {
+    const h = harness();
+    const reach = runsToTheCap(h);
+    const deps = (h.service as unknown as { deps: { noticeToScope: (to: string, text: string) => Promise<void> } }).deps;
+    const send = deps.noticeToScope;
+    deps.noticeToScope = async () => { deps.noticeToScope = send; throw new Error("offline"); };
+    h.service.start();
+    h.service.spawn("dm:owner", { title: "t", brief: "b", backend: "managed" });
+    await vi.waitFor(() => expect([...h.api.sessions.values()][0]?.status).toBe("running"), { timeout: 3_000 });
+    reach();
+    await vi.waitFor(() => expect(h.store.get("s1")?.pausedBy?.kind).toBe("budget"), { timeout: 3_000 });
+    expect(capNotices(h)).toBe(0);
+    h.service.ownerMessage("dm:owner", "s1", "how is it going?");
+    await vi.waitFor(() => expect(capNotices(h)).toBe(1), { timeout: 3_000 });
+    expect(raised(h)).toBe(false);
+    h.service.ownerMessage("dm:owner", "s1", "go on");
     await vi.waitFor(() => expect(h.store.get("s1")?.status).toBe("finished"), { timeout: 3_000 });
     expect(raised(h)).toBe(true);
   });

@@ -102,7 +102,7 @@ export interface SubsessionInput {
   words?: string;
   /** "panel": the owner wrote it in the web task panel (an answer to it stays there). */
   source?: "panel";
-  /** A relay of the owner's messages: when they wrote the newest (Unix ms), which can be well before it reached the task. */
+  /** When the owner wrote it (Unix ms; a relay: the newest message in it), which can be well before it reached the task. Unset: as it arrived. */
   saidAt?: number;
 }
 
@@ -462,7 +462,7 @@ export interface ManagedRemoteState {
   spentCents?: number;
   /** The session sits paused at its budget (`stop_reason: budget_reached`). */
   budgetPaused?: boolean;
-  /** When the task stopped at its current cap and told the owner (Unix ms): only what they say from then on raises it. Unset: not stopped there yet. */
+  /** When the notice that the task stopped at its current cap went out (Unix ms): only what they say from then on raises it. Unset: not told yet. */
   budgetToldAt?: number;
   /** The owner input seq the last budget raise was made on: that go-ahead raises nothing again. */
   raisedFor?: number;

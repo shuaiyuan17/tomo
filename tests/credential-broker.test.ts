@@ -189,6 +189,17 @@ describe("CredentialBroker", () => {
       expect(await broker.handleInbound(im.ch, ordinary())).toBe(false);
     });
 
+    it("a store that gave no answer may hold the value: a restart loads it for masking", async () => {
+      backend.put = async (name, value) => { backend.items.set(name, value); throw new CredentialStoreError(true); };
+      const broker = make();
+      await broker.request("x", "p", SESSION, IM);
+      await broker.handleInbound(im.ch, reply());
+      expect(notes[0].body).toContain("could not be stored");
+      clearSecretValuesForTests();
+      expect(await make().primeRedaction()).toBe(true);
+      expect(scrubKnownSecrets(FAKE)).not.toContain(FAKE);
+    });
+
     it("swallows the reply and reports a store failure without the value", async () => {
       backend.put = async () => { throw new CredentialStoreError(); };
       const broker = make();

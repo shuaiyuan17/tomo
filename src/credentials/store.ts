@@ -12,7 +12,8 @@ export interface CredentialBackend {
 
 /** Carries no detail: the message can reach the model through a tool result. */
 export class CredentialStoreError extends Error {
-  constructor() {
+  /** `uncertain`: no answer in time, so a write may have gone through. */
+  constructor(readonly uncertain = false) {
     super("credential store is unavailable");
     this.name = "CredentialStoreError";
   }
@@ -62,7 +63,7 @@ export class KeychainBackend implements CredentialBackend {
       const timer = setTimeout(() => {
         child.kill("SIGKILL");
         child.stdout?.destroy();
-        reject(new CredentialStoreError());
+        reject(new CredentialStoreError(true));
       }, this.timeoutMs);
       timer.unref();
       child.on("error", () => { clearTimeout(timer); reject(new CredentialStoreError()); });

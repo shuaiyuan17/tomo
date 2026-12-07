@@ -133,7 +133,7 @@ describe("KeychainBackend, against a fake security binary", () => {
   it("gives up on a security call that never answers, so the load can fail and be retried", async () => {
     const stuck = new KeychainBackend(fakeSecurity(dir, "exec sleep 30").path, 200);
     await expect(stuck.get("x")).rejects.toBeInstanceOf(CredentialStoreError);
-    await expect(stuck.put("x", FAKE)).rejects.toBeInstanceOf(CredentialStoreError);
+    await expect(stuck.put("x", FAKE)).rejects.toMatchObject({ name: "CredentialStoreError", uncertain: true });
   }, 5_000);
 
   it("stores only printable ASCII, which `security -w` prints unchanged", () => {

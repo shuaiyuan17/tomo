@@ -357,6 +357,7 @@ describe("scrubSecretValues", () => {
       expect(scrubSecretValues(`${key}='say "hi"' n=1`)).toBe(`${key}='***' n=1`);
       expect(scrubSecretValues(`${key}="C:\\dir\\" n=1`)).toBe(`${key}="***" n=1`);
       expect(scrubSecretValues(`${key}="C:\\dir\\" n=1 ${key}="another"`)).toBe(`${key}="***" n=1 ${key}="***"`);
+      expect(scrubSecretValues(`${key}="C:\\dir\\" n=1 ${key}= ".another"`)).toBe(`${key}="***" n=1 ${key}= "***"`);
     }
     expect(scrubSecretValues('{"token": "null", "n": 1}')).toBe('{"token": "null", "n": 1}');
   });

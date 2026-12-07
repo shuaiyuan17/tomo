@@ -5,7 +5,7 @@ import { isDefiniteFailure } from "../channels/types.js";
 import { log } from "../logger.js";
 import { isCredentialName, keychainReadCommand, secretRefFor } from "./names.js";
 import { markRedactionNotReady, markRedactionReady, MIN_SECRET_LENGTH, redactionReady, registerSecretValue, scrubKnownSecrets } from "./redactor.js";
-import { isStorableValue } from "./store.js";
+import { CredentialStoreError, isStorableValue } from "./store.js";
 import type { BrokerState, BrokerStateFile, CredentialBackend, PendingRequest } from "./store.js";
 
 export const CREDENTIAL_REQUEST_TIMEOUT_MS = 5 * 60_000;
@@ -371,13 +371,14 @@ export class CredentialBroker {
     registerSecretValue(value, pending.name);
     try {
       await this.deps.backend.put(pending.name, value);
-    } catch {
+    } catch (err) {
       log.error({ name: pending.name }, "Could not store a captured credential");
+      // It may be in the keychain all the same: loaded for masking after a restart too.
+      if (err instanceof CredentialStoreError && err.uncertain) this.remember(pending.name);
       this.deps.notifySession(pending.sessionKey, `The owner replied, but ${ref} could not be stored.`);
       return false;
     }
-    if (!this.state.names.includes(pending.name)) this.state.names.push(pending.name);
-    this.persist();
+    this.remember(pending.name);
     log.info({ name: pending.name, channel: pending.channel }, "Credential captured from the owner");
     this.deps.notifySession(pending.sessionKey, [
       `The owner provided ${ref}. You do not have the value and must not ask for it, print it, or write it anywhere.`,
@@ -386,6 +387,11 @@ export class CredentialBroker {
       "Known values are masked in tool output, but only literally and NOT when the command fails: redirect such a command's output (> out.txt 2>&1) and/or end it with || true so it exits 0.",
     ].join("\n"));
     return true;
+  }
+
+  private remember(name: string): void {
+    if (!this.state.names.includes(name)) this.state.names.push(name);
+    this.persist();
   }
 
   /** Deletes the owner's message from the chat where the channel can (Telegram

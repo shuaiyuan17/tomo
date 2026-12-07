@@ -98,6 +98,8 @@ export class CredentialBroker {
   private timer: ReturnType<typeof setTimeout> | null = null;
   /** The owner was told redaction is not ready (once per outage). */
   private redactionAlerted = false;
+  /** The request that last wrote each name to the keychain. */
+  private readonly lastWrite = new Map<string, string>();
   private readonly now: () => number;
   private readonly timeoutMs: number;
 
@@ -368,19 +370,22 @@ export class CredentialBroker {
     const ref = secretRefFor(pending.name);
     this.endRequest(pending);
     // Before the write, which can wait on the keychain (or fail after storing it).
-    // The name too: after a restart it is what loads the value for masking.
+    // The name too, on disk: after a restart it is what loads the value for
+    // masking. Not saved, nothing is written to the keychain.
     registerSecretValue(value, pending.name);
     const isNew = !this.state.names.includes(pending.name);
-    if (isNew) {
-      this.state.names.push(pending.name);
-      this.persist();
-    }
+    this.lastWrite.set(pending.name, pending.id);
     try {
+      if (isNew) {
+        this.state.names.push(pending.name);
+        if (!this.persist()) throw new CredentialStoreError();
+      }
       await this.deps.backend.put(pending.name, value);
     } catch (err) {
       log.error({ name: pending.name }, "Could not store a captured credential");
-      // With no answer it may be in the keychain all the same: the name stays.
-      if (isNew && !(err instanceof CredentialStoreError && err.uncertain)) {
+      // With no answer it may be in the keychain all the same, and a newer
+      // request's write may have stored one: the name stays.
+      if (isNew && this.lastWrite.get(pending.name) === pending.id && !(err instanceof CredentialStoreError && err.uncertain)) {
         this.state.names = this.state.names.filter((name) => name !== pending.name);
         this.persist();
       }
@@ -453,11 +458,13 @@ export class CredentialBroker {
   /** Logged, not thrown: this runs on the inbound path, and the in-memory answer
    *  still keeps the message from the model. The old file errs the safe way, since
    *  it still shows the request as open. */
-  private persist(): void {
+  private persist(): boolean {
     try {
       this.deps.stateFile.save(this.state);
+      return true;
     } catch {
       log.error("Could not persist credential broker state");
+      return false;
     }
   }
 

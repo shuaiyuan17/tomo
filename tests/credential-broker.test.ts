@@ -206,6 +206,36 @@ describe("CredentialBroker", () => {
       expect(scrubKnownSecrets(FAKE)).not.toContain(FAKE);
     });
 
+    it("writes nothing to the keychain when the name cannot be recorded", async () => {
+      const stateFile = new FlakyStateFile(statePath());
+      stateFile.failing = false;
+      const broker = make({ stateFile });
+      await broker.request("x", "p", SESSION, IM);
+      stateFile.failing = true;
+      expect(await broker.handleInbound(im.ch, reply())).toBe(true);
+      expect(backend.items.size).toBe(0);
+      expect(notes[0].body).toContain("could not be stored");
+    });
+
+    it("a write that fails after a newer one stored the same name leaves the name recorded", async () => {
+      let fail!: () => void;
+      const put = backend.put.bind(backend);
+      let calls = 0;
+      backend.put = (name, value) => {
+        calls += 1;
+        return calls === 1 ? new Promise((_resolve, reject) => { fail = () => reject(new CredentialStoreError()); }) : put(name, value);
+      };
+      const broker = make();
+      await broker.request("x", "p", SESSION, IM);
+      const first = broker.handleInbound(im.ch, reply({ rawText: "first-value-123" }));
+      await vi.waitFor(() => expect(calls).toBe(1));
+      await broker.request("x", "p", SESSION, IM);
+      await broker.handleInbound(im.ch, reply());
+      fail();
+      await first;
+      expect((JSON.parse(readFileSync(statePath(), "utf8")) as { names: string[] }).names).toEqual(["x"]);
+    });
+
     it("swallows the reply and reports a store failure without the value", async () => {
       backend.put = async () => { throw new CredentialStoreError(); };
       const broker = make();

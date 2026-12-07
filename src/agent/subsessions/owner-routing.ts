@@ -200,7 +200,7 @@ export class TaskOwnerRouting {
       .map((a) => a.savedPath).filter((p): p is string => typeof p === "string");
     const service = this.subsessions;
     const hand = (also?: () => void): OwnerMessageResult => (service && scope && id
-      ? service.ownerMessage(scope, id, message.text, { messageId: taskMessageId(channel.name, message), files, ...(also ? { also } : {}) })
+      ? service.ownerMessage(scope, id, message.text, { messageId: taskMessageId(channel.name, message), files, saidAt: message.timestamp, ...(also ? { also } : {}) })
       : { ok: false, reason: "unknown" });
     // One transaction: the task holds the message exactly when its inbox
     // record is closed, so no crash leaves the one without the other.

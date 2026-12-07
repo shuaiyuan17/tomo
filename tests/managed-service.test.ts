@@ -278,6 +278,131 @@ describe("cloud tasks: a run", () => {
     expect(messages(h.api).at(-1)).toContain("ok, another $5");
   });
 
+  /** At $5 the agent runs until `reach()`, which ends its work at the cap; a raise lets it finish. */
+  function runsToTheCap(h: H) {
+    h.api.script = (api, s, sent) => {
+      if (sent.type === "session.updated") {
+        setTimeout(() => {
+          api.emit(s.id, { type: "session.status_running" });
+          api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "end_turn" } });
+        }, 0);
+      } else if (sent.type === "user.message" && s.budgetCents === 500) {
+        api.emit(s.id, { type: "session.status_running" });
+      } else if (sent.type === "user.message" || sent.type === "user.custom_tool_result") {
+        finishingAgent("done")(api, s, sent);
+      }
+    };
+    return () => {
+      const s = h.api.sessions.get(h.store.get("s1")!.remote!.sessionId!)!;
+      s.spentCents = 502;
+      h.api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "budget_reached" } });
+    };
+  }
+  const raised = (h: H) => h.api.calls.some((c) => c.startsWith("update:"));
+  const capNotices = (h: H) => h.notices.filter((n) => n.includes("spend cap")).length;
+
+  it("the owner's message sent while the turn ran up to the cap does not raise it: it stops, tells them, and their next word does", async () => {
+    const h = harness();
+    const reach = runsToTheCap(h);
+    h.service.start();
+    h.service.spawn("dm:owner", { title: "t", brief: "b", backend: "managed" });
+    await vi.waitFor(() => expect([...h.api.sessions.values()][0]?.status).toBe("running"), { timeout: 3_000 });
+    h.service.ownerMessage("dm:owner", "s1", "also check the docs");
+    reach();
+    await vi.waitFor(() => expect(h.store.get("s1")?.pausedBy?.kind).toBe("budget"), { timeout: 3_000 });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(raised(h)).toBe(false);
+    expect(capNotices(h)).toBe(1);
+    h.service.ownerMessage("dm:owner", "s1", "go on");
+    await vi.waitFor(() => expect(h.store.get("s1")?.status).toBe("finished"), { timeout: 3_000 });
+    expect(messages(h.api).at(-1)).toContain("also check the docs");
+    expect(messages(h.api).at(-1)).toContain("go on");
+    expect(h.api.calls.filter((c) => c.startsWith("update:"))).toEqual(["update:1002"]);
+  });
+
+  it("a cap first found by the turn that carries the owner's message stops and tells them before any raise", async () => {
+    const h = harness();
+    h.api.script = (api, s, sent) => { if (sent.type === "user.message" || sent.type === "user.custom_tool_result") finishingAgent("done")(api, s, sent); };
+    h.service.start();
+    h.service.spawn("dm:owner", { title: "t", brief: "b", backend: "managed" });
+    await vi.waitFor(() => expect(h.store.get("s1")?.status).toBe("finished"), { timeout: 3_000 });
+    await vi.waitFor(() => expect([...h.api.sessions.values()][0].events.at(-1)).toMatchObject({ stop_reason: { type: "end_turn" } }), { timeout: 3_000 });
+    await vi.waitFor(() => expect(h.store.get("s1")?.pendingInput).toEqual([]), { timeout: 3_000 });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // It reached the cap with no turn of Tomo's watching.
+    runsToTheCap(h)();
+    h.service.ownerMessage("dm:owner", "s1", "one more thing");
+    await vi.waitFor(() => expect(capNotices(h)).toBe(1), { timeout: 3_000 });
+    expect(raised(h)).toBe(false);
+    h.service.ownerMessage("dm:owner", "s1", "go on");
+    await vi.waitFor(() => expect(raised(h)).toBe(true), { timeout: 3_000 });
+  });
+
+  it("the owner's words relayed after the stop but written before it do not raise the cap", async () => {
+    const h = harness();
+    const reach = runsToTheCap(h);
+    h.service.start();
+    h.service.spawn("dm:owner", { title: "t", brief: "b", backend: "managed" });
+    await vi.waitFor(() => expect([...h.api.sessions.values()][0]?.status).toBe("running"), { timeout: 3_000 });
+    reach();
+    await vi.waitFor(() => expect(h.store.get("s1")?.pausedBy?.kind).toBe("budget"), { timeout: 3_000 });
+    h.service.relay("s1", "from the owner", [{ text: "check the docs too", at: Date.now() - 60_000, channel: "imessage" }]);
+    await vi.waitFor(() => expect(capNotices(h)).toBe(2), { timeout: 3_000 });
+    expect(raised(h)).toBe(false);
+    expect(h.store.get("s1")?.pausedBy?.kind).toBe("budget");
+    // The same for a message of theirs to the task that arrives late.
+    h.service.ownerMessage("dm:owner", "s1", "and the tests", { saidAt: Date.now() - 60_000 });
+    await vi.waitFor(() => expect(capNotices(h)).toBe(3), { timeout: 3_000 });
+    expect(raised(h)).toBe(false);
+    h.service.relay("s1", "the owner says go", [{ text: "go on", at: Date.now(), channel: "imessage" }]);
+    await vi.waitFor(() => expect(h.store.get("s1")?.status).toBe("finished"), { timeout: 3_000 });
+    expect(raised(h)).toBe(true);
+  });
+
+  it("a cap notice that could not be sent: the owner's next word gets the notice, and the one after raises the cap", async () => {
+    const h = harness();
+    const reach = runsToTheCap(h);
+    const deps = (h.service as unknown as { deps: { noticeToScope: (to: string, text: string) => Promise<void> } }).deps;
+    const send = deps.noticeToScope;
+    deps.noticeToScope = async () => { deps.noticeToScope = send; throw new Error("offline"); };
+    h.service.start();
+    h.service.spawn("dm:owner", { title: "t", brief: "b", backend: "managed" });
+    await vi.waitFor(() => expect([...h.api.sessions.values()][0]?.status).toBe("running"), { timeout: 3_000 });
+    reach();
+    await vi.waitFor(() => expect(h.store.get("s1")?.pausedBy?.kind).toBe("budget"), { timeout: 3_000 });
+    expect(capNotices(h)).toBe(0);
+    h.service.ownerMessage("dm:owner", "s1", "how is it going?");
+    await vi.waitFor(() => expect(capNotices(h)).toBe(1), { timeout: 3_000 });
+    expect(raised(h)).toBe(false);
+    h.service.ownerMessage("dm:owner", "s1", "go on");
+    await vi.waitFor(() => expect(h.store.get("s1")?.status).toBe("finished"), { timeout: 3_000 });
+    expect(raised(h)).toBe(true);
+  });
+
+  it("a turn that asks the owner and then reaches the cap tells them, and their answer lets it go on", async () => {
+    const h = harness();
+    h.service.start();
+    const reach = runsToTheCap(h);
+    const after = h.api.script!;
+    h.api.script = (api, s, sent) => {
+      if (s.budgetCents === 500 && sent.type === "user.message") {
+        api.emit(s.id, { type: "session.status_running" });
+        const ask = api.emit(s.id, { type: "agent.custom_tool_use", name: "task_ask", input: { question: "A or B?" } });
+        api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "requires_action", event_ids: [ask.id] } });
+      } else if (s.budgetCents === 500 && sent.type === "user.custom_tool_result") {
+        api.emit(s.id, { type: "session.status_running" });
+        reach();
+      } else after(api, s, sent);
+    };
+    h.service.spawn("dm:owner", { title: "t", brief: "b", backend: "managed" });
+    await vi.waitFor(() => expect(capNotices(h)).toBe(1), { timeout: 3_000 });
+    expect(h.store.get("s1")).toMatchObject({ status: "waiting", waitingOn: "owner", askViaMain: { text: "A or B?" } });
+    expect(raised(h)).toBe(false);
+    h.service.ownerMessage("dm:owner", "s1", "A");
+    await vi.waitFor(() => expect(h.store.get("s1")?.status).toBe("finished"), { timeout: 3_000 });
+    expect(raised(h)).toBe(true);
+  });
+
   it("a cancel interrupts the remote turn and deletes the remote session", async () => {
     const h = harness();
     h.api.script = (api, s, sent) => {

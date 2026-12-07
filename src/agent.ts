@@ -676,11 +676,12 @@ export class Agent {
       },
       noticeToScope: async (parentKey, text) => {
         if (parentKey === this.router.ownerSessionKey()) {
-          await this.notifyOwner(text);
+          if (!await this.notifyOwner(text)) throw new Error("no owner chat took the notice");
           return;
         }
         const target = this.resolveDeliveryTargetForSession(parentKey, "Sub-session notice");
-        if (target) await target.channel.send({ chatId: target.chatId, text });
+        if (!target) throw new Error("no chat to send the notice to");
+        await target.channel.send({ chatId: target.chatId, text });
       },
       noticeOwner: (text) => this.notifyOwner(text),
       ownerKey: () => this.router.ownerSessionKey(),

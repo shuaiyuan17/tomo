@@ -100,7 +100,7 @@ export interface SubsessionServiceDeps {
   hasBackgroundWork?(key: string): boolean;
   /** Close the key's live session (idle), so its next turn is built afresh. */
   closeSession?(key: string): void;
-  /** A harness notice about a task, to the owning scope's chat. */
+  /** A harness notice about a task, to the owning scope's chat. Rejects when it did not go out. */
   noticeToScope(parentKey: string, text: OwnerText): Promise<void>;
   queuePendingNote(key: string, note: string): boolean;
   /**

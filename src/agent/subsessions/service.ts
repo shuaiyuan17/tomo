@@ -672,7 +672,7 @@ export class SubsessionService {
     // waiting on a question it handed to the main session is woken either
     // way, and told whether the owner's answer came with it.
     const origin: InputOrigin = ownerMessages.length > 0
-      ? { from: "owner", words: ownerMessages.map((m) => m.text).join("\n\n") }
+      ? { from: "owner", words: ownerMessages.map((m) => m.text).join("\n\n"), saidAt: Math.max(...ownerMessages.map((m) => m.at)) }
       : { from: "main", words: text };
     // Framed as the answer to the question the main session put to the owner;
     // a question the task sent the owner directly was not put by it. A note
@@ -768,7 +768,7 @@ export class SubsessionService {
    * `also` runs inside that same write (a throw from it fails the delivery:
    * nothing is written).
    */
-  ownerMessage(scope: string, id: string, text: string, opts: { messageId?: string; files?: string[]; source?: "panel"; also?: () => void } = {}): OwnerMessageResult {
+  ownerMessage(scope: string, id: string, text: string, opts: { messageId?: string; files?: string[]; source?: "panel"; saidAt?: number; also?: () => void } = {}): OwnerMessageResult {
     // Not before restart recovery is done (the caller checks available() too).
     if (!this.available()) return { ok: false, reason: "unreadable" };
     let record: SubsessionRecord | undefined;
@@ -786,7 +786,7 @@ export class SubsessionService {
     let outcome: TransitionOutcome;
     try {
       outcome = this.deliverInput(id, "owner_message", formatOwnerMessageEvent(text, opts.files),
-        { from: "owner", words: ownerWords(text, opts.files), ...(opts.source ? { source: opts.source } : {}) }, (r) => {
+        { from: "owner", words: ownerWords(text, opts.files), ...(opts.source ? { source: opts.source } : {}), saidAt: opts.saidAt ?? this.now() }, (r) => {
         if (opts.messageId) r.ownerMessageIds.push(opts.messageId);
         pushConversation(r, { at: this.now(), from: "owner", kind: "message", text: truncate(text.trim(), CONVERSATION_TEXT_MAX),
           ...(opts.files && opts.files.length > 0 ? { files: opts.files.length } : {}) });
@@ -2564,8 +2564,8 @@ export class SubsessionService {
           start: turn.start,
           throughSeq: turn.throughSeq,
           ...(turn.resumeOnly ? { resumeOnly: true } : {}),
-          // Only the owner's own words in this turn may raise a spend cap, once each.
-          ownerApproved: turn.fromOwner,
+          // Only what the owner said since the task stopped at its spend cap may raise it, once each.
+          ownerApproved: turn.approvalSeq !== undefined,
           ...(turn.approvalSeq !== undefined ? { approvalSeq: turn.approvalSeq } : {}),
         });
         // Stopped by an interrupt, not by the owner: it ends for the input that interrupted it.
@@ -2585,55 +2585,53 @@ export class SubsessionService {
       }
       if (outcome.budget?.unsent) {
         // Nothing this turn carried reached the session: its inputs stay on
-        // the record (no result is written), held for the owner's word. Only
-        // owner input that came in since the turn was planned gets another
-        // turn now (it raises the cap); anything else stops here.
-        if (this.pauseAtBudget(id, outcome.budget, turn.throughSeq) === "owner-input") continue;
+        // the record (no result is written), held for the owner's next word.
+        this.pauseAtBudget(id, outcome.budget);
         return;
       }
       const goOn = this.afterTurn(id, turn, outcome);
       if (outcome.budget) {
-        const paused = this.pauseAtBudget(id, outcome.budget, turn.throughSeq);
-        if (paused !== "owner-input") return;
+        this.pauseAtBudget(id, outcome.budget);
+        return;
       }
       if (!goOn) return;
     }
   }
 
   /**
-   * A cloud task stopped at its spend cap: it waits for the owner, whose own
-   * word alone raises the cap. Not when owner input came in after the turn
-   * was planned (past `plannedThrough`): that goes in the next turn, which
-   * raises the cap on it. "held": paused (or, finished, its input held) at
-   * the cap; "owner-input": not, for that input; "no": nothing to hold.
+   * A cloud task stopped at its spend cap: it always stops and tells the
+   * owner, and only what they say after that raises the cap. What it holds by
+   * then, the owner's own messages included, is kept and goes out with that
+   * word. `budgetToldAt` is written once the notice went out: without it
+   * nothing raises the cap (see planRemote), so after a crash or a failed
+   * notice their next word stops it and tells them again, and a task that is queued or waits on something
+   * external here needs nothing: its next turn finds the cap and stops.
    */
-  private pauseAtBudget(id: string, budget: { spentCents: number; capCents: number }, plannedThrough: number): "held" | "owner-input" | "no" {
+  private pauseAtBudget(id: string, budget: { spentCents: number; capCents: number }): void {
     const record = this.safeGet(id);
-    if (!record) return "no";
-    if (record.pendingInput.some((i) => i.seq > plannedThrough && isOwnerInput(i))) return "owner-input";
+    if (!record) return;
     const usd = (cents: number) => (cents / 100).toFixed(2);
     const step = this.deps.managedLimits?.()?.budgetCents ?? budget.capCents;
     const reason = `its cloud spend reached its cap ($${usd(budget.spentCents)} of $${usd(budget.capCents)})`;
     const notice = ownerT("subsessions")("budgetCap", { id, title: record.title, spent: usd(budget.spentCents), cap: usd(budget.capCents), step: usd(step) });
-    if (record.status === "waiting" && record.waitingOn === "owner" && record.pausedBy && MAIN_RELEASABLE_PAUSES.has(record.pausedBy.kind)) {
-      // The turn's own result paused it at another limit the owning session
-      // could lift: the cap is what holds it, and only the owner lifts that.
-      const updated = this.store.update(id, (r) => { if (r.pausedBy) r.pausedBy = { kind: "budget" }; });
-      if (updated?.pausedBy?.kind === "budget") this.tellScope(updated, notice, { kind: "budget", reason });
-      return updated?.pausedBy?.kind === "budget" ? "held" : "no";
+    const told = () => this.safely(() => this.store.update(id, (r) => {
+      // Only for this stop: no raise was made, or tried, since (a notice that took long to send).
+      if (r.remote && r.remote.raisedFor === record.remote?.raisedFor) r.remote.budgetToldAt = this.now();
+    }), "record a spend cap notice");
+    if (record.status === "finished" || (record.status === "waiting" && record.waitingOn === "owner")) {
+      // Finished (it was answering a message): it stays finished. Waiting for
+      // the owner already: on a question, which stays; or at another limit
+      // the owning session could lift, where the cap is now what holds it.
+      const updated = this.store.update(id, (r) => {
+        r.heldThrough = Math.max(r.heldThrough ?? 0, lastInputSeq(r));
+        if (r.status === "waiting" && r.pausedBy && MAIN_RELEASABLE_PAUSES.has(r.pausedBy.kind)) r.pausedBy = { kind: "budget" };
+      });
+      if (updated) this.tellScope(updated, notice, { kind: "budget", reason, ...(updated.status === "finished" ? { finished: true } : {}) }, told);
+      return;
     }
-    if (record.status === "finished") {
-      // A finished task answering a message: it stays finished, and what it
-      // was sent is held for the owner's next message (which raises the cap).
-      const updated = this.store.update(id, (r) => { r.heldThrough = Math.max(r.heldThrough ?? 0, lastInputSeq(r)); });
-      if (updated) this.tellScope(updated, notice, { kind: "budget", reason, finished: true });
-      return updated ? "held" : "no";
-    }
-    if (record.status !== "active") return "no";
+    if (record.status !== "active") return;
     log.info({ id, ...budget }, "Cloud task at its spend cap; pausing for the owner");
-    const paused = this.pause(record, { kind: "budget", reason }, notice,
-      (r) => (r.pendingInput.some((i) => i.seq > plannedThrough && isOwnerInput(i)) ? "the owner's input came in since the turn was planned" : undefined));
-    return paused ? "held" : this.safeGet(id)?.pendingInput.some((i) => i.seq > plannedThrough && isOwnerInput(i)) ? "owner-input" : "no";
+    this.pause(record, { kind: "budget", reason }, notice, undefined, told);
   }
 
   /** Delete an ended cloud task's remote session (in the background; tried again by the sweep). */
@@ -2761,12 +2759,18 @@ export class SubsessionService {
     // that was used up): only their next word approves again.
     const held = record.heldThrough ?? 0;
     const ownerMessage = fresh.some((i) => i.seq > held && isOwnerMessageInput(i));
-    const approving = fresh.filter((i) => i.seq > held && isOwnerInput(i));
-    const fromOwner = approving.length > 0;
+    const said = fresh.filter((i) => i.seq > held && isOwnerInput(i));
+    const fromOwner = said.length > 0;
+    // They raise the spend cap only if said after the task stopped there and
+    // told the owner (a relay, or a message replayed after a restart, can carry words written before that).
+    // Telegram's times are whole seconds: a reply in the notice's own second
+    // counts as before it, which costs one more notice, never money.
+    const toldAt = remote.budgetToldAt;
+    const approving = toldAt === undefined ? [] : said.filter((i) => (i.saidAt ?? toldAt) >= toldAt);
     return {
       kind, prompt: parts.join("\n\n"), throughSeq: t.throughSeq, afterCompact: t.afterCompact,
       fromOwner, ownerMessage, resume: t.resume, start: t.start,
-      ...(fromOwner ? { approvalSeq: approving.at(-1)!.seq } : {}),
+      ...(approving.length > 0 ? { approvalSeq: approving.at(-1)!.seq } : {}),
       resumeOnly: kind === "wake" && parts.length === 0,
       retry: t.resume || this.lastTurnFailed.has(record.id),
     };
@@ -3047,6 +3051,7 @@ export class SubsessionService {
     why: { kind: PauseKind; reason: string; failure?: boolean; resetsAt?: number },
     notice: OwnerText,
     guard?: (r: SubsessionRecord) => string | undefined,
+    told?: () => void,
   ): boolean {
     const reason = why.reason;
     const outcome = this.transition(record.id, "stuck", {
@@ -3063,7 +3068,7 @@ export class SubsessionService {
       this.tellScope(outcome.record, notice, {
         kind: why.kind, reason,
         ...(why.failure ? { failure: outcome.record.lastFailure ?? {} } : {}),
-      });
+      }, told);
     }
     this.schedule();
     return outcome.ok;
@@ -3665,9 +3670,12 @@ export class SubsessionService {
    * the owner hears it; only when that note cannot be saved does it go
    * straight to the chat, so it is never lost. "direct": to the chat, as before.
    */
-  private tellScope(record: SubsessionRecord, notice: OwnerText, cause: NoticeCause): void {
-    if (this.viaMain() && this.noticeToMain(record.parentKey, notice, cause, record)) return;
-    this.tellDirect(record, notice);
+  private tellScope(record: SubsessionRecord, notice: OwnerText, cause: NoticeCause, told?: () => void): void {
+    if (this.viaMain() && this.noticeToMain(record.parentKey, notice, cause, record)) {
+      told?.();
+      return;
+    }
+    this.tellDirect(record, notice, told);
   }
 
   /**
@@ -3700,11 +3708,11 @@ export class SubsessionService {
   }
 
   /** A harness notice to the owner's chat, and a note so the owning session knows it was said. */
-  private tellDirect(record: SubsessionRecord, notice: OwnerText): void {
+  private tellDirect(record: SubsessionRecord, notice: OwnerText, told?: () => void): void {
     this.deps.queuePendingNote(record.parentKey, formatTomoEvent("subsession-activity",
       `The harness told the owner about sub-session ${record.id} ("${record.title}"): ${truncate(notice, ACTIVITY_NOTE_EXCERPT)}`,
       { name: record.id }));
-    this.outward(() => { void this.deps.noticeToScope(record.parentKey, notice).catch((err) => log.warn({ err, id: record.id }, "Sub-session notice failed")); });
+    this.outward(() => { void this.deps.noticeToScope(record.parentKey, notice).then(told).catch((err) => log.warn({ err, id: record.id }, "Sub-session notice failed")); });
   }
 
   /**

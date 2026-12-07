@@ -26,7 +26,7 @@ export interface BackendTurn {
    * finishes that work and sends nothing.
    */
   resumeOnly?: boolean;
-  /** The turn carries the owner's own words: a remote budget pause may be raised on them. */
+  /** The turn carries what the owner said since the task stopped at its spend cap: the cap may be raised on it. */
   ownerApproved?: boolean;
   /** The newest owner input seq behind `ownerApproved`: one go-ahead raises the cap at most once, across retries. */
   approvalSeq?: number;

@@ -1,6 +1,6 @@
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { connect } from "node:net";
 import { McpOAuthManager, startCallbackServer } from "../src/mcp/oauth.js";
@@ -1036,6 +1036,56 @@ describe("McpOAuthManager", () => {
 // inside a 'request' listener, which makes it an uncaughtException and takes
 // the daemon with it.
 // ---------------------------------------------------------------------------
+
+describe("McpOAuthManager: a token store it cannot read", () => {
+  type Write = { writeToken(key: string, token: unknown): void; writeTokenIfUnchanged(key: string, token: unknown, revision: number): boolean };
+  const manager = () => new McpOAuthManager({ workspaceDir: TEST_DIR, now: () => 1_000 }) as unknown as Write;
+  const token = record({ expiresAt: 9_000, accessToken: "new-access" });
+
+  it("sets a damaged file aside before writing a new one", () => {
+    for (const text of ['{"mcpOAuth": {"other": {"refreshToken": "keep-me"', "null", '{"mcpOAuth":[]}']) {
+      const path = seedStore({});
+      writeFileSync(path, text);
+      vi.spyOn(log, "error").mockImplementation(() => {});
+      manager().writeToken("docs", token);
+      expect(storedRecord(path, "docs").accessToken).toBe("new-access");
+      const aside = () => readdirSync(dirname(path)).filter((n) => n.includes(".corrupt-")).map((n) => readFileSync(join(dirname(path), n), "utf-8"));
+      expect(aside()).toEqual([text]);
+      // A second one in the same millisecond keeps the first.
+      writeFileSync(path, "again");
+      manager().writeToken("docs", token);
+      expect(aside().sort()).toEqual([text, "again"].sort());
+    }
+  });
+
+  it("writes nothing when the file is there but can't be read", () => {
+    const path = seedStore({});
+    rmSync(path);
+    mkdirSync(path);
+    expect(() => manager().writeToken("docs", token)).toThrow(/EISDIR/);
+    expect(() => manager().writeTokenIfUnchanged("docs", token, 0)).toThrow(/EISDIR/);
+    expect(statSync(path).isDirectory()).toBe(true);
+  });
+
+  it("does not ask for a new login when the file is there but can't be read", async () => {
+    const path = seedStore({});
+    rmSync(path);
+    mkdirSync(path);
+    const fetchImpl = vi.fn();
+    const login = vi.fn();
+    const oauth = { authorizationServer: "https://auth.example", clientId: "client-123", scopes: [], tokenStoreKey: "docs" };
+    await expect(new McpOAuthManager({ workspaceDir: TEST_DIR, fetchImpl }).getFreshToken("docs", { type: "http", url: "https://example.com/mcp" }, oauth, login)).rejects.toThrow(/EISDIR/);
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(login).not.toHaveBeenCalled();
+  });
+
+  it("starts a new one when there is no file", () => {
+    const path = seedStore({});
+    rmSync(path);
+    manager().writeToken("docs", token);
+    expect(storedRecord(path, "docs").accessToken).toBe("new-access");
+  });
+});
 
 describe("OAuth callback listener", () => {
   /** Speak raw HTTP so the Host header can be malformed on purpose — no

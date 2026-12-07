@@ -189,6 +189,53 @@ describe("CredentialBroker", () => {
       expect(await broker.handleInbound(im.ch, ordinary())).toBe(false);
     });
 
+    it("a store that gave no answer may hold the value: a restart loads it for masking", async () => {
+      const names = () => (JSON.parse(readFileSync(statePath(), "utf8")) as { names: string[] }).names;
+      backend.put = async (name, value) => {
+        // On disk before the write, in case Tomo dies during it.
+        expect(names()).toEqual(["x"]);
+        backend.items.set(name, value);
+        throw new CredentialStoreError(true);
+      };
+      const broker = make();
+      await broker.request("x", "p", SESSION, IM);
+      await broker.handleInbound(im.ch, reply());
+      expect(notes[0].body).toContain("could not be stored");
+      clearSecretValuesForTests();
+      expect(await make().primeRedaction()).toBe(true);
+      expect(scrubKnownSecrets(FAKE)).not.toContain(FAKE);
+    });
+
+    it("writes nothing to the keychain when the name cannot be recorded", async () => {
+      const stateFile = new FlakyStateFile(statePath());
+      stateFile.failing = false;
+      const broker = make({ stateFile });
+      await broker.request("x", "p", SESSION, IM);
+      stateFile.failing = true;
+      expect(await broker.handleInbound(im.ch, reply())).toBe(true);
+      expect(backend.items.size).toBe(0);
+      expect(notes[0].body).toContain("could not be stored");
+    });
+
+    it("a write that fails after a newer one stored the same name leaves the name recorded", async () => {
+      let fail!: () => void;
+      const put = backend.put.bind(backend);
+      let calls = 0;
+      backend.put = (name, value) => {
+        calls += 1;
+        return calls === 1 ? new Promise((_resolve, reject) => { fail = () => reject(new CredentialStoreError()); }) : put(name, value);
+      };
+      const broker = make();
+      await broker.request("x", "p", SESSION, IM);
+      const first = broker.handleInbound(im.ch, reply({ rawText: "first-value-123" }));
+      await vi.waitFor(() => expect(calls).toBe(1));
+      await broker.request("x", "p", SESSION, IM);
+      await broker.handleInbound(im.ch, reply());
+      fail();
+      await first;
+      expect((JSON.parse(readFileSync(statePath(), "utf8")) as { names: string[] }).names).toEqual(["x"]);
+    });
+
     it("swallows the reply and reports a store failure without the value", async () => {
       backend.put = async () => { throw new CredentialStoreError(); };
       const broker = make();
@@ -196,6 +243,9 @@ describe("CredentialBroker", () => {
       expect(await broker.handleInbound(im.ch, reply())).toBe(true);
       expect(notes[0].body).toContain("could not be stored");
       expect(leakSurface()).not.toContain(FAKE);
+      expect((JSON.parse(readFileSync(statePath(), "utf8")) as { names: string[] }).names).toEqual([]);
+      // Masked either way.
+      expect(scrubKnownSecrets(FAKE)).not.toContain(FAKE);
     });
 
     it("validates the name, cleans the purpose, allows one open request, and asks only on a channel that can capture", async () => {
@@ -372,6 +422,22 @@ describe("CredentialBroker", () => {
       expect(await late.handleInbound(im.ch, reply())).toBe(true);
       expect(backend.items.size).toBe(0);
       late.shutdown();
+    });
+
+    it("takes the answer to a new request made right after one timed out", async () => {
+      vi.useFakeTimers();
+      const broker = make();
+      await broker.request("old", "p", SESSION, IM);
+      await vi.advanceTimersByTimeAsync(CREDENTIAL_REQUEST_TIMEOUT_MS + 10_000);
+      await broker.request("new", "p", SESSION, IM);
+      // Sent before the new request: still the old one's late reply. So is one on another channel.
+      expect(await broker.handleInbound(im.ch, reply({ timestamp: Date.now() - 1_000 }))).toBe(true);
+      expect(await broker.handleInbound(tg.ch, reply({ senderId: TG_OWNER, chatId: "1001" }))).toBe(true);
+      expect(backend.items.size).toBe(0);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await broker.handleInbound(im.ch, reply())).toBe(true);
+      expect([...backend.items]).toEqual([["new", FAKE]]);
+      broker.shutdown();
     });
 
     it("judges by send time, letting through what was clearly outside the window", async () => {

@@ -5,7 +5,7 @@ import { isDefiniteFailure } from "../channels/types.js";
 import { log } from "../logger.js";
 import { isCredentialName, keychainReadCommand, secretRefFor } from "./names.js";
 import { markRedactionNotReady, markRedactionReady, MIN_SECRET_LENGTH, redactionReady, registerSecretValue, scrubKnownSecrets } from "./redactor.js";
-import { isStorableValue } from "./store.js";
+import { CredentialStoreError, isStorableValue } from "./store.js";
 import type { BrokerState, BrokerStateFile, CredentialBackend, PendingRequest } from "./store.js";
 
 export const CREDENTIAL_REQUEST_TIMEOUT_MS = 5 * 60_000;
@@ -98,6 +98,8 @@ export class CredentialBroker {
   private timer: ReturnType<typeof setTimeout> | null = null;
   /** The owner was told redaction is not ready (once per outage). */
   private redactionAlerted = false;
+  /** The request that last wrote each name to the keychain. */
+  private readonly lastWrite = new Map<string, string>();
   private readonly now: () => number;
   private readonly timeoutMs: number;
 
@@ -293,11 +295,14 @@ export class CredentialBroker {
     // A tapback or a sticker has no rawText: nobody typed it, so it cannot be a value.
     if (message.rawText === undefined) return false;
 
-    const late = this.state.closedWindows.find((w) =>
+    // Sent since the open request was made, in its channel: the answer to it,
+    // though an earlier request's window (with its slack) may reach this far.
+    const pending = this.state.pending;
+    const answers = pending?.channel === channel.name && message.timestamp >= pending.expiresAt - this.timeoutMs;
+    const late = answers ? undefined : this.state.closedWindows.find((w) =>
       message.timestamp >= w.startsAt - WINDOW_SLACK_MS && message.timestamp <= w.expiresAt + WINDOW_SLACK_MS);
     if (late) return this.dropLate(channel, message, late);
 
-    const pending = this.state.pending;
     if (!pending) return false;
     return channel.name === pending.channel
       ? this.capture(channel, message, pending)
@@ -364,16 +369,29 @@ export class CredentialBroker {
   private async store(pending: PendingRequest, value: string): Promise<boolean> {
     const ref = secretRefFor(pending.name);
     this.endRequest(pending);
+    // Before the write, which can wait on the keychain (or fail after storing it).
+    // The name too, on disk: after a restart it is what loads the value for
+    // masking. Not saved, nothing is written to the keychain.
+    registerSecretValue(value, pending.name);
+    const isNew = !this.state.names.includes(pending.name);
+    this.lastWrite.set(pending.name, pending.id);
     try {
+      if (isNew) {
+        this.state.names.push(pending.name);
+        if (!this.persist()) throw new CredentialStoreError();
+      }
       await this.deps.backend.put(pending.name, value);
-    } catch {
+    } catch (err) {
       log.error({ name: pending.name }, "Could not store a captured credential");
+      // With no answer it may be in the keychain all the same, and a newer
+      // request's write may have stored one: the name stays.
+      if (isNew && this.lastWrite.get(pending.name) === pending.id && !(err instanceof CredentialStoreError && err.uncertain)) {
+        this.state.names = this.state.names.filter((name) => name !== pending.name);
+        this.persist();
+      }
       this.deps.notifySession(pending.sessionKey, `The owner replied, but ${ref} could not be stored.`);
       return false;
     }
-    registerSecretValue(value, pending.name);
-    if (!this.state.names.includes(pending.name)) this.state.names.push(pending.name);
-    this.persist();
     log.info({ name: pending.name, channel: pending.channel }, "Credential captured from the owner");
     this.deps.notifySession(pending.sessionKey, [
       `The owner provided ${ref}. You do not have the value and must not ask for it, print it, or write it anywhere.`,
@@ -440,11 +458,13 @@ export class CredentialBroker {
   /** Logged, not thrown: this runs on the inbound path, and the in-memory answer
    *  still keeps the message from the model. The old file errs the safe way, since
    *  it still shows the request as open. */
-  private persist(): void {
+  private persist(): boolean {
     try {
       this.deps.stateFile.save(this.state);
+      return true;
     } catch {
       log.error("Could not persist credential broker state");
+      return false;
     }
   }
 

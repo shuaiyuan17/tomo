@@ -350,6 +350,26 @@ describe("scrubSecretValues", () => {
     expect(Date.now() - started).toBeLessThan(200);
   });
 
+  it("takes out a whole quoted value, with the other quote or escaped ones in it", () => {
+    for (const key of ["password", "Cookie"]) {
+      expect(scrubSecretValues(`{"${key}": "don't-tell", "n": 1}`)).toBe(`{"${key}": "***", "n": 1}`);
+      expect(scrubSecretValues(`{"${key}": "ab\\"cd", "n": 1}`)).toBe(`{"${key}": "***", "n": 1}`);
+      expect(scrubSecretValues(`${key}='say "hi"' n=1`)).toBe(`${key}='***' n=1`);
+      expect(scrubSecretValues(`${key}="C:\\dir\\" n=1`)).toBe(`${key}="***" n=1`);
+      expect(scrubSecretValues(`${key}="C:\\dir\\" n=1 ${key}="another"`)).toBe(`${key}="***" n=1 ${key}="***"`);
+      expect(scrubSecretValues(`${key}="C:\\dir\\" n=1 ${key}=       ".another"`)).toBe(`${key}="***" n=1 ${key}=       "***"`);
+    }
+    expect(scrubSecretValues('{"token": "null", "n": 1}')).toBe('{"token": "null", "n": 1}');
+  });
+
+  it("stays linear on quoted values that never close", () => {
+    for (const text of ["password='\\".repeat(8_000), 'password="\\" '.repeat(8_000), "password=\"" + "\\a'".repeat(20_000)]) {
+      const started = Date.now();
+      scrubSecretValues(text);
+      expect(Date.now() - started).toBeLessThan(500);
+    }
+  });
+
   // grammY reports failures by echoing the request URL, where the token is
   // glued to `bot` with no word boundary in front of the digits.
   it("catches a bot token embedded in an API URL", () => {

@@ -515,6 +515,28 @@ describe("compact nudges", () => {
     await agent.stop();
   });
 
+  it.each([["compact", "done"], ["prune", "unverified"]])("the owner's compact request, after a turn that ran a %s: %s", async (what, expected) => {
+    resetConfig({ identities: [ownerIdentity("shuai", { telegram: "12345" })] });
+    const agent = new Agent();
+    const tg = new MockChannel("telegram");
+    agent.addChannel(tg);
+    mkdirSync(join(agentEnv.tmpDir, "sdk-sessions"), { recursive: true });
+    // The turn that compacts is still measured on the old context: no drop to see.
+    mockSdk.contextUsage = { totalTokens: 100_000, maxTokens: 200_000 };
+    mockSdk.responseFn = (text) => {
+      if (text.includes("requested a compact")) {
+        writeFileSync(getCompactTriggerPath("mock-sdk-session-123", join(agentEnv.tmpDir, "sdk-sessions")), `${what} ${new Date().toISOString()}\n`);
+      }
+      return "NO_REPLY";
+    };
+    await tg.simulateMessage(makeMsg({ text: "Hi" }));
+    await drainQueue(agent);
+    const settled = vi.fn();
+    expect(agent.requestOwnerCompact("dm:shuai", settled)).toBe("queued");
+    await waitFor(() => expect(settled).toHaveBeenCalledWith(expected));
+    await agent.stop();
+  });
+
   it("re-nudges after a housekeeping turn that never ran, instead of latching on a failure", async () => {
     const agent = new Agent();
     const tg = new MockChannel("telegram");

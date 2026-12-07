@@ -14,7 +14,7 @@ import type { McpConnection } from "../mcp/live-status.js";
 import { McpHealthMonitor, MCP_PRE_TURN_WAIT_MS } from "./mcp-health.js";
 import { InformationalNotices } from "./sdk-informational.js";
 import { checkAndClearCompactTrigger } from "../lcm/index.js";
-import { getCompactTriggerPath } from "../lcm/compact.js";
+import { getCompactTriggerPath, pendingTriggerIsCompact } from "../lcm/compact.js";
 import { existsSync } from "node:fs";
 import { CompactReservations, type BackgroundState, type ReserveResult } from "./compact-reservations.js";
 import { TOMO_INTERNAL_MCP_NAME } from "../mcp/internal-server.js";
@@ -273,6 +273,8 @@ export interface LiveSessionManagerDeps {
   handleToolResult?(key: string, toolName: string, content: unknown, isError: boolean, turn?: ReplyContext): void;
   /** A turn on this session just finished (successfully or with an SDK error). */
   handleTurnComplete?(key: string): void;
+  /** A compact ran on the session during the turn that just ended. */
+  onCompacted?(key: string): void;
   /** Post-turn context-pressure check (Agent.maybeNudgeCompact). */
   maybeNudgeCompact(key: string, ctx: QueryResult | null): void;
   /**
@@ -2011,6 +2013,7 @@ export class LiveSessionManager {
     // turn. With steering, a promoted steered turn may already be running
     // on this session — closing now would kill it, so defer the reload
     // until the session is truly idle.
+    if (sid && pendingTriggerIsCompact(sid, config.sdkSessionsDir)) this.deps.onCompacted?.(key);
     const compactedThisTurn = sid ? checkAndClearCompactTrigger(sid, config.sdkSessionsDir) : false;
     if (compactedThisTurn) {
       // The trigger is consumed now; keep background launches denied until

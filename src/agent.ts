@@ -551,6 +551,7 @@ export class Agent {
       handleTurnComplete: (key) => {
         this.handleTurnComplete(key);
       },
+      onCompacted: (key) => this.contextNudger.noteCompacted(key),
       maybeNudgeCompact: (key, ctx) => this.maybeNudgeCompact(key, ctx),
       onContextOverflow: (key, reading, reason) => this.forceCompactor.maybeStart(key, reading, reason),
       refreshExternalMcpToken: (serverName) => this.mcpOAuthManager
@@ -657,7 +658,7 @@ export class Agent {
     // Built whether or not the switch is on, so a cloud task spawned while it
     // was on keeps its remote session's id and can still be cleaned up; it
     // is offered to the service (new spawns, turns) only while the switch is on.
-    const managed = createManagedBackend(store, () => this.subsessions);
+    const managed = createManagedBackend(store, () => this.subsessions, this.usageLedger);
     return new SubsessionService({
       store,
       config: () => config.subsessions,

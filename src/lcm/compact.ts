@@ -1,5 +1,5 @@
 import {
-  writeFileSync, existsSync, mkdirSync, unlinkSync,
+  appendFileSync, existsSync, readFileSync, mkdirSync, unlinkSync,
   openSync, fstatSync, readSync, closeSync, statSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
@@ -23,9 +23,25 @@ export {
   readWholeFileFromFd, sleepMs, sweepStaleStagingFiles, type SdkEntry,
 } from "./transcript-io.js";
 
+/** How a compact's line in the trigger file starts. */
+const COMPACT_TRIGGER_MARK = "compact ";
+
 /** Path to the compact trigger file for a given session */
 export function getCompactTriggerPath(sdkSessionId: string, sdkSessionsDir: string): string {
   return join(sdkSessionsDir, `${sdkSessionId}.compact-trigger`);
+}
+
+/**
+ * Whether a compact (not only a tool-result prune, which leaves the same
+ * file for the same reload) wrote the pending trigger. Read it before
+ * checkAndClearCompactTrigger.
+ */
+export function pendingTriggerIsCompact(sdkSessionId: string, sdkSessionsDir: string): boolean {
+  try {
+    return readFileSync(getCompactTriggerPath(sdkSessionId, sdkSessionsDir), "utf8").split("\n").some((line) => line.startsWith(COMPACT_TRIGGER_MARK));
+  } catch {
+    return false;
+  }
 }
 
 /** Check if a compact happened and clear the trigger */
@@ -671,7 +687,7 @@ function commitRewrite(
   }
 
   // Write trigger file so the harness knows to reload the session
-  writeFileSync(getCompactTriggerPath(req.sdkSessionId, req.sdkSessionsDir), new Date().toISOString());
+  appendFileSync(getCompactTriggerPath(req.sdkSessionId, req.sdkSessionsDir), `${COMPACT_TRIGGER_MARK}${new Date().toISOString()}\n`);
 
   const eventsRemoved = removeSet.size;
   const eventsAfter = newEvents.length + postRenameDrain.appended;

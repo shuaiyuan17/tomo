@@ -39,7 +39,7 @@ export class ContextNudger {
   // config.lcm.nudgeResetPct.
   private contextNudged = new Map<string, ContextNudgeLatch>();
   /** Sessions with an owner-requested compact still queued or running. */
-  private manualCompacts = new Set<string>();
+  private manualCompacts = new Map<string, { compacted: boolean }>();
 
   constructor(
     private readonly sessions: SessionStore,
@@ -209,6 +209,12 @@ export class ContextNudger {
     });
   }
 
+  /** A compact ran on `key` (LiveSessionManager, at the turn's end): an owner's request waiting on it is done. */
+  noteCompacted(key: string): void {
+    const request = this.manualCompacts.get(key);
+    if (request) request.compacted = true;
+  }
+
   /**
    * The owner asked for a compact from the web UI. Queues the same
    * housekeeping turn as the automatic compact nudge (a "context-nudge"
@@ -219,7 +225,8 @@ export class ContextNudger {
    */
   requestCompact(key: string, onSettled?: (outcome: CompactOutcome) => void): "queued" | "already_requested" {
     if (this.manualCompacts.has(key)) return "already_requested";
-    this.manualCompacts.add(key);
+    const request = { compacted: false };
+    this.manualCompacts.set(key, request);
     const stats = this.sessions.getEntry(key)?.stats;
     const usedBefore = stats?.contextUsed ?? 0;
     const usage = stats?.contextMax
@@ -239,10 +246,12 @@ export class ContextNudger {
       .then((ok) => {
         this.manualCompacts.delete(key);
         // The turn finishing is not proof of a compact: Tomo may have skipped
-        // it (tasks running) and replied NO_REPLY. Only a clear drop in the
-        // recorded context counts as done; otherwise it is unverified.
+        // it (tasks running) and replied NO_REPLY. Done when the session file
+        // was compacted since the request (noteCompacted), or the recorded
+        // context clearly dropped. The drop alone misses most compacts: the
+        // turn that runs one is still measured on the old context.
         const usedAfter = this.sessions.getEntry(key)?.stats?.contextUsed ?? 0;
-        onSettled?.(!ok ? "failed" : compactOutcome(usedBefore, usedAfter));
+        onSettled?.(!ok ? "failed" : request.compacted ? "done" : compactOutcome(usedBefore, usedAfter));
       }, (err) => { this.manualCompacts.delete(key); log.warn({ err, key }, "Web compact request failed"); onSettled?.("failed"); });
     return "queued";
   }

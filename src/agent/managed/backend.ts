@@ -76,8 +76,12 @@ export interface ManagedBackendDeps {
   updateRemote(id: string, patch: (remote: ManagedRemoteState) => void): ManagedRemoteState | undefined;
   /** A tool call ran on the task (the no-progress count). */
   noteToolUse?(key: string): void;
-  /** What a turn cost (read from the session after each turn). */
-  onUsage?(record: BackendRecord, usage: ManagedUsage): void;
+  /**
+   * What the task has spent, after every turn however it ended, and once more
+   * before its remote session is deleted (awaited there: nothing can ask the
+   * session afterwards). Must not throw or reject.
+   */
+  onUsage?(record: BackendRecord, usage: ManagedUsage): void | Promise<void>;
   /** The platform compacted the session's context. */
   onCompacted?(record: BackendRecord): void;
   /** How long the stream may stay silent before the session is looked at again (ms). */
@@ -110,6 +114,8 @@ interface TurnControl {
   stopRequested: boolean;
   stopDeadline?: number;
   stream?: ManagedStream;
+  /** What the turn has seen so far (its tokens, for reportUsage). */
+  view?: SessionView;
 }
 
 type Status = "idle" | "running" | "rescheduling" | "terminated" | undefined;
@@ -312,6 +318,7 @@ export class ManagedBackend implements TaskBackend {
   async deleteRemote(record: BackendRecord): Promise<boolean> {
     const remote = (this.deps.getRecord(record.id) ?? record).remote;
     if (!remote?.sessionId || remote.deleted) return true;
+    const spentBefore = remote.spentCents ?? 0;
     const api = await this.api();
     try {
       let session = await api.retrieveSession(remote.sessionId);
@@ -322,9 +329,13 @@ export class ManagedBackend implements TaskBackend {
           session = await api.retrieveSession(remote.sessionId);
         }
       }
+      const spent = centsOf(session.usage.list_cost?.amount);
+      if (spent !== undefined) this.deps.updateRemote(record.id, (r) => { r.spentCents = Math.max(r.spentCents ?? 0, spent); });
+      await this.reportUsage(record, spentBefore);
       await api.deleteSession(remote.sessionId);
     } catch (err) {
       if (!isNotFound(err)) throw err;
+      await this.reportUsage(record, spentBefore);
     }
     this.deps.updateRemote(record.id, (r) => { r.deleted = true; });
     log.info({ id: record.id, sessionId: remote.sessionId }, "Managed task: remote session deleted");
@@ -337,6 +348,7 @@ export class ManagedBackend implements TaskBackend {
     if (this.turns.has(record.id)) return { ok: false, failure: { detail: "a turn is already running on this task" } };
     const ctl: TurnControl = { stopRequested: false };
     this.turns.set(record.id, ctl);
+    const spentBefore = this.deps.getRecord(record.id)?.remote?.spentCents ?? 0;
     try {
       return await this.turn(record, turn, ctl);
     } catch (err) {
@@ -345,6 +357,32 @@ export class ManagedBackend implements TaskBackend {
     } finally {
       ctl.stream?.close();
       this.turns.delete(record.id);
+      void this.reportUsage(record, spentBefore, ctl.view);
+    }
+  }
+
+  /**
+   * Report every task whose spend the ledger does not have in full: a crash or
+   * a failed write left it out, and an ended task has no later turn to carry it.
+   */
+  settleSpend(records: readonly SubsessionRecord[]): void {
+    for (const record of records) {
+      const { spentCents = 0, ledgerCents = 0 } = record.remote ?? {};
+      if (spentCents > ledgerCents) void this.reportUsage(record, spentCents);
+    }
+  }
+
+  /** Tell onUsage what the task has spent. Never rejects: bookkeeping must not fail a turn or keep a session from being deleted. */
+  private async reportUsage(record: BackendRecord, before: number, view?: SessionView): Promise<void> {
+    try {
+      const spent = this.deps.getRecord(record.id)?.remote?.spentCents ?? before;
+      await this.deps.onUsage?.(record, {
+        deltaCents: Math.max(0, spent - before), spentCents: spent,
+        inputTokens: view?.usage.input ?? 0, outputTokens: view?.usage.output ?? 0,
+        cacheReadTokens: view?.usage.cacheRead ?? 0, cacheCreationTokens: view?.usage.cacheCreation ?? 0,
+      });
+    } catch (err) {
+      log.warn({ err: errText(err), id: record.id }, "Managed task: could not record what it spent");
     }
   }
 
@@ -354,7 +392,7 @@ export class ManagedBackend implements TaskBackend {
     const sessionId = await this.ensureRemote(api, record);
     if (ctl.stopRequested) return { ok: false, stopped: true };
     const tools = this.deps.tools(record.sessionKey);
-    const view = new SessionView();
+    const view = ctl.view = new SessionView();
     const spentBefore = this.deps.getRecord(record.id)?.remote?.spentCents ?? 0;
     let raised = false;
     // Connects in a row that brought nothing new (a server that keeps closing the stream).
@@ -741,11 +779,6 @@ export class ManagedBackend implements TaskBackend {
       if (reason === "budget") r.budgetPaused = true;
     });
     const spent = updated?.spentCents ?? spentCents ?? before;
-    this.deps.onUsage?.(record, {
-      deltaCents: Math.max(0, spent - before), spentCents: spent,
-      inputTokens: view.usage.input, outputTokens: view.usage.output,
-      cacheReadTokens: view.usage.cacheRead, cacheCreationTokens: view.usage.cacheCreation,
-    });
     const response = view.texts.join("\n\n").trim();
     switch (reason) {
       case "stopped":

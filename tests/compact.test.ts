@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import {
   compactSession, compactSessionGated, readSinceOffset, readWholeFile,
-  checkAndClearCompactTrigger, getCompactTriggerPath,
+  checkAndClearCompactTrigger, getCompactTriggerPath, pendingTriggerIsCompact,
 } from "../src/lcm/compact.js";
 import { getSdkSessionPath } from "../src/sessions/index.js";
 import {
@@ -62,6 +62,15 @@ describe("checkAndClearCompactTrigger", () => {
 
     expect(checkAndClearCompactTrigger(sessionId, sdkSessionsDir)).toBe(true);
     expect(existsSync(triggerPath)).toBe(false);
+  });
+
+  it("tells a compact's trigger from a prune's", () => {
+    const triggerPath = getCompactTriggerPath(sessionId, sdkSessionsDir);
+    expect(pendingTriggerIsCompact(sessionId, sdkSessionsDir)).toBe(false);
+    writeFileSync(triggerPath, "prune 2026-12-06T00:00:00.000Z\n");
+    expect(pendingTriggerIsCompact(sessionId, sdkSessionsDir)).toBe(false);
+    writeFileSync(triggerPath, "compact 2026-12-06T00:00:00.000Z\nprune 2026-12-06T00:00:01.000Z\n");
+    expect(pendingTriggerIsCompact(sessionId, sdkSessionsDir)).toBe(true);
   });
 
   it("returns false without throwing when no trigger exists", () => {

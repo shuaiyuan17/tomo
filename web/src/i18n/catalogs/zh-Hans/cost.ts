@@ -46,6 +46,8 @@ export const cost = {
     subagents: "每轮的金额包含运行期间完成的 subagent。",
   },
   period: {
+    cloud: "云端任务", cloudLabel: "按云端任务的花费",
+    cloudTotal: "共 {{total}}，从你的 API key 实际扣费。不含在本页其他金额里，那些是估算。",
     label: "时间段", days_other: "{{count}} 天", who: "由谁触发", whoLabel: "按触发方的费用",
     noTurns_other: "最近 {{count}} 天没有对话。",
     note_other: "共 {{turns}} 轮。后台指心跳，以及接手已完成 subagent 的对话；子会话单独一类。",

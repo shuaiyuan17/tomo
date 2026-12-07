@@ -5,6 +5,7 @@ import type { WebCostDay, WebCostSplit, WebCostTurn } from "../src/web/protocol.
 import { addDays, bin, busiestHour, calendarStart, calendarWeeks, costDayHash, dayEyebrow, duration, pickDay, quotaWindows, resetsIn, turnMeta, turnTitle, usd,
   versusTypical, weekday } from "../web/src/cost.js";
 import { Columns, Heatmap, Ranked } from "../web/src/cost-charts.js";
+import { CloudCard } from "../web/src/cost-page.js";
 import { focusFromHash, STUDY_PAGES, viewFromHash } from "../web/src/study-data.js";
 
 const split = { you: 0, background: 0, scheduled: 0, tasks: 0 } satisfies WebCostSplit;
@@ -100,4 +101,10 @@ describe("Cost charts", () => {
     expect(html).toContain("width:100%");
     expect(html).toContain("width:25%");
   });
+});
+
+it("the cloud tasks card says the money is billed, not estimated", () => {
+  const html = renderToStaticMarkup(createElement(CloudCard, { range: "7", cloud: { costUsd: 12.4, list: [{ id: "s2", label: "s2 · Fix the docs", costUsd: 12.4 }] } }));
+  expect(html).toContain("$12.40 billed to your API key");
+  expect(html).toContain("s2 · Fix the docs");
 });

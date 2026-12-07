@@ -543,6 +543,11 @@ export interface WebCost {
   /** Per model, from rows that carry the split; `unsplitCostUsd` is the rest of the range's cost. */
   models: WebCostModel[];
   unsplitCostUsd: number;
+  /**
+   * Cloud tasks in the range, costliest first: money billed to the API key.
+   * In none of the other figures, which are estimates of subscription use.
+   */
+  cloud: { costUsd: number; list: { id: string; label: string; costUsd: number }[] };
   topTurns: WebCostTurn[];
   /** Relative to today, whatever the range. */
   glance: WebCostGlance;

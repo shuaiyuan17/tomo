@@ -176,7 +176,7 @@ describe("screen over HTTP", () => {
   let loop: ScreenLoop;
   const headers = () => ({ ...API_HEADERS, cookie: web.cookie });
 
-  async function start(withScreen = true, rpc?: (plain: ReturnType<typeof channelRpc>) => ReturnType<typeof channelRpc>) {
+  async function start(withScreen = true, rpc?: (plain: ReturnType<typeof channelRpc>) => ReturnType<typeof channelRpc>, limits?: { heartbeatMs: number }) {
     root = realpathSync(mkdtempSync(join(tmpdir(), "tomo-web-screen-")));
     writeFileSync(join(root, "index.html"), "<!doctype html>");
     const owner = { name: "owner", telegram: ["test-owner"], imessage: [] as string[] };
@@ -185,7 +185,7 @@ describe("screen over HTTP", () => {
     channel = new WebChannel(owner); channel.onMessage(async () => true);
     source = fakeSource(); loop = new ScreenLoop(source);
     web = await startWebService({ assetsDir: root, data: new WebData({ sessionsDir, sdkSessionsDir, owner }),
-      ...(withScreen ? { screen: loop } : {}),
+      ...(withScreen ? { screen: loop } : {}), ...(limits ? { limits } : {}),
       subscribe: (fn) => channel.events.subscribe(fn), rpc: rpc ? rpc(channelRpc(channel)) : channelRpc(channel) });
     boot = web.boot;
   }
@@ -230,6 +230,32 @@ describe("screen over HTTP", () => {
     const opened = await Promise.all(waiting);
     expect(opened.map((o) => o.status)).toEqual([200, 200, 200, 200]);
     for (const o of opened) o.close();
+  });
+
+  it("drops a client that stopped reading, which ends its capture; one that reads stays", async () => {
+    await start(true, undefined, { heartbeatMs: 250 });
+    const open = (read: boolean) => new Promise<{ closed: () => boolean; req: ReturnType<typeof request> }>((resolve, reject) => {
+      let closed = false;
+      const req = request({ host: "127.0.0.1", port: web.port, path: `/api/v1/screen?fps=1&epoch=${boot.epoch}`, headers: headers() }, (res) => {
+        res.on("error", () => {});
+        if (read) res.resume(); else res.pause();
+        req.socket!.on("close", () => { closed = true; });
+        resolve({ closed: () => closed, req });
+      });
+      req.on("error", reject); req.end();
+    });
+    const left = vi.fn();
+    // Frames far larger than the socket buffers (and the loop's own cap), so an unread one stays queued.
+    const jpeg = Buffer.alloc(12 * 1024 * 1024, 1);
+    vi.spyOn(loop, "subscribe").mockImplementation((_rate, send) => {
+      const timer = setInterval(() => send({ status: "live", capturedAt: 1, jpeg }), 50);
+      return () => { clearInterval(timer); left(); };
+    });
+    const reader = await open(true);
+    const stuck = await open(false);
+    await vi.waitFor(() => expect(left).toHaveBeenCalledTimes(1), { timeout: 4_000 });
+    expect(reader.closed()).toBe(false);
+    reader.req.destroy(); stuck.req.destroy();
   });
 
   it("needs the cookie, the API header, same-origin and the current epoch", async () => {

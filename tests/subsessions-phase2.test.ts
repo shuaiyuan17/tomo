@@ -459,6 +459,19 @@ describe("a task is its own card", () => {
     h.service.stop();
   });
 
+  it("keeps an ended cloud task's record until all it spent is in the usage ledger", async () => {
+    const seed = harness();
+    const task = await finished(seed, undefined);
+    seed.store.update(task.id, (r) => { r.backend = "managed"; r.remote = { budgetCents: 500, sessionId: "sesn_1", deleted: true, spentCents: 20, ledgerCents: 5 }; });
+    seed.store.transition(task.id, "archive");
+    seed.service.stop();
+    const start = () => { const h = harness({}, { clock: 1_000_000 + ENDED_KEEP_MS + 60_000 }); h.service.recoverAtStartup(() => true); h.service.stop(); return h; };
+    const h = start();
+    expect(h.service.get(task.id)).toBeDefined();
+    h.store.update(task.id, (r) => { r.remote!.ledgerCents = 20; });
+    expect(start().service.get(task.id)).toBeUndefined();
+  });
+
   it("forgets no record while the startup hook's work is incomplete, so the next start can still match against it", async () => {
     const seed = harness();
     const task = await finished(seed, undefined);

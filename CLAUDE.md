@@ -46,7 +46,7 @@ src/
     subsessions/            # Sub-sessions (config `subsessions`, on by default): one long task per `task:<id>` key.
                             #   store.ts (data/subsessions.json: lock, fsync, .bak, unreadable ≠ empty),
                             #   state-machine.ts (the one transition table), service.ts (scheduler, driver,
-                            #   restart recovery, reconcile), report-delivery.ts, service-types.ts,
+                            #   restart recovery, reconcile), report-delivery.ts, idle-reminder.ts, service-types.ts,
                             #   record-helpers.ts, prompt.ts, memory-guard.ts.
                             #   owner-routing.ts (owner messages addressed to a task: /s, replies).
                             #   Tools in mcp/subsession-tools.ts. See "Sub-sessions" below

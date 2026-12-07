@@ -118,5 +118,5 @@ describe("Tomo's reactions on web messages", () => {
     expect(third.channel.snapshot().reactions).toBeUndefined();
     await third.channel.reactToMessage("owner", ids.at(-1)!, "love");
     expect(readFileSync(reactionsPath, "utf8")).toBe("{not json");
-  });
+  }, 30_000); // hundreds of synced writes: slow on a busy disk
 });

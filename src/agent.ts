@@ -441,6 +441,7 @@ export class Agent {
       pauses: this.pauses,
       modelOverrides: this.modelOverrides,
       closeLiveSession: (key) => this.liveSessionManager.closeLiveSession(key),
+      closeToResume: (key) => this.liveSessionManager.closeToResume(key),
       isSessionLive: (key) => this.liveSessionManager.isAlive(key),
       rewindSession: (key, count) => this.rewindSession(key, count),
       queuePendingNote: (key, note) => this.queuePendingNote(key, note),
@@ -705,7 +706,7 @@ export class Agent {
       stopTurn: (key) => this.liveSessionManager.stopTurn(key),
       hasTurnInFlight: (key) => this.liveSessionManager.hasTurnInFlight(key),
       hasBackgroundWork: (key) => this.hasBackgroundWork(key),
-      closeSession: (key) => this.liveSessionManager.closeLiveSession(key),
+      closeSession: (key) => this.liveSessionManager.closeToResume(key),
       registryReadable: () => this.sessions.registryReadable(),
       hasSdkSession: (key) => this.sessions.getSdkSessionId(key) !== undefined,
       hasLiveSession: (key) => this.liveSessionManager.hasLiveSession(key),
@@ -2163,7 +2164,7 @@ export class Agent {
   switchModelFromWeb(sessionKey: string, model: string, from: string): ModelSwitchOutcome {
     const outcome = switchSessionModel({
       modelOverrides: this.modelOverrides,
-      closeLiveSession: (key) => this.liveSessionManager.closeLiveSession(key),
+      closeToResume: (key) => this.liveSessionManager.closeToResume(key),
       hasTurnInFlight: (key) => this.liveSessionManager.hasTurnInFlight(key),
     }, sessionKey, model, { expectedCurrent: from, unchangedIsNoop: true });
     if (outcome.ok && outcome.changed) log.info({ sessionKey, model: outcome.model, previous: outcome.previous }, "Model switched from the web UI");

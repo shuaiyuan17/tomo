@@ -1548,9 +1548,11 @@ export class SubsessionService {
    * changed nothing): the no-progress pause is for turns that call no tool.
    */
   noteToolUse(key: string): void {
-    const record = this.safeByKey(key);
-    if (!record) return;
-    this.tallyOf(record.id).tools += 1;
+    // The turn's tally stands for a known task: the table, read whole, is
+    // asked once per turn and not on every call.
+    const id = taskIdFromSessionKey(key);
+    if (!id || (!this.tally.has(id) && !this.safeByKey(key))) return;
+    this.tallyOf(id).tools += 1;
   }
 
   /** A cron job fired on a task key. Returns true when the task took it. */

@@ -45,7 +45,7 @@ export type ModelSwitchOutcome =
 export interface ModelSwitchDeps {
   /** Shared with the Agent — per-session model overrides read at session create time. */
   modelOverrides: Map<string, string>;
-  closeLiveSession(key: string): void;
+  closeToResume(key: string): void;
   /**
    * When given, a switch is refused (`turn_in_flight`) while this answers
    * true, instead of closing the session under a running turn. The chat
@@ -98,7 +98,7 @@ export function switchSessionModel(deps: ModelSwitchDeps, key: string, input: st
   // session ID so continuity survives switching between Claude and LiteLLM.
   // getOrCreateLiveSession repairs provider-specific JSONL quirks before
   // resuming.
-  deps.closeLiveSession(key);
+  deps.closeToResume(key);
   return { ok: true, model: target.model, previous, changed: true };
 }
 

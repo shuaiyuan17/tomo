@@ -127,7 +127,9 @@ vi.mock("../src/agent/live-session.js", () => {
       if (this.closed) throw new Error("Session is closed");
       return result;
     }
-    async send(prompt: string, _i?: unknown, _d?: unknown, onBlock?: (b: string) => void | Promise<void>) {
+    sendArgs: unknown[][] = [];
+    async send(prompt: string, _i?: unknown, _d?: unknown, onBlock?: (b: string) => void | Promise<void>, ...rest: unknown[]) {
+      this.sendArgs.push(rest);
       return mockState.sendImpl ? mockState.sendImpl(prompt, this, onBlock) : "ok";
     }
     async steer(prompt: string, _i?: unknown, _d?: unknown, onBlock?: (b: string) => void | Promise<void>) {
@@ -1854,6 +1856,130 @@ describe("LiveSessionManager.runWithRetry", () => {
     expect(mockState.instances).toHaveLength(2);
   });
 
+  describe("the retry after a session error", () => {
+    const key = "telegram:1";
+    /** A first attempt that dies (its prompt taken or not), with the old CLI still exiting until `exit`. */
+    function dying(deps: Deps, opts: { taken?: boolean } = {}) {
+      const manager = new LiveSessionManager(deps);
+      let exit!: () => void;
+      mockState.closeGate = new Promise<void>((r) => { exit = r; });
+      let calls = 0;
+      mockState.sendImpl = async (_prompt, session) => {
+        calls += 1;
+        if (calls > 1) return "recovered";
+        if (opts.taken) ((session as unknown as { sendArgs: unknown[][] }).sendArgs[0][4] as () => void)();
+        throw new Error("Session is closed");
+      };
+      return { manager, exit: () => exit(), calls: () => calls };
+    }
+
+    it("waits for the old CLI to exit, and carries the reply context and the hand-off hook", async () => {
+      const d = dying(makeDeps());
+      const replyContext = { turnId: "t1" };
+      const onPromptHandedOff = vi.fn();
+      const turn = d.manager.runWithRetry({ key, prompt: "hi", replyContext, onPromptHandedOff } as never);
+      await flushMicrotasks(30);
+      expect(mockState.instances).toHaveLength(1);
+      d.exit();
+      await expect(turn).resolves.toBe("recovered");
+      const [, , , context, handedOff] = (mockState.instances[1] as unknown as { sendArgs: unknown[][] }).sendArgs[0];
+      expect(context).toBe(replyContext);
+      (handedOff as () => void)();
+      expect(onPromptHandedOff).toHaveBeenCalledOnce();
+    });
+
+    it("is not sent once /rewind stopped the turn", async () => {
+      const d = dying(makeDeps());
+      const turn = d.manager.runWithRetry({ key, prompt: "hi" });
+      const ended = expect(turn).rejects.toMatchObject({ name: "TurnInterruptedError" });
+      await flushMicrotasks(30);
+      const suspending = d.manager.suspendForRewind(key);
+      d.exit();
+      (await suspending).release();
+      await ended;
+      expect(d.calls()).toBe(1);
+    });
+
+    for (const taken of [false, true]) {
+      it(`is not sent once shutdown began: ${taken ? "cut short, as its prompt had reached the SDK" : "not processed, as nothing ran"}`, async () => {
+        const d = dying(makeDeps(), { taken });
+        const onShutdownInterrupted = vi.fn();
+        const turn = d.manager.runWithRetry({ key, prompt: "hi", onShutdownInterrupted } as never);
+        await flushMicrotasks(30);
+        const stopping = d.manager.stop();
+        d.exit();
+        await stopping;
+        await expect(turn).resolves.toBe(taken ? "NO_REPLY" : SHUTDOWN_NOT_PROCESSED);
+        expect(onShutdownInterrupted).toHaveBeenCalledTimes(taken ? 1 : 0);
+        expect(d.calls()).toBe(1);
+      });
+    }
+
+    it("closed by shutdown before it took the prompt is not processed, not cut short", async () => {
+      const manager = new LiveSessionManager(makeDeps());
+      let calls = 0;
+      let die!: () => void;
+      const gate = new Promise<void>((r) => { die = r; });
+      mockState.sendImpl = async () => {
+        calls += 1;
+        if (calls === 2) await gate;
+        throw new Error("Session is closed");
+      };
+      const onShutdownInterrupted = vi.fn();
+      const turn = manager.runWithRetry({ key, prompt: "hi", onShutdownInterrupted } as never);
+      await vi.waitFor(() => expect(calls).toBe(2));
+      const stopping = manager.stop();
+      die();
+      await stopping;
+      await expect(turn).resolves.toBe(SHUTDOWN_NOT_PROCESSED);
+      expect(onShutdownInterrupted).not.toHaveBeenCalled();
+    });
+
+    it("leaves a session another request's retry, or a turn after /new, already built", async () => {
+      const links = new Map<string, string>([[key, "sdk-1"]]);
+      const manager = new LiveSessionManager(makeDeps({ getSdkSessionId: vi.fn((k: string) => links.get(k)) }));
+      let fail!: () => void;
+      const gate = new Promise<void>((r) => { fail = r; });
+      mockState.sendImpl = async (prompt, session) => {
+        if (session !== mockState.instances[0]) return `ok ${prompt}`;
+        await gate;
+        throw new Error("Session is closed");
+      };
+      const turn = manager.runWithRetry({ key, prompt: "a" });
+      await flushMicrotasks(20);
+      // /new: closed and unlinked; then another turn builds the next session.
+      manager.closeLiveSession(key);
+      links.delete(key);
+      await manager.getOrCreateLiveSession(key);
+      fail();
+      await flushMicrotasks(20);
+      await expect(turn).resolves.toBe("ok a");
+      expect(mockState.instances).toHaveLength(2);
+      expect(mockState.instances[1].closed).toBe(false);
+    });
+  });
+
+  it("a model switch stores an id the registry lacks, and the next turn resumes it once the old CLI has exited", async () => {
+    const key = "telegram:1";
+    const links = new Map<string, string>();
+    const manager = new LiveSessionManager(makeDeps({
+      getSdkSessionId: vi.fn((k: string) => links.get(k)),
+      setSdkSessionId: vi.fn((k: string, id: string) => { links.set(k, id); }),
+    }));
+    await manager.getOrCreateLiveSession(key);
+    let exit!: () => void;
+    mockState.closeGate = new Promise<void>((r) => { exit = r; });
+    manager.closeToResume(key);
+    expect(links.get(key)).toBe("sdk-1");
+    expect(mockState.instances[0].closed).toBe(true);
+    const next = manager.runWithRetry({ key, prompt: "hi" });
+    await flushMicrotasks(30);
+    expect(mockState.instances).toHaveLength(1);
+    exit();
+    await next;
+    expect(mockState.resumes).toEqual([undefined, "sdk-1"]);
+  });
+
   it("rethrows without retrying when an error merely mentions a session", async () => {
     // Retrying re-runs the whole turn (duplicating its side effects), so only
     // genuine session-lifecycle failures may trip the reset-and-retry branch —
@@ -1972,11 +2098,12 @@ describe("LiveSessionManager.runWithRetry", () => {
       const { deps, unlinked } = linkedDeps();
       const manager = new LiveSessionManager(deps);
       let exited!: () => void;
-      mockState.closeGate = new Promise<void>((r) => { exited = r; });
       let calls = 0;
       mockState.sendImpl = async () => {
         calls += 1;
         if (calls === 1) throw new Error("Session is closed");
+        // The first child exited at once; this one does not.
+        mockState.closeGate = new Promise<void>((r) => { exited = r; });
         throw new Error("Query timed out after 10 minutes");
       };
       await expect(manager.runWithRetry({ key: "task:s1", prompt: "go" })).rejects.toThrow("Query timed out");

@@ -253,6 +253,41 @@ describe("pid reuse", () => {
   });
 });
 
+describe("a CLI whose time zone, locale or width differs from the daemon's", () => {
+  const elsewhere = () => {
+    vi.stubEnv("TZ", process.env.TZ === "Asia/Tokyo" ? "America/New_York" : "Asia/Tokyo");
+    vi.stubEnv("LC_ALL", "fr_FR.UTF-8");
+    vi.stubEnv("COLUMNS", "40");
+  };
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it("still finds the running daemon", () => {
+    acquirePidFile(pidFile, process.pid);
+    elsewhere();
+    expect(getRunningPid(pidFile)).toBe(process.pid);
+    expect(acquirePidFile(pidFile, 4242)).toEqual({ ok: false, holder: process.pid });
+  });
+
+  it("finds one that an earlier version recorded (an upgrade), and leaves its file alone", () => {
+    const text = `${process.pid}\n${processIdentity(process.pid)}\n`;
+    writeFileSync(pidFile, text);
+    vi.stubEnv("TZ", process.env.TZ === "Asia/Tokyo" ? "America/New_York" : "Asia/Tokyo");
+    expect(processIdentity(process.pid)).not.toBe(text.split("\n")[1]);
+    expect(getRunningPid(pidFile)).toBe(process.pid);
+    expect(readFileSync(pidFile, "utf-8")).toBe(text);
+  });
+
+  it("keeps line 2 as an earlier version reads it (a downgrade)", () => {
+    acquirePidFile(pidFile, process.pid);
+    expect(readFileSync(pidFile, "utf-8").split("\n")[1]).toBe(processIdentity(process.pid));
+  });
+
+  it("tells a recycled pid by the stable line", () => {
+    writeFileSync(pidFile, `${process.pid}\n${processIdentity(process.pid)}\nThu Jan 1 00:00:00 1970 other\n`);
+    expect(getRunningPid(pidFile)).toBeNull();
+  });
+});
+
 describe("processIdentity", () => {
   it("fingerprints a live process and returns null for a dead one", () => {
     const mine = processIdentity(process.pid);

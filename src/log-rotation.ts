@@ -2,6 +2,7 @@ import { createReadStream, createWriteStream, fstatSync, linkSync, mkdirSync, op
 import { basename, dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createGzip } from "node:zlib";
+import { isPidAlive } from "./file-lock.js";
 
 /**
  * Size-based rotation for the daemon log (`~/.tomo/logs/tomo.log`).
@@ -73,7 +74,7 @@ export interface RotatingLogFileOptions {
   checkIntervalMs?: number;
   /** Where the stream reports its own failures. Defaults to process.stderr. */
   report?: (line: string) => void;
-  /** Liveness of a lock holder. Defaults to `process.kill(pid, 0)`. */
+  /** Liveness of a lock holder. Defaults to `isPidAlive`. */
   isAlive?: (pid: number) => boolean;
   now?: () => number;
   /**
@@ -105,10 +106,6 @@ export function listRotated(path: string): Rotated[] {
   return out.sort((a, b) => a.index - b.index || Number(a.gz) - Number(b.gz));
 }
 
-function defaultIsAlive(pid: number): boolean {
-  try { process.kill(pid, 0); return true; } catch (err) { return (err as NodeJS.ErrnoException).code === "EPERM"; }
-}
-
 export class RotatingLogFile {
   private limits: LogRotationLimits | null = null;
   /** Approximate bytes in the live file (string lengths since the last stat); `check()` corrects it. */
@@ -136,7 +133,7 @@ export class RotatingLogFile {
   constructor(readonly path: string, private readonly dest: ReopenableDestination, options: RotatingLogFileOptions = {}) {
     this.lockPath = `${path}.rotate-lock`;
     this.report = options.report ?? ((line) => { try { process.stderr.write(line.endsWith("\n") ? line : `${line}\n`); } catch { /* nowhere left */ } });
-    this.isAlive = options.isAlive ?? defaultIsAlive;
+    this.isAlive = options.isAlive ?? isPidAlive;
     this.now = options.now ?? Date.now;
     // A failed open leaves sonic-boom with no descriptor, and a write then
     // throws inside it and leaves it stuck mid-write, so that it could never

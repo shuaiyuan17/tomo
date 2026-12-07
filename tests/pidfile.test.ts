@@ -9,6 +9,9 @@ import {
   isRecordedProcessLive, readLivePidFileRecord, stopRecordedDaemon, waitForExit, DAEMON_STOP_TIMEOUT_MS,
 } from "../src/cli/pidfile.js";
 import { getRunningPid } from "../src/cli/status-info.js";
+import { acquireRestoreLock, RestoreLockHeldError } from "../src/cli/backup-restore.js";
+import { listRotated, RotatingLogFile } from "../src/log-rotation.js";
+import { acquireBackfillLock, BACKFILL_LOCK_FILE } from "../src/usage/backfill.js";
 import { deadPid } from "./helpers/lock-fixtures.js";
 
 let dir: string;
@@ -222,6 +225,24 @@ describe("liveness: EPERM is alive, not dead", () => {
   it("refuses to start against a cross-uid holder", () => {
     writeFileSync(pidFile, "1\n");
     expect(acquirePidFile(pidFile, 4242)).toEqual({ ok: false, holder: 1 });
+  });
+
+  // The other pid locks use the same predicate by default.
+  it("leaves a cross-uid holder's restore lock, backfill lock and log rotation lock alone", () => {
+    writeFileSync(join(dir, "restore.lock"), "1\n");
+    expect(() => acquireRestoreLock(dir, { pid: 4242 })).toThrow(RestoreLockHeldError);
+
+    writeFileSync(join(dir, BACKFILL_LOCK_FILE), "1\n");
+    expect(() => acquireBackfillLock(dir)).toThrow(/pid 1\b/);
+
+    const logFile = join(dir, "tomo.log");
+    writeFileSync(logFile, "x".repeat(200));
+    writeFileSync(`${logFile}.rotate-lock`, "1");
+    const stream = new RotatingLogFile(logFile, { write: () => true, reopen: () => {}, once: () => {} }, { checkIntervalMs: 0, report: () => {} });
+    stream.configure({ maxBytes: 100, keep: 2 });
+    stream.check();
+    expect(listRotated(logFile)).toEqual([]);
+    expect(readFileSync(`${logFile}.rotate-lock`, "utf8")).toBe("1");
   });
 });
 

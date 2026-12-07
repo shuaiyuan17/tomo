@@ -15,6 +15,7 @@ import {
   type Stats,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { isPidAlive } from "../file-lock.js";
 
 /**
  * Staged, all-or-nothing restore of the directory legs of a backup.
@@ -732,7 +733,7 @@ export function acquireRestoreLock(
 ): () => void {
   const lockPath = join(dir, "restore.lock");
   const pid = io.pid ?? process.pid;
-  const isAlive = io.isAlive ?? defaultIsAlive;
+  const isAlive = io.isAlive ?? isPidAlive;
   mkdirSync(dir, { recursive: true });
 
   const release = (): void => {
@@ -799,15 +800,5 @@ function readLockPid(lockPath: string): number | null {
     return Number.isInteger(n) && n > 0 ? n : null;
   } catch {
     return null;
-  }
-}
-
-function defaultIsAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    // EPERM: it exists and belongs to someone else. Anything else: gone.
-    return (err as NodeJS.ErrnoException).code === "EPERM";
   }
 }

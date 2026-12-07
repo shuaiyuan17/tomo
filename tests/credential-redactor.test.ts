@@ -62,6 +62,10 @@ describe("redactor", () => {
     const out = JSON.stringify(redactLogRecord({ short: "pin42", long }));
     expect(out).not.toContain("pin42");
     expect(out.split(REDACTED)).toHaveLength(3);
+    // Replacements that lengthen the text do not push the rest out of the other rules' reach.
+    for (const tail of ["", "c ".repeat(5_000)]) {
+      expect(JSON.stringify(redactLogRecord({ text: `${"pin42 ".repeat(400)} password='supersecret' ${tail}` }))).not.toContain("supersecret");
+    }
   });
 
   it("scrubDeep keeps the shape, and identity when clean, because the CLI drops a misshapen rewrite", () => {

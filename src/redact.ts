@@ -253,10 +253,13 @@ function scrubLeaf(raw: string): string {
   // value can be shorter than the rules' minimum, or cross or pass their limit.
   const value = scrubKnownSecrets(raw);
   if (value.length < MIN_SCRUBBABLE_LENGTH) return value;
-  if (value.length <= MAX_SCRUBBED_STRING) return scrubSecretValues(value);
-  const head = value.slice(0, MAX_SCRUBBED_STRING);
+  // The limit counts the original characters: a replacement can be longer than
+  // what it replaced, and must not push the text after it out of the scan.
+  const limit = value === raw ? MAX_SCRUBBED_STRING : Math.max(MAX_SCRUBBED_STRING, scrubKnownSecrets(raw.slice(0, MAX_SCRUBBED_STRING)).length);
+  if (value.length <= limit) return scrubSecretValues(value);
+  const head = value.slice(0, limit);
   const scrubbed = scrubSecretValues(head);
-  return scrubbed === head ? value : scrubbed + value.slice(MAX_SCRUBBED_STRING);
+  return scrubbed === head ? value : scrubbed + value.slice(limit);
 }
 
 /**

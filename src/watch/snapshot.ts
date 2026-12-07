@@ -31,7 +31,7 @@ function totalCost(entries: CostEntry[]): number {
  * incremental read), never from the daemon log.
  */
 export function buildWatchSnapshot(src: SnapshotSources): WatchSnapshot {
-  const costEntries = readCostEntries({ usageDir: src.usageDir, since: costRangeStart("week") });
+  const costEntries = readCostEntries({ usageDir: src.usageDir, since: costRangeStart("week") }).filter((e) => !e.cloud);
   const day = filterCostEntriesByRange(costEntries, "day");
   const week = filterCostEntriesByRange(costEntries, "week");
   const { channels, sessions } = src.overview();

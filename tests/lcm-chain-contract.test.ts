@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { getSessionMessages } from "@anthropic-ai/claude-agent-sdk";
 import { checkRewrittenChain, compactSessionChecked } from "../src/lcm/chain-check.js";
-import { compactSession, getCompactTriggerPath, type CompactRequest } from "../src/lcm/compact.js";
+import { compactSession, getCompactTriggerPath, pendingTriggerIsCompact, type CompactRequest } from "../src/lcm/compact.js";
 import { loaderVisibleIds, removedLoaderIds } from "../src/lcm/loader-ids.js";
 import { getSdkSessionPath } from "../src/sessions/index.js";
 import { isRawJsonlLine } from "../src/jsonl.js";
@@ -230,6 +230,7 @@ describe("LCM rewrite, checked by the SDK's own loader before it is published", 
     expect(summary.content).toContain("[daily 2026-11-19 — ");
     expect(summary.content).toContain("Release notes checked");
     expect(existsSync(getCompactTriggerPath(f.sessionId, sdkSessionsDir))).toBe(true);
+    expect(pendingTriggerIsCompact(f.sessionId, sdkSessionsDir)).toBe(true);
     expectNoLeftovers();
   });
 

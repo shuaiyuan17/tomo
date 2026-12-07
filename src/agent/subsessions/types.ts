@@ -460,6 +460,11 @@ export interface ManagedRemoteState {
   budgetCents: number;
   /** The session's list cost as last read, in US cents. */
   spentCents?: number;
+  /**
+   * How much of spentCents the usage ledger has (managed/spend.ts). A task
+   * from before it was kept is read with its spentCents as of then (store.ts).
+   */
+  ledgerCents?: number;
   /** The session sits paused at its budget (`stop_reason: budget_reached`). */
   budgetPaused?: boolean;
   /** When the notice that the task stopped at its current cap went out (Unix ms): only what they say from then on raises it. Unset: not told yet. */

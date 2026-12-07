@@ -40,6 +40,7 @@ export async function configCostAnalysis(): Promise<void> {
 
     const sessions = new Map<string, CostEntry[]>();
     for (const e of filtered) {
+      if (e.cloud) continue;
       const arr = sessions.get(e.session) ?? [];
       arr.push(e);
       sessions.set(e.session, arr);

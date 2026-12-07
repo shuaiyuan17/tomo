@@ -25,6 +25,8 @@ export interface CostRow {
   models?: Record<string, { costUsd: number; input: number; output: number; cacheRead: number; cacheCreated: number }>;
   overcounted?: true;
   backfilled?: true;
+  /** A cloud task's spend, billed to the API key: never summed with the rest (UsageLedgerRow.cloud). */
+  cloud?: true;
 }
 
 const SOURCES = new Set<UsageSource>(["owner", "group", "cron", "system", "delegate", "heartbeat", "restart", "background", "task", "task-relay"]);
@@ -79,6 +81,7 @@ export function toCostRow(line: string): CostRow | undefined {
   const tools = optNum(raw.tools); if (tools !== undefined) row.tools = tools;
   if (raw.overcounted === true) row.overcounted = true;
   if (raw.backfilled === true) row.backfilled = true;
+  if (raw.cloud === true) row.cloud = true;
   if (raw.models && typeof raw.models === "object") {
     const models: NonNullable<CostRow["models"]> = {};
     for (const [model, m] of Object.entries(raw.models)) {

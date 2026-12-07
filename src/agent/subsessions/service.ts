@@ -2141,6 +2141,7 @@ export class SubsessionService {
   private sweep(): void {
     const now = this.now();
     const forget: string[] = [];
+    this.deps.managedCleanup?.()?.settleSpend?.(this.store.list());
     // A cloud task that ended (cancelled, failed, archived) has its remote
     // session deleted: its record keeps the id, and a deletion that failed
     // is tried again here.
@@ -2174,6 +2175,8 @@ export class SubsessionService {
       } else if (TERMINAL_STATUSES.has(task.status) && now - (task.endedAt ?? task.lastActivityAt) > ENDED_KEEP_MS) {
         // A cloud task whose remote session is not deleted yet keeps its record (the id the deletion needs).
         if (task.backend === "managed" && task.remote?.sessionId && !task.remote.deleted) continue;
+        // Nor one whose spend is not all in the usage ledger yet (settleSpend, above, reads the record).
+        if ((task.remote?.spentCents ?? 0) > (task.remote?.ledgerCents ?? 0)) continue;
         // A failed task's unanswered owner input goes only once it is handed
         // back in full; a handback that could not be written is tried again here.
         if (task.status === "failed" && !task.handedBack && task.pendingInput.some(isOwnerInput) && !this.handBack(task)) continue;

@@ -1,4 +1,4 @@
-import { writeFileSync, existsSync, mkdirSync, openSync, closeSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, openSync, closeSync } from "node:fs";
 import { dirname } from "node:path";
 import { appendFileDurableSync, writeFileAtomicSync } from "../fs-utils.js";
 import { getSdkSessionPath } from "../sessions/index.js";
@@ -279,8 +279,9 @@ function pruneToolsWithFd(req: PruneToolsRequest, path: string, sourceFd: number
     log.warn({ sessionId: req.sdkSessionId }, "Post-rename old-inode drain stopped with partial SDK write still pending");
   }
 
-  // Write trigger file so the harness reloads the live session on next turn
-  writeFileSync(getCompactTriggerPath(req.sdkSessionId, req.sdkSessionsDir), new Date().toISOString());
+  // Write trigger file so the harness reloads the live session on next turn.
+  // Appended: a compact earlier in the same turn left its own line there.
+  appendFileSync(getCompactTriggerPath(req.sdkSessionId, req.sdkSessionsDir), `prune ${new Date().toISOString()}\n`);
 
   log.info({
     sessionId: req.sdkSessionId,

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildSessionCostReport, readCostEntries } from "../src/costs.js";
+import { buildCostSummary, buildSessionCostReport, readCostEntries } from "../src/costs.js";
 import { ledgerFileName, writeLedgerStarted } from "../src/usage/ledger.js";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -51,5 +51,17 @@ describe("readCostEntries (the /cost and tomo watch source)", () => {
     const text = String(buildSessionCostReport("dm:a", { usageDir: dir, now: NOW, locale: "en" }));
     expect(text).toContain("$0.2500");
     expect(text).not.toContain("$9.0000");
+  });
+
+  it("shows cloud tasks' real spend on a line of its own, for the owner only, and out of every estimate", () => {
+    const dir = ledgerDir();
+    const cloud = (ts: number, costUsd: number) => `${JSON.stringify({ v: 1, ts, sessionKey: "task:s1", costUsd, source: "task", cloud: true })}\n`;
+    writeFileSync(join(dir, ledgerFileName(NOW)), row(NOW - 3_600_000, "dm:a", 0.25) + cloud(NOW - 3_600_000, 0.4) + cloud(NOW - 3 * DAY, 2));
+    const text = String(buildSessionCostReport("dm:a", { usageDir: dir, now: NOW, locale: "en", cloud: true }));
+    expect(text).toContain("billed to the API key (not in the above): 1d $0.40 · 7d $2.40 · 1mo $2.40");
+    expect(String(buildSessionCostReport("dm:a", { usageDir: dir, now: NOW, locale: "en" }))).not.toContain("API key");
+    const summary = buildCostSummary(readCostEntries({ usageDir: dir }));
+    expect(summary).toMatch(/Total cost: +\$0\.2500/);
+    expect(summary).toContain("Cloud tasks (billed to the API key): $2.4000");
   });
 });

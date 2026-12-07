@@ -11,9 +11,11 @@ import { buildTaskSelfTools } from "../../mcp/subsession-tools.js";
 import { buildManagedSubsessionPrompt } from "../subsessions/prompt.js";
 import type { SubsessionService } from "../subsessions/service.js";
 import type { SubsessionStore } from "../subsessions/store.js";
-import { ManagedBackend } from "./backend.js";
+import { ManagedBackend, type ManagedBackendDeps } from "./backend.js";
 import { ManagedProvisioner } from "./provision.js";
 import { checkRepo, mountToken, withRepoTools, type RepoSpawn, type TaskRepoDeps } from "./repos.js";
+import { cloudSpendRecorder } from "./spend.js";
+import type { UsageLedger } from "../../usage/ledger.js";
 import { customToolsFrom, type TaskToolDefinition } from "./tools.js";
 
 /**
@@ -22,7 +24,7 @@ import { customToolsFrom, type TaskToolDefinition } from "./tools.js";
  * client alone: it never goes into process.env, where auth.ts would take
  * it over every local session (API billing for everything).
  */
-export function createManagedBackend(store: SubsessionStore, subsessions: () => SubsessionService | undefined): ManagedBackend {
+export function createManagedBackend(store: SubsessionStore, subsessions: () => SubsessionService | undefined, ledger: Pick<UsageLedger, "appendFor" | "lastCloudCents">): ManagedBackend {
   const keychain = new KeychainBackend();
   const m = () => config.managedAgents;
   const record = (key: string) => {
@@ -44,6 +46,11 @@ export function createManagedBackend(store: SubsessionStore, subsessions: () => 
   const tools = (key: string) => withRepoTools(buildTaskSelfTools({
     service: subsessions, key, ownerMessages: config.subsessions.ownerMessages, managed: true,
   }) as unknown as TaskToolDefinition[], key, taskRepos);
+  const getRecord = (id: string) => { try { return store.get(id); } catch { return undefined; } };
+  const updateRemote: ManagedBackendDeps["updateRemote"] = (id, patch) => store.update(id, (r) => {
+    r.remote ??= { budgetCents: 0 };
+    patch(r.remote);
+  })?.remote;
   return new ManagedBackend({
     config: () => ({
       credentialName: m().credentialName,
@@ -65,11 +72,9 @@ export function createManagedBackend(store: SubsessionStore, subsessions: () => 
       model: m().defaultModel,
     }),
     tools,
-    getRecord: (id) => { try { return store.get(id); } catch { return undefined; } },
-    updateRemote: (id, patch) => store.update(id, (r) => {
-      r.remote ??= { budgetCents: 0 };
-      patch(r.remote);
-    })?.remote,
+    getRecord,
+    updateRemote,
+    onUsage: cloudSpendRecorder(ledger, { getRecord, updateRemote }),
     noteToolUse: (key) => subsessions()?.noteToolUse(key),
   });
 }

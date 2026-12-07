@@ -8,6 +8,8 @@ export interface CostEntry {
   time: number;
   session: string;
   cost: number;
+  /** A cloud task's spend, billed to the API key: shown apart, never in an estimate's total. */
+  cloud?: true;
 }
 
 export type CostRange = "day" | "week" | "month" | "total";
@@ -49,7 +51,7 @@ export function readCostEntries(opts: { usageDir?: string; since?: number } = {}
   for (const rows of groups) {
     for (const row of rows) {
       if (row.ts < since) continue;
-      entries.push({ time: row.ts, session: row.sessionKey || "unknown", cost: row.costUsd });
+      entries.push({ time: row.ts, session: row.sessionKey || "unknown", cost: row.costUsd, ...(row.cloud ? { cloud: true as const } : {}) });
     }
   }
   return entries.sort((a, b) => a.time - b.time);
@@ -78,8 +80,12 @@ export function formatCost(usd: number): string {
   return `$${usd.toFixed(4)}`;
 }
 
-export function buildCostSummary(entries: CostEntry[]): string {
-  if (entries.length === 0) return "  No usage data.";
+export function buildCostSummary(all: CostEntry[]): string {
+  if (all.length === 0) return "  No usage data.";
+  const entries = all.filter((e) => !e.cloud);
+  const cloud = all.filter((e) => e.cloud);
+  const cloudLine = `  Cloud tasks (billed to the API key): ${formatCost(totalCostFor(cloud))}`;
+  if (entries.length === 0) return cloudLine;
 
   const totalCost = totalCostFor(entries);
   const avgCost = totalCost / entries.length;
@@ -105,17 +111,19 @@ export function buildCostSummary(entries: CostEntry[]): string {
     lines.push(`  ${session.padEnd(24)} ${formatCost(stats.cost).padStart(10)}  (${stats.count} msgs, ${avg}/msg)`);
   }
 
+  if (cloud.length > 0) lines.push("", cloudLine);
   return lines.join("\n");
 }
 
+/** `cloud`: add what the cloud tasks cost (the whole install's, so only for the owner). */
 export function buildSessionCostReport(
   sessionKey: string,
-  opts: { usageDir?: string; entries?: CostEntry[]; now?: number; locale?: Locale } = {},
+  opts: { usageDir?: string; entries?: CostEntry[]; now?: number; locale?: Locale; cloud?: boolean } = {},
 ): OwnerText {
   const t = ownerT("cost", opts.locale ?? ownerLocale());
   const now = opts.now ?? Date.now();
   const allEntries = opts.entries ?? readCostEntries({ usageDir: opts.usageDir, since: costRangeStart("month", now) });
-  const sessionEntries = allEntries.filter((e) => e.session === sessionKey);
+  const sessionEntries = allEntries.filter((e) => e.session === sessionKey && !e.cloud);
   const ranges: Array<{ label: OwnerText; range: CostRange }> = [
     { label: t("range.day"), range: "day" },
     { label: t("range.week"), range: "week" },
@@ -130,6 +138,12 @@ export function buildSessionCostReport(
     lines.push(count > 0
       ? t("lineAvg", { range: label, total: formatCost(total), count, avg: formatCost(total / count) })
       : t("line", { range: label, total: formatCost(total), count }));
+  }
+
+  const cloud = opts.cloud ? allEntries.filter((e) => e.cloud) : [];
+  if (totalCostFor(cloud) > 0) {
+    const total = (range: CostRange) => `$${totalCostFor(filterCostEntriesByRange(cloud, range, now)).toFixed(2)}`;
+    lines.push(t("cloud", { day: total("day"), week: total("week"), month: total("month") }));
   }
 
   return joinText(lines);

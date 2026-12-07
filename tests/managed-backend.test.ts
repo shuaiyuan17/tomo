@@ -511,7 +511,7 @@ describe("a cloud-hosted task's record", () => {
     });
     const read = new SubsessionStore(join(dir, "subsessions.json")).get(created.id)!;
     expect(read.backend).toBe("managed");
-    expect(read.remote).toEqual({ budgetCents: 500, sessionId: "sesn_1", deliveredThrough: 3, startSent: true, toolResults: { sevt_9: { text: "Sent." } } });
+    expect(read.remote).toEqual({ budgetCents: 500, ledgerCents: 0, sessionId: "sesn_1", deliveredThrough: 3, startSent: true, toolResults: { sevt_9: { text: "Sent." } } });
     const local = store.create({ parentKey: "dm:owner", title: "t2", brief: "b" });
     expect(new SubsessionStore(join(dir, "subsessions.json")).get(local.id)!.backend).toBeUndefined();
   });
@@ -687,6 +687,27 @@ describe("ManagedBackend: review follow-ups", () => {
     };
     await h.backend.runTurn(h.records.get("s1")!, { prompt: "x", bare: false });
     expect(h.usage[0]).toMatchObject({ deltaCents: 31, spentCents: 41 });
+  });
+
+  it("reports the spend of a turn that failed, and what came after it before the session is deleted", async () => {
+    const h = harness();
+    h.api.script = (api, s, sent) => {
+      if (sent.type !== "user.message") return;
+      s.spentCents = 12;
+      api.emit(s.id, { type: "session.status_running" });
+      api.emit(s.id, { type: "session.usage", usage: { list_cost: { amount: "12", currency: "USD" } } });
+      api.emit(s.id, { type: "session.status_terminated" });
+    };
+    const outcome = await h.backend.runTurn(h.records.get("s1")!, { prompt: "x", bare: false });
+    expect(outcome.ok).toBe(false);
+    expect(h.usage).toEqual([expect.objectContaining({ deltaCents: 12, spentCents: 12 })]);
+    h.api.sessions.get(h.records.get("s1")!.remote!.sessionId!)!.spentCents = 20;
+    await h.backend.deleteRemote(h.records.get("s1")!);
+    expect(h.usage[1]).toMatchObject({ deltaCents: 8, spentCents: 20 });
+    // The sweep asks again for an ended task the ledger does not have in full, and only for that one.
+    h.usage.length = 0;
+    h.backend.settleSpend([h.records.get("s1")!, record("s2", { spentCents: 9, ledgerCents: 9 }), record("s3")]);
+    expect(h.usage).toEqual([expect.objectContaining({ spentCents: 20 })]);
   });
 });
 

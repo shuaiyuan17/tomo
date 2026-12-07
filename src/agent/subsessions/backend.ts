@@ -63,6 +63,8 @@ export interface TaskBackend {
   prepare?(record: BackendRecord): Promise<void>;
   /** The task ended for good: let go of anything held outside this process (a remote session). */
   release?(record: BackendRecord): Promise<void>;
+  /** Report spend that has not reached the usage ledger (cloud tasks); called by the sweep. */
+  settleSpend?(records: readonly SubsessionRecord[]): void;
 }
 
 /** The session plumbing the local backend wraps (a subset of SubsessionServiceDeps). */

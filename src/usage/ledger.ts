@@ -1,4 +1,4 @@
-import { closeSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeSync } from "node:fs";
 import { chmod } from "node:fs/promises";
 import { join } from "node:path";
 import { log } from "../logger.js";
@@ -129,6 +129,14 @@ export interface UsageLedgerRow {
    * marked, and left out of every comparison.
    */
   overcounted?: true;
+  /**
+   * A cloud task's spend (agent/managed/spend.ts): the API's own list cost,
+   * billed to the API key. Every other row is an estimate of subscription
+   * use, so this one is never added to them.
+   */
+  cloud?: true;
+  /** `cloud`: the task's whole spend up to and including this row, in US cents (see lastCloudCents). */
+  cloudCents?: number;
   /** The SDK session the result belongs to. */
   sdkSessionId?: string;
   /**
@@ -278,6 +286,25 @@ export class UsageLedger {
     } catch (err) {
       this.warn(err, row.sessionKey);
     }
+  }
+
+  /**
+   * A cloud task's spend as of its last row, in US cents; 0 with none in the
+   * newest month files. Throws when one can't be read: the row may be in it.
+   */
+  lastCloudCents(sessionKey: string): number {
+    let last = 0;
+    if (!existsSync(this.dir)) return last;
+    for (const file of readdirSync(this.dir).filter((f) => LEDGER_FILE_RE.test(f)).sort().slice(-SNAPSHOT_LOOKBACK_FILES)) {
+      for (const line of readFileSync(join(this.dir, file), "utf8").split("\n")) {
+        if (!line.includes('"cloudCents"')) continue;
+        try {
+          const row = JSON.parse(line) as Partial<UsageLedgerRow>;
+          if (row.sessionKey === sessionKey && typeof row.cloudCents === "number") last = Math.max(last, row.cloudCents);
+        } catch { /* torn by a crash mid-append: it never landed */ }
+      }
+    }
+    return last;
   }
 
   /**

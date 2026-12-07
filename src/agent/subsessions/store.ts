@@ -906,7 +906,7 @@ function parsePendingSend(value: unknown): { pendingSend?: NonNullable<ManagedRe
 
 /** A new cloud task's remote state: its cap, and its repository with the push prefix its id gives. */
 function managedRemote(id: string, managed: NonNullable<CreateTaskInput["managed"]>): ManagedRemoteState {
-  const remote: ManagedRemoteState = { budgetCents: managed.budgetCents };
+  const remote: ManagedRemoteState = { budgetCents: managed.budgetCents, ledgerCents: 0 };
   if (managed.repo) {
     const { pushBranch, ...repo } = managed.repo;
     remote.repo = { ...repo, ...(repo.access === "write" && pushBranch ? { pushBranch: pushBranch(id) } : {}) };
@@ -950,7 +950,7 @@ function parseRemote(value: unknown): { remote?: ManagedRemoteState } {
   if (!value || typeof value !== "object") return { remote: { budgetCents: 0 } };
   const v = value as Record<string, unknown>;
   const str = (k: string) => (typeof v[k] === "string" && v[k] ? { [k]: v[k] as string } : {});
-  const int = (k: string) => (typeof v[k] === "number" && Number.isFinite(v[k]) && (v[k] as number) >= 0 ? { [k]: Math.floor(v[k] as number) } : {});
+  const int = (k: string, as = k) => (typeof v[k] === "number" && Number.isFinite(v[k]) && (v[k] as number) >= 0 ? { [as]: Math.floor(v[k] as number) } : {});
   const flag = (k: string) => (v[k] === true ? { [k]: true } : {});
   const results: Record<string, { text: string; isError?: boolean }> = {};
   if (v.toolResults && typeof v.toolResults === "object") {
@@ -964,7 +964,8 @@ function parseRemote(value: unknown): { remote?: ManagedRemoteState } {
     remote: {
       budgetCents: typeof v.budgetCents === "number" && Number.isFinite(v.budgetCents) && v.budgetCents > 0 ? Math.floor(v.budgetCents) : 0,
       ...str("sessionId"), ...str("agentId"), ...int("agentVersion"), ...str("environmentId"), ...str("model"),
-      ...int("spentCents"), ...flag("budgetPaused"), ...int("budgetToldAt"), ...int("raisedFor"), ...flag("startSent"), ...int("deliveredThrough"),
+      // A task from before ledgerCents: what it had spent by then is not recorded, what it spends from here on is.
+      ...int("spentCents"), ledgerCents: 0, ...int("spentCents", "ledgerCents"), ...int("ledgerCents"), ...flag("budgetPaused"), ...int("budgetToldAt"), ...int("raisedFor"), ...flag("startSent"), ...int("deliveredThrough"),
       ...(Object.keys(results).length > 0 ? { toolResults: results } : {}),
       ...str("toolInflight"), ...flag("deleted"),
       ...parsePendingSend(v.pendingSend),

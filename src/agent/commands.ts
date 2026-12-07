@@ -275,7 +275,10 @@ export class ChatCommandHandler {
     }
 
     if (command === "cost") {
-      await this.reply(channel, chatId, buildSessionCostReport(key, { usageDir: usageDataDir(config.tomoHome) }));
+      await this.reply(channel, chatId, buildSessionCostReport(key, {
+        usageDir: usageDataDir(config.tomoHome),
+        cloud: !isGroupSessionKey(`${channel.name}:${chatId}`) && !!this.ownerFor(channel, senderId),
+      }));
       return;
     }
 

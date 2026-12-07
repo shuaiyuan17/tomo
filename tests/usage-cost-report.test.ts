@@ -247,3 +247,17 @@ describe("Cost report: sub-sessions (the Tasks category)", () => {
     expect(r.tasks.list).toEqual([]);
   });
 });
+
+describe("Cost report: cloud tasks", () => {
+  it("lists their spend apart, in none of the estimates", () => {
+    const at = "2026-11-15T10:00:00-08:00";
+    const cloud = (id: string, costUsd: number) => row(at, costUsd, { sessionKey: `task:${id}`, source: "task", taskId: id, cloud: true });
+    write("2026-11.ndjson", [row(at, 1), cloud("s1", 2), cloud("s2", 5), cloud("s1", 1), row(at, 4, { sessionKey: "task:s3", source: "task", taskId: "s3" })]);
+    const r = report({ from: "2026-11-15", to: "2026-11-15" });
+    expect(r.cloud).toEqual({ costUsd: 8, list: [{ id: "s2", label: "task:s2", costUsd: 5 }, { id: "s1", label: "task:s1", costUsd: 3 }] });
+    expect(r.totals).toMatchObject({ costUsd: 5, turns: 2 });
+    expect(r.glance.thisWeek.costUsd).toBe(5);
+    expect(r.tasks.list.map((t) => t.id)).toEqual(["s3"]);
+    expect(r.topTurns).toHaveLength(2);
+  });
+});

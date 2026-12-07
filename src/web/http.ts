@@ -52,12 +52,27 @@ export interface HttpDependencies {
   tailnetPairing?: TailnetPairingOptions;
   /** A device was given the access token by its Tailscale identity (for the daemon log). */
   onPaired?: () => void;
+  /** Overrides for tests: BODY_TIMEOUT_MS, UPLOAD_TIMEOUT_MS, STREAM_HEARTBEAT_MS. */
+  limits?: { bodyMs?: number; uploadMs?: number; heartbeatMs?: number };
   /** A pairing was refused, and why (for the daemon log; never the token). */
   onPairRefused?: (refusal: Extract<PairDecision, { ok: false }>) => void;
 }
 
 /** Idle socket timeout; every RPC deadline (e.g. USAGE_RPC_TIMEOUT_MS) stays under it. */
 export const SOCKET_TIMEOUT_MS = 30_000;
+/**
+ * How long a request may take to arrive whole. Timed per request here, not by
+ * node's `requestTimeout`, which has one value for every request and is only
+ * checked every 30 s.
+ */
+const BODY_TIMEOUT_MS = 10_000;
+/** The same once the request has shown a login session. */
+const SESSION_BODY_TIMEOUT_MS = 30_000;
+/** The same for an upload, once it has passed every check: a large file on a slow connection. The idle timeout still applies. */
+const UPLOAD_TIMEOUT_MS = 10 * 60_000;
+const STREAM_HEARTBEAT_MS = 15_000;
+/** A /screen client is dropped after this many heartbeats in a row on one unfinished frame. */
+const STALLED_HEARTBEATS = 4;
 /**
  * What all the RPCs of one HTTP request may wait together (an epoch check
  * then the write, say): under the socket timeout, so waiting on a stalled
@@ -80,10 +95,26 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
   const streams = new Set<ServerResponse>();
   const screenStreams = new Set<ServerResponse>();
   let active = 0;
+  /** Uploads whose body is still arriving: counted apart from `active`, so slow ones do not hold up the page for minutes. */
+  let uploading = 0;
   let inspecting = false;
   let boundPort = port;
   const compressed = new CompressedAssets();
-  const server = createServer({ maxHeaderSize: 16 * 1024, requestTimeout: 10_000 }, (req, res) => {
+  const bodyMs = deps.limits?.bodyMs ?? BODY_TIMEOUT_MS;
+  const sessionBodyMs = deps.limits?.bodyMs ?? SESSION_BODY_TIMEOUT_MS;
+  const uploadMs = deps.limits?.uploadMs ?? UPLOAD_TIMEOUT_MS;
+  const arrival = new WeakMap<IncomingMessage, NodeJS.Timeout>();
+  /** Drop the connection if `req` has not arrived whole in `ms` (replaces its earlier limit). */
+  const arriveWithin = (req: IncomingMessage, ms: number) => {
+    clearTimeout(arrival.get(req));
+    if (req.complete) return;
+    const timer = setTimeout(() => { if (!req.complete) req.socket.destroy(); }, ms);
+    timer.unref();
+    arrival.set(req, timer);
+  };
+  // node's own limit is only the backstop: arriveWithin holds each request to its own.
+  const server = createServer({ maxHeaderSize: 16 * 1024, requestTimeout: uploadMs + 60_000 }, (req, res) => {
+    arriveWithin(req, bodyMs);
     for (const [key, value] of Object.entries(securityHeaders)) res.setHeader(key, value);
     void handle(req, res).catch((error: unknown) => {
       if (res.headersSent) { res.destroy(); return; }
@@ -139,6 +170,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
     const bootstrap = url.pathname === "/api/v1/bootstrap" && req.method === "GET";
     // The streams below are served before the API routes: each asks for the session itself.
     const session = api ? (bootstrap ? access.bootstrap(req, res, url, origin) : access.require(req, origin)) : undefined;
+    if (session !== undefined && !bootstrap) arriveWithin(req, sessionBodyMs);
     if (session !== undefined && url.pathname === "/api/v1/events" && req.method === "GET") {
       await events(url, req, res, origin, rpc);
       return;
@@ -471,7 +503,12 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         const epoch = req.headers["x-tomo-epoch"];
         if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
         if (!uploadKinds.images && !uploadKinds.files) throw new WebError(409, "uploads_disabled");
-        const bytes = await rawBody(req, uploadKinds.files ? Math.max(MAX_UPLOAD_BYTES, MAX_UPLOAD_FILE_BYTES) : MAX_UPLOAD_BYTES);
+        if (uploading >= 8) throw new WebError(429, "request_limit");
+        arriveWithin(req, uploadMs);
+        let bytes: Buffer;
+        uploading++; active--;
+        try { bytes = await rawBody(req, uploadKinds.files ? Math.max(MAX_UPLOAD_BYTES, MAX_UPLOAD_FILE_BYTES) : MAX_UPLOAD_BYTES); }
+        finally { uploading--; active++; }
         try { json(res, 201, stageUpload(required(deps.uploadsDir), uploadKinds.images ? await convertUpload(bytes) : bytes, Date.now(), uploadKinds.files, uploadKinds.images)); }
         catch (error) {
           if (!(error instanceof UploadError)) throw error;
@@ -600,15 +637,22 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
     req.socket.setTimeout(0);
     res.writeHead(200, { "content-type": "text/event-stream", "x-accel-buffering": "no", "cache-control": "no-store" });
     res.flushHeaders();
+    // Heartbeats in a row that found the client still not done with what was
+    // last written. A slow client that finishes a frame gets the next one,
+    // which starts the count again; one that takes a minute over a single
+    // frame has stopped reading, and would hold its slot and the capture loop.
+    let stalled = 0;
     const unsubscribe = loop.subscribe(rate, (frame) => {
       if (res.destroyed || res.writableLength > 0) return;
+      stalled = 0;
       const data = JSON.stringify({ status: frame.status, capturedAt: frame.capturedAt, ...(frame.jpeg ? { jpeg: frame.jpeg.toString("base64") } : {}) });
       res.write(`event: frame\ndata: ${data}\n\n`);
     });
     const heartbeat = setInterval(() => {
       try { access.require(req, origin); } catch { res.destroy(); return; }
-      if (res.writableLength === 0) res.write(": heartbeat\n\n");
-    }, 15_000);
+      if (res.writableLength === 0) { stalled = 0; res.write(": heartbeat\n\n"); }
+      else if (++stalled >= STALLED_HEARTBEATS) res.destroy();
+    }, deps.limits?.heartbeatMs ?? STREAM_HEARTBEAT_MS);
     heartbeat.unref();
     res.once("close", () => { unsubscribe(); clearInterval(heartbeat); screenStreams.delete(res); });
   }

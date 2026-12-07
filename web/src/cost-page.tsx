@@ -189,7 +189,17 @@ function PeriodCards({ resource, range, onRange }: { resource: Resource<WebCost>
         note: cron.runs > 1 ? t("period.runsEach", { count: cron.runs, each: usd(cron.costUsd / cron.runs, true) }) : t("period.runs", { count: cron.runs }) }))} />
     </Section>}
     {value && (value.tasks.list.length > 0 || value.tasks.unattributedRelayCostUsd > 0) && <TasksCard tasks={value.tasks} range={range} />}
+    {value && value.cloud.costUsd > 0 && <CloudCard cloud={value.cloud} range={range} />}
   </div>;
+}
+
+/** What cloud tasks cost in the range: real money on the API key, so apart from the estimates. */
+export function CloudCard({ cloud, range }: { cloud: WebCost["cloud"]; range: Range }) {
+  const { t } = useTranslation("cost");
+  return <Section title={t("period.cloud")} aside={t("period.last", { count: Number(range) })}>
+    <p className={cn(meta, "mt-0 mb-3 leading-relaxed")} data-testid="cost-cloud-total">{t("period.cloudTotal", { total: usd(cloud.costUsd, true) })}</p>
+    <Ranked label={t("period.cloudLabel")} color="var(--series-4)" format={(value) => usd(value, true)} rows={cloud.list.slice(0, TASKS_SHOWN).map((task) => ({ name: task.label, value: task.costUsd }))} />
+  </Section>;
 }
 
 /** Shown before "Show more". */

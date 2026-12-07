@@ -44,6 +44,8 @@ export const cost = {
     subagents: " A turn's figure includes subagents that finished while it ran.",
   },
   period: {
+    cloud: "Cloud tasks", cloudLabel: "Spend by cloud task",
+    cloudTotal: "{{total}} billed to your API key. Not in the other figures on this page, which are estimates.",
     label: "Period", days_one: "{{count}} day", days_other: "{{count}} days", who: "Who started it", whoLabel: "Cost by who started it",
     noTurns_one: "No turns in the last {{count}} day.", noTurns_other: "No turns in the last {{count}} days.",
     note_one: "{{turns}} turn. Background is heartbeats and turns that pick up finished subagents; Tasks is sub-sessions.",

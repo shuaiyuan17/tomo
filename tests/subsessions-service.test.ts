@@ -52,6 +52,24 @@ describe("SubsessionService", () => {
     expect(h.wakes).toEqual(["dm:owner"]);
   });
 
+  it("counts a turn's tool calls with one read of the task table, and none for an unknown task", async () => {
+    let reads = -1;
+    const h = harness({}, (turn, hh) => {
+      const read = vi.spyOn(hh.store, "read");
+      for (let i = 0; i < 5; i++) hh.service.noteToolUse(turn.key);
+      reads = read.mock.calls.length;
+      read.mockRestore();
+      hh.service.finish(turn.key, "ok");
+      return { ok: true };
+    });
+    h.service.start();
+    spawn(h);
+    await flush();
+    expect(reads).toBe(1);
+    h.service.noteToolUse("task:s99");
+    expect((h.service as unknown as { tally: Map<string, unknown> }).tally.has("s99")).toBe(false);
+  });
+
   it("runs at most maxRunning tasks; the rest wait queued until a slot frees", async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });

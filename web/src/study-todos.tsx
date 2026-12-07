@@ -10,14 +10,12 @@ import { useTranslation } from "./i18n/index.js";
 import { formatDate } from "./i18n/format.js";
 import { LINK_PROPS } from "./links.js";
 import { useResource } from "./study-data.js";
+import { card, Empty, meta } from "./study-ui.js";
 import { closedLabel, groupTodos, isDue, refTarget, reviewLabel, snoozeLabel, summarizeTodos, type TodoSummary, type WaitingOn } from "./todos.js";
 
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: todos:recent.done
 // i18n-dynamic: todos:recent.dropped
-
-const card = "rounded-xl border bg-card shadow-xs";
-const meta = "text-[11px] tracking-[0.02em] text-muted-foreground";
 
 /** "Due today" turns over at midnight; re-read the clock while the page is open. */
 function useNow(resource: unknown): number {
@@ -51,8 +49,7 @@ export function Todos({ reload }: { reload: number }) {
   const headings: Record<WaitingOn, string> = { owner: t("waiting.owner"), me: t("waiting.me", { agent }), external: t("waiting.external") };
   return <div className="space-y-6">
     <Summary summary={summary} agent={agent} />
-    {groups.length === 0 && <div className={cn(card, "px-5 py-8 text-center text-sm text-muted-foreground")}>
-      {summary.hidden > 0 ? t("empty.hidden") : t("empty.none", { agent })}</div>}
+    {groups.length === 0 && <Empty>{summary.hidden > 0 ? t("empty.hidden") : t("empty.none", { agent })}</Empty>}
     {groups.map((group) => <section key={group.waitingOn} aria-labelledby={`todos-${group.waitingOn}`}>
       <div className="mb-2 flex items-baseline gap-2 px-1">
         <h2 id={`todos-${group.waitingOn}`} className="eyebrow">{headings[group.waitingOn]}</h2>

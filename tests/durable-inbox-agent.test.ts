@@ -144,6 +144,33 @@ describe("durable inbox: crash and replay", () => {
     await second.agent.stop();
   });
 
+  it("does not replay a message /rewind stopped before its prompt reached the model", async () => {
+    const first = await boot();
+    const manager = (first.agent as unknown as { liveSessionManager: {
+      deps: { buildExternalMcpServers: (key: string) => Promise<Record<string, unknown>> };
+      liveSessionCreates: Map<string, unknown>;
+      suspendForRewind(key: string): Promise<{ stoppedTurn: boolean; release: () => void }>;
+    } }).liveSessionManager;
+    let finishBuild!: () => void;
+    const slow = new Promise<void>((resolve) => { finishBuild = resolve; });
+    const build = manager.deps.buildExternalMcpServers;
+    manager.deps.buildExternalMcpServers = async (key) => { await slow; return build(key); };
+    await first.channel.simulateMessage(makeMsg({ id: "stopped", chatId: "560", text: "never mind this" }));
+    await waitFor(() => expect(manager.liveSessionCreates.size).toBe(1));
+    expect(openInbox().pending()[0]?.status).toBe("received");
+    const suspending = manager.suspendForRewind("imessage:560");
+    finishBuild();
+    const suspension = await suspending;
+    expect(suspension.stoppedTurn).toBe(true);
+    await waitFor(() => expect(openInbox().pending()).toEqual([]));
+    suspension.release();
+    crash(first.agent);
+
+    const second = await boot();
+    await expectNoChangeFor(() => expect(mockSdk.promptsBySession.some((q) => q.text.includes("never mind this"))).toBe(false));
+    await second.agent.stop();
+  });
+
   it("records instead of answering a message older than the replay window", async () => {
     const first = await boot(60_000);
     await first.channel.simulateMessage(makeMsg({ id: "old", chatId: "559", text: "from last week" }));

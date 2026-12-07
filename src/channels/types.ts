@@ -362,7 +362,9 @@ export type AdmissionPredicate = (chatId: string) => boolean;
  */
 export type ChannelFaultNotice =
   /** imsg kept refusing with -32004 and its restarts for the window ran out. */
-  | { kind: "imsgLaneBlocked"; restarts: number; windowMs: number };
+  | { kind: "imsgLaneBlocked"; restarts: number; windowMs: number }
+  /** One iMessage kept failing to be handled and was skipped, so the ones after it get through. */
+  | { kind: "imsgMessageSkipped"; sender: string; at: number };
 
 /** The owner-notice path a channel is handed; resolves false when nothing was delivered. */
 export type OwnerNotify = (notice: ChannelFaultNotice) => Promise<boolean>;

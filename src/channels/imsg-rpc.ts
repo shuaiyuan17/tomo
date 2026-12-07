@@ -21,6 +21,28 @@ export const DEFAULT_CHAT_DB_PATH = join(homedir(), "Library", "Messages", "chat
 // repeats forever; the index resets once a child stays up for STABLE_CHILD_MS.
 const DEFAULT_RESTART_DELAYS_MS = [1_000, 2_000, 5_000, 15_000, 30_000];
 const STABLE_CHILD_MS = 60_000;
+/** A row that keeps failing is given up on after this many failures, over at least this long. */
+const ROW_GIVE_UP_FAILURES = 5;
+const DEFAULT_ROW_GIVE_UP_MS = 5 * 60_000;
+
+/** SQLite result codes about the database, not the data: busy, locked, out of memory, read-only, I/O, corrupt, full, can't open, not a database. */
+const SQLITE_STORAGE_CODES = new Set([5, 6, 7, 8, 10, 11, 13, 14, 26]);
+const STORAGE_ERRNOS = new Set(["ENOSPC", "EDQUOT", "EIO", "EROFS", "EMFILE", "ENFILE", "EAGAIN", "EBUSY", "ENOMEM"]);
+
+/**
+ * A failure of this Mac's storage (the database busy, the disk full), which
+ * says nothing about the row: it would fail any row, and passes. Never counted
+ * toward giving up on one.
+ */
+export function isStorageFailure(err: unknown): boolean {
+  for (let e = err, depth = 0; e && typeof e === "object" && depth < 5; e = (e as { cause?: unknown }).cause, depth++) {
+    const { name, code, errcode } = e as { name?: unknown; code?: unknown; errcode?: unknown };
+    if (name === "InboxPersistError") return true;
+    if (typeof errcode === "number" && SQLITE_STORAGE_CODES.has(errcode & 0xff)) return true;
+    if (typeof code === "string" && STORAGE_ERRNOS.has(code)) return true;
+  }
+  return false;
+}
 // Silent retry schedule for a DEGRADED startup capability probe. The common
 // cause is a boot-order race: after a reboot (every macOS update) the daemon
 // comes up before Messages.app has relaunched with the bridge dylib injected,
@@ -154,6 +176,9 @@ export class ImsgRpcClient {
   private startupOk: boolean | null = null;
   private stopping = false;
   private restartAttempt = 0;
+  private readonly rowGiveUpMs: number;
+  /** The row whose handling keeps failing (see rowGivenUp). */
+  private failingRow: { rowId: number; failures: number; since: number } | null = null;
   private restartTimer: ReturnType<typeof setTimeout> | null = null;
   private capabilities: ImsgCapabilities = NO_CAPABILITIES;
   private readonly capabilityRetryDelaysMs: number[];
@@ -194,6 +219,7 @@ export class ImsgRpcClient {
     this.spawnFn = config.spawnFn ?? nodeSpawn;
     this.probeCapabilitiesFn = config.probeCapabilities ?? (() => this.probeStatus());
     this.restartDelaysMs = config.restartDelaysMs ?? DEFAULT_RESTART_DELAYS_MS;
+    this.rowGiveUpMs = config.rowGiveUpMs ?? DEFAULT_ROW_GIVE_UP_MS;
     this.capabilityRetryDelaysMs = config.capabilityRetryDelaysMs ?? DEFAULT_CAPABILITY_RETRY_DELAYS_MS;
     this.capabilityReprobeMinIntervalMs = config.capabilityReprobeMinIntervalMs ?? DEFAULT_CAPABILITY_REPROBE_MIN_INTERVAL_MS;
     this.drainWaitTimeoutMs = config.drainWaitTimeoutMs ?? DEFAULT_DRAIN_WAIT_TIMEOUT_MS;
@@ -607,6 +633,17 @@ export class ImsgRpcClient {
       this.lastRowId = rowId;
       this.persistCursor();
     }
+  }
+
+  /**
+   * Count a failure of this row (the one the replay keeps stopping at). True
+   * once it has failed often enough, for long enough, to skip it.
+   */
+  rowGivenUp(rowId: number, err: unknown): boolean {
+    if (rowId <= 0 || isStorageFailure(err)) return false;
+    if (this.failingRow?.rowId !== rowId) this.failingRow = { rowId, failures: 0, since: Date.now() };
+    this.failingRow.failures++;
+    return this.failingRow.failures >= ROW_GIVE_UP_FAILURES && Date.now() - this.failingRow.since >= this.rowGiveUpMs;
   }
 
   /**

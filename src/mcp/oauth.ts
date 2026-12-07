@@ -1055,7 +1055,7 @@ export class McpOAuthManager {
     if (!current || revisionOf(current) !== expectedRevision) return;
     if (current.clientId !== clientId || current.clientRejectedAt) return;
     store.mcpOAuth![key] = { ...current, clientRejectedAt: this.now(), revision: revisionOf(current) + 1 };
-    writeFileAtomicSync(this.tokenStorePath, JSON.stringify(store, null, 2) + "\n", { mode: 0o600 });
+    writeFileAtomicSync(this.tokenStorePath, JSON.stringify(store, null, 2) + "\n", { mode: 0o600, fsync: true });
     log.warn({ storeKey: key, clientId }, "MCP OAuth client rejected by issuer; next login registers a new client");
   }
 
@@ -1073,7 +1073,7 @@ export class McpOAuthManager {
     store.mcpOAuth[key] = { ...token, revision: revisionOf(store.mcpOAuth[key]) + 1 };
 
     mkdirSync(dirname(this.tokenStorePath), { recursive: true, mode: 0o700 });
-    writeFileAtomicSync(this.tokenStorePath, JSON.stringify(store, null, 2) + "\n", { mode: 0o600 });
+    writeFileAtomicSync(this.tokenStorePath, JSON.stringify(store, null, 2) + "\n", { mode: 0o600, fsync: true });
   }
 }
 

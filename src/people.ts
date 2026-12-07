@@ -435,7 +435,7 @@ function slugForName(name: string): string {
  */
 export function savePersonRecord(record: PersonRecord): void {
   mkdirSync(dirname(record.filePath), { recursive: true });
-  writeFileAtomicSync(record.filePath, serializePersonRecord(record));
+  writeFileAtomicSync(record.filePath, serializePersonRecord(record), { fsync: true });
 }
 
 export interface UpsertPersonInput {

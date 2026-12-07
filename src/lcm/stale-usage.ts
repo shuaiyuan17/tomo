@@ -229,7 +229,7 @@ export function capStaleUsageInFile(args: { sdkSessionId: string; sdkSessionsDir
     const all = [...events, ...late];
     const capped = capStaleUsage(all, ceilingsThrough(all, args.overhead));
     if (capped === 0) return { success: true, capped: 0 };
-    writeFileAtomicSync(path, all.map(serializeJsonlRecord).join("\n") + "\n");
+    writeFileAtomicSync(path, all.map(serializeJsonlRecord).join("\n") + "\n", { fsync: true });
     drainOldInodeAfterRename({ sourceFd: fd, startOffset: cursor, path, removedUuids: new Set(), summaryUuid: "", seenLateUuids });
     log.info({ sessionId: args.sdkSessionId, capped, overhead: args.overhead }, "Capped stale usage readings after a forced compaction");
     return { success: true, capped };

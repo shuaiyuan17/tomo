@@ -101,6 +101,11 @@ export interface CronJob {
    * makes an acknowledgement clear only what was actually reported.
    */
   interruptNotice?: InterruptNotice | null;
+  /**
+   * Its schedule could not be evaluated, so the job was turned off; why, until
+   * the owner has been told.
+   */
+  scheduleErrorNotice?: string | null;
 }
 
 export interface InterruptNotice {

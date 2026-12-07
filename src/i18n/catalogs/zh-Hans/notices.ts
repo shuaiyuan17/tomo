@@ -30,6 +30,7 @@ export const notices = {
   diskCritical: "⚠️ 放 Tomo 数据的那块盘快满了：只剩 {{free}} GB（低于 {{critical}} GB 就会提醒）。写满之后 Tomo 会卡住不回，直到腾出空间。备份和归档整理已经先停了，等空间回来再继续。值得先看的大目录：~/.tomo/workspace/tmp、~/.tomo/workspace/memory/incoming-images、~/.claude/projects、~/Library/Caches。",
   databaseDamaged: "⚠️ Tomo 的数据库（{{file}}）没通过启动自检。Tomo 没有动它，待处理笔记暂时只存在内存里，修好之前重启就会丢，子会话也先关着。修复：`tomo stop`，然后 `tomo db repair`（把坏库原样拷到一边、新建一个，并告诉你怎么把旧笔记读出来），再 `tomo start`。",
   imsgLaneBlocked: "⚠️ iMessage 一直拒绝发送（imsg rpc 错误 -32004，mutation lane blocked）。Tomo 在过去 {{minutes}} 分钟里已重启 imsg rpc 进程 {{restarts}} 次，现在暂停重启，在它恢复之前 iMessage 的回复可能会失败。可以先看看 `imsg status`；重启 Messages.app 或 Tomo 通常能解决。",
+  imsgMessageSkipped: "⚠️ {{sender}} 在 {{at}} 发的一条 iMessage 一直处理失败，为了不挡住后面的消息，我跳过了它，可能没有处理。麻烦去“信息”里看一眼，需要回的话告诉我。",
   mcpDown: "⚠️ MCP 服务器“{{server}}”挂了：连续 {{failures}} 次重连失败。重新连上之前，它的工具都用不了。可以试试 /mcp reconnect {{server}}（或在 web 的 MCP 页面点“重新连接”），或用 /new 开一个新的 session。",
   mcpOAuth: {
     authorize: "{{server}} 需要 MCP 登录。\n",
@@ -77,6 +78,9 @@ export const notices = {
     rewindHint: "{{error}}\n\n在你的 owner 私聊里，用 /rewind 回到最近一条用户消息之前，或用 /rewind N 回退更多，然后发送修改后的请求。这只改变对话上下文，已完成的操作不会撤销。",
   },
   cron: {
+    broken_other: "有 {{count}} 个定时任务的时间设置读不出来，我把它们关掉了，不会再运行：",
+    brokenItem: "- “{{name}}” [{{id}}]：{{reason}}",
+    brokenFooter: "告诉我应该什么时候运行，我重新设好。",
     skipped_other: "有 {{count}} 次定时运行错过的时间超过了任务的补跑窗口（Tomo 当时没在运行或进度落后），所以跳过了，没有补跑：",
     skipItem: "- “{{name}}” [{{id}}]：{{times}}晚了 {{late}}，窗口 {{window}}{{next}}",
     skipTimes: "跳过 {{count}} 次，最近一次",

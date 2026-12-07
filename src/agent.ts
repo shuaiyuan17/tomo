@@ -1055,7 +1055,13 @@ export class Agent {
     // still the one that counts.
     channel.onAdmission?.((chatId) => this.router.isAllowed(channel.name, chatId));
     // A channel fault the channel cannot fix itself goes to the owner's DM.
-    channel.onOwnerNotice?.((notice) => this.notifyOwner(channelFaultText(notice)));
+    channel.onOwnerNotice?.(async (notice) => {
+      const text = channelFaultText(notice);
+      if (await this.notifyOwner(text).catch(() => false)) return true;
+      // A skipped message must not go unsaid: their session hears of it, and keeps it across a restart.
+      const owner = notice.kind === "imsgMessageSkipped" ? this.router.ownerSessionKey() : undefined;
+      return owner !== undefined && this.queuePendingNote(owner, formatTomoEvent("note", `The owner could not be reached with this; pass it on: ${text}`));
+    });
     channel.onCommand((cmd, chatId, senderName, args, senderId) =>
       this.commands.handle(channel, cmd, chatId, senderName, args, senderId));
     this.channels.push(channel);
@@ -1502,6 +1508,7 @@ export class Agent {
           if (selfRestart) this.inbox?.markSelfRestart(inboxIds, selfRestart.reason);
         },
         onPromptHandedOff: () => { progress.handedOff = true; this.markInboxStarted(routedKey, inboxIds); },
+        rewound: () => { progress.unconsumed = false; },
       }
       : undefined;
     let requeued = false;
@@ -2317,6 +2324,7 @@ export class Agent {
       onSharedPromptUnavailable: () => this.answerSharedPromptUnavailable(req),
       ...(req.inboxHooks ? {
         onPromptHandedOff: req.inboxHooks.onPromptHandedOff,
+        onRewound: req.inboxHooks.rewound,
         onShutdown: (kind: ShutdownTurnEnd, selfRestart?: { reason?: string }) => { if (kind === "interrupted") req.inboxHooks?.cutShort(selfRestart); },
       } : {}),
       errors: {
@@ -3895,6 +3903,8 @@ function channelFaultText(notice: ChannelFaultNotice): OwnerText {
   switch (notice.kind) {
     case "imsgLaneBlocked":
       return ownerT("notices")("imsgLaneBlocked", { restarts: notice.restarts, minutes: Math.round(notice.windowMs / 60_000) });
+    case "imsgMessageSkipped":
+      return ownerT("notices")("imsgMessageSkipped", { sender: notice.sender, at: formatDateTime(notice.at) });
   }
 }
 

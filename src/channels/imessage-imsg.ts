@@ -158,6 +158,22 @@ export class ImsgChannel implements Channel {
     });
   }
 
+  private async reportSkippedRow(data: Record<string, unknown>): Promise<void> {
+    // Read defensively: whatever is odd about this row may be why it fails.
+    const text = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : undefined);
+    const at = Date.parse(text(data.created_at) ?? "");
+    const notice = {
+      kind: "imsgMessageSkipped" as const,
+      sender: text(data.sender_name) ?? text(data.sender) ?? "?",
+      at: Number.isFinite(at) ? at : Date.now(),
+    };
+    try {
+      if (!await this.ownerNotify?.(notice)) log.error({ guid: data.guid }, "imsg skipped-message owner notice was not delivered");
+    } catch (err) {
+      log.error({ err, guid: data.guid }, "imsg skipped-message owner notice failed");
+    }
+  }
+
   /** Fails CLOSED: a predicate that throws leaves admission unknown, and an
    *  unknown chat gets nothing spent on it (the agent still decides). */
   private isAdmitted(chatGuid: string): boolean {
@@ -635,6 +651,17 @@ export class ImsgChannel implements Channel {
       // COMMAND handler, or an unexpected error — must halt + floor + resubscribe
       // rather than let a later row advance the cursor past it. Otherwise the
       // failed row is skipped forever on resubscribe.
+      //
+      // Except a row that keeps failing: it would hold back every message
+      // after it for good. It is skipped, and the owner told whose it was.
+      if (this.rpc.rowGivenUp(rowId, err)) {
+        log.error({ err, rowId, guid: data.guid, chatGuid: data.chat_guid }, "imsg row keeps failing; skipping it so later messages get through");
+        await this.reportSkippedRow(data);
+        // Told, but a restart replays the row meanwhile: that replay decides.
+        if (this.rpc.isStaleGeneration(generation, rowId)) return;
+        this.rpc.advanceCursor(rowId);
+        return;
+      }
       this.rpc.recoverFromGap(rowId, err);
     }
   }

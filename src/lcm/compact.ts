@@ -1,11 +1,11 @@
 import {
-  writeFileSync, appendFileSync, existsSync, mkdirSync, unlinkSync,
+  writeFileSync, existsSync, mkdirSync, unlinkSync,
   openSync, fstatSync, readSync, closeSync, statSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { getSdkSessionPath } from "../sessions/index.js";
-import { writeFileAtomicSync, isEnoent } from "../fs-utils.js";
+import { appendFileDurableSync, writeFileAtomicSync, isEnoent } from "../fs-utils.js";
 import { log } from "../logger.js";
 import { withArchiveLockSync } from "../sessions/archive-lock.js";
 import { isRawJsonlLine, parseJsonl, reportRawJsonlLines, serializeJsonlRecord } from "../jsonl.js";
@@ -644,7 +644,7 @@ function commitRewrite(
   // unlinks its own corpse on failure instead of leaving a full copy of the
   // session beside it, and preserves the file's mode across the rename.
   const output = newEvents.map(serializeJsonlRecord).join("\n") + "\n";
-  writeFileAtomicSync(path, output, { beforeRename: req.beforeRenameForTest });
+  writeFileAtomicSync(path, output, { fsync: true, beforeRename: req.beforeRenameForTest });
   req.afterRenameForTest?.();
 
   // The final pre-rename tail read still has a tiny race: the SDK can open
@@ -892,6 +892,7 @@ function archiveEvents(
     log.info({ transcriptPath, skipped, archived: archiveLines.length }, "Archive skipped events already in the transcript");
   }
   if (archiveLines.length === 0) return;
+  // On disk before the rewrite drops them from the session (a power loss must not take both).
   // Under the archive lock: the image strip swaps this file by rename.
-  withArchiveLockSync(transcriptPath, () => appendFileSync(transcriptPath, archiveLines.join("\n") + "\n"));
+  withArchiveLockSync(transcriptPath, () => appendFileDurableSync(transcriptPath, archiveLines.join("\n") + "\n"));
 }

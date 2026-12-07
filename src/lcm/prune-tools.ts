@@ -1,6 +1,6 @@
-import { writeFileSync, appendFileSync, existsSync, mkdirSync, openSync, closeSync } from "node:fs";
+import { writeFileSync, existsSync, mkdirSync, openSync, closeSync } from "node:fs";
 import { dirname } from "node:path";
-import { writeFileAtomicSync } from "../fs-utils.js";
+import { appendFileDurableSync, writeFileAtomicSync } from "../fs-utils.js";
 import { getSdkSessionPath } from "../sessions/index.js";
 import {
   drainOldInodeAfterRename,
@@ -264,7 +264,7 @@ function pruneToolsWithFd(req: PruneToolsRequest, path: string, sourceFd: number
   // half-written state. The helper's temp name is per-process/per-call, so two
   // concurrent prune invocations can't overwrite or rename each other's file.
   const output = [...events, ...lateEvents].map(serializeJsonlRecord).join("\n") + "\n";
-  writeFileAtomicSync(path, output);
+  writeFileAtomicSync(path, output, { fsync: true });
 
   // Drain any appends that landed on the old inode around the rename.
   const postRenameDrain = drainOldInodeAfterRename({
@@ -299,7 +299,6 @@ function archiveOriginals(archivePath: string, snapshotText: string, sessionId: 
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
   // Under the archive lock: the image strip swaps this file by rename.
   withArchiveLockSync(archivePath, () => {
-    appendFileSync(archivePath, `# pre-prune snapshot of ${sessionId} at ${new Date().toISOString()}\n`);
-    appendFileSync(archivePath, snapshotText);
+    appendFileDurableSync(archivePath, `# pre-prune snapshot of ${sessionId} at ${new Date().toISOString()}\n${snapshotText}`);
   });
 }

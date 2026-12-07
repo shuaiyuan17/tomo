@@ -1915,6 +1915,26 @@ describe("LiveSessionManager.runWithRetry", () => {
       });
     }
 
+    it("closed by shutdown before it took the prompt is not processed, not cut short", async () => {
+      const manager = new LiveSessionManager(makeDeps());
+      let calls = 0;
+      let die!: () => void;
+      const gate = new Promise<void>((r) => { die = r; });
+      mockState.sendImpl = async () => {
+        calls += 1;
+        if (calls === 2) await gate;
+        throw new Error("Session is closed");
+      };
+      const onShutdownInterrupted = vi.fn();
+      const turn = manager.runWithRetry({ key, prompt: "hi", onShutdownInterrupted } as never);
+      await vi.waitFor(() => expect(calls).toBe(2));
+      const stopping = manager.stop();
+      die();
+      await stopping;
+      await expect(turn).resolves.toBe(SHUTDOWN_NOT_PROCESSED);
+      expect(onShutdownInterrupted).not.toHaveBeenCalled();
+    });
+
     it("leaves a session another request's retry, or a turn after /new, already built", async () => {
       const links = new Map<string, string>([[key, "sdk-1"]]);
       const manager = new LiveSessionManager(makeDeps({ getSdkSessionId: vi.fn((k: string) => links.get(k)) }));

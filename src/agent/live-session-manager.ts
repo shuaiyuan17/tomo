@@ -1765,7 +1765,9 @@ export class LiveSessionManager {
           // its own timeout (closed the same way, so the turn after it waits
           // for this child too).
           if (token.interrupted) throw new TurnInterruptedError();
-          if (this.stopping && retryErr instanceof Error && !(retryErr instanceof SdkResultError) && retryErr.message.includes("closed")) return this.cutShortByShutdown(req);
+          if (this.stopping && retryErr instanceof Error && !(retryErr instanceof SdkResultError) && retryErr.message.includes("closed")) {
+            return handedOff ? this.cutShortByShutdown(req) : this.refuseForShutdown(req, "retry session closed before it took the prompt");
+          }
           if (retryErr instanceof Error && retryErr.message.includes(QUERY_TIMEOUT_ERROR_PREFIX)) {
             log.warn({ err: retryErr, key }, "Retried query timed out; closed the live session, the conversation stays linked");
             this.closeTimedOut(key, retrySession);

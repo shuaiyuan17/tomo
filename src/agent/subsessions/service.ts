@@ -2615,8 +2615,8 @@ export class SubsessionService {
     const reason = `its cloud spend reached its cap ($${usd(budget.spentCents)} of $${usd(budget.capCents)})`;
     const notice = ownerT("subsessions")("budgetCap", { id, title: record.title, spent: usd(budget.spentCents), cap: usd(budget.capCents), step: usd(step) });
     const told = () => this.safely(() => this.store.update(id, (r) => {
-      // Not once the cap was raised (a notice that took long to send).
-      if (r.remote?.budgetPaused) r.remote.budgetToldAt = this.now();
+      // Only for the cap it named, not one raised since (a notice that took long to send).
+      if (r.remote?.budgetPaused && r.remote.budgetCents === budget.capCents) r.remote.budgetToldAt = this.now();
     }), "record a spend cap notice");
     if (record.status === "finished" || (record.status === "waiting" && record.waitingOn === "owner")) {
       // Finished (it was answering a message): it stays finished. Waiting for
@@ -2763,8 +2763,9 @@ export class SubsessionService {
     const fromOwner = said.length > 0;
     // They raise the spend cap only if said after the task stopped there and
     // told the owner (a relay, or a message replayed after a restart, can carry words written before that).
-    // To the second: Telegram's times have no more.
-    const toldAt = remote.budgetToldAt === undefined ? undefined : Math.floor(remote.budgetToldAt / 1000) * 1000;
+    // Telegram's times are whole seconds: a reply in the notice's own second
+    // counts as before it, which costs one more notice, never money.
+    const toldAt = remote.budgetToldAt;
     const approving = toldAt === undefined ? [] : said.filter((i) => (i.saidAt ?? toldAt) >= toldAt);
     return {
       kind, prompt: parts.join("\n\n"), throughSeq: t.throughSeq, afterCompact: t.afterCompact,

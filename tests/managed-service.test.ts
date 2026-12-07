@@ -354,7 +354,7 @@ describe("cloud tasks: a run", () => {
     h.service.ownerMessage("dm:owner", "s1", "and the tests", { saidAt: Date.now() - 60_000 });
     await vi.waitFor(() => expect(capNotices(h)).toBe(3), { timeout: 3_000 });
     expect(raised(h)).toBe(false);
-    h.service.relay("s1", "the owner says go", [{ text: "go on", at: Math.floor(Date.now() / 1000) * 1000, channel: "telegram" }]);
+    h.service.relay("s1", "the owner says go", [{ text: "go on", at: Date.now(), channel: "imessage" }]);
     await vi.waitFor(() => expect(h.store.get("s1")?.status).toBe("finished"), { timeout: 3_000 });
     expect(raised(h)).toBe(true);
   });

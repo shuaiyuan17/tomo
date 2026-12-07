@@ -41,6 +41,7 @@
     "tests/web-study-resource.test.tsx",
     "tests/web-study-tabs.test.tsx",
     "tests/web-study-todos.test.ts",
+    "tests/web-study-ui.test.tsx",
     "tests/web-subagent.test.ts",
     "tests/web-subsession-context.test.tsx",
     "tests/web-subsession-done.test.tsx",

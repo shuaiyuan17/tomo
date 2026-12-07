@@ -6,7 +6,8 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { addDays, busiestHour, calendarStart, CATEGORIES, categoryOf, clock, costDayHash, dayEyebrow, hourLabel, localDate, longDay, pickDay,
   quotaWindows, resetsIn, share, shortDay, turnMeta, turnTitle, usd, versusTypical } from "./cost.js";
-import { card, Columns, Est, Heatmap, Legend, meta, Ranked, Section, Stat } from "./cost-charts.js";
+import { Columns, Est, Heatmap, Legend, Ranked, Section, Stat } from "./cost-charts.js";
+import { card, meta } from "./study-ui.js";
 import { useResource, type Resource } from "./study-data.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 import { formatDate, formatNumber } from "./i18n/format.js";

@@ -4,9 +4,8 @@ import type { WebCostDay } from "../../src/web/protocol.js";
 import { cn } from "@/lib/utils";
 import { bin, calendarWeeks, longDay, monthOf, niceMax, shortDay, usd, weekdayName } from "./cost.js";
 import { i18n, useTranslation } from "./i18n/index.js";
+import { card, meta } from "./study-ui.js";
 
-export const card = "rounded-xl border bg-card shadow-xs";
-export const meta = "text-[11px] tracking-[0.02em] text-muted-foreground";
 const sum = (values: readonly number[]) => values.reduce((a, b) => a + b, 0);
 
 export function Section({ title, aside, children, className, label }: { title: string; aside?: ReactNode; children: ReactNode; className?: string; label?: string }) {

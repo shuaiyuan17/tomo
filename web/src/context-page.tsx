@@ -6,7 +6,8 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { cn } from "@/lib/utils";
 import { compactionFreed, composeWindow, fillLabel, fillPercent, fillTone, formatPercent, rollupCounts, rollupTitle,
   type FillTone, type WindowComposition, type WindowSegment } from "./context-view.js";
-import { card, meta, Section, Stat } from "./cost-charts.js";
+import { Section, Stat } from "./cost-charts.js";
+import { card, meta } from "./study-ui.js";
 import { Text } from "./markdown.js";
 import { formatTokens, formatWhen } from "./study-data.js";
 import { i18n, Trans, useTranslation } from "./i18n/index.js";

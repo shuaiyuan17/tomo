@@ -56,6 +56,14 @@ export function fsyncDirQuietly(dir: string): void {
   } catch { /* advisory */ }
 }
 
+/** Append `content` and fsync it, so it is on disk before whatever the caller does next. */
+export function appendFileDurableSync(path: string, content: string): void {
+  const fd = openSync(path, "a");
+  try { writeAllSync(fd, Buffer.from(content, "utf8")); fsyncSync(fd); } finally { closeSync(fd); }
+  // Always: an earlier call may have created the file and failed before this.
+  fsyncDirQuietly(dirname(path));
+}
+
 /** `writeSync` may write fewer bytes than asked (a full disk, a signal);
  *  keep writing until all of `buf` is out, or let the error throw. */
 function writeAllSync(fd: number, buf: Buffer): void {

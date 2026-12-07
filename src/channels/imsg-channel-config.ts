@@ -29,6 +29,8 @@ export interface ImsgChannelConfig {
   probeCapabilities?: () => Promise<ImsgCapabilities>;
   /** Test seam: restart backoff schedule. */
   restartDelaysMs?: number[];
+  /** Test seam: how long a row must keep failing before it is skipped. */
+  rowGiveUpMs?: number;
   /** Test seam: silent retry schedule for a degraded startup capability probe. */
   capabilityRetryDelaysMs?: number[];
   /** Test seam: rate-limit floor between on-demand capability re-probes. */

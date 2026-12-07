@@ -395,7 +395,7 @@ export class MemoryStore {
     this.placeOk(r, access);
     mkdirSync(dirname(r.abs), { recursive: true });
     this.placeOk(r, access);
-    writeFileAtomicSync(r.abs, text, { beforeRename: () => { this.placeOk(r, access); this.unchanged(r, cur); } });
+    writeFileAtomicSync(r.abs, text, { fsync: true, beforeRename: () => { this.placeOk(r, access); this.unchanged(r, cur); } });
     return memoryVersion(Buffer.from(text, "utf8"));
   }
 

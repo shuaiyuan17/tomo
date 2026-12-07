@@ -449,9 +449,9 @@ export class CronStore {
         // instead of burst-firing missed runs.
         const scheduled = job.nextRunAt ?? now;
         const next = scheduled + job.schedule.everyMs;
-        job.nextRunAt = next > now ? next : computeNextRun(job.schedule, now);
+        job.nextRunAt = next > now ? next : nextRunOrTurnOff(job, now);
       } else if (job.schedule.kind !== "at") {
-        job.nextRunAt = computeNextRun(job.schedule, now);
+        job.nextRunAt = nextRunOrTurnOff(job, now);
       } else if (status === "error" && (job.retryCount ?? 0) < ONE_SHOT_MAX_RETRIES) {
         // A one-shot job IS the deliverable (a reminder, usually) — a failed
         // run gets a bounded number of delayed retries instead of being
@@ -489,10 +489,13 @@ export class CronStore {
         // `now + interval` (a 09:00 daily job skipped at 16:00 stays a 09:00 job).
         const next = job.schedule.kind === "every" && everyIntervalReason(job.schedule.everyMs) === null
           ? job.nextRunAt + (Math.floor(lateByMs / job.schedule.everyMs) + 1) * job.schedule.everyMs
-          : computeNextRun(job.schedule, now);
+          : nextRunOrTurnOff(job, now, true);
         // No future slot: leave it due rather than store the dead shape
         // `enabled: true, nextRunAt: null` that nothing ever fires.
-        if (next === null) continue;
+        if (next === null) {
+          if (!job.enabled) job.nextRunAt = null;
+          continue;
+        }
         job.nextRunAt = next;
         job.lastSkippedAt = now;
         // Durable, so the owner still hears about it after a restart or a
@@ -546,6 +549,16 @@ export class CronStore {
         }
       }
     });
+  }
+
+  /** Jobs turned off for a schedule that can't be evaluated, which the owner has not been told about. */
+  unreportedScheduleErrors(): CronJob[] {
+    return this.list().filter((job) => job.scheduleErrorNotice != null);
+  }
+
+  markScheduleErrorsSent(ids: readonly string[]): void {
+    if (ids.length === 0) return;
+    this.mutate((jobs) => { for (const job of jobs) if (ids.includes(job.id)) job.scheduleErrorNotice = null; });
   }
 
   /** Recurring jobs with a stale skip the owner has not been told about. */
@@ -926,6 +939,28 @@ function isJobRecord(entry: unknown): entry is CronJob {
 }
 
 /**
+ * The job's next slot. A schedule that can't be evaluated (a hand-edited or
+ * very old row, an expression a newer parser refuses) turns that one job off
+ * and leaves a notice for the owner, instead of failing the write for every job.
+ * So does one with no run left, unless its last is still due (`lastRunDue`).
+ */
+function nextRunOrTurnOff(job: CronJob, now: number, lastRunDue = false): number | null {
+  try {
+    // computeNextRun answers null, not an error, for an interval out of bounds.
+    const reason = job.schedule.kind === "every" ? everyIntervalReason(job.schedule.everyMs) : null;
+    if (reason !== null) throw new Error(reason);
+    const next = computeNextRun(job.schedule, now);
+    if (next === null && !lastRunDue) throw new Error("it has no run left");
+    return next;
+  } catch (err) {
+    job.enabled = false;
+    job.scheduleErrorNotice = err instanceof Error ? err.message : String(err);
+    log.error({ err, jobId: job.id, name: job.name }, "Cron job's schedule can't be evaluated; turned off, owner will be told");
+    return null;
+  }
+}
+
+/**
  * Settle one interrupted run under the never-auto-re-run policy. Shared by
  * graceful shutdown (markInterruptedByShutdown) and restart recovery, so a
  * crash, a hard kill and a `tomo restart` all end the same way.
@@ -970,9 +1005,9 @@ export function settleInterruptedRun(job: CronJob, now: number, interruptedAt: n
       const scheduled = job.nextRunAt;
       job.nextRunAt = scheduled + (Math.floor(Math.max(0, now - scheduled) / every) + 1) * every;
     } else {
-      job.nextRunAt = computeNextRun(job.schedule, now);
+      job.nextRunAt = nextRunOrTurnOff(job, now);
     }
-    if (slot !== null) missed = missedSlots(job.schedule, slot, now);
+    if (slot !== null && job.enabled) missed = missedSlots(job.schedule, slot, now);
   }
   // Accumulated, never overwritten: a job interrupted again before the owner
   // heard about the first keeps both.

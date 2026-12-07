@@ -7,6 +7,7 @@ import { type ServiceLookup } from "../src/channels/imsg-satellite.js";
 import { SATELLITE_MARKER } from "../src/channels/text-utils.js";
 import {
   CAPS_FULL,
+  defaultResponder,
   makeChannel,
   startChannel,
   DM_GUID,
@@ -434,6 +435,62 @@ describe("imsg at-least-once persist ordering", () => {
       expect(JSON.parse(readFileSync(cursorStorePath, "utf-8")).lastRowId).toBe(400);
       expect(seen).toEqual(["good-1"]);
       await channel.stop();
+    });
+  });
+
+  /** Rows 400 (fails with `fail`) and 500, replayed to every new watch child until `done`. */
+  async function replayFailingRow(dir: string, fail: () => Error, rowGiveUpMs: number, done: (s: { attempts: number; seen: string[] }) => void, told = true) {
+    const cursorStorePath = join(dir, "cursor.json");
+    const state = { attempts: 0, seen: [] as string[] };
+    const { channel } = makeChannel({
+      config: { cursorStorePath, restartDelaysMs: [1], rowGiveUpMs },
+      responder: (req, child) => {
+        defaultResponder(req, child);
+        if (req.method !== "watch.subscribe") return;
+        setTimeout(() => {
+          child.notifyMessage(inboundMessage({ id: 400, guid: "bad", text: "bad" }));
+          child.notifyMessage(inboundMessage({ id: 500, guid: "next", text: "next" }));
+        }, 1);
+      },
+    });
+    const notices: unknown[] = [];
+    channel.onOwnerNotice(async (notice) => { notices.push(notice); return told; });
+    channel.onMessage(async (msg) => {
+      if (msg.id === "bad") { state.attempts++; throw fail(); }
+      state.seen.push(msg.id);
+      return true;
+    });
+    await channel.start();
+    await waitFor(() => done(state));
+    await settle();
+    await channel.stop();
+    return { ...state, notices, cursor: existsSync(cursorStorePath) ? JSON.parse(readFileSync(cursorStorePath, "utf-8")).lastRowId as number : 0 };
+  }
+
+  it("skips a row that keeps failing after five tries, tells the owner, and delivers the rows after it", async () => {
+    await withTempDir("tomo-imsg-giveup-", async (dir) => {
+      const r = await replayFailingRow(dir, () => new Error("boom"), 0, (s) => expect(s.seen).toEqual(["next"]));
+      expect(r.attempts).toBe(5);
+      expect(r.notices).toEqual([{ kind: "imsgMessageSkipped", sender: "Alice Smith", at: Date.parse("2026-07-07T10:00:00.000Z") }]);
+      expect(r.cursor).toBe(500);
+    });
+  });
+
+  it("does not skip it while the owner can be neither told nor left a note", async () => {
+    await withTempDir("tomo-imsg-untold-", async (dir) => {
+      const r = await replayFailingRow(dir, () => new Error("boom"), 0, (s) => expect(s.attempts).toBeGreaterThan(7), false);
+      expect(r).toMatchObject({ seen: [], cursor: 0 });
+    });
+  });
+
+  it("never skips a row for a storage failure, nor before it has failed for long enough", async () => {
+    await withTempDir("tomo-imsg-keep-", async (dir) => {
+      const busy = () => Object.assign(new Error("hand-off failed"), { cause: Object.assign(new Error("database is locked"), { errcode: 5 }) });
+      const persist = () => Object.assign(new Error("not persisted"), { name: "InboxPersistError" });
+      for (const [fail, giveUpMs] of [[busy, 0], [persist, 0], [() => new Error("boom"), 60_000]] as const) {
+        const r = await replayFailingRow(dir, fail, giveUpMs, (s) => expect(s.attempts).toBeGreaterThan(7));
+        expect(r).toMatchObject({ seen: [], notices: [], cursor: 0 });
+      }
     });
   });
 

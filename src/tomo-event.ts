@@ -40,6 +40,7 @@ export type TomoEventType =
   | "summon-reminder"  // per-turn reply-routing reminder on summoned-group messages
   | "summon-expired"   // summon lapsed from group inactivity
   | "summon-busy"      // a group's turn was refused: no session with the shared prompt in time
+  | "skipped-message"  // an inbound message the channel gave up on, when the owner could not be told directly
   | "dismiss"          // dismissed from a summoned group
   | "audience"         // audience switch/check on a dm session (name = switch|check)
   | "errors"           // recent harness errors surfaced as operational context

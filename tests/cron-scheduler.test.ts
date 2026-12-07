@@ -82,6 +82,60 @@ describe("CronScheduler", () => {
     }
   });
 
+  describe("a job whose schedule can't be evaluated", () => {
+    const bad = { kind: "cron", expr: "0 9 * * *", tz: "Not/AZone" };
+    function setup(edit: Record<string, unknown>) {
+      const store = new CronStore(TEST_PATH);
+      addEvery(store, { name: "good", message: "good" });
+      addEvery(store, { name: "broken", message: "broken", sessionKey: "dm:bob" });
+      makeDue(TEST_PATH);
+      editJobs(TEST_PATH, (jobs) => Object.assign(jobs.find((j) => j.name === "broken")!, { schedule: bad }, edit));
+      const notifyOwner = vi.fn(async () => true);
+      const ran: string[] = [];
+      const agent = { handleCronMessage: vi.fn(async (_msg: string, key: string) => { ran.push(key); return true; }), notifyOwner } as unknown as Agent;
+      return { store, notifyOwner, ran, agent, broken: () => store.list().find((j) => j.name === "broken")! };
+    }
+
+    it("interrupted: it alone is turned off, not re-run, and the owner told once; the others run", async () => {
+      const h = setup({ lastRunId: "r1", lastCompletedRunId: null, lastStartedAt: Date.now() - 5_000 });
+      await tick(new CronScheduler(h.agent, h.store));
+      expect(h.ran).toEqual(["dm:alice"]);
+      expect(h.broken()).toMatchObject({ enabled: false, nextRunAt: null, lastStatus: "interrupted", lastCompletedRunId: "r1" });
+      await waitFor(() => expect(h.broken().scheduleErrorNotice).toBeNull());
+      expect((h.notifyOwner.mock.calls[0] as unknown as [string])[0]).toMatch(/can't be read[^]*"broken"/);
+      await tick(new CronScheduler(h.agent, new CronStore(TEST_PATH)));
+      expect(h.notifyOwner).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ["an interval out of bounds", { kind: "every", everyMs: 0 }],
+      ["a cron expression with no run left", { kind: "cron", expr: "0 0 30 2 *", tz: "UTC" }],
+    ])("%s counts too", async (_name, schedule) => {
+      const h = setup({ schedule, lastRunId: "r1", lastCompletedRunId: null, lastStartedAt: Date.now() - 5_000 });
+      await tick(new CronScheduler(h.agent, h.store));
+      expect(h.ran).toEqual(["dm:alice"]);
+      expect(h.broken()).toMatchObject({ enabled: false, nextRunAt: null, lastStatus: "interrupted" });
+      await waitFor(() => expect(h.notifyOwner).toHaveBeenCalledTimes(1));
+    });
+
+    it("missed by more than its window: it alone is turned off, and the others are still skipped", async () => {
+      const h = setup({ staleAfterMs: 1_000 });
+      editJobs(TEST_PATH, (jobs) => { for (const job of jobs) job.nextRunAt = Date.now() - 3_600_000; });
+      await tick(new CronScheduler(h.agent, h.store));
+      expect(h.ran).toEqual([]);
+      expect(h.broken()).toMatchObject({ enabled: false, nextRunAt: null });
+      expect(h.store.list().find((j) => j.name === "good")!.nextRunAt).toBeGreaterThan(Date.now());
+      await waitFor(() => expect(h.notifyOwner).toHaveBeenCalledTimes(1));
+    });
+
+    it("due: its run is recorded, then it is turned off", async () => {
+      const h = setup({});
+      await tick(new CronScheduler(h.agent, h.store));
+      expect(h.ran.sort()).toEqual(["dm:alice", "dm:bob"]);
+      expect(h.broken()).toMatchObject({ enabled: false, nextRunAt: null, lastStatus: "ok", scheduleErrorNotice: expect.any(String) });
+    });
+  });
+
   it("dispatches newly due jobs while an earlier job is still in flight", async () => {
     const store = new CronStore(TEST_PATH);
     addEvery(store, { name: "slow", message: "slow" });

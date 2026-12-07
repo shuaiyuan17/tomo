@@ -1598,6 +1598,11 @@ export class LiveSessionManager {
     tokens.add(token);
     try {
       return await this.dispatchTurnOnce(req, token);
+    } catch (err) {
+      // Only suspendForRewind marks the token: a forced compaction's
+      // interrupt raises the same error, and is not the owner's stop.
+      if (token.interrupted && err instanceof TurnInterruptedError) req.onRewound?.();
+      throw err;
     } finally {
       tokens.delete(token);
       if (tokens.size === 0 && this.dispatches.get(req.key) === tokens) this.dispatches.delete(req.key);

@@ -194,20 +194,29 @@ export class CronScheduler {
     let parked: CronJob[];
     let skips: CronJob[];
     let interrupted: CronJob[];
+    let broken: CronJob[];
     try {
       parked = this.store.unreportedParkedOneShots();
       skips = this.store.unreportedSkips();
       interrupted = this.store.unreportedInterruptedRecurring();
+      broken = this.store.unreportedScheduleErrors();
     } catch (err) {
       log.error({ err }, "Could not read skipped or parked cron jobs to report");
       return;
     }
-    if (parked.length === 0 && skips.length === 0 && interrupted.length === 0) return;
+    if (parked.length === 0 && skips.length === 0 && interrupted.length === 0 && broken.length === 0) return;
 
     const t = ownerT("notices");
     const at = (ms: number) => formatDateTime(ms);
     const next = (job: CronJob) => job.nextRunAt ? t("cron.next", { at: at(job.nextRunAt) }) : "";
     const sections: OwnerText[] = [];
+    if (broken.length > 0) {
+      sections.push(joinText([
+        t("cron.broken", { count: broken.length }),
+        ...broken.map((job) => t("cron.brokenItem", { name: job.name, id: job.id, reason: job.scheduleErrorNotice! })),
+        t("cron.brokenFooter"),
+      ]));
+    }
     if (skips.length > 0) {
       sections.push(joinText([
         t("cron.skipped", { count: skips.length }),
@@ -259,6 +268,7 @@ export class CronScheduler {
       skipped: skips.map((job) => job.id),
       parked: parked.map((job) => job.id),
       interrupted: interrupted.map((job) => job.id),
+      broken: broken.map((job) => job.id),
     };
     const sentSkips = skips.map((job) => ({ id: job.id, notice: { ...job.skipNotice! } }));
     const sentInterrupts = interrupted.map((job) => ({
@@ -280,6 +290,9 @@ export class CronScheduler {
     }
     log.info(ids, "Told the owner about skipped or interrupted cron runs");
     // Each acknowledgement on its own: one failing must not re-send the other.
+    try { this.store.markScheduleErrorsSent(ids.broken); } catch (err) {
+      log.error({ err, jobIds: ids.broken }, "Could not record that cron jobs turned off for their schedule were reported");
+    }
     try { this.store.markSkipNoticesSent(sentSkips); } catch (err) {
       log.error({ err, jobIds: ids.skipped }, "Could not record that skipped cron runs were reported");
     }

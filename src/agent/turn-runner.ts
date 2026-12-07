@@ -40,6 +40,8 @@ export interface RunWithRetryRequest {
   onHandedOff?: () => void;
   /** See MessageRequest.onPromptHandedOff. May fire once per attempt. */
   onPromptHandedOff?: () => void;
+  /** The owner's /rewind stopped this turn (not another interrupt). */
+  onRewound?: () => void;
   key: string;
   prompt: string;
   images?: Array<{ data: string; mediaType: string }>;
@@ -294,6 +296,8 @@ export interface TurnSpec {
   shutdownInterrupted?: boolean;
   /** The prompt reached the SDK's input queue (see MessageRequest.onPromptHandedOff). */
   onPromptHandedOff?: () => void;
+  /** The owner's /rewind stopped this turn (not another interrupt). */
+  onRewound?: () => void;
   /** Set once the SDK has taken this turn's prompt (notes included). */
   promptTaken?: boolean;
   /** Set when runWithRetry returned normally (the turn reached its result). */
@@ -668,6 +672,7 @@ export class TurnRunner {
           watchBus.publish({ type: "turn.handoff", sessionKey: spec.key, requestId: spec.requestId! });
         } } : {}),
         onPromptHandedOff: () => { spec.promptTaken = true; spec.onPromptHandedOff?.(); },
+        ...(spec.onRewound ? { onRewound: spec.onRewound } : {}),
         flushOnShutdown: sink.flushBlockTranscript,
         onShutdownInterrupted: () => {
           spec.shutdownInterrupted = true;

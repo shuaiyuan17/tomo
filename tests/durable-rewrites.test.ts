@@ -71,6 +71,16 @@ describe("files that are rewritten in place are on disk before they replace the 
     expectDurable(session, transcriptPath);
   });
 
+  it("a compact run again after its archive was written: synced all the same", () => {
+    const events = [user("a"), assistant([{ type: "text", text: "b" }]), user("c"), assistant([{ type: "text", text: "d" }]), user("e")];
+    const transcriptPath = join(dir, "archive.jsonl");
+    const run = () => compactSession({ sdkSessionId, sdkSessionsDir: dir, fromIdx: 1, toIdx: 3, expectedFirstUuid: "u1", expectedLastUuid: "u3", summary: "middle", transcriptPath });
+    seed(events); run();
+    seed(events);
+    expect(run()).toMatchObject({ success: true });
+    expectDurable(session, transcriptPath);
+  });
+
   it("a prune: the snapshot first, then the session", () => {
     seed([assistant([{ type: "tool_use", id: "t1", name: "Read", input: {} }]), user([{ type: "tool_result", tool_use_id: "t1", content: "x".repeat(1000) }]), user("thanks")]);
     const archivePath = join(dir, "snapshots.jsonl");

@@ -158,7 +158,7 @@ export class ImsgChannel implements Channel {
     });
   }
 
-  private async reportSkippedRow(data: Record<string, unknown>): Promise<void> {
+  private async reportSkippedRow(data: Record<string, unknown>): Promise<boolean> {
     // Read defensively: whatever is odd about this row may be why it fails.
     const text = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : undefined);
     const at = Date.parse(text(data.created_at) ?? "");
@@ -167,11 +167,14 @@ export class ImsgChannel implements Channel {
       sender: text(data.sender_name) ?? text(data.sender) ?? "?",
       at: Number.isFinite(at) ? at : Date.now(),
     };
+    if (!this.ownerNotify) return true;
     try {
-      if (!await this.ownerNotify?.(notice)) log.error({ guid: data.guid }, "imsg skipped-message owner notice was not delivered");
+      if (await this.ownerNotify(notice)) return true;
+      log.error({ guid: data.guid }, "imsg skipped-message owner notice was neither delivered nor kept");
     } catch (err) {
       log.error({ err, guid: data.guid }, "imsg skipped-message owner notice failed");
     }
+    return false;
   }
 
   /** Fails CLOSED: a predicate that throws leaves admission unknown, and an
@@ -655,12 +658,15 @@ export class ImsgChannel implements Channel {
       // Except a row that keeps failing: it would hold back every message
       // after it for good. It is skipped, and the owner told whose it was.
       if (this.rpc.rowGivenUp(rowId, err)) {
-        log.error({ err, rowId, guid: data.guid, chatGuid: data.chat_guid }, "imsg row keeps failing; skipping it so later messages get through");
-        await this.reportSkippedRow(data);
-        // Told, but a restart replays the row meanwhile: that replay decides.
+        const told = await this.reportSkippedRow(data);
+        // A restart replays the row meanwhile: that replay decides.
         if (this.rpc.isStaleGeneration(generation, rowId)) return;
-        this.rpc.advanceCursor(rowId);
-        return;
+        if (told) {
+          log.error({ err, rowId, guid: data.guid, chatGuid: data.chat_guid }, "imsg row keeps failing; skipped so later messages get through");
+          this.rpc.advanceCursor(rowId);
+          return;
+        }
+        // Nobody could be told (nothing sends, nothing saves): not skipped, tried again.
       }
       this.rpc.recoverFromGap(rowId, err);
     }

@@ -891,8 +891,9 @@ function archiveEvents(
   if (skipped > 0) {
     log.info({ transcriptPath, skipped, archived: archiveLines.length }, "Archive skipped events already in the transcript");
   }
-  if (archiveLines.length === 0) return;
+  if (archiveLines.length === 0 && skipped === 0) return;
+  // With nothing new to write it still syncs: the lines found there may be from a try whose sync failed.
   // On disk before the rewrite drops them from the session (a power loss must not take both).
   // Under the archive lock: the image strip swaps this file by rename.
-  withArchiveLockSync(transcriptPath, () => appendFileDurableSync(transcriptPath, archiveLines.join("\n") + "\n"));
+  withArchiveLockSync(transcriptPath, () => appendFileDurableSync(transcriptPath, archiveLines.map((line) => `${line}\n`).join("")));
 }

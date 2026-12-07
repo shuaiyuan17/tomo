@@ -107,6 +107,14 @@ describe("CronScheduler", () => {
       expect(h.notifyOwner).toHaveBeenCalledTimes(1);
     });
 
+    it("an interval out of bounds counts too", async () => {
+      const h = setup({ schedule: { kind: "every", everyMs: 0 }, lastRunId: "r1", lastCompletedRunId: null, lastStartedAt: Date.now() - 5_000 });
+      await tick(new CronScheduler(h.agent, h.store));
+      expect(h.ran).toEqual(["dm:alice"]);
+      expect(h.broken()).toMatchObject({ enabled: false, nextRunAt: null, lastStatus: "interrupted" });
+      await waitFor(() => expect(h.notifyOwner).toHaveBeenCalledTimes(1));
+    });
+
     it("missed by more than its window: it alone is turned off, and the others are still skipped", async () => {
       const h = setup({ staleAfterMs: 1_000 });
       editJobs(TEST_PATH, (jobs) => { for (const job of jobs) job.nextRunAt = Date.now() - 3_600_000; });

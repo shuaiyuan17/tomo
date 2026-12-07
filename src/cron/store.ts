@@ -945,6 +945,9 @@ function isJobRecord(entry: unknown): entry is CronJob {
  */
 function nextRunOrTurnOff(job: CronJob, now: number): number | null {
   try {
+    // computeNextRun answers null, not an error, for an interval out of bounds.
+    const reason = job.schedule.kind === "every" ? everyIntervalReason(job.schedule.everyMs) : null;
+    if (reason !== null) throw new Error(reason);
     return computeNextRun(job.schedule, now);
   } catch (err) {
     job.enabled = false;

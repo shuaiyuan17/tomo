@@ -439,7 +439,7 @@ describe("imsg at-least-once persist ordering", () => {
   });
 
   /** Rows 400 (fails with `fail`) and 500, replayed to every new watch child until `done`. */
-  async function replayFailingRow(dir: string, fail: () => Error, rowGiveUpMs: number, done: (s: { attempts: number; seen: string[] }) => void) {
+  async function replayFailingRow(dir: string, fail: () => Error, rowGiveUpMs: number, done: (s: { attempts: number; seen: string[] }) => void, told = true) {
     const cursorStorePath = join(dir, "cursor.json");
     const state = { attempts: 0, seen: [] as string[] };
     const { channel } = makeChannel({
@@ -454,7 +454,7 @@ describe("imsg at-least-once persist ordering", () => {
       },
     });
     const notices: unknown[] = [];
-    channel.onOwnerNotice(async (notice) => { notices.push(notice); return true; });
+    channel.onOwnerNotice(async (notice) => { notices.push(notice); return told; });
     channel.onMessage(async (msg) => {
       if (msg.id === "bad") { state.attempts++; throw fail(); }
       state.seen.push(msg.id);
@@ -473,6 +473,13 @@ describe("imsg at-least-once persist ordering", () => {
       expect(r.attempts).toBe(5);
       expect(r.notices).toEqual([{ kind: "imsgMessageSkipped", sender: "Alice Smith", at: Date.parse("2026-07-07T10:00:00.000Z") }]);
       expect(r.cursor).toBe(500);
+    });
+  });
+
+  it("does not skip it while the owner can be neither told nor left a note", async () => {
+    await withTempDir("tomo-imsg-untold-", async (dir) => {
+      const r = await replayFailingRow(dir, () => new Error("boom"), 0, (s) => expect(s.attempts).toBeGreaterThan(7), false);
+      expect(r).toMatchObject({ seen: [], cursor: 0 });
     });
   });
 

@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.17.1 (2026-12-07)
+
+Fixes only; upgrading is recommended.
+
+### Bug fixes
+
+- Cloud task spend is now recorded and shown on its own line in `/cost`, `tomo config` and the Cost page, apart from the estimates. Earlier spend is not backfilled (#802).
+- A cloud task always stops and tells you at its spend cap; only what you say after that raises it. One already paused at its cap asks once more (#800).
+- Cloud task event times and repeated `task_ask` questions are handled correctly (#797).
+- One failing iMessage or unreadable cron schedule no longer blocks the others; you are told when one is skipped or turned off (#801).
+- Retries after a session error keep their reply context, and model switches wait for the old process to exit; the pid file check no longer depends on time zone or locale (#799).
+- `/rewind` no longer lets a stopped message replay after a restart; session, memory and token files are synced to disk before they replace the old ones (#801).
+- Web: large uploads work on slow connections, a finished compact reads as done, and `/screen` drops stalled clients (#802).
+
+### Security
+
+- Hardening fixes in credential handling and cloud task messages (#797, #798).
+
+### Other
+
+- Internal cleanups (#803, #804, #805, #806).
+
+### Dependencies
+
+- Minor bumps: `minimatch`, `radix-ui`, `lucide-react`, `typescript-eslint`; transitive refresh. `npm audit`: 0 vulnerabilities.
+
 ## 0.17.0 (2026-12-06)
 
 Includes security and hardening fixes; upgrading is recommended.

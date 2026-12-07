@@ -102,6 +102,8 @@ export interface SubsessionInput {
   words?: string;
   /** "panel": the owner wrote it in the web task panel (an answer to it stays there). */
   source?: "panel";
+  /** A relay of the owner's messages: when they wrote the newest (Unix ms), which can be well before it reached the task. */
+  saidAt?: number;
 }
 
 /**
@@ -127,7 +129,7 @@ export const MAIN_RELEASABLE_PAUSES: ReadonlySet<PauseKind> = new Set<PauseKind>
 // Not "budget": a cloud task at its spend cap goes on only on the owner's
 // own word (it spends real money), never on the owning session's note.
 
-export type InputOrigin = { from: "owner"; words: string; source?: "panel" } | { from: "main"; words: string } | { from: "harness" };
+export type InputOrigin = { from: "owner"; words: string; source?: "panel"; saidAt?: number } | { from: "main"; words: string } | { from: "harness" };
 
 /** The harness's own input (a check-back, a "continue", a start, a background report). */
 export const HARNESS: InputOrigin = { from: "harness" };
@@ -135,7 +137,7 @@ export const HARNESS: InputOrigin = { from: "harness" };
 /** Append an input: the only way one is added. Every input says where it came from. */
 export function appendInput(record: SubsessionRecord, text: string, origin: InputOrigin): void {
   record.pendingInput.push({ seq: record.nextInputSeq, text,
-    ...(origin.from === "owner" ? { from: origin.from, checked: true as const, words: origin.words, ...(origin.source ? { source: origin.source } : {}) }
+    ...(origin.from === "owner" ? { from: origin.from, checked: true as const, words: origin.words, ...(origin.source ? { source: origin.source } : {}), ...(origin.saidAt !== undefined ? { saidAt: origin.saidAt } : {}) }
       : origin.from === "main" ? { from: "main" as const, words: origin.words } : { from: "harness" as const }) });
   record.nextInputSeq += 1;
 }
@@ -460,6 +462,8 @@ export interface ManagedRemoteState {
   spentCents?: number;
   /** The session sits paused at its budget (`stop_reason: budget_reached`). */
   budgetPaused?: boolean;
+  /** When the task stopped at its current cap and told the owner (Unix ms): only what they say from then on raises it. Unset: not stopped there yet. */
+  budgetToldAt?: number;
   /** The owner input seq the last budget raise was made on: that go-ahead raises nothing again. */
   raisedFor?: number;
   /** The start event reached the session (sent, and the send was accepted). */

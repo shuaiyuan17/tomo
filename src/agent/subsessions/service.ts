@@ -672,7 +672,7 @@ export class SubsessionService {
     // waiting on a question it handed to the main session is woken either
     // way, and told whether the owner's answer came with it.
     const origin: InputOrigin = ownerMessages.length > 0
-      ? { from: "owner", words: ownerMessages.map((m) => m.text).join("\n\n") }
+      ? { from: "owner", words: ownerMessages.map((m) => m.text).join("\n\n"), saidAt: Math.max(...ownerMessages.map((m) => m.at)) }
       : { from: "main", words: text };
     // Framed as the answer to the question the main session put to the owner;
     // a question the task sent the owner directly was not put by it. A note
@@ -2564,8 +2564,8 @@ export class SubsessionService {
           start: turn.start,
           throughSeq: turn.throughSeq,
           ...(turn.resumeOnly ? { resumeOnly: true } : {}),
-          // Only the owner's own words in this turn may raise a spend cap, once each.
-          ownerApproved: turn.fromOwner,
+          // Only what the owner said since the task stopped at its spend cap may raise it, once each.
+          ownerApproved: turn.approvalSeq !== undefined,
           ...(turn.approvalSeq !== undefined ? { approvalSeq: turn.approvalSeq } : {}),
         });
         // Stopped by an interrupt, not by the owner: it ends for the input that interrupted it.
@@ -2585,55 +2585,52 @@ export class SubsessionService {
       }
       if (outcome.budget?.unsent) {
         // Nothing this turn carried reached the session: its inputs stay on
-        // the record (no result is written), held for the owner's word. Only
-        // owner input that came in since the turn was planned gets another
-        // turn now (it raises the cap); anything else stops here.
-        if (this.pauseAtBudget(id, outcome.budget, turn.throughSeq) === "owner-input") continue;
+        // the record (no result is written), held for the owner's next word.
+        this.pauseAtBudget(id, outcome.budget);
         return;
       }
       const goOn = this.afterTurn(id, turn, outcome);
       if (outcome.budget) {
-        const paused = this.pauseAtBudget(id, outcome.budget, turn.throughSeq);
-        if (paused !== "owner-input") return;
+        this.pauseAtBudget(id, outcome.budget);
+        return;
       }
       if (!goOn) return;
     }
   }
 
   /**
-   * A cloud task stopped at its spend cap: it waits for the owner, whose own
-   * word alone raises the cap. Not when owner input came in after the turn
-   * was planned (past `plannedThrough`): that goes in the next turn, which
-   * raises the cap on it. "held": paused (or, finished, its input held) at
-   * the cap; "owner-input": not, for that input; "no": nothing to hold.
+   * A cloud task stopped at its spend cap: it always stops and tells the
+   * owner, and only what they say after that raises the cap. What it holds by
+   * then, the owner's own messages included, is kept and goes out with that
+   * word. `budgetToldAt` is written with the stop: without it nothing raises
+   * the cap (see planRemote), so a task that is queued or waits on something
+   * external here needs nothing: its next turn finds the cap and stops.
    */
-  private pauseAtBudget(id: string, budget: { spentCents: number; capCents: number }, plannedThrough: number): "held" | "owner-input" | "no" {
+  private pauseAtBudget(id: string, budget: { spentCents: number; capCents: number }): void {
     const record = this.safeGet(id);
-    if (!record) return "no";
-    if (record.pendingInput.some((i) => i.seq > plannedThrough && isOwnerInput(i))) return "owner-input";
+    if (!record) return;
     const usd = (cents: number) => (cents / 100).toFixed(2);
     const step = this.deps.managedLimits?.()?.budgetCents ?? budget.capCents;
     const reason = `its cloud spend reached its cap ($${usd(budget.spentCents)} of $${usd(budget.capCents)})`;
     const notice = ownerT("subsessions")("budgetCap", { id, title: record.title, spent: usd(budget.spentCents), cap: usd(budget.capCents), step: usd(step) });
-    if (record.status === "waiting" && record.waitingOn === "owner" && record.pausedBy && MAIN_RELEASABLE_PAUSES.has(record.pausedBy.kind)) {
-      // The turn's own result paused it at another limit the owning session
-      // could lift: the cap is what holds it, and only the owner lifts that.
-      const updated = this.store.update(id, (r) => { if (r.pausedBy) r.pausedBy = { kind: "budget" }; });
-      if (updated?.pausedBy?.kind === "budget") this.tellScope(updated, notice, { kind: "budget", reason });
-      return updated?.pausedBy?.kind === "budget" ? "held" : "no";
+    const stopped = (r: SubsessionRecord) => {
+      r.heldThrough = Math.max(r.heldThrough ?? 0, lastInputSeq(r));
+      if (r.remote) r.remote.budgetToldAt = this.now();
+    };
+    if (record.status === "finished" || (record.status === "waiting" && record.waitingOn === "owner")) {
+      // Finished (it was answering a message): it stays finished. Waiting for
+      // the owner already: on a question, which stays; or at another limit
+      // the owning session could lift, where the cap is now what holds it.
+      const updated = this.store.update(id, (r) => {
+        stopped(r);
+        if (r.status === "waiting" && r.pausedBy && MAIN_RELEASABLE_PAUSES.has(r.pausedBy.kind)) r.pausedBy = { kind: "budget" };
+      });
+      if (updated) this.tellScope(updated, notice, { kind: "budget", reason, ...(updated.status === "finished" ? { finished: true } : {}) });
+      return;
     }
-    if (record.status === "finished") {
-      // A finished task answering a message: it stays finished, and what it
-      // was sent is held for the owner's next message (which raises the cap).
-      const updated = this.store.update(id, (r) => { r.heldThrough = Math.max(r.heldThrough ?? 0, lastInputSeq(r)); });
-      if (updated) this.tellScope(updated, notice, { kind: "budget", reason, finished: true });
-      return updated ? "held" : "no";
-    }
-    if (record.status !== "active") return "no";
+    if (record.status !== "active") return;
     log.info({ id, ...budget }, "Cloud task at its spend cap; pausing for the owner");
-    const paused = this.pause(record, { kind: "budget", reason }, notice,
-      (r) => (r.pendingInput.some((i) => i.seq > plannedThrough && isOwnerInput(i)) ? "the owner's input came in since the turn was planned" : undefined));
-    return paused ? "held" : this.safeGet(id)?.pendingInput.some((i) => i.seq > plannedThrough && isOwnerInput(i)) ? "owner-input" : "no";
+    this.pause(record, { kind: "budget", reason }, notice, undefined, stopped);
   }
 
   /** Delete an ended cloud task's remote session (in the background; tried again by the sweep). */
@@ -2761,12 +2758,16 @@ export class SubsessionService {
     // that was used up): only their next word approves again.
     const held = record.heldThrough ?? 0;
     const ownerMessage = fresh.some((i) => i.seq > held && isOwnerMessageInput(i));
-    const approving = fresh.filter((i) => i.seq > held && isOwnerInput(i));
-    const fromOwner = approving.length > 0;
+    const said = fresh.filter((i) => i.seq > held && isOwnerInput(i));
+    const fromOwner = said.length > 0;
+    // They raise the spend cap only if said after the task stopped there and
+    // told the owner (a relay can carry words written before that).
+    const toldAt = remote.budgetToldAt;
+    const approving = toldAt === undefined ? [] : said.filter((i) => (i.saidAt ?? toldAt) >= toldAt);
     return {
       kind, prompt: parts.join("\n\n"), throughSeq: t.throughSeq, afterCompact: t.afterCompact,
       fromOwner, ownerMessage, resume: t.resume, start: t.start,
-      ...(fromOwner ? { approvalSeq: approving.at(-1)!.seq } : {}),
+      ...(approving.length > 0 ? { approvalSeq: approving.at(-1)!.seq } : {}),
       resumeOnly: kind === "wake" && parts.length === 0,
       retry: t.resume || this.lastTurnFailed.has(record.id),
     };
@@ -3047,6 +3048,7 @@ export class SubsessionService {
     why: { kind: PauseKind; reason: string; failure?: boolean; resetsAt?: number },
     notice: OwnerText,
     guard?: (r: SubsessionRecord) => string | undefined,
+    also?: (r: SubsessionRecord) => void,
   ): boolean {
     const reason = why.reason;
     const outcome = this.transition(record.id, "stuck", {
@@ -3055,7 +3057,7 @@ export class SubsessionService {
       ...(guard ? { guard } : {}),
       // What it holds now waits for the owner's wake; restart recovery must
       // not take it for a turn cut short.
-      patch: (r) => { r.heldThrough = lastInputSeq(r); r.pausedBy = { kind: why.kind, ...(why.resetsAt !== undefined ? { resetsAt: why.resetsAt } : {}) }; },
+      patch: (r) => { r.heldThrough = lastInputSeq(r); r.pausedBy = { kind: why.kind, ...(why.resetsAt !== undefined ? { resetsAt: why.resetsAt } : {}) }; also?.(r); },
     });
     if (outcome.ok) {
       this.continueOwed.delete(record.id);

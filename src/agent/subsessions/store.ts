@@ -964,7 +964,7 @@ function parseRemote(value: unknown): { remote?: ManagedRemoteState } {
     remote: {
       budgetCents: typeof v.budgetCents === "number" && Number.isFinite(v.budgetCents) && v.budgetCents > 0 ? Math.floor(v.budgetCents) : 0,
       ...str("sessionId"), ...str("agentId"), ...int("agentVersion"), ...str("environmentId"), ...str("model"),
-      ...int("spentCents"), ...flag("budgetPaused"), ...int("raisedFor"), ...flag("startSent"), ...int("deliveredThrough"),
+      ...int("spentCents"), ...flag("budgetPaused"), ...int("budgetToldAt"), ...int("raisedFor"), ...flag("startSent"), ...int("deliveredThrough"),
       ...(Object.keys(results).length > 0 ? { toolResults: results } : {}),
       ...str("toolInflight"), ...flag("deleted"),
       ...parsePendingSend(v.pendingSend),
@@ -1029,7 +1029,7 @@ function parseInputs(raw: unknown): SubsessionInput[] {
       if (typeof e.text === "string") text = e.text;
       if (typeof e.seq === "number" && Number.isInteger(e.seq) && e.seq > last) seq = e.seq;
       if (e.from === "owner" && (e.checked === true || (text ?? "").startsWith(OWNER_MESSAGE_MARKER))) {
-        origin = { from: "owner", words: typeof e.words === "string" ? e.words : (text ?? ""), ...(e.source === "panel" ? { source: "panel" as const } : {}) };
+        origin = { from: "owner", words: typeof e.words === "string" ? e.words : (text ?? ""), ...(e.source === "panel" ? { source: "panel" as const } : {}), ...(isTimestamp(e.saidAt) ? { saidAt: e.saidAt } : {}) };
       } else if (e.from === "owner" || e.from === "main") {
         // A relay stored as the owner's with no `checked` was stored before
         // origins were checked, when every relay was stored as the owner's:

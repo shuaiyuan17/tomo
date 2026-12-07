@@ -700,8 +700,9 @@ export class ManagedBackend implements TaskBackend {
     const session = await api.retrieveSession(sessionId);
     const spent = Math.max(centsOf(session.usage.list_cost?.amount) ?? 0, this.deps.getRecord(record.id)?.remote?.spentCents ?? 0);
     const cap = spent + Math.max(1, this.deps.config().budgetStepCents);
-    // Recorded before the update: a raise whose answer is lost is not made twice on the same word.
-    this.deps.updateRemote(record.id, (r) => { r.raisedFor = Math.max(r.raisedFor ?? 0, approvalSeq); });
+    // Recorded before the update: a raise whose answer is lost is not made twice on the same word,
+    // and the next cap needs a stop of its own.
+    this.deps.updateRemote(record.id, (r) => { r.raisedFor = Math.max(r.raisedFor ?? 0, approvalSeq); delete r.budgetToldAt; });
     await api.updateSession(sessionId, { budget: { type: "limit", max_list_cost: { amount: String(cap), currency: "USD" } } });
     this.deps.updateRemote(record.id, (r) => { r.budgetCents = cap; r.spentCents = spent; delete r.budgetPaused; });
     log.info({ id: record.id, spentCents: spent, budgetCents: cap }, "Managed task: budget raised on the owner's word");

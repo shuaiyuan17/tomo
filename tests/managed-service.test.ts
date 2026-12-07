@@ -30,13 +30,15 @@ interface H {
   notes: Map<string, string[]>;
   notices: string[];
   localTurns: string[];
+  /** What went straight to the owner's chat (ownerMessages "direct"). */
+  sent: string[];
   enabled: boolean;
 }
 
 function harness(opts: { api?: FakeManagedApi; store?: SubsessionStore; cfg?: Partial<SubsessionConfig> } = {}): H {
   const store = opts.store ?? new SubsessionStore(join(dir, "subsessions.json"), { strictTransitions: true });
   const api = opts.api ?? new FakeManagedApi();
-  const h = { store, api, notes: new Map<string, string[]>(), notices: [] as string[], localTurns: [] as string[], enabled: true } as H;
+  const h = { store, api, notes: new Map<string, string[]>(), notices: [] as string[], localTurns: [] as string[], sent: [] as string[], enabled: true } as H;
   const tools = (key: string) => buildTaskSelfTools({ service: () => h.service, key, ownerMessages: "direct", managed: true }) as unknown as TaskToolDefinition[];
   h.backend = new ManagedBackend({
     config: () => ({ credentialName: "anthropic-managed", defaultModel: "claude-opus-5-5", budgetStepCents: 500 }),
@@ -55,7 +57,7 @@ function harness(opts: { api?: FakeManagedApi; store?: SubsessionStore; cfg?: Pa
     store,
     config: () => ({ ...DEFAULT_SUBSESSIONS, ownerMessages: "direct", enabled: true, ...opts.cfg }),
     runTaskTurn: async (key) => { h.localTurns.push(key); return { ok: true }; },
-    sendToScope: async () => ({ ok: true }),
+    sendToScope: async (_to, text) => { h.sent.push(text); return { ok: true }; },
     noticeToScope: async (_to, text) => { h.notices.push(text); },
     noticeOwner: async (text) => { h.notices.push(text); },
     queuePendingNote: (key, note) => { h.notes.set(key, [...(h.notes.get(key) ?? []), note]); return true; },
@@ -143,6 +145,74 @@ describe("cloud tasks: spawn", () => {
     expect(ok.isError).toBeFalsy();
     expect(ok.content[0].text).toContain("spend cap of $1.00");
     expect(h.store.get("s1")).toMatchObject({ backend: "managed", remote: { budgetCents: 100 } });
+  });
+});
+
+describe("cloud tasks: what it says and is told", () => {
+  /** A task that has started and idles, for calls made on it from outside a turn. */
+  async function started(cfg: Partial<SubsessionConfig> = {}, text = "") {
+    const h = harness({ cfg });
+    h.api.script = (api, s, sent) => {
+      if (sent.type !== "user.message") return;
+      api.emit(s.id, { type: "session.status_running" });
+      if (text && s.events.filter((e) => e.type === "user.message").length > 1) api.emit(s.id, { type: "agent.message", content: [{ type: "text", text }] });
+      api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "end_turn" } });
+    };
+    h.service.start();
+    h.service.spawn("dm:owner", { title: "t", brief: "b", backend: "managed" });
+    await vi.waitFor(() => expect(h.store.get("s1")?.status).toBe("waiting"), { timeout: 3_000 });
+    return h;
+  }
+  const said = (h: H) => [...h.sent, ...(h.notes.get("dm:owner") ?? [])].join("\n");
+
+  for (const ownerMessages of ["via-main", "direct"] as const) {
+    it(`its words carry no file or sticker of this machine (${ownerMessages})`, async () => {
+      const h = await started({ ownerMessages }, "Social media: none\nMEDIA:/tmp/a.png\nSTICKER:abc");
+      for (const tag of ["MEDIA:/tmp/a.png", "media: \"/tmp/a b.png\"", "STICKER:abc", "MEDIA:"]) {
+        expect(await h.service.reply("task:s1", `here\n${tag}`)).toMatchObject({ ok: false, error: expect.stringContaining("can't be sent from the cloud") });
+        expect(await h.service.ask("task:s1", `this one?\n${tag}`)).toMatchObject({ ok: false, error: expect.stringContaining("can't be sent from the cloud") });
+      }
+      expect(said(h)).not.toContain("/tmp/a");
+      // A turn's plain text, sent because it called no tool: the words go, the tags don't.
+      h.service.ownerMessage("dm:owner", "s1", "anything?");
+      await vi.waitFor(() => expect(said(h)).toContain("/tmp/a.png"), { timeout: 3_000 });
+      expect(said(h)).toContain("Social media - none");
+      expect(said(h)).not.toMatch(/\b(MEDIA|STICKER):/i);
+    });
+  }
+
+  it("nor does its report", async () => {
+    const h = harness();
+    h.api.script = finishingAgent("Done.\nMEDIA:/tmp/a.png");
+    h.service.start();
+    h.service.spawn("dm:owner", { title: "t", brief: "b", backend: "managed" });
+    await vi.waitFor(() => expect(h.store.get("s1")?.reportDelivered).toBe(true), { timeout: 3_000 });
+    expect(h.store.get("s1")!.report).toBe("Done.\nMEDIA - /tmp/a.png");
+  });
+
+  it("a message that holds a secret is not given to it, from the owner or the main session, whatever it waits on", async () => {
+    const h = await started();
+    const token = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+    const before = h.store.get("s1")!;
+    expect(h.service.ownerMessage("dm:owner", "s1", `use ${token}`)).toEqual({ ok: false, reason: "secret" });
+    expect(h.service.relay("s1", `use ${token}`)).toMatchObject({ ok: false, kept: "secret", refused: expect.stringContaining("a GitHub token") });
+    expect(h.service.relay("s1", "see their message", [{ text: token, at: Date.now(), channel: "telegram" }])).toMatchObject({ ok: false, kept: "secret" });
+    expect(h.store.get("s1")).toEqual(before);
+    const tool = buildTaskOwnerTools({ service: () => h.service, scope: () => "dm:owner" }).find((t) => t.name === "task_message")!;
+    const told = (await tool.handler({ id: "s1", text: token } as never, {})).content[0].text;
+    expect(told).toContain("Take it out and send it again");
+    expect(told).not.toContain("Wait for it to catch up");
+    // Nor anything while the stored credentials are not known (it can't be checked for them).
+    const deps = (h.service as unknown as { deps: { managedSecretsKnown?: () => boolean } }).deps;
+    deps.managedSecretsKnown = () => false;
+    expect(h.service.ownerMessage("dm:owner", "s1", "plain words")).toEqual({ ok: false, reason: "unchecked" });
+    expect(h.service.relay("s1", "plain words")).toMatchObject({ ok: false, kept: "unchecked" });
+    expect(h.store.get("s1")).toEqual(before);
+    deps.managedSecretsKnown = () => true;
+    // Without it, the message goes.
+    expect(h.service.ownerMessage("dm:owner", "s1", "use the public API").ok).toBe(true);
+    await vi.waitFor(() => expect(messages(h.api).join("\n")).toContain("use the public API"), { timeout: 3_000 });
+    expect(messages(h.api).join("\n")).not.toContain(token);
   });
 });
 
@@ -319,7 +389,7 @@ describe("cloud tasks: a run", () => {
     const h = harness();
     h.service.start();
     (h.service as unknown as { deps: { managedSecretsKnown: () => boolean } }).deps.managedSecretsKnown = () => false;
-    expect(h.service.spawn("dm:owner", { title: "t", brief: "b", backend: "managed" })).toMatchObject({ ok: false, error: expect.stringContaining("can't check the brief against the credentials") });
+    expect(h.service.spawn("dm:owner", { title: "t", brief: "b", backend: "managed" })).toMatchObject({ ok: false, error: expect.stringContaining("can't check the text against the credentials") });
   });
 
   it("after a restart, a remote turn that went on without Tomo is picked up, and nothing is sent again", async () => {

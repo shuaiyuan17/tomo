@@ -3,7 +3,6 @@ import { z } from "zod";
 import { EFFORT_LEVELS } from "../config.js";
 import { NOTIFY_WAKE_WINDOW_MS, type SubsessionService } from "../agent/subsessions/service.js";
 import type { OwnerTurnMessage } from "../agent/audience.js";
-import { MEDIA_RE } from "../agent/text-utils.js";
 import { CHECKPOINT_MAX, currentStep, DONE_STEPS_KEEP, joinedLine, needsOwner, oneLine, OPEN_STATUSES, OWNER_ACTION_MAX, PLAN_MAX_STEPS, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, reportNumber, STEP_RESULT_MAX, type SubsessionRecord } from "../agent/subsessions/types.js";
 import type { RepoSpawn } from "../agent/managed/repos.js";
 
@@ -136,7 +135,6 @@ export function buildTaskSelfTools(deps: { service: () => SubsessionService | un
       async ({ text }) => {
         const r = service("task_reply");
         if (!r.ok) return r.error;
-        if (managed && new RegExp(MEDIA_RE.source, "i").test(text)) return fail("task_reply", "files can't be attached from the cloud sandbox. Put what matters in the text and send it again without the MEDIA: line.");
         const result = await r.s.reply(deps.key, text);
         if (!result.ok) return fail("task_reply", result.error ?? "the message did not go out.");
         return ok(result.heldUntil === undefined ? sentText(result.via) : heldText(result.heldUntil));
@@ -152,6 +150,7 @@ export function buildTaskSelfTools(deps: { service: () => SubsessionService | un
         if (!r.ok) return r.error;
         const result = await r.s.ask(deps.key, question);
         if (!result.ok) return fail("task_ask", result.error ?? "the question did not go out.");
+        if (result.withdrawn) return ok("Not asked: a message is already waiting for you. End this turn and read it; ask again if you still need to.");
         const asked = result.via === "main" ? "Handed to the main session, which puts it to the owner." : "Asked.";
         return ok(result.waiting === false
           ? `${asked} A message is already waiting for you, so the task does not pause: end this turn and read it.`
@@ -408,7 +407,7 @@ export function buildTaskOwnerTools(deps: {
           return fail("task_message", "there is no message from the owner in this turn to attach (nothing was sent). Pass it without attach_owner_message as your own note, or wait for the owner's word.");
         }
         const outcome = c.s.relay(record.id, text, attached, { interrupt: interrupt === true });
-        if (!outcome.ok && outcome.refused) return fail("task_message", `${record.id} was not given the message: ${outcome.refused}. Wait for it to catch up, or cancel it.`);
+        if (!outcome.ok && outcome.refused) return fail("task_message", `${record.id} was not given the message: ${outcome.refused}.${outcome.kept ? "" : " Wait for it to catch up, or cancel it."}`);
         if (!outcome.ok) return fail("task_message", `${record.id} is ${outcome.from ?? "unknown"}; it takes no more messages.`);
         if (outcome.released) {
           const quota = outcome.released.kind === "quota" ? " It is not paused for usage again until the window that paused it resets." : "";

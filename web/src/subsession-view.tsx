@@ -30,7 +30,7 @@ export type SubsessionDone = (id: string, report: number) => Promise<WebSubsessi
 const ERRORS = {
   subsession_ended: "tasks:subsession.error.ended", subsession_inbox_full: "tasks:subsession.error.full",
   subsession_not_found: "tasks:subsession.error.gone", subsessions_unavailable: "tasks:subsession.error.unavailable",
-  network: "tasks:subsession.error.network",
+  subsession_secret: "tasks:subsession.error.secret", network: "tasks:subsession.error.network",
 } as const;
 /** Which message a failed send shows, by the refusal's code; anything unknown counts as the network. */
 const errorKey = (error: unknown): keyof typeof ERRORS =>

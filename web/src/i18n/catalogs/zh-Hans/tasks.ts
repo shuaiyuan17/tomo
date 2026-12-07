@@ -61,6 +61,7 @@ export const tasks = {
     error: {
       ended: "没发出：任务已经结束。", full: "没发出：等它处理的消息太多了。",
       gone: "没发出：任务已经不在了。", unavailable: "没发出：现在连不上子会话。",
+      secret: "没发出：里面有密码或密钥，而这个任务在云端运行。",
       network: "没收到确认，可能没送达。",
     },
   },

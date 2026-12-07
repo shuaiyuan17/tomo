@@ -301,7 +301,7 @@ describe("WebChannel: the owner's sub-sessions", () => {
   });
 
   it("names each refusal, and refuses with no owner or with sub-sessions off", () => {
-    const codes: Array<[string, number, string]> = [["unknown", 404, "subsession_not_found"], ["ended", 409, "subsession_ended"], ["full", 429, "subsession_inbox_full"], ["unreadable", 503, "subsessions_unavailable"]];
+    const codes: Array<[string, number, string]> = [["unknown", 404, "subsession_not_found"], ["ended", 409, "subsession_ended"], ["full", 429, "subsession_inbox_full"], ["unreadable", 503, "subsessions_unavailable"], ["secret", 422, "subsession_secret"], ["unchecked", 503, "subsessions_unavailable"]];
     for (const [reason, status, code] of codes) {
       const { channel } = setup({ message: () => ({ ok: false, reason: reason as "unknown" }) });
       expect(() => channel.messageSubsession("s1", { requestId: randomUUID(), text: "x" })).toThrow(expect.objectContaining({ status, code }));

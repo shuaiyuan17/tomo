@@ -79,7 +79,7 @@ export interface WebSubsessionAccess {
   get(id: string): WebSubsessionDetail | undefined | null;
   message(id: string, text: string, requestId: string):
     | { ok: true; duplicate: boolean; task: WebSubsession }
-    | { ok: false; reason: "unknown" | "ended" | "full" | "unreadable" };
+    | { ok: false; reason: "unknown" | "ended" | "full" | "unreadable" | "secret" | "unchecked" };
   /** The owner did what report `report` asked: exactly `/s <id> done <report>` (SubsessionService.markDone). */
   done(id: string, report: number):
     | { ok: true; task: WebSubsession }
@@ -94,8 +94,9 @@ export interface WebSubsessionAccess {
   owns?(id: string, ownerKey: string): boolean | undefined;
 }
 /** HTTP status of each refused sub-session message; the code names the reason. */
-const SUBSESSION_REFUSAL: Record<"unknown" | "ended" | "full" | "unreadable", [number, string]> = {
+const SUBSESSION_REFUSAL: Record<"unknown" | "ended" | "full" | "unreadable" | "secret" | "unchecked", [number, string]> = {
   unknown: [404, "subsession_not_found"], ended: [409, "subsession_ended"], full: [429, "subsession_inbox_full"], unreadable: [503, "subsessions_unavailable"],
+  secret: [422, "subsession_secret"], unchecked: [503, "subsessions_unavailable"],
 };
 /** HTTP status of each refused Done: nothing left to clear, or a newer report asks something the owner has not seen. */
 const SUBSESSION_DONE_REFUSAL: Record<"unknown" | "nothing" | "newer" | "unreadable", [number, string]> = {

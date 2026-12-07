@@ -7,6 +7,7 @@ import { DEFAULT_SUBSESSIONS, type SubsessionConfig } from "../src/config.js";
 import { flush, spawnTask, subsessionHarness, type SubsessionHarness } from "./helpers/subsession-harness.js";
 import { ENDED_KEEP_MS, MESSAGE_NOTE_MARKER, NOTIFY_WAKE_WINDOW_MS, SETTLE_RETRY_MS, type TaskTurnOutcome } from "../src/agent/subsessions/service.js";
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
+import { formatMessageNote, messageNoteName } from "../src/agent/subsessions/notes.js";
 import { buildSubsessionPrompt } from "../src/agent/subsessions/prompt.js";
 import { buildTaskSelfTools } from "../src/mcp/subsession-tools.js";
 import { appendInput } from "../src/agent/subsessions/types.js";
@@ -361,6 +362,11 @@ describe("via-main: task_ask round trip", () => {
     const t = spawn(h);
     await flush();
     expect(asked).toMatchObject({ ok: true, via: "main", waiting: false, withdrawn: true });
+    // The task is told it was not asked (nobody holds the question).
+    const tool = buildTaskSelfTools({ service: () => ({ ask: async () => asked }) as never, key: t.sessionKey }).find((x) => x.name === "task_ask")!;
+    const told = (await tool.handler({ question: "which branch?" } as never, {})).content[0].text;
+    expect(told).toContain("Not asked");
+    expect(told).not.toContain("Handed to the main session");
     // The question was taken back before anything read it, and not logged as sent.
     expect(messageNotes(h, "dm:owner")).toEqual([]);
     expect((h.disk.get("dm:owner") ?? []).filter((x) => x.includes(MESSAGE_NOTE_MARKER) && !isNoticeNote(x))).toEqual([]);
@@ -580,6 +586,63 @@ describe("via-main: nothing lost, nothing twice", () => {
     await flush();
     expect(tries).toBe(2);
     expect(h.store.get(t.id)!.conversation.filter((e) => e.text === "panel yes")).toHaveLength(1);
+  });
+
+  it("a question asked again while an earlier attempt's note is unread waits on that note, which a restart keeps", async () => {
+    const disk = new Map<string, string[]>();
+    const sdk = new Set<string>();
+    let earlier = "";
+    const h = harness({}, async (key, prompt, hh) => {
+      if (!prompt.includes("ship it?")) return { ok: true };
+      hh.service.noteToolUse(key);
+      if (!earlier) {
+        // This attempt's question reached the queue; its wait did not, and newer input joins the retry.
+        earlier = messageNoteName(t.id, "ask", "Merge?", hh.store.get(t.id)!.pendingInput.at(-1)!.seq);
+        const note = formatMessageNote(hh.store.get(t.id)!, "ask", "Merge?", earlier);
+        for (const m of [hh.notes, hh.disk]) m.set("dm:owner", [...(m.get("dm:owner") ?? []), note]);
+        hh.store.update(t.id, (r) => { appendInput(r, "and the docs too", { from: "main", words: "and the docs too" }); });
+        return { ok: false, error: "boom" };
+      }
+      await hh.service.ask(key, "Merge?");
+      return { ok: true };
+    }, { disk, sdk });
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    h.service.ownerMessage("dm:owner", t.id, "ship it?");
+    await flush();
+    const questions = (x: H) => messageNotes(x, "dm:owner").filter((n) => n.includes("Merge?"));
+    expect(questions(h)).toHaveLength(1);
+    expect(h.store.get(t.id)).toMatchObject({ status: "waiting", askViaMain: { text: "Merge?", note: earlier } });
+    h.service.stop();
+    const h2 = harness({}, () => ({ ok: true }), { disk, sdk });
+    h2.service.start();
+    await flush();
+    expect(h2.store.get(t.id)?.status).toBe("waiting");
+    expect(disk.get("dm:owner")!.filter((n) => n.includes("Merge?"))).toHaveLength(1);
+  });
+
+  it("and when that repeated question is not asked after all, its note goes too", async () => {
+    let earlier = "";
+    let asked: unknown;
+    const h = harness({}, async (key, prompt, hh) => {
+      if (!prompt.includes("ship it?") || earlier) return { ok: true };
+      hh.service.noteToolUse(key);
+      hh.store.update(t.id, (r) => { r.seenThrough = r.pendingInput.at(-1)!.seq; });
+      earlier = messageNoteName(t.id, "ask", "Merge?", hh.store.get(t.id)!.pendingInput.at(-1)!.seq);
+      hh.notes.set("dm:owner", [...(hh.notes.get("dm:owner") ?? []), formatMessageNote(hh.store.get(t.id)!, "ask", "Merge?", earlier)]);
+      // Input this turn does not carry: the wait is refused.
+      hh.store.update(t.id, (r) => { appendInput(r, "wait, not yet", { from: "main", words: "wait, not yet" }); });
+      asked = await hh.service.ask(key, "Merge?");
+      return { ok: true };
+    });
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    h.service.ownerMessage("dm:owner", t.id, "ship it?");
+    await flush();
+    expect(asked).toMatchObject({ ok: true, withdrawn: true });
+    expect(messageNotes(h, "dm:owner").filter((n) => n.includes("Merge?"))).toEqual([]);
   });
 
   it("the same words answering two different messages are two notes", async () => {

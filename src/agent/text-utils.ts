@@ -43,6 +43,16 @@ export function endsWithTrailingNoReply(text: string): boolean {
 export const MEDIA_RE = /\bMEDIA:\s*(?:"([^"\n]+)"|([^\s\n"]+))/gi;
 export const STICKER_RE = /\bSTICKER:\s*(?:"([^"\n]+)"|([^\s\n"]+))/gi;
 
+/** Does the text hold a tag that attaches a file or sends a sticker? One with nothing after it counts: words added later would be its value. */
+export function hasAttachmentTag(text: string): boolean {
+  return /\b(?:MEDIA|STICKER):/i.test(text);
+}
+
+/** The same words with no attachment tag left in them ("MEDIA:/a.png" → "MEDIA - /a.png"). Nothing is dropped: "social media: …" is prose. */
+export function defuseAttachmentTags(text: string): string {
+  return text.replace(/\b(MEDIA|STICKER):[^\S\n]*/gi, "$1 - ");
+}
+
 /**
  * Stands in for a removed attachment tag until the text is cleaned up, so we
  * can tell "this line held nothing but a tag" (drop the line — otherwise the

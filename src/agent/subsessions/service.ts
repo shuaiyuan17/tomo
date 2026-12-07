@@ -10,6 +10,7 @@ import { SubsessionStoreError, type CreateTaskInput, type SubsessionStore, type 
 import type { SubsessionEvent } from "./state-machine.js";
 import { LocalBackend, UnavailableBackend, type TaskBackend } from "./backend.js";
 import { findSecret } from "../managed/secrets.js";
+import { defuseAttachmentTags, hasAttachmentTag } from "../text-utils.js";
 import { pushBranchFor, type RepoSpawn } from "../managed/repos.js";
 import {
   compactInstructions,
@@ -70,6 +71,9 @@ export const MAX_FAIL_STREAK = 2;
 export const MAX_FINISH_REFUSALS = 3;
 /** The fallback send of an unanswered owner message is cut at this length. */
 const FALLBACK_MAX = 3500;
+const SECRETS_UNKNOWN = "Tomo can't check the text against the credentials it holds: the credential broker is off (credentialBroker.enabled) or hasn't loaded them yet";
+/** A cloud task's message named a file or a sticker. */
+const NO_CLOUD_FILES = "files and stickers can't be sent from the cloud sandbox. Put what matters in the text and send it again with no \"MEDIA:\" or \"STICKER:\" in it.";
 /** A turn whose result could not be written: how soon the task gets its next turn. */
 export const SETTLE_RETRY_MS = 60_000;
 /** Turns held while the session registry cannot be read: how soon it is looked at again. */
@@ -459,12 +463,10 @@ export class SubsessionService {
         return { ok: false, error: "Cloud tasks are off: they need managedAgents.enabled in the config and an Anthropic API key in the keychain." };
       }
       // The brief leaves this machine and stays on Anthropic's servers until the task ends.
-      if (this.deps.managedSecretsKnown?.() === false) {
-        return { ok: false, error: "Tomo can't check the brief against the credentials it holds: the credential broker is off (credentialBroker.enabled) or hasn't loaded them yet. Turn it on, or try again in a minute." };
-      }
-      const secret = findSecret([input.title, input.brief, ...(input.quote ?? [])]);
-      if (secret) {
-        return { ok: false, error: `The brief holds ${secret}. A cloud task's brief leaves this machine and is kept on Anthropic's servers, and the task can't use your credentials anyway: take it out and spawn again.` };
+      const problem = this.cloudTextProblem([input.title, input.brief, ...(input.quote ?? [])]);
+      if (problem?.reason === "unchecked") return { ok: false, error: `${SECRETS_UNKNOWN}. Turn it on, or try again in a minute.` };
+      if (problem) {
+        return { ok: false, error: `The brief holds ${problem.what}. A cloud task's brief leaves this machine and is kept on Anthropic's servers, and the task can't use your credentials anyway: take it out and spawn again.` };
       }
       const cap = input.budgetCents ?? limits.budgetCents;
       if (!Number.isFinite(cap) || cap < 1 || cap > limits.budgetCents) {
@@ -624,9 +626,25 @@ export class SubsessionService {
     try { return !!this.store.read().untrusted || this.store.list().some((t) => t.restored); } catch { return false; }
   }
 
+  /** Why these words may not go to a cloud task: they hold a secret (`what`), or the stored credentials to check them for are not known. */
+  private cloudTextProblem(texts: readonly string[]): { reason: "secret"; what: string } | { reason: "unchecked" } | undefined {
+    if (this.deps.managedSecretsKnown?.() === false) return { reason: "unchecked" };
+    const what = findSecret(texts);
+    return what ? { reason: "secret", what } : undefined;
+  }
+
   /** The owning session passes something on. */
-  relay(id: string, text: string, ownerMessages: readonly OwnerTurnMessage[] = [], opts: { interrupt?: boolean } = {}): TransitionOutcome & { held?: "answer" | "paused"; released?: MainRelease; interrupted?: boolean } {
+  relay(id: string, text: string, ownerMessages: readonly OwnerTurnMessage[] = [], opts: { interrupt?: boolean } = {}): TransitionOutcome & { held?: "answer" | "paused"; released?: MainRelease; interrupted?: boolean; kept?: "secret" | "unchecked" } {
     if (!this.available()) return { ok: false, from: null };
+    const target = this.store.get(id);
+    if (target?.backend === "managed") {
+      const problem = this.cloudTextProblem([text, ...ownerMessages.map((m) => m.text)]);
+      if (problem) {
+        return { ok: false, from: target.status, record: target, kept: problem.reason, refused: problem.reason === "secret"
+          ? `it holds ${problem.what}, and what a cloud task is told leaves this machine. Take it out and send it again`
+          : `${SECRETS_UNKNOWN}. Turn it on, or try again in a minute` };
+      }
+    }
     // The turn to interrupt is the one running before this input lands: the
     // delivery can start a new turn (carrying it), which must not be stopped.
     const running = opts.interrupt ? this.inflight.get(id) : undefined;
@@ -762,6 +780,9 @@ export class SubsessionService {
     if (!record || record.parentKey !== scope) return { ok: false, reason: "unknown" };
     if (TERMINAL_STATUSES.has(record.status)) return { ok: false, reason: "ended" };
     if (opts.messageId && record.ownerMessageIds.includes(opts.messageId)) return { ok: true, record, duplicate: true };
+    // What a cloud task is told leaves this machine, as its brief did.
+    const problem = record.backend === "managed" ? this.cloudTextProblem([text]) : undefined;
+    if (problem) return { ok: false, reason: problem.reason };
     let outcome: TransitionOutcome;
     try {
       outcome = this.deliverInput(id, "owner_message", formatOwnerMessageEvent(text, opts.files),
@@ -877,6 +898,7 @@ export class SubsessionService {
     // input is its next turn.
     const guard = (r: SubsessionRecord) => (r.pendingInput.some((i) => i.seq > (this.inflight.get(r.id)?.through ?? 0))
       ? "input is pending that this turn does not carry" : undefined);
+    if (record.backend === "managed" && hasAttachmentTag(question)) return { ok: false, error: NO_CLOUD_FILES };
     if (this.deps.config().ownerMessages !== "direct") return this.askViaMain(record, question.trim(), guard);
     const sent = await this.speak(key, "ask", question);
     if (!sent.ok) return sent;
@@ -935,8 +957,14 @@ export class SubsessionService {
     const record = this.store.byKey(key);
     if (!record) return { ok: false, error: "No task record for this session." };
     if (TERMINAL_STATUSES.has(record.status)) return { ok: false, error: `This task is ${record.status}; nothing more is sent.` };
-    const body = text.trim();
+    let body = text.trim();
     if (!body) return { ok: false, error: "text is empty" };
+    // A cloud task's files are in its sandbox: a tag would name a file on this
+    // machine. Its tools say so; a turn's plain text has nobody to tell.
+    if (record.backend === "managed" && hasAttachmentTag(body)) {
+      if (kind !== "fallback") return { ok: false, error: NO_CLOUD_FILES };
+      body = defuseAttachmentTags(body);
+    }
     if (this.deps.config().ownerMessages !== "direct") {
       // An answer to the owner's message from the web task panel stays there.
       // Not one with a file: the panel shows text only, so the main session sends it.
@@ -1137,11 +1165,14 @@ export class SubsessionService {
     if (commit && !together) {
       let committed = false;
       try {
-        committed = commit(name, at);
+        // The wait names the note that holds the question: the earlier
+        // attempt's when that one is still unread.
+        committed = commit(matched ?? name, at);
       } finally {
         // A wait that was refused or threw: the question does not stand
-        // (a note an earlier, identical ask still holds is left alone).
-        if (!committed && !already) this.withdrawMessageNote(record.parentKey, exact);
+        // (a note an earlier, identical ask still waits on is left alone).
+        const held = matched ?? name;
+        if (!committed && (!already || current.askViaMain?.note !== held)) this.withdrawMessageNote(record.parentKey, (n) => messageNoteNameOf(n) === held);
       }
       if (!committed) return { ok: true, via: "main", withdrawn: true };
     }
@@ -1423,9 +1454,12 @@ export class SubsessionService {
    * gets a driver turn next.
    */
   finish(key: string, report: string, ownerAction?: string): FinishOutcome {
-    const action = ownerAction === undefined ? "" : oneLine(ownerAction, OWNER_ACTION_MAX);
     const record = this.store.byKey(key);
     if (!record) return { ok: false, from: null };
+    // No attachment tags from a cloud task (see speak()).
+    const plain = (text: string) => (record.backend === "managed" ? defuseAttachmentTags(text) : text);
+    report = plain(report);
+    const action = ownerAction === undefined ? "" : oneLine(plain(ownerAction), OWNER_ACTION_MAX);
     const id = record.id;
     const turn = this.inflight.get(id)?.serial;
     const through = this.inflight.get(id)?.through ?? 0;

@@ -2763,7 +2763,8 @@ export class SubsessionService {
     const fromOwner = said.length > 0;
     // They raise the spend cap only if said after the task stopped there and
     // told the owner (a relay, or a message replayed after a restart, can carry words written before that).
-    const toldAt = remote.budgetToldAt;
+    // To the second: Telegram's times have no more.
+    const toldAt = remote.budgetToldAt === undefined ? undefined : Math.floor(remote.budgetToldAt / 1000) * 1000;
     const approving = toldAt === undefined ? [] : said.filter((i) => (i.saidAt ?? toldAt) >= toldAt);
     return {
       kind, prompt: parts.join("\n\n"), throughSeq: t.throughSeq, afterCompact: t.afterCompact,

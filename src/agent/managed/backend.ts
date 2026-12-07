@@ -704,7 +704,7 @@ export class ManagedBackend implements TaskBackend {
     // and the next cap needs a stop of its own.
     this.deps.updateRemote(record.id, (r) => { r.raisedFor = Math.max(r.raisedFor ?? 0, approvalSeq); delete r.budgetToldAt; });
     await api.updateSession(sessionId, { budget: { type: "limit", max_list_cost: { amount: String(cap), currency: "USD" } } });
-    this.deps.updateRemote(record.id, (r) => { r.budgetCents = cap; r.spentCents = spent; delete r.budgetPaused; });
+    this.deps.updateRemote(record.id, (r) => { r.budgetCents = cap; r.spentCents = spent; delete r.budgetPaused; delete r.budgetToldAt; });
     log.info({ id: record.id, spentCents: spent, budgetCents: cap }, "Managed task: budget raised on the owner's word");
   }
 

@@ -107,8 +107,11 @@ describe("CronScheduler", () => {
       expect(h.notifyOwner).toHaveBeenCalledTimes(1);
     });
 
-    it("an interval out of bounds counts too", async () => {
-      const h = setup({ schedule: { kind: "every", everyMs: 0 }, lastRunId: "r1", lastCompletedRunId: null, lastStartedAt: Date.now() - 5_000 });
+    it.each([
+      ["an interval out of bounds", { kind: "every", everyMs: 0 }],
+      ["a cron expression with no run left", { kind: "cron", expr: "0 0 30 2 *", tz: "UTC" }],
+    ])("%s counts too", async (_name, schedule) => {
+      const h = setup({ schedule, lastRunId: "r1", lastCompletedRunId: null, lastStartedAt: Date.now() - 5_000 });
       await tick(new CronScheduler(h.agent, h.store));
       expect(h.ran).toEqual(["dm:alice"]);
       expect(h.broken()).toMatchObject({ enabled: false, nextRunAt: null, lastStatus: "interrupted" });

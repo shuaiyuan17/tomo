@@ -489,7 +489,7 @@ export class CronStore {
         // `now + interval` (a 09:00 daily job skipped at 16:00 stays a 09:00 job).
         const next = job.schedule.kind === "every" && everyIntervalReason(job.schedule.everyMs) === null
           ? job.nextRunAt + (Math.floor(lateByMs / job.schedule.everyMs) + 1) * job.schedule.everyMs
-          : nextRunOrTurnOff(job, now);
+          : nextRunOrTurnOff(job, now, true);
         // No future slot: leave it due rather than store the dead shape
         // `enabled: true, nextRunAt: null` that nothing ever fires.
         if (next === null) {
@@ -942,13 +942,16 @@ function isJobRecord(entry: unknown): entry is CronJob {
  * The job's next slot. A schedule that can't be evaluated (a hand-edited or
  * very old row, an expression a newer parser refuses) turns that one job off
  * and leaves a notice for the owner, instead of failing the write for every job.
+ * So does one with no run left, unless its last is still due (`lastRunDue`).
  */
-function nextRunOrTurnOff(job: CronJob, now: number): number | null {
+function nextRunOrTurnOff(job: CronJob, now: number, lastRunDue = false): number | null {
   try {
     // computeNextRun answers null, not an error, for an interval out of bounds.
     const reason = job.schedule.kind === "every" ? everyIntervalReason(job.schedule.everyMs) : null;
     if (reason !== null) throw new Error(reason);
-    return computeNextRun(job.schedule, now);
+    const next = computeNextRun(job.schedule, now);
+    if (next === null && !lastRunDue) throw new Error("it has no run left");
+    return next;
   } catch (err) {
     job.enabled = false;
     job.scheduleErrorNotice = err instanceof Error ? err.message : String(err);

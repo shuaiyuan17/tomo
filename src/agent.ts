@@ -1062,7 +1062,7 @@ export class Agent {
       if (notice.kind !== "imsgMessageSkipped") return false;
       const owner = this.router.ownerSessionKey();
       // No owner set up: there is nobody to tell, so nothing to wait for.
-      return owner === undefined || this.queuePendingNote(owner, formatTomoEvent("skipped-message", `The owner could not be reached with this; pass it on: ${text}`));
+      return owner === undefined || this.queuePendingNote(owner, markOwnerAudience(formatTomoEvent("skipped-message", `The owner could not be reached with this; pass it on: ${text}`)));
     });
     channel.onCommand((cmd, chatId, senderName, args, senderId) =>
       this.commands.handle(channel, cmd, chatId, senderName, args, senderId));

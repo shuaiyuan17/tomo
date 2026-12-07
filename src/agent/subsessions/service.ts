@@ -786,7 +786,7 @@ export class SubsessionService {
     let outcome: TransitionOutcome;
     try {
       outcome = this.deliverInput(id, "owner_message", formatOwnerMessageEvent(text, opts.files),
-        { from: "owner", words: ownerWords(text, opts.files), ...(opts.source ? { source: opts.source } : {}), ...(opts.saidAt !== undefined ? { saidAt: opts.saidAt } : {}) }, (r) => {
+        { from: "owner", words: ownerWords(text, opts.files), ...(opts.source ? { source: opts.source } : {}), saidAt: opts.saidAt ?? this.now() }, (r) => {
         if (opts.messageId) r.ownerMessageIds.push(opts.messageId);
         pushConversation(r, { at: this.now(), from: "owner", kind: "message", text: truncate(text.trim(), CONVERSATION_TEXT_MAX),
           ...(opts.files && opts.files.length > 0 ? { files: opts.files.length } : {}) });
@@ -2615,8 +2615,8 @@ export class SubsessionService {
     const reason = `its cloud spend reached its cap ($${usd(budget.spentCents)} of $${usd(budget.capCents)})`;
     const notice = ownerT("subsessions")("budgetCap", { id, title: record.title, spent: usd(budget.spentCents), cap: usd(budget.capCents), step: usd(step) });
     const told = () => this.safely(() => this.store.update(id, (r) => {
-      // Only for the cap it named, not one raised since (a notice that took long to send).
-      if (r.remote?.budgetPaused && r.remote.budgetCents === budget.capCents) r.remote.budgetToldAt = this.now();
+      // Only for this stop: no raise was made, or tried, since (a notice that took long to send).
+      if (r.remote && r.remote.raisedFor === record.remote?.raisedFor) r.remote.budgetToldAt = this.now();
     }), "record a spend cap notice");
     if (record.status === "finished" || (record.status === "waiting" && record.waitingOn === "owner")) {
       // Finished (it was answering a message): it stays finished. Waiting for

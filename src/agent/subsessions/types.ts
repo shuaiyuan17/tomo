@@ -102,7 +102,7 @@ export interface SubsessionInput {
   words?: string;
   /** "panel": the owner wrote it in the web task panel (an answer to it stays there). */
   source?: "panel";
-  /** When the owner wrote it (Unix ms; a relay: the newest message in it), which can be well before it reached the task. Unset: as it arrived. */
+  /** When the owner wrote it (Unix ms; a relay: the newest message in it), which can be well before it reached the task. Unset: not the owner's, or stored before this was kept. */
   saidAt?: number;
 }
 

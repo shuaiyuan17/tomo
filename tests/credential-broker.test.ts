@@ -190,7 +190,13 @@ describe("CredentialBroker", () => {
     });
 
     it("a store that gave no answer may hold the value: a restart loads it for masking", async () => {
-      backend.put = async (name, value) => { backend.items.set(name, value); throw new CredentialStoreError(true); };
+      const names = () => (JSON.parse(readFileSync(statePath(), "utf8")) as { names: string[] }).names;
+      backend.put = async (name, value) => {
+        // On disk before the write, in case Tomo dies during it.
+        expect(names()).toEqual(["x"]);
+        backend.items.set(name, value);
+        throw new CredentialStoreError(true);
+      };
       const broker = make();
       await broker.request("x", "p", SESSION, IM);
       await broker.handleInbound(im.ch, reply());
@@ -207,7 +213,8 @@ describe("CredentialBroker", () => {
       expect(await broker.handleInbound(im.ch, reply())).toBe(true);
       expect(notes[0].body).toContain("could not be stored");
       expect(leakSurface()).not.toContain(FAKE);
-      // It may have been stored all the same: masked either way.
+      expect((JSON.parse(readFileSync(statePath(), "utf8")) as { names: string[] }).names).toEqual([]);
+      // Masked either way.
       expect(scrubKnownSecrets(FAKE)).not.toContain(FAKE);
     });
 

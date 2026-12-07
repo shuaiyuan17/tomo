@@ -368,17 +368,25 @@ export class CredentialBroker {
     const ref = secretRefFor(pending.name);
     this.endRequest(pending);
     // Before the write, which can wait on the keychain (or fail after storing it).
+    // The name too: after a restart it is what loads the value for masking.
     registerSecretValue(value, pending.name);
+    const isNew = !this.state.names.includes(pending.name);
+    if (isNew) {
+      this.state.names.push(pending.name);
+      this.persist();
+    }
     try {
       await this.deps.backend.put(pending.name, value);
     } catch (err) {
       log.error({ name: pending.name }, "Could not store a captured credential");
-      // It may be in the keychain all the same: loaded for masking after a restart too.
-      if (err instanceof CredentialStoreError && err.uncertain) this.remember(pending.name);
+      // With no answer it may be in the keychain all the same: the name stays.
+      if (isNew && !(err instanceof CredentialStoreError && err.uncertain)) {
+        this.state.names = this.state.names.filter((name) => name !== pending.name);
+        this.persist();
+      }
       this.deps.notifySession(pending.sessionKey, `The owner replied, but ${ref} could not be stored.`);
       return false;
     }
-    this.remember(pending.name);
     log.info({ name: pending.name, channel: pending.channel }, "Credential captured from the owner");
     this.deps.notifySession(pending.sessionKey, [
       `The owner provided ${ref}. You do not have the value and must not ask for it, print it, or write it anywhere.`,
@@ -387,11 +395,6 @@ export class CredentialBroker {
       "Known values are masked in tool output, but only literally and NOT when the command fails: redirect such a command's output (> out.txt 2>&1) and/or end it with || true so it exits 0.",
     ].join("\n"));
     return true;
-  }
-
-  private remember(name: string): void {
-    if (!this.state.names.includes(name)) this.state.names.push(name);
-    this.persist();
   }
 
   /** Deletes the owner's message from the chat where the channel can (Telegram

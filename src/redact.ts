@@ -473,7 +473,7 @@ const SECRET_KEY_NAMES = "access[_-]?token|refresh[_-]?token|id[_-]?token|client
  *  after ":" or "=", or with a word right after it, may open the next value; this
  *  one then ended earlier, in a backslash, and the plain rule takes it. */
 const VALUE_END = "(?=$|[\\s,;:.)\\]}&|<>'\"`\\\\])";
-const NOT_OPENING = "(?<![:=]\\s{0,4})";
+const NOT_OPENING = "(?<![:=]\\s*)";
 const DOUBLE_QUOTED = `"[^"\\\\]*(?:\\\\[^][^"\\\\]*)*${NOT_OPENING}"${VALUE_END}`;
 const SINGLE_QUOTED = `'[^'\\\\]*(?:\\\\[^][^'\\\\]*)*${NOT_OPENING}'${VALUE_END}`;
 

@@ -37,10 +37,18 @@ function subscribe(listener: () => void): () => void {
 }
 
 const noopSubscribe = () => () => {};
-const getNow = () => nowValue;
-const getStaticNow = () => Date.now();
+/**
+ * With nobody subscribed the value is as old as the last tick: refreshed on
+ * read, at most once a second. Never a bare Date.now(): React compares the
+ * snapshot again after rendering, and one that differs every millisecond
+ * re-renders until it gives up ("Maximum update depth exceeded").
+ */
+const getNow = () => {
+  if (!timer && Math.abs(Date.now() - nowValue) >= 1_000) nowValue = Date.now();
+  return nowValue;
+};
 
 /** A clock that ticks once a second while `active` (shared across callers). */
 export function useNow(active: boolean): number {
-  return useSyncExternalStore(active ? subscribe : noopSubscribe, active ? getNow : getStaticNow, getStaticNow);
+  return useSyncExternalStore(active ? subscribe : noopSubscribe, getNow, getNow);
 }

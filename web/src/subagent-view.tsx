@@ -193,7 +193,8 @@ function Transcript({ base, running }: { base: string; running: boolean }) {
     }
     finally { if (!controller.signal.aborted) setLoadingOlder(false); }
   };
-  const jump = () => { olderAbort.current?.abort(); pinned.current = true; apply({ type: "jump" }); };
+  // The aborted read does not clear "loading" itself (a newer one may be running).
+  const jump = () => { olderAbort.current?.abort(); setLoadingOlder(false); pinned.current = true; apply({ type: "jump" }); };
 
   const agent = useAgentName();
   const { t } = useTranslation(["tasks", "common"]);

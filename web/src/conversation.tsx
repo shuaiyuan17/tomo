@@ -18,6 +18,7 @@ import { ToolsUnreadableNote, TurnBlock } from "./tool-calls.js";
 import { dragHasFiles, imageFiles } from "./uploads.js";
 import type { useHistory } from "./use-history.js";
 import { useSessionTools } from "./use-session-tools.js";
+import { useToday } from "./subsessions.js";
 import { useWebSelector, type WebStore } from "./use-web.js";
 import { i18n, Trans, useTranslation } from "./i18n/index.js";
 
@@ -218,10 +219,11 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
     if (!resumed.has(row.id)) resumed.set(row.id, resumeDelay(shownAt, performance.now()));
     return resumed.get(row.id) ?? undefined;
   };
+  const today = useToday();
   const dividers = useMemo(
     () => dayDividers(rows.map((row) => row.kind === "message" ? { at: row.message.timestamp } : { at: row.kind === "pending" ? row.request.timestamp : undefined, late: true })),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- day labels ("Today", "Yesterday", weekday) depend on active language
-    [rows, activeI18n.language],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- day labels ("Today", "Yesterday", weekday) depend on the active language and on what day it is
+    [rows, activeI18n.language, today],
   );
   const scrollerKeys = useMemo(
     () => [...history.messages.map(messageKey), ...pendingUsers.map(pendingKey), ...blocks.map(blockKey)],

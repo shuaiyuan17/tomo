@@ -32,6 +32,7 @@
     "tests/web-motion.test.ts",
     "tests/web-cron-confirm.test.tsx", "tests/web-overlay-focus.test.tsx",
     "tests/web-pending-view.test.ts",
+    "tests/web-perf-hygiene.test.ts",
     "tests/web-rail-width.test.ts",
     "tests/web-resume.test.ts",
     "tests/web-session-order.test.ts",
@@ -52,6 +53,7 @@
     "tests/web-subsessions-ui.test.ts",
     "tests/web-tasks-view.test.ts",
     "tests/web-trace.test.tsx",
-    "tests/web-use-history.test.tsx"
+    "tests/web-use-history.test.tsx",
+    "tests/web-use-now.test.tsx"
   ]
 }

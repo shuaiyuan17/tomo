@@ -13,11 +13,11 @@ import { i18n } from "../../i18n/index.js"
 
 /*
  * shadcn's Message Scroller (new-york-v4), adapted to Tomo:
- * - No `contain: content` on the viewport, while items use
- *   `content-visibility: auto` (skipping layout/paint for off-screen rows).
- *   Fixed overlays (`Lightbox`, `TextPreview`) portal to `document.body`, and
- *   flashing items temporarily opt out via `&:has(.flash-message)` so the 8px
- *   highlight outline is never clipped.
+ * - No `contain: content` on the viewport and no `content-visibility: auto`
+ *   on items. Both imply paint and layout containment, which makes the
+ *   element the containing block for `position: fixed` descendants and clips
+ *   what overflows it: a message's full-size image overlay would be trapped
+ *   inside its row, and a flashed message's glow cut off.
  * - shadcn's own utilities (`scroll-fade-b`, `scrollbar-thin`, ...) are not
  *   defined here; the scrollbar is styled with plain properties instead.
  * The behaviour lives in @shadcn/react, which sets styles through the DOM
@@ -84,7 +84,7 @@ function MessageScrollerItem({
     <MessageScrollerPrimitive.Item
       data-slot="message-scroller-item"
       scrollAnchor={scrollAnchor}
-      className={cn("min-w-0 shrink-0 [content-visibility:auto] [contain-intrinsic-size:auto_120px] [&:has(.flash-message)]:[content-visibility:visible]", className)}
+      className={cn("min-w-0 shrink-0", className)}
       {...props}
     />
   )

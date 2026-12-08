@@ -27,20 +27,29 @@ import { useTheme } from "./theme.js";
 // Secondary views and overlays stay off the chat's first paint: their own chunks, fetched when opened.
 const Study = lazy(() => import("./study.js").then((m) => ({ default: m.Study })));
 const ScreenWindow = lazy(() => import("./screen.js").then((m) => ({ default: m.ScreenWindow })));
-const HomePage = lazy(() => import("./home/home-page.js").then((m) => ({ default: m.HomePage })));
+const loadHome = () => import("./home/home-page.js");
+const loadTasks = () => Promise.all([import("./tasks-panel.js"), import("./scheduled-section.js")]);
+const loadCommand = () => import("./command-palette.js");
+/**
+ * Fetched anyway a moment after the page is up: then the first Tasks or ⌘K
+ * opens at once, and a tab left open across an upgrade (whose old chunks are
+ * gone) still has them. A failure here is silent; opening the view tries again.
+ */
+const PRELOAD_AFTER_MS = 1_500;
+const preload = () => { for (const load of [loadTasks, loadCommand, loadHome]) load().catch(() => {}); };
+
+const HomePage = lazy(() => loadHome().then((m) => ({ default: m.HomePage })));
 const TasksRailContent = lazy(async () => {
-  const [{ TasksPanel }, { ScheduledSection }] = await Promise.all([
-    import("./tasks-panel.js"),
-    import("./scheduled-section.js"),
-  ]);
+  const [{ TasksPanel }, { ScheduledSection }] = await loadTasks();
   return {
-    default: function TasksRailContent({ cronRevision, onScheduledNavigate, ...props }: Omit<Parameters<typeof TasksPanel>[0], "footer"> & { cronRevision: number; onScheduledNavigate: () => void }) {
+    default: function TasksRailContent({ cronRevision, onScheduledNavigate, onReady, ...props }: Omit<Parameters<typeof TasksPanel>[0], "footer"> & { cronRevision: number; onScheduledNavigate: () => void; onReady: () => void }) {
+      useEffect(() => { onReady(); }, [onReady]);
       const footer = useMemo(() => <ScheduledSection revision={cronRevision} onNavigate={onScheduledNavigate} />, [cronRevision, onScheduledNavigate]);
       return <TasksPanel {...props} footer={footer} />;
     },
   };
 });
-const CommandPalette = lazy(() => import("./command-palette.js").then((m) => ({ default: m.CommandPalette })));
+const CommandPalette = lazy(() => loadCommand().then((m) => ({ default: m.CommandPalette })));
 
 const scrim = "fixed inset-0 top-(--app-header) z-20 bg-black/20 dark:bg-black/45";
 const selectRunningTasks = (state: WebState) => runningCount(state.tasks);
@@ -69,18 +78,19 @@ function ConnectedStudy({ store, page, onPage, session, reload, inert, focus, bo
   </ChunkBoundary>;
 }
 
-function ConnectedTasksRail({ store, sessions, onClose, control, subsessions, openedSub, openSubRequest, onOpenSub, onScheduledNavigate }: {
+function ConnectedTasksRail({ store, sessions, onClose, control, subsessions, openedSub, openSubRequest, onOpenSub, onScheduledNavigate, onReady }: {
   store: WebStore; sessions: WebSession[]; onClose: () => void;
   control: { ownerId: string | undefined; act: (task: { sessionId: string; taskId: string }, action: "stop" | "background") => Promise<boolean> };
   subsessions: { tasks: ReturnType<typeof useSubsessions>["tasks"]; revision: number; send?: (id: string, requestId: string, text: string) => Promise<ReturnType<typeof useSubsessions>["tasks"][number]>; done?: (id: string, report: number) => Promise<ReturnType<typeof useSubsessions>["tasks"][number]> };
   openedSub?: string; openSubRequest: number; onOpenSub: (id: string | undefined) => void; onScheduledNavigate: () => void;
+  /** The rail's content is on screen (its chunk may arrive after the rail opened). */ onReady: () => void;
 }) {
   const { t } = useTranslation();
   const tasks = useWebSelector(store, (s) => s.tasks);
   const cronRevision = useWebSelector(store, (s) => s.cronRevision);
   return <ChunkBoundary what={t("header.tasks")} className="flex min-h-0 flex-1 flex-col">
     <TasksRailContent tasks={tasks} sessions={sessions} onClose={onClose} control={control} subsessions={subsessions}
-      openedSub={openedSub} openSubRequest={openSubRequest} onOpenSub={onOpenSub} cronRevision={cronRevision} onScheduledNavigate={onScheduledNavigate} />
+      openedSub={openedSub} openSubRequest={openSubRequest} onOpenSub={onOpenSub} cronRevision={cronRevision} onScheduledNavigate={onScheduledNavigate} onReady={onReady} />
   </ChunkBoundary>;
 }
 
@@ -145,6 +155,12 @@ export function App() {
   const tasksModal = tasksOpen && overlay && railMotion.mounted;
   const closeTasks = useCallback(() => { setTasksOpen(false); tasksButton.current?.focus(); }, [setTasksOpen]);
   useModalLayer(tasksModal, rail, "[data-tasks-close]", closeTasks);
+  // The modal layer moves focus in as it opens; when the rail's chunk came later, there was no button yet.
+  const tasksModalNow = useRef(tasksModal); tasksModalNow.current = tasksModal;
+  const onRailReady = useCallback(() => {
+    if (tasksModalNow.current && !rail.current?.contains(document.activeElement)) rail.current?.querySelector<HTMLElement>("[data-tasks-close]")?.focus();
+  }, []);
+  useEffect(() => { const timer = setTimeout(preload, PRELOAD_AFTER_MS); return () => clearTimeout(timer); }, []);
   const subsessionList = useSubsessions(subsessionRevision);
   // Activity cards read a task's live state by id from this store (activity-env.tsx), not through props.
   useEffect(() => { publishSubsessions(subsessionList.tasks, subsessionList.available); }, [subsessionList]);
@@ -288,7 +304,7 @@ export function App() {
         className="group/rail relative flex min-h-0 w-[300px] shrink-0 flex-col overflow-hidden border-l px-3.5 pt-3 pb-4 max-overlay:fixed max-overlay:top-(--app-header) max-overlay:right-0 max-overlay:bottom-0 max-overlay:z-30 max-overlay:w-[min(340px,88vw)] max-overlay:bg-background max-overlay:px-3 max-overlay:pt-3 max-overlay:shadow-2xl max-overlay:transition-transform max-overlay:duration-[220ms] max-overlay:data-[state=closed]:translate-x-full max-phone:pb-[max(1rem,env(safe-area-inset-bottom))]">
         <div className="flex min-h-0 min-w-[246px] flex-1 flex-col transition-[opacity,translate] duration-[220ms] min-overlay:group-data-[state=closed]/rail:translate-x-4 min-overlay:group-data-[state=closed]/rail:opacity-0">
           <ConnectedTasksRail store={store} sessions={sessions} onClose={closeTasks} control={taskControl} subsessions={railSubsessions}
-            openedSub={openedSub} openSubRequest={openSubRequest} onOpenSub={setOpenedSub} onScheduledNavigate={onScheduledNavigate} />
+            openedSub={openedSub} openSubRequest={openSubRequest} onOpenSub={setOpenedSub} onScheduledNavigate={onScheduledNavigate} onReady={onRailReady} />
         </div>
         {railSize.separator && <div {...railSize.separator}
           className="group/handle absolute inset-y-0 left-0 z-10 w-2 cursor-col-resize touch-none outline-none">
@@ -297,7 +313,7 @@ export function App() {
       {railSize.separator && <div ref={railSize.guide} hidden aria-hidden="true" className="pointer-events-none fixed inset-y-0 left-0 z-40 w-0.5 bg-primary/70" />}
     </div>
     {screenMotion.mounted && <ChunkBoundary what={t("chunk.screen")} className="fixed right-4 bottom-4 z-40 rounded-xl border bg-card shadow-md"><ScreenWindow bootstrap={bootstrap} refresh={store.refreshBootstrap} live={connection === "live"} compact={phone} shown={screenMotion.shown} onClose={closeScreen} /></ChunkBoundary>}
-    {commandMounted && <ChunkBoundary what={t("command.trigger")}>
+    {commandMounted && <ChunkBoundary what={t("command.trigger")} className={commandOpen ? "fixed right-4 bottom-4 z-40 rounded-xl border bg-card shadow-md" : "hidden"}>
       <CommandPalette open={commandOpen} onOpenChange={setCommandOpen} view={view} study={study} sessions={sessions} ownerId={ownerId} selectedSessionId={selectedId} theme={theme}
         onNavigate={navigate} onStudyPage={onStudyPage} onSelectSession={setSelected} onTheme={setTheme} onToggleTasks={toggleTasks} />
     </ChunkBoundary>}

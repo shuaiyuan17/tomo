@@ -39,7 +39,7 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
   openedSub?: string; onOpenSub?: (id: string | undefined) => void;
   /** Counts the page's own requests to open `openedSub`: asking again for the one already open still brings it to the front. */
   openSubRequest?: number }) {
-  const { t } = useTranslation("tasks");
+  const { t, i18n: { language } } = useTranslation("tasks");
   const [showAmbient, setShowAmbient] = useState(false);
   const listGutter = useScrollbarInPadding<HTMLDivElement>();
   /** Open "N shell commands done" rows, per session and parent. */
@@ -65,7 +65,8 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
   const openTask = opened && (tasks.find((t) => t.sessionId === opened.sessionId && t.taskId === opened.taskId)
     ?? (lastOpened.current && { ...lastOpened.current, state: lastOpened.current.state === "running" ? "ended" as const : lastOpened.current.state }));
   lastOpened.current = openTask;
-  const view = useMemo(() => buildTaskView(tasks, sessions, showAmbient), [tasks, sessions, showAmbient]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- a conversation without a title is named in the active language
+  const view = useMemo(() => buildTaskView(tasks, sessions, showAmbient), [tasks, sessions, showAmbient, language]);
   const ambient = useMemo(() => tasks.some((task) => task.ambient), [tasks]);
   const subs = useMemo(() => todaysSubsessions(subsessions?.tasks ?? [], today), [subsessions?.tasks, today]);
   const sections = useMemo(() => railSections(view.groups, !!subsessions?.tasks.length), [view.groups, subsessions?.tasks.length]);

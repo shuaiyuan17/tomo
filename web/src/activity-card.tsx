@@ -212,6 +212,7 @@ function TaskFooter({ task }: { task: WebSubsession | null | undefined }) {
 }
 
 function SpawnCard({ row, state, raw }: CardProps & { row: ToolRow & { activity: Extract<ToolActivity, { kind: "task_spawn" }> } }) {
+  useTranslation("activity");
   const activity = row.activity;
   const id = row.result?.outcome?.id;
   const task = useSubsessionById(id);

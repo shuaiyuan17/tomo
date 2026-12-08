@@ -31,7 +31,7 @@ describe.each(Object.entries(overlays))("%s", (_name, element) => {
   it("takes focus on every opening, the first too, and hands it back on closing", async () => {
     await act(async () => root.render(element));
     const trigger = host.querySelector<HTMLButtonElement>("button")!;
-    const dialog = () => document.querySelector("[role=dialog]");
+    const dialog = () => host.querySelector("[role=dialog]");
     const open = async () => { trigger.focus(); await act(async () => trigger.click()); };
     const escape = () => act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true })); });
 

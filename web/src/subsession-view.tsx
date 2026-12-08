@@ -111,7 +111,7 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
   const rows = useMemo(() => subsessionChatRows(detail, pending), [detail, pending]);
   const chatFirst = useMemo(() => leadsWithChat(rows), [rows]);
   const progress = detail && hasProgress(detail) ? detail : undefined;
-  const foldLine = useMemo(() => (progress && chatFirst ? progressSummary(progress, running) : undefined), [progress, chatFirst, running]);
+  const foldLine = progress && chatFirst ? progressSummary(progress, running) : undefined;
   // Sent ones the conversation now has are done with.
   useEffect(() => {
     if (!detail || !pending.length) return;
@@ -466,7 +466,7 @@ function MarkDone({ id, report, done, onDone }: { id: string; report: number; do
   const { t } = useTranslation("tasks");
   const [state, setState] = useState<{ marking: boolean; error?: keyof typeof DONE_ERRORS }>({ marking: false });
   const mounted = useRef(true);
-  useEffect(() => () => { mounted.current = false; }, []);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const mark = () => {
     setState({ marking: true });
     void done(id, report).then((task) => { if (!mounted.current) return; setState({ marking: false }); onDone(task, report); },

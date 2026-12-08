@@ -7,19 +7,16 @@ const EMPTY: HistoryPage = { messages: [], nextCursor: null };
 
 function sameStringList(a?: readonly string[], b?: readonly string[]): boolean {
   if (a === b) return true;
-  if (!a || !b || a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-  return true;
+  return !!a && !!b && a.length === b.length && a.every((value, i) => value === b[i]);
 }
+
+/** Every field of a message but `toolsUsed` (a list). A record, so a field added to the protocol does not compile until it is compared here. */
+const SCALARS = Object.keys({ id: 0, role: 0, content: 0, timestamp: 0, channel: 0, requestId: 0, turnId: 0, mediaRef: 0, senderName: 0, seq: 0,
+  sdkMessageUuid: 0, toolCallCount: 0 } satisfies Record<Exclude<keyof HistoryMessage, "toolsUsed">, 0>) as Exclude<keyof HistoryMessage, "toolsUsed">[];
 
 /** Field-level equality for HistoryMessage (avoids per-message JSON.stringify on every history poll). */
 function sameMessage(a: HistoryMessage, b: HistoryMessage): boolean {
-  return a.id === b.id && a.role === b.role && a.content === b.content
-    && a.timestamp === b.timestamp && a.channel === b.channel
-    && a.requestId === b.requestId && a.turnId === b.turnId
-    && a.mediaRef === b.mediaRef && a.senderName === b.senderName
-    && a.seq === b.seq && a.sdkMessageUuid === b.sdkMessageUuid
-    && a.toolCallCount === b.toolCallCount && sameStringList(a.toolsUsed, b.toolsUsed);
+  return SCALARS.every((key) => a[key] === b[key]) && sameStringList(a.toolsUsed, b.toolsUsed);
 }
 
 /** The earlier copy of a message when nothing in it changed, so rows that read it can skip re-rendering. */

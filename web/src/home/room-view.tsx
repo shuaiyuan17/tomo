@@ -87,7 +87,7 @@ export function RoomView({ scene, revision, status, now, label, handle, onFailur
   // Pure evaluation; the stage only hears about it when something it shows changed.
   // The sign values are words (an idle span, the caption): worked out again when the language changes.
   const { i18n: language } = useTranslation();
-  const state = useMemo<StageState>(() => ({ conditions: homeConditions(status, now), values: signValues(status, now), subagents: status.subagents, hasPet: !!status.pet, sky: skyOf(status, now) }),
+  const state = useMemo<StageState>(() => ({ conditions: homeConditions(status, now), values: signValues(status, now), subagents: status.subagents, fill: status.fill, hasPet: !!status.pet, sky: skyOf(status, now) }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- language.language: signValues reads the current language through i18n
     [status, now, language.language]);
   // The sun and moon move slowly: their place is rounded so a tick does not redraw the window for nothing.

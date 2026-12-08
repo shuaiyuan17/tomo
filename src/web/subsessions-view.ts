@@ -55,11 +55,21 @@ function contextOf(record: SubsessionRecord): WebSubsession["context"] {
   return { used: Math.round(record.lastContextTokens), ...(tokenCount(max) && max > 0 ? { max: Math.round(max) } : {}) };
 }
 
+/** Steps done in this stretch of work (a reopened task starts over), of those and the ones ahead. */
+function progressOf(record: SubsessionRecord): WebSubsession["progress"] {
+  const ahead = record.plan?.length ?? 0;
+  if (!ahead) return undefined;
+  const reopened = (Array.isArray(record.transitions) ? record.transitions : []).reduce((at, t) => (t?.event === "reopen" && isTimestamp(t.at) ? Math.max(at, t.at) : at), 0);
+  const done = (record.doneSteps ?? []).filter((d) => isTimestamp(d.at) && d.at >= reopened).length;
+  return { done, total: done + ahead };
+}
+
 export function subsessionView(record: SubsessionRecord, scope: string, now: number, working: boolean, live: SubsessionLive = {}): WebSubsession | undefined {
   if (record.parentKey !== scope || record.status === "archived") return undefined;
   const status = record.status as WebSubsessionStatus;
   const step = currentStep(record);
   const action = needsOwner(record);
+  const progress = OPEN.has(status) ? progressOf(record) : undefined;
   const context = WRITABLE.has(status) ? contextOf(record) : undefined;
   return {
     id: record.id,
@@ -68,6 +78,7 @@ export function subsessionView(record: SubsessionRecord, scope: string, now: num
     ...(status === "waiting" && record.waitingOn ? { waitingOn: record.waitingOn } : {}),
     ...(action ? { ownerAction: clip(action, OWNER_ACTION_MAX).text, reportSeq: reportNumber(record) } : {}),
     ...(step ? { step: clip(step, PLAN_STEP_MAX).text } : {}),
+    ...(progress ? { progress } : {}),
     // Only an open task has a turn worth showing as running.
     working: working && OPEN.has(status),
     ...(live.background && status === "waiting" && record.waitingOn === "external" ? { background: true as const } : {}),
@@ -154,11 +165,12 @@ export function subsessionSearch(records: readonly SubsessionRecord[], scope: st
  * at work right now. That is an active task, any task with a turn running,
  * and one waiting on something external whose own background work still
  * runs. Queued, waiting and ended tasks have nobody at a desk. Only the id,
- * the title and the start time go on: the brief never reaches the home.
+ * the title, the start time and how full its context is go on: the brief
+ * never reaches the home.
  */
 export function runningSubsessions(tasks: readonly WebSubsession[]): HomeSubsession[] {
   return tasks.filter((t) => t.status === "active" || t.working || t.background === true)
-    .map((t) => ({ id: t.id, title: t.title, startedAt: t.createdAt }));
+    .map((t) => ({ id: t.id, title: t.title, startedAt: t.createdAt, ...(t.context?.max ? { fill: t.context.used / t.context.max } : {}) }));
 }
 
 /** The status changes worth a line in the history: not the queued/active churn of every turn and check-back. */

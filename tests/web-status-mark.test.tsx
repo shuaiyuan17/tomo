@@ -17,6 +17,13 @@ describe("the Tasks rail's state marks", () => {
     expect(new Set(ALL.map(shape)).size).toBe(ALL.length);
   });
 
+  it("at work with a plan, the dot is a disc filled as far as the plan has got; no other state shows it", () => {
+    const withPlan = (status: MarkStatus, done: number) => renderToStaticMarkup(createElement(StatusMark, { status, progress: { done, total: 5 } }));
+    expect(withPlan("running", 3)).toContain('stroke-dasharray="60 100"');
+    expect(withPlan("active", 0)).toContain('stroke-dasharray="0 100"');
+    for (const status of ALL.filter((s) => s !== "running" && s !== "active")) expect(withPlan(status, 3)).toBe(html(status));
+  });
+
   it("a mark is decoration: hidden from screen readers, with no name of its own", () => {
     for (const status of ALL) {
       expect(html(status)).toMatch(/^<span aria-hidden="true" data-status-mark="/);

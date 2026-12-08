@@ -40,6 +40,8 @@ export interface HomeSubagent {
   type?: string;
   /** What it was sent to do, for its sign (a sub-session's title). Only for conversations the browser may read. */
   task?: string;
+  /** How full its context window is, 0–1 in steps of 0.05, when known (a sub-session's only): its visitor grows with it. */
+  fill?: number;
 }
 
 export interface HomeStatus {
@@ -57,6 +59,8 @@ export interface HomeStatus {
   /** When the next enabled scheduled job runs (ms epoch), if any. */
   nextJobAt?: number;
   compacting: boolean;
+  /** How full the owner's conversation is, 0–1 in steps of 0.05, when known: Tomo grows a little with it. */
+  fill?: number;
   trouble?: "retry" | "rate_limit" | "error";
   /** Since when nothing has been running (ms epoch); absent while working. */
   idleSince?: number;

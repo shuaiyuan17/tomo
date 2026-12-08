@@ -109,6 +109,8 @@ export interface WebSubsession {
   reportSeq?: number;
   /** What it is doing now: the plan step it marked in progress (task_plan). */
   step?: string;
+  /** How far its plan has got: steps done since it was started (or last reopened), of those and the ones ahead. Open tasks with a plan only. */
+  progress?: { done: number; total: number };
   /** A turn is running on it right now. */
   working: boolean;
   /**

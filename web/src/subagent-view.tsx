@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { ArrowLeft, ArrowDownToLine, Square } from "lucide-react";
 import type { SubagentBrief, SubagentPage, TaskAction, TaskOutput, WebTask } from "../../src/web/protocol.js";
 import { cn } from "@/lib/utils";
@@ -65,7 +65,7 @@ function TaskControls({ task, control }: { task: WebTask; control: TaskControl }
 }
 
 /** One task: a subagent's transcript, or a shell's output tail; a running owner task can be stopped or moved to the background. */
-export function SubagentView({ task, onBack, control }: { task: WebTask; onBack: () => void; control?: TaskControl }) {
+export const SubagentView = memo(function SubagentView({ task, onBack, control }: { task: WebTask; onBack: () => void; control?: TaskControl }) {
   const base = `/sessions/${task.sessionId}/tasks/${encodeURIComponent(task.taskId)}`;
   const running = task.state === "running";
   const { t } = useTranslation("tasks");
@@ -86,7 +86,7 @@ export function SubagentView({ task, onBack, control }: { task: WebTask; onBack:
     {task.summary && running && <p className="m-0 mx-2.5 mb-2 text-[12px] leading-snug text-muted-foreground [overflow-wrap:anywhere]"><span className="font-medium text-foreground/80">{t("now")}</span> {task.summary}</p>}
     {isOutputTask(task.taskType) ? <OutputTail base={base} running={running} /> : <Transcript base={base} running={running} />}
   </section>;
-}
+});
 
 function OutputTail({ base, running }: { base: string; running: boolean }) {
   const [value, setValue] = useState<TaskOutput>();
@@ -96,7 +96,13 @@ function OutputTail({ base, running }: { base: string; running: boolean }) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const controller = new AbortController();
     const load = async () => {
-      try { const next = await api<TaskOutput>(`${base}/output`, { signal: controller.signal }); if (!stopped) { setValue(next); setStatus("ready"); } }
+      try {
+        const next = await api<TaskOutput>(`${base}/output`, { signal: controller.signal });
+        if (!stopped) {
+          setValue((old) => (old && old.size === next.size && old.output === next.output ? old : next));
+          setStatus("ready");
+        }
+      }
       catch (error) {
         if (stopped) return;
         if (error instanceof ApiError && error.code === "task_not_found") { setStatus("gone"); return; }
@@ -164,31 +170,39 @@ function Transcript({ base, running }: { base: string; running: boolean }) {
     else if (pinned.current && state.mode === "follow") element.scrollTop = element.scrollHeight;
   }, [state]);
 
+  const olderAbort = useRef<AbortController | undefined>(undefined);
+  useEffect(() => () => { olderAbort.current?.abort(); }, []);
   const older = async () => {
     if (loadingOlder || !state.hasEarlier || state.status === "gone") return;
     // Leaving follow mode stops polling at once (new generation).
     if (stateRef.current.mode === "follow") apply({ type: "browse" });
     const { gen: browseGen, start } = stateRef.current;
+    olderAbort.current?.abort();
+    const controller = olderAbort.current = new AbortController();
     setLoadingOlder(true);
     try {
-      const page = await fetchPage(`?before=${start}`);
+      const page = await fetchPage(`?before=${start}`, controller.signal);
+      if (controller.signal.aborted) return;
       const element = scroll.current;
       if (element) restore.current = element.scrollHeight - element.scrollTop;
       apply({ type: "older", gen: browseGen, page });
     } catch (error) {
+      if (controller.signal.aborted) return;
       const kind = classify(error);
       apply({ type: "failed", gen: browseGen, kind: kind === "reset" ? "error" : kind });
     }
-    finally { setLoadingOlder(false); }
+    finally { if (!controller.signal.aborted) setLoadingOlder(false); }
   };
-  const jump = () => { pinned.current = true; apply({ type: "jump" }); };
+  const jump = () => { olderAbort.current?.abort(); pinned.current = true; apply({ type: "jump" }); };
 
   const agent = useAgentName();
   const { t } = useTranslation(["tasks", "common"]);
-  const rows = viewRows(state.items);
-  const blocks = groupRows(rows);
-  // The turn still running: everything after the last message sent to the subagent.
-  const lastTurn = blocks.map((block) => block.kind).lastIndexOf("message");
+  const { rows, blocks, lastTurn } = useMemo(() => {
+    const r = viewRows(state.items);
+    const b = groupRows(r);
+    return { rows: r, blocks: b, lastTurn: b.map((block) => block.kind).lastIndexOf("message") };
+  }, [state.items]);
+  const onChoice = useCallback((key: string, value: boolean) => setOpenGroups((old) => ({ ...old, [key]: value })), []);
   const gone = state.status === "gone";
   return <div ref={scrollRef} tabIndex={0} aria-label={t("transcript.label")} onScroll={() => { const e = scroll.current!; pinned.current = e.scrollHeight - e.scrollTop - e.clientHeight < 40; }}
     className={cn("min-h-0 flex-1 space-y-1 overflow-y-auto pr-2.5 pl-1", RAIL_SCROLL)}>
@@ -206,7 +220,7 @@ function Transcript({ base, running }: { base: string; running: boolean }) {
       // A group is running only while it is the last block; a todo list for as long as its turn is the last one.
       const live = running && (block.kind === "todos" ? index > lastTurn : block.kind === "group" ? last : true);
       return <TurnBlock key={block.kind === "tool" || block.kind === "thinking" ? block.row.id : block.key} block={block} running={live}
-        choices={openGroups} onChoice={(key, value) => setOpenGroups((old) => ({ ...old, [key]: value }))} />;
+        choices={openGroups} onChoice={onChoice} />;
     })}
     {!gone && state.mode === "browse" && <Button variant="secondary" size="sm" onClick={jump}
       className="sticky bottom-1 mx-auto mt-2 flex h-7 rounded-full text-[11px] shadow-sm">{t("transcript.jump")}</Button>}

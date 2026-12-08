@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { COMPOSER_FIELD, COMPOSER_FORM, COMPOSER_SEND } from "./composer-frame.js";
 import { ArrowLeft, ArrowUp, Check, ChevronDown, Circle, CircleDot, Paperclip } from "lucide-react";
 import type { WebSubsession, WebSubsessionCompaction, WebSubsessionDetail, WebSubsessionDoneStep, WebSubsessionPlanStep, WebSubsessionUpdate } from "../../src/web/protocol.js";
@@ -11,6 +11,8 @@ import { api, ApiError } from "./api.js";
 import { Text } from "./markdown.js";
 import { formatWhen } from "./study-data.js";
 import { ModelBadge } from "./model-badge.js";
+import { IdPill } from "./id-pill.js";
+export { IdPill };
 import { useAgentName } from "./agent-name.js";
 import { RAIL_SCROLL, useScrollbarInPadding } from "./rail-scroll.js";
 import { differentDay, messageDateTime, messageTime } from "./message-meta.js";
@@ -106,15 +108,16 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
       setPending((old) => old.map((m) => m.requestId === message.requestId ? { ...m, state: "failed", error: errorKey(error) } : m));
     });
   };
-  const rows = subsessionChatRows(detail, pending);
-  const chatFirst = leadsWithChat(rows);
+  const rows = useMemo(() => subsessionChatRows(detail, pending), [detail, pending]);
+  const chatFirst = useMemo(() => leadsWithChat(rows), [rows]);
   const progress = detail && hasProgress(detail) ? detail : undefined;
-  const foldLine = progress && chatFirst ? progressSummary(progress, running) : undefined;
+  const foldLine = useMemo(() => (progress && chatFirst ? progressSummary(progress, running) : undefined), [progress, chatFirst, running]);
   // Sent ones the conversation now has are done with.
   useEffect(() => {
-    if (detail) updatePending(id, (old) => old.some((m) => m.state === "sent" && m.revision !== undefined && detail.revision >= m.revision)
+    if (!detail || !pending.length) return;
+    updatePending(id, (old) => old.some((m) => m.state === "sent" && m.revision !== undefined && detail.revision >= m.revision)
       ? old.filter((m) => !(m.state === "sent" && m.revision !== undefined && detail.revision >= m.revision)) : old);
-  }, [detail, id]);
+  }, [detail, id, pending.length]);
   return <section className="motion-from-right flex min-h-0 flex-1 flex-col" aria-labelledby="subsession-heading" data-subsession={id}>
     <div className="mb-2 flex items-start gap-1.5 pr-2.5">
       <Button variant="ghost" size="sm" onClick={onBack} aria-label={t("back")}
@@ -315,11 +318,6 @@ function SummaryMark({ look }: { look: ProgressSummary["look"] }) {
   return <CircleDot aria-hidden="true" className={cn(cls, look === "running" ? "text-primary" : "text-muted-foreground")} />;
 }
 
-/** The task's short id, set apart from the title the way the rail sets apart a model. */
-export function IdPill({ id, className }: { id: string; className?: string }) {
-  return <span data-subsession-id className={cn("inline-block rounded-[5px] border px-1 font-mono text-[10px] leading-[15px] font-normal tracking-normal text-muted-foreground", className)}>{id}</span>;
-}
-
 /**
  * The brief and the conversation. `overview`: what the task is doing, shown at
  * full size after the brief while nothing has been said. `fold`: the same,
@@ -467,10 +465,12 @@ function SubsessionComposer({ id, writable, ended, onSend }: { id: string; writa
 function MarkDone({ id, report, done, onDone }: { id: string; report: number; done: SubsessionDone; onDone: (task: WebSubsession, report: number) => void }) {
   const { t } = useTranslation("tasks");
   const [state, setState] = useState<{ marking: boolean; error?: keyof typeof DONE_ERRORS }>({ marking: false });
+  const mounted = useRef(true);
+  useEffect(() => () => { mounted.current = false; }, []);
   const mark = () => {
     setState({ marking: true });
-    void done(id, report).then((task) => { setState({ marking: false }); onDone(task, report); },
-      (error: unknown) => setState({ marking: false, error: doneErrorKey(error) }));
+    void done(id, report).then((task) => { if (!mounted.current) return; setState({ marking: false }); onDone(task, report); },
+      (error: unknown) => { if (!mounted.current) return; setState({ marking: false, error: doneErrorKey(error) }); });
   };
   return <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
     <Button type="button" variant="outline" size="sm" onClick={mark} disabled={state.marking} title={t("subsession.markDone.title")}

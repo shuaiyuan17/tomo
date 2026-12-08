@@ -5,9 +5,26 @@ import type { HistoryMessage, HistoryPage } from "../../src/web/protocol.js";
 export type HistoryStatus = "loading" | "loading-older" | "ready" | "error";
 const EMPTY: HistoryPage = { messages: [], nextCursor: null };
 
+function sameStringList(a?: readonly string[], b?: readonly string[]): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+/** Field-level equality for HistoryMessage (avoids per-message JSON.stringify on every history poll). */
+function sameMessage(a: HistoryMessage, b: HistoryMessage): boolean {
+  return a.id === b.id && a.role === b.role && a.content === b.content
+    && a.timestamp === b.timestamp && a.channel === b.channel
+    && a.requestId === b.requestId && a.turnId === b.turnId
+    && a.mediaRef === b.mediaRef && a.senderName === b.senderName
+    && a.seq === b.seq && a.sdkMessageUuid === b.sdkMessageUuid
+    && a.toolCallCount === b.toolCallCount && sameStringList(a.toolsUsed, b.toolsUsed);
+}
+
 /** The earlier copy of a message when nothing in it changed, so rows that read it can skip re-rendering. */
 function keep(old: HistoryMessage | undefined, next: HistoryMessage): HistoryMessage {
-  return old && JSON.stringify(old) === JSON.stringify(next) ? old : next;
+  return old && sameMessage(old, next) ? old : next;
 }
 
 /**

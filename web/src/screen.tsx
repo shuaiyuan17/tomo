@@ -7,7 +7,9 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { clampGeometry, keptAboveKeyboard, pictureAge, readGeometry, readScreen, SCREEN_RATES, streamWanted, TITLE_BAR, updatedAgo, windowHeight, writeGeometry,
   type ScreenGeometry, type ScreenRate } from "./screen-stream.js";
-import { i18n } from "./i18n/index.js";
+import { i18n, useTranslation } from "./i18n/index.js";
+import "./i18n/ns-cron.js";
+import { useNow } from "./use-now.js";
 
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: screen:notice.*
@@ -45,21 +47,21 @@ const NOTICE = {
 export function ScreenWindow({ bootstrap, refresh, live, compact, shown = true, onClose }: {
   bootstrap?: WebBootstrap; refresh: () => Promise<WebBootstrap>; live: boolean; compact: boolean; shown?: boolean; onClose: () => void;
 }) {
+  useTranslation(["screen", "cron"]);
   const [rate, setRate] = useState<ScreenRate>(storedRate);
   const [paused, setPaused] = useState(false);
   const [frame, setFrame] = useState<WebScreenFrame>();
   const [image, setImage] = useState<{ src: string; capturedAt: number }>();
   const [error, setError] = useState<StreamError>("");
-  const [now, setNow] = useState(() => Date.now());
   const [geometry, setGeometry] = useState<ScreenGeometry>(() => readGeometry(safeStorage(), viewport()));
   const visible = usePageVisible();
+  const now = useNow(visible);
   const root = useRef<HTMLDivElement>(null);
   const picture = useRef<HTMLDivElement>(null);
   const epoch = bootstrap?.epoch;
   const streaming = streamWanted({ open: true, live, visible, paused, epoch });
 
   useEffect(() => { try { localStorage.setItem("tomo-screen-fps", String(rate)); } catch { /* Optional. */ } }, [rate]);
-  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, []);
   useEffect(() => { root.current?.focus(); }, []);
   // Keep the window inside the viewport when the browser window shrinks.
   useEffect(() => {

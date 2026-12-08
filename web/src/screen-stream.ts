@@ -1,7 +1,11 @@
 import type { WebScreenFrame } from "../../src/web/protocol.js";
 import { ApiError } from "./api.js";
-import { i18n } from "./i18n/index.js";
+import { i18n, registerNamespace } from "./i18n/index.js";
+import { screen as enScreen } from "./i18n/catalogs/en/screen.js";
+import { screen as zhScreen } from "./i18n/catalogs/zh-Hans/screen.js";
 import { formatRelative } from "./i18n/format.js";
+
+registerNamespace("screen", enScreen, zhScreen);
 
 export const SCREEN_RATES = [0.5, 1, 2] as const;
 export type ScreenRate = typeof SCREEN_RATES[number];

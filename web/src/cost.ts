@@ -1,6 +1,10 @@
 import type { WebCostCategory, WebCostDay, WebCostHour, WebCostLimitWindow, WebCostTurn } from "../../src/web/protocol.js";
-import { formatLocale, i18n } from "./i18n/index.js";
-import { formatDate, formatUnit, formatUnitPair } from "./i18n/format.js";
+import { i18n, registerNamespace } from "./i18n/index.js";
+import { cost as enCost } from "./i18n/catalogs/en/cost.js";
+import { cost as zhCost } from "./i18n/catalogs/zh-Hans/cost.js";
+import { formatDate, formatNumber, formatUnit, formatUnitPair } from "./i18n/format.js";
+
+registerNamespace("cost", enCost, zhCost);
 
 /**
  * Pure helpers for the Study's Cost page (cost-page.tsx). Every dollar figure
@@ -65,8 +69,8 @@ export function pickDay(requested: string | null | undefined, today: string): st
 export const costDayHash = (date: string | null) => (date ? `#study/cost/${date}` : "#study/cost");
 
 /** Dollars in the active locale's digits ("$1,234", "$3.46"); always US dollars, the SDK's unit. */
-const dollars = (value: number, digits: number) => new Intl.NumberFormat(formatLocale(), { style: "currency", currency: "USD", currencyDisplay: "narrowSymbol",
-  minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value);
+const dollars = (value: number, digits: number) => formatNumber(value, { style: "currency", currency: "USD", currencyDisplay: "narrowSymbol",
+  minimumFractionDigits: digits, maximumFractionDigits: digits });
 export function usd(value: number, precise = false): string {
   if (value === 0) return dollars(0, 0);
   if (Math.abs(value) < 0.005) return i18n.t("cost:lessThan", { value: dollars(0.01, 2) });
@@ -102,7 +106,7 @@ export function versusTypical(cost: number, typical: number | undefined): string
   if (!typical || typical <= 0) return undefined;
   const ratio = cost / typical;
   const digits = ratio >= 10 ? 0 : 1;
-  if (ratio >= 1.15) return i18n.t("cost:typical.above", { ratio: new Intl.NumberFormat(formatLocale(), { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(ratio) });
+  if (ratio >= 1.15) return i18n.t("cost:typical.above", { ratio: formatNumber(ratio, { minimumFractionDigits: digits, maximumFractionDigits: digits }) });
   if (ratio <= 0.85) return i18n.t("cost:typical.below", { percent: Math.round((1 - ratio) * 100) });
   return i18n.t("cost:typical.about");
 }

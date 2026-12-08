@@ -1,4 +1,4 @@
-import type { ReactNode, Ref } from "react";
+import { memo, type ReactNode, type Ref } from "react";
 import { ListChecks, MessageCircle, Monitor, PanelLeft, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
@@ -41,7 +41,7 @@ const COMMAND_SHORTCUT = typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.
  * (quick jump, the conversation beside Home's room, Tasks, the screen) with
  * the connection state.
  */
-export function AppHeader({ headerRef, title, menu, chat, tasks, screen, onCommand, connection }: {
+export const AppHeader = memo(function AppHeader({ headerRef, title, menu, chat, tasks, screen, onCommand, connection }: {
   headerRef: Ref<HTMLElement>;
   /** Where you are: the page's name, or the group being read. */
   title: string;
@@ -91,7 +91,7 @@ export function AppHeader({ headerRef, title, menu, chat, tasks, screen, onComma
           : "max-phone:pointer-events-none max-phone:absolute max-phone:top-full max-phone:right-2.5 max-phone:mt-1.5 max-phone:rounded-full max-phone:border max-phone:bg-card max-phone:px-2.5 max-phone:py-1 max-phone:shadow-xs")}>{t(CONNECTION_LABELS[connection])}</span></span>
     </div>
   </header>;
-}
+});
 
 function ToggleButton({ toggle, controls, title, label, children }: { toggle: Toggle; controls: string; title: string; label: string; children: ReactNode }) {
   return <Tip label={title} side="bottom">

@@ -1,4 +1,5 @@
 import { memo, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Download, Eye, FileIcon, ImageIcon, X } from "lucide-react";
 import { Text } from "./markdown.js";
 import { isPreviewable, splitMessage, type SentFile } from "./attachments.js";
@@ -145,11 +146,20 @@ function TextPreview({ name, preview, onClose }: { name: string; preview: { text
   const motion = useMountedFor(open, 180);
   const last = useRef<{ text?: string; failed?: boolean } | null>(null);
   if (preview) last.current = preview;
-  const { dialog, close } = useOverlayFocus(open, motion.mounted, onClose);
   if (!motion.mounted) return null;
   const shown = preview ?? last.current;
+  return createPortal(
+    <TextPreviewDialog name={name} open={open} shown={motion.shown} content={shown} onClose={onClose} />,
+    document.body,
+  );
+}
+
+function TextPreviewDialog({ name, open, shown, content, onClose }: {
+  name: string; open: boolean; shown: boolean; content: { text?: string; failed?: boolean } | null; onClose: () => void;
+}) {
+  const { dialog, close } = useOverlayFocus(open, true, onClose);
   return <div ref={dialog} role="dialog" aria-modal="true" aria-label={i18n.t("chat:file.preview", { name })} onClick={onClose} data-file-preview=""
-    data-state={motion.shown ? "open" : "closed"}
+    data-state={shown ? "open" : "closed"}
     className="group/dialog fixed inset-0 z-50 flex items-center justify-center overscroll-contain bg-black/60 p-4 transition-opacity duration-[180ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0 sm:p-8">
     <div onClick={(e) => e.stopPropagation()}
       className="flex max-h-[88vh] w-full max-w-[860px] flex-col overflow-hidden rounded-xl border bg-background shadow-2xl transition-[opacity,scale] duration-[180ms] group-data-[state=closed]/dialog:scale-95 group-data-[state=closed]/dialog:opacity-0">
@@ -159,7 +169,7 @@ function TextPreview({ name, preview, onClose }: { name: string; preview: { text
         <button ref={close} type="button" aria-label={i18n.t("chat:file.closePreview")} onClick={onClose}
           className="grid size-8 place-items-center rounded-lg text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground"><X className="size-4" /></button></div>
       <pre className="m-0 min-h-24 flex-1 overflow-auto p-4 font-mono text-[12.5px] leading-relaxed break-words whitespace-pre-wrap text-foreground">
-        {shown?.failed ? i18n.t("chat:file.failed") : shown?.text ?? i18n.t("chat:file.loading")}</pre>
+        {content?.failed ? i18n.t("chat:file.failed") : content?.text ?? i18n.t("chat:file.loading")}</pre>
     </div>
   </div>;
 }
@@ -182,22 +192,31 @@ function Placeholder({ label }: { label?: string }) {
 }
 
 /**
- * Full-size view. A hand-rolled overlay, not shadcn's Dialog: a modal Radix
- * dialog injects an inline <style> (scroll lock) that the CSP refuses.
+ * Full-size view. A hand-rolled portal overlay, not shadcn's Dialog: a modal Radix
+ * dialog injects an inline <style> (scroll lock) that the CSP refuses. Portaled to
+ * document.body so chat rows can safely use `content-visibility: auto`.
  */
 function Lightbox({ src, onClose }: { src?: string; onClose: () => void }) {
   const open = !!src;
   const motion = useMountedFor(open, 180);
   const last = useRef<string | undefined>(undefined);
   if (src) last.current = src;
-  const { dialog, close } = useOverlayFocus(open, motion.mounted, onClose);
-  if (!motion.mounted || !(src ?? last.current)) return null;
+  const activeSrc = src ?? last.current;
+  if (!motion.mounted || !activeSrc) return null;
+  return createPortal(
+    <LightboxDialog src={activeSrc} open={open} shown={motion.shown} onClose={onClose} />,
+    document.body,
+  );
+}
+
+function LightboxDialog({ src, open, shown, onClose }: { src: string; open: boolean; shown: boolean; onClose: () => void }) {
+  const { dialog, close } = useOverlayFocus(open, true, onClose);
   return <div ref={dialog} role="dialog" aria-modal="true" aria-label={i18n.t("chat:image.alt")} onClick={onClose}
-    data-state={motion.shown ? "open" : "closed"}
+    data-state={shown ? "open" : "closed"}
     className="group/dialog fixed inset-0 z-50 flex items-center justify-center overscroll-contain bg-black/70 p-6 transition-opacity duration-[180ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0">
     <button ref={close} type="button" aria-label={i18n.t("chat:image.close")} onClick={onClose}
       className="absolute top-4 right-4 grid size-10 place-items-center rounded-xl bg-black/40 text-white transition-colors hover:bg-black/60"><X className="size-5" /></button>
-    <img src={src ?? last.current} alt={i18n.t("chat:image.alt")} onClick={(e) => e.stopPropagation()}
+    <img src={src} alt={i18n.t("chat:image.alt")} onClick={(e) => e.stopPropagation()}
       className="max-h-[90vh] max-w-[92vw] rounded-lg object-contain shadow-2xl transition-[opacity,scale] duration-[180ms] group-data-[state=closed]/dialog:scale-95 group-data-[state=closed]/dialog:opacity-0" />
   </div>;
 }

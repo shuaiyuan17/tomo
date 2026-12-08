@@ -91,6 +91,13 @@ export class Resources {
     image.src = this.assetUrl(name);
   }
 
+  /** Disposes a scoped subset of resources (e.g. a departing visitor's own materials and sign textures). */
+  release(items: Iterable<{ dispose(): void }>): void {
+    for (const item of items) {
+      if (this.owned.delete(item)) item.dispose();
+    }
+  }
+
   dispose(): void {
     this.disposed = true;
     for (const geometry of this.geometries.values()) geometry.dispose();

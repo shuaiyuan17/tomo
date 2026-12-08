@@ -12,6 +12,7 @@ import { ApiError, mutate } from "./api.js";
 import { formatWhen, useResource } from "./study-data.js";
 import { card, Empty, meta, Status, type Mutator } from "./study-ui.js";
 import { i18n, useTranslation } from "./i18n/index.js";
+import "./i18n/ns-cron.js";
 
 /** The Study's Cron tab: scheduled jobs, when they last ran, and pause / resume / delete behind a confirmation. */
 

@@ -178,8 +178,8 @@ export function uploadImage(file: Blob, targetId: string, bootstrap: WebBootstra
  * an image's bytes for its thumbnail, or a file's size. Undefined when it is
  * no longer there (sent, discarded, expired); throws on any other failure.
  */
-export async function readStagedUpload(uploadId: string): Promise<{ kind: "image"; blob: Blob } | { kind: "file"; size: number } | undefined> {
-  const response = await fetch(`/api/v1/uploads/${uploadId}`, { credentials: "same-origin", headers: { "x-tomo-request": "1" } });
+export async function readStagedUpload(uploadId: string, signal?: AbortSignal): Promise<{ kind: "image"; blob: Blob } | { kind: "file"; size: number } | undefined> {
+  const response = await fetch(`/api/v1/uploads/${uploadId}`, { signal, credentials: "same-origin", headers: { "x-tomo-request": "1" } });
   if (response.status === 404) return undefined;
   if (!response.ok) throw new ApiError(response.status, "unavailable");
   if ((response.headers.get("content-type") ?? "").startsWith("application/json")) {

@@ -2,7 +2,8 @@ import i18next from "i18next";
 import { initReactI18next, Trans, useTranslation } from "react-i18next";
 import { useSyncExternalStore } from "react";
 import { DEFAULT_LOCALE, LOCALES, isLocale, matchLocale, resolveLocale, type Locale } from "../../../src/i18n/locales.js";
-import { NAMESPACES, resources, type WebResources } from "./resources.js";
+import type { WebResources } from "./resources.js";
+import { CORE_NAMESPACES, coreResources } from "./core-resources.js";
 
 export { LOCALES, localeName, type Locale } from "../../../src/i18n/locales.js";
 
@@ -51,8 +52,8 @@ void i18n.use(initReactI18next).init({
   fallbackLng: DEFAULT_LOCALE,
   supportedLngs: [...LOCALES],
   load: "currentOnly",
-  resources,
-  ns: NAMESPACES,
+  resources: coreResources,
+  ns: CORE_NAMESPACES,
   defaultNS: "common",
   // Bundled catalogs: usable at import, so components render translated text on the first paint (and in tests).
   initAsync: false,
@@ -60,6 +61,15 @@ void i18n.use(initReactI18next).init({
   interpolation: { escapeValue: false },
   returnNull: false,
 });
+
+const registeredNamespaces = new Set<string>(CORE_NAMESPACES);
+/** Register a lazy-route i18n namespace synchronously when its chunk loads. */
+export function registerNamespace<K extends keyof WebResources>(ns: K, en: WebResources[K], zhHans: Record<string, unknown>): void {
+  if (registeredNamespaces.has(ns)) return;
+  registeredNamespaces.add(ns);
+  i18n.addResourceBundle("en", ns, en, true, true);
+  i18n.addResourceBundle("zh-Hans", ns, zhHans, true, true);
+}
 
 function syncDocument(): void {
   if (typeof document !== "undefined") document.documentElement.lang = i18n.language;
@@ -79,9 +89,17 @@ export function locale(): Locale {
  * zh-CN under 简体中文), else the UI locale itself (an en-US browser that
  * picked 简体中文 formats as zh-Hans). Never a region the reader did not choose.
  */
+const formatLocaleCache = new Map<string, string>();
 export function formatLocaleFor(ui: Locale, browser: string | undefined): string {
   if (!browser || matchLocale(browser) !== ui) return ui;
-  try { return Intl.getCanonicalLocales(browser)[0] ?? ui; } catch { return ui; }
+  const key = `${ui}\n${browser}`;
+  let resolved = formatLocaleCache.get(key);
+  if (resolved === undefined) {
+    try { resolved = Intl.getCanonicalLocales(browser)[0] ?? ui; } catch { resolved = ui; }
+    if (formatLocaleCache.size >= 32) formatLocaleCache.clear();
+    formatLocaleCache.set(key, resolved);
+  }
+  return resolved;
 }
 
 /** The format locale now (see formatLocaleFor). Pass it to every `Intl` formatter. */

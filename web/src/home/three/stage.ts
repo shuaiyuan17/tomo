@@ -99,6 +99,7 @@ export class HomeStage {
   private resources: Resources | null = null;
   private world: Group | null = null;
   private built: Built | null = null;
+  private signScale = 1;
   private home: HomeScene | null = null;
   private characters = new Map<string, Character>();
   /** Where each size of walker can go in this scene: built when first needed, kept until the scene changes. */
@@ -185,7 +186,8 @@ export class HomeStage {
     this.world = new Group();
     this.world.add(this.roomShell(w, h, d));
     // Characters' bodies count toward the sign budget roughly as one visitor per seat.
-    this.built = buildNodes(layout.roots, this.resources, signScaleFor(signPixels(layout.roots) * 1.5));
+    this.signScale = signScaleFor(signPixels(layout.roots) * 1.5);
+    this.built = buildNodes(layout.roots, this.resources, this.signScale);
     this.world.add(this.built.root);
     this.scene.add(this.world);
     this.scene.background = new Color(home.room.backdrop ?? "#1b1a19");
@@ -299,7 +301,7 @@ export class HomeStage {
           spot: want.spot, by: want.by, wander: want.wander ?? null, walking: false, appear: immediate ? 1 : 0, leaving: false, task: want.task };
         const node = layoutKind(home, want.kind, key);
         if (node) {
-          character.body = buildNodes([node], this.resources!);
+          character.body = buildNodes([node], this.resources!, this.signScale);
           character.anchor.add(character.body.root);
           this.aimBody(character, true);
         }
@@ -400,6 +402,7 @@ export class HomeStage {
 
   private dropCharacter(character: Character): void {
     this.world?.remove(character.anchor);
+    if (character.body) this.resources?.release(character.body.owned);
     this.characters.delete(character.key);
   }
 

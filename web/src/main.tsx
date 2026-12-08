@@ -1,20 +1,18 @@
-import { useCallback, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import type { WebSession } from "../../src/web/protocol.js";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { markSubsessionDone, messageSubsession, taskAction } from "./api.js";
-import { CommandPalette } from "./command-palette.js";
+import { markSubsessionDone, messageSubsession, taskAction, type WebBootstrap } from "./api.js";
 import { activeSubsessions, useSubsessions } from "./subsessions.js";
-import { useWeb } from "./use-web.js";
+import { useWebSelector, useWebStore, type WebState, type WebStore } from "./use-web.js";
 import { onResume, repaint } from "./resume.js";
 import { trackKeyboardViewport } from "./keyboard-viewport.js";
-import { TasksPanel } from "./tasks-panel.js";
 import { ActivityEnvProvider, publishSubsessions } from "./activity-env.js";
-import { ScheduledSection } from "./scheduled-section.js";
 import { useMountedFor } from "./motion.js";
 import { runningCount } from "./tasks.js";
-import { studyLabel, useStudyRoute } from "./study-data.js";
+import { studyLabel, useStudyRoute, type StudyPage } from "./study-data.js";
 import { applyConfiguredLocale, configuredLocaleUpdate, useTranslation } from "./i18n/index.js";
-import { HomePage, useHomeRoute } from "./home/home-page.js";
+import { useHomeRoute } from "./home/route.js";
 import "./styles.css";
 import { useRailWidth } from "./rail-width.js";
 import { AgentNameContext, agentNameOf } from "./agent-name.js";
@@ -26,11 +24,65 @@ import { useHistory } from "./use-history.js";
 import { OVERLAY_QUERY, PHONE_QUERY, useMediaQuery, useModalLayer, useStoredFlag } from "./layers.js";
 import { useTheme } from "./theme.js";
 
-// The Study and the screen window are off the chat's first paint: their own chunks, fetched when opened.
+// Secondary views and overlays stay off the chat's first paint: their own chunks, fetched when opened.
 const Study = lazy(() => import("./study.js").then((m) => ({ default: m.Study })));
 const ScreenWindow = lazy(() => import("./screen.js").then((m) => ({ default: m.ScreenWindow })));
+const HomePage = lazy(() => import("./home/home-page.js").then((m) => ({ default: m.HomePage })));
+const TasksRailContent = lazy(async () => {
+  const [{ TasksPanel }, { ScheduledSection }] = await Promise.all([
+    import("./tasks-panel.js"),
+    import("./scheduled-section.js"),
+  ]);
+  return {
+    default: function TasksRailContent({ cronRevision, onScheduledNavigate, ...props }: Omit<Parameters<typeof TasksPanel>[0], "footer"> & { cronRevision: number; onScheduledNavigate: () => void }) {
+      const footer = useMemo(() => <ScheduledSection revision={cronRevision} onNavigate={onScheduledNavigate} />, [cronRevision, onScheduledNavigate]);
+      return <TasksPanel {...props} footer={footer} />;
+    },
+  };
+});
+const CommandPalette = lazy(() => import("./command-palette.js").then((m) => ({ default: m.CommandPalette })));
 
 const scrim = "fixed inset-0 top-(--app-header) z-20 bg-black/20 dark:bg-black/45";
+const selectRunningTasks = (state: WebState) => runningCount(state.tasks);
+
+/**
+ * Connected wrappers keep volatile SSE slices (`home`, `tasks`, `cronRevision`)
+ * scoped to the view that reads them so updates never re-render the app shell.
+ */
+function ConnectedHome({ store, bootstrap, inert }: { store: WebStore; bootstrap?: WebBootstrap; inert: boolean }) {
+  const { t } = useTranslation();
+  const events = useWebSelector(store, (s) => s.home);
+  return <ChunkBoundary what={t("nav.home")} className="min-h-0 min-w-0 flex-1">
+    <HomePage events={events} bootstrap={bootstrap} refresh={store.refreshBootstrap} inert={inert} />
+  </ChunkBoundary>;
+}
+
+function ConnectedStudy({ store, page, onPage, session, reload, inert, focus, bootstrap, live }: {
+  store: WebStore; page: StudyPage; onPage: (page: StudyPage) => void; session?: WebSession;
+  reload: number; inert: boolean; focus: ReturnType<typeof useStudyRoute>[2]; bootstrap?: WebBootstrap; live: boolean;
+}) {
+  const { t } = useTranslation();
+  const cronRevision = useWebSelector(store, (s) => s.cronRevision);
+  const mutator = useMemo(() => ({ bootstrap, refresh: store.refreshBootstrap, live }), [bootstrap, store.refreshBootstrap, live]);
+  return <ChunkBoundary what={t("nav.study")} className="min-h-0 min-w-0 flex-1">
+    <Study page={page} onPage={onPage} session={session} reload={reload} inert={inert} focus={focus} cronRevision={cronRevision} mutator={mutator} />
+  </ChunkBoundary>;
+}
+
+function ConnectedTasksRail({ store, sessions, onClose, control, subsessions, openedSub, openSubRequest, onOpenSub, onScheduledNavigate }: {
+  store: WebStore; sessions: WebSession[]; onClose: () => void;
+  control: { ownerId: string | undefined; act: (task: { sessionId: string; taskId: string }, action: "stop" | "background") => Promise<boolean> };
+  subsessions: { tasks: ReturnType<typeof useSubsessions>["tasks"]; revision: number; send?: (id: string, requestId: string, text: string) => Promise<ReturnType<typeof useSubsessions>["tasks"][number]>; done?: (id: string, report: number) => Promise<ReturnType<typeof useSubsessions>["tasks"][number]> };
+  openedSub?: string; openSubRequest: number; onOpenSub: (id: string | undefined) => void; onScheduledNavigate: () => void;
+}) {
+  const { t } = useTranslation();
+  const tasks = useWebSelector(store, (s) => s.tasks);
+  const cronRevision = useWebSelector(store, (s) => s.cronRevision);
+  return <ChunkBoundary what={t("header.tasks")} className="flex min-h-0 flex-1 flex-col">
+    <TasksRailContent tasks={tasks} sessions={sessions} onClose={onClose} control={control} subsessions={subsessions}
+      openedSub={openedSub} openSubRequest={openSubRequest} onOpenSub={onOpenSub} cronRevision={cronRevision} onScheduledNavigate={onScheduledNavigate} />
+  </ChunkBoundary>;
+}
 
 /**
  * The app shell: where you are (conversation, Home, the Study), which
@@ -39,25 +91,31 @@ const scrim = "fixed inset-0 top-(--app-header) z-20 bg-black/20 dark:bg-black/4
  * layer is open at a time; each hands focus back to its button on closing.
  */
 export function App() {
-  const web = useWeb();
+  const store = useWebStore();
+  const bootstrap = useWebSelector(store, (s) => s.bootstrap);
+  const connection = useWebSelector(store, (s) => s.connection);
+  const revision = useWebSelector(store, (s) => s.revision);
+  const subsessionRevision = useWebSelector(store, (s) => s.subsessionRevision);
+  const runningTasks = useWebSelector(store, selectRunningTasks);
+
   const { t, i18n } = useTranslation();
   // Only an arrived bootstrap changes the configured locale; before that the one served on <html> stands.
-  const bootstrapped = !!web.bootstrap;
+  const bootstrapped = !!bootstrap;
   useEffect(() => {
-    const update = configuredLocaleUpdate(web.bootstrap);
+    const update = configuredLocaleUpdate(bootstrap);
     if (update !== "keep") applyConfiguredLocale(update.locale);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- only an arrival or a new locale matters, not every bootstrap refresh
-  }, [bootstrapped, web.bootstrap?.locale]);
-  const agent = agentNameOf(web.bootstrap?.agentName);
+  }, [bootstrapped, bootstrap?.locale]);
+  const agent = agentNameOf(bootstrap?.agentName);
   const [study, setStudy, studyFocus] = useStudyRoute();
   const home = useHomeRoute() && !study;
   const view: View = study ? "study" : home ? "home" : "conversation";
-  const sessions = useMemo(() => web.bootstrap?.sessions ?? [], [web.bootstrap?.sessions]);
-  const ownerId = web.bootstrap?.ownerId ?? null;
+  const sessions = useMemo(() => bootstrap?.sessions ?? [], [bootstrap?.sessions]);
+  const ownerId = bootstrap?.ownerId ?? null;
   const [selected, setSelected] = useState("");
   const selectedId = selected || ownerId || sessions[0]?.id || "";
-  const session = sessions.find((s) => s.id === selectedId);
-  const history = useHistory(selectedId, web.revision);
+  const session = useMemo(() => sessions.find((s) => s.id === selectedId), [sessions, selectedId]);
+  const history = useHistory(selectedId, revision);
   const [theme, setTheme] = useTheme();
 
   const overlay = useMediaQuery(OVERLAY_QUERY);
@@ -76,18 +134,18 @@ export function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const drawer = phone && menuOpen;
   const drawerMotion = useMountedFor(drawer);
-  const closeMenu = (refocus = true) => { setMenuOpen(false); if (refocus) menuButton.current?.focus(); };
+  const closeMenu = useCallback((refocus = true) => { setMenuOpen(false); if (refocus) menuButton.current?.focus(); }, []);
   useModalLayer(drawer, sidebar, "button, a[href]", closeMenu);
 
   // The Tasks rail: pinned on wide screens (drag-to-resize), a modal layer
   // sliding over the chat on narrow ones. It stays mounted through its closing transition (see motion.ts).
   const [tasksOpen, setTasksOpen] = useStoredFlag("tomo-tasks-open");
-  const railSize = useRailWidth({ enabled: !overlay, sidebar: () => sidebar.current?.offsetWidth ?? 272 });
   const railMotion = useMountedFor(tasksOpen);
+  const railSize = useRailWidth({ enabled: !overlay && railMotion.mounted, sidebarRef: sidebar });
   const tasksModal = tasksOpen && overlay && railMotion.mounted;
-  const closeTasks = () => { setTasksOpen(false); tasksButton.current?.focus(); };
+  const closeTasks = useCallback(() => { setTasksOpen(false); tasksButton.current?.focus(); }, [setTasksOpen]);
   useModalLayer(tasksModal, rail, "[data-tasks-close]", closeTasks);
-  const subsessionList = useSubsessions(web.subsessionRevision);
+  const subsessionList = useSubsessions(subsessionRevision);
   // Activity cards read a task's live state by id from this store (activity-env.tsx), not through props.
   useEffect(() => { publishSubsessions(subsessionList.tasks, subsessionList.available); }, [subsessionList]);
   /** The sub-session open in the rail: here, so a card in the chat can open one ("Open task"). */
@@ -97,21 +155,21 @@ export function App() {
   const activityEnv = useMemo(() => ({ sessions, sessionId: selectedId, ownerConversation,
     openTask: (id: string) => { setOpenedSub(id); setOpenSubRequest((n) => n + 1); setMenuOpen(false); setTasksOpen(true); } }), [sessions, selectedId, ownerConversation, setTasksOpen]);
   // A sub-session running now counts on the Tasks button like a running subagent.
-  const running = runningCount(web.tasks) + activeSubsessions(subsessionList.tasks);
+  const running = runningTasks + activeSubsessions(subsessionList.tasks);
   // The owner writes to one of their sub-sessions from its chat in the rail, and marks what its report asked done (same gate as a message).
-  const railSubsessions = { tasks: subsessionList.tasks, revision: web.subsessionRevision,
-    ...(web.bootstrap?.ownerId ? { send: async (id: string, requestId: string, text: string) => {
-      if (!web.bootstrap) throw new Error("not ready");
-      return (await messageSubsession(id, { requestId, text }, web.bootstrap, web.refreshBootstrap)).task;
+  const railSubsessions = useMemo(() => ({ tasks: subsessionList.tasks, revision: subsessionRevision,
+    ...(bootstrap?.ownerId ? { send: async (id: string, requestId: string, text: string) => {
+      if (!bootstrap) throw new Error("not ready");
+      return (await messageSubsession(id, { requestId, text }, bootstrap, store.refreshBootstrap)).task;
     }, done: async (id: string, report: number) => {
-      if (!web.bootstrap) throw new Error("not ready");
-      return (await markSubsessionDone(id, { report }, web.bootstrap, web.refreshBootstrap)).task;
-    } } : {}) };
+      if (!bootstrap) throw new Error("not ready");
+      return (await markSubsessionDone(id, { report }, bootstrap, store.refreshBootstrap)).task;
+    } } : {}) }), [subsessionList.tasks, subsessionRevision, bootstrap, store.refreshBootstrap]);
   // Stop / move to background for an opened task of the owner conversation (same gate as a message).
-  const taskControl = { ownerId: ownerId ?? undefined, act: async (task: { sessionId: string; taskId: string }, action: "stop" | "background") => {
-    if (!web.bootstrap) return false;
-    return (await taskAction(task.sessionId, task.taskId, action, web.bootstrap, web.refreshBootstrap)).done;
-  } };
+  const taskControl = useMemo(() => ({ ownerId: ownerId ?? undefined, act: async (task: { sessionId: string; taskId: string }, action: "stop" | "background") => {
+    if (!bootstrap) return false;
+    return (await taskAction(task.sessionId, task.taskId, action, bootstrap, store.refreshBootstrap)).done;
+  } }), [ownerId, bootstrap, store.refreshBootstrap]);
 
   // On Home the conversation (the same component, its stream and state) can open beside the room:
   // a pinned column on wide screens, a modal layer over the room on narrow ones.
@@ -121,7 +179,7 @@ export function App() {
   const chatMotion = useMountedFor(chatPanel);
   const chatPanelMounted = home && chatMotion.mounted;
   const chatModal = chatPanel && overlay;
-  const closeChat = () => { setHomeChatOpen(false); chatButton.current?.focus(); };
+  const closeChat = useCallback(() => { setHomeChatOpen(false); chatButton.current?.focus(); }, [setHomeChatOpen]);
   const modal = tasksModal || drawer || chatModal;
 
   // A dot on the button while the conversation is out of sight on Home and a reply has come since it was last on screen.
@@ -133,10 +191,10 @@ export function App() {
 
   // The screen is the owner's: offered only with the owner conversation selected.
   const [screenOpen, setScreenOpen] = useState(false);
-  const screenAllowed = !!web.bootstrap?.capabilities?.screen && session?.kind !== "group";
+  const screenAllowed = !!bootstrap?.capabilities?.screen && session?.kind !== "group";
   const screen = screenOpen && screenAllowed;
   const screenMotion = useMountedFor(screen, 180);
-  const closeScreen = () => { setScreenOpen(false); screenButton.current?.focus(); };
+  const closeScreen = useCallback(() => { setScreenOpen(false); screenButton.current?.focus(); }, []);
 
   // Back from another app (or the back/forward cache): iOS Safari can hand
   // back a stale frame, the document nudged under its status bar (where
@@ -157,12 +215,16 @@ export function App() {
     document.title = study ? t("title.study", { page: studyLabel(study) }) : home ? t("title.home") : session?.kind === "group" ? t("title.group", { title: session.title }) : t("title.app");
   }, [study, home, session?.kind, session?.title, t, i18n.language]);
 
-  // Quick-jump command palette (`⌘K` / `Ctrl+K`), CSP-safe portal over the app.
+  // Quick-jump command palette (`⌘K` / `Ctrl+K`), CSP-safe portal over the app (chunk loaded on first open).
   const [commandOpen, setCommandOpen] = useState(false);
+  const [commandMounted, setCommandMounted] = useState(false);
   // Never over another modal layer (drawer, Tasks overlay, image view, confirmation): each traps Tab and closes on Escape itself.
   const modalNow = useRef(modal); modalNow.current = modal;
   const openCommand = useCallback(() => {
-    if (!modalNow.current && !document.querySelector('[role="alertdialog"], [aria-modal="true"]:not([data-slot="command-dialog"])')) setCommandOpen(true);
+    if (!modalNow.current && !document.querySelector('[role="alertdialog"], [aria-modal="true"]:not([data-slot="command-dialog"])')) {
+      setCommandMounted(true);
+      setCommandOpen(true);
+    }
   }, []);
   const commandNow = useRef(commandOpen); commandNow.current = commandOpen;
   useEffect(() => {
@@ -176,34 +238,44 @@ export function App() {
     return () => document.removeEventListener("keydown", onKey);
   }, [openCommand]);
 
-  const navigate = (target: View) => {
+  const studyNow = useRef(study); studyNow.current = study;
+  const navigate = useCallback((target: View) => {
     if (target === "home") window.location.hash = "home";
-    else setStudy(target === "conversation" ? null : study ?? "todos");
-  };
+    else setStudy(target === "conversation" ? null : studyNow.current ?? "todos");
+  }, [setStudy]);
+  const onStudyPage = useCallback((page: StudyPage) => setStudy(page), [setStudy]);
+  const onScheduledNavigate = useCallback(() => { if (overlayNow.current) setTasksOpen(false); }, [setTasksOpen]);
+
+  const toggleMenu = useCallback(() => { setTasksOpen(false); setHomeChatOpen(false); setMenuOpen((open) => !open); }, [setTasksOpen, setHomeChatOpen]);
+  const toggleChat = useCallback(() => { setMenuOpen(false); if (overlayNow.current) setTasksOpen(false); setHomeChatOpen((open) => !open); }, [setTasksOpen, setHomeChatOpen]);
+  const toggleTasks = useCallback(() => { setMenuOpen(false); if (overlayNow.current) setHomeChatOpen(false); setTasksOpen((open) => !open); }, [setHomeChatOpen, setTasksOpen]);
+  const toggleScreen = useCallback(() => { if (screen) closeScreen(); else setScreenOpen(true); }, [screen, closeScreen]);
+
+  const menuToggle = useMemo(() => ({ ref: menuButton, pressed: drawer, onToggle: toggleMenu }), [drawer, toggleMenu]);
+  const chatToggle = useMemo(() => home ? { ref: chatButton, pressed: chatPanel, unread: chatUnread, onToggle: toggleChat } : undefined, [home, chatPanel, chatUnread, toggleChat]);
+  const tasksToggle = useMemo(() => ({ ref: tasksButton, pressed: tasksOpen, running, onToggle: toggleTasks }), [tasksOpen, running, toggleTasks]);
+  const screenToggle = useMemo(() => screenAllowed ? { ref: screenButton, pressed: screen, onToggle: toggleScreen } : undefined, [screenAllowed, screen, toggleScreen]);
+  const chatPanelProp = useMemo(() => chatPanelMounted ? { open: chatPanel, modal: chatModal, shown: chatMotion.shown, onClose: closeChat } : undefined, [chatPanelMounted, chatPanel, chatModal, chatMotion.shown, closeChat]);
+
   const skipTarget = study ? "study" : home ? "home" : "conversation";
   return <TooltipProvider delayDuration={350} skipDelayDuration={200}><AgentNameContext.Provider value={agent}><div data-app-shell className="flex h-[var(--app-height,100dvh)] [transform:var(--app-shift,none)] flex-col">
     <a className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-card focus:p-3" href={`#${skipTarget}`} onClick={(e) => { e.preventDefault(); document.getElementById(skipTarget)?.focus(); }}>{study ? t("skip.to", { target: studyLabel(study) }) : home ? t("skip.home") : t("skip.conversation")}</a>
-    <AppHeader headerRef={header} connection={web.connection}
+    <AppHeader headerRef={header} connection={connection}
       title={study ? t("nav.study") : home ? t("nav.home") : session?.kind === "group" ? session.title : t("nav.conversation")}
-      menu={{ ref: menuButton, pressed: drawer, onToggle: () => { setTasksOpen(false); setHomeChatOpen(false); setMenuOpen((open) => !open); } }}
-      chat={home ? { ref: chatButton, pressed: chatPanel, unread: chatUnread, onToggle: () => { setMenuOpen(false); if (overlay) setTasksOpen(false); setHomeChatOpen((open) => !open); } } : undefined}
-      tasks={{ ref: tasksButton, pressed: tasksOpen, running, onToggle: () => { setMenuOpen(false); if (overlay) setHomeChatOpen(false); setTasksOpen((open) => !open); } }}
-      screen={screenAllowed ? { ref: screenButton, pressed: screen, onToggle: () => screen ? closeScreen() : setScreenOpen(true) } : undefined}
-      onCommand={openCommand} />
+      menu={menuToggle} chat={chatToggle} tasks={tasksToggle} screen={screenToggle} onCommand={openCommand} />
     <div className="flex min-h-0 flex-1">
       {phone && drawerMotion.mounted && <div aria-hidden="true" onClick={() => closeMenu()} data-state={drawerMotion.shown ? "open" : "closed"}
         className="fixed inset-0 top-(--app-header) z-20 bg-black/20 transition-opacity dark:bg-black/45 duration-[220ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0" />}
       <Sidebar sidebarRef={sidebar} view={view} onNavigate={navigate} drawer={drawer} drawerMounted={drawerMotion.mounted} phone={phone} inert={tasksModal || chatModal}
-        sessions={sessions} ownerId={ownerId} session={session} onSelect={setSelected} closeDrawer={closeMenu} theme={theme} onTheme={setTheme} web={web} />
-      {study && <ChunkBoundary what={t("nav.study")} className="min-h-0 min-w-0 flex-1"><Study page={study} onPage={(page) => setStudy(page)} session={session} reload={web.revision} inert={modal} focus={studyFocus} cronRevision={web.cronRevision}
-        mutator={{ bootstrap: web.bootstrap, refresh: web.refreshBootstrap, live: web.connection === "live" }} /></ChunkBoundary>}
-      {home && <HomePage events={web.home} bootstrap={web.bootstrap} refresh={web.refreshBootstrap} inert={modal} />}
+        sessions={sessions} ownerId={ownerId} session={session} onSelect={setSelected} closeDrawer={closeMenu} theme={theme} onTheme={setTheme} store={store} />
+      {study && <ConnectedStudy store={store} page={study} onPage={onStudyPage} session={session} reload={revision} inert={modal} focus={studyFocus} bootstrap={bootstrap} live={connection === "live"} />}
+      {home && <ConnectedHome store={store} bootstrap={bootstrap} inert={modal} />}
       {home && overlay && chatMotion.mounted && <div aria-hidden="true" data-testid="chat-scrim" onClick={closeChat} data-state={chatMotion.shown ? "open" : "closed"}
         className={`${scrim} transition-opacity duration-[220ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0`} />}
       <ActivityEnvProvider value={activityEnv}>
-      <Conversation web={web} agent={agent} session={session} sessionId={selectedId} ownerConversation={!!selectedId && selectedId === ownerId}
+      <Conversation store={store} agent={agent} session={session} sessionId={selectedId} ownerConversation={ownerConversation}
         history={history} hidden={!!study || (home && !chatPanelMounted)} inert={tasksModal || drawer || (chatPanelMounted && !chatPanel)}
-        panel={chatPanelMounted ? { open: chatPanel, modal: chatModal, shown: chatMotion.shown, onClose: closeChat } : undefined} />
+        panel={chatPanelProp} />
       </ActivityEnvProvider>
       {/* Wide screens: the rail takes its full width at once (the chat reflows
           once, not every frame) and only its content slides and fades. Narrow
@@ -214,19 +286,21 @@ export function App() {
       {railMotion.mounted && <aside ref={rail} id="tasks-rail" aria-label={t("header.tasks")} data-state={railMotion.shown ? "open" : "closed"} {...(tasksModal ? { role: "dialog", "aria-modal": true } : {})}
         style={railSize.width !== null ? { width: railSize.width } : undefined}
         className="group/rail relative flex min-h-0 w-[300px] shrink-0 flex-col overflow-hidden border-l px-3.5 pt-3 pb-4 max-overlay:fixed max-overlay:top-(--app-header) max-overlay:right-0 max-overlay:bottom-0 max-overlay:z-30 max-overlay:w-[min(340px,88vw)] max-overlay:bg-background max-overlay:px-3 max-overlay:pt-3 max-overlay:shadow-2xl max-overlay:transition-transform max-overlay:duration-[220ms] max-overlay:data-[state=closed]:translate-x-full max-phone:pb-[max(1rem,env(safe-area-inset-bottom))]">
-        <div className="flex min-h-0 min-w-[246px] flex-1 flex-col transition-[opacity,translate] duration-[220ms] min-overlay:group-data-[state=closed]/rail:translate-x-4 min-overlay:group-data-[state=closed]/rail:opacity-0"><TasksPanel tasks={web.tasks} sessions={sessions} onClose={closeTasks} control={taskControl} subsessions={railSubsessions}
-          openedSub={openedSub} openSubRequest={openSubRequest} onOpenSub={setOpenedSub}
-          footer={<ScheduledSection revision={web.cronRevision} onNavigate={() => { if (overlay) setTasksOpen(false); }} />} /></div>
+        <div className="flex min-h-0 min-w-[246px] flex-1 flex-col transition-[opacity,translate] duration-[220ms] min-overlay:group-data-[state=closed]/rail:translate-x-4 min-overlay:group-data-[state=closed]/rail:opacity-0">
+          <ConnectedTasksRail store={store} sessions={sessions} onClose={closeTasks} control={taskControl} subsessions={railSubsessions}
+            openedSub={openedSub} openSubRequest={openSubRequest} onOpenSub={setOpenedSub} onScheduledNavigate={onScheduledNavigate} />
+        </div>
         {railSize.separator && <div {...railSize.separator}
           className="group/handle absolute inset-y-0 left-0 z-10 w-2 cursor-col-resize touch-none outline-none">
           <span className="absolute inset-y-0 left-0 w-px transition-colors group-hover/handle:bg-primary/60 group-focus-visible/handle:bg-primary" /></div>}</aside>}
       {/* While dragging only this guide moves (a transform); the rail and the chat resize once, on release. */}
       {railSize.separator && <div ref={railSize.guide} hidden aria-hidden="true" className="pointer-events-none fixed inset-y-0 left-0 z-40 w-0.5 bg-primary/70" />}
     </div>
-    {screenMotion.mounted && <ChunkBoundary what={t("chunk.screen")} className="fixed right-4 bottom-4 z-40 rounded-xl border bg-card shadow-md"><ScreenWindow bootstrap={web.bootstrap} refresh={web.refreshBootstrap} live={web.connection === "live"} compact={phone} shown={screenMotion.shown} onClose={closeScreen} /></ChunkBoundary>}
-    <CommandPalette open={commandOpen} onOpenChange={setCommandOpen} view={view} study={study} sessions={sessions} ownerId={ownerId} selectedSessionId={selectedId} theme={theme}
-      onNavigate={navigate} onStudyPage={(page) => setStudy(page)} onSelectSession={setSelected} onTheme={setTheme}
-      onToggleTasks={() => { setMenuOpen(false); if (overlay) setHomeChatOpen(false); setTasksOpen((open) => !open); }} />
+    {screenMotion.mounted && <ChunkBoundary what={t("chunk.screen")} className="fixed right-4 bottom-4 z-40 rounded-xl border bg-card shadow-md"><ScreenWindow bootstrap={bootstrap} refresh={store.refreshBootstrap} live={connection === "live"} compact={phone} shown={screenMotion.shown} onClose={closeScreen} /></ChunkBoundary>}
+    {commandMounted && <ChunkBoundary what={t("command.trigger")}>
+      <CommandPalette open={commandOpen} onOpenChange={setCommandOpen} view={view} study={study} sessions={sessions} ownerId={ownerId} selectedSessionId={selectedId} theme={theme}
+        onNavigate={navigate} onStudyPage={onStudyPage} onSelectSession={setSelected} onTheme={setTheme} onToggleTasks={toggleTasks} />
+    </ChunkBoundary>}
   </div></AgentNameContext.Provider></TooltipProvider>;
 }
 

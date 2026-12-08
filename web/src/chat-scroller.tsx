@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useImperativeHandle, useMemo, useRef, type ReactNode, type Ref } from "react";
+import { createContext, memo, useContext, useEffect, useImperativeHandle, useMemo, useRef, type ReactNode, type Ref } from "react";
 import { ArrowDown } from "lucide-react";
 import {
   MessageScroller, MessageScrollerContent, MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport,
@@ -7,7 +7,7 @@ import {
 import { openingAnchors, type ChatRow as Row } from "./chat-rows.js";
 import { jumpLabel, jumpVisible, unseenKeys } from "./inline-tools.js";
 import { useMountedFor } from "./motion.js";
-import { i18n } from "./i18n/index.js";
+import { i18n, useTranslation } from "./i18n/index.js";
 
 /**
  * The main chat's scroll behaviour: shadcn's Message Scroller (follow the
@@ -50,6 +50,7 @@ export function ChatScroller(props: { keys: readonly string[]; lastRowId?: strin
 }
 
 function Frame({ keys, lastRowId, busy, top, handle, children }: Parameters<typeof ChatScroller>[0]) {
+  useTranslation("chat");
   const { end } = useMessageScrollerScrollable();
   const { visibleMessageIds } = useMessageScrollerVisibility();
   const { scrollToEnd, scrollToMessage } = useMessageScroller();
@@ -107,13 +108,14 @@ function Frame({ keys, lastRowId, busy, top, handle, children }: Parameters<type
 }
 
 /** One transcript row: a scroll anchor only when it is the latest turn of the conversation as it opened. */
-export function ChatRow({ row, children }: { row: Row; children: ReactNode }) {
+export const ChatRow = memo(function ChatRow({ row, children }: { row: Row; children: ReactNode }) {
   const anchors = useContext(Anchors);
   return <MessageScrollerItem messageId={row.id} scrollAnchor={row.anchor && anchors.has(row.key)}>{children}</MessageScrollerItem>;
-}
+});
 
 /** Floats above the composer when the reader is up in the history; fades out at the end. */
 function JumpToLatest({ visible, unseen, onJump }: { visible: boolean; unseen: number; onJump: () => void }) {
+  useTranslation("chat");
   const motion = useMountedFor(visible, 180);
   if (!motion.mounted) return null;
   const label = jumpLabel(unseen);

@@ -188,21 +188,30 @@ export interface PendingSubsessionMessage { requestId: string; text: string; sta
  * failed or unconfirmed message (and its request id, which a retry reuses).
  */
 const pendingStore = new Map<string, PendingSubsessionMessage[]>();
-const pendingListeners = new Set<() => void>();
-export function pendingFor(id: string): PendingSubsessionMessage[] { return pendingStore.get(id) ?? []; }
+const pendingListeners = new Map<string, Set<() => void>>();
+const EMPTY_PENDING: PendingSubsessionMessage[] = [];
+export function pendingFor(id: string): PendingSubsessionMessage[] { return pendingStore.get(id) ?? EMPTY_PENDING; }
 export function updatePending(id: string, update: (old: PendingSubsessionMessage[]) => PendingSubsessionMessage[]): void {
-  const next = update(pendingFor(id));
+  const prev = pendingFor(id);
+  const next = update(prev);
+  if (next === prev) return;
   if (next.length) pendingStore.set(id, next); else pendingStore.delete(id);
-  for (const listener of pendingListeners) listener();
+  const listeners = pendingListeners.get(id);
+  if (listeners) for (const listener of listeners) listener();
 }
 /** One task's messages on their way, re-rendered when they change. */
 export function usePending(id: string): PendingSubsessionMessage[] {
   const [, bump] = useState(0);
   useEffect(() => {
     const listener = () => bump((n) => n + 1);
-    pendingListeners.add(listener);
-    return () => { pendingListeners.delete(listener); };
-  }, []);
+    let set = pendingListeners.get(id);
+    if (!set) { set = new Set(); pendingListeners.set(id, set); }
+    set.add(listener);
+    return () => {
+      set.delete(listener);
+      if (set.size === 0) pendingListeners.delete(id);
+    };
+  }, [id]);
   return pendingFor(id);
 }
 

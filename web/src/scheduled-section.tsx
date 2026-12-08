@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { CalendarClock, ChevronRight, Repeat } from "lucide-react";
 import type { WebCronJob } from "../../src/web/protocol.js";
 import { Button } from "@/components/ui/button";
@@ -14,16 +14,23 @@ const REFRESH_MS = 60_000;
  * same visibility as the Study's Cron tab (the owner's whole schedule).
  * Read-only: a row opens that job in the Study. Hidden when nothing is scheduled.
  */
-export function ScheduledSection({ revision, onNavigate }: { revision: number; onNavigate?: () => void }) {
+export const ScheduledSection = memo(function ScheduledSection({ revision, onNavigate }: { revision: number; onNavigate?: () => void }) {
   const { t } = useTranslation("tasks");
   const [tick, setTick] = useState(0);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    const timer = setInterval(() => { setNow(Date.now()); setTick((value) => value + 1); }, REFRESH_MS);
-    return () => clearInterval(timer);
+    const refresh = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      setNow(Date.now());
+      setTick((value) => value + 1);
+    };
+    const timer = setInterval(refresh, REFRESH_MS);
+    const onVisibility = () => { if (!document.hidden) setNow(Date.now()); };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => { clearInterval(timer); document.removeEventListener("visibilitychange", onVisibility); };
   }, []);
   const [resource] = useResource<{ jobs: WebCronJob[] }>("/cron", revision + tick);
-  const jobs = resource.state === "ready" ? upcomingJobs(resource.value.jobs) : [];
+  const jobs = useMemo(() => (resource.state === "ready" ? upcomingJobs(resource.value.jobs) : []), [resource]);
   if (!jobs.length) return null;
   const go = (hash: string) => { window.location.hash = hash; onNavigate?.(); };
   return <section className="mt-3 border-t pt-3 pr-2.5" aria-labelledby="scheduled-heading">
@@ -46,4 +53,4 @@ export function ScheduledSection({ revision, onNavigate }: { revision: number; o
     <Button variant="ghost" size="sm" onClick={() => go("#study/cron")}
       className="mt-1 h-8 gap-1 rounded-lg px-2.5 text-xs text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground">{t("scheduled.viewAll")}<ChevronRight className="size-3.5" /></Button>
   </section>;
-}
+});

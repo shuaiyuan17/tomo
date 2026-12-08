@@ -29,7 +29,7 @@ export interface PartRuntime {
 export interface SignRuntime { node: LayoutNode; canvas: HTMLCanvasElement; texture: { needsUpdate: boolean }; panel: Object3D | null; text: string | null; color: string; background: string }
 /** A window's sky: redrawn by the stage when the sky changes, and while its weather moves. */
 export interface WindowRuntime { canvas: HTMLCanvasElement; texture: { needsUpdate: boolean } }
-export interface Built { root: Object3D; parts: PartRuntime[]; signs: SignRuntime[]; windows: WindowRuntime[] }
+export interface Built { root: Object3D; parts: PartRuntime[]; signs: SignRuntime[]; windows: WindowRuntime[]; owned: Array<{ dispose(): void }> }
 
 const RAD = Math.PI / 180;
 const recolours = (node: LayoutNode) => node.reactions.some((r) => r.do === "glow" || r.do === "tint");
@@ -53,7 +53,7 @@ export function signPixels(nodes: LayoutNode[]): number {
 
 export function buildNodes(nodes: LayoutNode[], resources: Resources, signScale = 1): Built {
   const root = new Group();
-  const built: Built = { root, parts: [], signs: [], windows: [] };
+  const built: Built = { root, parts: [], signs: [], windows: [], owned: [] };
   for (const node of nodes) root.add(buildNode(node, resources, built, [], signScale));
   return built;
 }
@@ -78,6 +78,7 @@ function buildNode(node: LayoutNode, resources: Resources, built: Built, collect
   const material = (color: string, map?: MeshStandardMaterial["map"]) => {
     if (!own && !map) return resources.shared(color);
     const made = resources.own(color, map ?? undefined);
+    built.owned.push(made);
     if (map) made.emissiveMap = map;
     if (own) { const entry = { material: made, base: made.color.clone() }; for (const list of stack) list.push(entry); }
     return made;
@@ -98,6 +99,7 @@ function buildNode(node: LayoutNode, resources: Resources, built: Built, collect
       [canvas.width, canvas.height] = signCanvasSize(node.size[0], node.size[1], signScale);
       drawSign(canvas, "", node.color, node.background!);
       const texture = resources.canvasTexture(canvas);
+      built.owned.push(texture);
       front = material("#ffffff", texture);
       sign = { node, canvas, texture, panel: null, text: null, color: node.color, background: node.background! };
       built.signs.push(sign);
@@ -128,6 +130,7 @@ function buildWindow(node: LayoutNode, motion: Object3D, resources: Resources, b
   [canvas.width, canvas.height] = windowCanvasSize(w, h);
   const texture = resources.canvasTexture(canvas);
   const pane = resources.own("#ffffff", texture);
+  built.owned.push(texture, pane);
   pane.emissiveMap = texture; pane.emissive.set("#ffffff"); pane.emissiveIntensity = 0.75;
   const frame = material(node.color);
   const mesh = (size: [number, number, number], at: [number, number, number], fill: MeshStandardMaterial | MeshStandardMaterial[]) => {

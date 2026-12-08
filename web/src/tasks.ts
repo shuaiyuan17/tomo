@@ -1,6 +1,7 @@
 import type { WebSession, WebTask } from "../../src/web/protocol.js";
 import { isShellTask } from "./shell.js";
-import { formatLocale, i18n } from "./i18n/index.js";
+import { i18n } from "./i18n/index.js";
+import { formatUnit, formatUnitPair } from "./i18n/format.js";
 
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: tasks:state.*
@@ -53,12 +54,9 @@ export function stateLabel(state: WebTask["state"]): string { return i18n.t(STAT
 export function formatElapsed(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));
   const h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), s = total % 60;
-  const unit = (value: number, unit: "hour" | "minute" | "second", pad = false) =>
-    new Intl.NumberFormat(formatLocale(), { style: "unit", unit, unitDisplay: "narrow", minimumIntegerDigits: pad ? 2 : 1 }).format(value);
-  const pair = (first: string, second: string) => i18n.t("common:format.unitPair", { first, second });
-  if (h) return pair(unit(h, "hour"), unit(m, "minute", true));
-  if (m) return pair(unit(m, "minute"), unit(s, "second", true));
-  return unit(s, "second");
+  if (h) return formatUnitPair(formatUnit(h, "hour"), formatUnit(m, "minute", "narrow", 2));
+  if (m) return formatUnitPair(formatUnit(m, "minute"), formatUnit(s, "second", "narrow", 2));
+  return formatUnit(s, "second");
 }
 
 /** Ended tasks stop the clock at their end time. */
@@ -91,7 +89,11 @@ export function buildTaskView(all: WebTask[], sessions: WebSession[], showAmbien
   const tasks = all.filter((task) => task.subsessionId === undefined);
   const visible = tasks.filter((task) => showAmbient || !task.ambient);
   const bySession = new Map<string, WebTask[]>();
-  for (const task of visible) bySession.set(task.sessionId, [...(bySession.get(task.sessionId) ?? []), task]);
+  for (const task of visible) {
+    let bucket = bySession.get(task.sessionId);
+    if (!bucket) { bucket = []; bySession.set(task.sessionId, bucket); }
+    bucket.push(task);
+  }
   const catalog = new Map(sessions.map((session) => [session.id, session]));
   const groups: TaskGroup[] = [...bySession].map(([sessionId, list]) => {
     const session = catalog.get(sessionId);
@@ -131,7 +133,11 @@ function tree(list: WebTask[]): TaskRow[] {
   const roots: WebTask[] = [];
   for (const task of [...list].sort((a, b) => a.startedAt - b.startedAt || a.taskId.localeCompare(b.taskId))) {
     const parent = task.parentTaskId;
-    if (parent && parent !== task.taskId && ids.has(parent)) children.set(parent, [...(children.get(parent) ?? []), task]);
+    if (parent && parent !== task.taskId && ids.has(parent)) {
+      let bucket = children.get(parent);
+      if (!bucket) { bucket = []; children.set(parent, bucket); }
+      bucket.push(task);
+    }
     else roots.push(task);
   }
   // A task that ended while what it started still runs: running (any
@@ -183,7 +189,9 @@ function tree(list: WebTask[]): TaskRow[] {
       // Keyed by the parent's id whether or not it is still listed, so the
       // key does not change when a parent leaves (or comes back).
       const key = parentKey || t.parentTaskId || "root";
-      byParent.set(key, [...(byParent.get(key) ?? []), t]);
+      let bucket = byParent.get(key);
+      if (!bucket) { bucket = []; byParent.set(key, bucket); }
+      bucket.push(t);
     }
     const folded = new Set<string>();
     for (const list of byParent.values()) if (list.length >= 2) for (const t of list) folded.add(t.taskId);
@@ -207,18 +215,19 @@ function tree(list: WebTask[]): TaskRow[] {
  */
 export interface TreeGuide { last: boolean; through: number[] }
 export function treeGuides(depths: readonly number[]): TreeGuide[] {
-  /** Whether a later row sits at `level` before the list climbs above it. */
-  const continues = (from: number, level: number) => {
-    for (let j = from + 1; j < depths.length; j++) {
-      if (depths[j] < level) return false;
-      if (depths[j] === level) return true;
-    }
-    return false;
-  };
-  return depths.map((depth, i) => ({
-    last: !continues(i, depth),
-    through: Array.from({ length: Math.max(0, depth - 1) }, (_, k) => k + 1).filter((level) => continues(i, level)),
-  }));
+  const n = depths.length;
+  const out = new Array<TreeGuide>(n);
+  // Active depths that still have a sibling below the current row (before climbing shallower).
+  const active = new Set<number>();
+  for (let i = n - 1; i >= 0; i--) {
+    const depth = depths[i];
+    for (const level of active) if (level > depth) active.delete(level);
+    const through: number[] = [];
+    for (let level = 1; level < depth; level++) if (active.has(level)) through.push(level);
+    out[i] = { last: !active.has(depth), through };
+    active.add(depth);
+  }
+  return out;
 }
 
 /**

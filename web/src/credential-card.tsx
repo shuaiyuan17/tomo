@@ -57,6 +57,7 @@ export function CredentialCard({ request, bootstrap, refresh }: { request: WebCr
     const value = field.current?.value ?? "";
     if (field.current) field.current.value = "";
     if (!value) return;
+    setVisible(false); // A retry starts hidden again.
     void answer({ value });
   };
   const toggleLabel = visible ? t("credential.hideValue") : t("credential.showValue");

@@ -103,6 +103,16 @@ describe("shadcn UI upgrades", () => {
     const input = dialog!.querySelector<HTMLInputElement>("input")!;
     expect(document.activeElement).toBe(input);
 
+    // The Enter that confirms an input method's candidate runs nothing.
+    const enter = () => act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });
+    await act(async () => { input.dispatchEvent(new Event("compositionstart", { bubbles: true })); });
+    await enter();
+    expect(props.onNavigate).not.toHaveBeenCalled();
+    await act(async () => { input.dispatchEvent(new Event("compositionend", { bubbles: true })); await new Promise((done) => setTimeout(done, 5)); });
+    await enter();
+    expect(props.onNavigate).toHaveBeenCalledWith("conversation");
+    onOpenChange.mockClear();
+
     // Clicking the "Cost" Study command selects it and closes the palette.
     const costOption = Array.from(dialog!.querySelectorAll<HTMLButtonElement>('[role="option"]')).find((el) => el.textContent?.includes("Cost"))!;
     await act(async () => costOption.click());

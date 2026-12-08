@@ -74,12 +74,14 @@ function Tip({
   label?: React.ReactNode
   side?: React.ComponentProps<typeof TooltipPrimitive.Content>["side"]
   align?: React.ComponentProps<typeof TooltipPrimitive.Content>["align"]
-  children: React.ReactElement
+  children: React.ReactElement<{ disabled?: boolean; title?: string }>
 }) {
   if (!label) return children
+  // A disabled button gets no pointer events, so its reason stays a native title.
+  const trigger = children.props.disabled && typeof label === "string" ? React.cloneElement(children, { title: label }) : children
   return (
     <Tooltip>
-      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipTrigger asChild>{trigger}</TooltipTrigger>
       <TooltipContent side={side} align={align}>
         {label}
       </TooltipContent>

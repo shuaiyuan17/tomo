@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Kbd } from "@/components/ui/kbd";
 import { cn } from "@/lib/utils";
 import type { View } from "./app-header.js";
+import { createCompositionGuard } from "./compose-keys.js";
 import { trapTab } from "./layers.js";
 import { useMountedFor } from "./motion.js";
 import { pinOwnerFirst } from "./session-order.js";
@@ -85,6 +86,7 @@ export function CommandPalette({
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const listId = useId();
+  const ime = useRef(createCompositionGuard());
 
   const close = () => onOpenChange(false);
   const closeRef = useRef(close);
@@ -147,6 +149,7 @@ export function CommandPalette({
     page?.setAttribute("inert", "");
     inputRef.current?.focus();
     const onKey = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return; // The input method's own key.
       if (event.key === "Escape") { event.preventDefault(); closeRef.current(); return; }
       if (event.key === "Tab" && dialogRef.current) trapTab(dialogRef.current, event);
     };
@@ -177,10 +180,12 @@ export function CommandPalette({
           <input ref={inputRef} type="text" role="combobox" aria-expanded="true" aria-controls={listId} aria-activedescendant={activeOptionId}
             aria-label={t("command.placeholder")} placeholder={t("command.placeholder")} value={query}
             onChange={(e) => setQuery(e.target.value)}
+            onCompositionStart={() => ime.current.start()} onCompositionEnd={() => ime.current.end()}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               if (e.key === "ArrowDown" && filtered.length) { e.preventDefault(); setSelectedIndex((i) => (i + 1) % filtered.length); }
               else if (e.key === "ArrowUp" && filtered.length) { e.preventDefault(); setSelectedIndex((i) => (i - 1 + filtered.length) % filtered.length); }
-              else if (e.key === "Enter" && clampedIndex >= 0) { e.preventDefault(); filtered[clampedIndex]!.onSelect(); }
+              else if (clampedIndex >= 0 && ime.current.shouldSubmit({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode })) { e.preventDefault(); filtered[clampedIndex]!.onSelect(); }
             }}
             className="h-7 min-w-0 flex-1 bg-transparent text-[14px] text-foreground placeholder:text-muted-foreground focus:outline-none max-phone:text-base" />
           {query && <button type="button" aria-label={t("command.closeLabel")} onClick={() => setQuery("")}

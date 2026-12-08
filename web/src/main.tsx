@@ -1,4 +1,4 @@
-import { lazy, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { markSubsessionDone, messageSubsession, taskAction } from "./api.js";
@@ -159,18 +159,22 @@ export function App() {
 
   // Quick-jump command palette (`⌘K` / `Ctrl+K`), CSP-safe portal over the app.
   const [commandOpen, setCommandOpen] = useState(false);
+  // Never over another modal layer (drawer, Tasks overlay, image view, confirmation): each traps Tab and closes on Escape itself.
+  const modalNow = useRef(modal); modalNow.current = modal;
+  const openCommand = useCallback(() => {
+    if (!modalNow.current && !document.querySelector('[role="alertdialog"], [aria-modal="true"]:not([data-slot="command-dialog"])')) setCommandOpen(true);
+  }, []);
+  const commandNow = useRef(commandOpen); commandNow.current = commandOpen;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "k") {
-        // Don't hijack if another blocking alertdialog is active.
-        if (document.querySelector('[role="alertdialog"]')) return;
         event.preventDefault();
-        setCommandOpen((open) => !open);
+        if (commandNow.current) setCommandOpen(false); else openCommand();
       }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, []);
+  }, [openCommand]);
 
   const navigate = (target: View) => {
     if (target === "home") window.location.hash = "home";
@@ -185,7 +189,7 @@ export function App() {
       chat={home ? { ref: chatButton, pressed: chatPanel, unread: chatUnread, onToggle: () => { setMenuOpen(false); if (overlay) setTasksOpen(false); setHomeChatOpen((open) => !open); } } : undefined}
       tasks={{ ref: tasksButton, pressed: tasksOpen, running, onToggle: () => { setMenuOpen(false); if (overlay) setHomeChatOpen(false); setTasksOpen((open) => !open); } }}
       screen={screenAllowed ? { ref: screenButton, pressed: screen, onToggle: () => screen ? closeScreen() : setScreenOpen(true) } : undefined}
-      onCommand={() => setCommandOpen(true)} />
+      onCommand={openCommand} />
     <div className="flex min-h-0 flex-1">
       {phone && drawerMotion.mounted && <div aria-hidden="true" onClick={() => closeMenu()} data-state={drawerMotion.shown ? "open" : "closed"}
         className="fixed inset-0 top-(--app-header) z-20 bg-black/20 transition-opacity dark:bg-black/45 duration-[220ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0" />}

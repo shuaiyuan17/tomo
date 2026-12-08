@@ -21,7 +21,7 @@ import { TOMO_INTERNAL_MCP_NAME } from "../mcp/internal-server.js";
 import { repairSdkSessionForResume } from "../sessions/repair.js";
 import { getSdkSessionPath } from "../sessions/store.js";
 import type { SessionMessage, UsageBaseline } from "../sessions/types.js";
-import { isTaskSessionKey } from "../sessions/keys.js";
+import { isDmSessionKey, isTaskSessionKey } from "../sessions/keys.js";
 import type { UsageLedgerRow } from "../usage/ledger.js";
 import { SHUTDOWN_NOT_PROCESSED } from "./block-transcript.js";
 import { DELIVERY_TIMEOUT_MS, LiveSession, QUERY_TIMEOUT_ERROR_PREFIX, STEER_MERGED, SdkResultError, TurnInterruptedError, type McpAuthRefreshOutcome, type QueryResult, type ReplyContext, type TurnRequest } from "./live-session.js";
@@ -31,7 +31,7 @@ import type { GroupSandboxConfig } from "./group-fs-policy.js";
 import { sdkOptions, usesLcmCompact, type SessionContext } from "./sdk-options.js";
 import type { RunWithRetryRequest } from "./turn-runner.js";
 import { flattenSystemPrompt } from "../workspace/system-prompt-blocks.js";
-import { classifyPromptContextChange, type PromptContextLines } from "../workspace/prompt-context-diff.js";
+import { classifyPromptContextChange, rereadNote, type PromptContextLines } from "../workspace/prompt-context-diff.js";
 import { formatTomoEvent } from "../tomo-event.js";
 import { errorMessage } from "../error-text.js";
 import { isContextOverflowError } from "./api-errors.js";
@@ -932,8 +932,8 @@ export class LiveSessionManager {
    * was still running. Each stale session is retired at its own next idle
    * boundary (no turn in flight, no queued/steered work) by retireWhenIdle, so
    * active conversations finish undisturbed and reconnects stagger with each
-   * key's natural traffic. New sessions are always built from the current
-   * workspace, so a changed prompt reaches every key by its next idle turn.
+   * key's natural traffic. A new conversation gets the changed prompt at once;
+   * a resumed one keeps the prompt the SDK recorded until it is compacted.
    */
   private sweepPromptChanges(): void {
     const currentHash = this.hashString(flattenSystemPrompt(this.deps.buildIdentityPrompt()));
@@ -977,13 +977,15 @@ export class LiveSessionManager {
    *   settle/restorePromptContextNote. The snapshot moves on, so each change
    *   is told once.
    * - Anything else (lines reordered, a heading added or removed, too many
-   *   lines): no note; the session is retired as for an identity change, at
-   *   its next idle boundary — at once if it is idle, so this very turn runs
-   *   on a session built from the current files.
-   * - The strict re-read failed: no note, never a guess. Then the session is
-   *   retired only if a prompt built now (the lenient read the prompt builder
-   *   does) would differ from its own — the rule before change notes — so a
-   *   persistently unreadable record does not retire it on every turn.
+   *   lines): a note that lists nothing and says to read the files again.
+   *   The session is NOT retired for it: a resumed conversation goes on with
+   *   the system prompt the SDK recorded on its first request (`snapshot` in
+   *   the SDK's `systemPrompt` option), until it is compacted, so a new
+   *   session would show the old text too, and nobody would tell it.
+   * - The strict re-read failed: no lines are listed, never a guess. The same
+   *   "read them again" note goes out only if the lenient read the prompt
+   *   builder does differs from the snapshot, so a persistently unreadable
+   *   record is not told on every turn.
    *
    * Undefined too when no live session will take the turn (the next one is
    * built from the current files anyway), when it is already being retired,
@@ -1010,23 +1012,16 @@ export class LiveSessionManager {
     if (this.promptContextUntold.has(session)) return undefined;
     const before = this.promptContext.get(session);
     if (!before) return undefined;
-    const now = this.readPromptContext(key, true);
-    if (!now) {
-      const rebuilt = this.readPromptContext(key, false);
-      if (rebuilt && classifyPromptContextChange(before, rebuilt).kind !== "none") {
-        log.info({ key }, "Memory index / roster changed but could not be read in full; retiring the live session");
-        this.markPromptStale(key, session);
-      }
-      return undefined;
-    }
+    const strict = this.readPromptContext(key, true);
+    const now = strict ?? this.readPromptContext(key, false);
+    if (!now) return undefined;
     const change = classifyPromptContextChange(before, now);
     if (change.kind === "none") return undefined;
-    if (change.kind === "retire") {
-      log.info({ key, reason: change.reason }, "Memory index / roster change too large to tell as a note; retiring the live session");
-      this.markPromptStale(key, session);
-      return undefined;
+    const listed = strict && change.kind === "note" ? change.body : undefined;
+    if (!listed) {
+      log.info({ key, reason: change.kind === "reread" ? change.reason : "unreadable" }, "Memory index / roster change not listed in a note; telling the session to read it again");
     }
-    const note = formatTomoEvent("memory", change.body, { name: "changed" });
+    const note = formatTomoEvent("memory", listed ?? rereadNote(isDmSessionKey(key)), { name: "changed" });
     const ticket: PromptContextTicket = { session, before, prefix: `${note}\n\n` };
     this.promptContextUntold.set(session, ticket);
     this.promptContext.set(session, now);

@@ -40,16 +40,16 @@ describe("classifyPromptContextChange", () => {
   it("retires on reordered lines (an entry moved under another heading) or a duplicated one", () => {
     const before = { memory: ["## Work", "- [A](a.md)", "## Home", "- [B](b.md)"], people: [] };
     expect(classifyPromptContextChange(before, { memory: ["## Work", "## Home", "- [A](a.md)", "- [B](b.md)"], people: [] }))
-      .toEqual({ kind: "retire", reason: "reordered" });
+      .toEqual({ kind: "reread", reason: "reordered" });
     expect(classifyPromptContextChange(before, { memory: [...before.memory, "- [A](a.md)"], people: [] }))
-      .toEqual({ kind: "retire", reason: "reordered" });
+      .toEqual({ kind: "reread", reason: "reordered" });
   });
 
   it("retires when a heading is added or removed", () => {
     expect(classifyPromptContextChange(base, { memory: ["## Life", "## Trips", ...base.memory.slice(1)], people: base.people }))
-      .toEqual({ kind: "retire", reason: "heading" });
+      .toEqual({ kind: "reread", reason: "heading" });
     expect(classifyPromptContextChange(base, { memory: base.memory.slice(1), people: base.people }))
-      .toEqual({ kind: "retire", reason: "heading" });
+      .toEqual({ kind: "reread", reason: "heading" });
   });
 
   it("notes up to MAX_NOTED_LINES changed lines across both sections, retires past that", () => {
@@ -57,7 +57,7 @@ describe("classifyPromptContextChange", () => {
     const atLimit = { memory: [...base.memory, ...added(MAX_NOTED_LINES - 1)], people: [...base.people, "- Bob"] };
     expect(classifyPromptContextChange(base, atLimit).kind).toBe("note");
     const over = { memory: [...base.memory, ...added(MAX_NOTED_LINES)], people: [...base.people, "- Bob"] };
-    expect(classifyPromptContextChange(base, over)).toEqual({ kind: "retire", reason: "too-many" });
+    expect(classifyPromptContextChange(base, over)).toEqual({ kind: "reread", reason: "too-many" });
   });
 
   it("tells which heading an added or removed line sits under", () => {
@@ -75,7 +75,7 @@ describe("classifyPromptContextChange", () => {
   it("retires rather than prefix one oversized line to the turn", () => {
     const huge = `- [Big](big.md) — ${"x".repeat(MAX_NOTED_CHARS)}`;
     expect(classifyPromptContextChange(base, { memory: [...base.memory, huge], people: base.people }))
-      .toEqual({ kind: "retire", reason: "too-large" });
+      .toEqual({ kind: "reread", reason: "too-large" });
   });
 
   it("gives the full heading path, so a repeated subheading is not ambiguous", () => {
@@ -91,6 +91,6 @@ describe("classifyPromptContextChange", () => {
     const heading = `## ${"h".repeat(400)}`;
     const before = { memory: [heading, "- [A](a.md)"], people: [] };
     const after = { memory: [heading, "- [A](a.md)", ...Array.from({ length: 6 }, (_, i) => `- [N${i}](n${i}.md)`)], people: [] };
-    expect(classifyPromptContextChange(before, after)).toEqual({ kind: "retire", reason: "too-large" });
+    expect(classifyPromptContextChange(before, after)).toEqual({ kind: "reread", reason: "too-large" });
   });
 });

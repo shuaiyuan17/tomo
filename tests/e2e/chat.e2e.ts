@@ -494,7 +494,7 @@ it("renders channel images as thumbnails (never the path), keeps line breaks, an
   await browserExpect(page.getByText("nice!!", { exact: true })).toBeVisible();
   await browserExpect(page.locator("main")).not.toContainText("[replying to");
   await quote.click();
-  await browserExpect(page.locator("article.message.assistant").filter({ hasText: "the first is merged" })).toHaveClass(/bg-primary/);
+  await browserExpect(page.locator("article.message.assistant").filter({ hasText: "the first is merged" })).toHaveClass(/flash-message/);
   await image.click();
   await browserExpect(page.getByRole("dialog", { name: "Image" })).toBeVisible();
   // The overlay covers the window: no row or scroller contains it (paint/layout containment would).
@@ -1161,7 +1161,7 @@ it("a reply's quote jumps to the quoted message far up and flashes it; focus sta
   await browserExpect(original).not.toBeInViewport();
   await page.getByRole("button", { name: /Replying to/ }).click();
   await browserExpect(original).toBeInViewport();
-  await browserExpect(original).toHaveClass(/bg-primary/);
+  await browserExpect(original).toHaveClass(/flash-message/);
   expect(await page.evaluate(() => !!document.activeElement?.closest("[aria-label='Conversation history']"))).toBe(true);
 });
 

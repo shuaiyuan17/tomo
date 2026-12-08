@@ -79,6 +79,7 @@ export const commands = {
   tasks: {
     usage: "Usage: /tasks or /tasks all",
     unavailable: "Tasks are unavailable: /tasks reads the web UI's Tasks panel, and the web UI is off.",
+    subsessionHint: "/s lists every sub-session; /s 12 shows one.",
   },
   todo: {
     ownerOnly: "Only the owner can change todos.",

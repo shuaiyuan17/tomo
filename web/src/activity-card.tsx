@@ -96,9 +96,12 @@ function Quote({ text, lines, plain: bare, truncated }: { text: string; lines: 2
     return () => observer.disconnect();
   }, [text, open]);
   return <div className={bare ? "mt-1" : "mt-2"}>
-    <p ref={ref} data-slot="activity-quote" className={cn("m-0 whitespace-pre-wrap [overflow-wrap:anywhere]",
-      bare ? "text-[12.5px] leading-relaxed text-muted-foreground" : "rounded-[10px] bg-foreground/[0.05] px-3 py-2 text-[13px] leading-relaxed text-foreground",
-      !open && (lines === 2 ? "line-clamp-2" : lines === 3 ? "line-clamp-3" : "line-clamp-6"))}>{text}</p>
+    {/* The padding is on the box, not the clamped text: a clamp hides overflow only past its own padding, so the next line would show in it. */}
+    <div className={bare ? undefined : "rounded-[10px] bg-foreground/[0.05] px-3 py-2"}>
+      <p ref={ref} data-slot="activity-quote" className={cn("m-0 whitespace-pre-wrap [overflow-wrap:anywhere]",
+        bare ? "text-[12.5px] leading-relaxed text-muted-foreground" : "text-[13px] leading-relaxed text-foreground",
+        !open && (lines === 2 ? "line-clamp-2" : lines === 3 ? "line-clamp-3" : "line-clamp-6"))}>{text}</p>
+    </div>
     {long && <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open}
       className="mt-1 rounded px-1 text-[11.5px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">{open ? t("card.showLess") : t("card.showAll")}</button>}
     {truncated && (open || !long) && <p className="m-0 mt-1 text-[11.5px] text-muted-foreground">{t("card.longer")}</p>}

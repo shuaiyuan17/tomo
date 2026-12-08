@@ -24,6 +24,7 @@ import {
 import { SubsessionService, type TaskTurnOutcome } from "./agent/subsessions/service.js";
 import type { TurnFailure } from "./agent/subsessions/failure.js";
 import { SubsessionWakes } from "./agent/subsessions/wakes.js";
+import { openTaskLines } from "./agent/subsessions/commands.js";
 import { TaskOwnerRouting } from "./agent/subsessions/owner-routing.js";
 import { InboxReplay } from "./agent/inbound-replay.js";
 export { interruptedNoteChunks } from "./agent/inbound-replay.js";
@@ -455,6 +456,14 @@ export class Agent {
         serverName,
         config.mcpServers ?? {},
       ),
+      openSubsessions: (key) => {
+        try {
+          return this.subsessions ? openTaskLines(ownerT("subsessions"), this.subsessions, key) : [];
+        } catch (err) {
+          log.warn({ err }, "/tasks: could not read the sub-sessions");
+          return [];
+        }
+      },
       listTasks: (key, since) => this.taskSource?.listFor(key, since),
       sendToOwnerDm: async (owner, text) => {
         const target = this.router.dmReplyTarget(ownerSessionKey(owner));

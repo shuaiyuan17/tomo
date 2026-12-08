@@ -47,6 +47,21 @@ describe("/tasks chat command", () => {
     await agent.stop();
   });
 
+  it("puts the owner's open sub-sessions first in their DM, with or without other tasks, and never in a group", async () => {
+    const { agent, tg, board } = setup();
+    const deps = (agent as unknown as { commands: { deps: { openSubsessions: (key: string) => string[]; listTasks: unknown } } }).commands.deps;
+    deps.openSubsessions = (key) => [`s1 · Fix CI — working (${key})`];
+    await tg.simulateCommand("tasks", OWNER_ID, "Shuai", undefined, OWNER_ID);
+    expect(tg.sent[0].text).toMatch(/^s1 · Fix CI — working \(dm:shuai\)\n\nTasks · 1 running[^]*\n\n\/s lists every sub-session/);
+    await tg.simulateCommand("tasks", GROUP, "Shuai", undefined, OWNER_ID);
+    expect(tg.sent[1].text).not.toContain("s1 · Fix CI");
+    deps.listTasks = () => undefined;
+    await tg.simulateCommand("tasks", OWNER_ID, "Shuai", undefined, OWNER_ID);
+    expect(tg.sent[2].text).toMatch(/^s1 · Fix CI — working \(dm:shuai\)\n\n\/s lists/);
+    board.dispose();
+    await agent.stop();
+  });
+
   it("in a group, lists only that group's own tasks", async () => {
     const { agent, tg, board } = setup();
     // A member, and the owner too (not summoned): the group's own session only.

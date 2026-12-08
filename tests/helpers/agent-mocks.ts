@@ -499,7 +499,8 @@ export function sdkModuleMock() {
         sessionKey: options?.env?.TOMO_SESSION_KEY ?? "",
         options: (options ?? {}) as Record<string, unknown>,
       });
-      const systemPrompt = (options as { systemPrompt?: string | string[] } | undefined)?.systemPrompt;
+      const given = (options as { systemPrompt?: string | string[] | { prompt: string | string[] } } | undefined)?.systemPrompt;
+      const systemPrompt = typeof given === "object" && !Array.isArray(given) ? given.prompt : given;
       return createMockQuery(prompt, options?.env?.TOMO_SESSION_KEY ?? "",
         Array.isArray(systemPrompt) ? systemPrompt.join("\n") : systemPrompt ?? "");
     }),

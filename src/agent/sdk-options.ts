@@ -214,7 +214,15 @@ export function sdkOptions(
   const resolvedLabel = modelLabel(resolvedModel);
   const modelDisplay = resolvedLabel === resolvedModel ? resolvedModel : `${resolvedModel} — ${resolvedLabel}`;
   dynamicSections.push(renderRuntimeSection(modelDisplay));
-  const systemPrompt = assembleSystemPrompt(staticPrompt, dynamicSections);
+  const promptBlocks = assembleSystemPrompt(staticPrompt, dynamicSections);
+  // By default the SDK records a conversation's system prompt on its first
+  // request and sends that record on every resume, whatever is passed here.
+  // The shared variant is normally a resume of the full one, so it opts out:
+  // `snapshot: false` sends this prompt and leaves the record alone, which is
+  // what the next full session resumes with.
+  const systemPrompt = !isGroup && !sessionContext?.subsession && sessionContext?.sharedPrompt === true
+    ? { type: "custom" as const, prompt: promptBlocks, snapshot: false }
+    : promptBlocks;
 
   const sdkEnv = buildSdkEnv({
     disableAutoCompact: shouldDisableAutoCompact,

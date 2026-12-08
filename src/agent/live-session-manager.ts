@@ -340,6 +340,12 @@ export class LiveSessionManager {
   private promptContextUntold = new WeakMap<LiveSession, PromptContextTicket>();
   /** Live sessions built with the SHARED prompt variant (dm: keys only). Absent: the full prompt. */
   private sharedPrompt = new WeakSet<LiveSession>();
+  /** What a dm: conversation's full prompt showed (or was last told) when its
+   *  session was closed for the shared variant. The full session that resumes
+   *  the same conversation sends the SDK's record of that prompt, not the
+   *  files as they are by then, so it is compared against this. Dropped when
+   *  the conversation is compacted: the record goes with it. */
+  private fullPromptContext = new Map<string, { sdkSessionId: string; lines: PromptContextLines }>();
   private liveSessionCreates = new Map<string, Promise<LiveSession>>();
   private lastPromptHash: string = "";
   private stopping = false;
@@ -898,6 +904,7 @@ export class LiveSessionManager {
       session.interrupt(new TurnInterruptedError());
     }
     const sdkSessionId = session?.getSessionId() ?? this.deps.getSdkSessionId(key) ?? null;
+    this.fullPromptContext.delete(key);
     if (session) {
       this.promptStale.delete(session);
       this.liveSessions.delete(key);
@@ -1006,8 +1013,8 @@ export class LiveSessionManager {
     const session = this.liveSessions.get(key);
     if (!session?.isAlive() || this.promptStale.has(session)) return undefined;
     // A session on the shared variant is told nothing and is not retired for
-    // a memory change: a group is part of it, and its next switch back to the
-    // full prompt rebuilds it from the current files anyway.
+    // a memory change: a group is part of it, and after the switch back to
+    // the full prompt the change is told from there (fullPromptContext).
     if (this.sharedPrompt.has(session)) return undefined;
     if (this.promptContextUntold.has(session)) return undefined;
     const before = this.promptContext.get(session);
@@ -1238,7 +1245,11 @@ export class LiveSessionManager {
     this.liveSessions.set(key, session);
     if (sharedPrompt && !subsession) this.sharedPrompt.add(session);
     if (plannedId) this.plannedIds.set(session, plannedId);
-    if (promptContext) this.promptContext.set(session, promptContext);
+    if (promptContext) {
+      const kept = sharedPrompt ? undefined : this.fullPromptContext.get(key);
+      if (!sharedPrompt) this.fullPromptContext.delete(key);
+      this.promptContext.set(session, kept && kept.sdkSessionId === resumeId ? kept.lines : promptContext);
+    }
     this.armIdleReaper();
     this.externalMcpServersBySession.set(key, new Set(Object.keys(externalMcpServers)));
     this.mcpServerConfigsBySession.set(key, {
@@ -1841,6 +1852,7 @@ export class LiveSessionManager {
       const blocker = this.variantSwitchBlocker(key, session, token);
       if (!blocker) {
         log.info({ key, to: need.shared ? "shared" : "full" }, "Reloading the live session with the other prompt variant for this turn");
+        if (need.shared) this.keepFullPromptContext(key, session);
         this.closeReaped(key, session);
         continue;
       }
@@ -1858,6 +1870,13 @@ export class LiveSessionManager {
       if (session.isBusy()) await withTimeout(session.waitForIdle(), wait);
       else await new Promise<void>((resolve) => { setTimeout(resolve, wait); });
     }
+  }
+
+  /** See `fullPromptContext`. A note in flight is dropped by the switch (promptForSession), so it counts as untold. */
+  private keepFullPromptContext(key: string, session: LiveSession): void {
+    const lines = this.promptContextUntold.get(session)?.before ?? this.promptContext.get(session);
+    const sdkSessionId = session.getSessionId() ?? this.deps.getSdkSessionId(key);
+    if (lines && sdkSessionId) this.fullPromptContext.set(key, { sdkSessionId, lines });
   }
 
   /**
@@ -2022,6 +2041,7 @@ export class LiveSessionManager {
     if (sid && pendingTriggerIsCompact(sid, config.sdkSessionsDir)) this.deps.onCompacted?.(key);
     const compactedThisTurn = sid ? checkAndClearCompactTrigger(sid, config.sdkSessionsDir) : false;
     if (compactedThisTurn) {
+      this.fullPromptContext.delete(key);
       // The trigger is consumed now; keep background launches denied until
       // the close below has actually happened.
       this.compactReservations.holdForReload(key);

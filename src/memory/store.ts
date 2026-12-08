@@ -562,8 +562,11 @@ export class MemoryStore {
   /**
    * Lines matching `query`, scored the way recall_conversation scores messages
    * (`RecallScorer`: words in any order, rarer words weigh more, two-character
-   * pieces for Han and kana, a bonus for the exact phrase). The best
-   * `SEARCH_MAX_RESULTS` are kept and returned in file order, cores first.
+   * pieces for Han and kana). A line that holds the query as typed, inside a
+   * longer word too, always matches and comes first: this is how every copy of
+   * a value is found ("AA00" in "AA00123"). A query without a space is one such
+   * value: when lines hold it, only they are returned. At most
+   * `SEARCH_MAX_RESULTS`, each of the two groups in file order, cores first.
    * `journal/` folders are left out unless `opts.journal`.
    */
   search(access: MemoryAccess, query: string, opts: { journal?: boolean } = {}): { hits: Array<{ path: string; line: number; text: string }>; truncated: boolean } {
@@ -585,7 +588,10 @@ export class MemoryStore {
     const searched = opts.journal ? all.entries : all.entries.filter((e) => !isJournalMemoryPath(e.path));
     // The cores first: they are what every conversation holds.
     const files = [...searched.filter((e) => isCoreMemoryPath(e.path)), ...searched.filter((e) => !isCoreMemoryPath(e.path))];
-    const scorer = new RecallScorer<{ order: number; path: string; line: number; text: string }>([phrase]);
+    const needle = phrase.toLocaleLowerCase();
+    type Line = { order: number; path: string; line: number; text: string };
+    const literal: Array<Line & { at: number }> = [];
+    const scorer = new RecallScorer<Line>([phrase]);
     let order = 0;
     // The budget bounds the reading (collectMemoryFiles); what was read is always searched.
     for (const file of files) {
@@ -594,20 +600,36 @@ export class MemoryStore {
       for (let i = 0; i < lines.length; i++) {
         const line = lines[i];
         if (line.trim() === "" || (barredCore && isPrivateIndexLine(line))) continue;
-        scorer.observe({ order: order++, path: file.path, line: i + 1, text: line }, line);
+        const item = { order: order++, path: file.path, line: i + 1, text: line };
+        const at = line.toLocaleLowerCase().indexOf(needle);
+        if (at >= 0) literal.push({ ...item, at });
+        // Literal lines too: the words' weights are counted over every line.
+        scorer.observe(item, line);
       }
     }
-    // An earlier line counts as "newer", so a tie goes to the cores and the
-    // order returned is the reverse of file order; put it back.
-    const { hits, matched } = scorer.results(SEARCH_MAX_RESULTS, (a, b) => a.order - b.order);
-    const inOrder = hits.map((h) => ({ ...h.item, at: h.matchIndex })).sort((a, b) => a.order - b.order);
+    let rest: typeof literal = [];
+    let matched = literal.length;
+    if (!literal.length || /\s/.test(phrase)) {
+      const held = new Set(literal.map((l) => l.order));
+      // Enough that dropping the literal lines leaves a full page. An earlier
+      // line counts as "newer", so a tie goes to the cores.
+      const scored = scorer.results(SEARCH_MAX_RESULTS + literal.length, (a, b) => a.order - b.order);
+      const loose = scored.hits.filter((h) => !held.has(h.item.order));
+      matched += scored.matched > scored.hits.length ? SEARCH_MAX_RESULTS + 1 : loose.length;
+      rest = loose
+        .sort((a, b) => b.score - a.score || a.item.order - b.item.order)
+        .slice(0, Math.max(0, SEARCH_MAX_RESULTS - literal.length))
+        .map((h) => ({ ...h.item, at: h.matchIndex }))
+        .sort((a, b) => a.order - b.order);
+    }
+    const inOrder = [...literal.slice(0, SEARCH_MAX_RESULTS), ...rest];
     return {
       hits: inOrder.map(({ path, line, text, at }) => ({
         path,
         line,
         text: text.length <= 300 ? text : `${at > 80 ? "…" : ""}${text.slice(Math.max(0, at - 80), at + 220)}…`,
       })),
-      truncated: all.truncated || matched > hits.length,
+      truncated: all.truncated || matched > inOrder.length,
     };
   }
 

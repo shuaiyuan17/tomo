@@ -385,12 +385,21 @@ describe("memory_search", () => {
     expect(r.text.split("\n")).toEqual(["MEMORY.md:2: - Aisle seats", "travel.md:5: - AISLE please"]);
   });
 
-  it("is scored like recall: words in any order, whole words, Chinese by pieces", async () => {
+  it("without a line that holds the query as typed, it is scored like recall: words in any order, Chinese by pieces", async () => {
     put("trip.md", topic("t", "- seats: aisle on long flights\n- an aisleway\n- 搬家时间定在周六\n- 时间不够\n"));
     const t = tools();
     expect((await t.call("memory_search", { query: "flights aisle" })).text).toBe("trip.md:4: - seats: aisle on long flights");
-    expect((await t.call("memory_search", { query: "aisle" })).text).not.toContain("aisleway");
-    expect((await t.call("memory_search", { query: "搬家时间" })).text).toBe("trip.md:6: - 搬家时间定在周六");
+    expect((await t.call("memory_search", { query: "aisle flights" })).text).not.toContain("aisleway");
+    expect((await t.call("memory_search", { query: "周六搬家" })).text).toBe("trip.md:6: - 搬家时间定在周六");
+  });
+
+  it("finds every copy of a value: inside a longer word, ahead of looser matches, and alone when the query has no space", async () => {
+    put("a.md", topic("a", "- 50 beans\n- window by the seat\n"));
+    put("b.md", topic("b", "- form AA00123\n- build 0.1.50\n- window seat\n"));
+    const search = async (query: string) => (await tools().call("memory_search", { query })).text.split("\n");
+    expect(await search("aa00")).toEqual(["b.md:4: - form AA00123"]);
+    expect(await search("0.1.50")).toEqual(["b.md:5: - build 0.1.50"]);
+    expect(await search("window seat")).toEqual(["b.md:6: - window seat", "a.md:5: - window by the seat"]);
   });
 
   it("keeps the best matches: the exact phrase late in a file beats earlier lines with the same words", async () => {

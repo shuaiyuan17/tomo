@@ -75,7 +75,7 @@ export function buildMemoryTools(deps: { store: () => MemoryStore; access: () =>
     ),
     tool(
       "memory_search",
-      "Find lines in memory files that match `query`, scored like recall_conversation: whole words in any order (case-insensitive), rarer words count more, Chinese and Japanese by two-character pieces; a line needs most of the query, and one with the exact phrase ranks highest. Returns the best matches as path, line number and the line, in file order. Files under journal/ are left out unless `include_journal` is true. Use it before you add a fact, and to find every copy of a value you are correcting.",
+      "Find lines in memory files that match `query` (case-insensitive). Lines holding it as typed come first, inside a longer word too; a query without spaces returns only those when there are any. Otherwise it is scored like recall_conversation: whole words in any order, rarer words count more, Chinese and Japanese by two-character pieces. Returns up to 50 matches as path, line number and the line. Files under journal/ are left out unless `include_journal` is true. Use it before you add a fact, and to find every copy of a value you are correcting (search the exact value).",
       {
         query: z.string().min(1).max(200).describe("A few distinctive words, or the exact value to find."),
         include_journal: z.boolean().optional().describe("Also search journal/ folders (default false)."),

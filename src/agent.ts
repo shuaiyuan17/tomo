@@ -440,7 +440,7 @@ export class Agent {
       sessions: this.sessions,
       pauses: this.pauses,
       modelOverrides: this.modelOverrides,
-      closeLiveSession: (key) => this.liveSessionManager.closeLiveSession(key),
+      closeForNewSession: (key) => this.liveSessionManager.closeForNewSession(key),
       closeToResume: (key) => this.liveSessionManager.closeToResume(key),
       isSessionLive: (key) => this.liveSessionManager.isAlive(key),
       rewindSession: (key, count) => this.rewindSession(key, count),

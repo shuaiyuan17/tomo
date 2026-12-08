@@ -61,7 +61,7 @@ export interface ChatCommandDeps {
   pauses: PauseStore;
   /** Shared with the Agent — per-session model overrides read at session create time. */
   modelOverrides: Map<string, string>;
-  closeLiveSession(key: string): void;
+  closeForNewSession(key: string): void;
   /** Close a session whose conversation goes on in the next one (LiveSessionManager.closeToResume). */
   closeToResume(key: string): void;
   isSessionLive(key: string): boolean;
@@ -191,7 +191,7 @@ export class ChatCommandHandler {
     }
 
     if (command === "new") {
-      this.deps.closeLiveSession(key);
+      this.deps.closeForNewSession(key);
       this.deps.sessions.clearSdkSessionId(key);
       log.info({ channel: channel.name, chatId, sender: senderName }, "New session started via /new");
       await this.reply(channel, chatId, t("newSession"));

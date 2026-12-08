@@ -338,6 +338,34 @@ describe("TurnRunner reply turns", () => {
     expect(h.typingStops).toEqual([{ clear: true }]);
   });
 
+  it.each([true, false])("a steer merged into a turn that failed puts its notes back and tells the next turn (error already shown: %s)", async (shown) => {
+    const restored: string[] = [];
+    const settled: string[] = [];
+    const told: string[] = [];
+    const h = makeHarness(async (req) => {
+      req.onPromptHandedOff?.();
+      req.replyContext!.joinedFailure = { error: new Error("API Error: 529"), shown };
+      return STEER_MERGED;
+    }, {
+      drainPendingNotes: () => "[note] ",
+      settlePendingNotes: (_key, notes) => { settled.push(notes); },
+      restoreInterruptedPendingNotes: (_key, notes) => { restored.push(notes); },
+      queueDeliveryFailureNote: (_key, note) => { told.push(note); },
+    });
+    const result = await h.runner.runTurn(replySpec(h, {
+      prompt: "what time is it?",
+      delivery: { kind: "reply", channel: h.channel, chatId: "123", steer: true },
+    }));
+
+    expect(result).toBe(false);
+    expect(settled).toEqual([]);
+    expect(restored).toEqual(["[note] "]);
+    expect(told).toEqual([expect.stringContaining("what time is it?")]);
+    // One error in the chat, never two.
+    expect(h.channel.sent.map((m) => m.text)).toEqual(shown ? [] : ["[error] API Error: 529"]);
+    expect(h.typingStops).toEqual([{ clear: true }]);
+  });
+
   it("delivers thrown errors as [error] text through channel.send", async () => {
     const h = makeHarness(async () => { throw new Error("boom"); });
     const result = await h.runner.runTurn(replySpec(h));

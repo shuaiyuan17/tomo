@@ -1381,6 +1381,17 @@ export class LiveSessionManager {
     if (session && this.liveSessions.get(key) === session && !this.closingWait(key)) this.closeTimedOut(key, session);
   }
 
+  /**
+   * /new: close the key's session and end every turn already dispatched for
+   * the key, as a /rewind does. None of them is retried: the retry would run
+   * the old conversation's message in the new one.
+   */
+  closeForNewSession(key: string): void {
+    for (const token of this.dispatches.get(key) ?? []) token.interrupted = true;
+    if (!this.closingWait(key)) this.liveSessions.get(key)?.interrupt(new TurnInterruptedError("Turn stopped by /new."));
+    this.closeLiveSession(key);
+  }
+
   /** Close the key's session and drop it at once (/new, a stopped task, the reload after a compact). */
   closeLiveSession(key: string): void {
     const session = this.liveSessions.get(key);
@@ -1601,7 +1612,7 @@ export class LiveSessionManager {
     try {
       return await this.dispatchTurnOnce(req, token);
     } catch (err) {
-      // Only suspendForRewind marks the token: a forced compaction's
+      // Only suspendForRewind and closeForNewSession mark the token: a forced compaction's
       // interrupt raises the same error, and is not the owner's stop.
       if (token.interrupted && err instanceof TurnInterruptedError) req.onRewound?.();
       throw err;

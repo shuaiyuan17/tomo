@@ -1284,6 +1284,26 @@ describe("LiveSession error results", () => {
     expect(session.isBusy()).toBe(false);
   });
 
+  it.each([
+    ["an error result", () => [errorResult("error_during_execution")], undefined],
+    ["an API error as its text", () => [assistantEvent("API Error: 529 overloaded"), resultEvent()], undefined],
+    ["an error result on a turn that shows it", () => [errorResult("error_during_execution")], { turnId: "t", channel: "imessage", interactive: true }],
+  ])("tells a merged steer that its turn failed: %s", async (_what, events, hostContext) => {
+    const { session, harness } = makeSession();
+    const host = session.send("first", undefined, undefined, undefined, undefined, undefined, false, hostContext).catch(() => undefined);
+    await waitFor(() => harness.inputs.length === 1);
+    const replyContext: ReplyContext = { turnId: "s", channel: "imessage" };
+    const steered = session.steer("second", undefined, undefined, undefined, undefined, undefined, undefined, { replyContext });
+    await waitFor(() => harness.inputs.length === 2);
+
+    harness.pushEvent(userEcho("second"));
+    for (const event of events()) harness.pushEvent(event);
+
+    await host;
+    await expect(steered).resolves.toBe(STEER_MERGED);
+    expect(replyContext.joinedFailure).toMatchObject({ error: expect.any(Error), shown: hostContext !== undefined });
+  });
+
   it("leaves a clean success result untouched", async () => {
     const { session, harness } = makeSession();
     const p = session.send("hi");

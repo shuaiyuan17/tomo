@@ -440,9 +440,11 @@ export interface TurnRunnerDeps {
    * Queue a DURABLE note for the session's next turn — one that survives a
    * restart. Used for blocks that did not (fully) reach the chat: the next
    * turn must know, even if the daemon restarts first. Falls back to the
-   * in-memory error note when unwired.
+   * in-memory error note when unwired. `ownerOnly`: it quotes a
+   * message written in the session's own chat, so on the owner's session it
+   * waits for the owner's next turn.
    */
-  queueDeliveryFailureNote?(sessionKey: string, note: string): void;
+  queueDeliveryFailureNote?(sessionKey: string, note: string, ownerOnly?: boolean): void;
   /**
    * Read-and-clear: did this session drop a non-empty thinking block that no
    * text block followed? True at the end of a turn means the model's last
@@ -733,7 +735,9 @@ export class TurnRunner {
         // only when it was itself answering one; otherwise this turn says it.
         spec.completed = false;
         // Not after a safeguard refusal: quoting the message could bring it on again.
-        if (!isSafeguardError(failed.error.message)) this.deps.queueDeliveryFailureNote?.(spec.key, unansweredNote(spec.prompt));
+        if (!isSafeguardError(failed.error.message)) {
+          this.deps.queueDeliveryFailureNote?.(spec.key, unansweredNote(spec.prompt), reply.steerAudience?.includes(spec.key) ?? true);
+        }
         if (!failed.shown) throw failed.error;
       }
       await stopTyping({ clear: true });

@@ -342,6 +342,7 @@ describe("TurnRunner reply turns", () => {
     const restored: string[] = [];
     const settled: string[] = [];
     const told: string[] = [];
+    const ownerOnly: unknown[] = [];
     const h = makeHarness(async (req) => {
       req.onPromptHandedOff?.();
       req.replyContext!.joinedFailure = { error: new Error("API Error: 529"), shown };
@@ -350,14 +351,16 @@ describe("TurnRunner reply turns", () => {
       drainPendingNotes: () => "[note] ",
       settlePendingNotes: (_key, notes) => { settled.push(notes); },
       restoreInterruptedPendingNotes: (_key, notes) => { restored.push(notes); },
-      queueDeliveryFailureNote: (_key, note) => { told.push(note); },
+      queueDeliveryFailureNote: (_key, note, owner) => { told.push(note); ownerOnly.push(owner); },
     });
     const result = await h.runner.runTurn(replySpec(h, {
       prompt: "what time is it?",
-      delivery: { kind: "reply", channel: h.channel, chatId: "123", steer: true },
+      delivery: { kind: "reply", channel: h.channel, chatId: "123", steer: true, steerAudience: [shown ? replySpec(h).key : "telegram:-100"] },
     }));
 
     expect(result).toBe(false);
+    // Written in the session's own chat, or in a summoned group.
+    expect(ownerOnly).toEqual([shown]);
     expect(settled).toEqual([]);
     expect(restored).toEqual(["[note] "]);
     expect(told).toEqual([expect.stringContaining("what time is it?")]);

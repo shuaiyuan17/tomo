@@ -418,7 +418,8 @@ describe("CredentialBroker", () => {
     it("does not store a late reply under a newer request's name", async () => {
       await requestThenDie("old");
       const late = expiredBroker();
-      await late.request("new", "p", SESSION, IM);
+      await late.handleInbound(im.ch, ordinary({ timestamp: Date.now() + HOUR }));
+      expect(await late.request("new", "p", SESSION, IM)).toMatchObject({ ok: true });
       expect(await late.handleInbound(im.ch, reply())).toBe(true);
       expect(backend.items.size).toBe(0);
       late.shutdown();
@@ -429,7 +430,9 @@ describe("CredentialBroker", () => {
       const broker = make();
       await broker.request("old", "p", SESSION, IM);
       await vi.advanceTimersByTimeAsync(CREDENTIAL_REQUEST_TIMEOUT_MS + 10_000);
-      await broker.request("new", "p", SESSION, IM);
+      await broker.handleInbound(im.ch, ordinary());
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await broker.request("new", "p", SESSION, IM)).toMatchObject({ ok: true });
       // Sent before the new request: still the old one's late reply. So is one on another channel.
       expect(await broker.handleInbound(im.ch, reply({ timestamp: Date.now() - 1_000 }))).toBe(true);
       expect(await broker.handleInbound(tg.ch, reply({ senderId: TG_OWNER, chatId: "1001" }))).toBe(true);
@@ -437,6 +440,32 @@ describe("CredentialBroker", () => {
       await vi.advanceTimersByTimeAsync(5_000);
       expect(await broker.handleInbound(im.ch, reply())).toBe(true);
       expect([...backend.items]).toEqual([["new", FAKE]]);
+      broker.shutdown();
+    });
+
+    it("does not ask for another name until the owner has written since one timed out", async () => {
+      vi.useFakeTimers();
+      const broker = make();
+      await broker.request("old", "p", SESSION, IM);
+      await vi.advanceTimersByTimeAsync(HOUR);
+      await broker.handleInbound(im.ch, reply({ text: "[tapback: like]", rawText: undefined }));
+      expect(await broker.request("new", "p", SESSION, IM)).toMatchObject({ ok: false, error: expect.stringContaining("old timed out") });
+      // Asked for again, the answer lands under its own name.
+      expect(await broker.request("old", "p", SESSION, IM)).toMatchObject({ ok: true });
+      await broker.handleInbound(im.ch, reply());
+      expect([...backend.items]).toEqual([["old", FAKE]]);
+      expect(await broker.request("new", "p", SESSION, IM)).toMatchObject({ ok: true });
+      broker.shutdown();
+    });
+
+    it("the web card is bound to its request, so it is never held up", async () => {
+      vi.useFakeTimers();
+      const broker = make();
+      for (const origin of [IM, WEB]) {
+        await broker.request(`old-${origin.channelName}`, "p", SESSION, origin);
+        await vi.advanceTimersByTimeAsync(HOUR);
+      }
+      expect(await broker.request("new", "p", SESSION, WEB)).toMatchObject({ ok: true });
       broker.shutdown();
     });
 

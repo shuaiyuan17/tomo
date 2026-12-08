@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, renameSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { join, basename, dirname } from "node:path";
 import { isEnoent, writeFileAtomicSync } from "./fs-utils.js";
 import { defaultRuntimePaths } from "./runtime-paths.js";
@@ -472,6 +472,16 @@ export function upsertPerson(
 ): UpsertPersonResult {
   const dirs = opts.dirs ?? defaultPeopleDirs();
   const people = loadPeople({ includePrivate: opts.includePrivate, dirs });
+  // Checked before anything on disk changes. Rejected rather than
+  // stored-and-ignored: the writer is a tool call the model can correct
+  // immediately, and a typo that silently never renders is the harder failure
+  // to notice. Stored canonicalized so the same zone spelled two ways renders
+  // identically.
+  const rawZone = input.timezone?.trim();
+  const timezone = rawZone ? canonicalTimeZone(rawZone) : undefined;
+  if (rawZone && !timezone) {
+    throw new Error(`"${rawZone}" is not a valid IANA time zone identifier (e.g. "Asia/Tokyo", "America/New_York").`);
+  }
   const matchKey = input.match ?? input.name;
   const matches = findPeopleByName(people, matchKey);
   if (matches.length > 1) {
@@ -482,6 +492,7 @@ export function upsertPerson(
 
   let record = matches[0];
   let created = false;
+  let movedFrom: string | undefined;
   if (!record) {
     const dir = input.isPrivate ? dirs.privateDir : dirs.publicDir;
     mkdirSync(dir, { recursive: true });
@@ -505,9 +516,8 @@ export function upsertPerson(
     for (let i = 2; existsSync(join(dir, file)); i++) {
       file = `${basename(record.filePath, ".md")}-${i}.md`;
     }
-    const newPath = join(dir, file);
-    renameSync(record.filePath, newPath);
-    record.filePath = newPath;
+    movedFrom = record.filePath;
+    record.filePath = join(dir, file);
     record.isPrivate = input.isPrivate;
   }
 
@@ -533,24 +543,23 @@ export function upsertPerson(
     if (record.handles[channel] === "") delete record.handles[channel];
   }
   if (input.timezone !== undefined) {
-    const raw = input.timezone.trim();
-    if (!raw) {
-      delete record.timezone;
-    } else {
-      // Rejected rather than stored-and-ignored: the writer is a tool call the
-      // model can correct immediately, and a typo that silently never renders
-      // is the harder failure to notice. Stored canonicalized so the same zone
-      // spelled two ways renders identically.
-      const canonical = canonicalTimeZone(raw);
-      if (!canonical) {
-        throw new Error(`"${raw}" is not a valid IANA time zone identifier (e.g. "Asia/Tokyo", "America/New_York").`);
-      }
-      record.timezone = canonical;
-    }
+    if (timezone) record.timezone = timezone;
+    else delete record.timezone;
   }
   if (input.notes !== undefined) record.notes = input.notes.trim();
 
+  // A move writes the new content at the new place, then removes the old file:
+  // old content never shows up in the other subtree, and a failed write leaves
+  // the record where it was.
   savePersonRecord(record);
+  if (movedFrom) {
+    try {
+      unlinkSync(movedFrom);
+    } catch (err) {
+      rmSync(record.filePath, { force: true });
+      throw err;
+    }
+  }
   return { record, created };
 }
 

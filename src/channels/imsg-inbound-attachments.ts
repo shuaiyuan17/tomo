@@ -1,11 +1,12 @@
 import { readFile, stat, unlink } from "node:fs/promises";
 import { basename } from "node:path";
 import type { IncomingMessage, MessageHandler, ImageAttachment, DocumentAttachment } from "./types.js";
-import { formatImageMarker, formatStickerMarker } from "./imageStore.js";
+import { formatImageMarker, formatStickerMarker, MAX_IMAGE_BYTES } from "./imageStore.js";
 import { formatDocumentMarker, isSupportedDocumentMime, MAX_DOCUMENT_BYTES } from "./documentStore.js";
 import { buildDocumentAttachment, buildImageAttachment } from "./attachments.js";
 import {
   FALLBACK_MIME,
+  formatFileMarker,
   MAX_FILE_BYTES,
   sanitizeAttachmentFilename,
   saveInboundFile,
@@ -238,7 +239,8 @@ export class ImsgAttachmentIntake {
 
   /**
    * The `[Sent …]` markers for one message's images, stickers and documents.
-   * `rawAttachments` is everything the row carried; `images`/`documents` are
+   * `rawAttachments` is everything the row carried, less what was over the
+   * size cap (those have a file notice instead); `images`/`documents` are
    * what loaded; `deferred` is what was still downloading.
    */
   attachmentMarkers(
@@ -532,14 +534,14 @@ export class ImsgAttachmentIntake {
 
     if (ready.length > 0) {
       const readyAtts = ready.map((p) => p.att);
-      const { images, documents, deferred, failed } = await this.loadAttachments(readyAtts, watch.chatGuid, { recheck: true });
+      const { images, documents, files, deferred, failed, oversized } = await this.loadAttachments(readyAtts, watch.chatGuid, { recheck: true });
       if (!this.isLiveWatch(watch)) return;
       // Anything that vanished again or failed to read stays pending (and is
       // retried at the next poll) until the deadline — never counted as done.
       const retry = new Set([...deferred, ...failed]);
       const arrived = readyAtts.filter((att) => !retry.has(att));
       watch.remaining = watch.remaining.filter((p) => !arrived.includes(p.att));
-      if (arrived.length > 0) watch.undelivered.push(this.buildFollowUp(watch, arrived, images, documents));
+      if (arrived.length > 0) watch.undelivered.push(this.buildFollowUp(watch, arrived, { images, documents, files, oversized }));
     }
 
     // Deliver in order. One not fully accepted stays queued (and blocks the
@@ -598,13 +600,17 @@ export class ImsgAttachmentIntake {
   private buildFollowUp(
     watch: DeferredAttachmentWatch,
     atts: Array<Record<string, unknown>>,
-    images: ImageAttachment[],
-    documents: DocumentAttachment[],
+    { images, documents, files, oversized }: {
+      images: ImageAttachment[];
+      documents: DocumentAttachment[];
+      files: SavedFileNotice[];
+      oversized: Array<Record<string, unknown>>;
+    },
   ): DeferredFollowUp {
-    const { stickerMarker, imageMarker, docMarker } = this.attachmentMarkers(atts, images, documents, []);
+    const { stickerMarker, imageMarker, docMarker } = this.attachmentMarkers(atts.filter((a) => !oversized.includes(a)), images, documents, []);
     const quote = watch.excerpt ? ` ("${watch.excerpt}")` : "";
     const header = `[Attachments from an earlier message${quote} finished downloading]`;
-    const text = [header, stickerMarker, imageMarker, docMarker].filter(Boolean).join(" ");
+    const text = [header, stickerMarker, imageMarker, docMarker, formatFileMarker(files)].filter(Boolean).join(" ");
     // Same GUID as the original (replies/reactions target it), so give the
     // durable inbox its own identity: which of the original's attachments this
     // follow-up carries. Stable for the same set, distinct between follow-ups.
@@ -775,12 +781,15 @@ export class ImsgAttachmentIntake {
     deferred: Array<Record<string, unknown>>;
     /** Image/document attachments whose read/store threw. */
     failed: Array<Record<string, unknown>>;
+    /** Image/document attachments over the size cap. Each has a notice in `files`. */
+    oversized: Array<Record<string, unknown>>;
   }> {
     const images: ImageAttachment[] = [];
     const documents: DocumentAttachment[] = [];
     const files: SavedFileNotice[] = [];
     const deferred: Array<Record<string, unknown>> = [];
     const failed: Array<Record<string, unknown>> = [];
+    const oversized: Array<Record<string, unknown>> = [];
 
     // Per-`sips` deadlines bound one conversion; this bounds the MESSAGE. The
     // loop below is sequential, so ten hostile HEICs in one iMessage would
@@ -834,20 +843,20 @@ export class ImsgAttachmentIntake {
       const loadMime = this.attachmentMime(onDisk.att) || mimeType;
 
       try {
-        if (isDocument) {
-          // Cap document reads before touching the bytes — check the declared
-          // size first, then cap the read itself, since the declared size can
-          // be missing or wrong.
-          const declared = att.total_bytes ?? att.byte_size;
-          if (typeof declared === "number" && declared > MAX_DOCUMENT_BYTES) {
-            log.warn({ path: filePath, declared, max: MAX_DOCUMENT_BYTES }, "Skipping oversized document attachment (declared)");
-            continue;
-          }
-          const actual = (await stat(filePath)).size;
-          if (actual > MAX_DOCUMENT_BYTES) {
-            log.warn({ path: filePath, actual, max: MAX_DOCUMENT_BYTES }, "Skipping oversized document attachment (on disk)");
-            continue;
-          }
+        // Cap the read before touching the bytes. Never a silent skip: the
+        // agent gets a notice with the name and size instead of the content. A
+        // document's declared size counts too; an image's describes the
+        // sender's original, not the copy on disk.
+        const limitBytes = isImage ? MAX_IMAGE_BYTES : MAX_DOCUMENT_BYTES;
+        const declared = isDocument ? att.total_bytes ?? att.byte_size : undefined;
+        const actual = (await stat(filePath)).size;
+        const byteSize = typeof declared === "number" ? Math.max(declared, actual) : actual;
+        if (byteSize > limitBytes) {
+          log.warn({ path: filePath, byteSize, max: limitBytes }, "Inbound attachment over size cap; not loaded");
+          const name = (typeof att.transfer_name === "string" && att.transfer_name) || basename(filePath);
+          files.push({ filename: sanitizeAttachmentFilename(name, loadMime), mimeType: loadMime, byteSize, limitBytes, status: "too-large" });
+          oversized.push(att);
+          continue;
         }
 
         const buffer = await readFile(filePath);
@@ -882,7 +891,7 @@ export class ImsgAttachmentIntake {
       }
     }
 
-    return { images, documents, files, deferred, failed };
+    return { images, documents, files, deferred, failed, oversized };
   }
 
   /**
@@ -1087,6 +1096,10 @@ export class ImsgAttachmentIntake {
     if (!outPath) return { buffer, mimeType, conversionFailed: true };
 
     try {
+      if ((await stat(outPath)).size > MAX_IMAGE_BYTES) {
+        log.warn({ path: filePath, max: MAX_IMAGE_BYTES }, "Converted image over size cap; keeping original attachment");
+        return { buffer, mimeType, conversionFailed: true };
+      }
       const converted = await readFile(outPath);
       return { buffer: converted, mimeType: format === "png" ? "image/png" : "image/jpeg" };
     } catch (err) {

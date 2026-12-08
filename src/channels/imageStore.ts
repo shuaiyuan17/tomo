@@ -14,6 +14,10 @@ import {
   writeWithoutOverwrite,
 } from "./attachment-write.js";
 
+/** Largest image read into memory. Above a document's cap: RAW photos and long
+ *  screenshots run to tens of megabytes. */
+export const MAX_IMAGE_BYTES = 50 * 1024 * 1024;
+
 const execFileP = promisify(execFile);
 
 export interface ImageSaveMeta {

@@ -100,6 +100,9 @@ export class CredentialBroker {
   private redactionAlerted = false;
   /** The request that last wrote each name to the keychain. */
   private readonly lastWrite = new Map<string, string>();
+  /** Per chat channel, the name whose request timed out there, until the owner
+   *  next writes there. Until then their next message may still be its answer. */
+  private readonly unanswered = new Map<string, string>();
   private readonly now: () => number;
   private readonly timeoutMs: number;
 
@@ -193,6 +196,10 @@ export class CredentialBroker {
     if (this.state.pending) return { ok: false, error: `A request is already open for ${this.state.pending.name}. Wait for it to finish.` };
     const capture = this.deps.captureChannel(origin);
     if (!capture) return { ok: false, error: `Credential requests cannot be asked on ${origin.channelName}. They go through the owner's iMessage or Telegram private chat, or the web UI.` };
+    const unanswered = capture.kind === "message" ? this.unanswered.get(capture.name) : undefined;
+    if (unanswered !== undefined && unanswered !== name) {
+      return { ok: false, error: `The request for ${unanswered} timed out and the owner has not written there since, so their next message could still be its answer and would be stored as ${name}. Ask for ${unanswered} again, or ask for ${name} once the owner has written.` };
+    }
 
     // Durable BEFORE the prompt: without the record, a restart would send the
     // owner's reply to the model. No record, no prompt.
@@ -294,6 +301,7 @@ export class CredentialBroker {
 
     // A tapback or a sticker has no rawText: nobody typed it, so it cannot be a value.
     if (message.rawText === undefined) return false;
+    this.unanswered.delete(channel.name);
 
     // Sent since the open request was made, in its channel: the answer to it,
     // though an earlier request's window (with its slack) may reach this far.
@@ -432,6 +440,7 @@ export class CredentialBroker {
 
   /** A timed-out request: a message SENT inside it may still be delivered late. */
   private closeWindow(pending: PendingRequest): void {
+    if (pending.channel !== "web") this.unanswered.set(pending.channel, pending.name);
     this.state.closedWindows.push({ ...pending, startsAt: pending.expiresAt - this.timeoutMs });
     this.endRequest(pending);
   }

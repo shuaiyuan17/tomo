@@ -895,6 +895,32 @@ describe("TelegramChannel attachment admission", () => {
     expect(received[0].text).toContain("saved to:");
   });
 
+  it("gives up on a stalled download after a minute, and says the file is not there", async () => {
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    try {
+      fetchMock.mockImplementation((_url: string, init?: RequestInit) => new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new Error("timed out")));
+      }));
+      const { bot, received } = makeChannel();
+      for (const update of [photoUpdate("look"), documentUpdate("read")]) {
+        const deadline = new AbortController();
+        timeout.mockReturnValueOnce(deadline.signal);
+        fetchMock.mockClear();
+        const handled = bot.handleUpdate(update);
+        await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+        deadline.abort();
+        await handled;
+      }
+      expect(timeout).toHaveBeenCalledWith(60_000);
+      expect(received.map((m) => m.text)).toEqual([
+        expect.stringMatching(/^\[Sent an image\] \[It could not be downloaded.*\] look$/),
+        expect.stringMatching(/^\[Sent a document\] \[It could not be downloaded.*\] read$/),
+      ]);
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
   it("stays permissive when no predicate is registered", async () => {
     const { bot, getFileCalls, received } = makeChannel();
 

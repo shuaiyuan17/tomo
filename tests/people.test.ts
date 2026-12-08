@@ -467,6 +467,16 @@ describe("people store", () => {
       expect(reloaded.notes).toBe("keep me");
     });
 
+    it("leaves a private record private, and unchanged, when the same call is rejected", () => {
+      const { record } = upsertPerson({ name: "Alice Example", notes: "private note", isPrivate: true }, { includePrivate: true, dirs });
+      expect(() => upsertPerson(
+        { name: "Alice Example", isPrivate: false, notes: "public note", timezone: "Not/AZone" },
+        { includePrivate: true, dirs },
+      )).toThrow(/not a valid IANA time zone/);
+      expect(loadPeople({ includePrivate: false, dirs })).toEqual([]);
+      expect(readFileSync(record.filePath, "utf-8")).toContain("private note");
+    });
+
     it("shows the identifier — never a clock or an offset — in participant labels", () => {
       writePerson(dirs.publicDir, "alice.md", `---\nname: Alice Example\naliases: ali\ntelegram: 1000\ntimezone: Asia/Tokyo\n---\n`);
       writePerson(dirs.publicDir, "bob.md", `---\nname: Bob Example\ntelegram: 2000\n---\n`);

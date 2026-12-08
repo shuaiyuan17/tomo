@@ -515,6 +515,28 @@ describe("imsg inbound message mapping", () => {
       });
     });
 
+    it("says so in the follow-up when what landed is over the cap", async () => {
+      useFakeClock();
+      await withTempDir("tomo-imsg-late-big-", async (dir) => {
+        const path = join(dir, "pano.png");
+        const { channel, children, handler } = await setup();
+        children[0].notifyMessage(inboundMessage({
+          guid: "late-big-1",
+          text: "look",
+          attachments: [{ transfer_name: "pano.png", mime_type: "image/png", original_path: path, missing: true }],
+        }));
+        await ioUntil(() => handler.mock.calls.length >= 1);
+        writeFileSync(path, "");
+        truncateSync(path, 51 * 1024 * 1024);
+        await tick(5_000);
+        await tick(5_000);
+        await ioUntil(() => handler.mock.calls.length >= 2);
+        expect(handler.mock.calls[1][0].images).toBeUndefined();
+        expect(handler.mock.calls[1][0].text).toContain("pano.png (image/png, 51.0 MB) NOT saved — over the 50.0 MB limit");
+        await channel.stop();
+      });
+    });
+
     it("still delivers a complete image whose declared size is simply wrong", async () => {
       // The size check is a first-pass guard only. If the declaration never
       // matches (a stable file that stays short), the watch's own completion
@@ -1493,6 +1515,30 @@ describe("imsg arbitrary file attachments", () => {
       expect(msg.text).toContain("huge.zip");
       expect(msg.text).toContain("33.0 MB");
       expect(msg.text).toContain("NOT saved");
+      await channel.stop();
+    });
+  });
+
+  it.each([
+    ["image", "image/png", 51, "50.0 MB"],
+    ["document", "application/pdf", 33, "32.0 MB"],
+  ])("does not load an %s over its cap, and says so", async (_kind, mime, sizeMb, limit) => {
+    await withTempDir("tomo-imsg-big-", async (dir) => {
+      const bigPath = join(dir, "big");
+      writeFileSync(bigPath, "");
+      truncateSync(bigPath, sizeMb * 1024 * 1024); // sparse
+      const { channel, children, handler } = await startChannel();
+
+      children[0].notifyMessage(inboundMessage({
+        guid: `big-${mime}`,
+        text: "",
+        attachments: [{ transfer_name: "IMG_1", mime_type: mime, original_path: bigPath, missing: false }],
+      }));
+      await waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
+
+      const msg = handler.mock.calls[0][0];
+      expect(msg.images ?? msg.documents).toBeUndefined();
+      expect(msg.text).toBe(`[Sent a file: IMG_1 (${mime}, ${sizeMb}.0 MB) NOT saved — over the ${limit} limit. Nothing was stored, so there is no path to open.]`);
       await channel.stop();
     });
   });

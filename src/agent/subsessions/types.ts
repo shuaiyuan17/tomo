@@ -273,6 +273,8 @@ export interface SubsessionRecord {
   plan?: SubsessionPlanStep[];
   /** Plan steps marked done, oldest first, at most DONE_STEPS_KEEP. Unset on records written before plans existed. */
   doneSteps?: SubsessionDoneStep[];
+  /** How many plan steps were done since it was started or last reopened (doneSteps is trimmed). Unset: not counted yet. */
+  stepsDone?: number;
   /** Decisions and changes (task_update), oldest first, at most UPDATES_KEEP. */
   updates?: SubsessionUpdate[];
   /** Goal, progress, next step and side effects (task_checkpoint). */

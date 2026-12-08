@@ -3428,6 +3428,11 @@ describe("progress, plan and updates", () => {
     expect(h.store.get(t.id)!.doneSteps?.at(-1)).toMatchObject({ text: "b", result: "merged after a rebase" });
     for (let i = 0; i < DONE_STEPS_KEEP + 2; i++) h.service.setPlan(t.sessionKey, [], [{ step: `d${i}` }]);
     expect(h.store.get(t.id)!.doneSteps).toHaveLength(DONE_STEPS_KEEP);
+    // The trimmed list is not the count; a reopened task counts from nothing.
+    expect(h.store.get(t.id)!.stepsDone).toBeGreaterThan(DONE_STEPS_KEEP);
+    h.service.finish(t.sessionKey, "done");
+    expect(h.service.reopen(t.sessionKey).ok).toBe(true);
+    expect(h.store.get(t.id)!.stepsDone).toBe(0);
   });
 
   it("asks for a reason to drop, reword or reorder a step still ahead, and files it as an update", () => {

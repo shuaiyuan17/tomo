@@ -59,8 +59,7 @@ function contextOf(record: SubsessionRecord): WebSubsession["context"] {
 function progressOf(record: SubsessionRecord): WebSubsession["progress"] {
   const ahead = record.plan?.length ?? 0;
   if (!ahead) return undefined;
-  const reopened = (Array.isArray(record.transitions) ? record.transitions : []).reduce((at, t) => (t?.event === "reopen" && isTimestamp(t.at) ? Math.max(at, t.at) : at), 0);
-  const done = (record.doneSteps ?? []).filter((d) => isTimestamp(d.at) && d.at >= reopened).length;
+  const done = record.stepsDone ?? record.doneSteps?.length ?? 0;
   return { done, total: done + ahead };
 }
 

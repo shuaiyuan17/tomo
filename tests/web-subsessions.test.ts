@@ -232,7 +232,7 @@ describe("a sub-session's plan, done steps and updates", () => {
     const steps = [{ text: "Now", status: "in_progress" as const }, { text: "Later", status: "pending" as const }];
     const progress = (over: Parameters<typeof record>[1]) => subsessionView(record("s1", over), "dm:owner", NOW, false)?.progress;
     expect(progress({ plan: steps, doneSteps })).toEqual({ done: 2, total: 4 });
-    expect(progress({ plan: steps, doneSteps, transitions: [{ at: NOW - 50, from: "finished", to: "queued", event: "reopen" }] })).toEqual({ done: 1, total: 3 });
+    expect(progress({ plan: steps, doneSteps, stepsDone: 1 })).toEqual({ done: 1, total: 3 });
     expect(progress({ doneSteps })).toBeUndefined();
     expect(progress({ plan: steps, doneSteps, status: "finished" })).toBeUndefined();
     expect(subsessionView(record("s1", { plan, status: "finished", endedAt: NOW }), "dm:owner", NOW, false)).not.toHaveProperty("step");

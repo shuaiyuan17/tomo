@@ -257,6 +257,8 @@ export interface CollectOptions {
   headBytes?: number;
   /** Leave out groups/ altogether, without reading it (the weekly `said` scan: members' words are never `said`). */
   skipGroups?: boolean;
+  /** Leave out journal/ folders, without reading them, also with `includeUnlisted`. */
+  skipJournal?: boolean;
   /** Stop after this many files (default 5000). */
   maxFiles?: number;
   /** Stop after this long (default 500 ms). */
@@ -309,6 +311,7 @@ export function collectMemoryFiles(opts: CollectOptions): { entries: MemoryFileE
       if (st.isDirectory()) {
         // Nothing under journal/ or archive/ can be listed: without includeUnlisted, don't spend the budget there.
         if (!opts.includeUnlisted && ["journal", "archive"].includes(foldPath(name))) continue;
+        if (opts.skipJournal && foldPath(name) === "journal") continue;
         if (depth < 8) walk(rel, depth + 1);
         continue;
       }

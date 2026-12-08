@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { formatTomoEvent, markOwnerAudience } from "../src/tomo-event.js";
 import { INTERRUPTED_NOTE_MARKER, PendingNotesQueue, type DurablePendingNotesStore } from "../src/agent/pending-notes-queue.js";
 
 class MemoryPendingNotesStore implements DurablePendingNotesStore {
@@ -39,6 +40,14 @@ describe("PendingNotesQueue", () => {
     queue.settle("telegram:-987", drained);
     // …and gone once it has ended.
     expect(store.getPendingNotes("telegram:-987")).toEqual([]);
+  });
+
+  it("never drops the memory pass a forced compaction asks for", () => {
+    const queue = new PendingNotesQueue(new MemoryPendingNotesStore());
+    const pass = markOwnerAudience(formatTomoEvent("force-compacted", "the days", { name: "memory-pass" }));
+    queue.queueNote("k", pass);
+    for (let i = 0; i < 20; i++) queue.queueNote("k", `note-${i}`);
+    expect(queue.peekNotes("k")).toContain(pass);
   });
 
   it("keeps drained notes durable until their turn settles, alongside notes queued meanwhile", () => {

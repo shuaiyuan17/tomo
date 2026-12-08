@@ -579,15 +579,16 @@ export class MemoryStore {
       ownGroupDir: access.groupDir,
       includeUnlisted: true,
       includeCores: true,
+      // Not read at all, so a big journal doesn't use up the time the other files need.
+      skipJournal: !opts.journal,
       withContent: true,
       // Bounded by time, not by a file count, so no part of a large tree is out of reach for good.
       maxFiles: Number.POSITIVE_INFINITY,
       budgetMs: SEARCH_BUDGET_MS,
       now: this.now,
     });
-    const searched = opts.journal ? all.entries : all.entries.filter((e) => !isJournalMemoryPath(e.path));
     // The cores first: they are what every conversation holds.
-    const files = [...searched.filter((e) => isCoreMemoryPath(e.path)), ...searched.filter((e) => !isCoreMemoryPath(e.path))];
+    const files = [...all.entries.filter((e) => isCoreMemoryPath(e.path)), ...all.entries.filter((e) => !isCoreMemoryPath(e.path))];
     const needle = phrase.toLocaleLowerCase();
     type Line = { order: number; path: string; line: number; text: string };
     const literal: Array<Line & { at: number }> = [];

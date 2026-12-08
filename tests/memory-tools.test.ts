@@ -9,7 +9,7 @@ afterAll(() => rmSync(ROOT, { recursive: true, force: true }));
 const { buildMemoryTools, MEMORY_TOOL_NAMES } = await import("../src/mcp/memory-tools.js");
 const { MemoryStore, SEARCH_MAX_RESULTS } = await import("../src/memory/store.js");
 const { keptAt, keepOldVersion, sweepMemoryHistory } = await import("../src/memory/history.js");
-const { memoryVersion, readMemoryFile, parseDescription } = await import("../src/workspace/memory-index.js");
+const { collectMemoryFiles, memoryVersion, readMemoryFile, parseDescription } = await import("../src/workspace/memory-index.js");
 
 type ToolResult = { content: Array<{ type: string; text: string }>; isError?: boolean };
 interface ToolHandle { name: string; handler: (args: Record<string, unknown>, extra: unknown) => Promise<ToolResult> }
@@ -422,6 +422,9 @@ describe("memory_search", () => {
     put("notes.md", topic("n", "- needle in a note\n"));
     const t = tools();
     expect((await t.call("memory_search", { query: "needle" })).text).toBe("notes.md:4: - needle in a note");
+    // Not read either: a big journal must not use up the search's time.
+    const collected = collectMemoryFiles({ memoryDir: mem, excludePrivate: false, includeUnlisted: true, skipJournal: true, withContent: true });
+    expect(collected.entries.map((e) => e.path)).toEqual(["notes.md"]);
     const all = (await t.call("memory_search", { query: "needle", include_journal: true })).text;
     expect(all).toContain("journal/2026-11-27.md:2: - needle in the journal");
     expect(all).toContain("private/journal/2026-11-27.md:2: - needle in the private journal");

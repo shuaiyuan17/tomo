@@ -57,7 +57,9 @@ function isPinnedNote(note: string): boolean {
     // A group's turn refused for the shared prompt: its inbox record is closed once this is on disk.
     || note.includes('<tomo-event type="summon-busy"')
     // An inbound message the channel gave up on: nothing else says it existed.
-    || note.includes('<tomo-event type="skipped-message"');
+    || note.includes('<tomo-event type="skipped-message"')
+    // The days a forced compaction took: nothing else asks for their memory pass.
+    || note.includes('<tomo-event type="force-compacted" name="memory-pass"');
 }
 
 /** Drop oldest unpinned notes until `arr` fits the cap (pinned ones always stay). */

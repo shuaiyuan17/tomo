@@ -88,7 +88,8 @@ export interface ReplyContext { turnId: string; channel: string; requestId?: str
   /**
    * Set when this steered request merged into a turn that then failed: it
    * still resolves STEER_MERGED, but nothing answered it. `shown`: the failed
-   * turn was answering a chat message, so its own error reached the chat.
+   * turn was answering a chat message, so its own error reached the chat, or
+   * another message that joined it says it.
    */
   joinedFailure?: { error: Error; shown: boolean };
   /**
@@ -1276,14 +1277,17 @@ export class LiveSession {
     // than resolving with a note the block sink would deliver as if the
     // model had said it — bypassing the turn's error policy and reporting
     // a clean run to cron.
-    const shown = this.isInteractiveTurn();
+    let shown = this.isInteractiveTurn();
     if (failure) await req?.reject(failure);
     else await req?.resolve(response);
-    const joinedError = failure ?? (isAgentErrorResponse(response) ? new Error(response) : null);
+    const joinedError = failure ?? (!stopped && isAgentErrorResponse(response) ? new Error(response) : null);
     for (const m of this.mergedRequests) {
       if (failure && m.onJoined) await m.reject(failure);
       else {
-        if (joinedError && m.replyContext) m.replyContext.joinedFailure = { error: joinedError, shown };
+        if (joinedError && m.replyContext) {
+          m.replyContext.joinedFailure = { error: joinedError, shown };
+          shown = true; // One of them says it, not each.
+        }
         await m.resolve(STEER_MERGED);
       }
     }

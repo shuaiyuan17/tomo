@@ -168,7 +168,7 @@ export class ContextNudger {
     } else if (decision.kind === "prune") {
       nudge = formatTomoEvent(
         "context-nudge",
-        `Context usage is at ${pct}% (${ctx.contextUsed}/${ctx.contextMax} tokens). Bulky tool results are holding roughly ${prunableTokens} reclaimable tokens. Call the \`lcm_prune\` tool to stub them out (if it is unavailable: \`tomo lcm prune-tools --session-id ${sid}\`) — this is cheaper than a rollup and loses nothing conversational.${groupNote} After it finishes, reply NO_REPLY so we don't send a user-facing message for this housekeeping turn.`,
+        `Context usage is at ${pct}% (${ctx.contextUsed}/${ctx.contextMax} tokens). Bulky tool results are holding roughly ${prunableTokens} reclaimable tokens. Call the \`lcm_prune\` tool to stub them out (if it is unavailable: \`tomo lcm prune-tools --session-id ${sid}\`). The conversation itself stays, but as with a rollup, the next turn writes all the remaining context to the prompt cache again. If you are about to run a rollup anyway, run only that.${groupNote} After it finishes, reply NO_REPLY so we don't send a user-facing message for this housekeeping turn.`,
         { name: "prune" },
       );
       log.info({ key, usedPct: `${pct}%`, prunableTokens }, "Context nudge (agent should run lcm_prune)");

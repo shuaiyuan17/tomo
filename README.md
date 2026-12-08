@@ -63,7 +63,7 @@ cat ~/.tomo/web-access.log
 
 ## What it can do
 
-Tomo has Claude's built-in tools (Read/Write/Edit, Bash, Glob/Grep, WebSearch/WebFetch, Agent subagents, Skills, TodoWrite, NotebookEdit) plus its own `tomo-internal` MCP server:
+Tomo has Claude's built-in tools (Read/Write/Edit, Bash, Glob/Grep, WebSearch/WebFetch, Agent subagents, Skills, NotebookEdit) plus its own `tomo-internal` MCP server:
 
 | Area | Tools |
 |------|-------|

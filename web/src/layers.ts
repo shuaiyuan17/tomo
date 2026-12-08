@@ -43,14 +43,14 @@ export function trapTab(container: HTMLElement, event: KeyboardEvent) {
     .filter((element) => !element.hasAttribute("disabled"));
   if (!items.length) return;
   const first = items[0], last = items[items.length - 1];
-  const inside = container.contains(document.activeElement);
+  const inside = container !== document.activeElement && container.contains(document.activeElement);
   if (event.shiftKey && (document.activeElement === first || !inside)) { event.preventDefault(); last.focus(); }
   else if (!event.shiftKey && (document.activeElement === last || !inside)) { event.preventDefault(); first.focus(); }
 }
 
 /**
  * While `active`, `container` is a modal layer: focus moves to `initial`
- * (a selector inside it), Tab stays inside, and Escape anywhere calls
+ * (a selector inside it; the container itself while that is not there), Tab stays inside, and Escape anywhere calls
  * `onClose` (which hands focus back to whatever opened it).
  */
 export function useModalLayer(active: boolean, container: RefObject<HTMLElement | null>, initial: string, onClose: () => void) {
@@ -58,7 +58,7 @@ export function useModalLayer(active: boolean, container: RefObject<HTMLElement 
   close.current = onClose;
   useEffect(() => {
     if (!active) return;
-    container.current?.querySelector<HTMLElement>(initial)?.focus();
+    (container.current?.querySelector<HTMLElement>(initial) ?? container.current)?.focus();
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") { event.preventDefault(); close.current(); return; }
       if (event.key === "Tab" && container.current) trapTab(container.current, event);

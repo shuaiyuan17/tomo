@@ -155,10 +155,11 @@ export function App() {
   const tasksModal = tasksOpen && overlay && railMotion.mounted;
   const closeTasks = useCallback(() => { setTasksOpen(false); tasksButton.current?.focus(); }, [setTasksOpen]);
   useModalLayer(tasksModal, rail, "[data-tasks-close]", closeTasks);
-  // The modal layer moves focus in as it opens; when the rail's chunk came later, there was no button yet.
+  // The modal layer moves focus in as it opens: to the rail itself when its chunk is not there yet, then to the button here.
   const tasksModalNow = useRef(tasksModal); tasksModalNow.current = tasksModal;
   const onRailReady = useCallback(() => {
-    if (tasksModalNow.current && !rail.current?.contains(document.activeElement)) rail.current?.querySelector<HTMLElement>("[data-tasks-close]")?.focus();
+    const focused = document.activeElement;
+    if (tasksModalNow.current && (focused === rail.current || !rail.current?.contains(focused))) rail.current?.querySelector<HTMLElement>("[data-tasks-close]")?.focus();
   }, []);
   useEffect(() => { const timer = setTimeout(preload, PRELOAD_AFTER_MS); return () => clearTimeout(timer); }, []);
   const subsessionList = useSubsessions(subsessionRevision);
@@ -299,9 +300,9 @@ export function App() {
           mounted for the closing transition. */}
       {railMotion.mounted && overlay && <div aria-hidden="true" onClick={closeTasks} data-state={railMotion.shown ? "open" : "closed"}
         className={`${scrim} transition-opacity duration-[220ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0`} />}
-      {railMotion.mounted && <aside ref={rail} id="tasks-rail" aria-label={t("header.tasks")} data-state={railMotion.shown ? "open" : "closed"} {...(tasksModal ? { role: "dialog", "aria-modal": true } : {})}
+      {railMotion.mounted && <aside ref={rail} id="tasks-rail" aria-label={t("header.tasks")} data-state={railMotion.shown ? "open" : "closed"} {...(tasksModal ? { role: "dialog", "aria-modal": true, tabIndex: -1 } : {})}
         style={railSize.width !== null ? { width: railSize.width } : undefined}
-        className="group/rail relative flex min-h-0 w-[300px] shrink-0 flex-col overflow-hidden border-l px-3.5 pt-3 pb-4 max-overlay:fixed max-overlay:top-(--app-header) max-overlay:right-0 max-overlay:bottom-0 max-overlay:z-30 max-overlay:w-[min(340px,88vw)] max-overlay:bg-background max-overlay:px-3 max-overlay:pt-3 max-overlay:shadow-2xl max-overlay:transition-transform max-overlay:duration-[220ms] max-overlay:data-[state=closed]:translate-x-full max-phone:pb-[max(1rem,env(safe-area-inset-bottom))]">
+        className="group/rail relative outline-none flex min-h-0 w-[300px] shrink-0 flex-col overflow-hidden border-l px-3.5 pt-3 pb-4 max-overlay:fixed max-overlay:top-(--app-header) max-overlay:right-0 max-overlay:bottom-0 max-overlay:z-30 max-overlay:w-[min(340px,88vw)] max-overlay:bg-background max-overlay:px-3 max-overlay:pt-3 max-overlay:shadow-2xl max-overlay:transition-transform max-overlay:duration-[220ms] max-overlay:data-[state=closed]:translate-x-full max-phone:pb-[max(1rem,env(safe-area-inset-bottom))]">
         <div className="flex min-h-0 min-w-[246px] flex-1 flex-col transition-[opacity,translate] duration-[220ms] min-overlay:group-data-[state=closed]/rail:translate-x-4 min-overlay:group-data-[state=closed]/rail:opacity-0">
           <ConnectedTasksRail store={store} sessions={sessions} onClose={closeTasks} control={taskControl} subsessions={railSubsessions}
             openedSub={openedSub} openSubRequest={openSubRequest} onOpenSub={setOpenedSub} onScheduledNavigate={onScheduledNavigate} onReady={onRailReady} />

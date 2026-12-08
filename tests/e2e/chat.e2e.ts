@@ -214,6 +214,7 @@ it("the Tasks and quick-jump chunks: fetched soon after load without being opene
   await page.getByRole("button", { name: /^Tasks/ }).click();
   await browserExpect(page.getByRole("dialog", { name: "Tasks" })).toBeVisible();
   await browserExpect(page.getByRole("button", { name: "Close tasks" })).toHaveCount(0);
+  await browserExpect(page.locator("#tasks-rail")).toBeFocused();
   release();
   await browserExpect(page.getByRole("button", { name: "Close tasks" })).toBeFocused();
   await page.keyboard.press("Escape");
@@ -228,6 +229,17 @@ it("the Tasks and quick-jump chunks: fetched soon after load without being opene
   expect(await height()).toBe(before);
   await page.keyboard.press("ControlOrMeta+k");
   await browserExpect(note).toBeHidden();
+
+  // The rail's own chunk gone: focus is in the rail, and Tab reaches Reload.
+  await page.unroute(/\/assets\/tasks-panel-[\w-]+\.js$/);
+  await page.route(/\/assets\/tasks-panel-[\w-]+\.js$/, (route) => route.abort());
+  await page.reload();
+  await page.getByRole("button", { name: /^Tasks/ }).click();
+  const rail = page.locator("#tasks-rail");
+  await browserExpect(rail.getByRole("note")).toBeVisible();
+  await browserExpect(rail).toBeFocused();
+  await page.keyboard.press("Tab");
+  await browserExpect(rail.getByRole("button", { name: "Reload", exact: true })).toBeFocused();
 });
 
 it("chats over real HTTP/CSRF/IPC/SSE and preserves history, themes, accessibility and group read-only state", async () => {

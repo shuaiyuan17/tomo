@@ -61,6 +61,8 @@ export interface HomeServiceOptions {
   petMood?: () => string | undefined;
   /** The owner's running sub-sessions, as the browser may already see them (titles only); a throw seats nobody. */
   subsessions?: () => readonly HomeSubsession[];
+  /** How full the owner's conversation is (0–1), when known. */
+  fill?: () => number | undefined;
   /** The configured city (`config.city`): what the window shows. No city, no weather request. */
   city?: string | null;
   /** Weather fetch (tests). */
@@ -148,6 +150,7 @@ export class HomeService {
       mayShowTask: (key) => this.link?.mayShowTask(key) ?? false,
       // Like task text: nothing of a sub-session before a web UI is attached to show it.
       ...(this.link && this.options.subsessions ? { subsessions: this.options.subsessions } : {}),
+      ...(this.options.fill ? { fill: this.options.fill } : {}),
     });
     const sky = this.weather.sky();
     return sky ? { ...status, sky } : status;

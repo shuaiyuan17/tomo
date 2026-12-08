@@ -167,6 +167,15 @@ describe("home status reducer", () => {
     ]);
   });
 
+  it("how full a context is goes out in steps of 0.05, and not at all when unknown", () => {
+    const r = new HomeStatusReducer(0);
+    const [s3] = runningSubsessions([{ id: "s3", title: "t", status: "active", working: true, createdAt: 1, lastActivityAt: 2, activeMs: 0, revision: 0, writable: true, context: { used: 368_000, max: 1_000_000 } }]);
+    const status = r.status(ts, { ...all, subsessions: () => [s3, { id: "s4", title: "t", startedAt: 2 }], fill: () => 0.502 });
+    expect(status.subagents.map((s) => s.fill)).toEqual([0.35, undefined]);
+    expect(status.fill).toBe(0.5);
+    expect(r.status(ts, { ...all, fill: () => { throw new Error("registry"); } })).not.toHaveProperty("fill");
+  });
+
   it("a subagent's task text only for sessions the browser may read", () => {
     const r = new HomeStatusReducer(0);
     r.apply(at({ type: "tasks", sessionKey: "dm:legacy", tasks: [task("hidden")] }));

@@ -14,7 +14,7 @@ import { ChunkBoundary } from "./chunk-boundary.js";
 import { type TaskRow, type TreeGuide, buildTaskView, subsessionWork, formatElapsed, lastStep, modelLabel, railSections, rowElapsed, stateLabel, taskKind, treeGuides } from "./tasks.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 import { formatNumber } from "./i18n/format.js";
-import { asksOwner, isOpenSubsession, subsessionState, subsessionStateLabel, todaysSubsessions, useToday } from "./subsessions.js";
+import { asksOwner, isOpenSubsession, isWorkingState, subsessionState, subsessionStateLabel, todaysSubsessions, useToday } from "./subsessions.js";
 import { SubsessionView, type SubsessionDone, type SubsessionSend } from "./subsession-view.js";
 import { StatusMark, subsessionMark, taskMark, type MarkStatus } from "./status-mark.js";
 import { CloudMark } from "./model-badge.js";
@@ -180,9 +180,9 @@ const ROW = "flex w-full cursor-pointer gap-2 rounded-xl px-2.5 py-2 text-left t
  * nested as deep as rows go) it goes on to a second rather than cut a part: only a kind and a
  * model's name are ever cut (NAME, MODEL_NAME), each to a length of its own.
  */
-function RowText({ mark, title, dim, meta, detail }: { mark: MarkStatus; title: ReactNode; dim: boolean; meta: ReactNode[]; detail?: ReactNode }) {
+function RowText({ mark, progress, title, dim, meta, detail }: { mark: MarkStatus; progress?: WebSubsession["progress"]; title: ReactNode; dim: boolean; meta: ReactNode[]; detail?: ReactNode }) {
   const parts = meta.filter((part) => part !== null && part !== undefined && part !== false);
-  return <><StatusMark status={mark} />
+  return <><StatusMark status={mark} progress={progress} />
     <span className="block min-w-0 flex-1">
       <span data-row-title className={cn("line-clamp-2 text-[13px] leading-normal font-medium [overflow-wrap:anywhere]", dim && "text-muted-foreground")}>{title}</span>
       <span data-row-meta className="mt-px flex min-w-0 flex-wrap text-[11px] leading-normal text-muted-foreground tabular-nums">
@@ -231,7 +231,7 @@ const TaskCard = memo(function TaskCard({ task, depth, guide, onOpen, motion, ch
       <RowText mark={taskMark(task.state, childrenRunning)} title={title} dim={!running}
         meta={[<span data-task-kind className={NAME}>{taskKind(task)}</span>,
           task.model && <span data-row-model title={task.model} className={MODEL_NAME}>{modelLabel(task.model)}</span>,
-          <span data-row-state>{running ? t("working") : stateLabel(task.state)}</span>, <TaskElapsed task={task} childrenRunning={childrenRunning} settledAt={settledAt} running={running} />,
+          <span data-row-state className={cn(running && "shimmer")}>{running ? t("working") : stateLabel(task.state)}</span>, <TaskElapsed task={task} childrenRunning={childrenRunning} settledAt={settledAt} running={running} />,
           running && task.background && <span data-testid="task-background" title={t("backgroundTitle")}>{t("backgroundTag")}</span>]}
         detail={childrenRunning && task.state !== "running" ? <span data-testid="task-children-running">{t("childrenRunning")}</span> : running ? step : undefined} />
     </button>
@@ -247,11 +247,11 @@ export const SubsessionCard = memo(function SubsessionCard({ task, onOpen }: { t
   const detail = state === "needsYou" ? task.ownerAction : open ? task.step : undefined;
   return <li data-subsession-row={task.id}>
     <button type="button" onClick={onOpen} title={`${task.title}\n\n${t("subsession.openTitle", { id: task.id })}`} className={ROW}>
-      <RowText mark={subsessionMark(state)} title={task.title} dim={!open}
+      <RowText mark={subsessionMark(state)} progress={task.progress} title={task.title} dim={!open}
         meta={[<span data-subsession-id className="font-mono text-[10.5px]">{task.id}</span>,
           (task.model || task.backend === "managed") && <span data-row-model title={task.model} className={cn(MODEL_NAME, "inline-flex items-center gap-0.5")}>
             {task.backend === "managed" && <CloudMark {...cloudSpend(task)} />}{task.model ? modelLabel(task.model) : null}</span>,
-          <span data-row-state className={cn(asksOwner(state) && "font-medium text-foreground")}>{subsessionStateLabel(task)}</span>]}
+          <span data-row-state className={cn(isWorkingState(state) && "shimmer", asksOwner(state) && "font-medium text-foreground")}>{subsessionStateLabel(task)}</span>]}
         detail={detail} />
     </button>
   </li>;

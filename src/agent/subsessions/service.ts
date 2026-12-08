@@ -1416,6 +1416,7 @@ export class SubsessionService {
           if (step.result !== undefined && filed.result !== step.result) { filed.result = step.result; changed = true; }
           continue;
         }
+        r.stepsDone = (r.stepsDone ?? r.doneSteps?.length ?? 0) + 1;
         (r.doneSteps ??= []).push({ at, ...step });
         ahead.delete(step.text);
         changed = true;
@@ -1532,7 +1533,7 @@ export class SubsessionService {
   reopen(key: string): TransitionOutcome {
     const record = this.store.byKey(key);
     if (!record) return { ok: false, from: null };
-    const outcome = this.transition(record.id, "reopen", { patch: (r) => { r.turnsWithoutProgress = 0; } });
+    const outcome = this.transition(record.id, "reopen", { patch: (r) => { r.turnsWithoutProgress = 0; r.stepsDone = 0; } });
     // The turn that reopened it is running now; its end decides what follows.
     return outcome;
   }

@@ -119,6 +119,13 @@ export interface HomeSubsession {
   title: string;
   /** When it was started (ms epoch): its place among the visitors. */
   startedAt: number;
+  /** How full its context window is (0–1), when known. */
+  fill?: number;
+}
+
+/** A context's fullness as the home shows it: 0–1 in steps of 0.05, so a status is not sent for every few tokens. */
+export function homeFill(value: number | undefined): number | undefined {
+  return value !== undefined && Number.isFinite(value) && value >= 0 ? Math.round(Math.min(1, value) * 20) / 20 : undefined;
 }
 
 export interface ReducerContext {
@@ -126,6 +133,8 @@ export interface ReducerContext {
   mayShowTask(sessionKey: string): boolean;
   /** The running sub-sessions the browser may already see (the Tasks rail's list). Asked only while building a status. */
   subsessions?(): readonly HomeSubsession[];
+  /** How full the owner's conversation is (0–1), when known. Asked only while building a status. */
+  fill?(): number | undefined;
 }
 
 export class HomeStatusReducer {
@@ -279,7 +288,8 @@ export class HomeStatusReducer {
     try { running = context.subsessions?.() ?? []; } catch { /* an unreadable table seats nobody */ }
     for (const s of running) {
       const text = s.title.replace(/\s+/g, " ").trim().slice(0, HOME_TASK_CHARS);
-      subagents.push({ id: subsessionVisitorId(s.id), type: HOME_SUBSESSION_TYPE, ...(text ? { task: text } : {}), startedAt: s.startedAt });
+      const full = homeFill(s.fill);
+      subagents.push({ id: subsessionVisitorId(s.id), type: HOME_SUBSESSION_TYPE, ...(text ? { task: text } : {}), ...(full !== undefined ? { fill: full } : {}), startedAt: s.startedAt });
     }
     subagents.sort((a, b) => a.startedAt - b.startedAt || a.id.localeCompare(b.id));
 
@@ -287,6 +297,9 @@ export class HomeStatusReducer {
     if (this.rateLimited) trouble = "rate_limit";
     else if ([...this.trouble.values()].some((t) => t.kind === "error")) trouble = "error";
     else if (this.trouble.size) trouble = "retry";
+
+    let fill: number | undefined;
+    try { fill = homeFill(context.fill?.()); } catch { /* unknown */ }
 
     const working = open.length > 0;
     return {
@@ -298,6 +311,7 @@ export class HomeStatusReducer {
       ...(this.cronAt !== undefined ? { cronAt: this.cronAt } : {}),
       ...(this.nextJobAt !== undefined ? { nextJobAt: this.nextJobAt } : {}),
       compacting: this.compacting.size > 0,
+      ...(fill !== undefined ? { fill } : {}),
       ...(trouble ? { trouble } : {}),
       ...(!working ? { idleSince: this.idleSince } : {}),
       ...(this.pet ? { pet: this.pet } : {}),

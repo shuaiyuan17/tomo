@@ -68,6 +68,28 @@ async function stage(reduced = false) {
   return { made, tomo, wait };
 }
 
+describe("a character's girth", () => {
+  it("Tomo widens as the conversation fills and thins again after a compaction, over a few frames", async () => {
+    const { made } = await stage();
+    const internals = made as unknown as { tick: (t: number) => void; characters: Map<string, { anchor: { scale: { x: number; y: number } } }> };
+    const width = () => internals.characters.get("tomo")!.anchor.scale.x;
+    const frames = (n: number) => { for (let i = 0; i < n; i++) { clock += 0.05; internals.tick(clock * 1000); } };
+    frames(20);
+    expect(width()).toBeCloseTo(1, 2);
+    made.setState({ ...state(["idle", "day"]), fill: 1 });
+    frames(2);
+    expect(width()).toBeGreaterThan(1.01);
+    expect(width()).toBeLessThan(1.19);
+    frames(60);
+    expect(width()).toBeCloseTo(1.2, 2);
+    expect(internals.characters.get("tomo")!.anchor.scale.y).toBeLessThan(1.1);
+    made.setState({ ...state(["idle", "day"]), fill: 0 });
+    frames(60);
+    expect(width()).toBeCloseTo(0.95, 2);
+    made.dispose();
+  });
+});
+
 describe("the stage wanders", () => {
   it("while idle it strolls from spot to spot at its own pace, the next only after its stay", async () => {
     const { tomo, wait } = await stage();

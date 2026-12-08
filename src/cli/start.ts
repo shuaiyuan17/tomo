@@ -7,6 +7,7 @@ import { acquireMaintenanceLock, maintenanceLockPath, type MaintenanceLock } fro
 import { getRunningPid } from "./status-info.js";
 import type { CronJob } from "../cron/types.js";
 import { sleep } from "../sleep.js";
+import { ownerSessionKey } from "../owner.js";
 import type { HomeSubsession } from "../home/status-reducer.js";
 
 const TOMO_HOME = defaultRuntimePaths.tomoHome;
@@ -251,6 +252,7 @@ async function startForeground(): Promise<void> {
   const { PetStore } = await import("../mcp/pet-store.js");
   let homeNextJob: () => number | undefined = () => undefined;
   let homeSubsessions: () => readonly HomeSubsession[] = () => [];
+  let homeFill: () => number | undefined = () => undefined;
   const home = new HomeService({
     workspaceDir: config.workspaceDir,
     lastGoodPath: join(config.tomoHome, "data", "home", "last-good.json"),
@@ -258,6 +260,7 @@ async function startForeground(): Promise<void> {
     city: config.city,
     nextJobAt: () => homeNextJob(),
     subsessions: () => homeSubsessions(),
+    fill: () => homeFill(),
     petMood: () => { const pets = new PetStore(); const pet = pets.load(); return pet ? pets.computeMood(pet) : undefined; },
   });
   setHomeService(home);
@@ -351,6 +354,7 @@ async function startForeground(): Promise<void> {
       // The running ones sit at the home's visitor seats (titles only, as the Tasks rail shows them).
       homeSubsessions = () => runningSubsessions(web.subsessionList().tasks);
       agent.onSubsessionsChanged(() => home.refresh());
+      homeFill = () => { const usage = config.owner ? agent.contextUsageOf(ownerSessionKey(config.owner)) : undefined; return usage ? usage.used / usage.max : undefined; };
       // /tasks in chat reads the same board the Tasks panel shows.
       agent.setTaskSource(web.tasks);
       web.markRecorded(agent.recordedWebRequests(web.interruptedAwaiting(), WEB_CHAT_ID));

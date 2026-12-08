@@ -227,6 +227,14 @@ describe("a sub-session's plan, done steps and updates", () => {
     const plan = [{ text: "Write tests", status: "in_progress" as const }, { text: "Open the PR", status: "pending" as const }];
     expect(subsessionView(record("s1", { plan }), "dm:owner", NOW, false)?.step).toBe("Write tests");
     expect(subsessionView(record("s1", { plan: [{ text: "Later", status: "pending" }] }), "dm:owner", NOW, false)).not.toHaveProperty("step");
+    // Progress: steps done since it was last reopened, of those and the ones ahead; none without a plan or once ended.
+    const doneSteps = [{ at: NOW - 90, text: "Old" }, { at: NOW - 20, text: "New" }];
+    const steps = [{ text: "Now", status: "in_progress" as const }, { text: "Later", status: "pending" as const }];
+    const progress = (over: Parameters<typeof record>[1]) => subsessionView(record("s1", over), "dm:owner", NOW, false)?.progress;
+    expect(progress({ plan: steps, doneSteps })).toEqual({ done: 2, total: 4 });
+    expect(progress({ plan: steps, doneSteps, stepsDone: 1 })).toEqual({ done: 1, total: 3 });
+    expect(progress({ doneSteps })).toBeUndefined();
+    expect(progress({ plan: steps, doneSteps, status: "finished" })).toBeUndefined();
     expect(subsessionView(record("s1", { plan, status: "finished", endedAt: NOW }), "dm:owner", NOW, false)).not.toHaveProperty("step");
   });
 

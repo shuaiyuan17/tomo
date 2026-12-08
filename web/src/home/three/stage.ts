@@ -2,7 +2,7 @@ import { Color, DirectionalLight, Group, HemisphereLight, MathUtils, Mesh, PCFSo
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { HomeScene } from "../../../../src/home/scene.js";
 import type { HomeSubagent } from "../../../../src/home/status.js";
-import { bodyConditions, fillSign, holds, partEffects, seatVisitors, visitorKind, type Conditions, type SignValues, type Vec3 } from "../evaluate.js";
+import { bodyConditions, fillSign, girth, holds, partEffects, seatVisitors, visitorKind, type Conditions, type SignValues, type Vec3 } from "../evaluate.js";
 import { MAX_WAITING_DRAWN, waitingPosition } from "../../../../src/home/waiting.js";
 import { layoutKind, layoutScene } from "../layout.js";
 import { buildNodes, redrawSigns, retarget, signPixels, signScaleFor, stepPart, updateSigns, type Built } from "./build.js";
@@ -23,7 +23,7 @@ import { placeCharacter, wanders, type Placing, type Random, type WanderState } 
  * it made is released by `dispose`.
  */
 
-export interface StageState { conditions: Conditions; values: SignValues; subagents: HomeSubagent[]; hasPet: boolean; sky: Sky }
+export interface StageState { conditions: Conditions; values: SignValues; subagents: HomeSubagent[]; fill?: number; hasPet: boolean; sky: Sky }
 
 /**
  * The default view looks from AZIMUTH_DEFAULT (radians around the room, 0 =
@@ -87,6 +87,8 @@ interface Character {
   /** Whether its body's reactions were last aimed with `walking` holding (it is walking or hopping: walk.ts movingAt). */
   walking: boolean;
   appear: number; leaving: boolean; task: string;
+  /** How wide it stands now, and is becoming (evaluate.ts girth). */
+  girth: number; toGirth: number;
 }
 
 export class HomeStage {
@@ -240,7 +242,7 @@ export class HomeStage {
 
   private placeCharacters(state: StageState, immediate: boolean): void {
     const home = this.home!, spots = home.spots ?? {}, cast = home.characters ?? {};
-    type Want = { kind: string; at: Vec3; facing: number; task: string; walker: WalkerSize; spot?: string; by?: Placing["by"]; wander?: WanderState | null; speed?: number; plan?: WalkPlan };
+    type Want = { kind: string; at: Vec3; facing: number; task: string; walker: WalkerSize; girth?: number; spot?: string; by?: Placing["by"]; wander?: WanderState | null; speed?: number; plan?: WalkPlan };
     const wanted = new Map<string, Want>();
     const spotAt = (name: string | undefined) => name ? spots[name] : undefined;
     const now = this.now();
@@ -254,9 +256,9 @@ export class HomeStage {
         const seat = seating.seated.get(sub.id);
         const waitingIndex = seating.waiting.indexOf(sub.id);
         const spot = seat !== undefined ? spotAt(cast.visitors.spots[seat]) : undefined;
-        if (spot) wanted.set(`visitor:${sub.id}`, { kind, at: spot.at, facing: spot.facing ?? 0, task: sub.task ?? "", walker });
+        if (spot) wanted.set(`visitor:${sub.id}`, { kind, at: spot.at, facing: spot.facing ?? 0, task: sub.task ?? "", walker, girth: girth(sub.fill, "visitor") });
         else if (overflow && waitingIndex >= 0 && waitingIndex < MAX_WAITING_DRAWN)
-          wanted.set(`visitor:${sub.id}`, { kind, at: waitingPosition(overflow, waitingIndex, home.room.size), facing: overflow.facing ?? 0, task: sub.task ?? "", walker });
+          wanted.set(`visitor:${sub.id}`, { kind, at: waitingPosition(overflow, waitingIndex, home.room.size), facing: overflow.facing ?? 0, task: sub.task ?? "", walker, girth: girth(sub.fill, "visitor") });
       }
     }
     // Tomo, the pet and the others: a rule's spot, a wander spot, or their own (wander.ts).
@@ -286,7 +288,7 @@ export class HomeStage {
         },
       });
       const spot = spotAt(placing.spot) ?? spotAt(who.spot);
-      if (spot) wanted.set(key, { kind: who.kind, at: spot.at, facing: spot.facing ?? 0, task: "", walker, spot: placing.spot, by: placing.by, wander: placing.wander, speed, plan: stroll });
+      if (spot) wanted.set(key, { kind: who.kind, at: spot.at, facing: spot.facing ?? 0, task: "", walker, girth: key === "tomo" ? girth(state.fill, "tomo") : 1, spot: placing.spot, by: placing.by, wander: placing.wander, speed, plan: stroll });
     };
     for (const [key, who] of movers) mover(key, who);
     for (const [key] of movers) wanted.delete(`reserved:${key}`);
@@ -298,7 +300,8 @@ export class HomeStage {
       if (character && character.kind !== want.kind) { this.dropCharacter(character); character = undefined; }
       if (!character) {
         character = { key, kind: want.kind, anchor: new Group(), body: null, walker: want.walker, to, toYaw: yaw, plan: null, start: now,
-          spot: want.spot, by: want.by, wander: want.wander ?? null, walking: false, appear: immediate ? 1 : 0, leaving: false, task: want.task };
+          spot: want.spot, by: want.by, wander: want.wander ?? null, walking: false, appear: immediate ? 1 : 0, leaving: false, task: want.task,
+          girth: want.girth ?? 1, toGirth: want.girth ?? 1 };
         const node = layoutKind(home, want.kind, key);
         if (node) {
           character.body = buildNodes([node], this.resources!, this.signScale);
@@ -311,6 +314,8 @@ export class HomeStage {
         continue;
       }
       character.leaving = false; character.task = want.task;
+      character.toGirth = want.girth ?? 1;
+      if (immediate) character.girth = character.toGirth;
       // A rule taking over a stroll goes at once, at a rule's pace, even to the same spot.
       const hurried = want.by !== undefined && want.by !== "wander" && character.by === "wander" && character.plan !== null;
       character.spot = want.spot; character.by = want.by; character.wander = want.wander ?? null;
@@ -421,7 +426,12 @@ export class HomeStage {
     if (character.walking !== movingAt(character.plan, now - character.start)) { this.aimBody(character, false, now); busy = true; }
     const pose = this.pose(character, now);
     const s = smooth(Math.min(1, character.appear)) * pose.fade;
-    character.anchor.scale.set(0.6 + 0.4 * s, s, 0.6 + 0.4 * s);
+    // Rounder rather than taller, as its context fills; thinner again after a compaction.
+    const grow = character.toGirth - character.girth;
+    if (reduced || Math.abs(grow) < 0.002) character.girth = character.toGirth;
+    else { character.girth += grow * (1 - Math.exp(-dt * 5)); busy = true; }
+    const wide = (0.6 + 0.4 * s) * character.girth;
+    character.anchor.scale.set(wide, s * (1 + (character.girth - 1) * 0.4), wide);
     character.anchor.visible = s > 0.01;
     character.anchor.position.set(pose.position[0], pose.position[1] + pose.bob, pose.position[2]);
     character.anchor.rotation.y = pose.yaw;

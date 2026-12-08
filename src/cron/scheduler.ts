@@ -194,20 +194,29 @@ export class CronScheduler {
     let parked: CronJob[];
     let skips: CronJob[];
     let interrupted: CronJob[];
+    let broken: CronJob[];
     try {
       parked = this.store.unreportedParkedOneShots();
       skips = this.store.unreportedSkips();
       interrupted = this.store.unreportedInterruptedRecurring();
+      broken = this.store.unreportedScheduleErrors();
     } catch (err) {
       log.error({ err }, "Could not read skipped or parked cron jobs to report");
       return;
     }
-    if (parked.length === 0 && skips.length === 0 && interrupted.length === 0) return;
+    if (parked.length === 0 && skips.length === 0 && interrupted.length === 0 && broken.length === 0) return;
 
     const t = ownerT("notices");
     const at = (ms: number) => formatDateTime(ms);
     const next = (job: CronJob) => job.nextRunAt ? t("cron.next", { at: at(job.nextRunAt) }) : "";
     const sections: OwnerText[] = [];
+    if (broken.length > 0) {
+      sections.push(joinText([
+        t("cron.broken", { count: broken.length }),
+        ...broken.map((job) => t("cron.brokenItem", { name: job.name, id: job.id, reason: job.scheduleErrorNotice! })),
+        t("cron.brokenFooter"),
+      ]));
+    }
     if (skips.length > 0) {
       sections.push(joinText([
         t("cron.skipped", { count: skips.length }),
@@ -259,6 +268,7 @@ export class CronScheduler {
       skipped: skips.map((job) => job.id),
       parked: parked.map((job) => job.id),
       interrupted: interrupted.map((job) => job.id),
+      broken: broken.map((job) => job.id),
     };
     const sentSkips = skips.map((job) => ({ id: job.id, notice: { ...job.skipNotice! } }));
     const sentInterrupts = interrupted.map((job) => ({
@@ -280,6 +290,9 @@ export class CronScheduler {
     }
     log.info(ids, "Told the owner about skipped or interrupted cron runs");
     // Each acknowledgement on its own: one failing must not re-send the other.
+    try { this.store.markScheduleErrorsSent(ids.broken); } catch (err) {
+      log.error({ err, jobIds: ids.broken }, "Could not record that cron jobs turned off for their schedule were reported");
+    }
     try { this.store.markSkipNoticesSent(sentSkips); } catch (err) {
       log.error({ err, jobIds: ids.skipped }, "Could not record that skipped cron runs were reported");
     }
@@ -313,9 +326,11 @@ export class CronScheduler {
       // as the in-flight guard: a daemon killed at any point from here on
       // leaves an unacknowledged run token, which recovery reads on the next
       // start, and settles it as interrupted (never re-run automatically).
-      const runId = this.store.markStarted(jobId);
+      const runId = this.store.markStarted(jobId, Date.now());
       if (runId === undefined) {
-        // Removed between the due-scan and dispatch (concurrent CLI/tool call).
+        // Removed, disabled or moved to a later slot between the due-scan and
+        // dispatch (a concurrent CLI, web or tool call): nothing to run.
+        log.info({ jobId, name }, "Cron job no longer due at dispatch; not run");
         return;
       }
       log.info({ jobId, name, runId }, "Cron triggered: %s", message);

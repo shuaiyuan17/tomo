@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 // A group's turns save only in their own folder, groups/<dir>/, and never
@@ -209,7 +209,7 @@ describe("file tools on a group's turn", () => {
     symlinkSync(join(tree.mem, OTHER), join(tree.ws, "theirs"));
     try {
       expect((await h({ tool_name: "Glob", tool_input: { pattern: "*.md", path: join(tree.ws, "theirs") } })).hookSpecificOutput?.permissionDecision).toBe("deny");
-    } finally { rmSync(join(tree.ws, "theirs")); }
+    } finally { unlinkSync(join(tree.ws, "theirs")); }
     // Its own folder, and shared files, stay open.
     expect(await denied(h, "Read", { file_path: join(tree.mem, OWN, "plans.md") })).toBe(false);
     expect(await denied(h, "Read", { file_path: join(tree.mem, "shared.md") })).toBe(false);
@@ -228,7 +228,7 @@ describe("file tools on a group's turn", () => {
     try {
       expect(await denied(h, "Write", { file_path: join(tree.ws, "group-alias", "telegram_-100999", "new.txt"), content: "x" })).toBe(true);
       expect(await denied(h, "Write", { file_path: join(tree.ws, "group-alias", OWN.split("/")[1], "new.txt"), content: "x" })).toBe(false);
-    } finally { rmSync(join(tree.ws, "group-alias")); }
+    } finally { unlinkSync(join(tree.ws, "group-alias")); }
     // A case variant of its own folder is not its own.
     expect(await denied(h, "Write", { file_path: join(tree.mem, OWN.toUpperCase(), "new.txt"), content: "x" })).toBe(true);
     // An attachment is a read the channel makes.
@@ -242,7 +242,7 @@ describe("file tools on a group's turn", () => {
     symlinkSync(join(tree.mem, OTHER), join(tree.ws, "innocent"));
     try {
       expect(await denied(hook(OWN_KEY, "group-session"), "Read", { file_path: join(tree.ws, "innocent", "secrets.md") })).toBe(true);
-    } finally { rmSync(join(tree.ws, "innocent")); }
+    } finally { unlinkSync(join(tree.ws, "innocent")); }
   });
 
   it("a summoned turn is held to the steering group's folder", async () => {

@@ -40,6 +40,8 @@ export interface RunWithRetryRequest {
   onHandedOff?: () => void;
   /** See MessageRequest.onPromptHandedOff. May fire once per attempt. */
   onPromptHandedOff?: () => void;
+  /** The owner's /rewind stopped this turn (not another interrupt). */
+  onRewound?: () => void;
   key: string;
   prompt: string;
   images?: Array<{ data: string; mediaType: string }>;
@@ -294,6 +296,8 @@ export interface TurnSpec {
   shutdownInterrupted?: boolean;
   /** The prompt reached the SDK's input queue (see MessageRequest.onPromptHandedOff). */
   onPromptHandedOff?: () => void;
+  /** The owner's /rewind stopped this turn (not another interrupt). */
+  onRewound?: () => void;
   /** Set once the SDK has taken this turn's prompt (notes included). */
   promptTaken?: boolean;
   /** Set when runWithRetry returned normally (the turn reached its result). */
@@ -436,9 +440,11 @@ export interface TurnRunnerDeps {
    * Queue a DURABLE note for the session's next turn — one that survives a
    * restart. Used for blocks that did not (fully) reach the chat: the next
    * turn must know, even if the daemon restarts first. Falls back to the
-   * in-memory error note when unwired.
+   * in-memory error note when unwired. `ownerOnly`: it quotes a
+   * message written in the session's own chat, so on the owner's session it
+   * waits for the owner's next turn.
    */
-  queueDeliveryFailureNote?(sessionKey: string, note: string): void;
+  queueDeliveryFailureNote?(sessionKey: string, note: string, ownerOnly?: boolean): void;
   /**
    * Read-and-clear: did this session drop a non-empty thinking block that no
    * text block followed? True at the end of a turn means the model's last
@@ -471,6 +477,13 @@ export interface TurnRunnerDeps {
  */
 export function originForSource(source: TurnSource): SDKMessageOrigin {
   return source === "user" ? { kind: "human" } : { kind: "unclassified" };
+}
+
+const UNANSWERED_EXCERPT_CHARS = 600;
+
+function unansweredNote(prompt: string): string {
+  const excerpt = prompt.length > UNANSWERED_EXCERPT_CHARS ? `${prompt.slice(0, UNANSWERED_EXCERPT_CHARS)}…` : prompt;
+  return `The turn that was running when this message arrived failed, so it may not have been answered. Answer it now if it still needs one:\n${excerpt}`;
 }
 
 /** The ledger source a turn gets when its builder does not name one. */
@@ -668,6 +681,7 @@ export class TurnRunner {
           watchBus.publish({ type: "turn.handoff", sessionKey: spec.key, requestId: spec.requestId! });
         } } : {}),
         onPromptHandedOff: () => { spec.promptTaken = true; spec.onPromptHandedOff?.(); },
+        ...(spec.onRewound ? { onRewound: spec.onRewound } : {}),
         flushOnShutdown: sink.flushBlockTranscript,
         onShutdownInterrupted: () => {
           spec.shutdownInterrupted = true;
@@ -714,8 +728,20 @@ export class TurnRunner {
     if (reply?.steer && rawResponse === STEER_MERGED) {
       // Steered message merged into the in-flight turn — that turn's owner
       // records and delivers the combined reply; nothing to deliver here.
+      const failed = spec.replyContext?.joinedFailure;
+      if (failed) {
+        // That turn failed, so this message has no answer. Its notes go back,
+        // and the next turn is told. The owning turn's error reaches the chat
+        // only when it was itself answering one; otherwise this turn says it.
+        spec.completed = false;
+        // Not after a safeguard refusal: quoting the message could bring it on again.
+        if (!isSafeguardError(failed.error.message)) {
+          this.deps.queueDeliveryFailureNote?.(spec.key, unansweredNote(spec.prompt), reply.steerAudience?.includes(spec.key) ?? true);
+        }
+        if (!failed.shown) throw failed.error;
+      }
       await stopTyping({ clear: true });
-      return true;
+      return !failed;
     }
 
     // AN EMPTY REPLY IS SILENT BUT NOT A SUCCESS. The turn ended with no text
@@ -1135,11 +1161,11 @@ export class TurnRunner {
   }
 
   private async handleThrownError(spec: TurnSpec, err: unknown, stopTyping: StopTyping): Promise<boolean> {
-    // Stopped on purpose by /rewind, whose own reply tells the owner. No error
+    // Stopped on purpose by /rewind or /new, whose own reply tells the owner. No error
     // message, and no pending error note: the next turn runs on the rewound
-    // conversation, which must not hear about the turn it no longer contains.
+    // (or a new) conversation, which must not hear about the turn it no longer contains.
     if (err instanceof TurnInterruptedError) {
-      log.info({ sessionKey: spec.key, source: spec.source }, "Turn stopped by /rewind; nothing further delivered for it");
+      log.info({ sessionKey: spec.key, source: spec.source }, "Turn stopped on purpose; nothing further delivered for it");
       await stopTyping({ clear: true });
       return false;
     }

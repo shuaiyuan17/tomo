@@ -59,7 +59,7 @@ The `tomo cron list / add / remove` CLI is still here for human debugging (audit
 | `~/.tomo/workspace/IDENTITY.md` | Identity and preferences |
 | `~/.tomo/data/sessions/` | Transcript logs and session registry |
 | `~/.tomo/data/tomo.db` | SQLite database (pending prompt notes, scheduled tasks). Read with `tomo db dump <table>` / `tomo db check`; never write it directly |
-| `~/.tomo/logs/tomo.log` | Daemon logs |
+| `~/.tomo/logs/tomo.log` | Daemon logs (size-rotated: `tomo.log.1` plain, older `tomo.log.N.gz`; search all with `zgrep … ~/.tomo/logs/tomo.log*`) |
 
 ## Config file
 

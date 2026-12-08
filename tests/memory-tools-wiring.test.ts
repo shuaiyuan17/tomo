@@ -47,8 +47,43 @@ describe("memory tools on the tomo-internal server", () => {
     expect(memoryNames(server("dm:alex", () => false).names)).toHaveLength(8);
   });
 
-  it("a sub-session gets only list, read and search", () => {
-    expect(memoryNames(server("task:s1", () => false).names)).toEqual(["memory_list", "memory_read", "memory_search"]);
+  it("an owner's sub-session gets the reading tools plus write and append; a group-scoped one only reads", () => {
+    expect(memoryNames(server("task:s1", () => false, undefined, "dm:alex").names)).toEqual(["memory_list", "memory_read", "memory_search", "memory_write", "memory_append"]);
+    expect(memoryNames(server("task:s2", () => true, undefined, "telegram:-100888").names)).toEqual(["memory_list", "memory_read", "memory_search"]);
+  });
+
+  it("an owner's sub-session writes under projects/ only, marked with its id", async () => {
+    const s = server("task:s9", () => false, undefined, "dm:alex");
+    const made = await s.call("memory_write", { path: "projects/s9-notes.md", content: "---\ndescription: N.\n---\n- a note\n", if_version: "new" });
+    expect(made.isError).toBeUndefined();
+    expect(readFileSync(join(MEM, "projects", "s9-notes.md"), "utf8")).toMatch(/^---\ndescription: N\.\n---\n<!-- written by sub-session s9, \d{4}-\d{2}-\d{2} -->\n- a note\n$/);
+    expect((await s.call("memory_append", { path: "projects/s9-notes.md", content: "- more" })).isError).toBeUndefined();
+    for (const path of ["MEMORY.md", "s9.md", "private/s9.md", "groups/telegram_-100555/s9.md"]) {
+      const r = await s.call("memory_write", { path, content: "---\ndescription: N.\n---\nx\n", if_version: "new" });
+      expect(r.isError, path).toBe(true);
+      expect(r.content[0].text, path).toContain("only under projects/");
+    }
+    const found = (await s.call("memory_search", { query: "sub-session s9" })).content[0].text;
+    expect(found).toContain("projects/s9-notes.md");
+  });
+
+  it("a turn a group is part of can't use content_file: a group session, a summoned turn, a group-scoped task", async () => {
+    const tmp = join(WS, "tmp");
+    mkdirSync(tmp, { recursive: true });
+    writeFileSync(join(tmp, "draft.md"), "---\ndescription: D.\n---\nfrom a file\n");
+    const args = (path: string) => ({ path, content_file: join(tmp, "draft.md"), if_version: "new" });
+    const group = await server("telegram:-100777", () => true).call("memory_write", args("groups/telegram_-100777/cf.md"));
+    expect(group.isError).toBe(true);
+    expect(group.content[0].text).toContain("content_file is not available on this turn");
+    const summoned = await server("dm:alex", () => true, () => "telegram:-100555").call("memory_write", args("groups/telegram_-100555/cf.md"));
+    expect(summoned.isError).toBe(true);
+    expect(summoned.content[0].text).toContain("content_file is not available on this turn");
+    expect(existsSync(join(MEM, "groups", "telegram_-100777", "cf.md"))).toBe(false);
+    expect(existsSync(join(MEM, "groups", "telegram_-100555", "cf.md"))).toBe(false);
+    // The owner's own turn, and the owner's task, may.
+    expect((await server("dm:alex", () => false).call("memory_write", args("cf.md"))).isError).toBeUndefined();
+    expect(readFileSync(join(MEM, "cf.md"), "utf8")).toBe("---\ndescription: D.\n---\nfrom a file\n");
+    expect((await server("task:s10", () => false, undefined, "dm:alex").call("memory_write", args("projects/cf.md"))).isError).toBeUndefined();
   });
 
   it("decides the audience per call: a summoned turn on the owner's DM can't touch private/ or MEMORY.md", async () => {

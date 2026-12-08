@@ -88,17 +88,8 @@ export function markSubsessionDone(id: string, input: SubsessionDoneInput, boots
 }
 
 /** Ask Tomo to compact the owner's session. Same CSRF/epoch rules as sending a message. */
-export async function requestCompact(bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>): Promise<WebCompactResult> {
-  const send = (csrfToken: string) => api<WebCompactResult>("/compact-request", { method: "POST", headers: {
-    "content-type": "application/json", "x-tomo-csrf": csrfToken, "x-tomo-epoch": bootstrap.epoch,
-  }, body: "{}" });
-  try { return await send(bootstrap.csrfToken); }
-  catch (error) {
-    if (!(error instanceof ApiError) || error.status !== 403 || error.code !== "invalid_csrf") throw error;
-    const fresh = await refresh();
-    if (fresh.epoch !== bootstrap.epoch) throw new ApiError(409, "epoch_changed");
-    return send(fresh.csrfToken);
-  }
+export function requestCompact(bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>): Promise<WebCompactResult> {
+  return mutate<WebCompactResult>("/compact-request", "POST", {}, bootstrap, refresh);
 }
 
 export interface StreamHandlers {
@@ -187,8 +178,8 @@ export function uploadImage(file: Blob, targetId: string, bootstrap: WebBootstra
  * an image's bytes for its thumbnail, or a file's size. Undefined when it is
  * no longer there (sent, discarded, expired); throws on any other failure.
  */
-export async function readStagedUpload(uploadId: string): Promise<{ kind: "image"; blob: Blob } | { kind: "file"; size: number } | undefined> {
-  const response = await fetch(`/api/v1/uploads/${uploadId}`, { credentials: "same-origin", headers: { "x-tomo-request": "1" } });
+export async function readStagedUpload(uploadId: string, signal?: AbortSignal): Promise<{ kind: "image"; blob: Blob } | { kind: "file"; size: number } | undefined> {
+  const response = await fetch(`/api/v1/uploads/${uploadId}`, { signal, credentials: "same-origin", headers: { "x-tomo-request": "1" } });
   if (response.status === 404) return undefined;
   if (!response.ok) throw new ApiError(response.status, "unavailable");
   if ((response.headers.get("content-type") ?? "").startsWith("application/json")) {

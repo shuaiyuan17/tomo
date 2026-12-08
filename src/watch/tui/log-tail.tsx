@@ -1,19 +1,19 @@
 import React, { useEffect, useState } from "react";
 import { Box, Text } from "ink";
-import { closeSync, openSync, readSync, statSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { oneLine } from "./format.js";
 
 const TAIL_BYTES = 32 * 1024;
 const POLL_MS = 1000;
 
-interface LogLine {
+export interface LogLine {
   time: number;
   level: number;
   msg: string;
 }
 
-/** Read and parse the last chunk of a pino NDJSON log file. */
-function readTail(path: string, maxLines: number): LogLine[] {
+/** The last TAIL_BYTES of a file, split into lines (a torn first line dropped), or [] when unreadable. */
+function tailLines(path: string): string[] {
   let fd: number;
   try {
     fd = openSync(path, "r");
@@ -21,29 +21,40 @@ function readTail(path: string, maxLines: number): LogLine[] {
     return [];
   }
   try {
-    const size = statSync(path).size;
+    const size = fstatSync(fd).size;
     const start = Math.max(0, size - TAIL_BYTES);
     const buffer = Buffer.alloc(size - start);
     readSync(fd, buffer, 0, buffer.length, start);
     const lines = buffer.toString("utf-8").split("\n");
     // Drop the first line: likely torn by the byte-offset cut.
     if (start > 0) lines.shift();
-    const parsed: LogLine[] = [];
-    for (const line of lines) {
-      if (!line.trim()) continue;
-      try {
-        const obj = JSON.parse(line) as { time?: number; level?: number; msg?: string };
-        parsed.push({ time: obj.time ?? 0, level: obj.level ?? 30, msg: obj.msg ?? line });
-      } catch {
-        parsed.push({ time: 0, level: 30, msg: line });
-      }
-    }
-    return parsed.slice(-maxLines);
+    return lines.filter((line) => line.trim());
   } catch {
     return [];
   } finally {
     closeSync(fd);
   }
+}
+
+/**
+ * Read and parse the last lines of a pino NDJSON log file. Only a bounded
+ * tail is ever read. Right after a rotation the live file holds a handful of
+ * lines, so the plain previous file (`<path>.1`, src/log-rotation.ts) tops
+ * the view up.
+ */
+export function readTail(path: string, maxLines: number): LogLine[] {
+  let lines = tailLines(path);
+  if (lines.length < maxLines) lines = [...tailLines(`${path}.1`), ...lines];
+  const parsed: LogLine[] = [];
+  for (const line of lines.slice(-maxLines)) {
+    try {
+      const obj = JSON.parse(line) as { time?: number; level?: number; msg?: string };
+      parsed.push({ time: obj.time ?? 0, level: obj.level ?? 30, msg: obj.msg ?? line });
+    } catch {
+      parsed.push({ time: 0, level: 30, msg: line });
+    }
+  }
+  return parsed;
 }
 
 function levelStyle(level: number): { label: string; color?: string; dim?: boolean } {

@@ -1,21 +1,47 @@
 import {
-  writeFileSync, appendFileSync, existsSync, mkdirSync, unlinkSync,
-  openSync, fstatSync, readSync, closeSync, readdirSync, statSync,
+  appendFileSync, existsSync, readFileSync, mkdirSync, unlinkSync,
+  openSync, fstatSync, readSync, closeSync, statSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { getSdkSessionPath } from "../sessions/index.js";
-import { writeFileAtomicSync, isEnoent } from "../fs-utils.js";
+import { appendFileDurableSync, writeFileAtomicSync, isEnoent } from "../fs-utils.js";
 import { log } from "../logger.js";
-import type { TranscriptEvent } from "../sessions/transcript-event.js";
-import { isRawJsonlLine, parseJsonl, reportRawJsonlLines, serializeJsonlRecord, type RawJsonlLine } from "../jsonl.js";
+import { withArchiveLockSync } from "../sessions/archive-lock.js";
+import { isRawJsonlLine, parseJsonl, reportRawJsonlLines, serializeJsonlRecord } from "../jsonl.js";
 import { errorMessage } from "../error-text.js";
 import { removedLoaderIds } from "./loader-ids.js";
-import { sleepSync } from "../sleep.js";
+import {
+  drainOldInodeAfterRename, readSinceOffsetFromFd, readWholeFileFromFd, sleepMs,
+  sweepStaleStagingFiles, type SdkEntry, type SdkEvent,
+} from "./transcript-io.js";
+
+// The transcript file IO helpers live in transcript-io.ts; they stay importable
+// from here, where they used to be defined.
+export {
+  drainOldInodeAfterRename, readSinceOffset, readSinceOffsetFromFd, readWholeFile,
+  readWholeFileFromFd, sleepMs, sweepStaleStagingFiles, type SdkEntry,
+} from "./transcript-io.js";
+
+/** How a compact's line in the trigger file starts. */
+const COMPACT_TRIGGER_MARK = "compact ";
 
 /** Path to the compact trigger file for a given session */
 export function getCompactTriggerPath(sdkSessionId: string, sdkSessionsDir: string): string {
   return join(sdkSessionsDir, `${sdkSessionId}.compact-trigger`);
+}
+
+/**
+ * Whether a compact (not only a tool-result prune, which leaves the same
+ * file for the same reload) wrote the pending trigger. Read it before
+ * checkAndClearCompactTrigger.
+ */
+export function pendingTriggerIsCompact(sdkSessionId: string, sdkSessionsDir: string): boolean {
+  try {
+    return readFileSync(getCompactTriggerPath(sdkSessionId, sdkSessionsDir), "utf8").split("\n").some((line) => line.startsWith(COMPACT_TRIGGER_MARK));
+  } catch {
+    return false;
+  }
 }
 
 /** Check if a compact happened and clear the trigger */
@@ -32,13 +58,6 @@ export function checkAndClearCompactTrigger(sdkSessionId: string, sdkSessionsDir
     throw err;
   }
 }
-
-/**
- * One line of an SDK JSONL file as a rewriting caller sees it: either a parsed
- * event, or an opaque carrier for a line that could not be parsed and is being
- * preserved verbatim. Narrow with `isRawJsonlLine` before touching any field.
- */
-export type SdkEntry = SdkEvent | RawJsonlLine;
 
 export interface CompactRequest {
   /** SDK session ID to compact */
@@ -116,15 +135,6 @@ export interface ReplacedBlock {
   blockTag: string;
   /** Length (characters) of the replaced block's summary text. */
   length: number;
-}
-
-interface SdkEvent extends TranscriptEvent {
-  type: string;
-  message?: {
-    role: string;
-    content: any;
-  };
-  [key: string]: any;
 }
 
 /**
@@ -650,7 +660,7 @@ function commitRewrite(
   // unlinks its own corpse on failure instead of leaving a full copy of the
   // session beside it, and preserves the file's mode across the rename.
   const output = newEvents.map(serializeJsonlRecord).join("\n") + "\n";
-  writeFileAtomicSync(path, output, { beforeRename: req.beforeRenameForTest });
+  writeFileAtomicSync(path, output, { fsync: true, beforeRename: req.beforeRenameForTest });
   req.afterRenameForTest?.();
 
   // The final pre-rename tail read still has a tiny race: the SDK can open
@@ -677,7 +687,7 @@ function commitRewrite(
   }
 
   // Write trigger file so the harness knows to reload the session
-  writeFileSync(getCompactTriggerPath(req.sdkSessionId, req.sdkSessionsDir), new Date().toISOString());
+  appendFileSync(getCompactTriggerPath(req.sdkSessionId, req.sdkSessionsDir), `${COMPACT_TRIGGER_MARK}${new Date().toISOString()}\n`);
 
   const eventsRemoved = removeSet.size;
   const eventsAfter = newEvents.length + postRenameDrain.appended;
@@ -779,233 +789,6 @@ function unrelatedSummaryConflict(
   if (!event.isCompactSummary) return null;
   if (event.blockTag === blockTag) return null;
   return { index, tag: event.blockTag ?? "legacy" };
-}
-
-/**
- * Read the file atomically up through the last complete line.
- *
- * Returns `{text, size, hasPartialTail}`:
- *   - `text`: bytes up to and including the last `\n` (no partial).
- *   - `size`: byte offset of the last-newline+1. The caller uses this as
- *     the cursor for any later append-splice. Pinning to the last-newline
- *     boundary (NOT current EOF) is critical: if the file ends mid-write,
- *     setting the cursor at EOF would cause the late-splice loop to never
- *     re-read those partial bytes once the SDK flushes the rest.
- *   - `hasPartialTail`: true when the file ends without a newline (an SDK
- *     write was in flight at read time). The caller must treat this as a
- *     pending write and refuse to rename until it resolves.
- *
- * Exported for testing only.
- */
-export function readWholeFile(path: string): {
-  text: string;
-  size: number;
-  hasPartialTail: boolean;
-} {
-  const fd = openSync(path, "r");
-  try {
-    return readWholeFileFromFd(fd);
-  } finally {
-    closeSync(fd);
-  }
-}
-
-/**
- * Read events appended to a JSONL file after a given byte offset.
- *
- * Returns:
- *   - `events`: parsed events in the bytes read
- *   - `readUpTo`: the byte offset of the END of the last complete line we
- *     consumed. The caller must advance any cursor strictly to this — never
- *     to a fresh statSync, which would skip bytes appended after our internal
- *     fstat but before the outer stat. Partial trailing bytes (SDK mid-write)
- *     stay below `readUpTo` so a subsequent pass can re-read them once the
- *     write completes.
- *   - `hasPartialTail`: true when bytes exist past `readUpTo` (i.e. an SDK
- *     write is mid-flight). The caller must NOT proceed to a destructive
- *     rewrite while this is true — the partial bytes would be clobbered.
- *
- * Exported for testing only.
- */
-export function readSinceOffset(
-  path: string,
-  offset: number,
-): { events: SdkEntry[]; readUpTo: number; hasPartialTail: boolean } {
-  const fd = openSync(path, "r");
-  try {
-    return readSinceOffsetFromFd(fd, offset);
-  } finally {
-    closeSync(fd);
-  }
-}
-
-/** Shared with prune-tools, which rewrites the same live JSONL files. */
-export function readWholeFileFromFd(fd: number): {
-  text: string;
-  size: number;
-  hasPartialTail: boolean;
-} {
-  const totalSize = fstatSync(fd).size;
-  const buf = Buffer.alloc(totalSize);
-  let total = 0;
-  while (total < totalSize) {
-    const n = readSync(fd, buf, total, totalSize - total, total);
-    if (n === 0) break; // EOF earlier than fstat reported (shouldn't happen)
-    total += n;
-  }
-  const lastNl = buf.subarray(0, total).lastIndexOf(0x0A);
-  if (lastNl < 0) {
-    // Empty file, or file is one in-flight partial line.
-    return { text: "", size: 0, hasPartialTail: total > 0 };
-  }
-  return {
-    text: buf.subarray(0, lastNl + 1).toString("utf-8"),
-    size: lastNl + 1,
-    hasPartialTail: total > lastNl + 1,
-  };
-}
-
-/** Shared with prune-tools, which rewrites the same live JSONL files. */
-export function readSinceOffsetFromFd(
-  fd: number,
-  offset: number,
-): { events: SdkEntry[]; readUpTo: number; hasPartialTail: boolean } {
-  const size = fstatSync(fd).size;
-  if (size <= offset) return { events: [], readUpTo: offset, hasPartialTail: false };
-  const buf = Buffer.alloc(size - offset);
-  let total = 0;
-  while (total < buf.length) {
-    const n = readSync(fd, buf, total, buf.length - total, offset + total);
-    if (n === 0) break;
-    total += n;
-  }
-  // Locate the last newline. Bytes up to and including that newline form
-  // complete lines; anything after is a partial mid-write tail we leave
-  // alone so the next pass can re-read it.
-  const lastNl = buf.subarray(0, total).lastIndexOf(0x0A);
-  if (lastNl < 0) {
-    // Entire tail is one partial line — caller's cursor must NOT advance.
-    return { events: [], readUpTo: offset, hasPartialTail: total > 0 };
-  }
-  const completeBytes = buf.subarray(0, lastNl + 1).toString("utf-8");
-  // preserveUnparseable: both callers splice these events straight back into
-  // the file they are rewriting.
-  const events: SdkEntry[] = parseJsonl<SdkEvent>(completeBytes, { preserveUnparseable: true });
-  return {
-    events,
-    readUpTo: offset + lastNl + 1,
-    hasPartialTail: total > lastNl + 1,
-  };
-}
-
-/**
- * Shared with prune-tools. Pass empty `removedUuids` (and any value for
- * `summaryUuid`) when the rewrite removed no events — the re-stitch is then
- * a no-op and this purely drains late appends from the old inode.
- */
-export function drainOldInodeAfterRename(args: {
-  sourceFd: number;
-  startOffset: number;
-  path: string;
-  removedUuids: Set<string>;
-  summaryUuid: string;
-  seenLateUuids: Set<string>;
-}): { appended: number; partialStillPending: boolean } {
-  let cursor = args.startOffset;
-  let appended = 0;
-  let partialStillPending = false;
-  let quietPasses = 0;
-
-  for (let pass = 0; pass < 10; pass++) {
-    const { events, readUpTo, hasPartialTail } = readSinceOffsetFromFd(args.sourceFd, cursor);
-    const lines: string[] = [];
-    for (const e of events) {
-      if (isRawJsonlLine(e)) {
-        lines.push(serializeJsonlRecord(e));
-        appended++;
-        continue;
-      }
-      if (e.uuid && args.seenLateUuids.has(e.uuid)) continue;
-      const event = { ...e };
-      if (event.parentUuid && args.removedUuids.has(event.parentUuid)) {
-        event.parentUuid = args.summaryUuid;
-      }
-      lines.push(JSON.stringify(event));
-      appended++;
-      if (e.uuid) args.seenLateUuids.add(e.uuid);
-    }
-
-    if (lines.length > 0) {
-      appendFileSync(args.path, lines.join("\n") + "\n");
-    }
-
-    cursor = readUpTo;
-    partialStillPending = hasPartialTail;
-    quietPasses = events.length === 0 && !hasPartialTail ? quietPasses + 1 : 0;
-    // Two empty reads give an SDK fd that survived rename a short chance to
-    // flush one final append before we release our old-inode fd.
-    if (quietPasses >= 2) break;
-    if (pass < 9) sleepMs(5);
-  }
-
-  return { appended, partialStillPending };
-}
-
-/**
- * Synchronous millisecond sleep. Uses Atomics.wait on a SharedArrayBuffer
- * because compactSession's API contract is sync — we need the loop to yield
- * wall time so the SDK's separate-process appends get scheduled, without
- * restructuring the caller as async.
- */
-export function sleepMs(ms: number): void {
-  sleepSync(ms);
-}
-
-/** A staging corpse is stale once it is older than this. */
-const STAGING_CORPSE_MAX_AGE_MS = 60 * 60 * 1000;
-
-/**
- * Names every session-rewrite staging file this codebase produces:
- * `<sessionId>.jsonl` plus a per-call suffix and `.tmp` — the
- * `.<pid>.<uuid>.tmp` of `writeFileAtomicSync`, the `.pruning.tmp` prune-tools used to write,
- * and the `.compacting.tmp` compact used to write (both the historical fixed
- * name and the pid+uuid one). Anchored on `.jsonl.` so it can never match a
- * session file itself.
- */
-const STAGING_TMP_RE = /\.jsonl\..+\.tmp$/;
-
-/**
- * Delete session-rewrite staging files older than `maxAgeMs` from `dir`.
- *
- * Best-effort and never throws: this is housekeeping in front of the real
- * work, and a compact must not fail because a directory listing did.
- * Returns the number of files removed (for logging and tests).
- */
-export function sweepStaleStagingFiles(
-  dir: string,
-  now: number = Date.now(),
-  maxAgeMs: number = STAGING_CORPSE_MAX_AGE_MS,
-): number {
-  let removed = 0;
-  let entries: string[];
-  try {
-    entries = readdirSync(dir);
-  } catch {
-    return 0; // no directory yet, or unreadable — nothing to sweep
-  }
-  for (const name of entries) {
-    if (!STAGING_TMP_RE.test(name)) continue;
-    const full = join(dir, name);
-    try {
-      // mtime, not ctime: a corpse is never touched again after it is written,
-      // so its last write IS its age.
-      if (now - statSync(full).mtimeMs < maxAgeMs) continue;
-      unlinkSync(full);
-      removed++;
-    } catch { /* raced with another sweep, or not ours to delete */ }
-  }
-  if (removed > 0) log.info({ dir, removed }, "Swept stale session staging files");
-  return removed;
 }
 
 /**
@@ -1124,6 +907,9 @@ function archiveEvents(
   if (skipped > 0) {
     log.info({ transcriptPath, skipped, archived: archiveLines.length }, "Archive skipped events already in the transcript");
   }
-  if (archiveLines.length === 0) return;
-  appendFileSync(transcriptPath, archiveLines.join("\n") + "\n");
+  if (archiveLines.length === 0 && skipped === 0) return;
+  // With nothing new to write it still syncs: the lines found there may be from a try whose sync failed.
+  // On disk before the rewrite drops them from the session (a power loss must not take both).
+  // Under the archive lock: the image strip swaps this file by rename.
+  withArchiveLockSync(transcriptPath, () => appendFileDurableSync(transcriptPath, archiveLines.map((line) => `${line}\n`).join("")));
 }

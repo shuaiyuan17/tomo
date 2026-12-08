@@ -16,7 +16,7 @@ vi.mock("node:fs/promises", async (original) => {
 });
 
 import { sdkSignalOf } from "../src/agent/sdk-signals.js";
-import { LIMITS_REPEAT_MS, LimitsLog, QUOTA_GATE_SAMPLE_MAX_AGE_MS, QUOTA_REFRESH_MIN_INTERVAL_MS, QUOTA_REFRESH_TIMEOUT_MS, QUOTA_SAMPLE_MAX_AGE_MS, QuotaGateReader, readQuotaGateReading, readSessionWindowPercent, readWeeklyWindowPercent, type LimitSample } from "../src/usage/limits-log.js";
+import { LIMITS_REPEAT_MS, LimitsLog, QUOTA_GATE_SAMPLE_MAX_AGE_MS, QUOTA_REFRESH_MIN_INTERVAL_MS, QUOTA_REFRESH_TIMEOUT_MS, QUOTA_SAMPLE_MAX_AGE_MS, QuotaGateReader, readQuotaGateReading, type LimitSample } from "../src/usage/limits-log.js";
 import { usageDataDir } from "../src/usage/dir.js";
 
 const NOW = Date.parse("2026-11-15T20:00:00.000Z");
@@ -129,39 +129,6 @@ describe("LimitsLog", () => {
   });
 });
 
-describe("readSessionWindowPercent (the sub-session quota gate's reading)", () => {
-  it("reads the newest 5-hour reading, from either source", async () => {
-    const log = new LimitsLog(home, () => clock);
-    expect(readSessionWindowPercent(log.path, NOW)).toBeUndefined();
-    await log.recordOAuthUsage(OAUTH);
-    expect(readSessionWindowPercent(log.path, NOW)).toBe(36);
-    clock += 60_000;
-    await log.recordSignal(RATE);
-    expect(readSessionWindowPercent(log.path, clock)).toBe(90);
-    // A rate-limit line for another window does not speak for the 5-hour one.
-    clock += 60_000;
-    await log.recordSignal({ ...RATE, limit: "seven_day", utilization: 10 });
-    expect(readSessionWindowPercent(log.path, clock)).toBe(90);
-  });
-
-  it("reads 0 once the window has reset, or when the newest usage read has no 5-hour window", async () => {
-    const log = new LimitsLog(home, () => clock);
-    await log.recordSignal(RATE);
-    expect(readSessionWindowPercent(log.path, Date.parse("2026-11-15T22:00:01Z"))).toBe(0);
-    expect(readSessionWindowPercent(log.path, NOW + 5 * 3_600_000)).toBe(0);
-    clock += 60_000;
-    await log.recordOAuthUsage({ limits: [OAUTH.limits[1]] });
-    expect(readSessionWindowPercent(log.path, clock)).toBe(0);
-  });
-
-  it("throws when the file exists but cannot be read", () => {
-    const dir = join(home, "data", "usage", "limits.ndjson");
-    // A directory where the file should be: open() fails with EISDIR, not ENOENT.
-    mkdirSync(dir, { recursive: true });
-    expect(() => readSessionWindowPercent(dir, NOW)).toThrow();
-  });
-});
-
 /** The account this was written for: the oauth read carries weekly windows only, no 5-hour one. */
 const WEEKLY_ONLY = {
   limits: [
@@ -175,10 +142,41 @@ describe("readQuotaGateReading (the sub-session quota gate: the fuller of 5-hour
   it("with no 5-hour window, reads the weekly (all models) one, never a model-scoped one", async () => {
     const log = new LimitsLog(home, () => clock);
     await log.recordOAuthUsage(WEEKLY_ONLY);
-    // The old reading: no 5-hour window is 0, so a gate on it alone never fired.
-    expect(readSessionWindowPercent(log.path, NOW)).toBe(0);
-    expect(readWeeklyWindowPercent(log.path, NOW)).toBe(86);
+    // No 5-hour window reads 0 there, so a gate on that window alone never fired.
     expect(readQuotaGateReading(log.path, NOW)).toMatchObject({ window: "weekly", percent: 86 });
+  });
+
+  it("reads the newest 5-hour reading, from either source", async () => {
+    const log = new LimitsLog(home, () => clock);
+    expect(readQuotaGateReading(log.path, NOW)).toBeUndefined();
+    await log.recordOAuthUsage(OAUTH);
+    expect(readQuotaGateReading(log.path, NOW)).toEqual({ window: "five_hour", percent: 36, resetsAt: Date.parse("2026-11-15T22:00:00Z") });
+    clock += 60_000;
+    await log.recordSignal(RATE);
+    expect(readQuotaGateReading(log.path, clock)).toMatchObject({ window: "five_hour", percent: 90 });
+    // A rate-limit line for another window does not speak for the 5-hour one.
+    clock += 60_000;
+    await log.recordSignal({ ...RATE, limit: "seven_day", utilization: 10 });
+    expect(readQuotaGateReading(log.path, clock)).toMatchObject({ window: "five_hour", percent: 90 });
+  });
+
+  it("a 5-hour reading reads 0 once the window has reset, or when the newest usage read has no 5-hour window", async () => {
+    const log = new LimitsLog(home, () => clock);
+    await log.recordSignal(RATE);
+    // Past its resetsAt.
+    expect(readQuotaGateReading(log.path, Date.parse("2026-11-15T22:00:01Z"))).toEqual({ window: "five_hour", percent: 0 });
+    clock += 60_000;
+    await log.recordOAuthUsage({ limits: [OAUTH.limits[1]] });
+    expect(readQuotaGateReading(log.path, clock)?.percent).toBe(0);
+  });
+
+  it("a 5-hour reading with no reset time reads 0 once the sample is five hours old", async () => {
+    const log = new LimitsLog(home, () => clock);
+    await log.recordOAuthUsage({ five_hour: { utilization: 88, resets_at: null } });
+    // Both inside the gate's sample age, so only the window's own span decides.
+    expect(QUOTA_GATE_SAMPLE_MAX_AGE_MS).toBeGreaterThan(5 * 3_600_000);
+    expect(readQuotaGateReading(log.path, NOW + 4 * 3_600_000)).toEqual({ window: "five_hour", percent: 88 });
+    expect(readQuotaGateReading(log.path, NOW + 5 * 3_600_000)).toEqual({ window: "five_hour", percent: 0 });
   });
 
   it("takes whichever window is fuller when both are there", async () => {
@@ -207,13 +205,6 @@ describe("readQuotaGateReading (the sub-session quota gate: the fuller of 5-hour
     expect(readQuotaGateReading(log.path, clock)?.percent).toBe(0);
   });
 
-  it("a weekly sample with no reset time reads 0 once it is a week old", async () => {
-    const log = new LimitsLog(home, () => clock);
-    await log.recordOAuthUsage({ seven_day: { utilization: 88, resets_at: null } });
-    expect(readWeeklyWindowPercent(log.path, NOW + 86_400_000)).toBe(88);
-    expect(readWeeklyWindowPercent(log.path, NOW + 7 * 86_400_000)).toBe(0);
-  });
-
   it("a rate-limit line without a percentage does not speak for the week; the oauth read before it does", async () => {
     const log = new LimitsLog(home, () => clock);
     await log.recordOAuthUsage(WEEKLY_ONLY);
@@ -236,7 +227,6 @@ describe("the quota gate never reads a missing measurement as an empty window", 
     await log.recordOAuthUsage(WEEKLY_ONLY);
     clock += 60_000;
     await log.recordOAuthUsage({ limits: [{ ...WEEKLY_ONLY.limits[0], percent: null }] });
-    expect(readWeeklyWindowPercent(log.path, clock)).toBe(86);
     expect(readQuotaGateReading(log.path, clock)).toMatchObject({ window: "weekly", percent: 86 });
   });
 
@@ -245,7 +235,7 @@ describe("the quota gate never reads a missing measurement as an empty window", 
     await log.recordOAuthUsage(OAUTH);
     clock += 60_000;
     await log.recordOAuthUsage({ limits: [{ ...OAUTH.limits[0], percent: null }] });
-    expect(readSessionWindowPercent(log.path, clock)).toBe(36);
+    expect(readQuotaGateReading(log.path, clock)).toMatchObject({ window: "five_hour", percent: 36 });
   });
 });
 

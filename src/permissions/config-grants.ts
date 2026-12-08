@@ -64,7 +64,6 @@ function update(target: GrantTarget, edit: (groups: Record<string, RawEntry>, le
 
 /** Grant id alphabet: no I/O/0/1. `G-` plus six of these. */
 const GRANT_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-export const GRANT_ID_RE = /^G-[A-HJ-NP-Z2-9]{6}$/;
 
 /** A grant id not used by any group in `config` (or in the file, checked again under the lock). */
 export function newGrantId(config: GroupSandboxConfig): string {

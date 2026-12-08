@@ -14,7 +14,7 @@ import { McpLiveStatus, sanitizeMcpConnections, type McpConnection } from "../mc
 import { shortErrorMessage } from "../error-text.js";
 import { watchBus } from "../watch/bus.js";
 import { clip, TOOL_DETAIL_LIMIT } from "../watch/protocol.js";
-import { resetTurnBudget, type TurnBudget, type sdkOptions } from "./sdk-options.js";
+import type { sdkOptions } from "./sdk-options.js";
 import {
   markFabricatedText,
   recordFabricatedMarkers,
@@ -33,6 +33,7 @@ import {
 } from "./sdk-result.js";
 import { DELIVERY_TIMEOUT_MS, formatTimeout, normalizeTimeoutMs, queryTimeoutError, withDeliveryTimeout } from "./turn-timeouts.js";
 import { McpAuthRefresher, type McpAuthRefreshOutcome } from "./mcp-auth-refresh.js";
+import { isAgentErrorResponse } from "./delivery-pipeline.js";
 import { renderBlock, renderResponseBlocks, type ResponseBlock } from "./block-render.js";
 import { summarizeToolInput, summarizeToolResult } from "./tool-summary.js";
 import { buildContentBlocks, isTextBlock, isThinkingBlock, isToolUseBlock } from "./content-blocks.js";
@@ -45,7 +46,6 @@ import { ReadReceiptTracker } from "./read-receipts.js";
 export {
   EXECUTION_ERROR_RESPONSE,
   MAX_BUDGET_RESPONSE,
-  MAX_TURNS_RESPONSE,
   QUERY_TIMEOUT_ERROR_PREFIX,
   STEER_MERGED,
   EMPTY_REPLY,
@@ -85,6 +85,13 @@ export interface ReplyContext { turnId: string; channel: string; requestId?: str
    * close and replace the session (a compact reload) before the caller looks.
    */
   stopped?: boolean;
+  /**
+   * Set when this steered request merged into a turn that then failed: it
+   * still resolves STEER_MERGED, but nothing answered it. `shown`: the failed
+   * turn was answering a chat message, so its own error reached the chat, or
+   * another message that joined it says it.
+   */
+  joinedFailure?: { error: Error; shown: boolean };
   /**
    * Set when THIS turn's own Bash call ran `tomo restart` and the restart
    * helper it asked for has launched (RestartCoordinator). The shutdown that
@@ -232,6 +239,8 @@ export interface LiveSessionSettings {
    * Must not throw (it is caught anyway).
    */
   onMcpStatus?: (connections: McpConnection[]) => void;
+  /** The SDK's `init` event arrived: a turn has started and the CLI has written the conversation's transcript. */
+  onInit?: () => void;
   /**
    * The SDK sent a `system/informational` line (already logged by the
    * session). Must not throw (it is caught anyway).
@@ -365,7 +374,6 @@ export class LiveSession {
   private recordUsage: UsageRecorder | undefined;
   private eventLoopDone: Promise<void>;
   private sessionKey: string | undefined;
-  private turnBudget: TurnBudget | undefined;
   private unownedTurnDropLogged = false;
   /** A non-empty thinking block was dropped this turn (showThinking off). */
   private droppedThinkingThisTurn = false;
@@ -390,6 +398,7 @@ export class LiveSession {
   private mcpAuthRefresher: McpAuthRefresher;
   private onToolResult: LiveSessionSettings["onToolResult"];
   private onMcpStatus: LiveSessionSettings["onMcpStatus"];
+  private onInit: LiveSessionSettings["onInit"];
   private onInformational: LiveSessionSettings["onInformational"];
   // Maps tool_use_id → tool name so we can label tool_result log lines
   // (the result event only carries the use id, not the original name).
@@ -419,18 +428,17 @@ export class LiveSession {
   constructor(
     options: ReturnType<typeof sdkOptions>,
     sessionKey?: string,
-    turnBudget?: TurnBudget,
     unownedTurnFactory?: UnownedTurnFactory,
     settings: LiveSessionSettings = {},
   ) {
     this.sessionKey = sessionKey;
-    this.turnBudget = turnBudget;
     this.unownedTurnFactory = unownedTurnFactory;
     this.timeoutMs = normalizeTimeoutMs(settings.timeoutMs);
     this.showThinking = settings.showThinking ?? false;
     this.mcpAuthRefresher = new McpAuthRefresher(settings.onMcpAuthError, settings.now ?? Date.now);
     this.onToolResult = settings.onToolResult;
     this.onMcpStatus = settings.onMcpStatus;
+    this.onInit = settings.onInit;
     this.onInformational = settings.onInformational;
     this.recordUsage = settings.recordUsage;
     this.seenUsage = initialUsageCounters(settings.resumeFrom);
@@ -649,15 +657,18 @@ export class LiveSession {
 
   /**
    * A local timeout means the SDK child may still be working on input we have
-   * already yielded. Retire the live child instead of merely clearing request
+   * already yielded. Close the live child instead of merely clearing request
    * bookkeeping; otherwise later sends can be pushed into a stale in-flight
-   * conversation that this wrapper now believes is idle.
+   * conversation that this wrapper now believes is idle. Closing kills the
+   * child only: the conversation itself stays linked, and the next turn
+   * resumes it (LiveSessionManager's timeout branch).
    */
   private timeoutTurn(err: Error): void {
     // FAIL FIRST, THEN CLOSE. close() now rejects the in-flight turn itself,
     // with a generic "Session is closed" — running it first would hand the
     // caller that instead of this specific timeout, and LiveSessionManager
-    // keys on the timeout prefix to retire the stale SDK session id.
+    // keys on the timeout prefix to keep the conversation and wait out the
+    // child's exit before resuming.
     this.failTurn(err);
     this.close();
   }
@@ -738,7 +749,8 @@ export class LiveSession {
    *
    * Ignored ("foreign": the caller drops it and the current turn goes on):
    * 1. a result the CLI started for a task notification, when the current
-   *    request is one we sent (has a client uuid);
+   *    request is one we sent (has a client uuid) and the result does not
+   *    name it (nor one merged into it) in `user_message_uuids`;
    * 2. backstop for anything unstamped: a success with zero turns, no text
    *    and no assistant frame this turn is nobody's answer.
    *
@@ -758,15 +770,23 @@ export class LiveSession {
       );
       return "foreign";
     };
-    if (result.origin?.kind === "task-notification") return ignore("task-notification turn");
-
     const stamped = result.user_message_uuids ?? (result.user_message_uuid ? [result.user_message_uuid] : []);
+    const merged = this.mergedRequests.map((m): string | undefined => (m as Partial<MessageRequest>).message?.uuid).filter((id): id is string => !!id);
+    const namesOurs = stamped.includes(mine) || merged.some((id) => stamped.includes(id));
+    // A result that NAMES our message is ours whatever its origin. The CLI
+    // folds a queued message into the turn it runs for a background task's
+    // notification and stamps that result `origin: task-notification` with
+    // OUR uuid. Dropping it on origin alone left the request open after the
+    // CLI went idle, and 10 minutes later the inactivity timeout fired on a
+    // turn that had long ended (s58 2026-11-28, s62 2026-11-29: both
+    // sub-sessions were simply waiting on a background job).
+    if (result.origin?.kind === "task-notification" && !namesOurs) return ignore("task-notification turn");
+
     if (stamped.length === 0) {
       const empty = result.subtype === "success" && !result.is_error && result.num_turns === 0 && !result.result;
       return empty && !this.turnSawAssistant ? ignore("empty zero-turn result") : "ours";
     }
-    const merged = this.mergedRequests.map((m): string | undefined => (m as Partial<MessageRequest>).message?.uuid).filter((id): id is string => !!id);
-    if (!stamped.includes(mine) && !merged.some((id) => stamped.includes(id))) {
+    if (!namesOurs) {
       log.error(
         { session: this.sessionKey, current: mine, merged, resultUuids: stamped },
         "SDK result names a different request than the current one; results may be out of step (ending the current request anyway)",
@@ -1112,6 +1132,10 @@ export class LiveSession {
       }
     }
 
+    if (event.type === "system" && (event as { subtype?: string }).subtype === "init" && this.onInit) {
+      try { this.onInit(); } catch (err) { log.warn({ err, session: this.sessionKey }, "Init callback threw"); }
+    }
+
     if (event.type === "system" && (event as { subtype?: string }).subtype === "init" && this.onMcpStatus) {
       const connections = sanitizeMcpConnections((event as { mcp_servers?: unknown }).mcp_servers);
       if (connections) {
@@ -1126,7 +1150,8 @@ export class LiveSession {
 
     if (event.type === "system" && (event as { subtype?: string }).subtype === "compact_boundary") {
       this.compactedSinceLastResult = true;
-      const compact = event as { compact_metadata?: { pre_tokens?: number; post_tokens?: number } };
+      const compact = event as { compact_metadata?: { pre_tokens?: number; post_tokens?: number; trigger?: unknown } };
+      const trigger = compact.compact_metadata?.trigger;
       log.info(
         { pre: compact.compact_metadata?.pre_tokens, post: compact.compact_metadata?.post_tokens },
         "Context compacted",
@@ -1136,6 +1161,7 @@ export class LiveSession {
         ...(this.sessionKey ? { sessionKey: this.sessionKey } : {}),
         preTokens: compact.compact_metadata?.pre_tokens,
         postTokens: compact.compact_metadata?.post_tokens,
+        ...(trigger === "auto" || trigger === "manual" ? { trigger } : {}),
       });
     }
   }
@@ -1159,8 +1185,9 @@ export class LiveSession {
     this.recordResultUsage(result);
 
     // A NON-SUCCESS RESULT IS STILL THE END OF THE TURN — but not a
-    // successful one. `subtype` names why the CLI stopped early (max turns,
-    // budget, an execution error); `is_error` on a `success` result marks a
+    // successful one. `subtype` names why the CLI stopped early (budget, an
+    // execution error; a max-turns result is an ordinary end now, see
+    // describeResultFailure); `is_error` on a `success` result marks a
     // turn that ended on an API error, with the error text in `result`.
     // Neither throws: the SDK yields these like any other result, so
     // without this branch they resolved as ordinary turns — the owner got
@@ -1250,11 +1277,19 @@ export class LiveSession {
     // than resolving with a note the block sink would deliver as if the
     // model had said it — bypassing the turn's error policy and reporting
     // a clean run to cron.
+    let shown = this.isInteractiveTurn();
     if (failure) await req?.reject(failure);
     else await req?.resolve(response);
+    const joinedError = failure ?? (!stopped && isAgentErrorResponse(response) ? new Error(response) : null);
     for (const m of this.mergedRequests) {
       if (failure && m.onJoined) await m.reject(failure);
-      else await m.resolve(STEER_MERGED);
+      else {
+        if (joinedError && m.replyContext) {
+          m.replyContext.joinedFailure = { error: joinedError, shown };
+          shown = true; // One of them says it, not each.
+        }
+        await m.resolve(STEER_MERGED);
+      }
     }
     this.mergedRequests = [];
     this.currentRequest = null;
@@ -1306,7 +1341,6 @@ export class LiveSession {
     // A new client uuid: the result of the second run must name this send,
     // not the one that already ended (attributeResult).
     owner.message = { ...owner.message, uuid: randomUUID() };
-    if (this.turnBudget) resetTurnBudget(this.turnBudget);
     this.pushInput(owner.message, owner.replyContext?.requestId, owner.onPromptHandedOff);
     this.refreshActivityTimeout();
     return true;
@@ -1717,10 +1751,6 @@ export class LiveSession {
       for (;;) {
         if (!this.alive) throw new Error("Session is closed");
         if (!this.isBusy()) {
-          // Fresh maxTurns budget per user message — warnings fire once per
-          // send(), and it is reset when the turn actually starts rather than
-          // when the caller began waiting for it.
-          if (this.turnBudget) resetTurnBudget(this.turnBudget);
           this.currentRequest = req;
           this.onTurnClaimed();
           this.parts = [];
@@ -1818,9 +1848,6 @@ export class LiveSession {
       throw new SteerDeclinedError();
     }
     if (!this.isBusy()) return this.send(text, images, documents, onBlock, onBlockAbandoned, origin, false, replyContext, onPromptHandedOff);
-
-    // New instructions arrived — refresh the turn budget like any user message.
-    if (this.turnBudget) resetTurnBudget(this.turnBudget);
 
     // THE TURN THIS IS JOINING MAY BE SILENT. A steered message is answered in
     // the in-flight turn's reply text, and a turn started with

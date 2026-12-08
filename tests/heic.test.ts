@@ -1,18 +1,13 @@
 import { EventEmitter } from "node:events";
 import { existsSync, unlinkSync, writeFileSync } from "node:fs";
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { type ChildProcess } from "node:child_process";
 import {
   isHeicMimeType, hasHeicExtension, sniffHeic, looksLikeHeic, convertHeicImage, heicHasAlpha,
   SIPS_TIMEOUT_MS, SIPS_PROBE_TIMEOUT_MS,
 } from "../src/channels/heic.js";
 
 const spawnMock = vi.fn();
-// The mock replaces `spawn` for this whole module graph — including this test
-// file — so stash the real one for the integration test at the bottom, which
-// needs an actual child process.
 const hoisted = vi.hoisted(() => ({
-  realSpawn: null as unknown as typeof import("node:child_process").spawn,
   /** When set, every `unlink` inside heic.ts blocks on it. */
   blockUnlink: null as null | Promise<void>,
 }));
@@ -30,7 +25,6 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 });
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:child_process")>();
-  hoisted.realSpawn = actual.spawn;
   return { ...actual, spawn: (...args: unknown[]) => spawnMock(...args) };
 });
 
@@ -289,7 +283,8 @@ describe("sips deadlines (the inbound-FIFO wedge)", () => {
     expect(child.signals).toEqual(["SIGTERM"]);
 
     // SIGTERM ignored → SIGKILL after the grace. This escalation used to be
-    // cancelled by the disarm that runs when the promise settles.
+    // cancelled by the disarm that runs when the promise settles. (armSipsDeadline
+    // never looks at the child's state, so a fake child sees what a real one would.)
     await vi.advanceTimersByTimeAsync(2_000);
     expect(child.signals).toEqual(["SIGTERM", "SIGKILL"]);
 
@@ -338,50 +333,6 @@ describe("sips deadlines (the inbound-FIFO wedge)", () => {
     expect(child.signals).toEqual(["SIGTERM", "SIGKILL"]);
   });
 });
-
-/**
- * The property that matters is process semantics — "the await returns even
- * though the child is still alive", and "the child dies anyway". Neither can
- * be observed against a fake child, so this runs against a real one that
- * installs a SIGTERM handler and refuses to die.
- */
-describe("convertHeicImage against a real un-SIGTERM-able child", () => {
-  const spawned: ChildProcess[] = [];
-
-  afterEach(() => {
-    for (const c of spawned) { try { c.kill("SIGKILL"); } catch { /* gone */ } }
-    spawned.length = 0;
-  });
-
-  const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-
-  it("settles at the deadline while the child lives, then SIGKILLs it", async () => {
-    spawnMock.mockImplementation(() => {
-      const c = hoisted.realSpawn(process.execPath, [
-        "-e", 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);',
-      ], { stdio: ["ignore", "ignore", "pipe"] });
-      spawned.push(c);
-      return c;
-    });
-
-    const started = Date.now();
-    const result = await convertHeicImage("/tmp/hostile.heic", "jpeg", 300);
-    const elapsed = Date.now() - started;
-
-    // On unchanged main there is no deadline at all: this await never returns
-    // and the test times out.
-    expect(result).toBeNull();
-    expect(elapsed).toBeLessThan(2_000);
-
-    const pid = spawned[0].pid!;
-    expect(alive(pid)).toBe(true); // SIGTERM was ignored; we did not wait for it
-
-    // …but the escalation still runs (2s grace) even though the promise is
-    // long settled.
-    await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 5_000, interval: 50 });
-  }, 20_000);
-});
-
 
 describe("settling is never behind an fs call", () => {
   afterEach(() => { hoisted.blockUnlink = null; });

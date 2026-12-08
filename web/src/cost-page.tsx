@@ -1,12 +1,16 @@
 /* The Study's Cost tab: a ten-week calendar on the left, the picked day on the right (see docs/web-ui.md). */
-import { useEffect, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { AlertCircle } from "lucide-react";
 import type { WebCost, WebCostLimits } from "../../src/web/protocol.js";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Progress } from "@/components/ui/progress";
+import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { addDays, busiestHour, calendarStart, CATEGORIES, categoryOf, clock, costDayHash, dayEyebrow, hourLabel, localDate, longDay, pickDay,
   quotaWindows, resetsIn, share, shortDay, turnMeta, turnTitle, usd, versusTypical } from "./cost.js";
-import { card, Columns, Est, Heatmap, Legend, meta, Ranked, Section, Stat } from "./cost-charts.js";
+import { Columns, Est, Heatmap, Legend, Ranked, Section, Stat } from "./cost-charts.js";
+import { card, meta } from "./study-ui.js";
 import { useResource, type Resource } from "./study-data.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 import { formatDate, formatNumber } from "./i18n/format.js";
@@ -23,26 +27,34 @@ type Range = "7" | "30";
 function Failed({ resource }: { resource: Resource<unknown> }) {
   const { t } = useTranslation("cost");
   if (resource.state !== "error") return null;
-  return <div className={cn(card, "px-4 py-3 text-[13px]")} role="alert">{t(ERRORS[resource.code] ?? "error.other")}</div>;
+  return <Alert variant="destructive"><AlertCircle aria-hidden="true" /><AlertDescription>{t(ERRORS[resource.code] ?? "error.other")}</AlertDescription></Alert>;
 }
 
 export function CostPage({ reload, focus }: { reload: number; focus: string | null }) {
   const { t } = useTranslation("cost");
-  const [calendar] = useResource<WebCost>(`/cost?from=${addDays(localDate(), -CALENDAR_SPAN_DAYS)}&top=0`, reload);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `reload` intentionally refreshes today's calendar span
+  const calendarFrom = useMemo(() => addDays(localDate(), -CALENDAR_SPAN_DAYS), [reload]);
+  const [calendar] = useResource<WebCost>(`/cost?from=${calendarFrom}&top=0`, reload);
   const cal = calendar.state === "ready" ? calendar.value : undefined;
   const today = cal?.glance.today;
   const [requested, setRequested] = useState<string | null>(focus);
   // A link or Back/Forward changing the hash moves the page to that day.
   useEffect(() => { setRequested(focus); }, [focus]);
   const selected = today ? pickDay(requested, today) : null;
-  const select = (date: string) => {
+  const select = useCallback((date: string) => {
     setRequested(date);
     // Replace, not push: picking days is browsing one page, and Back should leave the Study.
     history.replaceState(history.state, "", window.location.pathname + window.location.search + costDayHash(date === today ? null : date));
-  };
+  }, [today]);
   const [day] = useResource<WebCost>(selected ? `/cost?from=${selected}&to=${selected}&top=${TOP_TURNS}` : null, reload);
   const [range, setRange] = useState<Range>("7");
   const [period] = useResource<WebCost>(today ? `/cost?from=${addDays(today, range === "7" ? -6 : -29)}&to=${today}&top=0` : null, reload);
+  const { calendarDays, recordedDays } = useMemo(() => {
+    if (!cal) return { calendarDays: [], recordedDays: 0 };
+    const start = calendarStart(cal.glance.today);
+    const days = cal.days.filter((d) => d.date >= start);
+    return { calendarDays: days, recordedDays: days.filter((d) => d.recorded).length };
+  }, [cal]);
 
   if (calendar.state === "loading") return <CostSkeleton />;
   if (calendar.state === "error") return <Failed resource={calendar} />;
@@ -54,11 +66,9 @@ export function CostPage({ reload, focus }: { reload: number; focus: string | nu
       <p className="mx-auto mt-2 mb-0 max-w-[420px] text-[13px] leading-relaxed text-muted-foreground">{t("empty.body")}</p>
     </div></div>;
 
-  const calendarDays = value.days.filter((d) => d.date >= calendarStart(value.glance.today));
-  const recordedDays = calendarDays.filter((d) => d.recorded).length;
   return <div className="viz space-y-4">
     {quota}
-    <div className="grid grid-cols-[minmax(0,340px)_minmax(0,1fr)] grid-rows-[auto_auto_1fr] items-start gap-4 [grid-template-areas:'cal_day'_'glance_day'_'range_day'] max-[900px]:grid-cols-2 max-[900px]:grid-rows-none max-[900px]:[grid-template-areas:'cal_glance'_'day_day'_'range_range'] max-[600px]:grid-cols-1 max-[600px]:[grid-template-areas:'cal'_'glance'_'day'_'range']">
+    <div className="grid grid-cols-[minmax(0,340px)_minmax(0,1fr)] grid-rows-[auto_auto_1fr] items-start gap-4 [grid-template-areas:'cal_day'_'glance_day'_'range_day'] max-[900px]:grid-cols-2 max-[900px]:grid-rows-none max-[900px]:[grid-template-areas:'cal_glance'_'day_day'_'range_range'] max-phone:grid-cols-1 max-phone:[grid-template-areas:'cal'_'glance'_'day'_'range']">
       <Section title={t("calendar.heading")} aside={recordedDays < 14 ? t("calendar.since", { day: shortDay(localDate(value.recordedSince)) }) : t("calendar.pick")} className="[grid-area:cal]">
         <Heatmap days={calendarDays} today={value.glance.today} selected={selected!} onSelect={select} />
       </Section>
@@ -71,21 +81,20 @@ export function CostPage({ reload, focus }: { reload: number; focus: string | nu
 }
 
 function CostSkeleton() {
-  const block = "animate-pulse rounded-md bg-foreground/[0.05]";
   return <div className="grid grid-cols-[minmax(0,340px)_minmax(0,1fr)] items-start gap-4 max-[900px]:grid-cols-1" role="status" aria-label={i18n.t("cost:loading")}>
-    <div className={cn(card, "px-6 py-5")}><div className={cn(block, "mb-5 h-3 w-24")} /><div className={cn(block, "aspect-[10/7] w-full")} /></div>
-    <div className={cn(card, "px-6 py-6")}><div className={cn(block, "h-3 w-28")} /><div className={cn(block, "mt-3 h-7 w-64")} /><div className={cn(block, "mt-5 h-12 w-40")} /><div className={cn(block, "mt-8 h-[150px] w-full")} /></div>
+    <div className={cn(card, "px-6 py-5")}><Skeleton className="mb-5 h-3 w-24" /><Skeleton className="aspect-[10/7] w-full" /></div>
+    <div className={cn(card, "px-6 py-6")}><Skeleton className="h-3 w-28" /><Skeleton className="mt-3 h-7 w-64" /><Skeleton className="mt-5 h-12 w-40" /><Skeleton className="mt-8 h-[150px] w-full" /></div>
   </div>;
 }
 
 /** The plan's 5-hour and 7-day quota from the newest sample in limits.ndjson; nothing without one. */
-function QuotaBar({ limits }: { limits: WebCostLimits }) {
+export const QuotaBar = memo(function QuotaBar({ limits }: { limits: WebCostLimits }) {
+  const { t } = useTranslation(["cost", "common"]);
   const windows = quotaWindows(limits.windows);
   if (!windows.length) return null;
   const now = Date.now();
-  const { t } = useTranslation(["cost", "common"]);
   const sampled = Date.parse(limits.sampledAt);
-  return <section aria-label={t("common:usage.heading")} className={cn(card, "flex flex-wrap items-center gap-x-8 gap-y-3 px-6 py-3.5 max-[600px]:px-4")}>
+  return <section aria-label={t("common:usage.heading")} className={cn(card, "flex flex-wrap items-center gap-x-8 gap-y-3 px-6 py-3.5 max-phone:px-4")}>
     <p className="eyebrow shrink-0 max-[1100px]:w-full" title={Number.isFinite(sampled) ? t("quota.sampled", { when: formatDate(sampled, { dateStyle: "medium", timeStyle: "medium" }) }) : undefined}>{t("common:usage.heading")}
       {Number.isFinite(sampled) && <span className="normal-case tracking-normal">{t("quota.asOf", { when: formatDate(sampled, now - sampled > 86_400_000 ? { hour: "numeric", minute: "2-digit", month: "short", day: "numeric" } : { hour: "numeric", minute: "2-digit" }) })}</span>}</p>
     <div className="grid min-w-0 flex-1 grid-cols-2 gap-x-8 gap-y-2.5 max-[1100px]:grid-cols-1">{windows.map(({ title, window }) => {
@@ -96,17 +105,17 @@ function QuotaBar({ limits }: { limits: WebCostLimits }) {
         <span className="w-12 shrink-0 text-[13px]">{title}</span>
         <Progress max={100} value={percent} aria-label={t("common:usage.rowLabel", { title })} className={cn("h-1.5 min-w-[60px] flex-1 bg-border", warn && "[&>[data-slot=progress-indicator]]:bg-warn")} />
         <span className={cn("shrink-0 text-[13px] tabular-nums", warn ? "font-medium text-warn" : "text-muted-foreground")}>{formatNumber(Math.round(percent) / 100, { style: "percent" })}</span>
-        {reset && <span className={cn(meta, "shrink-0 max-[600px]:hidden")}>{reset}</span>}
+        {reset && <span className={cn(meta, "shrink-0 max-phone:hidden")}>{reset}</span>}
       </div>;
     })}</div>
   </section>;
-}
+});
 
-function Glance({ cost, onSelect }: { cost: WebCost; onSelect: (date: string) => void }) {
+const Glance = memo(function Glance({ cost, onSelect }: { cost: WebCost; onSelect: (date: string) => void }) {
   const { thisWeek, lastWeek, last30, typicalDay, busiestDay } = cost.glance;
   const { t } = useTranslation("cost");
   const recorded30 = cost.days.filter((d) => d.date >= last30.from && d.recorded).length;
-  return <Section title={t("glance.heading")} aside={<><span className="min-[601px]:max-[900px]:hidden">{t("glance.apiEquivalent")}</span><Est /></>} className="[grid-area:glance]">
+  return <Section title={t("glance.heading")} aside={<><span className="min-phone:max-[900px]:hidden">{t("glance.apiEquivalent")}</span><Est /></>} className="[grid-area:glance]">
     <div className="grid grid-cols-2 gap-x-4 gap-y-4">
       <Stat label={t("glance.thisWeek")} value={usd(thisWeek.costUsd)} note={!thisWeek.comparable || !lastWeek.comparable ? t("glance.noComparison")
         : t("glance.weekBefore", { cost: usd(lastWeek.costUsd) })} />
@@ -118,18 +127,23 @@ function Glance({ cost, onSelect }: { cost: WebCost; onSelect: (date: string) =>
         : t("glance.noFairDays")} />
     </div>
   </Section>;
-}
+});
 
 function DayPanel({ resource, date, today, typical }: { resource: Resource<WebCost>; date: string; today: string; typical: number | undefined }) {
   const { t } = useTranslation(["cost", "common"]);
   const value = resource.state === "ready" && resource.value.from === date ? resource.value : undefined;
-  const header = (body: ReactNode) => <section key={date} aria-label={longDay(date)} className={cn(card, "motion-enter min-w-0 px-6 py-6 max-[600px]:px-4 max-[600px]:py-5")}>
+  const header = (body: ReactNode) => <section aria-label={longDay(date)} className={cn(card, "min-w-0 px-6 py-6 max-phone:px-4 max-phone:py-5")}>
     <p className="eyebrow">{dayEyebrow(date, today)}</p>
     <h2 className="mt-1 mb-0 font-serif text-[24px] leading-tight font-normal tracking-[-0.3px]">{longDay(date)}</h2>
     {body}
   </section>;
   if (resource.state === "error") return header(<div className="mt-4"><Failed resource={resource} /></div>);
-  if (!value) return header(<p className="mt-4 mb-0 text-sm text-muted-foreground" role="status">{t("common:state.loading")}</p>);
+  if (!value) return header(<div className="mt-5 space-y-5" role="status">
+    <span className="sr-only">{t("common:state.loading")}</span>
+    <Skeleton className="h-12 w-36" />
+    <Skeleton className="h-[140px] w-full" />
+    <div className="space-y-2.5"><Skeleton className="h-4 w-full" /><Skeleton className="h-4 w-5/6" /><Skeleton className="h-4 w-2/3" /></div>
+  </div>);
   const info = value.days[0];
   const turns = value.totals.turns;
   const peak = busiestHour(value.hours);
@@ -138,11 +152,12 @@ function DayPanel({ resource, date, today, typical }: { resource: Resource<WebCo
     : turns === 0 ? t("dayPanel.noTurns") : undefined;
   const top = value.topTurns;
   const topShare = share(top.reduce((s, t) => s + t.costUsd, 0), value.totals.costUsd);
-  return header(<>
+  const comparison = versusTypical(value.totals.costUsd, typical);
+  return header(<div key={date} className="motion-fade">
     <div className="mt-4 flex flex-wrap items-end gap-x-8 gap-y-3">
-      <p className="m-0 text-[48px] leading-none font-semibold tracking-[-0.03em] tabular-nums max-[600px]:text-[40px]" data-testid="day-cost">{usd(value.totals.costUsd)}<Est className="align-[12px]" /></p>
+      <p className="m-0 text-[48px] leading-none font-semibold tracking-[-0.03em] tabular-nums max-phone:text-[40px]" data-testid="day-cost">{usd(value.totals.costUsd)}<Est className="align-[12px]" /></p>
       <p className="m-0 max-w-[360px] pb-1 text-[13px] leading-snug text-muted-foreground">
-        {note ?? <>{versusTypical(value.totals.costUsd, typical) && <span className="font-medium text-foreground">{versusTypical(value.totals.costUsd, typical)} · </span>}
+        {note ?? <>{comparison && <span className="font-medium text-foreground">{comparison} · </span>}
           {peak !== undefined ? t("dayPanel.turnsPeak", { count: turns, hour: hourLabel(peak) }) : t("dayPanel.turns", { count: turns })}</>}</p>
     </div>
     {turns > 0 && <>
@@ -163,11 +178,11 @@ function DayPanel({ resource, date, today, typical }: { resource: Resource<WebCo
       })}</ol>
       <p className={cn(meta, "mt-2 mb-0 leading-relaxed")}>{top.length === turns ? t("dayPanel.all", { count: turns }) : t("dayPanel.largest", { count: turns, top: top.length, share: topShare })}{t("dayPanel.subagents")}</p>
     </>}
-  </>);
+  </div>);
 }
 
 /** A's "Who started it" and "Scheduled jobs", over the last 7 or 30 days. */
-function PeriodCards({ resource, range, onRange }: { resource: Resource<WebCost>; range: Range; onRange: (range: Range) => void }) {
+const PeriodCards = memo(function PeriodCards({ resource, range, onRange }: { resource: Resource<WebCost>; range: Range; onRange: (range: Range) => void }) {
   const { t } = useTranslation(["cost", "common"]);
   const value = resource.state === "ready" ? resource.value : undefined;
   const toggle = <ToggleGroup type="single" value={range} onValueChange={(next) => next && onRange(next as Range)} variant="outline" size="sm" aria-label={t("period.label")} className="mb-1">
@@ -176,7 +191,7 @@ function PeriodCards({ resource, range, onRange }: { resource: Resource<WebCost>
   </ToggleGroup>;
   const total = value?.totals.costUsd ?? 0;
   const overcounted = !!value && value.totals.overcountedCostUsd > 0;
-  return <div className="min-w-0 space-y-4 [grid-area:range] max-[900px]:grid max-[900px]:grid-cols-2 max-[900px]:items-start max-[900px]:gap-4 max-[900px]:space-y-0 max-[600px]:grid-cols-1">
+  return <div className="min-w-0 space-y-4 [grid-area:range] max-[900px]:grid max-[900px]:grid-cols-2 max-[900px]:items-start max-[900px]:gap-4 max-[900px]:space-y-0 max-phone:grid-cols-1">
     <Section title={t("period.who")} aside={toggle}>
       {resource.state === "error" ? <Failed resource={resource} />
         : !value ? <p className="m-0 text-sm text-muted-foreground" role="status">{t("common:state.loading")}</p>
@@ -189,7 +204,17 @@ function PeriodCards({ resource, range, onRange }: { resource: Resource<WebCost>
         note: cron.runs > 1 ? t("period.runsEach", { count: cron.runs, each: usd(cron.costUsd / cron.runs, true) }) : t("period.runs", { count: cron.runs }) }))} />
     </Section>}
     {value && (value.tasks.list.length > 0 || value.tasks.unattributedRelayCostUsd > 0) && <TasksCard tasks={value.tasks} range={range} />}
+    {value && value.cloud.costUsd > 0 && <CloudCard cloud={value.cloud} range={range} />}
   </div>;
+});
+
+/** What cloud tasks cost in the range: real money on the API key, so apart from the estimates. */
+export function CloudCard({ cloud, range }: { cloud: WebCost["cloud"]; range: Range }) {
+  const { t } = useTranslation("cost");
+  return <Section title={t("period.cloud")} aside={t("period.last", { count: Number(range) })}>
+    <p className={cn(meta, "mt-0 mb-3 leading-relaxed")} data-testid="cost-cloud-total">{t("period.cloudTotal", { total: usd(cloud.costUsd, true) })}</p>
+    <Ranked label={t("period.cloudLabel")} color="var(--series-4)" format={(value) => usd(value, true)} rows={cloud.list.slice(0, TASKS_SHOWN).map((task) => ({ name: task.label, value: task.costUsd }))} />
+  </Section>;
 }
 
 /** Shown before "Show more". */

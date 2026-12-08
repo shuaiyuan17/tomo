@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useImperativeHandle, useMemo, useRef, type ReactNode, type Ref } from "react";
+import { createContext, memo, useContext, useEffect, useImperativeHandle, useMemo, useRef, type ReactNode, type Ref } from "react";
 import { ArrowDown } from "lucide-react";
 import {
   MessageScroller, MessageScrollerContent, MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport,
@@ -7,7 +7,7 @@ import {
 import { openingAnchors, type ChatRow as Row } from "./chat-rows.js";
 import { jumpLabel, jumpVisible, unseenKeys } from "./inline-tools.js";
 import { useMountedFor } from "./motion.js";
-import { i18n } from "./i18n/index.js";
+import { i18n, useTranslation } from "./i18n/index.js";
 
 /**
  * The main chat's scroll behaviour: shadcn's Message Scroller (follow the
@@ -50,6 +50,7 @@ export function ChatScroller(props: { keys: readonly string[]; lastRowId?: strin
 }
 
 function Frame({ keys, lastRowId, busy, top, handle, children }: Parameters<typeof ChatScroller>[0]) {
+  useTranslation("chat");
   const { end } = useMessageScrollerScrollable();
   const { visibleMessageIds } = useMessageScrollerVisibility();
   const { scrollToEnd, scrollToMessage } = useMessageScroller();
@@ -64,6 +65,7 @@ function Frame({ keys, lastRowId, busy, top, handle, children }: Parameters<type
   if (!opening.current && keys.length) opening.current = openingAnchors(keys, claimed.current);
   const joined = keys.join("\n");
   // `joined` stands in for `keys`, a fresh array every render.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `joined` stands in for `keys`, a fresh array every render
   const unseen = useMemo(() => atEnd ? NONE : unseenKeys(baseline.current!, keys), [atEnd, joined]);
   useEffect(() => { if (atEnd) baseline.current = new Set(keys); });
   useImperativeHandle(handle, () => ({
@@ -87,8 +89,8 @@ function Frame({ keys, lastRowId, busy, top, handle, children }: Parameters<type
   const refollow = (el: HTMLElement) => { if (el.scrollHeight - el.scrollTop - el.clientHeight <= 2) scrollToEnd({ behavior: "auto" }); };
   const touchY = useRef<number | null>(null);
   const count = unseen.size;
-  return <MessageScroller className="-mr-4 min-h-0 w-auto flex-1 self-stretch max-[600px]:-mr-2">
-    <MessageScrollerViewport ref={viewport} aria-label={i18n.t("chat:scroll.history")} className="pt-2 pr-4 pb-6 max-[600px]:pr-2"
+  return <MessageScroller className="-mr-4 min-h-0 w-auto flex-1 self-stretch max-phone:-mr-2">
+    <MessageScrollerViewport ref={viewport} aria-label={i18n.t("chat:scroll.history")} className="pt-2 pr-4 pb-6 max-phone:pr-2"
       onPointerDown={(e) => { dragging.current = e.target === e.currentTarget; }} onPointerUp={() => { dragging.current = false; }}
       onWheel={(e) => { if (e.deltaY > 0) refollow(e.currentTarget); }}
       onKeyDown={(e) => { if (DOWN_KEYS.has(e.key) && !(e.key === " " && e.shiftKey)) refollow(e.currentTarget); }}
@@ -100,24 +102,25 @@ function Frame({ keys, lastRowId, busy, top, handle, children }: Parameters<type
     </MessageScrollerViewport>
     {/* The history softens into the composer: an overlay beside the viewport, never a mask on it (an
         ancestor's mask clips fixed descendants such as the image Lightbox). It leaves the scrollbar gutter alone. */}
-    <div aria-hidden="true" data-slot="chat-fade" className="pointer-events-none absolute right-4 bottom-0 left-0 h-5 bg-linear-to-b from-transparent to-background max-[600px]:right-2" />
+    <div aria-hidden="true" data-slot="chat-fade" className="pointer-events-none absolute right-4 bottom-0 left-0 h-5 bg-linear-to-b from-transparent to-background max-phone:right-2" />
     <JumpToLatest visible={jumpVisible({ canScrollEnd: end, lastRowVisible: !lastRowId || visibleMessageIds.includes(lastRowId), unseen: count })} unseen={count} onJump={jump} />
   </MessageScroller>;
 }
 
 /** One transcript row: a scroll anchor only when it is the latest turn of the conversation as it opened. */
-export function ChatRow({ row, children }: { row: Row; children: ReactNode }) {
+export const ChatRow = memo(function ChatRow({ row, children }: { row: Row; children: ReactNode }) {
   const anchors = useContext(Anchors);
   return <MessageScrollerItem messageId={row.id} scrollAnchor={row.anchor && anchors.has(row.key)}>{children}</MessageScrollerItem>;
-}
+});
 
 /** Floats above the composer when the reader is up in the history; fades out at the end. */
 function JumpToLatest({ visible, unseen, onJump }: { visible: boolean; unseen: number; onJump: () => void }) {
+  useTranslation("chat");
   const motion = useMountedFor(visible, 180);
   if (!motion.mounted) return null;
   const label = jumpLabel(unseen);
   return <button type="button" onClick={onJump} data-state={motion.shown ? "open" : "closed"} tabIndex={visible ? 0 : -1}
     aria-label={label ? i18n.t("chat:scroll.jumpWith", { label }) : i18n.t("chat:scroll.jump")}
-    className="absolute bottom-3 left-[calc(50%-0.5rem)] z-10 max-[600px]:left-[calc(50%-0.25rem)] flex h-8 -translate-x-1/2 items-center gap-1.5 rounded-full border bg-card px-3 text-[12px] text-foreground shadow-md transition-[opacity,transform] duration-[180ms] ease-[var(--ease-soft)] hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none data-[state=closed]:pointer-events-none data-[state=closed]:translate-y-1 data-[state=closed]:opacity-0">
+    className="absolute bottom-3 left-[calc(50%-0.5rem)] z-10 max-phone:left-[calc(50%-0.25rem)] flex h-8 -translate-x-1/2 items-center gap-1.5 rounded-full border bg-card px-3 text-[12px] text-foreground shadow-md transition-[opacity,translate] duration-[180ms] ease-[var(--ease-soft)] hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none data-[state=closed]:pointer-events-none data-[state=closed]:translate-y-1 data-[state=closed]:opacity-0">
     {label && <span aria-hidden="true">{label}</span>}<ArrowDown className="size-3.5" strokeWidth={2} aria-hidden="true" /></button>;
 }

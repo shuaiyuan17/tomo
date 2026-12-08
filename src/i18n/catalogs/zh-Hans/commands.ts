@@ -78,6 +78,7 @@ export const commands = {
   tasks: {
     usage: "用法：/tasks 或 /tasks all",
     unavailable: "无法查看任务：/tasks 读取的是 web UI 的任务面板，而 web UI 没有开启。",
+    subsessionHint: "/s 列出全部子会话，/s 12 查看其中一个。",
   },
   todo: {
     ownerOnly: "只有 owner 能修改待办。",

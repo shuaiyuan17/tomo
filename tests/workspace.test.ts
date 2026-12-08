@@ -555,7 +555,7 @@ describe("buildSystemPrompt", () => {
         mkdirSync(publicPeople, { recursive: true });
         mkdirSync(privatePeople, { recursive: true });
         writeFileSync(join(publicPeople, "pat.md"), "---\nname: Pat Public\naliases: patty\n---\n\nNotes.\n");
-        writeFileSync(join(privatePeople, "quinn.md"), "---\nname: Quinn Private\naliases: qq\n---\n\nNotes.\n");
+        writeFileSync(join(privatePeople, "quinn.md"), "---\nname: Quinn Private\naliases: quinn-nickname\n---\n\nNotes.\n");
       });
 
       afterEach(() => {
@@ -571,7 +571,7 @@ describe("buildSystemPrompt", () => {
         expect(prompt).not.toContain("private/other.md");
         expect(prompt).toContain("Pat Public");
         expect(prompt).not.toContain("Quinn Private");
-        expect(prompt).not.toContain("qq");
+        expect(prompt).not.toContain("quinn-nickname");
       });
 
       it("the full variant still has both (the fixture is not vacuous)", () => {

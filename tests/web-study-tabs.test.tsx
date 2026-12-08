@@ -10,6 +10,7 @@ describe("Study tab strip", () => {
     const html = renderToStaticMarkup(<Study page="todos" onPage={() => {}} reload={0} mutator={{ refresh: async () => { throw new Error("unused"); }, live: true }} />);
     const strip = /<div[^>]*role="tablist"[^>]*>/.exec(html)?.[0] ?? "";
     expect(strip).toContain('aria-label="Study sections"');
+    expect(strip).toContain('data-variant="line"');
     const classes = /class="([^"]*)"/.exec(strip)?.[1].split(/\s+/) ?? [];
     for (const name of ["overflow-x-auto", "overflow-y-hidden", "touch-pan-x"]) expect(classes).toContain(name);
   });

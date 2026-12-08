@@ -18,6 +18,9 @@ export function checkRequest(req: IncomingMessage, port: number, api: boolean, e
   if (hostCount !== 1 || !origin || !req.url?.startsWith("/") || req.url.startsWith("//")) {
     throw new WebError(403, "invalid_host");
   }
+  // Routes are matched on the parsed path and the checks below on the raw one: a path the parser
+  // rewrites (dot segments, backslashes) would be one thing to the checks and another to the routes.
+  if (req.url.split(/[?#]/, 1)[0] !== new URL(req.url, origin).pathname) throw new WebError(400, "invalid_url");
   if (req.headers.origin !== undefined && req.headers.origin !== origin) throw new WebError(403, "invalid_origin");
   const site = req.headers["sec-fetch-site"];
   if ((site === "cross-site" || site === "same-site") && !(!api && isTopLevelNavigation(req))) {

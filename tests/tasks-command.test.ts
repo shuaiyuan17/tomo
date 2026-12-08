@@ -120,6 +120,26 @@ describe("TaskBoard.listFor", () => {
     b.dispose();
   });
 
+  it("drops a slot's history past its retention even when that slot never has a task again", () => {
+    vi.useFakeTimers({ now: NOW });
+    const b = new TaskBoard(() => {});
+    // A finished sub-session: its key is never used again.
+    b.apply("task:s1", [watch("a", { startedAt: NOW })]);
+    b.apply("task:s1", [], [{ taskId: "a", status: "completed" }]);
+    expect(b.listFor("task:s1", 0).ended.map((t) => t.taskId)).toEqual(["a"]);
+    // A later one, of another slot, is not due with it.
+    vi.advanceTimersByTime(MIN);
+    b.apply("task:s2", [watch("b", { startedAt: NOW })]);
+    b.apply("task:s2", [], [{ taskId: "b", status: "completed" }]);
+    // Nothing else happens on the board: its own timer does it.
+    vi.advanceTimersByTime(HISTORY_RETENTION_MS - MIN + 2);
+    expect(b.listFor("task:s1", 0).ended).toEqual([]);
+    expect(b.listFor("task:s2", 0).ended.map((t) => t.taskId)).toEqual(["b"]);
+    vi.advanceTimersByTime(MIN);
+    expect(b.listFor("task:s2", 0).ended).toEqual([]);
+    b.dispose();
+  });
+
   it("leaves out ambient tasks and lists a resumed task once, as running", () => {
     vi.useFakeTimers({ now: NOW });
     const b = new TaskBoard(() => {});

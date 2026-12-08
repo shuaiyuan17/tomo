@@ -3,10 +3,12 @@ import { ChevronRight } from "lucide-react";
 import type { WebContext } from "../../src/web/protocol.js";
 import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { compactionFreed, composeWindow, fillLabel, fillPercent, fillTone, formatPercent, rollupCounts, rollupTitle,
   type FillTone, type WindowComposition, type WindowSegment } from "./context-view.js";
-import { card, meta, Section, Stat } from "./cost-charts.js";
+import { Section, Stat } from "./cost-charts.js";
+import { card, meta } from "./study-ui.js";
 import { Text } from "./markdown.js";
 import { formatTokens, formatWhen } from "./study-data.js";
 import { i18n, Trans, useTranslation } from "./i18n/index.js";
@@ -39,15 +41,17 @@ export function WindowMeter({ used, max, segments, tone }: { used: number; max: 
   return <div role="meter" aria-label={t("common:context.progress")} aria-valuemin={0} aria-valuemax={max} aria-valuenow={Math.min(used, max)}
     aria-valuetext={t("meterValue", { percent: formatPercent(fillPercent(used, max)), state: fillLabel(tone) })} data-tone={tone}
     className={cn("flex h-3 w-full gap-[2px] overflow-hidden rounded-full", TRACK)}>
-    {segments.map((segment) => <span key={segment.kind} data-segment={segment.kind} title={t("segmentTitle", { name: t(SEGMENT_NAMES[segment.kind]), tokens: formatNumber(segment.tokens) })}
-      className={cn("h-full min-w-[3px] shrink-0 transition-[width] duration-300 first:rounded-l-full", segmentClass(segment.kind, tone))} style={{ width: `${segment.percent}%` }} />)}
+    {segments.map((segment) => <Tip key={segment.kind} label={t("segmentTitle", { name: t(SEGMENT_NAMES[segment.kind]), tokens: formatNumber(segment.tokens) })}>
+      <span data-segment={segment.kind}
+        className={cn("h-full min-w-[3px] shrink-0 transition-[width] duration-300 first:rounded-l-full", segmentClass(segment.kind, tone))} style={{ width: `${segment.percent}%` }} />
+    </Tip>)}
   </div>;
 }
 
 function Window({ value, title, parts }: { value: WebContext; title: string; parts: WindowComposition }) {
   const { t } = useTranslation(["context", "common"]);
   const recorded = <span className={cn(meta, "text-right")}>{value.recordedAt ? t("window.recorded", { when: formatWhen(value.recordedAt) }) : t("window.notRecorded")}</span>;
-  if (!value.max || value.used === null) return <section className={cn(card, "px-6 py-5 max-[600px]:px-4 max-[600px]:py-4")} aria-labelledby="ctx-window">
+  if (!value.max || value.used === null) return <section className={cn(card, "px-6 py-5 max-phone:px-4 max-phone:py-4")} aria-labelledby="ctx-window">
     <div className="flex flex-wrap items-baseline justify-between gap-2"><h2 className="eyebrow" id="ctx-window">{t("window.heading", { title })}</h2>{recorded}</div>
     <p className="mt-2 mb-0 text-sm text-muted-foreground">{t("window.unavailable")}</p>
   </section>;
@@ -55,15 +59,15 @@ function Window({ value, title, parts }: { value: WebContext; title: string; par
   const tone = fillTone(percent);
   const share = (tokens: number) => t("window.share", { percent: formatPercent(fillPercent(tokens, value.max!)) });
   const split = parts.segments.some((segment) => segment.kind === "conversation" || segment.kind === "fixed");
-  return <section className={cn(card, "px-6 py-5 max-[600px]:px-4 max-[600px]:py-4")} aria-labelledby="ctx-window">
+  return <section className={cn(card, "px-6 py-5 max-phone:px-4 max-phone:py-4")} aria-labelledby="ctx-window">
     <div className="flex flex-wrap items-baseline justify-between gap-2"><h2 className="eyebrow" id="ctx-window">{t("window.heading", { title })}</h2>{recorded}</div>
     <div className="mt-3 flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
       <p className="m-0 flex items-baseline gap-3">
-        <span className="font-serif text-[52px] leading-none tracking-[-1.5px] tabular-nums max-[600px]:text-[44px]">{formatPercent(percent)}</span>
+        <span className="font-serif text-[52px] leading-none tracking-[-1.5px] tabular-nums max-phone:text-[44px]">{formatPercent(percent)}</span>
         <span className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[12px] font-medium" data-tone={tone}>
           <span aria-hidden className={cn("size-1.5 rounded-full", SOLID[tone])} />{fillLabel(tone)}</span>
       </p>
-      <p className="m-0 text-right text-[13px] text-muted-foreground max-[600px]:text-left">
+      <p className="m-0 text-right text-[13px] text-muted-foreground max-phone:text-left">
         <Trans t={t} ns="context" i18nKey="window.tokens" values={{ used: formatNumber(value.used), max: formatNumber(value.max) }}
           components={{ used: <span className="text-[15px] font-medium text-foreground tabular-nums" />, max: <span className="tabular-nums" /> }} />
         <span className="block text-[12px]">{value.estimated ? t("window.estimated") : t("window.reported")}</span></p>
@@ -141,17 +145,17 @@ function Rollups({ value }: { value: WebContext }) {
                 {block.eventsSummarized > 0 && <span className="text-[12px] tabular-nums"><Trans t={t} ns="context" i18nKey="rollups.events" count={block.eventsSummarized} values={{ events: formatNumber(block.eventsSummarized) }} components={{ unit: <span className="text-muted-foreground" /> }} /></span>}
                 {block.timestamp && <span className={meta}>{t("rollups.rolledUp", { when: formatWhen(Date.parse(block.timestamp)) })}</span>}</span>
             </CollapsibleTrigger>
-            <CollapsibleContent className="border-t px-4 pt-3 pb-3"><div className="markdown text-[14px]"><Text>{block.content}</Text></div>
-              {block.truncated && <p className={cn(meta, "mb-0")}>{t("rollups.shortened")}</p>}</CollapsibleContent>
+            <CollapsibleContent><div className="border-t px-4 pt-3 pb-3"><div className="markdown text-[14px]"><Text>{block.content}</Text></div>
+              {block.truncated && <p className={cn(meta, "mb-0")}>{t("rollups.shortened")}</p>}</div></CollapsibleContent>
           </Collapsible></li>)}</ol>}
     {value.summariesTruncated && <p className={cn(meta, "mt-3 mb-0")}>{t("rollups.truncated")}</p>}
   </Section>;
 }
 
 function Compactions({ value }: { value: WebContext }) {
+  const { t } = useTranslation(["context", "common"]);
   const list = value.recentCompactions?.slice().reverse() ?? [];
   if (!list.length) return null;
-  const { t } = useTranslation(["context", "common"]);
   const top = Math.max(1, ...list.map((c) => c.preTokens ?? 0));
   return <Section title={t("compactions.heading")} aside={t("compactions.seen", { count: list.length })}>
     <ul className="m-0 list-none space-y-3 p-0">{list.map((c, i) => { const freed = compactionFreed(c.preTokens, c.postTokens);

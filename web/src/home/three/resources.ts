@@ -68,6 +68,7 @@ export class Resources {
    */
   picture(name: string, use: (texture: Texture) => void): void {
     const known = this.pictures.get(name);
+    // eslint-disable-next-line react-hooks/rules-of-hooks -- a callback parameter named `use`, not React's use() hook
     if (known) { if (known.texture) use(known.texture); else known.waiting.push(use); return; }
     const entry = { texture: null as Texture | null, waiting: [use] };
     this.pictures.set(name, entry);
@@ -88,6 +89,13 @@ export class Resources {
     // A missing or unreadable picture keeps its blank panel.
     image.onerror = () => { entry.waiting = []; };
     image.src = this.assetUrl(name);
+  }
+
+  /** Disposes a scoped subset of resources (e.g. a departing visitor's own materials and sign textures). */
+  release(items: Iterable<{ dispose(): void }>): void {
+    for (const item of items) {
+      if (this.owned.delete(item)) item.dispose();
+    }
   }
 
   dispose(): void {

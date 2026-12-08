@@ -2,12 +2,11 @@ import { mkdtempSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_SUBSESSIONS } from "../src/config.js";
 import { PendingNotesQueue } from "../src/agent/pending-notes-queue.js";
-import { SubsessionService, type SubsessionServiceDeps } from "../src/agent/subsessions/service.js";
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
 import { closeSharedTomoDbs, sharedTomoDb, TomoDb } from "../src/db/index.js";
 import { makeSessionStore } from "./helpers/session-store-fixtures.js";
+import { flush, subsessionHarness } from "./helpers/subsession-harness.js";
 
 // ---------------------------------------------------------------------------
 // A finished task's report reaches the owning session as a pending note, and
@@ -20,47 +19,32 @@ let dir = "";
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "tomo-report-tx-")); });
 afterEach(() => { vi.restoreAllMocks(); rmSync(dir, { recursive: true, force: true }); });
 
-async function flush(): Promise<void> {
-  for (let i = 0; i < 60; i++) await new Promise((r) => setImmediate(r));
-}
-
 function world() {
   const sessions = makeSessionStore(join(dir, "sessions"), { dbPath: join(dir, "tomo.db") });
   const queue = new PendingNotesQueue(sessions);
   const store = new SubsessionStore(join(dir, "subsessions.json"), { dbPath: join(dir, "tomo.db"), strictTransitions: true });
-  const wakes: string[] = [];
-  const deps = {
+  const h = subsessionHarness({
+    path: join(dir, "subsessions.json"),
     store,
-    config: () => ({ ...DEFAULT_SUBSESSIONS, enabled: true, ownerMessages: "direct" as const }),
-    runTaskTurn: async (key: string) => {
-      await new Promise((r) => setImmediate(r));
-      service.noteToolUse(key);
-      service.finish(key, "the report");
+    cfg: { ownerMessages: "direct" },
+    onTurn: ({ key }, hh) => {
+      hh.service.noteToolUse(key);
+      hh.service.finish(key, "the report");
       return { ok: true };
     },
-    sendToScope: async () => ({ ok: true }),
-    noticeToScope: async () => {},
-    noticeOwner: async () => {},
-    queuePendingNote: (key: string, note: string) => queue.queueNote(key, note),
-    queuePendingNoteWith: (key: string, note: string, also: () => void) => queue.queueNoteWith(key, note, also),
-    persistPendingNotes: (key: string) => queue.persistNow(key),
-    hasPendingNote: (key: string, pred: (n: string) => boolean) => queue.hasNote(key, pred),
-    wakeScope: (key: string) => { wakes.push(key); },
-    contextUsage: () => undefined,
-    cronJobCount: () => 0,
-    removeCronJobs: () => {},
-    stopSession: async () => {},
-    registryReadable: () => true,
-    hasSdkSession: () => false,
-    ensureRegistryEntry: () => {},
-    unlinkRegistryEntry: () => {},
-    registryTaskKeys: () => [],
-    isStopping: () => false,
-  } as unknown as SubsessionServiceDeps;
-  const service = new SubsessionService(deps);
-  service.recoverAtStartup();
-  service.start();
-  return { sessions, queue, store, service, wakes };
+    // The real queue over tomo.db, in place of the harness's notes.
+    deps: {
+      queuePendingNote: (key, note) => queue.queueNote(key, note),
+      queuePendingNoteWith: (key, note, also) => queue.queueNoteWith(key, note, also),
+      withdrawPendingNote: (key, match) => queue.withdrawNote(key, match),
+      persistPendingNotes: (key) => queue.persistNow(key),
+      hasPendingNote: (key, pred) => queue.hasNote(key, pred),
+      hasSdkSession: () => false,
+    },
+  });
+  h.service.recoverAtStartup();
+  h.service.start();
+  return { sessions, queue, store, service: h.service, wakes: h.wakes };
 }
 
 const reportNotes = (notes: string[]) => notes.filter((n) => n.includes('type="subsession-report"'));
@@ -110,19 +94,30 @@ describe("report delivery is one transaction", () => {
     }
   });
 
-  it("a note write that fails writes no mark either", async () => {
-    const w = world();
-    const real = TomoDb.prototype.run;
-    let fail = true;
-    vi.spyOn(TomoDb.prototype, "run").mockImplementation(function (this: TomoDb, sql: string, ...params) {
-      if (fail && sql.startsWith("INSERT INTO pending_notes") && String(params[2]).includes('type="subsession-report"')) { fail = false; throw new Error("SQLITE_FULL"); }
-      return real.call(this, sql, ...params);
-    });
-    const { record } = w.service.spawn("dm:owner", { title: "t", brief: "b" }) as { record: { id: string } };
-    await flush();
-    expect(w.store.get(record.id)).toMatchObject({ status: "finished", reportDelivered: false });
-    expect(w.queue.hasNote("dm:owner", (n) => n.includes('type="subsession-report"'))).toBe(false);
-    w.service.stop();
+  it("a note write that fails writes no mark either, and the retry delivers once", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const w = world();
+      const real = TomoDb.prototype.run;
+      let fail = true;
+      vi.spyOn(TomoDb.prototype, "run").mockImplementation(function (this: TomoDb, sql: string, ...params) {
+        if (fail && sql.startsWith("INSERT INTO pending_notes") && String(params[2]).includes('type="subsession-report"')) { fail = false; throw new Error("SQLITE_FULL"); }
+        return real.call(this, sql, ...params);
+      });
+      const { record } = w.service.spawn("dm:owner", { title: "t", brief: "b" }) as { record: { id: string } };
+      await flush();
+      expect(w.store.get(record.id)).toMatchObject({ status: "finished", reportDelivered: false });
+      expect(w.queue.hasNote("dm:owner", (n) => n.includes('type="subsession-report"'))).toBe(false);
+      expect(w.wakes).toEqual([]);
+      await vi.advanceTimersByTimeAsync(60_000);
+      await flush();
+      expect(w.store.get(record.id)?.reportDelivered).toBe(true);
+      expect(reportNotes(makeSessionStore(join(dir, "sessions"), { dbPath: join(dir, "tomo.db") }).getPendingNotes("dm:owner"))).toHaveLength(1);
+      expect(w.wakes).toEqual(["dm:owner"]);
+      w.service.stop();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

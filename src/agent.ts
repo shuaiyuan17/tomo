@@ -20,21 +20,24 @@ import {
   replyTargetFromRawSessionKey,
   isTaskSessionKey,
   taskIdFromSessionKey,
-  taskSessionKey,
 } from "./sessions/keys.js";
-import { SubsessionService, type OwnerMessageResult, type TaskTurnOutcome } from "./agent/subsessions/service.js";
+import { SubsessionService, type TaskTurnOutcome } from "./agent/subsessions/service.js";
 import type { TurnFailure } from "./agent/subsessions/failure.js";
 import { SubsessionWakes } from "./agent/subsessions/wakes.js";
+import { openTaskLines } from "./agent/subsessions/commands.js";
+import { TaskOwnerRouting } from "./agent/subsessions/owner-routing.js";
+import { InboxReplay } from "./agent/inbound-replay.js";
+export { interruptedNoteChunks } from "./agent/inbound-replay.js";
 import { dropLegacyTaskTodos } from "./agent/subsessions/legacy-todos.js";
 import { TodoStore } from "./todos/store.js";
-import { parseTaskAddress, type TaskAddress } from "./agent/subsessions/address.js";
-import { taskCommandReply } from "./agent/subsessions/commands.js";
 import { SubsessionStore } from "./agent/subsessions/store.js";
-import { subsessionDetail, subsessionList, subsessionView, type SubsessionLive } from "./web/subsessions-view.js";
+import { subsessionDetail, subsessionList, subsessionSearch, subsessionView, type SubsessionLive } from "./web/subsessions-view.js";
 import { resolveModelName } from "./models.js";
 import type { SubsessionRecord } from "./agent/subsessions/types.js";
 import type { WebSubsessionAccess } from "./channels/web.js";
 import { buildSubsessionPrompt } from "./agent/subsessions/prompt.js";
+import { createManagedBackend, managedReady, managedRepo } from "./agent/managed/wiring.js";
+import type { RepoSpawn } from "./agent/managed/repos.js";
 import { createTaskCronLink } from "./agent/subsessions/cron-link.js";
 import { EFFORT_LEVELS, type EffortLevel } from "./config.js";
 import { UNDELIVERED_REPLY_TURN_END_NOTICE, type SessionContext } from "./agent/sdk-options.js";
@@ -66,8 +69,9 @@ import { SteerDeclinedError, TurnInterruptedError, type QueryResult, type ReplyC
 import { isSilentReply } from "./agent/text-utils.js";
 import { audienceOf, audienceSwitchNote, TurnAudienceRegistry, type OwnerTurnMessage, type TurnOrigin } from "./agent/audience.js";
 import { InboundBatcher, type InboundItem } from "./agent/inbound-batcher.js";
-import { formatInterruptedAgentsNotice, isResumable, MAX_AUTO_RESUMES, RunningAgentsLedger, type RunningTaskRecord } from "./agent/running-agents-ledger.js";
-import { DurableInbox, INBOX_STALE_NOT_PROCESSED, restoreMessage, type InboxRecord } from "./agent/durable-inbox.js";
+import { RunningAgentsLedger } from "./agent/running-agents-ledger.js";
+import { InterruptedAgentNotices } from "./agent/interrupted-agent-notices.js";
+import { DurableInbox, LEGACY_INBOX_FILENAME } from "./agent/durable-inbox.js";
 import { ChatCommandHandler, backupConfigFile } from "./agent/commands.js";
 import type { TaskBoard } from "./web/tasks.js";
 import { describeSessionModel, switchSessionModel, type ModelSwitchOutcome } from "./agent/model-switch.js";
@@ -78,10 +82,11 @@ import { PendingNotesQueue } from "./agent/pending-notes-queue.js";
 import { DeliveryPipeline, isAgentErrorResponse, deliveredEntry, failedDeliveryEntry } from "./agent/delivery-pipeline.js";
 import { TurnRunner, type OwnerNoticeTarget, type RunWithRetryRequest, type ShutdownTurnEnd } from "./agent/turn-runner.js";
 import { OwnerErrorNotifier } from "./agent/owner-error-notice.js";
-import { formatGroupTag } from "./agent/inbound-markers.js";
+import { formatGroupTag, stampSource } from "./agent/inbound-markers.js";
 import { CredentialBroker } from "./credentials/broker.js";
 import { captureChannelFor } from "./credentials/capture.js";
 import { BrokerStateFile, KeychainBackend } from "./credentials/store.js";
+import { redactionReady } from "./credentials/redactor.js";
 import { createOrderedBlockTranscript, SHUTDOWN_NOT_PROCESSED } from "./agent/block-transcript.js";
 import { LiveSessionManager, type PromptVariantNeed } from "./agent/live-session-manager.js";
 import { ProactiveSendService, type SendResult, type SessionCatalog } from "./agent/proactive-send.js";
@@ -93,7 +98,8 @@ import { consumeRestartReasonFile } from "./restart-reason.js";
 import { watchBus } from "./watch/bus.js";
 import type { WatchSessionInfo } from "./watch/protocol.js";
 import { join } from "node:path";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { PendingNotesNotice } from "./agent/pending-notes-notice.js";
 import { withConfigLockSync } from "./config-file.js";
 import { writeJsonAtomicSync } from "./fs-utils.js";
 import { CONTINUITY_DELIVERY_NOTE } from "./continuity-defaults.js";
@@ -105,6 +111,9 @@ import { OwnerNotices } from "./agent/owner-notices.js";
 import { oauthLabel, type McpOAuthLabel } from "./mcp/status-merge.js";
 import { McpAuthPrompts } from "./agent/mcp-auth-prompts.js";
 import { memoryHistoryDir, sweepMemoryHistory } from "./memory/history.js";
+import { archiveImageStripStatePath } from "./sessions/archive-image-strip.js";
+import { startArchiveImageStripSweep, type ArchiveImageStripSweep } from "./sessions/archive-image-strip-sweep.js";
+import { diskPressure } from "./disk-guard.js";
 
 /** How often expired memory versions are swept (also once at start). */
 const MEMORY_HISTORY_SWEEP_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -146,19 +155,6 @@ const REWIND_SHUTDOWN_TIMEOUT_MS = 3_000;
  * than a "first N keys" counter because it needs no hook on the message path.
  */
 const MIGRATION_STATUS_RELOG_MS = 5 * 60_000;
-/** How soon an owner notice about a moved-aside pending notes file that could not be sent is tried again. */
-const PENDING_NOTES_NOTICE_RETRY_MS = 60_000;
-const PENDING_NOTES_NOTICE_MAX_TRIES = 30;
-
-/**
- * How long a reply that matches no task waits for task sends still in flight
- * (see enqueueMessage). The wait runs after the inbox has the message, so a
- * crash during it loses nothing: the replay matches the reply again.
- */
-const TASK_SEND_SETTLE_MS = 30_000;
-
-/** How much of a stale unmatched reply its warning note quotes. */
-const STALE_REPLY_EXCERPT = 2000;
 
 export { MESSAGE_WAKE_RETRY_BASE_MS, MESSAGE_WAKE_RETRY_CAP_MS } from "./agent/subsessions/wakes.js";
 
@@ -214,6 +210,32 @@ export class Agent {
   /** Sub-sessions (long tasks in their own `task:` sessions); undefined while `subsessions.enabled` is off. */
   readonly subsessions: SubsessionService | undefined;
   /** Mirror notes and the silent turns that wake a session for its tasks' notes. */
+  private readonly taskRouting = new TaskOwnerRouting({
+    subsessions: () => this.subsessions,
+    router: () => this.router,
+    inbox: () => this.inbox,
+    queuePendingNote: (sessionKey, note) => this.queuePendingNote(sessionKey, note),
+    dispatchInbound: (channel, message, resolution, inboxId) => this.dispatchInbound(channel, message, resolution, inboxId),
+  });
+  private readonly inboxReplay = new InboxReplay({
+    inbox: () => this.inbox,
+    router: () => this.router,
+    taskRouting: () => this.taskRouting,
+    pendingNotesQueue: () => this.pendingNotesQueue,
+    getChannel: (name) => this.getChannel(name),
+    queuePendingNote: (sessionKey, note) => this.queuePendingNote(sessionKey, note),
+    dispatchInbound: (channel, message, resolution, inboxId) => this.dispatchInbound(channel, message, resolution, inboxId),
+    recordInboundItems: (pending, marker) => this.recordInboundItems(pending, marker),
+  });
+  private readonly interruptedNotices = new InterruptedAgentNotices({
+    runningAgents: () => this.runningAgents,
+    sessions: () => this.sessions,
+    pendingNotesQueue: () => this.pendingNotesQueue,
+    queuePendingNote: (sessionKey, note) => this.queuePendingNote(sessionKey, note),
+    enqueueForSession: (sessionKey, task) => this.enqueueForSession(sessionKey, task),
+    processContinuity: (prompt, key, audiences, turnKind, usageSource) => this.processContinuity(prompt, key, audiences, turnKind, usageSource),
+    notifyOwner: (text) => this.notifyOwner(text),
+  });
   private readonly wakes = new SubsessionWakes({
     enqueue: (key, task) => this.enqueueForSession(key, task),
     subsessions: () => this.subsessions,
@@ -236,6 +258,7 @@ export class Agent {
   /** The harness compacting a full session itself (lcm.forceCompactAtPct / "Prompt is too long"). */
   private forceCompactor!: ForceCompactor;
   private detachRunningAgents: (() => void) | undefined;
+  private detachTaskCompactions: (() => void) | undefined;
   /** Throttle for reportInboxFault's owner DM. */
   private lastInboxFaultNoticeAt = 0;
   private delivery: DeliveryPipeline;
@@ -249,10 +272,7 @@ export class Agent {
    */
   private stopping = false;
   /** Owner notices about a moved-aside pending notes file: sent once the channels are up. */
-  private pendingNotesNoticeReady = false;
-  private pendingNotesNoticeSending = false;
-  private pendingNotesNoticeTimer: ReturnType<typeof setTimeout> | undefined;
-  private pendingNotesNoticeTries = 0;
+  private readonly pendingNotesNotice: PendingNotesNotice;
   /** End time of each session's last successful turn this process saw — the
    *  start of the range an owner notice suggests compacting. */
   private readonly lastGoodTurnAt = new Map<string, number>();
@@ -273,6 +293,8 @@ export class Agent {
   /** Background sweep that refreshes OAuth tokens before they expire (start/stop). */
   private mcpTokenRefreshTimer: ReturnType<typeof setInterval> | undefined;
   private memoryHistoryTimer: ReturnType<typeof setInterval> | undefined;
+  /** Daily strip of image bytes from old compaction archives (`lcm.archiveImageStripDays`). */
+  private archiveImageStrip: ArchiveImageStripSweep | undefined;
   /** Re-logs the full migration status once, after the first keys have been
    *  touched (see `start`). Unref'd, and cleared by `stop`. */
   private migrationStatusTimer: ReturnType<typeof setTimeout> | undefined;
@@ -305,10 +327,18 @@ export class Agent {
       getChannel: (name) => this.getChannel(name),
     });
     this.pendingNotesQueue = new PendingNotesQueue(this.sessions);
-    this.sessions.onPendingNotesQuarantined = () => this.tellPendingNotesQuarantined();
+    this.pendingNotesNotice = new PendingNotesNotice({
+      quarantined: () => this.sessions.quarantinedPendingNotes(),
+      clear: (asides) => this.sessions.clearQuarantinedPendingNotes(asides),
+      notifyOwner: (text) => this.notifyOwner(text),
+      hasOwner: () => !!this.router.ownerSessionKey(),
+      stopping: () => this.stopping,
+      sessionsDir: () => config.sessionsDir,
+    });
+    this.sessions.onPendingNotesQuarantined = () => this.pendingNotesNotice.tell();
     if (config.inbox) {
       try {
-        this.inbox = new DurableInbox({ path: join(config.tomoHome, "data", "inbox.jsonl") });
+        this.inbox = new DurableInbox({ dbPath: config.dbPath, legacyPath: join(config.tomoHome, "data", LEGACY_INBOX_FILENAME) });
       } catch (err) {
         log.error({ err }, "Durable inbox unavailable; inbound messages are held in memory only");
       }
@@ -361,10 +391,10 @@ export class Agent {
       },
       // Persisted (sessions' pending-notes file): a reply the owner never got
       // must still be known to the next turn if the daemon restarts first.
-      queueDeliveryFailureNote: (sessionKey, note) => this.queuePendingNote(
-        sessionKey,
-        formatTomoEvent("errors", note, { name: "delivery" }),
-      ),
+      queueDeliveryFailureNote: (sessionKey, note, ownerOnly) => {
+        const event = formatTomoEvent("errors", note, { name: "delivery" });
+        this.queuePendingNote(sessionKey, ownerOnly && isDmSessionKey(sessionKey) ? markOwnerAudience(event) : event);
+      },
       runWithRetry: (req) => this.runWithRetry(req),
       mirrorMedia: (sessionKey, ref, path) => this.mirrorMediaToWeb(sessionKey, ref, path),
       appendAssistantTranscript: (sessionKey, content, channelName, correlation) => {
@@ -411,7 +441,8 @@ export class Agent {
       sessions: this.sessions,
       pauses: this.pauses,
       modelOverrides: this.modelOverrides,
-      closeLiveSession: (key) => this.liveSessionManager.closeLiveSession(key),
+      closeForNewSession: (key) => this.liveSessionManager.closeForNewSession(key),
+      closeToResume: (key) => this.liveSessionManager.closeToResume(key),
       isSessionLive: (key) => this.liveSessionManager.isAlive(key),
       rewindSession: (key, count) => this.rewindSession(key, count),
       queuePendingNote: (key, note) => this.queuePendingNote(key, note),
@@ -425,6 +456,14 @@ export class Agent {
         serverName,
         config.mcpServers ?? {},
       ),
+      openSubsessions: (key) => {
+        try {
+          return this.subsessions ? openTaskLines(ownerT("subsessions"), this.subsessions, key) : [];
+        } catch (err) {
+          log.warn({ err }, "/tasks: could not read the sub-sessions");
+          return [];
+        }
+      },
       listTasks: (key, since) => this.taskSource?.listFor(key, since),
       sendToOwnerDm: async (owner, text) => {
         const target = this.router.dmReplyTarget(ownerSessionKey(owner));
@@ -447,9 +486,8 @@ export class Agent {
       promptContextSnapshot: (key, { strict }) => promptContextSnapshot({ isGroup: isGroupSessionKey(key), strict }),
       promptVariant: (key) => this.promptVariantFor(key),
       getSdkSessionId: (key) => this.sessions.getSdkSessionId(key),
-      setSdkSessionId: (key, sessionId) => this.sessions.setSdkSessionId(key, sessionId),
+      setSdkSessionId: (key, sessionId, replaces) => this.sessions.setSdkSessionId(key, sessionId, replaces),
       clearSdkSessionId: (key) => this.sessions.clearSdkSessionId(key),
-      retireSdkSessionId: (key) => { this.sessions.retireSdkSessionId(key); },
       getUsageBaseline: (key, sdkSessionId) => this.resumeUsageBaseline(key, sdkSessionId),
       updateStats: (key, result) => {
         // Stats only. The registry's usage baseline is advanced by landed
@@ -522,6 +560,7 @@ export class Agent {
       handleTurnComplete: (key) => {
         this.handleTurnComplete(key);
       },
+      onCompacted: (key) => this.contextNudger.noteCompacted(key),
       maybeNudgeCompact: (key, ctx) => this.maybeNudgeCompact(key, ctx),
       onContextOverflow: (key, reading, reason) => this.forceCompactor.maybeStart(key, reading, reason),
       refreshExternalMcpToken: (serverName) => this.mcpOAuthManager
@@ -564,7 +603,7 @@ export class Agent {
       queueNote: (key, note) => this.queuePendingNote(key, note),
       notifyOwner: (text) => this.notifyOwner(text),
       groupTitle: (key) => this.sessions.getEntry(key)?.chatTitle,
-      reportInterrupted: (key, records) => this.reportForceInterrupted(key, records),
+      reportInterrupted: (key, records) => this.interruptedNotices.reportForceInterrupted(key, records),
     });
     this.proactive = new ProactiveSendService({
       getChannel: (name) => this.getChannel(name),
@@ -603,6 +642,14 @@ export class Agent {
     }
 
     this.subsessions = config.subsessions.enabled ? this.createSubsessionService() : undefined;
+    // The SDK's own compactions of a task's conversation go on its record (a `/compact` turn records its own result).
+    if (this.subsessions) {
+      const service = this.subsessions;
+      this.detachTaskCompactions = watchBus.subscribe((event) => {
+        if (event.type !== "compact" || event.trigger !== "auto" || !event.sessionKey || !isTaskSessionKey(event.sessionKey)) return;
+        service.noteAutoCompaction(event.sessionKey, { before: event.preTokens, after: event.postTokens });
+      });
+    }
   }
 
   /**
@@ -613,12 +660,22 @@ export class Agent {
    */
   private createSubsessionService(): SubsessionService {
     const cron = createTaskCronLink(config.dbPath);
+    const store = new SubsessionStore(join(config.tomoHome, "data", "subsessions.json"), {
+      dbPath: config.dbPath,
+      onChange: () => { for (const listener of this.subsessionListeners) listener(); },
+    });
+    // Built whether or not the switch is on, so a cloud task spawned while it
+    // was on keeps its remote session's id and can still be cleaned up; it
+    // is offered to the service (new spawns, turns) only while the switch is on.
+    const managed = createManagedBackend(store, () => this.subsessions, this.usageLedger);
     return new SubsessionService({
-      store: new SubsessionStore(join(config.tomoHome, "data", "subsessions.json"), {
-        dbPath: config.dbPath,
-        onChange: () => { for (const listener of this.subsessionListeners) listener(); },
-      }),
+      store,
       config: () => config.subsessions,
+      managedBackend: () => (config.managedAgents.enabled ? managed : undefined),
+      managedLimits: () => (config.managedAgents.enabled ? { budgetCents: Math.round(config.managedAgents.perTaskBudgetUsd * 100) } : undefined),
+      managedCleanup: () => managed,
+      // With the broker off, stored credentials are never loaded into the redactor: unknown, so refused.
+      managedSecretsKnown: () => config.credentialBroker.enabled && redactionReady(),
       runTaskTurn: (key, prompt, opts) => this.runTaskTurn(key, prompt, opts),
       sendToScope: async (parentKey, text, taskKey, noteFrom, harnessPrefix) => {
         // No direct-send note: the owning session sees what its tasks say through the mirror.
@@ -629,11 +686,12 @@ export class Agent {
       },
       noticeToScope: async (parentKey, text) => {
         if (parentKey === this.router.ownerSessionKey()) {
-          await this.notifyOwner(text);
+          if (!await this.notifyOwner(text)) throw new Error("no owner chat took the notice");
           return;
         }
         const target = this.resolveDeliveryTargetForSession(parentKey, "Sub-session notice");
-        if (target) await target.channel.send({ chatId: target.chatId, text });
+        if (!target) throw new Error("no chat to send the notice to");
+        await target.channel.send({ chatId: target.chatId, text });
       },
       noticeOwner: (text) => this.notifyOwner(text),
       ownerKey: () => this.router.ownerSessionKey(),
@@ -651,14 +709,15 @@ export class Agent {
       },
       contextUsage: (key) => {
         const last = this.liveSessionManager.lastResult(key);
-        return last ? { used: last.contextUsed, estimated: last.contextEstimated === true } : undefined;
+        return last ? { used: last.contextUsed, estimated: last.contextEstimated === true, ...(last.contextMax > 0 ? { max: last.contextMax } : {}) } : undefined;
       },
       cronJobCount: (key) => cron.count(key),
       removeCronJobs: (key) => cron.removeAll(key),
       stopSession: (key, timeoutMs) => this.stopTaskSession(key, timeoutMs),
+      stopTurn: (key) => this.liveSessionManager.stopTurn(key),
       hasTurnInFlight: (key) => this.liveSessionManager.hasTurnInFlight(key),
       hasBackgroundWork: (key) => this.hasBackgroundWork(key),
-      closeSession: (key) => this.liveSessionManager.closeLiveSession(key),
+      closeSession: (key) => this.liveSessionManager.closeToResume(key),
       registryReadable: () => this.sessions.registryReadable(),
       hasSdkSession: (key) => this.sessions.getSdkSessionId(key) !== undefined,
       hasLiveSession: (key) => this.liveSessionManager.hasLiveSession(key),
@@ -674,6 +733,16 @@ export class Agent {
     });
   }
 
+  /** Why a cloud task can't be spawned right now, or undefined when it can (task_spawn backend "managed"). */
+  managedReady(): Promise<string | undefined> {
+    return managedReady();
+  }
+
+  /** Whether a cloud task may work on this repository, and what its record keeps of it (task_spawn `repo`). */
+  managedRepo(repo: string, branch?: string): Promise<{ ok: true; repo: RepoSpawn } | { ok: false; error: string }> {
+    return managedRepo(repo, branch);
+  }
+
   /** A sub-session's prompt and limits; undefined for every other key (see LiveSessionManager). */
   private subsessionContext(key: string): SessionContext["subsession"] {
     if (!isTaskSessionKey(key)) return undefined;
@@ -685,7 +754,6 @@ export class Agent {
         ownerMessages: config.subsessions.ownerMessages,
       }),
       groupScope: this.taskScopeIsGroup(key),
-      maxTurns: config.subsessions.maxTurns,
       ...(effort && (EFFORT_LEVELS as readonly string[]).includes(effort) ? { effort: effort as EffortLevel } : {}),
     };
   }
@@ -997,7 +1065,15 @@ export class Agent {
     // still the one that counts.
     channel.onAdmission?.((chatId) => this.router.isAllowed(channel.name, chatId));
     // A channel fault the channel cannot fix itself goes to the owner's DM.
-    channel.onOwnerNotice?.((notice) => this.notifyOwner(channelFaultText(notice)));
+    channel.onOwnerNotice?.(async (notice) => {
+      const text = channelFaultText(notice);
+      if (await this.notifyOwner(text).catch(() => false)) return true;
+      // A skipped message must not go unsaid: their session hears of it, and keeps it across a restart.
+      if (notice.kind !== "imsgMessageSkipped") return false;
+      const owner = this.router.ownerSessionKey();
+      // No owner set up: there is nobody to tell, so nothing to wait for.
+      return owner === undefined || this.queuePendingNote(owner, markOwnerAudience(formatTomoEvent("skipped-message", `The owner could not be reached with this; pass it on: ${text}`)));
+    });
     channel.onCommand((cmd, chatId, senderName, args, senderId) =>
       this.commands.handle(channel, cmd, chatId, senderName, args, senderId));
     this.channels.push(channel);
@@ -1231,7 +1307,7 @@ export class Agent {
     let taskKey: string | undefined;
     let unmatchedReply = false;
     if (this.subsessions && !isGroup && channel.name !== "web" && this.router.isOwnerSender(channel.name, message.senderId)) {
-      const routed = await this.routeOwnerToTask(channel, message);
+      const routed = await this.taskRouting.routeOwnerToTask(channel, message);
       if (routed === "consumed") return true;
       if (routed && "sending" in routed) {
         // Which tasks were sending, kept WITH the message (so in the inbox
@@ -1292,7 +1368,7 @@ export class Agent {
     // the owner may be answering that very message, whose ids are not known
     // yet. Wait for the sends to settle — AFTER custody, so a crash here
     // loses nothing (the replay matches the reply again) — then look again.
-    if (unmatchedReply) resolution = await this.settleUnmatchedReply(channel.name, message, resolution);
+    if (unmatchedReply) resolution = await this.taskRouting.settleUnmatchedReply(channel.name, message, resolution);
 
     const accepted = this.dispatchInbound(channel, message, resolution, inboxId);
     // Refused only past the shutdown drain. A durably persisted message is
@@ -1314,7 +1390,7 @@ export class Agent {
     // A message to a sub-session never runs a turn here: it is handed to the
     // task (its pendingInput, on disk) — also on a replay, which re-checks
     // that the task is still there.
-    if (isTaskSessionKey(resolution.sessionKey)) return this.deliverToTask(channel, message, resolution, inboxId);
+    if (isTaskSessionKey(resolution.sessionKey)) return this.taskRouting.deliverToTask(channel, message, resolution, inboxId);
     const isGroup = message.isGroup ?? false;
     const sessionKey = resolution.sessionKey;
     const isPassiveGroup = isGroup && this.isPassiveListenGroup(channel.name, message.chatId);
@@ -1343,180 +1419,6 @@ export class Agent {
     }
 
     return this.batcher.enqueue(resolution.sessionKey, channel, message, canCoalesce, resolution, inboxId);
-  }
-
-  /**
-   * Is this owner DM addressed to a sub-session? `"consumed"`: a `/s`
-   * command, answered here. A message: the task's key and the message with
-   * the `/s <id>` prefix taken off. A reply or tapback on one of a task's
-   * messages routes to that task as it is.
-   */
-  private async routeOwnerToTask(channel: Channel, message: IncomingMessage): Promise<"consumed" | { sending: string[] } | { taskKey: string; message: IncomingMessage } | undefined> {
-    const service = this.subsessions;
-    const scope = this.router.ownerSessionKey();
-    if (!service || !scope) return undefined;
-    const typed = message.rawText ?? message.text;
-    const address = typed ? parseTaskAddress(typed) : undefined;
-    if (address && address.kind !== "message") {
-      await this.answerTaskCommand(channel, message.chatId, scope, address);
-      return "consumed";
-    }
-    if (address) {
-      // Channels put markers in front of what was typed (`[replying to …]`,
-      // an attachment's path): keep them, replace only the typed part.
-      const text = message.text.endsWith(typed) ? `${message.text.slice(0, message.text.length - typed.length)}${address.body}` : address.body;
-      return { taskKey: taskSessionKey(address.id), message: { ...message, text, rawText: address.body } };
-    }
-    const ref = message.replyToId ?? message.reactedToId;
-    const task = ref ? service.taskForReply(scope, channel.name, ref) : undefined;
-    if (task) return { taskKey: task.sessionKey, message };
-    // The owner can see (and answer) a task's message before its send
-    // resolves with the ids that map replies to it. Decided after custody.
-    if (!ref || !service.sendsInFlight(scope)) return undefined;
-    const sending = service.sendingTasks(scope).map((t) => t.id);
-    return sending.length > 0 ? { sending } : undefined;
-  }
-
-  /**
-   * An owner reply that matched no task while task sends were in flight
-   * (already in the inbox): wait for those sends, then match it again. Still
-   * unmatched with a send pending, it stays with the owner's session, which
-   * is told the owner may be answering that task: only the owner's own words
-   * reach a task as theirs, so it asks them to send it again with /s.
-   */
-  private async settleUnmatchedReply(channelName: string, message: IncomingMessage, resolution: SessionResolution): Promise<SessionResolution> {
-    const service = this.subsessions;
-    const scope = this.router.ownerSessionKey();
-    const ref = message.replyToId ?? message.reactedToId;
-    if (!service || !scope || !ref) return resolution;
-    await service.whenSendsSettle(scope, TASK_SEND_SETTLE_MS);
-    const task = service.taskForReply(scope, channelName, ref);
-    if (task) return { ...resolution, sessionKey: task.sessionKey };
-    this.warnUnmatchedReply(scope, ref, message.taskSendsInFlight ?? []);
-    return resolution;
-  }
-
-  /**
-   * An owner reply that still matches no task, sent while these tasks were
-   * sending (their send settled with no id we could record, or never
-   * settled): the owner's session is told the owner may be answering one.
-   */
-  private warnUnmatchedReply(scope: string, ref: string, taskIds: string[], stale?: string): boolean {
-    if (!this.subsessions || taskIds.length === 0) return true;
-    // Named by id alone when the task table cannot be read (or the task is gone).
-    const names = taskIds.map((id) => {
-      let title: string | undefined;
-      try { title = this.subsessions?.available() ? this.subsessions.get(id)?.title : undefined; } catch { /* unreadable */ }
-      return title ? `${id} ("${title}")` : id;
-    }).join(", ");
-    const resend = taskIds.map((id) => `/s ${id} <message>`).join(" or ");
-    log.warn({ ref, tasks: taskIds }, "Owner reply matched no task while a task send was in flight; it stays with the owner's session");
-    if (stale !== undefined) {
-      // Too old to replay: no "next message" follows, so the note quotes the
-      // reply, and is pinned (an inbox note): the record closes once it is
-      // written, and the cap must not drop the only word of it.
-      const quoted = stale.length > STALE_REPLY_EXCERPT ? `${stale.slice(0, STALE_REPLY_EXCERPT)}…` : stale;
-      return this.queuePendingNote(scope, markOwnerAudience(formatTomoEvent("inbox",
-        `Before Tomo restarted the owner replied to a message Tomo could not match, and it was too old to answer after the restart. Sub-session ${names} was sending a message to the owner at the time, so the owner may have been answering it; the task never got it. Tell the owner, and ask them to send it again as ${resend} if it was meant for the task. Their reply:\n\n${quoted}`,
-        { name: "stale-unmatched-reply" })));
-    }
-    return this.queuePendingNote(scope, markOwnerAudience(formatTomoEvent("subsession-activity",
-      `The owner's next message replies to a message Tomo could not match. Sub-session ${names} was sending a message to the owner at the time, so the owner may be answering it. If so, tell them it reached you instead, and ask them to send it again as ${resend}: only then does it reach the task as their own words.`)));
-  }
-
-  /** Did this owner message reach the task? Undefined when the table can't tell. */
-  private taskHasOwnerMessage(id: string, messageId: string): boolean | undefined {
-    if (!this.subsessions?.available()) return undefined;
-    try {
-      const record = this.subsessions.get(id);
-      if (record?.ownerMessageIds.includes(messageId)) return true;
-      // Read from an older backup: an id it lacks may still have been handed over.
-      if (record?.restored) return undefined;
-      return record ? false : undefined;
-    } catch {
-      return undefined;
-    }
-  }
-
-  /** The task an inbox record is for: its own key, or an owner reply that matches a task's message now. */
-  private replayTaskKey(channelName: string, message: IncomingMessage, resolution: SessionResolution): string | undefined {
-    if (isTaskSessionKey(resolution.sessionKey)) return resolution.sessionKey;
-    const scope = this.router.ownerSessionKey();
-    const ref = message.replyToId ?? message.reactedToId;
-    if (!this.subsessions?.available() || !scope || !ref || resolution.sessionKey !== scope || message.isGroup) return undefined;
-    try {
-      return this.subsessions.taskForReply(scope, channelName, ref)?.sessionKey;
-    } catch {
-      return undefined;
-    }
-  }
-
-  /** A replayed owner reply addressed by reference: match it to a task again (its ids may be known now). */
-  private replayResolution(channelName: string, message: IncomingMessage, resolution: SessionResolution): SessionResolution {
-    const scope = this.router.ownerSessionKey();
-    const ref = message.replyToId ?? message.reactedToId;
-    if (!this.subsessions || !scope || !ref || resolution.sessionKey !== scope || message.isGroup) return resolution;
-    const taskKey = this.replayTaskKey(channelName, message, resolution);
-    if (taskKey) return { ...resolution, sessionKey: taskKey };
-    // Sent while a task's send was in flight, and the restart came before it matched.
-    this.warnUnmatchedReply(scope, ref, message.taskSendsInFlight ?? []);
-    return resolution;
-  }
-
-  /** `/s`, `/s <id>`, `/s <id> stop|start|model <name>`: answered in the chat it came from. */
-  private async answerTaskCommand(channel: Channel, chatId: string, scope: string, address: Exclude<TaskAddress, { kind: "message" }>): Promise<void> {
-    const t = ownerT("subsessions");
-    const service = this.subsessions!;
-    let text: OwnerText;
-    try {
-      text = await taskCommandReply(t, service, scope, address);
-    } catch (err) {
-      log.warn({ err, command: address.kind }, "Sub-session command failed");
-      text = t("cmd.unavailable");
-    }
-    log.info({ channel: channel.name, command: address.kind, ...("id" in address ? { id: address.id } : {}) }, "Sub-session command (/s)");
-    await channel.send({ chatId, text }).catch((err) => log.warn({ err }, "Could not answer a /s command"));
-  }
-
-  /**
-   * Hand the owner's message to its task. On success the inbox record is
-   * done (the task's table holds it now). A task that is gone or ended — or
-   * a table that cannot be read — sends the message on to the owner's own
-   * session instead, with a line saying where it was meant to go.
-   */
-  private deliverToTask(channel: Channel, message: IncomingMessage, resolution: SessionResolution, inboxId: string | undefined): boolean {
-    const id = taskIdFromSessionKey(resolution.sessionKey);
-    const scope = this.router.ownerSessionKey();
-    const files = [...(message.images ?? []), ...(message.documents ?? [])]
-      .map((a) => a.savedPath).filter((p): p is string => typeof p === "string");
-    const result: OwnerMessageResult = this.subsessions && scope && id
-      ? this.subsessions.ownerMessage(scope, id, message.text, {
-        messageId: taskMessageId(channel.name, message),
-        files,
-      })
-      : { ok: false, reason: "unknown" };
-    if (result.ok) {
-      this.inbox?.markDone(inboxId ? [inboxId] : []);
-      if (!result.duplicate) {
-        // The owning session learns of it through the mirror (the task's
-        // conversation log), with what the task said back.
-        log.info({ channel: channel.name, task: result.record.id, status: result.record.status }, "Owner message handed to a sub-session");
-        if (result.record.status === "queued") {
-          void channel.send({ chatId: message.chatId, text: ownerT("subsessions")("cmd.queuedMessage", { id: result.record.id }) })
-            .catch((err) => log.warn({ err }, "Could not acknowledge a message to a queued sub-session"));
-        }
-      }
-      return true;
-    }
-    const where = id ?? resolution.sessionKey;
-    const why = result.reason === "ended" ? "has ended"
-      : result.reason === "unknown" ? "does not exist"
-        : result.reason === "full" ? "already has too many messages waiting"
-          : "could not be reached (its task list is unreadable)";
-    log.info({ task: where, reason: result.reason }, "Message for a sub-session goes to the owner's session instead");
-    const owner = this.router.resolve(channel.name, message.chatId, false);
-    const note = `[The owner sent this to sub-session ${where}, which ${why}; it reached you instead.]`;
-    return this.dispatchInbound(channel, { ...message, text: `${note}\n${message.text}` }, owner, inboxId);
   }
 
   private async handlePastedMcpCallback(channel: Channel, message: IncomingMessage): Promise<boolean> {
@@ -1618,6 +1520,7 @@ export class Agent {
           if (selfRestart) this.inbox?.markSelfRestart(inboxIds, selfRestart.reason);
         },
         onPromptHandedOff: () => { progress.handedOff = true; this.markInboxStarted(routedKey, inboxIds); },
+        rewound: () => { progress.unconsumed = false; },
       }
       : undefined;
     let requeued = false;
@@ -2201,15 +2104,31 @@ export class Agent {
     if (!service) return undefined;
     const working = (key: string) => this.liveSessionManager.hasTurnInFlight(key);
     // The model as its turns resolve it (sdk-options): the record's, else subsessions.defaultModel, else `model`.
+    // From the record in hand: a lookup by key would read the whole table again for every task listed.
     const live = (record: SubsessionRecord): SubsessionLive => {
-      const chosen = service.modelFor(record.sessionKey) ?? config.model;
+      // A cloud task runs on the model its remote session was made with, else the cloud default.
+      const chosen = record.backend === "managed"
+        ? record.remote?.model ?? record.model ?? config.managedAgents.defaultModel
+        : service.modelOf(record) ?? config.model;
       return { background: service.backgroundRunning(record), model: resolveModelName(chosen) ?? chosen };
     };
     return {
-      list: () => {
+      owns: (id, ownerKey) => {
+        const scope = this.router.ownerSessionKey();
+        if (!scope || !service.available()) return undefined;
+        // Only the scope `list` and `get` serve: a browser showing another of the owner's keys
+        // (a legacy one) is shown the work of no task, rather than of tasks that key never started.
+        if (ownerKey !== scope) return false;
+        try { return service.get(id)?.parentKey === scope; } catch { return undefined; }
+      },
+      list: (query) => {
         const scope = this.router.ownerSessionKey();
         if (!scope || !service.available()) return { available: false, tasks: [] };
-        try { return { available: true, tasks: subsessionList(service.list(scope), scope, Date.now(), working, live) }; }
+        try {
+          const records = service.list(scope);
+          if (query === undefined) return { available: true, tasks: subsessionList(records, scope, Date.now(), working, live) };
+          return { available: true, searched: true, tasks: subsessionSearch(records, scope, Date.now(), query, working, live) };
+        }
         catch { return { available: false, tasks: [] }; }
       },
       get: (id) => {
@@ -2265,7 +2184,7 @@ export class Agent {
   switchModelFromWeb(sessionKey: string, model: string, from: string): ModelSwitchOutcome {
     const outcome = switchSessionModel({
       modelOverrides: this.modelOverrides,
-      closeLiveSession: (key) => this.liveSessionManager.closeLiveSession(key),
+      closeToResume: (key) => this.liveSessionManager.closeToResume(key),
       hasTurnInFlight: (key) => this.liveSessionManager.hasTurnInFlight(key),
     }, sessionKey, model, { expectedCurrent: from, unchangedIsNoop: true });
     if (outcome.ok && outcome.changed) log.info({ sessionKey, model: outcome.model, previous: outcome.previous }, "Model switched from the web UI");
@@ -2399,7 +2318,7 @@ export class Agent {
       // A summoned group's messages run on the owner's dm: session.
       ...(req.audiences?.some((a) => isGroupSessionKey(a)) ? { usage: { source: "group" as const } } : {}),
       prompt: req.promptText,
-      stampChannelName: req.sourceChannelName,
+      stampChannelName: req.stampSource ?? req.sourceChannelName,
       stampSenderTimeZone: req.senderTimeZone,
       typing: { channel: req.replyChannel, chatId: req.replyChatId, passiveListen: req.passiveListen },
       delivery: {
@@ -2417,6 +2336,7 @@ export class Agent {
       onSharedPromptUnavailable: () => this.answerSharedPromptUnavailable(req),
       ...(req.inboxHooks ? {
         onPromptHandedOff: req.inboxHooks.onPromptHandedOff,
+        onRewound: req.inboxHooks.rewound,
         onShutdown: (kind: ShutdownTurnEnd, selfRestart?: { reason?: string }) => { if (kind === "interrupted") req.inboxHooks?.cutShort(selfRestart); },
       } : {}),
       errors: {
@@ -2536,6 +2456,7 @@ export class Agent {
         key,
         promptText,
         sourceChannelName: channel.name,
+        stampSource: stampSource(channel.name, message.client),
         senderTimeZone: this.senderTimeZone(channel, message, people),
         replyChannel,
         // Reply-threading only makes sense when the reply lands in the chat the
@@ -2708,6 +2629,7 @@ export class Agent {
       key,
       promptText: combined,
       sourceChannelName: lastChannel.name,
+      stampSource: stampSource(lastChannel.name, lastMessage.client),
       senderTimeZone,
       replyChannel,
       replyChatId,
@@ -3518,54 +3440,6 @@ export class Agent {
   }
 
   /**
-   * Tell the owner which pending notes files were moved aside (their notes
-   * were not delivered; the file is kept for the owner session to read and
-   * resend what matters). The store's marker names them until the notice is
-   * sent, so a restart in between sends it then; a send that fails is tried
-   * again for a while, unless there is no owner to tell.
-   */
-  private tellPendingNotesQuarantined(): void {
-    if (!this.pendingNotesNoticeReady || this.stopping || this.pendingNotesNoticeSending || this.pendingNotesNoticeTimer) return;
-    const marked = this.sessions.quarantinedPendingNotes();
-    if (!marked) return;
-    // A name whose move never happened (a crash between marker and move) is
-    // dropped, not announced: the file it names does not exist.
-    const asides = marked.filter((a) => existsSync(a));
-    if (asides.length < marked.length) {
-      this.sessions.clearQuarantinedPendingNotes(marked.filter((a) => !asides.includes(a)));
-      if (asides.length === 0) return;
-    }
-    // A marker that will not read names no file.
-    const files = asides.length > 0 ? asides : [join(config.sessionsDir, "_pending_notes.json.corrupt-*")];
-    const text = ownerT("notices")("pendingNotesQuarantined", { files: files.join(", "), count: files.length });
-    this.pendingNotesNoticeSending = true;
-    const failed = (err?: unknown): void => {
-      log.warn({ err, files }, "Could not tell the owner the pending notes file was moved aside");
-      // No owner, or none reachable after a while: the marker keeps it for the next start.
-      if (this.stopping || !this.router.ownerSessionKey() || ++this.pendingNotesNoticeTries >= PENDING_NOTES_NOTICE_MAX_TRIES) return;
-      this.pendingNotesNoticeTimer = setTimeout(() => {
-        this.pendingNotesNoticeTimer = undefined;
-        this.tellPendingNotesQuarantined();
-      }, PENDING_NOTES_NOTICE_RETRY_MS);
-      this.pendingNotesNoticeTimer.unref();
-    };
-    void this.notifyOwner(text)
-      .then((sent) => {
-        if (!sent) return failed();
-        this.pendingNotesNoticeTries = 0;
-        this.sessions.clearQuarantinedPendingNotes(asides);
-      })
-      .catch((err) => failed(err))
-      .finally(() => {
-        this.pendingNotesNoticeSending = false;
-        // Another file moved aside while this one was being sent.
-        if (!this.pendingNotesNoticeTimer && (this.sessions.quarantinedPendingNotes() ?? []).some((a) => !asides.includes(a))) {
-          this.tellPendingNotesQuarantined();
-        }
-      });
-  }
-
-  /**
    * Tell the owner, once per start, that Tomo's database failed its check:
    * nothing was changed, notes are held in memory until it is repaired, and
    * `tomo db repair` (with Tomo stopped) copies it aside. Every start that
@@ -3617,17 +3491,16 @@ export class Agent {
     }
     await Promise.all(this.channels.map((ch) => ch.start()));
     // A file moved aside before now (this start, or a run that went away before telling the owner).
-    this.pendingNotesNoticeReady = true;
-    this.tellPendingNotesQuarantined();
+    this.pendingNotesNotice.start();
     this.tellDatabaseDamaged();
     try {
-      this.replayInbox(recovered);
+      this.inboxReplay.replayInbox(recovered);
     } catch (err) {
       // Replay is recovery, never a startup prerequisite.
       log.error({ err }, "Durable inbox replay failed");
     }
     try {
-      this.notifyInterruptedAgents();
+      this.interruptedNotices.notifyInterruptedAgents();
     } catch (err) {
       log.warn({ err }, "Could not report interrupted subagents");
     }
@@ -3647,6 +3520,16 @@ export class Agent {
     }
     this.startMcpTokenRefreshSweep();
     this.startMemoryHistorySweep();
+    this.archiveImageStrip = startArchiveImageStripSweep({
+      registry: this.sessions,
+      sessionsDir: config.sessionsDir,
+      statePath: archiveImageStripStatePath(config.tomoHome),
+      olderThanDays: config.lcm.archiveImageStripDays,
+      isLive: (sdkSessionId) => this.liveSessionManager.keyForSdkSession(sdkSessionId) !== undefined,
+      // Only on a CRITICALLY full disk: the strip frees space, but each file
+      // it rewrites needs room for a temporary copy first.
+      deferReason: () => (diskPressure() === "critical" ? "disk space critically low" : null),
+    });
     log.info("Tomo is running");
 
     // WHAT THE TRANSCRIPT MIGRATION STILL OWES. `ambiguous`, `sidecars` and
@@ -3781,6 +3664,8 @@ export class Agent {
     await this.forceCompactor.stop();
     this.detachRunningAgents?.();
     this.detachRunningAgents = undefined;
+    this.detachTaskCompactions?.();
+    this.detachTaskCompactions = undefined;
     this.credentialBroker?.shutdown();
     this.permissionBroker.shutdown();
     if (this.mcpTokenRefreshTimer) {
@@ -3791,14 +3676,13 @@ export class Agent {
       clearInterval(this.memoryHistoryTimer);
       this.memoryHistoryTimer = undefined;
     }
+    this.archiveImageStrip?.stop();
+    this.archiveImageStrip = undefined;
     if (this.migrationStatusTimer) {
       clearTimeout(this.migrationStatusTimer);
       this.migrationStatusTimer = undefined;
     }
-    if (this.pendingNotesNoticeTimer) {
-      clearTimeout(this.pendingNotesNoticeTimer);
-      this.pendingNotesNoticeTimer = undefined;
-    }
+    this.pendingNotesNotice.stop();
     this.commands.stop();
 
     for (const ch of this.channels) {
@@ -4024,299 +3908,6 @@ export class Agent {
     }
   }
 
-  /**
-   * Tell each session which of its subagents and background commands the last
-   * restart or crash cut off — that session ONLY (never rerouted: an agent id
-   * is only addressable from the SDK session that started it). Nothing is
-   * resumed; the model decides.
-   *
-   * CUSTODY HAND-OFF, as for the durable inbox's `interrupted` note: the list
-   * goes into the durable pending-notes store, which keeps a note until a turn
-   * that TOOK it ran to its normal result (a turn that failed, was refused, or
-   * was cut short puts it back). Only once it is persisted there is the ledger
-   * entry dropped; a note that could not be persisted leaves the entry, so the
-   * next start tells the session again. A background turn is then queued so
-   * the note reaches the model now rather than at the next message.
-   *
-   * With `interruptedAgents.autoResume` the note and the turn ask for each
-   * resumable subagent to be resumed right away. They only remind: the resume
-   * cap is enforced by the SendMessage hook (RunningAgentsLedger.gateResume),
-   * so a repeated reminder is harmless. An agent found interrupted again past
-   * its limit is reported to the owner directly, until that send succeeds.
-   */
-  private notifyInterruptedAgents(): void {
-    const ledger = this.runningAgents;
-    if (!ledger) return;
-    const known = new Set(this.sessions.listActiveEntries().map((e) => e.channelKey));
-    // A note an earlier start handed off but no turn finished with is still
-    // owed: give it its turn again now, not only at the next message.
-    const owed = new Set([...known].filter((key) =>
-      this.pendingNotesQueue.peekNotes(key).some((n) => n.includes('<tomo-event type="interrupted-agents"'))));
-    for (const [key, records] of ledger.pendingBySession()) {
-      if (!known.has(key)) {
-        log.warn({ sessionKey: key, count: records.length }, "Interrupted subagents belong to an unknown session; dropping the notice");
-        ledger.acknowledge(key);
-        continue;
-      }
-      const autoResume = config.interruptedAgentsAutoResume
-        ? { failed: new Set(records.filter((r) => isResumable(r) && ledger.resumeCount(key, r.taskId) >= MAX_AUTO_RESUMES).map((r) => r.taskId)) }
-        : undefined;
-      if (!this.queuePendingNote(key, formatTomoEvent("interrupted-agents", formatInterruptedAgentsNotice(records, undefined, autoResume)))) {
-        log.error({ sessionKey: key }, "Could not persist the interrupted-subagents note; kept for the next start");
-        continue;
-      }
-      ledger.acknowledge(key);
-      owed.add(key);
-      log.info({ sessionKey: key, ids: records.map((r: RunningTaskRecord) => r.taskId) }, "Reporting subagents interrupted by the last restart");
-    }
-    this.sendOwedResumeFailures(ledger);
-    const prompt = formatTomoEvent(
-      "interrupted-agents",
-      config.interruptedAgentsAutoResume
-        ? "Startup check after a restart: if a note above lists interrupted subagents, for each resumable one use SendMessage to resume it right away, "
-          + "unless the owner has explicitly said not to, or it has already been resumed or has finished since (check the conversation): "
-          + "tell it it was interrupted by a restart, have it first check how far it got and which side effects "
-          + "(commits, pushes, messages sent, files changed) already happened, then continue without redoing them. "
-          + "Skip any the note marks otherwise; Explore/Plan subagents and background commands cannot be resumed. "
-          + `If no note lists any, there is nothing to do. ${CONTINUITY_DELIVERY_NOTE}`
-        : "Startup check after a restart: if a note above lists interrupted subagents or commands, decide whether each is "
-          + `still worth continuing; otherwise there is nothing to do. ${CONTINUITY_DELIVERY_NOTE}`,
-      { name: "check" },
-    );
-    for (const key of owed) {
-      // A sub-session's note waits for its own next turn (the resume after
-      // this restart): it is not woken outside its scheduler.
-      if (isTaskSessionKey(key)) continue;
-      this.enqueueForSession(key, () => this.processContinuity(prompt, key, undefined, ownerT("notices")("suppressed.turn.interruptedAgents"), "restart"))
-        .catch((err) => log.error({ err, sessionKey: key }, "Interrupted-subagents notice failed in queue"));
-    }
-  }
-
-  /**
-   * A forced compaction closed `key`'s session and with it these background
-   * tasks (agent/force-compactor.ts): told and resumed exactly like work a
-   * restart cut off (notifyInterruptedAgents) — the ledger already holds them
-   * as interrupted, the note goes to the durable pending-notes store before
-   * the ledger entry is dropped (a note that cannot be stored leaves it for
-   * the next start), and a background turn brings it to the model now. A
-   * sub-session's note waits for its own next turn.
-   */
-  private reportForceInterrupted(key: string, current: RunningTaskRecord[]): void {
-    const ledger = this.runningAgents;
-    if (!ledger) return;
-    // Everything still owed for the key (an earlier note that could not be
-    // stored included): the acknowledgement below drops all of it.
-    const records = ledger.pendingBySession().get(key) ?? current;
-    const autoResume = config.interruptedAgentsAutoResume
-      ? { failed: new Set(records.filter((r) => isResumable(r) && ledger.resumeCount(key, r.taskId) >= MAX_AUTO_RESUMES).map((r) => r.taskId)) }
-      : undefined;
-    if (!this.queuePendingNote(key, formatTomoEvent("interrupted-agents", formatInterruptedAgentsNotice(records, undefined, autoResume, "force-compact")))) {
-      log.error({ sessionKey: key }, "Could not persist the note about work a forced compaction interrupted; kept for the next start");
-      return;
-    }
-    ledger.acknowledge(key);
-    log.info({ sessionKey: key, ids: records.map((r) => r.taskId) }, "Reporting background work a forced compaction interrupted");
-    if (isTaskSessionKey(key)) return;
-    const prompt = formatTomoEvent(
-      "interrupted-agents",
-      config.interruptedAgentsAutoResume
-        ? "Check after a forced compaction: the note above lists the background work it cut off. For each resumable subagent use SendMessage to resume it right away, "
-          + "unless the owner has explicitly said not to, or it has already been resumed or has finished since: "
-          + "tell it it was interrupted when the session was compacted, have it first check how far it got and which side effects "
-          + "(commits, pushes, messages sent, files changed) already happened, then continue without redoing them. "
-          + "Skip any the note marks otherwise; Explore/Plan subagents and background commands cannot be resumed (rerun them if still needed). "
-          + CONTINUITY_DELIVERY_NOTE
-        : "Check after a forced compaction: the note above lists the background work it cut off; decide whether each is still worth continuing. "
-          + CONTINUITY_DELIVERY_NOTE,
-      { name: "check" },
-    );
-    this.enqueueForSession(key, () => this.processContinuity(prompt, key, undefined, ownerT("notices")("suppressed.turn.interruptedAgents"), "background"))
-      .catch((err) => log.error({ err, sessionKey: key }, "Forced-compaction resume turn failed in queue"));
-  }
-
-  /** Tell the owner (no model turn) which subagents failed past their resume limit; unsent ones are tried again next start. */
-  private sendOwedResumeFailures(ledger: RunningAgentsLedger): void {
-    const bySession = new Map<string, string[]>();
-    for (const { sessionKey, taskId } of ledger.owedFailureNotices()) bySession.set(sessionKey, [...(bySession.get(sessionKey) ?? []), taskId]);
-    for (const [sessionKey, ids] of bySession) {
-      log.warn({ sessionKey, ids }, "Interrupted subagents are past their resume limit; reporting them as failed");
-      void this.notifyOwner(ownerT("notices")("interruptedAgents.autoResumeFailed", {
-        count: ids.length, session: sessionKey, max: MAX_AUTO_RESUMES, agents: ids.join("\n"),
-      }))
-        .then((sent) => { if (sent) ledger.failureNoticeSent(sessionKey, ids); })
-        .catch((err) => log.warn({ err, sessionKey }, "Could not tell the owner about failed interrupted subagents"));
-    }
-  }
-
-  /**
-   * Settle what the durable inbox still holds from the previous run. Called
-   * once, from start(), after the channels are up (a replayed turn has to be
-   * able to reply).
-   *
-   * - `received` → dispatched again through the normal ingress path, so they
-   *   coalesce, steer and settle exactly as they would have. The session is
-   *   told the messages are being answered late.
-   * - `started` → NOT re-run: the turn that was consuming them may already
-   *   have called tools or sent part of a reply. The session gets a note to
-   *   check before assuming they were answered.
-   * - too old (`inboxReplayMaxAgeMinutes`), or their channel is gone → the
-   *   transcript records them with a not-processed marker, as a graceful
-   *   shutdown would have.
-   */
-  private replayInbox(records: InboxRecord[]): void {
-    if (!this.inbox || records.length === 0) return;
-
-    const maxAgeMs = config.inboxReplayMaxAgeMinutes * 60_000;
-    const now = Date.now();
-    // Per session, and apart: a turn cut short by the `tomo restart` it ran
-    // itself gets its own wording (see selfRestartLead).
-    const interrupted = new Map<string, { session: string; selfRestart: boolean; recs: InboxRecord[] }>();
-    const stale = new Map<string, Array<{ channel: Pick<Channel, "name">; message: IncomingMessage; inboxId: string }>>();
-    const replay: Array<{ rec: InboxRecord; channel: Channel }> = [];
-    for (const rec of records) {
-      const key = rec.resolution.sessionKey;
-      if (rec.status === "started") {
-        const selfRestart = rec.selfRestart !== undefined;
-        const groupKey = `${selfRestart ? "self" : "cut"}:${key}`;
-        const group = interrupted.get(groupKey) ?? { session: key, selfRestart, recs: [] };
-        group.recs.push(rec);
-        interrupted.set(groupKey, group);
-        continue;
-      }
-      const channel = this.getChannel(rec.channel);
-      // A message to a sub-session is not answered late in a chat: it waits
-      // in the task's own queue like any other input, so the replay window
-      // does not apply (ownerMessageIds dedups one handed over before).
-      const forTask = channel !== undefined && this.replayTaskKey(rec.channel, restoreMessage({ ...rec.message, images: undefined, documents: undefined }), rec.resolution) !== undefined;
-      if (!forTask && (!channel || maxAgeMs <= 0 || now - rec.receivedAt > maxAgeMs)) {
-        let message = restoreMessage({ ...rec.message, images: undefined, documents: undefined });
-        let recordAt = key;
-        // A message the owner sent a sub-session whose channel is gone now is
-        // recorded in the owner's own conversation, where they can see it was
-        // not processed: a task key's transcript is one nobody reads.
-        const owner = isTaskSessionKey(key) ? this.router.ownerSessionKey() : undefined;
-        // An owner reply sent while a task was sending, still unmatched: the
-        // owner's session is told it may have been meant for that task.
-        const ref = message.replyToId ?? message.reactedToId;
-        const scope = this.router.ownerSessionKey();
-        if (!owner && scope && key === scope && ref && message.taskSendsInFlight?.length) {
-          // Matched once its sends settled and handed to that task before the
-          // crash (only the inbox's done-write was lost): the task has it, and
-          // asking the owner to send it again would run it twice.
-          const messageId = taskMessageId(rec.channel, message);
-          if (message.taskSendsInFlight.some((id) => this.taskHasOwnerMessage(id, messageId) === true)) {
-            this.inbox.markDone([rec.id]);
-            continue;
-          }
-          if (!this.warnUnmatchedReply(scope, ref, message.taskSendsInFlight, message.text)) {
-            log.error({ inboxId: rec.id }, "Could not persist the note for a stale unmatched reply; the inbox record is kept for the next start");
-            continue;
-          }
-        }
-        if (owner) {
-          const id = taskIdFromSessionKey(key) ?? key;
-          // Handed over before the crash (only the inbox's done-write was
-          // lost): the task has it, nothing to tell.
-          const delivered = this.taskHasOwnerMessage(id, taskMessageId(rec.channel, message));
-          if (delivered === true) {
-            this.inbox.markDone([rec.id]);
-            continue;
-          }
-          recordAt = owner;
-          const typed = message.text;
-          message = { ...message, text: `[The owner sent this to sub-session ${id}; it was too old to deliver after the restart.]\n${message.text}` };
-          // And the owner's session is told, so the owner hears it may never
-          // have arrived. Only once that note is on disk is the record closed;
-          // otherwise the next start tries again.
-          const told = this.queuePendingNote(owner, markOwnerAudience(formatTomoEvent("inbox",
-            `Before Tomo restarted the owner sent this to sub-session ${id}, and it was too old to deliver after the restart, so the task ${delivered === false ? "never got it" : "may never have got it (its task list could not be read to check)"}. Tell the owner, and ask whether to send it again (/s ${id} <message>):\n\n${typed}`,
-            { name: "stale-task-message" })));
-          if (!told) {
-            log.error({ task: id, inboxId: rec.id }, "Could not persist the note for a stale message to a sub-session; the inbox record is kept for the next start");
-            continue;
-          }
-        }
-        stale.set(recordAt, [...(stale.get(recordAt) ?? []), { channel: channel ?? { name: rec.channel }, message, inboxId: rec.id }]);
-        continue;
-      }
-      replay.push({ rec, channel });
-    }
-
-    for (const { session: key, selfRestart, recs } of interrupted.values()) {
-      const oldest = new Date(recs[0].receivedAt).toISOString();
-      // The messages themselves travel with the note: the turn may have died
-      // before the prompt ever reached the transcript, and a note that only
-      // says "something was interrupted" leaves nothing to answer.
-      //
-      // CUSTODY HAND-OFF. From here the note is the message's only copy, so
-      // the inbox record is closed only once EVERY part of it is in the
-      // durable pending-notes store (which keeps a note until the turn that
-      // carries it ends — see PendingNotesQueue). A note that could not be
-      // persisted leaves the record started: the next start tells the session
-      // again (a repeated note, never a lost message).
-      const chunks = interruptedNoteChunks(recs);
-      let persisted = true;
-      chunks.forEach((chunk, i) => {
-        const part = chunks.length > 1
-          ? ` (part ${i + 1} of ${chunks.length}; the quoted text continues across parts exactly where each one ends)`
-          : "";
-        const lead = selfRestart
-          ? selfRestartLead(recs, oldest, part)
-          : `Tomo restarted while a turn was handling ${recs.length === 1 ? "a message" : `${recs.length} messages`} received from ${oldest}${part}. `
-            + "Your reply may be missing or incomplete; check the conversation before assuming it was answered, "
-            + "and answer now if it was not.\n";
-        const ok = this.queuePendingNote(key, formatTomoEvent("inbox", lead + chunk, { name: "interrupted" }));
-        persisted &&= ok;
-      });
-      if (persisted) {
-        this.inbox.markDone(recs.map((r) => r.id));
-      } else {
-        log.error({ sessionKey: key, count: recs.length }, "Durable inbox: could not persist the interrupted-turn note; the inbox record is kept so the next start tells the session again");
-      }
-      log.warn({ sessionKey: key, count: recs.length, selfRestart }, "Durable inbox: turn was interrupted by a restart; session notified, not re-run");
-    }
-
-    if (stale.size > 0) this.recordInboundItems(stale, INBOX_STALE_NOT_PROCESSED);
-
-    const perSession = new Map<string, number>();
-    for (const item of replay) item.rec = { ...item.rec, resolution: this.replayResolution(item.rec.channel, restoreMessage(item.rec.message), item.rec.resolution) };
-    for (const { rec } of replay) perSession.set(rec.resolution.sessionKey, (perSession.get(rec.resolution.sessionKey) ?? 0) + 1);
-    for (const [key, count] of perSession) {
-      this.queuePendingNote(key, formatTomoEvent(
-        "inbox",
-        `${count === 1 ? "The next message" : `The next ${count} messages`} arrived before Tomo restarted and ${count === 1 ? "is" : "are"} being answered late.`,
-        { name: "replay" },
-      ));
-      log.info({ sessionKey: key, count }, "Durable inbox: replaying messages received before the restart");
-    }
-    for (const { rec, channel } of replay) {
-      this.dispatchInbound(channel, restoreMessage(rec.message), rec.resolution, rec.id);
-    }
-  }
-}
-
-/** The dedup id an owner message to a sub-session is recorded under (`ownerMessageIds`). */
-function taskMessageId(channelName: string, message: Pick<IncomingMessage, "id" | "inboxKey">): string {
-  return `${channelName}:${message.id}${message.inboxKey ? `:${message.inboxKey}` : ""}`;
-}
-
-/**
- * Size of one `interrupted` note part. Larger quoted text is split across
- * parts — never truncated: the note is the message's only remaining copy.
- */
-const INTERRUPTED_NOTE_CHUNK = 16_000;
-
-/**
- * Lead of the `interrupted` note for a turn that ran `tomo restart` itself.
- * The restart was its own doing, so this is not reported as an accident; but
- * whatever the turn meant to do after the restart call never ran.
- */
-function selfRestartLead(recs: InboxRecord[], oldest: string, part: string): string {
-  const reason = recs.find((r) => r.selfRestart?.reason)?.selfRestart?.reason;
-  return `This turn restarted Tomo itself${reason ? ` (reason: ${reason})` : ""}, while handling `
-    + `${recs.length === 1 ? "a message" : `${recs.length} messages`} received from ${oldest}${part}. `
-    + "Check the conversation: if the sender has not yet received the answer, or anything after the restart call "
-    + "was unfinished, deliver or continue it now; reply NO_REPLY only when nothing is owed.\n";
 }
 
 /** A channel's fault notice, worded for the owner. */
@@ -4324,29 +3915,9 @@ function channelFaultText(notice: ChannelFaultNotice): OwnerText {
   switch (notice.kind) {
     case "imsgLaneBlocked":
       return ownerT("notices")("imsgLaneBlocked", { restarts: notice.restarts, minutes: Math.round(notice.windowMs / 60_000) });
+    case "imsgMessageSkipped":
+      return ownerT("notices")("imsgMessageSkipped", { sender: notice.sender, at: formatDateTime(notice.at) });
   }
-}
-
-/** One interrupted message as quoted in the note, in full: sender, text, saved attachments. */
-function formatInterruptedMessage(rec: InboxRecord, i: number, total: number): string {
-  const text = rec.message.text ?? "";
-  const sender = rec.message.senderName ? `${rec.message.senderName}: ` : "";
-  const attachments = [...(rec.message.images ?? []), ...(rec.message.documents ?? [])]
-    .map((a) => `\n  [attachment ${a.mediaType}: ${a.savedPath ?? "not saved"}]`).join("");
-  return `Message ${i + 1}${total > 1 ? ` of ${total}` : ""} (${new Date(rec.receivedAt).toISOString()}) — ${sender}${text}${attachments}`;
-}
-
-/**
- * Every interrupted message, quoted in full, cut into note-sized parts in
- * order. A message longer than one part continues in the next. Nothing is
- * left out or shortened: a character not quoted here is a character lost.
- */
-export function interruptedNoteChunks(recs: readonly InboxRecord[], chunkSize = INTERRUPTED_NOTE_CHUNK): string[] {
-  // By code point, so a cut never splits a surrogate pair.
-  const all = Array.from(recs.map((rec, i) => formatInterruptedMessage(rec, i, recs.length)).join("\n"));
-  const chunks: string[] = [];
-  for (let at = 0; at < all.length; at += chunkSize) chunks.push(all.slice(at, at + chunkSize).join(""));
-  return chunks.length > 0 ? chunks : [""];
 }
 
 /** Owner DMs about inbox faults: at most one per this window. */

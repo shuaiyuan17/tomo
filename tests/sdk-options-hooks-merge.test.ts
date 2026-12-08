@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { UNDELIVERED_REPLY_NOTICE, UNDELIVERED_REPLY_TURN_END_NOTICE, buildHooksOption, makeTurnBudget, mergeHooks } from "../src/agent/sdk-options.js";
+import { UNDELIVERED_REPLY_NOTICE, UNDELIVERED_REPLY_TURN_END_NOTICE, buildHooksOption, mergeHooks } from "../src/agent/sdk-options.js";
 
 describe("mergeHooks", () => {
   it("concatenates entries when two producers register the same event", () => {
     const a = { PreToolUse: [{ hooks: ["guard-a"] }] };
-    const b = { PreToolUse: [{ hooks: ["guard-b"] }], PostToolBatch: [{ hooks: ["budget"] }] };
+    const b = { PreToolUse: [{ hooks: ["guard-b"] }], PostToolBatch: [{ hooks: ["nudge"] }] };
     const merged = mergeHooks(mergeHooks({}, a), b);
     // Before the fix, Object.assign would have left only guard-b here.
     expect(merged.PreToolUse).toEqual([{ hooks: ["guard-a"] }, { hooks: ["guard-b"] }]);
-    expect(merged.PostToolBatch).toEqual([{ hooks: ["budget"] }]);
+    expect(merged.PostToolBatch).toEqual([{ hooks: ["nudge"] }]);
   });
 
   it("keeps producers that use different events independent", () => {
@@ -25,8 +25,6 @@ describe("mergeHooks", () => {
 describe("buildHooksOption — the two PreToolUse guards coexist", () => {
   it("registers the agent-profile guard ALONGSIDE the private-memory bar", () => {
     const { hooks } = buildHooksOption({
-      turnBudget: makeTurnBudget(),
-      maxTurns: 50,
       sessionKey: "dm:shuai",
       privateMemoryBar: () => null,
       agentProfile: () => undefined,
@@ -37,18 +35,15 @@ describe("buildHooksOption — the two PreToolUse guards coexist", () => {
     // here and the private-memory bar would have vanished in silence.
     expect(hooks.PreToolUse).toHaveLength(2);
     expect(hooks.PreToolUse.every((entry) => entry.hooks.length === 1)).toBe(true);
-    expect(hooks.PostToolBatch).toHaveLength(1);
   });
 
   // FAIL CLOSED. A matcher without `onFailure` defaults to "continue": a guard
   // callback that throws lets the tool call through, and under
   // bypassPermissions nothing else stops it. Every security guard must say
-  // "block"; the bookkeeping hooks (turn budget, undelivered nudge) must not,
+  // "block"; the bookkeeping hooks (the undelivered nudge) must not,
   // since a crash there should never cost the user a tool call.
   it("every PreToolUse guard fails closed; the bookkeeping hooks do not", () => {
     const { hooks } = buildHooksOption({
-      turnBudget: makeTurnBudget(),
-      maxTurns: 50,
       sessionKey: "telegram:-100123",
       privateMemoryBar: () => "group-session",
       agentProfile: () => undefined,
@@ -64,10 +59,10 @@ describe("buildHooksOption — the two PreToolUse guards coexist", () => {
   });
 
   it("installs neither guard when neither is asked for", () => {
-    const { hooks } = buildHooksOption({ turnBudget: makeTurnBudget(), maxTurns: 50 }) as {
-      hooks: Record<string, unknown[]>;
+    const { hooks } = buildHooksOption({}) as {
+      hooks?: Record<string, unknown[]>;
     };
-    expect(hooks.PreToolUse).toBeUndefined();
+    expect(hooks?.PreToolUse).toBeUndefined();
   });
 
   // LAST-WINS ON `updatedInput`, which is why the ORDER is now load-bearing.
@@ -89,7 +84,6 @@ describe("buildHooksOption — the two PreToolUse guards coexist", () => {
 
     const preToolUse = (): Hook[] => {
       const { hooks } = buildHooksOption({
-        maxTurns: 50,
         sessionKey: "dm:shuai",
         privateMemoryBar: () => "group-session",
         agentProfile: () => undefined,
@@ -134,7 +128,6 @@ describe("buildHooksOption — the two PreToolUse guards coexist", () => {
   it("adds the todo-store guard, fail-closed and deny-only, before the private-memory guard", async () => {
     type Hook = (input: { tool_name: string; tool_input: unknown }) => Promise<{ hookSpecificOutput?: { permissionDecision?: string; updatedInput?: unknown } }>;
     const { hooks } = buildHooksOption({
-      maxTurns: 50,
       sessionKey: "dm:shuai",
       privateMemoryBar: () => null,
       agentProfile: () => undefined,
@@ -151,7 +144,7 @@ describe("buildHooksOption — the two PreToolUse guards coexist", () => {
   });
 
   it("installs the agent-profile guard on its own", () => {
-    const { hooks } = buildHooksOption({ maxTurns: 50, agentProfile: () => undefined }) as {
+    const { hooks } = buildHooksOption({ agentProfile: () => undefined }) as {
       hooks: Record<string, unknown[]>;
     };
     expect(hooks.PreToolUse).toHaveLength(1);
@@ -165,45 +158,38 @@ describe("undelivered-reply nudge", () => {
     (hooks.PostToolBatch as Array<{ hooks: Hook[] }>).flatMap((entry) => entry.hooks);
 
   it("is not installed when the session offers no flag", () => {
-    const { hooks } = buildHooksOption({ maxTurns: 50, turnBudget: makeTurnBudget() }) as { hooks: Record<string, unknown[]> };
-    expect(postToolBatchHooks(hooks)).toHaveLength(1);
+    const { hooks } = buildHooksOption({ sessionKey: "dm:alex" }) as { hooks?: Record<string, unknown[]> };
+    expect(hooks?.PostToolBatch).toBeUndefined();
   });
 
-  it("sits beside the turn-budget hook and fires only while the flag reads true", async () => {
+  it("fires only while the flag reads true", async () => {
     let pending = true;
     const read = () => { const p = pending; pending = false; return p; };
     const { hooks } = buildHooksOption({
-      maxTurns: 50,
-      turnBudget: makeTurnBudget(),
       undeliveredReply: read,
     }) as { hooks: Record<string, unknown[]> };
     const batch = postToolBatchHooks(hooks);
-    // Both producers present — this is the case mergeHooks exists for.
-    expect(batch).toHaveLength(2);
+    expect(batch).toHaveLength(1);
 
-    const first = await batch[1]!();
+    const first = await batch[0]!();
     expect(first.hookSpecificOutput?.additionalContext).toBe(UNDELIVERED_REPLY_NOTICE);
     // Read-and-clear on the session side: the second batch says nothing.
-    const second = await batch[1]!();
+    const second = await batch[0]!();
     expect(second).toEqual({});
   });
 
   it("is installed on a chat session's key", () => {
-    const { hooks } = buildHooksOption({ maxTurns: 50, turnBudget: makeTurnBudget(), sessionKey: "dm:alex", undeliveredReply: () => true }) as { hooks: Record<string, unknown[]> };
-    expect(postToolBatchHooks(hooks)).toHaveLength(2);
+    const { hooks } = buildHooksOption({ sessionKey: "dm:alex", undeliveredReply: () => true }) as { hooks: Record<string, unknown[]> };
+    expect(postToolBatchHooks(hooks)).toHaveLength(1);
   });
 
   it("is never installed on a task session: its text is not delivered to anyone by design", async () => {
     let reads = 0;
     const { hooks } = buildHooksOption({
-      maxTurns: 50,
-      turnBudget: makeTurnBudget(),
       sessionKey: "task:s1",
       undeliveredReply: () => { reads++; return true; },
-    }) as { hooks: Record<string, unknown[]> };
-    const batch = postToolBatchHooks(hooks);
-    expect(batch).toHaveLength(1);
-    for (const hook of batch) expect((await hook()).hookSpecificOutput?.additionalContext ?? "").not.toContain(UNDELIVERED_REPLY_NOTICE);
+    }) as { hooks?: Record<string, unknown[]> };
+    expect(hooks?.PostToolBatch).toBeUndefined();
     expect(reads).toBe(0);
   });
 
@@ -228,7 +214,6 @@ describe("buildHooksOption — groupSandbox threaded to the guard", () => {
   it("passes an unsandboxed group entry through to privateMemoryGuardHooks", async () => {
     const KEY = "imessage:any;+;test";
     const { hooks } = buildHooksOption({
-      maxTurns: 50,
       sessionKey: KEY,
       privateMemoryBar: () => "group-session" as const,
       groupSandbox: () => ({ groups: { [KEY]: { extraRead: [], extraWrite: [], unsandboxed: true } } }),
@@ -246,7 +231,6 @@ describe("buildHooksOption — background launch guard (pending compact)", () =>
   it("is installed when asked for, fails closed, and denies a background launch while the getter says so", async () => {
     let denial: string | null = "a rollup is pending";
     const { hooks } = buildHooksOption({
-      maxTurns: 0,
       sessionKey: "dm:owner",
       backgroundLaunchDenial: () => denial,
     }) as { hooks: Record<string, Array<{ onFailure?: string; hooks: Array<(i: unknown) => Promise<unknown>> }>> };
@@ -260,6 +244,6 @@ describe("buildHooksOption — background launch guard (pending compact)", () =>
   });
 
   it("is absent without the getter", () => {
-    expect(buildHooksOption({ maxTurns: 0, sessionKey: "dm:owner" })).toEqual({});
+    expect(buildHooksOption({ sessionKey: "dm:owner" })).toEqual({});
   });
 });

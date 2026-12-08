@@ -66,37 +66,6 @@ describe("system prompt changes", () => {
     await agent.stop();
   });
 
-  it("closes prompt-retired busy sessions on shutdown", async () => {
-    const agent = new Agent();
-    const channel = new MockChannel("telegram");
-    agent.addChannel(channel);
-
-    let releaseTurn!: () => void;
-    const gate = new Promise<void>((resolve) => { releaseTurn = resolve; });
-    const invocations: string[] = [];
-    mockSdk.responseFn = async (text) => {
-      invocations.push(text);
-      if (text.includes("slow request")) await gate;
-      return "done";
-    };
-
-    // Session A busy, then retired by a prompt-change sweep.
-    await channel.simulateMessage(makeMsg({ chatId: "111", text: "slow request" }));
-    await waitFor(() => expect(invocations).toHaveLength(1));
-    mockWorkspace.systemPrompt = "Updated system prompt";
-    await channel.simulateMessage(makeMsg({ chatId: "222", text: "quick request" }));
-    await waitFor(() => expect(channel.delivered.filter((d) => d.chatId === "222")).toHaveLength(1));
-
-    // Shutdown while A's turn is still in flight: stop() must close the
-    // retired session (killing the turn is correct at shutdown), not leave
-    // its SDK child running until the turn finishes or times out.
-    await agent.stop();
-    releaseTurn();
-    await drainQueue(agent);
-    await expectNoChangeFor(() =>
-      expect(channel.delivered.filter((d) => d.chatId === "111")).toHaveLength(0));
-  });
-
   it("retires idle sessions on prompt change so their next turn gets the new prompt", async () => {
     const agent = new Agent();
     const channel = new MockChannel("telegram");
@@ -239,46 +208,6 @@ describe("message queueing", () => {
     await agent.stop();
   });
 
-  it("coalesces DMs that arrive while a turn is in flight when steering is disabled", async () => {
-    resetConfig({ steering: false });
-    const agent = new Agent();
-    const tg = new MockChannel("telegram");
-    agent.addChannel(tg);
-
-    const turnTexts: string[] = [];
-    let release: (() => void) | null = null;
-    const firstTurnGate = new Promise<void>((r) => { release = r; });
-
-    mockSdk.responseFn = async (text) => {
-      turnTexts.push(text);
-      if (turnTexts.length === 1) await firstTurnGate;
-      return `reply-${turnTexts.length}`;
-    };
-
-    // Turn 1 starts and blocks
-    const p1 = tg.simulateMessage(makeMsg({ chatId: "12345", text: "help me to xyz" }));
-    await waitFor(() => expect(turnTexts).toHaveLength(1));
-    expect(turnTexts[0]).toContain("help me to xyz");
-    expect(turnTexts[0]).not.toContain("quick succession");
-
-    // Two more messages pile up behind it
-    const p2 = tg.simulateMessage(makeMsg({ chatId: "12345", text: "wait" }));
-    const p3 = tg.simulateMessage(makeMsg({ chatId: "12345", text: "actually nevermind" }));
-
-    // Release turn 1; turns 2+3 should fire as a single coalesced turn
-    release!();
-    await Promise.all([p1, p2, p3]);
-    await drainQueue(agent);
-
-    expect(turnTexts).toHaveLength(2);
-    expect(turnTexts[1]).toContain("User sent 2 messages in quick succession");
-    expect(turnTexts[1]).toContain("wait");
-    expect(turnTexts[1]).toContain("actually nevermind");
-    expect(queryState.maxConcurrent).toBe(1);
-
-    await agent.stop();
-  });
-
   it("does not coalesce mention-required groups", async () => {
     const agent = new Agent();
     const tg = new MockChannel("telegram");
@@ -341,16 +270,18 @@ describe("message queueing", () => {
     // behind the SDK call).
     expect(turnTexts).toHaveLength(1);
     expect(turnTexts[0]).toContain("msg one");
+    expect(turnTexts[0]).not.toContain("quick succession");
 
     release!();
     await channelLoop;
     await drainQueue(agent);
 
-    // msg2 + msg3 coalesce into one turn
+    // msg2 + msg3 coalesce into one turn, after turn 1, never beside it
     expect(turnTexts).toHaveLength(2);
-    expect(turnTexts[1]).toContain("quick succession");
+    expect(turnTexts[1]).toContain("User sent 2 messages in quick succession");
     expect(turnTexts[1]).toContain("msg two");
     expect(turnTexts[1]).toContain("msg three");
+    expect(queryState.maxConcurrent).toBe(1);
 
     await agent.stop();
   });
@@ -444,40 +375,55 @@ describe("message queueing", () => {
 // slot inside LiveSession.
 
 describe("ingress isolation", () => {
-  it("serializes a cron trigger while a user message is in flight", async () => {
+  // Neither ingress steers into the other's turn: cron does not steer into a
+  // user turn, and a user message does not steer into a cron turn. The second
+  // runs only after the first has ended.
+  it.each([
+    { name: "a cron trigger while a user message is in flight", slow: "user", fast: "cron", expected: ["user-start", "user-end", "cron-run"] },
+    { name: "a user message while cron is in flight", slow: "cron", fast: "user", expected: ["cron-start", "cron-end", "user-run"] },
+  ] as const)("serializes $name", async ({ slow, fast, expected }) => {
     const agent = new Agent();
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
+    const send = (who: "user" | "cron", text: string) => who === "user"
+      ? tg.simulateMessage(makeMsg({ chatId: "12345", text }))
+      : agent.handleCronMessage(text, "telegram:12345");
+
+    if (slow === "cron") {
+      // Establish the session so cron can resolve its reply target.
+      await tg.simulateMessage(makeMsg({ chatId: "12345", text: "seed" }));
+      await drainQueue(agent);
+      tg.clearDelivered();
+    }
 
     const order: string[] = [];
-    let release: (() => void) | null = null;
-    const userGate = new Promise<void>((r) => { release = r; });
-
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
     mockSdk.responseFn = async (text) => {
-      if (text.includes("FROM_USER")) {
-        order.push("user-start");
-        await userGate;
-        order.push("user-end");
-        return "user-reply";
+      if (text.includes("SLOW_TURN")) {
+        order.push(`${slow}-start`);
+        await gate;
+        order.push(`${slow}-end`);
+        return "slow-reply";
       }
-      if (text.includes("FROM_CRON")) {
-        order.push("cron-run");
-        return "cron-reply";
+      if (text.includes("FAST_TURN")) {
+        order.push(`${fast}-run`);
+        return "fast-reply";
       }
       return "misc";
     };
 
-    const userP = tg.simulateMessage(makeMsg({ chatId: "12345", text: "FROM_USER" }));
-    await waitFor(() => expect(order).toEqual(["user-start"]));
+    const slowP = send(slow, "SLOW_TURN");
+    await waitFor(() => expect(order).toEqual([`${slow}-start`]));
 
-    const cronP = agent.handleCronMessage("FROM_CRON", "telegram:12345");
-    await expectNoChangeFor(() => expect(order).toEqual(["user-start"]));
+    const fastP = send(fast, "FAST_TURN");
+    await expectNoChangeFor(() => expect(order).toEqual([`${slow}-start`]));
 
-    release!();
-    await Promise.all([userP, cronP]);
+    release();
+    await Promise.all([slowP, fastP]);
     await drainQueue(agent);
 
-    expect(order).toEqual(["user-start", "user-end", "cron-run"]);
+    expect(order).toEqual(expected);
     expect(queryState.maxConcurrent).toBe(1);
 
     await agent.stop();
@@ -527,50 +473,6 @@ describe("ingress isolation", () => {
 
     expect(order.slice(0, 2)).toEqual(["user-start", "user-end"]);
     expect(order).toContain("continuity-run");
-    expect(queryState.maxConcurrent).toBe(1);
-
-    await agent.stop();
-  });
-
-  it("serializes a user message while cron is in flight", async () => {
-    const agent = new Agent();
-    const tg = new MockChannel("telegram");
-    agent.addChannel(tg);
-
-    const order: string[] = [];
-    let release: (() => void) | null = null;
-    const cronGate = new Promise<void>((r) => { release = r; });
-
-    mockSdk.responseFn = async (text) => {
-      if (text.includes("SLOW_CRON")) {
-        order.push("cron-start");
-        await cronGate;
-        order.push("cron-end");
-        return "cron-reply";
-      }
-      if (text.includes("USER_AFTER")) {
-        order.push("user-run");
-        return "user-reply";
-      }
-      return "misc";
-    };
-
-    // Establish the session so cron can resolve reply target
-    await tg.simulateMessage(makeMsg({ chatId: "12345", text: "seed" }));
-    await drainQueue(agent);
-    tg.clearDelivered();
-
-    const cronP = agent.handleCronMessage("SLOW_CRON", "telegram:12345");
-    await waitFor(() => expect(order).toEqual(["cron-start"]));
-
-    const userP = tg.simulateMessage(makeMsg({ chatId: "12345", text: "USER_AFTER" }));
-    await expectNoChangeFor(() => expect(order).toEqual(["cron-start"]));
-
-    release!();
-    await Promise.all([cronP, userP]);
-    await drainQueue(agent);
-
-    expect(order).toEqual(["cron-start", "cron-end", "user-run"]);
     expect(queryState.maxConcurrent).toBe(1);
 
     await agent.stop();

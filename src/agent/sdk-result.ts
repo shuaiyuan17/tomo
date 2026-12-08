@@ -21,8 +21,6 @@ export const STEER_MERGED = "";
 export const EMPTY_REPLY = "[empty reply]";
 export const QUERY_TIMEOUT_ERROR_PREFIX = "Query timed out after";
 
-/** Fabricated reply for a turn the CLI cut short at the max-turns limit. */
-export const MAX_TURNS_RESPONSE = "I ran out of steps trying to complete that. Can you try a simpler request?";
 /** Fabricated reply for a turn the CLI cut short at the per-query budget. */
 export const MAX_BUDGET_RESPONSE = "I hit the spending limit for this turn before finishing.";
 /** Fabricated reply for a turn that died inside the CLI (`error_during_execution` and friends). */
@@ -288,7 +286,12 @@ export function describeResultFailure(result: SdkResultLike, apiError?: TurnApiE
         result.subtype, errors, result.num_turns, typed,
       );
     case "error_max_turns":
-      return new SdkResultError(MAX_TURNS_RESPONSE, result.subtype, errors, undefined, typed);
+      // No session sets maxTurns any more, so the CLI has no cap to hit. If a
+      // result says it hit one anyway, the turn simply ended: whatever it
+      // shipped stands, as for any other end of turn. An API error on the
+      // turn still fails it, as on a success result.
+      if (!apiError) return null;
+      return new SdkResultError(apiError.text.trim() || "API Error: the turn ended on an API error", result.subtype, errors, result.num_turns, typed);
     case "error_max_budget_usd":
       return new SdkResultError(MAX_BUDGET_RESPONSE, result.subtype, errors, undefined, typed);
     default:

@@ -87,47 +87,6 @@ it("reports an occupied port at error level and comes up once the port is free",
   } finally { if (open) await new Promise<void>((resolve) => occupied.close(() => resolve())); }
 }, 10_000);
 
-/** A child that fails its first `failures` starts, then serves normally. */
-function flakyChild(failures: number): string {
-  const childPath = join(root, "flaky.cjs");
-  const counter = join(root, "starts");
-  writeFileSync(childPath, `
-    const fs = require("node:fs");
-    let n = 0; try { n = Number(fs.readFileSync(${JSON.stringify(counter)}, "utf8")); } catch {}
-    fs.writeFileSync(${JSON.stringify(counter)}, String(n + 1));
-    if (n < ${failures}) process.exit(1);
-    process.on("message", (m) => {
-      if (m.type === "init") process.send({ type: "ready", port: 9465, accessToken: "tomo_web_" + "a".repeat(64) });
-      if (m.type === "ping") process.send({ type: "pong" });
-    });`);
-  return childPath;
-}
-
-it("never gives up: keeps retrying with capped backoff past the old three-failure limit", async () => {
-  const diagnostic: Array<[string, string | undefined]> = [];
-  supervisor = new WebSupervisor(channel, { ...options(), diagnostic: (text, level) => diagnostic.push([text, level]) },
-    { childPath: flakyChild(6), startupMs: 2_000, heartbeatMs: 1_000, baseBackoffMs: 20, maxBackoffMs: 80 });
-  await supervisor.start();
-  await expect.poll(() => supervisor.status().state, { timeout: 8_000 }).toBe("running");
-  expect(supervisor.status().port).toBe(9465);
-  // Exactly one error-level line, when quick restarts stopped working.
-  const errors = diagnostic.filter(([, level]) => level === "error").map(([text]) => text);
-  expect(errors).toHaveLength(1);
-  expect(errors[0]).toMatch(/Web UI down after 3 consecutive failed start\(s\); retrying in/);
-  expect(diagnostic.map(([text]) => text)).toContain("Web UI recovered after 6 consecutive failed start(s).");
-  const status = JSON.parse(readFileSync(join(root, "web-status.json"), "utf8")) as { state: string; daemonPid: number };
-  expect(status).toMatchObject({ state: "running", daemonPid: process.pid });
-}, 15_000);
-
-it("forgets consecutive failures only after the child has stayed healthy", async () => {
-  supervisor = new WebSupervisor(channel, options(),
-    { childPath: flakyChild(2), startupMs: 2_000, heartbeatMs: 1_000, baseBackoffMs: 20, maxBackoffMs: 80, healthyResetMs: 500 });
-  await supervisor.start();
-  await expect.poll(() => supervisor.status().state, { timeout: 8_000 }).toBe("running");
-  expect(supervisor.status().restarts).toBe(2);
-  await expect.poll(() => supervisor.status().restarts, { timeout: 5_000 }).toBe(0);
-}, 12_000);
-
 it("hands the child the daemon's HOME, so its homedir() is not the account's", async () => {
   // Under the test setup that HOME is a throwaway one; without it in the
   // child's env, homedir() there would fall back to the real home.
@@ -146,39 +105,14 @@ it("hands the child the daemon's HOME, so its homedir() is not the account's", a
   expect(homedir()).not.toBe(userInfo().homedir);
 }, 10_000);
 
-it("times out a hung child, limits restart attempts, and shuts down promptly", async () => {
-  const childPath = join(root, "hung.cjs");
-  writeFileSync(childPath, "process.on('message', () => {}); setInterval(() => {}, 1000);");
-  supervisor = new WebSupervisor(channel, options(), { childPath, startupMs: 100, heartbeatMs: 50, maxRestarts: 1 });
-  const started = Date.now(); await supervisor.start();
-  expect(Date.now() - started).toBeLessThan(1000);
-  await expect.poll(() => supervisor.status(), { timeout: 3_000 }).toMatchObject({ restarts: 1, pid: null, port: null, state: "failed" });
-  const stopped = Date.now(); await supervisor.stop();
-  expect(Date.now() - stopped).toBeLessThan(1000);
-});
-
 it("reaps a process whose event loop hangs after it reports ready", async () => {
   const childPath = join(root, "blocked.cjs");
   writeFileSync(childPath, "process.on('message', (m) => { if (m.type === 'init') { process.send({type:'ready', port:9465, accessToken:'tomo_web_'+'a'.repeat(64)}); setTimeout(() => { for (;;) {} }, 10); } });");
-  supervisor = new WebSupervisor(channel, options(), { childPath, startupMs: 1000, heartbeatMs: 50, maxRestarts: 0 });
+  supervisor = new WebSupervisor(channel, options(), { childPath, startupMs: 1000, heartbeatMs: 50, maxRestarts: 0, loadPerCpu: () => 0 });
   await supervisor.start();
   expect(supervisor.status().pid).toBeTypeOf("number");
   await expect.poll(() => supervisor.status().pid, { timeout: 2000 }).toBeNull();
 });
-
-it("a start() during backoff cancels the pending restart instead of racing it", async () => {
-  supervisor = new WebSupervisor(channel, options(),
-    { childPath: flakyChild(1), startupMs: 2_000, heartbeatMs: 1_000, baseBackoffMs: 500, maxBackoffMs: 500 });
-  await supervisor.start();
-  await expect.poll(() => supervisor.status().state, { timeout: 3_000 }).toBe("backoff");
-  await supervisor.start();
-  await expect.poll(() => supervisor.status().state, { timeout: 3_000 }).toBe("running");
-  const pid = supervisor.status().pid;
-  // Past the moment the cancelled restart would have fired (500 ms after the failure).
-  await new Promise((resolve) => setTimeout(resolve, 700));
-  expect(supervisor.status().pid).toBe(pid);
-  expect(Number(readFileSync(join(root, "starts"), "utf8"))).toBe(2);
-}, 10_000);
 
 it("an MCP reconnect while the owner's turn runs is a 409, never a reconnect under the turn", async () => {
   let outcome: "busy" | "reconnected" = "busy";

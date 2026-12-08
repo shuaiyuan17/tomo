@@ -86,6 +86,7 @@ export function buildCostReport(reader: LedgerReader, options: CostReportOptions
   const crons = new Map<string, WebCostCron>();
   const models = new Map<string, WebCostModel>();
   const tasks = new Map<string, WebCostTask>();
+  const cloud = new Map<string, WebCost["cloud"]["list"][number]>();
   let unattributedRelayCostUsd = 0;
   const taskAcc = (id: string) => {
     let task = tasks.get(id);
@@ -103,6 +104,14 @@ export function buildCostReport(reader: LedgerReader, options: CostReportOptions
       const inGlance = date >= glanceFrom && date <= today;
       const inRange = date >= from && date <= to;
       if (!inGlance && !inRange) continue;
+      if (row.cloud) {
+        if (!inRange) continue;
+        const id = row.taskId ?? row.sessionKey;
+        let task = cloud.get(id);
+        if (!task) cloud.set(id, task = { id, label: options.describeSession(row.sessionKey).label, costUsd: 0 });
+        task.costUsd += row.costUsd;
+        continue;
+      }
       const day = dayAcc(date);
       day.costUsd += row.costUsd;
       day.turns++;
@@ -221,6 +230,7 @@ export function buildCostReport(reader: LedgerReader, options: CostReportOptions
     crons: [...crons.values()].sort(byCost),
     models: [...models.values()].sort(byCost),
     unsplitCostUsd,
+    cloud: { costUsd: [...cloud.values()].reduce((sum, c) => sum + c.costUsd, 0), list: [...cloud.values()].sort(byCost) },
     topTurns: topRows.map(({ row, date }) => turnOut(row, date, options.describeSession(row.sessionKey))),
     glance,
     limits: options.limits ?? null,

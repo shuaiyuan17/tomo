@@ -102,6 +102,8 @@ export interface SubsessionInput {
   words?: string;
   /** "panel": the owner wrote it in the web task panel (an answer to it stays there). */
   source?: "panel";
+  /** When the owner wrote it (Unix ms; a relay: the newest message in it), which can be well before it reached the task. Unset: not the owner's, or stored before this was kept. */
+  saidAt?: number;
 }
 
 /**
@@ -114,7 +116,7 @@ export interface QuotaPass { until: number }
 export const QUOTA_PASS_FALLBACK_MS = 60 * 60_000;
 
 /** The kinds of pause the harness makes (`SubsessionService.pause`). */
-export const PAUSE_KINDS = ["stopped_by_owner", "turns_failing", "no_progress", "active_hours_cap", "quota"] as const;
+export const PAUSE_KINDS = ["stopped_by_owner", "turns_failing", "no_progress", "active_hours_cap", "quota", "budget"] as const;
 export type PauseKind = typeof PAUSE_KINDS[number];
 
 /**
@@ -124,8 +126,10 @@ export type PauseKind = typeof PAUSE_KINDS[number];
  * which speaks for the owner. Not a stop the owner made themselves.
  */
 export const MAIN_RELEASABLE_PAUSES: ReadonlySet<PauseKind> = new Set<PauseKind>(["quota", "active_hours_cap", "no_progress", "turns_failing"]);
+// Not "budget": a cloud task at its spend cap goes on only on the owner's
+// own word (it spends real money), never on the owning session's note.
 
-export type InputOrigin = { from: "owner"; words: string; source?: "panel" } | { from: "main"; words: string } | { from: "harness" };
+export type InputOrigin = { from: "owner"; words: string; source?: "panel"; saidAt?: number } | { from: "main"; words: string } | { from: "harness" };
 
 /** The harness's own input (a check-back, a "continue", a start, a background report). */
 export const HARNESS: InputOrigin = { from: "harness" };
@@ -133,7 +137,7 @@ export const HARNESS: InputOrigin = { from: "harness" };
 /** Append an input: the only way one is added. Every input says where it came from. */
 export function appendInput(record: SubsessionRecord, text: string, origin: InputOrigin): void {
   record.pendingInput.push({ seq: record.nextInputSeq, text,
-    ...(origin.from === "owner" ? { from: origin.from, checked: true as const, words: origin.words, ...(origin.source ? { source: origin.source } : {}) }
+    ...(origin.from === "owner" ? { from: origin.from, checked: true as const, words: origin.words, ...(origin.source ? { source: origin.source } : {}), ...(origin.saidAt !== undefined ? { saidAt: origin.saidAt } : {}) }
       : origin.from === "main" ? { from: "main" as const, words: origin.words } : { from: "harness" as const }) });
   record.nextInputSeq += 1;
 }
@@ -176,6 +180,23 @@ export interface SubsessionUpdate {
   at: number;
   text: string;
   kind?: "plan" | "release";
+}
+
+/**
+ * One compaction of the task's conversation. `by`: "main", the owning
+ * session's task_compact; "limit", over `subsessions.maxContextTokens`;
+ * "auto", the SDK's own (context near the model's window, in the middle of
+ * a turn), with the sizes its `compact_boundary` gave.
+ * `before` / `after`: context readings in tokens, when known (`after` is
+ * unset when no fresh reading came back from the compact itself).
+ */
+export interface SubsessionCompaction {
+  at: number;
+  by: "main" | "limit" | "auto";
+  ok: boolean;
+  before?: number;
+  after?: number;
+  reason?: string;
 }
 
 /** A step still ahead in a task's plan (task_plan). Done steps leave the plan for the history. */
@@ -252,6 +273,8 @@ export interface SubsessionRecord {
   plan?: SubsessionPlanStep[];
   /** Plan steps marked done, oldest first, at most DONE_STEPS_KEEP. Unset on records written before plans existed. */
   doneSteps?: SubsessionDoneStep[];
+  /** How many plan steps were done since it was started or last reopened (doneSteps is trimmed). Unset: not counted yet. */
+  stepsDone?: number;
   /** Decisions and changes (task_update), oldest first, at most UPDATES_KEEP. */
   updates?: SubsessionUpdate[];
   /** Goal, progress, next step and side effects (task_checkpoint). */
@@ -299,6 +322,20 @@ export interface SubsessionRecord {
   compactPending: boolean;
   /** The next turn carries the task-record reminder and does not count. */
   postCompactReminder: boolean;
+  /**
+   * When its last turn (not a `/compact`) ended: the idle reminder counts
+   * from here (`subsessions.idleCompact`). Unset: no turn ended since this
+   * was kept.
+   */
+  lastTurnAt?: number;
+  /** That turn's context reading, in tokens; unset when it was an estimate or not known. */
+  lastContextTokens?: number;
+  /** The model's context window in tokens, as the SDK last reported it with a reading (display only). */
+  lastContextMax?: number;
+  /** The `lastTurnAt` the owning session was told it is idle for: one reminder per idle stretch. */
+  idleNotifiedFor?: number;
+  /** Its compactions (`/compact` runs and the SDK's own), oldest first (at most COMPACTIONS_KEEP). */
+  compactions?: SubsessionCompaction[];
   /**
    * Prompts owed to the task (a cron check-back, a relay, a message), in the
    * order they arrived. APPEND-ONLY: a turn only reads them and remembers, in
@@ -399,6 +436,95 @@ export interface SubsessionRecord {
   quotaPass?: QuotaPass;
   /** The newest status changes, oldest first. */
   transitions: SubsessionTransition[];
+  /**
+   * Where its turns run. Unset: this process (the Claude Agent SDK, `local`).
+   * `managed`: a Claude Managed Agents session in Anthropic's cloud
+   * (src/agent/managed/). Set at spawn, never changed.
+   */
+  backend?: "managed";
+  /** backend `managed`: the remote session and what has crossed the wire (ManagedBackend owns it). */
+  remote?: ManagedRemoteState;
+}
+
+/**
+ * A cloud-hosted task's remote side, kept on its record so a restart picks
+ * the same session up again and never repeats what already went out.
+ */
+export interface ManagedRemoteState {
+  /** The remote session (`sesn_…`), written before anything is sent to it. Unset: none created yet. */
+  sessionId?: string;
+  agentId?: string;
+  agentVersion?: number;
+  environmentId?: string;
+  /** The model id the session runs. */
+  model?: string;
+  /** The session's spend cap, in US cents (the API's `budget.max_list_cost`). */
+  budgetCents: number;
+  /** The session's list cost as last read, in US cents. */
+  spentCents?: number;
+  /**
+   * How much of spentCents the usage ledger has (managed/spend.ts). A task
+   * from before it was kept is read with its spentCents as of then (store.ts).
+   */
+  ledgerCents?: number;
+  /** The session sits paused at its budget (`stop_reason: budget_reached`). */
+  budgetPaused?: boolean;
+  /** When the notice that the task stopped at its current cap went out (Unix ms): only what they say from then on raises it. Unset: not told yet. */
+  budgetToldAt?: number;
+  /** The owner input seq the last budget raise was made on: that go-ahead raises nothing again. */
+  raisedFor?: number;
+  /** The start event reached the session (sent, and the send was accepted). */
+  startSent?: boolean;
+  /** Inputs with seq up to this reached the session. */
+  deliveredThrough?: number;
+  /**
+   * A message being sent, written before the send: if this process never
+   * learns whether it landed, the session's history says (by the one-off
+   * `marker` the message carries). `at`: when it went out (ms epoch).
+   */
+  pendingSend?: { marker: string; at: number; start?: boolean; throughSeq?: number };
+  /**
+   * Custom tool calls this process has run whose result the API has not yet
+   * acknowledged, by event id: sent again, never run again.
+   */
+  toolResults?: Record<string, { text: string; isError?: boolean }>;
+  /**
+   * The custom tool call being run right now. Still set after a restart: it
+   * may or may not have taken effect, and is answered as such, not run twice.
+   */
+  toolInflight?: string;
+  /** The remote session was deleted (the task ended). */
+  deleted?: boolean;
+  /** The GitHub repository the session mounts (its token stays in the keychain, under `credential`). */
+  repo?: ManagedRepoState;
+}
+
+/** A cloud task's repository (src/agent/managed/repos.ts). Never a token: only where they are kept. */
+export interface ManagedRepoState {
+  /** owner/name, as GitHub spells it. */
+  name: string;
+  /** read: clone only. write: Tomo commits to the task's own branch (push_branch) and opens its pull request (open_pr). */
+  access: "read" | "write";
+  /** The branch the task started from. */
+  checkout: string;
+  /** The commit the sandbox is checked out at, and the task's branch starts from. */
+  baseSha: string;
+  /** The repository's default branch when the task was spawned. */
+  defaultBranch: string;
+  /** The keychain item holding its read-only token (the sandbox's git proxy clones with it). */
+  readCredential: string;
+  /** write: the keychain item holding its read-and-write token (used on this machine only). */
+  writeCredential?: string;
+  /** write: the task's own branch, tomo/<id>-<slug>: the only one Tomo writes. */
+  pushBranch?: string;
+  /** write: the commit Tomo last moved the branch to. */
+  pushedSha?: string;
+  /** write: the commits Tomo made for the branch (newest last, at most 50): the branch found at any of them is the task's, even if the update landed late (a timeout, a restart). */
+  pushingShas?: string[];
+  /** write: how many commits push_branch made. */
+  pushes?: number;
+  /** Pull requests open_pr opened (or found open) for the task. */
+  pullRequests?: Array<{ number: number; url: string; head: string; base: string }>;
 }
 
 export interface SubsessionTable {
@@ -428,6 +554,7 @@ export const REPLY_MAP_KEEP = 200;
 export const OWNER_MESSAGE_IDS_KEEP = 50;
 export const CONVERSATION_KEEP = 40;
 export const DONE_STEPS_KEEP = 20;
+export const COMPACTIONS_KEEP = 10;
 export const UPDATES_KEEP = 40;
 /** A progress or update line is one line of at most this many characters (an update's lines are joined first). */
 export const PROGRESS_TEXT_MAX = 300;

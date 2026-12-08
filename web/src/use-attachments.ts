@@ -37,27 +37,37 @@ export function useAttachments(bootstrap: WebBootstrap | undefined, refresh: () 
   const storageKey = targetId ? `tomo-tray:${targetId}` : undefined;
   const kept = useRef(storageKey);
   kept.current = storageKey;
-  const commit = useCallback((change: (current: readonly Attachment[]) => Attachment[]) => {
+  const commit = useCallback((change: (current: readonly Attachment[]) => Attachment[], persist = true) => {
     list.current = change(list.current);
     setItems(list.current);
-    if (kept.current) {
+    if (persist && kept.current) {
       const keep = keptUploads(list.current);
       try { if (keep.length) sessionStorage.setItem(kept.current, JSON.stringify(keep)); else sessionStorage.removeItem(kept.current); }
       catch { /* Storage can be unavailable: the tray just does not survive a reload. */ }
     }
   }, []);
+  const aborts = useRef(new Map<string, AbortController>());
+  const counter = useRef(0);
   const readBack = useCallback(async (key: string, item: KeptUpload) => {
+    const controller = new AbortController();
+    aborts.current.set(key, controller);
     let found: Awaited<ReturnType<typeof readStagedUpload>>;
-    try { found = await readStagedUpload(item.uploadId); }
-    catch { commit((old) => updateAttachment(old, key, { status: "failed", error: deferred.t("chat:attach.failed") })); return; }
-    if (!list.current.some((entry) => entry.key === key)) return;
+    try { found = await readStagedUpload(item.uploadId, controller.signal); }
+    catch {
+      aborts.current.delete(key);
+      if (controller.signal.aborted) return;
+      commit((old) => updateAttachment(old, key, { status: "failed", error: deferred.t("chat:attach.failed") }));
+      return;
+    }
+    aborts.current.delete(key);
+    if (controller.signal.aborted || !list.current.some((entry) => entry.key === key)) return;
     if (!found) { commit((old) => old.filter((entry) => entry.key !== key)); return; }
+    const existing = list.current.find((entry) => entry.key === key);
+    if (existing?.preview) URL.revokeObjectURL(existing.preview);
     const preview = found.kind === "image" ? URL.createObjectURL(found.blob) : "";
     const size = found.kind === "image" ? found.blob.size : found.size;
     commit((old) => updateAttachment(old, key, { ...restoredAttachment(key, { ...item, kind: found.kind === "image" ? item.kind : "file" }, preview, size), restore: undefined }));
   }, [commit]);
-  const aborts = useRef(new Map<string, AbortController>());
-  const counter = useRef(0);
 
   /** An item leaving the tray: its upload stops, its staged copy and preview go. */
   const release = useCallback((item: Attachment) => {
@@ -71,7 +81,13 @@ export function useAttachments(bootstrap: WebBootstrap | undefined, refresh: () 
     const controller = new AbortController();
     aborts.current.set(item.key, controller);
     commit((old) => updateAttachment(old, item.key, { status: "uploading", progress: 0, error: undefined }));
-    uploadImage(item.file, targetId, bootstrap, refresh, (progress) => commit((old) => updateAttachment(old, item.key, { progress })), controller.signal)
+    let lastPercent = -1;
+    uploadImage(item.file, targetId, bootstrap, refresh, (progress) => {
+      const percent = Math.round(progress * 100);
+      if (percent === lastPercent) return;
+      lastPercent = percent;
+      commit((old) => updateAttachment(old, item.key, { progress }), false);
+    }, controller.signal)
       .then((value) => {
         if (!list.current.some((entry) => entry.key === item.key)) { discardUpload(value.uploadId, bootstrap); return; }
         // The server decides what it is by its bytes: a file the browser called an image may come back a plain file.
@@ -96,6 +112,7 @@ export function useAttachments(bootstrap: WebBootstrap | undefined, refresh: () 
     setNote(message);
     for (const item of added) upload(item);
     return added.map((item) => item.key);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `allow` is a fresh object from the caller every render; its two flags are what count
   }, [upload, commit, allow.images, allow.files]);
 
   /**
@@ -162,6 +179,10 @@ export function useAttachments(bootstrap: WebBootstrap | undefined, refresh: () 
     for (const item of fresh) void readBack(item.key, item.restore!);
   }, [storageKey, commit, readBack]);
 
-  useEffect(() => () => { for (const controller of aborts.current.values()) controller.abort(); }, []);
+  useEffect(() => () => {
+    for (const controller of aborts.current.values()) controller.abort();
+    aborts.current.clear();
+    for (const item of list.current) if (item.preview) URL.revokeObjectURL(item.preview);
+  }, []);
   return { items, note, add, replaceAll, remove, retry, take };
 }

@@ -20,6 +20,7 @@ import { todosDir } from "../todos/store.js";
 import { dbGuardHooks } from "./db-guard.js";
 import type { AgentProfile, EffortLevel } from "../config.js";
 import { subsessionMemoryGuardHooks } from "./subsessions/memory-guard.js";
+import { subagentTaskToolGuardHooks } from "./subsessions/subagent-tool-guard.js";
 import { SUBSESSION_TASK_TOOL_NAMES } from "../mcp/subsession-tools.js";
 import { effectiveEffort } from "./effort.js";
 import { resolvePlugins } from "./plugins.js";
@@ -48,30 +49,15 @@ export function usesLcmCompact(sessionKey: string): boolean {
   return config.lcm.groupCompactStyle !== "sdk";
 }
 
-/** Mutable per-send counter for the SDK's maxTurns budget. The SDK enforces
- *  maxTurns silently and only surfaces it as an error after the fact, so we
- *  count tool rounds via a PostToolBatch hook and inject a system reminder at
- *  75% / 90% so the agent can wrap up before hitting the ceiling. Reset by
- *  LiveSession.send() at the start of each user-message → response cycle. */
-export interface TurnBudget {
-  count: number;
-  fired75: boolean;
-  fired90: boolean;
-}
-
-export function makeTurnBudget(): TurnBudget {
-  return { count: 0, fired75: false, fired90: false };
-}
-
-export function resetTurnBudget(b: TurnBudget): void {
-  b.count = 0;
-  b.fired75 = false;
-  b.fired90 = false;
-}
-
 export interface SessionContext {
   sessionKey: string;
   sdkSessionId?: string;
+  /**
+   * The id a NEW conversation gets (the SDK's `sessionId` option), chosen by
+   * the caller so the link can be stored when the first turn starts.
+   * Ignored on a resume: the SDK refuses the two together.
+   */
+  newSdkSessionId?: string;
   /** Receives the MEMORY.md / roster lines the system prompt was built from
    *  (buildSystemPrompt's `onContext`): the live session's snapshot. */
   onPromptContext?: (context: PromptContextLines) => void;
@@ -152,8 +138,6 @@ export interface SessionContext {
     /** The owning scope is a group: the same bar as a group session (private
      *  memory closed, claude.ai connectors off). False for the owner's DM. */
     groupScope: boolean;
-    /** subsessions.maxTurns (0 = no limit). */
-    maxTurns: number;
     effort?: EffortLevel;
   };
 }
@@ -163,7 +147,6 @@ export function sdkOptions(
   resumeSessionId?: string,
   model?: string,
   sessionContext?: SessionContext,
-  turnBudget?: TurnBudget,
   externalMcpServersOverride?: Record<string, McpServerConfig>,
 ) {
   const subsession = sessionContext?.subsession;
@@ -173,7 +156,6 @@ export function sdkOptions(
   const staticPrompt = subsession
     ? subsession.staticPrompt
     : buildSystemPrompt({ isGroup, shared: !isGroup && sessionContext?.sharedPrompt === true, subsessions: config.subsessions.enabled, onContext: sessionContext?.onPromptContext });
-  const maxTurns = subsession ? subsession.maxTurns : config.maxTurns;
 
   // Why `memory/private/` is closed for the turn in flight — or null when it is
   // open. INSTALLED FOR EVERY SESSION, and resolved per tool call rather than
@@ -238,6 +220,7 @@ export function sdkOptions(
     disableAutoCompact: shouldDisableAutoCompact,
     model: effectiveModel,
     sessionKey: sessionContext?.sessionKey,
+    unattended,
   });
   // Thinking DISPLAY is the model-side half of config.showThinking: with
   // `display: "omitted"` the SDK strips the *reasoning* out of `thinking` blocks
@@ -290,8 +273,9 @@ export function sdkOptions(
       `mcp__${TOMO_INTERNAL_MCP_NAME}__list_people`,
       `mcp__${TOMO_INTERNAL_MCP_NAME}__upsert_person`,
       `mcp__${TOMO_INTERNAL_MCP_NAME}__lcm_rollup`,
+      `mcp__${TOMO_INTERNAL_MCP_NAME}__lcm_prune`,
       ...TODO_TOOL_NAMES.map((name) => `mcp__${TOMO_INTERNAL_MCP_NAME}__${name}`),
-      // A sub-session registers only the three reading ones (internal-server.ts).
+      // A sub-session registers the reading ones, plus write and append for the owner's tasks (internal-server.ts).
       ...MEMORY_TOOL_NAMES.map((name) => `mcp__${TOMO_INTERNAL_MCP_NAME}__${name}`),
       // Registered per session kind (internal-server.ts): the task_* tools a
       // sub-session reports through, and the owner's task_spawn/status/cancel/message.
@@ -357,11 +341,12 @@ export function sdkOptions(
     // spares background agents. Without this declaration the CLI kills them on every interrupt.
     ...(sessionContext && isDmSessionKey(sessionContext.sessionKey) && config.web?.enabled ? { perTaskStopAffordance: true } : {}),
     ...(thinking ? { thinking } : {}),
-    // 0 = no limit: leave maxTurns out so the CLI gets no --max-turns at all.
-    ...(maxTurns > 0 ? { maxTurns } : {}),
+    // NO maxTurns, on any session: left out, the SDK passes no --max-turns
+    // and the CLI does not cap a turn's tool rounds. A turn runs until the
+    // model ends it, or goes silent past the live-session timeout; a task
+    // that keeps going is stopped between turns (the active-hours cap, the
+    // quota gate, the no-progress / failed-turn pauses).
     ...buildHooksOption({
-      turnBudget,
-      maxTurns,
       sessionKey: sessionContext?.sessionKey,
       privateMemoryBar,
       agentProfile,
@@ -386,9 +371,10 @@ export function sdkOptions(
       todosDir: () => todosDir(),
       dbPath: () => config.dbPath,
       subsessionMemoryGuard: subsession !== undefined,
+      subagentTaskToolGuard: unattended,
       memoryStoreGuard: () => config.memory?.storeGuard ?? "enforce",
     }),
-    ...(resumeSessionId ? { resume: resumeSessionId } : {}),
+    ...(resumeSessionId ? { resume: resumeSessionId } : sessionContext?.newSdkSessionId ? { sessionId: sessionContext.newSdkSessionId } : {}),
     env: sdkEnv,
     // Steering needs the CLI to re-emit consumed user messages as
     // isReplay events — that's how LiveSession detects whether a steered
@@ -440,10 +426,41 @@ export const ALWAYS_ON_SDK_ENV = {
   CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1",
 } as const;
 
+/** Env vars set on a sub-session's SDK child only.
+ *
+ *  CLAUDE_CODE_SILENT_TURN_REMINDER: off. The CLI injects "The user hasn't
+ *  heard from you in a while ..." into a long tool-only turn, telling the
+ *  model to send the user an update. A sub-session's text reaches nobody, so
+ *  the only way it can obey is task_reply, and every one of those is an
+ *  unprompted message that wakes the main session (11/29: about 8 progress
+ *  messages from one task told twice not to send any). Its progress goes in
+ *  task_plan / task_update, which wake nobody. */
+export const SUBSESSION_SDK_ENV = {
+  CLAUDE_CODE_SILENT_TURN_REMINDER: "0",
+} as const;
+
+/**
+ * Variables that describe THIS daemon process and must not reach a session's
+ * shell. `TOMO_LOG_FILE` is the one that bit: launchd sets it for the daemon,
+ * every Bash command a session ran inherited it, and a development checkout
+ * started from such a shell (`node dist/cli.js start --foreground` in a
+ * worktree) wrote its whole log, test bot's fatal errors included, into the
+ * production `~/.tomo/logs/tomo.log` — a second writer the log rotation would
+ * otherwise have to share the file with.
+ */
+export const DAEMON_ONLY_ENV = ["TOMO_LOG_FILE"] as const;
+
+function withoutDaemonOnlyEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  for (const name of DAEMON_ONLY_ENV) delete env[name];
+  return env;
+}
+
 export function buildSdkEnv(args: {
   disableAutoCompact: boolean;
   model: string;
   sessionKey?: string;
+  /** A sub-session (see SUBSESSION_SDK_ENV). */
+  unattended?: boolean;
 }): NodeJS.ProcessEnv {
   // Decide whether this session routes through the LiteLLM proxy. A generic
   // anthropic-compatible proxy forwards every model (that's its purpose), so it
@@ -457,14 +474,14 @@ export function buildSdkEnv(args: {
 
   // Nothing session-specific to wire: pass the daemon's env through unchanged
   // (credentials included, as before), plus the always-on flags.
-  if (!args.disableAutoCompact && !useGateway && !useDirectApiKey && !args.sessionKey) {
-    return { ...process.env, ...ALWAYS_ON_SDK_ENV };
+  if (!args.disableAutoCompact && !useGateway && !useDirectApiKey && !args.sessionKey && !args.unattended) {
+    return withoutDaemonOnlyEnv({ ...process.env, ...ALWAYS_ON_SDK_ENV });
   }
 
   // Note: SDK `env` fully replaces the child's env (not merged despite the
   // d.ts claim), so we must spread process.env ourselves — otherwise the
   // child CLI spawns with an empty env and fails to locate its runtime.
-  const env: NodeJS.ProcessEnv = { ...process.env };
+  const env: NodeJS.ProcessEnv = withoutDaemonOnlyEnv({ ...process.env });
   Object.assign(env, ALWAYS_ON_SDK_ENV);
   if (useGateway && litellm) {
     env.ANTHROPIC_BASE_URL = litellm.baseUrl;
@@ -487,6 +504,9 @@ export function buildSdkEnv(args: {
   }
   if (args.disableAutoCompact) {
     env.DISABLE_AUTO_COMPACT = "1";
+  }
+  if (args.unattended || (args.sessionKey && isTaskSessionKey(args.sessionKey))) {
+    Object.assign(env, SUBSESSION_SDK_ENV);
   }
   // Stamp the session's own key into its SDK child env. The Bash tool
   // inherits it, so CLI commands a session runs (`tomo restart --reason ...`)
@@ -511,8 +531,9 @@ export function buildSdkEnv(args: {
   return env;
 }
 
-/** Combine the turn-budget PostToolBatch hook and the two PreToolUse guards
- *  (private memory, per-agent profiles) into a single SDK `hooks` option.
+/** Combine the session's hooks (the undelivered-reply nudge, the credential
+ *  redactor, and the PreToolUse guards such as private memory and per-agent
+ *  profiles) into a single SDK `hooks` option.
  *  Returns an empty object when no hook is needed so spread {} stays a no-op.
  *
  *  BOTH PreToolUse producers land in the same event array, which is exactly the
@@ -521,8 +542,6 @@ export function buildSdkEnv(args: {
  *  test can assert both entries are present, and that the private-memory guard
  *  is the LAST of them (see the comment at its registration). */
 export function buildHooksOption(args: {
-  turnBudget?: TurnBudget;
-  maxTurns: number;
   sessionKey?: string;
   /** Per-call reason this session may not reach `memory/private/`, or null
    *  when it may. Undefined ⇒ the guard is not installed. */
@@ -563,6 +582,9 @@ export function buildHooksOption(args: {
   resumeGate?: (taskId: string) => string | null;
   /** A sub-session: memory and the workspace prompt files are read-only to it. */
   subsessionMemoryGuard?: boolean;
+  /** A sub-session: its subagents may not call its task_* tools. Also on for
+   *  any task session key. */
+  subagentTaskToolGuard?: boolean;
   /** Every other session: memory Markdown is written by the memory tools only
    *  (memory-store-guard.ts). The mode is read per call. */
   memoryStoreGuard?: () => MemoryStoreGuardMode;
@@ -570,10 +592,6 @@ export function buildHooksOption(args: {
   const hooks: Record<string, unknown[]> = {};
   if (args.credentialBroker) {
     mergeHooks(hooks, credentialRedactionHooks());
-  }
-  // The reminders count toward a wall; with no limit (0) there is none to warn about.
-  if (args.turnBudget && args.maxTurns > 0) {
-    mergeHooks(hooks, turnBudgetHooks(args.turnBudget, args.maxTurns, args.sessionKey));
   }
   // Never on a task session: what it writes as text is not delivered to anyone
   // by design (it speaks through its task_* tools), so "your message did not
@@ -613,6 +631,10 @@ export function buildHooksOption(args: {
   // Deny-only, like the todo guard above.
   if (args.subsessionMemoryGuard && args.sessionKey) {
     mergeHooks(hooks, subsessionMemoryGuardHooks(args.sessionKey, config.workspaceDir, config.workspaceDir));
+  }
+  // Deny-only: a task session's subagents never get its task_* tools (subagent-tool-guard.ts).
+  if (args.subagentTaskToolGuard || (args.sessionKey && isTaskSessionKey(args.sessionKey))) {
+    mergeHooks(hooks, subagentTaskToolGuardHooks(args.sessionKey ?? "task", TOMO_INTERNAL_MCP_NAME));
   }
   // THE PRIVATE-MEMORY GUARD GOES LAST, and the order is load-bearing now that it
   // returns `updatedInput` (the `sandbox-exec` rewrite, see permissions.ts).
@@ -779,39 +801,3 @@ function undeliveredReplyHooks(read: () => boolean, sessionKey?: string) {
   };
 }
 
-/** Build a PostToolBatch hook that increments `budget.count` once per tool
- *  round and injects an `additionalContext` system reminder at 75% and 90% of
- *  maxTurns. PostToolBatch is the right granularity: it fires exactly once per
- *  model→tools→model round, which approximates a turn. */
-function turnBudgetHooks(budget: TurnBudget, max: number, sessionKey?: string) {
-  const threshold75 = Math.floor(max * 0.75);
-  const threshold90 = Math.floor(max * 0.9);
-  return {
-    PostToolBatch: [{
-      hooks: [async () => {
-        budget.count++;
-        if (budget.count >= threshold90 && !budget.fired90) {
-          budget.fired90 = true;
-          log.warn({ key: sessionKey, used: budget.count, max }, "Turn budget at 90%");
-          return {
-            hookSpecificOutput: {
-              hookEventName: "PostToolBatch" as const,
-              additionalContext: `Turn budget critical: ${budget.count}/${max} turns used (≥90%). The SDK will abort at ${max}. Stop kicking off new tool chains — finish what you have and reply now.`,
-            },
-          };
-        }
-        if (budget.count >= threshold75 && !budget.fired75) {
-          budget.fired75 = true;
-          log.info({ key: sessionKey, used: budget.count, max }, "Turn budget at 75%");
-          return {
-            hookSpecificOutput: {
-              hookEventName: "PostToolBatch" as const,
-              additionalContext: `Turn budget notice: ${budget.count}/${max} turns used (≥75%). Start wrapping up — prefer concise next steps over exploratory tool chains.`,
-            },
-          };
-        }
-        return {};
-      }],
-    }],
-  };
-}

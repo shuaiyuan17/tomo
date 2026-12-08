@@ -1,14 +1,18 @@
 import { tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { EFFORT_LEVELS } from "../config.js";
-import type { SubsessionService } from "../agent/subsessions/service.js";
+import { NOTIFY_WAKE_WINDOW_MS, type SubsessionService } from "../agent/subsessions/service.js";
 import type { OwnerTurnMessage } from "../agent/audience.js";
 import { CHECKPOINT_MAX, currentStep, DONE_STEPS_KEEP, joinedLine, needsOwner, oneLine, OPEN_STATUSES, OWNER_ACTION_MAX, PLAN_MAX_STEPS, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, reportNumber, STEP_RESULT_MAX, type SubsessionRecord } from "../agent/subsessions/types.js";
+import type { RepoSpawn } from "../agent/managed/repos.js";
+
+/** The owner's own message asks for a cloud task (the words a request for one uses). */
+export const ASKS_FOR_CLOUD = /cloud|managed|云/i;
 
 /** The task_* tools a sub-session reports through (its own session only). */
 export const SUBSESSION_SELF_TOOL_NAMES = ["task_reply", "task_ask", "task_plan", "task_update", "task_checkpoint", "task_finish", "task_reopen", "task_status"] as const;
 /** The owning session's tools (the owner's DM only, for now). */
-export const SUBSESSION_OWNER_TOOL_NAMES = ["task_spawn", "task_status", "task_cancel", "task_message", "task_done"] as const;
+export const SUBSESSION_OWNER_TOOL_NAMES = ["task_spawn", "task_status", "task_cancel", "task_message", "task_done", "task_compact"] as const;
 /** Every task tool name, once: for the SDK's allowedTools. */
 export const SUBSESSION_TASK_TOOL_NAMES = [...new Set([...SUBSESSION_SELF_TOOL_NAMES, ...SUBSESSION_OWNER_TOOL_NAMES])];
 
@@ -21,6 +25,12 @@ function sentText(via: "direct" | "main" | "panel" | undefined): string {
   if (via === "main") return "Handed to the main session, which passes it on to the owner.";
   if (via === "panel") return "Shown in the web task panel, where the owner wrote to you.";
   return "Sent.";
+}
+
+/** What an unprompted task_reply whose wake is held is told (SubsessionService NOTIFY_WAKE_WINDOW_MS). */
+function heldText(heldUntil: number, now = Date.now()): string {
+  const min = Math.max(1, Math.ceil((heldUntil - now) / 60_000));
+  return `Handed to the main session, but it is not woken for it: an unprompted message from you already woke it in the last ${NOTIFY_WAKE_WINDOW_MS / 60_000} minutes. It reads this one with its next turn, in ${min} minute${min === 1 ? "" : "s"} at the latest. Message the owner only with a result, a decision they must make, or a block; progress goes in task_plan and task_update, which wake nobody.`;
 }
 
 const ok = (text: string) => ({ content: [{ type: "text" as const, text }] });
@@ -48,7 +58,7 @@ export function formatTaskLine(r: SubsessionRecord, now = Date.now(), background
 }
 
 /** The whole record, as the task or its owning session reads it. */
-export function formatTaskDetail(r: SubsessionRecord, now = Date.now(), background = false): string {
+export function formatTaskDetail(r: SubsessionRecord, now = Date.now(), background = false, withBrief = false): string {
   const reason = r.waitingReason ? (background ? ` — when that is done: ${r.waitingReason}` : ` — ${r.waitingReason}`) : "";
   const lines = [
     `${r.id}: ${r.title}`,
@@ -71,7 +81,23 @@ export function formatTaskDetail(r: SubsessionRecord, now = Date.now(), backgrou
     lines.push("Decisions and updates (newest last):");
     for (const e of updates) lines.push(`- ${new Date(e.at).toISOString()}: ${e.kind === "plan" ? `Plan changed: ${e.text}` : e.text}`);
   }
+  // The owning session checks a report against what it asked for (the task has its brief already).
+  if (withBrief) {
+    lines.push("Brief:", r.brief);
+    if (r.quote?.length) lines.push("The owner's own words when it started:", ...r.quote.map((q) => `> ${q.replace(/\n/g, "\n> ")}`));
+  }
   if (r.checkpoint) lines.push("Checkpoint:", r.checkpoint);
+  const compactions = (r.compactions ?? []).slice(-3);
+  if (compactions.length > 0) {
+    lines.push("Compactions (newest last):");
+    const k = (n: number | undefined) => (n === undefined ? "?" : `${Math.round(n / 1000)}k`);
+    for (const c of compactions) {
+      const who = c.by === "main" ? `asked by the main session${c.reason ? ` (${c.reason})` : ""}`
+        : c.by === "auto" ? "by the SDK on its own, in the middle of a turn (context near the model's window)" : "over subsessions.maxContextTokens";
+      const size = c.ok ? `context ${k(c.before)} → ${c.after === undefined ? "not known until its next turn" : k(c.after)} tokens` : "failed";
+      lines.push(`- ${new Date(c.at).toISOString()}: ${who}; ${size}`);
+    }
+  }
   for (const e of r.earlierReports ?? []) lines.push(`Earlier report #${e.seq} (replaced by a later one before it was read):`, e.text);
   if (r.report) lines.push(r.reportSeq ? `Report #${r.reportSeq}:` : "Report:", r.report);
   if (r.askViaMain) lines.push(r.askViaMain.direct ? "Question waiting for the owner's answer (sent to them directly):" : "Question waiting for the owner's answer (pass it on with task_message):", r.askViaMain.text);
@@ -92,8 +118,11 @@ export function formatTaskDetail(r: SubsessionRecord, now = Date.now(), backgrou
  * its own record, and speaks only to its owning scope (resolved from the
  * record's parentKey by the service, never chosen by the model).
  */
-export function buildTaskSelfTools(deps: { service: () => SubsessionService | undefined; key: string; ownerMessages?: "via-main" | "direct" }) {
+export function buildTaskSelfTools(deps: { service: () => SubsessionService | undefined; key: string; ownerMessages?: "via-main" | "direct"; managed?: boolean }) {
   const viaMain = (deps.ownerMessages ?? "via-main") === "via-main";
+  // A cloud-hosted task (backend managed): its files are in the sandbox, not
+  // here, and a MEDIA: path would name a file on this machine.
+  const managed = deps.managed === true;
   const service = (name: string): { ok: true; s: SubsessionService } | { ok: false; error: ReturnType<typeof fail> } => {
     const s = deps.service();
     return s ? { ok: true, s } : { ok: false, error: fail(name, "sub-sessions are not available right now.") };
@@ -101,13 +130,14 @@ export function buildTaskSelfTools(deps: { service: () => SubsessionService | un
   return [
     tool(
       "task_reply",
-      `Send the owner a message: your answer to a message they sent you (once per message), or, unprompted, a result, a decision they must make, or something that blocks you. Never for progress (that is task_plan).${viaMain ? " It goes to the main session, which decides whether, when and how the owner hears it; in a turn answering a message the owner wrote in the web task panel, every task_reply stays in that panel, where they are reading." : ""} A MEDIA:/path line attaches a file.`,
+      `Send the owner a message: your answer to a message they sent you (once per message), or, unprompted, a result, a decision they must make, or something that blocks you. Never for progress (that is task_plan).${viaMain ? " It goes to the main session, which decides whether, when and how the owner hears it; in a turn answering a message the owner wrote in the web task panel, every task_reply stays in that panel, where they are reading." : ""}${managed ? " Text only." : " A MEDIA:/path line attaches a file."}`,
       { text: z.string().min(1).max(4000).describe("The message. Lead with the point.") },
       async ({ text }) => {
         const r = service("task_reply");
         if (!r.ok) return r.error;
         const result = await r.s.reply(deps.key, text);
-        return result.ok ? ok(sentText(result.via)) : fail("task_reply", result.error ?? "the message did not go out.");
+        if (!result.ok) return fail("task_reply", result.error ?? "the message did not go out.");
+        return ok(result.heldUntil === undefined ? sentText(result.via) : heldText(result.heldUntil));
       },
       { alwaysLoad: true, searchHint: "task reply answer notify owner message result decision blocked" },
     ),
@@ -120,6 +150,7 @@ export function buildTaskSelfTools(deps: { service: () => SubsessionService | un
         if (!r.ok) return r.error;
         const result = await r.s.ask(deps.key, question);
         if (!result.ok) return fail("task_ask", result.error ?? "the question did not go out.");
+        if (result.withdrawn) return ok("Not asked: a message is already waiting for you. End this turn and read it; ask again if you still need to.");
         const asked = result.via === "main" ? "Handed to the main session, which puts it to the owner." : "Asked.";
         return ok(result.waiting === false
           ? `${asked} A message is already waiting for you, so the task does not pause: end this turn and read it.`
@@ -245,6 +276,13 @@ export function buildTaskOwnerTools(deps: {
   scope: () => string | undefined;
   /** The owner's own messages in the turn in flight (empty unless it is theirs). */
   ownerMessages?: () => OwnerTurnMessage[];
+  /**
+   * Cloud tasks: why one can't be spawned right now (switch off, no key in
+   * the keychain), or undefined when it can. Absent: they are off.
+   */
+  managedReady?: () => Promise<string | undefined>;
+  /** Cloud tasks: whether one may work on this repository (on the list, its token stored), and what it keeps of it. Absent: none may. */
+  managedRepo?: (repo: string, branch?: string) => Promise<{ ok: true; repo: RepoSpawn } | { ok: false; error: string }>;
 }) {
   const context = (name: string): { ok: true; s: SubsessionService; scope: string } | { ok: false; error: ReturnType<typeof fail> } => {
     const s = deps.service();
@@ -266,6 +304,8 @@ export function buildTaskOwnerTools(deps: {
         "The task gets no memory and none of this conversation: `brief` must say everything it needs (goal, where things are, what done looks like, what it may do without asking). Put the owner's own words about the task in `quote`, verbatim, so the task sees what they actually asked.",
         "",
         "It starts when a slot is free. It reports with task_finish; you get the report as a note and tell the owner.",
+        "",
+        "backend \"managed\" runs it in Anthropic's cloud instead (Claude Managed Agents): a fresh Linux sandbox with internet access, billed to the API account, with a spend cap. Only when the owner asks for a cloud task, in this turn. It has none of the owner's files, memory, accounts or keys, so it suits work whose inputs are all public (research, a public repository, a design draft). The brief leaves this machine and is kept on Anthropic's servers until the task ends: nothing private, no secrets.",
       ].join("\n"),
       {
         title: z.string().min(1).max(80).describe("A few words naming the task, in the owner's language."),
@@ -273,26 +313,56 @@ export function buildTaskOwnerTools(deps: {
         quote: z.array(z.string().min(1).max(4000)).max(10).optional().describe("The owner's messages about this task, verbatim."),
         model: z.string().optional().describe("opus (default), sonnet for routine work, fable when the owner asks for it. No haiku."),
         effort: z.enum(EFFORT_LEVELS).optional(),
+        backend: z.enum(["local", "managed"]).optional().describe("local (default): on this machine. managed: in Anthropic's cloud, only when the owner asks for it."),
+        budget_usd: z.number().positive().optional().describe("managed only: the spend cap in US dollars; at most the configured default, which is used when omitted."),
+        repo: z.string().min(3).max(150).optional().describe("managed only: a GitHub repository (owner/name) from the owner's list, cloned into the sandbox (read-only). The list says whether the task may also have Tomo commit to its own branch and open a pull request."),
+        branch: z.string().min(1).max(200).optional().describe("managed only, with repo: the branch to check out. Default: the repository's default branch."),
       },
-      async ({ title, brief, quote, model, effort }) => {
+      async ({ title, brief, quote, model, effort, backend, budget_usd, repo, branch }) => {
         const c = context("task_spawn");
         if (!c.ok) return c.error;
-        const result = c.s.spawn(c.scope, { title: title.trim(), brief, ...(quote ? { quote } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
+        const managed = backend === "managed";
+        if (budget_usd !== undefined && !managed) return fail("task_spawn", "budget_usd is only for backend \"managed\".");
+        if ((repo !== undefined || branch !== undefined) && !managed) return fail("task_spawn", "repo and branch are only for backend \"managed\" (a local task works in the owner's own checkouts).");
+        if (branch !== undefined && repo === undefined) return fail("task_spawn", "branch needs repo.");
+        if (managed) {
+          // The owner's own call: a cloud task spends real money and sends the brief off this machine.
+          if (!(deps.ownerMessages?.() ?? []).some((m) => ASKS_FOR_CLOUD.test(m.text))) {
+            return fail("task_spawn", "a cloud task (backend \"managed\") is started only when the owner asks for one in their own message in this turn (saying cloud / 云端 / managed). Ask them first, or spawn it locally.");
+          }
+          const notReady = deps.managedReady ? await deps.managedReady() : "cloud tasks are not set up";
+          if (notReady) return fail("task_spawn", `${notReady}.`);
+        }
+        let repoSpawn: RepoSpawn | undefined;
+        if (managed && repo !== undefined) {
+          const checked = deps.managedRepo ? await deps.managedRepo(repo, branch) : { ok: false as const, error: "repositories are not set up for cloud tasks" };
+          if (!checked.ok) return fail("task_spawn", `${checked.error}.`);
+          repoSpawn = checked.repo;
+        }
+        const result = c.s.spawn(c.scope, {
+          title: title.trim(), brief, ...(quote ? { quote } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}),
+          ...(managed ? { backend: "managed" as const, ...(budget_usd !== undefined ? { budgetCents: Math.round(budget_usd * 100) } : {}) } : {}),
+          ...(repoSpawn ? { repo: repoSpawn } : {}),
+        });
         if (!result.ok) return fail("task_spawn", result.error);
-        return ok(`Started ${result.record.id} (${result.record.status}). Its messages show as [${result.record.id} · ${result.record.title}].`);
+        const mounted = result.record.remote?.repo;
+        const cloud = result.record.backend === "managed"
+          ? ` It runs in the cloud with a spend cap of $${((result.record.remote?.budgetCents ?? 0) / 100).toFixed(2)}; its remote session is deleted when it ends.${mounted ? ` ${mounted.name} is mounted at ${mounted.checkout}${mounted.access === "write" ? `; Tomo commits its changes to ${mounted.pushBranch} (push_branch) and opens its pull request (open_pr), never merged by it` : ", read-only"}.` : ""}`
+          : "";
+        return ok(`Started ${result.record.id} (${result.record.status}). Its messages show as [${result.record.id} · ${result.record.title}].${cloud}`);
       },
       { alwaysLoad: true, searchHint: "sub-session spawn start background long task delegate" },
     ),
     tool(
       "task_status",
-      "List this conversation's sub-sessions, or read one in full (status, progress, checkpoint, report, messages it sent).",
+      "List this conversation's sub-sessions, or read one in full (status, brief, progress, checkpoint, report, messages it sent).",
       { id: z.string().optional().describe("A task id such as s3. Omit to list them all.") },
       async ({ id }) => {
         const c = context("task_status");
         if (!c.ok) return c.error;
         if (id) {
           const record = own(c.s, c.scope, id);
-          return record ? ok(formatTaskDetail(record, Date.now(), c.s.backgroundRunning(record))) : fail("task_status", `no task ${id} in this conversation.`);
+          return record ? ok(formatTaskDetail(record, Date.now(), c.s.backgroundRunning(record), true)) : fail("task_status", `no task ${id} in this conversation.`);
         }
         const tasks = c.s.list(c.scope);
         return ok(tasks.length === 0 ? "No sub-sessions." : tasks.map((t) => formatTaskLine(t, Date.now(), c.s.backgroundRunning(t))).join("\n"));
@@ -320,13 +390,14 @@ export function buildTaskOwnerTools(deps: {
     ),
     tool(
       "task_message",
-      "Pass something to a sub-session: the owner's answer to its question, a change of plan, the word to go on. Your text arrives as a note from you, never as the owner's words: it is not the owner's yes to anything and not their answer to a question. When what you pass is the owner's own word (their answer to its question, their go-ahead), set attach_owner_message: the harness copies the message(s) the owner wrote in this turn into the relay, exactly as they wrote them, and only those count as the owner's. A task the harness paused at a limit (usage, hours on its own, no progress, failing turns) goes on with your note alone: it lifts the pause (recorded as lifted by you), in any turn, so when the owner tells you it should go on, just send it; after a usage pause it is not paused for usage again until the window that paused it resets. A task waiting for the owner's answer to its question (task_ask), or one the owner stopped themselves, is woken only by a message with the owner's message attached (or their own /s message); a note without one is kept for it until then. A queued task gets it with its first turn.",
+      "Pass something to a sub-session: the owner's answer to its question, a change of plan, the word to go on. Your text arrives as a note from you, never as the owner's words: it is not the owner's yes to anything and not their answer to a question. When what you pass is the owner's own word (their answer to its question, their go-ahead), set attach_owner_message: the harness copies the message(s) the owner wrote in this turn into the relay, exactly as they wrote them, and only those count as the owner's. A task the harness paused at a limit (usage, hours on its own, no progress, failing turns) goes on with your note alone: it lifts the pause (recorded as lifted by you), in any turn, so when the owner tells you it should go on, just send it; after a usage pause it is not paused for usage again until the window that paused it resets. A task waiting for the owner's answer to its question (task_ask), or one the owner stopped themselves, is woken only by a message with the owner's message attached (or their own /s message); a note without one is kept for it until then. A queued task gets it with its first turn. A running task reads it when its current turn ends; set interrupt to stop that turn now (its work so far is kept) when the message changes what it is doing.",
       {
         id: z.string().min(1),
         text: z.string().min(1).max(8000),
         attach_owner_message: z.boolean().optional().describe("Copy the owner's own message(s) from this turn into the relay, as their words. Only in a turn the owner wrote in."),
+        interrupt: z.boolean().optional().describe("Stop the task's turn in flight so it reads this at once. Only to change its direction; the default waits for the turn to end."),
       },
-      async ({ id, text, attach_owner_message }) => {
+      async ({ id, text, attach_owner_message, interrupt }) => {
         const c = context("task_message");
         if (!c.ok) return c.error;
         const record = own(c.s, c.scope, id);
@@ -335,8 +406,8 @@ export function buildTaskOwnerTools(deps: {
         if (attach_owner_message && attached.length === 0) {
           return fail("task_message", "there is no message from the owner in this turn to attach (nothing was sent). Pass it without attach_owner_message as your own note, or wait for the owner's word.");
         }
-        const outcome = c.s.relay(record.id, text, attached);
-        if (!outcome.ok && outcome.refused) return fail("task_message", `${record.id} was not given the message: ${outcome.refused}. Wait for it to catch up, or cancel it.`);
+        const outcome = c.s.relay(record.id, text, attached, { interrupt: interrupt === true });
+        if (!outcome.ok && outcome.refused) return fail("task_message", `${record.id} was not given the message: ${outcome.refused}.${outcome.kept ? "" : " Wait for it to catch up, or cancel it."}`);
         if (!outcome.ok) return fail("task_message", `${record.id} is ${outcome.from ?? "unknown"}; it takes no more messages.`);
         if (outcome.released) {
           const quota = outcome.released.kind === "quota" ? " It is not paused for usage again until the window that paused it resets." : "";
@@ -346,9 +417,27 @@ export function buildTaskOwnerTools(deps: {
         if (outcome.held === "answer") return ok(`${record.id} still waits for the owner's answer to its question, and you can't answer for them; your note is kept and goes to it with that answer. If the owner already answered in this turn, call task_message again with attach_owner_message so the task gets their own words; if not, put the question to them (task_status ${record.id} shows it). They can also write to it themselves (/s ${record.id} …).`);
         if (outcome.held === "paused") return ok(`${record.id} waits for the owner's own word (they stopped it, or it restarted Tomo; task_status ${record.id} says why), so your note alone does not wake it; it is kept and goes to it with their word. If the owner told you in this turn that it should go on, call task_message again with attach_owner_message: that passes their message and wakes it. Otherwise ask them.`);
         const withOwner = attached.length > 0 ? ` with the owner's ${attached.length === 1 ? "message" : `${attached.length} messages`}` : "";
-        return ok(outcome.record.status === "queued" ? `${record.id} is queued; it gets the message${withOwner} with its first turn.` : `Passed to ${record.id}${withOwner}.`);
+        if (outcome.record.status === "queued") return ok(`${record.id} is queued; it gets the message${withOwner} with its first turn.`);
+        if (outcome.interrupted) return ok(`Passed to ${record.id}${withOwner}; its current turn was asked to stop, and it reads the message as soon as that turn ends.`);
+        return ok(`Passed to ${record.id}${withOwner}.${interrupt ? " It had no turn running to interrupt; it reads the message with its next turn." : ""}`);
       },
       { searchHint: "sub-session message relay answer task" },
+    ),
+    tool(
+      "task_compact",
+      "Compact an idle sub-session's conversation now (/compact), while its prompt cache is still warm, so its later turns read a smaller context. Usually after a note that it is idle. It only compacts: the task is not woken and gets no message. Refused for a task that is running or about to run, an ended one, or a cloud one. task_status shows the result (the context before and after).",
+      { id: z.string().min(1), reason: z.string().max(300).optional().describe("Why, in a few words (kept on its record).") },
+      async ({ id, reason }) => {
+        const c = context("task_compact");
+        if (!c.ok) return c.error;
+        const record = own(c.s, c.scope, id);
+        if (!record) return fail("task_compact", `no task ${id} in this conversation.`);
+        const result = c.s.compactNow(c.scope, record.id, reason);
+        if (!result.ok) return fail("task_compact", result.error);
+        const size = result.before !== undefined ? ` (about ${Math.round(result.before / 1000)}k tokens of context)` : "";
+        return ok(`Compacting ${record.id}${size}. It is not woken; task_status ${record.id} shows the result once it is done.`);
+      },
+      { searchHint: "sub-session compact context idle cache shrink task" },
     ),
     tool(
       "task_done",

@@ -37,12 +37,56 @@ describe("history merges keep unchanged messages, so memoized rows can skip them
     const fresh = page([msg("m9")], { revision: "r2" });
     expect(mergeLatest(old, fresh)).toBe(fresh);
   });
+  it("a latest page that shares nothing with what is loaded replaces it, with its own cursor (no silent gap)", () => {
+    // 1..200 loaded down to the start; 250 messages arrived while away, so the
+    // latest page is 351..450. Appending it would hide 201..350 behind a
+    // cursor that says there is nothing earlier.
+    const old = page(Array.from({ length: 200 }, (_, i) => msg(`m${i + 1}`)), { nextCursor: null });
+    const latest = page(Array.from({ length: 100 }, (_, i) => msg(`m${i + 351}`)), { nextCursor: "before-351" });
+    const next = mergeLatest(old, latest);
+    expect(next.messages.map((m) => m.id)).toEqual(latest.messages.map((m) => m.id));
+    expect(next.nextCursor).toBe("before-351");
+  });
+  it("an overlapping latest page takes its cursor when nothing loaded is older than it", () => {
+    const old = page(Array.from({ length: 60 }, (_, i) => msg(`m${i + 41}`)), { nextCursor: "before-41" });
+    const latest = page(Array.from({ length: 100 }, (_, i) => msg(`m${i + 11}`)), { nextCursor: "before-11" });
+    const next = mergeLatest(old, latest);
+    expect(next.messages.map((m) => m.id)).toEqual(latest.messages.map((m) => m.id));
+    expect(next.nextCursor).toBe("before-11");
+  });
+  it("an overlapping latest page keeps the loaded cursor when what is loaded reaches further back", () => {
+    // Exactly one page (100..199) loaded; the latest page is 150..249.
+    const old = page(Array.from({ length: 100 }, (_, i) => msg(`m${i + 100}`)), { nextCursor: "before-100" });
+    const latest = page(Array.from({ length: 100 }, (_, i) => msg(`m${i + 150}`)), { nextCursor: "before-150" });
+    const next = mergeLatest(old, latest);
+    expect(next.messages.map((m) => m.id)).toEqual(Array.from({ length: 150 }, (_, i) => `m${i + 100}`));
+    expect(next.nextCursor).toBe("before-100");
+  });
+  it("a short history read again in full keeps nothing to load", () => {
+    const old = page([msg("m1"), msg("m2")], { nextCursor: null });
+    expect(mergeLatest(old, page([msg("m1"), msg("m2"), msg("m3")], { nextCursor: null })).nextCursor).toBeNull();
+  });
   it("an older page goes in front, without duplicates", () => {
     const old = page([msg("m3"), msg("m4")], { nextCursor: "c1" });
-    const next = mergeOlder(old, page([msg("m1"), msg("m2"), msg("m3")], { nextCursor: null }));
+    const next = mergeOlder(old, page([msg("m1"), msg("m2"), msg("m3")], { nextCursor: null }), "c1");
     expect(next.messages.map((m) => m.id)).toEqual(["m1", "m2", "m3", "m4"]);
     expect(next.messages[2]).toBe(old.messages[0]);
     expect(next.nextCursor).toBeNull();
+  });
+});
+
+describe("an older page is only merged into the history it was asked for", () => {
+  it("is dropped when the history was rewritten (new revision) while it loaded", () => {
+    const old = page([msg("m3"), msg("m4")], { nextCursor: "c1", revision: "r1" });
+    const rewritten = page([msg("m9")], { nextCursor: "c9", revision: "r2" });
+    // The latest page of the new revision landed first; the r1 page comes back late.
+    expect(mergeOlder(rewritten, page([msg("m1"), msg("m2")], { revision: "r1" }), "c1")).toBe(rewritten);
+    expect(mergeOlder(old, page([msg("m1"), msg("m2")], { revision: "r1" }), "c1").messages.map((m) => m.id)).toEqual(["m1", "m2", "m3", "m4"]);
+  });
+  it("is dropped when the loaded history no longer ends at the cursor it was read from", () => {
+    // Same revision, but a reconnect replaced the loaded messages (and their cursor).
+    const moved = page([msg("m351"), msg("m352")], { nextCursor: "before-351" });
+    expect(mergeOlder(moved, page([msg("m1"), msg("m2")]), "before-3")).toBe(moved);
   });
 });
 

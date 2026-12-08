@@ -11,6 +11,7 @@ import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockCon
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
 import { formatTomoEvent } from "../src/tomo-event.js";
 import { DurableInbox, INBOX_STALE_NOT_PROCESSED } from "../src/agent/durable-inbox.js";
+import { sharedTomoDb } from "../src/db/index.js";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 
 installAgentTestHooks();
@@ -89,6 +90,41 @@ describe("sub-sessions through the Agent", () => {
     };
     expect(Object.keys(options.mcpServers)).toEqual(["tomo-internal"]);
     expect(options.settings.disableClaudeAiConnectors).toBe(true);
+    await agent.stop();
+  });
+
+  // No turn cap, through the real wiring (LiveSessionManager builds the
+  // options): neither the owner's DM nor a task gets the SDK's maxTurns, and
+  // no PostToolBatch hook says anything about a turn budget however many tool
+  // rounds run, even with an old config that still sets both keys.
+  it("caps no session's turns and never injects a turn-budget reminder, even with the old keys set", async () => {
+    resetConfig({
+      identities: [{ name: "alex", channels: { telegram: "12345" }, replyPolicy: "last-active" }],
+      subsessions: { ...mockConfig.subsessions, ownerMessages: "direct", enabled: true, maxTurns: 200 },
+      tomoHome: mockConfig.tomoHome,
+      maxTurns: 50,
+    } as never);
+    const channel = new MockChannel("telegram");
+    const agent = new Agent();
+    agent.addChannel(channel);
+    await agent.start();
+    mockSdk.responseFn = () => new Promise(() => {});
+    agent.subsessions!.spawn("dm:alex", { title: "Long", brief: "b" });
+    void channel.simulateMessage(makeMsg({ chatId: "12345", text: "hi" }));
+    await waitFor(() => expect(new Set(mockSdk.optionsBySession.map((o) => o.sessionKey))).toEqual(new Set(["task:s1", "dm:alex"])));
+    type Hook = () => Promise<{ hookSpecificOutput?: { additionalContext?: string } } | undefined>;
+    for (const { sessionKey, options } of mockSdk.optionsBySession) {
+      expect(options, sessionKey).not.toHaveProperty("maxTurns");
+      const batch = ((options.hooks as Record<string, { hooks: Hook[] }[]> | undefined)?.PostToolBatch ?? []).flatMap((e) => e.hooks);
+      const said: string[] = [];
+      for (let round = 0; round < 1000; round++) {
+        for (const hook of batch) {
+          const text = (await hook())?.hookSpecificOutput?.additionalContext;
+          if (text) said.push(text);
+        }
+      }
+      expect(said.filter((t) => /turn budget|turns used/i.test(t)), sessionKey).toEqual([]);
+    }
     await agent.stop();
   });
 
@@ -340,7 +376,7 @@ describe("sub-sessions through the Agent", () => {
       store.transition(t.id, "start");
       store.transition(t.id, "ask", { reason: "asked" });
       // In the inbox when the last run died: an owner reply, unmatched, sent while s1 was sending.
-      const inbox = new DurableInbox({ path: join(mockConfig.tomoHome, "data", "inbox.jsonl") });
+      const inbox = new DurableInbox({ dbPath: mockConfig.dbPath });
       inbox.accept("telegram", { ...owner("main", { id: "r3", replyToId: "provider-8" }), taskSendsInFlight: [t.id] },
         { sessionKey: "dm:alex", replyTarget: { channelName: "telegram", chatId: "12345" }, identityName: "alex" });
       inbox.close();
@@ -368,7 +404,7 @@ describe("sub-sessions through the Agent", () => {
       // A table that cannot be parsed: sub-sessions stay unavailable this run.
       mkdirSync(join(mockConfig.tomoHome, "data"), { recursive: true });
       writeFileSync(join(mockConfig.tomoHome, "data", "subsessions.json"), "{ not json");
-      const inbox = new DurableInbox({ path: join(mockConfig.tomoHome, "data", "inbox.jsonl") });
+      const inbox = new DurableInbox({ dbPath: mockConfig.dbPath });
       inbox.accept("telegram", { ...owner("main", { id: "r4", replyToId: "provider-9" }), taskSendsInFlight: ["s7"] },
         { sessionKey: "dm:alex", replyTarget: { channelName: "telegram", chatId: "12345" }, identityName: "alex" });
       inbox.close();
@@ -462,13 +498,12 @@ describe("sub-sessions through the Agent", () => {
       await agent.start();
       return agent;
     };
-    const inboxPath = () => join(mockConfig.tomoHome, "data", "inbox.jsonl");
     const leaveInInbox = (message = makeMsg({ id: "late", chatId: "12345", senderId: "12345", text: "use plan B" }), sessionKey = "task:s1") => {
-      const inbox = new DurableInbox({ path: inboxPath() });
+      const inbox = new DurableInbox({ dbPath: mockConfig.dbPath });
       inbox.accept("telegram", message, { sessionKey, replyTarget: { channelName: "telegram", chatId: "12345" }, ...(sessionKey === "dm:alex" ? { identityName: "alex" } : {}) });
       inbox.close();
     };
-    const pendingInbox = () => new DurableInbox({ path: inboxPath(), readOnly: true }).pending();
+    const pendingInbox = () => new DurableInbox({ dbPath: mockConfig.dbPath, readOnly: true }).pending();
     const transcript = (key: string) => {
       const file = join(mockConfig.sessionsDir, `${key.replace(/[^a-zA-Z0-9_-]/g, "_")}.jsonl`);
       return existsSync(file) ? readFileSync(file, "utf8") : "";
@@ -490,6 +525,45 @@ describe("sub-sessions through the Agent", () => {
       expect(transcript("dm:alex")).not.toContain(INBOX_STALE_NOT_PROCESSED);
       expect(pendingInbox()).toEqual([]);
       await agent.stop();
+    });
+
+    it("closes the inbox record in the task's own write: one transaction, no window for a crash", async () => {
+      const { store, t } = waitingTask();
+      const real = DurableInbox.prototype.markDoneOrThrow;
+      let inside: boolean | undefined;
+      const spy = vi.spyOn(DurableInbox.prototype, "markDoneOrThrow").mockImplementation(function (this: DurableInbox, ids) {
+        // Inside the task's write, before it commits.
+        inside ??= sharedTomoDb(mockConfig.dbPath).inWriteTransaction();
+        return real.call(this, ids);
+      });
+      try {
+        mockSdk.responseFn = () => new Promise(() => {});
+        leaveInInbox();
+        const agent = await staleBoot();
+        await waitFor(() => expect(taskPrompts("task:s1").map((p) => p.text).join("\n")).toContain("use plan B"));
+        expect(inside).toBe(true);
+        expect(pendingInbox()).toEqual([]);
+        expect(store.get(t.id)?.ownerMessageIds).toContain("telegram:late");
+        await agent.stop();
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it("an inbox that cannot be written does not keep the message from its task", async () => {
+      waitingTask();
+      const spy = vi.spyOn(DurableInbox.prototype, "markDoneOrThrow").mockImplementation(() => { throw new Error("SQLITE_IOERR"); });
+      try {
+        mockSdk.responseFn = () => new Promise(() => {});
+        leaveInInbox();
+        const agent = await staleBoot();
+        await waitFor(() => expect(taskPrompts("task:s1").map((p) => p.text).join("\n")).toContain("use plan B"));
+        // The record stays open (the next start finds the message on the task by its id).
+        expect(pendingInbox().map((r) => r.message.id)).toEqual(["late"]);
+        await agent.stop();
+      } finally {
+        spy.mockRestore();
+      }
     });
 
     it("a reply caught in the send race that matches the task now reaches it too", async () => {

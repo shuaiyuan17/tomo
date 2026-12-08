@@ -1,77 +1,52 @@
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  rmSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSync, rmSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { restoreLegsStaged, type StagedRestoreIo } from "./backup-restore.js";
+
+/**
+ * The directory a workspace restore replaces: what the path points at when it
+ * is a symlink, so the copy is staged beside the real directory (same volume)
+ * and the link stays. A link whose target is missing (a restore cut off between
+ * its two renames) still resolves, for `sweepRestoreLeftovers` to mend.
+ */
+export function workspaceRestoreDest(workspaceDir: string): string {
+  try {
+    return realpathSync(workspaceDir);
+  } catch {
+    try {
+      return resolve(dirname(workspaceDir), readlinkSync(workspaceDir));
+    } catch {
+      return workspaceDir;
+    }
+  }
+}
 
 /**
  * Restore a backed-up workspace while preserving the live `.claude` directory.
  *
- * The preserve copy lives in the OS temp directory and uses copy/remove rather
- * than rename, so custom workspaces on another filesystem do not fail with
- * EXDEV and a workspace containing ~/.tomo cannot delete its own preserve copy.
+ * The whole new workspace, live `.claude` included, is built beside the live
+ * one and swapped in by rename (`restoreLegsStaged`), so a failure leaves the
+ * live workspace as it was. Symlinks are copied as links, never followed.
  */
-export function restoreWorkspaceFromBackup(
-  workspaceSrc: string,
-  workspaceDest: string,
-  tempBaseDir = tmpdir(),
-): void {
-  const claudeDir = join(workspaceDest, ".claude");
-  const hadLiveClaude = existsSync(claudeDir);
-  const preserveRoot = hadLiveClaude
-    ? mkdtempSync(join(tempBaseDir, "tomo-workspace-restore-"))
-    : null;
-  const claudePreserve = preserveRoot ? join(preserveRoot, ".claude") : null;
-  let preserveReady = false;
-  let workspaceRemoved = false;
-  let liveClaudeRestored = !hadLiveClaude;
-  let completed = false;
+export function restoreWorkspaceFromBackup(workspaceSrc: string, workspaceDir: string, io: StagedRestoreIo = {}): void {
+  const dest = workspaceRestoreDest(workspaceDir);
+  restoreLegsStaged([{
+    label: "workspace/",
+    src: workspaceSrc,
+    dest,
+    prepare: (staging) => {
+      const liveClaude = join(dest, ".claude");
+      if (!existsSync(liveClaude)) return;
+      const stagedClaude = join(staging, ".claude");
+      rmSync(stagedClaude, { recursive: true, force: true });
+      copyTree(liveClaude, stagedClaude);
+      mergeMissingBackupSkills(join(workspaceSrc, ".claude"), stagedClaude);
+    },
+  }], { copy: copyTree, ...io });
+}
 
-  try {
-    if (hadLiveClaude && claudePreserve) {
-      cpSync(claudeDir, claudePreserve, { recursive: true, dereference: false });
-      preserveReady = true;
-    }
-
-    rmSync(workspaceDest, { recursive: true, force: true });
-    workspaceRemoved = true;
-    cpSync(workspaceSrc, workspaceDest, { recursive: true });
-
-    if (hadLiveClaude && claudePreserve) {
-      mergeMissingBackupSkills(claudeDir, claudePreserve);
-      rmSync(claudeDir, { recursive: true, force: true });
-      mkdirSync(dirname(claudeDir), { recursive: true });
-      cpSync(claudePreserve, claudeDir, { recursive: true, dereference: false });
-      liveClaudeRestored = true;
-    }
-
-    completed = true;
-  } catch (err) {
-    if (hadLiveClaude && preserveReady && workspaceRemoved && claudePreserve) {
-      try {
-        rmSync(claudeDir, { recursive: true, force: true });
-        mkdirSync(dirname(claudeDir), { recursive: true });
-        cpSync(claudePreserve, claudeDir, { recursive: true, dereference: false });
-        liveClaudeRestored = true;
-      } catch {
-        throw new Error(
-          `Workspace restore failed; the live .claude backup remains at ${claudePreserve}`,
-          { cause: err },
-        );
-      }
-    }
-    throw err;
-  } finally {
-    const originalClaudeStillExists = hadLiveClaude && !workspaceRemoved && existsSync(claudeDir);
-    if (preserveRoot && (completed || liveClaudeRestored || originalClaudeStillExists)) {
-      rmSync(preserveRoot, { recursive: true, force: true });
-    }
-  }
+/** Relative links stay relative: the staged tree is a sibling, so they resolve the same. */
+function copyTree(src: string, dest: string): void {
+  cpSync(src, dest, { recursive: true, dereference: false, verbatimSymlinks: true });
 }
 
 function mergeMissingBackupSkills(backupClaudeDir: string, liveClaudeDir: string): void {
@@ -79,13 +54,12 @@ function mergeMissingBackupSkills(backupClaudeDir: string, liveClaudeDir: string
   if (!existsSync(backupSkills)) return;
 
   const liveSkills = join(liveClaudeDir, "skills");
+  // Kept as a link, what it points at is not this restore's to change.
+  if ([liveClaudeDir, liveSkills].some((dir) => lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink())) return;
   mkdirSync(liveSkills, { recursive: true });
   for (const entry of readdirSync(backupSkills, { withFileTypes: true })) {
     const dest = join(liveSkills, entry.name);
     if (existsSync(dest)) continue;
-    cpSync(join(backupSkills, entry.name), dest, {
-      recursive: true,
-      dereference: false,
-    });
+    copyTree(join(backupSkills, entry.name), dest);
   }
 }

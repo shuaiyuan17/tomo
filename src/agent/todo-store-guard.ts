@@ -4,7 +4,9 @@ import { log } from "../logger.js";
 import { bashTokens, pathCandidates } from "./permission-paths.js";
 import { landsInPrivate } from "./private-memory-reach.js";
 import { HOME_WRITE_TOOLS } from "./private-memory-access.js";
-import { commandSegments, expandTilde, landsIn, redirectTargets } from "./bash-write-targets.js";
+import { commandSegments, commandWordIndex, expandTilde, landsIn, redirectTargets } from "./bash-write-targets.js";
+
+export { commandWordIndex };
 
 /**
  * Why the todo store has a guard of its own, on EVERY session (the owner's
@@ -87,30 +89,6 @@ function bashWritesInto(command: string, ctx: { cwd: string; todosDir: string })
     if (paths.some((p) => landsIn(p, [ctx.todosDir], cwd, DESTRUCTIVE.has(verb)))) return true;
   }
   return false;
-}
-
-/** Words that run the command after them. */
-const PREFIXES: ReadonlySet<string> = new Set(["sudo", "command", "env", "nice", "nohup", "time", "exec", "xargs"]);
-
-/**
- * Index of the word in COMMAND POSITION of a segment: the first token, past
- * `VAR=value` assignments and prefixes like `sudo`/`xargs` (and their flags).
- * A writer named anywhere else — `grep 'rm' file`, a commit message — is an
- * argument, not a command.
- */
-export function commandWordIndex(tokens: string[]): number {
-  let i = 0;
-  while (i < tokens.length) {
-    const t = tokens[i];
-    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(t)) { i++; continue; }
-    if (PREFIXES.has(t)) {
-      i++;
-      while (i < tokens.length && tokens[i].startsWith("-")) i++;
-      continue;
-    }
-    return i;
-  }
-  return -1;
 }
 
 /** The writer this command is, or null. `sed`/`perl` only with `-i`. */

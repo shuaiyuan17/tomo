@@ -1,7 +1,7 @@
 import { constants, statSync } from "node:fs";
 import { open, realpath, type FileHandle } from "node:fs/promises";
 import { basename, extname, join, sep } from "node:path";
-import { ownerBindings, ownerSessionKey, OWNER_CHANNELS, type OwnerConfig } from "../owner.js";
+import { ownerBindings, ownerDisplayName, ownerSessionKey, OWNER_CHANNELS, type OwnerConfig } from "../owner.js";
 import { SessionStore } from "../sessions/store.js";
 import { readHistoryPage, HistoryReadError } from "../sessions/history-reader.js";
 import { isGroupSessionKey, legacySessionKeysForBinding, normalizeImessageHandle, parseRawSessionKey, taskIdFromSessionKey } from "../sessions/keys.js";
@@ -265,7 +265,7 @@ export class WebData {
       if (taskId) {
         const title = taskTitle(taskId);
         label = { label: title ? `${taskId} · ${title}` : taskId, kind: "task" };
-      } else if (id && id === catalog.ownerId) label = { id, label: owner ? `${owner.displayName ?? owner.name} (DM)` : "Owner conversation", kind: "dm" };
+      } else if (id && id === catalog.ownerId) label = { id, label: owner ? `${ownerDisplayName(owner)} (DM)` : "Owner conversation", kind: "dm" };
       else if (group) label = { ...(id ? { id } : {}), label: entries.get(key)?.chatTitle || "Group conversation", kind: "group" };
       else label = { label: entries.get(key)?.chatTitle || "Other conversation", kind: "other" };
       labels.set(key, label);
@@ -315,12 +315,14 @@ export class WebData {
     const ownerKey = selectOwnerSessionKey(owner, entries.map((e) => e.channelKey));
     const keys = new Map<string, string>();
     const sessions: WebCatalog["sessions"] = [];
+    // The owner's conversation goes by the owner's name (`displayName`, else `name`).
+    const ownerTitle = owner ? ownerDisplayName(owner) : "Owner conversation";
     for (const entry of entries) {
       const group = isGroupSessionKey(entry.channelKey);
       if (!group && entry.channelKey !== ownerKey) continue;
       const id = group ? webSessionId(entry.channelKey) : stableOwnerId!;
       keys.set(id, entry.channelKey);
-      sessions.push({ id, title: group ? entry.chatTitle || "Group conversation" : "Owner conversation",
+      sessions.push({ id, title: group ? entry.chatTitle || "Group conversation" : ownerTitle,
         kind: group ? "group" : "dm", writable: !group,
         lastActiveAt: entry.lastActiveAt,
         stats: { contextUsed: entry.stats?.contextUsed ?? 0, contextMax: entry.stats?.contextMax ?? 0,
@@ -329,7 +331,7 @@ export class WebData {
     if (ownerKey && !keys.has(stableOwnerId!)) {
       const id = stableOwnerId!;
       keys.set(id, ownerKey);
-      sessions.unshift({ id, title: "Owner conversation", kind: "dm", writable: true,
+      sessions.unshift({ id, title: ownerTitle, kind: "dm", writable: true,
         lastActiveAt: null, stats: { contextUsed: 0, contextMax: 0 } });
     }
     return { sessions, keys, ownerId: ownerKey ? stableOwnerId : null, setupRequired: !ownerKey };
@@ -370,8 +372,9 @@ export class WebData {
     // Named by a served history page — or, in the owner's conversation, one
     // of the owner's own browser uploads (an interrupted request's bubble
     // shows them before any history names them).
-    const named = this.media.get(id)?.has(path) || (id === this.catalog().ownerId && isImageFiledFor(basename(path), [WEB_IMAGE_KEY]));
-    if (!this.catalog().keys.has(id) || !named || !this.options.workspaceDir) throw refuse();
+    const catalog = this.catalog();
+    const named = this.media.get(id)?.has(path) || (id === catalog.ownerId && isImageFiledFor(basename(path), [WEB_IMAGE_KEY]));
+    if (!catalog.keys.has(id) || !named || !this.options.workspaceDir) throw refuse();
     const type = MEDIA_TYPES[extname(path).toLowerCase()];
     if (!type) throw refuse();
     let file: FileHandle | undefined;
@@ -442,8 +445,11 @@ export class WebData {
   }
 
   async history(id: string, cursor?: string) {
-    const key = this.catalog().keys.get(id);
+    // One registry read per request: the catalog is the same for every message on the page.
+    const catalog = this.catalog();
+    const key = catalog.keys.get(id);
     if (!key) throw new WebError(404, "session_not_found");
+    const owner = id === catalog.ownerId;
     try {
       const page = await readHistoryPage(this.options, key, cursor);
       // Transcripts keep no structured attachment record, only the channel
@@ -452,7 +458,7 @@ export class WebData {
       // message from a messaging channel count, and only files filed under
       // this session's own channel chats (the image store's own naming).
       const allowed = this.media.get(id) ?? new Set<string>();
-      const filedAs = imageSessionKeys(key, this.options.owner, id === this.catalog().ownerId);
+      const filedAs = imageSessionKeys(key, this.options.owner, owner);
       // A picture the agent sent: its MEDIA:/STICKER: tag becomes the id it
       // was filed under at delivery, or "gone" — the path never goes out.
       page.messages = page.messages.map((message) => message.role !== "assistant" ? message
@@ -461,7 +467,7 @@ export class WebData {
         if (message.role !== "user" || !INBOUND_CHANNELS.has(message.channel)) continue;
         // A browser upload is filed as web_owner (channels/web.ts), and only a
         // web message may name one; a web message names nothing else.
-        const filed = message.channel === "web" ? (id === this.catalog().ownerId ? [WEB_IMAGE_KEY] : []) : filedAs;
+        const filed = message.channel === "web" ? (owner ? [WEB_IMAGE_KEY] : []) : filedAs;
         for (const path of imagePaths(message.content)) if (isImageFiledFor(basename(path), filed)) allowed.add(path);
       }
       if (allowed.size > 4096) allowed.clear();

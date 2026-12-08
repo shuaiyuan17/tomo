@@ -43,7 +43,6 @@ Before direct edits, copy `~/.tomo/config.json` to `~/.tomo/config.json.bak`. Ch
     "baseUrl": "http://localhost:4000",
     "apiKey": "sk-tomo-local"
   },
-  "maxTurns": 50,
   "mcpServers": {
     "github-copilot": {
       "type": "http",
@@ -100,7 +99,7 @@ Before direct edits, copy `~/.tomo/config.json` to `~/.tomo/config.json.bak`. Ch
 | `litellm.mode` | string | Optional mode label. `"anthropic-compatible"` (default) is a generic proxy; `"chatgpt-subscription"` is the tested OpenAI/ChatGPT subscription path through LiteLLM. Also settable with `TOMO_LITELLM_MODE`. |
 | `litellm.baseUrl` | string | Optional LiteLLM proxy base URL, e.g. `http://localhost:4000`. When set, Tomo still uses Claude Agent SDK but sends SDK model calls to the proxy via `ANTHROPIC_BASE_URL`. |
 | `litellm.apiKey` | string | LiteLLM proxy key sent as `ANTHROPIC_API_KEY`. This is the proxy key, not an Anthropic key. For ChatGPT subscription models, LiteLLM owns the OAuth device flow and token storage. |
-| `maxTurns` | number | Max agent turns per single user message (one turn ≈ one tool-use round). Default `50`. Raise if you see "max turns exceeded" on long tool chains. |
+| `maxTurns` | number | **Deprecated, ignored.** Turns are not capped (main session or sub-session); an old config that sets it (or `subsessions.maxTurns`, or `TOMO_MAX_TURNS`) still starts, and the log warns once at startup. Safe to delete. |
 | `steering` | boolean | Optional. Default `true`. User messages that arrive while a turn is in flight bypass the per-session queue and are injected at the next tool-call boundary. If the current turn has no boundary left, the message runs as a follow-up turn. Cron, continuity, and other system-originated turns still queue normally. Set `false` or `TOMO_STEERING=false` to keep mid-turn messages queued behind the active turn. |
 | `showThinking` | boolean | Optional. Default `false`. Deliver the model's `thinking` content blocks to the chat alongside its reply, each prefixed with `💭`. Purely a content-block-type decision — outbound text is never pattern-matched. When the flag is OFF the SDK runs thinking `display: "omitted"`, which leaves thinking blocks empty, and any thinking block is dropped — not delivered, not recorded in the transcript. When a NON-EMPTY one is dropped (an empty one is the normal case and is ignored), what happens next depends on what follows it: if the model then ships a `text` block, nothing more is done; if it makes a tool call, the model is told after that tool batch that its last message did not reach the user, so it can write one as its reply (never on a sub-session, whose text is not delivered by design); if the turn simply ends on the dropped block, the harness runs one follow-up turn saying the same, delivered to the same chat (not for silent housekeeping/heartbeat turns, steered-in messages, or such a follow-up turn itself — at most one repair per dropped block). A turn whose only content was a dropped thinking block is silent rather than sending the "I'm not sure how to respond" fallback. Also settable with `TOMO_SHOW_THINKING`. **Read at session start only.** The flag also sets the SDK's thinking `display` (`omitted` when off, `summarized` when on), and that is fixed when the session spawns — changing it mid-session takes effect on the next session, so run `tomo restart` to apply it now. |
 | `mcpServers` | object | External MCP servers keyed by server name. Supports stdio (`command`, `args`, `env`), HTTP (`type: "http"`, `url`, `headers`), and SSE (`type: "sse"`, `url`, `headers`). Environment variables like `${HOME}` expand in `url`, `headers`, `env`, and `args`. |
@@ -142,5 +141,5 @@ Start it with `litellm --config ~/litellm-chatgpt.yaml`, then set Tomo's model t
 ## Requirements and overrides
 
 - **At least one channel must be configured** — either `channels.telegram.token` or `channels.imessage.provider: "imsg"`. Startup fails otherwise.
-- **Env vars override file values** where they exist: `TELEGRAM_BOT_TOKEN`, `IMESSAGE_PROVIDER`, `IMSG_CLI_PATH`, `IMSG_DB_PATH`, `CLAUDE_MODEL`, `TOMO_LITELLM_BASE_URL`, `TOMO_LITELLM_API_KEY`, `TOMO_LITELLM_MODE`, `TOMO_CITY`, `TOMO_CONTINUITY`, `TOMO_CONTINUITY_INTERVAL_MINUTES`, `TOMO_WORKSPACE`, `SESSIONS_DIR`, `HISTORY_LIMIT`, `TOMO_MAX_TURNS`, `TOMO_STEERING`.
+- **Env vars override file values** where they exist: `TELEGRAM_BOT_TOKEN`, `IMESSAGE_PROVIDER`, `IMSG_CLI_PATH`, `IMSG_DB_PATH`, `CLAUDE_MODEL`, `TOMO_LITELLM_BASE_URL`, `TOMO_LITELLM_API_KEY`, `TOMO_LITELLM_MODE`, `TOMO_CITY`, `TOMO_CONTINUITY`, `TOMO_CONTINUITY_INTERVAL_MINUTES`, `TOMO_WORKSPACE`, `SESSIONS_DIR`, `HISTORY_LIMIT`, `TOMO_STEERING`.
 - `workspaceDir`, `sessionsDir`, `historyLimit` are env-only — they're not read from the JSON file.

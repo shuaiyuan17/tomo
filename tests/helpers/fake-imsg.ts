@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { onTestFailed, vi } from "vitest";
 import { ImsgChannel, type ImsgCapabilities, type ImsgChannelConfig } from "../../src/channels/imessage-imsg.js";
+import type { IncomingMessage } from "../../src/channels/types.js";
 import { NULL_SERVICE_LOOKUP } from "../../src/channels/imsg-satellite.js";
 import { NULL_ATTACHMENT_LOOKUP } from "../../src/channels/imsg-attachment-lookup.js";
 
@@ -176,6 +177,16 @@ export function makeChannel(options: {
   };
 }
 
+/** `makeChannel`, started, with an accept-everything `handler` spy already
+ *  registered for inbound messages. */
+export async function startChannel(options: Parameters<typeof makeChannel>[0] = {}) {
+  const made = makeChannel(options);
+  await made.channel.start();
+  const handler = vi.fn(async (_message: IncomingMessage) => true);
+  made.channel.onMessage(handler);
+  return { ...made, handler };
+}
+
 export const isWatchChild = (child: FakeChild): boolean => child.stdin.lines.some((l) => (JSON.parse(l) as RpcRequest).method === "watch.subscribe");
 
 /** The channel's mutation child (spawned now if there is none), as its fake. */
@@ -214,6 +225,26 @@ export async function settle(times = 6): Promise<void> {
 export function leavingPending(...methods: string[]): Responder {
   return (req, child) => {
     if (!methods.includes(req.method)) defaultResponder(req, child);
+  };
+}
+
+/** `defaultResponder`, except `method` gets a JSON-RPC error response: a
+ *  DEFINITE refusal (the bridge says it did not send), so the channel may
+ *  fall back without risking a double-send. */
+export function refusing(method: string, code: number, message: string, data?: unknown): Responder {
+  return (req, child) => {
+    if (req.method === method) child.respondError(req.id, code, message, data);
+    else defaultResponder(req, child);
+  };
+}
+
+/** `defaultResponder`, except the child dies with `method` in flight: no error
+ *  response exists to prove the request was NOT dispatched (an AMBIGUOUS
+ *  failure), so a fallback could deliver the message twice. */
+export function dyingOn(method: string): Responder {
+  return (req, child) => {
+    if (req.method === method) child.emit("exit", 1, null);
+    else defaultResponder(req, child);
   };
 }
 

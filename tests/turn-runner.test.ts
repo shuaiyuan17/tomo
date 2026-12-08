@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Channel, OutgoingMessage, StopTypingOptions } from "../src/channels/types.js";
 import { DeliveryPipeline } from "../src/agent/delivery-pipeline.js";
 import { isSilentReply } from "../src/agent/text-utils.js";
-import { EMPTY_REPLY, STEER_MERGED, SdkResultError } from "../src/agent/live-session.js";
+import { EMPTY_REPLY, STEER_MERGED, SdkResultError, TurnInterruptedError } from "../src/agent/live-session.js";
 import { PartialSendError } from "../src/channels/types.js";
 import {
   TurnRunner,
@@ -125,7 +125,7 @@ function sendSpec(h: Harness, overrides: Partial<TurnSpec> = {}): TurnSpec {
 
 describe("injectTimestamp", () => {
   it("stamps a channel-labeled timestamp prefix", () => {
-    expect(injectTimestamp("hi", "telegram")).toMatch(/^\[telegram · .+ \d{2}\/\d{2} \d{2}:\d{2} .+\] hi$/);
+    expect(injectTimestamp("hi", "telegram")).toMatch(/^\[telegram · \w{3} \d{4}\/\d{2}\/\d{2} \d{2}:\d{2} .+\] hi$/);
   });
 
   it("omits the channel label when none is given", () => {
@@ -137,16 +137,16 @@ describe("injectTimestamp", () => {
 // the spec's `thrown` policy — not the block sink — decides what the chat
 // sees, and the boolean CronScheduler.markRun reads says the turn failed.
 describe("SDK error results through the turn pipeline", () => {
-  const maxTurns = () => new SdkResultError(
-    "I ran out of steps trying to complete that. Can you try a simpler request?",
-    "error_max_turns",
-    ["too many turns"],
+  const executionError = () => new SdkResultError(
+    "Something went wrong while I was working on that and the turn stopped early.",
+    "error_during_execution",
+    ["the CLI died"],
   );
 
   it("user turn: reports failure, delivers the visible error after the blocks that shipped, records both", async () => {
     const h = makeHarness(async (req) => {
       await req.onBlock?.("partial progress");
-      throw maxTurns();
+      throw executionError();
     });
 
     const ok = await h.runner.runTurn(replySpec(h));
@@ -154,18 +154,18 @@ describe("SDK error results through the turn pipeline", () => {
     expect(ok).toBe(false);
     expect(h.channel.sent.map((m) => m.text)).toEqual([
       "partial progress",
-      "[error] I ran out of steps trying to complete that. Can you try a simpler request?",
+      "[error] Something went wrong while I was working on that and the turn stopped early.",
     ]);
     expect(h.transcript.map((t) => t.content)).toEqual([
       "partial progress",
-      "[error] I ran out of steps trying to complete that. Can you try a simpler request?",
+      "[error] Something went wrong while I was working on that and the turn stopped early.",
     ]);
     expect(h.errorNotes).toHaveLength(1);
     expect(h.typingStops).toEqual([{ clear: true }]);
   });
 
   it("group cron (note-only): nothing reaches the chat, the failure is queued for the next turn, run reported failed", async () => {
-    const h = makeHarness(async () => { throw maxTurns(); });
+    const h = makeHarness(async () => { throw executionError(); });
 
     const ok = await h.runner.runTurn(sendSpec(h, {
       key: "telegram:-100group",
@@ -182,7 +182,7 @@ describe("SDK error results through the turn pipeline", () => {
     expect(h.channel.sent).toEqual([]);
     expect(h.errorNotes).toEqual([{
       sessionKey: "telegram:-100group",
-      visibleError: "[error] cron failed: I ran out of steps trying to complete that. Can you try a simpler request?",
+      visibleError: "[error] cron failed: Something went wrong while I was working on that and the turn stopped early.",
     }]);
   });
 
@@ -335,6 +335,37 @@ describe("TurnRunner reply turns", () => {
     expect(result).toBe(true);
     expect(h.transcript).toHaveLength(0);
     expect(h.channel.sent).toHaveLength(0);
+    expect(h.typingStops).toEqual([{ clear: true }]);
+  });
+
+  it.each([true, false])("a steer merged into a turn that failed puts its notes back and tells the next turn (error already shown: %s)", async (shown) => {
+    const restored: string[] = [];
+    const settled: string[] = [];
+    const told: string[] = [];
+    const ownerOnly: unknown[] = [];
+    const h = makeHarness(async (req) => {
+      req.onPromptHandedOff?.();
+      req.replyContext!.joinedFailure = { error: new Error("API Error: 529"), shown };
+      return STEER_MERGED;
+    }, {
+      drainPendingNotes: () => "[note] ",
+      settlePendingNotes: (_key, notes) => { settled.push(notes); },
+      restoreInterruptedPendingNotes: (_key, notes) => { restored.push(notes); },
+      queueDeliveryFailureNote: (_key, note, owner) => { told.push(note); ownerOnly.push(owner); },
+    });
+    const result = await h.runner.runTurn(replySpec(h, {
+      prompt: "what time is it?",
+      delivery: { kind: "reply", channel: h.channel, chatId: "123", steer: true, steerAudience: [shown ? replySpec(h).key : "telegram:-100"] },
+    }));
+
+    expect(result).toBe(false);
+    // Written in the session's own chat, or in a summoned group.
+    expect(ownerOnly).toEqual([shown]);
+    expect(settled).toEqual([]);
+    expect(restored).toEqual(["[note] "]);
+    expect(told).toEqual([expect.stringContaining("what time is it?")]);
+    // One error in the chat, never two.
+    expect(h.channel.sent.map((m) => m.text)).toEqual(shown ? [] : ["[error] API Error: 529"]);
     expect(h.typingStops).toEqual([{ clear: true }]);
   });
 
@@ -861,5 +892,24 @@ describe("TurnRunner: an error the policy kept out of the chat", () => {
     await h.runner.runTurn(sendSpec(h, { errors: { ...noteOnly(), thrown: "deliver" } }));
     expect(h.channel.sent.map((m) => m.text)).toEqual(["[error] cron failed: boom"]);
     expect(reports).toEqual([]);
+  });
+
+  const SAFEGUARD = "API Error: Example Model's safeguards flagged this message (https://example.invalid). Details follow.\n\nRequest ID: req_1";
+
+  // The response path is a different branch from the thrown one: an
+  // error-shaped REPLY under `response: "note-only"` is reported too.
+  it.each<{ name: string; respond: () => Promise<string>; errors?: Partial<TurnSpec["errors"]>; reported: string[]; ok?: boolean }>([
+    { name: "an error-shaped response under response: note-only is reported", respond: async () => "API Error: 529 overloaded", reported: ["API Error: 529 overloaded"] },
+    { name: "a thrown error under thrown: ignore is reported", respond: async () => { throw new SdkResultError(SAFEGUARD, "success"); }, errors: { thrown: "ignore" }, reported: [SAFEGUARD] },
+    { name: "a silent NO_REPLY reply is not an error", respond: async () => "NO_REPLY", reported: [], ok: true },
+    { name: "an interrupted turn (/rewind) is not an error", respond: async () => { throw new TurnInterruptedError(); }, reported: [] },
+    { name: "a policy without a notice target reports nothing", respond: async () => { throw new Error("boom"); }, errors: { ownerNotice: undefined }, reported: [] },
+  ])("$name, and nothing reaches the chat", async ({ respond, errors, reported, ok = false }) => {
+    const reports: unknown[][] = [];
+    const h = makeHarness(respond, { reportSuppressedError: (...args) => { reports.push(args); } });
+    await expect(h.runner.runTurn(sendSpec(h, { errors: { ...noteOnly(), ...errors } }))).resolves.toBe(ok);
+
+    expect(reports).toEqual(reported.map((detail) => ["telegram:123", ownerNotice, detail]));
+    expect(h.channel.sent).toEqual([]);
   });
 });

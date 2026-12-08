@@ -7,7 +7,7 @@ import { filterScaffoldLeak } from "../src/agent/scaffold-filter.js";
 // sdk-options and the logger stubbed; none of them participate in the
 // rendering path under test.
 vi.mock("@anthropic-ai/claude-agent-sdk", () => ({ query: vi.fn() }));
-vi.mock("../src/agent/sdk-options.js", () => ({ resetTurnBudget: vi.fn() }));
+vi.mock("../src/agent/sdk-options.js", () => ({}));
 vi.mock("../src/logger.js", () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));

@@ -1,3 +1,4 @@
+import { memo, useMemo } from "react";
 import { ArrowUpRightIcon, BotIcon, BrainIcon, CircleCheckIcon, CircleDotIcon, CircleIcon, FilePenLineIcon, FileTextIcon, GlobeIcon, ImageIcon,
   LayersIcon, ListTodoIcon, MessageSquareTextIcon, SearchIcon, TerminalIcon, WrenchIcon, type LucideIcon } from "lucide-react";
 import type { TodoEntry, WebSource } from "../../src/web/protocol.js";
@@ -56,7 +57,7 @@ function StateText({ status }: { status?: TraceStatus }) {
     : status === "error" ? <span className="sr-only">{t("trace.failed")}</span> : null;
 }
 
-export function ToolCall({ row, running }: { row: ToolRow; running: boolean }) {
+export const ToolCall = memo(function ToolCall({ row, running }: { row: ToolRow; running: boolean }) {
   const result = row.result;
   const { t } = useTranslation("chat");
   const label = useResultLabel(row.name, result?.isError === true);
@@ -85,7 +86,7 @@ export function ToolCall({ row, running }: { row: ToolRow; running: boolean }) {
         <ImageOutput count={result.images} /></div> : null}
     </TraceCollapsibleContent>
   </TraceCollapsible>;
-}
+});
 
 /** An image in a tool's output: named, never fetched (the server does not serve its bytes). */
 function ImageOutput({ count }: { count: number }) {
@@ -95,7 +96,7 @@ function ImageOutput({ count }: { count: number }) {
 }
 
 /** A thinking block: one folded, muted line (sans, never the reply serif), opening in place to the text. */
-export function Thinking({ text, truncated = false, className }: { text: string; truncated?: boolean; className?: string }) {
+export const Thinking = memo(function Thinking({ text, truncated = false, className }: { text: string; truncated?: boolean; className?: string }) {
   const { t } = useTranslation("chat");
   return <TraceCollapsible data-kind="thinking" className={cn("font-sans", className)}>
     <TraceCollapsibleTrigger>
@@ -106,10 +107,10 @@ export function Thinking({ text, truncated = false, className }: { text: string;
         <Text>{text + (truncated ? "\n\n…" : "")}</Text></div>
     </TraceCollapsibleContent>
   </TraceCollapsible>;
-}
+});
 
 /** `running`: this is the run still growing (its last call without a result is named in the summary). `steps`: the calls with any thinking between them, in order. */
-export function ToolGroup({ tools, steps, open, onOpenChange, running, className }:
+export const ToolGroup = memo(function ToolGroup({ tools, steps, open, onOpenChange, running, className }:
   { tools: ToolRow[]; steps?: Array<ToolRow | ThinkingRow>; open: boolean; onOpenChange: (open: boolean) => void; running: boolean; className?: string }) {
   const { t } = useTranslation("chat");
   const label = groupLabel(tools, running);
@@ -132,7 +133,7 @@ export function ToolGroup({ tools, steps, open, onOpenChange, running, className
       </Trace>
     </TraceCollapsibleContent>
   </TraceCollapsible>;
-}
+});
 
 /**
  * The agent's todo list (its latest TodoWrite in the turn): "To-dos · 3 of 7
@@ -140,7 +141,7 @@ export function ToolGroup({ tools, steps, open, onOpenChange, running, className
  * the turn runs), what is left and what is done. Open while the turn runs,
  * folded once it is over, unless the reader chose.
  */
-export function TodoList({ row, running, open, onOpenChange }: { row: TodosRow; running: boolean; open: boolean; onOpenChange: (open: boolean) => void }) {
+export const TodoList = memo(function TodoList({ row, running, open, onOpenChange }: { row: TodosRow; running: boolean; open: boolean; onOpenChange: (open: boolean) => void }) {
   const { t } = useTranslation("chat");
   const { active, left, done } = todoSections(row.todos);
   return <TraceCollapsible data-kind="todos" open={open} onOpenChange={onOpenChange} className="font-sans">
@@ -160,7 +161,7 @@ export function TodoList({ row, running, open, onOpenChange }: { row: TodosRow; 
       </Trace>
     </TraceCollapsibleContent>
   </TraceCollapsible>;
-}
+});
 
 function Todo({ todo, state, running }: { todo: TodoEntry; state: "active" | "left" | "done"; running: boolean }) {
   const Icon = state === "done" ? CircleCheckIcon : state === "active" ? CircleDotIcon : CircleIcon;
@@ -177,9 +178,9 @@ function Todo({ todo, state, running }: { todo: TodoEntry; state: "active" | "le
 }
 
 /** The pages a turn used: one folded line opening to a link per page (title when known, and its host). Nothing is fetched until a link is clicked. */
-export function Sources({ sources, open, onOpenChange }: { sources: WebSource[]; open: boolean; onOpenChange: (open: boolean) => void }) {
+export const Sources = memo(function Sources({ sources, open, onOpenChange }: { sources: WebSource[]; open: boolean; onOpenChange: (open: boolean) => void }) {
   const { t } = useTranslation("chat");
-  const shown = sources.filter((source) => safeHref(source.url));
+  const shown = useMemo(() => sources.filter((source) => safeHref(source.url)), [sources]);
   if (!shown.length) return null;
   return <TraceCollapsible data-kind="sources" open={open} onOpenChange={onOpenChange} className="font-sans">
     <TraceCollapsibleTrigger>
@@ -205,7 +206,7 @@ export function Sources({ sources, open, onOpenChange }: { sources: WebSource[];
       </Trace>
     </TraceCollapsibleContent>
   </TraceCollapsible>;
-}
+});
 
 /** A page without a title: its URL without the scheme. */
 const shortUrl = (url: string) => url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
@@ -235,7 +236,7 @@ function MoreActivity({ block, running, choices, onChoice }: { block: Extract<Vi
  * reader's choice per block key. Groups and Sources start folded; a todo
  * list starts open while its turn runs and folded once it is over.
  */
-export function TurnBlock({ block, running, choices, onChoice }:
+export const TurnBlock = memo(function TurnBlock({ block, running, choices, onChoice }:
   { block: TurnStep; running: boolean; choices: Readonly<Record<string, boolean>>; onChoice: (key: string, open: boolean) => void }) {
   switch (block.kind) {
     case "tool": return <ToolCall row={block.row} running={running} />;
@@ -249,7 +250,7 @@ export function TurnBlock({ block, running, choices, onChoice }:
       onRawOpen={(value) => onChoice(`raw:${block.rows[0].toolUseId}`, value)} />;
     case "more": return <MoreActivity block={block} running={running} choices={choices} onChoice={onChoice} />;
   }
-}
+});
 
 /** The server met transcript lines it could not read (a changed SDK format, a corrupt line): say so rather than show less in silence. */
 export function UnreadableNote({ children, className }: { children?: string; className?: string }) {

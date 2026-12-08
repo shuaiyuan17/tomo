@@ -4,7 +4,7 @@ export const tasks = {
   watchers: "Show watchers", watchersCount_one: "Show watchers ({{count}})", watchersCount_other: "Show watchers ({{count}})",
   empty: "Nothing running in the background.", groupTag: " · group",
   shellTitle: "{{label}}\n\n{{command}}\n\nOpen to see the full command", untitled: "Untitled task",
-  backgroundTitle: "Keeps running after Tomo has replied", backgroundTag: "background · ", working: "Working", childrenRunning: "what it started is still running",
+  backgroundTitle: "Keeps running after Tomo has replied", backgroundTag: "background", working: "Working", childrenRunning: "what it started is still running",
   foldedShells_one: "{{count}} shell command done", foldedShells_other: "{{count}} shell commands done",
   lastStep_one: "{{tool}} · {{count}} tool use", lastStep_other: "{{tool}} · {{count}} tool uses",
   type: { local_agent: "subagent", local_bash: "shell", local_workflow: "workflow", monitor: "monitor", mcp_task: "MCP task", remote_agent: "remote agent", task: "task" },
@@ -28,11 +28,17 @@ export const tasks = {
   command: { heading: "Command", truncated: "\n… (truncated)" },
   subsession: {
     group: "Sub-sessions", openTitle: "Open {{id}} to talk to it",
+    cloud: "Runs in the cloud (Claude Managed Agents)", cloudSpend: "{{spent}} of {{budget}} spent", cloudSpent: "{{spent}} spent",
     earlier_one: "{{n}} earlier", earlier_other: "{{n}} earlier",
     state: { working: "Working", background: "Waiting on background work", active: "Active", queued: "Queued", waitingOwner: "Waiting for you", needsYou: "Needs you", waiting: "Waiting", finished: "Done", cancelled: "Cancelled", failed: "Failed" },
     conversation: "Conversation with {{id}}",
     you: "You", tag: { ask: "Question", notify: "Update" }, report: "Report", earlierReport: "Earlier report #{{seq}}",
     checkpoint: { heading: "Checkpoint" },
+    work: { heading: "Running in the background", running_one: "{{count}} running", running_other: "{{count}} running" },
+    context: {
+      label: "Context", progress: "Context tokens used",
+      compacted: "Compacted: {{sizes}}", compactedNoSizes: "Compacted",
+    },
     doing: { heading: "What {{agent}}'s doing", inProgress: "In progress", pending: "Not started", done: "Done", earlier: "Show {{count}} earlier", fewer: "Show fewer" },
     progress: { label: "What {{agent}}'s doing: ", show: "Show what {{agent}}'s doing", hide: "Hide what {{agent}}'s doing", next: "Next: {{step}}", count: "{{done}} of {{total}} steps done" },
     updates: {
@@ -53,6 +59,7 @@ export const tasks = {
     error: {
       ended: "Not sent: the task has ended.", full: "Not sent: too many messages are already waiting for it.",
       gone: "Not sent: the task is gone.", unavailable: "Not sent: sub-sessions can't be reached right now.",
+      secret: "Not sent: it holds a password or key, and this task runs in the cloud.",
       network: "Not confirmed. It may not have arrived.",
     },
   },

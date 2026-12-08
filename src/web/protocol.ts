@@ -50,6 +50,9 @@ export const messageInputSchema = z.object({
   refiled: z.array(z.string().min(1).max(4096)).min(1).max(6).optional(),
   /** Replying to (or, with `reaction`, reacting to) an earlier message. */
   reply: webReplySchema.optional(),
+  /** The client it came from, when not the browser: set by the HTTP layer from
+   *  `X-Tomo-Client` only (a body's own value is dropped), for the inbound stamp. */
+  client: z.literal("ios").optional(),
 }).strict().refine((input) => {
   const content = input.text.length > 0 || (input.images?.length ?? 0) > 0 || (input.files?.length ?? 0) > 0 || (input.refiled?.length ?? 0) > 0;
   // A reaction is the whole message; anything else needs content of its own.
@@ -106,6 +109,8 @@ export interface WebSubsession {
   reportSeq?: number;
   /** What it is doing now: the plan step it marked in progress (task_plan). */
   step?: string;
+  /** How far its plan has got: steps done since it was started (or last reopened), of those and the ones ahead. Open tasks with a plan only. */
+  progress?: { done: number; total: number };
   /** A turn is running on it right now. */
   working: boolean;
   /**
@@ -116,6 +121,14 @@ export interface WebSubsession {
   background?: true;
   /** The model id its turns run on (its own, else the configured default), resolved: e.g. claude-sonnet-5-5. */
   model?: string;
+  /**
+   * It runs in Anthropic's cloud (Claude Managed Agents), not on this
+   * machine: shown with a cloud next to its model.
+   */
+  backend?: "managed";
+  /** backend managed: what it has spent so far (list price) and its cap, in US dollars. */
+  spentUsd?: number;
+  budgetUsd?: number;
   createdAt: number;
   lastActivityAt: number;
   endedAt?: number;
@@ -125,7 +138,20 @@ export interface WebSubsession {
   revision: number;
   /** The owner may write to it (not cancelled or failed). */
   writable: boolean;
+  /**
+   * How much of the model's context window its conversation filled when its
+   * last turn ended, in tokens. `max`: the window, when known. Absent when
+   * no reading is known (no turn yet, a cloud task, right after a compaction)
+   * or the task will not run again.
+   */
+  context?: { used: number; max?: number };
 }
+/**
+ * One compaction of a task's conversation. `by`: "main", its owning session
+ * asked; "limit", over the configured size; "auto", the SDK's own (context
+ * near the model's window). `before` / `after`: the context in tokens, when known.
+ */
+export interface WebSubsessionCompaction { at: number; by: "main" | "limit" | "auto"; before?: number; after?: number }
 /** One line of the owner ↔ task conversation (what the owner wrote, and what the task said back through its tools). */
 export interface WebSubsessionEntry {
   seq: number;
@@ -169,9 +195,16 @@ export interface WebSubsessionDetail extends WebSubsession {
   earlierReports?: Array<{ seq: number; text: string; truncated?: true }>;
   report?: string;
   reportTruncated?: boolean;
+  /** The times its conversation was compacted (failed tries left out), oldest first. Absent when none. */
+  compactions?: WebSubsessionCompaction[];
 }
-/** `available: false`: sub-sessions are off, or their table cannot be read right now. */
-export interface WebSubsessionList { available: boolean; tasks: WebSubsession[] }
+/**
+ * `available: false`: sub-sessions are off, or their table cannot be read right now.
+ * `searched`: the answer to a search (`?q=`), so `tasks` are the matches and not the rail's
+ * list. A client reads it to tell a tomo that searched from an older one, which ignores `q`
+ * and answers with its list.
+ */
+export interface WebSubsessionList { available: boolean; searched?: true; tasks: WebSubsession[] }
 /** The owner's message to one of their sub-sessions (the same as `/s <id> <text>` in their DM). */
 export const subsessionMessageSchema = z.object({ requestId: z.uuid(), text: z.string().trim().min(1).max(16_000) }).strict();
 export type SubsessionMessageInput = z.infer<typeof subsessionMessageSchema>;
@@ -186,7 +219,14 @@ export interface WebSubsessionDoneResult { task: WebSubsession }
 export const SUBSESSION_ID = /^s[1-9]\d{0,8}$/;
 
 export interface WebTask {
+  /**
+   * The browser session it runs in. For a task of one of the owner's
+   * sub-sessions (`subsessionId` set) this is an id of its own, in no catalog:
+   * the task routes take it like any other.
+   */
   sessionId: string;
+  /** Set when it is the work of one of the owner's sub-sessions (`s12`): shown in that task's view, not as a conversation's. */
+  subsessionId?: string;
   taskId: string;
   taskType: string;
   subagentType?: string;
@@ -256,7 +296,7 @@ export type ToolActivity =
    * `old` / `new`: a memory_str_replace's two texts, each clipped to 80 characters; `lines`: how many a memory_append adds;
    * `pathAltered`: the shown path (`to` for a move) is not the exact one (collapsed, clipped, scrubbed), so it is not a link.
    */
-  | { kind: "memory_write"; path: string; pathAltered?: true; created?: true; chars: number }
+  | { kind: "memory_write"; path: string; pathAltered?: true; created?: true; chars?: number }
   | { kind: "memory_str_replace"; path: string; pathAltered?: true; old: string; new: string }
   | { kind: "memory_append"; path: string; pathAltered?: true; lines: number }
   | { kind: "memory_move"; from: string; to: string; pathAltered?: true }
@@ -505,6 +545,11 @@ export interface WebCost {
   /** Per model, from rows that carry the split; `unsplitCostUsd` is the rest of the range's cost. */
   models: WebCostModel[];
   unsplitCostUsd: number;
+  /**
+   * Cloud tasks in the range, costliest first: money billed to the API key.
+   * In none of the other figures, which are estimates of subscription use.
+   */
+  cloud: { costUsd: number; list: { id: string; label: string; costUsd: number }[] };
   topTurns: WebCostTurn[];
   /** Relative to today, whatever the range. */
   glance: WebCostGlance;
@@ -742,6 +787,19 @@ export class WebError extends Error {
 export const TASK_ACTIONS = ["stop", "background"] as const;
 export type TaskAction = (typeof TASK_ACTIONS)[number];
 /** This is a closed RPC protocol, never a generic method/file/command proxy. */
+/** A sub-session search query (`GET /api/v1/subsessions?q=`) is cut to this many UTF-16 units, at a whole character. */
+export const SEARCH_QUERY_MAX = 200;
+
+/** `query` cut to SEARCH_QUERY_MAX, never through the middle of a character (half an emoji would match other emoji). */
+export function clipSearchQuery(query: string): string {
+  let out = "";
+  for (const point of query) {
+    if (out.length + point.length > SEARCH_QUERY_MAX) break;
+    out += point;
+  }
+  return out;
+}
+
 export const rpcSchema = z.discriminatedUnion("method", [
   z.object({ method: z.literal("message"), epoch: z.uuid(), input: messageInputSchema }).strict(),
   /** The daemon's current epoch, for local (web-process) mutations. */
@@ -779,8 +837,8 @@ export const rpcSchema = z.discriminatedUnion("method", [
   z.object({ method: z.literal("credential-submit"), epoch: z.uuid(), id: z.uuid(), input: credentialSubmitSchema }).strict(),
   /** The permission card's answer, for the permission broker. */
   z.object({ method: z.literal("permission-decide"), epoch: z.uuid(), id: z.uuid(), decision: permissionDecisionSchema.shape.decision }).strict(),
-  /** The owner's sub-sessions, for the Tasks rail. */
-  z.object({ method: z.literal("subsessions") }).strict(),
+  /** The owner's sub-sessions, for the Tasks rail; with `query`, those matching it instead (older ones included). */
+  z.object({ method: z.literal("subsessions"), query: z.string().max(SEARCH_QUERY_MAX).optional() }).strict(),
   /** One of the owner's sub-sessions, with its conversation. */
   z.object({ method: z.literal("subsession"), id: z.string().regex(SUBSESSION_ID) }).strict(),
   /** The owner writes to one of their sub-sessions (task: keys only; groups stay read-only). */
@@ -790,6 +848,18 @@ export const rpcSchema = z.discriminatedUnion("method", [
   z.object({ method: z.literal("permission-revoke"), epoch: z.uuid(), grantId: permissionRevokeSchema.shape.grantId }).strict(),
 ]);
 export type Rpc = z.infer<typeof rpcSchema>;
+/**
+ * Default deadline of a web → daemon RPC. Long enough to ride out a daemon
+ * event-loop stall of 10–20 s (a build or a simulator hogging the machine)
+ * instead of failing the request; under the HTTP socket timeout (30 s). An RPC
+ * the web process gave up on is still answered by the daemon when it catches
+ * up (a late `message` is still admitted: query it by its requestId).
+ */
+export const RPC_TIMEOUT_MS = 20_000;
+/** The deadline of one RPC method: a few wait on something slower than the daemon itself. */
+export function rpcTimeoutMs(method: Rpc["method"]): number {
+  return method === "usage" ? USAGE_RPC_TIMEOUT_MS : method === "mcp-reconnect" ? MCP_RECONNECT_RPC_TIMEOUT_MS : RPC_TIMEOUT_MS;
+}
 export type WebSnapshot = Pick<WebBootstrap, "epoch" | "cursor" | "requests" | "blocks" | "tasks" | "compact" | "rateLimit" | "suggestions" | "reactions" | "credentialRequest" | "permissionRequests">;
 export interface WebSync { snapshot: WebSnapshot; replay: EventEnvelope[] | null }
 /** Daemon answer to the `task` RPC. `sessionKey` stays inside the web process. */

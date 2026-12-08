@@ -1,10 +1,11 @@
-import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type FormEvent, type Ref } from "react";
+import { memo, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type FormEvent, type Ref } from "react";
 import { COMPOSER_FIELD, COMPOSER_FORM, COMPOSER_SEND } from "./composer-frame.js";
 import { ArrowUp, Plus, Reply, Sparkles, Square, X } from "lucide-react";
 import type { WebReaction, WebRequest, WebSession } from "../../src/web/protocol.js";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { api, ApiError, dismissRequest, sendMessage, stopTurn } from "./api.js";
 import { AttachmentTray } from "./attachment-tray.js";
@@ -18,8 +19,9 @@ import { applyRestored, dismissAfterAcceptedSend, missingAttachments, resendAfte
 import { quoteFor } from "./reactions.js";
 import { canSendWith, captureSend, imageFiles, noteText, pastedFiles } from "./uploads.js";
 import { useAttachments } from "./use-attachments.js";
-import type { useWeb } from "./use-web.js";
-import { i18n } from "./i18n/index.js";
+import { useNow } from "./use-now.js";
+import { useWebSelector, type WebStore } from "./use-web.js";
+import { i18n, useTranslation } from "./i18n/index.js";
 import { deferred, say, type Message } from "./i18n/message.js";
 
 /**
@@ -42,8 +44,6 @@ export interface ComposerHandle {
   attach(files: File[]): void;
   focus(options?: FocusOptions): void;
 }
-
-type Web = ReturnType<typeof useWeb>;
 
 /** 503s that mean "not accepted, and why" — the draft stays, nothing ran. */
 type Refusal = "interrupted_backlog" | "journal_unavailable" | "persist_failed";
@@ -94,7 +94,6 @@ export function reactFailure(err: unknown): Message {
     : deferred.t("chat:composer.reactUncertain");
 }
 
-/** A resend that could not bring all of the original's attachments back (a failed read, a full tray). */
 /** Who a reply quotes, worded when shown. */
 const selfMessage = deferred.t("chat:composerWho.self");
 const agentMessage = (agent: string) => deferred.t("chat:composerWho.agent", { agent });
@@ -110,9 +109,9 @@ function fitComposer(element: HTMLTextAreaElement | null) {
 
 const IMAGE_ACCEPT = "image/png,image/jpeg,image/gif,image/webp,image/heic,image/heif,.heic,.heif";
 
-export function Composer({ handle, web, session, sessionId, agent, latest, turnActive, canAttach, uploadsOn, filesOn, claim, onAccepted, onSent, onDismiss }: {
+export const Composer = memo(function Composer({ handle, store, session, sessionId, agent, latest, turnActive, canAttach, uploadsOn, filesOn, claim, onAccepted, onSent, onDismiss }: {
   handle: Ref<ComposerHandle>;
-  web: Web; session?: WebSession; sessionId: string; agent: string;
+  store: WebStore; session?: WebSession; sessionId: string; agent: string;
   /** The conversation's latest request, and whether a turn is running in it. */
   latest?: WebRequest; turnActive: boolean;
   canAttach: boolean; uploadsOn: boolean; filesOn: boolean;
@@ -121,14 +120,20 @@ export function Composer({ handle, web, session, sessionId, agent, latest, turnA
   /** Previews of what a send carried, for its pending bubble. */ onSent: (requestId: string, sent: SentAttachments) => void;
   /** A dismissal starts (any confirmation on a bubble closes). */ onDismiss: () => void;
 }) {
-  const live = web.connection === "live";
+  useTranslation("chat");
+  const bootstrap = useWebSelector(store, (s) => s.bootstrap);
+  const connection = useWebSelector(store, (s) => s.connection);
+  const sessionSuggestion = useWebSelector(store, (s) => s.suggestions[sessionId]);
+  const permissionRequests = useWebSelector(store, (s) => s.permissionRequests);
+  const credentialRequest = useWebSelector(store, (s) => s.credentialRequest);
+  const live = connection === "live";
   const writable = !!session?.writable;
   const [draft, setDraft] = useState("");
   /** The message the next send replies to (its quote, as the agent will read it). */
   const [replyingTo, setReplyingTo] = useState<{ id: string; who: Message; text: string } | null>(null);
   /** The last Always allow answered on a card, so its grant ID stays on screen after the card goes. */
   const [granted, setGranted] = useState<GrantedPermission | null>(null);
-  const attachments = useAttachments(web.bootstrap, web.refreshBootstrap, writable ? session!.id : undefined, { images: uploadsOn, files: filesOn });
+  const attachments = useAttachments(bootstrap, store.refreshBootstrap, writable ? session!.id : undefined, { images: uploadsOn, files: filesOn });
   const input = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const ime = useRef(createCompositionGuard());
@@ -180,7 +185,7 @@ export function Composer({ handle, web, session, sessionId, agent, latest, turnA
 
   const send = async (event: FormEvent) => {
     event.preventDefault();
-    if (!canSend || !session || !web.bootstrap) return;
+    if (!canSend || !session || !bootstrap) return;
     const text = draft.trim();
     // Captured now: images added while this sends stay in the tray.
     const { keys: sentKeys, ids: images, files, refiled } = captureSend(attachments.items);
@@ -194,7 +199,7 @@ export function Composer({ handle, web, session, sessionId, agent, latest, turnA
     claim(pendingKey({ requestId }));
     try {
       const request = await sendMessage({ requestId, targetId: session.id, text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(refiled.length ? { refiled } : {}),
-        ...(replyTo ? { reply: { text: replyTo.text } } : {}) }, web.bootstrap, web.refreshBootstrap);
+        ...(replyTo ? { reply: { text: replyTo.text } } : {}) }, bootstrap, store.refreshBootstrap);
       if (sentKeys.length) {
         const taken = attachments.take(sentKeys);
         const pictures = taken.filter((item) => item.kind !== "file"), others = taken.filter((item) => item.kind === "file");
@@ -202,7 +207,7 @@ export function Composer({ handle, web, session, sessionId, agent, latest, turnA
           ...(pictures.length ? { images: pictures.map((item) => item.preview) } : {}),
           ...(others.length ? { files: others.map((item) => ({ name: item.file.name, size: item.file.size })) } : {}) });
       }
-      web.acceptRequest({ ...request, text, timestamp: Date.now() });
+      store.acceptRequest({ ...request, text, timestamp: Date.now() });
       // Accepted, and it really was that message (or the owner's edit of it):
       // only now does the interrupted one go.
       const replaced = dismissAfterAcceptedSend(sentAs, text, sentKeys);
@@ -220,9 +225,9 @@ export function Composer({ handle, web, session, sessionId, agent, latest, turnA
   };
 
   const dismiss = async (requestId: string, quiet = false) => {
-    if (!web.bootstrap) return;
+    if (!bootstrap) return;
     onDismiss();
-    try { web.applyRequest(await dismissRequest(requestId, web.bootstrap, web.refreshBootstrap)); }
+    try { store.applyRequest(await dismissRequest(requestId, bootstrap, store.refreshBootstrap)); }
     catch { if (!quiet) setFeedback(deferred.t("chat:composer.dismissFailed"), true); }
   };
 
@@ -232,11 +237,11 @@ export function Composer({ handle, web, session, sessionId, agent, latest, turnA
    * where they are.
    */
   const react = async (quote: string, reaction: WebReaction, replaces?: string) => {
-    if (!writable || !session || !web.bootstrap || !live) return;
+    if (!writable || !session || !bootstrap || !live) return;
     const requestId = crypto.randomUUID();
     try {
-      const request = await sendMessage({ requestId, targetId: session.id, text: "", reply: { text: quote, reaction } }, web.bootstrap, web.refreshBootstrap);
-      web.acceptRequest({ ...request, text: "", timestamp: Date.now() });
+      const request = await sendMessage({ requestId, targetId: session.id, text: "", reply: { text: quote, reaction } }, bootstrap, store.refreshBootstrap);
+      store.acceptRequest({ ...request, text: "", timestamp: Date.now() });
       if (replaces) void dismiss(replaces, true);
       onAccepted();
     } catch (err) { setFeedback(reactFailure(err), true); }
@@ -288,7 +293,7 @@ export function Composer({ handle, web, session, sessionId, agent, latest, turnA
       const request = await api<WebRequest>(`/messages/${uncertain}`);
       // The answer goes into the request stream, so the status line shows it
       // live (and follows it to Completed) instead of a frozen copy.
-      if (request.sessionId) { web.acceptRequest(request); setFeedback(null); }
+      if (request.sessionId) { store.acceptRequest(request); setFeedback(null); }
       else setFeedback(requestMessage(request.state, agent), request.state !== "completed" && request.state !== "running" && request.state !== "queued");
       // Unknown stays unresolved; refused and interrupted were not answered, so the draft is kept.
       if (request.state !== "unknown") { remember(null); if (request.state !== "refused" && request.state !== "interrupted") setDraft(""); }
@@ -297,10 +302,10 @@ export function Composer({ handle, web, session, sessionId, agent, latest, turnA
   };
 
   const stop = async () => {
-    if (!web.bootstrap || stopping) return;
+    if (!bootstrap || stopping) return;
     setStopping(true); setFeedback(deferred.t("chat:composer.stopping"));
     try {
-      const { stopped } = await stopTurn(web.bootstrap, web.refreshBootstrap);
+      const { stopped } = await stopTurn(bootstrap, store.refreshBootstrap);
       if (!stopped) { setStopping(false); setFeedback(deferred.t("chat:composer.nothingToStop")); }
     } catch { setStopping(false); setFeedback(deferred.t("chat:composer.stopFailed"), true); }
   };
@@ -320,9 +325,9 @@ export function Composer({ handle, web, session, sessionId, agent, latest, turnA
   // Stop: offered in place of Send while a turn runs and there is nothing to send.
   const showStop = writable && turnActive && live && !canSendWith(draft, attachments.items) && !sending && !uncertain;
   // The SDK's predicted next message: offered only while the composer is empty and idle.
-  const suggestion = writable && !turnActive && !draft && !attachments.items.length && !resending && !uncertain ? web.suggestions[sessionId] : undefined;
+  const suggestion = writable && !turnActive && !draft && !attachments.items.length && !resending && !uncertain ? sessionSuggestion : undefined;
   return <div className="mx-auto w-full max-w-[740px]">
-    <StatusLine activity={web.activity[sessionId]} note={note} latest={latest} agent={agent} turn={web.turns[sessionId]} turnActive={turnActive} />
+    <StatusLine store={store} sessionId={sessionId} note={note} latest={latest} agent={agent} turnActive={turnActive} />
     {suggestion && <button type="button" onClick={() => { setDraft(suggestion); input.current?.focus(); }} title={i18n.t("chat:composer.suggestion")}
       className="motion-enter mb-2 flex max-w-full items-center gap-1.5 rounded-full border bg-card px-3 py-1.5 text-left text-[12.5px] text-muted-foreground shadow-xs transition-colors hover:border-muted-foreground/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
       <Sparkles className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" /><span className="truncate">{suggestion}</span></button>}
@@ -334,21 +339,25 @@ export function Composer({ handle, web, session, sessionId, agent, latest, turnA
     <AttachmentTray items={attachments.items} filesOn={filesOn} onRetry={attachments.retry} onRemove={attachments.remove} />
     {attachments.note.length > 0 && <p className="m-0 mb-2 text-[12px] text-muted-foreground" role="status">{noteText(attachments.note)}</p>}
     {granted && <PermissionGranted granted={granted} onClose={() => setGranted(null)} />}
-    {web.permissionRequests.map((request) => <PermissionCard key={request.id} request={request} bootstrap={web.bootstrap} refresh={web.refreshBootstrap} onAlways={setGranted} />)}
-    {web.credentialRequest && <CredentialCard key={web.credentialRequest.id} request={web.credentialRequest} bootstrap={web.bootstrap} refresh={web.refreshBootstrap} />}
+    {permissionRequests.map((request) => <PermissionCard key={request.id} request={request} bootstrap={bootstrap} refresh={store.refreshBootstrap} onAlways={setGranted} />)}
+    {credentialRequest && <CredentialCard key={credentialRequest.id} request={credentialRequest} bootstrap={bootstrap} refresh={store.refreshBootstrap} />}
     {replyingTo && writable && <div className="motion-enter mb-2 flex items-center gap-2.5 rounded-2xl border bg-card/70 py-1.5 pr-1.5 pl-3" role="group" aria-label={i18n.t("chat:composer.replying")}>
       <Reply className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
       <div className="min-w-0 flex-1 border-l-2 border-muted-foreground/40 pl-2.5">
         <span className="block text-[10.5px] font-medium tracking-[0.02em] text-muted-foreground">{i18n.t("chat:composer.replyingTo", { who: say(replyingTo.who) })}</span>
         <span className="block truncate text-[12.5px] leading-snug text-foreground/80">{replyingTo.text || i18n.t("chat:reaction.earlier")}</span></div>
-      <Button type="button" variant="ghost" size="icon" aria-label={i18n.t("chat:composer.cancelReply")} title={i18n.t("chat:composer.cancelReplyTitle")} onClick={() => { setReplyingTo(null); input.current?.focus(); }}
-        className="size-7 shrink-0 rounded-full text-muted-foreground hover:text-foreground"><X className="size-3.5" strokeWidth={2} /></Button></div>}
+      <Tip label={i18n.t("chat:composer.cancelReplyTitle")}>
+        <Button type="button" variant="ghost" size="icon" aria-label={i18n.t("chat:composer.cancelReply")} onClick={() => { setReplyingTo(null); input.current?.focus(); }}
+          className="size-7 shrink-0 rounded-full text-muted-foreground hover:text-foreground"><X className="size-3.5" strokeWidth={2} /></Button>
+      </Tip></div>}
     <form onSubmit={(e) => void send(e)} className={cn("composer", COMPOSER_FORM)}>
       <input ref={fileInput} type="file" {...(filesOn ? {} : { accept: IMAGE_ACCEPT })} multiple hidden
         onChange={(e) => { attachments.add(Array.from(e.target.files ?? [])); e.target.value = ""; input.current?.focus(); }} />
-      <Button type="button" variant="ghost" size="icon" aria-label={filesOn ? i18n.t("chat:composer.attachFiles") : i18n.t("chat:composer.attachImages")}
-        title={filesOn ? i18n.t("chat:composer.attachFilesTitle") : uploadsOn ? i18n.t("chat:composer.attachImagesTitle") : i18n.t("chat:composer.uploadsOff")} disabled={!canAttach}
-        onClick={() => fileInput.current?.click()} className="size-9 shrink-0 rounded-[10px] text-muted-foreground hover:text-foreground [&_svg:not([class*='size-'])]:size-[20px]"><Plus strokeWidth={2} /></Button>
+      <Tip label={filesOn ? i18n.t("chat:composer.attachFilesTitle") : uploadsOn ? i18n.t("chat:composer.attachImagesTitle") : i18n.t("chat:composer.uploadsOff")}>
+        <Button type="button" variant="ghost" size="icon" aria-label={filesOn ? i18n.t("chat:composer.attachFiles") : i18n.t("chat:composer.attachImages")}
+          disabled={!canAttach}
+          onClick={() => fileInput.current?.click()} className="size-9 shrink-0 rounded-[10px] text-muted-foreground hover:text-foreground [&_svg:not([class*='size-'])]:size-[20px]"><Plus strokeWidth={2} /></Button>
+      </Tip>
       <label className="sr-only" htmlFor="message">{i18n.t("chat:composer.label", { agent })}</label>
       <Textarea ref={input} id="message" placeholder={session?.kind === "group" ? i18n.t("chat:composer.groupPlaceholder") : i18n.t("chat:composer.placeholder")} value={draft} maxLength={16_000} rows={1} disabled={!writable}
         className={cn(COMPOSER_FIELD, "max-h-60 pr-3 text-[15px] disabled:opacity-80 md:text-[15px]")}
@@ -364,37 +373,34 @@ export function Composer({ handle, web, session, sessionId, agent, latest, turnA
         onKeyDown={(e) => {
           if (e.key === "Escape" && replyingTo && !e.nativeEvent.isComposing) { e.preventDefault(); e.stopPropagation(); setReplyingTo(null); return; }
           if (ime.current.shouldSubmit({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode })) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }} />
-      {showStop ? <Button type="button" size="icon" aria-label={i18n.t("chat:composer.stopLabel", { agent })} title={i18n.t("chat:composer.stop")} aria-busy={stopping} disabled={stopping} onClick={() => void stop()}
-        className="size-9 shrink-0 rounded-[10px] bg-foreground text-background transition-[background-color,transform] hover:bg-foreground/85 active:scale-[0.94] disabled:opacity-60 [&_svg:not([class*='size-'])]:size-3.5">
-        <Square fill="currentColor" strokeWidth={0} /></Button> :
-      <Button type="submit" size="icon" aria-label={i18n.t("chat:composer.send")} aria-busy={sending}
+      {showStop ? <Tip label={i18n.t("chat:composer.stop")}><Button type="button" size="icon" aria-label={i18n.t("chat:composer.stopLabel", { agent })} aria-busy={stopping} disabled={stopping} onClick={() => void stop()}
+        className="size-9 shrink-0 rounded-[10px] bg-foreground text-background transition-[background-color,scale] hover:bg-foreground/85 active:scale-[0.94] disabled:opacity-60 [&_svg:not([class*='size-'])]:size-3.5">
+        <Square fill="currentColor" strokeWidth={0} /></Button></Tip> :
+      <Tip label={restoring ? i18n.t("chat:composer.restoring") : i18n.t("chat:composer.send")}><Button type="submit" size="icon" aria-label={i18n.t("chat:composer.send")} aria-busy={sending}
         className={cn(COMPOSER_SEND, "[&_svg:not([class*='size-'])]:size-[18px]")}
-        title={restoring ? i18n.t("chat:composer.restoring") : undefined} disabled={!canSend}><ArrowUp strokeWidth={2.2} /></Button>}
+        disabled={!canSend}><ArrowUp strokeWidth={2.2} /></Button></Tip>}
     </form>
     {uncertain && !sending && <div className="mt-2 flex flex-wrap gap-2"><Button variant="outline" size="sm" className="rounded-lg text-xs" onClick={() => void checkOutcome()}>{i18n.t("chat:composer.check")}</Button><Button variant="outline" size="sm" className="rounded-lg text-xs" onClick={() => { remember(null); setFeedback(deferred.t("chat:composer.keptNote")); }}>{i18n.t("chat:composer.keep")}</Button></div>}
   </div>;
-}
+});
 
 /**
- * The status line above the composer. It counts a running tool's seconds
- * itself between the daemon's reports: the per-second tick re-renders this
- * line only. A running turn with nothing to add shows no words (the chat
- * shows it working); the line keeps its height, and a screen reader still
- * hears "… is working…".
+ * The status line above the composer. It subscribes to `activity` and `turns`
+ * directly and uses the shared 1s clock while a tool runs, so progress updates
+ * and ticks re-render only this line, not the composer or conversation.
  */
-function StatusLine({ activity, note, latest, agent, turn, turnActive }: Omit<Parameters<typeof composerStatus>[0], "settled" | "now"> & { turnActive: boolean }) {
+const StatusLine = memo(function StatusLine({ store, sessionId, note, latest, agent, turnActive }: {
+  store: WebStore; sessionId: string; note: ComposerNote; latest?: WebRequest; agent: string; turnActive: boolean;
+}) {
+  useTranslation("chat");
+  const activity = useWebSelector(store, (s) => s.activity[sessionId]);
+  const turn = useWebSelector(store, (s) => s.turns[sessionId]);
   const settle = useCompletedSettle(latest);
-  const [now, setNow] = useState(() => Date.now());
   const ticking = turnActive && turn?.status.kind === "tool";
-  useEffect(() => {
-    if (!ticking) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1_000);
-    return () => clearInterval(timer);
-  }, [ticking]);
+  const now = useNow(ticking);
   const input = { activity, note, latest, settled: settle.settled, agent, turn, now };
   const spoken = composerStatusSpoken(input);
   return <div className="flex min-h-7 items-baseline gap-3 pb-2">
     <div className={cn("feedback min-w-0 flex-1 tracking-[0.02em] text-xs leading-normal text-muted-foreground tabular-nums transition-opacity duration-200 [overflow-wrap:anywhere]", settle.fading && "opacity-0", composerStatusIsProblem(input) && "text-destructive")} role="status" aria-live="polite">{spoken && <span className="sr-only">{spoken} </span>}{composerStatus(input)}</div>
   </div>;
-}
+});

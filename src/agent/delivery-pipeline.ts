@@ -264,8 +264,7 @@ export class DeliveryPipeline {
    * The model's own turns do not come through here any more — their blocks
    * ship individually via `createBlockSender`. What is left are responses that
    * never had blocks to begin with: the fabricated fallbacks in
-   * LiveSessionManager ("I ran out of steps trying to complete that.") and
-   * agent-error text.
+   * LiveSessionManager and agent-error text.
    *
    * Order matters: silence and agent errors are classified on the response as
    * the model produced it, then trailing bare-NO_REPLY suppression runs, then

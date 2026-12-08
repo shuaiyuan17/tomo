@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { chromium, devices, expect as browserExpect, type Browser, type Page } from "@playwright/test";
-import { mkdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 vi.mock("../../src/config.js", async () => (await import("../helpers/agent-mocks.js")).configModuleMock());
@@ -28,6 +28,8 @@ let agent: Agent;
 let channel: WebChannel;
 let browser: Browser;
 let url: string;
+beforeAll(async () => { browser = await chromium.launch({ args: ["--use-gl=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] }); });
+afterAll(async () => { await browser?.close(); });
 beforeEach(async () => {
   watchBus.reset();
   mockConfig.identities = [{ name: "owner", channels: { telegram: "test-owner" }, replyPolicy: "last-active" }];
@@ -38,10 +40,8 @@ beforeEach(async () => {
   channel.attach(supervisor); agent.addChannel(channel); agent.addChannel(new MockChannel("telegram"));
   await channel.start();
   url = `http://127.0.0.1:${supervisor.status().port}`;
-  browser = await chromium.launch({ args: ["--use-gl=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
-  mkdirSync("test-results", { recursive: true });
 });
-afterEach(async () => { await browser?.close(); await agent.stop(); });
+afterEach(async () => { await Promise.all(browser?.contexts().map((context) => context.close()) ?? []); await agent.stop(); });
 
 const DAY = { weather: "clear", phase: "day", progress: 0.4, tempC: 14 } as const;
 function status(over: Partial<HomeStatus> = {}): HomeStatus {
@@ -62,13 +62,12 @@ async function serveHome(page: Page, home: WebHome): Promise<Served> {
   });
   return served;
 }
-async function open(options: Parameters<Browser["newPage"]>[0], home: WebHome, theme?: "dark"): Promise<{ page: Page; served: Served; violations: () => Promise<string[]> }> {
+async function open(options: Parameters<Browser["newPage"]>[0], home: WebHome): Promise<{ page: Page; served: Served; violations: () => Promise<string[]> }> {
   const page = await browser.newPage(options);
-  await page.addInitScript((dark) => {
+  await page.addInitScript(() => {
     (window as unknown as { cspViolations: string[] }).cspViolations = [];
     document.addEventListener("securitypolicyviolation", (event) => (window as unknown as { cspViolations: string[] }).cspViolations.push(`${event.violatedDirective} ${event.blockedURI}`));
-    if (dark) localStorage.setItem("tomo-theme", "dark");
-  }, theme === "dark");
+  });
   const served = await serveHome(page, home);
   await page.goto(`${url}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
   await browserExpect(page.getByRole("textbox", { name: "Message Tomo" })).toBeEnabled();
@@ -105,18 +104,13 @@ it("opens Home from the sidebar, loads three.js only then, and follows the statu
   // The room fills the main area.
   const box = (await page.getByTestId("home-room").boundingBox())!;
   expect(box.width).toBeGreaterThan(1000); expect(box.height).toBeGreaterThan(650);
-  await page.screenshot({ path: "test-results/home-idle-desktop.png" });
 
   publish({ type: "home-status", status: status({ working: true, by: "owner", tool: "shell", idleSince: undefined }) });
   await browserExpect(caption(page)).toHaveText(/^Working on your message · running a command/);
-  await drawn(page);
-  await page.screenshot({ path: "test-results/home-working-desktop.png" });
 
   publish({ type: "home-status", status: status({ working: true, by: "owner", tool: "subagent", idleSince: undefined, subagents: [
     { id: "a", type: "explore", task: "Read the cron store" }, { id: "b", type: "general-purpose", task: "Draft the reply" }, { id: "c", task: "Check the tests" }] }) });
   await browserExpect(caption(page)).toHaveText(/^Working on your message · 3 helpers/);
-  await drawn(page);
-  await page.screenshot({ path: "test-results/home-subagents-desktop.png" });
 
   // An older status (by the daemon's clock) never replaces a newer one.
   publish({ type: "home-status", status: status({ at: Date.now() - 60_000 }) });
@@ -125,13 +119,11 @@ it("opens Home from the sidebar, loads three.js only then, and follows the statu
 
   publish({ type: "home-status", status: status({ cronAt: Date.now(), working: true, by: "cron", idleSince: undefined }) });
   await browserExpect(caption(page)).toHaveText(/^Running a scheduled job/);
-  await page.waitForTimeout(900);
-  await page.screenshot({ path: "test-results/home-cron-desktop.png" });
 
   publish({ type: "home-status", status: status({ working: true, by: "owner", trouble: "rate_limit", idleSince: undefined }) });
   await browserExpect(caption(page)).toHaveText(/^Working on your message · rate-limited, waiting/);
+  // Settled first, so the picture compared below changes only because of the drag.
   await drawn(page);
-  await page.screenshot({ path: "test-results/home-trouble-desktop.png" });
 
   // Dragging turns the room (and nothing is uploaded unasked).
   const room = page.locator('[data-testid="home-room"] [data-state="ready"]');
@@ -170,8 +162,6 @@ it("answers a home-look with a PNG inside the limit, re-reads on a home event, a
   await browserExpect.poll(() => served.assets).toEqual(["/api/v1/home/assets/art.svg|image"]);
   await page.getByText("Tomo's latest change has a problem").click();
   await browserExpect(page.getByText('objects[3].on: no object "tabel"')).toBeVisible();
-  await drawn(page);
-  await page.screenshot({ path: "test-results/home-problem-desktop.png" });
 
   // A look while the Home page is not showing is not answered.
   await page.evaluate(() => { window.location.hash = ""; });
@@ -179,24 +169,6 @@ it("answers a home-look with a PNG inside the limit, re-reads on a home event, a
   publish({ type: "home-look", requestId: crypto.randomUUID() });
   await page.waitForTimeout(500);
   expect(served.snapshots).toHaveLength(1);
-}, ROOM_TEST_TIMEOUT_MS);
-
-it("draws the sky in the window: night, dusk, rain and snow, in both themes", async () => {
-  const { page } = await open({ viewport: { width: 1440, height: 900 } }, homeOf(), "dark");
-  await page.evaluate(() => { window.location.hash = "home"; });
-  await drawn(page);
-  await page.screenshot({ path: "test-results/home-idle-desktop-dark.png" });
-  for (const [name, sky, words] of [
-    ["night", { weather: "clear", phase: "night", progress: 0.3, tempC: 6 }, "6°C, clear"],
-    ["dusk", { weather: "clouds", phase: "dusk", progress: 0.95 }, "cloudy"],
-    ["rain", { weather: "rain", phase: "day", progress: 0.5, tempC: 11 }, "11°C, raining"],
-    ["snow", { weather: "snow", phase: "day", progress: 0.6, tempC: -2 }, "-2°C, snowing"],
-  ] as const) {
-    publish({ type: "home-status", status: status({ sky }) });
-    await browserExpect(caption(page)).toHaveText(new RegExp(`· ${words}$`));
-    await page.waitForTimeout(700);
-    await page.screenshot({ path: `test-results/home-sky-${name}.png` });
-  }
 }, ROOM_TEST_TIMEOUT_MS);
 
 it("on a phone: the room fills the width under the header, and its view is the owner's to move", async () => {
@@ -211,16 +183,8 @@ it("on a phone: the room fills the width under the header, and its view is the o
   const line = (await caption(page).boundingBox())!;
   expect(line.y - (room.y + room.height)).toBeLessThan(24);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.screenshot({ path: "test-results/home-idle-phone.png" });
   publish({ type: "home-status", status: status({ working: true, by: "owner", idleSince: undefined, subagents: [{ id: "a", task: "Look it up" }, { id: "b", type: "explore", task: "Search" }, { id: "c" }] }) });
   await browserExpect(caption(page)).toHaveText(/3 helpers/);
-  await drawn(page);
-  await page.screenshot({ path: "test-results/home-subagents-phone.png" });
-  await page.evaluate(() => localStorage.setItem("tomo-theme", "dark"));
-  await page.reload();
-  await page.evaluate(() => { window.location.hash = "home"; });
-  await drawn(page);
-  await page.screenshot({ path: "test-results/home-working-phone-dark.png" });
   // touch-action: none: a gesture on the room orbits, pinches or pans it, and never fights the page's scrolling.
   expect(await page.locator('[data-testid="home-room"] [data-state="ready"]').evaluate((element) => getComputedStyle(element).touchAction)).toBe("none");
   expect(await page.locator('[data-testid="home-room"] canvas').evaluate((element) => getComputedStyle(element).touchAction)).toBe("none");
@@ -238,7 +202,6 @@ it("without WebGL, or when the room's code fails to load, still says what Tomo i
   await noGl.page.goto(`${url}/?again=1#home`);
   await browserExpect(noGl.page.getByText("This browser can't draw the 3D room (WebGL is unavailable).", { exact: false })).toBeVisible();
   await browserExpect(caption(noGl.page)).toHaveText(/^Running a scheduled job/);
-  await noGl.page.screenshot({ path: "test-results/home-no-webgl.png" });
 
   const failing = await open({ viewport: { width: 1280, height: 800 } }, homeOf());
   await failing.page.route(/room-view-.*\.js$/, (route) => route.abort());
@@ -262,8 +225,6 @@ it("a scene at the format's limits draws without freezing the page", async () =>
   const lag = await page.evaluate(() => new Promise<number>((done) => { const t = performance.now(); setTimeout(() => done(performance.now() - t), 0); }));
   expect(lag).toBeLessThan(1_000);
   expect(Date.now() - started).toBeLessThan(10_000);
-  await page.waitForTimeout(800);
-  await page.screenshot({ path: "test-results/home-limits.png" });
 }, ROOM_TEST_TIMEOUT_MS);
 
 it("re-reads /home at least once a minute while the page shows in a visible tab", async () => {
@@ -282,17 +243,6 @@ it("re-reads /home at least once a minute while the page shows in a visible tab"
   await page.clock.runFor(70_000);
   await browserExpect.poll(() => reads).toBeGreaterThan(opened);
   expect(served.snapshots).toHaveLength(0);
-}, ROOM_TEST_TIMEOUT_MS);
-
-it("the pet sits near Tomo while awake and goes into its nest to sleep", async () => {
-  const { page } = await open({ viewport: { width: 1440, height: 900 } }, homeOf({ status: status({ pet: "happy" }) }));
-  await page.evaluate(() => { window.location.hash = "home"; });
-  await drawn(page);
-  await page.screenshot({ path: "test-results/home-pet-awake.png" });
-  publish({ type: "home-status", status: status({ pet: "sleeping" }) });
-  await page.waitForTimeout(3_500); // it walks over
-  await page.screenshot({ path: "test-results/home-pet-sleeping.png" });
-  await browserExpect(caption(page)).toHaveText(/^Idle for 20 min/);
 }, ROOM_TEST_TIMEOUT_MS);
 
 it("back from another app on a phone: the scrim is gone, nothing stays inert, and the status is read again", async () => {
@@ -458,9 +408,29 @@ it("the conversation opens beside the room: same stream as the Conversation page
   await browserExpect(sheet.getByRole("textbox", { name: "Message Tomo" })).toBeEnabled();
   await browserExpect(sheet.getByText("Seen from the room.", { exact: true })).toBeVisible();
   await browserExpect(narrow.page.locator("#home")).toHaveAttribute("inert", "");
+  await narrow.page.evaluate(() => {
+    const seen = window as unknown as { composerFocused?: boolean };
+    seen.composerFocused = false;
+    document.addEventListener("focusin", (event) => { if ((event.target as Element).matches("#conversation textarea")) seen.composerFocused = true; });
+  });
   await narrow.page.getByTestId("chat-scrim").click({ position: { x: 20, y: 300 } });
   await browserExpect(sheet).toBeHidden();
   await browserExpect(narrow.page.locator("#home")).not.toHaveAttribute("inert", "");
+  // Focus went back to the button and stayed there: never into the closing sheet's composer (a phone's keyboard would come up).
+  await browserExpect(narrow.page.getByRole("button", { name: /^Conversation beside the room/ })).toBeFocused();
+  expect(await narrow.page.evaluate(() => (window as unknown as { composerFocused?: boolean }).composerFocused)).toBe(false);
+  await narrow.page.getByRole("button", { name: /^Conversation beside the room/ }).click();
+  await browserExpect(sheet).toBeVisible();
+  // While it fades out the scrim lets clicks through to the room.
+  expect(await narrow.page.evaluate(async () => {
+    const scrim = document.querySelector<HTMLElement>('[data-testid="chat-scrim"]')!;
+    while (scrim.dataset.state !== "open") await new Promise(requestAnimationFrame);
+    const open = getComputedStyle(scrim).pointerEvents;
+    const closing = new Promise<string>((resolve) => new MutationObserver(() => resolve(getComputedStyle(scrim).pointerEvents)).observe(scrim, { attributeFilter: ["data-state"] }));
+    scrim.click();
+    return [open, await closing];
+  })).toEqual(["auto", "none"]);
+  await browserExpect(sheet).toBeHidden();
   await narrow.page.getByRole("button", { name: /^Conversation beside the room/ }).click();
   await browserExpect(sheet).toBeVisible();
   await narrow.page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));

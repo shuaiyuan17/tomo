@@ -48,7 +48,7 @@ describe("rollup nudge text", () => {
     expect(text).toContain("interrupt any subagent");
     expect(text).toContain("DEFER this rollup until it finishes");
     // The caveat must precede the command so it is read before the rollup is run.
-    expect(text.indexOf("interrupt any subagent")).toBeLessThan(text.indexOf("tomo lcm daily"));
+    expect(text.indexOf("interrupt any subagent")).toBeLessThan(text.indexOf("`lcm_rollup` tool"));
   });
 });
 
@@ -71,7 +71,7 @@ describe("the memory step of a rollup nudge (§4.2, §15.2 of the memory design)
     expect(text).toContain("Don't change scheduled jobs here");
     expect(text).toContain("`memory: <files you changed, or none>`");
     expect(text).toContain("run the rollup anyway");
-    expect(text.indexOf("memory pass for")).toBeLessThan(text.indexOf("tomo lcm daily"));
+    expect(text.indexOf("memory pass for")).toBeLessThan(text.indexOf("`lcm_rollup` tool"));
     // After the subagent warning: deferring is decided before any memory work.
     expect(text.indexOf("DEFER this rollup")).toBeLessThan(text.indexOf("memory pass for"));
     expect(text).not.toContain("memory upkeep");
@@ -149,14 +149,15 @@ describe("the memory step of a rollup nudge (§4.2, §15.2 of the memory design)
     expect(text).not.toContain("`memory:");
   });
 
-  it("a group nudge's scope line sits after the warning, not inside the replace block or between Run: and the command", () => {
+  it("a group nudge's scope line sits after the warning, not inside the replace block or between Call: and the tool", () => {
     for (const replaces of [false, true]) {
       const text = nudgeText(promo("daily", replaces), "sess-1", "telegram:-1001234567");
       const lines = text.split("\n");
       const scope = lines.findIndex((l) => l.startsWith("Group scope:"));
-      const run = lines.findIndex((l) => l.endsWith("Run:"));
+      const run = lines.findIndex((l) => l.endsWith("Call:"));
       expect(scope).toBeGreaterThan(lines.findIndex((l) => l.includes("DEFER this rollup")));
-      expect(lines[run + 1]).toMatch(/^ {2}tomo lcm daily/);
+      expect(lines[run + 1]).toMatch(/^ {2}the `lcm_rollup` tool: level "daily"/);
+      expect(lines[run + 2]).toMatch(/Only if that tool is unavailable: tomo lcm daily/);
       if (replaces) expect(scope).toBeLessThan(lines.findIndex((l) => l.startsWith("IMPORTANT:")));
     }
   });

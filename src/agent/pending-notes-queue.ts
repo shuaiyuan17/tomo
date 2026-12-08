@@ -55,7 +55,9 @@ function isPinnedNote(note: string): boolean {
     // A failed task's unanswered messages: the record is forgotten once this is on disk.
     || note.includes('<tomo-event type="subsession-handback"')
     // A group's turn refused for the shared prompt: its inbox record is closed once this is on disk.
-    || note.includes('<tomo-event type="summon-busy"');
+    || note.includes('<tomo-event type="summon-busy"')
+    // An inbound message the channel gave up on: nothing else says it existed.
+    || note.includes('<tomo-event type="skipped-message"');
 }
 
 /** Drop oldest unpinned notes until `arr` fits the cap (pinned ones always stay). */
@@ -182,10 +184,18 @@ export class PendingNotesQueue {
    * committed. Without a store that can do that, false.
    */
   queueNoteWith(sessionKey: string, note: string, also: () => void): boolean {
+    return this.queueNotesWith(sessionKey, [note], also);
+  }
+
+  /**
+   * {@link queueNoteWith} for several notes at once (in order): all of them
+   * and what `also` writes commit together, or nothing does.
+   */
+  queueNotesWith(sessionKey: string, notes: readonly string[], also: () => void): boolean {
     if (!this.store.setPendingNotesWith) return false;
     const arr = this.queued(sessionKey);
     if (this.unloaded.has(sessionKey) && !this.retryLoad(sessionKey)) return false;
-    const next = [...(this.notes.get(sessionKey) ?? arr), note];
+    const next = [...(this.notes.get(sessionKey) ?? arr), ...notes];
     const dropped = capNotes(next);
     const all = [
       ...(this.inflight.get(sessionKey) ?? []).flatMap((b) => b.notes.map(markInterrupted)),

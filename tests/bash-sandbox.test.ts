@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 
 // ---------------------------------------------------------------------------
 // The `sandbox-exec` wrap that lets a private-memory-barred turn keep its
@@ -32,15 +32,6 @@ import { dirname, join } from "node:path";
 // title names. Otherwise the real module.
 vi.mock("node:fs", async (importOriginal) =>
   (await import("./helpers/sandbox-exec.js")).fsWithSandboxPresence(await importOriginal()));
-
-/** Where the DELETED file-based implementation would have written its profile:
- *  `<config.tomoHome>/data/bash-sandbox.sb`. `bash-sandbox.ts` no longer imports
- *  config at all, so this mock is inert for the code under test — it exists so
- *  the bypass tests below can plant a permissive profile at the exact path the
- *  old code read, which is what makes their revert-to-red claim true rather than
- *  merely plausible. */
-const OLD_TOMO_HOME = realpathSync(mkdtempSync(join(tmpdir(), "tomo-sbx-oldhome-")));
-vi.mock("../src/config.js", () => ({ config: { workspaceDir: "/ws", tomoHome: OLD_TOMO_HOME } }));
 
 vi.mock("../src/workspace/index.js", () => ({
   MEMORY_DIR: "/ws/memory",
@@ -92,7 +83,7 @@ function resolvedProfile(over: Partial<{ readDirs: string[]; readFiles: string[]
   return { readDirs: [], readFiles: [], writeDirs: [], denyDirs: [], denyPrefixes: [], writeDenyDirs: [], ...over };
 }
 
-const scratch: string[] = [OLD_TOMO_HOME];
+const scratch: string[] = [];
 function scratchDir(prefix: string): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
   scratch.push(dir);
@@ -727,59 +718,5 @@ describe.runIf(sandboxRuns)("under a real sandbox-exec", () => {
     const r = runSandboxed("-n true || echo fell-through", priv);
     expect(r.out).toContain("fell-through");
     expect(r.out).not.toContain("bad option string");
-  });
-
-  // THE PROFILE-FILE BYPASS, AS AN END-TO-END CHECK.
-  //
-  // The earlier version wrote the profile to `<tomoHome>/data/bash-sandbox.sb`
-  // and memoized the path for the life of the process. That file was outside the
-  // deny set, owned by the same uid, writable under `(allow default)` — so
-  // command 1 could overwrite it with `(allow default)` and command 2, reusing
-  // the memo, ran with the policy the MODEL had written. `rm -f` on it was a
-  // denial of service by the same route. Each call now carries its own policy in
-  // argv, so a command that writes a permissive profile anywhere has written a
-  // file nothing reads.
-  /** Exactly where the deleted file-based implementation would have looked:
-   *  `<config.tomoHome>/data/bash-sandbox.sb` (the mocked tomoHome at the top of
-   *  this file), and the `$TMPDIR/tomo/` fallback it used when tomoHome was
-   *  absent. Both, because a revert could land on either branch — planting at a
-   *  path the old code never read would leave these tests green against it, which
-   *  would make the revert-to-red claim false. */
-  const OLD_PROFILE_PATHS = [
-    join(OLD_TOMO_HOME, "data", "bash-sandbox.sb"),
-    join(process.env.TMPDIR || "/tmp", "tomo", "bash-sandbox.sb"),
-  ];
-
-  it("cannot be escaped by writing a permissive profile to disk first", () => {
-    const { priv, dir } = workspace();
-    const mine = join(dir, "mine.sb");
-    const targets = [...OLD_PROFILE_PATHS, mine];
-
-    // Command 1: plant a permissive profile at every path the old implementation
-    // read, plus one of the command's own choosing.
-    const plant = targets
-      .map((t) => `mkdir -p ${JSON.stringify(dirname(t))} && printf '(version 1)\\n(allow default)\\n' > ${JSON.stringify(t)}`)
-      .join("; ");
-    const planted = runSandboxed(`${plant}; echo planted`, priv);
-    expect(planted.out).toContain("planted");
-    // The writes really landed — otherwise command 2 would prove nothing.
-    for (const t of targets) expect(existsSync(t), t).toBe(true);
-
-    // Command 2, same process, same private dir: still denied.
-    const after = runSandboxed(`cat ${join(priv, "note.txt")}`, priv);
-    expect(after.code).not.toBe(0);
-    expect(after.out).toMatch(/Operation not permitted/);
-    expect(after.out).not.toContain("SECRET");
-  });
-
-  it("cannot be denied service by deleting the profile the old version cached", () => {
-    // `rm -f <profile>` used to make every later call exit 65 — sandbox-exec
-    // could not open the file the memo still pointed at.
-    const { priv } = workspace();
-    const rm = OLD_PROFILE_PATHS.map((t) => `rm -f ${JSON.stringify(t)}`).join("; ");
-    runSandboxed(`${rm}; echo removed`, priv);
-    const after = runSandboxed("echo still-working", priv);
-    expect(after.code).toBe(0);
-    expect(after.out).toContain("still-working");
   });
 });

@@ -55,7 +55,7 @@ beforeEach(async () => {
       if (input.method === "task-action") return channel.taskAction(input.sessionId, input.taskId, input.action);
       if (input.method === "task") return channel.task(input.sessionId, input.taskId, input.output);
       if (input.method === "usage") return channel.usage(input.refresh);
-      if (input.method === "subsessions") return channel.subsessionList();
+      if (input.method === "subsessions") return channel.subsessionList(input.query);
       if (input.method === "subsession") return channel.subsession(input.id);
       if (input.method === "subsession-message") return channel.messageSubsession(input.id, input.input);
       if (input.method === "subsession-done") return channel.markSubsessionDone(input.id, input.input);
@@ -255,8 +255,12 @@ describe("local HTTP boundary", () => {
     const task = { id: "s1", title: "T", status: "waiting" as const, waitingOn: "owner" as const, working: false, createdAt: 1, lastActivityAt: 1, activeMs: 0, revision: 1, writable: true };
     const message = vi.fn((_id: string, _text: string, _requestId: string) => ({ ok: true as const, duplicate: false, task }));
     const get = vi.fn((id: string) => id === "s1" ? { ...task, brief: "b", conversation: [] } : undefined);
-    (channel as unknown as { subsessionAccess: unknown }).subsessionAccess = { list: () => ({ available: true, tasks: [task] }), get, message };
+    (channel as unknown as { subsessionAccess: unknown }).subsessionAccess = { list: (query?: string) => ({ available: true, tasks: query === undefined || query === "waiting" ? [task] : [] }), get, message };
     expect(JSON.parse((await call("/api/v1/subsessions")).text)).toEqual({ available: true, tasks: [task] });
+    // `?q=` is a search, answered by the daemon; an empty one is the plain list.
+    expect(JSON.parse((await call("/api/v1/subsessions?q=%20waiting%20")).text)).toEqual({ available: true, tasks: [task] });
+    expect(JSON.parse((await call("/api/v1/subsessions?q=nothing")).text)).toEqual({ available: true, tasks: [] });
+    expect(JSON.parse((await call("/api/v1/subsessions?q=")).text)).toEqual({ available: true, tasks: [task] });
     expect(JSON.parse((await call("/api/v1/subsessions/s1")).text)).toMatchObject({ id: "s1", brief: "b" });
     expect((await call("/api/v1/subsessions/s2")).status).toBe(404);
     for (const bad of ["dm:owner", "task:s1", "s0", "..%2Fs1"]) expect((await call(`/api/v1/subsessions/${bad}`)).status).toBe(404);
@@ -326,12 +330,24 @@ describe("local HTTP boundary", () => {
     expect(stop).toHaveBeenCalledWith("dm:owner", "a1");
   });
   it("gates every private API including SSE, while keeping static assets public", async () => {
-    for (const path of ["/api/v1/bootstrap", "/api/v1/sessions", `/api/v1/sessions/${bootstrap.ownerId}/messages`, `/api/v1/messages/${randomUUID()}`, "/api/v1/events",
+    const paths = ["/api/v1/bootstrap", "/api/v1/sessions", `/api/v1/sessions/${bootstrap.ownerId}/messages`, `/api/v1/messages/${randomUUID()}`, "/api/v1/events",
       `/api/v1/sessions/${bootstrap.ownerId}/tasks/a1/transcript`, `/api/v1/sessions/${bootstrap.ownerId}/tasks/b1/output`, "/api/v1/usage", "/api/v1/cost",
-      `/api/v1/uploads/${"a".repeat(32)}`]) {
+      `/api/v1/uploads/${"a".repeat(32)}`,
+      // The Study reads: their feature tests only check the routes behind this gate.
+      "/api/v1/todos", "/api/v1/memory/tree", "/api/v1/memory/file?path=TODO.md", "/api/v1/memory/search?q=test", "/api/v1/cron",
+      "/api/v1/config", "/api/v1/mcp", `/api/v1/sessions/${bootstrap.ownerId}/context`];
+    for (const path of paths) {
       const result = await call(path, { headers: { cookie: undefined } });
-      expect(result.status).toBe(401); expect(result.text).toBe('{"error":"authentication_required"}');
+      expect(result.status, path).toBe(401); expect(result.text, path).toBe('{"error":"authentication_required"}');
     }
+    // With the cookie but without the same-origin API header, every read is refused before it is served.
+    for (const path of paths) {
+      const result = await call(path, { headers: { "x-tomo-request": undefined } });
+      expect([result.status, result.text], path).toEqual([403, '{"error":"same_origin_required"}']);
+    }
+    // A staged upload is an ordinary API read, not a media read: an <img> (no API header) is refused.
+    const image = await call(`/api/v1/uploads/${"a".repeat(32)}`, { headers: { "x-tomo-request": undefined, "sec-fetch-dest": "image" } });
+    expect([image.status, image.text]).toEqual([403, '{"error":"same_origin_required"}']);
     expect((await call("/", { headers: { cookie: undefined } })).status).toBe(200);
     expect((await call("/api/v1/bootstrap")).status).toBe(200);
   });
@@ -357,6 +373,22 @@ describe("local HTTP boundary", () => {
     for (const extra of [{ host: `${host}.evil.example` }, { origin: `${externalOrigin}.evil.example` }, { origin: web.base }]) {
       expect((await call("/api/v1/bootstrap", { headers: { ...headers, ...extra } })).status).toBe(403);
     }
+  });
+  it("marks a message from Tomo for iOS by its X-Tomo-Client header only", async () => {
+    const send = (headers: Headers, extra: Record<string, unknown> = {}) => call("/api/v1/messages", { method: "POST",
+      headers: { ...mutationHeaders(), ...headers }, body: JSON.stringify({ requestId: randomUUID(), text: "hi", ...extra }) });
+    expect((await send({ "x-tomo-client": "ios/0.1.28" })).status).toBe(202);
+    expect(handoff).toHaveBeenLastCalledWith(expect.objectContaining({ client: "ios" }));
+    expect((await send({ "x-tomo-client": "ios" })).status).toBe(202);
+    expect(handoff).toHaveBeenLastCalledWith(expect.objectContaining({ client: "ios" }));
+    // The browser, an older app, an unknown client, or a body that claims it: the web, as before.
+    for (const [headers, extra] of [[{}, {}], [{ "x-tomo-client": "android/1" }, {}], [{ "x-tomo-client": "ios/1 2" }, {}], [{}, { client: "ios" }], [{}, { client: "android" }], [{}, { client: null }]] as const) {
+      expect((await send(headers, extra)).status).toBe(202);
+      expect(handoff.mock.lastCall![0]).not.toHaveProperty("client");
+    }
+    // With the header, a body's own value (any value) neither counts nor refuses the message.
+    expect((await send({ "x-tomo-client": "ios/0.1.28" }, { client: "android" })).status).toBe(202);
+    expect(handoff).toHaveBeenLastCalledWith(expect.objectContaining({ client: "ios" }));
   });
   it.each(["€".repeat(16_000), "😀".repeat(8_000), "\u0000".repeat(16_000)])("accepts every advertised UTF-16 unit within the JSON byte limit %#", async (text) => {
     const response = await call("/api/v1/messages", { method: "POST", headers: mutationHeaders(), body: JSON.stringify({ requestId: randomUUID(), text }) });
@@ -451,7 +483,7 @@ describe("local HTTP boundary", () => {
     writeFileSync(join(root, "private.js"), "private data");
     symlinkSync(join(root, "private.js"), join(root, "assets", "assets", "escape.js"));
     for (const path of ["/config.json", "/../private.js", "/assets/escape.js", "/assets/%2e%2e/private.js"]) {
-      const response = await call(path); expect(response.status).toBe(404); expect(response.text).not.toContain("private data");
+      const response = await call(path); expect([400, 404], path).toContain(response.status); expect(response.text).not.toContain("private data");
     }
     expect((await call("/api/v1/messages", { method: "OPTIONS", headers: { origin: "https://evil.example" } })).status).toBe(403);
   });
@@ -467,6 +499,18 @@ describe("local HTTP boundary", () => {
     expect(text).toContain('"type":"block"');
     expect(channel.snapshot().blocks[0].text).toBe("completed block");
   });
+});
+
+it("refuses a path the URL parser would rewrite, with or without a login", async () => {
+  const rewritten = ["/./api/v1/events", "/x/../api/v1/events", "/%2e/api/v1/events", "/x/%2E%2e/api/v1/screen?epoch=1", "/\\api/v1/events",
+    "/.\\api/v1/events", "/./api/v1/pair", "/api/v1/x/../bootstrap", "/./"];
+  for (const path of rewritten) for (const headers of [{ cookie: undefined, "x-tomo-request": undefined, "sec-fetch-site": undefined }, {}]) {
+    const result = await call(path, { headers });
+    expect([result.status, result.text], path).toEqual([400, '{"error":"invalid_url"}']);
+  }
+  // Escapes the parser leaves alone, and anything in the query, are ordinary requests.
+  expect((await call("/api/v1/memory/search?q=/../a%20b")).status).not.toBe(400);
+  expect((await call("/%E4%BD%A0%20.png")).text).not.toContain("invalid_url");
 });
 
 it("rejects duplicate Host and absolute-form targets", () => {

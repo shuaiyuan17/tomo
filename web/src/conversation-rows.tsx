@@ -65,10 +65,10 @@ export function parseHistory(messages: readonly HistoryMessage[]): Array<{ parse
 }
 
 /** A centred day label at the top of the first row of a day ("Yesterday", "Sat, Nov 8"). */
-export function DayDivider({ label }: { label: string }) {
+export const DayDivider = memo(function DayDivider({ label }: { label: string }) {
   return <div role="separator" aria-label={label} className="mx-auto mb-6 flex max-w-[740px] items-center gap-3 text-[11px] font-medium tracking-[0.02em] text-muted-foreground">
     <span aria-hidden="true" className="h-px flex-1 bg-border" /><span aria-hidden="true">{label}</span><span aria-hidden="true" className="h-px flex-1 bg-border" /></div>;
-}
+});
 
 const metaBadge = "self-center rounded-md tracking-[0.02em] text-[10px] font-normal text-muted-foreground";
 const smallButton = "h-7 rounded-lg text-xs";
@@ -96,7 +96,7 @@ function OwnBubble({ receipts, receipt, agent, children }: { receipts: boolean; 
     {receipts && <ReadReceiptMark receipt={receipt} agent={agent} />}</div>;
 }
 
-const userBubble = "min-w-0 rounded-2xl rounded-tl-md bg-secondary px-5 py-3.5 max-[600px]:px-4 max-[600px]:py-3";
+const userBubble = "min-w-0 rounded-2xl rounded-tl-md bg-secondary py-3.5 pr-7 pl-5 max-phone:py-3 max-phone:pr-6 max-phone:pl-4";
 
 export interface RecordedMessageProps {
   message: HistoryMessage; parsed: ParsedMessage; quotedId?: string;
@@ -120,8 +120,8 @@ export const RecordedMessage = memo(function RecordedMessage(props: RecordedMess
   const { sent, reply, body, tapback } = parsed;
   const interrupted = request && awaitingOwner(request) ? request : undefined;
   const onQuote = quotedId ? () => actions.showMessage(quotedId) : undefined;
-  const articleClass = (gap: string) => cn(`message ${message.role} group/message mx-auto ${gap} max-w-[740px] rounded-2xl transition-[background-color,box-shadow] duration-700`,
-    flash && "bg-primary/10 shadow-[0_0_0_8px_color-mix(in_srgb,var(--primary)_10%,transparent)]");
+  const articleClass = (gap: string) => cn(`message ${message.role} group/message mx-auto ${gap} max-w-[740px] rounded-2xl`,
+    flash && "flash-message");
   const when = <><time dateTime={new Date(message.timestamp).toISOString()} title={messageDateTime(message.timestamp)} className="tabular-nums">{messageTime(message.timestamp)}</time><span>{channelLabel(message.channel)}</span></>;
   const interruptedActions = <InterruptedActions request={interrupted} agent={agent} writable={writable} confirming={confirming} actions={actions} />;
   if (tapback) return <article id={`msg-${message.id}`} className={articleClass("mb-5")}>
@@ -170,10 +170,11 @@ function sameReactions(a: readonly ShownReaction[], b: readonly ShownReaction[])
 export interface SentAttachments { images?: string[]; files?: Array<{ name: string; size: number }> }
 
 /** A message this tab sent that the transcript does not show yet: a tapback line, or a bubble with its attachments. */
-export function PendingMessage({ request, sent, reactions, receipts, confirming, agent, writable, sessionId, actions }: {
+export const PendingMessage = memo(function PendingMessage({ request, sent, reactions, receipts, confirming, agent, writable, sessionId, actions }: {
   request: WebRequest; sent?: SentAttachments; reactions: readonly ShownReaction[]; receipts: boolean; confirming: boolean;
   agent: string; writable: boolean; sessionId: string; actions: RowActions;
 }) {
+  useTranslation("chat");
   const interruptedActions = <InterruptedActions request={awaitingOwner(request) ? request : undefined} agent={agent} writable={writable} confirming={confirming} actions={actions} />;
   const quote = request.reply?.text.replace(/\s+/g, " ").trim() || null;
   if (request.reply?.reaction) return <article className="message user tapback mx-auto mb-5 max-w-[740px]" data-request-id={request.requestId}>
@@ -196,7 +197,7 @@ export function PendingMessage({ request, sent, reactions, receipts, confirming,
       <Text breaks>{request.text}</Text></div> : null}</OwnBubble>
     <ReactionPills reactions={reactions} agent={agent} className="relative z-[1] -mt-2.5 ml-3" />
     {interruptedActions}</article>;
-}
+});
 
 /** A block of the reply streaming in, until the transcript records the turn. */
 export const LiveReply = memo(function LiveReply({ block, enter, agent, sessionId }: {

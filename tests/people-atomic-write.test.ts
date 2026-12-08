@@ -31,7 +31,7 @@ vi.mock("node:fs", async (orig) => {
   };
 });
 
-const { savePersonRecord, parsePersonFile } = await import("../src/people.js");
+const { savePersonRecord, parsePersonFile, upsertPerson } = await import("../src/people.js");
 
 const root = mkdtempSync(join(tmpdir(), "tomo-people-atomic-"));
 const publicDir = join(root, "people");
@@ -84,5 +84,24 @@ describe("savePersonRecord", () => {
 
     expect(readFileSync(filePath, "utf-8")).toBe(ORIGINAL);
     expect(readdirSync(publicDir)).toEqual(["alice.md"]);
+  });
+
+  it("leaves a record being moved where it was when the write cannot be published", () => {
+    const privateDir = join(root, "private");
+    mkdirSync(privateDir, { recursive: true });
+    writeFileSync(join(privateDir, "alice.md"), ORIGINAL, "utf-8");
+    const move = () => upsertPerson(
+      { name: "Alice", notes: "new notes", isPrivate: false },
+      { includePrivate: true, dirs: { publicDir, privateDir } },
+    );
+    state.failRename = true;
+    expect(move).toThrow(/EIO/);
+    expect(readdirSync(publicDir)).toEqual([]);
+    expect(readFileSync(join(privateDir, "alice.md"), "utf-8")).toBe(ORIGINAL);
+
+    state.failRename = false;
+    move();
+    expect(readdirSync(privateDir)).toEqual([]);
+    expect(readFileSync(join(publicDir, "alice.md"), "utf-8")).toContain("new notes");
   });
 });

@@ -39,7 +39,7 @@ import { DEFAULT_TODOS } from "../../src/todos/limits.js";
 import { HomeService } from "../../src/home/service.js";
 import { OutgoingMediaStore, outgoingImagesDir } from "../../src/web/outgoing-media.js";
 import { uploadsDir } from "../../src/web/uploads.js";
-import type { WebPermissionRequest } from "../../src/web/protocol.js";
+import type { WebPermissionRequest, WebSubsession } from "../../src/web/protocol.js";
 
 const OUT = resolve(process.env.GALLERY_DIR || "test-results/gallery");
 const ONLY = (process.env.GALLERY_ONLY ?? "").split(",").map((s) => s.trim()).filter(Boolean);
@@ -58,6 +58,8 @@ export const VIEWPORTS = {
   phone: { width: 390, height: 844 },
 } as const;
 type Viewport = keyof typeof VIEWPORTS;
+/** The height the full Tasks rail is shot at (tasks-full). */
+const FULL_RAIL_HEIGHT = 1500;
 type Theme = "light" | "dark";
 const THEMES: readonly Theme[] = ["light", "dark"];
 const touch = (vp: Viewport) => vp === "phone" || vp === "tablet";
@@ -341,6 +343,55 @@ function publishTasks(): void {
   watchBus.publish({ type: "tasks", sessionKey: "telegram:-100111", tasks: [
     { taskId: "b1", taskType: "local_agent", subagentType: "general-purpose", description: "Compare campsite availability", ambient: false, background: true, startedAt: BASE - 300_000 },
   ] });
+  // What the sub-session s1 has going by itself: shown in its opened view, not in the rail's list.
+  watchBus.publish({ type: "tasks", sessionKey: "task:s1", tasks: [
+    { taskId: "c1", taskType: "local_agent", subagentType: "Explore", description: "Collect the merged PRs since 1.8", ambient: false, background: true, startedAt: BASE - 140_000, summary: "Reading the merge log", toolUses: 9, lastTool: "Bash" },
+    { taskId: "c2", taskType: "local_bash", description: "gh pr list --state merged --limit 200", parentTaskId: "c1", ambient: false, background: true, startedAt: BASE - 25_000 },
+    { taskId: "c3", taskType: "local_bash", description: "npm run build", ambient: false, background: true, startedAt: BASE - 50_000 },
+  ] });
+}
+
+/**
+ * A full Tasks rail: every state a row can be in, at once. Tasks of the owner conversation (a
+ * subagent with a long title and nested commands, a foreground command, finished and failed
+ * ones, a fold of finished commands) and of a group with a long name.
+ */
+function publishFullTasks(): void {
+  // Ended tasks get the daemon's real clock as their end, so their start is real too (the row shows the difference).
+  const real = Date.now();
+  watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: [
+    { taskId: "a1", taskType: "local_agent", subagentType: "Explore", description: "Audit the rename paths and find every place a live transcript could be clobbered", ambient: false, background: true, startedAt: BASE - 95_000, summary: "Reading src/sessions/store.ts" },
+    { taskId: "a3", taskType: "local_bash", description: "Rerun the codex review of #539 via stdin", parentTaskId: "a1", ambient: false, background: true, startedAt: BASE - 40_000 },
+    { taskId: "a4", taskType: "local_bash", description: "git log --oneline -5", parentTaskId: "a1", ambient: false, background: true, startedAt: BASE - 30_000 },
+    { taskId: "a5", taskType: "local_bash", description: "git status --short", parentTaskId: "a1", ambient: false, background: true, startedAt: real - 4_000, status: "completed" },
+    { taskId: "a6", taskType: "local_bash", description: "rg -n moveWithoutClobber src", parentTaskId: "a1", ambient: false, background: true, startedAt: real - 6_000, status: "completed" },
+    { taskId: "a2", taskType: "local_bash", description: "npm test", ambient: false, background: false, startedAt: BASE - 20_000 },
+    { taskId: "a7", taskType: "local_agent", subagentType: "general-purpose", description: "Summarise yesterday's merged pull requests for the changelog", ambient: false, background: true, startedAt: real - 192_000, status: "completed" },
+    { taskId: "a8", taskType: "local_agent", subagentType: "web-fetch", description: "Fetch the font subset tables", ambient: false, background: true, startedAt: real - 42_000, status: "failed" },
+    { taskId: "a9", taskType: "local_bash", description: "npm run test:e2e -- tasks-panel", ambient: false, background: true, startedAt: real - 75_000, status: "stopped" },
+  ] });
+  watchBus.publish({ type: "tasks", sessionKey: "telegram:-100111", tasks: [
+    { taskId: "b1", taskType: "local_agent", subagentType: "general-purpose", description: "Compare campsite availability", ambient: false, background: true, startedAt: BASE - 300_000 },
+  ] });
+}
+
+/** The sub-sessions of the full rail: one in each state the rail tells apart, and two ended before today. */
+function fullSubsessions(): { available: true; tasks: WebSubsession[] } {
+  const at = (minutesAgo: number) => BASE - minutesAgo * 60_000;
+  const sub = (id: string, title: string, rest: Partial<WebSubsession>): WebSubsession =>
+    ({ id, title, status: "active", working: false, createdAt: at(90), lastActivityAt: at(2), activeMs: 600_000, revision: 1, writable: true, ...rest });
+  return { available: true, tasks: [
+    sub("s9", "Tasks rail: titles on their own line, one row style, a mark for every state", { working: true, step: "Shooting the before and after gallery", model: "claude-fable-5-2" }),
+    sub("s8", "Release 1.9: bump, changelog, dependency refresh", { status: "finished", ownerAction: "Review and merge the release PR #731, then publish", reportSeq: 1, endedAt: at(12), model: "claude-sonnet-5" }),
+    sub("s7", "Kyoto in June: flights and the ryokan", { status: "waiting", waitingOn: "owner", step: "Pick the outbound flight" }),
+    sub("s6", "Nightly memory audit", { status: "waiting", waitingOn: "external", background: true, step: "Rebuilding the search index" }),
+    sub("s5", "Watch CI on #729", { status: "waiting", waitingOn: "external", step: "Check back when the run ends" }),
+    sub("s4", "Draft the release notes", { status: "queued", model: "claude-sonnet-5" }),
+    sub("s3", "Rename the session stems", { status: "finished", endedAt: at(40), lastActivityAt: at(40) }),
+    sub("s2", "Import the legacy todo file", { status: "failed", endedAt: at(55), lastActivityAt: at(55), writable: false }),
+    sub("s1", "Old spike: FLIP for task cards", { status: "cancelled", endedAt: at(26 * 60), lastActivityAt: at(26 * 60), writable: false }),
+    sub("s0", "Old spike: blur on new messages", { status: "finished", endedAt: at(27 * 60), lastActivityAt: at(27 * 60) }),
+  ] };
 }
 
 const usage = () => ({ state: "ok", plan: "max", fetchedAt: BASE, updatedAt: BASE - 60_000, nextRefreshAt: BASE + 30_000, expiresAt: BASE + 1_800_000, serverNow: BASE,
@@ -396,6 +447,10 @@ async function boot(options: { conversation: boolean }): Promise<void> {
     // dispatch never opens (no agent.start()): the task stays queued and runs no turn into the shots.
     theAgent.subsessions?.recoverAtStartup();
     theAgent.subsessions?.spawn("dm:owner", { title: "Draft the release notes", brief: "Draft the 1.9 release notes from the merged PRs.", quote: ["start the 1.9 notes"] });
+    // Its context window as an opened task's header shows it: a reading, and one compaction the SDK made on its own.
+    (theAgent.subsessions as unknown as { store: { update: (id: string, fn: (r: { lastContextTokens?: number; lastContextMax?: number }) => void) => unknown } } | undefined)
+      ?.store.update("s1", (r) => { r.lastContextTokens = 222_000; r.lastContextMax = 1_000_000; });
+    theAgent.subsessions?.noteAutoCompaction("task:s1", { before: 368_000, after: 42_000 });
     // s2: the task the activity cards' turn started (ACTIVITY).
     theAgent.subsessions?.spawn("dm:owner", { title: "Web UI: activity cards for internal tool calls", brief: "Design the activity cards.", model: "fable" });
   }
@@ -826,6 +881,20 @@ for (const vp of Object.keys(VIEWPORTS) as Viewport[]) for (const theme of THEME
     await permissionSteps(page, vp, theme);
     await chromeSteps(page, vp, theme);
     await composerSteps(page, vp, theme);
+    // Last: its ended tasks stay on the board for a minute, and no later step of this page opens the rail.
+    await step(page, vp, theme, "tasks", "full", async (snap) => {
+      await page.route("**/api/v1/subsessions", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(fullSubsessions()) }));
+      publishFullTasks();
+      try {
+        // Taller than the viewport's own height, so the whole list is in the shot.
+        await page.setViewportSize({ width: VIEWPORTS[vp].width, height: FULL_RAIL_HEIGHT });
+        await reset(page);
+        await openTasks(page);
+        await page.locator('[data-subsession-row="s9"]').filter({ visible: true }).first().waitFor();
+        await page.getByRole("button", { name: /earlier/ }).filter({ visible: true }).first().click();
+        await snap();
+      } finally { await page.unroute("**/api/v1/subsessions"); publishTasks(); await page.setViewportSize(VIEWPORTS[vp]); }
+    });
     await page.close();
     await step(page, vp, theme, "home", "nowebgl", async (snap) => {
       const noGl = await open(vp, theme, { noWebgl: true, hash: "#home" });

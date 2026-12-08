@@ -1,6 +1,6 @@
 import { RewindError } from "./session-rewind.js";
 import type { OwnerText } from "../i18n/index.js";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type {
   ElicitationRequest,
   ElicitationResult,
@@ -14,20 +14,21 @@ import type { McpConnection } from "../mcp/live-status.js";
 import { McpHealthMonitor, MCP_PRE_TURN_WAIT_MS } from "./mcp-health.js";
 import { InformationalNotices } from "./sdk-informational.js";
 import { checkAndClearCompactTrigger } from "../lcm/index.js";
-import { getCompactTriggerPath } from "../lcm/compact.js";
+import { getCompactTriggerPath, pendingTriggerIsCompact } from "../lcm/compact.js";
 import { existsSync } from "node:fs";
 import { CompactReservations, type BackgroundState, type ReserveResult } from "./compact-reservations.js";
 import { TOMO_INTERNAL_MCP_NAME } from "../mcp/internal-server.js";
 import { repairSdkSessionForResume } from "../sessions/repair.js";
+import { getSdkSessionPath } from "../sessions/store.js";
 import type { SessionMessage, UsageBaseline } from "../sessions/types.js";
 import { isTaskSessionKey } from "../sessions/keys.js";
 import type { UsageLedgerRow } from "../usage/ledger.js";
 import { SHUTDOWN_NOT_PROCESSED } from "./block-transcript.js";
-import { DELIVERY_TIMEOUT_MS, LiveSession, MAX_TURNS_RESPONSE, QUERY_TIMEOUT_ERROR_PREFIX, STEER_MERGED, SdkResultError, TurnInterruptedError, type McpAuthRefreshOutcome, type QueryResult, type ReplyContext, type TurnRequest } from "./live-session.js";
+import { DELIVERY_TIMEOUT_MS, LiveSession, QUERY_TIMEOUT_ERROR_PREFIX, STEER_MERGED, SdkResultError, TurnInterruptedError, type McpAuthRefreshOutcome, type QueryResult, type ReplyContext, type TurnRequest } from "./live-session.js";
 import { SharedPromptUnavailableError, SteerDeclinedError } from "./sdk-result.js";
 import { spawnDenial } from "./spawn-gate.js";
 import type { GroupSandboxConfig } from "./group-fs-policy.js";
-import { makeTurnBudget, sdkOptions, usesLcmCompact, type SessionContext } from "./sdk-options.js";
+import { sdkOptions, usesLcmCompact, type SessionContext } from "./sdk-options.js";
 import type { RunWithRetryRequest } from "./turn-runner.js";
 import { flattenSystemPrompt } from "../workspace/system-prompt-blocks.js";
 import { classifyPromptContextChange, type PromptContextLines } from "../workspace/prompt-context-diff.js";
@@ -203,9 +204,9 @@ export interface LiveSessionManagerDeps {
    */
   promptContextSnapshot?(key: string, opts: { strict: boolean }): PromptContextLines;
   getSdkSessionId(key: string): string | undefined;
-  setSdkSessionId(key: string, sessionId: string): void;
+  /** `replaces`: the id stored before the conversation's first turn, when the SDK ran it under another (corrected in place). */
+  setSdkSessionId(key: string, sessionId: string, replaces?: string): void;
   clearSdkSessionId(key: string): void;
-  retireSdkSessionId(key: string): void;
   /**
    * The persisted SDK usage baseline for the session `key` links to — what a
    * resumed session's cumulative cost/token totals are differenced against.
@@ -272,6 +273,8 @@ export interface LiveSessionManagerDeps {
   handleToolResult?(key: string, toolName: string, content: unknown, isError: boolean, turn?: ReplyContext): void;
   /** A turn on this session just finished (successfully or with an SDK error). */
   handleTurnComplete?(key: string): void;
+  /** A compact ran on the session during the turn that just ended. */
+  onCompacted?(key: string): void;
   /** Post-turn context-pressure check (Agent.maybeNudgeCompact). */
   maybeNudgeCompact(key: string, ctx: QueryResult | null): void;
   /**
@@ -318,6 +321,8 @@ export class LiveSessionManager {
   private backgroundingInFlight = new Map<string, number>();
   /** Keys whose current SDK session id could not be written to the registry; retried on the next turn completion. */
   private unpersistedLinks = new Set<string>();
+  /** The id each session started as a NEW conversation was given (sdkOptions newSdkSessionId). */
+  private readonly plannedIds = new WeakMap<LiveSession, string>();
   private externalMcpServersBySession = new Map<string, ReadonlySet<string>>();
   private mcpServerConfigsBySession = new Map<string, Record<string, McpServerConfig>>();
   private hotMountQueue: Promise<void> = Promise.resolve();
@@ -878,7 +883,7 @@ export class LiveSessionManager {
     const liveId = session?.getSessionId();
     if (liveId && (this.unpersistedLinks.has(key) || this.deps.getSdkSessionId(key) !== liveId)) {
       try {
-        this.deps.setSdkSessionId(key, liveId);
+        this.setLink(key, session!, liveId);
         this.unpersistedLinks.delete(key);
       } catch (err) {
         log.error({ err, key }, "Forced compaction: the session's SDK id is not stored in the registry; not compacting");
@@ -1148,8 +1153,11 @@ export class LiveSessionManager {
         log.warn({ key, sessionId: resumeId, error: repair.error }, "Could not repair SDK session before resume");
       }
     }
+    // A new conversation gets its id from us, so its link can be stored
+    // when its first turn starts, not only once that turn's result is in
+    // (linkAtInit).
+    const plannedId = resumeId ? undefined : randomUUID();
     const model = this.deps.getModelOverride(key);
-    const turnBudget = makeTurnBudget();
     const externalMcpServers = await this.deps.buildExternalMcpServers(key);
     const resumeBaseline = resumeId ? await this.deps.getUsageBaseline(key, resumeId) : undefined;
     // Per-session server instance: binds the caller's session key so tool
@@ -1163,6 +1171,7 @@ export class LiveSessionManager {
       sessionKey: key,
       ...(subsession ? { subsession } : { onPromptContext: (context: PromptContextLines) => { promptContext = context; } }),
       sdkSessionId: resumeId ?? undefined,
+      ...(plannedId ? { newSdkSessionId: plannedId } : {}),
       ...(sharedPrompt && !subsession ? { sharedPrompt: true } : {}),
       group: this.deps.buildGroupContext(key),
       isOwnAudienceTurn: () => this.deps.isOwnAudienceTurn(key),
@@ -1179,12 +1188,13 @@ export class LiveSessionManager {
       spawnDenial: () => spawnDenial(this.spawnGateReading(key), config.lcm.blockSpawnAtPct, usesLcmCompact(key)),
       onCompacted: () => { if (session) session.compactedSinceLastResult = true; },
       ...(this.deps.resumeGate ? { resumeGate: (taskId: string) => this.deps.resumeGate!(key, taskId) } : {}),
-    }, turnBudget, externalMcpServers);
+    }, externalMcpServers);
 
-    session = new LiveSession(opts, key, turnBudget, () => this.deps.createUnownedTurnRequest(key), {
+    session = new LiveSession(opts, key, () => this.deps.createUnownedTurnRequest(key), {
       timeoutMs: config.liveSessionTimeoutMs,
       showThinking: config.showThinking,
       onMcpAuthError: (serverName) => this.deps.refreshExternalMcpToken(serverName),
+      onInit: () => { if (session) this.linkAtInit(key, session); },
       onMcpStatus: (connections) => {
         // Only the key's current session speaks for it.
         if (session) this.observeMcpStatus(key, session, connections, "init");
@@ -1232,6 +1242,7 @@ export class LiveSessionManager {
     if (this.liveSessions.has(key)) this.mcpHealth.sessionClosed(key);
     this.liveSessions.set(key, session);
     if (sharedPrompt && !subsession) this.sharedPrompt.add(session);
+    if (plannedId) this.plannedIds.set(session, plannedId);
     if (promptContext) this.promptContext.set(session, promptContext);
     this.armIdleReaper();
     this.externalMcpServersBySession.set(key, new Set(Object.keys(externalMcpServers)));
@@ -1317,7 +1328,33 @@ export class LiveSessionManager {
     return reaped;
   }
 
-  /** Close a reaped session, keeping its entry (closing) until its CLI has exited. */
+  /**
+   * Close a session whose query timed out, like a reaped one: its entry stays
+   * (closing) until the CLI child has exited, so the resume that follows does
+   * not start a second child on a transcript the first may still be writing.
+   * Every request the timeout rejected (the owner, merged and steered
+   * messages) lands here; only the first finds the session still the key's
+   * open entry. The conversation stays linked: nothing here unlinks it.
+   */
+  private closeTimedOut(key: string, session: LiveSession | undefined): void {
+    if (!session) return;
+    // The live session may hold the only usable id (a link the registry
+    // refused after an earlier turn). Persist it before the session goes.
+    const sid = session.getSessionId();
+    if (sid && this.linkOwed(key, session, sid)) {
+      try {
+        this.setLink(key, session, sid);
+        this.unpersistedLinks.delete(key);
+      } catch (err) {
+        log.error({ err, sessionId: sid, key }, "Could not persist the SDK session link of a session being closed");
+      }
+    }
+    // Only the key's current entry: a session already replaced is not closed
+    // through the key (that would close its successor).
+    if (this.liveSessions.get(key) === session && !this.closingWait(key)) this.closeReaped(key, session);
+  }
+
+  /** Close a reaped (or timed-out) session, keeping its entry (closing) until its CLI has exited. */
   private closeReaped(key: string, session: LiveSession): void {
     this.promptStale.delete(session);
     session.close();
@@ -1332,6 +1369,30 @@ export class LiveSessionManager {
     this.closing.set(session, gone);
   }
 
+  /**
+   * Close the key's session for one that resumes its conversation (a model
+   * switch, the retry after a session error): like a timed-out one, its id is
+   * stored first if the registry still lacks it, and the next session waits
+   * for its CLI to exit. `session`: only if it is still the key's open entry.
+   * Another request's retry may already have replaced it, and after /new its
+   * id must not be linked again.
+   */
+  closeToResume(key: string, session = this.liveSessions.get(key)): void {
+    if (session && this.liveSessions.get(key) === session && !this.closingWait(key)) this.closeTimedOut(key, session);
+  }
+
+  /**
+   * /new: close the key's session and end every turn already dispatched for
+   * the key, as a /rewind does. None of them is retried: the retry would run
+   * the old conversation's message in the new one.
+   */
+  closeForNewSession(key: string): void {
+    for (const token of this.dispatches.get(key) ?? []) token.interrupted = true;
+    if (!this.closingWait(key)) this.liveSessions.get(key)?.interrupt(new TurnInterruptedError("Turn stopped by /new."));
+    this.closeLiveSession(key);
+  }
+
+  /** Close the key's session and drop it at once (/new, a stopped task, the reload after a compact). */
   closeLiveSession(key: string): void {
     const session = this.liveSessions.get(key);
     // Already closing (reaped): its own exit removes it, and until then it
@@ -1363,6 +1424,9 @@ export class LiveSessionManager {
     const failures: Array<{ key: string; error: string }> = [];
 
     for (const [key, session] of [...this.liveSessions]) {
+      // A sub-session runs with no external MCP server (see sdk-options.ts),
+      // and a login or token refresh while it is live must not add one.
+      if (isTaskSessionKey(key)) continue;
       if (!session.isAlive()) continue;
       const current = this.mcpServerConfigsBySession.get(key);
       if (!current) continue;
@@ -1470,7 +1534,7 @@ export class LiveSessionManager {
     // `finally` around the whole dispatch rather than a call inside
     // `recordTurnCompletion`. That hook only runs on the two paths that end
     // with a usable response; a turn can also leave via a shutdown refusal, a
-    // session closed during shutdown, the legacy max-turns throw, a query
+    // session closed during shutdown, a query
     // timeout, or an unrecoverable session error — and a deferred restart
     // waiting on the end of the turn must not be stranded by whichever exit
     // the turn happened to take.
@@ -1520,6 +1584,26 @@ export class LiveSessionManager {
     return SHUTDOWN_NOT_PROCESSED;
   }
 
+  /** A turn whose session shutdown closed under it. */
+  private cutShortByShutdown(req: RunWithRetryRequest): string {
+    // FLUSH BEFORE CONVERTING, NOT AFTER — there is no after. Resolving
+    // with NO_REPLY makes this a SUCCESSFUL turn as far as TurnRunner is
+    // concerned, so its rejection path (which is what normally flushes a
+    // turn's per-block transcript slots) never runs, and its success path
+    // records the joined response — this fabricated "NO_REPLY" — as the
+    // turn's outcome. A block already on the owner's phone would be
+    // replaced in the transcript by an assertion that the turn was silent.
+    // So the sink writes what it delivered first; the sink also tells
+    // TurnRunner it has recorded, which suppresses the NO_REPLY entry.
+    const recorded = req.flushOnShutdown?.() ?? false;
+    req.onShutdownInterrupted?.();
+    log.info(
+      { key: req.key, flushedBlocks: recorded },
+      "Session closed during shutdown; preserving SDK session link",
+    );
+    return "NO_REPLY";
+  }
+
   private async dispatchTurn(req: RunWithRetryRequest): Promise<string> {
     const token = { interrupted: false };
     let tokens = this.dispatches.get(req.key);
@@ -1527,6 +1611,11 @@ export class LiveSessionManager {
     tokens.add(token);
     try {
       return await this.dispatchTurnOnce(req, token);
+    } catch (err) {
+      // Only suspendForRewind and closeForNewSession mark the token: a forced compaction's
+      // interrupt raises the same error, and is not the owner's stop.
+      if (token.interrupted && err instanceof TurnInterruptedError) req.onRewound?.();
+      throw err;
     } finally {
       tokens.delete(token);
       if (tokens.size === 0 && this.dispatches.get(req.key) === tokens) this.dispatches.delete(req.key);
@@ -1535,6 +1624,10 @@ export class LiveSessionManager {
 
   private async dispatchTurnOnce(req: RunWithRetryRequest, token: { interrupted: boolean }): Promise<string> {
     const { key, prompt, images, documents, steer = false, steerAudience, onBlock, onBlockAbandoned, hasShipped, origin, silentDelivery } = req;
+
+    // Did the SDK take the prompt, in any attempt?
+    let handedOff = false;
+    const onPromptHandedOff = () => { handedOff = true; req.onPromptHandedOff?.(); };
 
     let session: LiveSession | undefined;
     try {
@@ -1563,9 +1656,9 @@ export class LiveSessionManager {
       return await this.runTurnOnSession(key, session, steer, () => (steer
         ? session!.steer(sessionPrompt, images, documents, onBlock, onBlockAbandoned, origin, steerAudience, {
           replyContext: req.replyContext, onJoined: req.onJoined, onHandedOff: req.onHandedOff,
-          onPromptHandedOff: req.onPromptHandedOff,
+          onPromptHandedOff,
           canJoin: () => this.deps.isOwnAudienceTurn(key) })
-        : session!.send(sessionPrompt, images, documents, onBlock, onBlockAbandoned, origin, silentDelivery, req.replyContext, req.onPromptHandedOff)));
+        : session!.send(sessionPrompt, images, documents, onBlock, onBlockAbandoned, origin, silentDelivery, req.replyContext, onPromptHandedOff)));
     } catch (err) {
       // Declined before injection: nothing ran. The caller re-queues it.
       if (err instanceof SteerDeclinedError) throw err;
@@ -1591,35 +1684,20 @@ export class LiveSessionManager {
       const errMsg = err instanceof SdkResultError ? "No conversation found" : err instanceof Error ? err.message : "";
 
       if (this.stopping && errMsg.includes("closed")) {
-        // FLUSH BEFORE CONVERTING, NOT AFTER — there is no after. Resolving
-        // with NO_REPLY makes this a SUCCESSFUL turn as far as TurnRunner is
-        // concerned, so its rejection path (which is what normally flushes a
-        // turn's per-block transcript slots) never runs, and its success path
-        // records the joined response — this fabricated "NO_REPLY" — as the
-        // turn's outcome. A block already on the owner's phone would be
-        // replaced in the transcript by an assertion that the turn was silent.
-        // So the sink writes what it delivered first; the sink also tells
-        // TurnRunner it has recorded, which suppresses the NO_REPLY entry.
-        const recorded = req.flushOnShutdown?.() ?? false;
-        req.onShutdownInterrupted?.();
-        log.info(
-          { key, flushedBlocks: recorded },
-          "Session closed during shutdown; preserving SDK session link",
-        );
-        return "NO_REPLY";
-      }
-
-      // Legacy: older CLIs threw on the max-turns limit. Current ones yield
-      // an `error_max_turns` result instead, which LiveSession handles.
-      if (errMsg.includes("maximum number of turns")) {
-        log.warn("Hit max turns, returning partial response");
-        return MAX_TURNS_RESPONSE;
+        return this.cutShortByShutdown(req);
       }
 
       if (errMsg.includes(QUERY_TIMEOUT_ERROR_PREFIX)) {
-        log.warn({ err, key }, "Query timed out; retiring SDK session to avoid resuming stale in-flight work");
-        this.closeLiveSession(key);
-        this.deps.retireSdkSessionId(key);
+        // KEEP THE CONVERSATION. Closing the live session kills the SDK child,
+        // so nothing stale keeps running; the transcript and its link stay,
+        // and the next turn (a task report, a message, a wake) resumes it.
+        // Retiring it here is what turned one slow turn into a sub-session
+        // that "could not find its conversation" and gave up (s58, s62), and
+        // started a chat over on a blank session. Repeats are bounded where
+        // turns start: a sub-session pauses after MAX_FAIL_STREAK failed turns
+        // in a row, and a chat runs a turn only when something arrives for it.
+        log.warn({ err, key }, "Query timed out; closed the live session, the conversation stays linked and resumes on the next turn");
+        this.closeTimedOut(key, session);
         throw err;
       }
 
@@ -1665,16 +1743,24 @@ export class LiveSessionManager {
         }
 
         log.warn({ err }, "Session error, resetting and retrying");
-        this.closeLiveSession(key);
         // Only a true resume failure invalidates the persisted SDK session
         // id. "Session is closed"-style errors just mean the child process
         // went away; the JSONL history is intact and MUST be kept so the
         // retry resumes it instead of discarding the conversation.
         if (errMsg.includes("No conversation found")) {
+          this.closeLiveSession(key);
           this.deps.clearSdkSessionId(key);
+        } else if (session) {
+          this.closeToResume(key, session);
         }
 
-        const retrySession = await this.getOrCreateLiveSession(key);
+        const retrySession = await this.getOrCreateLiveSession(key, () => token.interrupted);
+        // Stopped by /rewind, or by shutdown, while it was getting its session.
+        if (token.interrupted) throw new TurnInterruptedError();
+        if (this.stopping) {
+          // Nothing ran if the SDK never took the prompt; otherwise it was cut short.
+          return handedOff ? this.cutShortByShutdown(req) : this.refuseForShutdown(req, "retry session built after stop() began");
+        }
         // Built just now for this turn, so it has the variant the turn needs;
         // one somebody else built meanwhile may not. Never the full prompt
         // for a group's turn: no retry then. The ORIGINAL error, not a
@@ -1689,8 +1775,23 @@ export class LiveSessionManager {
         // Same bookkeeping as the first attempt — a retry that ends on an SDK
         // error result still ran, and its (new) session id must be kept.
         const retryPrompt = this.promptForSession(key, req.contextNote, retrySession, prompt);
-        return await this.runTurnOnSession(key, retrySession, false, () =>
-          retrySession.send(retryPrompt, images, documents, onBlock, onBlockAbandoned, origin, silentDelivery));
+        try {
+          return await this.runTurnOnSession(key, retrySession, false, () =>
+            retrySession.send(retryPrompt, images, documents, onBlock, onBlockAbandoned, origin, silentDelivery, req.replyContext, onPromptHandedOff));
+        } catch (retryErr) {
+          // Ended as a first attempt would be: by /rewind, by shutdown, or by
+          // its own timeout (closed the same way, so the turn after it waits
+          // for this child too).
+          if (token.interrupted) throw new TurnInterruptedError();
+          if (this.stopping && retryErr instanceof Error && !(retryErr instanceof SdkResultError) && retryErr.message.includes("closed")) {
+            return handedOff ? this.cutShortByShutdown(req) : this.refuseForShutdown(req, "retry session closed before it took the prompt");
+          }
+          if (retryErr instanceof Error && retryErr.message.includes(QUERY_TIMEOUT_ERROR_PREFIX)) {
+            log.warn({ err: retryErr, key }, "Retried query timed out; closed the live session, the conversation stays linked");
+            this.closeTimedOut(key, retrySession);
+          }
+          throw retryErr;
+        }
       }
 
       throw err;
@@ -1784,7 +1885,7 @@ export class LiveSessionManager {
     const liveId = session.getSessionId();
     if (liveId && (this.unpersistedLinks.has(key) || this.deps.getSdkSessionId(key) !== liveId)) {
       try {
-        this.deps.setSdkSessionId(key, liveId);
+        this.setLink(key, session, liveId);
         this.unpersistedLinks.delete(key);
       } catch (err) {
         this.unpersistedLinks.add(key);
@@ -1803,7 +1904,7 @@ export class LiveSessionManager {
   /**
    * Run one attempt of a turn on a session and do its completion bookkeeping
    * on EVERY outcome that means the turn happened: a response, or an SDK
-   * error result (max turns, budget, an execution or API error — the session
+   * error result (budget, an execution or API error — the session
    * is intact, the turn is over, and its session id and stats must be kept,
    * a first turn that fails included, or it could never be resumed). A
    * steered message that merged into another request's turn records nothing;
@@ -1836,6 +1937,62 @@ export class LiveSessionManager {
     return response;
   }
 
+  /**
+   * Store a new conversation's link when the SDK's `init` event of its first
+   * turn arrives. Until then the registry learned the id only from that
+   * turn's result, so a daemon that died in the middle of a first turn
+   * started the next one on a blank conversation, and what the lost turn had
+   * already done could be done again. The id is ours (createLiveSession).
+   *
+   * At `init`, not at the send: the CLI has written the transcript by then
+   * (checked here), and no tool call has run yet. A link stored earlier
+   * could point at a conversation that was never written.
+   *
+   * A registry that cannot be written must not fail the turn: the result's
+   * capture (recordTurnCompletion) is still there.
+   */
+  private linkAtInit(key: string, session: LiveSession): void {
+    const planned = this.plannedIds.get(session);
+    if (!planned || this.liveSessions.get(key) !== session) return;
+    try {
+      if (this.deps.getSdkSessionId(key)) return;
+      if (!existsSync(getSdkSessionPath(planned, config.sdkSessionsDir))) return;
+      this.deps.setSdkSessionId(key, planned);
+      log.info({ sessionId: planned, key }, "Session ID stored at the first turn's start");
+    } catch (err) {
+      log.warn({ err, sessionId: planned, key }, "Could not store the SDK session link at the first turn's start; the turn's result stores it");
+    }
+  }
+
+  /**
+   * Store the session's id. When the registry holds the id this conversation
+   * was given (stored at its first turn's start) and the SDK ran it under
+   * another, that entry is corrected in place.
+   */
+  private setLink(key: string, session: LiveSession, sid: string): void {
+    const planned = this.plannedIds.get(session);
+    if (planned !== undefined && planned !== sid && this.deps.getSdkSessionId(key) === planned) {
+      log.warn({ key, planned, sessionId: sid }, "The SDK ran a new conversation under another id than the one it was given; storing the SDK's");
+      this.deps.setSdkSessionId(key, sid, planned);
+    } else {
+      this.deps.setSdkSessionId(key, sid);
+    }
+  }
+
+  /**
+   * Whether the registry still has to learn this session's id: it has none,
+   * an earlier write failed, or it holds the id stored at the first turn's
+   * start and the SDK ran the conversation under another (the SDK's is the
+   * one that can be resumed).
+   */
+  private linkOwed(key: string, session: LiveSession, sid: string): boolean {
+    if (this.unpersistedLinks.has(key)) return true;
+    const linked = this.deps.getSdkSessionId(key);
+    if (!linked) return true;
+    const planned = this.plannedIds.get(session);
+    return planned !== undefined && linked === planned && sid !== planned;
+  }
+
   private recordTurnCompletion(key: string, session: LiveSession, outcome: "threshold" | "prompt-too-long" | "turn-failed" = "threshold"): void {
     // Capture session ID if new — or if an earlier capture could not be
     // persisted. The registry may refuse a link change while its file is
@@ -1844,9 +2001,9 @@ export class LiveSessionManager {
     // and try again after the next turn; until then the live session keeps
     // working and only the durable link is missing.
     const sid = session.getSessionId();
-    if (sid && (this.unpersistedLinks.has(key) || !this.deps.getSdkSessionId(key))) {
+    if (sid && this.linkOwed(key, session, sid)) {
       try {
-        this.deps.setSdkSessionId(key, sid);
+        this.setLink(key, session, sid);
         if (this.unpersistedLinks.delete(key)) {
           log.info({ sessionId: sid, key }, "Session ID persisted on retry");
         } else {
@@ -1867,6 +2024,7 @@ export class LiveSessionManager {
     // turn. With steering, a promoted steered turn may already be running
     // on this session — closing now would kill it, so defer the reload
     // until the session is truly idle.
+    if (sid && pendingTriggerIsCompact(sid, config.sdkSessionsDir)) this.deps.onCompacted?.(key);
     const compactedThisTurn = sid ? checkAndClearCompactTrigger(sid, config.sdkSessionsDir) : false;
     if (compactedThisTurn) {
       // The trigger is consumed now; keep background launches denied until

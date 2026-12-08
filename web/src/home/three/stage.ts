@@ -2,7 +2,7 @@ import { Color, DirectionalLight, Group, HemisphereLight, MathUtils, Mesh, PCFSo
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { HomeScene } from "../../../../src/home/scene.js";
 import type { HomeSubagent } from "../../../../src/home/status.js";
-import { bodyConditions, fillSign, holds, partEffects, seatVisitors, visitorKind, type Conditions, type SignValues, type Vec3 } from "../evaluate.js";
+import { bodyConditions, fillSign, girth, holds, partEffects, seatVisitors, visitorKind, type Conditions, type SignValues, type Vec3 } from "../evaluate.js";
 import { MAX_WAITING_DRAWN, waitingPosition } from "../../../../src/home/waiting.js";
 import { layoutKind, layoutScene } from "../layout.js";
 import { buildNodes, redrawSigns, retarget, signPixels, signScaleFor, stepPart, updateSigns, type Built } from "./build.js";
@@ -23,7 +23,7 @@ import { placeCharacter, wanders, type Placing, type Random, type WanderState } 
  * it made is released by `dispose`.
  */
 
-export interface StageState { conditions: Conditions; values: SignValues; subagents: HomeSubagent[]; hasPet: boolean; sky: Sky }
+export interface StageState { conditions: Conditions; values: SignValues; subagents: HomeSubagent[]; fill?: number; hasPet: boolean; sky: Sky }
 
 /**
  * The default view looks from AZIMUTH_DEFAULT (radians around the room, 0 =
@@ -60,6 +60,19 @@ export function elevationFor(aspect: number): number {
 const FOV = 36;
 const GLOW_LIGHTS = 2;
 const RAD = Math.PI / 180;
+const RESET_GLIDE_S = 0.32;
+const STEP_GLIDE_S = 0.16;
+
+interface CameraGlide {
+  fromTarget: Vec3; toTarget: Vec3;
+  /** [radius, theta (azimuth), phi (polar)] */
+  from: [number, number, number]; to: [number, number, number];
+  start: number; duration: number;
+}
+function shortestAngle(from: number, to: number): number {
+  const d = MathUtils.euclideanModulo(to - from + Math.PI, Math.PI * 2) - Math.PI;
+  return d === -Math.PI ? Math.PI : d;
+}
 
 interface Character {
   key: string; kind: string; anchor: Group; body: Built | null;
@@ -74,6 +87,8 @@ interface Character {
   /** Whether its body's reactions were last aimed with `walking` holding (it is walking or hopping: walk.ts movingAt). */
   walking: boolean;
   appear: number; leaving: boolean; task: string;
+  /** How wide it stands now, and is becoming (evaluate.ts girth). */
+  girth: number; toGirth: number;
 }
 
 export class HomeStage {
@@ -86,6 +101,7 @@ export class HomeStage {
   private resources: Resources | null = null;
   private world: Group | null = null;
   private built: Built | null = null;
+  private signScale = 1;
   private home: HomeScene | null = null;
   private characters = new Map<string, Character>();
   /** Where each size of walker can go in this scene: built when first needed, kept until the scene changes. */
@@ -118,6 +134,10 @@ export class HomeStage {
   private moved = false;
   /** A gesture is under way. */
   private held = false;
+  /** Smooth camera glide for resetView / keyboard turn & zoom; cancelled on pointer drag. */
+  private cameraGlide: CameraGlide | null = null;
+  private scratchVec = new Vector3();
+  private scratchColor = new Color();
   private width = 1;
   private height = 1;
   private reduced = false;
@@ -144,7 +164,7 @@ export class HomeStage {
     this.controls = new OrbitControls(this.camera, canvas);
     Object.assign(this.controls, { enableDamping: true, dampingFactor: 0.12, zoomSpeed: 0.8, rotateSpeed: 0.8,
       minPolarAngle: Math.PI / 2 - ELEVATION_MAX, maxPolarAngle: Math.PI / 2 - ELEVATION_MIN });
-    this.controls.addEventListener("start", () => { this.held = true; });
+    this.controls.addEventListener("start", () => { this.held = true; this.cameraGlide = null; });
     this.controls.addEventListener("end", () => { this.held = false; });
     this.controls.addEventListener("change", () => { if (this.held) this.moved = true; this.invalidate(); this.tellView(); });
     this.sun.castShadow = true;
@@ -168,7 +188,8 @@ export class HomeStage {
     this.world = new Group();
     this.world.add(this.roomShell(w, h, d));
     // Characters' bodies count toward the sign budget roughly as one visitor per seat.
-    this.built = buildNodes(layout.roots, this.resources, signScaleFor(signPixels(layout.roots) * 1.5));
+    this.signScale = signScaleFor(signPixels(layout.roots) * 1.5);
+    this.built = buildNodes(layout.roots, this.resources, this.signScale);
     this.world.add(this.built.root);
     this.scene.add(this.world);
     this.scene.background = new Color(home.room.backdrop ?? "#1b1a19");
@@ -221,7 +242,7 @@ export class HomeStage {
 
   private placeCharacters(state: StageState, immediate: boolean): void {
     const home = this.home!, spots = home.spots ?? {}, cast = home.characters ?? {};
-    type Want = { kind: string; at: Vec3; facing: number; task: string; walker: WalkerSize; spot?: string; by?: Placing["by"]; wander?: WanderState | null; speed?: number; plan?: WalkPlan };
+    type Want = { kind: string; at: Vec3; facing: number; task: string; walker: WalkerSize; girth?: number; spot?: string; by?: Placing["by"]; wander?: WanderState | null; speed?: number; plan?: WalkPlan };
     const wanted = new Map<string, Want>();
     const spotAt = (name: string | undefined) => name ? spots[name] : undefined;
     const now = this.now();
@@ -235,9 +256,9 @@ export class HomeStage {
         const seat = seating.seated.get(sub.id);
         const waitingIndex = seating.waiting.indexOf(sub.id);
         const spot = seat !== undefined ? spotAt(cast.visitors.spots[seat]) : undefined;
-        if (spot) wanted.set(`visitor:${sub.id}`, { kind, at: spot.at, facing: spot.facing ?? 0, task: sub.task ?? "", walker });
+        if (spot) wanted.set(`visitor:${sub.id}`, { kind, at: spot.at, facing: spot.facing ?? 0, task: sub.task ?? "", walker, girth: girth(sub.fill, "visitor") });
         else if (overflow && waitingIndex >= 0 && waitingIndex < MAX_WAITING_DRAWN)
-          wanted.set(`visitor:${sub.id}`, { kind, at: waitingPosition(overflow, waitingIndex, home.room.size), facing: overflow.facing ?? 0, task: sub.task ?? "", walker });
+          wanted.set(`visitor:${sub.id}`, { kind, at: waitingPosition(overflow, waitingIndex, home.room.size), facing: overflow.facing ?? 0, task: sub.task ?? "", walker, girth: girth(sub.fill, "visitor") });
       }
     }
     // Tomo, the pet and the others: a rule's spot, a wander spot, or their own (wander.ts).
@@ -267,7 +288,7 @@ export class HomeStage {
         },
       });
       const spot = spotAt(placing.spot) ?? spotAt(who.spot);
-      if (spot) wanted.set(key, { kind: who.kind, at: spot.at, facing: spot.facing ?? 0, task: "", walker, spot: placing.spot, by: placing.by, wander: placing.wander, speed, plan: stroll });
+      if (spot) wanted.set(key, { kind: who.kind, at: spot.at, facing: spot.facing ?? 0, task: "", walker, girth: key === "tomo" ? girth(state.fill, "tomo") : 1, spot: placing.spot, by: placing.by, wander: placing.wander, speed, plan: stroll });
     };
     for (const [key, who] of movers) mover(key, who);
     for (const [key] of movers) wanted.delete(`reserved:${key}`);
@@ -279,10 +300,11 @@ export class HomeStage {
       if (character && character.kind !== want.kind) { this.dropCharacter(character); character = undefined; }
       if (!character) {
         character = { key, kind: want.kind, anchor: new Group(), body: null, walker: want.walker, to, toYaw: yaw, plan: null, start: now,
-          spot: want.spot, by: want.by, wander: want.wander ?? null, walking: false, appear: immediate ? 1 : 0, leaving: false, task: want.task };
+          spot: want.spot, by: want.by, wander: want.wander ?? null, walking: false, appear: immediate ? 1 : 0, leaving: false, task: want.task,
+          girth: want.girth ?? 1, toGirth: want.girth ?? 1 };
         const node = layoutKind(home, want.kind, key);
         if (node) {
-          character.body = buildNodes([node], this.resources!);
+          character.body = buildNodes([node], this.resources!, this.signScale);
           character.anchor.add(character.body.root);
           this.aimBody(character, true);
         }
@@ -292,6 +314,8 @@ export class HomeStage {
         continue;
       }
       character.leaving = false; character.task = want.task;
+      character.toGirth = want.girth ?? 1;
+      if (immediate) character.girth = character.toGirth;
       // A rule taking over a stroll goes at once, at a rule's pace, even to the same spot.
       const hurried = want.by !== undefined && want.by !== "wander" && character.by === "wander" && character.plan !== null;
       character.spot = want.spot; character.by = want.by; character.wander = want.wander ?? null;
@@ -383,6 +407,7 @@ export class HomeStage {
 
   private dropCharacter(character: Character): void {
     this.world?.remove(character.anchor);
+    if (character.body) this.resources?.release(character.body.owned);
     this.characters.delete(character.key);
   }
 
@@ -401,7 +426,12 @@ export class HomeStage {
     if (character.walking !== movingAt(character.plan, now - character.start)) { this.aimBody(character, false, now); busy = true; }
     const pose = this.pose(character, now);
     const s = smooth(Math.min(1, character.appear)) * pose.fade;
-    character.anchor.scale.set(0.6 + 0.4 * s, s, 0.6 + 0.4 * s);
+    // Rounder rather than taller, as its context fills; thinner again after a compaction.
+    const grow = character.toGirth - character.girth;
+    if (reduced || Math.abs(grow) < 0.002) character.girth = character.toGirth;
+    else { character.girth += grow * (1 - Math.exp(-dt * 5)); busy = true; }
+    const wide = (0.6 + 0.4 * s) * character.girth;
+    character.anchor.scale.set(wide, s * (1 + (character.girth - 1) * 0.4), wide);
     character.anchor.visible = s > 0.01;
     character.anchor.position.set(pose.position[0], pose.position[1] + pose.bob, pose.position[2]);
     character.anchor.rotation.y = pose.yaw;
@@ -418,8 +448,9 @@ export class HomeStage {
     const { factor, tint, tintAmount } = sky ? skyLight(sky) : { factor: 1, tint: "#ffffff", tintAmount: 0 };
     this.hemi.intensity = this.light.hemi * (0.35 + 0.65 * factor);
     this.sun.intensity = this.light.sun * factor;
-    this.sun.color.copy(this.light.color).lerp(new Color(tint), tintAmount);
-    this.hemi.color.set("#fff4e0").lerp(new Color(tint), tintAmount * 0.8);
+    this.scratchColor.set(tint);
+    this.sun.color.copy(this.light.color).lerp(this.scratchColor, tintAmount);
+    this.hemi.color.set("#fff4e0").lerp(this.scratchColor, tintAmount * 0.8);
   }
   /** Redraws the windows' sky: when it changed, and at ~15 fps while its weather moves (never with reduced motion). */
   private drawWindows(now: number, changed = false): boolean {
@@ -440,18 +471,24 @@ export class HomeStage {
 
   /** The first glowing parts light their surroundings a little (a lamp warms the desk). */
   private placeGlowLights(): void {
-    const glowing = this.allParts().filter((part) => part.weights.glow > 0 && part.motion.visible).slice(0, GLOW_LIGHTS);
-    const centre = new Vector3();
-    this.glowLights.forEach((light, i) => {
-      const part = glowing[i];
-      if (!part) { light.intensity = 0; return; }
-      const { min, max } = part.node.box;
-      // The box is in the motion frame, its scale already applied.
-      part.motion.localToWorld(centre.set((min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2 + 0.05));
-      light.position.copy(centre);
-      light.color.copy(part.last.glow ?? part.meshes[0]?.base ?? new Color("#ffffff"));
-      light.intensity = part.weights.glow * 1.4;
-    });
+    let used = 0;
+    const apply = (parts?: Built["parts"]) => {
+      if (!parts) return;
+      for (const part of parts) {
+        if (used >= GLOW_LIGHTS) return;
+        if (part.weights.glow <= 0 || !part.motion.visible) continue;
+        const light = this.glowLights[used++];
+        const { min, max } = part.node.box;
+        // The box is in the motion frame, its scale already applied.
+        part.motion.localToWorld(this.scratchVec.set((min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2 + 0.05));
+        light.position.copy(this.scratchVec);
+        light.color.copy(part.last.glow ?? part.meshes[0]?.base ?? this.scratchColor.set("#ffffff"));
+        light.intensity = part.weights.glow * 1.4;
+      }
+    };
+    apply(this.built?.parts);
+    for (const character of this.characters.values()) { if (used >= GLOW_LIGHTS) break; apply(character.body?.parts); }
+    for (let i = used; i < GLOW_LIGHTS; i++) this.glowLights[i].intensity = 0;
   }
 
   resize(width: number, height: number): void {
@@ -490,7 +527,7 @@ export class HomeStage {
     this.distance = distance;
     Object.assign(this.controls, viewLimits(this.size, distance));
     this.controls.cursor.copy(this.center);
-    if (!this.moved) { this.resetView(); return; }
+    if (!this.moved) { this.resetView(true); return; }
     this.camera.position.copy(kept.position); this.controls.target.copy(kept.target);
     this.settle();
   }
@@ -520,34 +557,86 @@ export class HomeStage {
   }
   private tellView(): void { try { this.onView?.(this.view()); } catch { /* a listener never breaks the drawing */ } }
 
+  private currentSpherical(): [number, number, number] {
+    const offset = this.scratchVec.copy(this.camera.position).sub(this.controls.target);
+    const spherical = new Spherical().setFromVector3(offset);
+    return [spherical.radius, spherical.theta, spherical.phi];
+  }
+  private startCameraGlide(toTarget: Vec3, to: [number, number, number], duration: number): void {
+    this.settle();
+    const from = this.currentSpherical();
+    const t = this.controls.target;
+    this.cameraGlide = {
+      fromTarget: [t.x, t.y, t.z], toTarget, from,
+      to: [to[0], from[1] + shortestAngle(from[1], to[1]), to[2]],
+      start: this.now(), duration,
+    };
+    this.invalidate();
+  }
+  private stepCameraGlide(now: number): boolean {
+    const g = this.cameraGlide;
+    if (!g) return false;
+    const u = Math.min(1, Math.max(0, (now - g.start) / g.duration));
+    const e = 1 - (1 - u) ** 3;
+    const tx = g.fromTarget[0] + (g.toTarget[0] - g.fromTarget[0]) * e;
+    const ty = g.fromTarget[1] + (g.toTarget[1] - g.fromTarget[1]) * e;
+    const tz = g.fromTarget[2] + (g.toTarget[2] - g.fromTarget[2]) * e;
+    const r = g.from[0] + (g.to[0] - g.from[0]) * e;
+    const theta = g.from[1] + (g.to[1] - g.from[1]) * e;
+    const phi = g.from[2] + (g.to[2] - g.from[2]) * e;
+    this.controls.target.set(tx, ty, tz);
+    this.camera.position.copy(this.controls.target).add(this.scratchVec.setFromSphericalCoords(r, phi, theta));
+    this.camera.lookAt(this.controls.target);
+    if (u >= 1) { this.cameraGlide = null; this.settle(); }
+    this.tellView();
+    return this.cameraGlide !== null;
+  }
+
   /** Orbit by `azimuth` radians round the room and `elevation` up (the keyboard's way), within the limits. */
   turn(azimuth: number, elevation = 0): void {
-    const offset = this.camera.position.clone().sub(this.controls.target);
-    const spherical = new Spherical().setFromVector3(offset);
-    spherical.theta += azimuth;
-    spherical.phi = MathUtils.clamp(spherical.phi - elevation, this.controls.minPolarAngle, this.controls.maxPolarAngle);
-    this.camera.position.copy(this.controls.target).add(offset.setFromSpherical(spherical));
+    const base = this.cameraGlide ? this.cameraGlide.to : this.currentSpherical();
+    const nextTheta = base[1] + azimuth;
+    const nextPhi = MathUtils.clamp(base[2] - elevation, this.controls.minPolarAngle, this.controls.maxPolarAngle);
     this.moved = true;
-    this.settle();
-    this.fastUntil = performance.now() / 1000 + 0.5;
-    this.invalidate();
+    if (this.reducedMotion) {
+      this.cameraGlide = null;
+      this.camera.position.copy(this.controls.target).add(this.scratchVec.setFromSphericalCoords(base[0], nextPhi, nextTheta));
+      this.settle();
+      this.invalidate();
+      return;
+    }
+    const target: Vec3 = this.cameraGlide ? [...this.cameraGlide.toTarget] : [this.controls.target.x, this.controls.target.y, this.controls.target.z];
+    this.startCameraGlide(target, [base[0], nextTheta, nextPhi], STEP_GLIDE_S);
   }
   /** Zoom by `factor` (below 1 closer), within the limits. */
   zoom(factor: number): void {
-    const offset = this.camera.position.clone().sub(this.controls.target).multiplyScalar(factor);
-    this.camera.position.copy(this.controls.target).add(offset);
+    const base = this.cameraGlide ? this.cameraGlide.to : this.currentSpherical();
+    const nextR = MathUtils.clamp(base[0] * factor, this.controls.minDistance || 0.1, this.controls.maxDistance || Infinity);
     this.moved = true;
-    this.settle();
-    this.invalidate();
+    if (this.reducedMotion) {
+      this.cameraGlide = null;
+      this.camera.position.copy(this.controls.target).add(this.scratchVec.setFromSphericalCoords(nextR, base[2], base[1]));
+      this.settle();
+      this.invalidate();
+      return;
+    }
+    const target: Vec3 = this.cameraGlide ? [...this.cameraGlide.toTarget] : [this.controls.target.x, this.controls.target.y, this.controls.target.z];
+    this.startCameraGlide(target, [nextR, base[1], base[2]], STEP_GLIDE_S);
   }
-  /** Back to the default view. */
-  resetView(): void {
-    this.settle();
-    this.controls.target.copy(this.center);
-    this.place(this.center, AZIMUTH_DEFAULT, this.elevation, this.distance);
+  /** Back to the default view (eased when triggered by the owner, immediate on layout fit or reduced motion). */
+  resetView(immediate = false): void {
     this.moved = false;
-    this.settle();
-    this.invalidate();
+    if (immediate || this.reducedMotion) {
+      this.cameraGlide = null;
+      this.settle();
+      this.controls.target.copy(this.center);
+      this.place(this.center, AZIMUTH_DEFAULT, this.elevation, this.distance);
+      this.settle();
+      this.invalidate();
+      this.tellView();
+      return;
+    }
+    this.startCameraGlide([this.center.x, this.center.y, this.center.z], [this.distance, AZIMUTH_DEFAULT, Math.PI / 2 - this.elevation], RESET_GLIDE_S);
     this.tellView();
   }
 
@@ -561,21 +650,26 @@ export class HomeStage {
     if (this.paused || this.disposed) return;
     const now = time / 1000;
     // Ambient motion (a bob, a breath) is drawn at 30 fps; walking, appearing and turning the view at full rate.
-    if (this.lastTime && !this.fast && now >= this.fastUntil && now - this.lastTime < 1 / 30 - 0.004) { this.invalidate(); return; }
+    if (this.lastTime && !this.fast && !this.cameraGlide && now >= this.fastUntil && now - this.lastTime < 1 / 30 - 0.004) { this.invalidate(); return; }
     const dt = this.lastTime ? Math.min(0.1, Math.max(0, now - this.lastTime)) : 1 / 60;
     this.lastTime = now;
+    const perfNow = this.now();
     let busy = false;
-    for (const part of this.allParts()) if (stepPart(part, dt, now, this.reducedMotion)) busy = true;
+    if (this.built) for (const part of this.built.parts) if (stepPart(part, dt, now, this.reducedMotion)) busy = true;
     let moving = false;
-    for (const character of [...this.characters.values()]) if (this.stepCharacter(character, performance.now() / 1000, dt)) moving = true;
-    this.fast = moving;
+    for (const character of [...this.characters.values()]) {
+      if (this.stepCharacter(character, perfNow, dt)) moving = true;
+      if (character.body) for (const part of character.body.parts) if (stepPart(part, dt, now, this.reducedMotion)) busy = true;
+    }
+    const cameraMoving = this.stepCameraGlide(perfNow);
+    this.fast = moving || cameraMoving;
     if (this.drawWindows(now)) busy = true;
     this.placeGlowLights();
     // Gliding to a stop after the owner lets go (damping).
-    const gliding = this.controls.enableDamping && this.controls.update();
+    const gliding = !this.cameraGlide && this.controls.enableDamping && this.controls.update();
     this.renderer.render(this.scene, this.camera);
     if (gliding) this.fastUntil = now + 0.1;
-    if (busy || moving || gliding) this.invalidate(); else this.lastTime = 0;
+    if (busy || moving || cameraMoving || gliding) this.invalidate(); else this.lastTime = 0;
   }
 
   pause(): void {

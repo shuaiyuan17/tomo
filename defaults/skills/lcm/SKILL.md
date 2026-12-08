@@ -5,7 +5,7 @@ description: Context management — prune tool results, check context usage, rol
 
 # Context Management (LCM)
 
-Manage your context window via `tomo lcm` CLI. Your channel key and SDK session ID are in your system prompt under `# SESSION`.
+Manage your context window with the built-in tools `lcm_rollup` (roll a period up into a summary block) and `lcm_prune` (stub out bulky tool results). They act on this session. Use the `tomo lcm` CLI for the rest, or when a tool is unavailable; it has the same effect. Your channel key and SDK session ID are in your system prompt under `# SESSION`.
 
 ## Mental model — hierarchical block rollups
 
@@ -27,15 +27,19 @@ Each block has a **tag** like `daily 2026-04-17`, `weekly 2026-W16`, `monthly 20
 
 See [DAILY.md](DAILY.md) — write at end of day (or mid-day when the tail gets heavy).
 
+Call `lcm_rollup` with `level: "daily"` and your `summary`. CLI fallback:
+
 ```bash
 tomo lcm daily --session-id SESSION_ID --summary "<today's summary>"
 ```
 
-The CLI auto-resolves today's date and finds raw events to compact. If a `daily 2026-04-17` block already exists from an earlier-in-day rebuild, it's replaced (same tag, new summary absorbs newer raw events).
+It auto-resolves today's date and finds raw events to compact. If a `daily 2026-04-17` block already exists from an earlier-in-day rebuild, it's replaced (same tag, new summary absorbs newer raw events).
 
 ## Weekly / Monthly / Yearly flow
 
 See [WEEKLY.md](WEEKLY.md), [MONTHLY.md](MONTHLY.md), [YEARLY.md](YEARLY.md).
+
+Call `lcm_rollup` with the `level`, the `period` when you need another than the last completed one, and your `summary`. CLI fallback:
 
 ```bash
 tomo lcm weekly  --session-id SESSION_ID --summary "<weekly summary>"   # last completed ISO week
@@ -49,7 +53,7 @@ The harness will nudge you via a `<tomo-event type="lcm-rollup" ...>` message wh
 
 ## Other commands
 
-- **Prune tool results** — strip bulky tool output without writing a summary. Fast, safe, no context cost. Do this first when context is heavy.
+- **Prune tool results** — strip bulky tool output without writing a summary. Fast, safe, no context cost. Do this first when context is heavy. Call `lcm_prune` (optional: `dry_run`, `min_size`, `tools`, `images`). CLI fallback:
   ```bash
   tomo lcm prune-tools --session-id SESSION_ID
   ```
@@ -70,8 +74,8 @@ The harness will nudge you via a `<tomo-event type="lcm-rollup" ...>` message wh
 ## When to act
 
 1. **Harness nudge** — always prioritize. The system tells you exactly which rollup to run.
-2. **Context ≥ 70%** — the harness will nudge you to run `tomo lcm daily`.
-3. **Heavy tool output** — run `prune-tools` first (cheap, no summary needed).
+2. **Context ≥ 70%** — the harness will nudge you to prune (`lcm_prune`) or roll up today (`lcm_rollup`, daily).
+3. **Heavy tool output** — run `lcm_prune` first (cheap, no summary needed).
 4. **Context > 70% or after big tool-heavy tasks** — use the above as appropriate.
 
 ## Writing style for summaries

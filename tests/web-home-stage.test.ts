@@ -68,6 +68,28 @@ async function stage(reduced = false) {
   return { made, tomo, wait };
 }
 
+describe("a character's girth", () => {
+  it("Tomo widens as the conversation fills and thins again after a compaction, over a few frames", async () => {
+    const { made } = await stage();
+    const internals = made as unknown as { tick: (t: number) => void; characters: Map<string, { anchor: { scale: { x: number; y: number } } }> };
+    const width = () => internals.characters.get("tomo")!.anchor.scale.x;
+    const frames = (n: number) => { for (let i = 0; i < n; i++) { clock += 0.05; internals.tick(clock * 1000); } };
+    frames(20);
+    expect(width()).toBeCloseTo(1, 2);
+    made.setState({ ...state(["idle", "day"]), fill: 1 });
+    frames(2);
+    expect(width()).toBeGreaterThan(1.01);
+    expect(width()).toBeLessThan(1.19);
+    frames(60);
+    expect(width()).toBeCloseTo(1.2, 2);
+    expect(internals.characters.get("tomo")!.anchor.scale.y).toBeLessThan(1.1);
+    made.setState({ ...state(["idle", "day"]), fill: 0 });
+    frames(60);
+    expect(width()).toBeCloseTo(0.95, 2);
+    made.dispose();
+  });
+});
+
 describe("the stage wanders", () => {
   it("while idle it strolls from spot to spot at its own pace, the next only after its stay", async () => {
     const { tomo, wait } = await stage();
@@ -360,5 +382,44 @@ describe("the walking condition, not walking", () => {
       }
       made.dispose();
     }
+  });
+});
+
+describe("camera glide", () => {
+  it("resetView glides smoothly to default when motion is enabled, and snaps under reduced motion", async () => {
+    const { made } = await stage(false);
+    const internals = made as unknown as { tick: (time: number) => void; cameraGlide: unknown };
+    const initial = made.view();
+    made.turn(0.5);
+    expect(internals.cameraGlide).not.toBeNull();
+    // Advance past the keyboard step glide so the view is away from default.
+    clock += 0.25;
+    internals.tick(clock * 1000);
+    expect(internals.cameraGlide).toBeNull();
+    expect(Math.abs(made.view().azimuth - initial.azimuth)).toBeGreaterThan(0.3);
+
+    // Reset view starts a smooth glide rather than snapping immediately.
+    made.resetView();
+    expect(internals.cameraGlide).not.toBeNull();
+    expect(made.isMoved()).toBe(false);
+    clock += 0.16;
+    internals.tick(clock * 1000);
+    expect(internals.cameraGlide).not.toBeNull();
+    clock += 0.2;
+    internals.tick(clock * 1000);
+    expect(internals.cameraGlide).toBeNull();
+    expect(made.view().azimuth).toBeCloseTo(initial.azimuth, 3);
+    made.dispose();
+
+    // Under reduced motion, resetView snaps immediately with no glide.
+    const reduced = await stage(true);
+    const reducedInternals = reduced.made as unknown as { cameraGlide: unknown };
+    const reducedInitial = reduced.made.view();
+    reduced.made.turn(0.5);
+    expect(reducedInternals.cameraGlide).toBeNull();
+    reduced.made.resetView();
+    expect(reducedInternals.cameraGlide).toBeNull();
+    expect(reduced.made.view().azimuth).toBeCloseTo(reducedInitial.azimuth, 3);
+    reduced.made.dispose();
   });
 });

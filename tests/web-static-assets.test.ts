@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { WebData } from "../src/web/data.js";
 import { CompressedAssets, localizeIndexHtml, pickEncoding } from "../src/web/static-assets.js";
-import { startWebService, type WebService } from "./helpers/web-http.js";
+import { API_HEADERS, startWebService, type WebService } from "./helpers/web-http.js";
 
 /** The packaged page and bundle as the web process serves them (src/web/static-assets.ts). */
 let root: string;
@@ -15,7 +15,7 @@ beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), "tomo-web-assets-"));
   mkdirSync(join(root, "assets", "assets"), { recursive: true });
   writeFileSync(join(root, "assets", "index.html"), "<!doctype html><title>Tomo</title>");
-  for (const icon of ["favicon.svg", "manifest.webmanifest"]) writeFileSync(join(root, "assets", icon), icon);
+  for (const icon of ["favicon.svg", "manifest.webmanifest", "theme-init.js"]) writeFileSync(join(root, "assets", icon), icon);
   writeFileSync(join(root, "assets", "assets", "app-test.js"), "export {};");
   web = await startWebService({ assetsDir: join(root, "assets"), data: new WebData({ sessionsDir: join(root, "sessions"), sdkSessionsDir: join(root, "sdk") }),
     rpc: async () => ({ snapshot: {}, replay: null }) });
@@ -65,8 +65,12 @@ describe("static assets", () => {
     const cache = new CompressedAssets();
     await cache.warm(dir);
     const version = (path: string) => { const stat = statSync(join(dir, path)); return `${stat.size}:${stat.mtimeMs}`; };
-    // Already compressed: the bytes passed now are not what is returned.
+    // Already compressed: peek hits before disk read, and get returns the warmed copy.
     for (const path of ["assets/app-1.js", "index.html"]) {
+      const peeked = cache.peek(path, version(path), "br");
+      expect(peeked).toBeDefined();
+      expect(brotliDecompressSync(await peeked!).toString()).toBe(source);
+      expect(cache.peek(path, "stale-version", "br")).toBeUndefined();
       expect(brotliDecompressSync(await cache.get(path, version(path), "br", Buffer.from("other"))).toString()).toBe(source);
     }
     expect(brotliDecompressSync(await cache.get("assets/link-1.js", version("assets/link-1.js"), "br", Buffer.from("other"))).toString()).toBe("other");
@@ -85,6 +89,62 @@ describe("static assets", () => {
     expect(pickEncoding("br;q=0, gzip;q=0")).toBeUndefined();
     expect(pickEncoding(undefined)).toBeUndefined();
     expect(pickEncoding("")).toBeUndefined();
+  });
+  it("caches /theme-init.js with ETag revalidation and compresses large JSON API responses", async () => {
+    const raw = (path: string, headers?: Record<string, string>) => new Promise<{ status: number; headers: IncomingMessage["headers"]; body: Buffer }>((resolve, reject) => {
+      const req = request({ host: "127.0.0.1", port: web.port, path, headers }, (res) => {
+        const parts: Buffer[] = []; res.on("data", (part: Buffer) => parts.push(part));
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(parts) }));
+      });
+      req.on("error", reject); req.end();
+    });
+    const first = await raw("/theme-init.js");
+    expect(first.status).toBe(200);
+    expect(first.headers["cache-control"]).toBe("public, max-age=3600");
+    expect(first.headers.etag).toBeTruthy();
+    const notModified = await raw("/theme-init.js", { "if-none-match": String(first.headers.etag) });
+    expect(notModified.status).toBe(304);
+    expect(notModified.body.length).toBe(0);
+
+    // Small JSON stays uncompressed; large JSON compresses with br/gzip when requested.
+    const small = await raw("/api/v1/sessions", { ...API_HEADERS, cookie: web.cookie, "accept-encoding": "br, gzip" });
+    expect(small.status).toBe(200);
+    expect(small.headers["content-encoding"]).toBeUndefined();
+
+    const bigWeb = await startWebService({
+      assetsDir: join(root, "assets"),
+      data: new WebData({ sessionsDir: join(root, "sessions"), sdkSessionsDir: join(root, "sdk") }),
+      rpc: async () => ({ snapshot: { blocks: [], requests: Array.from({ length: 40 }, (_, i) => ({ requestId: `r-${i}`, state: "completed", text: "tomo ".repeat(30) })) }, replay: null }),
+    });
+    try {
+      const rawBig = (path: string, headers?: Record<string, string>) => new Promise<{ status: number; headers: IncomingMessage["headers"]; body: Buffer }>((resolve, reject) => {
+        const req = request({ host: "127.0.0.1", port: bigWeb.port, path, headers }, (res) => {
+          const parts: Buffer[] = []; res.on("data", (part: Buffer) => parts.push(part));
+          res.on("end", () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(parts) }));
+        });
+        req.on("error", reject); req.end();
+      });
+      const br = await rawBig("/api/v1/bootstrap", {
+        ...API_HEADERS,
+        cookie: bigWeb.cookie,
+        "accept-encoding": "gzip, br",
+      });
+      expect(br.status).toBe(200);
+      expect(br.headers["content-encoding"]).toBe("br");
+      expect(br.headers.vary).toBe("accept-encoding");
+      const decoded = JSON.parse(brotliDecompressSync(br.body).toString("utf8")) as { requests: unknown[] };
+      expect(decoded.requests).toHaveLength(40);
+      const gz = await rawBig("/api/v1/bootstrap", {
+        ...API_HEADERS,
+        cookie: bigWeb.cookie,
+        "accept-encoding": "gzip",
+      });
+      expect(gz.status).toBe(200);
+      expect(gz.headers["content-encoding"]).toBe("gzip");
+      expect((JSON.parse(gunzipSync(gz.body).toString("utf8")) as { requests: unknown[] }).requests).toHaveLength(40);
+    } finally {
+      await bigWeb.close();
+    }
   });
   it("leaves the page as built for an unset or malformed locale", () => {
     const html = Buffer.from('<html lang="en"><body></body></html>');

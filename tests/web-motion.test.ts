@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { awaitingOutput } from "../web/src/chat-rows.js";
@@ -93,6 +93,25 @@ describe("motion: the CSS contract", () => {
   it("no animation library", () => {
     expect(pkg).not.toMatch(/"(framer-motion|motion)"\s*:/);
   });
+
+  it("Tailwind v4 translate-* / scale-* utilities are not paired with arbitrary transition-[...,transform]", async () => {
+    const { readdirSync, statSync } = await import("node:fs");
+    const root = new URL("../web/src/", import.meta.url);
+    const walk = (dir: URL): URL[] => readdirSync(dir).flatMap((name) => {
+      const next = new URL(name + (statSync(new URL(name, dir)).isDirectory() ? "/" : ""), dir);
+      return next.pathname.endsWith("/") ? walk(next) : /\.(ts|tsx)$/.test(name) ? [next] : [];
+    });
+    const offenders: string[] = [];
+    for (const file of walk(root)) {
+      const lines = readFileSync(file, "utf8").split("\n");
+      lines.forEach((line, i) => {
+        if (/transition-\[[^\]]*transform[^\]]*\]/.test(line) && /(translate|scale)-/.test(line)) {
+          offenders.push(`${file.pathname.split("/web/src/")[1]}:${i + 1}`);
+        }
+      });
+    }
+    expect(offenders).toEqual([]);
+  });
 });
 
 describe("motion: progress bars", () => {
@@ -134,5 +153,26 @@ describe("motion: waiting", () => {
     expect(html).toMatch(/^<div role="status"[^>]*class="motion-wait /);
     expect(html).toContain('<span class="sr-only">Opening your conversation…</span>');
     expect(html).toMatch(/aria-hidden="true" class="animate-pulse"/);
+  });
+});
+
+describe("motion: FOUC, CSP and collapsible regressions", () => {
+  it("guards dark mode against first-paint light flash via CSS media query and CSP-safe pre-paint script", () => {
+    const css = readFileSync(new URL("../web/src/styles.css", import.meta.url), "utf8");
+    const html = readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
+    expect(css).toContain("@media (prefers-color-scheme: dark)");
+    expect(css).toContain(':root:not([data-theme="light"])');
+    expect(html).toContain('<script src="/theme-init.js"></script>');
+    expect(existsSync(new URL("../web/public/theme-init.js", import.meta.url))).toBe(true);
+  });
+
+  it("keeps Cron confirmation CSP-safe (no modal Radix AlertDialog) and keeps CollapsibleContent free of outer padding/margin", () => {
+    const alertDialog = readFileSync(new URL("../web/src/components/ui/alert-dialog.tsx", import.meta.url), "utf8");
+    const plan = readFileSync(new URL("../web/src/plan-usage.tsx", import.meta.url), "utf8");
+    const ctx = readFileSync(new URL("../web/src/context-page.tsx", import.meta.url), "utf8");
+    expect(alertDialog).not.toContain("radix-ui");
+    expect(alertDialog).toContain('role="alertdialog"');
+    expect(plan).not.toMatch(/<CollapsibleContent[^>]*className="[^"]*\bmt-/);
+    expect(ctx).not.toMatch(/<CollapsibleContent[^>]*className="[^"]*\b(pt-|pb-|border-)/);
   });
 });

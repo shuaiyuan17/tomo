@@ -1,6 +1,8 @@
-import { existsSync, readFileSync } from "node:fs";
-import { isAbsolute, join, resolve as resolvePath } from "node:path";
+import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join, resolve as resolvePath } from "node:path";
+import { homedir } from "node:os";
 import { z } from "zod";
+import { repoCredentialName, repoKey, type ManagedRepoEntry } from "./agent/managed/repo-names.js";
 import { DEFAULT_TODOS, type TodoConfig } from "./todos/limits.js";
 export { DEFAULT_TODOS, type TodoConfig };
 import { type ExternalMcpServerConfig, parseExternalMcpServers } from "./mcp/external-config.js";
@@ -79,7 +81,53 @@ export interface LcmConfig {
   forceCompactAtPct: number;
   /** Model for the forced compaction's summary call. Default "sonnet". */
   forceCompactModel: string;
+  /** Days after its last write at which a compaction archive
+   *  (`sessions/_archive_<sdkSessionId>.jsonl`) has its base64 image bytes
+   *  stripped by the daily sweep (`sessions/archive-image-strip.ts`). Text is
+   *  untouched. 0 turns the sweep off. Default 14. */
+  archiveImageStripDays: number;
 }
+
+export interface BackupConfig {
+  /** Where `tomo backup` writes, lists, prunes and restores from: the
+   *  `backup.dir` key, `~` expanded. Null = not set, the default
+   *  `~/Backups/tomo`. */
+  dir: string | null;
+  /** Why a `backup.dir` that WAS set could not be used, or null. Kept apart
+   *  from the usual fall-back-to-default: a backup that quietly fell back to
+   *  the default directory would write a multi-gigabyte archive onto exactly
+   *  the disk the setting was meant to keep it off, so `tomo backup` refuses
+   *  instead (src/cli/backup.ts). */
+  error: string | null;
+}
+
+/** The daemon log (`logs/tomo.log`) rotation, src/log-rotation.ts. */
+export interface LogsConfig {
+  /** Rotate the live file once it reaches this many megabytes (MiB). Default 50. */
+  maxSizeMB: number;
+  /** Rotated files kept: `tomo.log.1` plain, the older ones gzipped. Default 5. */
+  keep: number;
+}
+
+export const DEFAULT_LOGS: LogsConfig = { maxSizeMB: 50, keep: 5 };
+
+/** Free-space guard for the disk holding `~/.tomo`, src/disk-guard.ts. */
+export interface DiskGuardConfig {
+  enabled: boolean;
+  /** Below this many GB free: warn in the log and `tomo status`, and defer
+   *  heavy optional work (the archive image strip, `tomo backup create` onto
+   *  the same disk). Default 8. */
+  lowFreeGB: number;
+  /** Below this many GB free: also tell the owner, once until the disk is
+   *  back above `lowFreeGB`. Default 3. Never above `lowFreeGB`. */
+  criticalFreeGB: number;
+  /** Minutes between checks. Default 5. */
+  checkMinutes: number;
+  /** The path whose volume is watched. Null: the Tomo home directory. */
+  path: string | null;
+}
+
+export const DEFAULT_DISK_GUARD: DiskGuardConfig = { enabled: true, lowFreeGB: 8, criticalFreeGB: 3, checkMinutes: 5, path: null };
 
 export interface MetricsConfig {
   /** Serve Prometheus metrics + write the activity log. Default false. */
@@ -275,9 +323,6 @@ export interface TomoConfig {
    *  silence the notice; the agent is still told a file arrived, just without
    *  a path to open (silence is what caused the 2026-08-27 incident). */
   saveInboundFiles: boolean;
-  /** Max agent turns per single user message (one turn ≈ one tool-use round). Default 50.
-   *  0 means no limit: the SDK gets no maxTurns and the wrap-up reminders are off. */
-  maxTurns: number;
   /** Steer messages that arrive while a turn is in flight into that turn at the
    *  next tool-call boundary, instead of queueing them behind it. Default true. */
   steering: boolean;
@@ -351,16 +396,59 @@ export interface TomoConfig {
   credentialBroker: { enabled: boolean };
   lcm: LcmConfig;
   metrics: MetricsConfig;
+  /** Daemon log rotation. File key `logs: { maxSizeMB?, keep? }`. */
+  logs: LogsConfig;
+  /** Free-space guard. File key `diskGuard: { enabled?, lowFreeGB?, criticalFreeGB?, checkMinutes?, path? }`. */
+  diskGuard: DiskGuardConfig;
+  backup: BackupConfig;
   todos: TodoConfig;
   /** Memory. `storeGuard`: what happens to a direct file write to
    *  `memory/**\/*.md` (src/agent/memory-store-guard.ts): `enforce` (default)
    *  refuses it, pointing to the memory tools; `warn` allows it and logs the
-   *  session, tool and path; `off` does nothing. */
-  memory: { storeGuard: "enforce" | "warn" | "off" };
+   *  session, tool and path; `off` does nothing. `contentFileRoots`:
+   *  folders, besides the workspace's `tmp/`, that memory_write's
+   *  `content_file` may read from (absolute or `~/`, src/memory/content-file.ts). */
+  memory: { storeGuard: "enforce" | "warn" | "off"; contentFileRoots: string[] };
   /** Sub-sessions (`task:<id>` sessions for long tasks, src/agent/subsessions/).
    *  On by default. File key `subsessions: { enabled?, maxRunning?, ... }`. */
   subsessions: SubsessionConfig;
+  /** Cloud-hosted sub-sessions on Claude Managed Agents (src/agent/managed/).
+   *  Off by default. File key `managedAgents: { enabled?, credentialName?, ... }`. */
+  managedAgents: ManagedAgentsConfig;
 }
+
+/**
+ * A task spawned with `backend: "managed"` runs on Claude Managed Agents:
+ * Anthropic hosts its agent loop and a fresh cloud sandbox, billed to the
+ * API account (not the subscription). Only when the owner asks for it.
+ */
+export interface ManagedAgentsConfig {
+  /** Off: task_spawn refuses `backend: "managed"`. Existing cloud tasks keep their records. */
+  enabled: boolean;
+  /** The keychain item (credential broker name) holding the Anthropic API key. Never an env var. */
+  credentialName: string;
+  /** Model for a cloud task that names none. */
+  defaultModel: string;
+  /** Each cloud task's spend cap, in US dollars (list price); each owner go-ahead past it adds this much again. */
+  perTaskBudgetUsd: number;
+  /** API base URL. */
+  baseUrl: string;
+  /**
+   * The GitHub repositories a cloud task may work on (task_spawn `repo`),
+   * keyed by lower-case owner/name. Each has its own fine-grained token in
+   * the keychain. Empty: no repositories.
+   */
+  repos: Record<string, ManagedRepoEntry>;
+}
+
+export const DEFAULT_MANAGED_AGENTS: ManagedAgentsConfig = {
+  enabled: false,
+  credentialName: "anthropic-managed-agents-key",
+  defaultModel: "claude-opus-5-5",
+  perTaskBudgetUsd: 5,
+  baseUrl: "https://api.anthropic.com",
+  repos: {},
+};
 
 export interface SubsessionConfig {
   /** Off: no task tools, no task turns; existing task records are left alone. */
@@ -370,8 +458,6 @@ export interface SubsessionConfig {
   maxRunning: number;
   /** Tasks not yet finished, cancelled or failed; task_spawn refuses beyond it. Default 5. */
   maxOpen: number;
-  /** The SDK's maxTurns for a task session (0 = no limit). Default 200. */
-  maxTurns: number;
   /** Between turns, a task whose context is over this many tokens is compacted
    *  with `/compact`. Default 500000. */
   maxContextTokens: number;
@@ -401,19 +487,36 @@ export interface SubsessionConfig {
    * week alone. Default 85.
    */
   quotaPauseAtPct: number;
+  /**
+   * The idle reminder: a local task whose last turn ended `idleMinutes` ago
+   * with at least `minTokens` of context, while its prompt cache (1 hour)
+   * is still warm, is brought to the owning session once, which decides
+   * whether to compact it (task_compact). Default on, 55 minutes, 150000.
+   */
+  idleCompact: IdleCompactConfig;
 }
+
+export interface IdleCompactConfig {
+  enabled: boolean;
+  /** Minutes after a task's last turn; more than 0 and less than 60 (the prompt cache's lifetime). */
+  idleMinutes: number;
+  /** The last known context reading (never an estimate) must be at least this. */
+  minTokens: number;
+}
+
+export const DEFAULT_IDLE_COMPACT: IdleCompactConfig = { enabled: true, idleMinutes: 55, minTokens: 150_000 };
 
 export const DEFAULT_SUBSESSIONS: SubsessionConfig = {
   enabled: true,
   maxRunning: 2,
   maxOpen: 5,
-  maxTurns: 200,
   maxContextTokens: 500_000,
   defaultModel: null,
   mirror: "turn",
   ownerMessages: "via-main",
   maxActiveHours: 24,
   quotaPauseAtPct: 85,
+  idleCompact: DEFAULT_IDLE_COMPACT,
 };
 
 // ---------------------------------------------------------------------------
@@ -507,6 +610,27 @@ export const ignoredEnvOverrideNames: readonly string[] = ignoredEnvOverrides;
 export function ignoredEnvOverridesNotice(): string | undefined {
   if (ignoredEnvOverrides.length === 0) return undefined;
   return `Ignoring blank environment overrides (${ignoredEnvOverrides.join(", ")}); using the config file or default value`;
+}
+
+/**
+ * Settings that are still accepted but no longer do anything, found in the
+ * config file or the environment. Not a startup blocker (an old config must
+ * keep starting); the daemon logs one warning at startup.
+ *
+ * `maxTurns` / `subsessions.maxTurns` / `TOMO_MAX_TURNS` used to set the SDK's
+ * per-turn tool-round cap. No session passes one any more: a cap cut long
+ * turns short, and the 75%/90% reminders it came with read to the model as
+ * "this whole task is out of turns". Runaway work is bounded by the query
+ * timeout and, for a task, by the active-hours cap, the quota gate and the
+ * no-progress / failed-turn pauses.
+ */
+const retiredKeys: string[] = [];
+export const retiredConfigKeys: readonly string[] = retiredKeys;
+
+/** The startup warning for `retiredConfigKeys`, or undefined when none is set. */
+export function retiredConfigNotice(): string | undefined {
+  if (retiredKeys.length === 0) return undefined;
+  return `maxTurns is no longer used; turns are not capped (ignoring ${retiredKeys.join(", ")})`;
 }
 
 /**
@@ -610,6 +734,7 @@ const DEFAULT_LCM: LcmConfig = {
   blockSpawnAtPct: 80,
   forceCompactAtPct: 95,
   forceCompactModel: "sonnet",
+  archiveImageStripDays: 14,
 };
 
 /** An extra directory for a group: absolute or `~`-rooted, no `..` segment,
@@ -647,6 +772,7 @@ const lcmSchema = z.object({
   blockSpawnAtPct: z.coerce.number().min(0).max(100, "expected a percentage in [0, 100]").optional(),
   forceCompactAtPct: z.coerce.number().min(0).max(100, "expected a percentage in [0, 100]").optional(),
   forceCompactModel: z.string().min(1, "expected a model alias or id").default(DEFAULT_LCM.forceCompactModel),
+  archiveImageStripDays: z.coerce.number().int().min(0, "expected a non-negative integer (0 = off)").default(DEFAULT_LCM.archiveImageStripDays),
 }).transform((lcm, ctx) => {
   // An omitted reset derives from the (possibly custom) nudge threshold: the
   // stock 60 when that sits below it, else 10 points under the threshold.
@@ -685,13 +811,57 @@ const DEFAULT_METRICS: MetricsConfig = {
 };
 
 /** Field by field: one bad value falls back alone. */
+function parseManagedAgentsConfig(raw: unknown): ManagedAgentsConfig {
+  const entry = validated("managedAgents", z.looseObject({}), raw, {}) as Record<string, unknown>;
+  const d = DEFAULT_MANAGED_AGENTS;
+  return {
+    enabled: validated("managedAgents.enabled", boolLike, entry.enabled, d.enabled),
+    credentialName: validated("managedAgents.credentialName", z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/, "expected a credential name"), entry.credentialName, d.credentialName),
+    defaultModel: validated("managedAgents.defaultModel", z.string().trim().regex(/^claude-[a-z0-9.-]+$/, "expected a full claude-… model id"), entry.defaultModel, d.defaultModel),
+    perTaskBudgetUsd: validated("managedAgents.perTaskBudgetUsd", z.number().finite().gt(0).max(1000), entry.perTaskBudgetUsd, d.perTaskBudgetUsd),
+    baseUrl: validated("managedAgents.baseUrl", z.string().url().startsWith("https://"), entry.baseUrl, d.baseUrl),
+    repos: parseManagedRepos(entry.repos),
+  };
+}
+
+/** Repository by repository: a bad entry is left out alone (with an issue), never guessed. */
+function parseManagedRepos(raw: unknown): Record<string, ManagedRepoEntry> {
+  const entries = validated("managedAgents.repos", z.record(z.string(), z.unknown()), raw, {});
+  const out: Record<string, ManagedRepoEntry> = {};
+  const credentialName = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/, "expected a credential name");
+  const schema = z.strictObject({
+    access: z.enum(["read", "write"]).optional(),
+    readCredential: credentialName.optional(),
+    writeCredential: credentialName.optional(),
+  });
+  for (const [name, value] of Object.entries(entries)) {
+    const key = repoKey(name);
+    if (!key || key !== name.trim().toLowerCase()) {
+      issues.push(`managedAgents.repos: "${name}" is not owner/name (left out)`);
+      continue;
+    }
+    const parsed = validated(`managedAgents.repos["${key}"]`, schema, value, undefined);
+    if (!parsed) continue;
+    const entry: ManagedRepoEntry = { access: parsed.access ?? "read" };
+    if (parsed.readCredential) entry.readCredential = parsed.readCredential;
+    if (parsed.writeCredential) entry.writeCredential = parsed.writeCredential;
+    if (!repoCredentialName(key, entry, "read") || (entry.access === "write" && !repoCredentialName(key, entry, "write"))) {
+      issues.push(`managedAgents.repos["${key}"]: its default credential names are too long; set "readCredential" / "writeCredential" (left out)`);
+      continue;
+    }
+    out[key] = entry;
+  }
+  return out;
+}
+
+/** Field by field: one bad value falls back alone. */
 function parseSubsessionConfig(raw: unknown): SubsessionConfig {
   const entry = validated("subsessions", z.looseObject({}), raw, {}) as Record<string, unknown>;
+  if (entry.maxTurns !== undefined && entry.maxTurns !== null) retiredKeys.push("subsessions.maxTurns");
   return {
     enabled: validated("subsessions.enabled", boolLike, entry.enabled, DEFAULT_SUBSESSIONS.enabled),
     maxRunning: validated("subsessions.maxRunning", positiveInt, entry.maxRunning, DEFAULT_SUBSESSIONS.maxRunning),
     maxOpen: validated("subsessions.maxOpen", positiveInt, entry.maxOpen, DEFAULT_SUBSESSIONS.maxOpen),
-    maxTurns: validated("subsessions.maxTurns", nonNegativeInt, entry.maxTurns, DEFAULT_SUBSESSIONS.maxTurns),
     maxContextTokens: validated("subsessions.maxContextTokens", positiveInt, entry.maxContextTokens, DEFAULT_SUBSESSIONS.maxContextTokens),
     defaultModel: validated("subsessions.defaultModel", z.string().trim().min(1, "expected a model name").nullable(),
       entry.defaultModel ?? null, DEFAULT_SUBSESSIONS.defaultModel),
@@ -699,12 +869,28 @@ function parseSubsessionConfig(raw: unknown): SubsessionConfig {
     ownerMessages: validated("subsessions.ownerMessages", z.enum(["via-main", "direct"]), entry.ownerMessages, DEFAULT_SUBSESSIONS.ownerMessages),
     maxActiveHours: validated("subsessions.maxActiveHours", z.number().finite().min(0), entry.maxActiveHours, DEFAULT_SUBSESSIONS.maxActiveHours),
     quotaPauseAtPct: validated("subsessions.quotaPauseAtPct", z.number().finite().gt(0).max(100), entry.quotaPauseAtPct, DEFAULT_SUBSESSIONS.quotaPauseAtPct),
+    idleCompact: parseIdleCompact(entry.idleCompact),
+  };
+}
+
+/** Field by field: one bad value falls back alone. */
+function parseIdleCompact(raw: unknown): IdleCompactConfig {
+  const entry = validated("subsessions.idleCompact", z.looseObject({}), raw, {}) as Record<string, unknown>;
+  return {
+    enabled: validated("subsessions.idleCompact.enabled", boolLike, entry.enabled, DEFAULT_IDLE_COMPACT.enabled),
+    // Under 60: past the prompt cache's hour, a compact costs as much as the turn it would save.
+    idleMinutes: validated("subsessions.idleCompact.idleMinutes", z.number().finite().gt(0).lt(60), entry.idleMinutes, DEFAULT_IDLE_COMPACT.idleMinutes),
+    minTokens: validated("subsessions.idleCompact.minTokens", positiveInt, entry.minTokens, DEFAULT_IDLE_COMPACT.minTokens),
   };
 }
 
 function parseMemoryConfig(raw: unknown): TomoConfig["memory"] {
   const entry = validated("memory", z.looseObject({}), raw, {}) as Record<string, unknown>;
-  return { storeGuard: validated("memory.storeGuard", z.enum(["enforce", "warn", "off"]), entry.storeGuard, "enforce") };
+  return {
+    storeGuard: validated("memory.storeGuard", z.enum(["enforce", "warn", "off"]), entry.storeGuard, "enforce"),
+    contentFileRoots: (validated("memory.contentFileRoots", z.array(extraPathSchema), entry.contentFileRoots, []) as string[])
+      .map((p) => (p === "~" ? homedir() : p.startsWith("~/") ? join(homedir(), p.slice(2)) : p)),
+  };
 }
 
 /** Field by field, like metrics: one bad number falls back alone. */
@@ -751,6 +937,101 @@ function parseMetricsConfig(raw: unknown): MetricsConfig {
       DEFAULT_METRICS.port,
     ),
   };
+}
+
+/** `backup.dir`: absolute or `~`-rooted. A relative path has no obvious
+ *  base, and resolving it against `~/.tomo` would put the backups inside the
+ *  tree they copy. */
+const backupDirSchema = z.string().trim().min(1, "expected a non-empty path").refine(
+  (p) => (p.startsWith("/") || p === "~" || p.startsWith("~/")) && !p.includes("$"),
+  "must be an absolute (or ~/) path, without $VARIABLES",
+);
+
+/**
+ * Why config.json could not be looked at, when `loadConfigFile` would read
+ * that as "no config file". `existsSync` is false for a missing file, but
+ * also for a dangling symlink (a config kept on a disk that is not mounted)
+ * or an untraversable directory. Only `backup.dir` asks: elsewhere "no file"
+ * means defaults, but here the default is the disk the setting avoids.
+ */
+function configFileInaccessible(): string | null {
+  try {
+    statSync(CONFIG_PATH);
+    return null;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") {
+      // Absent, or behind a dangling link: the file itself or any directory
+      // on the way (`~/.tomo` linked onto an unmounted disk). Find the deepest
+      // component that is there; it is a dangling link, or the file is absent.
+      for (let p = CONFIG_PATH; ; p = dirname(p)) {
+        try {
+          const entry = lstatSync(p);
+          if (!entry.isSymbolicLink()) return null; // simply absent
+          try {
+            statSync(p);
+            return null; // a working link; what is missing is below it
+          } catch {
+            return `${p} is a dangling symlink, so ${CONFIG_PATH} cannot be read`;
+          }
+        } catch {
+          if (dirname(p) === p) return null;
+        }
+      }
+    }
+    return `${CONFIG_PATH} cannot be read (${code ?? errorMessage(err)})`;
+  }
+}
+
+/** Field by field: one bad value falls back alone. */
+function parseLogsConfig(raw: unknown): LogsConfig {
+  const entry = validated("logs", z.looseObject({}), raw, {}) as Record<string, unknown>;
+  return {
+    maxSizeMB: validated("logs.maxSizeMB", z.coerce.number().finite().min(1, "expected at least 1 (MB)").max(4096), entry.maxSizeMB, DEFAULT_LOGS.maxSizeMB),
+    keep: validated("logs.keep", z.coerce.number().int("expected a whole number").min(1).max(100), entry.keep, DEFAULT_LOGS.keep),
+  };
+}
+
+/** Field by field: one bad value falls back alone; a critical level above the low one falls back to the defaults for both. */
+function parseDiskGuardConfig(raw: unknown): DiskGuardConfig {
+  const entry = validated("diskGuard", z.looseObject({}), raw, {}) as Record<string, unknown>;
+  const d = DEFAULT_DISK_GUARD;
+  const gb = z.coerce.number().finite().min(0, "expected a non-negative number of GB");
+  let lowFreeGB = validated("diskGuard.lowFreeGB", gb, entry.lowFreeGB, d.lowFreeGB);
+  let criticalFreeGB = validated("diskGuard.criticalFreeGB", gb, entry.criticalFreeGB, d.criticalFreeGB);
+  if (criticalFreeGB > lowFreeGB) {
+    issues.push(`diskGuard: criticalFreeGB (${criticalFreeGB}) must not be above lowFreeGB (${lowFreeGB})`);
+    lowFreeGB = d.lowFreeGB;
+    criticalFreeGB = d.criticalFreeGB;
+  }
+  const pathRaw = validated("diskGuard.path", z.string().trim().min(1).nullable(), entry.path ?? null, d.path);
+  return {
+    enabled: validated("diskGuard.enabled", boolLike, entry.enabled, d.enabled),
+    lowFreeGB,
+    criticalFreeGB,
+    checkMinutes: validated("diskGuard.checkMinutes", z.coerce.number().finite().min(1, "expected at least 1 minute").max(1440), entry.checkMinutes, d.checkMinutes),
+    path: pathRaw === null ? null : pathRaw === "~" ? HOME : pathRaw.startsWith("~/") ? join(HOME, pathRaw.slice(2)) : pathRaw,
+  };
+}
+
+function parseBackupConfig(raw: unknown, fileProblems: readonly string[]): BackupConfig {
+  // A config.json that could not be read says nothing about `backup.dir`,
+  // including whether it was set. Using the default then could put the
+  // archive on the disk the setting exists to keep it off, so refuse instead.
+  if (fileProblems.length > 0) return { dir: null, error: fileProblems.join("; ") };
+  const before = issues.length;
+  const entry = validated("backup", z.looseObject({}), raw, {}) as Record<string, unknown>;
+  const dirRaw = validated("backup.dir", backupDirSchema, entry.dir, null);
+  // `validated` records the problem and falls back; for this key the fallback
+  // (the default directory) is the one outcome to avoid, so the problem is
+  // also carried on the value for `tomo backup` to refuse on.
+  const error = issues.length > before ? issues.slice(before).join("; ") : null;
+  if (error) return { dir: null, error };
+  if (dirRaw === null) return { dir: null, error: null };
+  // `~` only. Not expandUserPath: its `$VAR` expansion turns an unset
+  // variable into "", so `~/$DISK/backups` could quietly become a directory
+  // on the home disk.
+  return { dir: dirRaw === "~" ? HOME : dirRaw.startsWith("~/") ? join(HOME, dirRaw.slice(2)) : dirRaw, error: null };
 }
 
 const continuityScriptEntrySchema = z.union([
@@ -1061,7 +1342,12 @@ function checkWorkspaceDirRenderable(workspaceDir: string): void {
 }
 
 function buildConfig(): TomoConfig {
+  const issuesBeforeFile = issues.length;
   const file = loadConfigFile();
+  const inaccessible = configFileInaccessible();
+  const fileProblems = [...issues.slice(issuesBeforeFile), ...(inaccessible ? [inaccessible] : [])];
+  if (file.maxTurns !== undefined && file.maxTurns !== null) retiredKeys.push("maxTurns");
+  if (envVar("TOMO_MAX_TURNS") !== undefined) retiredKeys.push("TOMO_MAX_TURNS");
   const paths = defaultRuntimePaths;
   checkWorkspaceDirRenderable(paths.workspaceDir);
   const channels = parseChannels(file.channels);
@@ -1183,7 +1469,6 @@ function buildConfig(): TomoConfig {
       // attachments", and a new key must not quietly re-enable that.
       saveInboundImages,
     ),
-    maxTurns: validated("maxTurns (TOMO_MAX_TURNS)", nonNegativeInt, envVar("TOMO_MAX_TURNS") ?? file.maxTurns, 50),
     steering: validated("steering (TOMO_STEERING)", boolLike, envVar("TOMO_STEERING") ?? file.steering, true),
     inbox: validated("inbox (TOMO_INBOX)", boolLike, envVar("TOMO_INBOX") ?? file.inbox, true),
     inboxReplayMaxAgeMinutes: validated(
@@ -1229,9 +1514,13 @@ function buildConfig(): TomoConfig {
     credentialBroker: validated("credentialBroker", z.object({ enabled: z.boolean().default(false) }), file.credentialBroker, { enabled: false }),
     lcm: validated("lcm", lcmSchema, file.lcm, DEFAULT_LCM),
     metrics: parseMetricsConfig(file.metrics),
+    logs: parseLogsConfig(file.logs),
+    diskGuard: parseDiskGuardConfig(file.diskGuard),
+    backup: parseBackupConfig(file.backup, fileProblems),
     todos: parseTodoConfig(file.todos),
     memory: parseMemoryConfig(file.memory),
     subsessions: parseSubsessionConfig(file.subsessions),
+    managedAgents: parseManagedAgentsConfig(file.managedAgents),
   };
 }
 

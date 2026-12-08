@@ -103,6 +103,27 @@ describe("isTodoStoreWrite — Bash", () => {
     ]) expect(isTodoStoreWrite("Bash", { command }, ctx), command).toBe(true);
   });
 
+  it("denies a `>&` redirection into the store, and a store file with a space in its name", () => {
+    for (const command of [
+      "jq . x >& ~/.tomo/data/todos/todos.json",
+      `jq . x >&${STORE}`,
+      "ls && jq . x >& innocent/todos.json",
+      `echo x > "${join(tree.data, "todos/..", "todos", "my list.json")}"`,
+      "cd ~/.tomo/data && echo x > \"todos/my list.json\"",
+      "/bin/rm ~/.tomo/data/todos/todos.json",
+    ]) expect(isTodoStoreWrite("Bash", { command }, ctx), command).toBe(true);
+  });
+
+  it("lets a file-descriptor duplication next to a read of the store through", () => {
+    for (const command of [
+      `cat ${STORE} 2>&1`,
+      `cat ${STORE} >&2`,
+      `cat ${STORE} > /dev/null 2>&1`,
+      `cat ${STORE} 2>&-`,
+      `cat ${STORE} >& /tmp/out.txt`,
+    ]) expect(isTodoStoreWrite("Bash", { command }, ctx), command).toBe(false);
+  });
+
   it("lets reads and quoted text through", () => {
     for (const command of [
       "grep 'data/todos' x.log",

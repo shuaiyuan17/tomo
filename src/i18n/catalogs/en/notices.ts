@@ -33,8 +33,10 @@ export const notices = {
   },
   pendingNotesQuarantined_one: "⚠️ Tomo could not read its saved notes for upcoming turns, so it moved the file aside unchanged, to {{files}}, and started a fresh one. The notes in it were not delivered. Ask me to read that file and resend what still matters.",
   pendingNotesQuarantined_other: "⚠️ Tomo could not read its saved notes for upcoming turns, so it moved the file aside unchanged {{count}} times, to {{files}}, and started a fresh one. The notes in them were not delivered. Ask me to read those files and resend what still matters.",
+  diskCritical: "⚠️ The disk holding Tomo's data is almost full: {{free}} GB left (Tomo warns below {{critical}} GB). If it fills up, Tomo stops answering until space is freed. Backups and archive maintenance are paused until there is room again. Big folders worth checking: ~/.tomo/workspace/tmp, ~/.tomo/workspace/memory/incoming-images, ~/.claude/projects, ~/Library/Caches.",
   databaseDamaged: "⚠️ Tomo's database ({{file}}) failed its startup check. Tomo has not changed it, and is keeping notes for upcoming turns in memory only, so they are lost if Tomo restarts before it is fixed, and sub-sessions are off until then. To fix: `tomo stop`, then `tomo db repair` (copies the damaged file aside and starts a fresh one; it prints how to read the old notes back), then `tomo start`.",
   imsgLaneBlocked: "⚠️ iMessage keeps refusing to send (imsg rpc error -32004, mutation lane blocked). Tomo restarted the imsg rpc process {{restarts}} times in the last {{minutes}} minutes and has stopped restarting it for now, so iMessage replies may fail until it clears. Check `imsg status`; restarting Messages.app or Tomo usually clears it.",
+  imsgMessageSkipped: "⚠️ An iMessage from {{sender}} ({{at}}) kept failing on my side, so I skipped it to let the ones after it through. It may not have been handled. Please check it in Messages, and tell me if it needs an answer.",
   mcpDown: "⚠️ MCP server \"{{server}}\" is down: {{failures}} reconnects in a row failed. Its tools fail until it reconnects. Try /mcp reconnect {{server}} (or Reconnect on the web MCP page), or /new for a fresh session.",
   mcpOAuth: {
     authorize: "MCP login required for {{server}}.\n",
@@ -83,6 +85,10 @@ export const notices = {
     rewindHint: "{{error}}\n\nIn your owner DM, use /rewind to return to before the last user message, or /rewind N to go back further, then send an edited request. This changes conversation context only; completed actions are not undone.",
   },
   cron: {
+    broken_one: "I turned off a scheduled task because its schedule can't be read, so it will NOT run:",
+    broken_other: "I turned off {{count}} scheduled tasks because their schedules can't be read, so they will NOT run:",
+    brokenItem: "- \"{{name}}\" [{{id}}]: {{reason}}",
+    brokenFooter: "Tell me when it should run and I will set it up again.",
     skipped_one: "A scheduled run was missed (Tomo was down or behind) by more than the job's catch-up window, so it was skipped rather than run late:",
     skipped_other: "{{count}} scheduled runs were missed (Tomo was down or behind) by more than the job's catch-up window, so they were skipped rather than run late:",
     skipItem: "- \"{{name}}\" [{{id}}]: {{times}}{{late}} late, window {{window}}{{next}}",

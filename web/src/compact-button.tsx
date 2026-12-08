@@ -1,12 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAgentName } from "./agent-name.js";
 import { useTranslation } from "./i18n/index.js";
 import { FoldVertical } from "lucide-react";
 import { ApiError, requestCompact, type WebBootstrap } from "./api.js";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { compactButton, compactError } from "./compact.js";
+import { COMPACT_DONE_MS, COMPACT_NOTICE_MS, compactButton, compactError } from "./compact.js";
 import type { WebCompactState } from "../../src/web/protocol.js";
 
 /**
@@ -25,24 +26,42 @@ export function CompactButton({ bootstrap, refresh, ownerSession, running, reque
   const [now, setNow] = useState(() => Date.now());
   // When this browser saw the request reach its current state (local clock).
   const [seenAt, setSeenAt] = useState(() => Date.now());
+  const errorTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(errorTimer.current), []);
   useEffect(() => { setSeenAt(Date.now()); setNow(Date.now()); }, [request?.requestId, request?.state]);
-  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1_000); return () => clearInterval(t); }, []);
   const button = compactButton({ ownerSession, running, request, seenAt, now });
+  // Only schedule a one-shot wake-up while a timed state ("done" or a refusal/failure notice) is active. From the
+  // request, not the button: running tasks hide a notice (the button is "busy"), and its time must pass meanwhile.
+  const holds = request?.state === "done" ? COMPACT_DONE_MS : request && request.state !== "accepted" ? COMPACT_NOTICE_MS : 0;
+  const expiresIn = now - seenAt < holds ? holds - (now - seenAt) : null;
+  useEffect(() => {
+    if (expiresIn === null) return;
+    const t = setTimeout(() => setNow(Date.now()), expiresIn + 20);
+    return () => clearTimeout(t);
+  }, [expiresIn, seenAt]);
   if (button.state === "hidden") return null;
   const confirm = async () => {
     setOpen(false); setError(null);
     if (!bootstrap) return;
     try { await requestCompact(bootstrap, refresh); }
-    catch (err) { setError(err instanceof ApiError ? err.code : ""); setTimeout(() => setError(null), 6_000); }
+    catch (err) {
+      setError(err instanceof ApiError ? err.code : "");
+      clearTimeout(errorTimer.current);
+      errorTimer.current = setTimeout(() => setError(null), COMPACT_NOTICE_MS);
+    }
   };
   return <span className="relative">
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button variant="ghost" size="icon" aria-label={button.label} title={button.label} disabled={button.state === "busy" || button.state === "requested"}
-          className={cn("-my-1 size-7 rounded-lg text-muted-foreground max-[600px]:-my-2 max-[600px]:size-9 hover:bg-foreground/[0.07] hover:text-foreground disabled:opacity-40 [&_svg:not([class*='size-'])]:size-3.5",
-            button.state === "requested" && "disabled:opacity-100")}>
-          <FoldVertical strokeWidth={1.75} className={cn(button.state === "requested" && "animate-pulse")} /></Button>
-      </PopoverTrigger>
+      <Tip label={button.label}>
+        <span className="inline-flex">
+          <PopoverTrigger asChild>
+            <Button variant="ghost" size="icon" aria-label={button.label} disabled={button.state === "busy" || button.state === "requested"}
+              className={cn("-my-1 size-7 rounded-lg text-muted-foreground max-phone:-my-2 max-phone:size-9 hover:bg-foreground/[0.07] hover:text-foreground disabled:opacity-40 [&_svg:not([class*='size-'])]:size-3.5",
+                button.state === "requested" && "disabled:opacity-100")}>
+              <FoldVertical strokeWidth={1.75} className={cn(button.state === "requested" && "animate-pulse")} /></Button>
+          </PopoverTrigger>
+        </span>
+      </Tip>
       <PopoverContent align="end" className="w-56 rounded-xl p-3 text-[13px]">
         <p className="m-0 mb-2.5">{t("compact.confirm", { agent })}</p>
         <div className="flex justify-end gap-2">

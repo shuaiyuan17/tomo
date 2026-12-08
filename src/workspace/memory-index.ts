@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { foldPath, isInside } from "../agent/permission-paths.js";
+import { isEnoent } from "../fs-utils.js";
 import { landsInPrivate } from "../agent/private-memory-reach.js";
 import { transcriptFileStem } from "../sessions/transcript-names.js";
 import { PRIVATE_MEMORY_SUBDIR } from "./private-memory.js";
@@ -293,7 +294,7 @@ export function collectMemoryFiles(opts: CollectOptions): { entries: MemoryFileE
     let names: string[];
     try { names = readdirSync(relDir ? join(opts.memoryDir, relDir) : opts.memoryDir); } catch (err) {
       // A folder that can't be read is not an empty one: say so, so it doesn't read as its files being deleted.
-      if ((err as NodeJS.ErrnoException).code !== "ENOENT") unreadableDirs.push(relDir);
+      if (!isEnoent(err)) unreadableDirs.push(relDir);
       return;
     }
     names.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));

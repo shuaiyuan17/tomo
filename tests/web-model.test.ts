@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { randomUUID } from "node:crypto";
 
 vi.mock("../src/config.js", async () => (await import("./helpers/agent-mocks.js")).configModuleMock());
 vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-mocks.js")).workspaceModuleMock());
@@ -223,12 +222,9 @@ describe("model switch over HTTP", () => {
     expect((await get(`/models?session=${webSessionId("dm:other")}`)).status).toBe(404);
   });
 
-  it("requires origin, CSRF, JSON, the current epoch, confirm: true and the owner's conversation", async () => {
+  // The write gate (Origin, CSRF, JSON, epoch) is tested for every route in web-http.test.ts.
+  it("requires confirm: true, no extra fields and the owner's conversation", async () => {
     const body = { sessionId: boot.ownerId, model: "haiku", from: mockConfig.model, confirm: true };
-    expect((await post(body, { origin: "http://127.0.0.1:1" })).status).toBe(403);
-    expect((await post(body, { "x-tomo-csrf": "bad" })).value).toEqual({ error: "invalid_csrf" });
-    expect((await post(body, { "content-type": "text/plain" })).status).toBe(415);
-    expect((await post(body, { "x-tomo-epoch": randomUUID() })).value).toEqual({ error: "epoch_changed" });
     expect((await post({ ...body, confirm: undefined })).value).toEqual({ error: "invalid_model_change" });
     expect((await post({ ...body, extra: 1 })).status).toBe(400);
     expect(await post({ ...body, sessionId: webSessionId(GROUP) })).toEqual({ status: 403, value: { error: "owner_dm_only" } });

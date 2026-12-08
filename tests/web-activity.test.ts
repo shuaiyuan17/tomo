@@ -250,6 +250,7 @@ describe("the main chat's tool items carry activity and outcome", () => {
   });
   it("memory tools read their input: clipped snippets, line counts, a new file", () => {
     expect(toolActivity(I("memory_write"), { path: "a.md", content: "x\ny", if_version: "new" })).toEqual({ kind: "memory_write", path: "a.md", created: true, chars: 3 });
+    expect(toolActivity(I("memory_write"), { path: "a.md", content_file: "/w/tmp/a.md", if_version: "new" })).toEqual({ kind: "memory_write", path: "a.md", created: true });
     expect(toolActivity(I("memory_str_replace"), { path: "a.md", old: "o".repeat(200), new: "n" })).toMatchObject({ old: "o".repeat(80), new: "n" });
     expect(toolActivity(I("memory_append"), { path: "j.md", content: "a\nb\nc\n", create: true })).toEqual({ kind: "memory_append", path: "j.md", lines: 3 });
     // A path the card cannot show exactly is not linked.

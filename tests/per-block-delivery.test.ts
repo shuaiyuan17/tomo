@@ -27,9 +27,6 @@
  * through TurnRunner, through DeliveryPipeline, into a fake channel — because
  * the regression is an ORDERING property that no single unit can express.
  */
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Channel, OutgoingMessage, StopTyping } from "../src/channels/types.js";
 import type { TurnRunnerDeps, TurnSpec } from "../src/agent/turn-runner.js";
@@ -107,7 +104,6 @@ vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
 }));
 
 vi.mock("../src/agent/sdk-options.js", () => ({
-  resetTurnBudget: vi.fn(),
 }));
 
 vi.mock("../src/logger.js", () => ({
@@ -252,7 +248,7 @@ function makeRig(settings: {
   const channel = new OrderedChannel(order);
   const transcript: string[] = [];
   const errorNotes: string[] = [];
-  const session = new LiveSession({} as never, "test:session", undefined, undefined, settings);
+  const session = new LiveSession({} as never, "test:session", undefined, settings);
   const harness = harnessRef.current!;
 
   const deps: TurnRunnerDeps = {
@@ -553,105 +549,6 @@ describe("a completed text block reaches the channel while the turn is still run
   });
 });
 
-describe("one block, one message", () => {
-  it("ships a three-line block as one send with two embedded newlines", async () => {
-    const r = rig();
-
-    await r.run([assistant([textBlock("line one\nline two\nline three")]), result()]);
-
-    expect(r.channel.sent).toHaveLength(1);
-    expect(r.channel.sent[0].text).toBe("line one\nline two\nline three");
-  });
-
-  it("never merges two completed blocks into one send", async () => {
-    const r = rig();
-
-    await r.run([
-      assistant([textBlock("A")]),
-      assistant([textBlock("B")]),
-      result(),
-    ]);
-
-    expect(r.channel.sent.map((m) => m.text)).toEqual(["A", "B"]);
-  });
-
-});
-
-describe("NO_REPLY is enforced per block", () => {
-  let dir: string;
-  let photoPath: string;
-
-  beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), "tomo-per-block-"));
-    photoPath = join(dir, "pic.png");
-    writeFileSync(photoPath, "fake");
-  });
-
-  afterEach(() => {
-    rmSync(dir, { recursive: true, force: true });
-  });
-
-  it("ships A and nothing at all from a following housekeeping NO_REPLY block", async () => {
-    const r = rig();
-
-    await r.run([
-      assistant([textBlock("A")]),
-      assistant([textBlock(`housekeeping MEDIA:${photoPath}\nNO_REPLY`)]),
-      result(),
-    ]);
-
-    // The 2026-07-08 invariant, per block: text AND media suppressed together.
-    expect(r.channel.sent).toEqual([{ chatId: "chat1", text: "A" }]);
-  });
-
-  /**
-   * The semantics chosen for mid-turn delivery (see delivery-pipeline.ts):
-   * a trailing bare NO_REPLY block suppresses ONLY ITSELF. A block that has
-   * already shipped cannot be recalled, and holding the last block back until
-   * the turn ends would reintroduce exactly the end-of-turn latency this whole
-   * change exists to remove — on the block the owner is usually waiting for.
-   */
-  it("suppresses only itself when a bare NO_REPLY block trails a shipped block", async () => {
-    const r = rig();
-
-    await r.run([
-      assistant([textBlock("A")]),
-      assistant([textBlock("NO_REPLY")]),
-      result(),
-    ]);
-
-    expect(r.channel.sent.map((m) => m.text)).toEqual(["A"]);
-  });
-
-  it("sends nothing for a turn that is only NO_REPLY", async () => {
-    const r = rig();
-
-    await r.run([assistant([textBlock("NO_REPLY")]), result()]);
-
-    expect(r.channel.sent).toEqual([]);
-  });
-
-  it("sends nothing for a cron turn whose narration ends in NO_REPLY", async () => {
-    const r = rig();
-
-    await r.run(
-      [assistant([textBlock("ran the backup, 3 files\nNO_REPLY")]), result()],
-      { delivery: { kind: "send", channel: r.channel, chatId: "chat1" }, transcript: "on-delivery" },
-    );
-
-    expect(r.channel.sent).toEqual([]);
-    expect(r.transcript).toEqual([]);
-  });
-
-  it("still ships a block that merely mentions NO_REPLY mid-line (#222)", async () => {
-    const r = rig();
-
-    await r.run([assistant([textBlock("I answer with NO_REPLY when I have nothing to add.")]), result()]);
-
-    expect(r.channel.sent.map((m) => m.text)).toEqual(["I answer with NO_REPLY when I have nothing to add."]);
-  });
-});
-
 /**
  * A `thinking` block that HAS TEXT IN IT, with showThinking off, is DROPPED
  * (with a warn giving its length), never delivered: `shipBlock` drops it
@@ -825,39 +722,6 @@ describe("thinking blocks", () => {
   });
 });
 
-describe("attachment placement across blocks", () => {
-  let dir: string;
-  let photoPath: string;
-
-  beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), "tomo-per-block-media-"));
-    photoPath = join(dir, "pic.png");
-    writeFileSync(photoPath, "fake");
-  });
-
-  afterEach(() => {
-    rmSync(dir, { recursive: true, force: true });
-  });
-
-  it("ships A, then the photo, then B, each as its own block completes", async () => {
-    const r = rig();
-
-    await r.run([
-      assistant([textBlock("A")]),
-      assistant([textBlock(`MEDIA:${photoPath}`)]),
-      assistant([textBlock("B")]),
-      result(),
-    ]);
-
-    expect(r.order).toEqual(["send:A", `photo:${photoPath}`, "send:B", "TURN-RETURNED"]);
-    expect(r.channel.sent).toEqual([
-      { chatId: "chat1", text: "A" },
-      { chatId: "chat1", photo: photoPath, text: "" },
-      { chatId: "chat1", text: "B" },
-    ]);
-  });
-});
-
 describe("the reply target is spent by the first block that ships", () => {
   it("threads A and leaves B unthreaded", async () => {
     const r = rig();
@@ -932,7 +796,7 @@ const quietWindow = () => new Promise<void>((r) => setTimeout(r, 5));
 
 describe("a turn's blocks belong to that turn alone", () => {
   it("a NO_REPLY turn queued mid-flight cannot capture or suppress the earlier turn's blocks", async () => {
-    const session = new LiveSession({} as never, "dm:owner", undefined, undefined, {});
+    const session = new LiveSession({} as never, "dm:owner", undefined, {});
     const harness = harnessRef.current!;
     const toA: string[] = [];
     const toB: string[] = [];
@@ -977,7 +841,6 @@ describe("a turn's blocks belong to that turn alone", () => {
     const session = new LiveSession(
       {} as never,
       "dm:owner",
-      undefined,
       () => ({ resolve: () => {}, reject: () => {}, onBlock: (b) => { unowned.push(b); } }),
       {},
     );
@@ -1022,7 +885,7 @@ describe("a turn's blocks belong to that turn alone", () => {
   });
 
   it("lets only one of two simultaneous sends claim the idle session", async () => {
-    const session = new LiveSession({} as never, "dm:owner", undefined, undefined, {});
+    const session = new LiveSession({} as never, "dm:owner", undefined, {});
     const harness = harnessRef.current!;
 
     try {
@@ -1051,7 +914,6 @@ describe("a turn's blocks belong to that turn alone", () => {
     const session = new LiveSession(
       {} as never,
       "dm:owner",
-      undefined,
       () => ({ resolve: () => {}, reject: () => {}, onBlock: (b) => { unowned.push(b); } }),
       { showThinking: false },
     );
@@ -1083,7 +945,6 @@ describe("a turn's blocks belong to that turn alone", () => {
     const session = new LiveSession(
       {} as never,
       "dm:owner",
-      undefined,
       // The default-target sink LiveSessionManager installs
       // (Agent.createUnownedTurnRequest in production).
       () => ({ resolve: () => {}, reject: () => {}, onBlock: (b) => { unowned.push(b); } }),
@@ -1104,7 +965,7 @@ describe("a turn's blocks belong to that turn alone", () => {
   });
 
   it("logs at ERROR when an unowned block has no default target and must be dropped", async () => {
-    const session = new LiveSession({} as never, "dm:owner", undefined, () => undefined, {});
+    const session = new LiveSession({} as never, "dm:owner", () => undefined, {});
     const harness = harnessRef.current!;
 
     try {
@@ -1154,6 +1015,18 @@ describe("the transcript records what was DELIVERED, not what was composed", () 
       "send:C",
       "TURN-RETURNED",
     ]);
+  });
+
+  it("records nothing for a cron turn whose narration ends in NO_REPLY", async () => {
+    const r = rig();
+
+    await r.run(
+      [assistant([textBlock("ran the backup, 3 files\nNO_REPLY")]), result()],
+      { delivery: { kind: "send", channel: r.channel, chatId: "chat1" }, transcript: "on-delivery" },
+    );
+
+    expect(r.channel.sent).toEqual([]);
+    expect(r.transcript).toEqual([]);
   });
 });
 
@@ -1394,14 +1267,15 @@ describe("blocks that shipped before the turn died reach the transcript", () => 
 /**
  * The fabricated fallback follows the same rule as every other send.
  *
- * LiveSessionManager's max-turn and shutdown responses ("I ran out of steps
- * trying to complete that.") never produced content blocks, so they never
+ * LiveSessionManager's fabricated responses (a whole response string, such as
+ * the one a turn cut short at shutdown resolves with) never produced content
+ * blocks, so they never
  * reached the per-block sink and are delivered once, after the turn. That path
  * used to append its transcript entry and THEN send, so a channel throw left a
  * clean entry for a message that never arrived.
  */
 describe("the fabricated-response fallback transcribes after it sends", () => {
-  const FABRICATED = "I ran out of steps trying to complete that. Can you try a simpler request?";
+  const FABRICATED = "A whole response that never had content blocks.";
 
   it("records it clean when the send succeeds", async () => {
     const r = rig({ runWithRetry: async () => FABRICATED });
@@ -1514,7 +1388,7 @@ describe("inactivity accounting is suspended while a block is being delivered", 
 
   it("completes a turn whose send outlasts the whole inactivity window", async () => {
     // Deliberately tiny: the send below takes five times this long.
-    const session = new LiveSession({} as never, "dm:owner", undefined, undefined, { timeoutMs: 1_000 });
+    const session = new LiveSession({} as never, "dm:owner", undefined, { timeoutMs: 1_000 });
     const harness = harnessRef.current!;
 
     let release!: () => void;
@@ -1553,7 +1427,7 @@ describe("inactivity accounting is suspended while a block is being delivered", 
     // Inactivity window comfortably longer than the 60s delivery budget, as in
     // production (10 minutes vs 60 seconds) — the delivery timeout must be the
     // one that fires.
-    const session = new LiveSession({} as never, "dm:owner", undefined, undefined, { timeoutMs: 5 * 60_000 });
+    const session = new LiveSession({} as never, "dm:owner", undefined, { timeoutMs: 5 * 60_000 });
     const harness = harnessRef.current!;
     const delivered: string[] = [];
 

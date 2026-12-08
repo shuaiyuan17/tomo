@@ -6,7 +6,7 @@ export const tasks = {
   watchers: "显示监视任务", watchersCount_other: "显示监视任务（{{count}}）",
   empty: "后台没有在运行的任务。", groupTag: " · 群",
   shellTitle: "{{label}}\n\n{{command}}\n\n打开查看完整命令", untitled: "未命名任务",
-  backgroundTitle: "Tomo 回复后仍会继续运行", backgroundTag: "后台 · ", working: "运行中", childrenRunning: "它启动的任务还在跑",
+  backgroundTitle: "Tomo 回复后仍会继续运行", backgroundTag: "后台", working: "运行中", childrenRunning: "它启动的任务还在跑",
   foldedShells_other: "{{count}} 条 shell 命令已完成",
   lastStep_other: "{{tool}} · 调用了 {{count}} 次工具",
   type: { local_agent: "subagent", local_bash: "shell", local_workflow: "工作流", monitor: "监视", mcp_task: "MCP 任务", remote_agent: "远程 agent", task: "任务" },
@@ -30,11 +30,17 @@ export const tasks = {
   command: { heading: "命令", truncated: "\n…（已截断）" },
   subsession: {
     group: "子会话", openTitle: "打开 {{id}}，和它对话",
+    cloud: "在云端运行（Claude Managed Agents）", cloudSpend: "已花 {{spent}} / 上限 {{budget}}", cloudSpent: "已花 {{spent}}",
     earlier_other: "更早的 {{n}} 个",
     state: { working: "工作中", background: "等后台任务", active: "进行中", queued: "排队中", waitingOwner: "等你回复", needsYou: "等你处理", waiting: "等待中", finished: "已完成", cancelled: "已取消", failed: "失败" },
     conversation: "和 {{id}} 的对话",
     you: "你", tag: { ask: "提问", notify: "通知" }, report: "报告", earlierReport: "较早的报告 #{{seq}}",
     checkpoint: { heading: "检查点" },
+    work: { heading: "后台在跑", running_other: "{{count}} 个在跑" },
+    context: {
+      label: "上下文", progress: "已用的上下文 token",
+      compacted: "压缩过：{{sizes}}", compactedNoSizes: "压缩过",
+    },
     doing: { heading: "{{agent}} 在做什么", inProgress: "进行中", pending: "未开始", done: "已完成", earlier: "显示更早的 {{count}} 项", fewer: "收起" },
     progress: { label: "{{agent}} 在做什么：", show: "展开 {{agent}} 在做的事", hide: "收起 {{agent}} 在做的事", next: "下一步：{{step}}", count: "已完成 {{done}}/{{total}} 步" },
     updates: {
@@ -55,6 +61,7 @@ export const tasks = {
     error: {
       ended: "没发出：任务已经结束。", full: "没发出：等它处理的消息太多了。",
       gone: "没发出：任务已经不在了。", unavailable: "没发出：现在连不上子会话。",
+      secret: "没发出：里面有密码或密钥，而这个任务在云端运行。",
       network: "没收到确认，可能没送达。",
     },
   },

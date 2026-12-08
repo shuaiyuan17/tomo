@@ -3,6 +3,7 @@
  * conversation gets a day divider. Pure, so it is unit-tested.
  */
 import { i18n, formatLocale as activeLocale } from "./i18n/index.js";
+import { formatDate } from "./i18n/format.js";
 import { matchLocale } from "../../src/i18n/locales.js";
 
 const CHANNEL_NAMES: Record<string, string> = { web: "Web", telegram: "Telegram", imessage: "iMessage" };
@@ -66,9 +67,9 @@ export function dayLabel(timestamp: number, now = Date.now(), locale: string = a
   if (days === 0) return i18n.t("chat:day.today", { lng: matchLocale(locale) ?? undefined });
   if (days === 1) return i18n.t("chat:day.yesterday", { lng: matchLocale(locale) ?? undefined });
   const date = new Date(timestamp);
-  if (days > 1 && days < 7) return date.toLocaleDateString(locale, { weekday: "long" });
+  if (days > 1 && days < 7) return formatDate(date, { weekday: "long" }, locale);
   const sameYear = date.getFullYear() === new Date(now).getFullYear();
-  return date.toLocaleDateString(locale, { weekday: "short", month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) });
+  return formatDate(date, { weekday: "short", month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) }, locale);
 }
 
 /**

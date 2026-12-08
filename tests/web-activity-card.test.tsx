@@ -76,7 +76,7 @@ describe("task_spawn card", () => {
 
 describe("task_message card", () => {
   it("done: the note quoted, with the owner's message flag", () => {
-    const shown = card(row(call(note, { outcome: { delivery: "delivered" } })));
+    const shown = card(row(call(note, { outcome: { delivery: "passed" } })));
     expect(shown).toContain("Passed a note to");
     expect(shown).toContain("The owner picked A.");
     expect(shown).toContain("With your own message attached");
@@ -96,6 +96,8 @@ describe("task_message card", () => {
   it("a long note is clamped with Show all", () => {
     const long = card(row(call({ ...note, text: "line\n".repeat(10) } as ToolActivity, { outcome: {} })));
     expect(long).toContain("line-clamp-3");
+    // Padding on the clamped text itself would show the top of the line after the "…".
+    expect(/data-slot="activity-quote" class="([^"]*)"/.exec(long)![1]).not.toMatch(/\bp[yb]?-/);
     expect(long).toContain("Show all");
     expect(card(row(call(note, { outcome: {} })))).not.toContain("Show all");
   });

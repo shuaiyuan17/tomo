@@ -9,6 +9,9 @@ import {
   isRecordedProcessLive, readLivePidFileRecord, stopRecordedDaemon, waitForExit, DAEMON_STOP_TIMEOUT_MS,
 } from "../src/cli/pidfile.js";
 import { getRunningPid } from "../src/cli/status-info.js";
+import { acquireRestoreLock, RestoreLockHeldError } from "../src/cli/backup-restore.js";
+import { listRotated, RotatingLogFile } from "../src/log-rotation.js";
+import { acquireBackfillLock, BACKFILL_LOCK_FILE } from "../src/usage/backfill.js";
 import { deadPid } from "./helpers/lock-fixtures.js";
 
 let dir: string;
@@ -223,6 +226,24 @@ describe("liveness: EPERM is alive, not dead", () => {
     writeFileSync(pidFile, "1\n");
     expect(acquirePidFile(pidFile, 4242)).toEqual({ ok: false, holder: 1 });
   });
+
+  // The other pid locks use the same predicate by default.
+  it("leaves a cross-uid holder's restore lock, backfill lock and log rotation lock alone", () => {
+    writeFileSync(join(dir, "restore.lock"), "1\n");
+    expect(() => acquireRestoreLock(dir, { pid: 4242 })).toThrow(RestoreLockHeldError);
+
+    writeFileSync(join(dir, BACKFILL_LOCK_FILE), "1\n");
+    expect(() => acquireBackfillLock(dir)).toThrow(/pid 1\b/);
+
+    const logFile = join(dir, "tomo.log");
+    writeFileSync(logFile, "x".repeat(200));
+    writeFileSync(`${logFile}.rotate-lock`, "1");
+    const stream = new RotatingLogFile(logFile, { write: () => true, reopen: () => {}, once: () => {} }, { checkIntervalMs: 0, report: () => {} });
+    stream.configure({ maxBytes: 100, keep: 2 });
+    stream.check();
+    expect(listRotated(logFile)).toEqual([]);
+    expect(readFileSync(`${logFile}.rotate-lock`, "utf8")).toBe("1");
+  });
 });
 
 describe("pid reuse", () => {
@@ -250,6 +271,41 @@ describe("pid reuse", () => {
   it("still trusts the pid when the recorded identity matches", () => {
     writeFileSync(pidFile, `${process.pid}\n${processIdentity(process.pid)}\n`);
     expect(getRunningPid(pidFile)).toBe(process.pid);
+  });
+});
+
+describe("a CLI whose time zone, locale or width differs from the daemon's", () => {
+  const elsewhere = () => {
+    vi.stubEnv("TZ", process.env.TZ === "Asia/Tokyo" ? "America/New_York" : "Asia/Tokyo");
+    vi.stubEnv("LC_ALL", "fr_FR.UTF-8");
+    vi.stubEnv("COLUMNS", "40");
+  };
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it("still finds the running daemon", () => {
+    acquirePidFile(pidFile, process.pid);
+    elsewhere();
+    expect(getRunningPid(pidFile)).toBe(process.pid);
+    expect(acquirePidFile(pidFile, 4242)).toEqual({ ok: false, holder: process.pid });
+  });
+
+  it("finds one that an earlier version recorded (an upgrade), and leaves its file alone", () => {
+    const text = `${process.pid}\n${processIdentity(process.pid)}\n`;
+    writeFileSync(pidFile, text);
+    vi.stubEnv("TZ", process.env.TZ === "Asia/Tokyo" ? "America/New_York" : "Asia/Tokyo");
+    expect(processIdentity(process.pid)).not.toBe(text.split("\n")[1]);
+    expect(getRunningPid(pidFile)).toBe(process.pid);
+    expect(readFileSync(pidFile, "utf-8")).toBe(text);
+  });
+
+  it("keeps line 2 as an earlier version reads it (a downgrade)", () => {
+    acquirePidFile(pidFile, process.pid);
+    expect(readFileSync(pidFile, "utf-8").split("\n")[1]).toBe(processIdentity(process.pid));
+  });
+
+  it("tells a recycled pid by the stable line", () => {
+    writeFileSync(pidFile, `${process.pid}\n${processIdentity(process.pid)}\nThu Jan 1 00:00:00 1970 other\n`);
+    expect(getRunningPid(pidFile)).toBeNull();
   });
 });
 
@@ -302,38 +358,61 @@ const TSX = fileURLToPath(new URL("../node_modules/.bin/tsx", import.meta.url));
 
 interface RacerLine { pid: number; ok: boolean; holder?: number | null; tookOverStale?: number | null }
 
-interface Racer { result: Promise<RacerLine>; child: ReturnType<typeof spawn> }
+interface Racer { ready: Promise<void>; result: Promise<RacerLine>; child: ReturnType<typeof spawn> }
 
-/** Start one racer child; its `result` settles on the JSON line it prints. */
-function race(startAt: number): Racer {
-  const child = spawn(TSX, [FIXTURE, pidFile, String(startAt)], { stdio: ["pipe", "pipe", "pipe"] });
+/** Start one racer child; `ready` settles once it is loaded and waiting for the go-time, `result` on the JSON line it prints. */
+function race(): Racer {
+  const child = spawn(TSX, [FIXTURE, pidFile], { stdio: ["pipe", "pipe", "pipe"] });
   let out = "";
   let err = "";
+  let onReady!: () => void;
+  let notReady!: (e: Error) => void;
+  const ready = new Promise<void>((resolve, reject) => { onReady = resolve; notReady = reject; });
   const result = new Promise<RacerLine>((resolve, reject) => {
     child.stdout.on("data", (c) => {
       out += String(c);
+      if (out.split("\n").includes("ready")) onReady();
       const line = out.split("\n").find((l) => l.trim().startsWith("{"));
       if (line) resolve(JSON.parse(line));
     });
     child.stderr.on("data", (c) => { err += String(c); });
-    child.on("error", reject);
+    child.on("error", (e) => { notReady(e); reject(e); });
     child.on("exit", () => {
+      notReady(new Error(`racer exited before it was ready: ${err}`));
       const line = out.split("\n").find((l) => l.trim().startsWith("{"));
       if (line) resolve(JSON.parse(line));
       else reject(new Error(`racer produced no result: ${err}`));
     });
   });
-  return { result, child };
+  return { ready, result, child };
+}
+
+/**
+ * Start six racers and, once every one is loaded, send them all the SAME
+ * absolute go-time a little ahead, so they hit the call in one millisecond.
+ */
+async function raceSix(): Promise<Racer[]> {
+  const racers = Array.from({ length: 6 }, () => race());
+  // Observed here so a racer killed after another failed does not add an unhandled rejection.
+  for (const r of racers) r.result.catch(() => {});
+  try {
+    await Promise.all(racers.map((r) => r.ready));
+  } catch (err) {
+    for (const r of racers) r.child.kill("SIGKILL");
+    throw err;
+  }
+  const goAt = Date.now() + 100;
+  for (const r of racers) r.child.stdin?.write(`${goAt}\n`);
+  return racers;
 }
 
 describe("acquirePidFile across real processes", () => {
   // The property under test is cross-process, so it cannot be observed in a
   // single process: `acquirePidFile` is synchronous, so an in-process "race"
-  // is always serialised. Six real children hitting a shared time barrier
-  // exercise the actual create/EEXIST boundary in the kernel.
+  // is always serialised. Six real children released at one go-time exercise
+  // the actual create/EEXIST boundary in the kernel.
   it("lets exactly one of six concurrent processes win", { timeout: 60_000 }, async () => {
-    const startAt = Date.now() + 5_000; // room for tsx startup on a loaded machine
-    const racers = Array.from({ length: 6 }, () => race(startAt));
+    const racers = await raceSix();
     try {
       const results = await Promise.all(racers.map((r) => r.result));
 
@@ -363,8 +442,7 @@ describe("acquirePidFile across real processes, over a shared STALE file", () =>
   it("lets exactly one of six concurrent processes take it over", { timeout: 60_000 }, async () => {
     const stale = deadPid();
     writeFileSync(pidFile, `${stale}\n`);
-    const startAt = Date.now() + 5_000;
-    const racers = Array.from({ length: 6 }, () => race(startAt));
+    const racers = await raceSix();
     try {
       const results = await Promise.all(racers.map((r) => r.result));
       const winners = results.filter((r) => r.ok);

@@ -136,6 +136,18 @@ export function seatVisitors(subagents: readonly HomeSubagent[], seats: number, 
   return { seated, waiting };
 }
 
+/**
+ * How wide a character stands for how full its context is (1: as the scene
+ * drew it, also when unknown). Square root: the early part of a window, where
+ * most work happens, shows. A visitor goes from 0.85 to 1.55, Tomo, who sits
+ * among the furniture, from 0.95 to 1.2.
+ */
+export function girth(fill: number | undefined, who: "visitor" | "tomo"): number {
+  if (fill === undefined) return 1;
+  const root = Math.sqrt(Math.min(1, Math.max(0, fill)));
+  return who === "tomo" ? 0.95 + 0.25 * root : 0.85 + 0.7 * root;
+}
+
 /** The body a visitor gets: its subagent type's own kind, else the default. */
 export function visitorKind(visitors: NonNullable<HomeCharacters["visitors"]>, type: string | undefined): string {
   return (type && visitors.kinds?.[type.toLowerCase()]) || visitors.kind;

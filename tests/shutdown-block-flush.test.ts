@@ -81,8 +81,6 @@ vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
 }));
 
 vi.mock("../src/agent/sdk-options.js", () => ({
-  resetTurnBudget: vi.fn(),
-  makeTurnBudget: () => ({}),
   sdkOptions: () => ({ model: "test-model" }),
 }));
 
@@ -117,7 +115,6 @@ function makeManagerDeps(buildExternalMcpServers?: Deps["buildExternalMcpServers
     getSdkSessionId: () => undefined,
     setSdkSessionId: vi.fn(),
     clearSdkSessionId: vi.fn(),
-    retireSdkSessionId: vi.fn(),
     getUsageBaseline: vi.fn(() => undefined),
     updateStats: vi.fn(),
     getSessionMessages: () => [],

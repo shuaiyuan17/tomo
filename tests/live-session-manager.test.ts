@@ -59,6 +59,8 @@ const { mockState } = vi.hoisted(() => ({
     onInterrupt: null as null | ((err: Error, session: FakeSession) => void),
     /** When set, every closed session's whenClosed() waits on it (the CLI child still exiting). */
     closeGate: null as null | Promise<void>,
+    /** The resume id each built session was given (sdkOptions' second argument). */
+    resumes: [] as unknown[],
     /** When set, reconnectMcpServer() waits on it (a reconnect still running). */
     reconnectGate: null as null | Promise<void>,
   },
@@ -75,7 +77,7 @@ vi.mock("../src/agent/live-session.js", () => {
 
     settings: Record<string, unknown>;
 
-    constructor(_opts: unknown, key: string, _b?: unknown, _f?: unknown, settings: Record<string, unknown> = {}) {
+    constructor(_opts: unknown, key: string, _f?: unknown, settings: Record<string, unknown> = {}) {
       this.key = key;
       this.settings = settings;
       mockState.instances.push(this);
@@ -125,7 +127,9 @@ vi.mock("../src/agent/live-session.js", () => {
       if (this.closed) throw new Error("Session is closed");
       return result;
     }
-    async send(prompt: string, _i?: unknown, _d?: unknown, onBlock?: (b: string) => void | Promise<void>) {
+    sendArgs: unknown[][] = [];
+    async send(prompt: string, _i?: unknown, _d?: unknown, onBlock?: (b: string) => void | Promise<void>, ...rest: unknown[]) {
+      this.sendArgs.push(rest);
       return mockState.sendImpl ? mockState.sendImpl(prompt, this, onBlock) : "ok";
     }
     async steer(prompt: string, _i?: unknown, _d?: unknown, onBlock?: (b: string) => void | Promise<void>) {
@@ -137,7 +141,6 @@ vi.mock("../src/agent/live-session.js", () => {
     QUERY_TIMEOUT_ERROR_PREFIX: "Query timed out after",
     STEER_MERGED: "",
     DELIVERY_TIMEOUT_MS: 60_000,
-    MAX_TURNS_RESPONSE: "I ran out of steps trying to complete that. Can you try a simpler request?",
     TurnInterruptedError: class TurnInterruptedError extends Error {
       constructor(message = "Turn stopped by /rewind.") {
         super(message);
@@ -158,13 +161,13 @@ vi.mock("../src/agent/live-session.js", () => {
 });
 
 vi.mock("../src/agent/sdk-options.js", () => ({
-  makeTurnBudget: () => ({}),
   usesLcmCompact: (key: string) => !key.startsWith("task:"),
   sdkOptions: (_server: unknown, _resume: unknown, _model: unknown, ctx: {
     sessionKey: string;
     onPromptContext?: (c: { memory: string[]; people: string[] }) => void;
   }) => {
     mockState.sessionContexts.push(ctx);
+    mockState.resumes.push(_resume);
     if (mockState.buildContext) ctx.onPromptContext?.(mockState.buildContext(ctx.sessionKey));
     return { model: "test-model" };
   },
@@ -210,7 +213,6 @@ function makeDeps(overrides: Partial<Deps> = {}): Deps {
     getSdkSessionId: vi.fn(() => undefined),
     setSdkSessionId: vi.fn(),
     clearSdkSessionId: vi.fn(),
-    retireSdkSessionId: vi.fn(),
     getUsageBaseline: vi.fn(() => undefined),
     updateStats: vi.fn(),
     getSessionMessages: () => [],
@@ -251,6 +253,7 @@ beforeEach(() => {
   mockState.onInterrupt = null;
   mockState.closeGate = null;
   mockState.reconnectGate = null;
+  mockState.resumes = [];
   mockConfig.liveSessionIdleTimeoutMs = 60 * 60 * 1000;
 });
 
@@ -702,6 +705,26 @@ describe("LiveSessionManager session lifecycle", () => {
     expect(manager.mountedExternalMcpServers("telegram:1")).toEqual(new Set(["existing", "docs"]));
   });
 
+  it("leaves sub-sessions out of a hot-mount, on login and on token refresh", async () => {
+    const docs = (token: string) => ({
+      type: "http" as const,
+      url: "https://docs.example/mcp",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const manager = new LiveSessionManager(makeDeps({ buildExternalMcpServers: async () => ({}) }));
+    for (const key of ["task:s1", "dm:owner", "telegram:-1"]) await manager.getOrCreateLiveSession(key);
+
+    for (const token of ["login", "refreshed"]) {
+      mockState.mcpSetCalls.length = 0;
+      await manager.hotMountExternalMcpServer("docs", docs(token));
+      // The owner's and the group's session, each with the new token.
+      expect(mockState.mcpSetCalls.map((call) => call.servers.docs)).toEqual([docs(token), docs(token)]);
+      expect(manager.mountedExternalMcpServers("task:s1")).toEqual(new Set());
+    }
+    expect(manager.mountedExternalMcpServers("dm:owner")).toEqual(new Set(["docs"]));
+    expect(manager.mountedExternalMcpServers("telegram:-1")).toEqual(new Set(["docs"]));
+  });
+
   it("routes a live session's MCP auth error to the host token refresh", async () => {
     const refreshExternalMcpToken = vi.fn();
     const manager = new LiveSessionManager(makeDeps({ refreshExternalMcpToken }));
@@ -782,36 +805,6 @@ describe("LiveSessionManager session lifecycle", () => {
     for (const call of mockState.mcpSetCalls) {
       expect(call.servers).toHaveProperty("docs");
     }
-  });
-
-  it("leaves bookkeeping alone when the session is replaced during a re-mount", async () => {
-    const docs = {
-      type: "http" as const,
-      url: "https://docs.example/mcp",
-      headers: { Authorization: "Bearer expired" },
-    };
-    let releaseSet!: () => void;
-    const setGate = new Promise<void>((resolve) => { releaseSet = resolve; });
-    const manager = new LiveSessionManager(makeDeps({
-      buildExternalMcpServers: async () => ({ docs }),
-    }));
-    const original = fake(await manager.getOrCreateLiveSession("telegram:1"));
-    mockState.mcpSetImpl = async () => {
-      await setGate;
-      return { added: ["docs"], removed: [], errors: {} };
-    };
-
-    const mounting = manager.hotMountExternalMcpServer("docs", {
-      ...docs,
-      headers: { Authorization: "Bearer refreshed" },
-    });
-    await flushMicrotasks();
-    manager.closeLiveSession("telegram:1");
-    releaseSet();
-    await mounting;
-
-    expect(manager.isAlive("telegram:1")).toBe(false);
-    expect(original.isAlive()).toBe(false);
   });
 
   // Codex review, objection 4.
@@ -1502,12 +1495,10 @@ describe("LiveSessionManager.runWithRetry", () => {
 
   // Every way a turn can end in an error still ends a turn: a restart deferred
   // to the end of this turn must fire. The timeout path retires the session
-  // and rethrows from `dispatchTurn`, never reaching `recordTurnCompletion`;
-  // the legacy max-turns throw is settled as an answer, not rethrown.
+  // and rethrows from `dispatchTurn`, never reaching `recordTurnCompletion`.
   it.each([
     ["an SDK result error", () => new SdkResultError("boom", "error_during_execution"), "throws"],
     ["a query timeout", () => new Error("Query timed out after 10 minutes"), "throws"],
-    ["the legacy max-turns throw", () => new Error("Reached maximum number of turns"), "settles"],
     ["an unrecoverable session error", () => new Error("something entirely unrecognised"), "throws"],
   ] as const)("signals turn completion when the turn ends in %s", async (_label, error, outcome) => {
     const deps = makeDeps();
@@ -1566,6 +1557,73 @@ describe("LiveSessionManager.runWithRetry", () => {
     // Persisted: a fourth turn does not touch the link again.
     await manager.runWithRetry({ key: "telegram:1", prompt: "fourth" });
     expect(deps.setSdkSessionId).toHaveBeenCalledTimes(3);
+  });
+
+  describe("a new conversation's link is stored when its first turn starts (the SDK's init), not only at its result", () => {
+    function linked() {
+      const links = new Map<string, string>();
+      const deps = makeDeps({
+        getSdkSessionId: vi.fn((key: string) => links.get(key)),
+        setSdkSessionId: vi.fn((key: string, id: string) => { links.set(key, id); }),
+      });
+      return { links, deps, manager: new LiveSessionManager(deps) };
+    }
+    const plannedId = () => (mockState.sessionContexts.find((c) => c.sessionKey === "telegram:1") as { newSdkSessionId?: string }).newSdkSessionId;
+    const init = () => (mockState.instances.at(-1)!.settings.onInit as () => void)();
+    const writeTranscript = async (id: string) => {
+      const { writeFileSync } = await import("node:fs");
+      const { join } = await import("node:path");
+      writeFileSync(join(mockConfig.sdkSessionsDir, `${id}.jsonl`), "{}\n");
+    };
+
+    it("the id is chosen here and given to the SDK; a turn that dies with no result leaves the conversation linked", async () => {
+      const { links, manager } = linked();
+      let linkedDuringTurn: string | undefined;
+      mockState.sendImpl = async () => {
+        await writeTranscript(plannedId()!); // the CLI, before it says init
+        init();
+        linkedDuringTurn = links.get("telegram:1");
+        throw new Error("the daemon died here");
+      };
+      await expect(manager.runWithRetry({ key: "telegram:1", prompt: "hi" })).rejects.toThrow();
+      expect(plannedId()).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+      expect(linkedDuringTurn).toBe(plannedId());
+      expect(links.get("telegram:1")).toBe(plannedId());
+    });
+
+    it("stores nothing at init while no transcript is written (no link to a conversation that does not exist)", async () => {
+      const { links, deps, manager } = linked();
+      mockState.sendImpl = async () => { init(); throw new Error("died before writing"); };
+      await expect(manager.runWithRetry({ key: "telegram:1", prompt: "hi" })).rejects.toThrow();
+      expect(links.has("telegram:1")).toBe(false);
+      expect(deps.setSdkSessionId).not.toHaveBeenCalled();
+    });
+
+    it("a registry that refuses the write at init does not fail the turn; the result stores the link", async () => {
+      const { deps, manager } = linked();
+      let refuse = true;
+      deps.setSdkSessionId = vi.fn(() => { if (refuse) { refuse = false; throw new Error("session registry could not be read"); } });
+      mockState.sendImpl = async () => { await writeTranscript(plannedId()!); init(); return "hello"; };
+      await expect(manager.runWithRetry({ key: "telegram:1", prompt: "hi" })).resolves.toBe("hello");
+      expect(deps.setSdkSessionId).toHaveBeenCalledTimes(2);
+    });
+
+    it("corrects the link in place when the SDK ran the conversation under another id than it was given", async () => {
+      const { links, deps, manager } = linked();
+      mockState.sendImpl = async () => { await writeTranscript(plannedId()!); init(); return "ok"; }; // the fake session reports "sdk-1"
+      await manager.runWithRetry({ key: "telegram:1", prompt: "hi" });
+      expect(deps.setSdkSessionId).toHaveBeenLastCalledWith("telegram:1", "sdk-1", plannedId());
+      expect(links.get("telegram:1")).toBe("sdk-1");
+    });
+
+    it("a resumed conversation gets no new id, and its init stores nothing", async () => {
+      const deps = makeDeps({ getSdkSessionId: vi.fn(() => "sdk-1") });
+      const manager = new LiveSessionManager(deps);
+      mockState.sendImpl = async () => { init(); return "ok"; };
+      await manager.runWithRetry({ key: "telegram:1", prompt: "hi" });
+      expect(plannedId()).toBeUndefined();
+      expect(deps.setSdkSessionId).not.toHaveBeenCalled();
+    });
   });
 
   it("skips per-turn bookkeeping when a steered message merges (STEER_MERGED)", async () => {
@@ -1781,6 +1839,30 @@ describe("LiveSessionManager.runWithRetry", () => {
     expect(mockState.instances).toHaveLength(2);
   });
 
+  it("/new ends the running turn without running it again in the new session", async () => {
+    const manager = new LiveSessionManager(makeDeps());
+    const prompts: string[] = [];
+    mockState.sendImpl = (prompt, session) => {
+      prompts.push(prompt);
+      if (prompt !== "old") return Promise.resolve("new answer");
+      session.busy = true;
+      return new Promise<string>((_resolve, reject) => {
+        mockState.onInterrupt = (err) => { session.busy = false; reject(err); };
+      });
+    };
+    const onRewound = vi.fn();
+    const old = manager.runWithRetry({ key: "dm:owner", prompt: "old", hasShipped: () => false, onRewound });
+    await vi.waitFor(() => expect(manager.isBusy("dm:owner")).toBe(true));
+
+    manager.closeForNewSession("dm:owner");
+
+    await expect(old).rejects.toMatchObject({ name: "TurnInterruptedError" });
+    // Settles its inbox record: a restart must not replay it either.
+    expect(onRewound).toHaveBeenCalledOnce();
+    await expect(manager.runWithRetry({ key: "dm:owner", prompt: "new" })).resolves.toBe("new answer");
+    expect(prompts).toEqual(["old", "new"]);
+  });
+
   it("keeps the SDK session id on 'Session is closed' errors and retries once", async () => {
     const deps = makeDeps();
     const manager = new LiveSessionManager(deps);
@@ -1796,6 +1878,130 @@ describe("LiveSessionManager.runWithRetry", () => {
     expect(response).toBe("recovered");
     expect(deps.clearSdkSessionId).not.toHaveBeenCalled();
     expect(mockState.instances).toHaveLength(2);
+  });
+
+  describe("the retry after a session error", () => {
+    const key = "telegram:1";
+    /** A first attempt that dies (its prompt taken or not), with the old CLI still exiting until `exit`. */
+    function dying(deps: Deps, opts: { taken?: boolean } = {}) {
+      const manager = new LiveSessionManager(deps);
+      let exit!: () => void;
+      mockState.closeGate = new Promise<void>((r) => { exit = r; });
+      let calls = 0;
+      mockState.sendImpl = async (_prompt, session) => {
+        calls += 1;
+        if (calls > 1) return "recovered";
+        if (opts.taken) ((session as unknown as { sendArgs: unknown[][] }).sendArgs[0][4] as () => void)();
+        throw new Error("Session is closed");
+      };
+      return { manager, exit: () => exit(), calls: () => calls };
+    }
+
+    it("waits for the old CLI to exit, and carries the reply context and the hand-off hook", async () => {
+      const d = dying(makeDeps());
+      const replyContext = { turnId: "t1" };
+      const onPromptHandedOff = vi.fn();
+      const turn = d.manager.runWithRetry({ key, prompt: "hi", replyContext, onPromptHandedOff } as never);
+      await flushMicrotasks(30);
+      expect(mockState.instances).toHaveLength(1);
+      d.exit();
+      await expect(turn).resolves.toBe("recovered");
+      const [, , , context, handedOff] = (mockState.instances[1] as unknown as { sendArgs: unknown[][] }).sendArgs[0];
+      expect(context).toBe(replyContext);
+      (handedOff as () => void)();
+      expect(onPromptHandedOff).toHaveBeenCalledOnce();
+    });
+
+    it("is not sent once /rewind stopped the turn", async () => {
+      const d = dying(makeDeps());
+      const turn = d.manager.runWithRetry({ key, prompt: "hi" });
+      const ended = expect(turn).rejects.toMatchObject({ name: "TurnInterruptedError" });
+      await flushMicrotasks(30);
+      const suspending = d.manager.suspendForRewind(key);
+      d.exit();
+      (await suspending).release();
+      await ended;
+      expect(d.calls()).toBe(1);
+    });
+
+    for (const taken of [false, true]) {
+      it(`is not sent once shutdown began: ${taken ? "cut short, as its prompt had reached the SDK" : "not processed, as nothing ran"}`, async () => {
+        const d = dying(makeDeps(), { taken });
+        const onShutdownInterrupted = vi.fn();
+        const turn = d.manager.runWithRetry({ key, prompt: "hi", onShutdownInterrupted } as never);
+        await flushMicrotasks(30);
+        const stopping = d.manager.stop();
+        d.exit();
+        await stopping;
+        await expect(turn).resolves.toBe(taken ? "NO_REPLY" : SHUTDOWN_NOT_PROCESSED);
+        expect(onShutdownInterrupted).toHaveBeenCalledTimes(taken ? 1 : 0);
+        expect(d.calls()).toBe(1);
+      });
+    }
+
+    it("closed by shutdown before it took the prompt is not processed, not cut short", async () => {
+      const manager = new LiveSessionManager(makeDeps());
+      let calls = 0;
+      let die!: () => void;
+      const gate = new Promise<void>((r) => { die = r; });
+      mockState.sendImpl = async () => {
+        calls += 1;
+        if (calls === 2) await gate;
+        throw new Error("Session is closed");
+      };
+      const onShutdownInterrupted = vi.fn();
+      const turn = manager.runWithRetry({ key, prompt: "hi", onShutdownInterrupted } as never);
+      await vi.waitFor(() => expect(calls).toBe(2));
+      const stopping = manager.stop();
+      die();
+      await stopping;
+      await expect(turn).resolves.toBe(SHUTDOWN_NOT_PROCESSED);
+      expect(onShutdownInterrupted).not.toHaveBeenCalled();
+    });
+
+    it("leaves a session another request's retry, or a turn after /new, already built", async () => {
+      const links = new Map<string, string>([[key, "sdk-1"]]);
+      const manager = new LiveSessionManager(makeDeps({ getSdkSessionId: vi.fn((k: string) => links.get(k)) }));
+      let fail!: () => void;
+      const gate = new Promise<void>((r) => { fail = r; });
+      mockState.sendImpl = async (prompt, session) => {
+        if (session !== mockState.instances[0]) return `ok ${prompt}`;
+        await gate;
+        throw new Error("Session is closed");
+      };
+      const turn = manager.runWithRetry({ key, prompt: "a" });
+      await flushMicrotasks(20);
+      // /new: closed and unlinked; then another turn builds the next session.
+      manager.closeLiveSession(key);
+      links.delete(key);
+      await manager.getOrCreateLiveSession(key);
+      fail();
+      await flushMicrotasks(20);
+      await expect(turn).resolves.toBe("ok a");
+      expect(mockState.instances).toHaveLength(2);
+      expect(mockState.instances[1].closed).toBe(false);
+    });
+  });
+
+  it("a model switch stores an id the registry lacks, and the next turn resumes it once the old CLI has exited", async () => {
+    const key = "telegram:1";
+    const links = new Map<string, string>();
+    const manager = new LiveSessionManager(makeDeps({
+      getSdkSessionId: vi.fn((k: string) => links.get(k)),
+      setSdkSessionId: vi.fn((k: string, id: string) => { links.set(k, id); }),
+    }));
+    await manager.getOrCreateLiveSession(key);
+    let exit!: () => void;
+    mockState.closeGate = new Promise<void>((r) => { exit = r; });
+    manager.closeToResume(key);
+    expect(links.get(key)).toBe("sdk-1");
+    expect(mockState.instances[0].closed).toBe(true);
+    const next = manager.runWithRetry({ key, prompt: "hi" });
+    await flushMicrotasks(30);
+    expect(mockState.instances).toHaveLength(1);
+    exit();
+    await next;
+    expect(mockState.resumes).toEqual([undefined, "sdk-1"]);
   });
 
   it("rethrows without retrying when an error merely mentions a session", async () => {
@@ -1814,18 +2020,128 @@ describe("LiveSessionManager.runWithRetry", () => {
     expect(mockState.instances[0].closed).toBe(false);
   });
 
-  it("retires the SDK session id and rethrows on query timeouts", async () => {
-    const deps = makeDeps();
-    const manager = new LiveSessionManager(deps);
-    mockState.sendImpl = async () => { throw new Error("Query timed out after 10 minutes"); };
+  describe("query timeouts keep the conversation (s58 2026-11-28, s62 2026-11-29)", () => {
+    // A registry with one link per key, so unlinking it (clear, or the
+    // retire the timeout path used to call) really drops it and the next
+    // session really starts without it, as in the store.
+    function linkedDeps() {
+      const links = new Map<string, string>([["task:s1", "sdk-1"]]);
+      const unlinked: string[] = [];
+      const unlink = (key: string) => { unlinked.push(key); links.delete(key); };
+      const deps = {
+        ...makeDeps({ getSdkSessionId: vi.fn((key: string) => links.get(key)), clearSdkSessionId: vi.fn(unlink) }),
+        retireSdkSessionId: vi.fn(unlink),
+      } as Deps;
+      return { deps, links, unlinked };
+    }
+    const timeout = () => { throw new Error("Query timed out after 10 minutes"); };
 
-    await expect(manager.runWithRetry({ key: "telegram:1", prompt: "hi" }))
-      .rejects.toThrow("Query timed out after 10 minutes");
+    it("a timeout closes the live session but keeps the link; the next turn resumes the same conversation", async () => {
+      const { deps, links, unlinked } = linkedDeps();
+      const manager = new LiveSessionManager(deps);
+      mockState.sendImpl = async () => timeout();
+      await expect(manager.runWithRetry({ key: "task:s1", prompt: "wake" })).rejects.toThrow("Query timed out after 10 minutes");
 
-    expect(deps.retireSdkSessionId).toHaveBeenCalledWith("telegram:1");
-    expect(deps.clearSdkSessionId).not.toHaveBeenCalled();
-    expect(mockState.instances[0].closed).toBe(true);
-    expect(mockState.instances).toHaveLength(1);
+      expect(mockState.instances[0].closed).toBe(true);
+      expect(unlinked).toEqual([]);
+      // What the sub-session service asks before its next turn (hasSdkSession).
+      expect(links.get("task:s1")).toBe("sdk-1");
+
+      mockState.sendImpl = async () => "back";
+      await expect(manager.runWithRetry({ key: "task:s1", prompt: "a background task reported back" })).resolves.toBe("back");
+      expect(mockState.instances).toHaveLength(2);
+      expect(mockState.resumes).toEqual(["sdk-1", "sdk-1"]);
+    });
+
+    it("a timeout mid tool_use (the transcript ends in an unanswered tool call) still resumes, once the old child has exited", async () => {
+      // The CLI child is killed with a tool call in flight; resuming such a
+      // transcript is the CLI's to repair (it pairs the dangling tool_use on
+      // load: checked against claude-agent-sdk 0.3.332). Here: the manager
+      // must neither unlink it nor resume before that child has exited, or
+      // two children would write one transcript.
+      const { deps, unlinked } = linkedDeps();
+      const manager = new LiveSessionManager(deps);
+      let exited!: () => void;
+      mockState.closeGate = new Promise<void>((r) => { exited = r; });
+      mockState.sendImpl = async () => timeout();
+      await expect(manager.runWithRetry({ key: "task:s1", prompt: "run the simulator tests" })).rejects.toThrow("Query timed out");
+
+      mockState.sendImpl = async () => "resumed";
+      const next = manager.runWithRetry({ key: "task:s1", prompt: "continue" });
+      await flushMicrotasks(20);
+      expect(mockState.instances).toHaveLength(1);
+      exited();
+      await expect(next).resolves.toBe("resumed");
+      expect(mockState.resumes).toEqual(["sdk-1", "sdk-1"]);
+      expect(unlinked).toEqual([]);
+    });
+
+    it("timeouts in a row never unlink the conversation (a sub-session's fail streak pauses it instead)", async () => {
+      const { deps, links, unlinked } = linkedDeps();
+      const manager = new LiveSessionManager(deps);
+      mockState.sendImpl = async () => timeout();
+      for (let i = 0; i < 4; i++) await expect(manager.runWithRetry({ key: "task:s1", prompt: "go" })).rejects.toThrow("Query timed out");
+      expect(unlinked).toEqual([]);
+      expect(links.get("task:s1")).toBe("sdk-1");
+      expect(mockState.resumes).toEqual(["sdk-1", "sdk-1", "sdk-1", "sdk-1"]);
+    });
+
+    it("one timeout that rejects the owner AND a steered message closes the session once and unlinks nothing", async () => {
+      const { deps, unlinked } = linkedDeps();
+      const manager = new LiveSessionManager(deps);
+      let fire!: () => void;
+      const gate = new Promise<void>((r) => { fire = r; });
+      mockState.sendImpl = async () => { await gate; timeout(); };
+      const owner = manager.runWithRetry({ key: "task:s1", prompt: "go" });
+      await flushMicrotasks(20);
+      const steer = manager.runWithRetry({ key: "task:s1", prompt: "and this", steer: true });
+      await flushMicrotasks(20);
+      fire();
+      await expect(owner).rejects.toThrow("Query timed out");
+      await expect(steer).rejects.toThrow("Query timed out");
+      expect(mockState.instances).toHaveLength(1);
+      expect(unlinked).toEqual([]);
+    });
+
+    it("a timeout persists the live session's id when the registry has none yet, so the next turn can resume it", async () => {
+      const links = new Map<string, string>();
+      const deps = makeDeps({
+        getSdkSessionId: vi.fn((key: string) => links.get(key)),
+        setSdkSessionId: vi.fn((key: string, id: string) => { links.set(key, id); }),
+      });
+      const manager = new LiveSessionManager(deps);
+      mockState.sendImpl = async () => timeout();
+      await expect(manager.runWithRetry({ key: "task:s1", prompt: "go" })).rejects.toThrow("Query timed out");
+      expect(links.get("task:s1")).toBe("sdk-1");
+      mockState.sendImpl = async () => "ok";
+      await expect(manager.runWithRetry({ key: "task:s1", prompt: "continue" })).resolves.toBe("ok");
+      expect(mockState.resumes).toEqual([undefined, "sdk-1"]);
+    });
+
+    it("a timeout on the recovery retry is closed the same way: the next turn waits for that child", async () => {
+      const { deps, unlinked } = linkedDeps();
+      const manager = new LiveSessionManager(deps);
+      let exited!: () => void;
+      let calls = 0;
+      mockState.sendImpl = async () => {
+        calls += 1;
+        if (calls === 1) throw new Error("Session is closed");
+        // The first child exited at once; this one does not.
+        mockState.closeGate = new Promise<void>((r) => { exited = r; });
+        throw new Error("Query timed out after 10 minutes");
+      };
+      await expect(manager.runWithRetry({ key: "task:s1", prompt: "go" })).rejects.toThrow("Query timed out");
+      expect(mockState.instances).toHaveLength(2);
+      expect(mockState.instances[1].closed).toBe(true);
+
+      mockState.sendImpl = async () => "ok";
+      const next = manager.runWithRetry({ key: "task:s1", prompt: "continue" });
+      await flushMicrotasks(20);
+      expect(mockState.instances).toHaveLength(2);
+      exited();
+      await expect(next).resolves.toBe("ok");
+      expect(unlinked).toEqual([]);
+    });
   });
 
   it("refuses a turn admitted after stop(), instead of building a session and running it", async () => {
@@ -2028,10 +2344,10 @@ describe("LiveSessionManager.runWithRetry", () => {
     const manager = new LiveSessionManager(deps);
     mockState.sendImpl = async (_prompt, session) => {
       session.lastResult = { costUsd: 0.2, inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheCreationTokens: 0, contextUsed: 0, contextMax: 0 };
-      throw new SdkResultError("I ran out of steps trying to complete that. Can you try a simpler request?", "error_max_turns", ["too many turns"]);
+      throw new SdkResultError("Something went wrong while I was working on that and the turn stopped early.", "error_during_execution", ["the CLI died"]);
     };
 
-    await expect(manager.runWithRetry({ key: "telegram:1", prompt: "hi" })).rejects.toMatchObject({ subtype: "error_max_turns" });
+    await expect(manager.runWithRetry({ key: "telegram:1", prompt: "hi" })).rejects.toMatchObject({ subtype: "error_during_execution" });
 
     // Not a session error: no reset, no second attempt.
     expect(mockState.instances).toHaveLength(1);
@@ -2052,26 +2368,16 @@ describe("LiveSessionManager.runWithRetry", () => {
       if (attempt === 1) throw new Error("Session is closed");
       session.sessionId = "sdk-retry";
       session.lastResult = { costUsd: 0.3, inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheCreationTokens: 0, contextUsed: 0, contextMax: 0 };
-      throw new SdkResultError("I ran out of steps trying to complete that. Can you try a simpler request?", "error_max_turns");
+      throw new SdkResultError("Something went wrong while I was working on that and the turn stopped early.", "error_during_execution");
     };
 
-    await expect(manager.runWithRetry({ key: "telegram:1", prompt: "hi" })).rejects.toMatchObject({ subtype: "error_max_turns" });
+    await expect(manager.runWithRetry({ key: "telegram:1", prompt: "hi" })).rejects.toMatchObject({ subtype: "error_during_execution" });
 
     // One reset-and-retry, then the typed error propagates — and the retry's
     // NEW session id and stats are kept, exactly as on the first attempt.
     expect(mockState.instances).toHaveLength(2);
     expect(deps.setSdkSessionId).toHaveBeenCalledWith("telegram:1", "sdk-retry");
     expect(deps.updateStats).toHaveBeenCalledWith("telegram:1", expect.objectContaining({ costUsd: 0.3 }));
-  });
-
-  it("returns the max-turns fallback message without retrying", async () => {
-    const manager = new LiveSessionManager(makeDeps());
-    mockState.sendImpl = async () => { throw new Error("Reached maximum number of turns"); };
-
-    const response = await manager.runWithRetry({ key: "telegram:1", prompt: "hi" });
-
-    expect(response).toContain("I ran out of steps");
-    expect(mockState.instances).toHaveLength(1);
   });
 
   it("defers the post-compact reload past a busy (steered) turn", async () => {

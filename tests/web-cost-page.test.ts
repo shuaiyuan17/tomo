@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createElement } from "react";
-import type { WebCostDay, WebCostTurn } from "../src/web/protocol.js";
+import type { WebCostDay, WebCostSplit, WebCostTurn } from "../src/web/protocol.js";
 import { addDays, bin, busiestHour, calendarStart, calendarWeeks, costDayHash, dayEyebrow, duration, pickDay, quotaWindows, resetsIn, turnMeta, turnTitle, usd,
   versusTypical, weekday } from "../web/src/cost.js";
 import { Columns, Heatmap, Ranked } from "../web/src/cost-charts.js";
+import { CloudCard } from "../web/src/cost-page.js";
 import { focusFromHash, STUDY_PAGES, viewFromHash } from "../web/src/study-data.js";
 
-const split = { you: 0, background: 0, scheduled: 0 };
+const split = { you: 0, background: 0, scheduled: 0, tasks: 0 } satisfies WebCostSplit;
 const dayOf = (date: string, costUsd: number, extra: Partial<WebCostDay> = {}): WebCostDay =>
   ({ date, costUsd, turns: costUsd ? 3 : 0, byCategory: { ...split, you: costUsd }, recorded: true, overcounted: false, backfilled: false, ...extra });
 const turn = (extra: Partial<WebCostTurn> = {}): WebCostTurn => ({ ts: 0, date: "2026-11-15", session: { label: "Shuai (DM)", kind: "dm" }, category: "you", source: "owner", costUsd: 1, ...extra });
@@ -94,10 +95,25 @@ describe("Cost charts", () => {
     expect(html.match(/class="bar /g)).toHaveLength(2);
   });
 
+  it("sits the lowest positive segment flush on the axis even when series 0 is zero", () => {
+    const html = renderToStaticMarkup(createElement(Columns, { columns: [{ key: "9", label: "9", title: "9:00–10:00", parts: [0, 5, 2] }],
+      colors: ["red", "green", "blue"], names: ["You", "Background", "Scheduled"] }));
+    const bars = [...html.matchAll(/<span class="bar [^"]*" style="([^"]*)"/g)].map(([, s]) => s);
+    expect(bars).toHaveLength(2);
+    expect(bars[0]).toContain("margin-bottom:0");
+    expect(bars[1]).toContain("margin-bottom:2px");
+  });
+
   it("ranks rows against the largest", () => {
     const html = renderToStaticMarkup(createElement(Ranked, { rows: [{ name: "Morning brief", value: 40, note: "30 runs" }, { name: "Water", value: 10 }] }));
     expect(html).toMatch(/Morning brief<span[^>]*>30 runs<\/span>/);
     expect(html).toContain("width:100%");
     expect(html).toContain("width:25%");
   });
+});
+
+it("the cloud tasks card says the money is billed, not estimated", () => {
+  const html = renderToStaticMarkup(createElement(CloudCard, { range: "7", cloud: { costUsd: 12.4, list: [{ id: "s2", label: "s2 · Fix the docs", costUsd: 12.4 }] } }));
+  expect(html).toContain("$12.40 billed to your API key");
+  expect(html).toContain("s2 · Fix the docs");
 });

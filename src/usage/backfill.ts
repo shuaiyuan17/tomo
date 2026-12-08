@@ -2,6 +2,7 @@ import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, rea
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { isGroupSessionKey } from "../sessions/keys.js";
+import { isPidAlive } from "../file-lock.js";
 import { isEnoent, writeFileAtomicSync } from "../fs-utils.js";
 import { BACKFILL_FILE, LEDGER_DIR_MODE, LEDGER_FILE_MODE, readLedgerStarted, triggerSnippet, USAGE_LEDGER_VERSION, type UsageLedgerRow, type UsageSource } from "./ledger.js";
 import { localParts } from "./local-time.js";
@@ -229,11 +230,6 @@ export function backfillRowId(sessionKey: string, ts: number): string {
   return createHash("sha256").update(`${sessionKey}\u0000${ts}`).digest("hex").slice(0, 24);
 }
 
-function alive(pid: number): boolean {
-  try { process.kill(pid, 0); return true; }
-  catch (err) { return (err as NodeJS.ErrnoException).code === "EPERM"; }
-}
-
 /**
  * Take the backfill lock: `backfill.lock` created with O_EXCL, holding our
  * pid. A lock whose pid is not running (a run that crashed) is stale: it is
@@ -254,7 +250,7 @@ export function acquireBackfillLock(usageDir: string): () => void {
     let holder: number | undefined;
     try { holder = Number.parseInt(readFileSync(path, "utf8").trim(), 10); } catch { /* removed meanwhile: retry */ }
     // An unreadable or empty lock is treated as held: its writer may be mid-write.
-    if (holder !== undefined && Number.isInteger(holder) && holder > 0 && !alive(holder) && attempt === 0) {
+    if (holder !== undefined && Number.isInteger(holder) && holder > 0 && !isPidAlive(holder) && attempt === 0) {
       rmSync(path, { force: true });
       continue;
     }

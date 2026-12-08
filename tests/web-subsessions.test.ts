@@ -9,7 +9,8 @@ import { SubsessionStore } from "../src/agent/subsessions/store.js";
 import { TRANSITION_LOG_KEEP, UPDATES_KEEP, type SubsessionRecord } from "../src/agent/subsessions/types.js";
 import type { OwnerConfig } from "../src/owner.js";
 import { rpcSchema, type WebEvent, type WebSubsession } from "../src/web/protocol.js";
-import { BRIEF_LIMIT, EARLIER_REPORTS_LIMIT, ENTRY_LIMIT, MAX_RAIL_SUBSESSIONS, SUBSESSION_ENDED_VISIBLE_MS, UPDATES_LIMIT, subsessionDetail, subsessionUpdates, subsessionList, subsessionView } from "../src/web/subsessions-view.js";
+import { clipSearchQuery, SEARCH_QUERY_MAX } from "../src/web/protocol.js";
+import { BRIEF_LIMIT, EARLIER_REPORTS_LIMIT, ENTRY_LIMIT, MAX_RAIL_SUBSESSIONS, MAX_SEARCH_SUBSESSIONS, SEARCH_ANSWER_MAX_CHARS, SUBSESSION_ENDED_VISIBLE_MS, UPDATES_LIMIT, subsessionDetail, subsessionUpdates, subsessionList, subsessionSearch, subsessionView } from "../src/web/subsessions-view.js";
 
 const NOW = 1_800_000_000_000;
 const H = 3_600_000;
@@ -30,6 +31,44 @@ describe("the rail's view of sub-sessions", () => {
     expect(subsessionView(tasks[1], "dm:owner", NOW, false)).toBeUndefined();
     expect(subsessionDetail(tasks[1], "dm:owner", NOW, false)).toBeUndefined();
     expect(subsessionDetail(tasks[2], "dm:owner", NOW, false)).toBeUndefined();
+  });
+
+  it("searches every task the owner may see, however old, by id, title, status, brief, step and ask", () => {
+    const old = NOW - SUBSESSION_ENDED_VISIBLE_MS - 30 * 24 * H;
+    const tasks = [
+      record("s104", { title: "Fix the flaky signals test", brief: "The retry loop in ci.yml", status: "active", lastActivityAt: NOW - H }),
+      record("s98", { title: "整理会议纪要", status: "finished", endedAt: old, lastActivityAt: old, ownerAction: "Merge PR #755", reportSeq: 2 }),
+      record("s7", { title: "Flaky upload", status: "failed", endedAt: old - H, lastActivityAt: old - H }),
+      record("s8", { title: "Flaky, another scope", parentKey: "telegram:-100" }),
+      record("s9", { title: "Flaky, archived", status: "archived", endedAt: old }),
+    ];
+    const ids = (query: string) => subsessionSearch(tasks, "dm:owner", NOW, query, () => false).map((t) => t.id);
+    // Old ended tasks the rail no longer lists are found; another scope's and archived ones never.
+    expect(subsessionList(tasks, "dm:owner", NOW, () => false).map((t) => t.id)).toEqual(["s104", "s98"]);
+    expect(ids("flaky")).toEqual(["s104", "s7"]);
+    expect(ids("FLAKY signals")).toEqual(["s104"]);
+    expect(ids("flaky 会议")).toEqual([]);
+    expect(ids("104")).toEqual(["s104"]);
+    expect(ids("s98")).toEqual(["s98"]);
+    expect(ids("failed")).toEqual(["s7"]);
+    expect(ids("ci.yml")).toEqual(["s104"]);
+    expect(ids("#755")).toEqual(["s98"]);
+    expect(ids("   ")).toEqual([]);
+    const many = Array.from({ length: MAX_SEARCH_SUBSESSIONS + 9 }, (_, i) => record(`s${i + 200}`, { title: "bulk", status: "finished", endedAt: old - i, lastActivityAt: old - i }));
+    const found = subsessionSearch(many, "dm:owner", NOW, "bulk", () => false);
+    expect(found).toHaveLength(MAX_SEARCH_SUBSESSIONS);
+    expect(found[0].id).toBe("s200");
+    // The answer stays inside its share of the IPC budget whatever the rows carry (a model name is not clipped).
+    const heavy = subsessionSearch(many, "dm:owner", NOW, "bulk", () => false, () => ({ model: "m".repeat(42_000) }));
+    expect(heavy.length).toBeGreaterThan(0);
+    expect(heavy.length).toBeLessThan(MAX_SEARCH_SUBSESSIONS);
+    expect(JSON.stringify(heavy).length).toBeLessThanOrEqual(SEARCH_ANSWER_MAX_CHARS + heavy.length + 1);
+    // Any case: a Greek title's final sigma is found by a plain one.
+    expect(subsessionSearch([record("s1", { title: "ΟΔΟΣ" })], "dm:owner", NOW, "οδοσ", () => false)).toHaveLength(1);
+    // A long query is cut at a whole character: half an emoji would match other emoji.
+    const long = `${"a".repeat(SEARCH_QUERY_MAX - 1)}😀`;
+    expect(clipSearchQuery(long)).toBe("a".repeat(SEARCH_QUERY_MAX - 1));
+    expect(clipSearchQuery("flaky 😀")).toBe("flaky 😀");
   });
 
   it("keeps a finished task that needs the owner with the open ones, however long ago it finished", () => {
@@ -188,6 +227,14 @@ describe("a sub-session's plan, done steps and updates", () => {
     const plan = [{ text: "Write tests", status: "in_progress" as const }, { text: "Open the PR", status: "pending" as const }];
     expect(subsessionView(record("s1", { plan }), "dm:owner", NOW, false)?.step).toBe("Write tests");
     expect(subsessionView(record("s1", { plan: [{ text: "Later", status: "pending" }] }), "dm:owner", NOW, false)).not.toHaveProperty("step");
+    // Progress: steps done since it was last reopened, of those and the ones ahead; none without a plan or once ended.
+    const doneSteps = [{ at: NOW - 90, text: "Old" }, { at: NOW - 20, text: "New" }];
+    const steps = [{ text: "Now", status: "in_progress" as const }, { text: "Later", status: "pending" as const }];
+    const progress = (over: Parameters<typeof record>[1]) => subsessionView(record("s1", over), "dm:owner", NOW, false)?.progress;
+    expect(progress({ plan: steps, doneSteps })).toEqual({ done: 2, total: 4 });
+    expect(progress({ plan: steps, doneSteps, stepsDone: 1 })).toEqual({ done: 1, total: 3 });
+    expect(progress({ doneSteps })).toBeUndefined();
+    expect(progress({ plan: steps, doneSteps, status: "finished" })).toBeUndefined();
     expect(subsessionView(record("s1", { plan, status: "finished", endedAt: NOW }), "dm:owner", NOW, false)).not.toHaveProperty("step");
   });
 
@@ -262,7 +309,7 @@ describe("WebChannel: the owner's sub-sessions", () => {
   });
 
   it("names each refusal, and refuses with no owner or with sub-sessions off", () => {
-    const codes: Array<[string, number, string]> = [["unknown", 404, "subsession_not_found"], ["ended", 409, "subsession_ended"], ["full", 429, "subsession_inbox_full"], ["unreadable", 503, "subsessions_unavailable"]];
+    const codes: Array<[string, number, string]> = [["unknown", 404, "subsession_not_found"], ["ended", 409, "subsession_ended"], ["full", 429, "subsession_inbox_full"], ["unreadable", 503, "subsessions_unavailable"], ["secret", 422, "subsession_secret"], ["unchecked", 503, "subsessions_unavailable"]];
     for (const [reason, status, code] of codes) {
       const { channel } = setup({ message: () => ({ ok: false, reason: reason as "unknown" }) });
       expect(() => channel.messageSubsession("s1", { requestId: randomUUID(), text: "x" })).toThrow(expect.objectContaining({ status, code }));

@@ -17,6 +17,7 @@ import { errorDetail } from "../i18n/error-detail.js";
 import { formatDateTime, formatLocale, formatNumber, joinText, ownerT, raw, type OwnerT, type OwnerText } from "../i18n/index.js";
 import { switchSessionModel, type ModelSwitchRefusal } from "./model-switch.js";
 import { buildSessionCostReport } from "../costs.js";
+import { usageDataDir } from "../usage/dir.js";
 import {
   CHATGPT_SUBSCRIPTION_DEFAULT_MODEL,
   liteLlmModeLabel,
@@ -60,7 +61,9 @@ export interface ChatCommandDeps {
   pauses: PauseStore;
   /** Shared with the Agent — per-session model overrides read at session create time. */
   modelOverrides: Map<string, string>;
-  closeLiveSession(key: string): void;
+  closeForNewSession(key: string): void;
+  /** Close a session whose conversation goes on in the next one (LiveSessionManager.closeToResume). */
+  closeToResume(key: string): void;
   isSessionLive(key: string): boolean;
   /** Resolves to the number of human messages actually rewound, the earliest
    *  one's opening words, and whether a running turn had to be stopped first. */
@@ -75,6 +78,8 @@ export interface ChatCommandDeps {
   /** One session's tasks from the web Tasks panel's board (`TaskBoard.listFor`);
    *  undefined when there is no board (web UI off). */
   listTasks(sessionKey: string, since: number): SessionTaskList | undefined;
+  /** The session's sub-sessions that are working or wait on the owner, a line each (openTaskLines). */
+  openSubsessions(sessionKey: string): OwnerText[];
   /** Send plain text to the owner's private DM (its reply target); false when there is none. */
   sendToOwnerDm(owner: OwnerConfig, text: OwnerText): Promise<boolean>;
   /** The todo store `/todo` reads and writes (tests); defaults to `<tomoHome>/data/todos`. */
@@ -188,7 +193,7 @@ export class ChatCommandHandler {
     }
 
     if (command === "new") {
-      this.deps.closeLiveSession(key);
+      this.deps.closeForNewSession(key);
       this.deps.sessions.clearSdkSessionId(key);
       log.info({ channel: channel.name, chatId, sender: senderName }, "New session started via /new");
       await this.reply(channel, chatId, t("newSession"));
@@ -218,7 +223,7 @@ export class ChatCommandHandler {
 
       // No turn-in-flight check here: /model has always switched at once.
       const outcome = switchSessionModel({ modelOverrides: this.deps.modelOverrides,
-        closeLiveSession: (sessionKey) => this.deps.closeLiveSession(sessionKey) }, key, arg);
+        closeToResume: (sessionKey) => this.deps.closeToResume(sessionKey) }, key, arg);
       if (!outcome.ok) {
         await this.reply(channel, chatId, modelRefusalText(t, outcome.reason, arg, outcome.model ?? arg));
         return;
@@ -272,8 +277,10 @@ export class ChatCommandHandler {
     }
 
     if (command === "cost") {
-      const logPath = join(config.logsDir, "tomo.log");
-      await this.reply(channel, chatId, buildSessionCostReport(key, { logPath }));
+      await this.reply(channel, chatId, buildSessionCostReport(key, {
+        usageDir: usageDataDir(config.tomoHome),
+        cloud: !isGroupSessionKey(`${channel.name}:${chatId}`) && !!this.ownerFor(channel, senderId),
+      }));
       return;
     }
 
@@ -364,7 +371,8 @@ export class ChatCommandHandler {
    * the sender is the owner: the summoned turns run there, so the owner gets
    * the owner's list (summoning is the owner's statement of trust), sent
    * to the owner's private DM — the group only sees "Sent to your DM.".
-   * `/tasks all` lists every task that ended today instead of the last few.
+   * The owner's list starts with the sub-sessions that are working or wait on
+   * them. `/tasks all` lists every task that ended today instead of the last few.
    */
   private async handleTasksCommand(channel: Channel, chatId: string, resolvedKey: string, args: string | undefined, senderId?: string): Promise<void> {
     const t = ownerT("commands");
@@ -389,11 +397,17 @@ export class ChatCommandHandler {
     }
     const now = Date.now();
     const list = this.deps.listTasks(key, startOfLocalDay(now));
-    if (!list) {
+    // The owner's sub-sessions, only where the reply goes to their private chat.
+    const open = key === this.deps.router.ownerSessionKey() ? this.deps.openSubsessions(key) : [];
+    if (!list && open.length === 0) {
       await this.reply(channel, chatId, t("tasks.unavailable"));
       return;
     }
-    const text = formatTaskList(list, { now, all: arg === "all", locale: formatLocale() });
+    const parts = [joinText(open)];
+    if (!list) parts.push(t("tasks.unavailable"));
+    else if (open.length === 0 || list.running.length > 0 || list.ended.length > 0) parts.push(formatTaskList(list, { now, all: arg === "all", locale: formatLocale() }));
+    if (open.length > 0) parts.push(t("tasks.subsessionHint"));
+    const text = joinText(parts.filter(Boolean), "\n\n");
     if (ownerDm) {
       let sent = false;
       try { sent = await this.deps.sendToOwnerDm(ownerDm, text); } catch (err) {

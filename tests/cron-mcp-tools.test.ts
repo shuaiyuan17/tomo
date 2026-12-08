@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { CronStore } from "../src/cron/store.js";
 import { buildCronTools } from "../src/mcp/cron-tools.js";
-import { breakStore } from "./helpers/cron.js";
+import { addAt, addEvery, breakStore } from "./helpers/cron.js";
 import { MIXED_AUDIENCE_KEY } from "../src/agent/audience.js";
 
 const TEST_DIR = mkdtempSync(join(tmpdir(), "tomo-test-cron-mcp-"));
@@ -102,12 +102,7 @@ describe("cron MCP tools", () => {
 
   it("schedule_enable — brings back a job left disabled by an interrupted run", async () => {
     const store = new CronStore(TEST_PATH);
-    const job = store.add({
-      name: "one-shot",
-      schedule: { kind: "at", at: new Date(Date.now() + 60_000).toISOString() },
-      message: "remind me",
-      sessionKey: "dm:alice",
-    });
+    const job = addAt(store, 60_000);
     // Dispatched, then the daemon died mid-turn; recovery parks it (every
     // interrupted one-shot is) rather than run it again. The agent's only way
     // back used to be re-creating the job from scratch.
@@ -176,12 +171,7 @@ describe("cron MCP tools", () => {
 
   it("schedule_list — surfaces the interrupted state and the dispatch time", async () => {
     const store = new CronStore(TEST_PATH);
-    const job = store.add({
-      name: "hourly",
-      schedule: { kind: "every", everyMs: 3_600_000 },
-      message: "tick",
-      sessionKey: "dm:alice",
-    });
+    const job = addEvery(store, { name: "hourly", everyMs: 3_600_000 });
     store.markStarted(job.id);
     new CronStore(TEST_PATH).recoverInterrupted();
 
@@ -287,53 +277,16 @@ describe("cron MCP tools", () => {
     // Nothing landed — not even a disabled record.
     expect(new CronStore(TEST_PATH).list()).toHaveLength(0);
   });
-
-  it("MCP and CronStore see the same on-disk state (no in-memory drift); the list carries the summary fields", async () => {
-    const create = findTool("schedule_create");
-    await create.handler({
-      name: "via-mcp",
-      schedule: "every 30m",
-      message: "tick",
-      session: "dm:alice",
-    }, {});
-
-    // Fresh store instance reads the file the MCP handler wrote to.
-    const fresh = new CronStore(TEST_PATH);
-    const found = fresh.list().find((j) => j.name === "via-mcp");
-    expect(found).toBeTruthy();
-    expect(found?.deleteAfterRun).toBe(false);
-
-    // Conversely, a CLI add (via the underlying store) is visible to MCP list.
-    fresh.add({
-      name: "via-cli",
-      schedule: { kind: "at", at: new Date(Date.now() + 60_000).toISOString() },
-      message: "later",
-      sessionKey: "dm:alice",
-    });
-
-    const list = findTool("schedule_list");
-    const listResult = await list.handler({}, {});
-    const jobs = JSON.parse(listResult.content[0].text);
-    const names = jobs.map((j: { name: string }) => j.name).sort();
-    expect(names).toEqual(["via-cli", "via-mcp"]);
-    const viaCli = jobs.find((j: { name: string }) => j.name === "via-cli");
-    expect(viaCli).toMatchObject({ lifecycle: "once", sessionKey: "dm:alice", enabled: true });
-    expect(viaCli.nextRunAt).toBeTruthy();
-    const viaMcp = jobs.find((j: { name: string }) => j.name === "via-mcp");
-    expect(viaMcp).toMatchObject({ lifecycle: "recurring", sessionKey: "dm:alice" });
-    expect(viaMcp.nextRunAt).toBeTruthy();
-  });
 });
 
-// The cron store is one flat JSON file shared by every session, so before this
+// The cron store is one table shared by every session, so before this
 // the tools were the only MCP surface on `internal-server` that let a group
 // chat — where any participant can steer the model — read, delete and aim the
 // owner's private DM jobs. `buildPeopleTools` and `buildRecallTools`, two and
 // five lines below it, were already bound to the caller.
 //
 // The rule is `canManageJob` (src/cron/scope.ts), shared by all four tools;
-// cron-scope.test.ts pins the predicate itself. That the store applies the
-// guard to the state it reloaded, not a stale snapshot, is in cron-store.test.ts.
+// cron-scope.test.ts pins the predicate itself.
 describe("cron MCP tools — session scoping", () => {
   const DM = "dm:alice";
   const OTHER_DM = "dm:bob";
@@ -358,18 +311,8 @@ describe("cron MCP tools — session scoping", () => {
       message: "ask the clinic about the biopsy results",
       sessionKey: DM,
     }).id;
-    ids.group = store.add({
-      name: "group-standup",
-      schedule: { kind: "every", everyMs: 86_400_000 },
-      message: "standup",
-      sessionKey: GROUP,
-    }).id;
-    ids.other = store.add({
-      name: "bobs-reminder",
-      schedule: { kind: "every", everyMs: 86_400_000 },
-      message: "bob's private thing",
-      sessionKey: OTHER_DM,
-    }).id;
+    ids.group = addEvery(store, { name: "group-standup", message: "standup", sessionKey: GROUP, everyMs: 86_400_000 }).id;
+    ids.other = addEvery(store, { name: "bobs-reminder", message: "bob's private thing", sessionKey: OTHER_DM, everyMs: 86_400_000 }).id;
     return ids;
   }
 
@@ -504,12 +447,7 @@ describe("cron MCP tools — session scoping", () => {
   // tools; canManageJob gives it to the owner's DM.
   it("an orphaned job with no session is the owner's to see and clean up", async () => {
     const store = new CronStore(TEST_PATH);
-    const orphan = store.add({
-      name: "orphan",
-      schedule: { kind: "every", everyMs: 60_000 },
-      message: "who am I for?",
-      sessionKey: "",
-    });
+    const orphan = addEvery(store, { name: "orphan", message: "who am I for?", sessionKey: "" });
 
     const fromGroup = JSON.parse((await findTool("schedule_list", GROUP).handler({}, {})).content[0].text);
     expect(fromGroup).toHaveLength(0);

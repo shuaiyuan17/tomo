@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
-import { ApiError, decidePermission, mutate, sendMessage, stream, submitCredential } from "../web/src/api.js";
+import { ApiError, decidePermission, mutate, requestCompact, sendMessage, stream, submitCredential } from "../web/src/api.js";
 import type { WebBootstrap } from "../src/web/protocol.js";
 
 /**
@@ -35,6 +35,20 @@ describe("sendMessage", () => {
     expect(fetch).toHaveBeenCalledTimes(code === "invalid_csrf" ? 2 : 1);
     expect(refresh).toHaveBeenCalledTimes(code === "invalid_csrf" ? 1 : 0);
   });
+  it("resends the same request once, with the renewed CSRF token, after an invalid_csrf", async () => {
+    const accepted = { requestId: input.requestId, state: "queued" };
+    const fetch = stubFetch({ status: 403, body: { error: "invalid_csrf" } }, { status: 202, body: accepted });
+    const refresh = vi.fn(async () => ({ ...bootstrap, csrfToken: "new" }));
+    await expect(sendMessage(input, bootstrap, refresh)).resolves.toEqual(accepted);
+    expect(fetch).toHaveBeenCalledTimes(2); expect(refresh).toHaveBeenCalledOnce();
+    const [first, second] = [sent(fetch, 0), sent(fetch, 1)];
+    // One request, sent twice: the same body (same requestId), so the daemon can never take it as two sends.
+    expect(second.body).toBe(first.body);
+    expect(JSON.parse(String(second.body))).toEqual(input);
+    expect([first.url, second.url]).toEqual(["/api/v1/messages", "/api/v1/messages"]);
+    expect([first.headers["x-tomo-csrf"], second.headers["x-tomo-csrf"]]).toEqual(["old", "new"]);
+    expect(second.headers["x-tomo-epoch"]).toBe(bootstrap.epoch);
+  });
   it("does not retry a network failure or silently switch daemon epochs", async () => {
     const fetch = stubFetch(new Error("connection lost"), { status: 403, body: { error: "invalid_csrf" } });
     const refresh = vi.fn(async () => ({ ...bootstrap, epoch: "new-epoch" }));
@@ -52,6 +66,23 @@ describe("mutate (the Study's writes)", () => {
     expect([sent(fetch, 0), sent(fetch, 1)].map((call) => [call.method, call.headers["x-tomo-csrf"]])).toEqual([["DELETE", "old"], ["DELETE", "new"]]);
     fetch = stubFetch({ status: 403, body: { error: "invalid_csrf" } }, { status: 200, body: { ok: true } });
     await expect(mutate("/cron/x", "DELETE", {}, bootstrap, async () => ({ ...bootstrap, epoch: "e2", csrfToken: "new" }))).rejects.toEqual(new ApiError(409, "epoch_changed"));
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("requestCompact", () => {
+  it("posts an empty body with CSRF and the epoch, retries once on a stale CSRF, and never across an epoch change", async () => {
+    let fetch = stubFetch({ status: 403, body: { error: "invalid_csrf" } }, { status: 202, body: { status: "queued", requestId: "r1" } });
+    expect(await requestCompact(bootstrap, async () => ({ ...bootstrap, csrfToken: "new" }))).toEqual({ status: "queued", requestId: "r1" });
+    expect([sent(fetch, 0), sent(fetch, 1)]).toMatchObject([
+      { url: "/api/v1/compact-request", method: "POST", body: "{}", headers: { "content-type": "application/json", "x-tomo-csrf": "old", "x-tomo-epoch": bootstrap.epoch } },
+      { url: "/api/v1/compact-request", method: "POST", body: "{}", headers: { "x-tomo-csrf": "new", "x-tomo-epoch": bootstrap.epoch } },
+    ]);
+    fetch = stubFetch({ status: 403, body: { error: "invalid_csrf" } }, { status: 202, body: {} });
+    await expect(requestCompact(bootstrap, async () => ({ ...bootstrap, epoch: "e2", csrfToken: "new" }))).rejects.toEqual(new ApiError(409, "epoch_changed"));
+    expect(fetch).toHaveBeenCalledTimes(1);
+    fetch = stubFetch({ status: 409, body: { error: "tasks_running" } });
+    await expect(requestCompact(bootstrap, async () => bootstrap)).rejects.toEqual(new ApiError(409, "tasks_running"));
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 });

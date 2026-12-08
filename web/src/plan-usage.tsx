@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, RefreshCw } from "lucide-react";
 import type { WebRateLimit, WebUsage } from "../../src/web/protocol.js";
 import { rateLimitNotice } from "./composer-status.js";
@@ -16,7 +16,7 @@ import { isWarn, localizeUsage, planName, nextUsageDelay, RequestGate, resetLabe
  * then again when the server's 30-minute cache expires (plus a few seconds)
  * while the tab is visible, and on demand; the daemon caches and debounces.
  */
-export function PlanUsage({ ready, locked, live }: { ready: boolean;
+export const PlanUsage = memo(function PlanUsage({ ready, locked, live }: { ready: boolean;
   /** The page has no access link yet: nothing will load until it is opened with one. */
   locked?: boolean;
   /** The rate-limit state the SDK last pushed (`rate_limit_event`): shown at once, and the bars are re-read when it changes. */
@@ -45,36 +45,50 @@ export function PlanUsage({ ready, locked, live }: { ready: boolean;
   // One request at a time; each carries a sequence number and a response
   // that is not from the latest request is dropped.
   const gate = useRef(new RequestGate());
+  const mounted = useRef(true);
+  const abort = useRef<AbortController | undefined>(undefined);
   const load = useCallback(async (refresh: boolean): Promise<void> => {
     const mine = gate.current.begin();
     if (mine === null) return;
     clearTimeout(timer.current);
+    abort.current?.abort();
+    const controller = abort.current = new AbortController();
     // Recorded when the request starts, so a slow answer cannot push the next one back.
     latest.current = { ...latest.current, lastAttemptAt: Date.now() };
     setLoading(true);
     try {
-      const raw = await api<WebUsage>(`/usage${refresh ? "?refresh=1" : ""}`);
-      if (!gate.current.current(mine)) return;
+      const raw = await api<WebUsage>(`/usage${refresh ? "?refresh=1" : ""}`, { signal: controller.signal });
+      if (!mounted.current || controller.signal.aborted || !gate.current.current(mine)) return;
       const value = localizeUsage(raw, Date.now());
       latest.current = { ...latest.current, usage: value, failed: false }; setUsage(value); setFailed(false);
     } catch {
-      if (!gate.current.current(mine)) return;
+      if (!mounted.current || controller.signal.aborted || !gate.current.current(mine)) return;
       latest.current = { ...latest.current, failed: true }; setFailed(true);
     } finally {
       gate.current.end();
-      if (gate.current.current(mine)) { setLoading(false); setNow(Date.now()); schedule(load); }
+      if (mounted.current && !controller.signal.aborted && gate.current.current(mine)) { setLoading(false); setNow(Date.now()); schedule(load); }
     }
   }, [schedule]);
   // Only once the page is authenticated (bootstrap sets the cookie). Next
   // reads follow the server's cache expiry; hidden tabs pause, and a tab
   // that comes back past the expiry reads at once (else waits for it).
   useEffect(() => {
-    if (!ready) return;
+    mounted.current = true;
+    if (!ready) return () => { mounted.current = false; abort.current?.abort(); clearTimeout(timer.current); };
     void load(false);
-    const onVisibility = () => { if (document.hidden) clearTimeout(timer.current); else schedule(load); };
+    const onVisibility = () => {
+      if (document.hidden) clearTimeout(timer.current);
+      else { setNow(Date.now()); schedule(load); }
+    };
     document.addEventListener("visibilitychange", onVisibility);
-    const tick = setInterval(() => setNow(Date.now()), 30_000);
-    return () => { clearTimeout(timer.current); clearInterval(tick); document.removeEventListener("visibilitychange", onVisibility); };
+    const tick = setInterval(() => { if (!document.hidden) setNow(Date.now()); }, 30_000);
+    return () => {
+      mounted.current = false;
+      abort.current?.abort();
+      clearTimeout(timer.current);
+      clearInterval(tick);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [load, schedule, ready]);
 
   // A pushed change of state (a warning, a rejection, a reset) is newer than the cached bars.
@@ -86,26 +100,26 @@ export function PlanUsage({ ready, locked, live }: { ready: boolean;
     void load(true);
   }, [liveKey, ready, load]);
   const liveNotice = rateLimitNotice(live, now);
-  const { main, scoped } = splitWindows(usage?.windows ?? []);
+  const { main, scoped } = useMemo(() => splitWindows(usage?.windows ?? []), [usage?.windows]);
   const notice = failed ? t("usage.unreachable") : usage && usageNotice(usage);
   return <section className="mt-7 px-0.5" aria-labelledby="usage-heading">
     <div className="mb-2 flex items-center justify-between gap-2">
       <p className="eyebrow m-0" id="usage-heading">{t("usage.heading")}{usage?.plan ? <span className="normal-case tracking-normal">{t("format.separator")}{planName(usage.plan)}</span> : null}</p>
       <Button variant="ghost" size="icon" aria-label={t("usage.refreshLabel")} title={usage ? t("usage.refreshTitle", { updated: updatedLabel(usage.updatedAt, now) }) : t("usage.refresh")} disabled={loading || !ready} onClick={() => void load(true)}
-        className="-my-1 size-7 rounded-lg text-muted-foreground max-[600px]:-my-2 max-[600px]:size-9 hover:bg-foreground/[0.07] hover:text-foreground [&_svg:not([class*='size-'])]:size-3.5">
+        className="-my-1 size-7 rounded-lg text-muted-foreground max-phone:-my-2 max-phone:size-9 hover:bg-foreground/[0.07] hover:text-foreground [&_svg:not([class*='size-'])]:size-3.5">
         <RefreshCw className={cn(spinning && "animate-spin")} onAnimationIteration={() => { if (!loading) setSpinning(false); }} strokeWidth={1.75} /></Button>
     </div>
     {liveNotice && <p className="m-0 mb-3 text-[12px] leading-relaxed font-medium text-warn" role="status">{liveNotice}</p>}
     {!usage && !failed && <p className="m-0 text-[13px] text-muted-foreground" role="status">{locked ? t("usage.locked") : t("state.loading")}</p>}
     {main.length > 0 && <div className="space-y-3">{main.map((window) => <UsageRow key={window.id} title={windowTitle(window)} window={window} now={now} />)}</div>}
     {scoped.length > 0 && <Collapsible className="group/models mt-3">
-      <CollapsibleTrigger className="flex items-center gap-1 rounded-md px-0.5 py-0.5 text-[12px] max-[600px]:-my-2 max-[600px]:py-2.5 text-muted-foreground transition-colors hover:text-foreground">
+      <CollapsibleTrigger className="flex items-center gap-1 rounded-md px-0.5 py-0.5 text-[12px] max-phone:-my-2 max-phone:py-2.5 text-muted-foreground transition-colors hover:text-foreground">
         <ChevronRight className="size-3.5 transition-transform group-data-[state=open]/models:rotate-90" />{t("usage.byModel", { count: scoped.length })}</CollapsibleTrigger>
-      <CollapsibleContent className="mt-2.5 space-y-3">{scoped.map((window) => <UsageRow key={window.id} title={windowTitle(window)} window={window} now={now} compact />)}</CollapsibleContent>
+      <CollapsibleContent><div className="space-y-3 pt-2.5">{scoped.map((window) => <UsageRow key={window.id} title={windowTitle(window)} window={window} now={now} compact />)}</div></CollapsibleContent>
     </Collapsible>}
     {notice && <p className={cn("m-0 text-[12px] leading-relaxed text-muted-foreground", main.length && "mt-3")} role="status">{usage?.stale ? t("usage.stale", { notice }) : notice}</p>}
   </section>;
-}
+});
 
 function UsageRow({ title, window, now, compact }: { title: string; window: WebUsage["windows"][number]; now: number; compact?: boolean }) {
   const { t } = useTranslation();

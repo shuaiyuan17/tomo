@@ -15,6 +15,7 @@ import {
   type Stats,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { isPidAlive } from "../file-lock.js";
 
 /**
  * Staged, all-or-nothing restore of the directory legs of a backup.
@@ -65,6 +66,8 @@ export interface RestoreLeg {
   src: string;
   /** Live destination path. */
   dest: string;
+  /** Finishes the staged copy once it matches the backup (throws to abort before anything live moves). */
+  prepare?: (staging: string) => void;
   /** Extra check of the staged copy (throws to abort before anything live moves). */
   verify?: (staging: string) => void;
 }
@@ -329,7 +332,8 @@ function defaultVolumeOf(path: string): string | null {
   }
 }
 
-function formatBytes(bytes: number): string {
+/** A byte count for a CLI line: "512 B", "1.5 KB", "3.2 MB", "1.25 GB". */
+export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -410,6 +414,7 @@ export function restoreLegsStaged(legs: RestoreLeg[], io: StagedRestoreIo = {}):
       if (difference !== null) {
         throw new Error(`${leg.label}: staged copy does not match the backup (${difference})`);
       }
+      leg.prepare?.(staging);
       try {
         leg.verify?.(staging);
       } catch (err) {
@@ -731,7 +736,7 @@ export function acquireRestoreLock(
 ): () => void {
   const lockPath = join(dir, "restore.lock");
   const pid = io.pid ?? process.pid;
-  const isAlive = io.isAlive ?? defaultIsAlive;
+  const isAlive = io.isAlive ?? isPidAlive;
   mkdirSync(dir, { recursive: true });
 
   const release = (): void => {
@@ -798,15 +803,5 @@ function readLockPid(lockPath: string): number | null {
     return Number.isInteger(n) && n > 0 ? n : null;
   } catch {
     return null;
-  }
-}
-
-function defaultIsAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    // EPERM: it exists and belongs to someone else. Anything else: gone.
-    return (err as NodeJS.ErrnoException).code === "EPERM";
   }
 }

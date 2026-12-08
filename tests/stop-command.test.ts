@@ -1,10 +1,14 @@
-import { describe, it, expect, vi, afterAll } from "vitest";
-import { spawn, type ChildProcess } from "node:child_process";
+import { describe, it, expect, vi } from "vitest";
 import { performStopWith, type StopDeps } from "../src/cli/daemon.js";
-import { isPidAlive, waitForExit, DAEMON_STOP_TIMEOUT_MS } from "../src/cli/status-info.js";
+import { DAEMON_STOP_TIMEOUT_MS } from "../src/cli/status-info.js";
 import type { PidFileRecord } from "../src/cli/pidfile.js";
 
 const RECORD: PidFileRecord = { pid: 4242, identity: "Sat Aug 30 09:00:00 2026 node tomo" };
+
+// The process semantics (a SIGTERM is asynchronous; a real child that exits
+// slowly is waited for, one that ignores it is reported with a kill -9 hint)
+// run against real children in tests/pidfile.test.ts ("stopRecordedDaemon"),
+// with the same real SIGTERM and waitForExit. Here the decisions around them.
 
 /**
  * A COMPLETE world for performStopWith, describing a plain manual daemon that
@@ -116,62 +120,4 @@ describe("performStop", () => {
     expect(kill).not.toHaveBeenCalled();
     expect(out.code).toBe(0);
   });
-});
-
-/**
- * The interesting half of this fix is process semantics — a signal is
- * asynchronous, and "did it exit?" cannot be mocked into existence. These run
- * against real children with the real `isPidAlive`/`waitForExit`.
- */
-describe("performStop against real child processes", () => {
-  const children: ChildProcess[] = [];
-  const realDeps = (pid: number): StopDeps => ({
-    autostartEnabled: () => false,
-    stopLaunchd: async () => {},
-    runningRecord: () => ({ pid, identity: null }),
-    recordLive: (r) => isPidAlive(r.pid),
-    alive: isPidAlive,
-    kill: (p, s) => { process.kill(p, s); },
-    wait: (p, t) => waitForExit(p, t, 50),
-    // Not DAEMON_STOP_TIMEOUT_MS: the wedged-daemon case would then take 60s.
-    // The budget's VALUE is asserted above; this is about process semantics,
-    // so it only has to sit well above the cooperative child's 200 ms, with
-    // room for a loaded CI host.
-    timeoutMs: 1_500,
-  });
-
-  function child(script: string): Promise<ChildProcess> {
-    const c = spawn(process.execPath, ["-e", script], { stdio: ["ignore", "pipe", "ignore"] });
-    children.push(c);
-    // Wait for "ready" so the SIGTERM handler is installed before we signal.
-    return new Promise((resolve) => c.stdout!.on("data", () => resolve(c)));
-  }
-
-  afterAll(() => {
-    for (const c of children) { try { c.kill("SIGKILL"); } catch { /* gone */ } }
-  });
-
-  it("waits for a slow but cooperative daemon and reports success", async () => {
-    // Exits ~200ms after SIGTERM, like a daemon finishing agent.stop(): slow,
-    // but under the 1.5 s budget.
-    const c = await child(
-      `process.on("SIGTERM", () => setTimeout(() => process.exit(0), 200));`
-      + `setInterval(() => {}, 1000); console.log("ready");`,
-    );
-    const out = await performStopWith(realDeps(c.pid!));
-    expect(out).toEqual({ code: 0, message: `Stopped Tomo (PID ${c.pid}).` });
-    expect(isPidAlive(c.pid!)).toBe(false);
-  }, 20_000);
-
-  it("reports failure for a daemon that ignores SIGTERM", async () => {
-    // main printed "Stopped Tomo (PID n)" here and exited 0 while the daemon
-    // kept running.
-    const c = await child(
-      `process.on("SIGTERM", () => {}); setInterval(() => {}, 1000); console.log("ready");`,
-    );
-    const out = await performStopWith(realDeps(c.pid!));
-    expect(out.code).toBe(1);
-    expect(out.message).toContain(`kill -9 ${c.pid}`);
-    expect(isPidAlive(c.pid!)).toBe(true);
-  }, 20_000);
 });

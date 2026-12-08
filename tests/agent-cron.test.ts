@@ -83,7 +83,7 @@ describe("cron message delivery", () => {
     await seedSession(agent, tg);
 
     mockSdk.responseFn = () => "got as far as this";
-    mockSdk.nextResult = { subtype: "error_max_turns", is_error: true, errors: ["too many turns"] };
+    mockSdk.nextResult = { subtype: "error_during_execution", is_error: true, errors: ["the CLI died"] };
 
     const ok = await agent.handleCronMessage("Big task", "telegram:12345");
 
@@ -92,7 +92,7 @@ describe("cron message delivery", () => {
     expect(ok).toBe(false);
     expect(tg.delivered.map((d) => d.text)).toEqual([
       "got as far as this",
-      "[error] cron failed: I ran out of steps trying to complete that. Can you try a simpler request?",
+      "[error] cron failed: Something went wrong while I was working on that and the turn stopped early.",
     ]);
 
     await agent.stop();
@@ -515,6 +515,28 @@ describe("compact nudges", () => {
     await agent.stop();
   });
 
+  it.each([["compact", "done"], ["prune", "unverified"]])("the owner's compact request, after a turn that ran a %s: %s", async (what, expected) => {
+    resetConfig({ identities: [ownerIdentity("shuai", { telegram: "12345" })] });
+    const agent = new Agent();
+    const tg = new MockChannel("telegram");
+    agent.addChannel(tg);
+    mkdirSync(join(agentEnv.tmpDir, "sdk-sessions"), { recursive: true });
+    // The turn that compacts is still measured on the old context: no drop to see.
+    mockSdk.contextUsage = { totalTokens: 100_000, maxTokens: 200_000 };
+    mockSdk.responseFn = (text) => {
+      if (text.includes("requested a compact")) {
+        writeFileSync(getCompactTriggerPath("mock-sdk-session-123", join(agentEnv.tmpDir, "sdk-sessions")), `${what} ${new Date().toISOString()}\n`);
+      }
+      return "NO_REPLY";
+    };
+    await tg.simulateMessage(makeMsg({ text: "Hi" }));
+    await drainQueue(agent);
+    const settled = vi.fn();
+    expect(agent.requestOwnerCompact("dm:shuai", settled)).toBe("queued");
+    await waitFor(() => expect(settled).toHaveBeenCalledWith(expected));
+    await agent.stop();
+  });
+
   it("re-nudges after a housekeeping turn that never ran, instead of latching on a failure", async () => {
     const agent = new Agent();
     const tg = new MockChannel("telegram");
@@ -729,7 +751,7 @@ describe("compact nudges", () => {
     await drainQueue(agent);
 
     await waitFor(() => expect(nudgePrompts()).toHaveLength(1));
-    expect(nudgePrompts()[0]).toContain("prune-tools");
+    expect(nudgePrompts()[0]).toMatch(/Call the `lcm_prune` tool .*unavailable: `tomo lcm prune-tools/);
     await expectNoChangeFor(() => expect(nudgePrompts()).toHaveLength(1));
 
     // Next turn runs on the reloaded session and gives a FRESH reading. Still
@@ -738,7 +760,7 @@ describe("compact nudges", () => {
     await drainQueue(agent);
 
     await waitFor(() => expect(nudgePrompts()).toHaveLength(2));
-    expect(nudgePrompts()[1]).toContain("tomo lcm daily");
+    expect(nudgePrompts()[1]).toMatch(/call the `lcm_rollup` tool with level "daily".*unavailable: `tomo lcm daily/);
     expect(nudgePrompts()[1]).not.toContain("prune-tools");
 
     await agent.stop();

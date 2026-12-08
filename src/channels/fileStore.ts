@@ -88,6 +88,8 @@ export interface SavedFileNotice {
    * read the fallback as a positive identification.
    */
   mimeUnknown?: boolean;
+  /** The limit a `too-large` attachment is over. Defaults to {@link MAX_FILE_BYTES}. */
+  limitBytes?: number;
   status: FileNoticeStatus;
 }
 
@@ -288,7 +290,7 @@ function describeNotice(notice: SavedFileNotice): string {
     case "saved":
       return `${head} saved to ${notice.savedPath}`;
     case "too-large":
-      return `${head} NOT saved — over the ${formatBytes(MAX_FILE_BYTES)} limit`;
+      return `${head} NOT saved — over the ${formatBytes(notice.limitBytes ?? MAX_FILE_BYTES)} limit`;
     case "storage-disabled":
       return `${head} NOT saved — inbound attachment storage is disabled`;
     case "save-failed":

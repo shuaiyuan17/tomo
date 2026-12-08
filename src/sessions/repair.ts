@@ -87,7 +87,7 @@ export function repairSdkSessionFile(path: string, transcript: SessionMessage[] 
   if (result.changedBlocks === 0) return result;
 
   copyFileSync(path, `${path}.repair.bak`);
-  writeFileAtomicSync(path, out.join("\n") + (trailingNewline ? "\n" : ""));
+  writeFileAtomicSync(path, out.join("\n") + (trailingNewline ? "\n" : ""), { fsync: true });
   result.repaired = true;
   log.warn(
     { path, changedEvents: result.changedEvents, changedBlocks: result.changedBlocks },

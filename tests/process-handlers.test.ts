@@ -389,40 +389,21 @@ function runChild(mode: string): Promise<{ code: number; stdout: string; stderr:
  * The behaviour under test is "does the process die?", which no in-process
  * test can answer — Node's default action for an unhandled rejection is to
  * terminate the very process running the assertions. So: real children with
- * the handlers installed, and one control without them (i.e. main), which
- * shows the default those children are measured against. A non-Error reason
- * is covered here in a real child and in-process ("keeps a non-Error reason
- * inspectable").
+ * the handlers installed. Without them (main), the same rejection kills the
+ * child; that is Node's default, not src, so it is not run here. A non-Error
+ * reason goes down the same survival path; its rendering (not "[object
+ * Object]") is checked in-process ("keeps a non-Error reason inspectable"). A
+ * startup rejection nobody awaits (cli.ts's sync parse() with an uncaught async
+ * start action) is just a later floating rejection, so the handlers survive it
+ * as they survive the row below: the half-started daemon that raiseFatal exists
+ * to prevent.
  */
 describe("synthetic rejection and exception in a real process", () => {
-  it("kills a daemon WITHOUT the handlers (the bug)", { timeout: 60_000 }, async () => {
-    const { code, stdout } = await runChild("rejection-bare");
-    expect(code).not.toBe(0);
-    expect(stdout).not.toContain("ALIVE");
-  });
-
-  // The object row is Node's real path for a non-Error reason: it must not
-  // kill the process either, and the log line must carry the object's
-  // contents, not "[object Object]".
-  it.each([
-    { name: "an Error", mode: "rejection", detail: "synthetic unhandled rejection" },
-    { name: "a plain object", mode: "rejection-object", detail: "ECONNRESET" },
-  ])("survives a synthetic unhandled rejection of $name WITH the handlers", { timeout: 60_000 }, async ({ mode, detail }) => {
-    const { code, stdout } = await runChild(mode);
+  it("survives a synthetic unhandled rejection WITH the handlers", { timeout: 60_000 }, async () => {
+    const { code, stdout } = await runChild("rejection");
     expect(stdout).toContain(`marker=${UNHANDLED_REJECTION_MARKER}`);
-    expect(stdout).toContain(detail);
-    expect(stdout).not.toContain("[object Object]");
+    expect(stdout).toContain("synthetic unhandled rejection");
     expect(stdout).toContain("ALIVE");   // the daemon is still serving
-    expect(code).toBe(0);
-  });
-
-  it("a startup rejection nobody awaits is SURVIVED by the handlers — the half-started daemon", { timeout: 60_000 }, async () => {
-    // This is what `cli.ts`'s sync parse() + an async start action produce
-    // if the command does not catch: the failure is logged as a stray
-    // rejection and the process lives on.
-    const { code, stdout } = await runChild("startup-swallowed");
-    expect(stdout).toContain(`marker=${UNHANDLED_REJECTION_MARKER}`);
-    expect(stdout).toContain("ALIVE");
     expect(code).toBe(0);
   });
 

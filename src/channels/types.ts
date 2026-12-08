@@ -61,6 +61,12 @@ export interface IncomingMessage {
   /** Whether the bot was mentioned or replied to */
   isMentioned?: boolean;
   /**
+   * The web channel's client, when not the browser: `ios` for Tomo for iOS
+   * (its `X-Tomo-Client` header). Only the inbound stamp shows it; the
+   * channel, session and routing stay the web's.
+   */
+  client?: "ios";
+  /**
    * What the sender typed, before the channel prefixed any `[replying to ...]`
    * or attachment markers to `text`. Absent on a tapback, which nobody typed.
    * The credential broker takes a value from here: an owner answering a prompt
@@ -356,7 +362,9 @@ export type AdmissionPredicate = (chatId: string) => boolean;
  */
 export type ChannelFaultNotice =
   /** imsg kept refusing with -32004 and its restarts for the window ran out. */
-  | { kind: "imsgLaneBlocked"; restarts: number; windowMs: number };
+  | { kind: "imsgLaneBlocked"; restarts: number; windowMs: number }
+  /** One iMessage kept failing to be handled and was skipped, so the ones after it get through. */
+  | { kind: "imsgMessageSkipped"; sender: string; at: number };
 
 /** The owner-notice path a channel is handed; resolves false when nothing was delivered. */
 export type OwnerNotify = (notice: ChannelFaultNotice) => Promise<boolean>;

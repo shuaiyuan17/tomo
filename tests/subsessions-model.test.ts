@@ -718,9 +718,12 @@ async function drain(w: World): Promise<void> {
   if (w.inflight.size > 0) w.violate(`drain: ${w.inflight.size} turns still in flight`);
   // What the service keeps in memory about a turn or a retry is gone once nothing runs and nothing is owed.
   const runtime = w.proc.service as unknown as Record<string, { size: number }>;
-  for (const name of ["driving", "inflightThrough", "inflightTurn", "inflightRetry", "notesUsed", "panelRepeatsUsed", "settleTimers", "reportTimers", "registryHeld", "startsOwed"]) {
+  for (const name of ["driving", "inflight", "settleTimers", "registryHeld", "startsOwed"]) {
     if (runtime[name].size > 0) w.violate(`drain: ${runtime[name].size} left in ${name}`);
   }
+  // The report retries live in the service's report delivery (report-delivery.ts).
+  const reportTimers = (w.proc.service as unknown as { reports: { reportTimers: { size: number } } }).reports.reportTimers;
+  if (reportTimers.size > 0) w.violate(`drain: ${reportTimers.size} left in reportTimers`);
   for (const r of w.records()) {
     if (r.status === "active" || r.status === "queued") w.violate(`drain: ${r.id} stuck ${r.status}`);
     if (r.status === "waiting" && r.waitingOn === "external") w.violate(`drain: ${r.id} still waiting on a check-back that is gone`);

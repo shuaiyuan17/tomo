@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { useMediaQuery } from "./layers.js";
 
 export type Theme = "system" | "light" | "dark";
@@ -14,7 +14,7 @@ function storedTheme(): Theme {
 export function useTheme(): [Theme, (theme: Theme) => void] {
   const [theme, setTheme] = useState<Theme>(storedTheme);
   const systemDark = useMediaQuery("(prefers-color-scheme: dark)");
-  useEffect(() => {
+  useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.documentElement.classList.toggle("dark", theme === "dark" || (theme === "system" && systemDark));
     // The browser's own chrome (tab strip, phone status bar) follows the chosen theme, not only the OS one.

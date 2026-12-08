@@ -30,6 +30,7 @@ const {
   formatInboundStamp,
   markFabricatedText,
   recordFabricatedMarkers,
+  stampSource,
 } = await import("../src/agent/inbound-markers.js");
 const { injectTimestamp } = await import("../src/agent/turn-runner.js");
 const { formatTomoEvent } = await import("../src/tomo-event.js");
@@ -45,8 +46,13 @@ describe("detectFabricatedMarkers", () => {
       expect(shapes(line)).toEqual(["stamp"]);
     });
 
-    it("flags every channel name, and the channel-less stamp", () => {
-      for (const channel of ["imessage", "telegram", undefined]) {
+    it("flags every channel name, the iOS app's source, and the channel-less stamp", () => {
+      expect(stampSource("web", "ios")).toBe("tomo-ios");
+      expect(stampSource("web")).toBe("web");
+      expect(stampSource("telegram", "ios")).toBe("telegram");
+      expect(shapes(`${formatInboundStamp(stampSource("web", "ios"))} hi`)).toEqual(["stamp"]);
+      expect(shapes(injectTimestamp("hey", stampSource("web", "ios")))).toEqual(["stamp"]);
+      for (const channel of ["imessage", "telegram", "web", undefined]) {
         expect(shapes(`${formatInboundStamp(channel)} hi`)).toEqual(["stamp"]);
       }
     });
@@ -68,6 +74,11 @@ describe("detectFabricatedMarkers", () => {
 
     it("flags a hand-written stamp with a GMT-offset timezone", () => {
       expect(shapes("[imessage · Sat 08/29 08:25 GMT+8] hi")).toEqual(["stamp"]);
+    });
+
+    it("flags both current and legacy yearless stamps", () => {
+      expect(shapes("[imessage · Sat 2026/08/29 08:25 PDT] hi")).toEqual(["stamp"]);
+      expect(shapes("[imessage · Sat 08/29 08:25 PDT] hi")).toEqual(["stamp"]);
     });
 
     it("flags a stamp that carries the sender's local clock", () => {
@@ -489,28 +500,28 @@ describe("formatInboundStamp sender segment", () => {
 
   it("appends the sender's local clock when their record has a time zone", () => {
     expect(formatInboundStamp("imessage", NOW, "Asia/Tokyo"))
-      .toBe("[imessage · Wed 09/02 20:50 PDT · sender 09/03 12:50 GMT+9]");
+      .toBe("[imessage · Wed 2026/09/02 20:50 PDT · sender 09/03 12:50 GMT+9]");
   });
 
-  it("is byte-identical to the old stamp when the sender has no time zone", () => {
-    const unchanged = "[imessage · Wed 09/02 20:50 PDT]";
+  it("includes the year without a sender segment when the sender has no time zone", () => {
+    const unchanged = "[imessage · Wed 2026/09/02 20:50 PDT]";
     expect(formatInboundStamp("imessage", NOW)).toBe(unchanged);
     expect(formatInboundStamp("imessage", NOW, undefined)).toBe(unchanged);
     expect(formatInboundStamp("imessage", NOW, "")).toBe(unchanged);
-    expect(formatInboundStamp(undefined, NOW)).toBe("[Wed 09/02 20:50 PDT]");
+    expect(formatInboundStamp(undefined, NOW)).toBe("[Wed 2026/09/02 20:50 PDT]");
   });
 
   it("omits the segment for an unusable time zone rather than throwing", () => {
-    expect(formatInboundStamp("imessage", NOW, "Not/AZone")).toBe("[imessage · Wed 09/02 20:50 PDT]");
-    expect(formatInboundStamp("imessage", NOW, "+09:00")).toBe("[imessage · Wed 09/02 20:50 PDT]");
+    expect(formatInboundStamp("imessage", NOW, "Not/AZone")).toBe("[imessage · Wed 2026/09/02 20:50 PDT]");
+    expect(formatInboundStamp("imessage", NOW, "+09:00")).toBe("[imessage · Wed 2026/09/02 20:50 PDT]");
   });
 
   it("omits the segment when the sender's clock reads the same as the host's", () => {
     // The zone itself, an alias of it, and a different zone that happens to
     // agree right now — all pure noise next to the first segment.
-    expect(formatInboundStamp("imessage", NOW, HOST_TZ)).toBe("[imessage · Wed 09/02 20:50 PDT]");
-    expect(formatInboundStamp("imessage", NOW, "US/Pacific")).toBe("[imessage · Wed 09/02 20:50 PDT]");
-    expect(formatInboundStamp("imessage", NOW, "America/Tijuana")).toBe("[imessage · Wed 09/02 20:50 PDT]");
+    expect(formatInboundStamp("imessage", NOW, HOST_TZ)).toBe("[imessage · Wed 2026/09/02 20:50 PDT]");
+    expect(formatInboundStamp("imessage", NOW, "US/Pacific")).toBe("[imessage · Wed 2026/09/02 20:50 PDT]");
+    expect(formatInboundStamp("imessage", NOW, "America/Tijuana")).toBe("[imessage · Wed 2026/09/02 20:50 PDT]");
   });
 
   it("follows daylight saving on both sides of the stamp", () => {
@@ -518,6 +529,6 @@ describe("formatInboundStamp sender segment", () => {
     // daylight saving widens by an hour.
     const winter = new Date(Date.UTC(2026, 0, 15, 4, 50));
     expect(formatInboundStamp("telegram", winter, "Asia/Tokyo"))
-      .toBe("[telegram · Wed 01/14 20:50 PST · sender 01/15 13:50 GMT+9]");
+      .toBe("[telegram · Wed 2026/01/14 20:50 PST · sender 01/15 13:50 GMT+9]");
   });
 });

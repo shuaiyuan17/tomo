@@ -36,13 +36,32 @@ export function writeFileAtomicSync(path: string, content: string, opts?: Atomic
     renameSync(tmp, path);
     if (mode !== undefined) chmodSync(path, mode);
     if (opts?.fsync) {
-      // Advisory on filesystems that refuse a directory fsync.
-      try { const dir = openSync(dirname(path), "r"); try { fsyncSync(dir); } finally { closeSync(dir); } } catch { /* see above */ }
+      fsyncDirQuietly(dirname(path));
     }
   } catch (err) {
     try { unlinkSync(tmp); } catch { /* best-effort cleanup */ }
     throw err;
   }
+}
+
+/**
+ * fsync a directory so a rename or unlink in it survives a power loss.
+ * Advisory: some filesystems refuse a directory fsync, and the entry is
+ * there either way, so any error is swallowed.
+ */
+export function fsyncDirQuietly(dir: string): void {
+  try {
+    const fd = openSync(dir, "r");
+    try { fsyncSync(fd); } finally { closeSync(fd); }
+  } catch { /* advisory */ }
+}
+
+/** Append `content` and fsync it, so it is on disk before whatever the caller does next. */
+export function appendFileDurableSync(path: string, content: string): void {
+  const fd = openSync(path, "a");
+  try { writeAllSync(fd, Buffer.from(content, "utf8")); fsyncSync(fd); } finally { closeSync(fd); }
+  // Always: an earlier call may have created the file and failed before this.
+  fsyncDirQuietly(dirname(path));
 }
 
 /** `writeSync` may write fewer bytes than asked (a full disk, a signal);

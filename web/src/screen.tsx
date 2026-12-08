@@ -7,7 +7,9 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { clampGeometry, keptAboveKeyboard, pictureAge, readGeometry, readScreen, SCREEN_RATES, streamWanted, TITLE_BAR, updatedAgo, windowHeight, writeGeometry,
   type ScreenGeometry, type ScreenRate } from "./screen-stream.js";
-import { i18n } from "./i18n/index.js";
+import { i18n, useTranslation } from "./i18n/index.js";
+import "./i18n/ns-cron.js";
+import { useNow } from "./use-now.js";
 
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: screen:notice.*
@@ -42,24 +44,24 @@ const NOTICE = {
  * visible and it is not paused; closing the window (unmounting) closes the
  * stream, and with no viewer left the daemon side stops capturing.
  */
-export function ScreenWindow({ bootstrap, refresh, live, compact, onClose }: {
-  bootstrap?: WebBootstrap; refresh: () => Promise<WebBootstrap>; live: boolean; compact: boolean; onClose: () => void;
+export function ScreenWindow({ bootstrap, refresh, live, compact, shown = true, onClose }: {
+  bootstrap?: WebBootstrap; refresh: () => Promise<WebBootstrap>; live: boolean; compact: boolean; shown?: boolean; onClose: () => void;
 }) {
+  useTranslation(["screen", "cron"]);
   const [rate, setRate] = useState<ScreenRate>(storedRate);
   const [paused, setPaused] = useState(false);
   const [frame, setFrame] = useState<WebScreenFrame>();
   const [image, setImage] = useState<{ src: string; capturedAt: number }>();
   const [error, setError] = useState<StreamError>("");
-  const [now, setNow] = useState(() => Date.now());
   const [geometry, setGeometry] = useState<ScreenGeometry>(() => readGeometry(safeStorage(), viewport()));
   const visible = usePageVisible();
+  const now = useNow(visible);
   const root = useRef<HTMLDivElement>(null);
   const picture = useRef<HTMLDivElement>(null);
   const epoch = bootstrap?.epoch;
   const streaming = streamWanted({ open: true, live, visible, paused, epoch });
 
   useEffect(() => { try { localStorage.setItem("tomo-screen-fps", String(rate)); } catch { /* Optional. */ } }, [rate]);
-  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, []);
   useEffect(() => { root.current?.focus(); }, []);
   // Keep the window inside the viewport when the browser window shrinks.
   useEffect(() => {
@@ -100,10 +102,19 @@ export function ScreenWindow({ bootstrap, refresh, live, compact, onClose }: {
       latest = clampGeometry(mode === "move"
         ? { ...start, x: start.x + e.clientX - start.px, y: start.y + e.clientY - start.py }
         : { ...start, width: start.width + e.clientX - start.px }, viewport());
-      setGeometry(latest);
+      // Move with a GPU transform during drag (no React re-render or layout every pixel); commit on release.
+      if (mode === "move" && root.current) {
+        root.current.style.transform = `translate3d(${latest.x - start.x}px, ${latest.y - start.y}px, 0)`;
+      } else {
+        setGeometry(latest);
+      }
     };
     const up = () => {
       target.removeEventListener("pointermove", move); target.removeEventListener("pointerup", up); target.removeEventListener("pointercancel", up);
+      if (mode === "move" && root.current) {
+        root.current.style.transform = "";
+        setGeometry(latest);
+      }
       writeGeometry(safeStorage(), latest);
     };
     target.addEventListener("pointermove", move); target.addEventListener("pointerup", up); target.addEventListener("pointercancel", up);
@@ -116,10 +127,13 @@ export function ScreenWindow({ bootstrap, refresh, live, compact, onClose }: {
     : error === "unavailable" ? i18n.t("screen:status.unavailable") : errorText || (frame?.status === "live" ? updatedAgo(frame.capturedAt, now) : frame ? i18n.t("screen:status.notLive") : i18n.t("common:connection.connecting"));
   const iconButton = "size-7 rounded-lg text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground [&_svg:not([class*='size-'])]:size-4";
   return <div ref={root} id="screen-window" role="dialog" aria-label={i18n.t("screen:label")} tabIndex={-1}
+    data-state={shown ? "open" : "closed"}
     onKeyDown={(event) => { if (event.key === "Escape" && !document.fullscreenElement) { event.stopPropagation(); onClose(); } }}
     style={compact ? undefined : { left: geometry.x, width: geometry.width, ...keptAboveKeyboard(geometry.y, windowHeight(geometry.width)) }}
-    className={cn("fixed z-40 flex flex-col overflow-hidden border bg-card shadow-2xl outline-none",
-      compact ? "inset-x-0 bottom-0 max-h-[calc(var(--app-height,100dvh)*0.7)] rounded-t-2xl border-b-0 pb-[env(safe-area-inset-bottom)] animate-in slide-in-from-bottom-4" : "rounded-2xl")}>
+    className={cn("fixed z-40 flex flex-col overflow-hidden border bg-card shadow-2xl outline-none data-[state=closed]:pointer-events-none",
+      compact
+        ? "inset-x-0 bottom-0 max-h-[calc(var(--app-height,100dvh)*0.7)] rounded-t-2xl border-b-0 pb-[env(safe-area-inset-bottom)] transition-transform duration-[180ms] data-[state=closed]:translate-y-full"
+        : "rounded-2xl transition-[opacity,scale] duration-[180ms] data-[state=closed]:scale-95 data-[state=closed]:opacity-0")}>
     <div onPointerDown={track("move")} style={compact ? undefined : { height: TITLE_BAR }}
       className={cn("flex shrink-0 items-center gap-2 border-b px-3 select-none", compact ? "h-12" : "cursor-grab active:cursor-grabbing")}>
       <i className={cn("size-1.5 shrink-0 rounded-full border border-muted-foreground", streaming && frame?.status === "live" && "border-primary bg-primary")} />

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ImagePlus, X } from "lucide-react";
 import type { WebRequest, WebSession } from "../../src/web/protocol.js";
 import { Button } from "@/components/ui/button";
@@ -18,12 +18,17 @@ import { ToolsUnreadableNote, TurnBlock } from "./tool-calls.js";
 import { dragHasFiles, imageFiles } from "./uploads.js";
 import type { useHistory } from "./use-history.js";
 import { useSessionTools } from "./use-session-tools.js";
-import type { useWeb } from "./use-web.js";
-import { i18n, Trans } from "./i18n/index.js";
+import { useToday } from "./subsessions.js";
+import { useWebSelector, type WebStore } from "./use-web.js";
+import { i18n, Trans, useTranslation } from "./i18n/index.js";
 
-type Web = ReturnType<typeof useWeb>;
 const NO_REACTIONS: readonly ShownReaction[] = [];
 const notice = "rounded-xl border bg-muted/60 px-4 py-3 text-[13px] [&_code]:whitespace-nowrap";
+
+function revokeSentImages(entry?: SentAttachments) {
+  if (!entry?.images) return;
+  for (const url of entry.images) URL.revokeObjectURL(url);
+}
 
 /**
  * The selected conversation: its recorded history with the tool calls
@@ -31,28 +36,38 @@ const notice = "rounded-xl border bg-muted/60 px-4 py-3 text-[13px] [&_code]:whi
  * composer. On Home it can open beside the room (`panel`): a pinned column
  * on wide screens, a modal layer on narrow ones.
  */
-export function Conversation({ web, agent, session, sessionId, ownerConversation, history: loaded, hidden, inert, panel }: {
-  web: Web; agent: string; session?: WebSession; sessionId: string;
+export const Conversation = memo(function Conversation({ store, agent, session, sessionId, ownerConversation, history: loaded, hidden, inert, panel }: {
+  store: WebStore; agent: string; session?: WebSession; sessionId: string;
   /** The owner's own conversation: their bubbles carry read receipts. */ ownerConversation: boolean;
   history: ReturnType<typeof useHistory>;
   hidden: boolean;
   /** Another modal layer (Tasks overlay, phone drawer) is over it. */ inert: boolean;
-  panel?: { modal: boolean; onClose: () => void };
+  panel?: { open: boolean; modal: boolean; shown: boolean; onClose: () => void };
 }) {
+  const { i18n: activeI18n } = useTranslation(["chat", "common", "home"]);
+  const bootstrap = useWebSelector(store, (s) => s.bootstrap);
+  const connection = useWebSelector(store, (s) => s.connection);
+  const allBlocks = useWebSelector(store, (s) => s.blocks);
+  const requests = useWebSelector(store, (s) => s.requests);
+  const webReactions = useWebSelector(store, (s) => s.reactions);
+  const sessionActivity = useWebSelector(store, (s) => s.activity[sessionId] ?? "");
+  const revision = useWebSelector(store, (s) => s.revision);
+
   const { history, status: historyStatus, reload, loadOlder } = loaded;
   const main = useRef<HTMLElement>(null);
   const scroller = useRef<ChatScrollerHandle>(null);
   const composer = useRef<ComposerHandle>(null);
   const group = session?.kind === "group";
   const writable = !!session?.writable;
-  const live = web.connection === "live";
-  const uploadsOn = web.bootstrap?.capabilities?.uploads !== false; // Off with saveInboundImages: no durable copy to keep with the message.
-  const filesOn = web.bootstrap?.capabilities?.files === true; // Any other file: on with saveInboundFiles (filed by path, as iMessage's are).
+  const live = connection === "live";
+  const uploadsOn = bootstrap?.capabilities?.uploads !== false; // Off with saveInboundImages: no durable copy to keep with the message.
+  const filesOn = bootstrap?.capabilities?.files === true; // Any other file: on with saveInboundFiles (filed by path, as iMessage's are).
   const canAttach = writable && live && (uploadsOn || filesOn);
 
   // Beside the room: Escape closes it. Narrow, it is modal like the Tasks overlay
   // (focus moves in and stays); wide, it is pinned and only takes the composer's focus on opening.
-  const panelOpen = !!panel, panelModal = !!panel?.modal;
+  // Gated on `panel.open` (logical open state), not mount, so closing never refocuses the composer.
+  const panelOpen = !!panel?.open, panelModal = !!panel?.modal;
   const closePanel = useRef(panel?.onClose);
   closePanel.current = panel?.onClose;
   useEffect(() => {
@@ -74,11 +89,21 @@ export function Conversation({ web, agent, session, sessionId, ownerConversation
 
   // Previews of what this tab sent, per request, for its pending bubble.
   const [sent, setSent] = useState<Record<string, SentAttachments>>({});
+  const sentRef = useRef(sent);
+  sentRef.current = sent;
+  // Revoke any remaining preview ObjectURLs when the conversation unmounts.
+  useEffect(() => () => {
+    for (const entry of Object.values(sentRef.current)) revokeSentImages(entry);
+  }, []);
+
   const [confirmDismiss, setConfirmDismiss] = useState<string | null>(null);
   // A quoted message briefly highlights when its reply's quote is clicked.
   const [flashId, setFlashId] = useState<string>();
   const messages = useRef(history.messages);
   messages.current = history.messages;
+  // The flash timers still pending, cleared if the conversation goes first.
+  const flashTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
+  useEffect(() => { const timers = flashTimers.current; return () => { for (const timer of timers) clearTimeout(timer); timers.clear(); }; }, []);
   // One object for the rows' whole life: memoized rows never re-render for a new handler.
   const actions = useMemo<RowActions>(() => ({
     startReply: (message) => composer.current?.startReply(message),
@@ -90,13 +115,14 @@ export function Conversation({ web, agent, session, sessionId, ownerConversation
       const message = messages.current.find((m) => m.id === id);
       if (message) scroller.current?.scrollToRow(rowId(message));
       setFlashId(id);
-      setTimeout(() => setFlashId((current) => (current === id ? undefined : current)), 1_600);
+      const timer = setTimeout(() => { flashTimers.current.delete(timer); setFlashId((current) => (current === id ? undefined : current)); }, 1_600);
+      flashTimers.current.add(timer);
     },
   }), []);
 
   /** Files dragged over the chat: "Drop to attach" (only files, only where sending is possible). */
   const [dragging, setDragging] = useState(false);
-  const dragProps = {
+  const dragProps = useMemo(() => ({
     onDragEnter: (e: React.DragEvent) => { if (canAttach && dragHasFiles(e.dataTransfer.types)) { e.preventDefault(); setDragging(true); } },
     onDragOver: (e: React.DragEvent) => { if (canAttach && dragHasFiles(e.dataTransfer.types)) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } },
     onDragLeave: (e: React.DragEvent) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); },
@@ -106,29 +132,56 @@ export function Conversation({ web, agent, session, sessionId, ownerConversation
       const images = imageFiles(e.dataTransfer.items);
       composer.current?.attach(filesOn ? Array.from(e.dataTransfer.files) : images.length ? images : Array.from(e.dataTransfer.files));
     },
-  };
+  }), [canAttach, filesOn]);
 
   const durable = useMemo(() => recordedReplyIds(history), [history]);
-  useEffect(() => { web.discardRecordedBlocks(durable); }, [durable, web.discardRecordedBlocks]);
-  const blocks = web.blocks.filter((b) => b.sessionId === sessionId && !durable.has(b.turnId ?? b.requestId));
-  const pendingUsers = pendingUserMessages(web.requests, history, sessionId, new Set(Object.keys(sent)));
-  const latest = web.requests.filter((r) => r.sessionId === sessionId).at(-1);
-  const turnActive = latest?.state === "running" || latest?.state === "queued" || !!web.activity[sessionId];
+  useEffect(() => { store.discardRecordedBlocks(durable); }, [durable, store]);
+  const blocks = useMemo(() => allBlocks.filter((b) => b.sessionId === sessionId && !durable.has(b.turnId ?? b.requestId)), [allBlocks, sessionId, durable]);
+  const sentIds = useMemo(() => new Set(Object.keys(sent)), [sent]);
+  const pendingUsers = useMemo(() => pendingUserMessages(requests, history, sessionId, sentIds), [requests, history, sessionId, sentIds]);
+  const pendingWithoutSent = useMemo(() => pendingUserMessages(requests, history, sessionId), [requests, history, sessionId]);
+  const requestById = useMemo(() => new Map(requests.map((r) => [r.requestId, r])), [requests]);
+
+  // Once a sent request is recorded in canonical history (or refused), release its preview ObjectURLs.
+  useEffect(() => {
+    const keys = Object.keys(sent);
+    if (!keys.length) return;
+    const recordedUsers = new Set<string>();
+    for (const m of history.messages) if (m.role === "user" && m.requestId) recordedUsers.add(m.requestId);
+    const stale = keys.filter((id) => recordedUsers.has(id) || requestById.get(id)?.state === "refused");
+    if (!stale.length) return;
+    setSent((old) => {
+      let next: Record<string, SentAttachments> | null = null;
+      for (const id of stale) {
+        if (!(id in old)) continue;
+        if (!next) next = { ...old };
+        revokeSentImages(next[id]);
+        delete next[id];
+      }
+      return next ?? old;
+    });
+  }, [history.messages, requestById, sent]);
+
+  const latest = useMemo(() => {
+    for (let i = requests.length - 1; i >= 0; i--) if (requests[i].sessionId === sessionId) return requests[i];
+    return undefined;
+  }, [requests, sessionId]);
+  const turnActive = latest?.state === "running" || latest?.state === "queued" || !!sessionActivity;
   // Tool calls, inline: read from the session's transcript back to the oldest
   // loaded message (everything, once the whole history is loaded).
   const toolsSince = historyStatus === "ready" || historyStatus === "loading-older"
     ? (history.nextCursor ? history.messages[0]?.timestamp ?? 0 : 0) : null;
-  const tools = useSessionTools(sessionId, toolsSince, web.revision, turnActive, web.onToolEvent);
+  const tools = useSessionTools(sessionId, toolsSince, revision, turnActive, store.onToolEvent);
   const toolsCutoff = history.nextCursor ? toolsSince ?? 0 : 0;
   const timeline = useMemo(() => interleave(history.messages, tools.items, toolsCutoff), [history.messages, tools.items, toolsCutoff]);
   const parsed = useMemo(() => parseHistory(history.messages), [history.messages]);
   const messageIndex = useMemo(() => new Map(history.messages.map((m, i) => [m.id, i])), [history.messages]);
-  const requestById = useMemo(() => new Map(web.requests.map((r) => [r.requestId, r])), [web.requests]);
   // Who reacted to what: recorded tapbacks, this page's pending ones, and Tomo's (kept by the daemon).
-  const reactions = useMemo(() => collectReactions(history.messages, pendingUserMessages(web.requests, history, sessionId), web.reactions, group),
-    [history, web.requests, web.reactions, sessionId, group]);
+  const reactions = useMemo(() => collectReactions(history.messages, pendingWithoutSent, webReactions, group),
+    [history.messages, pendingWithoutSent, webReactions, group]);
   // Rows of the scroller (see chat-rows.ts); the running turn's calls and reply ride in the last one.
-  const rows = chatRows(timeline.entries, pendingUsers, timeline.trailing.length > 0 || blocks.length > 0);
+  const hasLiveTail = timeline.trailing.length > 0 || blocks.length > 0;
+  const rows = useMemo(() => chatRows(timeline.entries, pendingUsers, hasLiveTail), [timeline.entries, pendingUsers, hasLiveTail]);
   // Until the running turn shows a step or a word, dots hold its place under the last message
   // (they ride in its row and never make one: an empty conversation keeps its greeting).
   const thinking = historyStatus !== "loading" && awaitingOutput(turnActive, timeline.trailing.length, blocks.length);
@@ -138,8 +191,10 @@ export function Conversation({ web, agent, session, sessionId, ownerConversation
   // pending bubble to recorded message, so recording it mid-rise swaps the bubble inside, not the animation.
   const settled = historyStatus === "ready" || historyStatus === "loading-older";
   const scope = `${sessionId}:${history.revision ?? ""}`; // A rewritten history is a fresh transcript (as for the scroller below).
-  const appearedRows = useAppeared(rows.map((row) => row.id), scope, settled);
-  const appearedBlocks = useAppeared(blocks.map((block) => block.id), scope, settled);
+  const rowIds = useMemo(() => rows.map((row) => row.id), [rows]);
+  const blockIds = useMemo(() => blocks.map((block) => block.id), [blocks]);
+  const appearedRows = useAppeared(rowIds, scope, settled);
+  const appearedBlocks = useAppeared(blockIds, scope, settled);
   // A reply that was shown streaming in does not rise a second time when it is recorded: the recorded
   // message carries on the entrance its first block began (often still under way: a short reply is
   // recorded a moment after its block shows), or is simply there once that is over. One recorded
@@ -149,7 +204,7 @@ export function Conversation({ web, agent, session, sessionId, ownerConversation
   // block still rising when the turn is recorded ends its rise there (it is simply shown).
   const streamed = useRef({ scope, shownAt: new Map<string, number>(), resumed: new Map<string, number | null>() });
   if (streamed.current.scope !== scope) streamed.current = { scope, shownAt: new Map(), resumed: new Map() };
-  const liveKeys = blocks.map(blockKey).join("\n");
+  const liveKeys = useMemo(() => blocks.map(blockKey).join("\n"), [blocks]);
   useEffect(() => {
     const { shownAt } = streamed.current;
     for (const key of liveKeys ? liveKeys.split("\n") : []) if (!shownAt.has(key)) shownAt.set(key, performance.now());
@@ -164,34 +219,49 @@ export function Conversation({ web, agent, session, sessionId, ownerConversation
     if (!resumed.has(row.id)) resumed.set(row.id, resumeDelay(shownAt, performance.now()));
     return resumed.get(row.id) ?? undefined;
   };
-  const dividers = dayDividers(rows.map((row) => row.kind === "message" ? { at: row.message.timestamp } : { at: row.kind === "pending" ? row.request.timestamp : undefined, late: true }));
+  const today = useToday();
+  const dividers = useMemo(
+    () => dayDividers(rows.map((row) => row.kind === "message" ? { at: row.message.timestamp } : { at: row.kind === "pending" ? row.request.timestamp : undefined, late: true })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- day labels ("Today", "Yesterday", weekday) depend on the active language and on what day it is
+    [rows, activeI18n.language, today],
+  );
+  const scrollerKeys = useMemo(
+    () => [...history.messages.map(messageKey), ...pendingUsers.map(pendingKey), ...blocks.map(blockKey)],
+    [history.messages, pendingUsers, blocks],
+  );
 
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
+  const onChoice = useCallback((key: string, value: boolean) => setOpenGroups((old) => old[key] === value ? old : { ...old, [key]: value }), []);
   // A turn's step rows (calls, its todo list, its sources) sit close together; the last one keeps the gap before the next message.
   const toolBlock = (block: ToolBlock, running: boolean) => <div key={block.key} data-slot="turn-block" className="mx-auto mb-4 max-w-[740px] has-[+[data-slot=turn-block]]:mb-0.5">
-    <TurnBlock block={block} running={running} choices={openGroups} onChoice={(key, value) => setOpenGroups((old) => ({ ...old, [key]: value }))} /></div>;
-  const rowProps = { agent, group, writable, live, sessionId, actions, receipts: ownerConversation };
+    <TurnBlock block={block} running={running} choices={openGroups} onChoice={onChoice} /></div>;
+  const rowProps = useMemo(() => ({ agent, group, writable, live, sessionId, actions, receipts: ownerConversation }), [agent, group, writable, live, sessionId, actions, ownerConversation]);
   const pending = (request: WebRequest) => <PendingMessage key={request.requestId} request={request} sent={sent[request.requestId]} reactions={reactions.get(request.requestId) ?? NO_REACTIONS}
     confirming={confirmDismiss === request.requestId} {...rowProps} />;
 
+  const claim = useCallback((key: string) => scroller.current?.claim(key), []);
+  const onSent = useCallback((requestId: string, value: SentAttachments) => setSent((old) => ({ ...old, [requestId]: value })), []);
+  const onDismiss = useCallback(() => setConfirmDismiss(null), []);
+
   return <main ref={main} id="conversation" hidden={hidden} {...dragProps} tabIndex={-1} inert={inert}
+    data-state={panel ? (panel.shown ? "open" : "closed") : undefined}
     {...(panel ? { "aria-label": i18n.t("common:nav.conversation"), ...(panel.modal ? { role: "dialog", "aria-modal": true } : {}) } : {})}
     // Beside the room: a column on the right (the canvas re-fits to what is left, by its own ResizeObserver);
     // narrow, a sheet over the room from the right, and on a phone a drawer up from the bottom.
     className={panel
-      ? "relative flex min-h-0 w-[400px] shrink-0 flex-col overscroll-contain border-l px-4 pt-2 pb-4 max-[1024px]:fixed max-[1024px]:top-(--app-header) max-[1024px]:right-0 max-[1024px]:bottom-0 max-[1024px]:z-30 max-[1024px]:w-[min(440px,92vw)] max-[1024px]:bg-background max-[1024px]:shadow-2xl motion-enter max-[600px]:top-auto max-[600px]:left-0 max-[600px]:h-[min(85dvh,calc(var(--app-height,100dvh)-3rem-env(safe-area-inset-top)-1rem))] max-[600px]:w-full max-[600px]:rounded-t-2xl max-[600px]:border-t max-[600px]:border-l-0 max-[600px]:px-3.5 max-[600px]:pb-[max(0.625rem,env(safe-area-inset-bottom))]"
-      : "relative mx-auto flex min-w-0 max-w-[980px] flex-1 flex-col px-10 pt-4 pb-4 max-[1024px]:px-6 max-[800px]:px-5 max-[600px]:min-h-0 max-[600px]:w-full max-[600px]:px-3.5 max-[600px]:pt-2 max-[600px]:pb-[max(0.625rem,env(safe-area-inset-bottom))]"}>
+      ? "relative flex min-h-0 w-[400px] shrink-0 flex-col overscroll-contain border-l px-4 pt-2 pb-4 min-overlay:transition-[opacity,translate] min-overlay:duration-[220ms] min-overlay:data-[state=closed]:translate-x-4 min-overlay:data-[state=closed]:opacity-0 max-overlay:fixed max-overlay:top-(--app-header) max-overlay:right-0 max-overlay:bottom-0 max-overlay:z-30 max-overlay:w-[min(440px,92vw)] max-overlay:bg-background max-overlay:shadow-2xl max-overlay:transition-transform max-overlay:duration-[220ms] max-overlay:data-[state=closed]:translate-x-full max-phone:top-auto max-phone:left-0 max-phone:h-[min(85dvh,calc(var(--app-height,100dvh)-3rem-env(safe-area-inset-top)-1rem))] max-phone:w-full max-phone:rounded-t-2xl max-phone:border-t max-phone:border-l-0 max-phone:px-3.5 max-phone:pb-[max(0.625rem,env(safe-area-inset-bottom))] max-phone:data-[state=closed]:translate-x-0 max-phone:data-[state=closed]:translate-y-full"
+      : "relative mx-auto flex min-w-0 max-w-[980px] flex-1 flex-col px-10 pt-4 pb-4 max-overlay:px-6 max-[800px]:px-5 max-phone:min-h-0 max-phone:w-full max-phone:px-3.5 max-phone:pt-2 max-phone:pb-[max(0.625rem,env(safe-area-inset-bottom))]"}>
     {panel && <div className="flex shrink-0 items-center justify-between pb-2">
       <h2 className="m-0 text-[13px] font-medium text-muted-foreground">{group ? session!.title : i18n.t("common:nav.conversation")}</h2>
       <Button variant="ghost" size="icon" data-chat-close aria-label={i18n.t("chat:panel.close")} title={i18n.t("chat:panel.closeTitle")} onClick={panel.onClose}
         className="size-8 rounded-lg text-muted-foreground hover:text-foreground"><X strokeWidth={1.75} /></Button></div>}
     {dragging && <div aria-hidden="true" className="pointer-events-none absolute inset-3 z-20 flex items-center justify-center rounded-2xl border-2 border-dashed border-primary/60 bg-background/80 text-[15px] font-medium text-foreground motion-enter">
       <span className="flex items-center gap-2"><ImagePlus className="size-5" strokeWidth={1.75} />{i18n.t("chat:composer.drop")}</span></div>}
-    {web.bootstrap?.setupRequired && <div className={cn(notice, "mx-auto mb-4 w-full max-w-[740px]")} role="alert"><Trans ns="chat" i18nKey="notice.setup" components={{ code: <code /> }} /></div>}
-    {web.connection === "locked" && <div className={cn(notice, "mx-auto mb-4 w-full max-w-[740px]")} role="alert"><Trans ns="chat" i18nKey="notice.locked" components={{ code: <code /> }} /></div>}
+    {bootstrap?.setupRequired && <div className={cn(notice, "mx-auto mb-4 w-full max-w-[740px]")} role="alert"><Trans ns="chat" i18nKey="notice.setup" components={{ code: <code /> }} /></div>}
+    {connection === "locked" && <div className={cn(notice, "mx-auto mb-4 w-full max-w-[740px]")} role="alert"><Trans ns="chat" i18nKey="notice.locked" components={{ code: <code /> }} /></div>}
     {/* A conversation (and a rewritten history) opens afresh: at its last turn. */}
     <ChatScroller key={scope} handle={scroller} busy={turnActive} lastRowId={rows.at(-1)?.id}
-      keys={[...history.messages.map(messageKey), ...pendingUsers.map(pendingKey), ...blocks.map(blockKey)]} top={<>
+      keys={scrollerKeys} top={<>
       {history.nextCursor && <Button variant="outline" size="sm" className="mx-auto mb-6 flex rounded-full text-xs" onClick={() => void loadOlder()} disabled={historyStatus === "loading-older"}>{historyStatus === "loading-older" ? i18n.t("common:state.loading") : i18n.t("chat:history.earlier")}</Button>}
       {!tools.complete && <p className="mx-auto mb-4 max-w-[740px] text-center text-[11.5px] text-muted-foreground" role="note">{i18n.t("chat:history.olderTools")}</p>}
       {tools.unreadable && <ToolsUnreadableNote />}
@@ -222,8 +292,8 @@ export function Conversation({ web, agent, session, sessionId, ownerConversation
         {/* A change of day: at the END of the earlier row, so no row ever changes at its top. */}
         {dividers.after[rowIndex] && <DayDivider label={dividers.after[rowIndex]!} />}</ChatRow>; })}
     </ChatScroller>
-    <Composer handle={composer} web={web} session={session} sessionId={sessionId} agent={agent} latest={latest} turnActive={turnActive}
-      canAttach={canAttach} uploadsOn={uploadsOn} filesOn={filesOn} claim={(key) => scroller.current?.claim(key)} onAccepted={reload}
-      onSent={(requestId, value) => setSent((old) => ({ ...old, [requestId]: value }))} onDismiss={() => setConfirmDismiss(null)} />
+    <Composer handle={composer} store={store} session={session} sessionId={sessionId} agent={agent} latest={latest} turnActive={turnActive}
+      canAttach={canAttach} uploadsOn={uploadsOn} filesOn={filesOn} claim={claim} onAccepted={reload}
+      onSent={onSent} onDismiss={onDismiss} />
   </main>;
-}
+});

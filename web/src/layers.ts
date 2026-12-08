@@ -6,10 +6,13 @@ import { useEffect, useRef, useState, type Dispatch, type RefObject, type SetSta
  * contract of a modal layer (focus moves in, Tab stays inside, Escape closes).
  */
 
-/** Below this the Tasks rail and the Home conversation slide over the page: pinned beside a 232 px sidebar they would leave under ~500 px. */
-export const OVERLAY_QUERY = "(max-width: 1024px)";
-/** Phone width: the sidebar becomes a drawer behind the menu button. */
-export const PHONE_QUERY = "(max-width: 600px)";
+// The same media queries Tailwind writes for `max-overlay:` and `max-phone:` (styles.css), so the
+// script and the stylesheet switch at the same pixel: below the width, not at it.
+// tests/web-breakpoints.test.ts holds the two together.
+/** Below 1024 px the Tasks rail and the Home conversation slide over the page: pinned beside a 232 px sidebar they would leave under ~500 px. */
+export const OVERLAY_QUERY = "not all and (min-width: 1024px)";
+/** Below 600 px (phone width) the sidebar becomes a drawer behind the menu button. */
+export const PHONE_QUERY = "not all and (min-width: 600px)";
 
 export function useMediaQuery(query: string): boolean {
   const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
@@ -38,16 +41,16 @@ export function useStoredFlag(key: string): [boolean, Dispatch<SetStateAction<bo
 export function trapTab(container: HTMLElement, event: KeyboardEvent) {
   const items = [...container.querySelectorAll<HTMLElement>("button, input, select, textarea, a[href], [tabindex]:not([tabindex='-1'])")]
     .filter((element) => !element.hasAttribute("disabled"));
-  if (!items.length) return;
+  if (!items.length) { event.preventDefault(); return; } // Still loading: nowhere to go inside.
   const first = items[0], last = items[items.length - 1];
-  const inside = container.contains(document.activeElement);
+  const inside = container !== document.activeElement && container.contains(document.activeElement);
   if (event.shiftKey && (document.activeElement === first || !inside)) { event.preventDefault(); last.focus(); }
   else if (!event.shiftKey && (document.activeElement === last || !inside)) { event.preventDefault(); first.focus(); }
 }
 
 /**
  * While `active`, `container` is a modal layer: focus moves to `initial`
- * (a selector inside it), Tab stays inside, and Escape anywhere calls
+ * (a selector inside it; the container itself while that is not there), Tab stays inside, and Escape anywhere calls
  * `onClose` (which hands focus back to whatever opened it).
  */
 export function useModalLayer(active: boolean, container: RefObject<HTMLElement | null>, initial: string, onClose: () => void) {
@@ -55,7 +58,7 @@ export function useModalLayer(active: boolean, container: RefObject<HTMLElement 
   close.current = onClose;
   useEffect(() => {
     if (!active) return;
-    container.current?.querySelector<HTMLElement>(initial)?.focus();
+    (container.current?.querySelector<HTMLElement>(initial) ?? container.current)?.focus();
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") { event.preventDefault(); close.current(); return; }
       if (event.key === "Tab" && container.current) trapTab(container.current, event);

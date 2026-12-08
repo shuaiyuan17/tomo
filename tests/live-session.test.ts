@@ -96,7 +96,6 @@ vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
 }));
 
 vi.mock("../src/agent/sdk-options.js", () => ({
-  resetTurnBudget: vi.fn(),
 }));
 
 vi.mock("../src/logger.js", () => ({
@@ -134,7 +133,7 @@ function makeSession(settings?: {
   recordUsage?: (build: () => UsageLedgerRow | undefined, onWritten: () => void) => void;
   onInformational?: (message: import("@anthropic-ai/claude-agent-sdk").SDKInformationalMessage) => void;
 }) {
-  const session = new LiveSession({} as never, "test:session", undefined, undefined, settings);
+  const session = new LiveSession({} as never, "test:session", undefined, settings);
   const harness = harnessRef.current!;
   return { session, harness };
 }
@@ -148,7 +147,7 @@ describe("LiveSession.interrupt (/rewind)", () => {
       reject: () => {},
       onBlock: (block: string) => { unownedBlocks.push(block); },
     }));
-    const session = new LiveSession({} as never, "dm:owner", undefined, factory);
+    const session = new LiveSession({} as never, "dm:owner", factory);
     const harness = harnessRef.current!;
     const shipped: string[] = [];
     let unblock!: () => void;
@@ -294,7 +293,7 @@ describe("LiveSession background-task tracking", () => {
 
   it("marks a drain as awaiting the report turn; a user turn doesn't clear it, an SDK-initiated one does", async () => {
     const factory = vi.fn(() => ({ resolve: () => {}, reject: () => {}, onBlock: () => {} }));
-    const session = new LiveSession({} as never, "dm:owner", undefined, factory);
+    const session = new LiveSession({} as never, "dm:owner", factory);
     const harness = harnessRef.current!;
     harness.pushEvent({
       type: "system", subtype: "background_tasks_changed", session_id: "s", uuid: "u1",
@@ -1035,10 +1034,11 @@ describe("LiveSession subagent events", () => {
 // Delivery is decided by SDK content-block TYPE, never by inspecting text.
 // `text` blocks always ship, even when their text happens to look like
 // thinking (`Thinking:`) or like tool debris (`count`). A `thinking` block with the
-// flag OFF is judged by its length, still never by its prose: empty is the
-// signature-only residue of `display: "omitted"` and is dropped; non-empty
-// under `omitted` has only ever been a misplaced message, so it is kept as
-// one, unmarked. With the flag ON, thinking is kept and marked.
+// flag OFF is dropped whatever its length, still never judged by its prose:
+// empty is the signature-only residue of `display: "omitted"`, and non-empty
+// under `omitted` is a summary of what the model wrote, not its words, so
+// shipping it would put words in the model's mouth. With the flag ON,
+// thinking is kept and marked.
 // ---------------------------------------------------------------------------
 
 describe("LiveSession thinking blocks", () => {
@@ -1067,9 +1067,8 @@ describe("LiveSession thinking blocks", () => {
     });
     harness.pushEvent(resultEvent());
 
-    // It was DELIVERED as a message, so it must also be in the turn response
-    // the transcript and the silence checks read — otherwise recall would not
-    // hold a message the owner is looking at.
+    // Never delivered, so it must not be in the turn response the transcript
+    // and the silence checks read either: only the text block is.
     await expect(p).resolves.toBe("Sure — here's X.");
   });
 
@@ -1209,7 +1208,10 @@ describe("LiveSession error results", () => {
     ...extra,
   });
 
-  it("rejects error_max_turns with a typed error after the blocks that did ship", async () => {
+  // No session sets maxTurns any more, so the CLI has no cap to hit. A result
+  // that says it hit one anyway is an ordinary end of turn: what shipped
+  // stands, nothing fails, and the session takes the next message.
+  it("ends an error_max_turns turn like any other, with the blocks that did ship", async () => {
     const { session, harness } = makeSession();
     const blocks: string[] = [];
     const p = session.send("do a lot", undefined, undefined, async (b) => { blocks.push(b); });
@@ -1218,23 +1220,21 @@ describe("LiveSession error results", () => {
     harness.pushEvent(assistantEvent("partial progress"));
     harness.pushEvent(errorResult("error_max_turns"));
 
-    const err = await p.then(() => null, (e: unknown) => e);
-    expect(err).toBeInstanceOf(SdkResultError);
-    expect(err).toMatchObject({
-      subtype: "error_max_turns",
-      errors: ["error_max_turns happened"],
-      message: "I ran out of steps trying to complete that. Can you try a simpler request?",
-    });
-    // Blocks already shipped stay shipped; nothing fabricated is delivered here.
+    await expect(p).resolves.toBe("partial progress");
     expect(blocks).toEqual(["partial progress"]);
-    expect(log.warn).toHaveBeenCalledWith(
-      expect.objectContaining({ subtype: "error_max_turns", errors: ["error_max_turns happened"] }),
-      "SDK turn ended on an error result",
-    );
-    // The turn is over: stats recorded, session idle and reusable.
+    expect(log.warn).not.toHaveBeenCalledWith(expect.anything(), "SDK turn ended on an error result");
     expect(session.lastResult).not.toBeNull();
     expect(session.isBusy()).toBe(false);
     expect(session.isAlive()).toBe(true);
+  });
+
+  it("still fails an error_max_turns turn that ended on an API error", async () => {
+    const { session, harness } = makeSession();
+    const p = session.send("do a lot");
+    await waitFor(() => harness.inputs.length === 1);
+    harness.pushEvent({ ...assistantEvent("API Error: 400 bad request"), error: "invalid_request" });
+    harness.pushEvent(errorResult("error_max_turns"));
+    await expect(p).rejects.toBeInstanceOf(SdkResultError);
   });
 
   // Every other error_* subtype is a failed turn too (the budget one names
@@ -1277,11 +1277,35 @@ describe("LiveSession error results", () => {
     await waitFor(() => harness.inputs.length === 2);
 
     harness.pushEvent(userEcho("second"));
-    harness.pushEvent(errorResult("error_max_turns"));
+    harness.pushEvent(errorResult("error_during_execution"));
 
     await expect(p1).rejects.toBeInstanceOf(SdkResultError);
     await expect(p2).resolves.toBe(STEER_MERGED);
     expect(session.isBusy()).toBe(false);
+  });
+
+  it.each([
+    ["an error result", () => [errorResult("error_during_execution")], undefined],
+    ["an API error as its text", () => [assistantEvent("API Error: 529 overloaded"), resultEvent()], undefined],
+    ["an error result on a turn that shows it", () => [errorResult("error_during_execution")], { turnId: "t", channel: "imessage", interactive: true }],
+  ])("tells a merged steer that its turn failed: %s", async (_what, events, hostContext) => {
+    const { session, harness } = makeSession();
+    const host = session.send("first", undefined, undefined, undefined, undefined, undefined, false, hostContext).catch(() => undefined);
+    await waitFor(() => harness.inputs.length === 1);
+    const replyContext: ReplyContext = { turnId: "s", channel: "imessage" };
+    const steered = session.steer("second", undefined, undefined, undefined, undefined, undefined, undefined, { replyContext });
+    const another: ReplyContext = { turnId: "s2", channel: "imessage" };
+    void session.steer("third", undefined, undefined, undefined, undefined, undefined, undefined, { replyContext: another });
+    await waitFor(() => harness.inputs.length === 3);
+
+    harness.pushEvent(userEcho("second"));
+    harness.pushEvent(userEcho("third"));
+    for (const event of events()) harness.pushEvent(event);
+
+    await host;
+    await expect(steered).resolves.toBe(STEER_MERGED);
+    expect(replyContext.joinedFailure).toMatchObject({ error: expect.any(Error), shown: hostContext !== undefined });
+    expect(another.joinedFailure?.shown).toBe(true);
   });
 
   it("leaves a clean success result untouched", async () => {
@@ -1554,6 +1578,33 @@ describe("LiveSession: which request a result belongs to (2026-11-14 lost reply)
     harness.pushEvent(answering(harness.uuids[1]));
     await expect(p2).resolves.toBe("NO_REPLY");
     expect(nudge).not.toContain("Glad it works 😁");
+  });
+
+  it("a task-notification result that NAMES our message is ours: it ends the request (s58/s62 hung 10 minutes on it)", async () => {
+    // The CLI folded the wake prompt into the turn it ran for a background
+    // task's notification and stamped that result with our uuid. Dropped on
+    // origin alone, the request stayed open while the CLI sat idle waiting
+    // on the next background job, until the query timeout fired.
+    const { session, harness } = makeSession();
+    const p1 = session.send("<tomo-event type=\"subsession-relay\">a background task reported back");
+    await flushMicrotasks();
+    harness.pushEvent(assistantEvent("Started the simulator run; waiting for it."));
+    harness.pushEvent({ ...answering(harness.uuids[0]), origin: { kind: "task-notification" }, num_turns: 2 });
+    await expect(p1).resolves.toBe("Started the simulator run; waiting for it.");
+    expect(session.isBusy()).toBe(false);
+    expect(vi.mocked(log.warn)).not.toHaveBeenCalledWith(expect.objectContaining({ why: "task-notification turn" }), expect.any(String));
+  });
+
+  it("a task-notification result naming only an earlier message is still not ours", async () => {
+    const { session, harness } = makeSession();
+    const p1 = session.send("hello");
+    await flushMicrotasks();
+    harness.pushEvent({ ...answering("00000000-0000-4000-8000-000000000000"), origin: { kind: "task-notification" }, num_turns: 3 });
+    await flushMicrotasks(20);
+    expect(session.isBusy()).toBe(true);
+    harness.pushEvent(assistantEvent("hi"));
+    harness.pushEvent(answering(harness.uuids[0]));
+    await expect(p1).resolves.toBe("hi");
   });
 
   it("backstop: an unstamped success that ran nothing and said nothing is nobody's answer", async () => {
@@ -1983,7 +2034,7 @@ describe("LiveSession usage ledger rows", () => {
   it("attributes cron turns to their job and SDK-initiated turns to background", async () => {
     const rows: UsageLedgerRow[] = [];
     const factory = vi.fn(() => ({ resolve: () => {}, reject: () => {}, onBlock: () => {} }));
-    const session = new LiveSession({} as never, "dm:owner", undefined, factory, { recordUsage: into(rows) });
+    const session = new LiveSession({} as never, "dm:owner", factory, { recordUsage: into(rows) });
     const harness = harnessRef.current!;
     await turn(session, harness, 1, { total_cost_usd: 0.2 }, {
       turnId: "t", channel: "telegram",
@@ -2097,8 +2148,14 @@ describe("LiveSession compactedSinceLastResult (spawn gate)", () => {
 
     const p2 = session.send("again");
     await waitFor(() => harness.inputs.length === 2);
+    const { watchBus } = await import("../src/watch/bus.js");
+    const compacts: unknown[] = [];
+    const off = watchBus.subscribe((e) => { if (e.type === "compact") compacts.push(e); });
     harness.pushEvent({ type: "system", subtype: "compact_boundary", uuid: "u-cb", session_id: "s1", compact_metadata: { trigger: "auto", pre_tokens: 900, post_tokens: 100 } });
     await waitFor(() => session.compactedSinceLastResult);
+    off();
+    // The bus says who asked for it (a task's record keeps only the SDK's own).
+    expect(compacts).toMatchObject([{ type: "compact", sessionKey: "test:session", preTokens: 900, postTokens: 100, trigger: "auto" }]);
     harness.pushEvent(assistantEvent("two"));
     harness.pushEvent(resultEvent());
     await expect(p2).resolves.toBe("two");

@@ -49,6 +49,18 @@ describe("web routing through the real Agent", () => {
     const catalog = new WebData({ ...mockConfig, owner: mockConfig.owner }).catalog();
     expect(catalog.sessions.find((s) => s.kind === "dm")?.stats).toMatchObject({ contextUsed: 5000, contextMax: 200000, contextEstimated: false });
   });
+  it("stamps a message from Tomo for iOS as tomo-ios, one from the browser as web, on the same owner session", async () => {
+    mockSdk.responseFn = () => ["ok"];
+    const fromApp = randomUUID();
+    await web.receive({ requestId: fromApp, text: "from the phone", client: "ios" }); await drainQueue(agent);
+    await web.receive({ requestId: randomUUID(), text: "from the browser" }); await drainQueue(agent);
+    expect(mockSdk.promptsBySession.map((p) => p.sessionKey)).toEqual(["dm:owner", "dm:owner"]);
+    expect(mockSdk.promptsBySession[0].text).toMatch(/^\[tomo-ios · \w{3} \d{4}\/\d{2}\/\d{2} \d{2}:\d{2} [^\]]+\] from the phone/);
+    expect(mockSdk.promptsBySession[1].text).toMatch(/^\[web · \w{3} \d{4}\/\d{2}\/\d{2} \d{2}:\d{2} [^\]]+\] from the browser/);
+    // Only the stamp: the transcript, the reply and the request are the web's as ever.
+    expect(store().get("dm:owner").messages.find((m) => m.role === "user")).toMatchObject({ content: "from the phone", channel: "web", requestId: fromApp });
+    expect(web.request(fromApp).state).toBe("completed");
+  });
   it("never changes the persistent notification target or provider reply policy", async () => {
     await sendProvider("provider question"); await drainQueue(agent);
     const previous = store().getReplyTarget("dm:owner");
@@ -154,7 +166,7 @@ describe("web routing through the real Agent", () => {
   });
   it("settles a joined web request on SDK failure without retrying or duplicating partial transcripts", async () => {
     mockSdk.steerEcho = true;
-    mockSdk.nextResult = { subtype: "error_max_turns", is_error: true, errors: ["Synthetic turn failure"] };
+    mockSdk.nextResult = { subtype: "error_during_execution", is_error: true, errors: ["Synthetic turn failure"] };
     let release!: () => void; const gate = new Promise<void>((resolve) => { release = resolve; });
     mockSdk.responseFn = async (text) => { if (text.includes("ROOT")) { await gate; return "Partial root reply"; } return "Partial shared reply"; };
     await sendProvider("ROOT");
@@ -168,7 +180,7 @@ describe("web routing through the real Agent", () => {
     expect(web.request(requestId).joined).toBe(true);
     const assistant = store().get("dm:owner").messages.filter((m) => m.role === "assistant");
     expect(assistant.filter((m) => m.content.includes("Partial shared reply"))).toHaveLength(1);
-    expect(assistant.filter((m) => m.content.includes("ran out of steps"))).toHaveLength(1);
+    expect(assistant.filter((m) => m.content.includes("the turn stopped early"))).toHaveLength(1);
   });
   it("never re-runs a steer the SDK already took when the session dies before its echo", async () => {
     // No echo: the correction sits in the SDK input queue, unconfirmed.

@@ -41,6 +41,21 @@ describe("renderStatusReport", () => {
   });
 
 
+  it("flags a stale LaunchAgent with each difference and the reinstall command", () => {
+    const r = baseReport();
+    r.daemon = { ...r.daemon, autostart: true };
+    r.autostartDrift = {
+      plistPath: "/Users/me/Library/LaunchAgents/ai.tomo.plist",
+      differences: ["ExitTimeOut: missing, expected 60"],
+      reinstallCommand: "tomo autostart reinstall",
+    };
+    const out = renderStatusReport(r, NOW);
+    expect(out).toContain("Autostart: the installed LaunchAgent is out of date (/Users/me/Library/LaunchAgents/ai.tomo.plist)");
+    expect(out).toContain("≠ ExitTimeOut: missing, expected 60");
+    expect(out).toContain("`tomo autostart reinstall`");
+    expect(renderStatusReport(baseReport(), NOW)).not.toContain("out of date");
+  });
+
   it("renders a running daemon with uptime", () => {
     const out = renderStatusReport(baseReport(), NOW);
     expect(out).toContain("Tomo v1.2.3 — running (PID 4321, up 2h 30m)");
@@ -136,5 +151,17 @@ describe("renderStatusReport", () => {
       r.web = { port: 9465, listening: false, record: null };
       expect(renderStatusReport(r, NOW)).toContain("  web        DOWN — nothing listening on port 9465");
     });
+  });
+});
+
+describe("renderStatusReport: disk", () => {
+  it("shows free space, and says what is deferred when it is low", () => {
+    const r = baseReport();
+    r.disk = { level: "ok", freeBytes: 35.2 * 1024 ** 3, lowFreeGB: 8, criticalFreeGB: 3 };
+    expect(renderStatusReport(r, NOW)).toContain("Disk: 35.2 GB free");
+    r.disk = { level: "low", freeBytes: 6.1 * 1024 ** 3, lowFreeGB: 8, criticalFreeGB: 3 };
+    expect(renderStatusReport(r, NOW)).toContain("Disk: LOW — 6.1 GB free (below 8 GB); backups and archive maintenance are deferred");
+    r.disk = { level: "critical", freeBytes: 1 * 1024 ** 3, lowFreeGB: 8, criticalFreeGB: 3 };
+    expect(renderStatusReport(r, NOW)).toContain("Disk: CRITICAL — 1.0 GB free (below 3 GB)");
   });
 });

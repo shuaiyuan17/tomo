@@ -1,6 +1,6 @@
-import { afterAll, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { connect } from "node:net";
 import { McpOAuthManager, startCallbackServer } from "../src/mcp/oauth.js";
@@ -20,54 +20,58 @@ function resetDir() {
   mkdirSync(TEST_DIR, { recursive: true });
 }
 
+const TOKEN_ENDPOINT = "https://auth.example/token";
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+}
+
+/** A token endpoint's 200 answer: Bearer, plus the fields the test names. */
+function tokenResponse(fields: { access_token: string; refresh_token?: string; expires_in?: number }): Response {
+  return jsonResponse({ token_type: "Bearer", ...fields });
+}
+
+/** auth.example's authorization-server metadata. */
+function metadataResponse(): Response {
+  return jsonResponse({ authorization_endpoint: "https://auth.example/authorize", token_endpoint: TOKEN_ENDPOINT });
+}
+
+/** A stored token record, refreshable at auth.example for client-123 unless a field says otherwise. */
+function record(fields: { expiresAt: number } & Record<string, unknown>): Record<string, unknown> {
+  return {
+    accessToken: "old-access",
+    refreshToken: "refresh-1",
+    tokenType: "Bearer",
+    clientId: "client-123",
+    tokenEndpoint: TOKEN_ENDPOINT,
+    updatedAt: 0,
+    ...fields,
+  };
+}
+
+/** A fresh TEST_DIR whose default store, `secrets/mcp-oauth.json`, holds these records. Returns its path. */
+function seedStore(mcpOAuth: Record<string, unknown>): string {
+  resetDir();
+  const secretsDir = join(TEST_DIR, "secrets");
+  mkdirSync(secretsDir, { recursive: true });
+  const path = join(secretsDir, "mcp-oauth.json");
+  writeFileSync(path, JSON.stringify({ mcpOAuth }));
+  return path;
+}
+
+function storedRecord(path: string, key: string) {
+  return JSON.parse(readFileSync(path, "utf-8")).mcpOAuth[key];
+}
+
+function quietWarn() {
+  return vi.spyOn(log, "warn").mockImplementation(() => {});
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 describe("McpOAuthManager", () => {
-  it("writes refreshed OAuth tokens to mcp-oauth.json and leaves keychain.json untouched", async () => {
-    resetDir();
-    const secretsDir = join(TEST_DIR, "secrets");
-    mkdirSync(secretsDir, { recursive: true });
-    const keychainPath = join(secretsDir, "keychain.json");
-    const oauthPath = join(secretsDir, "mcp-oauth.json");
-    const keychainContent = JSON.stringify({ _meta: {}, entries: [{ service: "login" }] }, null, 2);
-    writeFileSync(keychainPath, keychainContent);
-    writeFileSync(oauthPath, JSON.stringify({
-      mcpOAuth: {
-        github: {
-          accessToken: "old-access",
-          refreshToken: "refresh-token",
-          tokenType: "Bearer",
-          expiresAt: 1_000_000 + 1_000,
-          clientId: "client-123",
-          tokenEndpoint: "https://auth.example/token",
-          updatedAt: 999_000,
-        },
-      },
-    }));
-
-    const manager = new McpOAuthManager({
-      workspaceDir: TEST_DIR,
-      now: () => 1_000_000,
-      fetchImpl: async () => new Response(JSON.stringify({
-        access_token: "fresh-access",
-        token_type: "Bearer",
-        expires_in: 3600,
-      }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      }),
-    });
-
-    await manager.withOAuthHeader("github", {
-      server: { type: "http", url: "https://api.githubcopilot.com/mcp/" },
-      oauth: { clientId: "client-123", scopes: [], tokenStoreKey: "github" },
-    }, async () => {
-      throw new Error("auth should not be requested");
-    });
-
-    expect(readFileSync(keychainPath, "utf-8")).toBe(keychainContent);
-    const stored = JSON.parse(readFileSync(oauthPath, "utf-8"));
-    expect(stored.mcpOAuth.github.accessToken).toBe("fresh-access");
-    expect((statSync(oauthPath).mode & 0o777)).toBe(0o600);
-  });
 
   it("preserves static headers when no OAuth block is configured", async () => {
     resetDir();
@@ -98,19 +102,9 @@ describe("McpOAuthManager", () => {
   });
 
   it("notifies the host when an authenticated server config becomes ready", async () => {
-    resetDir();
-    const tokenStorePath = join(TEST_DIR, "secrets", "mcp-oauth.json");
-    mkdirSync(join(TEST_DIR, "secrets"), { recursive: true });
-    writeFileSync(tokenStorePath, JSON.stringify({
-      mcpOAuth: {
-        docs: {
-          accessToken: "fresh-access",
-          tokenType: "Bearer",
-          expiresAt: 4_600_000,
-          updatedAt: 1_000_000,
-        },
-      },
-    }));
+    const tokenStorePath = seedStore({
+      docs: record({ accessToken: "fresh-access", refreshToken: undefined, expiresAt: 4_600_000 }),
+    });
     const onServerAuthReady = vi.fn();
     let signalReady!: () => void;
     const ready = new Promise<void>((resolve) => { signalReady = resolve; });
@@ -209,41 +203,24 @@ describe("McpOAuthManager", () => {
     });
   });
 
-  it("refreshes near-expiry access tokens and injects Authorization without dropping static headers", async () => {
-    resetDir();
-    const tokenStorePath = join(TEST_DIR, "secrets", "keychain.json");
-    mkdirSync(join(TEST_DIR, "secrets"), { recursive: true });
-    writeFileSync(tokenStorePath, JSON.stringify({
-      mcpOAuth: {
-        github: {
-          accessToken: "old-access",
-          refreshToken: "refresh-token",
-          tokenType: "Bearer",
-          expiresAt: 1_000_000 + 1_000,
-          clientId: "client-123",
-          tokenEndpoint: "https://auth.example/token",
-          updatedAt: 999_000,
-        },
-      },
-    }));
+  it("refreshes near-expiry access tokens into mcp-oauth.json, keeping static headers and leaving keychain.json untouched", async () => {
+    const tokenStorePath = seedStore({
+      github: record({ refreshToken: "refresh-token", expiresAt: 1_000_000 + 1_000 }),
+    });
+    // A keychain export beside the store: never read, never written.
+    const keychainPath = join(TEST_DIR, "secrets", "keychain.json");
+    const keychainContent = JSON.stringify({ _meta: {}, entries: [{ service: "login" }] }, null, 2);
+    writeFileSync(keychainPath, keychainContent);
 
     const seenBodies: string[] = [];
+    // No tokenStorePath: the default, secrets/mcp-oauth.json, is the store.
     const manager = new McpOAuthManager({
       workspaceDir: TEST_DIR,
-      tokenStorePath,
       now: () => 1_000_000,
       fetchImpl: async (input, init) => {
-        expect(String(input)).toBe("https://auth.example/token");
+        expect(String(input)).toBe(TOKEN_ENDPOINT);
         seenBodies.push(String(init?.body));
-        return new Response(JSON.stringify({
-          access_token: "fresh-access",
-          refresh_token: "fresh-refresh",
-          token_type: "Bearer",
-          expires_in: 3600,
-        }), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        });
+        return tokenResponse({ access_token: "fresh-access", refresh_token: "fresh-refresh", expires_in: 3600 });
       },
     });
 
@@ -275,11 +252,12 @@ describe("McpOAuthManager", () => {
     expect(seenBodies[0]).toContain("grant_type=refresh_token");
     expect(seenBodies[0]).toContain("refresh_token=refresh-token");
 
-    const stored = JSON.parse(readFileSync(tokenStorePath, "utf-8"));
-    expect(stored.mcpOAuth.github.accessToken).toBe("fresh-access");
-    expect(stored.mcpOAuth.github.refreshToken).toBe("fresh-refresh");
-    expect(stored.mcpOAuth.github.expiresAt).toBe(1_000_000 + 3_600_000);
+    const stored = storedRecord(tokenStorePath, "github");
+    expect(stored.accessToken).toBe("fresh-access");
+    expect(stored.refreshToken).toBe("fresh-refresh");
+    expect(stored.expiresAt).toBe(1_000_000 + 3_600_000);
     expect((statSync(tokenStorePath).mode & 0o777)).toBe(0o600);
+    expect(readFileSync(keychainPath, "utf-8")).toBe(keychainContent);
   });
 
   it("does not read keychain.json as an OAuth store", async () => {
@@ -327,21 +305,15 @@ describe("McpOAuthManager", () => {
           return new Response("", { status: 401 });
         }
         if (String(input) === "https://agent.robinhood.com/.well-known/oauth-protected-resource/mcp/trading") {
-          return new Response(JSON.stringify({
+          return jsonResponse({
             resource: "https://agent.robinhood.com/mcp/trading",
             authorization_servers: ["https://auth.robinhood.com"],
-          }), {
-            status: 200,
-            headers: { "Content-Type": "application/json" },
           });
         }
         if (String(input) === "https://auth.robinhood.com/.well-known/oauth-authorization-server") {
-          return new Response(JSON.stringify({
+          return jsonResponse({
             authorization_endpoint: "https://auth.robinhood.com/authorize",
             token_endpoint: "https://auth.robinhood.com/token",
-          }), {
-            status: 200,
-            headers: { "Content-Type": "application/json" },
           });
         }
         throw new Error(`unexpected fetch ${String(input)}`);
@@ -374,20 +346,9 @@ describe("McpOAuthManager", () => {
   });
 
   it("uses an unexpired stored token without refreshing", async () => {
-    resetDir();
-    const tokenStorePath = join(TEST_DIR, "secrets", "keychain.json");
-    mkdirSync(join(TEST_DIR, "secrets"), { recursive: true });
-    writeFileSync(tokenStorePath, JSON.stringify({
-      mcpOAuth: {
-        robinhood: {
-          accessToken: "still-good",
-          refreshToken: "refresh-token",
-          tokenType: "Bearer",
-          expiresAt: 1_000_000 + 600_000,
-          updatedAt: 999_000,
-        },
-      },
-    }));
+    const tokenStorePath = seedStore({
+      robinhood: record({ accessToken: "still-good", expiresAt: 1_000_000 + 600_000 }),
+    });
 
     const manager = new McpOAuthManager({
       workspaceDir: TEST_DIR,
@@ -443,10 +404,7 @@ describe("McpOAuthManager", () => {
       workspaceDir: TEST_DIR,
       fetchImpl: async (input) => {
         expect(String(input)).toBe("https://auth.example/.well-known/oauth-authorization-server");
-        return new Response(JSON.stringify({
-          authorization_endpoint: "https://auth.example/authorize",
-          token_endpoint: "https://auth.example/token",
-        }), { status: 200, headers: { "Content-Type": "application/json" } });
+        return metadataResponse();
       },
       onServerAuthError: (name, err) => {
         authError({ name, message: err instanceof Error ? err.message : String(err) });
@@ -503,20 +461,12 @@ describe("McpOAuthManager", () => {
       now: () => 1_000_000,
       fetchImpl: async (input, init) => {
         if (String(input) === "https://auth.example/.well-known/oauth-authorization-server") {
-          return new Response(JSON.stringify({
-            authorization_endpoint: "https://auth.example/authorize",
-            token_endpoint: "https://auth.example/token",
-          }), { status: 200, headers: { "Content-Type": "application/json" } });
+          return metadataResponse();
         }
-        if (String(input) === "https://auth.example/token") {
+        if (String(input) === TOKEN_ENDPOINT) {
           const body = new URLSearchParams(String(init?.body));
           expect(body.get("code_verifier")).toBeTruthy();
-          return new Response(JSON.stringify({
-            access_token: `access-${body.get("code")}`,
-            refresh_token: "refresh-token",
-            token_type: "Bearer",
-            expires_in: 3600,
-          }), { status: 200, headers: { "Content-Type": "application/json" } });
+          return tokenResponse({ access_token: `access-${body.get("code")}`, refresh_token: "refresh-token", expires_in: 3600 });
         }
         throw new Error(`unexpected fetch ${String(input)}`);
       },
@@ -569,19 +519,9 @@ describe("McpOAuthManager", () => {
   });
 
   it("forces per-server re-login and accepts a bare code when exactly one flow is pending", async () => {
-    resetDir();
-    const tokenStorePath = join(TEST_DIR, "secrets", "mcp-oauth.json");
-    mkdirSync(join(TEST_DIR, "secrets"), { recursive: true });
-    writeFileSync(tokenStorePath, JSON.stringify({
-      mcpOAuth: {
-        docs: {
-          accessToken: "still-valid",
-          tokenType: "Bearer",
-          expiresAt: 9_000_000,
-          updatedAt: 900_000,
-        },
-      },
-    }));
+    const tokenStorePath = seedStore({
+      docs: record({ accessToken: "still-valid", refreshToken: undefined, expiresAt: 9_000_000 }),
+    });
     const servers: Record<string, ExternalMcpServerConfig> = {
       docs: {
         server: { type: "http", url: "https://docs.example/mcp" },
@@ -599,18 +539,11 @@ describe("McpOAuthManager", () => {
       now: () => 1_000_000,
       fetchImpl: async (input, init) => {
         if (String(input).includes(".well-known/oauth-authorization-server")) {
-          return new Response(JSON.stringify({
-            authorization_endpoint: "https://auth.example/authorize",
-            token_endpoint: "https://auth.example/token",
-          }), { status: 200, headers: { "Content-Type": "application/json" } });
+          return metadataResponse();
         }
-        if (String(input) === "https://auth.example/token") {
+        if (String(input) === TOKEN_ENDPOINT) {
           const body = new URLSearchParams(String(init?.body));
-          return new Response(JSON.stringify({
-            access_token: `replacement-${body.get("code")}`,
-            token_type: "Bearer",
-            expires_in: 7200,
-          }), { status: 200, headers: { "Content-Type": "application/json" } });
+          return tokenResponse({ access_token: `replacement-${body.get("code")}`, expires_in: 7200 });
         }
         throw new Error(`unexpected fetch ${String(input)}`);
       },
@@ -657,17 +590,11 @@ describe("McpOAuthManager", () => {
         if (String(input).includes(".well-known/oauth-authorization-server")) {
           metadataCalls++;
           if (metadataCalls === 1) throw new Error("transient discovery failure");
-          return new Response(JSON.stringify({
-            authorization_endpoint: "https://auth.example/authorize",
-            token_endpoint: "https://auth.example/token",
-          }), { status: 200, headers: { "Content-Type": "application/json" } });
+          return metadataResponse();
         }
-        if (String(input) === "https://auth.example/token") {
+        if (String(input) === TOKEN_ENDPOINT) {
           const body = new URLSearchParams(String(init?.body));
-          return new Response(JSON.stringify({
-            access_token: `fresh-${body.get("code")}`,
-            token_type: "Bearer",
-          }), { status: 200, headers: { "Content-Type": "application/json" } });
+          return tokenResponse({ access_token: `fresh-${body.get("code")}` });
         }
         throw new Error(`unexpected fetch ${String(input)}`);
       },
@@ -698,15 +625,6 @@ describe("McpOAuthManager", () => {
   // token that expires while a session is live was never refreshed. The sweep
   // is the only thing that re-reads the store for a running daemon.
   describe("proactive refresh sweep", () => {
-    function seedStore(token: Record<string, unknown>): string {
-      resetDir();
-      const secretsDir = join(TEST_DIR, "secrets");
-      mkdirSync(secretsDir, { recursive: true });
-      const tokenStorePath = join(secretsDir, "mcp-oauth.json");
-      writeFileSync(tokenStorePath, JSON.stringify({ mcpOAuth: { cloudflare: token } }));
-      return tokenStorePath;
-    }
-
     const servers: Record<string, ExternalMcpServerConfig> = {
       "cloudflare-api": {
         server: { type: "http", url: "https://api.example/mcp", headers: { "X-Static": "yes" } },
@@ -714,34 +632,43 @@ describe("McpOAuthManager", () => {
       },
     };
 
+    /** alpha and beta: two servers sharing the `cloudflare` credential. */
+    const shared: Record<string, ExternalMcpServerConfig> = {
+      alpha: {
+        server: { type: "http", url: "https://alpha.example/mcp" },
+        oauth: { clientId: "client-123", scopes: [], tokenStoreKey: "cloudflare" },
+      },
+      beta: {
+        server: { type: "http", url: "https://beta.example/mcp" },
+        oauth: { clientId: "client-123", scopes: [], tokenStoreKey: "cloudflare" },
+      },
+    };
+
     const NOW = 2_000_000;
+
+    /** A gate the token endpoint waits on, so concurrent callers really overlap. */
+    function tokenGate() {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      return { gate, release };
+    }
+
+    const authOf = (server: unknown) => (server as { headers?: Record<string, string> }).headers?.Authorization ?? "";
 
     it("refreshes a token inside the expiry skew and hot-mounts the new header", async () => {
       const tokenStorePath = seedStore({
-        accessToken: "old-access",
-        refreshToken: "refresh-1",
-        tokenType: "Bearer",
         // 60s left: expired for all practical purposes, inside the 5min skew.
-        expiresAt: NOW + 60_000,
-        clientId: "client-123",
-        tokenEndpoint: "https://auth.example/token",
-        updatedAt: NOW - 3_540_000,
+        cloudflare: record({ expiresAt: NOW + 60_000 }),
       });
       const ready: Array<{ name: string; server: unknown }> = [];
       const tokenCalls: URLSearchParams[] = [];
       const manager = new McpOAuthManager({
         workspaceDir: TEST_DIR,
-        tokenStorePath,
         now: () => NOW,
         fetchImpl: async (input, init) => {
-          expect(String(input)).toBe("https://auth.example/token");
+          expect(String(input)).toBe(TOKEN_ENDPOINT);
           tokenCalls.push(new URLSearchParams(String(init?.body)));
-          return new Response(JSON.stringify({
-            access_token: "fresh-access",
-            refresh_token: "refresh-2",
-            token_type: "Bearer",
-            expires_in: 3600,
-          }), { status: 200, headers: { "Content-Type": "application/json" } });
+          return tokenResponse({ access_token: "fresh-access", refresh_token: "refresh-2", expires_in: 3600 });
         },
         onServerAuthReady: (name, server) => { ready.push({ name, server }); },
       });
@@ -759,25 +686,16 @@ describe("McpOAuthManager", () => {
           headers: { "X-Static": "yes", Authorization: "Bearer fresh-access" },
         },
       }]);
-      const stored = JSON.parse(readFileSync(tokenStorePath, "utf-8")).mcpOAuth.cloudflare;
+      const stored = storedRecord(tokenStorePath, "cloudflare");
       expect(stored.accessToken).toBe("fresh-access");
       expect(stored.refreshToken).toBe("refresh-2");
       expect(stored.expiresAt).toBe(NOW + 3_600_000);
     });
 
     it("leaves a token with plenty of life alone", async () => {
-      const tokenStorePath = seedStore({
-        accessToken: "old-access",
-        refreshToken: "refresh-1",
-        tokenType: "Bearer",
-        expiresAt: NOW + 30 * 60_000,
-        clientId: "client-123",
-        tokenEndpoint: "https://auth.example/token",
-        updatedAt: NOW,
-      });
+      seedStore({ cloudflare: record({ expiresAt: NOW + 30 * 60_000 }) });
       const manager = new McpOAuthManager({
         workspaceDir: TEST_DIR,
-        tokenStorePath,
         now: () => NOW,
         fetchImpl: async () => { throw new Error("fetch should not be called"); },
         onServerAuthReady: () => { throw new Error("no hot-mount expected"); },
@@ -788,49 +706,30 @@ describe("McpOAuthManager", () => {
 
     it("refreshes on demand after a 401, even before the skew window opens", async () => {
       const tokenStorePath = seedStore({
-        accessToken: "revoked-access",
-        refreshToken: "refresh-1",
-        tokenType: "Bearer",
-        expiresAt: NOW + 30 * 60_000,
-        clientId: "client-123",
-        tokenEndpoint: "https://auth.example/token",
-        updatedAt: NOW,
+        cloudflare: record({ accessToken: "revoked-access", expiresAt: NOW + 30 * 60_000 }),
       });
       const ready: string[] = [];
       const manager = new McpOAuthManager({
         workspaceDir: TEST_DIR,
-        tokenStorePath,
         now: () => NOW,
-        fetchImpl: async () => new Response(JSON.stringify({
-          access_token: "fresh-access",
-          token_type: "Bearer",
-          expires_in: 3600,
-        }), { status: 200, headers: { "Content-Type": "application/json" } }),
+        fetchImpl: async () => tokenResponse({ access_token: "fresh-access", expires_in: 3600 }),
         onServerAuthReady: (name) => { ready.push(name); },
       });
 
       await expect(manager.refreshServerToken("cloudflare-api", servers)).resolves.toBe("refreshed");
       expect(ready).toEqual(["cloudflare-api"]);
-      expect(JSON.parse(readFileSync(tokenStorePath, "utf-8")).mcpOAuth.cloudflare.accessToken)
-        .toBe("fresh-access");
+      expect(storedRecord(tokenStorePath, "cloudflare").accessToken).toBe("fresh-access");
     });
 
     it("never opens a browser flow when the sweep's refresh is rejected", async () => {
       const tokenStorePath = seedStore({
-        accessToken: "old-access",
-        refreshToken: "revoked",
-        tokenType: "Bearer",
-        expiresAt: NOW - 1_000,
-        clientId: "client-123",
-        tokenEndpoint: "https://auth.example/token",
-        updatedAt: NOW - 3_600_000,
+        cloudflare: record({ refreshToken: "revoked", expiresAt: NOW - 1_000 }),
       });
       const manager = new McpOAuthManager({
         workspaceDir: TEST_DIR,
-        tokenStorePath,
         now: () => NOW,
         fetchImpl: async (input) => {
-          if (String(input) === "https://auth.example/token") {
+          if (String(input) === TOKEN_ENDPOINT) {
             return new Response("invalid_grant", { status: 400 });
           }
           throw new Error(`unexpected fetch ${String(input)}`);
@@ -840,8 +739,7 @@ describe("McpOAuthManager", () => {
 
       await expect(manager.refreshExpiringTokens(servers)).resolves.toEqual([]);
       // The stored record is untouched, and the failure is visible in /mcp.
-      expect(JSON.parse(readFileSync(tokenStorePath, "utf-8")).mcpOAuth.cloudflare.accessToken)
-        .toBe("old-access");
+      expect(storedRecord(tokenStorePath, "cloudflare").accessToken).toBe("old-access");
       expect(manager.getServerStatuses(servers)).toMatchObject([{
         name: "cloudflare-api",
         state: "auth-failed",
@@ -850,17 +748,9 @@ describe("McpOAuthManager", () => {
     });
 
     it("does nothing for a server with no stored refresh token", async () => {
-      const tokenStorePath = seedStore({
-        accessToken: "old-access",
-        tokenType: "Bearer",
-        expiresAt: NOW - 1_000,
-        clientId: "client-123",
-        tokenEndpoint: "https://auth.example/token",
-        updatedAt: NOW - 3_600_000,
-      });
+      seedStore({ cloudflare: record({ refreshToken: undefined, expiresAt: NOW - 1_000 }) });
       const manager = new McpOAuthManager({
         workspaceDir: TEST_DIR,
-        tokenStorePath,
         now: () => NOW,
         fetchImpl: async () => { throw new Error("fetch should not be called"); },
       });
@@ -869,140 +759,84 @@ describe("McpOAuthManager", () => {
       await expect(manager.refreshServerToken("cloudflare-api", servers)).resolves.toBe("skipped");
     });
 
-    // Codex review, objection 1: serialization was keyed by server name, so
-    // two servers sharing one tokenStoreKey could each spend the same
-    // rotating refresh token.
-    it("spends one refresh token once for two servers sharing a tokenStoreKey", async () => {
-      const tokenStorePath = seedStore({
-        accessToken: "old-access",
-        refreshToken: "refresh-1",
-        tokenType: "Bearer",
-        expiresAt: NOW - 1_000,
-        clientId: "client-123",
-        tokenEndpoint: "https://auth.example/token",
-        updatedAt: NOW - 3_600_000,
-      });
-      const shared: Record<string, ExternalMcpServerConfig> = {
-        "cloudflare-api": {
-          server: { type: "http", url: "https://api.example/mcp" },
-          oauth: { clientId: "client-123", scopes: [], tokenStoreKey: "cloudflare" },
-        },
-        "cloudflare-docs": {
-          server: { type: "http", url: "https://docs.example/mcp" },
-          oauth: { clientId: "client-123", scopes: [], tokenStoreKey: "cloudflare" },
-        },
-      };
+    // One exchange per tokenStoreKey, however the callers overlap: the
+    // credential's refresh token rotates, so a second exchange would spend a
+    // token the first already used up. Two code paths sit under this: a 401
+    // (refreshServerToken) joins whatever exchange is out for the key, and a
+    // session build (refreshStoredToken) keeps its own in-flight map. Each row
+    // asserts every caller's OWN outcome, not just the exchange count: a
+    // caller that answered "skipped" would also leave one exchange.
+    type Via = "sweep" | "401" | "build";
+    it.each<{ name: string; calls: Array<[Via, string[]]>; flushBetween?: boolean; remounted?: string[] }>([
+      // Codex review, objection 1: serialization was keyed by server name, so
+      // two servers sharing one tokenStoreKey could each spend the same
+      // rotating refresh token. ONE sweep over both siblings, re-mounting each
+      // of them exactly once.
+      { name: "one sweep over two servers sharing the key", calls: [["sweep", ["alpha", "beta"]]], remounted: ["alpha", "beta"] },
+      { name: "a 401 on each of two sibling servers at once", calls: [["401", ["alpha"]], ["401", ["beta"]]] },
+      // Codex round 3, finding 1: the build path (getFreshToken) never
+      // registered its own exchange, so two sibling session builds could spend
+      // the same rotating refresh token concurrently.
+      { name: "two sibling session builds at once", calls: [["build", ["alpha"]], ["build", ["beta"]]] },
+      // Codex round 4, finding 3: a sibling 401 while a build's refresh is out
+      // used to be told "skipped"; it adopts that refresh's outcome instead.
+      // The flush lets the build reach its exchange before the 401 arrives.
+      { name: "a sibling 401 while a build's refresh is out", calls: [["build", ["alpha"]], ["401", ["beta"]]], flushBetween: true },
+      { name: "a sweep and a 401 on the same server", calls: [["sweep", ["alpha"]], ["401", ["alpha"]]] },
+    ])("performs one exchange for $name", async ({ calls, flushBetween, remounted }) => {
+      const tokenStorePath = seedStore({ cloudflare: record({ expiresAt: NOW - 1_000 }) });
+      const { gate, release } = tokenGate();
       const refreshTokensSent: string[] = [];
       const ready: Array<{ name: string; auth: string }> = [];
       const manager = new McpOAuthManager({
         workspaceDir: TEST_DIR,
-        tokenStorePath,
         now: () => NOW,
         fetchImpl: async (_input, init) => {
           refreshTokensSent.push(new URLSearchParams(String(init?.body)).get("refresh_token") ?? "");
-          return new Response(JSON.stringify({
-            access_token: "fresh-access",
-            refresh_token: "rotated-refresh",
-            token_type: "Bearer",
-            expires_in: 3600,
-          }), { status: 200, headers: { "Content-Type": "application/json" } });
+          await gate;
+          return tokenResponse({ access_token: "fresh-access", refresh_token: "rotated-refresh", expires_in: 3600 });
         },
-        onServerAuthReady: (name, server) => {
-          ready.push({
-            name,
-            auth: (server as { headers?: Record<string, string> }).headers?.Authorization ?? "",
-          });
-        },
+        onServerAuthReady: (name, server) => { ready.push({ name, auth: authOf(server) }); },
       });
 
-      const names = await manager.refreshExpiringTokens(shared);
-
-      // ONE exchange for the shared credential...
-      expect(refreshTokensSent).toEqual(["refresh-1"]);
-      // ...but BOTH servers are re-mounted with the new header.
-      expect(names.sort()).toEqual(["cloudflare-api", "cloudflare-docs"]);
-      expect(ready).toEqual([
-        { name: "cloudflare-api", auth: "Bearer fresh-access" },
-        { name: "cloudflare-docs", auth: "Bearer fresh-access" },
-      ]);
-    });
-
-    it("serializes a concurrent refresh across two servers on the same tokenStoreKey", async () => {
-      const tokenStorePath = seedStore({
-        accessToken: "old-access",
-        refreshToken: "refresh-1",
-        tokenType: "Bearer",
-        expiresAt: NOW - 1_000,
-        clientId: "client-123",
-        tokenEndpoint: "https://auth.example/token",
-        updatedAt: NOW - 3_600_000,
-      });
-      const shared: Record<string, ExternalMcpServerConfig> = {
-        alpha: {
-          server: { type: "http", url: "https://alpha.example/mcp" },
-          oauth: { clientId: "client-123", scopes: [], tokenStoreKey: "cloudflare" },
-        },
-        beta: {
-          server: { type: "http", url: "https://beta.example/mcp" },
-          oauth: { clientId: "client-123", scopes: [], tokenStoreKey: "cloudflare" },
-        },
+      // Each caller checks its own result, whatever shape its entry point returns.
+      const call = async (via: Via, names: string[]): Promise<void> => {
+        const scope = Object.fromEntries(names.map((n) => [n, shared[n]!]));
+        if (via === "sweep") {
+          expect((await manager.refreshExpiringTokens(scope)).sort()).toEqual(names);
+          // Every server the sweep refreshed is re-mounted with the new header.
+          for (const name of names) expect(ready).toContainEqual({ name, auth: "Bearer fresh-access" });
+        } else if (via === "401") {
+          expect(await manager.refreshServerToken(names[0]!, shared)).toBe("refreshed");
+        } else {
+          const built = await manager.buildServersWithAuth(scope, async () => { throw new Error("no browser flow expected"); });
+          for (const name of names) expect(built[name]).toMatchObject({ headers: { Authorization: "Bearer fresh-access" } });
+        }
       };
-      let releaseToken!: () => void;
-      const tokenGate = new Promise<void>((resolve) => { releaseToken = resolve; });
-      let exchanges = 0;
-      const manager = new McpOAuthManager({
-        workspaceDir: TEST_DIR,
-        tokenStorePath,
-        now: () => NOW,
-        fetchImpl: async () => {
-          exchanges++;
-          await tokenGate;
-          return new Response(JSON.stringify({
-            access_token: "fresh-access",
-            refresh_token: "rotated-refresh",
-            token_type: "Bearer",
-            expires_in: 3600,
-          }), { status: 200, headers: { "Content-Type": "application/json" } });
-        },
-      });
+      const running: Array<Promise<void>> = [];
+      for (const [via, names] of calls) {
+        if (flushBetween && running.length > 0) await flushMicrotasks();
+        running.push(call(via, names));
+      }
+      release();
+      await Promise.all(running);
+      if (remounted) expect(ready.map((r) => r.name).sort()).toEqual(remounted);
 
-      const first = manager.refreshServerToken("alpha", shared);
-      const second = manager.refreshServerToken("beta", shared);
-      releaseToken();
-
-      await expect(first).resolves.toBe("refreshed");
-      await expect(second).resolves.toBe("refreshed");
-      expect(exchanges).toBe(1);
-      expect(JSON.parse(readFileSync(tokenStorePath, "utf-8")).mcpOAuth.cloudflare.refreshToken)
-        .toBe("rotated-refresh");
+      expect(refreshTokensSent).toEqual(["refresh-1"]);
+      expect(storedRecord(tokenStorePath, "cloudflare").refreshToken).toBe("rotated-refresh");
     });
 
     // Codex review, objection 1: a slow refresh must not clobber a fresher
     // record written for the same key while it was in flight.
     it("discards a refresh whose store record moved under it", async () => {
-      const tokenStorePath = seedStore({
-        revision: 3,
-        accessToken: "old-access",
-        refreshToken: "refresh-1",
-        tokenType: "Bearer",
-        expiresAt: NOW - 1_000,
-        clientId: "client-123",
-        tokenEndpoint: "https://auth.example/token",
-        updatedAt: NOW - 3_600_000,
-      });
-      let releaseToken!: () => void;
-      const tokenGate = new Promise<void>((resolve) => { releaseToken = resolve; });
+      const tokenStorePath = seedStore({ cloudflare: record({ revision: 3, expiresAt: NOW - 1_000 }) });
+      const { gate, release } = tokenGate();
       const manager = new McpOAuthManager({
         workspaceDir: TEST_DIR,
-        tokenStorePath,
         now: () => NOW,
         fetchImpl: async () => {
-          await tokenGate;
-          return new Response(JSON.stringify({
-            access_token: "stale-refresh-result",
-            token_type: "Bearer",
-            expires_in: 3600,
-          }), { status: 200, headers: { "Content-Type": "application/json" } });
+          await gate;
+          return tokenResponse({ access_token: "stale-refresh-result", expires_in: 3600 });
         },
         onServerAuthReady: () => { throw new Error("a superseded refresh must not re-mount"); },
       });
@@ -1012,143 +846,52 @@ describe("McpOAuthManager", () => {
       // through writeToken, so it advances the revision.
       writeFileSync(tokenStorePath, JSON.stringify({
         mcpOAuth: {
-          cloudflare: {
+          cloudflare: record({
             revision: 4,
             accessToken: "login-access",
             refreshToken: "login-refresh",
-            tokenType: "Bearer",
             expiresAt: NOW + 3_600_000,
-            clientId: "client-123",
-            tokenEndpoint: "https://auth.example/token",
-            updatedAt: NOW,
-          },
+          }),
         },
       }));
-      releaseToken();
+      release();
 
       await expect(inFlight).resolves.toBe("superseded");
-      const stored = JSON.parse(readFileSync(tokenStorePath, "utf-8")).mcpOAuth.cloudflare;
+      const stored = storedRecord(tokenStorePath, "cloudflare");
       expect(stored.accessToken).toBe("login-access");
       expect(stored.refreshToken).toBe("login-refresh");
-    });
-
-    // Codex round 3, finding 1: the build path (getFreshToken) never
-    // registered its own exchange, so two sibling session builds could spend
-    // the same rotating refresh token concurrently.
-    it("performs one exchange when two servers sharing a key are built concurrently", async () => {
-      const tokenStorePath = seedStore({
-        accessToken: "old-access",
-        refreshToken: "refresh-1",
-        tokenType: "Bearer",
-        expiresAt: NOW - 1_000,
-        clientId: "client-123",
-        tokenEndpoint: "https://auth.example/token",
-        updatedAt: NOW - 3_600_000,
-      });
-      const alpha: Record<string, ExternalMcpServerConfig> = {
-        alpha: {
-          server: { type: "http", url: "https://alpha.example/mcp" },
-          oauth: { clientId: "client-123", scopes: [], tokenStoreKey: "cloudflare" },
-        },
-      };
-      const beta: Record<string, ExternalMcpServerConfig> = {
-        beta: {
-          server: { type: "http", url: "https://beta.example/mcp" },
-          oauth: { clientId: "client-123", scopes: [], tokenStoreKey: "cloudflare" },
-        },
-      };
-      let releaseToken!: () => void;
-      const tokenGate = new Promise<void>((resolve) => { releaseToken = resolve; });
-      const refreshTokensSent: string[] = [];
-      const manager = new McpOAuthManager({
-        workspaceDir: TEST_DIR,
-        tokenStorePath,
-        now: () => NOW,
-        fetchImpl: async (_input, init) => {
-          refreshTokensSent.push(new URLSearchParams(String(init?.body)).get("refresh_token") ?? "");
-          await tokenGate;
-          return new Response(JSON.stringify({
-            access_token: "fresh-access",
-            refresh_token: "rotated-refresh",
-            token_type: "Bearer",
-            expires_in: 3600,
-          }), { status: 200, headers: { "Content-Type": "application/json" } });
-        },
-      });
-
-      // Two sessions building sibling servers at the same instant.
-      const building = Promise.all([
-        manager.buildServersWithAuth(alpha, async () => { throw new Error("no browser flow expected"); }),
-        manager.buildServersWithAuth(beta, async () => { throw new Error("no browser flow expected"); }),
-      ]);
-      releaseToken();
-      const [alphaServers, betaServers] = await building;
-
-      expect(refreshTokensSent).toEqual(["refresh-1"]);
-      expect(alphaServers.alpha).toMatchObject({ headers: { Authorization: "Bearer fresh-access" } });
-      expect(betaServers.beta).toMatchObject({ headers: { Authorization: "Bearer fresh-access" } });
-      expect(JSON.parse(readFileSync(tokenStorePath, "utf-8")).mcpOAuth.cloudflare.refreshToken)
-        .toBe("rotated-refresh");
     });
 
     // Codex round 3, finding 2.
     it("hot-mounts every server sharing the key when one of them completes a login", async () => {
       resetDir();
-      const secretsDir = join(TEST_DIR, "secrets");
-      mkdirSync(secretsDir, { recursive: true });
-      const tokenStorePath = join(secretsDir, "mcp-oauth.json");
-      const shared: Record<string, ExternalMcpServerConfig> = {
-        alpha: {
-          server: { type: "http", url: "https://alpha.example/mcp" },
-          oauth: {
-            authorizationServer: "https://auth.example",
-            clientId: "client-123",
-            scopes: [],
-            tokenStoreKey: "cloudflare",
-          },
-        },
-        beta: {
-          server: { type: "http", url: "https://beta.example/mcp", headers: { "X-Static": "yes" } },
-          oauth: {
-            authorizationServer: "https://auth.example",
-            clientId: "client-123",
-            scopes: [],
-            tokenStoreKey: "cloudflare",
-          },
-        },
+      const login = (server: ExternalMcpServerConfig["server"]): ExternalMcpServerConfig => ({
+        server,
+        oauth: { authorizationServer: "https://auth.example", clientId: "client-123", scopes: [], tokenStoreKey: "cloudflare" },
+      });
+      const loginServers: Record<string, ExternalMcpServerConfig> = {
+        alpha: login({ type: "http", url: "https://alpha.example/mcp" }),
+        beta: login({ type: "http", url: "https://beta.example/mcp", headers: { "X-Static": "yes" } }),
       };
       const ready: Array<{ name: string; auth: string }> = [];
       const manager = new McpOAuthManager({
         workspaceDir: TEST_DIR,
-        tokenStorePath,
         now: () => NOW,
         fetchImpl: async (input) => {
           if (String(input).includes(".well-known/oauth-authorization-server")) {
-            return new Response(JSON.stringify({
-              authorization_endpoint: "https://auth.example/authorize",
-              token_endpoint: "https://auth.example/token",
-            }), { status: 200, headers: { "Content-Type": "application/json" } });
+            return metadataResponse();
           }
-          if (String(input) === "https://auth.example/token") {
+          if (String(input) === TOKEN_ENDPOINT) {
             // An authorization-code grant need not return a refresh token —
             // which is exactly why beta cannot self-heal from a 401 later.
-            return new Response(JSON.stringify({
-              access_token: "login-access",
-              token_type: "Bearer",
-              expires_in: 3600,
-            }), { status: 200, headers: { "Content-Type": "application/json" } });
+            return tokenResponse({ access_token: "login-access", expires_in: 3600 });
           }
           throw new Error(`unexpected fetch ${String(input)}`);
         },
-        onServerAuthReady: (name, server) => {
-          ready.push({
-            name,
-            auth: (server as { headers?: Record<string, string> }).headers?.Authorization ?? "",
-          });
-        },
+        onServerAuthReady: (name, server) => { ready.push({ name, auth: authOf(server) }); },
       });
 
-      await manager.startLogin("alpha", shared);
+      await manager.startLogin("alpha", loginServers);
       await expect(manager.completeAuthorizationFromChat("code=login-code")).resolves.toMatchObject({
         status: "completed",
         serverName: "alpha",
@@ -1169,26 +912,11 @@ describe("McpOAuthManager", () => {
     // a login written in the same millisecond as the refresh's expectation was
     // indistinguishable from no write at all.
     it("discards a refresh superseded by a login written in the same millisecond", async () => {
-      resetDir();
-      const secretsDir = join(TEST_DIR, "secrets");
-      mkdirSync(secretsDir, { recursive: true });
-      const tokenStorePath = join(secretsDir, "mcp-oauth.json");
       // updatedAt === NOW, and the manager's clock is pinned to NOW, so every
       // write in this test carries the identical timestamp.
-      writeFileSync(tokenStorePath, JSON.stringify({
-        mcpOAuth: {
-          cloudflare: {
-            revision: 1,
-            accessToken: "old-access",
-            refreshToken: "refresh-1",
-            tokenType: "Bearer",
-            expiresAt: NOW - 1_000,
-            clientId: "client-123",
-            tokenEndpoint: "https://auth.example/token",
-            updatedAt: NOW,
-          },
-        },
-      }));
+      const tokenStorePath = seedStore({
+        cloudflare: record({ revision: 1, expiresAt: NOW - 1_000, updatedAt: NOW }),
+      });
       const loginServers: Record<string, ExternalMcpServerConfig> = {
         "cloudflare-api": {
           server: { type: "http", url: "https://api.example/mcp" },
@@ -1200,34 +928,20 @@ describe("McpOAuthManager", () => {
           },
         },
       };
-      let releaseRefresh!: () => void;
-      const refreshGate = new Promise<void>((resolve) => { releaseRefresh = resolve; });
+      const { gate: refreshGate, release: releaseRefresh } = tokenGate();
       const manager = new McpOAuthManager({
         workspaceDir: TEST_DIR,
-        tokenStorePath,
         now: () => NOW,
         fetchImpl: async (input, init) => {
           if (String(input).includes(".well-known/oauth-authorization-server")) {
-            return new Response(JSON.stringify({
-              authorization_endpoint: "https://auth.example/authorize",
-              token_endpoint: "https://auth.example/token",
-            }), { status: 200, headers: { "Content-Type": "application/json" } });
+            return metadataResponse();
           }
           const grant = new URLSearchParams(String(init?.body)).get("grant_type");
           if (grant === "refresh_token") {
             await refreshGate;
-            return new Response(JSON.stringify({
-              access_token: "stale-refresh-result",
-              token_type: "Bearer",
-              expires_in: 3600,
-            }), { status: 200, headers: { "Content-Type": "application/json" } });
+            return tokenResponse({ access_token: "stale-refresh-result", expires_in: 3600 });
           }
-          return new Response(JSON.stringify({
-            access_token: "login-access",
-            refresh_token: "login-refresh",
-            token_type: "Bearer",
-            expires_in: 3600,
-          }), { status: 200, headers: { "Content-Type": "application/json" } });
+          return tokenResponse({ access_token: "login-access", refresh_token: "login-refresh", expires_in: 3600 });
         },
       });
 
@@ -1240,35 +954,20 @@ describe("McpOAuthManager", () => {
       releaseRefresh();
 
       await expect(refreshing).resolves.toBe("superseded");
-      const stored = JSON.parse(readFileSync(tokenStorePath, "utf-8")).mcpOAuth.cloudflare;
+      const stored = storedRecord(tokenStorePath, "cloudflare");
       expect(stored.accessToken).toBe("login-access");
       expect(stored.updatedAt).toBe(NOW);
     });
 
     it("does not resurrect a token record deleted while its refresh was in flight", async () => {
-      const tokenStorePath = seedStore({
-        revision: 2,
-        accessToken: "old-access",
-        refreshToken: "refresh-1",
-        tokenType: "Bearer",
-        expiresAt: NOW - 1_000,
-        clientId: "client-123",
-        tokenEndpoint: "https://auth.example/token",
-        updatedAt: NOW - 3_600_000,
-      });
-      let releaseToken!: () => void;
-      const tokenGate = new Promise<void>((resolve) => { releaseToken = resolve; });
+      const tokenStorePath = seedStore({ cloudflare: record({ revision: 2, expiresAt: NOW - 1_000 }) });
+      const { gate, release } = tokenGate();
       const manager = new McpOAuthManager({
         workspaceDir: TEST_DIR,
-        tokenStorePath,
         now: () => NOW,
         fetchImpl: async () => {
-          await tokenGate;
-          return new Response(JSON.stringify({
-            access_token: "resurrected",
-            token_type: "Bearer",
-            expires_in: 3600,
-          }), { status: 200, headers: { "Content-Type": "application/json" } });
+          await gate;
+          return tokenResponse({ access_token: "resurrected", expires_in: 3600 });
         },
         onServerAuthReady: () => { throw new Error("a discarded refresh must not re-mount") },
       });
@@ -1276,44 +975,25 @@ describe("McpOAuthManager", () => {
       const inFlight = manager.refreshServerToken("cloudflare-api", servers);
       // The credential is revoked/cleared while the exchange is out.
       writeFileSync(tokenStorePath, JSON.stringify({ mcpOAuth: {} }));
-      releaseToken();
+      release();
 
       await expect(inFlight).resolves.toBe("superseded");
-      expect(JSON.parse(readFileSync(tokenStorePath, "utf-8")).mcpOAuth.cloudflare).toBeUndefined();
+      expect(storedRecord(tokenStorePath, "cloudflare")).toBeUndefined();
     });
 
     // Codex round 4, finding 2.
     it("does not adopt a superseding record that is itself expiring", async () => {
       let clock = NOW;
-      const tokenStorePath = seedStore({
-        revision: 1,
-        accessToken: "old-access",
-        refreshToken: "refresh-1",
-        tokenType: "Bearer",
-        expiresAt: NOW - 1_000,
-        clientId: "client-123",
-        tokenEndpoint: "https://auth.example/token",
-        updatedAt: NOW - 3_600_000,
-      });
-      let releaseFirst!: () => void;
-      const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
-      const accessTokensIssued: string[] = [];
+      const tokenStorePath = seedStore({ cloudflare: record({ revision: 1, expiresAt: NOW - 1_000 }) });
+      const { gate: firstGate, release: releaseFirst } = tokenGate();
       let exchanges = 0;
       const manager = new McpOAuthManager({
         workspaceDir: TEST_DIR,
-        tokenStorePath,
         now: () => clock,
         fetchImpl: async () => {
           exchanges++;
           if (exchanges === 1) await firstGate;
-          const access = `rescued-${exchanges}`;
-          accessTokensIssued.push(access);
-          return new Response(JSON.stringify({
-            access_token: access,
-            refresh_token: `rotated-${exchanges}`,
-            token_type: "Bearer",
-            expires_in: 3600,
-          }), { status: 200, headers: { "Content-Type": "application/json" } });
+          return tokenResponse({ access_token: `rescued-${exchanges}`, refresh_token: `rotated-${exchanges}`, expires_in: 3600 });
         },
       });
 
@@ -1328,16 +1008,12 @@ describe("McpOAuthManager", () => {
       // Meanwhile a short-lived record (60 s) wins the store...
       writeFileSync(tokenStorePath, JSON.stringify({
         mcpOAuth: {
-          cloudflare: {
+          cloudflare: record({
             revision: 9,
             accessToken: "short-lived-winner",
             refreshToken: "winner-refresh",
-            tokenType: "Bearer",
             expiresAt: NOW + 60_000,
-            clientId: "client-123",
-            tokenEndpoint: "https://auth.example/token",
-            updatedAt: NOW,
-          },
+          }),
         },
       }));
       // ...and by the time the stalled exchange returns, it has expired.
@@ -1351,99 +1027,6 @@ describe("McpOAuthManager", () => {
       });
       expect(exchanges).toBe(2);
     });
-
-    // Codex round 4, finding 3.
-    it("lets a sibling 401 adopt a build-driven refresh instead of skipping", async () => {
-      const tokenStorePath = seedStore({
-        revision: 1,
-        accessToken: "old-access",
-        refreshToken: "refresh-1",
-        tokenType: "Bearer",
-        expiresAt: NOW - 1_000,
-        clientId: "client-123",
-        tokenEndpoint: "https://auth.example/token",
-        updatedAt: NOW - 3_600_000,
-      });
-      const shared: Record<string, ExternalMcpServerConfig> = {
-        alpha: {
-          server: { type: "http", url: "https://alpha.example/mcp" },
-          oauth: { clientId: "client-123", scopes: [], tokenStoreKey: "cloudflare" },
-        },
-        beta: {
-          server: { type: "http", url: "https://beta.example/mcp" },
-          oauth: { clientId: "client-123", scopes: [], tokenStoreKey: "cloudflare" },
-        },
-      };
-      let releaseToken!: () => void;
-      const tokenGate = new Promise<void>((resolve) => { releaseToken = resolve; });
-      let exchanges = 0;
-      const manager = new McpOAuthManager({
-        workspaceDir: TEST_DIR,
-        tokenStorePath,
-        now: () => NOW,
-        fetchImpl: async () => {
-          exchanges++;
-          await tokenGate;
-          return new Response(JSON.stringify({
-            access_token: "fresh-access",
-            refresh_token: "rotated-refresh",
-            token_type: "Bearer",
-            expires_in: 3600,
-          }), { status: 200, headers: { "Content-Type": "application/json" } });
-        },
-      });
-
-      // alpha's session build owns an in-flight refresh...
-      const building = manager.buildServersWithAuth(
-        { alpha: shared.alpha! },
-        async () => { throw new Error("no browser flow expected"); },
-      );
-      await flushMicrotasks();
-      // ...and beta's live session hits a 401 while it is out.
-      const sibling = manager.refreshServerToken("beta", shared);
-      releaseToken();
-
-      // The sibling learns the outcome instead of being told "skipped".
-      await expect(sibling).resolves.toBe("refreshed");
-      await building;
-      expect(exchanges).toBe(1);
-    });
-
-    it("coalesces a concurrent sweep and 401 into a single token exchange", async () => {
-      const tokenStorePath = seedStore({
-        accessToken: "old-access",
-        refreshToken: "refresh-1",
-        tokenType: "Bearer",
-        expiresAt: NOW - 1_000,
-        clientId: "client-123",
-        tokenEndpoint: "https://auth.example/token",
-        updatedAt: NOW - 3_600_000,
-      });
-      let releaseToken!: () => void;
-      const tokenGate = new Promise<void>((resolve) => { releaseToken = resolve; });
-      let exchanges = 0;
-      const manager = new McpOAuthManager({
-        workspaceDir: TEST_DIR,
-        tokenStorePath,
-        now: () => NOW,
-        fetchImpl: async () => {
-          exchanges++;
-          await tokenGate;
-          return new Response(JSON.stringify({
-            access_token: "fresh-access",
-            token_type: "Bearer",
-            expires_in: 3600,
-          }), { status: 200, headers: { "Content-Type": "application/json" } });
-        },
-      });
-
-      const sweep = manager.refreshExpiringTokens(servers);
-      const onDemand = manager.refreshServerToken("cloudflare-api", servers);
-      releaseToken();
-      await expect(sweep).resolves.toEqual(["cloudflare-api"]);
-      await expect(onDemand).resolves.toBe("refreshed");
-      expect(exchanges).toBe(1);
-    });
   });
 });
 
@@ -1453,6 +1036,56 @@ describe("McpOAuthManager", () => {
 // inside a 'request' listener, which makes it an uncaughtException and takes
 // the daemon with it.
 // ---------------------------------------------------------------------------
+
+describe("McpOAuthManager: a token store it cannot read", () => {
+  type Write = { writeToken(key: string, token: unknown): void; writeTokenIfUnchanged(key: string, token: unknown, revision: number): boolean };
+  const manager = () => new McpOAuthManager({ workspaceDir: TEST_DIR, now: () => 1_000 }) as unknown as Write;
+  const token = record({ expiresAt: 9_000, accessToken: "new-access" });
+
+  it("sets a damaged file aside before writing a new one", () => {
+    for (const text of ['{"mcpOAuth": {"other": {"refreshToken": "keep-me"', "null", '{"mcpOAuth":[]}']) {
+      const path = seedStore({});
+      writeFileSync(path, text);
+      vi.spyOn(log, "error").mockImplementation(() => {});
+      manager().writeToken("docs", token);
+      expect(storedRecord(path, "docs").accessToken).toBe("new-access");
+      const aside = () => readdirSync(dirname(path)).filter((n) => n.includes(".corrupt-")).map((n) => readFileSync(join(dirname(path), n), "utf-8"));
+      expect(aside()).toEqual([text]);
+      // A second one in the same millisecond keeps the first.
+      writeFileSync(path, "again");
+      manager().writeToken("docs", token);
+      expect(aside().sort()).toEqual([text, "again"].sort());
+    }
+  });
+
+  it("writes nothing when the file is there but can't be read", () => {
+    const path = seedStore({});
+    rmSync(path);
+    mkdirSync(path);
+    expect(() => manager().writeToken("docs", token)).toThrow(/EISDIR/);
+    expect(() => manager().writeTokenIfUnchanged("docs", token, 0)).toThrow(/EISDIR/);
+    expect(statSync(path).isDirectory()).toBe(true);
+  });
+
+  it("does not ask for a new login when the file is there but can't be read", async () => {
+    const path = seedStore({});
+    rmSync(path);
+    mkdirSync(path);
+    const fetchImpl = vi.fn();
+    const login = vi.fn();
+    const oauth = { authorizationServer: "https://auth.example", clientId: "client-123", scopes: [], tokenStoreKey: "docs" };
+    await expect(new McpOAuthManager({ workspaceDir: TEST_DIR, fetchImpl }).getFreshToken("docs", { type: "http", url: "https://example.com/mcp" }, oauth, login)).rejects.toThrow(/EISDIR/);
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(login).not.toHaveBeenCalled();
+  });
+
+  it("starts a new one when there is no file", () => {
+    const path = seedStore({});
+    rmSync(path);
+    manager().writeToken("docs", token);
+    expect(storedRecord(path, "docs").accessToken).toBe("new-access");
+  });
+});
 
 describe("OAuth callback listener", () => {
   /** Speak raw HTTP so the Host header can be malformed on purpose — no
@@ -1551,251 +1184,136 @@ describe("McpOAuthManager — rejected refreshes", () => {
     },
   });
 
-  function seedExpiringToken(oauthPath: string, now: number) {
-    mkdirSync(join(TEST_DIR, "secrets"), { recursive: true });
-    writeFileSync(oauthPath, JSON.stringify({
-      mcpOAuth: {
-        github: {
-          accessToken: "old-access",
-          refreshToken: "revoked-refresh-token",
-          tokenType: "Bearer",
-          expiresAt: now + 1_000,
-          clientId: "client-123",
-          tokenEndpoint: "https://auth.example/token",
-          updatedAt: now - 1_000,
-        },
-      },
-    }));
+  function seedExpiringToken(now: number): string {
+    return seedStore({ github: record({ refreshToken: "revoked-refresh-token", expiresAt: now + 1_000 }) });
   }
 
   it("logs the failure and rests the key instead of posting every minute", async () => {
-    resetDir();
-    const oauthPath = join(TEST_DIR, "secrets", "mcp-oauth.json");
     let clock = 1_000_000;
-    seedExpiringToken(oauthPath, clock);
+    seedExpiringToken(clock);
 
     let exchanges = 0;
-    const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
-    try {
-      const manager = new McpOAuthManager({
-        workspaceDir: TEST_DIR,
-        now: () => clock,
-        fetchImpl: async () => {
-          exchanges++;
-          return new Response("revoked", { status: 400 });
-        },
-      });
+    const warn = quietWarn();
+    const manager = new McpOAuthManager({
+      workspaceDir: TEST_DIR,
+      now: () => clock,
+      fetchImpl: async () => {
+        exchanges++;
+        return new Response("revoked", { status: 400 });
+      },
+    });
 
-      // Twenty minutes of the real sweep interval.
-      for (let tick = 0; tick < 20; tick++) {
-        await manager.refreshExpiringTokens(servers());
-        clock += 60_000;
-      }
-
-      // Unbounded, this is one POST per tick.
-      expect(exchanges).toBeGreaterThan(0);
-      expect(exchanges).toBeLessThanOrEqual(6);
-      // ...and every one of them said so.
-      const refreshWarnings = warn.mock.calls.filter((c) => c[1] === "MCP OAuth token refresh failed");
-      expect(refreshWarnings).toHaveLength(exchanges);
-      expect(refreshWarnings[0][0]).toMatchObject({ storeKey: "github", server: "github", failures: 1 });
-      expect((refreshWarnings[0][0] as { retryInMs: number }).retryInMs).toBe(60_000);
-      // Exponential, capped at an hour.
-      const delays = refreshWarnings.map((c) => (c[0] as { retryInMs: number }).retryInMs);
-      expect(delays).toEqual([60_000, 120_000, 240_000, 480_000, 960_000].slice(0, delays.length));
-    } finally {
-      warn.mockRestore();
+    // Twenty minutes of the real sweep interval.
+    for (let tick = 0; tick < 20; tick++) {
+      await manager.refreshExpiringTokens(servers());
+      clock += 60_000;
     }
+
+    // Unbounded, this is one POST per tick.
+    expect(exchanges).toBeGreaterThan(0);
+    expect(exchanges).toBeLessThanOrEqual(6);
+    // ...and every one of them said so.
+    const refreshWarnings = warn.mock.calls.filter((c) => c[1] === "MCP OAuth token refresh failed");
+    expect(refreshWarnings).toHaveLength(exchanges);
+    expect(refreshWarnings[0][0]).toMatchObject({ storeKey: "github", server: "github", failures: 1 });
+    expect((refreshWarnings[0][0] as { retryInMs: number }).retryInMs).toBe(60_000);
+    // Exponential, capped at an hour.
+    const delays = refreshWarnings.map((c) => (c[0] as { retryInMs: number }).retryInMs);
+    expect(delays).toEqual([60_000, 120_000, 240_000, 480_000, 960_000].slice(0, delays.length));
   });
 
   it("still refreshes on a 401 backstop while the sweep is resting", async () => {
-    resetDir();
-    const oauthPath = join(TEST_DIR, "secrets", "mcp-oauth.json");
     let clock = 1_000_000;
-    seedExpiringToken(oauthPath, clock);
+    const oauthPath = seedExpiringToken(clock);
 
     let exchanges = 0;
     let reject = true;
-    const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
-    try {
-      const manager = new McpOAuthManager({
-        workspaceDir: TEST_DIR,
-        now: () => clock,
-        fetchImpl: async () => {
-          exchanges++;
-          if (reject) return new Response("revoked", { status: 400 });
-          return new Response(JSON.stringify({ access_token: "fresh", token_type: "Bearer", expires_in: 3600 }), {
-            status: 200,
-            headers: { "Content-Type": "application/json" },
-          });
-        },
-      });
-
-      await manager.refreshExpiringTokens(servers());
-      expect(exchanges).toBe(1);
-      // The sweep is resting...
-      clock += 1_000;
-      await manager.refreshExpiringTokens(servers());
-      expect(exchanges).toBe(1);
-      // ...but the 401 backstop is a user-visible event and always tries.
-      reject = false;
-      await expect(manager.refreshServerToken("github", servers())).resolves.toBe("refreshed");
-      expect(exchanges).toBe(2);
-      // A success clears the rest period: the very next sweep tries again
-      // rather than sitting out the remainder of the old backoff.
-      clock += 1_000;
-      reject = true;
-      const store = JSON.parse(readFileSync(oauthPath, "utf-8"));
-      store.mcpOAuth.github.expiresAt = clock + 1_000;
-      writeFileSync(oauthPath, JSON.stringify(store));
-      await manager.refreshExpiringTokens(servers());
-      expect(exchanges).toBe(3);
-    } finally {
-      warn.mockRestore();
-    }
-  });
-
-  it("keeps the stored expiry when a refresh response omits expires_in", async () => {
-    resetDir();
-    const oauthPath = join(TEST_DIR, "secrets", "mcp-oauth.json");
-    const clock = 1_000_000;
-    // Comfortably outside the 5-minute refresh skew, so a record that keeps
-    // it is not "expiring" and a record that loses it is not either — the
-    // assertion has to read the stored value, not just isExpiring().
-    const storedExpiry = clock + 10 * 60 * 1000;
-    mkdirSync(join(TEST_DIR, "secrets"), { recursive: true });
-    writeFileSync(oauthPath, JSON.stringify({
-      mcpOAuth: {
-        github: {
-          accessToken: "old-access",
-          refreshToken: "refresh-token",
-          tokenType: "Bearer",
-          expiresAt: storedExpiry,
-          clientId: "client-123",
-          tokenEndpoint: "https://auth.example/token",
-          updatedAt: clock - 1_000,
-        },
-      },
-    }));
-
+    quietWarn();
     const manager = new McpOAuthManager({
       workspaceDir: TEST_DIR,
       now: () => clock,
-      fetchImpl: async () => new Response(JSON.stringify({
-        access_token: "fresh-access",
-        token_type: "Bearer",
-        // No expires_in — legal, and what spread `undefined` over the stored
-        // value. `isExpiring` then read the record as "never expires", the
-        // sweep stopped looking at it, and the access token died in silence.
-      }), { status: 200, headers: { "Content-Type": "application/json" } }),
+      fetchImpl: async () => {
+        exchanges++;
+        if (reject) return new Response("revoked", { status: 400 });
+        return tokenResponse({ access_token: "fresh", expires_in: 3600 });
+      },
     });
 
-    await expect(manager.refreshServerToken("github", {
-      github: {
-        server: { type: "http", url: "https://api.githubcopilot.com/mcp/" },
-        oauth: { clientId: "client-123", scopes: [], tokenStoreKey: "github" },
-      },
-    })).resolves.toBe("refreshed");
-
-    const stored = JSON.parse(readFileSync(oauthPath, "utf-8")).mcpOAuth.github;
-    expect(stored.accessToken).toBe("fresh-access");
-    expect(stored.expiresAt).toBe(storedExpiry);
-    expect(manager.isExpiring(stored)).toBe(false);
+    await manager.refreshExpiringTokens(servers());
+    expect(exchanges).toBe(1);
+    // The sweep is resting...
+    clock += 1_000;
+    await manager.refreshExpiringTokens(servers());
+    expect(exchanges).toBe(1);
+    // ...but the 401 backstop is a user-visible event and always tries.
+    reject = false;
+    await expect(manager.refreshServerToken("github", servers())).resolves.toBe("refreshed");
+    expect(exchanges).toBe(2);
+    // A success clears the rest period: the very next sweep tries again
+    // rather than sitting out the remainder of the old backoff.
+    clock += 1_000;
+    reject = true;
+    const store = JSON.parse(readFileSync(oauthPath, "utf-8"));
+    store.mcpOAuth.github.expiresAt = clock + 1_000;
+    writeFileSync(oauthPath, JSON.stringify(store));
+    await manager.refreshExpiringTokens(servers());
+    expect(exchanges).toBe(3);
   });
 
-  it("replaces an already-past expiry rather than keeping it", async () => {
-    resetDir();
-    const oauthPath = join(TEST_DIR, "secrets", "mcp-oauth.json");
-    const clock = 1_000_000;
-    mkdirSync(join(TEST_DIR, "secrets"), { recursive: true });
-    writeFileSync(oauthPath, JSON.stringify({
-      mcpOAuth: {
-        github: {
-          accessToken: "old-access",
-          refreshToken: "refresh-token",
-          tokenType: "Bearer",
-          expiresAt: clock - 60_000,
-          clientId: "client-123",
-          tokenEndpoint: "https://auth.example/token",
-          updatedAt: clock - 1_000,
-        },
-      },
-    }));
-
-    const manager = new McpOAuthManager({
-      workspaceDir: TEST_DIR,
-      now: () => clock,
-      fetchImpl: async () => new Response(JSON.stringify({
-        access_token: "fresh-access",
-        token_type: "Bearer",
-      }), { status: 200, headers: { "Content-Type": "application/json" } }),
-    });
-
-    await expect(manager.refreshServerToken("github", {
-      github: {
-        server: { type: "http", url: "https://api.githubcopilot.com/mcp/" },
-        oauth: { clientId: "client-123", scopes: [], tokenStoreKey: "github" },
-      },
-    })).resolves.toBe("refreshed");
-
-    // Keeping the stale reading would leave it permanently inside the skew
-    // window; erasing it would make it immortal. Neither.
-    const stored = JSON.parse(readFileSync(oauthPath, "utf-8")).mcpOAuth.github;
-    expect(stored.expiresAt).toBe(clock + 60 * 60 * 1000);
-  });
-
-  it("replaces an expiry that is in the future but inside the refresh skew", async () => {
-    resetDir();
-    const oauthPath = join(TEST_DIR, "secrets", "mcp-oauth.json");
-    let clock = 1_000_000;
-    // In the future, so the old `previous > now` test kept it — and inside the
-    // 5-minute skew, so `isExpiring` said "refresh me" the moment it was
-    // written back. Each sweep re-posted the refresh token and stored the same
-    // near-expiry reading again, for as many sweeps as the skew window holds.
-    const nearExpiry = clock + 60_000;
-    mkdirSync(join(TEST_DIR, "secrets"), { recursive: true });
-    writeFileSync(oauthPath, JSON.stringify({
-      mcpOAuth: {
-        github: {
-          accessToken: "old-access",
-          refreshToken: "refresh-token",
-          tokenType: "Bearer",
-          expiresAt: nearExpiry,
-          clientId: "client-123",
-          tokenEndpoint: "https://auth.example/token",
-          updatedAt: clock - 1_000,
-        },
-      },
-    }));
-
+  // A refresh response without expires_in is legal. Spreading `undefined`
+  // over the stored value made `isExpiring` read the record as "never
+  // expires": the sweep stopped looking at it and the access token died in
+  // silence. Every row checks the record it wrote is not one the sweep wants
+  // to refresh again at once.
+  const CLOCK = 1_000_000;
+  it.each([
+    {
+      name: "keeps the stored expiry when it is still usefully in the future",
+      // Comfortably outside the 5-minute refresh skew, so a record that keeps
+      // it is not "expiring" and a record that loses it is not either — the
+      // assertion has to read the stored value, not just isExpiring().
+      seeded: CLOCK + 10 * 60 * 1000,
+      stored: CLOCK + 10 * 60 * 1000,
+    },
+    {
+      // Keeping the stale reading would leave it permanently inside the skew
+      // window; erasing it would make it immortal. Neither.
+      name: "replaces an already-past expiry rather than keeping it",
+      seeded: CLOCK - 60_000,
+      stored: CLOCK + 60 * 60 * 1000,
+    },
+    {
+      // In the future, so the old `previous > now` test kept it — and inside
+      // the 5-minute skew, so `isExpiring` said "refresh me" the moment it was
+      // written back. Each sweep re-posted the refresh token and stored the
+      // same near-expiry reading again, for as many sweeps as the skew holds.
+      name: "replaces an expiry that is in the future but inside the refresh skew",
+      seeded: CLOCK + 60_000,
+      stored: CLOCK + 60 * 60 * 1000,
+    },
+  ])("a refresh response that omits expires_in $name", async ({ seeded, stored: expected }) => {
+    let clock = CLOCK;
+    const oauthPath = seedStore({ github: record({ refreshToken: "refresh-token", expiresAt: seeded }) });
     let exchanges = 0;
     const manager = new McpOAuthManager({
       workspaceDir: TEST_DIR,
       now: () => clock,
       fetchImpl: async () => {
         exchanges++;
-        return new Response(JSON.stringify({
-          access_token: "fresh-access",
-          token_type: "Bearer",
-        }), { status: 200, headers: { "Content-Type": "application/json" } });
+        return tokenResponse({ access_token: "fresh-access" });
       },
     });
-    const servers = {
-      github: {
-        server: { type: "http" as const, url: "https://api.githubcopilot.com/mcp/" },
-        oauth: { clientId: "client-123", scopes: [], tokenStoreKey: "github" },
-      },
-    };
 
-    await expect(manager.refreshServerToken("github", servers)).resolves.toBe("refreshed");
+    await expect(manager.refreshServerToken("github", servers())).resolves.toBe("refreshed");
 
-    const stored = JSON.parse(readFileSync(oauthPath, "utf-8")).mcpOAuth.github;
-    expect(stored.expiresAt).toBe(clock + 60 * 60 * 1000);
-    // The point of replacing it: the record the sweep reads back is not one it
+    const stored = storedRecord(oauthPath, "github");
+    expect(stored.accessToken).toBe("fresh-access");
+    expect(stored.expiresAt).toBe(expected);
+    // The point of the rule: the record the sweep reads back is not one it
     // immediately wants to refresh again.
     expect(manager.isExpiring(stored)).toBe(false);
     clock += 60_000;
-    await manager.refreshExpiringTokens(servers);
+    await manager.refreshExpiringTokens(servers());
     expect(exchanges).toBe(1);
   });
 });
@@ -1809,177 +1327,81 @@ describe("McpOAuthManager — issuer-rejected client", () => {
     },
   });
 
-  function seed(oauthPath: string, now: number) {
-    mkdirSync(join(TEST_DIR, "secrets"), { recursive: true });
-    writeFileSync(oauthPath, JSON.stringify({
-      mcpOAuth: {
-        cloudflare: {
-          accessToken: "old-access",
-          refreshToken: "old-refresh",
-          tokenType: "Bearer",
-          expiresAt: now + 1_000,
-          clientId: "old-client",
-          authorizationServer: "https://auth.example",
-          tokenEndpoint: "https://auth.example/token",
-          registrationEndpoint: "https://auth.example/register",
-          resource: "https://api.cf.example/mcp",
-          updatedAt: now - 1_000,
-        },
-      },
-    }));
+  const clock = 1_000_000;
+
+  /** A dynamically registered client's record, about to expire. */
+  function seed(fields: Record<string, unknown> = {}): string {
+    return seedStore({
+      cloudflare: record({
+        refreshToken: "old-refresh",
+        expiresAt: clock + 1_000,
+        clientId: "old-client",
+        authorizationServer: "https://auth.example",
+        registrationEndpoint: "https://auth.example/register",
+        resource: "https://api.cf.example/mcp",
+        ...fields,
+      }),
+    });
   }
 
-  function issuer(tokenResponse: () => Response, registrations: string[]) {
+  function issuer(tokenAnswer: () => Response, registrations: string[]) {
     return async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url === "https://auth.example/token") return tokenResponse();
+      if (url === TOKEN_ENDPOINT) return tokenAnswer();
       if (url === "https://auth.example/.well-known/oauth-authorization-server") {
-        return new Response(JSON.stringify({
+        return jsonResponse({
           authorization_endpoint: "https://auth.example/authorize",
-          token_endpoint: "https://auth.example/token",
+          token_endpoint: TOKEN_ENDPOINT,
           registration_endpoint: "https://auth.example/register",
-        }), { status: 200, headers: { "Content-Type": "application/json" } });
+        });
       }
       if (url === "https://auth.example/register") {
         registrations.push(String(init?.body ?? ""));
-        return new Response(JSON.stringify({ client_id: "new-client" }), {
-          status: 201, headers: { "Content-Type": "application/json" },
-        });
+        return jsonResponse({ client_id: "new-client" }, 201);
       }
       throw new Error(`unexpected fetch ${url}`);
     };
   }
 
   /** Run the browser flow just far enough to see which client_id the authorize link carries. */
-  async function authorizeClientId(manager: McpOAuthManager): Promise<string | null> {
+  async function authorizeClientId(manager: McpOAuthManager, entry = servers()["cloudflare-api"]): Promise<string | null> {
     let seen: string | null = null;
-    await expect(manager.withOAuthHeader("cloudflare-api", servers()["cloudflare-api"], async (_name, url) => {
+    await expect(manager.withOAuthHeader("cloudflare-api", entry, async (_name, url) => {
       seen = new URL(url).searchParams.get("client_id");
       throw new Error("stop at authorize link");
     }, true)).rejects.toThrow("stop at authorize link");
     return seen;
   }
 
-  it("flags the client on invalid_client and registers a new one at the next login", async () => {
-    resetDir();
-    const oauthPath = join(TEST_DIR, "secrets", "mcp-oauth.json");
-    const clock = 1_000_000;
-    seed(oauthPath, clock);
+  // A flagged client is registered anew at the next login; an unflagged one
+  // is reused.
+  it.each([
+    { name: "flags the client on invalid_client", status: 401, body: JSON.stringify({ error: "invalid_client" }), flagged: true },
+    { name: "treats a bare 401 from the token endpoint as a client rejection", status: 401, body: "unauthorized", flagged: true },
+    { name: "keeps the client when only the grant died (invalid_grant)", status: 400, body: JSON.stringify({ error: "invalid_grant" }), flagged: false },
+    { name: "flags invalid_client sent as a 400 too", status: 400, body: JSON.stringify({ error: "invalid_client" }), flagged: true },
+    { name: "does not flag a 401 that names a different error", status: 401, body: JSON.stringify({ error: "invalid_grant" }), flagged: false },
+  ])("$name", async ({ status, body, flagged }) => {
+    const oauthPath = seed();
     const registrations: string[] = [];
-    const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
-    try {
-      const manager = new McpOAuthManager({
-        workspaceDir: TEST_DIR,
-        now: () => clock,
-        fetchImpl: issuer(
-          () => new Response(JSON.stringify({ error: "invalid_client" }), { status: 401 }),
-          registrations,
-        ),
-      });
+    quietWarn();
+    const manager = new McpOAuthManager({
+      workspaceDir: TEST_DIR,
+      now: () => clock,
+      fetchImpl: issuer(() => new Response(body, { status }), registrations),
+    });
 
-      await expect(manager.refreshServerToken("cloudflare-api", servers())).resolves.toBe("failed");
-      const stored = JSON.parse(readFileSync(oauthPath, "utf-8")).mcpOAuth.cloudflare;
-      expect(stored.clientRejectedAt).toBe(clock);
-      expect(stored.clientId).toBe("old-client");
+    await expect(manager.refreshServerToken("cloudflare-api", servers())).resolves.toBe("failed");
+    const stored = storedRecord(oauthPath, "cloudflare");
+    expect(stored.clientRejectedAt).toBe(flagged ? clock : undefined);
+    expect(stored.clientId).toBe("old-client");
 
-      expect(await authorizeClientId(manager)).toBe("new-client");
-      expect(registrations).toHaveLength(1);
-    } finally {
-      warn.mockRestore();
-    }
-  });
-
-  it("treats a bare 401 from the token endpoint as a client rejection", async () => {
-    resetDir();
-    const oauthPath = join(TEST_DIR, "secrets", "mcp-oauth.json");
-    const clock = 1_000_000;
-    seed(oauthPath, clock);
-    const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
-    try {
-      const manager = new McpOAuthManager({
-        workspaceDir: TEST_DIR,
-        now: () => clock,
-        fetchImpl: issuer(() => new Response("unauthorized", { status: 401 }), []),
-      });
-      await manager.refreshServerToken("cloudflare-api", servers());
-      expect(JSON.parse(readFileSync(oauthPath, "utf-8")).mcpOAuth.cloudflare.clientRejectedAt).toBe(clock);
-    } finally {
-      warn.mockRestore();
-    }
-  });
-
-  it("keeps the client when only the grant died (invalid_grant)", async () => {
-    resetDir();
-    const oauthPath = join(TEST_DIR, "secrets", "mcp-oauth.json");
-    const clock = 1_000_000;
-    seed(oauthPath, clock);
-    const registrations: string[] = [];
-    const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
-    try {
-      const manager = new McpOAuthManager({
-        workspaceDir: TEST_DIR,
-        now: () => clock,
-        fetchImpl: issuer(
-          () => new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400 }),
-          registrations,
-        ),
-      });
-
-      await expect(manager.refreshServerToken("cloudflare-api", servers())).resolves.toBe("failed");
-      expect(JSON.parse(readFileSync(oauthPath, "utf-8")).mcpOAuth.cloudflare.clientRejectedAt).toBeUndefined();
-      expect(await authorizeClientId(manager)).toBe("old-client");
-      expect(registrations).toHaveLength(0);
-    } finally {
-      warn.mockRestore();
-    }
-  });
-
-  it("flags invalid_client sent as a 400 too", async () => {
-    resetDir();
-    const oauthPath = join(TEST_DIR, "secrets", "mcp-oauth.json");
-    const clock = 1_000_000;
-    seed(oauthPath, clock);
-    const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
-    try {
-      const manager = new McpOAuthManager({
-        workspaceDir: TEST_DIR,
-        now: () => clock,
-        fetchImpl: issuer(() => new Response(JSON.stringify({ error: "invalid_client" }), { status: 400 }), []),
-      });
-      await manager.refreshServerToken("cloudflare-api", servers());
-      expect(JSON.parse(readFileSync(oauthPath, "utf-8")).mcpOAuth.cloudflare.clientRejectedAt).toBe(clock);
-    } finally {
-      warn.mockRestore();
-    }
-  });
-
-  it("does not flag a 401 that names a different error", async () => {
-    resetDir();
-    const oauthPath = join(TEST_DIR, "secrets", "mcp-oauth.json");
-    const clock = 1_000_000;
-    seed(oauthPath, clock);
-    const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
-    try {
-      const manager = new McpOAuthManager({
-        workspaceDir: TEST_DIR,
-        now: () => clock,
-        fetchImpl: issuer(() => new Response(JSON.stringify({ error: "invalid_grant" }), { status: 401 }), []),
-      });
-      await manager.refreshServerToken("cloudflare-api", servers());
-      expect(JSON.parse(readFileSync(oauthPath, "utf-8")).mcpOAuth.cloudflare.clientRejectedAt).toBeUndefined();
-    } finally {
-      warn.mockRestore();
-    }
+    expect(await authorizeClientId(manager)).toBe(flagged ? "new-client" : "old-client");
+    expect(registrations).toHaveLength(flagged ? 1 : 0);
   });
 
   it("registers a new client when the configured client_id is the one that was rejected", async () => {
-    resetDir();
-    const oauthPath = join(TEST_DIR, "secrets", "mcp-oauth.json");
-    const clock = 1_000_000;
-    seed(oauthPath, clock);
-    const store = JSON.parse(readFileSync(oauthPath, "utf-8"));
-    store.mcpOAuth.cloudflare.clientRejectedAt = clock;
-    writeFileSync(oauthPath, JSON.stringify(store));
+    seed({ clientRejectedAt: clock });
     const registrations: string[] = [];
     const manager = new McpOAuthManager({
       workspaceDir: TEST_DIR,
@@ -1987,23 +1409,12 @@ describe("McpOAuthManager — issuer-rejected client", () => {
       fetchImpl: issuer(() => new Response("unused", { status: 500 }), registrations),
     });
     const entry = { ...servers()["cloudflare-api"], oauth: { ...servers()["cloudflare-api"].oauth!, clientId: "old-client" } };
-    let seen: string | null = null;
-    await expect(manager.withOAuthHeader("cloudflare-api", entry, async (_name, url) => {
-      seen = new URL(url).searchParams.get("client_id");
-      throw new Error("stop at authorize link");
-    }, true)).rejects.toThrow("stop at authorize link");
-    expect(seen).toBe("new-client");
+    expect(await authorizeClientId(manager, entry)).toBe("new-client");
     expect(registrations).toHaveLength(1);
   });
 
   it("stops the sweep from refreshing with a rejected client", async () => {
-    resetDir();
-    const oauthPath = join(TEST_DIR, "secrets", "mcp-oauth.json");
-    const clock = 1_000_000;
-    seed(oauthPath, clock);
-    const store = JSON.parse(readFileSync(oauthPath, "utf-8"));
-    store.mcpOAuth.cloudflare.clientRejectedAt = clock - 5_000;
-    writeFileSync(oauthPath, JSON.stringify(store));
+    seed({ clientRejectedAt: clock - 5_000 });
     let exchanges = 0;
     // A fresh manager: no in-memory backoff, as after a restart.
     const manager = new McpOAuthManager({
@@ -2016,39 +1427,32 @@ describe("McpOAuthManager — issuer-rejected client", () => {
   });
 
   it("does not flag a record that a login replaced while the refresh was in flight", async () => {
-    resetDir();
-    const oauthPath = join(TEST_DIR, "secrets", "mcp-oauth.json");
-    const clock = 1_000_000;
-    seed(oauthPath, clock);
+    const oauthPath = seed();
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
     let reached!: () => void;
     const atToken = new Promise<void>((resolve) => { reached = resolve; });
-    const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
-    try {
-      const manager = new McpOAuthManager({
-        workspaceDir: TEST_DIR,
-        now: () => clock,
-        fetchImpl: async (input) => {
-          if (String(input) !== "https://auth.example/token") throw new Error(`unexpected fetch ${String(input)}`);
-          reached();
-          await gate;
-          return new Response("unauthorized", { status: 401 });
-        },
-      });
-      const refresh = manager.refreshServerToken("cloudflare-api", servers());
-      await atToken;
-      // A login lands first: same client id, new grant, next revision.
-      const store = JSON.parse(readFileSync(oauthPath, "utf-8"));
-      store.mcpOAuth.cloudflare = { ...store.mcpOAuth.cloudflare, accessToken: "login-access", revision: 1 };
-      writeFileSync(oauthPath, JSON.stringify(store));
-      release();
-      await expect(refresh).resolves.toBe("failed");
-      const stored = JSON.parse(readFileSync(oauthPath, "utf-8")).mcpOAuth.cloudflare;
-      expect(stored.accessToken).toBe("login-access");
-      expect(stored.clientRejectedAt).toBeUndefined();
-    } finally {
-      warn.mockRestore();
-    }
+    quietWarn();
+    const manager = new McpOAuthManager({
+      workspaceDir: TEST_DIR,
+      now: () => clock,
+      fetchImpl: async (input) => {
+        if (String(input) !== TOKEN_ENDPOINT) throw new Error(`unexpected fetch ${String(input)}`);
+        reached();
+        await gate;
+        return new Response("unauthorized", { status: 401 });
+      },
+    });
+    const refresh = manager.refreshServerToken("cloudflare-api", servers());
+    await atToken;
+    // A login lands first: same client id, new grant, next revision.
+    const store = JSON.parse(readFileSync(oauthPath, "utf-8"));
+    store.mcpOAuth.cloudflare = { ...store.mcpOAuth.cloudflare, accessToken: "login-access", revision: 1 };
+    writeFileSync(oauthPath, JSON.stringify(store));
+    release();
+    await expect(refresh).resolves.toBe("failed");
+    const stored = storedRecord(oauthPath, "cloudflare");
+    expect(stored.accessToken).toBe("login-access");
+    expect(stored.clientRejectedAt).toBeUndefined();
   });
 });

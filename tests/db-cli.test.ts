@@ -32,6 +32,8 @@ const { dbCommand } = await import("../src/cli/db.js");
 const { makeSessionStore } = await import("./helpers/session-store-fixtures.js");
 const { runBackupCommand } = await import("./helpers/backup-cli.js");
 const { parsePendingNotesFile } = await import("../src/sessions/pending-notes-store.js");
+const { acquireMaintenanceLock, maintenanceLockPath } = await import("../src/db/lock.js");
+const { legacyCronJobsPath } = await import("../src/cron/store.js");
 
 const sessionsDir = join(paths.tomoHome, "data", "sessions");
 const dbPath = join(paths.tomoHome, "data", "tomo.db");
@@ -51,7 +53,7 @@ describe("tomo db check", () => {
     store().setPendingNotes("dm:alice", ["a", "b"]);
     const r = await run(["check"]);
     expect(r.exitCodes).toEqual([]);
-    expect(r.logs.join("\n")).toMatch(/Schema version: 3/);
+    expect(r.logs.join("\n")).toMatch(/Schema version: 4/);
     expect(r.logs.join("\n")).toContain("pending_notes: 2 row(s)");
     expect(r.logs.join("\n")).toContain("integrity_check: ok");
   });
@@ -195,6 +197,39 @@ describe("tomo db repair", () => {
   });
 });
 
+describe("tomo db export inbox (the rollback path)", () => {
+  it("writes the old log, which this version merges back (forward only) and moves aside", async () => {
+    const { DurableInbox } = await import("../src/agent/durable-inbox.js");
+    const { closeSharedTomoDbs } = await import("../src/db/index.js");
+    const inboxFile = join(paths.tomoHome, "data", "inbox.jsonl");
+    const resolution = { sessionKey: "dm:alice", replyTarget: { channelName: "imessage", chatId: "+1" } };
+    const msg = (id: string) => ({ id, chatId: "+1", senderName: "A", text: `t ${id}`, timestamp: 1 });
+    const inbox = new DurableInbox({ dbPath, legacyPath: inboxFile });
+    const waiting = inbox.accept("imessage", msg("w"), resolution);
+    const done = inbox.accept("imessage", msg("d"), resolution);
+    if (waiting.status !== "accepted" || done.status !== "accepted") throw new Error("not accepted");
+    inbox.markDone([done.id]);
+    closeSharedTomoDbs();
+
+    const r = await run(["export", "inbox"]);
+    expect(r.exitCodes).toEqual([]);
+    const ops = readFileSync(inboxFile, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { op: string });
+    expect(ops.map((l) => l.op).sort()).toEqual(["recv", "seen"]);
+    // A second export does not overwrite the file an older Tomo may have written since.
+    expect((await run(["export", "inbox"])).exitCodes).toEqual([1]);
+
+    // The older Tomo answered "w" and its compaction has since forgotten it
+    // (pruned), and it took a new message; then this version starts again.
+    const fresh = { op: "recv", v: 1, rec: { id: "new", channel: "imessage", resolution, message: msg("n"), receivedAt: Date.now() } };
+    writeFileSync(inboxFile, `${JSON.stringify(fresh)}\n`);
+    const again = new DurableInbox({ dbPath, legacyPath: inboxFile });
+    // The file is the truth: "w" is not replayed, "new" is.
+    expect(again.pending().map((r) => r.id)).toEqual(["new"]);
+    expect(existsSync(inboxFile)).toBe(false);
+    closeSharedTomoDbs();
+  });
+});
+
 describe("export guards for the file Tomo imports", () => {
   it("--from needs --out, and --out may not name the rollback file", async () => {
     store().setPendingNotes("dm:alice", ["a"]);
@@ -214,5 +249,27 @@ describe("export guards for the file Tomo imports", () => {
     const first = readFileSync(legacyFile, "utf8");
     expect((await run(["export", "pending-notes", "--overwrite"])).exitCodes).toEqual([1]);
     expect(readFileSync(legacyFile, "utf8")).toBe(first);
+  });
+});
+
+describe("the maintenance lock", () => {
+  // Held here as the daemon holds it for its whole life. These commands take
+  // it without waiting; a second taker in the same process is refused just as
+  // one in another process is (tests/db-lock.test.ts).
+  it("tomo db repair and the rollback exports refuse while the daemon holds it", async () => {
+    store().setPendingNotes("dm:alice", ["a"]); // creates the database
+    const lock = acquireMaintenanceLock(maintenanceLockPath(paths.tomoHome));
+    expect(lock).not.toBeNull();
+    try {
+      for (const args of [["repair"], ["export", "cron"], ["export", "pending-notes"]]) {
+        const r = await run(args);
+        expect(r.exitCodes, args.join(" ")).toEqual([1]);
+        expect(r.errors.join("\n"), args.join(" ")).toContain("is locked");
+      }
+    } finally {
+      lock!.release();
+    }
+    expect(existsSync(legacyFile)).toBe(false);
+    expect(existsSync(legacyCronJobsPath(dbPath))).toBe(false);
   });
 });

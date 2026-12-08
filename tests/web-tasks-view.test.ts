@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildTaskView, modelLabel, runningCount, elapsed, rowElapsed, formatElapsed, lastStep, MAX_TASK_DEPTH, railSections, replaceSessionTasks, taskKind, treeGuides } from "../web/src/tasks.js";
+import { buildTaskView, subsessionWork, modelLabel, runningCount, elapsed, rowElapsed, formatElapsed, lastStep, MAX_TASK_DEPTH, railSections, replaceSessionTasks, taskKind, treeGuides } from "../web/src/tasks.js";
 import type { WebSession, WebTask } from "../src/web/protocol.js";
 
 const session = (id: string, title: string, kind: "dm" | "group"): WebSession =>
@@ -108,6 +108,22 @@ describe("task panel view", () => {
 
   it("the topbar count includes running, non-ambient tasks only", () => {
     expect(runningCount([task("a"), task("b", { ambient: true }), task("c", { state: "completed", endedAt: 1 }), task("d", { sessionId: "g1" })])).toBe(2);
+  });
+
+  it("a sub-session's own tasks are no conversation's: out of the rail's groups and the topbar count, in that sub-session's view", () => {
+    const own = (id: string, extra: Partial<WebTask> = {}) => task(id, { sessionId: "sub-12", subsessionId: "s12", ...extra });
+    const all = [task("a"), own("p"), own("sh", { taskType: "local_bash", parentTaskId: "p" }), own("done", { state: "completed", endedAt: 5 }),
+      own("w", { ambient: true }), task("other", { sessionId: "sub-13", subsessionId: "s13" })];
+    const view = buildTaskView(all, sessions, true);
+    expect(view.groups.map((g) => g.sessionId)).toEqual(["dm"]);
+    expect(view.running).toBe(1);
+    expect(view.hiddenAmbient).toBe(0);
+    expect(runningCount(all)).toBe(1);
+    const work = subsessionWork(all, "s12");
+    expect(work.rows.map((r) => `${r.task.taskId}@${r.depth}`)).toEqual(["done@0", "p@0", "sh@1"]);
+    expect(work.running).toBe(2);
+    expect(subsessionWork(all, "s13").rows.map((r) => r.task.taskId)).toEqual(["other"]);
+    expect(subsessionWork(all, "s99")).toEqual({ rows: [], running: 0 });
   });
 
   it("labels model ids briefly and leaves unknown ids readable", () => {

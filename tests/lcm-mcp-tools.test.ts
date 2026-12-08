@@ -33,7 +33,7 @@ function mkEvent(type: "user" | "assistant", parentUuid: string | null, ts: stri
   };
 }
 
-describe("lcm_rollup tool", () => {
+describe("lcm tools", () => {
   let root: string;
   let sdkSessionsDir: string;
   let sessionsDir: string;
@@ -82,7 +82,7 @@ describe("lcm_rollup tool", () => {
   let finished: unknown[] = [];
   beforeEach(() => { reserveCalls = []; finished = []; });
 
-  function tool(opts: { noSessionId?: boolean; backgroundTasks?: number; workspaceDir?: string } = {}): ToolHandle {
+  function tool(opts: { noSessionId?: boolean; backgroundTasks?: number; workspaceDir?: string; name?: string } = {}): ToolHandle {
     const tools = buildLcmTools({
       sdkSessionIdFor: () => (opts.noSessionId ? undefined : sessionId),
       sdkSessionsDir,
@@ -97,8 +97,9 @@ describe("lcm_rollup tool", () => {
       },
       finishCompact: (r) => { finished.push(r); },
     }) as unknown as ToolHandle[];
-    const found = tools.find((t) => t.name === "lcm_rollup");
-    if (!found) throw new Error("lcm_rollup not registered");
+    const name = opts.name ?? "lcm_rollup";
+    const found = tools.find((t) => t.name === name);
+    if (!found) throw new Error(`${name} not registered`);
     return found;
   }
 
@@ -171,6 +172,43 @@ describe("lcm_rollup tool", () => {
     expect(res.isError).toBe(true);
     expect(finished).toHaveLength(1);
     expect(existsSync(getCompactTriggerPath(sessionId, sdkSessionsDir))).toBe(false);
+  });
+
+  it("both are always loaded, so a nudge turn needs no schema lookup", () => {
+    for (const name of ["lcm_rollup", "lcm_prune"]) expect(tool({ name })).toMatchObject({ _meta: { "anthropic/alwaysLoad": true } });
+  });
+
+  describe("lcm_prune", () => {
+    const path = () => getSdkSessionPath(sessionId, sdkSessionsDir);
+    const bulky = "x".repeat(5_000);
+    beforeEach(() => {
+      const use = { ...mkEvent("assistant", null, new Date().toISOString(), ""), message: { role: "assistant", content: [{ type: "tool_use", id: "t1", name: "Read", input: {} }] } };
+      const result = { ...mkEvent("user", use.uuid, new Date().toISOString(), ""), message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: bulky }] } };
+      writeFileSync(path(), readFileSync(path(), "utf8") + [use, result].map((e) => JSON.stringify(e)).join("\n") + "\n");
+    });
+    const run = async (args: Record<string, unknown> = {}, opts: Parameters<typeof tool>[0] = {}) =>
+      JSON.parse((await tool({ ...opts, name: "lcm_prune" }).handler(args, {})).content[0]!.text);
+
+    it("stubs out bulky results, keeps the conversation, and leaves the reload trigger", async () => {
+      expect(await run()).toMatchObject({ status: "ok", pruned: 1, charsRemoved: 5_000 });
+      const after = readFileSync(path(), "utf8");
+      expect(after).not.toContain(bulky);
+      expect(after).toContain("reply three");
+      expect(existsSync(getCompactTriggerPath(sessionId, sdkSessionsDir))).toBe(true);
+      expect(reserveCalls).toEqual([sessionId]);
+      expect(finished).toHaveLength(1);
+    });
+
+    it.each([
+      ["defers while background tasks run", {}, { backgroundTasks: 1 }, { status: "deferred", activeBackgroundTasks: 1 }],
+      ["a dry run only reports, whatever is running", { dry_run: true }, { backgroundTasks: 1 }, { status: "ok", dryRun: true, pruned: 1 }],
+      ["leaves other tools' results alone", { tools: ["Bash"] }, {}, { status: "ok", pruned: 0 }],
+    ])("%s: nothing is rewritten", async (_what, args, opts, expected) => {
+      const before = readFileSync(path(), "utf8");
+      expect(await run(args, opts)).toMatchObject(expected);
+      expect(readFileSync(path(), "utf8")).toBe(before);
+      expect(existsSync(getCompactTriggerPath(sessionId, sdkSessionsDir))).toBe(false);
+    });
   });
 
   const archiveLines = () => {

@@ -8,10 +8,11 @@
  * the reaction pills are tomo's own (iMessage-style tapbacks); paper-palette
  * styling.
  */
-import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { CheckIcon, CopyIcon, Reply, SmilePlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import type { WebReaction } from "../../../../src/web/protocol.js";
 import { REACTIONS, type ShownReaction } from "../../reactions.js";
@@ -32,8 +33,10 @@ export function MessageActions({ className, children, ...props }: ComponentProps
 }
 
 export function MessageAction({ label, className, children, ...props }: ComponentProps<typeof Button> & { label: string }) {
-  return <Button type="button" variant="ghost" size="icon" aria-label={label} title={label}
-    className={cn("size-7 rounded-lg text-muted-foreground hover:text-foreground [&_svg:not([class*='size-'])]:size-[15px]", className)} {...props}>{children}</Button>;
+  return <Tip label={label}>
+    <Button type="button" variant="ghost" size="icon" aria-label={label}
+      className={cn("size-7 rounded-lg text-muted-foreground hover:text-foreground [&_svg:not([class*='size-'])]:size-[15px]", className)} {...props}>{children}</Button>
+  </Tip>;
 }
 
 export function ReplyAction({ onReply }: { onReply: () => void }) {
@@ -63,15 +66,26 @@ export function ReactAction({ current, onReact }: { current?: WebReaction; onRea
   const [open, setOpen] = useState(false);
   // Non-modal: a modal Radix overlay injects a <style> tag the CSP refuses.
   return <Popover open={open} onOpenChange={setOpen} modal={false}>
-    <PopoverTrigger asChild><MessageAction label={t("actions.react")}><SmilePlus strokeWidth={1.75} /></MessageAction></PopoverTrigger>
+    <Tip label={t("actions.react")}>
+      <span className="inline-flex">
+        <PopoverTrigger asChild>
+          <Button type="button" variant="ghost" size="icon" aria-label={t("actions.react")}
+            className="size-7 rounded-lg text-muted-foreground hover:text-foreground [&_svg:not([class*='size-'])]:size-[15px]">
+            <SmilePlus strokeWidth={1.75} />
+          </Button>
+        </PopoverTrigger>
+      </span>
+    </Tip>
     <PopoverContent side="top" align="end" sideOffset={6} collisionPadding={12} aria-label={t("actions.reactions")}
       className="flex w-auto items-center gap-0.5 rounded-full p-1 shadow-lg">
-      {REACTIONS.map((reaction) => <button key={reaction.kind} type="button" aria-label={reaction.label} title={reaction.label}
-        aria-pressed={current === reaction.kind}
-        onClick={() => { setOpen(false); if (current !== reaction.kind) onReact(reaction.kind); }}
-        className={cn("grid size-9 place-items-center rounded-full text-[19px] leading-none transition-[background-color,transform] duration-150 hover:scale-[1.18] hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none active:scale-95",
-          current === reaction.kind && "bg-primary/15 hover:bg-primary/20")}>
-        <span aria-hidden="true">{reaction.emoji}</span></button>)}
+      {REACTIONS.map((reaction) => <Tip key={reaction.kind} label={reaction.label} side="top">
+        <button type="button" aria-label={reaction.label}
+          aria-pressed={current === reaction.kind}
+          onClick={() => { setOpen(false); if (current !== reaction.kind) onReact(reaction.kind); }}
+          className={cn("grid size-9 place-items-center rounded-full text-[19px] leading-none transition-[background-color,scale] duration-150 hover:scale-[1.18] hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none active:scale-95",
+            current === reaction.kind && "bg-primary/15 hover:bg-primary/20")}>
+          <span aria-hidden="true">{reaction.emoji}</span></button>
+      </Tip>)}
     </PopoverContent>
   </Popover>;
 }
@@ -81,6 +95,9 @@ const WHO = { you: "reaction.who.you", agent: null, participant: "reaction.who.p
 /** Tapbacks on a message, as small pills tucked under its corner. */
 export function ReactionPills({ reactions, agent, className }: { reactions: readonly ShownReaction[]; agent: string; className?: string }) {
   const { t } = useTranslation("chat");
+  // Only animate reactions that appear after the message is already on screen (no initial-load pop).
+  const initialKeys = useRef<Set<string> | null>(null);
+  if (initialKeys.current === null) initialKeys.current = new Set(reactions.map((r) => `${r.from}:${r.reaction.kind}`));
   if (!reactions.length) return null;
   return <div data-slot="reactions" className={cn("flex flex-wrap gap-1", className)}>
     {reactions.map((shown, index) => {
@@ -88,8 +105,10 @@ export function ReactionPills({ reactions, agent, className }: { reactions: read
       const who = key ? t(key) : agent;
       const sentence = t("reaction.sentence", { who, verb: shown.reaction.verb, target: t("reaction.this") }).replace(/<\/?who>/g, "");
       const label = shown.pending ? t("reaction.sending", { sentence }) : sentence;
+      const reactionKey = `${shown.from}:${shown.reaction.kind}`;
+      const fresh = !initialKeys.current!.has(reactionKey);
       return <span key={`${shown.from}:${index}`} role="img" aria-label={label} title={label}
-        className={cn("motion-enter inline-flex h-6 min-w-6 items-center justify-center gap-1 rounded-full border bg-card px-1.5 text-[13px] leading-none shadow-xs",
+        className={cn(fresh && "motion-enter", "inline-flex h-6 min-w-6 items-center justify-center gap-1 rounded-full border bg-card px-1.5 text-[13px] leading-none shadow-xs",
           shown.from === "agent" && "border-primary/30 bg-primary/10", shown.pending && "opacity-60")}>
         <span aria-hidden="true">{shown.reaction.emoji}</span>
         {shown.from === "agent" && <span aria-hidden="true" className="font-sans text-[10px] font-medium text-muted-foreground">{agent}</span>}

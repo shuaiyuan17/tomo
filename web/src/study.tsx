@@ -1,14 +1,15 @@
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { ChevronRight, FileText, Folder, Lock, RefreshCw, Search, X } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { ChevronRight, FileText, Folder, Lock, MessageSquare, Plug, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
 import { ApiError, mutate } from "./api.js";
 import type { WebConfigField, WebConfigView, WebContext, WebMcpOAuthState, WebMcpReconnectResult, WebMcpView, WebMemoryFile, WebMemorySearch, WebMemoryTree,
   WebSession } from "../../src/web/protocol.js";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { Input } from "@/components/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { useAgentName } from "./agent-name.js";
 import { Text } from "./markdown.js";
@@ -39,21 +40,82 @@ const INTRO = {
 export function Study({ page, onPage, session, reload, inert, mutator, focus, cronRevision = 0 }: { page: StudyPage; onPage: (page: StudyPage) => void; session?: WebSession; reload: number; inert?: boolean; mutator: Mutator;
   /** An item to scroll to and highlight (`#study/cron/<jobId>`). */ focus?: string | null; cronRevision?: number }) {
   const [local, setLocal] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const spinTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(spinTimer.current), []);
+  useEffect(() => { if (panelRef.current) panelRef.current.scrollTop = 0; }, [page]);
+  const triggerRefresh = () => {
+    setLocal((v) => v + 1);
+    setRefreshing(true);
+    clearTimeout(spinTimer.current);
+    spinTimer.current = setTimeout(() => setRefreshing(false), 500);
+  };
   const agent = useAgentName();
-  const { t } = useTranslation(["study", "common"]);
+  const { t, i18n: language } = useTranslation(["study", "common"]);
   const key = reload + local;
-  return <main id="study" tabIndex={-1} inert={inert} className="mx-auto flex min-h-0 w-full max-w-[1040px] min-w-0 flex-1 flex-col px-10 pt-3 max-[1024px]:px-6 max-[800px]:px-5 max-[600px]:px-4 max-[600px]:pt-1">
+  // Gliding underline indicator + dynamic horizontal scroll-edge fades for the tab strip.
+  const listRef = useRef<HTMLDivElement>(null);
+  const [indicator, setIndicator] = useState<{ left: number; width: number; ready: boolean }>({ left: 0, width: 0, ready: false });
+  const [fade, setFade] = useState<{ left: boolean; right: boolean }>({ left: false, right: false });
+  const measureFade = useCallback(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const maxScroll = list.scrollWidth - list.clientWidth;
+    const left = list.scrollLeft > 2;
+    const right = maxScroll > 2 && list.scrollLeft < maxScroll - 2;
+    setFade((old) => (old.left === left && old.right === right ? old : { left, right }));
+  }, []);
+  const measureTabs = useCallback((animate = true) => {
+    const list = listRef.current;
+    if (!list) return;
+    const active = list.querySelector<HTMLElement>('[role="tab"][data-state="active"]');
+    if (active) {
+      setIndicator((old) => {
+        const next = { left: active.offsetLeft + 6, width: Math.max(0, active.offsetWidth - 12), ready: animate ? old.ready : false };
+        return old.left === next.left && old.width === next.width && old.ready === (animate || old.ready)
+          ? old : { ...next, ready: animate && old.width > 0 };
+      });
+    }
+    measureFade();
+  }, [measureFade]);
+  useLayoutEffect(() => {
+    measureTabs(true);
+    const list = listRef.current;
+    if (!list || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => measureTabs(false));
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [page, language.language, measureTabs]);
+  const fadeMask = fade.left && fade.right
+    ? "[mask-image:linear-gradient(to_right,transparent,black_2rem,black_calc(100%-2rem),transparent)]"
+    : fade.right ? "[mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)]"
+    : fade.left ? "[mask-image:linear-gradient(to_right,transparent,black_2rem)]" : undefined;
+  return <main id="study" tabIndex={-1} inert={inert} className="mx-auto flex min-h-0 w-full max-w-[1040px] min-w-0 flex-1 flex-col px-10 pt-2 max-overlay:px-6 max-[800px]:px-5 max-phone:px-4 max-phone:pt-1">
     {/* The top bar names the Study; the tabs name the page. No title block or description above them. */}
     <h1 className="sr-only">{studyLabel(page)}</h1>
     <Tabs value={page} onValueChange={(value) => onPage(value as StudyPage)} className="min-h-0 flex-1 gap-0">
       <div className="flex items-center gap-2 border-b">
-      <TabsList aria-label={t("sections")} className="h-auto min-w-0 flex-1 justify-start gap-1 overflow-x-auto overflow-y-hidden overscroll-x-contain touch-pan-x rounded-none bg-transparent p-0 [scrollbar-width:none] max-[800px]:pr-8 max-[800px]:[mask-image:linear-gradient(to_right,#000_calc(100%-2.5rem),transparent)]">
-        {STUDY_PAGES.map((value) => <TabsTrigger key={value} value={value} title={t(INTRO[value], { agent })}
-          className="-mb-px h-10 flex-none rounded-none border-0 border-b-2 border-transparent bg-transparent! px-3 text-[13px] font-medium text-muted-foreground shadow-none! hover:text-foreground data-[state=active]:border-primary data-[state=active]:text-foreground dark:data-[state=active]:border-primary">{studyLabel(value)}</TabsTrigger>)}
+      <TabsList ref={listRef} variant="line" aria-label={t("sections")} onScroll={measureFade}
+        className={cn("relative min-w-0 flex-1 justify-start overflow-x-auto overflow-y-hidden overscroll-x-contain touch-pan-x pb-1 [scrollbar-width:none]", fadeMask)}>
+        {STUDY_PAGES.map((value) => <Tip key={value} label={t(INTRO[value], { agent })} side="bottom">
+          <span className="inline-flex">
+            <TabsTrigger value={value}
+              className={cn("h-8 rounded-md px-2.5 text-[13px] font-medium hover:bg-foreground/[0.06] data-[state=active]:text-foreground",
+                indicator.width === 0 && "after:pointer-events-none after:absolute after:inset-x-1.5 after:-bottom-1 after:h-[2px] after:rounded-full after:bg-transparent data-[state=active]:after:bg-primary")}>
+              {studyLabel(value)}</TabsTrigger>
+          </span>
+        </Tip>)}
+        {indicator.width > 0 && <span aria-hidden="true" data-slot="tabs-indicator"
+          className={cn("pointer-events-none absolute bottom-0 left-0 h-[2px] origin-left rounded-full bg-primary",
+            indicator.ready && "transition-[transform] duration-[200ms] ease-[var(--ease-soft)]")}
+          style={{ width: 1, transform: `translateX(${indicator.left}px) scaleX(${indicator.width})` }} />}
       </TabsList>
-      <Button variant="ghost" size="icon" className="size-8 shrink-0 rounded-lg text-muted-foreground max-[600px]:size-9 pointer-coarse:size-9 hover:bg-foreground/[0.07] [&_svg:not([class*='size-'])]:size-4" aria-label={t("refresh")} title={t("refresh")} onClick={() => setLocal((v) => v + 1)}><RefreshCw strokeWidth={1.75} /></Button>
+      <Tip label={t("refresh")} side="bottom">
+        <Button variant="ghost" size="icon" className="mb-1 size-8 shrink-0 rounded-lg text-muted-foreground max-phone:size-9 pointer-coarse:size-9 hover:bg-foreground/[0.07] hover:text-foreground [&_svg:not([class*='size-'])]:size-4" aria-label={t("refresh")} onClick={triggerRefresh}><RefreshCw strokeWidth={1.75} className={cn(refreshing && "animate-spin")} /></Button>
+      </Tip>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto pt-5 pb-10 [scrollbar-color:var(--border)_transparent] [scrollbar-width:thin]" role="tabpanel" aria-label={studyLabel(page)}>
+      <div ref={panelRef} className="min-h-0 flex-1 overflow-y-auto pt-5 pb-10 [scrollbar-color:var(--border)_transparent] [scrollbar-width:thin]" role="tabpanel" aria-label={studyLabel(page)}>
         {page === "todos" && <Todos reload={key} />}
         {page === "memory" && <Memory reload={key} focus={focus ?? null} />}
         {page === "context" && <Context session={session} reload={key} />}
@@ -78,23 +140,31 @@ function Memory({ reload, focus }: { reload: number; focus: string | null }) {
   const [query, setQuery] = useState("");
   const [file] = useResource<WebMemoryFile>(selected ? `/memory/file?path=${encodeURIComponent(selected)}` : null, reload);
   const [search] = useResource<WebMemorySearch>(query ? `/memory/search?q=${encodeURIComponent(query)}` : null, reload);
-  const entries = tree.state === "ready" ? tree.value.entries : [];
+  const entries = useMemo(() => tree.state === "ready" ? tree.value.entries : [], [tree]);
   useEffect(() => {
     if (!selected && entries.some((e) => e.path === "MEMORY.md")) setSelected("MEMORY.md");
   }, [entries, selected]);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const visible = entries.filter((entry) => !entry.path.split("/").slice(0, -1).some((_, i, parts) => collapsed.has(parts.slice(0, i + 1).join("/"))));
+  const visible = useMemo(() => {
+    if (query || collapsed.size === 0) return entries;
+    return entries.filter((entry) => !entry.path.split("/").slice(0, -1).some((_, i, parts) => collapsed.has(parts.slice(0, i + 1).join("/"))));
+  }, [entries, collapsed, query]);
   const submit = (event: FormEvent) => { event.preventDefault(); setQuery(draft.trim()); };
-  if (tree.state === "ready" && tree.value.missing) return <Empty>{t("memory.missing")}</Empty>;
+  if (tree.state === "ready" && tree.value.missing) return <Empty icon={<FileText strokeWidth={1.75} />}>{t("memory.missing")}</Empty>;
   return <div className="grid min-h-0 grid-cols-[260px_minmax(0,1fr)] gap-6 max-[900px]:grid-cols-1">
     <div className="flex min-w-0 flex-col gap-3">
-      <form onSubmit={submit} role="search" className="relative">
-        <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" strokeWidth={1.75} />
+      <form onSubmit={submit} role="search">
         <label htmlFor="memory-search" className="sr-only">{t("memory.search")}</label>
-        <Input id="memory-search" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={t("memory.search")} maxLength={200}
-          className="h-10 rounded-xl bg-card pr-9 pl-9 text-[13px] md:text-[13px]" />
-        {query && <Button type="button" variant="ghost" size="icon" aria-label={t("memory.clearSearch")} onClick={() => { setDraft(""); setQuery(""); }}
-          className="absolute top-1/2 right-1 size-8 -translate-y-1/2 rounded-lg text-muted-foreground"><X /></Button>}
+        <InputGroup>
+          <InputGroupAddon align="inline-start"><Search strokeWidth={1.75} aria-hidden="true" /></InputGroupAddon>
+          <InputGroupInput id="memory-search" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={t("memory.search")} maxLength={200}
+            className="px-2 text-[13px] md:text-[13px]" />
+          {query && <InputGroupAddon align="inline-end">
+            <Tip label={t("memory.clearSearch")}>
+              <InputGroupButton aria-label={t("memory.clearSearch")} onClick={() => { setDraft(""); setQuery(""); }}><X /></InputGroupButton>
+            </Tip>
+          </InputGroupAddon>}
+        </InputGroup>
       </form>
       <div className={cn(card, "min-h-0 overflow-hidden")}>
         <ScrollArea className="h-[min(560px,calc(100dvh-340px))] max-[900px]:h-64">
@@ -125,8 +195,8 @@ function Memory({ reload, focus }: { reload: number; focus: string | null }) {
       </div>
     </div>
     <div className="min-w-0">
-      {!selected ? <Empty>{t("memory.choose")}</Empty> : <Status resource={file}>
-        {file.state === "ready" && <article className={cn(card, "px-7 py-6 max-[600px]:px-5")} aria-label={file.value.path}>
+      {!selected ? <Empty icon={<FileText strokeWidth={1.75} />}>{t("memory.choose")}</Empty> : <Status resource={file}>
+        {file.state === "ready" && <article className={cn(card, "px-7 py-6 max-phone:px-5")} aria-label={file.value.path}>
           <div className="mb-4 flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b pb-3">
             <h2 className="m-0 font-mono text-[13px] font-medium [overflow-wrap:anywhere]">{file.value.path}</h2>
             <span className={cn(meta, "ml-auto")}>{t("memory.updated", { when: formatWhen(file.value.modifiedAt) })}</span></div>
@@ -141,7 +211,7 @@ function Memory({ reload, focus }: { reload: number; focus: string | null }) {
 function Context({ session, reload }: { session?: WebSession; reload: number }) {
   const { t } = useTranslation(["study", "common"]);
   const [resource] = useResource<WebContext>(session ? `/sessions/${session.id}/context` : null, reload);
-  if (!session) return <Empty>{t("chooseConversation")}</Empty>;
+  if (!session) return <Empty icon={<MessageSquare strokeWidth={1.75} />}>{t("chooseConversation")}</Empty>;
   return <Status resource={resource}>{resource.state === "ready" && <ContextView value={resource.value} title={session.title} />}</Status>;
 }
 
@@ -189,7 +259,7 @@ function Mcp({ reload, mutator, ownerId }: { reload: number; mutator: Mutator; o
     return [...value.servers.map((server) => ({ name: server.name, server })), ...extra.map((name) => ({ name, server: undefined }))];
   }, [value]);
   const ownerLive = !!value?.live.sessions.some((s) => s.sessionId === ownerId);
-  return <Status resource={resource} empty={value && !rows.length ? <Empty>{value.live.available && !value.live.sessions.length
+  return <Status resource={resource} empty={value && !rows.length ? <Empty icon={<Plug strokeWidth={1.75} />}>{value.live.available && !value.live.sessions.length
     ? t("mcp.emptyNoSession")
     : t("mcp.empty")}</Empty> : undefined}>
     {value && <>
@@ -232,6 +302,7 @@ function formatValue(field: WebConfigField): ReactNode {
   const value = field.value;
   if (value === undefined || value === null || value === "") return <span className="text-muted-foreground">—</span>;
   if (Array.isArray(value)) return value.length ? <span className="font-mono text-xs [overflow-wrap:anywhere]">{value.map(String).join(", ")}</span> : <span className="text-muted-foreground">{t("config.empty")}</span>;
+  if (typeof value === "boolean") return <Badge variant={value ? "secondary" : "outline"} className="rounded-md font-mono text-[11px] font-normal">{String(value)}</Badge>;
   if (typeof value === "object") return <span className="text-muted-foreground">{t("config.empty")}</span>;
   return <span className="font-mono text-xs [overflow-wrap:anywhere]">{String(value)}</span>;
 }
@@ -244,21 +315,23 @@ function Config({ reload }: { reload: number }) {
     const map = new Map<string, WebConfigField[]>();
     for (const field of value?.fields ?? []) {
       const group = field.path.length > 1 ? field.path[0] : "general";
-      map.set(group, [...(map.get(group) ?? []), field]);
+      let bucket = map.get(group);
+      if (!bucket) { bucket = []; map.set(group, bucket); }
+      bucket.push(field);
     }
     return [...map].sort(([a], [b]) => a === "general" ? -1 : b === "general" ? 1 : a.localeCompare(b));
   }, [value]);
   return <>
     <LanguageSetting />
-    <Status resource={resource} empty={value?.missing ? <Empty>{t("config.missing")}</Empty> : undefined}>
+    <Status resource={resource} empty={value?.missing ? <Empty icon={<SlidersHorizontal strokeWidth={1.75} />}>{t("config.missing")}</Empty> : undefined}>
     {value && <>
       <p className={cn(meta, "mt-0 mb-4")}>{t("config.note", { when: formatWhen(value.modifiedAt) })}</p>
-      <div className="space-y-3">{groups.map(([group, fields], index) => <Collapsible key={group} defaultOpen={index < 3} className={card}>
-        <CollapsibleTrigger className="group flex w-full items-center gap-2 px-5 py-3.5 text-left">
+      <div className="space-y-3">{groups.map(([group, fields], index) => <Collapsible key={group} defaultOpen={index < 3} className={cn(card, "overflow-hidden")}>
+        <CollapsibleTrigger className="group flex w-full cursor-pointer items-center gap-2 px-5 py-3.5 text-left transition-colors hover:bg-foreground/[0.04]">
           <ChevronRight className="size-3.5 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
           <span className="text-[14px] font-medium">{group === "general" ? t("config.general") : group}</span><span className={cn(meta, "ml-auto")}>{fields.length}</span></CollapsibleTrigger>
         <CollapsibleContent><dl className="m-0 divide-y border-t px-5">{fields.map((field) =>
-          <div key={field.path.join(".")} className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-4 py-2.5 text-[13px] max-[600px]:grid-cols-1 max-[600px]:gap-1">
+          <div key={field.path.join(".")} className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-4 py-2.5 text-[13px] max-phone:grid-cols-1 max-phone:gap-1">
             <dt className="font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">{(group === "general" ? field.path : field.path.slice(1)).join(".")}</dt>
             <dd className="m-0 min-w-0">{formatValue(field)}</dd></div>)}</dl></CollapsibleContent>
       </Collapsible>)}</div>

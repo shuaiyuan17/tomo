@@ -20,8 +20,8 @@ export function ReadReceiptMark({ receipt, agent }: { receipt: ReadReceipt | und
   if (!receipt || receipt === "queued") return null;
   const label = readReceiptLabel(receipt, agent);
   const Icon = receipt === "read" ? CheckCheck : Check;
-  return <button type="button" className={cn("read-receipt absolute bottom-1.5 right-2.5 flex items-center gap-1 rounded px-1 text-[11px] text-muted-foreground",
-    "opacity-0 transition-opacity group-hover:opacity-80 focus-visible:opacity-80 motion-reduce:transition-none",
+  return <button type="button" className={cn("read-receipt absolute bottom-1.5 right-2 flex items-center gap-1 rounded px-1 text-[11px] text-muted-foreground",
+    "opacity-0 transition-opacity group-hover:opacity-80 focus-visible:opacity-80 [@media(hover:none)]:opacity-65 pointer-coarse:opacity-65 motion-reduce:transition-none",
     shown && "opacity-80")} data-receipt={receipt} title={label} aria-label={label}
     onClick={() => setShown((v) => !v)} onBlur={() => setShown(false)}>
     {shown && <span className="absolute bottom-full right-0 mb-1 whitespace-nowrap rounded-md border bg-popover px-1.5 py-0.5 text-popover-foreground shadow-sm">{label}</span>}<Icon className="size-3.5" strokeWidth={2} aria-hidden="true" /></button>;

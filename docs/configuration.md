@@ -47,7 +47,6 @@ Security-related settings (`groupSandbox`, `credentialBroker`, `agentProfiles`) 
     "baseUrl": "http://localhost:4000",
     "apiKey": "sk-tomo-local"
   },
-  "maxTurns": 50,
   "agent": { "name": "Claw" },
   "locale": "zh-Hans",
   "saveInboundImages": true,
@@ -68,10 +67,11 @@ Security-related settings (`groupSandbox`, `credentialBroker`, `agentProfiles`) 
     "blockSpawnAtPct": 80,
     "forceCompactAtPct": 95,
     "forceCompactModel": "sonnet",
-    "groupCompactStyle": "lcm"
+    "groupCompactStyle": "lcm",
+    "archiveImageStripDays": 14
   },
   "todos": { "maxOpen": 30, "maxSnoozes": 3 },
-  "memory": { "storeGuard": "enforce" },
+  "memory": { "storeGuard": "enforce", "contentFileRoots": [] },
   "web": { "enabled": true, "port": 9465 }
 }
 ```
@@ -117,7 +117,7 @@ Environment variables override config file values:
 | `TOMO_LITELLM_API_KEY` | API key sent to the LiteLLM proxy as `ANTHROPIC_API_KEY` |
 | `TOMO_LITELLM_MODE` | Optional LiteLLM mode: `anthropic-compatible` or `chatgpt-subscription` |
 | `TOMO_WORKSPACE` | Override workspace directory |
-| `TOMO_MAX_TURNS` | Override per-turn tool-use ceiling (default: `50`; `0` = no limit, which also turns off the 75%/90% wrap-up reminders) |
+| `TOMO_MAX_TURNS` | **Deprecated, ignored.** Turns are not capped; setting it only logs a warning at startup |
 | `TOMO_STEERING` | Message steering (default `true`; `false` keeps mid-turn messages queued). See [Steering](#steering) |
 | `TOMO_INBOX` | Durable inbox (default `true`; `false` holds waiting messages in memory only). See [Durable inbox](#durable-inbox) |
 | `TOMO_INBOX_REPLAY_MAX_AGE_MINUTES` | Oldest waiting message answered after a restart (default: `360`; `0` = never replay, only record) |
@@ -214,6 +214,10 @@ Unresolvable entries are skipped with a warning in the logs — a bad plugin ref
 
 Tomo writes its memory (`~/.tomo/workspace/memory/`) with its memory tools (`memory_write`, `memory_str_replace`, `memory_append`, `memory_move`, `memory_delete`, plus `memory_list`, `memory_read`, `memory_search` for reading). They check a file's version before replacing or deleting it, and keep the old content for 30 days in `~/.tomo/data/memory-history/` before any write that loses some.
 
+`memory_write` can take its content from a file (`content_file`, an absolute path) instead of a long tool argument. Only the workspace's `tmp/` folder and the folders in `memory.contentFileRoots` (absolute or `~/` paths, e.g. where your worktrees live; default none) can be read. Links are resolved before the check. The file must be plain UTF-8 text of at most 256 KB, with one name (no hard link). Memory itself, the workspace's `secrets/`, Tomo's data, logs and config, `~/.ssh`, `~/.gnupg`, `~/.aws` and the keychains are refused even inside those folders, as is anything named like a key or credentials (`.env`, `*.pem`, `id_rsa`, `credentials.*`, …). A turn a group is part of can't use it at all. The write is then checked like any other (version, description, size, old version kept).
+
+A sub-session started from your own conversation can write memory too, within limits: only `memory_write` and `memory_append`, only under `memory/projects/` (not `MEMORY.md`, `private/` or anywhere else), no in-place edits, moves or deletes. What it writes is marked with an HTML comment, `<!-- written by sub-session s12, 2026-11-29 -->`, so `memory_search` for `sub-session s12` finds it. A sub-session started from a group only reads memory.
+
 `memory.storeGuard` says what happens when something writes a Markdown file under `memory/` directly instead (Write, Edit, MultiEdit, NotebookEdit, or a shell write such as `>>`, `tee`, `cp`, `mv`, `rm`, `sed -i`), including from a subagent:
 
 - `"enforce"` (default): refused, with a reason pointing to the memory tools.
@@ -234,7 +238,7 @@ By default, messages you send while Tomo is mid-task are steered into the in-fli
 
 ## Durable inbox
 
-Every message Tomo accepts is written to `~/.tomo/data/inbox.jsonl` (fsynced) before the channel is told it was received, and stays there until a turn has consumed it. If the daemon crashes, is killed or restarts while messages are waiting behind a turn, the next start answers them, with a note to the model that they are late. Messages that pile up still coalesce into one turn, as they would have live.
+Every message Tomo accepts is written to the `inbox` table of `~/.tomo/data/tomo.db` (committed) before the channel is told it was received, and stays there until a turn has consumed it. (Before the database it was `data/inbox.jsonl`: imported once, then renamed `inbox.jsonl.migrated-<ts>`; `tomo db export inbox` writes it back for a rollback.) If the daemon crashes, is killed or restarts while messages are waiting behind a turn, the next start answers them, with a note to the model that they are late. Messages that pile up still coalesce into one turn, as they would have live.
 
 - A redelivered message (same channel, chat and message id) is answered once.
 - A turn that was already running when the daemon died is not re-run, because it may have called tools or sent part of a reply already. The session is told to check instead.
@@ -257,21 +261,23 @@ Set `"interruptedAgents": false` (or `{ "enabled": false }`) or `TOMO_INTERRUPTE
 
 ## Sub-sessions
 
-On by default (`"subsessions": { "enabled": false }` turns them off). The owner's own conversation gets `task_spawn`, `task_status`, `task_cancel`, `task_message` and `task_done`: Tomo can hand a long task (a PR to write and see through review, a long investigation) to a separate session that works in the background, survives restarts, and reports back. Each runs under the key `task:<id>` (`s1`, `s2`, …); What it has to say to you (answers, news, questions) goes to the main conversation first, which decides whether, when and how to tell you (see `ownerMessages`), and its report comes back to the main conversation too, which tells you the result and decides what to remember. Sub-sessions don't write memory. With them on, the owner conversation's system prompt gets a short section on when to answer in the turn, when to use a subagent and when to start a sub-session.
+On by default (`"subsessions": { "enabled": false }` turns them off). The owner's own conversation gets `task_spawn`, `task_status`, `task_cancel`, `task_message`, `task_done` and `task_compact`: Tomo can hand a long task (a PR to write and see through review, a long investigation) to a separate session that works in the background, survives restarts, and reports back. Each runs under the key `task:<id>` (`s1`, `s2`, …); What it has to say to you (answers, news, questions) goes to the main conversation first, which decides whether, when and how to tell you (see `ownerMessages`), and its report comes back to the main conversation too, which tells you the result and decides what to remember. Sub-sessions write memory only under `memory/projects/`, through the memory tools ([Memory writes](#memory-writes)); everything else goes in their report. With them on, the owner conversation's system prompt gets a short section on when to answer in the turn, when to use a subagent and when to start a sub-session.
 
 ```json
-{ "subsessions": { "enabled": true, "maxRunning": 2, "maxOpen": 5, "maxTurns": 200, "maxContextTokens": 500000, "defaultModel": null,
-  "mirror": "turn", "ownerMessages": "via-main", "maxActiveHours": 24, "quotaPauseAtPct": 85 } }
+{ "subsessions": { "enabled": true, "maxRunning": 2, "maxOpen": 5, "maxContextTokens": 500000, "defaultModel": null,
+  "mirror": "turn", "ownerMessages": "via-main", "maxActiveHours": 24, "quotaPauseAtPct": 85,
+  "idleCompact": { "enabled": true, "idleMinutes": 55, "minTokens": 150000 } } }
 ```
 
 - `maxRunning`: tasks working on their own at once; more wait queued. The owner's message to a task is never queued; a note from the main session to a task waiting on something external waits for a slot like any autonomous start.
 - `maxOpen`: tasks not yet finished, cancelled or failed; `task_spawn` refuses beyond it.
-- `maxTurns`: the SDK's turn cap per task turn (`0`: none).
+- `maxTurns`: **deprecated, ignored.** A task's turns are not capped: one turn runs until the model ends it (or it goes silent past `liveSessionTimeoutMs`). What stops a task that keeps going is checked between its turns: `maxActiveHours` and `quotaPauseAtPct` before a turn it gives itself, and the pauses after turns with no progress or failing turns. An old config that still sets it starts as before, with a warning in the log.
 - `maxContextTokens`: between turns, a task over this is compacted with `/compact`.
+- `idleCompact`: a task's prompt cache lasts an hour; a large task woken after that pays to read its whole conversation again. So when a task on this machine (not a cloud task) has been idle `idleMinutes` (default 55, more than 0 and under 60) since its last turn, with nothing running or owed, and that turn's context reading (never an estimate) was at least `minTokens` (default 150000), the conversation that started it (the main conversation, or the group) gets one note: the task's status, its size, how long it has been idle, about how many minutes its cache has left, and its last checkpoint or step. That conversation decides whether to compact it now, while the cache makes it cheap, with `task_compact` (only a `/compact`: the task is not woken and gets no message; refused for a task that is running, ended or in the cloud; its record keeps when, and the context before and after, which `task_status` shows). The note is for that conversation, whatever `ownerMessages` says; you hear about it only if Tomo decides to tell you. One note per idle stretch: a new turn of the task starts the count again, and a task already compacted since its last turn gets none. A stretch already past the hour gets none either (after a restart, nothing is sent for old tasks), and an unread note whose cache has expired, or whose task has run since, is taken back. `"enabled": false` turns it off.
 - `defaultModel`: model for a task that names none (unset follows `model`). Haiku is refused.
 - `mirror`: how the main conversation follows what you and a task say to each other. `"turn"` (default): after you write to a task directly, the main conversation takes a short silent turn to read the exchange, so it can act on it (for example tell another task); what a task says on its own (you already read it) waits for the main conversation's next turn, and there is no silent turn while the quota pause is on (`quotaPauseAtPct`). `"note"`: it reads the exchange only on its next turn. Either way it is shown each exchange once and sends nothing by itself. A silent turn costs a little (it reuses the conversation's prompt cache); switch to `"note"` if that adds up.
 - `ownerMessages`: where a task's `task_reply` and `task_ask` go. `"via-main"` (default): to the conversation that started the task (the main conversation, or the group that started it: a group's task never reaches your DM), as a note plus a short silent turn there, which passes it on to you, holds it, or folds it into other news. A question is put to you by the main conversation, and your answer goes back to the task with `task_message`, which ends its wait. When you write to a task in the web Tasks panel, its answer stays in that panel (the main conversation still sees the exchange, as `mirror` says). The harness's own notices about a task (paused: no progress, failing turns, stopped, the `maxActiveHours` cap, the quota; gave up; a dropped check-back) and about the sub-session list itself (unreadable, restored from its backup, waiting for `/s trust`) go the same way, with why it stopped and, for failing turns, the failure category (a refusal such as `reasoning_extraction`, an API error such as `invalid_request`), so the main conversation can tell a task worth resuming from one to start over. Only when the session registry can't be read does a notice still go straight to your DM (the main conversation could not load its own history then either), and a note that can't be saved falls back to your chat rather than being lost. A note is kept on disk until a turn has read it, also across a restart. `"direct"`: each one goes straight to your chat with the `[s1 · title]` prefix, and replying to it reaches the task, as before; so do the harness's notices.
-- `quotaPauseAtPct`: a task's own turns (and the mirror's silent turns) pause, and you are told once which window and how full, while this share (0–100, default 85) or more of the fuller usage window is used: the 5-hour window or this week's (all models), whichever is higher. An account whose usage shows no 5-hour window is gated on the week alone. Before a task's own turn, when the last usage reading is over 30 minutes old (nobody opened `/usage` or the web usage card), Tomo takes one and waits up to 15 seconds for it (at most one every 30 minutes, so a failing read costs that wait once); the gate then decides on the newest reading it has, and a window with no reading keeps the last known one. With API-key auth the gate holds nothing. A reading older than 6 hours does not count (it may be from an earlier login): with none newer, or none at all, tasks are not held, and the log says so once. A usage read that gets no answer in 60 seconds counts as failed. A message from you to the task always goes through. To let a paused task go on, tell Tomo in the main conversation (it lifts the pause with `task_message`; the task's record says the main session lifted it) or write to the task yourself (`/s s3 …`). Either way the task is then not paused for usage again until the window that paused it resets (or the task finishes; for an hour from your go-ahead when the reset time is not known): the go-ahead is not used up by one turn.
+- `quotaPauseAtPct`: a task's own turns (and the mirror's silent turns) pause, and you are told once which window and how full, while this share (0–100, default 85) or more of the fuller usage window is used: the 5-hour window or this week's (all models), whichever is higher. An account whose usage shows no 5-hour window is gated on the week alone. Before a task's own turn, when the last usage reading is over 30 minutes old (nobody opened `/usage` or the web usage card), Tomo takes one and waits up to 15 seconds for it (at most one every 30 minutes, so a failing read costs that wait once); the gate then decides on the newest reading it has, and a window with no reading keeps the last known one. With API-key auth the gate holds nothing. A reading older than 6 hours does not count (it may be from an earlier login): with none newer, or none at all, tasks are not held, and the log says so once. A usage read that gets no answer in 60 seconds counts as failed. A message from you to the task always goes through. To let a paused task go on, tell Tomo in the main conversation (it lifts the pause with `task_message`; the task's record says the main session lifted it) or write to the task yourself (`/s s3 …`). Either way the task is then not paused for usage again until the window that paused it resets (or the task finishes; for an hour from your go-ahead when the reset time is not known): the go-ahead is not used up by one turn. Left alone, a task paused with the window's reset time known goes on by itself a minute after that reset (no go-ahead: it pauses again if usage is still high); without a reset time it waits for a word.
 - `maxActiveHours`: a task that has been working on its own this many hours (active time, counted since your last message to it) pauses and tells you; your next message to it, or Tomo lifting the pause when you tell it to in the main conversation, gives it another stretch. `0`: no cap.
 
 Who can end a wait: a pause the harness made at a limit (usage, `maxActiveHours`, no progress, failing turns) is lifted by you or by the main conversation on your behalf. A question a task asked you (`task_ask`), a task you stopped yourself, and one that restarted Tomo go on only with your own words: a message to the task, or your message passed on by the main conversation as you wrote it.
@@ -290,15 +296,78 @@ Only an exact `stop`, `start`, `done` or `model <name>` is a command; `/s s3 sto
 
 State lives in Tomo's database (`~/.tomo/data/tomo.db`, tables `subsessions` and `subsessions_state`; `tomo db dump subsessions` prints it). An older `subsessions.json` is imported once, kept aside as `subsessions.json.migrated-<ts>`, and replaced with a placeholder; `tomo db export subsessions` writes it back for a rollback. If it cannot be read at start, sub-sessions stay off until it is repaired and nothing is unlinked or cancelled. What the service keeps true about a task's state, and which test checks each rule, is in [subsessions-invariants.md](subsessions-invariants.md).
 
+### Cloud tasks (Claude Managed Agents)
+
+Off by default. With it on, a task can run in Anthropic's cloud instead of on this machine: [Claude Managed Agents](https://platform.claude.com/docs/en/managed-agents/overview) (beta) hosts its agent loop and a fresh Linux sandbox with internet access. It is billed to the API account (for a Max or Ultra subscriber, the API credits that come with the plan are a natural monthly cap), not to the subscription's usage windows.
+
+```json
+{ "managedAgents": { "enabled": false, "credentialName": "anthropic-managed-agents-key", "defaultModel": "claude-opus-5-5",
+  "perTaskBudgetUsd": 5, "baseUrl": "https://api.anthropic.com" } }
+```
+
+- `enabled`: lets `task_spawn` take `backend: "managed"`. Tomo uses it only when you ask for a cloud task yourself, in a message of yours (the tool refuses otherwise).
+- `credentialName`: the keychain item holding the Anthropic API key (stored with `request_credential`, service `tomo-credential-broker`). **Never put this key in `ANTHROPIC_API_KEY`**: an API key in Tomo's environment takes over every local session, which would then bill the API too. Tomo reads it from the keychain for the cloud client alone.
+- `defaultModel`: model for a cloud task that names none.
+- `perTaskBudgetUsd`: each cloud task's spend cap, at list price (tokens, web searches, and $0.08 per session-hour of running time). At the cap the task always stops and tells you first. Only your own word after that lets it go on (`/s s3 …`, or your message passed on by the main conversation as you wrote it); each go-ahead raises the cap by this much again. A message you wrote before the stop doesn't count as one: it is kept and goes to the task with your go-ahead. The main conversation can't raise it for you. `task_spawn` can set a lower cap (`budget_usd`), never a higher one.
+- `baseUrl`: the API endpoint (the environment's `ANTHROPIC_BASE_URL` is not used for cloud tasks).
+
+What a cloud task gets: the brief, the owner's quoted words, the `task_*` tools (text only, no attachments), and the sandbox's own tools (shell, files, web search and fetch). It has none of your files, memory, accounts or keys, and can't schedule check-backs. The brief leaves this machine and is kept on Anthropic's servers until the task ends, so `task_spawn` refuses one that holds a stored credential or anything shaped like a well-known secret. Later messages to the task, yours or the main conversation's, are refused the same way. The remote session (its history and sandbox) is deleted when the task is cancelled, fails, or is archived (a week after it finished); a finished task keeps its session until then so you can still write to it. Tomo is the client throughout: it follows the session's event stream and runs the `task_*` calls itself; nothing listens for inbound connections. After a restart it picks the remote session up where it is, without sending anything twice. Cloud tasks count toward `subsessions.maxRunning` and `maxOpen` like any other, and the subscription's quota pause does not apply to them.
+
+#### Repositories for cloud tasks
+
+A cloud task can work on a GitHub repository, read-only or with permission to publish its changes as a branch and a pull request. List each repository it may use:
+
+```json
+{ "managedAgents": { "repos": {
+  "owner/docs-site": { "access": "read" },
+  "owner/tomo-managed-test": { "access": "write" }
+} } }
+```
+
+- Keys are `owner/name`, in any case. Repositories that aren't listed are refused.
+- `access`: `"read"` (the default) only clones the repository. `"write"` also lets Tomo commit the task's changes to the task's own branch and open a pull request from it.
+- `readCredential` / `writeCredential`: the keychain items holding the repository's tokens. The defaults are `github-<owner>-<name>-read` and `github-<owner>-<name>-write`, lower-cased, e.g. `github-owner-docs-site-read`.
+
+**Two tokens.** Every listed repository needs a read-only token. A `"write"` repository needs a second, read-and-write token as well. Store each with `request_credential` under its credential name. Create them at GitHub → Settings → Developer settings → Fine-grained tokens, with Repository access set to **Only select repositories** and this one repository selected:
+
+| Token | Name | Permissions | Where it goes |
+| --- | --- | --- | --- |
+| read-only | `github-<owner>-<name>-read` | Contents: **Read-only**, nothing else | Anthropic's git proxy, which clones the repository into the sandbox |
+| read-and-write (`"write"` only) | `github-<owner>-<name>-write` | Contents: **Read and write**, Pull requests: **Read and write** | Stays on this machine, for `push_branch` and `open_pr` |
+
+Set them to expire in 30 to 90 days, and store a new token under the same name when one runs out.
+
+**What a write task can change: its own branch, nothing else.** The sandbox only ever has the read-only token, so `git push` from it fails. The task publishes through two tools that Tomo runs on this machine with the read-and-write token:
+
+- `push_branch(message, files)` takes the whole new content of each changed file (or `delete: true`) and makes one commit on the task's own branch, `tomo/<task id>-<slug of its title>`. The branch starts from the commit the sandbox was checked out at. Tomo writes no other branch. It leaves this one alone if someone else has moved it or made it the default branch. Only regular files are written: a file keeps its executable bit unless the call says otherwise, and symbolic links and submodules are refused. Each call is limited to 200 files, 2 MB in total and 1 MB per file, and refuses anything over that with a clear error.
+- `open_pr(title, body, base?)` opens a pull request from that branch, only while it is at the task's own commit (into the branch the task started from, unless told otherwise). It never merges. A repeated call returns the pull request that is already open.
+
+The default branch and every other branch stay out of reach, whatever the repository's protection settings are. (Tomo checks that the task's branch hasn't been made the default branch right before each write; GitHub can't make the check and the write one step, so a change of default branch in the same second could still slip between them.)
+
+`task_spawn` takes `repo` (`owner/name`) and optionally `branch` (the branch to start from; the default is the repository's default branch). It checks the following before the task starts, and says what to fix when one fails:
+
+- the repository is on the list;
+- the read-only token is in the keychain, can see the repository, and **can't push**. Tomo finds this out without writing anything.
+- the branch exists. Its current commit is where the task starts.
+- for `"write"`, the read-and-write token is in the keychain and can push.
+
+When the session is created, Tomo checks the entry and the read-only token again, in case either was replaced since the spawn.
+
+Neither token reaches the sandbox, the brief, the prompt, a tool result, a log line or Tomo's environment. Only the read-only token leaves this machine, and only inside the session's [`github_repository`](https://platform.claude.com/docs/en/managed-agents/github) resource. When the task finishes, Tomo adds to its report the task's branch and last commit, and its pull request links.
+
 ## Context management (LCM)
 
 Instead of lossy auto-compaction, long conversations are rolled up into hierarchical summary blocks (daily → weekly → monthly → yearly), so old context degrades gracefully rather than disappearing. Anything compacted out stays searchable with the `recall_conversation` tool.
 
 The `lcm` block controls the housekeeping nudges: at `nudgeAtPct` context usage (default 70%) Tomo is prompted to prune bulky tool results or run a rollup, re-arming once usage drops below `nudgeResetPct`; at `blockSpawnAtPct` (default 80, never below `nudgeAtPct`; `0` or `100` turns it off) a session may not start a new background subagent until it is compacted — a compact waits for running background tasks, so a stream of new ones would hold it off indefinitely. Running agents, `SendMessage` to them and foreground subagents are unaffected, and the block lifts as soon as usage is back under the threshold. At `forceCompactAtPct` (default 95, never below `blockSpawnAtPct`; `0` or `100` turns it off), or when a turn ends on "Prompt is too long", Tomo stops waiting for the session to clean up after itself and compacts it on its own: it stops the session's background work (recorded and resumed afterwards, as after a restart), prunes tool results, and if that is not enough summarizes the oldest days with a separate call to `forceCompactModel` (default `"sonnet"`) that sees only those days — archiving them with a one-line placeholder if the summary fails (still searchable). The session gets a note of what was done, and you get one message (for a group, only its name). `groupCompactStyle` chooses hierarchical rollups (`"lcm"`, default) or SDK auto-compact (`"sdk"`) for group chats. `tomo lcm` has the manual tools ([commands.md](commands.md#cli)).
 
+What compaction moves out of a session is appended to `data/sessions/_archive_<sdkSessionId>.jsonl`, which `recall_conversation` searches. Screenshots and photos make up a large share of those files, and recall only ever reads their text, so once a day Tomo blanks the base64 bytes of every image in archives not written for `archiveImageStripDays` days (default 14; `0` turns it off). The image block stays in place with `"data": ""` and `"tomo_stripped": true`; text is untouched, and archives of linked sessions (and of unlinked ones not yet expired) are never touched. The originals of images you sent are still in `memory/incoming-images/`. `tomo sessions strip-images --dry-run` shows what it would save (a real run from the CLI needs Tomo stopped: only the daemon knows which sessions it holds live).
+
 ## Logging and observability
 
 - Structured logs via [pino](https://github.com/pinojs/pino) in `~/.tomo/logs/tomo.log` (`tomo logs`, `tomo logs -f`): tool call summaries, token usage and cost per message, context window tracking.
+- The log is rotated by size: at `logs.maxSizeMB` (default 50) `tomo.log` becomes `tomo.log.1` (kept plain, so `tail` / `grep` on it still work) and older files are gzipped (`tomo.log.2.gz` …), `logs.keep` files in all (default 5). Search everything with `zgrep PATTERN ~/.tomo/logs/tomo.log*`. `/cost` and `tomo watch` read costs from the usage ledger, never from the log.
+- Disk space: `diskGuard` watches free space on the disk holding `~/.tomo` (or `diskGuard.path`) every `checkMinutes` (default 5). Under `lowFreeGB` (default 8) it warns in the log and `tomo status`, and `tomo backup create` onto that disk refuses unless `--force`; under `criticalFreeGB` (default 3) it also messages you once (again only after the disk has been back above `lowFreeGB`) and the archive image strip waits. `"diskGuard": { "enabled": false }` turns it off.
 - `tomo watch` opens a live terminal view of the running daemon (activity feed, vitals sidebar, chat line, log tail) over `~/.tomo/watch.sock`.
 - `"metrics": { "enabled": true }` serves Prometheus metrics on `http://127.0.0.1:9464/metrics` (`metrics.port` to change it) and writes an NDJSON activity log to `~/.tomo/logs/activity.ndjson` (`metrics.activityLog`, default `true`; `metrics.includeMessageText`, default `true` — turn it off if the log leaves this machine). A ready-made Grafana / Prometheus / Loki stack is in [`contrib/observability/`](../contrib/observability/README.md).
 - Cost and usage: `/cost` and `/usage` in chat; per-turn history is kept in `~/.tomo/data/usage/` and shown in the web UI's Study.
@@ -359,11 +428,11 @@ If LiteLLM returns `System messages are not allowed`, use a LiteLLM build that i
     secrets/                  # Harness-managed credentials (e.g. MCP OAuth tokens, mode 0600)
     .claude/skills/           # Agent skills
   data/
-    tomo.db                   # SQLite database (+ -wal/-shm): pending prompt notes, scheduled tasks (cron_jobs). `tomo db check|dump|export`
+    tomo.db                   # SQLite database (+ -wal/-shm): pending prompt notes, scheduled tasks (cron_jobs), sub-session tasks, the durable inbox. `tomo db check|dump|export`
     cron/jobs.json            # Placeholder only: the old jobs file, imported into tomo.db (renamed .migrated-<ts>)
     todos/                    # Todo store (todos.json + done.ndjson)
     sessions/                 # Transcript logs and session registry
-    inbox.jsonl               # Durable inbox
+    inbox.jsonl.migrated-<ts> # The old durable inbox log, kept after its import into tomo.db
     running-agents.json       # Subagents running right now (for crash recovery)
     subsessions.json          # Placeholder: the sub-session tasks are in tomo.db (imported once; the old file kept as .migrated-<ts>)
     permissions/              # Group permission request log
@@ -372,8 +441,8 @@ If LiteLLM returns `System messages are not allowed`, use a LiteLLM build that i
     usage/YYYY-MM.ndjson      # Usage ledger: estimated cost and tokens per turn, per model
     usage/backfill.ndjson     # History from before the ledger started (`tomo usage backfill`)
   logs/
-    tomo.log                  # Daemon logs
+    tomo.log                  # Daemon logs (size-rotated: tomo.log.1, tomo.log.2.gz, …)
     activity.ndjson           # Activity log (with metrics enabled)
 ```
 
-Back it all up with `tomo backup`. The backup takes a consistent snapshot of `tomo.db` (`VACUUM INTO`) rather than copying the live file, and a restore checks it before swapping anything in. Keep `data/` on a local disk: SQLite's WAL mode does not work on network or cloud-synced folders. If `tomo.db` ever fails its startup check, Tomo leaves it untouched, keeps notes in memory and tells you; `tomo stop && tomo db repair && tomo start` copies it aside and starts a fresh one.
+Back it all up with `tomo backup`. The backup takes a consistent snapshot of `tomo.db` (`VACUUM INTO`) rather than copying the live file, and a restore checks it before swapping anything in. Backups go to `~/Backups/tomo` (seven days are kept; `TOMO_BACKUP_RETENTION_DAYS` to change it). To keep them off the system disk, set `"backup": { "dir": "/Volumes/External/tomo-backups" }` (absolute or `~/`; no `$VARIABLES`): `create`, `list`, pruning and `restore` all use it. Point it at a folder on the disk, not at the disk's mount point itself, and create the folder once yourself. A configured directory is never created and never falls back to the default: if it is missing (say, its disk is not mounted), is a mount point, is not a writable directory, sits inside `~/.tomo` or the workspace, or the setting (or `config.json` itself) is invalid, `tomo backup` exits with an error naming it. Keep `data/` on a local disk: SQLite's WAL mode does not work on network or cloud-synced folders. If `tomo.db` ever fails its startup check, Tomo leaves it untouched, keeps notes in memory and tells you; `tomo stop && tomo db repair && tomo start` copies it aside and starts a fresh one.

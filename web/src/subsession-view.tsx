@@ -1,19 +1,23 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { COMPOSER_FIELD, COMPOSER_FORM, COMPOSER_SEND } from "./composer-frame.js";
 import { ArrowLeft, ArrowUp, Check, ChevronDown, Circle, CircleDot, Paperclip } from "lucide-react";
-import type { WebSubsession, WebSubsessionDetail, WebSubsessionDoneStep, WebSubsessionPlanStep, WebSubsessionUpdate } from "../../src/web/protocol.js";
+import type { WebSubsession, WebSubsessionCompaction, WebSubsessionDetail, WebSubsessionDoneStep, WebSubsessionPlanStep, WebSubsessionUpdate } from "../../src/web/protocol.js";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { Progress } from "@/components/ui/progress";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { api, ApiError } from "./api.js";
 import { Text } from "./markdown.js";
+import { formatWhen } from "./study-data.js";
 import { ModelBadge } from "./model-badge.js";
+import { IdPill } from "./id-pill.js";
+export { IdPill };
 import { useAgentName } from "./agent-name.js";
 import { RAIL_SCROLL, useScrollbarInPadding } from "./rail-scroll.js";
 import { differentDay, messageDateTime, messageTime } from "./message-meta.js";
 import { createCompositionGuard } from "./compose-keys.js";
-import { canRetrySend, folded, planStepLook, showableTime, updateText, SUBSESSIONS_RETRY_MS, subsessionChatRows, updatePending, usePending, subsessionState, subsessionStateLabel, isWorkingState, asksOwner, ownerAsk, withListBackground, hasProgress, leadsWithChat, progressSummary, type PendingSubsessionMessage, type ProgressSummary, type SubsessionChatRow } from "./subsessions.js";
+import { canRetrySend, lastCompaction, shownContext, contextReading, folded, planStepLook, showableTime, updateText, SUBSESSIONS_RETRY_MS, subsessionChatRows, updatePending, usePending, subsessionState, subsessionStateLabel, isWorkingState, asksOwner, ownerAsk, withListBackground, hasProgress, leadsWithChat, progressSummary, type PendingSubsessionMessage, type ProgressSummary, type SubsessionChatRow } from "./subsessions.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
@@ -28,7 +32,7 @@ export type SubsessionDone = (id: string, report: number) => Promise<WebSubsessi
 const ERRORS = {
   subsession_ended: "tasks:subsession.error.ended", subsession_inbox_full: "tasks:subsession.error.full",
   subsession_not_found: "tasks:subsession.error.gone", subsessions_unavailable: "tasks:subsession.error.unavailable",
-  network: "tasks:subsession.error.network",
+  subsession_secret: "tasks:subsession.error.secret", network: "tasks:subsession.error.network",
 } as const;
 /** Which message a failed send shows, by the refusal's code; anything unknown counts as the network. */
 const errorKey = (error: unknown): keyof typeof ERRORS =>
@@ -55,7 +59,9 @@ type Status = "loading" | "ready" | "gone" | "error";
  * is a message or a report, that folds into one line under the brief, above the chat (the step
  * it is on), which opens it again.
  */
-export function SubsessionView({ summary, revision, onBack, send, done }: { summary: WebSubsession; revision: number; onBack: () => void; send?: SubsessionSend; done?: SubsessionDone }) {
+export function SubsessionView({ summary, revision, onBack, send, done, work }: { summary: WebSubsession; revision: number; onBack: () => void; send?: SubsessionSend; done?: SubsessionDone;
+  /** Its own subagents and background commands, as the rail draws them (TasksPanel's SubsessionWork); absent when it has none. */
+  work?: ReactNode }) {
   const { t } = useTranslation("tasks");
   const [detail, setDetail] = useState<WebSubsessionDetail>();
   const [status, setStatus] = useState<Status>("loading");
@@ -102,15 +108,16 @@ export function SubsessionView({ summary, revision, onBack, send, done }: { summ
       setPending((old) => old.map((m) => m.requestId === message.requestId ? { ...m, state: "failed", error: errorKey(error) } : m));
     });
   };
-  const rows = subsessionChatRows(detail, pending);
-  const chatFirst = leadsWithChat(rows);
+  const rows = useMemo(() => subsessionChatRows(detail, pending), [detail, pending]);
+  const chatFirst = useMemo(() => leadsWithChat(rows), [rows]);
   const progress = detail && hasProgress(detail) ? detail : undefined;
   const foldLine = progress && chatFirst ? progressSummary(progress, running) : undefined;
   // Sent ones the conversation now has are done with.
   useEffect(() => {
-    if (detail) setPending((old) => old.some((m) => m.state === "sent" && m.revision !== undefined && detail.revision >= m.revision)
+    if (!detail || !pending.length) return;
+    updatePending(id, (old) => old.some((m) => m.state === "sent" && m.revision !== undefined && detail.revision >= m.revision)
       ? old.filter((m) => !(m.state === "sent" && m.revision !== undefined && detail.revision >= m.revision)) : old);
-  }, [detail]);
+  }, [detail, id, pending.length]);
   return <section className="motion-from-right flex min-h-0 flex-1 flex-col" aria-labelledby="subsession-heading" data-subsession={id}>
     <div className="mb-2 flex items-start gap-1.5 pr-2.5">
       <Button variant="ghost" size="sm" onClick={onBack} aria-label={t("back")}
@@ -118,12 +125,15 @@ export function SubsessionView({ summary, revision, onBack, send, done }: { summ
         <ArrowLeft className="size-4" strokeWidth={1.75} />{t("heading")}</Button>
     </div>
     <div className="mb-2.5 px-2.5">
-      <h2 id="subsession-heading" className="m-0 text-[15px] leading-snug font-semibold [overflow-wrap:anywhere]"><IdPill id={id} className="mr-1.5 align-[1.5px]" />{shown.title}<ModelBadge model={shown.model} className="align-[1.5px]" /></h2>
+      <h2 id="subsession-heading" className="m-0 text-[15px] leading-snug font-semibold [overflow-wrap:anywhere]"><IdPill id={id} className="mr-1.5 align-[1.5px]" />{shown.title}<ModelBadge model={shown.model} className="align-[1.5px]"
+        {...(shown.backend === "managed" ? { cloud: { ...(shown.spentUsd !== undefined ? { spentUsd: shown.spentUsd } : {}), ...(shown.budgetUsd !== undefined ? { budgetUsd: shown.budgetUsd } : {}) } } : {})} /></h2>
       <p className="m-0 mt-0.5 tracking-[0.02em] text-[10px] text-muted-foreground [overflow-wrap:anywhere]" data-testid="subsession-state">
         {isWorkingState(state) ? <span className="shimmer">{subsessionStateLabel(shown)}</span> : <span className={cn(asksOwner(state) && "font-medium text-foreground/80")}>{subsessionStateLabel(shown)}</span>}
         {asksOwner(state) && ownerAsk(shown) ? <> · {ownerAsk(shown)}</> : null}</p>
+      <ContextLine context={shownContext(detail, current)} compactions={detail?.compactions} />
       {done && state === "needsYou" && shown.reportSeq !== undefined
         ? <MarkDone key={shown.reportSeq} id={id} report={shown.reportSeq} done={done} onDone={(task, report) => { setMarked({ task, report }); setReload((n) => n + 1); }} /> : null}
+      {work}
     </div>
     <Chat rows={rows} status={detail ? "ready" : status} id={id} onRetry={deliver} follow={chatFirst}
       fold={progress && foldLine ? <ProgressFold summary={foldLine} open={progressOpen} onOpenChange={setProgressOpen}>
@@ -139,6 +149,30 @@ export function SubsessionView({ summary, revision, onBack, send, done }: { summ
     {status === "gone" && detail && <p role="status" className="m-0 mx-2.5 mb-2 text-[11.5px] text-muted-foreground">{t("subsession.gone")}</p>}
     {send && <SubsessionComposer id={id} writable={writable} ended={!shown.writable} onSend={(text) => deliver({ requestId: crypto.randomUUID(), text, state: "sending" })} />}
   </section>;
+}
+
+/**
+ * How full the task's context window was when its last turn ended ("222k /
+ * 1M" over a thin bar), and under it the last time its conversation was
+ * compacted ("Compacted: 222k → 42k"). Nothing when neither is known (an
+ * older Tomo, a task that has not run, a cloud task).
+ */
+export function ContextLine({ context, compactions }: { context: WebSubsession["context"]; compactions?: WebSubsessionCompaction[] }) {
+  const { t } = useTranslation("tasks");
+  const reading = contextReading(context);
+  const compacted = lastCompaction(compactions);
+  if (!reading && !compacted) return null;
+  const compactedText = !compacted ? "" : compacted.sizes ? t("subsession.context.compacted", { sizes: compacted.sizes }) : t("subsession.context.compactedNoSizes");
+  return <div className="mt-1.5 flex flex-col gap-1 text-[10.5px] leading-snug text-muted-foreground" data-testid="subsession-context">
+    {reading ? <>
+      <p className="m-0 flex items-baseline justify-between gap-2"><span>{t("subsession.context.label")}</span>
+        <span className="tabular-nums text-foreground/80" data-testid="subsession-context-reading">{reading.text}</span></p>
+      {reading.max ? <Progress max={reading.max} value={Math.min(reading.used, reading.max)} aria-label={t("subsession.context.progress")} className="h-1 bg-border" /> : null}
+    </> : null}
+    {compacted ? <p className="m-0 flex flex-wrap items-baseline justify-between gap-x-2" data-testid="subsession-compacted">
+      <span className="tabular-nums">{compactedText}</span>
+      {showableTime(compacted.at) ? <time dateTime={new Date(compacted.at).toISOString()} title={messageDateTime(compacted.at)} className="text-[10px] tabular-nums">{formatWhen(compacted.at)}</time> : null}</p> : null}
+  </div>;
 }
 
 /** Done steps shown before "show earlier", and updates before "show all": folded under the brief, and with the view to themselves (`roomy`). */
@@ -212,18 +246,36 @@ function Updates({ updates, roomy }: { updates?: WebSubsessionUpdate[]; roomy?: 
   </section>;
 }
 
+/** True while `el` overflows its clamped box (measures after layout and on width changes). */
+function useClampedOverflow(text: string, open: boolean) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [long, setLong] = useState(() => text.split("\n").length > 3 || text.length > 180);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || open) return;
+    const measure = () => setLong(el.scrollHeight > el.clientHeight + 1);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [text, open]);
+  return { ref, long };
+}
+
 /** What the task saved with task_checkpoint (its side effects so far, what it ruled out): three lines, the rest on Show more. */
 function Checkpoint({ text }: { text?: string }) {
   const { t } = useTranslation("tasks");
   const [open, setOpen] = useState(false);
+  const { ref, long } = useClampedOverflow(text ?? "", open);
   if (!text) return null;
   return <section aria-label={t("subsession.checkpoint.heading")} data-testid="subsession-checkpoint">
     <div className="flex items-center justify-between gap-2">
       <p className={sectionHeading}>{t("subsession.checkpoint.heading")}</p>
-      <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)}
-        className="rounded px-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground">{open ? t("brief.less") : t("brief.more")}</button>
+      {(long || open) && <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)}
+        className="rounded px-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground">{open ? t("brief.less") : t("brief.more")}</button>}
     </div>
-    <div className={cn("text-[12px] leading-snug text-foreground/85", open ? "max-h-[40vh] overflow-y-auto pr-1" : "line-clamp-3")}>
+    <div ref={ref} className={cn("text-[12px] leading-snug text-foreground/85", open ? "max-h-[40vh] overflow-y-auto pr-1" : "line-clamp-3")}>
       <Text breaks>{text}</Text></div>
   </section>;
 }
@@ -266,11 +318,6 @@ function SummaryMark({ look }: { look: ProgressSummary["look"] }) {
   return <CircleDot aria-hidden="true" className={cn(cls, look === "running" ? "text-primary" : "text-muted-foreground")} />;
 }
 
-/** The task's short id, set apart from the title the way the rail sets apart a model. */
-export function IdPill({ id, className }: { id: string; className?: string }) {
-  return <span data-subsession-id className={cn("inline-block rounded-[5px] border px-1 font-mono text-[10px] leading-[15px] font-normal tracking-normal text-muted-foreground", className)}>{id}</span>;
-}
-
 /**
  * The brief and the conversation. `overview`: what the task is doing, shown at
  * full size after the brief while nothing has been said. `fold`: the same,
@@ -301,7 +348,7 @@ export function Chat({ rows, status, id, onRetry, overview, fold, follow }: { ro
         {rows.map((row) => <Fragment key={row.key}><li className="min-w-0">{rowView(row, id, onRetry)}</li>
           {row.kind === "brief" && fold ? <li className="min-w-0">{fold}</li> : null}</Fragment>)}
       </ol>}
-    {overview && status === "ready" && <div className="motion-enter mt-4 min-w-0">{overview}</div>}
+    {overview && status === "ready" && <div className="mt-4 min-w-0">{overview}</div>}
   </div>;
 }
 
@@ -350,13 +397,14 @@ function PendingBubble({ message, onRetry }: { message: PendingSubsessionMessage
 function Brief({ brief, quote, truncated }: { brief: string; quote?: string[]; truncated: boolean }) {
   const { t } = useTranslation("tasks");
   const [open, setOpen] = useState(false);
+  const { ref, long } = useClampedOverflow((quote ? `${quote.join("\n")}\n` : "") + brief, open);
   return <section aria-label={t("brief.heading")} className="rounded-lg border bg-card/70 px-2.5 py-2">
     <div className="mb-1 flex items-center justify-between gap-2">
       <p className="m-0 text-[10.5px] font-medium tracking-[0.08em] text-muted-foreground uppercase">{t("brief.heading")}</p>
-      <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)}
-        className="rounded px-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground">{open ? t("brief.less") : t("brief.more")}</button>
+      {(long || open) && <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)}
+        className="rounded px-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground">{open ? t("brief.less") : t("brief.more")}</button>}
     </div>
-    <div className={cn("text-[12.5px] leading-relaxed", open ? "max-h-[40vh] overflow-y-auto pr-1" : "line-clamp-3")}>
+    <div ref={ref} className={cn("text-[12.5px] leading-relaxed", open ? "max-h-[40vh] overflow-y-auto pr-1" : "line-clamp-3")}>
       {quote && <blockquote className="m-0 mb-2 border-l-2 pl-2 text-muted-foreground"><Text breaks>{quote.join("\n")}</Text></blockquote>}
       <div className="markdown text-[12.5px]! leading-relaxed!"><Text>{truncated ? t("brief.truncated", { text: brief }) : brief}</Text></div></div>
   </section>;
@@ -372,12 +420,20 @@ function Report({ text, truncated, seq }: { text: string; truncated: boolean; se
   </section>;
 }
 
+const SUBSESSION_COMPOSER_MAX_HEIGHT = 160;
+function fitSubsessionComposer(element: HTMLTextAreaElement | null) {
+  if (!element) return;
+  element.style.height = "auto";
+  element.style.height = `${Math.min(element.scrollHeight, SUBSESSION_COMPOSER_MAX_HEIGHT)}px`;
+}
+
 /** A small composer, the DM's in miniature: Enter sends (IME-safe), Shift+Enter breaks the line. */
 function SubsessionComposer({ id, writable, ended, onSend }: { id: string; writable: boolean; ended: boolean; onSend: (text: string) => void }) {
   const { t } = useTranslation("tasks");
   const [draft, setDraft] = useState("");
   const ime = useRef(createCompositionGuard());
   const input = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => { fitSubsessionComposer(input.current); }, [draft]);
   const canSend = writable && draft.trim().length > 0;
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -409,10 +465,12 @@ function SubsessionComposer({ id, writable, ended, onSend }: { id: string; writa
 function MarkDone({ id, report, done, onDone }: { id: string; report: number; done: SubsessionDone; onDone: (task: WebSubsession, report: number) => void }) {
   const { t } = useTranslation("tasks");
   const [state, setState] = useState<{ marking: boolean; error?: keyof typeof DONE_ERRORS }>({ marking: false });
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const mark = () => {
     setState({ marking: true });
-    void done(id, report).then((task) => { setState({ marking: false }); onDone(task, report); },
-      (error: unknown) => setState({ marking: false, error: doneErrorKey(error) }));
+    void done(id, report).then((task) => { if (!mounted.current) return; setState({ marking: false }); onDone(task, report); },
+      (error: unknown) => { if (!mounted.current) return; setState({ marking: false, error: doneErrorKey(error) }); });
   };
   return <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
     <Button type="button" variant="outline" size="sm" onClick={mark} disabled={state.marking} title={t("subsession.markDone.title")}

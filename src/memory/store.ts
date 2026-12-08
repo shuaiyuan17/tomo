@@ -2,6 +2,8 @@
 import { linkSync, lstatSync, mkdirSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { writeFileAtomicSync } from "../fs-utils.js";
+import { ContentFileError, readContentFile, type ContentFileRules } from "./content-file.js";
+import { localDateTag } from "../lcm/blocks.js";
 import { landsInPrivate } from "../agent/private-memory-reach.js";
 import { isInside, isInsideExact } from "../agent/permission-paths.js";
 import {
@@ -50,12 +52,30 @@ export interface MemoryAccess {
    * is its own, and it writes nowhere. Ignored when not barred.
    */
   groupDir?: string;
+  /**
+   * memory_write may read its content from a file (`content_file`). Only the
+   * owner's own turns and the owner's sub-sessions: never a turn a group is
+   * part of (refused whatever this says when `privateBarred`), or a group's
+   * members could copy files off the machine into shared memory.
+   */
+  contentFiles?: boolean;
+  /**
+   * A sub-session's id (`s12`): it writes only with memory_write and
+   * memory_append, only under {@link SUBSESSION_WRITE_FOLDER}/, and what it
+   * writes is marked with its id. No str_replace, move or delete.
+   */
+  subsession?: string;
 }
+
+/** The one folder a sub-session writes in. */
+export const SUBSESSION_WRITE_FOLDER = "projects";
 
 export interface MemoryStoreOptions {
   memoryDir: string;
   historyDir: string;
   now?: () => number;
+  /** Where `content_file` may read from; absent: content files are refused. */
+  contentFileRules?: () => ContentFileRules;
 }
 
 const KB = 1024;
@@ -87,6 +107,11 @@ export function sharedReminder(rel: string): string {
     : `${rel} is shared: group chats can read it. If this is private (see Layout), move it under private/.`;
 }
 
+/** After a sub-session created a file: it has no Layout list to judge by, so the main conversation does. */
+export function subsessionSharedReminder(rel: string): string {
+  return `${rel} is shared: group chats can read it. If any of it is private (health, money, home, family, other people's details, work that isn't public), say so in your task_finish report so the main conversation moves it under private/.`;
+}
+
 /** The non-blank lines `after` has more of than `before` (counting repeats), trimmed. */
 function addedLines(before: string, after: string): string[] {
   // Counted, not a set: a line copied under a second heading is a line added.
@@ -111,13 +136,70 @@ function addsLines(before: string, after: string): boolean {
 /** A core's fact line with its source: `- YYYY-MM-DD [said|inferred|from:<source>] …` (§6.1 of the memory design). */
 const PROVENANCE_LINE_RE = /^[-*]\s+\d{4}-\d{2}-\d{2}\s+\[(?:said|inferred|from:[^\]\s][^\]]*)\]\s+\S/;
 
+/**
+ * A core's index line: a link to a file with what it holds, `- [Title](path.md) — what's in it`
+ * (or `- [Title](path.md)` alone). It points at facts; it isn't one, so no source is asked of it.
+ * Only a link at the very start, to a Markdown file by a relative path (no URL), then nothing or a separator.
+ */
+const INDEX_LINE_RE = /^[-*]\s+\[[^\]\n]+\]\(\s*(?!\/\/)[^()\s:]+\.md(?:#[^()\s]*)?\s*\)\s*(?:$|[—–:-]\s*\S)/i;
+
 /** The reminder after a write that added fact lines to a core without the source prefix. Reminds, never refuses. */
 export function provenanceReminder(rel: string, missing: number): string {
   return `${missing === 1 ? "A new line" : `${missing} new lines`} in ${rel} ${missing === 1 ? "has" : "have"} no source: write each fact as \`- YYYY-MM-DD [said|inferred|from:<source>] <fact>\` (see Provenance).`;
 }
 
+export const SUBSESSION_WRITE_REFUSAL =
+  `A sub-session writes memory only under ${SUBSESSION_WRITE_FOLDER}/ (not MEMORY.md, private/ or other folders). Put anything else in your task_finish report; the main conversation decides where it goes.`;
+export const SUBSESSION_OP_REFUSAL =
+  "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.";
+export const CONTENT_FILE_REFUSAL =
+  "content_file is not available on this turn: a group is part of this conversation. Pass the text as content.";
+
+/** The line a sub-session's write carries, so the main conversation can find what it wrote (memory_search the id). */
+export function subsessionMark(id: string, date: string): string {
+  return `<!-- written by sub-session ${id}, ${date} -->`;
+}
+
 export const READ_ONLY_REFUSAL =
   "Memory is read-only here. Put what should be saved in your report; the main conversation decides what to keep.";
+
+/**
+ * A core line seen through HTML comments (`<!-- … -->`, anywhere on the line,
+ * possibly over several lines): the text outside them, and whether a comment
+ * is still open after it. A note to the reader is not a fact; text before an
+ * opening `<!--` or after a closing `-->` still is.
+ */
+function outsideComment(t: string, open: boolean): { rest: string; open: boolean } {
+  // Markers inside inline code (`` `<!--` ``) are text, not comments: found on a copy with code spans blanked.
+  const scan = t.replace(/(`+)[^`]*?\1/g, (m) => " ".repeat(m.length));
+  let rest = "";
+  let i = 0;
+  while (i < t.length) {
+    if (open) {
+      const close = scan.indexOf("-->", i);
+      if (close < 0) break;
+      i = close + 3;
+      open = false;
+    } else {
+      const start = scan.indexOf("<!--", i);
+      if (start < 0) { rest += t.slice(i); break; }
+      rest += `${t.slice(i, start)} `;
+      i = start + 4;
+      open = true;
+    }
+  }
+  return { rest: rest.replace(/\s+/g, " ").trim(), open };
+}
+
+/** Each line of a core as the provenance check reads it: without its HTML comments, runs of whitespace as one space ("" when nothing is left). */
+function factView(text: string): string[] {
+  let open = false;
+  return text.split("\n").map((l) => {
+    const seen = outsideComment(l.trim(), open);
+    open = seen.open;
+    return seen.rest;
+  });
+}
 
 /** Lines and bytes the way the prompt measures a core (trimmed, then split). */
 function coreSize(text: string): { lines: number; bytes: number } {
@@ -203,6 +285,7 @@ export class MemoryStore {
     if (access.privateBarred && isOtherGroupMemoryPath(rel, access.groupDir)) throw new MemoryToolError(OTHER_GROUP_REFUSAL);
     if (mode === "write") {
       if (!access.canWrite) throw new MemoryToolError(READ_ONLY_REFUSAL);
+      if (access.subsession !== undefined && (!isInsideMemoryFolder(rel, SUBSESSION_WRITE_FOLDER) || isCoreMemoryPath(rel))) throw new MemoryToolError(SUBSESSION_WRITE_REFUSAL);
       if (isCoreMemoryPath(rel) && !access.canWriteCore) throw new MemoryToolError(CORE_WRITE_REFUSAL);
       if (access.privateBarred) {
         if (access.groupDir === undefined) throw new MemoryToolError(MIXED_WRITE_REFUSAL);
@@ -313,7 +396,7 @@ export class MemoryStore {
     this.placeOk(r, access);
     mkdirSync(dirname(r.abs), { recursive: true });
     this.placeOk(r, access);
-    writeFileAtomicSync(r.abs, text, { beforeRename: () => { this.placeOk(r, access); this.unchanged(r, cur); } });
+    writeFileAtomicSync(r.abs, text, { fsync: true, beforeRename: () => { this.placeOk(r, access); this.unchanged(r, cur); } });
     return memoryVersion(Buffer.from(text, "utf8"));
   }
 
@@ -340,6 +423,8 @@ export class MemoryStore {
     if (access.privateBarred && landsInPrivate(real, { cwd: root, memoryDir: root, privateDir: join(root, PRIVATE_MEMORY_SUBDIR) })) {
       throw new MemoryToolError(PRIVATE_BARRED_REFUSAL);
     }
+    // A sub-session's write, by its real place too.
+    if (access.subsession !== undefined && !isInsideExact(real, join(root, SUBSESSION_WRITE_FOLDER))) throw new MemoryToolError(SUBSESSION_WRITE_REFUSAL);
     // The real place, not the spelled one, inside the turn's own group folder.
     if (access.privateBarred && (access.groupDir === undefined || !isInsideExact(real, join(root, access.groupDir)))) {
       throw new MemoryToolError(access.groupDir === undefined ? MIXED_WRITE_REFUSAL : groupWriteRefusal(access.groupDir));
@@ -358,8 +443,9 @@ export class MemoryStore {
    * the point. Not on every write, or it would be read past.
    */
   /**
-   * The provenance reminder: a write to a core that added lines (other than
-   * headings) without the `- YYYY-MM-DD [source]` prefix. Topic files are not
+   * The provenance reminder: a write to a core that added lines without the
+   * `- YYYY-MM-DD [source]` prefix. Not asked of headings, index lines
+   * (`- [Title](path.md) — …`) or HTML comments: none of them is a fact. Topic files are not
    * held to it: SOPs and tables don't fit one line per fact.
    */
   private provenanceNote(rel: string, before: string | null, after: string): string | undefined {
@@ -367,17 +453,18 @@ export class MemoryStore {
     // Each added occurrence by where it is: a subject under `## Don't keep` is a few
     // neutral words, not a fact, so no source is asked of it; the same words
     // added under another heading are a fact like any other.
+    // Compared as the check reads them, so a fact uncovered by removing the comment around it is a fact added.
     const had = new Map<string, number>();
-    for (const l of (before ?? "").split("\n")) if (l.trim()) had.set(l.trim(), (had.get(l.trim()) ?? 0) + 1);
+    for (const t of factView(before ?? "")) if (t) had.set(t, (had.get(t) ?? 0) + 1);
     let inDontKeep = false;
     let missing = 0;
-    for (const l of after.split("\n")) {
-      const t = l.trim();
+    for (const t of factView(after)) {
       if (!t) continue;
+      const heading = /^#{1,6}\s/.test(t);
+      if (heading) inDontKeep = /^##\s+don['’]t keep\s*$/i.test(t);
       const n = had.get(t) ?? 0;
-      if (n > 0) { had.set(t, n - 1); if (/^#{1,6}\s/.test(t)) inDontKeep = /^##\s+don['’]t keep\s*$/i.test(t); continue; }
-      if (/^#{1,6}\s/.test(t)) { inDontKeep = /^##\s+don['’]t keep\s*$/i.test(t); continue; }
-      if (t.startsWith("#") || inDontKeep || PROVENANCE_LINE_RE.test(t)) continue;
+      if (n > 0) { had.set(t, n - 1); continue; }
+      if (heading || t.startsWith("#") || inDontKeep || PROVENANCE_LINE_RE.test(t) || INDEX_LINE_RE.test(t)) continue;
       missing++;
     }
     return missing > 0 ? provenanceReminder(rel, missing) : undefined;
@@ -385,9 +472,39 @@ export class MemoryStore {
 
   private shareNote(access: MemoryAccess, rel: string, before: string | null, after: string): string | undefined {
     if (access.privateBarred || isPrivateMemoryPath(rel)) return undefined;
-    if (before === null) return sharedReminder(rel);
+    if (before === null) return access.subsession !== undefined ? subsessionSharedReminder(rel) : sharedReminder(rel);
     if (isCoreMemoryPath(rel) && addsLines(before, after)) return sharedReminder(rel);
     return undefined;
+  }
+
+  /**
+   * A sub-session's text with its mark (see {@link subsessionMark}): on top of
+   * what it appends; under the frontmatter of a file it writes whole, unless
+   * the file already carries the same mark. Other text unchanged.
+   */
+  private marked(access: MemoryAccess, text: string, whole: boolean): string {
+    if (access.subsession === undefined) return text;
+    const mark = subsessionMark(access.subsession, localDateTag(new Date(this.now())));
+    if (!whole) return `${mark}\n${text}`;
+    if (text.split("\n").some((l) => l.trim() === mark)) return text;
+    // Frontmatter found the way parseDescription finds it (a BOM, spaces and CRLF allowed), so the description still parses.
+    const bom = text.startsWith("\uFEFF") ? "\uFEFF" : "";
+    const lines = text.slice(bom.length).split("\n");
+    const close = lines[0]?.trim() === "---" ? lines.findIndex((l, i) => i > 0 && l.trim() === "---") : -1;
+    if (close < 0) return `${mark}\n${text}`;
+    lines.splice(close + 1, 0, mark);
+    return bom + lines.join("\n");
+  }
+
+  /** `content_file`'s text, on a turn allowed to read one. */
+  contentFrom(access: MemoryAccess, file: unknown): string {
+    if (access.privateBarred || access.contentFiles !== true || !this.opts.contentFileRules) throw new MemoryToolError(CONTENT_FILE_REFUSAL);
+    try {
+      return readContentFile(file, this.opts.contentFileRules());
+    } catch (err) {
+      if (err instanceof ContentFileError) throw new MemoryToolError(err.message);
+      throw err;
+    }
   }
 
   // ---------------------------------------------------------------- reads
@@ -496,8 +613,13 @@ export class MemoryStore {
 
   // --------------------------------------------------------------- writes
 
-  writeFile(access: MemoryAccess, path: unknown, content: string, ifVersion: string): string {
+  /**
+   * `content` is the new text, or `{ file }` to read it from a content file
+   * (checked only once the path itself is allowed, so a refused write reads nothing).
+   */
+  writeFile(access: MemoryAccess, path: unknown, given: string | { file: unknown }, ifVersion: string): string {
     const r = this.resolve(path, access, "write");
+    const content = this.marked(access, typeof given === "string" ? given : this.contentFrom(access, given.file), true);
     const cur = this.current(r, access);
     if (ifVersion === "new") {
       if (cur) throw new MemoryToolError(`${r.rel} already exists (version ${cur.version}). Read it with memory_read, then replace it with that version, or pick another name.`);
@@ -513,6 +635,7 @@ export class MemoryStore {
   }
 
   strReplace(access: MemoryAccess, path: unknown, oldText: string, newText: string): string {
+    if (access.subsession !== undefined) throw new MemoryToolError(SUBSESSION_OP_REFUSAL);
     const r = this.resolve(path, access, "write");
     const cur = this.current(r, access);
     if (!cur) throw new MemoryToolError(`${r.rel} doesn't exist. memory_list shows what does.`);
@@ -538,7 +661,9 @@ export class MemoryStore {
         ? `Create ${r.rel} with memory_write, with a description in its frontmatter.`
         : `${r.rel} doesn't exist. Create it with memory_write (or, under a journal/ folder, memory_append with create: true).`);
     }
-    const body = content.endsWith("\n") ? content : `${content}\n`;
+    // Creating the file (a journal's first entry), or filling an empty one: marked as a whole file, under any frontmatter it starts with.
+    const marked = this.marked(access, content, cur === null || cur.text.trim() === "");
+    const body = marked.endsWith("\n") ? marked : `${marked}\n`;
     const before = cur?.text ?? "";
     const next = before === "" || before.endsWith("\n") ? before + body : `${before}\n${body}`;
     const note = this.checkSize(r.rel, cur?.text ?? null, next);
@@ -548,6 +673,7 @@ export class MemoryStore {
   }
 
   move(access: MemoryAccess, from: unknown, to: unknown): string {
+    if (access.subsession !== undefined) throw new MemoryToolError(SUBSESSION_OP_REFUSAL);
     const a = this.resolve(from, access, "write");
     const b = this.resolve(to, access, "write");
     if (isCoreMemoryPath(a.rel) || isCoreMemoryPath(b.rel)) throw new MemoryToolError("MEMORY.md files can't be moved, and nothing can be moved onto them.");
@@ -590,6 +716,7 @@ export class MemoryStore {
   }
 
   delete(access: MemoryAccess, path: unknown, ifVersion: string): string {
+    if (access.subsession !== undefined) throw new MemoryToolError(SUBSESSION_OP_REFUSAL);
     const r = this.resolve(path, access, "write");
     if (isCoreMemoryPath(r.rel)) throw new MemoryToolError("MEMORY.md files can't be deleted. Change what they hold with memory_str_replace or memory_write.");
     const cur = this.current(r, access);

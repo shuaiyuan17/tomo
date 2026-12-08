@@ -3,54 +3,15 @@ import { forgetTable, loseTableToBackup, readTableFile, writeTableFile } from ".
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_SUBSESSIONS, type SubsessionConfig } from "../src/config.js";
-import { BACKGROUND_WAIT_MAX_MS, BACKGROUND_WAIT_REASON, CRON_RECHECK_MS, ENDED_KEEP_MS, EXTERNAL_WAIT_CHECK_MS, FINISHED_KEEP_MS, MAX_FINISH_REFUSALS, MAX_INTERRUPT_STREAK, REGISTRY_RECHECK_MS, REPORT_RETRY_MAX, REPORT_RETRY_MS, SETTLE_RETRY_MS, SubsessionService, validateTaskModel, type TaskTurnOutcome } from "../src/agent/subsessions/service.js";
+import { type SubsessionConfig } from "../src/config.js";
+import { flush, said, spawnTask, subsessionHarness, type SubsessionHarness, type Turn, type TurnHandler } from "./helpers/subsession-harness.js";
+import { BACKGROUND_WAIT_MAX_MS, BACKGROUND_WAIT_REASON, CRON_RECHECK_MS, ENDED_KEEP_MS, EXTERNAL_WAIT_CHECK_MS, FINISHED_KEEP_MS, MAX_FINISH_REFUSALS, MAX_INTERRUPT_STREAK, REGISTRY_RECHECK_MS, REPORT_RETRY_MAX, REPORT_RETRY_MS, SETTLE_RETRY_MS, validateTaskModel, type SubsessionServiceDeps, type TaskTurnOutcome } from "../src/agent/subsessions/service.js";
 import { formatOwnerMessageEvent } from "../src/agent/subsessions/prompt.js";
 import { QUOTA_PASS_FALLBACK_MS, PENDING_INPUT_MAX, PENDING_INPUT_OWNER_RESERVE, DONE_STEPS_KEEP, PLAN_MAX_STEPS, PLAN_STEP_MAX, UPDATES_KEEP, appendInput, HARNESS } from "../src/agent/subsessions/types.js";
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
 import type { SubsessionRecord } from "../src/agent/subsessions/types.js";
 
-type Turn = { key: string; prompt: string; bare: boolean };
-type TurnHandler = (turn: Turn, h: Harness) => TaskTurnOutcome | Promise<TaskTurnOutcome>;
-
-interface Harness {
-  service: SubsessionService;
-  store: SubsessionStore;
-  turns: Turn[];
-  cron: Map<string, number>;
-  notes: Map<string, string[]>;
-  sent: Array<{ parentKey: string; text: string }>;
-  notices: Array<{ to: string; text: string }>;
-  wakes: string[];
-  /** For each wake: was any of that scope's reports already marked delivered when it was scheduled? */
-  wakeSawDelivered: boolean[];
-  registry: Set<string>;
-  sdk: Set<string>;
-  unlinked: string[];
-  stopped: string[];
-  context: Map<string, { used: number; estimated: boolean }>;
-  cfg: SubsessionConfig;
-  onTurn: TurnHandler;
-  /** Runs inside every cron count, before it answers (to land input in a race window). */
-  onCronCount?: (key: string) => void;
-  /** null: the cron store is unreadable. */
-  cronUnknown: boolean;
-  /** Note writes that fail: the note is still held in memory, like the real queue. */
-  noteWriteFails: number;
-  /** Later re-writes of the held notes that fail. */
-  persistFails: number;
-  /** The next N sends to the owning scope fail. */
-  sendFails: number;
-  /** Sends that throw (a channel failure surfacing as an exception). */
-  sendThrows: number;
-  registryReadable: boolean;
-  /** Task keys whose own background work (subagents, background commands) is still running. */
-  background: Set<string>;
-  /** The 5-hour window's share used; "throw": the samples cannot be read. */
-  quota?: number | "throw" | { window: "five_hour" | "weekly"; percent: number; resetsAt?: number };
-  /** Owner notices that do not go out: "throw" (the send failed), "unreachable" (no DM to send to). */
-  ownerNotice?: "throw" | "unreachable";
-}
+type Harness = SubsessionHarness;
 
 let dir = "";
 let path = "";
@@ -60,91 +21,8 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-/** The owner's own message, as the harness copies it into a relay (task_message's attach_owner_message). */
-const said = (text: string) => [{ text, at: Date.now(), channel: "imessage" }];
-
-/** Let the drivers run to quiet. */
-async function flush(): Promise<void> {
-  for (let i = 0; i < 60; i++) await new Promise((r) => setImmediate(r));
-}
-
-function harness(cfg: Partial<SubsessionConfig> = {}, onTurn: TurnHandler = () => ({ ok: true })): Harness {
-  const store = new SubsessionStore(path, { strictTransitions: true });
-  const h = {
-    store,
-    turns: [] as Turn[],
-    cron: new Map<string, number>(),
-    notes: new Map<string, string[]>(),
-    sent: [] as Array<{ parentKey: string; text: string }>,
-    notices: [] as Array<{ to: string; text: string }>,
-    wakes: [] as string[],
-    wakeSawDelivered: [] as boolean[],
-    registry: new Set<string>(),
-    sdk: new Set<string>(),
-    unlinked: [] as string[],
-    stopped: [] as string[],
-    context: new Map<string, { used: number; estimated: boolean }>(),
-    cfg: { ...DEFAULT_SUBSESSIONS, ownerMessages: "direct", enabled: true, ...cfg },
-    onTurn,
-    cronUnknown: false,
-    noteWriteFails: 0,
-    persistFails: 0,
-    sendFails: 0,
-    sendThrows: 0,
-    registryReadable: true,
-    background: new Set<string>(),
-  } as Harness;
-  h.service = new SubsessionService({
-    store,
-    config: () => h.cfg,
-    runTaskTurn: async (key, prompt, opts) => {
-      const turn = { key, prompt, bare: opts.bare };
-      h.turns.push(turn);
-      h.sdk.add(key);
-      await new Promise((r) => setImmediate(r));
-      return h.onTurn(turn, h);
-    },
-    sendToScope: async (parentKey, text) => {
-      if (h.sendFails > 0) { h.sendFails -= 1; return { ok: false, error: "channel down" }; }
-      if (h.sendThrows > 0) { h.sendThrows -= 1; throw new Error("channel send threw"); }
-      h.sent.push({ parentKey, text });
-      return { ok: true };
-    },
-    noticeToScope: async (to, text) => { h.notices.push({ to, text }); },
-    noticeOwner: async (text) => {
-      if (h.ownerNotice === "throw") throw new Error("owner DM send failed");
-      if (h.ownerNotice === "unreachable") return false;
-      h.notices.push({ to: "owner", text });
-    },
-    queuePendingNote: (key, note) => {
-      h.notes.set(key, [...(h.notes.get(key) ?? []), note]);
-      if (h.noteWriteFails > 0) { h.noteWriteFails -= 1; return false; }
-      return true;
-    },
-    persistPendingNotes: () => {
-      if (h.persistFails > 0) { h.persistFails -= 1; return false; }
-      return true;
-    },
-    hasPendingNote: (key, pred) => (h.notes.get(key) ?? []).some(pred),
-    wakeScope: (parentKey) => { h.wakes.push(parentKey); h.wakeSawDelivered.push(h.store.list().some((t) => t.parentKey === parentKey && t.reportDelivered)); },
-    contextUsage: (key) => h.context.get(key),
-    cronJobCount: (key) => { h.onCronCount?.(key); return h.cronUnknown ? undefined : h.cron.get(key) ?? 0; },
-    removeCronJobs: (key) => { h.cron.delete(key); },
-    stopSession: async (key) => { h.stopped.push(key); },
-    registryReadable: () => h.registryReadable,
-    hasSdkSession: (key) => h.sdk.has(key),
-    ensureRegistryEntry: (key) => { h.registry.add(key); },
-    unlinkRegistryEntry: (key) => { h.unlinked.push(key); h.registry.delete(key); h.sdk.delete(key); },
-    registryTaskKeys: () => [...h.registry],
-    hasBackgroundWork: (key) => h.background.has(key),
-    isStopping: () => false,
-    quotaReading: () => {
-      if (h.quota === "throw") throw new Error("limits.ndjson unreadable");
-      if (h.quota === undefined) return undefined;
-      return typeof h.quota === "number" ? { window: "five_hour" as const, percent: h.quota } : h.quota;
-    },
-  });
-  return h;
+function harness(cfg: Partial<SubsessionConfig> = {}, onTurn: TurnHandler = () => ({ ok: true }), deps?: Partial<SubsessionServiceDeps>): Harness {
+  return subsessionHarness({ path, cfg: { ownerMessages: "direct", ...cfg }, onTurn, deps });
 }
 
 /** A turn that makes progress (a tool call) and then does `then`. */
@@ -156,11 +34,7 @@ function working(then?: (turn: Turn, h: Harness) => void): TurnHandler {
   };
 }
 
-const spawn = (h: Harness, title = "Fix the bug", parentKey = "dm:owner") => {
-  const r = h.service.spawn(parentKey, { title, brief: "Do the thing.", quote: ["please fix it"] });
-  if (!r.ok) throw new Error(r.error);
-  return r.record;
-};
+const spawn = (h: Harness, title = "Fix the bug", parentKey = "dm:owner") => spawnTask(h, { parentKey, title, brief: "Do the thing.", quote: ["please fix it"] });
 
 describe("SubsessionService", () => {
   it("starts a spawned task with its brief and the owner's words, and finishes it", async () => {
@@ -176,6 +50,24 @@ describe("SubsessionService", () => {
     const note = h.notes.get("dm:owner")!.find((n) => n.includes('type="subsession-report" name="s1#1"'));
     expect(note).toContain("Done: PR #1");
     expect(h.wakes).toEqual(["dm:owner"]);
+  });
+
+  it("counts a turn's tool calls with one read of the task table, and none for an unknown task", async () => {
+    let reads = -1;
+    const h = harness({}, (turn, hh) => {
+      const read = vi.spyOn(hh.store, "read");
+      for (let i = 0; i < 5; i++) hh.service.noteToolUse(turn.key);
+      reads = read.mock.calls.length;
+      read.mockRestore();
+      hh.service.finish(turn.key, "ok");
+      return { ok: true };
+    });
+    h.service.start();
+    spawn(h);
+    await flush();
+    expect(reads).toBe(1);
+    h.service.noteToolUse("task:s99");
+    expect((h.service as unknown as { tally: Map<string, unknown> }).tally.has("s99")).toBe(false);
   });
 
   it("runs at most maxRunning tasks; the rest wait queued until a slot frees", async () => {
@@ -675,6 +567,27 @@ describe("SubsessionService", () => {
     expect(h.turns[2].prompt).toContain('type="subsession-start"');
   });
 
+  describe("a query timeout (s58, s62)", () => {
+    const timedOut = { ok: false, failure: { detail: "Query timed out after 10 minutes" } };
+
+    it("with the conversation kept, the task resumes on it, and two timeouts in a row pause it (never failed)", async () => {
+      let n = 0;
+      const h = harness({}, (turn, hh) => {
+        n += 1;
+        if (n === 1) { hh.service.noteToolUse(turn.key); return { ok: true }; }
+        return timedOut;
+      });
+      h.service.start();
+      const t = spawn(h);
+      await flush();
+      expect(h.turns).toHaveLength(3);
+      const record = h.store.get(t.id)!;
+      expect(record.status).not.toBe("failed");
+      expect(record).toMatchObject({ status: "waiting", waitingOn: "owner", failStreak: 2, pausedBy: { kind: "turns_failing" } });
+      expect(h.notices.some((n) => n.text.includes("could not be found"))).toBe(false);
+    });
+  });
+
   it("pauses on the first refused turn: a refusal is not tried again on the same conversation", async () => {
     const h = harness({}, () => ({ ok: false, failure: { refusal: "reasoning_extraction" } }));
     h.service.start();
@@ -824,6 +737,12 @@ describe("SubsessionService", () => {
 });
 
 describe("SubsessionService: inputs are never lost", () => {
+  // The report fallback without queuePendingNoteWith (note first, then the delivered
+  // mark as its own write): production always supplies it since #710, so only a
+  // pending note left undelivered by an older Tomo still reaches markReportDelivered
+  // and markOwed. The transactional path is in subsessions-report-tx.test.ts.
+  const legacyReportPath = { queuePendingNoteWith: undefined };
+
   it("keeps a turn's inputs on the record until it completes, and redelivers them after a crash", async () => {
     // Process 1: the turn carrying the message never ends (the daemon dies under it).
     const h = harness({}, (turn, hh) => {
@@ -920,30 +839,10 @@ describe("SubsessionService: inputs are never lost", () => {
     expect(h2.store.get(t.id)?.status).toBe("waiting");
   });
 
-  it("retries a report note that could not be written, in-process, and wakes before marking it delivered", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    try {
-      const h = harness({}, working((turn, hh) => hh.service.finish(turn.key, "the result")));
-      h.noteWriteFails = 1;
-      h.service.start();
-      const t = spawn(h);
-      await flush();
-      expect(h.store.get(t.id)).toMatchObject({ status: "finished", reportDelivered: false });
-      expect(h.wakes).toEqual([]);
-      vi.advanceTimersByTime(REPORT_RETRY_MS);
-      expect(h.store.get(t.id)?.reportDelivered).toBe(true);
-      expect(h.wakes).toEqual(["dm:owner"]);
-      expect(h.wakeSawDelivered).toEqual([false]);
-      h.service.stop();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it("retries marking a report delivered when that write fails, so a restart does not deliver it again", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
-      const h = harness({}, working((turn, hh) => hh.service.finish(turn.key, "the result")));
+      const h = harness({}, working((turn, hh) => hh.service.finish(turn.key, "the result")), legacyReportPath);
       // The write right after the report's wake (marking it delivered) fails once.
       const update = h.store.update.bind(h.store);
       let fail = 1;
@@ -979,7 +878,7 @@ describe("SubsessionService: inputs are never lost", () => {
     try {
     for (const exhausted of [false, true]) {
       let n = 0;
-      const h = harness({}, working((turn, hh) => hh.service.finish(turn.key, `report ${++n}`)));
+      const h = harness({}, working((turn, hh) => hh.service.finish(turn.key, `report ${++n}`)), legacyReportPath);
       const update = h.store.update.bind(h.store);
       // The mark fails once, or through every retry (the service gives up on it).
       let fail = exhausted ? REPORT_RETRY_MAX + 1 : 1;
@@ -1013,32 +912,6 @@ describe("SubsessionService: inputs are never lost", () => {
       vi.restoreAllMocks();
       forgetTable(path);
     }
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("does not take a note held in memory after a failed write for a durable one", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    try {
-      const h = harness({}, working((turn, hh) => hh.service.finish(turn.key, "the result")));
-      h.noteWriteFails = 1;
-      h.persistFails = 1;
-      h.service.start();
-      const t = spawn(h);
-      await flush();
-      // The note sits in memory (the write failed): not delivered.
-      expect(h.notes.get("dm:owner")?.filter((n) => n.includes('type="subsession-report"'))).toHaveLength(1);
-      vi.advanceTimersByTime(REPORT_RETRY_MS);
-      // The re-write failed too: still not delivered, no wake.
-      expect(h.store.get(t.id)?.reportDelivered).toBe(false);
-      expect(h.wakes).toEqual([]);
-      vi.advanceTimersByTime(2 * REPORT_RETRY_MS);
-      expect(h.store.get(t.id)?.reportDelivered).toBe(true);
-      expect(h.wakes).toEqual(["dm:owner"]);
-      // Re-written, never queued twice.
-      expect(h.notes.get("dm:owner")?.filter((n) => n.includes('type="subsession-report"'))).toHaveLength(1);
-      h.service.stop();
     } finally {
       vi.useRealTimers();
     }
@@ -2926,7 +2799,7 @@ describe("SubsessionService: task_finish never leaves input unread", () => {
     expect(done.transitions.filter((x) => x.event === "finish")).toHaveLength(1);
   });
 
-  it("the input the turn carries does not block it, nor does a finish outside a turn", async () => {
+  it("the input the turn carries does not block it; outside a driver turn all pending input is unread", async () => {
     const h = harness({}, working((turn, hh) => {
       if (turn.prompt.includes("finish up")) hh.service.finish(turn.key, "ok");
       else hh.cron.set(turn.key, 1);
@@ -2938,13 +2811,13 @@ describe("SubsessionService: task_finish never leaves input unread", () => {
     await flush();
     expect(h.store.get(t.id)).toMatchObject({ status: "finished", pendingInput: [] });
     expect(h.turns).toHaveLength(2);
-    // No turn in flight (no task calls a tool there): nothing to refuse for.
+    // No driver turn in flight: a background turn's call, refused for what it never read.
     const h2 = harness({}, () => new Promise(() => {}));
     h2.service.recoverAtStartup();
     const t2 = spawn(h2);
     h2.store.transition(t2.id, "start");
     h2.store.update(t2.id, (r) => { appendInput(r, "x", HARNESS); });
-    expect(h2.service.finish(t2.sessionKey, "ok").ok).toBe(true);
+    expect(h2.service.finish(t2.sessionKey, "ok")).toMatchObject({ ok: false, unread: 1 });
   });
 
   it("retrying in the same turn stays refused; after MAX_FINISH_REFUSALS turns with unread input not going down it finishes and quotes it", async () => {
@@ -2969,7 +2842,7 @@ describe("SubsessionService: task_finish never leaves input unread", () => {
     expect(results.slice(0, 9).every((r) => !r.ok && r.unread === 1)).toBe(true);
     expect(results[9]).toMatchObject({ ok: true });
     const rec = h.store.get(t.id)!;
-    expect(rec.report).toMatch(/^report 4\n\n\[Tomo: this task finished with 1 input it never read[^]*1\. relay 4/);
+    expect(rec.report).toMatch(/^\[Tomo: this task finished with 1 message it never read[^]*1\. relay 4\n[^]*\]\n\nreport 4\n\n\[Tomo: the 1 unread message in full:\]\n1\. <tomo-event type="subsession-relay"[^]*\| relay 4[^]*<\/tomo-event>$/);
     // Not dropped: a finished task still answers it (the turn after the finish).
     expect(h.turns[4].prompt).toContain("relay 4");
     expect(rec.status).toBe("finished");
@@ -3036,6 +2909,133 @@ describe("SubsessionService: task_finish never leaves input unread", () => {
     spawn(h);
     await flush();
     expect(results.slice(0, 4).map((r) => r.ok)).toEqual([false, false, false, true]);
+  });
+});
+
+describe("SubsessionService: the task_finish refusal streak (after #635)", () => {
+  it("a compact turn between refused turns does not start the streak over", async () => {
+    const results: Array<{ ok: boolean }> = [];
+    // Over the context limit after every turn: a /compact runs before each one.
+    const h = harness({ maxContextTokens: 1000 }, working((turn, hh) => {
+      hh.context.set(turn.key, { used: 5000, estimated: false });
+      if (turn.bare) return;
+      const k = results.length;
+      if (k > 4) return;
+      hh.service.relay("s1", `r${k}`);
+      results.push(hh.service.finish(turn.key, "done") as { ok: boolean });
+    }));
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    expect(h.turns.filter((x) => x.bare).length).toBeGreaterThanOrEqual(3);
+    expect(results.slice(0, 4).map((r) => r.ok)).toEqual([false, false, false, true]);
+    expect(h.store.get(t.id)?.status).toBe("finished");
+  });
+
+  it("a background turn's task_finish is refused while input it never read is pending", async () => {
+    const h = harness({}, working((turn, hh) => { hh.cron.set(turn.key, 1); }));
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    expect(h.store.get(t.id)).toMatchObject({ status: "waiting", waitingOn: "external" });
+    // A check-back landed; no turn of the task's own has carried it.
+    h.store.update(t.id, (r) => { appendInput(r, "check on the build", HARNESS); });
+    // No driver turn in flight: the call is a background turn's.
+    expect(h.service.finish(t.sessionKey, "done")).toMatchObject({ ok: false, unread: 1 });
+    expect(h.store.get(t.id)?.status).toBe("waiting");
+    // Not counted toward the streak: refusing it again and again never forces it.
+    for (let i = 0; i < MAX_FINISH_REFUSALS + 1; i++) expect(h.service.finish(t.sessionKey, "done")).toMatchObject({ ok: false, unread: 1 });
+    const refusals = (h.service as unknown as { finishRefusals: Map<string, unknown> }).finishRefusals;
+    expect(refusals.has(t.id)).toBe(false);
+    // Once nothing is unread, it finishes.
+    h.store.update(t.id, (r) => { r.pendingInput = []; });
+    expect(h.service.finish(t.sessionKey, "done").ok).toBe(true);
+  });
+
+  it("a background turn's task_finish does not wait for input held for the owner's wake", async () => {
+    const h = harness({}, working((turn, hh) => { hh.service.ask(turn.key, "which one?"); }));
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    expect(h.store.get(t.id)).toMatchObject({ status: "waiting", waitingOn: "owner" });
+    // A note from the main session: held for the owner's answer, no turn for it.
+    h.service.relay(t.id, "fyi, the build is green");
+    const held = h.store.get(t.id)!;
+    expect(held.pendingInput).toHaveLength(1);
+    expect(held.heldThrough).toBe(held.pendingInput[0].seq);
+    expect(h.service.finish(t.sessionKey, "done").ok).toBe(true);
+    expect(h.store.get(t.id)?.pendingInput).toHaveLength(1);
+  });
+
+  it("a background turn while a driver turn's answer is still sending: what that turn carried is read", async () => {
+    let n = 0;
+    let release!: () => void;
+    const h = harness({}, (turn, hh) => {
+      n += 1;
+      if (n === 1) { hh.service.noteToolUse(turn.key); hh.cron.set(turn.key, 1); return { ok: true }; }
+      // Answers the owner in plain text: its fallback send is what is in flight.
+      if (n === 2) return { ok: true, response: "on it" };
+      return new Promise(() => {});
+    });
+    const deps = (h.service as unknown as { deps: { sendToScope: (k: string, t: string) => Promise<{ ok: boolean }> } }).deps;
+    const send = deps.sendToScope;
+    deps.sendToScope = (k, t) => new Promise((r) => { release = () => { void send(k, t).then(r); }; });
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    h.service.relay(t.id, "go on", said("go on"));
+    await flush();
+    expect(h.turns).toHaveLength(2);
+    expect(release).toBeDefined();
+    // The driver's SDK turn is over; its result is not recorded yet. A
+    // background turn now: "go on" was in the session's last turn, "also
+    // the docs" never was.
+    h.service.relay(t.id, "also the docs");
+    expect(h.service.finish(t.sessionKey, "done")).toMatchObject({ ok: false, unread: 1 });
+    release();
+    await flush();
+  });
+
+  it("a forced finish quotes an unread relay whole: the main session's note and the owner's words with it", async () => {
+    let n = 0;
+    const h = harness({}, working((turn, hh) => {
+      n += 1;
+      if (n > 4) return;
+      if (n === 4) hh.service.relay("s1", "also update the deployment guide", said("and the README"));
+      else hh.service.relay("s1", `relay ${n}`);
+      hh.service.finish(turn.key, "done");
+    }));
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    const rec = h.store.get(t.id)!;
+    expect(rec.status).toBe("finished");
+    const full = rec.report!.split("unread message in full:]")[1];
+    expect(full).toContain("also update the deployment guide");
+    expect(full).toContain("and the README");
+  });
+
+  it("a forced finish puts the unread count and their starts inside the note's excerpt, and each in full in the report", async () => {
+    const long = `${"x".repeat(2000)} THE END`;
+    let n = 0;
+    const h = harness({}, working((turn, hh) => {
+      n += 1;
+      if (n > 4) return;
+      hh.service.relay("s1", n === 4 ? long : `relay ${n}`);
+      if (n === 4) hh.service.relay("s1", "second unread");
+      hh.service.finish(turn.key, `report ${n} ${"y".repeat(800)}`);
+    }));
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    const rec = h.store.get(t.id)!;
+    expect(rec.status).toBe("finished");
+    expect(rec.report).toContain(long);
+    expect(rec.report).toContain("2. second unread");
+    const note = h.notes.get("dm:owner")!.find((x) => x.includes('type="subsession-report"'))!;
+    expect(note).toContain("finished with 2 messages it never read");
+    expect(note).toContain("2. second unread");
+    expect(note).toContain("read it with task_status");
   });
 });
 
@@ -3428,6 +3428,11 @@ describe("progress, plan and updates", () => {
     expect(h.store.get(t.id)!.doneSteps?.at(-1)).toMatchObject({ text: "b", result: "merged after a rebase" });
     for (let i = 0; i < DONE_STEPS_KEEP + 2; i++) h.service.setPlan(t.sessionKey, [], [{ step: `d${i}` }]);
     expect(h.store.get(t.id)!.doneSteps).toHaveLength(DONE_STEPS_KEEP);
+    // The trimmed list is not the count; a reopened task counts from nothing.
+    expect(h.store.get(t.id)!.stepsDone).toBeGreaterThan(DONE_STEPS_KEEP);
+    h.service.finish(t.sessionKey, "done");
+    expect(h.service.reopen(t.sessionKey).ok).toBe(true);
+    expect(h.store.get(t.id)!.stepsDone).toBe(0);
   });
 
   it("asks for a reason to drop, reword or reorder a step still ahead, and files it as an update", () => {
@@ -3524,5 +3529,462 @@ describe("progress, plan and updates", () => {
     expect(loaded.doneSteps).toEqual([{ at: 4, text: "done" }, { at: 6, text: "also", result: "fine" }]);
     expect(loaded.plan).toEqual([{ text: "a", status: "in_progress" }, { text: "b", status: "pending" }]);
     expect(loaded.transitions.map((x) => x.event)).toEqual(events);
+  });
+});
+
+describe("SubsessionService: interrupting a task's turn (task_message interrupt)", () => {
+  /** A turn that waits until stopTurn stops it, then ends stopped (as the SDK interrupt does). */
+  function stoppable(h: Harness): { started: Promise<void> } {
+    let started!: () => void;
+    const startedP = new Promise<void>((r) => { started = r; });
+    let stop!: () => void;
+    const stoppedP = new Promise<void>((r) => { stop = r; });
+    h.onStopTurn = () => { stop(); return true; };
+    let n = 0;
+    h.onTurn = async (turn, hh) => {
+      n += 1;
+      if (n === 1) {
+        hh.service.noteToolUse(turn.key);
+        started();
+        await stoppedP;
+        return { ok: false, stopped: true };
+      }
+      hh.service.noteToolUse(turn.key);
+      hh.service.finish(turn.key, "done its new way");
+      return { ok: true };
+    };
+    return { started: startedP };
+  }
+
+  it("stops the turn in flight; the next turn carries the message with what the stopped one held, with no pause or failure", async () => {
+    const h = harness();
+    const { started } = stoppable(h);
+    h.service.start();
+    const t = spawn(h);
+    await started;
+    expect(h.store.get(t.id)?.status).toBe("active");
+    const out = h.service.relay(t.id, "change course: use the other API", [], { interrupt: true });
+    expect(out).toMatchObject({ ok: true, interrupted: true });
+    expect(h.turnStops).toEqual([t.sessionKey]);
+    await flush();
+    expect(h.turns).toHaveLength(2);
+    // The message, and what the stopped turn was carrying (its start), go out again.
+    expect(h.turns[1].prompt).toContain("| change course: use the other API");
+    expect(h.turns[1].prompt).toContain("Do the thing.");
+    const record = h.store.get(t.id)!;
+    expect(record).toMatchObject({ status: "finished", report: "done its new way", failStreak: 0 });
+    expect(record.pausedBy).toBeUndefined();
+    expect(record.lastFailure).toBeUndefined();
+    expect(record.transitions.map((x) => x.event)).not.toContain("stuck");
+    // Only stopped, never closed: the owner was not told anything went wrong.
+    expect(h.stopped).toEqual([]);
+    expect(h.notices).toEqual([]);
+  });
+
+  it("the default waits for the turn to end: no stop", async () => {
+    const h = harness();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let n = 0;
+    h.onTurn = async (turn, hh) => {
+      n += 1;
+      hh.service.noteToolUse(turn.key);
+      if (n === 1) await gate; else hh.service.finish(turn.key, "ok");
+      return { ok: true };
+    };
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    const out = h.service.relay(t.id, "also do this");
+    expect(out.ok).toBe(true);
+    expect(out.interrupted).toBeUndefined();
+    release();
+    await flush();
+    expect(h.turnStops).toEqual([]);
+    expect(h.turns[1].prompt).toContain("| also do this");
+    expect(h.store.get(t.id)?.status).toBe("finished");
+  });
+
+  it("with no turn running there is nothing to stop: the message just waits for its turn", async () => {
+    const h = harness({}, working());
+    h.service.start();
+    const t = spawn(h);
+    h.cron.set(t.sessionKey, 1); // its check-back: it waits on something external after its turn
+    await flush();
+    expect(h.store.get(t.id)).toMatchObject({ status: "waiting", waitingOn: "external" });
+    h.onTurn = working((turn, hh) => hh.service.finish(turn.key, "ok"));
+    const out = h.service.relay(t.id, "check the logs too", [], { interrupt: true });
+    expect(out).toMatchObject({ ok: true, interrupted: false });
+    expect(h.turnStops).toEqual([]);
+    await flush();
+    expect(h.turns.at(-1)?.prompt).toContain("| check the logs too");
+    expect(h.store.get(t.id)?.status).toBe("finished");
+  });
+
+  it("a stop that finds the turn already over changes nothing: that turn's result stands", async () => {
+    const h = harness();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let n = 0;
+    h.onStopTurn = () => false;
+    h.onTurn = async (turn, hh) => {
+      n += 1;
+      hh.service.noteToolUse(turn.key);
+      if (n === 1) await gate; else hh.service.finish(turn.key, "ok");
+      return { ok: true };
+    };
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    expect(h.service.relay(t.id, "one more", [], { interrupt: true })).toMatchObject({ ok: true, interrupted: true });
+    await flush();
+    release();
+    await flush();
+    expect(h.turnStops).toEqual([t.sessionKey]);
+    // The first turn completed as usual (its start delivered); the message got the next one.
+    expect(h.store.get(t.id)).toMatchObject({ status: "finished", startDelivered: true, failStreak: 0 });
+    expect(h.turns[1].prompt).toContain("| one more");
+    expect(h.turns[1].prompt).not.toContain("subsession-redelivery");
+  });
+
+  it("a stop the interrupt did not make is not read as one: it counts as a stopped turn, and the message still gets its turn", async () => {
+    const h = harness();
+    let stop!: () => void;
+    const stoppedP = new Promise<void>((r) => { stop = r; });
+    h.onStopTurn = () => false; // the interrupt found nothing (the owner's stop got there first)
+    let failStreakSeen: number | undefined;
+    let n = 0;
+    h.onTurn = async (turn, hh) => {
+      n += 1;
+      hh.service.noteToolUse(turn.key);
+      if (n === 1) { await stoppedP; return { ok: false, stopped: true }; }
+      failStreakSeen = hh.store.get("s1")?.failStreak;
+      hh.service.finish(turn.key, "ok");
+      return { ok: true };
+    };
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    h.service.relay(t.id, "go another way", [], { interrupt: true });
+    await flush();
+    stop();
+    await flush();
+    // Input that arrived during a stopped turn gets a turn first, as for any stop.
+    expect(h.turns[1].prompt).toContain("| go another way");
+    expect(failStreakSeen).toBe(1);
+    expect(h.store.get(t.id)?.status).toBe("finished");
+  });
+});
+
+describe("SubsessionService: a usage pause goes on by itself at its window's reset", () => {
+  function clocked(h: Harness, start = Date.now()): { set: (t: number) => void; now: () => number } {
+    let clock = start;
+    (h.service as unknown as { deps: { now: () => number } }).deps.now = () => clock;
+    return { set: (t) => { clock = t; }, now: () => clock };
+  }
+
+  it("releases the pause a minute after the reset; the gate reads usage again before the turn", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const h = harness({}, working((turn, hh) => hh.service.finish(turn.key, "ok")));
+      const clock = clocked(h);
+      const resetsAt = clock.now() + 3_600_000;
+      h.quota = { window: "five_hour", percent: 90, resetsAt };
+      h.service.start();
+      const t = spawn(h);
+      await flush();
+      expect(h.turns).toHaveLength(0);
+      expect(h.store.get(t.id)).toMatchObject({ status: "waiting", waitingOn: "owner", pausedBy: { kind: "quota", resetsAt } });
+      // The owner is told it goes on by itself.
+      expect(h.notices).toHaveLength(1);
+      expect(h.notices[0].text).toContain("goes on by itself");
+      // Not before the reset.
+      vi.advanceTimersByTime(3_600_000);
+      await flush();
+      expect(h.store.get(t.id)?.status).toBe("waiting");
+      clock.set(resetsAt + 60_000);
+      h.quota = { window: "five_hour", percent: 5, resetsAt: resetsAt + 5 * 3_600_000 };
+      vi.advanceTimersByTime(60_000);
+      await flush();
+      const record = h.store.get(t.id)!;
+      expect(record.status).toBe("finished");
+      expect(h.turns).toHaveLength(1);
+      expect(h.turns[0].prompt).toContain("The usage window that paused you has reset");
+      expect(record.transitions.find((x) => x.event === "release")).toMatchObject({ from: "waiting", to: "queued", reason: expect.stringContaining("its usage window reset") });
+      expect(record.updates?.map((u) => [u.text, u.kind])).toEqual([["The usage window that paused it reset; it goes on.", "release"]]);
+      // No go-ahead: the gate was not told to look away.
+      expect(record.quotaPass).toBeUndefined();
+      h.service.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a window still full after its reset pauses the task again (one more notice)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const h = harness({}, working());
+      const clock = clocked(h);
+      const resetsAt = clock.now() + 60_000;
+      h.quota = { window: "five_hour", percent: 90, resetsAt };
+      h.service.start();
+      const t = spawn(h);
+      await flush();
+      clock.set(resetsAt + 60_000);
+      const next = resetsAt + 5 * 3_600_000;
+      h.quota = { window: "five_hour", percent: 95, resetsAt: next };
+      vi.advanceTimersByTime(120_000);
+      await flush();
+      expect(h.turns).toHaveLength(0);
+      expect(h.store.get(t.id)).toMatchObject({ status: "waiting", pausedBy: { kind: "quota", resetsAt: next } });
+      expect(h.notices).toHaveLength(2);
+      h.service.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("asks again by a timer when the table cannot be read at the reset", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const h = harness({}, working((turn, hh) => hh.service.finish(turn.key, "ok")));
+      const clock = clocked(h);
+      const resetsAt = clock.now() + 3_600_000;
+      h.quota = { window: "five_hour", percent: 90, resetsAt };
+      h.service.start();
+      const t = spawn(h);
+      await flush();
+      expect(h.store.get(t.id)?.pausedBy).toMatchObject({ kind: "quota", resetsAt });
+      const realGet = h.store.get.bind(h.store);
+      let fail = true;
+      h.store.get = ((...args: Parameters<typeof realGet>) => {
+        if (fail) { fail = false; throw new Error("disk busy"); }
+        return realGet(...args);
+      }) as typeof realGet;
+      clock.set(resetsAt + 60_000);
+      h.quota = { window: "five_hour", percent: 5, resetsAt: resetsAt + 5 * 3_600_000 };
+      vi.advanceTimersByTime(3_660_000);
+      await flush();
+      expect(fail).toBe(false);
+      // Not at once, and not lost: the retry timer releases it.
+      expect(h.store.get(t.id)?.status).toBe("waiting");
+      vi.advanceTimersByTime(SETTLE_RETRY_MS);
+      await flush();
+      expect(h.store.get(t.id)?.status).toBe("finished");
+      expect(h.turns).toHaveLength(1);
+      h.service.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a pause whose timer could not be set at start (table unreadable) is picked up by the periodic check", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    try {
+      const h = harness({}, working());
+      const clock = clocked(h);
+      const resetsAt = clock.now() + 3_600_000;
+      h.quota = { window: "five_hour", percent: 90, resetsAt };
+      h.service.start();
+      const t = spawn(h);
+      await flush();
+      expect(h.store.get(t.id)?.pausedBy).toMatchObject({ kind: "quota", resetsAt });
+      h.service.stop();
+
+      const h2 = harness({}, working((turn, hh) => hh.service.finish(turn.key, "ok")));
+      const clock2 = clocked(h2, clock.now());
+      h2.quota = 5;
+      h2.service.recoverAtStartup();
+      // Every table scan in start() fails; recovery itself was done before.
+      const realList = h2.store.list.bind(h2.store);
+      let fail = true;
+      h2.store.list = (() => { if (fail) throw new Error("disk busy"); return realList(); }) as typeof realList;
+      h2.service.start();
+      fail = false;
+      await flush();
+      clock2.set(resetsAt + 60_000);
+      vi.advanceTimersByTime(EXTERNAL_WAIT_CHECK_MS + 3_660_000);
+      await flush();
+      expect(h2.store.get(t.id)?.status).toBe("finished");
+      h2.service.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a full input queue does not keep the pause: the task goes on with what it holds", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const h = harness({}, working((turn, hh) => hh.service.finish(turn.key, "ok")));
+      const clock = clocked(h);
+      const resetsAt = clock.now() + 3_600_000;
+      h.quota = { window: "five_hour", percent: 90, resetsAt };
+      h.service.start();
+      const t = spawn(h);
+      await flush();
+      h.store.update(t.id, (r) => { while (r.pendingInput.length < PENDING_INPUT_MAX) appendInput(r, `note ${r.pendingInput.length}`, HARNESS); });
+      clock.set(resetsAt + 60_000);
+      h.quota = { window: "five_hour", percent: 5, resetsAt: resetsAt + 5 * 3_600_000 };
+      vi.advanceTimersByTime(3_660_000);
+      await flush();
+      const record = h.store.get(t.id)!;
+      expect(record.transitions.find((x) => x.event === "release")).toMatchObject({ from: "waiting", to: "queued" });
+      expect(h.turns.length).toBeGreaterThan(0);
+      expect(h.turns[0].prompt).not.toContain("The usage window that paused you has reset");
+      h.service.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("with no reset time known it waits for a word, as before", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const h = harness({}, working());
+      clocked(h);
+      h.quota = 90;
+      h.service.start();
+      const t = spawn(h);
+      await flush();
+      expect(h.notices[0].text).not.toContain("goes on by itself");
+      vi.advanceTimersByTime(7 * 24 * 3_600_000);
+      await flush();
+      expect(h.store.get(t.id)).toMatchObject({ status: "waiting", waitingOn: "owner", pausedBy: { kind: "quota" } });
+      expect(h.turns).toHaveLength(0);
+      h.service.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("leaves alone a task the main session released, or one cancelled, before the reset", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const h = harness({}, working((turn, hh) => hh.service.finish(turn.key, "ok")));
+      const clock = clocked(h);
+      const resetsAt = clock.now() + 3_600_000;
+      h.quota = { window: "five_hour", percent: 90, resetsAt };
+      h.service.start();
+      const a = spawn(h, "released");
+      const b = spawn(h, "cancelled");
+      await flush();
+      expect(h.store.get(a.id)?.pausedBy).toMatchObject({ kind: "quota" });
+      expect(h.store.get(b.id)?.pausedBy).toMatchObject({ kind: "quota" });
+      expect(h.service.relay(a.id, "go on")).toMatchObject({ ok: true, released: { kind: "quota" } });
+      await h.service.cancel(b.id, "no longer needed");
+      await flush();
+      expect(h.store.get(a.id)?.status).toBe("finished");
+      const before = [h.store.get(a.id)!.transitions.length, h.store.get(b.id)!.transitions.length];
+      clock.set(resetsAt + 60_000);
+      vi.advanceTimersByTime(3_660_000);
+      await flush();
+      expect([h.store.get(a.id)!.transitions.length, h.store.get(b.id)!.transitions.length]).toEqual(before);
+      expect(h.store.get(b.id)?.status).toBe("cancelled");
+      expect(h.turns).toHaveLength(1);
+      h.service.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a pause made before a restart still goes on at its reset", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const h = harness({}, working());
+      const clock = clocked(h);
+      const resetsAt = clock.now() + 3_600_000;
+      h.quota = { window: "five_hour", percent: 90, resetsAt };
+      h.service.start();
+      const t = spawn(h);
+      await flush();
+      expect(h.store.get(t.id)?.pausedBy).toMatchObject({ kind: "quota", resetsAt });
+      h.service.stop();
+
+      const h2 = harness({}, working((turn, hh) => hh.service.finish(turn.key, "ok")));
+      const clock2 = clocked(h2, clock.now());
+      h2.quota = 5;
+      h2.service.start();
+      await flush();
+      expect(h2.store.get(t.id)?.status).toBe("waiting");
+      clock2.set(resetsAt + 60_000);
+      vi.advanceTimersByTime(3_660_000);
+      await flush();
+      expect(h2.store.get(t.id)?.status).toBe("finished");
+      expect(h2.turns).toHaveLength(1);
+      h2.service.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+/** What the service holds of turns in flight: per turn, "turn" and each thing it has noted on it. */
+function turnStateLeft(h: Harness): string[] {
+  const inflight = (h.service as unknown as { inflight: Map<string, { interruptible: boolean; interrupted: boolean; notesUsed: Set<string>; panelRepeatsUsed: Set<number> }> }).inflight;
+  return [...inflight.values()].flatMap((t) => [
+    "turn",
+    ...(t.interruptible ? ["interruptible"] : []),
+    ...(t.interrupted ? ["interrupted"] : []),
+    ...(t.notesUsed.size > 0 ? ["notesUsed"] : []),
+    ...(t.panelRepeatsUsed.size > 0 ? ["panelRepeatsUsed"] : []),
+  ]);
+}
+
+describe("SubsessionService: nothing of a turn is left once it ends (S8)", () => {
+  const endings: Array<[string, () => TaskTurnOutcome]> = [
+    ["ends well", () => ({ ok: true })],
+    ["fails", () => ({ ok: false })],
+    ["throws", () => { throw new Error("the turn runner broke"); }],
+    ["is stopped", () => ({ ok: false, stopped: true })],
+  ];
+  for (const [name, end] of endings) {
+    it(`a turn that ${name} leaves none of what the service kept for it`, async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+      try {
+        let during: string[] = [];
+        const h = harness({ ownerMessages: "via-main" }, async (turn, hh) => {
+          hh.service.noteToolUse(turn.key);
+          if (hh.turns.length > 1) {
+            hh.service.finish(turn.key, "done");
+            return { ok: true };
+          }
+          // Words handed to the owning session: the turn remembers the note it wrote.
+          expect((await hh.service.notify(turn.key, "halfway there")).ok).toBe(true);
+          during = turnStateLeft(hh);
+          return end();
+        });
+        h.service.start();
+        spawn(h);
+        await flush();
+        expect(during).toEqual(["turn", "interruptible", "notesUsed"]);
+        expect(turnStateLeft(h)).toEqual([]);
+        // Whatever follows (a retry, the next turn) leaves nothing either.
+        await vi.advanceTimersByTimeAsync(SETTLE_RETRY_MS * 2);
+        await flush();
+        expect(turnStateLeft(h)).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  }
+
+  it("a turn stopped by an interrupt leaves no mark of the interrupt", async () => {
+    let release!: (o: TaskTurnOutcome) => void;
+    const h = harness({ ownerMessages: "via-main" }, (turn, hh) => {
+      hh.service.noteToolUse(turn.key);
+      if (hh.turns.length > 1) {
+        hh.service.finish(turn.key, "done");
+        return { ok: true };
+      }
+      return new Promise<TaskTurnOutcome>((resolve) => { release = resolve; });
+    }, { stopTurn: async () => { release({ ok: false, stopped: true }); return true; } });
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    expect(turnStateLeft(h)).toEqual(["turn", "interruptible"]);
+    expect(h.service.relay(t.id, "look at this first", [], { interrupt: true })).toMatchObject({ ok: true, interrupted: true });
+    await flush();
+    expect(h.turns.length).toBeGreaterThan(1);
+    expect(turnStateLeft(h)).toEqual([]);
   });
 });

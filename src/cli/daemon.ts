@@ -281,7 +281,9 @@ export const logsCommand = new Command("logs")
     }
 
     const tailArgs = ["-n", opts.lines];
-    if (opts.follow) tailArgs.push("-f");
+    // -F, not -f: follow the NAME. The log is rotated by renaming it
+    // (src/log-rotation.ts), and -f would keep reading the renamed file.
+    if (opts.follow) tailArgs.push("-F");
     tailArgs.push(LOG_FILE);
 
     const tail = spawn("tail", tailArgs, { stdio: ["ignore", "pipe", "inherit"] });

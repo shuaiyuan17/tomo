@@ -6,6 +6,7 @@ import { log } from "../logger.js";
 import { appendLineSerial } from "./append.js";
 import { usageDataDir } from "./dir.js";
 import { errorMessage } from "../error-text.js";
+import { isEnoent } from "../fs-utils.js";
 
 /** Bump when a line's shape changes incompatibly. */
 export const LIMITS_LOG_VERSION = 1;
@@ -184,7 +185,7 @@ function readTailSamples(path: string): LimitSample[] {
     }
     text = buffer.toString("utf8", 0, read);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
+    if (isEnoent(err)) return [];
     throw err;
   } finally {
     if (fd !== undefined) closeSync(fd);
@@ -213,29 +214,6 @@ function weeklyWindow(sample: LimitSample): LimitWindowSample | undefined {
 }
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60_000;
-
-/**
- * The share of the 5-hour window used (0–100), from the newest sample that
- * speaks for it: an SDK rate_limit_event with a five_hour reading, or any
- * `/api/oauth/usage` read (all windows at once: one with no 5-hour window
- * says there is none in force, read as 0). A window that has reset since
- * (its `resetsAt` is past, or the sample is older than five hours) reads 0.
- * Undefined when no sample speaks for it (no file, API-key auth). Throws
- * when the file exists but cannot be read.
- */
-export function readSessionWindowPercent(path: string, now = Date.now()): number | undefined {
-  return windowPercent(readTailSamples(path), sessionWindow, FIVE_HOURS_MS, now);
-}
-
-/**
- * The same for the account-wide weekly window (all models): the newest
- * sample that speaks for it, 0 once it has reset (`resetsAt` past, or the
- * sample a week old), 0 when the newest usage read has no weekly window. Within its week the share only grows, so an older reading
- * still holds as a floor: it is not dropped for age alone.
- */
-export function readWeeklyWindowPercent(path: string, now = Date.now()): number | undefined {
-  return windowPercent(readTailSamples(path), weeklyWindow, SEVEN_DAYS_MS, now);
-}
 
 /** Samples older than this do not count for the gate at all (see readQuotaGateReading). */
 export const QUOTA_GATE_SAMPLE_MAX_AGE_MS = 6 * 60 * 60_000;
@@ -376,15 +354,6 @@ export class QuotaGateReader {
     this.inFlight = settled;
     return settled;
   }
-}
-
-function windowPercent(
-  samples: readonly LimitSample[],
-  pick: (sample: LimitSample) => LimitWindowSample | undefined,
-  spanMs: number,
-  now: number,
-): number | undefined {
-  return windowReading(samples, pick, spanMs, now)?.percent;
 }
 
 /** A window's share used and, when its sample gives one, its reset time. */

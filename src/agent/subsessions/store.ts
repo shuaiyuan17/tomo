@@ -13,6 +13,7 @@ import {
   PAUSE_KINDS,
   type PauseKind,
   type QuotaPass,
+  COMPACTIONS_KEEP,
   CONVERSATION_KEEP,
   DONE_STEPS_KEEP,
   UPDATES_KEEP,
@@ -27,6 +28,7 @@ import {
   SUBSESSION_STATUSES,
   TERMINAL_STATUSES,
   TRANSITION_LOG_KEEP,
+  type SubsessionCompaction,
   type SubsessionInput,
   type SubsessionPlanStep,
   type SubsessionDoneStep,
@@ -35,6 +37,8 @@ import {
   type SubsessionStatus,
   type SubsessionTable,
   type InputOrigin,
+  type ManagedRemoteState,
+  type ManagedRepoState,
 } from "./types.js";
 
 /**
@@ -80,6 +84,12 @@ export interface CreateTaskInput {
   quote?: string[];
   model?: string;
   effort?: string;
+  /**
+   * Run it on Claude Managed Agents, with this spend cap (US cents), and
+   * this repository mounted. `pushBranch` names a write task's own branch
+   * from the id it gets.
+   */
+  managed?: { budgetCents: number; repo?: Omit<ManagedRepoState, "pushBranch"> & { pushBranch?: (id: string) => string } };
 }
 
 export interface TransitionOptions {
@@ -203,6 +213,7 @@ export class SubsessionStore {
         status: "queued",
         ...(input.model ? { model: input.model } : {}),
         ...(input.effort ? { effort: input.effort } : {}),
+        ...(input.managed ? { backend: "managed" as const, remote: managedRemote(id, input.managed) } : {}),
         createdAt: now,
         lastActivityAt: now,
         activeMs: 0,
@@ -819,6 +830,11 @@ function parseRecord(raw: unknown, index: number): SubsessionRecord {
     reportDelivered: r.reportDelivered === true,
     compactPending: r.compactPending === true,
     postCompactReminder: r.postCompactReminder === true,
+    ...(isTimestamp(r.lastTurnAt) ? { lastTurnAt: r.lastTurnAt } : { lastTurnAt: undefined }),
+    ...(typeof r.lastContextTokens === "number" && Number.isFinite(r.lastContextTokens) && r.lastContextTokens >= 0 ? { lastContextTokens: r.lastContextTokens } : { lastContextTokens: undefined }),
+    ...(typeof r.lastContextMax === "number" && Number.isFinite(r.lastContextMax) && r.lastContextMax > 0 ? { lastContextMax: r.lastContextMax } : { lastContextMax: undefined }),
+    ...(isTimestamp(r.idleNotifiedFor) ? { idleNotifiedFor: r.idleNotifiedFor } : { idleNotifiedFor: undefined }),
+    ...(Array.isArray(r.compactions) ? { compactions: parseCompactions(r.compactions) } : { compactions: undefined }),
     pendingInput,
     nextInputSeq: Math.max(lastSeq + 1, Math.floor(num("nextInputSeq", 1))),
     seenThrough: Math.max(0, Math.floor(num("seenThrough", 0))),
@@ -844,18 +860,118 @@ function parseRecord(raw: unknown, index: number): SubsessionRecord {
     ...(r.handedBack === true ? { handedBack: true } : { handedBack: undefined }),
     ...(typeof r.ownerAction === "string" && r.ownerAction.trim() ? { ownerAction: r.ownerAction } : { ownerAction: undefined }),
     ...(Array.isArray(r.plan) ? { plan: parsePlan(r.plan) } : { plan: undefined }),
+    ...(typeof r.stepsDone === "number" && Number.isSafeInteger(r.stepsDone) && r.stepsDone >= 0 ? { stepsDone: r.stepsDone } : { stepsDone: undefined }),
     ...(Array.isArray(r.doneSteps) ? { doneSteps: parseDoneSteps(r.doneSteps) } : { doneSteps: undefined }),
     ...(Array.isArray(r.updates) ? { updates: parseUpdates(r.updates) } : { updates: undefined }),
     sent: Array.isArray(r.sent) ? r.sent as SubsessionRecord["sent"] : [],
     ...parseAskViaMain(r.askViaMain, status, r.waitingOn),
     ...parsePausedBy(r.pausedBy, status, r.waitingOn),
     ...(status !== "finished" && !TERMINAL_STATUSES.has(status) && parseQuotaPass(r.quotaPass) ? { quotaPass: parseQuotaPass(r.quotaPass) } : { quotaPass: undefined }),
+    ...(r.backend === "managed" ? { backend: "managed" as const, ...parseRemote(r.remote) } : { backend: undefined, remote: undefined }),
     // An entry not shaped like a transition (or with a time no Date can show) is dropped.
     transitions: Array.isArray(r.transitions)
       ? (r.transitions as unknown[]).filter((t): t is SubsessionRecord["transitions"][number] => !!t && typeof t === "object"
         && isTimestamp((t as Record<string, unknown>).at) && typeof (t as Record<string, unknown>).event === "string"
         && typeof (t as Record<string, unknown>).to === "string")
       : [],
+  };
+}
+
+/** Compaction entries shaped like one (a time a Date can show, who asked); anything else is dropped. */
+function parseCompactions(value: unknown[]): SubsessionCompaction[] {
+  const tokens = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined);
+  const out: SubsessionCompaction[] = [];
+  for (const e of value) {
+    if (!e || typeof e !== "object") continue;
+    const c = e as Record<string, unknown>;
+    if (!isTimestamp(c.at) || (c.by !== "main" && c.by !== "limit" && c.by !== "auto")) continue;
+    const before = tokens(c.before), after = tokens(c.after);
+    out.push({ at: c.at, by: c.by, ok: c.ok === true, ...(before !== undefined ? { before } : {}), ...(after !== undefined ? { after } : {}),
+      ...(typeof c.reason === "string" && c.reason ? { reason: c.reason } : {}) });
+  }
+  return out.slice(-COMPACTIONS_KEEP);
+}
+
+function parsePendingSend(value: unknown): { pendingSend?: NonNullable<ManagedRemoteState["pendingSend"]> } {
+  if (!value || typeof value !== "object") return {};
+  const v = value as Record<string, unknown>;
+  if (typeof v.marker !== "string" || !v.marker || typeof v.at !== "number" || !Number.isFinite(v.at)) return {};
+  return {
+    pendingSend: {
+      marker: v.marker, at: v.at,
+      ...(v.start === true ? { start: true } : {}),
+      ...(typeof v.throughSeq === "number" && Number.isFinite(v.throughSeq) ? { throughSeq: Math.max(0, Math.floor(v.throughSeq)) } : {}),
+    },
+  };
+}
+
+/** A new cloud task's remote state: its cap, and its repository with the push prefix its id gives. */
+function managedRemote(id: string, managed: NonNullable<CreateTaskInput["managed"]>): ManagedRemoteState {
+  const remote: ManagedRemoteState = { budgetCents: managed.budgetCents, ledgerCents: 0 };
+  if (managed.repo) {
+    const { pushBranch, ...repo } = managed.repo;
+    remote.repo = { ...repo, ...(repo.access === "write" && pushBranch ? { pushBranch: pushBranch(id) } : {}) };
+  }
+  return remote;
+}
+
+/** A cloud task's repository, whole or not at all (a task must never write to a guessed branch). */
+function parseRepo(value: unknown): { repo?: ManagedRepoState } {
+  if (!value || typeof value !== "object") return {};
+  const v = value as Record<string, unknown>;
+  const text = (k: string) => (typeof v[k] === "string" && v[k] ? v[k] as string : undefined);
+  const name = text("name"), checkout = text("checkout"), baseSha = text("baseSha"), defaultBranch = text("defaultBranch"), readCredential = text("readCredential");
+  const access = v.access === "write" ? "write" : v.access === "read" ? "read" : undefined;
+  if (!name || !checkout || !baseSha || !defaultBranch || !readCredential || !access) return {};
+  const writeCredential = text("writeCredential"), pushBranch = text("pushBranch");
+  if (access === "write" && (!writeCredential || !pushBranch)) return {};
+  const pulls = Array.isArray(v.pullRequests)
+    ? v.pullRequests.filter((p): p is { number: number; url: string; head: string; base: string } => !!p && typeof p === "object"
+      && Number.isInteger((p as { number?: unknown }).number) && typeof (p as { url?: unknown }).url === "string"
+      && typeof (p as { head?: unknown }).head === "string" && typeof (p as { base?: unknown }).base === "string")
+      .map((p) => ({ number: p.number, url: p.url, head: p.head, base: p.base }))
+    : [];
+  const pushedSha = text("pushedSha");
+  const pushingShas = Array.isArray(v.pushingShas) ? v.pushingShas.filter((s): s is string => typeof s === "string" && s.length > 0).slice(-50) : [];
+  const pushes = typeof v.pushes === "number" && Number.isInteger(v.pushes) && v.pushes > 0 ? v.pushes : undefined;
+  return {
+    repo: {
+      name, access, checkout, baseSha, defaultBranch, readCredential,
+      ...(access === "write" ? { writeCredential, pushBranch } : {}),
+      ...(pushedSha ? { pushedSha } : {}),
+      ...(pushingShas.length > 0 ? { pushingShas } : {}),
+      ...(pushes ? { pushes } : {}),
+      ...(pulls.length > 0 ? { pullRequests: pulls } : {}),
+    },
+  };
+}
+
+/** A managed task's remote state, with every field checked (a bad one is dropped, not guessed). */
+function parseRemote(value: unknown): { remote?: ManagedRemoteState } {
+  if (!value || typeof value !== "object") return { remote: { budgetCents: 0 } };
+  const v = value as Record<string, unknown>;
+  const str = (k: string) => (typeof v[k] === "string" && v[k] ? { [k]: v[k] as string } : {});
+  const int = (k: string, as = k) => (typeof v[k] === "number" && Number.isFinite(v[k]) && (v[k] as number) >= 0 ? { [as]: Math.floor(v[k] as number) } : {});
+  const flag = (k: string) => (v[k] === true ? { [k]: true } : {});
+  const results: Record<string, { text: string; isError?: boolean }> = {};
+  if (v.toolResults && typeof v.toolResults === "object") {
+    for (const [id, res] of Object.entries(v.toolResults as Record<string, unknown>)) {
+      if (res && typeof res === "object" && typeof (res as { text?: unknown }).text === "string") {
+        results[id] = { text: (res as { text: string }).text, ...((res as { isError?: unknown }).isError === true ? { isError: true } : {}) };
+      }
+    }
+  }
+  return {
+    remote: {
+      budgetCents: typeof v.budgetCents === "number" && Number.isFinite(v.budgetCents) && v.budgetCents > 0 ? Math.floor(v.budgetCents) : 0,
+      ...str("sessionId"), ...str("agentId"), ...int("agentVersion"), ...str("environmentId"), ...str("model"),
+      // A task from before ledgerCents: what it had spent by then is not recorded, what it spends from here on is.
+      ...int("spentCents"), ledgerCents: 0, ...int("spentCents", "ledgerCents"), ...int("ledgerCents"), ...flag("budgetPaused"), ...int("budgetToldAt"), ...int("raisedFor"), ...flag("startSent"), ...int("deliveredThrough"),
+      ...(Object.keys(results).length > 0 ? { toolResults: results } : {}),
+      ...str("toolInflight"), ...flag("deleted"),
+      ...parsePendingSend(v.pendingSend),
+      ...parseRepo(v.repo),
+    },
   };
 }
 
@@ -915,7 +1031,7 @@ function parseInputs(raw: unknown): SubsessionInput[] {
       if (typeof e.text === "string") text = e.text;
       if (typeof e.seq === "number" && Number.isInteger(e.seq) && e.seq > last) seq = e.seq;
       if (e.from === "owner" && (e.checked === true || (text ?? "").startsWith(OWNER_MESSAGE_MARKER))) {
-        origin = { from: "owner", words: typeof e.words === "string" ? e.words : (text ?? ""), ...(e.source === "panel" ? { source: "panel" as const } : {}) };
+        origin = { from: "owner", words: typeof e.words === "string" ? e.words : (text ?? ""), ...(e.source === "panel" ? { source: "panel" as const } : {}), ...(isTimestamp(e.saidAt) ? { saidAt: e.saidAt } : {}) };
       } else if (e.from === "owner" || e.from === "main") {
         // A relay stored as the owner's with no `checked` was stored before
         // origins were checked, when every relay was stored as the owner's:

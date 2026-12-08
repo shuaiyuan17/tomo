@@ -8,25 +8,31 @@
  * credential does not take the old value out of a running child or a file.
  */
 const secrets = new Map<string, string>();
+/** The same, longest value first: replacing a short value inside a longer one
+ *  would leave the rest of the longer one in the text. */
+let ordered: Array<[string, string]> = [];
 
 /** Shorter values are refused at capture: scrubbing "abc" out of every tool
  *  result would mangle output and tell the model what the value is. */
 export const MIN_SECRET_LENGTH = 4;
 
 export function registerSecretValue(value: string, name: string): void {
-  if (value.length >= MIN_SECRET_LENGTH) secrets.set(value, name);
+  if (value.length < MIN_SECRET_LENGTH) return;
+  secrets.set(value, name);
+  ordered = [...secrets].sort(([a], [b]) => b.length - a.length);
 }
 
 /** Back to a fresh process: no values, and not ready until a first load succeeds. */
 export function clearSecretValuesForTests(): void {
   secrets.clear();
+  ordered = [];
   readiness = initialReadiness();
 }
 
 export function scrubKnownSecrets(text: string): string {
   if (secrets.size === 0 || !text) return text;
   let out = text;
-  for (const [value, name] of secrets) {
+  for (const [value, name] of ordered) {
     if (out.includes(value)) out = out.split(value).join(`[REDACTED secret://${name}]`);
   }
   return out;

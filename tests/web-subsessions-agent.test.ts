@@ -42,7 +42,17 @@ describe("the web's access to sub-sessions", () => {
     await waitFor(() => expect(web.list().tasks.find((t) => t.id === "s1")?.working).toBe(true));
     expect(web.list()).toMatchObject({ available: true, tasks: [{ id: "s1", title: "Mine", status: "active" }] });
     expect(web.get("s2")).toBeUndefined();
+    // Whose work the browser may be shown: the tasks of the conversation that is both the one it shows and the one listed here.
+    expect(web.owns!("s1", "dm:alex")).toBe(true);
+    expect(web.owns!("s2", "dm:alex")).toBe(false);
+    expect(web.owns!("s2", "telegram:-100")).toBe(false);
+    expect(web.owns!("s1", "telegram:12345")).toBe(false);
     expect(web.get("s1")).toMatchObject({ id: "s1", brief: "Do mine.", conversation: [] });
+    // A search is of the owner's tasks only too (by the brief here), and is not the plain list.
+    expect(web.list("do MINE").tasks.map((t) => t.id)).toEqual(["s1"]);
+    expect(web.list("theirs").tasks).toEqual([]);
+    expect(web.list("nothing like it")).toEqual({ available: true, searched: true, tasks: [] });
+    expect(web.list()).not.toHaveProperty("searched");
 
     const requestId = randomUUID();
     expect(web.message("s1", "use plan B", requestId)).toMatchObject({ ok: true, duplicate: false, task: { id: "s1", revision: 1 } });
@@ -75,6 +85,23 @@ describe("the web's access to sub-sessions", () => {
     await agent.stop();
   });
 
+  it("puts the SDK's own compaction of a task's conversation on its record, and never a /compact's or another session's", async () => {
+    const agent = await boot();
+    agent.subsessions!.spawn("dm:alex", { title: "Mine", brief: "b" });
+    const { watchBus } = await import("../src/watch/bus.js");
+    watchBus.publish({ type: "compact", sessionKey: "task:s1", preTokens: 368_000, postTokens: 42_000, trigger: "auto" });
+    // A `/compact` turn records its own result; the owner's session is no task.
+    watchBus.publish({ type: "compact", sessionKey: "task:s1", preTokens: 100_000, postTokens: 20_000, trigger: "manual" });
+    watchBus.publish({ type: "compact", sessionKey: "task:s1", preTokens: 100_000, postTokens: 20_000 });
+    watchBus.publish({ type: "compact", sessionKey: "dm:alex", preTokens: 900_000, postTokens: 90_000, trigger: "auto" });
+    expect(agent.webSubsessions()!.get("s1")!.compactions).toMatchObject([{ by: "auto", before: 368_000, after: 42_000 }]);
+    expect(agent.webSubsessions()!.get("s1")!.compactions).toHaveLength(1);
+    await agent.stop();
+    // Stopped: nothing listens any more.
+    watchBus.publish({ type: "compact", sessionKey: "task:s1", preTokens: 368_000, postTokens: 42_000, trigger: "auto" });
+    expect(agent.subsessions!.get("s1")!.compactions).toHaveLength(1);
+  });
+
   it("names the model each task runs on, resolved: its own, else the configured default", async () => {
     const agent = await boot();
     agent.subsessions!.spawn("dm:alex", { title: "Default", brief: "b" });
@@ -82,6 +109,23 @@ describe("the web's access to sub-sessions", () => {
     const web = agent.webSubsessions()!;
     expect(web.list().tasks.map((t) => [t.id, t.model])).toEqual([["s1", "claude-sonnet-5[1m]"], ["s2", "claude-fable-5-2"]]);
     expect(web.get("s2")).toMatchObject({ model: "claude-fable-5-2" });
+    await agent.stop();
+  });
+
+  it("reads the task table once per list and once per task opened, however many tasks there are", async () => {
+    const agent = await boot();
+    for (let i = 0; i < 5; i++) agent.subsessions!.spawn("dm:alex", { title: `Task ${i}`, brief: "b", ...(i % 2 ? { model: "fable" } : {}) });
+    const web = agent.webSubsessions()!;
+    const store = (agent.subsessions as unknown as { store: { read: () => unknown } }).store;
+    const reads = vi.spyOn(store, "read");
+    const tasks = web.list().tasks;
+    expect(tasks).toHaveLength(5);
+    expect(tasks.map((t) => t.model)).toEqual(["claude-sonnet-5[1m]", "claude-fable-5-2", "claude-sonnet-5[1m]", "claude-fable-5-2", "claude-sonnet-5[1m]"]);
+    // Was 1 + one more full read per task listed (the model looked up by key).
+    expect(reads).toHaveBeenCalledTimes(1);
+    reads.mockClear();
+    expect(web.get("s2")).toMatchObject({ model: "claude-fable-5-2" });
+    expect(reads).toHaveBeenCalledTimes(1);
     await agent.stop();
   });
 

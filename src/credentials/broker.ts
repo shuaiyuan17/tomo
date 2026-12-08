@@ -5,7 +5,7 @@ import { isDefiniteFailure } from "../channels/types.js";
 import { log } from "../logger.js";
 import { isCredentialName, keychainReadCommand, secretRefFor } from "./names.js";
 import { markRedactionNotReady, markRedactionReady, MIN_SECRET_LENGTH, redactionReady, registerSecretValue, scrubKnownSecrets } from "./redactor.js";
-import { isStorableValue } from "./store.js";
+import { CredentialStoreError, isStorableValue } from "./store.js";
 import type { BrokerState, BrokerStateFile, CredentialBackend, PendingRequest } from "./store.js";
 
 export const CREDENTIAL_REQUEST_TIMEOUT_MS = 5 * 60_000;
@@ -98,6 +98,11 @@ export class CredentialBroker {
   private timer: ReturnType<typeof setTimeout> | null = null;
   /** The owner was told redaction is not ready (once per outage). */
   private redactionAlerted = false;
+  /** The request that last wrote each name to the keychain. */
+  private readonly lastWrite = new Map<string, string>();
+  /** Per chat channel, the name whose request timed out there, until the owner
+   *  next writes there. Until then their next message may still be its answer. */
+  private readonly unanswered = new Map<string, string>();
   private readonly now: () => number;
   private readonly timeoutMs: number;
 
@@ -191,6 +196,10 @@ export class CredentialBroker {
     if (this.state.pending) return { ok: false, error: `A request is already open for ${this.state.pending.name}. Wait for it to finish.` };
     const capture = this.deps.captureChannel(origin);
     if (!capture) return { ok: false, error: `Credential requests cannot be asked on ${origin.channelName}. They go through the owner's iMessage or Telegram private chat, or the web UI.` };
+    const unanswered = capture.kind === "message" ? this.unanswered.get(capture.name) : undefined;
+    if (unanswered !== undefined && unanswered !== name) {
+      return { ok: false, error: `The request for ${unanswered} timed out and the owner has not written there since, so their next message could still be its answer and would be stored as ${name}. Ask for ${unanswered} again, or ask for ${name} once the owner has written.` };
+    }
 
     // Durable BEFORE the prompt: without the record, a restart would send the
     // owner's reply to the model. No record, no prompt.
@@ -292,12 +301,16 @@ export class CredentialBroker {
 
     // A tapback or a sticker has no rawText: nobody typed it, so it cannot be a value.
     if (message.rawText === undefined) return false;
+    this.unanswered.delete(channel.name);
 
-    const late = this.state.closedWindows.find((w) =>
+    // Sent since the open request was made, in its channel: the answer to it,
+    // though an earlier request's window (with its slack) may reach this far.
+    const pending = this.state.pending;
+    const answers = pending?.channel === channel.name && message.timestamp >= pending.expiresAt - this.timeoutMs;
+    const late = answers ? undefined : this.state.closedWindows.find((w) =>
       message.timestamp >= w.startsAt - WINDOW_SLACK_MS && message.timestamp <= w.expiresAt + WINDOW_SLACK_MS);
     if (late) return this.dropLate(channel, message, late);
 
-    const pending = this.state.pending;
     if (!pending) return false;
     return channel.name === pending.channel
       ? this.capture(channel, message, pending)
@@ -364,16 +377,29 @@ export class CredentialBroker {
   private async store(pending: PendingRequest, value: string): Promise<boolean> {
     const ref = secretRefFor(pending.name);
     this.endRequest(pending);
+    // Before the write, which can wait on the keychain (or fail after storing it).
+    // The name too, on disk: after a restart it is what loads the value for
+    // masking. Not saved, nothing is written to the keychain.
+    registerSecretValue(value, pending.name);
+    const isNew = !this.state.names.includes(pending.name);
+    this.lastWrite.set(pending.name, pending.id);
     try {
+      if (isNew) {
+        this.state.names.push(pending.name);
+        if (!this.persist()) throw new CredentialStoreError();
+      }
       await this.deps.backend.put(pending.name, value);
-    } catch {
+    } catch (err) {
       log.error({ name: pending.name }, "Could not store a captured credential");
+      // With no answer it may be in the keychain all the same, and a newer
+      // request's write may have stored one: the name stays.
+      if (isNew && this.lastWrite.get(pending.name) === pending.id && !(err instanceof CredentialStoreError && err.uncertain)) {
+        this.state.names = this.state.names.filter((name) => name !== pending.name);
+        this.persist();
+      }
       this.deps.notifySession(pending.sessionKey, `The owner replied, but ${ref} could not be stored.`);
       return false;
     }
-    registerSecretValue(value, pending.name);
-    if (!this.state.names.includes(pending.name)) this.state.names.push(pending.name);
-    this.persist();
     log.info({ name: pending.name, channel: pending.channel }, "Credential captured from the owner");
     this.deps.notifySession(pending.sessionKey, [
       `The owner provided ${ref}. You do not have the value and must not ask for it, print it, or write it anywhere.`,
@@ -414,6 +440,7 @@ export class CredentialBroker {
 
   /** A timed-out request: a message SENT inside it may still be delivered late. */
   private closeWindow(pending: PendingRequest): void {
+    if (pending.channel !== "web") this.unanswered.set(pending.channel, pending.name);
     this.state.closedWindows.push({ ...pending, startsAt: pending.expiresAt - this.timeoutMs });
     this.endRequest(pending);
   }
@@ -440,11 +467,13 @@ export class CredentialBroker {
   /** Logged, not thrown: this runs on the inbound path, and the in-memory answer
    *  still keeps the message from the model. The old file errs the safe way, since
    *  it still shows the request as open. */
-  private persist(): void {
+  private persist(): boolean {
     try {
       this.deps.stateFile.save(this.state);
+      return true;
     } catch {
       log.error("Could not persist credential broker state");
+      return false;
     }
   }
 

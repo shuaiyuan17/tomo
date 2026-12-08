@@ -284,21 +284,55 @@ describe("POST /uploads with files on: the same gate as images", () => {
     const sessionsDir = join(root, "sessions"), sdkSessionsDir = join(root, "sdk"), assetsDir = join(root, "assets");
     mkdirSync(assetsDir, { recursive: true }); writeFileSync(join(assetsDir, "index.html"), "<!doctype html>");
     service = await startWebHttp(0, { accessToken, assetsDir, data: new WebData({ sessionsDir, sdkSessionsDir, owner: { name: "owner", telegram: ["test-owner"], imessage: [] } }),
-      uploadsDir: dir, uploadKinds: { images: true, files: true }, subscribe: () => () => {},
+      limits: { bodyMs: 300, uploadMs: 1_500 }, uploadsDir: dir, uploadKinds: { images: true, files: true }, subscribe: () => () => {},
       rpc: async (input) => (input.method === "epoch" ? EPOCH : { snapshot: { requests: [], blocks: [] }, replay: null }) });
     const response = await call(`/api/v1/bootstrap?t=${accessToken}`);
     bootstrap = JSON.parse(response.text);
     cookie = response.headers["set-cookie"]![0].split(";")[0];
   });
   afterEach(async () => { await service?.close(); });
-  it("offers files, stages a .md as a file, and refuses without CSRF, for another conversation, on a new epoch, or over the cap", async () => {
+  // The write gate (CSRF, epoch) is tested for every route in web-http.test.ts.
+  it("an upload on a slow connection gets its own time limit; anything else, a refused upload included, keeps the short one", async () => {
+    const target = `/api/v1/uploads?targetId=${encodeURIComponent(webSessionId("dm:owner"))}`;
+    /** Sends `parts` pieces 100 ms apart: the final status and whether the connection was dropped first. */
+    const slow = (path: string, parts: number, override: Record<string, string> = {}) => new Promise<{ status?: number; dropped: boolean; ms: number }>((resolve) => {
+      const started = Date.now();
+      let status: number | undefined, sent = 0;
+      const finish = (dropped: boolean) => { clearInterval(timer); resolve({ status, dropped, ms: Date.now() - started }); };
+      const req = request({ host: "127.0.0.1", port: service.port, path, method: "POST", agent: false, headers: {
+        "x-tomo-request": "1", "sec-fetch-site": "same-origin", cookie, origin: `http://127.0.0.1:${service.port}`, "content-type": "application/octet-stream",
+        "x-tomo-csrf": bootstrap.csrfToken, "x-tomo-epoch": EPOCH, "content-length": String(parts * 4), ...override } }, (res) => {
+        status = res.statusCode; res.resume(); res.on("error", () => {});
+      });
+      req.on("error", () => {});
+      req.on("close", () => finish(sent < parts));
+      const timer = setInterval(() => { if (req.destroyed) return; req.write("abc\n"); if (++sent === parts) { clearInterval(timer); req.end(); } }, 100);
+    });
+    const [ok, endless, loggedOut, badToken, json] = await Promise.all([
+      slow(target, 8),
+      slow(target, 60),
+      slow(target, 60, { cookie: "" }),
+      slow(target, 60, { "x-tomo-csrf": "wrong" }),
+      slow("/api/v1/stop", 60, { "content-type": "application/json" }),
+    ]);
+    expect(ok).toMatchObject({ status: 201, dropped: false });
+    expect(endless).toMatchObject({ status: undefined, dropped: true });
+    expect(endless.ms).toBeGreaterThan(1_000);
+    for (const cut of [loggedOut, badToken, json]) { expect(cut.dropped).toBe(true); expect(cut.ms).toBeLessThan(1_000); }
+    // Slow uploads leave the page usable, and are themselves limited to eight.
+    const eight = Array.from({ length: 8 }, () => slow(target, 8));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect((await call("/")).status).toBe(200);
+    expect((await upload(MD)).status).toBe(429);
+    expect((await Promise.all(eight)).map((r) => r.status)).toEqual(Array(8).fill(201));
+  });
+
+  it("offers files, stages a .md as a file, and refuses one for another conversation or over the cap", async () => {
     expect(bootstrap.capabilities).toMatchObject({ uploads: true, files: true });
     const ok = await upload(MD);
     expect(ok.status).toBe(201);
     expect(JSON.parse(ok.text)).toMatchObject({ kind: "file", size: MD.length });
-    expect((await upload(MD, { "x-tomo-csrf": "nope" })).status).toBe(403);
     expect((await upload(MD, {}, "someone-else")).status).toBe(403);
-    expect((await upload(MD, { "x-tomo-epoch": "99999999-2222-3333-4444-555555555555" })).status).toBe(409);
     const big = await upload(Buffer.alloc(MAX_FILE_BYTES + 1, 0x61));
     expect(big.status).toBe(413);
     expect(JSON.parse(big.text).error).toBe("too_large");
@@ -314,12 +348,7 @@ describe("POST /uploads with files on: the same gate as images", () => {
     const info = await call(`/api/v1/uploads/${file}`);
     expect(info.status).toBe(200);
     expect(JSON.parse(info.text)).toEqual({ kind: "file", size: MD.length });
-    // Not the access cookie: refused like any API read.
-    const saved = cookie; cookie = "";
-    expect((await call(`/api/v1/uploads/${image}`)).status).toBe(401);
-    cookie = saved;
-    // Without the API header (an <img> or a navigation from another site): refused.
-    expect((await call(`/api/v1/uploads/${image}`, { headers: { "x-tomo-request": "" } })).status).toBeGreaterThanOrEqual(400);
+    // Without the access cookie or the API header it is refused like any API read: web-http.test.ts.
     for (const bad of ["0".repeat(32), "../uploads", `${image}.png`, image.toUpperCase()]) expect((await call(`/api/v1/uploads/${encodeURIComponent(bad)}`)).status).toBe(404);
     // An id with no file and no record of going: not taken for gone (it may be mid-claim) — the page keeps it, with Retry.
     const unknown = await call(`/api/v1/uploads/${Date.now().toString(16).padStart(12, "0")}${"0".repeat(20)}`);

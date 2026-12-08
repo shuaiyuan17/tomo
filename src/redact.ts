@@ -177,9 +177,9 @@ const MAX_WALK_DEPTH = 32;
 
 /**
  * Longest string leaf scanned by the value-shaped rules. Beyond this the tail
- * is passed through unscanned rather than paying an unbounded regex cost on
- * every log line; a 500-character tool summary, which is the case that
- * matters, is far below it.
+ * is passed through without them (stored values are still taken out) rather
+ * than paying an unbounded regex cost on every log line; a 500-character tool
+ * summary, which is the case that matters, is far below it.
  */
 const MAX_SCRUBBED_STRING = 8192;
 
@@ -240,19 +240,26 @@ function safeEntries(value: object): Array<[string, unknown]> | null {
 }
 
 /**
- * Shortest string any rule here can match. The issuer prefixes are all longer
+ * Shortest string any value-shaped rule can match (a stored value can be
+ * shorter; scrubLeaf looks for those first). The issuer prefixes are all longer
  * than this and `CREDENTIAL_SHAPE` requires 8, so anything shorter cannot
  * contain a credential and is skipped without running a single regex — which
  * covers most of what a log record actually holds ("1200ms", "$0.0123").
  */
 const MIN_SCRUBBABLE_LENGTH = 8;
 
-function scrubLeaf(value: string): string {
+function scrubLeaf(raw: string): string {
+  // A plain text search, so over the whole string whatever its length: a stored
+  // value can be shorter than the rules' minimum, or cross or pass their limit.
+  const value = scrubKnownSecrets(raw);
   if (value.length < MIN_SCRUBBABLE_LENGTH) return value;
-  if (value.length <= MAX_SCRUBBED_STRING) return scrubSecretValues(value);
-  const head = value.slice(0, MAX_SCRUBBED_STRING);
+  // The limit counts the original characters: a replacement can be longer than
+  // what it replaced, and must not push the text after it out of the scan.
+  const limit = value === raw ? MAX_SCRUBBED_STRING : Math.max(MAX_SCRUBBED_STRING, scrubKnownSecrets(raw.slice(0, MAX_SCRUBBED_STRING)).length);
+  if (value.length <= limit) return scrubSecretValues(value);
+  const head = value.slice(0, limit);
   const scrubbed = scrubSecretValues(head);
-  return scrubbed === head ? value : scrubbed + value.slice(MAX_SCRUBBED_STRING);
+  return scrubbed === head ? value : scrubbed + value.slice(limit);
 }
 
 /**
@@ -457,10 +464,21 @@ export function scrubSecretValues(text: string): string {
 const CREDENTIAL_SHAPE = "(?:(?=[A-Za-z0-9._~+/=-]*\\d)[A-Za-z0-9._~+/=-]{7,}|[A-Za-z0-9._~+/=-]{15,})[A-Za-z0-9=]";
 
 /** Values that are facts about a credential rather than one. */
-const NOT_A_SECRET = "(?!(?:null|true|false|undefined|none|nil|unset|empty|0)\\b)";
+const LITERAL_VALUE = "(?:null|true|false|undefined|none|nil|unset|empty|0)\\b";
+const NOT_A_SECRET = `(?!${LITERAL_VALUE})`;
 
 /** Field names that introduce a credential in `key: value` text. */
 const SECRET_KEY_NAMES = "access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|api[_-]?key|apikey|auth[_-]?token|bot[_-]?token|password|passwd|secret|token";
+
+/** A whole quoted value, by its own quote: the other quote and escaped ones are
+ *  part of it. An opening quote follows ":", "=" or a space, never a backslash,
+ *  so it ends the value before it, and the scan stays linear. A quote right
+ *  after ":" or "=", or with a word right after it, may open the next value; this
+ *  one then ended earlier, in a backslash, and the plain rule takes it. */
+const VALUE_END = "(?=$|[\\s,;:.)\\]}&|<>'\"`\\\\])";
+const NOT_OPENING = "(?<![:=]\\s*)";
+const DOUBLE_QUOTED = `"[^"\\\\]*(?:\\\\[^][^"\\\\]*)*${NOT_OPENING}"${VALUE_END}`;
+const SINGLE_QUOTED = `'[^'\\\\]*(?:\\\\[^][^'\\\\]*)*${NOT_OPENING}'${VALUE_END}`;
 
 /**
  * Ordered: the specific issuer formats run first, then the header rules, then
@@ -500,6 +518,9 @@ const TEXT_SECRET_PATTERNS: Array<[RegExp, string]> = [
   // `Authorization: <scheme> <credential>` / `Cookie: <value>`, quoted form.
   // Inside quotes the key is unambiguous, so the whole value goes whatever it
   // looks like.
+  [new RegExp(`\\b(Authorization|Cookie|Set-Cookie)(["']?\\s*[:=]\\s*)${DOUBLE_QUOTED}`, "gi"), '$1$2"***"'],
+  [new RegExp(`\\b(Authorization|Cookie|Set-Cookie)(["']?\\s*[:=]\\s*)${SINGLE_QUOTED}`, "gi"), "$1$2'***'"],
+  // A value that ends in a backslash, where the closing quote reads as escaped.
   [/\b(Authorization|Cookie|Set-Cookie)(["']?\s*[:=]\s*)(["'])[^"']*\3/gi, "$1$2$3***$3"],
   // Unquoted header form. Consumes the scheme plus ONE token, never to end of
   // line: `curl -H 'Authorization: Bearer …' https://example.com` must keep
@@ -527,6 +548,8 @@ const TEXT_SECRET_PATTERNS: Array<[RegExp, string]> = [
   [new RegExp(`\\b(Bearer|Basic) (${CREDENTIAL_SHAPE})`, "g"), "$1 ***"],
   // `"access_token": "..."` — quoted, so the key is unambiguous and the value
   // goes whatever its shape, bar the literals that are facts worth keeping.
+  [new RegExp(`\\b(${SECRET_KEY_NAMES})(["']?\\s*[:=]\\s*)(?!"${LITERAL_VALUE})${DOUBLE_QUOTED}`, "gi"), '$1$2"***"'],
+  [new RegExp(`\\b(${SECRET_KEY_NAMES})(["']?\\s*[:=]\\s*)(?!'${LITERAL_VALUE})${SINGLE_QUOTED}`, "gi"), "$1$2'***'"],
   [
     new RegExp(`\\b(${SECRET_KEY_NAMES})(["']?\\s*[:=]\\s*)(["'])${NOT_A_SECRET}[^"']*\\3`, "gi"),
     "$1$2$3***$3",

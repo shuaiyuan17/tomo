@@ -1,15 +1,16 @@
-import { createHash } from "node:crypto";
 import { log } from "../../logger.js";
-import { INTERRUPTED_NOTE_MARKER } from "../pending-notes-queue.js";
 import { ownerT, type OwnerText } from "../../i18n/index.js";
-import type { SubsessionConfig } from "../../config.js";
-import { isTaskSessionKey } from "../../sessions/keys.js";
+import { isTaskSessionKey, taskIdFromSessionKey } from "../../sessions/keys.js";
 import { formatTomoEvent } from "../../tomo-event.js";
 import type { QuotaGateReading } from "../../usage/limits-log.js";
 import { MODEL_ALIASES } from "../../models.js";
 import { DbDamagedError } from "../../db/index.js";
-import { SubsessionStoreError, type SubsessionStore, type TransitionOptions, type TransitionOutcome } from "./store.js";
+import { SubsessionStoreError, type CreateTaskInput, type SubsessionStore, type TransitionOptions, type TransitionOutcome } from "./store.js";
 import type { SubsessionEvent } from "./state-machine.js";
+import { LocalBackend, UnavailableBackend, type TaskBackend } from "./backend.js";
+import { findSecret } from "../managed/secrets.js";
+import { defuseAttachmentTags, hasAttachmentTag } from "../text-utils.js";
+import { pushBranchFor, type RepoSpawn } from "../managed/repos.js";
 import {
   compactInstructions,
   formatContinueEvent,
@@ -25,165 +26,22 @@ import {
   formatStartEvent,
 } from "./prompt.js";
 import type { OwnerTurnMessage } from "../audience.js";
-import { classifyFailure, failureDetail, failureHint, type TurnFailure } from "./failure.js";
-import { MAIN_RELEASABLE_PAUSES, QUOTA_PASS_FALLBACK_MS, type PauseKind, OPEN_STATUSES, OWNER_ACTION_MAX, OWNER_MESSAGE_MARKER, PENDING_INPUT_MAX, PENDING_INPUT_OWNER_RESERVE, needsOwner, reportNumber, CHECKPOINT_MAX, PLAN_MAX_STEPS, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, STEP_RESULT_MAX, TERMINAL_STATUSES, joinedLine, oneLine, type SubsessionPlanStep, activeTotalMs, appendInput, HARNESS, type InputOrigin, lastInputSeq, type SubsessionConversationEntry, type SubsessionInput, type SubsessionRecord, type SubsessionStatus } from "./types.js";
+import { classifyFailure, failureDetail } from "./failure.js";
+import { INPUT_FULL_CAUSE, MESSAGE_NOTE_MARKER, NO_SESSION_CAUSE, askNoteName, formatMessageNote, parseIdleNoteName, formatNoticeNote, messageNoteName, messageNoteNameOf, noticeNoteName, parseMessageNoteName, type NoticeCause, type SpeakKind } from "./notes.js";
+import { COMPACTIONS_KEEP, type SubsessionCompaction, MAIN_RELEASABLE_PAUSES, type PauseKind, OPEN_STATUSES, OWNER_ACTION_MAX, PENDING_INPUT_MAX, PENDING_INPUT_OWNER_RESERVE, needsOwner, reportNumber, CHECKPOINT_MAX, PLAN_MAX_STEPS, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, STEP_RESULT_MAX, TERMINAL_STATUSES, joinedLine, oneLine, type SubsessionPlanStep, activeTotalMs, appendInput, HARNESS, type InputOrigin, lastInputSeq, type SubsessionConversationEntry, type SubsessionInput, type SubsessionRecord } from "./types.js";
 
+/** A cloud-hosted task's backend while none is set up. */
+export { MESSAGE_NOTE_MARKER, messageNoteNameOf };
+import type { FinishOutcome, MainRelease, MirrorNote, OwnerMessageResult, PlanOutcome, ScopeSendResult, SpawnResult, SpeakResult, SubsessionServiceDeps, TaskTurnOutcome } from "./service-types.js";
+export type { FinishOutcome, MainRelease, MirrorNote, OwnerMessageResult, PlanOutcome, ScopeSendResult, SpawnResult, SpeakResult, SubsessionServiceDeps, TaskTurnOutcome } from "./service-types.js";
+import { NOT_RELEASABLE, grantQuotaPass, hasNewOwnerInput, hasPendingInput, holdInput, inputQueueFull, isOwnerInput, isOwnerMessageInput, mainMayRelease, newOwnerInputPending, ownerWords, planNeedsReason, pushConversation, sameQuestion, taskNumber, taskPrefix, truncate, withoutTimes } from "./record-helpers.js";
+export { planNeedsReason, taskPrefix } from "./record-helpers.js";
+import { REPORT_NOTE_EXCERPT, ReportDelivery } from "./report-delivery.js";
+export { REPORT_RETRY_MAX, REPORT_RETRY_MS } from "./report-delivery.js";
+import { IdleReminder } from "./idle-reminder.js";
+export { IDLE_RECHECK_MS, PROMPT_CACHE_TTL_MS } from "./idle-reminder.js";
 
-/** How a task turn ended, as the agent's turn runner saw it. */
-/** task_finish's outcome: `unread` when it was refused for input the task has not read. */
-export type FinishOutcome = TransitionOutcome | { ok: false; from: SubsessionStatus | null; record?: SubsessionRecord; refused?: string; unread: number };
-
-export interface TaskTurnOutcome {
-  /** Ran to its normal result. */
-  ok: boolean;
-  /** The owner stopped it. */
-  stopped?: boolean;
-  /** Shutdown refused or cut it short: not an outcome at all. */
-  shutdown?: boolean;
-  /**
-   * What the model wrote as plain text (kept out of chat), when it was not a
-   * silent reply. Sent as a fallback when the owner's message got no answer.
-   */
-  response?: string;
-  /**
-   * Set by the service, not the runner: the turn completed, but its answer
-   * to the owner could not be sent. The owner's input is kept (marked as
-   * possibly seen) and the next turn answers again.
-   */
-  answerUndelivered?: boolean;
-  /** A failed turn: what it left of why (see ./failure.ts). */
-  failure?: TurnFailure;
-}
-
-/** Where a task's outward message landed: provider ids, for reply threading. */
-export interface ScopeSendResult {
-  ok: boolean;
-  error?: string;
-  channel?: string;
-  messageIds?: string[];
-}
-
-export type OwnerMessageResult =
-  | { ok: true; record: SubsessionRecord; duplicate: boolean }
-  /**
-   * `unknown`: no such task in this scope; `ended`: cancelled, failed or
-   * archived; `unreadable`: the table; `full`: PENDING_INPUT_MAX inputs are
-   * already waiting (refused, never dropped: the caller sends it elsewhere).
-   */
-  | { ok: false; reason: "unknown" | "ended" | "unreadable" | "full" };
-
-/** The unseen part of a scope's task conversations (see SubsessionService.mirrorNote). */
-export interface MirrorNote {
-  text: string;
-  /** Task id → the newest seq the note shows. */
-  upTo: Record<string, number>;
-}
-
-export interface SubsessionServiceDeps {
-  store: SubsessionStore;
-  config(): SubsessionConfig;
-  /**
-   * Run one silent turn on a task key, queued on that key like any other
-   * turn. `bare`: send the prompt exactly as given (a `/compact` command must
-   * lead its message), with no pending notes or stamp in front.
-   */
-  runTaskTurn(key: string, prompt: string, opts: { bare: boolean }): Promise<TaskTurnOutcome>;
-  /**
-   * Put `text` (the task's own words, prefix included) into the owning
-   * session's chat, recorded there like any direct send. `taskKey` is the
-   * caller, whose audience decides which attachments may go.
-   */
-  sendToScope(parentKey: string, text: string, taskKey: string, noteFrom: string, harnessPrefix: string): Promise<ScopeSendResult>;
-  /** Is a turn in flight on the key right now? */
-  hasTurnInFlight?(key: string): boolean;
-  /**
-   * Does the key's live session still have its own background work (a
-   * background command or subagent running, or one that finished and whose
-   * report turn is still due)? Display only: it never changes the lifecycle.
-   */
-  hasBackgroundWork?(key: string): boolean;
-  /** Close the key's live session (idle), so its next turn is built afresh. */
-  closeSession?(key: string): void;
-  /** A harness notice about a task, to the owning scope's chat. */
-  noticeToScope(parentKey: string, text: OwnerText): Promise<void>;
-  queuePendingNote(key: string, note: string): boolean;
-  /**
-   * Queue a note and run `also` in the same database transaction (the notes
-   * and the task table share one database): both commit, or neither, and a
-   * note that did not commit is not held in memory either. Returns whether
-   * it committed. Absent: the note and what follows it are written apart
-   * (and the delivery's retries reconcile them).
-   */
-  queuePendingNoteWith?(key: string, note: string, also: () => void): boolean;
-  /**
-   * Take back a note just queued whose write failed (the sender is told it
-   * was not handed over, so it must not reach a turn from memory).
-   */
-  withdrawPendingNote?(key: string, match: (note: string) => boolean): boolean;
-  hasPendingNote(key: string, predicate: (note: string) => boolean): boolean;
-  /**
-   * Write the session's pending notes (queued and in flight) to disk again.
-   * A note whose first write failed is still held in memory, so finding it
-   * there does not mean it is durable. Returns false when the write fails.
-   */
-  persistPendingNotes?(key: string): boolean;
-  /** A harness notice to the owner's own chat (no task to attribute it to). `false`: it could not be sent (no reachable DM). */
-  noticeOwner(text: OwnerText): Promise<boolean | void>;
-  /** The owner's own main session key (where notices about sub-sessions as a whole go, ownerMessages "via-main"). */
-  ownerKey?(): string | undefined;
-  /**
-   * A silent turn on the owning session that reads the notes queued for it.
-   * `taskId`: the task it is for, so the Cost page charges the turn to it.
-   */
-  wakeScope(parentKey: string, prompt: string, taskId?: string): void;
-  /** The last turn's context reading on a key, if any. */
-  contextUsage(key: string): { used: number; estimated: boolean } | undefined;
-  /** Enabled cron jobs that deliver to `key`; undefined when the cron store cannot be read (unknown, not zero). */
-  cronJobCount(key: string): number | undefined;
-  removeCronJobs(key: string): void;
-  /** Soft-stop the key's live session, then close it; hard close after `timeoutMs`. */
-  stopSession(key: string, timeoutMs: number): Promise<void>;
-  /**
-   * Registry: could it be read? An unreadable registry answers from an empty
-   * or stale state, so nothing it says about task sessions is acted on.
-   */
-  registryReadable(): boolean;
-  /** Registry: does the key have an SDK session to resume? */
-  hasSdkSession(key: string): boolean;
-  /** The key's conversation is live in memory (a turn there needs no resume). */
-  hasLiveSession?(key: string): boolean;
-  ensureRegistryEntry(key: string): void;
-  /** Unlink the key's registry entry (it then expires with the usual 30-day TTL). */
-  unlinkRegistryEntry(key: string): void;
-  /** Active registry keys that are task keys. */
-  registryTaskKeys(): string[];
-  isStopping(): boolean;
-  /**
-   * What the quota gate reads: the fuller of the subscription's 5-hour and
-   * weekly windows (`readQuotaGateReading`), 0–100; undefined when neither is
-   * known (no quota samples yet, API-key auth). Throws when the samples
-   * cannot be read: the gate then lets the turn run (fail open).
-   */
-  quotaReading?(): QuotaGateReading | undefined;
-  /**
-   * Before a task's own turn is gated: take a fresh usage reading when the
-   * last one is stale, waiting a bounded time (QuotaGateReader.ensureFresh).
-   * Never rejects.
-   */
-  freshenQuota?(): Promise<void>;
-  now?(): number;
-  /**
-   * mirror "turn": a silent turn on the owning session, which takes the
-   * unseen conversation as its prefix. Merged while one is already queued.
-   */
-  mirrorWake?(parentKey: string): void;
-  /**
-   * ownerMessages "via-main": a silent turn on the owning session for the
-   * `subsession-message` notes its tasks handed it. Merged while one is
-   * queued; it runs only if such a note is still unread when it starts.
-   */
-  messageWake?(parentKey: string): void;
-}
+const MANAGED_OFF = new UnavailableBackend("cloud tasks (managedAgents) are turned off or have no API key");
 
 export const STOP_TIMEOUT_MS = 30_000;
 export const FINISHED_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
@@ -212,16 +70,19 @@ export const MAX_FAIL_STREAK = 2;
  * through anyway (the unread input is quoted in its report, and stays owed).
  */
 export const MAX_FINISH_REFUSALS = 3;
-const REPORT_NOTE_EXCERPT = 600;
 /** The fallback send of an unanswered owner message is cut at this length. */
 const FALLBACK_MAX = 3500;
-/** A report note that could not be written is retried in-process, this often, this many times. */
-export const REPORT_RETRY_MS = 60_000;
-export const REPORT_RETRY_MAX = 5;
+const SECRETS_UNKNOWN = "Tomo can't check the text against the credentials it holds: the credential broker is off (credentialBroker.enabled) or hasn't loaded them yet";
+/** A cloud task's message named a file or a sticker. */
+const NO_CLOUD_FILES = "files and stickers can't be sent from the cloud sandbox. Put what matters in the text and send it again with no \"MEDIA:\" or \"STICKER:\" in it.";
 /** A turn whose result could not be written: how soon the task gets its next turn. */
 export const SETTLE_RETRY_MS = 60_000;
 /** Turns held while the session registry cannot be read: how soon it is looked at again. */
 export const REGISTRY_RECHECK_MS = 60_000;
+/** How long past its window's reset a usage pause is let go (armQuotaResume). */
+const QUOTA_RESUME_SLACK_MS = 60_000;
+/** The longest delay setTimeout takes. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
 /** Default of `subsessions.quotaPauseAtPct`: at this share of the fuller quota window, a task's own turns pause for the owner. */
 export const QUOTA_PAUSE_PERCENT = 85;
 /** How much of each unanswered message a failure notice quotes. */
@@ -230,8 +91,12 @@ const UNANSWERED_MAX = 5;
 /** How much of an undelivered message the next turn is shown. */
 const LOST_ANSWER_EXCERPT = 1500;
 const ACTIVITY_NOTE_EXCERPT = 1500;
-/** Per unread input a forced task_finish quotes in its report. */
-const UNREAD_AT_FINISH_EXCERPT = 1500;
+/** A forced task_finish's notice (at the top of its report, inside the note's excerpt) lists this many unread inputs… */
+const UNREAD_AT_FINISH_LISTED = 3;
+/** …each cut to this length. */
+const UNREAD_AT_FINISH_SUMMARY = 80;
+/** The unread inputs quoted in full at the end of a forced report, together, up to this length. */
+const UNREAD_AT_FINISH_FULL_MAX = 20000;
 /** What an owner message keeps in the conversation log. */
 const CONVERSATION_TEXT_MAX = 4000;
 /** While a task's turn runs, how often its `activeSeenAt` is refreshed. */
@@ -246,7 +111,51 @@ export function validateTaskModel(model: string): string | null {
   return `unknown model "${name}"; use opus, sonnet or fable`;
 }
 
-export type SpawnResult = { ok: true; record: SubsessionRecord } | { ok: false; error: string };
+/**
+ * What the service keeps about a task's turn in flight. One object per turn,
+ * set when the driver starts the turn and dropped in its `finally`: nothing
+ * of a turn outlives it (invariant S8). A call that arrives with no driver
+ * turn running (a background turn) finds none.
+ */
+interface TurnInFlight {
+  /** Which turn it is: two turns that carry the same seq still differ. */
+  serial: number;
+  /** The highest input seq the turn carries (0: none). */
+  through: number;
+  /** The turn is a retry (PlannedTurn.retry). */
+  retry: boolean;
+  /** An interrupt may stop it (not a compact). */
+  interruptible: boolean;
+  /** An interrupt stopped it, or is stopping it (see TaskTurnOutcome.interrupted). */
+  interrupted: boolean;
+  /** The message notes the turn already wrote or matched (see handToMain). */
+  notesUsed: Set<string>;
+  /** The panel answers the turn has already matched as repeats, by their time (see keepInPanel). */
+  panelRepeatsUsed: Set<number>;
+}
+
+/**
+ * What a task did since its turn began, read when the turn is settled
+ * (afterTurn). Dropped when the driver starts a turn and when it settles
+ * one. Unlike TurnInFlight it is kept by task, not by turn: the task's tools
+ * also add to it in a background turn, and the next driver turn starts clean.
+ */
+interface TurnTally {
+  /** Tool calls seen. */
+  tools: number;
+  /** The plan, the checkpoint or an update changed. */
+  progressChanged: boolean;
+  /** It spoke outward (reply / notify / ask / finish). */
+  spoke: boolean;
+  /**
+   * Messages it sent that could not be delivered, by their text: the turn's
+   * result keeps the inputs it carried (a completed turn whose answer was
+   * lost is not an answered turn). Only a later send of the SAME text clears
+   * one: a send of anything else answers something else, and leaves the lost
+   * one lost.
+   */
+  undelivered: Set<string>;
+}
 
 interface PlannedTurn {
   kind: "compact" | "wake" | "continue";
@@ -279,140 +188,32 @@ interface PlannedTurn {
    */
   retry?: boolean;
   start: boolean;
-}
-
-type SpeakKind = "notify" | "reply" | "ask" | "fallback";
-
-/**
- * How a task's words went: `direct` to the owner's chat, `main` as a note to
- * the owning session, `panel` kept in the web task panel. `waiting`
- * (task_ask): the task now waits for the owner.
- */
-export interface SpeakResult {
-  ok: boolean;
-  error?: string;
-  via?: "direct" | "main" | "panel";
-  waiting?: boolean;
-  /** task_ask: not handed over after all (input is pending that the turn has not read). */
-  withdrawn?: boolean;
-}
-
-/** Is the question standing after a transition the same one (same note) as before it? */
-function sameQuestion(before: NonNullable<SubsessionRecord["askViaMain"]>, after: SubsessionRecord["askViaMain"]): boolean {
-  if (!after) return false;
-  return before.note !== undefined || after.note !== undefined ? before.note === after.note : before.at === after.at;
-}
-
-/** A message note's name: the task, the tool, the highest input seq its turn answers, and a digest of the words. */
-function messageNoteName(id: string, kind: SpeakKind, body: string, through: number): string {
-  return `${id}:${kind}:${through}:${createHash("sha256").update(body).digest("hex").slice(0, 16)}`;
-}
-
-/** A message note name's parts (see messageNoteName); undefined for any other name. */
-function parseMessageNoteName(name: string): { id: string; kind: string; through: number; digest: string } | undefined {
-  const m = /^([^:]+):([a-z]+):(\d+):([0-9a-f]+)$/.exec(name);
-  return m ? { id: m[1], kind: m[2], through: Number(m[3]), digest: m[4] } : undefined;
-}
-
-/** The name of a task_ask note, or undefined for any other note. */
-function askNoteName(note: string): string | undefined {
-  const name = messageNoteNameOf(note);
-  return name && /^[^:]+:ask:/.test(name) ? name : undefined;
+  /**
+   * A cloud task's turn with nothing new to send (what it carries already
+   * reached the remote session): the backend picks the remote work up and
+   * sends nothing.
+   */
+  resumeOnly?: boolean;
+  /** A cloud task: the newest owner input seq that approves a budget raise in this turn. */
+  approvalSeq?: number;
 }
 
 /**
- * The name of a `subsession-message` note, read from its OUTER envelope only
- * (after an interrupted-note marker, if any): the body may quote a tag.
- * Undefined for any other note.
+ * How often a task's unprompted messages (task_reply with nothing from the
+ * owner to answer) may wake the main session. The first one in a window wakes
+ * it at once; the ones after it within the window are handed over the same
+ * way but wake nothing: they ride in with whatever turn the main session runs
+ * next, and if none has read them by the end of the window, one wake brings
+ * them all. Answers to the owner and questions (task_ask) are never held, nor
+ * is a report. 11/29: a task sent about 8 progress messages in one stretch,
+ * each one a turn on the main session.
+ *
+ * In memory on purpose: a restart starts every window over, and the start's
+ * own wake for unread notes reads what was held. A restart is rare and wakes
+ * the main session anyway; one extra wake after it costs less than another
+ * persisted field.
  */
-export function messageNoteNameOf(note: string): string | undefined {
-  const head = note.startsWith(INTERRUPTED_NOTE_MARKER) ? note.slice(INTERRUPTED_NOTE_MARKER.length).replace(/^\n/, "") : note;
-  const tag = /^<tomo-event\b[^>]*>/.exec(head)?.[0];
-  if (!tag || !tag.startsWith(MESSAGE_NOTE_MARKER)) return undefined;
-  return /\bname="([^"]*)"/.exec(tag)?.[1] ?? "";
-}
-
-/** Every `subsession-message` note starts its opening tag with this. */
-export const MESSAGE_NOTE_MARKER = '<tomo-event type="subsession-message"';
-
-/**
- * A task's task_reply / task_ask (or the fallback answer) for
- * the owning session: labeled with the task, quoting the words in full,
- * with what is expected of the session.
- */
-function formatMessageNote(record: SubsessionRecord, kind: SpeakKind, body: string, name: string, retry = false): string {
-  const who = `Sub-session ${record.id} ("${record.title}")`;
-  const head = kind === "ask"
-    ? `${who} asks the owner (task_ask) and waits for their answer:`
-    : kind === "notify"
-      ? `${who} has news for the owner:`
-      : `${who} answers the owner's message to it${kind === "fallback" ? " (its turn's text; it sent no task_reply)" : ""}:`;
-  const tail = kind === "ask"
-    ? `Put this question to the owner (keep its options; send_message, and its MEDIA: lines if any); don't answer it for them, even if you think you know. When they answer, pass it on with task_message ${record.id} and attach_owner_message, in the turn of their answer, so the task gets their own words: that ends the wait. task_status ${record.id} shows the question while it waits.`
-    : `Decide whether, when and how the owner hears it (send_message, in your own words or as is; its MEDIA: lines if a file should go with it). Nothing else delivers it.`;
-  // The harness never hands the same words over twice while a note is
-  // unread; past that, the session that tells the owner is where a repeat
-  // from a retried turn is caught.
-  const repeat = retry
-    ? ["", "Its previous turn did not complete and this one runs again: this may repeat something it already handed you. Don't tell the owner the same thing twice."]
-    : [];
-  return formatTomoEvent("subsession-message", [head, body, "", tail, ...repeat].join("\n"), { name });
-}
-
-/** Why the harness gives a notice, for the owning session's note. */
-interface NoticeCause {
-  /** A short machine-readable kind (no_progress, turns_failing, quota, …). */
-  kind: string;
-  reason: string;
-  /** The failed turns' cause (category, error text), when the notice is about failures. */
-  failure?: { category?: string; refused?: boolean; detail?: string };
-  /** The task has ended (failed): nothing resumes it. */
-  ended?: boolean;
-  /** The task is finished; a message to it reopens it. */
-  finished?: boolean;
-  /** More for the session, appended as is. */
-  detail?: string;
-}
-
-const NO_SESSION_CAUSE: NoticeCause = { kind: "conversation_lost", reason: "its conversation could not be found, and starting over could repeat what it already did", ended: true };
-const INPUT_FULL_CAUSE: NoticeCause = { kind: "input_full", reason: "a scheduled check-back was dropped: too many messages are already waiting for it" };
-
-/**
- * A notice note's name: the task (or "subsessions"), the kind "notice", the
- * occurrence, and a digest of its words. A task's notice is one event each
- * time (two check-backs dropped are two notes): it is always queued, and
- * `occurrence` only labels it. A notice about the list itself, said again at
- * each start while it holds, is 0 and matched by name: the same one still
- * unread is not handed over twice.
- */
-function noticeNoteName(id: string | undefined, notice: string, cause: NoticeCause, occurrence: number): string {
-  return `${id ?? "subsessions"}:notice:${occurrence}:${createHash("sha256").update(`${notice}\n${JSON.stringify(cause)}`).digest("hex").slice(0, 16)}`;
-}
-
-/** A harness notice, handed to the owning session instead of the owner's chat (ownerMessages "via-main"). */
-function formatNoticeNote(notice: string, cause: NoticeCause, name: string, record?: SubsessionRecord): string {
-  const lines: string[] = [];
-  if (record) {
-    const id = record.id;
-    lines.push(`The harness has news about sub-session ${id} ("${record.title}") and hands it to you instead of the owner's chat:`, notice, "");
-    lines.push(`Why: ${cause.reason} (kind: ${cause.kind}).`);
-    if (cause.failure) {
-      const category = cause.failure.category;
-      lines.push(`Failure category: ${category ?? "unknown"}${cause.failure.detail ? ` (last error: ${cause.failure.detail})` : ""}.`, failureHint(category, cause.failure.refused === true));
-    }
-    if (cause.detail) lines.push("", cause.detail);
-    lines.push("");
-    if (cause.ended) lines.push(`It has ended; nothing resumes it. If the work is still needed, start it again with task_spawn. task_status ${id} shows what it did.`);
-    else if (cause.finished) lines.push(`task_message ${id} reopens it with what you write (the owner can also write /s ${id} …). task_status ${id} shows its record.`);
-    else if ((MAIN_RELEASABLE_PAUSES as ReadonlySet<string>).has(cause.kind)) lines.push(`It is paused so that the owner knows, not to keep you out. task_message ${id} with what it should do lifts the pause (your own note is enough, no attach_owner_message needed; it is recorded as lifted by you): do that when the owner says it should go on, in whatever words and whichever turn, or when they already told you how to handle this; otherwise tell them first.${cause.kind === "quota" ? " Once lifted, it is not paused for usage again until the window that paused it resets." : ""} The owner can also write /s ${id} …. To end it: task_cancel ${id}. task_status ${id} shows its plan and steps.`);
-    else if (cause.kind === "stopped_by_owner" || cause.kind === "self_restart") lines.push(`Only the owner's own word lets it go on: they write /s ${id} …, or tell you and you pass it with task_message ${id} and attach_owner_message in the turn of their message. A note of your own is kept for it until then. To end it: task_cancel ${id}. task_status ${id} shows its plan and steps.`);
-    else lines.push(`To go on: task_message ${id} with what it should do (the owner can also write /s ${id} …). To end it: task_cancel ${id}. task_status ${id} shows its plan and steps.`);
-  } else {
-    lines.push("The harness has news about the sub-sessions and hands it to you instead of the owner's chat:", notice, "", `Why: ${cause.reason}.`, "Any /s command it names is the owner's to send.");
-  }
-  lines.push("Decide whether, when and how the owner hears it (send_message, in your own words). Nothing else tells them.");
-  return formatTomoEvent("subsession-message", lines.join("\n"), { name });
-}
+export const NOTIFY_WAKE_WINDOW_MS = 15 * 60_000;
 
 /**
  * The sub-session state machine at work: spawn, the scheduler, the per-task
@@ -427,51 +228,64 @@ function formatNoticeNote(notice: string, cause: NoticeCause, name: string, reco
  */
 export class SubsessionService {
   private readonly driving = new Set<string>();
+  /** Cloud tasks whose remote session is being deleted. */
+  private readonly releasing = new Set<string>();
   private readonly continueOwed = new Set<string>();
-  private readonly toolCalls = new Map<string, number>();
-  private readonly progressChanged = new Set<string>();
-  /** Tasks that spoke outward (reply / notify / ask / finish) in their current turn. */
-  private readonly spoke = new Set<string>();
+  /** Per task, what it did since its turn began (see TurnTally). */
+  private readonly tally = new Map<string, TurnTally>();
   private readonly inFlightSends = new Map<string, Set<Promise<unknown>>>();
   /** Which task each send in flight belongs to (see `sendingTasks`). */
   private readonly sendOwners = new Map<Promise<unknown>, string>();
   private sweepTimer?: NodeJS.Timeout;
   /** Set while the startup hook's work is incomplete: no record is archived or forgotten, so a later start can still match against it as it is. */
   private keepEndedRecords = false;
-  private readonly reportTimers = new Map<string, NodeJS.Timeout>();
-  private readonly reportAttempts = new Map<string, number>();
-  /**
-   * Reports whose note is on disk and whose wake is sent, but whose
-   * `reportDelivered` mark could not be written yet (task id → report seq).
-   * A task_finish that lands before the mark is written treats that report as
-   * delivered: kept beside the new one only while its note is unread, never
-   * noted again. Kept past the last retry, for as long as this process runs:
-   * giving up on the mark does not make the note unwritten.
-   */
-  private readonly markOwed = new Map<string, number | undefined>();
-  /** The highest input seq the turn in flight carries, per task (runtime only). */
-  private readonly inflightThrough = new Map<string, number>();
-  /** Which turn is in flight, per task: a serial, so two turns that carry the same seq still differ. */
-  private readonly inflightTurn = new Map<string, number>();
-  /** Tasks whose turn in flight is a retry (PlannedTurn.retry). */
-  private readonly inflightRetry = new Set<string>();
+  /** Handing a finished task's report to its owning session (report-delivery.ts). */
+  private readonly reports = new ReportDelivery({
+    deps: () => this.deps,
+    outward: (effect) => this.outward(effect),
+    safeGet: (id) => this.safeGet(id),
+  });
+  /** Per task, its turn in flight (see TurnInFlight): set when the driver starts the turn, gone when it ends. */
+  private readonly inflight = new Map<string, TurnInFlight>();
   /** Tasks whose last turn did not complete (its start or "continue" runs again, with no input to mark it). */
   private readonly lastTurnFailed = new Set<string>();
-  /** Per task, the message notes the turn in flight already wrote or matched (see handToMain). */
-  private readonly notesUsed = new Map<string, Set<string>>();
-  /** Per task, the panel answers the turn in flight has already matched as repeats (by their time). */
-  private readonly panelRepeatsUsed = new Map<string, Set<number>>();
+  /** Per task, when an unprompted message of it last woke the main session (see NOTIFY_WAKE_WINDOW_MS). */
+  private readonly notifyWokeAt = new Map<string, number>();
+  /** Per task, unprompted messages handed over without a wake, and the timer that wakes for them. */
+  private readonly heldNotify = new Map<string, { parentKey: string; names: Set<string>; timer: NodeJS.Timeout; at: number }>();
   private turnSerial = 0;
   /**
    * task_finish refused for unread input, per task (runtime only): in how
    * many turns in a row, the last refused turn, and how much was unread then.
-   * A turn that ends with no refusal clears it.
+   * A turn of the task's own that ends with no refusal clears it; a compact
+   * turn leaves it as it is (it is not the task choosing not to finish, and
+   * with a compact before every turn the streak would never reach its
+   * limit). Only the driver's turns count: a refusal outside one (a
+   * background turn) neither counts nor clears it.
    */
   private readonly finishRefusals = new Map<string, { turns: number; turn: number; unread: number }>();
-  /** Reports whose note write failed: the note may sit in memory only. */
-  private readonly unpersistedReports = new Set<string>();
   private cronRecheckTimer?: NodeJS.Timeout;
   private externalWaitTimer?: NodeJS.Timeout;
+  /** The reminder that an idle task's prompt cache is about to expire (idle-reminder.ts). */
+  private readonly idleReminder = new IdleReminder({
+    deps: () => this.deps,
+    now: () => this.now(),
+    ready: () => this.open && this.available() && !this.deps.isStopping(),
+    isIdle: (record) => this.isIdle(record),
+    compactRequested: (id) => this.compactRequested.has(id),
+    outward: (effect) => this.outward(effect),
+    safeGet: (id) => this.safeGet(id),
+    safely: (fn, what) => this.safely(fn, what),
+    withdrawMessageNote: (parentKey, match) => this.withdrawMessageNote(parentKey, match),
+    wakeForMessages: (parentKey) => this.wakeForMessages(parentKey),
+  });
+  /**
+   * task_compact asked for a `/compact` of these tasks, with the context
+   * reading before it and the reason given: plan() gives each one a compact
+   * turn even with nothing else owed. In memory: a restart drops it (the
+   * cache it was meant to use is gone by then too).
+   */
+  private readonly compactRequested = new Map<string, { before?: number; reason?: string }>();
   /**
    * Inputs a completed turn carried whose result could not be written: they
    * are still on the record, and the next turn in this process says they may
@@ -480,14 +294,8 @@ export class SubsessionService {
   private readonly unsavedSeen = new Map<string, number>();
   /** Tasks whose last result could not be written: no turn until the retry timer. */
   private readonly settleTimers = new Map<string, NodeJS.Timeout>();
-  /**
-   * Messages the task sent in the turn in flight that could not be delivered,
-   * by their text: the turn's result keeps the inputs it carried (a
-   * completed turn whose answer was lost is not an answered turn). Only a
-   * later send of the SAME text clears one: a send of anything else answers
-   * something else, and leaves the lost one lost.
-   */
-  private readonly undelivered = new Map<string, Set<string>>();
+  /** Per task paused for usage: the timer that lets it go on once that window resets (see armQuotaResume). */
+  private readonly quotaResumeTimers = new Map<string, NodeJS.Timeout>();
   /** The last turn's messages that could not be delivered: the next turn is shown them. */
   private readonly answerLost = new Map<string, string[]>();
   /** Turns held because the session registry could not be read (see mayRun). */
@@ -537,7 +345,18 @@ export class SubsessionService {
   /** The table could not be read at start: the feature stays off until the next start. */
   private broken = false;
 
-  constructor(private readonly deps: SubsessionServiceDeps) {}
+  /** The Claude Agent SDK session in this process: every task's backend today. */
+  private readonly local: TaskBackend;
+
+  constructor(private readonly deps: SubsessionServiceDeps) {
+    this.local = new LocalBackend(deps);
+  }
+
+  /** The backend a task's turns run on: the record says, set at spawn. */
+  private backendFor(record: Pick<SubsessionRecord, "id" | "sessionKey"> & { backend?: SubsessionRecord["backend"] }): TaskBackend {
+    if (record.backend !== "managed") return this.local;
+    return this.deps.managedBackend?.() ?? MANAGED_OFF;
+  }
 
   private now(): number {
     return this.deps.now?.() ?? Date.now();
@@ -545,6 +364,16 @@ export class SubsessionService {
 
   private get store(): SubsessionStore {
     return this.deps.store;
+  }
+
+  /** The task's tally, started if it has none. */
+  private tallyOf(id: string): TurnTally {
+    let tally = this.tally.get(id);
+    if (!tally) {
+      tally = { tools: 0, progressChanged: false, spoke: false, undelivered: new Set() };
+      this.tally.set(id, tally);
+    }
+    return tally;
   }
 
   /**
@@ -560,10 +389,10 @@ export class SubsessionService {
    * Display only: the status stays waiting(external), and slots, quota and
    * the caps read the status as before.
    */
-  backgroundRunning(record: Pick<SubsessionRecord, "status" | "waitingOn" | "sessionKey">): boolean {
+  backgroundRunning(record: Pick<SubsessionRecord, "id" | "status" | "waitingOn" | "sessionKey" | "backend">): boolean {
     if (record.status !== "waiting" || record.waitingOn !== "external") return false;
     try {
-      return this.deps.hasBackgroundWork?.(record.sessionKey) === true;
+      return this.backendFor(record).hasBackgroundWork?.(record) === true;
     } catch {
       return false;
     }
@@ -593,7 +422,15 @@ export class SubsessionService {
 
   /** The model recorded for a task key, if any. */
   modelFor(key: string): string | undefined {
-    const record = this.safeByKey(key);
+    return this.modelOf(this.safeByKey(key));
+  }
+
+  /**
+   * {@link modelFor} for a record already in hand: no table read. A list
+   * that names every task's model must use this, not `modelFor` per task
+   * (each of those reads the whole table again).
+   */
+  modelOf(record: Pick<SubsessionRecord, "model"> | undefined): string | undefined {
     return record?.model ?? this.deps.config().defaultModel ?? undefined;
   }
 
@@ -610,12 +447,35 @@ export class SubsessionService {
   // Owning-session side (task_spawn / task_status / task_cancel / task_message)
   // ---------------------------------------------------------------------
 
-  spawn(parentKey: string, input: { title: string; brief: string; quote?: string[]; model?: string; effort?: string }): SpawnResult {
+  spawn(parentKey: string, input: { title: string; brief: string; quote?: string[]; model?: string; effort?: string; backend?: "local" | "managed"; budgetCents?: number; repo?: RepoSpawn }): SpawnResult {
     if (!this.available()) return { ok: false, error: "Sub-sessions are not available right now." };
     const cfg = this.deps.config();
     if (input.model !== undefined) {
       const problem = validateTaskModel(input.model);
       if (problem) return { ok: false, error: problem };
+    }
+    let managed: CreateTaskInput["managed"];
+    if (input.repo && input.backend !== "managed") return { ok: false, error: "A repository is only for a cloud task (backend \"managed\")." };
+    if (input.backend === "managed") {
+      const limits = this.deps.managedLimits?.();
+      if (!limits || !this.deps.managedBackend?.()) {
+        return { ok: false, error: "Cloud tasks are off: they need managedAgents.enabled in the config and an Anthropic API key in the keychain." };
+      }
+      // The brief leaves this machine and stays on Anthropic's servers until the task ends.
+      const problem = this.cloudTextProblem([input.title, input.brief, ...(input.quote ?? [])]);
+      if (problem?.reason === "unchecked") return { ok: false, error: `${SECRETS_UNKNOWN}. Turn it on, or try again in a minute.` };
+      if (problem) {
+        return { ok: false, error: `The brief holds ${problem.what}. A cloud task's brief leaves this machine and is kept on Anthropic's servers, and the task can't use your credentials anyway: take it out and spawn again.` };
+      }
+      const cap = input.budgetCents ?? limits.budgetCents;
+      if (!Number.isFinite(cap) || cap < 1 || cap > limits.budgetCents) {
+        return { ok: false, error: `A cloud task's budget is more than $0 and at most $${(limits.budgetCents / 100).toFixed(2)} (managedAgents.perTaskBudgetUsd).` };
+      }
+      managed = {
+        budgetCents: Math.floor(cap),
+        // A write task's one branch, named from its id and title.
+        ...(input.repo ? { repo: { ...input.repo, ...(input.repo.access === "write" ? { pushBranch: (id: string) => pushBranchFor(id, input.title) } : {}) } } : {}),
+      };
     }
     const open = this.store.list().filter((t) => OPEN_STATUSES.has(t.status)).length;
     if (open >= cfg.maxOpen) {
@@ -628,8 +488,14 @@ export class SubsessionService {
     if (!this.reserveRegistryIds()) {
       return { ok: false, error: "The session registry can't be read right now, so no new sub-session can be started safely. Try again later." };
     }
-    const record = this.store.create({ parentKey, ...input, ...(input.model ? { model: input.model.trim() } : {}) });
-    this.deps.ensureRegistryEntry(record.sessionKey);
+    const record = this.store.create({
+      parentKey, title: input.title, brief: input.brief,
+      ...(input.quote ? { quote: input.quote } : {}),
+      ...(input.model ? { model: input.model.trim() } : {}),
+      ...(input.effort ? { effort: input.effort } : {}),
+      ...(managed ? { managed } : {}),
+    });
+    this.backendFor(record).ensureSession(record);
     this.schedule();
     return { ok: true, record: this.store.get(record.id) ?? record };
   }
@@ -663,9 +529,11 @@ export class SubsessionService {
     if (!outcome.ok || !outcome.changed) return outcome;
     this.continueOwed.delete(id);
     this.safely(() => this.deps.removeCronJobs(outcome.record.sessionKey), "remove cron jobs");
-    await this.deps.stopSession(outcome.record.sessionKey, STOP_TIMEOUT_MS).catch((err) => {
+    const stopper = outcome.record.backend === "managed" ? this.deps.managedCleanup?.() ?? this.backendFor(outcome.record) : this.backendFor(outcome.record);
+    await stopper.stop(outcome.record, STOP_TIMEOUT_MS).catch((err) => {
       log.warn({ err, id }, "Stopping a cancelled sub-session's live session failed");
     });
+    this.releaseRemote(outcome.record);
     this.schedule();
     return outcome;
   }
@@ -757,9 +625,29 @@ export class SubsessionService {
     try { return !!this.store.read().untrusted || this.store.list().some((t) => t.restored); } catch { return false; }
   }
 
+  /** Why these words may not go to a cloud task: they hold a secret (`what`), or the stored credentials to check them for are not known. */
+  private cloudTextProblem(texts: readonly string[]): { reason: "secret"; what: string } | { reason: "unchecked" } | undefined {
+    if (this.deps.managedSecretsKnown?.() === false) return { reason: "unchecked" };
+    const what = findSecret(texts);
+    return what ? { reason: "secret", what } : undefined;
+  }
+
   /** The owning session passes something on. */
-  relay(id: string, text: string, ownerMessages: readonly OwnerTurnMessage[] = []): TransitionOutcome & { held?: "answer" | "paused"; released?: MainRelease } {
+  relay(id: string, text: string, ownerMessages: readonly OwnerTurnMessage[] = [], opts: { interrupt?: boolean } = {}): TransitionOutcome & { held?: "answer" | "paused"; released?: MainRelease; interrupted?: boolean; kept?: "secret" | "unchecked" } {
     if (!this.available()) return { ok: false, from: null };
+    const target = this.store.get(id);
+    if (target?.backend === "managed") {
+      const problem = this.cloudTextProblem([text, ...ownerMessages.map((m) => m.text)]);
+      if (problem) {
+        return { ok: false, from: target.status, record: target, kept: problem.reason, refused: problem.reason === "secret"
+          ? `it holds ${problem.what}, and what a cloud task is told leaves this machine. Take it out and send it again`
+          : `${SECRETS_UNKNOWN}. Turn it on, or try again in a minute` };
+      }
+    }
+    // The turn to interrupt is the one running before this input lands: the
+    // delivery can start a new turn (carrying it), which must not be stopped.
+    const running = opts.interrupt ? this.inflight.get(id) : undefined;
+    const inFlight = running?.interruptible ? running : undefined;
     if (ownerMessages.length === 0) {
       // A pause the harness made at one of its limits (usage, time on its
       // own, no progress, failing turns) is there so the owner knows, not to
@@ -783,13 +671,39 @@ export class SubsessionService {
     // waiting on a question it handed to the main session is woken either
     // way, and told whether the owner's answer came with it.
     const origin: InputOrigin = ownerMessages.length > 0
-      ? { from: "owner", words: ownerMessages.map((m) => m.text).join("\n\n") }
+      ? { from: "owner", words: ownerMessages.map((m) => m.text).join("\n\n"), saidAt: Math.max(...ownerMessages.map((m) => m.at)) }
       : { from: "main", words: text };
     // Framed as the answer to the question the main session put to the owner;
     // a question the task sent the owner directly was not put by it. A note
     // with none of the owner's words is the session's own (autonomous) work:
     // it queues a task waiting on something external, never past the cap.
-    return this.deliverInput(id, ownerMessages.length > 0 ? "relay" : "note", (r) => formatRelayEvent(text, r.askViaMain && !r.askViaMain.direct ? r.askViaMain.text : undefined, ownerMessages), origin);
+    const outcome = this.deliverInput(id, ownerMessages.length > 0 ? "relay" : "note", (r) => formatRelayEvent(text, r.askViaMain && !r.askViaMain.direct ? r.askViaMain.text : undefined, ownerMessages), origin);
+    if (!outcome.ok || !opts.interrupt) return outcome;
+    return { ...outcome, interrupted: inFlight !== undefined && this.interruptTurn(id, inFlight) };
+  }
+
+  /**
+   * Stop the task's turn in flight so the input just delivered goes in the
+   * next one (task_message's interrupt). The session and what the turn did
+   * stay; drive() reads the stopped turn as interrupted (no failure, no
+   * pause) and runs the next turn with its inputs and the new one. False
+   * when no turn of it runs (the input waits for its turn as usual).
+   */
+  private interruptTurn(id: string, turn: TurnInFlight): boolean {
+    // That turn ended while the input was delivered: nothing to stop.
+    if (this.inflight.get(id) !== turn) return false;
+    const record = this.safeGet(id);
+    const backend = record ? this.backendFor(record) : undefined;
+    if (!record || !backend?.interruptTurn) return false;
+    turn.interrupted = true;
+    backend.interruptTurn(record).then((stopped) => {
+      if (!stopped) turn.interrupted = false;
+    }, (err) => {
+      turn.interrupted = false;
+      log.warn({ err, id }, "Could not interrupt a sub-session's turn; the message waits for the next one");
+    });
+    log.info({ id }, "Interrupting a sub-session's turn for a message from the main session");
+    return true;
   }
 
   /**
@@ -850,8 +764,10 @@ export class SubsessionService {
    * messages). `scope` is the session the owner wrote from: a task owned by
    * another scope is unknown here. `messageId` dedups a replayed delivery.
    * The message is on disk (the task's pendingInput) when this returns ok.
+   * `also` runs inside that same write (a throw from it fails the delivery:
+   * nothing is written).
    */
-  ownerMessage(scope: string, id: string, text: string, opts: { messageId?: string; files?: string[]; source?: "panel" } = {}): OwnerMessageResult {
+  ownerMessage(scope: string, id: string, text: string, opts: { messageId?: string; files?: string[]; source?: "panel"; saidAt?: number; also?: () => void } = {}): OwnerMessageResult {
     // Not before restart recovery is done (the caller checks available() too).
     if (!this.available()) return { ok: false, reason: "unreadable" };
     let record: SubsessionRecord | undefined;
@@ -863,13 +779,20 @@ export class SubsessionService {
     if (!record || record.parentKey !== scope) return { ok: false, reason: "unknown" };
     if (TERMINAL_STATUSES.has(record.status)) return { ok: false, reason: "ended" };
     if (opts.messageId && record.ownerMessageIds.includes(opts.messageId)) return { ok: true, record, duplicate: true };
+    // What a cloud task is told leaves this machine, as its brief did.
+    const problem = record.backend === "managed" ? this.cloudTextProblem([text]) : undefined;
+    if (problem) return { ok: false, reason: problem.reason };
     let outcome: TransitionOutcome;
     try {
       outcome = this.deliverInput(id, "owner_message", formatOwnerMessageEvent(text, opts.files),
-        { from: "owner", words: ownerWords(text, opts.files), ...(opts.source ? { source: opts.source } : {}) }, (r) => {
+        { from: "owner", words: ownerWords(text, opts.files), ...(opts.source ? { source: opts.source } : {}), saidAt: opts.saidAt ?? this.now() }, (r) => {
         if (opts.messageId) r.ownerMessageIds.push(opts.messageId);
         pushConversation(r, { at: this.now(), from: "owner", kind: "message", text: truncate(text.trim(), CONVERSATION_TEXT_MAX),
           ...(opts.files && opts.files.length > 0 ? { files: opts.files.length } : {}) });
+        // In the task's own write (one database transaction): the caller's
+        // companion write (the inbox closing the message's record) commits
+        // with the message, or neither does.
+        opts.also?.();
       });
     } catch {
       return { ok: false, reason: "unreadable" };
@@ -928,10 +851,10 @@ export class SubsessionService {
     if (TERMINAL_STATUSES.has(record.status)) return { ok: false, error: "ended" };
     const problem = validateTaskModel(model);
     if (problem) return { ok: false, error: "invalid", detail: problem };
-    if (this.deps.hasTurnInFlight?.(record.sessionKey) || this.driving.has(id)) return { ok: false, error: "busy" };
+    if (this.backendFor(record).hasTurnInFlight?.(record) === true || this.driving.has(id)) return { ok: false, error: "busy" };
     const updated = this.store.update(id, (r) => { r.model = model.trim(); });
     if (!updated) return { ok: false, error: "unknown" };
-    this.deps.closeSession?.(record.sessionKey);
+    this.backendFor(updated).close?.(updated);
     return { ok: true, record: updated };
   }
 
@@ -972,8 +895,9 @@ export class SubsessionService {
     // Waiting now would strand it (nothing autonomous wakes waiting(owner)),
     // so the guard, judged under the lock, keeps the task as it is and that
     // input is its next turn.
-    const guard = (r: SubsessionRecord) => (r.pendingInput.some((i) => i.seq > (this.inflightThrough.get(r.id) ?? 0))
+    const guard = (r: SubsessionRecord) => (r.pendingInput.some((i) => i.seq > (this.inflight.get(r.id)?.through ?? 0))
       ? "input is pending that this turn does not carry" : undefined);
+    if (record.backend === "managed" && hasAttachmentTag(question)) return { ok: false, error: NO_CLOUD_FILES };
     if (this.deps.config().ownerMessages !== "direct") return this.askViaMain(record, question.trim(), guard);
     const sent = await this.speak(key, "ask", question);
     if (!sent.ok) return sent;
@@ -993,26 +917,32 @@ export class SubsessionService {
 
   /**
    * ownerMessages "via-main": the question's note and the wait on it go
-   * together, with no await between them. The note is written first (a task
-   * never waits on a question nobody holds); the wait then stores it
-   * (`askViaMain`, with the note's name). When the guard refuses the wait
-   * (input is pending), the note is taken back before anything reads it: the
-   * task reads that input first and asks again if it still needs to.
+   * together, in ONE database transaction (the pending notes and the task
+   * table share tomo.db): a task never waits on a question nobody holds, and
+   * no question stands for a task that does not wait on it, whatever crashes
+   * when. The wait stores the note's name (`askViaMain`). When the guard
+   * refuses the wait (input is pending), the note is rolled back with it:
+   * the task reads that input first and asks again if it still needs to.
    */
   private askViaMain(record: SubsessionRecord, question: string, guard: (r: SubsessionRecord) => string | undefined): SpeakResult {
     if (TERMINAL_STATUSES.has(record.status)) return { ok: false, error: `This task is ${record.status}; nothing more is sent.` };
     if (!question) return { ok: false, error: "text is empty" };
     let waiting = false;
+    // Runs inside the note's transaction (see handToMain): what the wait
+    // ends (an earlier question) is taken back only once both committed.
+    let after: (() => void) | undefined;
     const result = this.handToMain(record, "ask", question, (name, at) => {
-      const outcome = this.transition(record.id, "ask", {
+      const t = this.transitionThen(record.id, "ask", {
         reason: `asked the owner (through the main session): ${truncate(question, 200)}`,
         guard,
         // The main session's task_message with the answer is marked as that answer.
         patch: (r) => { r.askViaMain = { at, text: question, note: name }; },
       });
-      waiting = outcome.ok;
-      return outcome.ok;
+      waiting = t.outcome.ok;
+      after = t.after;
+      return t.outcome.ok;
     });
+    if (result.ok && waiting) this.safely(() => after?.(), "take back the question an ask replaced");
     if (!result.ok) return result;
     if (!waiting) {
       return { ok: true, via: "main", waiting: false, withdrawn: true };
@@ -1026,8 +956,14 @@ export class SubsessionService {
     const record = this.store.byKey(key);
     if (!record) return { ok: false, error: "No task record for this session." };
     if (TERMINAL_STATUSES.has(record.status)) return { ok: false, error: `This task is ${record.status}; nothing more is sent.` };
-    const body = text.trim();
+    let body = text.trim();
     if (!body) return { ok: false, error: "text is empty" };
+    // A cloud task's files are in its sandbox: a tag would name a file on this
+    // machine. Its tools say so; a turn's plain text has nobody to tell.
+    if (record.backend === "managed" && hasAttachmentTag(body)) {
+      if (kind !== "fallback") return { ok: false, error: NO_CLOUD_FILES };
+      body = defuseAttachmentTags(body);
+    }
     if (this.deps.config().ownerMessages !== "direct") {
       // An answer to the owner's message from the web task panel stays there.
       // Not one with a file: the panel shows text only, so the main session sends it.
@@ -1038,7 +974,7 @@ export class SubsessionService {
     const work = (async () => {
       const result = await this.sendOut(record, `${prefix} ${body}`, prefix);
       if (result.ok) {
-        if (kind !== "fallback") this.spoke.add(record.id);
+        if (kind !== "fallback") this.tallyOf(record.id).spoke = true;
         const at = this.now();
         try {
           this.store.update(record.id, (r) => {
@@ -1097,7 +1033,7 @@ export class SubsessionService {
 
   /** The owner's inputs the turn in flight carries. */
   private ownerInputsInFlight(record: SubsessionRecord): SubsessionInput[] {
-    const through = this.inflightThrough.get(record.id);
+    const through = this.inflight.get(record.id)?.through;
     if (through === undefined) return [];
     let current: SubsessionRecord | undefined;
     try { current = this.store.get(record.id); } catch { current = record; }
@@ -1116,7 +1052,7 @@ export class SubsessionService {
    */
   private keepInPanel(record: SubsessionRecord, kind: SpeakKind, body: string): SpeakResult {
     const at = this.now();
-    const through = this.inflightThrough.get(record.id) ?? 0;
+    const through = this.inflight.get(record.id)?.through ?? 0;
     let written = false;
     try {
       written = !!this.store.update(record.id, (r) => {
@@ -1127,12 +1063,11 @@ export class SubsessionService {
         const text = truncate(body, CONVERSATION_TEXT_MAX);
         const first = r.pendingInput.at(0)?.seq ?? Infinity;
         const seenThrough = Math.max(r.seenThrough, this.unsavedSeen.get(r.id) ?? 0);
-        const used = this.panelRepeatsUsed.get(r.id) ?? new Set<number>();
+        const used = this.inflight.get(r.id)?.panelRepeatsUsed ?? new Set<number>();
         const repeat = r.sent.find((m) => m.via === "panel" && m.kind === kind && m.text === body && m.answers !== undefined
           && m.answers >= first && m.answers <= seenThrough && !used.has(m.at));
         if (repeat) {
           used.add(repeat.at);
-          this.panelRepeatsUsed.set(r.id, used);
           return;
         }
         r.sent.push({ at, kind, text: body, via: "panel", answers: through });
@@ -1143,7 +1078,7 @@ export class SubsessionService {
     }
     this.markDelivery(record.id, body, written);
     if (!written) return { ok: false, error: "the answer could not be saved for the web panel; try again." };
-    if (kind !== "fallback") this.spoke.add(record.id);
+    if (kind !== "fallback") this.tallyOf(record.id).spoke = true;
     // The round's end wakes the owning session to see it (mirrorAfterRound), as for any panel message.
     return { ok: true, via: "panel" };
   }
@@ -1170,7 +1105,7 @@ export class SubsessionService {
     const at = this.now();
     // The inputs the turn answers name it too: the same words answering
     // another message are another message.
-    const through = this.inflightThrough.get(record.id) ?? 0;
+    const through = this.inflight.get(record.id)?.through ?? 0;
     const name = messageNoteName(record.id, kind, body, through);
     // An unread note of the same words from an earlier attempt of this turn
     // (named by inputs this turn carries again, the ones that may have been
@@ -1180,8 +1115,7 @@ export class SubsessionService {
     const seenThrough = Math.max(current.seenThrough, this.unsavedSeen.get(record.id) ?? 0);
     // Each unread note stands for one message per turn: the same words said
     // twice in a turn (two messages answered alike) are two.
-    const used = this.notesUsed.get(record.id) ?? new Set<string>();
-    if (this.inflightTurn.has(record.id)) this.notesUsed.set(record.id, used);
+    const used = this.inflight.get(record.id)?.notesUsed ?? new Set<string>();
     const exact = (n: string) => messageNoteNameOf(n) === name;
     let matched: string | undefined;
     const own = (n: string) => {
@@ -1195,34 +1129,54 @@ export class SubsessionService {
     };
     const already = this.deps.hasPendingNote(record.parentKey, own);
     used.add(matched ?? name);
+    // The note and `commit` (task_ask's wait) in ONE transaction when the
+    // notes and the task table can share one: the question is on the main
+    // session's queue exactly when the task waits on it. A refused wait
+    // rolls the note back with it.
+    const together = !already && !!commit && !!this.deps.queuePendingNoteWith;
+    let refused = false;
     if (!already) {
-      const note = formatMessageNote(record, kind, body, name, this.inflightRetry.has(record.id));
+      const note = formatMessageNote(record, kind, body, name, this.inflight.get(record.id)?.retry === true);
       let saved = false;
       try {
-        saved = this.deps.queuePendingNote(record.parentKey, note);
+        saved = together
+          ? this.deps.queuePendingNoteWith!(record.parentKey, note, () => {
+            if (!commit!(name, at)) {
+              refused = true;
+              throw new Error("the wait was refused");
+            }
+          })
+          : this.deps.queuePendingNote(record.parentKey, note);
       } catch (err) {
         log.error({ err, id: record.id }, "Could not queue a sub-session's message note");
       }
+      if (together && refused) {
+        used.delete(name);
+        return { ok: true, via: "main", withdrawn: true };
+      }
       if (!saved) {
         used.delete(name);
-        this.withdrawMessageNote(record.parentKey, exact);
+        if (!together) this.withdrawMessageNote(record.parentKey, exact);
         this.markDelivery(record.id, body, false);
         return { ok: false, error: "it could not be handed to the main session (saving it failed); try again." };
       }
     }
-    if (commit) {
+    if (commit && !together) {
       let committed = false;
       try {
-        committed = commit(name, at);
+        // The wait names the note that holds the question: the earlier
+        // attempt's when that one is still unread.
+        committed = commit(matched ?? name, at);
       } finally {
         // A wait that was refused or threw: the question does not stand
-        // (a note an earlier, identical ask still holds is left alone).
-        if (!committed && !already) this.withdrawMessageNote(record.parentKey, exact);
+        // (a note an earlier, identical ask still waits on is left alone).
+        const held = matched ?? name;
+        if (!committed && (!already || current.askViaMain?.note !== held)) this.withdrawMessageNote(record.parentKey, (n) => messageNoteNameOf(n) === held);
       }
       if (!committed) return { ok: true, via: "main", withdrawn: true };
     }
     this.markDelivery(record.id, body, true);
-    if (kind !== "fallback") this.spoke.add(record.id);
+    if (kind !== "fallback") this.tallyOf(record.id).spoke = true;
     if (!already) {
       // The note is the durable copy; the record's log is for task_status and
       // the panel (marked so the mirror does not show it twice).
@@ -1231,8 +1185,76 @@ export class SubsessionService {
         pushConversation(r, { at, from: "task", kind, text: truncate(body, CONVERSATION_TEXT_MAX), noted: true });
       }), "record a message handed to the main session");
     }
+    if (kind === "notify") {
+      // The same message again (a retried turn): no new note, and it keeps the
+      // wake it had (held, or the one already sent and its retries).
+      const heldUntil = already ? this.heldAt(record.id, matched ?? name) : this.wakeForNews(record, name);
+      return heldUntil === undefined ? { ok: true, via: "main" } : { ok: true, via: "main", heldUntil };
+    }
     this.wakeForMessages(record.parentKey);
     return { ok: true, via: "main" };
+  }
+
+  /**
+   * An unprompted message of the task is on the main session's queue: wake it
+   * now if no unprompted message of this task woke it in the last
+   * NOTIFY_WAKE_WINDOW_MS, otherwise hold the wake to the end of that window
+   * (one wake for everything held). Returns when the held wake comes.
+   */
+  private wakeForNews(record: SubsessionRecord, name: string): number | undefined {
+    // The same words said twice in one turn are two notes of one name: the
+    // second goes with the first, whose wake (or hold) covers both.
+    let named = 0;
+    this.deps.hasPendingNote(record.parentKey, (n) => { if (messageNoteNameOf(n) === name) named += 1; return false; });
+    if (named > 1) return this.heldAt(record.id, name);
+    const now = this.now();
+    const last = this.notifyWokeAt.get(record.id);
+    const held = this.heldNotify.get(record.id);
+    if (!held && (last === undefined || now - last >= NOTIFY_WAKE_WINDOW_MS)) {
+      this.notifyWokeAt.set(record.id, now);
+      this.wakeForMessages(record.parentKey);
+      return undefined;
+    }
+    if (held) {
+      held.names.add(name);
+      return held.at;
+    }
+    const at = (last ?? now) + NOTIFY_WAKE_WINDOW_MS;
+    const timer = setTimeout(() => this.releaseHeldNews(record.id), Math.max(0, at - now));
+    timer.unref?.();
+    this.heldNotify.set(record.id, { parentKey: record.parentKey, names: new Set([name]), timer, at });
+    return at;
+  }
+
+  /** The end of a task's window: its held messages count as unread again, and wake the main session if no turn read them. */
+  private releaseHeldNews(id: string): void {
+    const held = this.heldNotify.get(id);
+    if (!held) return;
+    clearTimeout(held.timer);
+    this.heldNotify.delete(id);
+    if (!this.open) return;
+    const unread = this.deps.hasPendingNote(held.parentKey, (n) => {
+      const other = messageNoteNameOf(n);
+      return other !== undefined && held.names.has(other);
+    });
+    if (!unread) return;
+    this.notifyWokeAt.set(id, this.now());
+    this.wakeForMessages(held.parentKey);
+  }
+
+  /** When the held wake for this task's note comes, if it is held. */
+  private heldAt(id: string, name: string): number | undefined {
+    const held = this.heldNotify.get(id);
+    return held?.names.has(name) ? held.at : undefined;
+  }
+
+  /** Is this note an unprompted message whose wake is held (see wakeForNews)? */
+  private isHeldNote(note: string): boolean {
+    if (this.heldNotify.size === 0) return false;
+    const name = messageNoteNameOf(note);
+    if (name === undefined) return false;
+    for (const held of this.heldNotify.values()) if (held.names.has(name)) return true;
+    return false;
   }
 
   private withdrawMessageNote(parentKey: string, match: (note: string) => boolean): boolean {
@@ -1269,22 +1291,20 @@ export class SubsessionService {
     this.outward(() => this.deps.messageWake!(parentKey));
   }
 
-  /** Is a `subsession-message` note still unread (queued or in flight) on the session? */
+  /**
+   * Is a `subsession-message` note still unread (queued or in flight) on the
+   * session? One whose wake is held does not count: it waits for the next
+   * turn, or its own wake at the end of the window, and does not bring a
+   * message wake (or its retry) forward.
+   */
   hasMessageNote(parentKey: string): boolean {
-    return this.deps.hasPendingNote(parentKey, (n) => messageNoteNameOf(n) !== undefined);
+    return this.deps.hasPendingNote(parentKey, (n) => messageNoteNameOf(n) !== undefined && !this.isHeldNote(n));
   }
 
   /** Track a message that did or did not reach its destination (see sendOut). */
   private markDelivery(id: string, words: string, delivered: boolean): void {
-    const failed = this.undelivered.get(id);
-    if (delivered) {
-      failed?.delete(words);
-      if (failed?.size === 0) this.undelivered.delete(id);
-    } else if (failed) {
-      failed.add(words);
-    } else {
-      this.undelivered.set(id, new Set([words]));
-    }
+    if (delivered) this.tally.get(id)?.undelivered.delete(words);
+    else this.tallyOf(id).undelivered.add(words);
   }
 
   /**
@@ -1331,7 +1351,7 @@ export class SubsessionService {
       (r.updates ??= []).push({ at, text: value });
       changed = true;
     });
-    if (updated && changed) this.progressChanged.add(record.id);
+    if (updated && changed) this.tallyOf(record.id).progressChanged = true;
     return updated;
   }
 
@@ -1396,6 +1416,7 @@ export class SubsessionService {
           if (step.result !== undefined && filed.result !== step.result) { filed.result = step.result; changed = true; }
           continue;
         }
+        r.stepsDone = (r.stepsDone ?? r.doneSteps?.length ?? 0) + 1;
         (r.doneSteps ??= []).push({ at, ...step });
         ahead.delete(step.text);
         changed = true;
@@ -1404,14 +1425,14 @@ export class SubsessionService {
     });
     if (!updated) return { ok: false, error: "no_record" };
     if (refused) return { ok: false, error: "reason_required", missing };
-    if (changed) this.progressChanged.add(record.id);
+    if (changed) this.tallyOf(record.id).progressChanged = true;
     return { ok: true, record: updated };
   }
 
   checkpoint(key: string, summary: string): SubsessionRecord | undefined {
     const record = this.store.byKey(key);
     if (!record) return undefined;
-    this.progressChanged.add(record.id);
+    this.tallyOf(record.id).progressChanged = true;
     return this.store.update(record.id, (r) => { r.checkpoint = Array.from(summary.trim()).slice(0, CHECKPOINT_MAX).join(""); });
   }
 
@@ -1423,24 +1444,37 @@ export class SubsessionService {
    * MAX_FINISH_REFUSALS refused turns in a row whose unread count did not
    * go down (a turn with less unread does not count), the next turn finishes anyway: the unread input is quoted in the report
    * and stays pending, answered like any input to a finished task.
-   * Outside a turn of its own (no task calls a tool there) nothing is refused.
+   * With no driver turn in flight, the call comes from a turn the SDK
+   * started on its own on the task's key (a background report: only the
+   * task's own turns have this tool), whose prompt carried none of the
+   * pending input: all of it is unread, except input held for the owner's
+   * wake (no turn comes for that before they write). Such a refusal does not count toward
+   * the streak (and so never forces a finish): background turns come only
+   * with background reports, so they cannot refuse forever, and the input
+   * gets a driver turn next.
    */
   finish(key: string, report: string, ownerAction?: string): FinishOutcome {
-    const action = ownerAction === undefined ? "" : oneLine(ownerAction, OWNER_ACTION_MAX);
     const record = this.store.byKey(key);
     if (!record) return { ok: false, from: null };
+    // No attachment tags from a cloud task (see speak()).
+    const plain = (text: string) => (record.backend === "managed" ? defuseAttachmentTags(text) : text);
+    report = plain(report);
+    const action = ownerAction === undefined ? "" : oneLine(plain(ownerAction), OWNER_ACTION_MAX);
     const id = record.id;
-    const turn = this.inflightTurn.get(id);
-    const through = this.inflightThrough.get(id) ?? 0;
+    const turn = this.inflight.get(id)?.serial;
+    const through = this.inflight.get(id)?.through ?? 0;
     let unread: SubsessionInput[] = [];
     let forced = false;
     const outcome = this.transition(id, "finish", {
       guard: (r) => {
-        if (turn === undefined) return undefined;
-        unread = r.pendingInput.filter((i) => i.seq > through);
+        // In a background turn, input held for the owner's wake is not
+        // waited for: no turn comes for it until the owner writes, and it
+        // stays pending (held) once the task is finished too.
+        const read = turn === undefined ? r.heldThrough ?? 0 : through;
+        unread = r.pendingInput.filter((i) => i.seq > read);
         if (unread.length === 0) return undefined;
         const prev = this.finishRefusals.get(id);
-        forced = prev !== undefined && prev.turn !== turn && prev.turns >= MAX_FINISH_REFUSALS;
+        forced = turn !== undefined && prev !== undefined && prev.turn !== turn && prev.turns >= MAX_FINISH_REFUSALS;
         return forced ? undefined : `${unread.length} unread input${unread.length === 1 ? "" : "s"} this turn does not carry`;
       },
       // A live ending: the status no longer comes from a backup.
@@ -1451,15 +1485,15 @@ export class SubsessionService {
         // the start and points to task_status for the rest.
         // Every one still unread is kept (no cap: each is bounded by an
         // unread note, or by a report that never got one); a read one goes.
-        const kept = (r.earlierReports ?? []).filter((e) => e.seq !== previous && (!e.noted || this.notePending(r.parentKey, `${r.id}#${e.seq}`)));
+        const kept = (r.earlierReports ?? []).filter((e) => e.seq !== previous && (!e.noted || this.reports.notePending(r.parentKey, `${r.id}#${e.seq}`)));
         // Delivered, by the record or by a mark still owed (its note was written; only the mark's write failed).
-        const delivered = r.reportDelivered || (this.markOwed.has(r.id) && this.markOwed.get(r.id) === r.reportSeq);
-        if (r.report !== undefined && previous > 0 && (!delivered || this.reportNotePending({ ...r, reportSeq: previous }))) {
+        const delivered = r.reportDelivered || (this.reports.markOwed.has(r.id) && this.reports.markOwed.get(r.id) === r.reportSeq);
+        if (r.report !== undefined && previous > 0 && (!delivered || this.reports.reportNotePending({ ...r, reportSeq: previous }))) {
           kept.push({ seq: previous, text: r.report, ...(delivered ? { noted: true } : {}) });
         }
         r.earlierReports = kept.length > 0 ? kept : undefined;
         r.reportSeq = previous + 1;
-        r.report = forced ? `${report.trim()}\n\n${formatUnreadAtFinish(unread)}` : report.trim();
+        r.report = forced ? withUnreadAtFinish(report.trim(), unread) : report.trim();
         r.reportDelivered = false;
         // Each report says afresh what it asks of the owner: none, and the last one's ask is gone too.
         if (action) r.ownerAction = action;
@@ -1468,7 +1502,12 @@ export class SubsessionService {
       },
     });
     if (!outcome.ok) {
-      if (!outcome.refused || turn === undefined || unread.length === 0) return outcome;
+      if (!outcome.refused || unread.length === 0) return outcome;
+      if (turn === undefined) {
+        // A background turn: refused, never counted (see above).
+        log.info({ id, unread: unread.length }, "Sub-session task_finish refused in a background turn: input it has not read is pending");
+        return { ...outcome, unread: unread.length };
+      }
       const prev = this.finishRefusals.get(id);
       // A retry in the same turn changes nothing: the turn counts once, with what its first refusal saw.
       // A turn with less unread than the last refused one does not count
@@ -1481,12 +1520,12 @@ export class SubsessionService {
     }
     this.finishRefusals.delete(id);
     // A new report: what was owed for the one before it went into this write.
-    this.markOwed.delete(id);
+    this.reports.markOwed.delete(id);
     if (forced) log.warn({ id, unread: unread.length }, "Sub-session finished with input it has not read, after refusals in a row; the input stays pending");
     this.continueOwed.delete(record.id);
-    this.spoke.add(record.id);
+    this.tallyOf(record.id).spoke = true;
     this.safely(() => this.deps.removeCronJobs(key), "remove cron jobs");
-    this.deliverReport(outcome.record);
+    this.reports.deliverReport(outcome.record);
     this.schedule();
     return outcome;
   }
@@ -1494,7 +1533,7 @@ export class SubsessionService {
   reopen(key: string): TransitionOutcome {
     const record = this.store.byKey(key);
     if (!record) return { ok: false, from: null };
-    const outcome = this.transition(record.id, "reopen", { patch: (r) => { r.turnsWithoutProgress = 0; } });
+    const outcome = this.transition(record.id, "reopen", { patch: (r) => { r.turnsWithoutProgress = 0; r.stepsDone = 0; } });
     // The turn that reopened it is running now; its end decides what follows.
     return outcome;
   }
@@ -1509,9 +1548,11 @@ export class SubsessionService {
    * changed nothing): the no-progress pause is for turns that call no tool.
    */
   noteToolUse(key: string): void {
-    const record = this.safeByKey(key);
-    if (!record) return;
-    this.toolCalls.set(record.id, (this.toolCalls.get(record.id) ?? 0) + 1);
+    // The turn's tally stands for a known task: the table, read whole, is
+    // asked once per turn and not on every call.
+    const id = taskIdFromSessionKey(key);
+    if (!id || (!this.tally.has(id) && !this.safeByKey(key))) return;
+    this.tallyOf(id).tools += 1;
   }
 
   /** A cron job fired on a task key. Returns true when the task took it. */
@@ -1752,14 +1793,21 @@ export class SubsessionService {
         if (task.status !== "queued" && !TERMINAL_STATUSES.has(task.status) && this.plan(task)) this.kick(task.id);
       }
     }, "resume owed turns");
+    // Usage pauses made before the restart still go on at their window's reset.
+    this.safely(() => { for (const task of this.store.list()) this.armQuotaResume(task); }, "arm usage-reset resumes");
     this.sweepTimer = setInterval(() => this.safely(() => this.sweep(), "sweep"), SWEEP_INTERVAL_MS);
     this.sweepTimer.unref?.();
     this.externalWaitTimer = setInterval(() => {
       if (!this.open || this.deps.isStopping()) return;
       this.safely(() => this.checkExternalWaits("while Tomo was running"), "check-back recheck");
       this.safely(() => this.schedule(), "schedule after the check-back recheck");
+      // A usage pause whose timer was never set (the table could not be read at start) gets it here.
+      this.safely(() => { for (const task of this.store.list()) if (!this.quotaResumeTimers.has(task.id)) this.armQuotaResume(task); }, "arm usage-reset resumes");
+      // A task the idle timer found busy, and still idle since, is looked at here too.
+      this.safely(() => this.checkIdleTasks(), "idle reminder check");
     }, EXTERNAL_WAIT_CHECK_MS);
     this.externalWaitTimer.unref?.();
+    this.safely(() => this.checkIdleTasks(), "idle reminder check");
   }
 
   /** Run an outward effect now, or once start() has the channels up. */
@@ -1795,18 +1843,22 @@ export class SubsessionService {
     this.sweepTimer = undefined;
     if (this.externalWaitTimer) clearInterval(this.externalWaitTimer);
     this.externalWaitTimer = undefined;
-    for (const timer of this.reportTimers.values()) clearTimeout(timer);
-    this.reportTimers.clear();
-    this.reportAttempts.clear();
-    this.markOwed.clear();
-    this.unpersistedReports.clear();
+    this.idleReminder.stop();
+    this.compactRequested.clear();
+    this.reports.stop();
     for (const timer of this.settleTimers.values()) clearTimeout(timer);
     this.settleTimers.clear();
+    for (const timer of this.quotaResumeTimers.values()) clearTimeout(timer);
+    this.quotaResumeTimers.clear();
     if (this.cronRecheckTimer) clearTimeout(this.cronRecheckTimer);
     this.cronRecheckTimer = undefined;
     if (this.registryRecheckTimer) clearTimeout(this.registryRecheckTimer);
     this.registryRecheckTimer = undefined;
     this.registryHeld.clear();
+    // Held news stays on the queue: the next start's unread-note wake reads it.
+    for (const held of this.heldNotify.values()) clearTimeout(held.timer);
+    this.heldNotify.clear();
+    this.notifyWokeAt.clear();
   }
 
   /**
@@ -1968,6 +2020,8 @@ export class SubsessionService {
       this.safely(() => {
         while (this.withdrawMessageNote(parentKey, (n) => { const ask = askNoteName(n); return ask !== undefined && !standing.has(ask); })) { /* next */ }
       }, "take back stale question notes");
+      // An idle reminder whose cache has expired since (or whose task ran) is not woken for again.
+      this.safely(() => this.idleReminder.withdrawStale(parentKey), "take back stale idle reminders");
       this.safely(() => { if (this.hasMessageNote(parentKey)) this.wakeForMessages(parentKey); }, "wake for unread task messages");
     }
     for (const task of this.store.list()) {
@@ -1975,14 +2029,14 @@ export class SubsessionService {
         // Unknown (cron unreadable) is tried too; removing throws then, and is logged.
         if (this.deps.cronJobCount(task.sessionKey) !== 0) this.safely(() => this.deps.removeCronJobs(task.sessionKey), "remove cron jobs");
       }
-      if (task.status === "finished" && !task.reportDelivered) this.deliverReport(task);
-      else if (task.status === "finished" && this.reportNotePending(task)) {
+      if (task.status === "finished" && !task.reportDelivered) this.reports.deliverReport(task);
+      else if (task.status === "finished" && this.reports.reportNotePending(task)) {
         // Delivered, and its note still unread: the wake that was queued for
         // it lived in memory and may have died with the process. The note is
         // on disk, so the wake is owed again.
-        this.wakeForReport(task);
+        this.reports.wakeForReport(task);
       }
-      if (registryReadable && OPEN_STATUSES.has(task.status) && !this.deps.hasSdkSession(task.sessionKey)) {
+      if (registryReadable && OPEN_STATUSES.has(task.status) && !this.backendFor(task).hasSession(task)) {
         if (task.startDelivered) {
           // A turn completed, so it did things, and the registry came back
           // without its conversation: it cannot resume, and starting it over
@@ -1996,7 +2050,7 @@ export class SubsessionService {
         // tool call), so without one that turn almost surely did nothing; it
         // starts over, and recovery has set resumeNeeded, so the new first
         // turn also tells it to check for side effects first.
-        this.safely(() => this.deps.ensureRegistryEntry(task.sessionKey), "registry entry");
+        this.safely(() => this.backendFor(task).ensureSession(task), "registry entry");
       }
     }
     // Queues what it wakes; start() schedules once everything here is done.
@@ -2021,7 +2075,7 @@ export class SubsessionService {
         // that is gone with no report reaching it (a restart ends it; a
         // report that landed while its turn was still ending) would leave it
         // waiting forever.
-        if (this.deps.hasBackgroundWork?.(task.sessionKey) === true) {
+        if (this.backendFor(task).hasBackgroundWork?.(task) === true) {
           // Background work that never ends (a dev server, a watcher left
           // running) would keep it waiting for good, uncounted by
           // maxActiveHours: once an hour it gets a turn to look.
@@ -2085,6 +2139,11 @@ export class SubsessionService {
   private sweep(): void {
     const now = this.now();
     const forget: string[] = [];
+    this.deps.managedCleanup?.()?.settleSpend?.(this.store.list());
+    // A cloud task that ended (cancelled, failed, archived) has its remote
+    // session deleted: its record keeps the id, and a deletion that failed
+    // is tried again here.
+    for (const task of this.store.list()) if (TERMINAL_STATUSES.has(task.status)) this.releaseRemote(task);
     for (const task of this.store.list()) {
       if (!this.mayCleanUp(task)) continue;
       // While the startup hook's work is incomplete, nothing is archived or
@@ -2097,7 +2156,7 @@ export class SubsessionService {
       // Nor is a task archived or forgotten while its report note is still
       // unread: the note holds only the start of the report, and points to
       // task_status for the rest.
-      if (this.reportNotePending(task) || this.earlierReportPending(task)) continue;
+      if (this.reports.reportNotePending(task) || this.reports.earlierReportPending(task)) continue;
       // Nor while a message it handed over is unread: restart recovery finds
       // the session to wake through its tasks' records.
       if (this.deps.hasPendingNote(task.parentKey, (n) => messageNoteNameOf(n)?.startsWith(`${task.id}:`) === true)) continue;
@@ -2107,8 +2166,15 @@ export class SubsessionService {
       if (task.status === "finished" && task.reportDelivered && task.pendingInput.length === 0
         && now - (task.endedAt ?? task.lastActivityAt) > FINISHED_KEEP_MS) {
         const outcome = this.transition(task.id, "archive", { reason: "finished more than 7 days ago" });
-        if (outcome.ok) this.safely(() => this.deps.unlinkRegistryEntry(task.sessionKey), "unlink archived");
+        if (outcome.ok) {
+          this.safely(() => this.backendFor(task).unlinkSession(task), "unlink archived");
+          this.releaseRemote(outcome.record);
+        }
       } else if (TERMINAL_STATUSES.has(task.status) && now - (task.endedAt ?? task.lastActivityAt) > ENDED_KEEP_MS) {
+        // A cloud task whose remote session is not deleted yet keeps its record (the id the deletion needs).
+        if (task.backend === "managed" && task.remote?.sessionId && !task.remote.deleted) continue;
+        // Nor one whose spend is not all in the usage ledger yet (settleSpend, above, reads the record).
+        if ((task.remote?.spentCents ?? 0) > (task.remote?.ledgerCents ?? 0)) continue;
         // A failed task's unanswered owner input goes only once it is handed
         // back in full; a handback that could not be written is tried again here.
         if (task.status === "failed" && !task.handedBack && task.pendingInput.some(isOwnerInput) && !this.handBack(task)) continue;
@@ -2119,7 +2185,7 @@ export class SubsessionService {
     // can still show them; dropped together with the record.
     for (const id of forget) {
       const task = this.store.get(id);
-      if (task && task.status !== "archived") this.safely(() => this.deps.unlinkRegistryEntry(task.sessionKey), "unlink ended");
+      if (task && task.status !== "archived") this.safely(() => this.backendFor(task).unlinkSession(task), "unlink ended");
     }
     this.store.remove(forget);
   }
@@ -2245,7 +2311,8 @@ export class SubsessionService {
    * every driver turn) asks here first.
    */
   private mayRun(record: SubsessionRecord): "run" | "held" | "failed" {
-    if (this.deps.hasLiveSession?.(record.sessionKey)) return "run";
+    const backend = this.backendFor(record);
+    if (backend.hasLiveSession?.(record) === true) return "run";
     if (!this.deps.registryReadable()) {
       log.error({ id: record.id }, "Session registry unreadable; holding a sub-session turn rather than start it without its history");
       if (!this.registryHoldTold) {
@@ -2256,7 +2323,7 @@ export class SubsessionService {
       this.armRegistryRecheck();
       return "held";
     }
-    if (record.startDelivered && !this.deps.hasSdkSession(record.sessionKey)) {
+    if (record.startDelivered && !backend.hasSession(record)) {
       const failed = this.transition(record.id, "fail", { reason: "its conversation could not be found" });
       if (failed.ok) this.reportFailure(failed.record, ownerT("subsessions")("failedNoSession", { id: record.id, title: record.title }), NO_SESSION_CAUSE);
       return "failed";
@@ -2357,6 +2424,10 @@ export class SubsessionService {
       })
       .finally(() => {
         this.driving.delete(id);
+        // A compact asked for that this driver never ran (the task moved on
+        // first) is not owed any more: the next idle stretch asks again. Not
+        // when a retry is owed (its result could not be written): that runs it.
+        if (!threw && !this.settleTimers.has(id)) this.dropCompactRequest(id);
         // A driver that threw leaves its turn owed. Asked again by the retry
         // timer, never at once: a failure that persists (a table that reads
         // but will not write) would otherwise re-run it in a loop, before
@@ -2368,6 +2439,8 @@ export class SubsessionService {
           if (record && record.status !== "queued" && !TERMINAL_STATUSES.has(record.status) && this.plan(record)) this.kick(id);
         }
         this.schedule();
+        // A turn ended: its idle stretch starts now.
+        this.safely(() => this.idleReminder.arm(), "arm the idle reminder");
       });
   }
 
@@ -2397,6 +2470,9 @@ export class SubsessionService {
     try {
       const record = this.store.get(id);
       if (record?.status !== "finished" || !this.plan(record)) return false;
+      // A compact the owning session asked for (task_compact) is short, and
+      // only worth it while the cache is warm: it does not wait for a slot.
+      if (this.compactRequested.has(id) && record.pendingInput.every((i) => i.seq <= (record.heldThrough ?? 0))) return false;
       const held = record.heldThrough ?? 0;
       if (record.pendingInput.some((i) => i.seq > held && isOwnerInput(i))) return false;
       return this.busyCount(this.store.list()) - (self && this.driving.has(id) ? 1 : 0) >= this.deps.config().maxRunning;
@@ -2414,7 +2490,19 @@ export class SubsessionService {
         try { await this.deps.freshenQuota(); } catch (err) { log.warn({ err }, "Quota reading refresh failed; the gate decides on what it has"); }
         if (this.deps.isStopping()) return;
       }
-      const record = this.safeGet(id);
+      let record = this.safeGet(id);
+      // A cloud task whose last send was never confirmed: its session's
+      // history says whether it landed, before the turn is planned on it.
+      if (record?.remote?.pendingSend && record.backend === "managed") {
+        try {
+          await this.backendFor(record).prepare?.(record);
+        } catch (err) {
+          log.warn({ err, id }, "Could not settle a cloud task's unconfirmed send; trying again later");
+          this.retryAfterSettleFailure(id);
+          return;
+        }
+        record = this.safeGet(id);
+      }
       if (!record || record.status === "queued" || TERMINAL_STATUSES.has(record.status)) return;
       const turn = this.plan(record);
       if (!turn) return;
@@ -2438,23 +2526,51 @@ export class SubsessionService {
       // Nothing is written before the turn, and nothing it owes is forgotten
       // before it: its inputs, and a "continue" owed, leave with the write
       // that records its result (a retry after a failed write finds them).
-      this.toolCalls.delete(id);
-      this.undelivered.delete(id);
-      this.progressChanged.delete(id);
-      this.spoke.delete(id);
+      this.tally.delete(id);
+      // A compact asked for while it was idle: not if it got busy since (its
+      // own background work, a turn from elsewhere) while this driver waited.
+      // A compactPending of its own then waits for a turn the task has anyway.
+      if (turn.kind === "compact" && this.compactRequested.has(id)) {
+        const backend = this.backendFor(record);
+        if (backend.hasTurnInFlight?.(record) === true || backend.hasBackgroundWork?.(record) === true) {
+          log.info({ id }, "Sub-session got busy before its requested compact ran; not compacting it");
+          this.dropCompactRequest(id);
+          continue;
+        }
+      }
+      // The task runs again: an unread idle reminder about it no longer holds.
+      if (turn.kind !== "compact") this.withdrawMessageNote(record.parentKey, (n) => parseIdleNoteName(messageNoteNameOf(n))?.id === id);
       // While the turn runs, a heartbeat: a crash banks active time up to
       // here. (Not a dispatch marker: restart recovery reads only the time.)
       const heartbeat = setInterval(() => this.safely(() => this.store.update(id, (r) => {
         if (r.status === "active") r.activeSeenAt = this.now();
       }), "active heartbeat"), ACTIVE_HEARTBEAT_MS);
       heartbeat.unref?.();
-      this.inflightThrough.set(id, turn.throughSeq);
-      if (turn.retry) this.inflightRetry.add(id);
       const serial = ++this.turnSerial;
-      this.inflightTurn.set(id, serial);
+      const inFlight: TurnInFlight = {
+        serial,
+        through: turn.throughSeq,
+        retry: turn.retry === true,
+        interruptible: turn.kind !== "compact",
+        interrupted: false,
+        notesUsed: new Set(),
+        panelRepeatsUsed: new Set(),
+      };
+      this.inflight.set(id, inFlight);
       let outcome: TaskTurnOutcome;
       try {
-        outcome = await this.deps.runTaskTurn(record.sessionKey, turn.prompt, { bare: turn.kind === "compact" });
+        outcome = await this.backendFor(record).runTurn(record, {
+          prompt: turn.prompt,
+          bare: turn.kind === "compact",
+          start: turn.start,
+          throughSeq: turn.throughSeq,
+          ...(turn.resumeOnly ? { resumeOnly: true } : {}),
+          // Only what the owner said since the task stopped at its spend cap may raise it, once each.
+          ownerApproved: turn.approvalSeq !== undefined,
+          ...(turn.approvalSeq !== undefined ? { approvalSeq: turn.approvalSeq } : {}),
+        });
+        // Stopped by an interrupt, not by the owner: it ends for the input that interrupted it.
+        if (outcome.stopped && inFlight.interrupted) outcome = { ...outcome, stopped: false, interrupted: true };
         if (turn.kind !== "compact") {
           if (outcome.ok) this.lastTurnFailed.delete(id);
           else this.lastTurnFailed.add(id);
@@ -2462,16 +2578,73 @@ export class SubsessionService {
         if (!outcome.shutdown) outcome = await this.answerUnanswered(id, turn, outcome);
       } finally {
         clearInterval(heartbeat);
-        this.inflightThrough.delete(id);
-        this.inflightRetry.delete(id);
-        this.panelRepeatsUsed.delete(id);
-        this.notesUsed.delete(id);
-        this.inflightTurn.delete(id);
-        // Refused turns count only in a row: a turn with no refusal ends the streak.
-        if (this.finishRefusals.get(id)?.turn !== serial) this.finishRefusals.delete(id);
+        this.inflight.delete(id);
+        // Refused turns count only in a row: a turn with no refusal ends the
+        // streak. Not a compact turn: it is not the task choosing to go on,
+        // and with the context over its limit one runs before every turn.
+        if (turn.kind !== "compact" && this.finishRefusals.get(id)?.turn !== serial) this.finishRefusals.delete(id);
       }
-      if (!this.afterTurn(id, turn, outcome)) return;
+      if (outcome.budget?.unsent) {
+        // Nothing this turn carried reached the session: its inputs stay on
+        // the record (no result is written), held for the owner's next word.
+        this.pauseAtBudget(id, outcome.budget);
+        return;
+      }
+      const goOn = this.afterTurn(id, turn, outcome);
+      if (outcome.budget) {
+        this.pauseAtBudget(id, outcome.budget);
+        return;
+      }
+      if (!goOn) return;
     }
+  }
+
+  /**
+   * A cloud task stopped at its spend cap: it always stops and tells the
+   * owner, and only what they say after that raises the cap. What it holds by
+   * then, the owner's own messages included, is kept and goes out with that
+   * word. `budgetToldAt` is written once the notice went out: without it
+   * nothing raises the cap (see planRemote), so after a crash or a failed
+   * notice their next word stops it and tells them again, and a task that is queued or waits on something
+   * external here needs nothing: its next turn finds the cap and stops.
+   */
+  private pauseAtBudget(id: string, budget: { spentCents: number; capCents: number }): void {
+    const record = this.safeGet(id);
+    if (!record) return;
+    const usd = (cents: number) => (cents / 100).toFixed(2);
+    const step = this.deps.managedLimits?.()?.budgetCents ?? budget.capCents;
+    const reason = `its cloud spend reached its cap ($${usd(budget.spentCents)} of $${usd(budget.capCents)})`;
+    const notice = ownerT("subsessions")("budgetCap", { id, title: record.title, spent: usd(budget.spentCents), cap: usd(budget.capCents), step: usd(step) });
+    const told = () => this.safely(() => this.store.update(id, (r) => {
+      // Only for this stop: no raise was made, or tried, since (a notice that took long to send).
+      if (r.remote && r.remote.raisedFor === record.remote?.raisedFor) r.remote.budgetToldAt = this.now();
+    }), "record a spend cap notice");
+    if (record.status === "finished" || (record.status === "waiting" && record.waitingOn === "owner")) {
+      // Finished (it was answering a message): it stays finished. Waiting for
+      // the owner already: on a question, which stays; or at another limit
+      // the owning session could lift, where the cap is now what holds it.
+      const updated = this.store.update(id, (r) => {
+        r.heldThrough = Math.max(r.heldThrough ?? 0, lastInputSeq(r));
+        if (r.status === "waiting" && r.pausedBy && MAIN_RELEASABLE_PAUSES.has(r.pausedBy.kind)) r.pausedBy = { kind: "budget" };
+      });
+      if (updated) this.tellScope(updated, notice, { kind: "budget", reason, ...(updated.status === "finished" ? { finished: true } : {}) }, told);
+      return;
+    }
+    if (record.status !== "active") return;
+    log.info({ id, ...budget }, "Cloud task at its spend cap; pausing for the owner");
+    this.pause(record, { kind: "budget", reason }, notice, undefined, told);
+  }
+
+  /** Delete an ended cloud task's remote session (in the background; tried again by the sweep). */
+  private releaseRemote(record: SubsessionRecord): void {
+    if (record.backend !== "managed" || !record.remote?.sessionId || record.remote.deleted) return;
+    // Even with the switch off: an ended task's remote history is still deleted.
+    const backend = this.deps.managedCleanup?.() ?? this.backendFor(record);
+    if (!backend.release || this.releasing.has(record.id)) return;
+    this.releasing.add(record.id);
+    void backend.release(record)
+      .catch((err) => log.warn({ err, id: record.id }, "Could not delete an ended cloud task's remote session; trying again later"))
+      .finally(() => this.releasing.delete(record.id));
   }
 
   /**
@@ -2484,7 +2657,7 @@ export class SubsessionService {
    */
   private async answerUnanswered(id: string, turn: PlannedTurn, outcome: TaskTurnOutcome): Promise<TaskTurnOutcome> {
     const text = outcome.response?.trim();
-    if (!outcome.ok || !turn.fromOwner || this.spoke.has(id)) return outcome;
+    if (!outcome.ok || !turn.fromOwner || this.tally.get(id)?.spoke === true) return outcome;
     if (!text) {
       if (!turn.ownerMessage) return outcome;
       // It said nothing at all: the owner's message is unanswered, and stays
@@ -2507,8 +2680,11 @@ export class SubsessionService {
 
   /** What the task's next turn is, if it has one. */
   private plan(record: SubsessionRecord): PlannedTurn | undefined {
-    // Waiting: only the events that wake it (and move it out of waiting) give it a turn.
-    if (record.status === "queued" || record.status === "waiting" || TERMINAL_STATUSES.has(record.status)) return undefined;
+    if (record.status === "queued" || TERMINAL_STATUSES.has(record.status)) return undefined;
+    // Waiting: only the events that wake it (and move it out of waiting) give
+    // it a turn, and a compact the owning session asked for (task_compact),
+    // which wakes nothing and leaves it waiting.
+    if (record.status === "waiting") return this.compactRequested.has(record.id) && record.backend !== "managed" ? compactTurn(record) : undefined;
     // Finished: it answers what it is sent (a message, a relay), nothing more.
     const active = record.status === "active";
     const start = active && !record.startDelivered;
@@ -2516,18 +2692,24 @@ export class SubsessionService {
     // and the resume warning (it may have done things before it was cut).
     const resume = active && record.resumeNeeded;
     const inputs = record.pendingInput;
+    // A cloud task: what already reached its remote session is never sent
+    // again (a restart did not cut the remote turn short; it is picked up).
+    const remote = record.backend === "managed" ? record.remote ?? { budgetCents: 0 } : undefined;
     const throughSeq = inputs.at(-1)?.seq ?? 0;
+    const compact = compactTurn(record);
+    // The owning session asked for a compact (task_compact): that turn alone,
+    // with nothing else owed. It wakes nothing: the task gets no prompt.
+    const requested = this.compactRequested.has(record.id) && !remote;
     // A finished task's inputs it gave up answering are kept, held for the
     // owner's next message, which brings them all back.
-    if (!active && throughSeq <= (record.heldThrough ?? 0)) return undefined;
+    if (!active && throughSeq <= (record.heldThrough ?? 0)) return requested ? compact : undefined;
     const owed = record.status === "active" && this.continueOwed.has(record.id);
-    if (!start && !resume && inputs.length === 0 && !owed) return undefined;
+    if (!start && !resume && inputs.length === 0 && !owed) return requested ? compact : undefined;
     // Compact first, but only ahead of a turn the task has anyway: an idle or
-    // finished task is not woken just to be compacted.
-    if (record.compactPending) {
-      return { kind: "compact", prompt: `/compact ${compactInstructions(record)}`, throughSeq: 0, afterCompact: false, fromOwner: false, ownerMessage: false, resume: false, start: false };
-    }
+    // finished task is not woken just to be compacted (task_compact aside).
+    if (record.compactPending || requested) return compact;
     const afterCompact = record.postCompactReminder;
+    if (remote) return this.planRemote(record, remote, { start, resume, inputs, throughSeq, afterCompact });
     const parts: string[] = [];
     if (afterCompact) parts.push(formatPostCompactReminder(record));
     if (start) parts.push(formatStartEvent(record));
@@ -2554,6 +2736,48 @@ export class SubsessionService {
   }
 
   /**
+   * plan() for a cloud task: only what has not reached its remote session
+   * goes into the prompt (the start event, inputs past `deliveredThrough`).
+   * With nothing new, the turn is resumeOnly: it picks up the remote work.
+   */
+  private planRemote(
+    record: SubsessionRecord,
+    remote: NonNullable<SubsessionRecord["remote"]>,
+    t: { start: boolean; resume: boolean; inputs: SubsessionInput[]; throughSeq: number; afterCompact: boolean },
+  ): PlannedTurn {
+    const fresh = t.inputs.filter((i) => i.seq > (remote.deliveredThrough ?? 0));
+    const sendStart = t.start && !remote.startSent;
+    const parts: string[] = [];
+    if (t.afterCompact) parts.push(formatPostCompactReminder(record));
+    if (sendStart) parts.push(formatStartEvent(record));
+    parts.push(...fresh.map((i) => i.text));
+    const lostAnswer = this.answerLost.get(record.id);
+    if (lostAnswer && fresh.length < t.inputs.length) parts.push(formatLostAnswerNote(lostAnswer, LOST_ANSWER_EXCERPT));
+    const kind = t.start || t.resume || t.inputs.length > 0 ? "wake" : "continue";
+    if (kind === "continue") parts.push(formatContinueEvent());
+    // The owner's words count for this turn only when they go out in it,
+    // and not when a pause already held them (a go-ahead spent on a raise
+    // that was used up): only their next word approves again.
+    const held = record.heldThrough ?? 0;
+    const ownerMessage = fresh.some((i) => i.seq > held && isOwnerMessageInput(i));
+    const said = fresh.filter((i) => i.seq > held && isOwnerInput(i));
+    const fromOwner = said.length > 0;
+    // They raise the spend cap only if said after the task stopped there and
+    // told the owner (a relay, or a message replayed after a restart, can carry words written before that).
+    // Telegram's times are whole seconds: a reply in the notice's own second
+    // counts as before it, which costs one more notice, never money.
+    const toldAt = remote.budgetToldAt;
+    const approving = toldAt === undefined ? [] : said.filter((i) => (i.saidAt ?? toldAt) >= toldAt);
+    return {
+      kind, prompt: parts.join("\n\n"), throughSeq: t.throughSeq, afterCompact: t.afterCompact,
+      fromOwner, ownerMessage, resume: t.resume, start: t.start,
+      ...(approving.length > 0 ? { approvalSeq: approving.at(-1)!.seq } : {}),
+      resumeOnly: kind === "wake" && parts.length === 0,
+      retry: t.resume || this.lastTurnFailed.has(record.id),
+    };
+  }
+
+  /**
    * Record a turn's result. The inputs it carried leave the record in this
    * one write, with everything else the result changes; until it succeeds,
    * none of them is consumed. Returns false when the driver must stop.
@@ -2564,20 +2788,40 @@ export class SubsessionService {
       // start's recovery marks them as possibly seen.
       return false;
     }
-    const tools = this.toolCalls.get(id) ?? 0;
-    const progressed = tools > 0 || this.progressChanged.has(id);
-    this.toolCalls.delete(id);
-    this.progressChanged.delete(id);
-    this.spoke.delete(id);
+    const tally = this.tally.get(id);
+    const tools = tally?.tools ?? 0;
+    const progressed = tools > 0 || tally?.progressChanged === true;
+    if (tally) {
+      tally.tools = 0;
+      tally.progressChanged = false;
+      tally.spoke = false;
+    }
 
     this.mirrorAfterRound(id);
 
     if (turn.kind === "compact") {
+      // Left until its result is written: a write that fails runs it again, like compactPending.
+      const asked = this.compactRequested.get(id);
       try {
         this.store.update(id, (r) => {
           r.compactPending = false;
           if (outcome.ok) r.postCompactReminder = true;
+          // Kept on the record (task_status): when, who asked, and the
+          // context before and after. `after` only from a fresh reading the
+          // compact itself gave (smaller than before); an unchanged one is
+          // the turn before it.
+          const before = asked ? asked.before : r.lastContextTokens;
+          const usage = this.backendFor(r).contextUsage(r);
+          const after = outcome.ok && usage && !usage.estimated && (before === undefined || usage.used < before) ? usage.used : undefined;
+          const entry: SubsessionCompaction = { at: this.now(), by: asked ? "main" : "limit", ok: outcome.ok,
+            ...(before !== undefined ? { before } : {}), ...(after !== undefined ? { after } : {}), ...(asked?.reason ? { reason: asked.reason } : {}) };
+          r.compactions = [...(r.compactions ?? []), entry].slice(-COMPACTIONS_KEEP);
+          if (outcome.ok) {
+            if (after !== undefined) r.lastContextTokens = after;
+            else delete r.lastContextTokens;
+          }
         });
+        this.compactRequested.delete(id);
       } catch (err) {
         log.error({ err, id }, "Could not record a sub-session compact; trying again later");
         this.retryAfterSettleFailure(id);
@@ -2591,9 +2835,9 @@ export class SubsessionService {
     // delivered, or that gave the owner no answer at all, did not answer
     // what it carried: like a failed turn, it keeps its inputs. A turn that
     // carried none has nothing to keep.
-    const failedTexts = [...(this.undelivered.get(id) ?? [])];
+    const failedTexts = [...(this.tally.get(id)?.undelivered ?? [])];
     const lost = (failedTexts.length > 0 && turn.throughSeq > 0) || outcome.answerUndelivered === true;
-    this.undelivered.delete(id);
+    this.tally.delete(id);
     const keep = !outcome.ok || lost;
     // A finished task's answer that keeps failing (or that the owner
     // stopped) is held, never deleted: plan() would run a finished task
@@ -2603,6 +2847,14 @@ export class SubsessionService {
     try {
       record = this.store.update(id, (r) => {
         if (r.status === "active") r.activeSeenAt = this.now();
+        // Its idle stretch (subsessions.idleCompact) starts again from here,
+        // on the context this turn read (an estimate is not known).
+        r.lastTurnAt = this.now();
+        const reading = this.backendFor(r).contextUsage(r);
+        if (reading && !reading.estimated) r.lastContextTokens = reading.used;
+        else delete r.lastContextTokens;
+        // The window outlives a turn whose reading failed: the model did not change.
+        if (reading?.max !== undefined && reading.max > 0) r.lastContextMax = reading.max;
         if (outcome.ok) {
           r.interruptStreak = 0;
           if (turn.start) r.startDelivered = true;
@@ -2613,6 +2865,10 @@ export class SubsessionService {
           r.failStreak = 0;
           r.lastFailure = undefined;
           r.pendingInput = r.pendingInput.filter((i) => i.seq > turn.throughSeq);
+        } else if (outcome.interrupted) {
+          // Stopped for newer input: no failure. What it carried goes out
+          // again with that input, marked as possibly seen.
+          r.seenThrough = Math.max(r.seenThrough, turn.throughSeq);
         } else {
           r.failStreak += 1;
           if (!outcome.ok && !outcome.stopped) {
@@ -2643,7 +2899,7 @@ export class SubsessionService {
         // a wait whose turn ended for a turn cut short, and requeue the task
         // without their answer (a restart is not the owner).
         if (r.status === "waiting" && r.waitingOn === "owner" && (keep || r.pendingInput.length > 0)) r.heldThrough = Math.max(r.heldThrough ?? 0, lastInputSeq(r));
-        const usage = this.deps.contextUsage(r.sessionKey);
+        const usage = this.backendFor(r).contextUsage(r);
         if (outcome.ok && usage && !usage.estimated && usage.used > this.deps.config().maxContextTokens && !r.compactPending) {
           log.info({ id, used: usage.used, limit: this.deps.config().maxContextTokens }, "Sub-session context over its limit; compacting before the next turn");
           r.compactPending = true;
@@ -2726,7 +2982,7 @@ export class SubsessionService {
       this.schedule();
       return;
     }
-    if (this.deps.hasBackgroundWork?.(record.sessionKey) === true) {
+    if (this.backendFor(record).hasBackgroundWork?.(record) === true) {
       // No check-back, and its own background work (a subagent, a background
       // command) is still running: the task waits for it, and its report wakes it
       // (onBackgroundReport). Neither a "continue" that could only poll, nor
@@ -2796,6 +3052,7 @@ export class SubsessionService {
     why: { kind: PauseKind; reason: string; failure?: boolean; resetsAt?: number },
     notice: OwnerText,
     guard?: (r: SubsessionRecord) => string | undefined,
+    told?: () => void,
   ): boolean {
     const reason = why.reason;
     const outcome = this.transition(record.id, "stuck", {
@@ -2808,13 +3065,82 @@ export class SubsessionService {
     });
     if (outcome.ok) {
       this.continueOwed.delete(record.id);
+      this.armQuotaResume(outcome.record);
       this.tellScope(outcome.record, notice, {
         kind: why.kind, reason,
         ...(why.failure ? { failure: outcome.record.lastFailure ?? {} } : {}),
-      });
+      }, told);
     }
     this.schedule();
     return outcome.ok;
+  }
+
+  /**
+   * A task paused for usage (`pausedBy.kind` "quota") with its window's reset
+   * time known goes on by itself once that window resets: a timer releases
+   * the pause (→ queued, through the scheduler like any release), and the
+   * gate looks at the usage again before its turn. Armed at the pause and,
+   * for pauses made before a restart, at start(). A task no longer in that
+   * same pause when the timer fires (lifted, cancelled, paused anew) is left
+   * alone. Without a reset time it waits for a word, as before.
+   */
+  private armQuotaResume(record: SubsessionRecord): void {
+    const resetsAt = record.pausedBy?.kind === "quota" ? record.pausedBy.resetsAt : undefined;
+    if (!this.open || resetsAt === undefined || record.status !== "waiting" || record.waitingOn !== "owner") return;
+    const id = record.id;
+    this.clearQuotaResume(id);
+    // A little past the reset, so the provider's window has rolled over; capped at what setTimeout takes (re-armed then).
+    this.setQuotaResumeTimer(id, resetsAt, Math.min(Math.max(0, resetsAt - this.now()) + QUOTA_RESUME_SLACK_MS, MAX_TIMER_MS));
+  }
+
+  private setQuotaResumeTimer(id: string, resetsAt: number, delay: number): void {
+    const timer = setTimeout(() => {
+      this.quotaResumeTimers.delete(id);
+      try {
+        this.resumeAfterQuotaReset(id, resetsAt);
+      } catch (err) {
+        // The table could not be read or written just now: asked again by a
+        // timer (never at once), or the task would wait for a word after all.
+        log.error({ err, id }, "Sub-session resume after a usage reset failed; trying again");
+        if (this.open && !this.deps.isStopping()) this.setQuotaResumeTimer(id, resetsAt, SETTLE_RETRY_MS);
+      }
+    }, delay);
+    timer.unref?.();
+    this.quotaResumeTimers.set(id, timer);
+  }
+
+  private clearQuotaResume(id: string): void {
+    const timer = this.quotaResumeTimers.get(id);
+    if (!timer) return;
+    clearTimeout(timer);
+    this.quotaResumeTimers.delete(id);
+  }
+
+  private resumeAfterQuotaReset(id: string, resetsAt: number): void {
+    if (!this.open || this.deps.isStopping()) return;
+    const record = this.store.get(id);
+    const samePause = (r: SubsessionRecord) => r.status === "waiting" && r.waitingOn === "owner" && r.pausedBy?.kind === "quota" && r.pausedBy.resetsAt === resetsAt;
+    if (!record || !samePause(record)) return;
+    if (this.now() < resetsAt) {
+      this.armQuotaResume(record);
+      return;
+    }
+    const outcome = this.transition(id, "release", {
+      reason: "its usage window reset",
+      expectFrom: ["waiting"],
+      guard: (r) => (samePause(r) ? undefined : NOT_RELEASABLE),
+      patch: (r) => {
+        // A full queue goes on with what it holds: the line is left out, never the release.
+        if (!inputQueueFull(r)) appendInput(r, formatTomoEvent("subsession-continue", "The usage window that paused you has reset. Continue with the task."), HARNESS);
+        (r.updates ??= []).push({ at: this.now(), text: ownerT("subsessions")("resumedAfterQuotaReset"), kind: "release" });
+      },
+    });
+    if (!outcome.ok) {
+      if (outcome.refused !== NOT_RELEASABLE) log.warn({ id, refused: outcome.refused }, "Could not resume a sub-session after its usage window reset; it waits for a word");
+      return;
+    }
+    log.info({ id }, "A sub-session's usage window reset; it goes on");
+    this.schedule();
   }
 
   // ---------------------------------------------------------------------
@@ -2910,6 +3236,18 @@ export class SubsessionService {
 
   /** Every status change: the store's compare-and-set, then a question handed to the main session that it ended is withdrawn. */
   private transition(id: string, event: SubsessionEvent, opts: TransitionOptions = {}): TransitionOutcome {
+    const { outcome, after } = this.transitionThen(id, event, opts);
+    after();
+    return outcome;
+  }
+
+  /**
+   * transition(), with what follows the write (taking back a question it
+   * ended, which writes the pending notes) handed back as `after` instead of
+   * run: a caller writing inside another transaction runs it once that has
+   * committed (and not at all if it rolled back).
+   */
+  private transitionThen(id: string, event: SubsessionEvent, opts: TransitionOptions = {}): { outcome: TransitionOutcome; after: () => void } {
     // A question handed to the main session, which this transition may end.
     let ask: SubsessionRecord["askViaMain"];
     const userPatch = opts.patch;
@@ -2917,216 +3255,24 @@ export class SubsessionService {
       ...opts,
       patch: (r) => { ask = r.askViaMain; userPatch?.(r); },
     });
-    // Ended by anything but the relay that answers it, or replaced by a new
-    // question: it no longer stands. A question sent to the owner directly
-    // has nothing at the main session to take back.
-    if (ask?.direct) return outcome;
-    if (outcome.ok && ask && event === "relay" && !outcome.record.askViaMain) {
-      // Answered by the main session: an unread copy of the question must not
-      // be put to the owner later.
-      const answered = ask;
-      if (answered.note) this.withdrawMessageNote(outcome.record.parentKey, (n) => messageNoteNameOf(n) === answered.note);
-    } else if (outcome.ok && ask && !sameQuestion(ask, outcome.record.askViaMain)) {
-      this.retractQuestion(outcome.record, ask, event === "owner_message" ? "the owner wrote to it directly"
-        : outcome.record.askViaMain ? "it asked a new question" : `it is ${outcome.record.status} now`);
-    }
-    return outcome;
-  }
-
-  // ---------------------------------------------------------------------
-  // Reporting back
-  // ---------------------------------------------------------------------
-
-  /**
-   * The report goes to the owning session as a PINNED pending note (never
-   * dropped by the note cap), then a silent turn there to tell the owner.
-   * `reportDelivered` is set only once the note is on disk; a note already
-   * queued or in flight for the same task is not added twice (a restart
-   * redelivery can meet the normal one).
-   */
-  private deliverReport(record: SubsessionRecord): void {
-    // An earlier report kept unread whose own note was never written (it
-    // failed, and died with the process) gets that note first: until it is
-    // on disk, nothing else holds its text once the record goes.
-    if (!this.deliverEarlierReports(record)) {
-      this.retryReport(record.id);
-      return;
-    }
-    let present = this.reportNotePending(record);
-    if (present && this.unpersistedReports.has(record.id)) {
-      // The note found is our own, held in memory after its write failed: it
-      // is not durable until a write succeeds.
-      if (!this.deps.persistPendingNotes?.(record.parentKey)) {
-        if (!this.deps.persistPendingNotes) present = false;
-        else {
-          this.retryReport(record.id);
-          return;
-        }
+    const after = (): void => {
+      // Out of its usage pause: the timer that would have let it go on goes too.
+      if (outcome.ok && outcome.record.pausedBy?.kind !== "quota") this.clearQuotaResume(id);
+      // Ended by anything but the relay that answers it, or replaced by a new
+      // question: it no longer stands. A question sent to the owner directly
+      // has nothing at the main session to take back.
+      if (ask?.direct) return;
+      if (outcome.ok && ask && event === "relay" && !outcome.record.askViaMain) {
+        // Answered by the main session: an unread copy of the question must not
+        // be put to the owner later.
+        const answered = ask;
+        if (answered.note) this.withdrawMessageNote(outcome.record.parentKey, (n) => messageNoteNameOf(n) === answered.note);
+      } else if (outcome.ok && ask && !sameQuestion(ask, outcome.record.askViaMain)) {
+        this.retractQuestion(outcome.record, ask, event === "owner_message" ? "the owner wrote to it directly"
+          : outcome.record.askViaMain ? "it asked a new question" : `it is ${outcome.record.status} now`);
       }
-    }
-    if (!present) {
-      const report = record.report ?? "";
-      const excerpt = report.length > REPORT_NOTE_EXCERPT ? `${report.slice(0, REPORT_NOTE_EXCERPT - 1)}…` : report;
-      const earlier = (record.earlierReports ?? []).map((e) => `#${e.seq}`);
-      const note = formatTomoEvent("subsession-report", [
-        `Sub-session ${record.id} ("${record.title}") finished. Its report #${record.reportSeq ?? 1}${report.length > REPORT_NOTE_EXCERPT ? " (start; read the whole report with task_status)" : ""}:`,
-        excerpt,
-        ...decisionLines(record),
-        ...(earlier.length > 0 ? [`Its earlier report${earlier.length === 1 ? "" : "s"} ${earlier.join(", ")} ${earlier.length === 1 ? "is" : "are"} kept too: task_status shows ${earlier.length === 1 ? "it" : "them"}.`] : []),
-        needsOwner(record)
-          ? `It needs the owner to: ${needsOwner(record)!.replace(/[.。]+$/, "")}. Tell them. The task shows as "Needs you" until they do it: once they say it is done (or no longer needed), call task_done("${record.id}", ${reportNumber(record)}).`
-          : "It needs nothing from the owner.",
-      ].join("\n"), { name: reportNoteName(record) });
-      if (this.deps.queuePendingNoteWith) {
-        // ONE TRANSACTION: the note and the delivered mark commit together,
-        // or neither does (then nothing is held in memory, and the whole
-        // delivery is tried again). No window with the note on disk and the
-        // record still saying undelivered, so no second note. The wake goes
-        // after the commit; a start that finds a delivered report's note
-        // unread wakes the owning session again (see reconcile).
-        const seq = record.reportSeq;
-        const committed = this.deps.queuePendingNoteWith(record.parentKey, note, () => {
-          this.store.update(record.id, (r) => { if (r.reportSeq === seq) r.reportDelivered = true; });
-        });
-        if (!committed) {
-          this.retryReport(record.id);
-          return;
-        }
-        this.unpersistedReports.delete(record.id);
-        this.clearReportRetry(record.id);
-        this.markOwed.delete(record.id);
-        this.wakeForReport(record);
-        return;
-      }
-      if (!this.deps.queuePendingNote(record.parentKey, note)) {
-        this.unpersistedReports.add(record.id);
-        this.retryReport(record.id);
-        return;
-      }
-    }
-    this.unpersistedReports.delete(record.id);
-    this.clearReportRetry(record.id);
-    // Wake first, then mark. The wake itself is in memory; what makes it
-    // durable is the note: every start wakes the owning session again for a
-    // delivered report whose note is still unread (see reconcile).
-    this.wakeForReport(record);
-    this.markReportDelivered(record.id, record.reportSeq);
-  }
-
-  /**
-   * The report's note is on disk and its wake is sent: record that. A write
-   * that fails is tried again on its own (never the whole delivery: the note
-   * may be read by then, and a second one would tell the owner twice), up to
-   * REPORT_RETRY_MAX times; past that, the next start delivers it again.
-   * Only the report that was delivered is marked (`seq`): a task_finish that
-   * landed meanwhile is a new report, not delivered yet.
-   */
-  private markReportDelivered(id: string, seq: number | undefined): void {
-    try {
-      this.store.update(id, (r) => { if (r.reportSeq === seq) r.reportDelivered = true; });
-      this.clearReportRetry(id);
-      this.markOwed.delete(id);
-      return;
-    } catch (err) {
-      log.error({ err, id }, "Could not mark a sub-session report delivered; trying again");
-    }
-    this.markOwed.set(id, seq);
-    const attempts = (this.reportAttempts.get(id) ?? 0) + 1;
-    if (attempts > REPORT_RETRY_MAX) {
-      this.clearReportRetry(id);
-      log.error({ id, attempts }, "Could not mark a sub-session report delivered; delivered again on the next start");
-      return;
-    }
-    this.reportAttempts.set(id, attempts);
-    const old = this.reportTimers.get(id);
-    if (old) clearTimeout(old);
-    const timer = setTimeout(() => {
-      this.reportTimers.delete(id);
-      this.markReportDelivered(id, seq);
-    }, REPORT_RETRY_MS);
-    timer.unref?.();
-    this.reportTimers.set(id, timer);
-  }
-
-  /** Writes the note of every kept earlier report that has none on disk. False when one could not be written. */
-  private deliverEarlierReports(record: SubsessionRecord): boolean {
-    const missing = (record.earlierReports ?? []).filter((e) => !e.noted);
-    if (missing.length === 0) return true;
-    for (const e of missing) {
-      const name = `${record.id}#${e.seq}`;
-      const ok = this.notePending(record.parentKey, name)
-        // Found in memory: held after a failed write, so written again.
-        ? this.deps.persistPendingNotes?.(record.parentKey) ?? false
-        : this.deps.queuePendingNote(record.parentKey, formatTomoEvent("subsession-report", [
-          `Sub-session ${record.id} ("${record.title}") finished earlier. Its report #${e.seq}, replaced by a later one before it was read:`,
-          e.text.length > REPORT_NOTE_EXCERPT ? `${e.text.slice(0, REPORT_NOTE_EXCERPT - 1)}… (read the whole report with task_status)` : e.text,
-        ].join("\n"), { name }));
-      if (!ok) return false;
-    }
-    const seqs = new Set(missing.map((e) => e.seq));
-    try {
-      this.store.update(record.id, (r) => {
-        for (const e of r.earlierReports ?? []) if (seqs.has(e.seq)) e.noted = true;
-      });
-    } catch (err) {
-      log.error({ err, id: record.id }, "Could not mark an earlier sub-session report noted");
-      return false;
-    }
-    return true;
-  }
-
-  /** This report's own note (by report seq): an unread earlier report of the same task is another note. */
-  private reportNotePending(record: SubsessionRecord): boolean {
-    return this.notePending(record.parentKey, reportNoteName(record));
-  }
-
-  /** An earlier report a later finish kept (see finish) is still unread. */
-  private earlierReportPending(record: SubsessionRecord): boolean {
-    // One whose note was never written is outstanding too.
-    return (record.earlierReports ?? []).some((e) => !e.noted || this.notePending(record.parentKey, `${record.id}#${e.seq}`));
-  }
-
-  private notePending(parentKey: string, name: string): boolean {
-    const marker = `<tomo-event type="subsession-report" name="${name}"`;
-    return this.deps.hasPendingNote(parentKey, (n) => n.includes(marker));
-  }
-
-  private wakeForReport(record: SubsessionRecord): void {
-    this.outward(() => this.deps.wakeScope(record.parentKey, formatTomoEvent("subsession-report",
-      "A sub-session finished; its report is in a note above. Tell the owner the result in a few lines, in your own words, and read the full report with task_status if they will want details. Decide what, if anything, belongs in memory.",
-      { name: "check" }), record.id));
-  }
-
-  /** The report note could not be written: try again in-process, a few times, then on the next start. */
-  private retryReport(id: string): void {
-    const attempts = (this.reportAttempts.get(id) ?? 0) + 1;
-    if (attempts > REPORT_RETRY_MAX) {
-      this.clearReportRetry(id);
-      log.error({ id, attempts }, "Could not persist a sub-session report note; retried on the next start");
-      return;
-    }
-    log.warn({ id, attempts }, "Could not persist a sub-session report note; retrying");
-    this.reportAttempts.set(id, attempts);
-    const old = this.reportTimers.get(id);
-    if (old) clearTimeout(old);
-    const timer = setTimeout(() => {
-      this.reportTimers.delete(id);
-      const record = this.safeGet(id);
-      if (!record || record.status !== "finished" || record.reportDelivered) {
-        this.clearReportRetry(id);
-        return;
-      }
-      this.deliverReport(record);
-    }, REPORT_RETRY_MS);
-    timer.unref?.();
-    this.reportTimers.set(id, timer);
-  }
-
-  private clearReportRetry(id: string): void {
-    const timer = this.reportTimers.get(id);
-    if (timer) clearTimeout(timer);
-    this.reportTimers.delete(id);
-    this.reportAttempts.delete(id);
+    };
+    return { outcome, after };
   }
 
   /**
@@ -3198,7 +3344,8 @@ export class SubsessionService {
           ownerT("subsessions")("activeCap", { id: record.id, title: record.title, hours: capHours }), newOwnerInputPending) ? "paused" : "again";
       }
     }
-    if (reading && reading.percent >= threshold) {
+    // A cloud task does not spend the subscription's quota (its own spend cap stands in).
+    if (reading && reading.percent >= threshold && record.backend !== "managed") {
       // A go-ahead after a quota pause stands until the window that made the
       // pause resets, whichever window is the fuller one now (a time, so a
       // reset nobody was running to see ends it all the same).
@@ -3210,7 +3357,11 @@ export class SubsessionService {
       log.info({ id: record.id, window: reading.window, percent: reading.percent, threshold }, "Quota window nearly used; pausing a sub-session for the owner");
       const windowName = reading.window === "weekly" ? "weekly (all models)" : "5-hour";
       const vars = { id: record.id, title: record.title, percent };
-      const notice = reading.window === "weekly" ? ownerT("subsessions")("quotaHighWeekly", vars) : ownerT("subsessions")("quotaHigh", vars);
+      // With the reset time known it goes on by itself then (armQuotaResume).
+      const t = ownerT("subsessions");
+      const notice = reading.resetsAt !== undefined
+        ? (reading.window === "weekly" ? t("quotaHighWeeklyResumes", vars) : t("quotaHighResumes", vars))
+        : (reading.window === "weekly" ? t("quotaHighWeekly", vars) : t("quotaHigh", vars));
       // Kept with the pause: a go-ahead is good until this window resets.
       return this.pause(record, { kind: "quota", ...(reading.resetsAt !== undefined ? { resetsAt: reading.resetsAt } : {}), reason: `the ${windowName} quota window is at ${percent}% (pauses at ${threshold}%, subsessions.quotaPauseAtPct)` },
         notice, newOwnerInputPending) ? "paused" : "again";
@@ -3251,6 +3402,107 @@ export class SubsessionService {
     return this.noticeSeq;
   }
 
+  // ---------------------------------------------------------------------
+  // Idle reminder and task_compact (subsessions.idleCompact)
+  // ---------------------------------------------------------------------
+
+  /**
+   * Is the task idle, with nothing running or owed? Only a local task that
+   * is waiting or finished: no driver, no turn in flight, no background work
+   * of its own, no turn planned (nothing owed that would run), and nothing
+   * held back for a retry or the registry.
+   */
+  private isIdle(record: SubsessionRecord): boolean {
+    if (record.backend === "managed") return false;
+    if (record.status !== "waiting" && record.status !== "finished") return false;
+    if (this.driving.has(record.id) || this.settleTimers.has(record.id) || this.registryHeld.has(record.id) || this.compactRequested.has(record.id)) return false;
+    const backend = this.backendFor(record);
+    if (backend.hasTurnInFlight?.(record) === true || backend.hasBackgroundWork?.(record) === true) return false;
+    return this.plan(record) === undefined;
+  }
+
+  /** The idle reminder's one pass (IdleReminder.check). Public for tests; the five-minute recheck calls it too. */
+  checkIdleTasks(): void {
+    this.idleReminder.check();
+  }
+
+  /** When the idle reminder's timer fires next (ms epoch), if it is armed. */
+  get nextIdleCheckAt(): number | undefined {
+    return this.idleReminder.nextCheckAt;
+  }
+
+  /**
+   * A compact asked for that will not run after all. Its reminder was taken
+   * back for it, so the task may be told again in the same stretch once idle.
+   */
+  private dropCompactRequest(id: string): void {
+    if (!this.compactRequested.delete(id)) return;
+    this.safely(() => this.store.update(id, (r) => { if (r.lastTurnAt !== undefined && r.idleNotifiedFor === r.lastTurnAt) delete r.idleNotifiedFor; }), "let an idle reminder be given again");
+  }
+
+  /**
+   * The SDK compacted a task's conversation on its own (`compact_boundary`
+   * with trigger "auto": context near the model's window, in the middle of a
+   * turn). Kept with the task's other compactions, with the sizes the SDK
+   * gave. The turn's own reading follows when it ends (`lastContextTokens`).
+   * A `/compact` turn is not told here: its result is recorded when it ends.
+   */
+  noteAutoCompaction(sessionKey: string, sizes: { before?: number; after?: number }): void {
+    const id = taskIdFromSessionKey(sessionKey);
+    if (!id) return;
+    const tokens = (n: number | undefined) => (typeof n === "number" && Number.isFinite(n) && n >= 0 ? n : undefined);
+    const before = tokens(sizes.before), after = tokens(sizes.after);
+    try {
+      this.store.update(id, (r) => {
+        const entry: SubsessionCompaction = { at: this.now(), by: "auto", ok: true, ...(before !== undefined ? { before } : {}), ...(after !== undefined ? { after } : {}) };
+        r.compactions = [...(r.compactions ?? []), entry].slice(-COMPACTIONS_KEEP);
+      });
+    } catch (err) {
+      log.warn({ err, id }, "Could not record a sub-session's automatic compaction");
+    }
+  }
+
+  /**
+   * task_compact: a `/compact` of an idle local task now, through the same
+   * compact turn as `compactPending`, with nothing else: the task is not
+   * woken and gets no prompt. Refused for a task that is running or has a
+   * turn owed, an ended one, a cloud one, or one with no conversation yet.
+   * The result lands on its record (`compactions`).
+   */
+  compactNow(scope: string, id: string, reason?: string): { ok: true; record: SubsessionRecord; before?: number } | { ok: false; error: string } {
+    if (!this.open) return { ok: false, error: "sub-sessions are still starting up; try again in a moment." };
+    let record: SubsessionRecord | undefined;
+    try { record = this.store.get(id); } catch { return { ok: false, error: "the task table can't be read right now; try again later." }; }
+    if (!record || record.parentKey !== scope) return { ok: false, error: `no task ${id} in this conversation.` };
+    if (record.backend === "managed") return { ok: false, error: `${id} runs in the cloud, whose sessions compact on their own; task_compact is for tasks on this machine.` };
+    if (TERMINAL_STATUSES.has(record.status)) return { ok: false, error: `${id} is ${record.status} and will not run again; there is nothing worth compacting.` };
+    if (this.compactRequested.has(id)) return { ok: false, error: `${id} is already being compacted; task_status ${id} shows the result once it is done.` };
+    if (!this.isIdle(record)) {
+      const background = this.backendFor(record).hasBackgroundWork?.(record) === true;
+      return { ok: false, error: background
+        ? `${id}'s own background work is still running; it can't be compacted until that is done.`
+        : `${id} is ${record.status === "queued" ? "queued" : "running or has a turn about to start"}; it can't be compacted now. Between its turns it is compacted on its own when over subsessions.maxContextTokens; try again once it is idle (waiting or finished, with nothing running).` };
+    }
+    if (!this.backendFor(record).hasSession(record)) return { ok: false, error: `${id} has no conversation yet; there is nothing to compact.` };
+    // Its turn would be held for the registry (mayRun): not accepted now, rather than dropped later.
+    if (this.backendFor(record).hasLiveSession?.(record) !== true && !this.deps.registryReadable()) {
+      return { ok: false, error: "the session registry can't be read right now, so its conversation can't be loaded; try again later." };
+    }
+    const before = record.lastContextTokens;
+    const said = reason?.trim() ? oneLine(reason, PROGRESS_TEXT_MAX) : undefined;
+    this.compactRequested.set(id, { ...(before !== undefined ? { before } : {}), ...(said ? { reason: said } : {}) });
+    // Its reminder is answered: an unread one is taken back.
+    this.withdrawMessageNote(record.parentKey, (n) => parseIdleNoteName(messageNoteNameOf(n))?.id === id);
+    log.info({ id, before, reason: said }, "Compacting an idle sub-session for its owning session (task_compact)");
+    this.kick(id);
+    if (!this.driving.has(id)) {
+      // Nothing took it (a settle retry or the registry hold got there first): not asked after all.
+      this.compactRequested.delete(id);
+      return { ok: false, error: `${id} can't be compacted right now; try again later.` };
+    }
+    return { ok: true, record, ...(before !== undefined ? { before } : {}) };
+  }
+
   private viaMain(): boolean {
     return this.deps.config().ownerMessages !== "direct";
   }
@@ -3262,9 +3514,12 @@ export class SubsessionService {
    * the owner hears it; only when that note cannot be saved does it go
    * straight to the chat, so it is never lost. "direct": to the chat, as before.
    */
-  private tellScope(record: SubsessionRecord, notice: OwnerText, cause: NoticeCause): void {
-    if (this.viaMain() && this.noticeToMain(record.parentKey, notice, cause, record)) return;
-    this.tellDirect(record, notice);
+  private tellScope(record: SubsessionRecord, notice: OwnerText, cause: NoticeCause, told?: () => void): void {
+    if (this.viaMain() && this.noticeToMain(record.parentKey, notice, cause, record)) {
+      told?.();
+      return;
+    }
+    this.tellDirect(record, notice, told);
   }
 
   /**
@@ -3297,11 +3552,11 @@ export class SubsessionService {
   }
 
   /** A harness notice to the owner's chat, and a note so the owning session knows it was said. */
-  private tellDirect(record: SubsessionRecord, notice: OwnerText): void {
+  private tellDirect(record: SubsessionRecord, notice: OwnerText, told?: () => void): void {
     this.deps.queuePendingNote(record.parentKey, formatTomoEvent("subsession-activity",
       `The harness told the owner about sub-session ${record.id} ("${record.title}"): ${truncate(notice, ACTIVITY_NOTE_EXCERPT)}`,
       { name: record.id }));
-    this.outward(() => { void this.deps.noticeToScope(record.parentKey, notice).catch((err) => log.warn({ err, id: record.id }, "Sub-session notice failed")); });
+    this.outward(() => { void this.deps.noticeToScope(record.parentKey, notice).then(told).catch((err) => log.warn({ err, id: record.id }, "Sub-session notice failed")); });
   }
 
   /**
@@ -3343,160 +3598,36 @@ export class SubsessionService {
   }
 }
 
-/** The unread input a forced task_finish quotes in its report. */
-function formatUnreadAtFinish(unread: SubsessionInput[]): string {
-  return [
-    `[Tomo: this task finished with ${unread.length} input${unread.length === 1 ? "" : "s"} it never read (task_finish was refused ${MAX_FINISH_REFUSALS} turns in a row and more kept arriving). They stay with the task, which still gets them as a finished task:]`,
-    ...unread.map((i, n) => `${n + 1}. ${truncate((i.words ?? i.text).trim(), UNREAD_AT_FINISH_EXCERPT)}`),
+/** The `/compact` turn: the prompt goes as is, carries no input and wakes nothing. */
+function compactTurn(record: SubsessionRecord): PlannedTurn {
+  return { kind: "compact", prompt: `/compact ${compactInstructions(record)}`, throughSeq: 0, afterCompact: false, fromOwner: false, ownerMessage: false, resume: false, start: false };
+}
+
+/**
+ * A forced task_finish's report: a short notice FIRST (the count and the start
+ * of each unread input, so the report note's excerpt shows it), the report,
+ * then every unread input in full at the end (task_status shows the whole
+ * report).
+ */
+function withUnreadAtFinish(report: string, unread: SubsessionInput[]): string {
+  const n = unread.length;
+  // The start of what was said (an owner relay's own words, a note's text);
+  // in full, the whole input as the task would get it (a relay's note AND
+  // the owner's messages attached to it).
+  const listed = unread.slice(0, UNREAD_AT_FINISH_LISTED).map((i, k) => `${k + 1}. ${truncate((i.words ?? i.text).trim().replace(/\s+/g, " "), UNREAD_AT_FINISH_SUMMARY)}`);
+  const texts = unread.map((i) => i.text.trim());
+  const more = n - listed.length;
+  const notice = [
+    `[Tomo: this task finished with ${n} message${n === 1 ? "" : "s"} it never read (task_finish was refused ${MAX_FINISH_REFUSALS} turns in a row while more kept arriving). They stay with the task, which still gets them as a finished task. In short:`,
+    ...listed,
+    ...(more > 0 ? [`(and ${more} more)`] : []),
+    `Each in full at the end of this report (up to ${UNREAD_AT_FINISH_FULL_MAX} characters in all): read it with task_status.]`,
   ].join("\n");
-}
-
-function pushConversation(record: SubsessionRecord, entry: Omit<SubsessionConversationEntry, "seq">): void {
-  record.conversationSeq += 1;
-  record.conversation.push({ seq: record.conversationSeq, ...entry });
-}
-
-/**
- * At the limit, new input is refused. `reserve`: input kept for a task
- * waiting on the owner (a main-session note, a check-back) stops that many
- * short, so the owner's message that wakes it always fits.
- */
-function inputQueueFull(record: SubsessionRecord, reserve = 0): string | undefined {
-  const limit = PENDING_INPUT_MAX - reserve;
-  return record.pendingInput.length >= limit ? `${record.pendingInput.length} inputs already waiting (limit ${limit})` : undefined;
-}
-
-/** What the owner wrote to a task, as a handback would quote it (files by path). */
-function ownerWords(text: string, files: string[] = []): string {
-  return files.length > 0 ? `${text}\n(files: ${files.join(", ")})` : text;
-}
-
-/** An input's text with its event times taken out: the same check-back fired again compares equal. */
-/** What `relay()` says of a pause the main session's note lifted. */
-export interface MainRelease { kind: PauseKind; reason?: string }
-
-/** The guard's answer when the task is no longer in a pause the main session may lift. */
-const NOT_RELEASABLE = "not in a pause the main session may lift";
-
-/** Waking a task from a quota pause: it is not paused for usage again until the window that paused it resets. Called under the lock, before the store drops `pausedBy`. */
-function grantQuotaPass(r: SubsessionRecord, now: number): void {
-  if (r.pausedBy?.kind !== "quota") return;
-  // Until the pausing window resets; an hour from this go-ahead when that
-  // is not known or already past (short rather than far into a new window,
-  // and never nothing: the task would pause again before it read the note).
-  const resetsAt = r.pausedBy.resetsAt;
-  r.quotaPass = { until: resetsAt !== undefined && resetsAt > now ? resetsAt : now + QUOTA_PASS_FALLBACK_MS };
-}
-
-/** Is the task in a pause the owning session's own note lifts? Never while it waits on a question. */
-function mainMayRelease(r: SubsessionRecord): boolean {
-  return r.status === "waiting" && r.waitingOn === "owner" && !r.askViaMain && !!r.pausedBy && MAIN_RELEASABLE_PAUSES.has(r.pausedBy.kind);
-}
-
-/**
- * Input for a task waiting on the owner, kept for their wake. Held only when
- * nothing else was owed: inputs a turn still in flight carried stay owed, so
- * a crash still resumes that turn (restart recovery requeues a waiting task
- * for any input it does not hold on purpose).
- */
-function holdInput(r: SubsessionRecord, text: string, origin: InputOrigin): void {
-  const owed = lastInputSeq(r) > (r.heldThrough ?? 0) || (!r.startDelivered && r.heldThrough === undefined);
-  appendInput(r, text, origin);
-  if (!owed) r.heldThrough = lastInputSeq(r);
-}
-
-function withoutTimes(text: string): string {
-  return text.replace(/ ts="[^"]*"/g, "");
-}
-
-/**
- * The owner's own words: only an input created as theirs (a message they
- * wrote to the task, or a relay the owning session attached their messages
- * to). An input without that origin (the main session's note, the harness's
- * own, one read without an origin) never is, whatever its text says.
- */
-function isOwnerInput(input: SubsessionInput): boolean {
-  return input.from === "owner";
-}
-
-/**
- * A message the owner wrote to the task itself (/s, a reply to it, the web
- * panel): the owner's origin, and the harness's own event opens its text
- * (a relay with the owner's words attached is theirs, but not a message).
- */
-function isOwnerMessageInput(input: SubsessionInput): boolean {
-  return input.from === "owner" && input.text.startsWith(OWNER_MESSAGE_MARKER);
-}
-
-/** Owner input the task holds that no pause kept for a wake (above `heldThrough`): a new word of theirs. */
-function hasNewOwnerInput(record: SubsessionRecord): boolean {
-  const held = record.heldThrough ?? 0;
-  return record.pendingInput.some((i) => i.seq > held && isOwnerInput(i));
-}
-
-function newOwnerInputPending(record: SubsessionRecord): string | undefined {
-  return hasNewOwnerInput(record) ? "the owner's input is pending" : undefined;
-}
-
-function hasPendingInput(record: SubsessionRecord): string | undefined {
-  return record.pendingInput.length > 0 ? "input is pending" : undefined;
-}
-
-/** How many of a task's recorded decisions its report note repeats to the owning session. */
-const REPORT_NOTE_DECISIONS = 5;
-
-/**
- * The newest decisions and updates a finished task recorded (task_update, and
- * the reasons it gave for changing its plan), for its report note: the owning
- * session otherwise sees them only if it reads task_status.
- */
-function decisionLines(record: SubsessionRecord): string[] {
-  // Only what the task recorded: the harness's own lines (a release) are not its decisions.
-  const recorded = (record.updates ?? []).filter((u) => u.kind !== "release");
-  const updates = recorded.slice(-REPORT_NOTE_DECISIONS);
-  if (updates.length === 0) return [];
-  return [
-    `Decisions and updates it recorded (newest last${recorded.length > updates.length ? `; the ${updates.length} newest of ${recorded.length}` : ""}):`,
-    ...updates.map((u) => `- ${u.kind === "plan" ? `Plan changed: ${u.text}` : u.text}`),
-  ];
-}
-
-/** A report note's name: the task id and which of its reports (`s3#2`). */
-function reportNoteName(record: SubsessionRecord): string {
-  return `${record.id}#${record.reportSeq ?? 1}`;
-}
-
-/** `s12` → 12 (0 for anything else). */
-function taskNumber(key: string): number {
-  const m = /^task:s(\d+)$/.exec(key);
-  return m ? Number(m[1]) : 0;
-}
-
-/** `[s3 · title]`: how a task's messages are marked in the owner's chat. */
-export function taskPrefix(record: Pick<SubsessionRecord, "id" | "title">): string {
-  return `[${record.id} · ${record.title}]`;
-}
-
-function truncate(text: string, max: number): string {
-  return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
-}
-
-/** What task_plan did: saved, or refused because the change needs a reason (or the task has no record). */
-export type PlanOutcome = { ok: true; record: SubsessionRecord }
-  | { ok: false; error: "no_record" | "duplicate_step" }
-  /** `missing`: the steps still ahead that left the plan without being filed done (empty: only the order changed). */
-  | { ok: false; error: "reason_required"; missing: string[] };
-
-/**
- * Whether replacing `before` with `after` drops, rewords or reorders a step
- * still ahead. A step leaving the plan as one of `done` is not dropped, a
- * status change is not a rewording, and new steps are free only after every
- * step that stayed.
- */
-export function planNeedsReason(before: readonly SubsessionPlanStep[], after: readonly SubsessionPlanStep[], done: readonly string[]): boolean {
-  const finished = new Set(done);
-  const kept = before.map((s) => s.text).filter((text) => !finished.has(text));
-  // The steps that stayed must open the new plan, in their order; anything after them is an addition.
-  if (after.length < kept.length) return true;
-  return kept.some((text, i) => after[i].text !== text);
+  let budget = UNREAD_AT_FINISH_FULL_MAX;
+  const full = texts.map((t, k) => {
+    const shown = budget <= 0 ? "(not shown: over the length kept in a report)" : truncate(t, budget);
+    budget -= t.length;
+    return `${k + 1}. ${shown}`;
+  });
+  return [notice, report, `[Tomo: the ${n} unread message${n === 1 ? "" : "s"} in full:]\n${full.join("\n")}`].join("\n\n");
 }

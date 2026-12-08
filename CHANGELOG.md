@@ -1,5 +1,104 @@
 # Changelog
 
+## 0.17.1 (2026-12-07)
+
+Fixes only; upgrading is recommended.
+
+### Bug fixes
+
+- Cloud task spend is now recorded and shown on its own line in `/cost`, `tomo config` and the Cost page, apart from the estimates. Earlier spend is not backfilled (#802).
+- A cloud task always stops and tells you at its spend cap; only what you say after that raises it. One already paused at its cap asks once more (#800).
+- Cloud task event times and repeated `task_ask` questions are handled correctly (#797).
+- One failing iMessage or unreadable cron schedule no longer blocks the others; you are told when one is skipped or turned off (#801).
+- Retries after a session error keep their reply context, and model switches wait for the old process to exit; the pid file check no longer depends on time zone or locale (#799).
+- `/rewind` no longer lets a stopped message replay after a restart; session, memory and token files are synced to disk before they replace the old ones (#801).
+- Web: large uploads work on slow connections, a finished compact reads as done, and `/screen` drops stalled clients (#802).
+
+### Security
+
+- Hardening fixes in credential handling and cloud task messages (#797, #798).
+
+### Other
+
+- Internal cleanups (#803, #804, #805, #806).
+
+### Dependencies
+
+- Minor bumps: `minimatch`, `radix-ui`, `lucide-react`, `typescript-eslint`; transitive refresh. `npm audit`: 0 vulnerabilities.
+
+## 0.17.0 (2026-12-06)
+
+Includes security and hardening fixes; upgrading is recommended.
+
+### Features
+
+- **Cloud tasks** (#740, #742, #743, #756): a sub-session can run on Claude Managed Agents, billed to your API account with a spend cap per task. It can read listed GitHub repositories and, where allowed, push its own branch and open a pull request. Off by default; `managedAgents.enabled` turns it on.
+- **Sub-session control** (#755, #757): finished work is checked against its brief, a running turn can be interrupted with a new message, and large idle tasks can be compacted before their prompt cache expires. **Behaviour change:** a task paused for usage resumes by itself after the reset. **Idle reminders are on by default**; turn off with `subsessions.idleCompact.enabled: false`.
+- **Tailscale pairing** (#748, #750): a device signed in to Tailscale as the owner can pair with the web UI without typing the token. **On by default once `web.externalOrigin` is set**; turn off with `web.tailnetPairing: false`, advised on a machine shared with other accounts.
+- **Log rotation and disk guard** (#759): `tomo.log` rotates at 50 MB (`logs`), and low disk space is reported. **On by default**; turn the guard off with `diskGuard.enabled: false`. Costs now come from the usage ledger; `tomo usage backfill` adds older days.
+- **Archive image cleanup** (#747): image data is removed from inactive compaction archives after 14 days, and cannot be restored; text stays. **On by default**; turn off with `lcm.archiveImageStripDays: 0`.
+- **Backup directory** (#754): `backup.dir` moves backups, for example to an external disk.
+- **Autostart check** (#758): `tomo autostart check` and `reinstall` find and fix an outdated LaunchAgent, including a Node path that breaks on Homebrew upgrades.
+- **Web tasks** (#776, #790, #791): an opened task shows its context usage, last compaction, subagents and background commands; the API can search tasks.
+
+### Bug fixes
+
+- A crash during a conversation's first turn no longer loses that turn (#768).
+- A cron job disabled or moved just before its run no longer runs anyway (#779).
+- Web history loads however large the archives are (#784) and has no gaps after a reconnect (#783); Study pages no longer show the previous selection's data (#781).
+- Faster task lists and history (#737, #780); `task_finish` no longer misses unread messages in three cases (#736).
+
+### Security
+
+- Security and hardening fixes in the web server, the metrics endpoint and sub-session tool handling (#793, #794, #795).
+
+### Other
+
+- The durable inbox moves into `tomo.db`, imported on first start (#745, #746). Before downgrading, stop Tomo and run `tomo db export inbox`.
+- Web motion, accessibility and code highlighting polish (#792); message timestamps include the year (#749).
+- Faster tests and internal cleanups.
+
+### Dependencies
+
+- `@anthropic-ai/claude-agent-sdk` 0.3.332 → 0.3.337. New direct dependency: `@anthropic-ai/sdk` 1.16.0, exact-pinned, for cloud tasks.
+- Minor bumps: `i18next`, `minimatch`, `lucide-react`, `tailwind-merge`, `vite`, `@playwright/test`; transitive refresh. `npm audit`: 0 vulnerabilities.
+
+## 0.16.0 (2026-11-30)
+
+### Features
+
+- **Sub-sessions** (#624, #625, #629, #636, #651, #658): long tasks run in their own background session, survive restarts and report back to the main conversation. Talk to one with `/s` or the web Tasks rail. **On by default**; turn off with `subsessions.enabled: false`.
+- **Memory tools** (#685, #686, #693, #697, #698, #733): eight `memory_*` tools with versioned writes, a shared `MEMORY.md` plus `private/MEMORY.md`, and a memory step in the daily and weekly rollups. **Behaviour change:** direct file writes to `memory/**/*.md` are refused; set `memory.storeGuard` to `warn` or `off` to relax it.
+- **Forced compaction** (#650, #646): a full session (`lcm.forceCompactAtPct`, default 95) is compacted by Tomo itself; new background subagents are refused past `lcm.blockSpawnAtPct` (default 80). **On by default**; `0` turns either off.
+- **SQLite store** (#669, #670, #708): pending notes, cron jobs and sub-sessions move into `~/.tomo/data/tomo.db`, imported on first start; adds `tomo db repair` and `export`. **Requires Node `^22.16.0` or `>=24`.**
+- **Resume interrupted subagents** (#623): after a restart, cut-off subagents are resumed, with a cap. **On by default**; turn off with `interruptedAgents.autoResume: false`.
+- **Recall** (#682, #696): matches a query's words, not one exact substring; `scope: "all"` searches group chats from the owner's DM.
+- **Web chat** (#637, #671, #689, #690, #692, #694): file attachments both ways; Tomo's own tool calls read as activity cards.
+
+### Bug fixes
+
+- Saving a memory no longer restarts live conversations (#621); a power loss no longer wipes session resume links (#619).
+- Error notes no longer pile up (#618); a raw CLI API error is no longer sent as a reply (#679); a query timeout keeps the conversation (#730).
+- Web: rides out a daemon stall instead of a 503 (#731), a slow web process is no longer killed (#728), iPad keyboard fix (#634).
+- Transcript lines that are JSON but not objects are skipped (#639); the update notice handles prereleases (#649).
+
+### Security
+
+- Bash write checks read `>& file`, quoted paths with spaces, `..` and path-qualified commands (#727, #729).
+- Group-driven turns use a prompt without private memory and write memory only in their own `groups/<chat>/` folder (#687, #691).
+- A sub-session's subagents can't call the task's own tools (#734).
+
+### Other
+
+- **Behaviour change:** the turn cap is gone (#723); `maxTurns`, `subsessions.maxTurns` and `TOMO_MAX_TURNS` are ignored with a startup warning.
+- `fable` now points to Fable 5.2 and the `[1m]` model tag is dropped; older ids still work (#667).
+- How Tomo works moved from workspace files into code, so existing installs get updates (#662). README rewritten (#711); test and internal cleanups.
+
+### Dependencies
+
+- `@anthropic-ai/claude-agent-sdk` 0.3.330 → 0.3.332.
+- New dev deps: `fast-check`, `happy-dom`, `eslint-plugin-react-hooks`. Minor bumps: `i18next`, `lucide-react`, `eslint`, `vitest`; transitive refresh. `npm audit`: 0 vulnerabilities.
+
 ## 0.15.0 (2026-11-23)
 
 ### Features

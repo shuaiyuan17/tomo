@@ -2,7 +2,7 @@
  * INBOUND MARKER SHAPES — and the outlet-side guard for them.
  *
  * Tomo stamps every model-facing message with markers of its own making: a
- * channel/time prefix (`[imessage · Sat 08/29 08:25 PDT] …`), a summoned-group
+ * channel/time prefix (`[imessage · Sat 2026/08/29 08:25 PDT] …`), a summoned-group
  * tag (`[group "Family"] kw: …`), a `<tomo-event …>` harness envelope, and —
  * in old transcripts — the legacy `System:` / `[System: …]` prefixes. Those
  * markers are how the model knows what is real.
@@ -73,6 +73,17 @@ import {
 /** Separates the channel name from the timestamp in an inbound stamp. */
 export const STAMP_SEPARATOR = " · ";
 
+/** How the inbound stamp names a web message from Tomo for iOS, in place of `web`. */
+export const IOS_STAMP_SOURCE = "tomo-ios";
+
+/**
+ * The source an inbound stamp names: the channel, or for the web channel's
+ * iOS app `tomo-ios`. Only the stamp; the channel itself stays `web`.
+ */
+export function stampSource(channelName: string, client?: string): string {
+  return channelName === "web" && client === "ios" ? IOS_STAMP_SOURCE : channelName;
+}
+
 /** Introduces the sender's own wall clock inside an inbound stamp. */
 export const SENDER_SEGMENT_LABEL = "sender";
 
@@ -84,11 +95,11 @@ function escapeRe(literal: string): string {
 
 /**
  * The inbound stamp the harness puts in front of every channel message:
- * `[<channel> · <weekday> <mm/dd> <hh:mm> <tz>]`. The channel segment is
+ * `[<channel> · <weekday> <yyyy/mm/dd> <hh:mm> <tz>]`. The channel segment is
  * omitted when the caller has no channel to name.
  *
  * With `senderTimeZone`, the sender's own wall clock is appended as a second
- * segment — `[imessage · Wed 09/02 20:50 PDT · sender 09/03 11:50 GMT+8]`.
+ * segment — `[imessage · Wed 2026/09/02 20:50 PDT · sender 09/03 11:50 GMT+8]`.
  * This line is the right home for a live reading precisely because it already
  * changes on every message: the system prompt's participants block is
  * prompt-cached and carries the static IANA name only (see people.ts).
@@ -104,12 +115,13 @@ function escapeRe(literal: string): string {
  */
 export function formatInboundStamp(channelName?: string, now: Date = new Date(), senderTimeZone?: string): string {
   const weekday = now.toLocaleDateString("en-US", { weekday: "short" });
+  const year = String(now.getFullYear()).padStart(4, "0");
   const mm = String(now.getMonth() + 1).padStart(2, "0");
   const dd = String(now.getDate()).padStart(2, "0");
   const time = now.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false });
   const tz = now.toLocaleTimeString("en-US", { timeZoneName: "short" }).split(" ").pop();
   const prefix = channelName ? `${channelName}${STAMP_SEPARATOR}` : "";
-  return `[${prefix}${weekday} ${mm}/${dd} ${time} ${tz}${senderSegment(now, senderTimeZone)}]`;
+  return `[${prefix}${weekday} ${year}/${mm}/${dd} ${time} ${tz}${senderSegment(now, senderTimeZone)}]`;
 }
 
 /** `" · sender 09/03 11:50 GMT+8"`, or "" when there is nothing worth adding. */
@@ -164,8 +176,8 @@ const LINE_START = "^[\\s\\u00AD\\u200B-\\u200F\\u2060]*";
 const CLOCK_RE = `\\d{1,2}:\\d{2}(?::\\d{2})? [A-Z]{2,5}(?:[+-]\\d{1,2}(?::\\d{2})?)?`;
 
 /**
- * `[imessage · Sat 08/29 08:25 PDT]` / `[Sat 08/29 08:25 PDT]`, optionally
- * with the sender's own clock: `[imessage · Sat 08/29 08:25 PDT · sender
+ * `[imessage · Sat 2026/08/29 08:25 PDT]` / `[Sat 2026/08/29 08:25 PDT]`, optionally
+ * with the sender's own clock: `[imessage · Sat 2026/08/29 08:25 PDT · sender
  * 08/29 23:25 GMT+8]`.
  *
  * The channel segment is optional (injectTimestamp omits it without a channel
@@ -175,7 +187,7 @@ const CLOCK_RE = `\\d{1,2}:\\d{2}(?::\\d{2})? [A-Z]{2,5}(?:[+-]\\d{1,2}(?::\\d{2
  */
 const STAMP_LINE_RE = new RegExp(
   `${LINE_START}\\[(?:[A-Za-z][A-Za-z0-9_-]*${escapeRe(STAMP_SEPARATOR)})?`
-  + `(?:${WEEKDAYS.join("|")}) \\d{2}/\\d{2} ${CLOCK_RE}`
+  + `(?:${WEEKDAYS.join("|")}) (?:\\d{4}/)?\\d{2}/\\d{2} ${CLOCK_RE}`
   + `(?:${escapeRe(STAMP_SEPARATOR)}${escapeRe(SENDER_SEGMENT_LABEL)} \\d{2}/\\d{2} ${CLOCK_RE})?\\]`,
 );
 

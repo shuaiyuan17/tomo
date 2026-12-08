@@ -49,6 +49,25 @@ describe("redactor", () => {
     expect(scrubKnownSecrets(encoded)).toBe(encoded);
   });
 
+  it("removes a value that contains another one whole, whichever was stored first", () => {
+    registerSecretValue("short", "a");
+    registerSecretValue("short-and-longer-tail", "b");
+    expect(scrubKnownSecrets("x short-and-longer-tail y short z")).toBe("x [REDACTED secret://b] y [REDACTED secret://a] z");
+  });
+
+  it("log records lose a stored value wherever it is in a string, however short or long", async () => {
+    registerSecretValue("pin42", "pin");
+    const { redactLogRecord } = await import("../src/redact.js");
+    const long = `${"a ".repeat(4_090)}${FAKE} ${"b ".repeat(5_000)}${FAKE}`;
+    const out = JSON.stringify(redactLogRecord({ short: "pin42", long }));
+    expect(out).not.toContain("pin42");
+    expect(out.split(REDACTED)).toHaveLength(3);
+    // Replacements that lengthen the text do not push the rest out of the other rules' reach.
+    for (const tail of ["", "c ".repeat(5_000)]) {
+      expect(JSON.stringify(redactLogRecord({ text: `${"pin42 ".repeat(400)} password='supersecret' ${tail}` }))).not.toContain("supersecret");
+    }
+  });
+
   it("scrubDeep keeps the shape, and identity when clean, because the CLI drops a misshapen rewrite", () => {
     const clean = { stdout: "ok", interrupted: false };
     expect(scrubDeep(clean)).toBe(clean);
@@ -64,7 +83,7 @@ describe("redactor", () => {
   // Bash, where the agent reads a value with $(security … -w) and a careless
   // `echo` would put it in the transcript.
   it("masks a value in Bash output through the session's hooks, and covers every tool (no matcher)", async () => {
-    const hooks = buildHooksOption({ maxTurns: 10, sessionKey: "dm:owner", credentialBroker: true }) as { hooks: Record<string, Array<{ matcher?: string; hooks: PostHook[] }>> };
+    const hooks = buildHooksOption({ sessionKey: "dm:owner", credentialBroker: true }) as { hooks: Record<string, Array<{ matcher?: string; hooks: PostHook[] }>> };
     const post = hooks.hooks.PostToolUse;
     expect(post).toHaveLength(1);
     expect(post[0].matcher).toBeUndefined();
@@ -77,7 +96,7 @@ describe("redactor", () => {
   });
 
   it("is not installed while the broker is off", () => {
-    const hooks = buildHooksOption({ maxTurns: 10, sessionKey: "dm:owner" }) as { hooks?: Record<string, unknown> };
+    const hooks = buildHooksOption({ sessionKey: "dm:owner" }) as { hooks?: Record<string, unknown> };
     expect(hooks.hooks?.PostToolUse).toBeUndefined();
   });
 
@@ -114,6 +133,12 @@ describe("KeychainBackend, against a fake security binary", () => {
     await expect(new KeychainBackend(join(dir, "missing")).get("x")).rejects.toBeInstanceOf(CredentialStoreError);
     await expect(new KeychainBackend(fakeSecurity(dir, "exit 0").path).put("x", "fake-é-value")).rejects.toBeInstanceOf(CredentialStoreError);
   });
+
+  it("gives up on a security call that never answers, so the load can fail and be retried", async () => {
+    const stuck = new KeychainBackend(fakeSecurity(dir, "exec sleep 30").path, 200);
+    await expect(stuck.get("x")).rejects.toBeInstanceOf(CredentialStoreError);
+    await expect(stuck.put("x", FAKE)).rejects.toMatchObject({ name: "CredentialStoreError", uncertain: true });
+  }, 5_000);
 
   it("stores only printable ASCII, which `security -w` prints unchanged", () => {
     expect(isStorableValue("ghp_abc DEF-123!")).toBe(true);

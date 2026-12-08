@@ -39,7 +39,7 @@ export class ContextNudger {
   // config.lcm.nudgeResetPct.
   private contextNudged = new Map<string, ContextNudgeLatch>();
   /** Sessions with an owner-requested compact still queued or running. */
-  private manualCompacts = new Set<string>();
+  private manualCompacts = new Map<string, { compacted: boolean }>();
 
   constructor(
     private readonly sessions: SessionStore,
@@ -54,8 +54,8 @@ export class ContextNudger {
    *
    * The prune → daily → compact ladder shares one hysteresis latch, so a turn
    * queues exactly one housekeeping turn: first try deterministic
-   * `tomo lcm prune-tools` when enough bulky tool output is reclaimable, then
-   * `tomo lcm daily`, then the lcm compact skill at COMPACT_NUDGE_PCT. The
+   * `lcm_prune` when enough bulky tool output is reclaimable, then a daily
+   * `lcm_rollup`, then the lcm compact skill at COMPACT_NUDGE_PCT. The
    * latch re-arms when usage drops back below nudgeResetPct.
    *
    * The nudge goes through handleCronMessage so it runs in the per-session
@@ -161,17 +161,17 @@ export class ContextNudger {
     } else if (decision.kind === "daily") {
       nudge = formatTomoEvent(
         "context-nudge",
-        `Context usage is at ${pct}% of the window. Please run \`tomo lcm daily --session-id ${sid} --summary "<today-so-far>"\` to roll up today's activity. Two things to know: (1) the daily compact OVERRIDES today's existing daily block — it does not append; write a fresh summary covering the whole day. (2) The command preserves the last ${config.lcm.dailyFreshTail} raw events as fresh tail.${groupNote} After the compact finishes, reply NO_REPLY so we don't send a user-facing message for this housekeeping turn.`,
+        `Context usage is at ${pct}% of the window. Please call the \`lcm_rollup\` tool with level "daily" and a summary of today so far to roll up today's activity (if the tool is unavailable: \`tomo lcm daily --session-id ${sid} --summary "<today-so-far>"\`). Two things to know: (1) the daily compact OVERRIDES today's existing daily block — it does not append; write a fresh summary covering the whole day. (2) The rollup preserves the last ${config.lcm.dailyFreshTail} raw events as fresh tail.${groupNote} After the compact finishes, reply NO_REPLY so we don't send a user-facing message for this housekeeping turn.`,
         { name: "daily" },
       );
       log.info({ key, usedPct: `${pct}%` }, "Context nudge (agent should run lcm daily)");
     } else if (decision.kind === "prune") {
       nudge = formatTomoEvent(
         "context-nudge",
-        `Context usage is at ${pct}% (${ctx.contextUsed}/${ctx.contextMax} tokens). Bulky tool results are holding roughly ${prunableTokens} reclaimable tokens. Run \`tomo lcm prune-tools --session-id ${sid}\` to stub them out — this is cheaper than a rollup and loses nothing conversational.${groupNote} After it finishes, reply NO_REPLY so we don't send a user-facing message for this housekeeping turn.`,
+        `Context usage is at ${pct}% (${ctx.contextUsed}/${ctx.contextMax} tokens). Bulky tool results are holding roughly ${prunableTokens} reclaimable tokens. Call the \`lcm_prune\` tool to stub them out (if it is unavailable: \`tomo lcm prune-tools --session-id ${sid}\`) — this is cheaper than a rollup and loses nothing conversational.${groupNote} After it finishes, reply NO_REPLY so we don't send a user-facing message for this housekeeping turn.`,
         { name: "prune" },
       );
-      log.info({ key, usedPct: `${pct}%`, prunableTokens }, "Context nudge (agent should run lcm prune-tools)");
+      log.info({ key, usedPct: `${pct}%`, prunableTokens }, "Context nudge (agent should run lcm_prune)");
     } else {
       return;
     }
@@ -209,6 +209,12 @@ export class ContextNudger {
     });
   }
 
+  /** A compact ran on `key` (LiveSessionManager, at the turn's end): an owner's request waiting on it is done. */
+  noteCompacted(key: string): void {
+    const request = this.manualCompacts.get(key);
+    if (request) request.compacted = true;
+  }
+
   /**
    * The owner asked for a compact from the web UI. Queues the same
    * housekeeping turn as the automatic compact nudge (a "context-nudge"
@@ -219,7 +225,8 @@ export class ContextNudger {
    */
   requestCompact(key: string, onSettled?: (outcome: CompactOutcome) => void): "queued" | "already_requested" {
     if (this.manualCompacts.has(key)) return "already_requested";
-    this.manualCompacts.add(key);
+    const request = { compacted: false };
+    this.manualCompacts.set(key, request);
     const stats = this.sessions.getEntry(key)?.stats;
     const usedBefore = stats?.contextUsed ?? 0;
     const usage = stats?.contextMax
@@ -239,10 +246,12 @@ export class ContextNudger {
       .then((ok) => {
         this.manualCompacts.delete(key);
         // The turn finishing is not proof of a compact: Tomo may have skipped
-        // it (tasks running) and replied NO_REPLY. Only a clear drop in the
-        // recorded context counts as done; otherwise it is unverified.
+        // it (tasks running) and replied NO_REPLY. Done when the session file
+        // was compacted since the request (noteCompacted), or the recorded
+        // context clearly dropped. The drop alone misses most compacts: the
+        // turn that runs one is still measured on the old context.
         const usedAfter = this.sessions.getEntry(key)?.stats?.contextUsed ?? 0;
-        onSettled?.(!ok ? "failed" : compactOutcome(usedBefore, usedAfter));
+        onSettled?.(!ok ? "failed" : request.compacted ? "done" : compactOutcome(usedBefore, usedAfter));
       }, (err) => { this.manualCompacts.delete(key); log.warn({ err, key }, "Web compact request failed"); onSettled?.("failed"); });
     return "queued";
   }

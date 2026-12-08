@@ -1,10 +1,7 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { describe, it, expect, vi } from "vitest";
 
-// Stub the logger so the intentionally-failing "bad baseDir" test doesn't
-// flush a real ERROR line to stderr. Same pattern as imageStore.test.ts.
+// Stub the logger so intentionally-failing cases don't flush a real ERROR
+// line to stderr. Same pattern as imageStore.test.ts.
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
 const {
@@ -13,7 +10,6 @@ const {
   formatDocumentMarker,
   isSupportedDocumentMime,
   readBodyWithCap,
-  saveInboundDocument,
   MAX_DOCUMENT_BYTES,
 } = await import("../src/channels/documentStore.js");
 
@@ -121,69 +117,8 @@ describe("buildDocumentPath", () => {
   });
 });
 
-describe("saveInboundDocument", () => {
-  let baseDir: string;
-
-  beforeEach(async () => {
-    baseDir = await mkdtemp(join(tmpdir(), "tomo-doc-test-"));
-  });
-
-  afterEach(async () => {
-    await rm(baseDir, { recursive: true, force: true });
-  });
-
-  it("writes the buffer and returns the path", async () => {
-    const ts = new Date(2026, 4, 5, 12, 34, 56);
-    const buffer = Buffer.from("%PDF-1.4 fake pdf bytes");
-    const fullPath = await saveInboundDocument(
-      buffer,
-      "application/pdf",
-      { sessionKey: "dm", guid: "g00", timestamp: ts, filename: "report.pdf" },
-      baseDir,
-    );
-    expect(fullPath).not.toBeNull();
-    expect(fullPath!.startsWith(baseDir)).toBe(true);
-    const written = await readFile(fullPath!);
-    expect(written.equals(buffer)).toBe(true);
-
-    // Verify the path layout
-    const st = await stat(fullPath!);
-    expect(st.size).toBe(buffer.length);
-  });
-
-  it("never overwrites: two documents with the same computed name both survive", async () => {
-    // Telegram forwards two PDFs named the same thing in the same second, or
-    // the guid prefix collides — either way `buildDocumentPath` produces one
-    // path for both, and a plain write would leave one file on disk while
-    // reporting two saved.
-    const ts = new Date(2026, 7, 30, 9, 15, 0);
-    const meta = { sessionKey: "dm", guid: "abc12345-aaaa", timestamp: ts, filename: "report.pdf" };
-
-    const a = await saveInboundDocument(Buffer.from("first pdf"), "application/pdf", meta, baseDir);
-    const b = await saveInboundDocument(Buffer.from("second pdf"), "application/pdf", meta, baseDir);
-
-    expect(a).not.toBeNull();
-    expect(b).not.toBeNull();
-    expect(b).not.toBe(a);
-    expect((await readFile(a!)).toString()).toBe("first pdf");
-    expect((await readFile(b!)).toString()).toBe("second pdf");
-    expect(b!.endsWith("_report-1.pdf")).toBe(true);
-  });
-
-  it("returns null and does not throw on bad baseDir (parent unwritable)", async () => {
-    // Use a path under /dev/null (a non-directory) so mkdir fails immediately
-    // with ENOTDIR on both macOS and Linux. This avoids slow probe paths in
-    // CI that caused the previous /proc-based path to hit the test timeout.
-    const bogus = "/dev/null/\0invalid";
-    const result = await saveInboundDocument(
-      Buffer.from("x"),
-      "application/pdf",
-      { sessionKey: "dm", guid: "g" },
-      bogus,
-    );
-    expect(result).toBeNull();
-  });
-});
+// saveInboundDocument is tested with the other two stores' save functions in
+// tests/fileStore.test.ts (one describe.each over the shared write path).
 
 describe("MAX_DOCUMENT_BYTES", () => {
   it("matches Anthropic's 32 MB PDF cap", () => {

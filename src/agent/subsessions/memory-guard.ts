@@ -3,8 +3,12 @@ import { log } from "../../logger.js";
 import { isTodoStoreWrite } from "../todo-store-guard.js";
 
 /**
- * Sub-sessions do not write memory: the main session writes it from their
- * reports (11/24 decision). The first line of that is the prompt, which
+ * Sub-sessions do not write memory directly: the main session writes it from
+ * their reports (11/24 decision), except that the owner's tasks may write
+ * under memory/projects/ through memory_write and memory_append (11/29; the
+ * 11/24 reason was two sessions writing one file, which those tools' version
+ * checks now catch). This guard still refuses every direct write. The first
+ * line is the prompt, which
  * carries no memory instructions at all; this PreToolUse guard is the second.
  * It denies, on a task session, direct writes to `<workspace>/memory/` and to
  * the workspace prompt files — the same write detection as the todo-store
@@ -15,7 +19,7 @@ import { isTodoStoreWrite } from "../todo-store-guard.js";
  * it guards against habit, not against an adversary.
  */
 export const SUBSESSION_MEMORY_WRITE_DENIAL =
-  "Sub-sessions don't write Tomo's memory or the workspace prompt files (memory/, SOUL.md, AGENT.md, IDENTITY.md, CONTINUITY.md). Put anything worth remembering in your task_finish report; the main session decides what to keep. Reading them is fine.";
+  "Sub-sessions don't write Tomo's memory or the workspace prompt files (memory/, SOUL.md, AGENT.md, IDENTITY.md, CONTINUITY.md) with file tools or the shell. A file under memory/projects/ can be written with memory_write or memory_append, if you have them; put anything else worth remembering in your task_finish report, and the main session decides what to keep. Reading them is fine.";
 
 export const PROTECTED_PROMPT_FILES = ["SOUL.md", "AGENT.md", "IDENTITY.md", "CONTINUITY.md"] as const;
 

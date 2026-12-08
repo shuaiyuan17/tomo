@@ -1,10 +1,11 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowRightIcon, BracesIcon, FilePlusIcon, FileXIcon, FolderInputIcon, NotebookPenIcon, PencilLineIcon, TextCursorInputIcon, CheckIcon, CircleCheckIcon, CircleHelpIcon, ClockIcon, FileIcon, PlusIcon, Trash2Icon, UserRoundIcon } from "lucide-react";
 import type { ToolActivity, ToolOutcome, WebSubsession } from "../../src/web/protocol.js";
 import { cn } from "@/lib/utils";
+import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
 import { ToolSection } from "@/components/ai/tool";
 import { CopyButton } from "./code-block.js";
-import { IdPill } from "./subsession-view.js";
+import { IdPill } from "./id-pill.js";
 import { ModelBadge } from "./model-badge.js";
 import { RunningMark } from "./running-mark.js";
 import { activityIcon, knownActivity } from "./activity.js";
@@ -12,9 +13,9 @@ import { useActivityEnv, useSubsessionById } from "./activity-env.js";
 import { asksOwner, isOpenSubsession, isWorkingState, subsessionState, subsessionStateLabel } from "./subsessions.js";
 import { callDuration, elapsedSince, type ToolRow } from "./subagent.js";
 import { useNow } from "./use-now.js";
-import { formatLocale, i18n, Trans, useTranslation } from "./i18n/index.js";
+import { i18n, Trans, useTranslation } from "./i18n/index.js";
 import { cronJobHash, memoryFileHash } from "./study-data.js";
-import { formatList } from "./i18n/format.js";
+import { formatDate, formatList } from "./i18n/format.js";
 
 /** Keys this file picks at runtime (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: activity:card.*
@@ -95,9 +96,12 @@ function Quote({ text, lines, plain: bare, truncated }: { text: string; lines: 2
     return () => observer.disconnect();
   }, [text, open]);
   return <div className={bare ? "mt-1" : "mt-2"}>
-    <p ref={ref} data-slot="activity-quote" className={cn("m-0 whitespace-pre-wrap [overflow-wrap:anywhere]",
-      bare ? "text-[12.5px] leading-relaxed text-muted-foreground" : "rounded-[10px] bg-foreground/[0.05] px-3 py-2 text-[13px] leading-relaxed text-foreground",
-      !open && (lines === 2 ? "line-clamp-2" : lines === 3 ? "line-clamp-3" : "line-clamp-6"))}>{text}</p>
+    {/* The padding is on the box, not the clamped text: a clamp hides overflow only past its own padding, so the next line would show in it. */}
+    <div className={bare ? undefined : "rounded-[10px] bg-foreground/[0.05] px-3 py-2"}>
+      <p ref={ref} data-slot="activity-quote" className={cn("m-0 whitespace-pre-wrap [overflow-wrap:anywhere]",
+        bare ? "text-[12.5px] leading-relaxed text-muted-foreground" : "text-[13px] leading-relaxed text-foreground",
+        !open && (lines === 2 ? "line-clamp-2" : lines === 3 ? "line-clamp-3" : "line-clamp-6"))}>{text}</p>
+    </div>
     {long && <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open}
       className="mt-1 rounded px-1 text-[11.5px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">{open ? t("card.showLess") : t("card.showAll")}</button>}
     {truncated && (open || !long) && <p className="m-0 mt-1 text-[11.5px] text-muted-foreground">{t("card.longer")}</p>}
@@ -112,7 +116,10 @@ function RawCall({ row }: { row: ToolRow }) {
   const manualBox = useRef<HTMLTextAreaElement>(null);
   // Focused and selected once, when it appears: not again on every re-render (a running card's clock).
   useEffect(() => { if (manual) { manualBox.current?.focus(); manualBox.current?.select(); } }, [manual]);
-  const json = JSON.stringify({ name: row.name, id: row.toolUseId, input: row.input, output: row.result?.output, isError: row.result?.isError ?? false }, null, 2);
+  const json = useMemo(
+    () => JSON.stringify({ name: row.name, id: row.toolUseId, input: row.input, output: row.result?.output, isError: row.result?.isError ?? false }, null, 2),
+    [row.name, row.toolUseId, row.input, row.result?.output, row.result?.isError],
+  );
   const took = callDuration(row);
   return <div className="space-y-2.5">
     <div className="flex items-center gap-2 font-mono text-[11px] text-muted-foreground">
@@ -133,7 +140,7 @@ function RawCall({ row }: { row: ToolRow }) {
 /** The raw-data panel: every call of the card, and what this data is. */
 function RawPanel({ rows }: { rows: readonly ToolRow[] }) {
   const { t } = useTranslation("activity");
-  return <div data-slot="activity-raw" className="motion-enter space-y-3 border-t bg-foreground/[0.02] px-3.5 py-3">
+  return <div data-slot="activity-raw" className="space-y-3 border-t bg-foreground/[0.02] px-3.5 py-3">
     {rows.map((row) => <RawCall key={row.id} row={row} />)}
     <p className="m-0 font-mono text-[10.5px] text-muted-foreground">{t("card.rawNote")}</p>
   </div>;
@@ -155,8 +162,7 @@ function Card({ rows, state, head, children, footer, rawOpen, onRawOpen, compact
   const time = state === "running" ? elapsedSince(row.ts, now) : callDuration(row);
   const headId = useId();
   return <section role="group" aria-labelledby={headId} data-activity-card={row.activity?.kind} data-state={state}
-    className={cn("group/card w-[min(560px,100%)] overflow-hidden rounded-lg border bg-card font-sans", state === "error" && "border-destructive/35",
-      state === "running" && "motion-enter")}>
+    className={cn("group/card w-[min(560px,100%)] overflow-hidden rounded-lg border bg-card font-sans", state === "error" && "border-destructive/35")}>
     <div className={cn("px-3.5", compact ? "py-2" : "pt-2.5 pb-3")}>
       <div className="flex min-w-0 items-center gap-2 text-[12px] text-muted-foreground">
         <span aria-hidden="true" className={cn("grid size-4 shrink-0 place-items-center [&_svg]:size-3.5", state === "error" && "text-destructive")}><Icon /></span>
@@ -165,8 +171,8 @@ function Card({ rows, state, head, children, footer, rawOpen, onRawOpen, compact
         {state === "error" && <span className="sr-only">{t("chat:trace.failed")}</span>}
         {time && <span className="shrink-0 tabular-nums">{time}</span>}
         <button type="button" aria-label={t("card.raw")} title={rawOpen ? t("card.rawHide") : t("card.raw")} aria-expanded={rawOpen} onClick={() => onRawOpen(!rawOpen)}
-          className={cn("-my-1 grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground opacity-55 transition-opacity hover:bg-foreground/[0.06] hover:text-foreground hover:opacity-100",
-            "group-hover/card:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none pointer-coarse:size-9 pointer-coarse:-my-2.5 pointer-coarse:opacity-100",
+          className={cn("-my-1 grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-foreground/[0.06] hover:text-foreground hover:opacity-100",
+            "group-hover/card:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none pointer-coarse:size-9 pointer-coarse:-my-2.5 pointer-coarse:opacity-100 [@media(hover:none)]:opacity-100",
             rawOpen && "bg-foreground/[0.06] opacity-100")}>
           <BracesIcon className="size-3.5" aria-hidden="true" /></button>
       </div>
@@ -174,7 +180,7 @@ function Card({ rows, state, head, children, footer, rawOpen, onRawOpen, compact
       {state === "unknown" && <p className="m-0 mt-2 text-[12px] text-muted-foreground">{t("card.unknown")}</p>}
     </div>
     {footer && state === "done" && <div className="flex min-w-0 items-center gap-2 border-t px-3.5 py-2 text-[12px] text-muted-foreground">{footer}</div>}
-    {rawOpen && <RawPanel rows={rows} />}
+    <Collapsible open={rawOpen}><CollapsibleContent><RawPanel rows={rows} /></CollapsibleContent></Collapsible>
   </section>;
 }
 
@@ -209,6 +215,7 @@ function TaskFooter({ task }: { task: WebSubsession | null | undefined }) {
 }
 
 function SpawnCard({ row, state, raw }: CardProps & { row: ToolRow & { activity: Extract<ToolActivity, { kind: "task_spawn" }> } }) {
+  useTranslation("activity");
   const activity = row.activity;
   const id = row.result?.outcome?.id;
   const task = useSubsessionById(id);
@@ -371,7 +378,7 @@ function every(ms: number): string {
   return i18n.t("activity:card.everySeconds", { count: Math.max(1, Math.round(ms / 1000)) });
 }
 /** A time the page names in the reader's own zone and language: "Nov 15, 8:30 AM". */
-const when = (at: number) => new Intl.DateTimeFormat(formatLocale(), { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(at);
+const when = (at: number) => formatDate(at, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 function ScheduleCard({ row, state, raw }: CardProps & { row: ToolRow & { activity: Extract<ToolActivity, { kind: "schedule_create" }> } }) {
   const { t } = useTranslation("activity");
@@ -516,7 +523,7 @@ function MemoryCard({ rows, running, raw }: { rows: MemoryRow[]; running: boolea
 interface CardProps { row: ToolRow; state: CardState; raw: { rawOpen: boolean; onRawOpen: (open: boolean) => void } }
 
 /** A card for `rows` (one call, or a run of the same kind), or null when they are not a card's (the caller shows lines). */
-export function ActivityCard({ rows, running, rawOpen, onRawOpen }: { rows: readonly ToolRow[]; running: boolean; rawOpen: boolean; onRawOpen: (open: boolean) => void }) {
+export const ActivityCard = memo(function ActivityCard({ rows, running, rawOpen, onRawOpen }: { rows: readonly ToolRow[]; running: boolean; rawOpen: boolean; onRawOpen: (open: boolean) => void }) {
   const row = rows[0];
   const activity = knownActivity(row);
   if (!activity) return null;
@@ -540,4 +547,4 @@ export function ActivityCard({ rows, running, rawOpen, onRawOpen }: { rows: read
     case "send_message": return <SendCard row={{ ...row, activity }} {...props} />;
     default: return null;
   }
-}
+});

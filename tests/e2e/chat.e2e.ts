@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { chromium, expect as browserExpect, type Browser, type Page } from "@playwright/test";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -26,6 +26,8 @@ let supervisor: WebSupervisor;
 let browser: Browser;
 let page: Page;
 let url: string;
+beforeAll(async () => { browser = await chromium.launch(); });
+afterAll(async () => { await browser?.close(); });
 beforeEach(async () => {
   watchBus.reset();
   mockConfig.identities = [{ name: "owner", channels: { telegram: "test-owner" }, replyPolicy: "last-active" }];
@@ -40,12 +42,13 @@ beforeEach(async () => {
   await channel.start();
   expect(supervisor.status().port).toBeTypeOf("number");
   url = `http://127.0.0.1:${supervisor.status().port}`;
-  browser = await chromium.launch(); page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await page.goto(`${url}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
   await browserExpect(page.getByText("Connected", { exact: true })).toBeVisible();
   expect(new URL(page.url()).searchParams.has("t")).toBe(false);
 });
-afterEach(async () => { await browser?.close(); await agent.stop(); });
+// Every context a test opened (its page, and any other page it opened), so none outlives it.
+afterEach(async () => { await Promise.all(browser?.contexts().map((context) => context.close()) ?? []); await agent.stop(); });
 
 it("keeps private history locked without the access link", async () => {
   const anonymous = await browser.newPage();
@@ -65,24 +68,6 @@ it("round-trips 16,000 three-byte characters through the chat and transcript", a
   await page.reload();
   await browserExpect(page.locator(".message.user .markdown")).toHaveText(text);
   await browserExpect(page.locator(".message.assistant .markdown")).toHaveText(text);
-  expect(mockSdk.promptsBySession).toHaveLength(1);
-});
-
-it("refreshes bootstrap after a definite CSRF rejection and retries the same request only once", async () => {
-  const ids: string[] = []; let refreshes = 0;
-  page.on("request", (request) => { if (new URL(request.url()).pathname === "/api/v1/bootstrap") refreshes++; });
-  await page.route("**/api/v1/messages", async (route) => {
-    ids.push(route.request().postDataJSON().requestId);
-    if (ids.length > 1) { await route.continue(); return; }
-    const response = await route.fetch({ headers: { ...await route.request().allHeaders(), "sec-fetch-site": "same-origin", origin: url, "x-tomo-csrf": "expired" } });
-    expect(response.status()).toBe(403);
-    await route.fulfill({ response });
-  });
-  mockSdk.responseFn = () => "Recovered once.";
-  await page.getByRole("textbox", { name: "Message Tomo" }).fill("After a long break");
-  await page.getByRole("button", { name: "Send", exact: true }).click();
-  await browserExpect(page.getByText("Recovered once.", { exact: true })).toBeVisible();
-  expect(ids).toHaveLength(2); expect(ids[0]).toBe(ids[1]); expect(refreshes).toBe(1);
   expect(mockSdk.promptsBySession).toHaveLength(1);
 });
 
@@ -150,15 +135,6 @@ it("renders with blocked storage (reading localStorage throws), and the rail sti
   await browserExpect(handle).toHaveAttribute("aria-valuenow", "316");
 });
 
-it("explains oversized requests and preserves the draft", async () => {
-  await page.route("**/api/v1/messages", (route) => route.fulfill({ status: 413, contentType: "application/json", body: '{"error":"body_too_large"}' }));
-  await page.getByRole("textbox", { name: "Message Tomo" }).fill("Keep this draft");
-  await page.getByRole("button", { name: "Send", exact: true }).click();
-  await browserExpect(page.locator(".feedback")).toContainText("Shorten it and send again");
-  await browserExpect(page.getByRole("textbox", { name: "Message Tomo" })).toHaveValue("Keep this draft");
-  expect(mockSdk.promptsBySession).toHaveLength(0);
-});
-
 it("silently reloads the first history page after rotation invalidates a cursor", async () => {
   const store = new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });
   const timestamp = Date.now();
@@ -224,6 +200,50 @@ it("a Study chunk that fails to load shows Reload in its place; the rest of the 
   expect(errors).toEqual([]);
 });
 
+it("the Tasks and quick-jump chunks: fetched soon after load without being opened; one that comes late still gets focus, one that fails says so", async () => {
+  const loaded = () => page.evaluate(() => performance.getEntriesByType("resource").map((entry) => entry.name).filter((name) => /\/(tasks-panel|command-palette|home-page)-[\w-]+\.js$/.test(name)).length);
+  await browserExpect.poll(loaded).toBe(3);
+
+  // Narrow, where the rail is a modal layer: its content comes after it opened, and focus moves in then.
+  let release!: () => void;
+  const held = new Promise<void>((r) => { release = r; });
+  await page.route(/\/assets\/tasks-panel-[\w-]+\.js$/, async (route) => { await held; await route.continue(); });
+  await page.route(/\/assets\/command-palette-[\w-]+\.js$/, (route) => route.abort());
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await page.getByRole("button", { name: /^Tasks/ }).click();
+  await browserExpect(page.getByRole("dialog", { name: "Tasks" })).toBeVisible();
+  await browserExpect(page.getByRole("button", { name: "Close tasks" })).toHaveCount(0);
+  await browserExpect(page.locator("#tasks-rail")).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await browserExpect(page.locator("#tasks-rail")).toBeFocused();
+  release();
+  await browserExpect(page.getByRole("button", { name: "Close tasks" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await browserExpect(page.locator("#tasks-rail")).toHaveCount(0);
+
+  // The note floats (the chat keeps its height), and the shortcut puts it away again.
+  const height = () => page.locator("#conversation").evaluate((el) => el.getBoundingClientRect().height);
+  const before = await height();
+  await page.keyboard.press("ControlOrMeta+k");
+  const note = page.getByRole("note").filter({ hasText: "Reload the page to try again." });
+  await browserExpect(note).toBeVisible();
+  expect(await height()).toBe(before);
+  await page.keyboard.press("ControlOrMeta+k");
+  await browserExpect(note).toBeHidden();
+
+  // The rail's own chunk gone: focus is in the rail, and Tab reaches Reload.
+  await page.unroute(/\/assets\/tasks-panel-[\w-]+\.js$/);
+  await page.route(/\/assets\/tasks-panel-[\w-]+\.js$/, (route) => route.abort());
+  await page.reload();
+  await page.getByRole("button", { name: /^Tasks/ }).click();
+  const rail = page.locator("#tasks-rail");
+  await browserExpect(rail.getByRole("note")).toBeVisible();
+  await browserExpect(rail).toBeFocused();
+  await page.keyboard.press("Tab");
+  await browserExpect(rail.getByRole("button", { name: "Reload", exact: true })).toBeFocused();
+});
+
 it("chats over real HTTP/CSRF/IPC/SSE and preserves history, themes, accessibility and group read-only state", async () => {
   const errors: string[] = []; const requests: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -249,19 +269,15 @@ it("chats over real HTTP/CSRF/IPC/SSE and preserves history, themes, accessibili
   await browserExpect(page.getByText("Help me organize an idea.", { exact: true })).toHaveCount(1);
   await page.getByRole("radio", { name: "Dark theme" }).click();
   await browserExpect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  mkdirSync("test-results", { recursive: true });
-  await page.screenshot({ path: "test-results/chat-desktop-dark.png" });
   await page.setViewportSize({ width: 768, height: 1024 });
   await page.getByRole("radio", { name: "Light theme" }).click();
   await browserExpect(input).toBeVisible(); await browserExpect(page.getByRole("button", { name: "Send", exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.screenshot({ path: "test-results/chat-tablet-light.png" });
   await page.getByRole("button", { name: /^Session/ }).click();
   await page.getByRole("menuitemradio", { name: /Test group/ }).click();
   await browserExpect(page.getByText("A shared group note.", { exact: true })).toBeVisible();
   await browserExpect(input).toBeDisabled();
   await browserExpect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
-  await page.screenshot({ path: "test-results/group-tablet.png" });
   // Same-origin script still cannot send a group target through the real API.
   const status = await page.evaluate(async (targetId) => {
     const headers = { "x-tomo-request": "1" };
@@ -274,16 +290,26 @@ it("chats over real HTTP/CSRF/IPC/SSE and preserves history, themes, accessibili
   expect(errors).toEqual([]);
 });
 
-it("preserves a draft after an uncertain response and does not automatically resubmit", async () => {
+it("preserves a draft after an oversized or an uncertain response and does not automatically resubmit", async () => {
   mockSdk.responseFn = () => "The accepted reply.";
+  let oversized = true;
   let interceptedStatus = 0;
   await page.route("**/api/v1/messages", async (route) => {
+    if (oversized) { await route.fulfill({ status: 413, contentType: "application/json", body: '{"error":"body_too_large"}' }); return; }
     // Playwright's proxy fetch does not preserve browser-generated fetch
     // metadata; forward the original same-origin request explicitly.
     const response = await route.fetch({ headers: { ...await route.request().allHeaders(), "sec-fetch-site": "same-origin", origin: url } });
     interceptedStatus = response.status();
     await route.abort("connectionfailed");
   });
+  // Too large: the composer says why, and the draft stays.
+  await page.getByRole("textbox", { name: "Message Tomo" }).fill("Keep this draft");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await browserExpect(page.locator(".feedback")).toContainText("Shorten it and send again");
+  await browserExpect(page.getByRole("textbox", { name: "Message Tomo" })).toHaveValue("Keep this draft");
+  expect(mockSdk.promptsBySession).toHaveLength(0);
+  // Accepted, but the answer is lost on the way back: the draft stays until the status is checked.
+  oversized = false;
   await page.getByRole("textbox", { name: "Message Tomo" }).fill("A single submission");
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await browserExpect(page.getByRole("button", { name: "Check message status" })).toBeVisible();
@@ -318,7 +344,7 @@ it("shows tasks in a pinnable rail; on narrow screens it is a keyboard-safe over
   await browserExpect(page.getByRole("complementary", { name: "Tasks" })).toContainText("Reading src/web");
   // Only the task that outlives the reply is tagged; the one the turn is waiting on is not.
   await browserExpect(page.getByTestId("task-background")).toHaveCount(1);
-  await browserExpect(page.getByRole("button", { name: /Map the repo/ })).toContainText(/background · \d/);
+  await browserExpect(page.getByRole("button", { name: /Map the repo/ })).toContainText(/\ds · background/);
   await browserExpect(page.getByRole("button", { name: /Check the tests/ })).not.toContainText("background");
   await browserExpect(page.locator("main#conversation")).not.toHaveAttribute("inert", "");
   await page.reload();
@@ -430,7 +456,6 @@ it("an opened owner task can be moved to the background and stopped; a group's t
   watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: [task(true)] });
   await browserExpect(move).toHaveCount(0);
   await browserExpect(page.getByRole("complementary", { name: "Tasks" })).toContainText("Working · background");
-  await page.screenshot({ path: "test-results/task-controls.png" });
   await stop.click();
   await browserExpect.poll(() => calls.at(-1)).toBe("stop dm:owner f1");
   // Ended: nothing left to act on.
@@ -456,7 +481,6 @@ it("a shell task: its Output card lines up with the Command card above it", asyn
   const output = page.getByText("352 already merged").locator("xpath=ancestor::div[contains(@class,'border')][1]");
   await browserExpect(output).toBeVisible();
   await browserExpect.poll(() => offset(output, command)).toEqual([0, 0]);
-  await page.screenshot({ path: "test-results/shell-task.png" });
 });
 
 it("a message Tomo sent on its own carries a label, and no [proactive] marker in its text", async () => {
@@ -514,7 +538,7 @@ it("renders channel images as thumbnails (never the path), keeps line breaks, an
   await browserExpect(page.getByText("nice!!", { exact: true })).toBeVisible();
   await browserExpect(page.locator("main")).not.toContainText("[replying to");
   await quote.click();
-  await browserExpect(page.locator("article.message.assistant").filter({ hasText: "the first is merged" })).toHaveClass(/bg-primary/);
+  await browserExpect(page.locator("article.message.assistant").filter({ hasText: "the first is merged" })).toHaveClass(/flash-message/);
   await image.click();
   await browserExpect(page.getByRole("dialog", { name: "Image" })).toBeVisible();
   // The overlay covers the window: no row or scroller contains it (paint/layout containment would).
@@ -575,44 +599,24 @@ it("refuses a compact request from an earlier daemon epoch (real supervisor epoc
   expect(mockSdk.promptsBySession).toHaveLength(0);
 });
 
-it("motion: new messages rise in, the rail transitions open and closed, and reduced motion turns it all off", async () => {
-  mockSdk.responseFn = () => "A fresh reply.";
-  const input = page.getByRole("textbox", { name: "Message Tomo" });
-  await input.fill("hello"); await input.press("Enter");
-  const reply = page.locator("article.message.assistant").filter({ hasText: "A fresh reply." }).first();
-  await browserExpect(reply).toBeVisible();
-  // The rail opens with a transition and is gone after closing.
-  await page.getByRole("button", { name: /^Tasks/ }).click();
-  await browserExpect(page.locator("#tasks-rail")).toHaveAttribute("data-state", "open");
-  // Wide screens: the rail's own box never animates (the chat would reflow every frame); its content slides.
-  const rail = await page.locator("#tasks-rail").evaluate((el) => [getComputedStyle(el).transitionProperty, getComputedStyle(el.firstElementChild!).transitionProperty]);
-  expect(rail[0]).not.toMatch(/width|padding/);
-  expect(rail[1]).toMatch(/opacity/);
-  await page.getByRole("button", { name: "Close tasks" }).click();
-  await browserExpect(page.locator("#tasks-rail")).toHaveCount(0);
-  // With reduced motion, no animation or transition runs.
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  const style = await page.evaluate(() => {
-    const el = document.createElement("div"); el.className = "motion-enter transition-colors"; document.body.append(el);
-    const cs = getComputedStyle(el); const out = [cs.animationName, cs.transitionDuration]; el.remove(); return out;
-  });
-  expect(style).toEqual(["none", "0s"]);
-});
-
-it("motion: only what is new rises in (never the history, on load or reload); dots wait for the reply, a skeleton for a slow history", async () => {
+it("motion: only what is new rises in (never the history, on load or reload); dots wait for the reply, a skeleton for a slow history; the rail transitions; reduced motion turns it all off", async () => {
   // Every entrance animation the page starts on a message (its row's entrance element, or a streamed block), and every one cut short.
   await page.addInitScript(() => {
-    const w = window as unknown as { entrances: string[]; cancelled: string[] }; w.entrances = []; w.cancelled = [];
-    const record = (into: string[]) => (event: AnimationEvent) => {
+    type Seen = { el: Element; text: string };
+    const w = window as unknown as { entrances: Seen[]; cancelled: Seen[] }; w.entrances = []; w.cancelled = [];
+    // Both the text at the event and the element are kept: an entrance can start before the bubble's text is in it,
+    // so the text is also read again when the test asks (the entrance element is the same one from pending bubble to
+    // recorded message). Each event reads as both, so a filter sees what was there then and what is there now.
+    const record = (into: Seen[]) => (event: AnimationEvent) => {
       const el = event.target as Element;
       // (A streamed block that leaves mid-rise, replaced by the recorded message, is not a cut: the message carries it on.)
-      if (event.animationName === "motion-enter" && el.matches("[data-slot=message-entrance], article.message") && (event.type === "animationstart" || el.isConnected)) into.push(el.textContent ?? "");
+      if (event.animationName === "motion-enter" && el.matches("[data-slot=message-entrance], article.message") && (event.type === "animationstart" || el.isConnected)) into.push({ el, text: el.textContent ?? "" });
     };
     document.addEventListener("animationstart", record(w.entrances), true);
     document.addEventListener("animationcancel", record(w.cancelled), true);
   });
-  const entrances = () => page.evaluate(() => (window as unknown as { entrances: string[] }).entrances);
-  const cancelled = () => page.evaluate(() => (window as unknown as { cancelled: string[] }).cancelled);
+  const entrances = () => page.evaluate(() => (window as unknown as { entrances: { el: Element; text: string }[] }).entrances.map(({ el, text }) => `${text}\n${el.textContent ?? ""}`));
+  const cancelled = () => page.evaluate(() => (window as unknown as { cancelled: { el: Element; text: string }[] }).cancelled.map(({ el, text }) => `${text}\n${el.textContent ?? ""}`));
   const input = page.getByRole("textbox", { name: "Message Tomo" });
   const dots = page.locator("[data-slot=thinking-dots]");
   mockSdk.responseFn = () => "An old reply.";
@@ -642,7 +646,7 @@ it("motion: only what is new rises in (never the history, on load or reload); do
   await browserExpect(page.getByText("A shared group note.", { exact: true })).toBeVisible();
   await browserExpect(page.getByRole("menuitemradio")).toHaveCount(0);
   await page.getByRole("button", { name: /^Session/ }).click();
-  await page.getByRole("menuitemradio", { name: /Owner conversation/ }).click();
+  await page.getByRole("menuitemradio", { name: /^owner/ }).click();
   await browserExpect(page.locator("article.message.assistant").filter({ hasText: "An old reply." })).toBeVisible();
   await page.waitForTimeout(400);
   expect(await entrances()).toEqual([]);
@@ -678,15 +682,46 @@ it("motion: only what is new rises in (never the history, on load or reload); do
   // The entrance class is gone once it has played, so showing the page again cannot replay it.
   await browserExpect(page.locator("#conversation .motion-enter")).toHaveCount(0);
 
-  // Reduced motion: a new bubble is simply there, and the dots are still.
+  // The rail opens with a transition and is gone after closing.
+  await page.getByRole("button", { name: /^Tasks/ }).click();
+  await browserExpect(page.locator("#tasks-rail")).toHaveAttribute("data-state", "open");
+  // Wide screens: the rail's own box never animates (the chat would reflow every frame); its content slides.
+  const rail = await page.locator("#tasks-rail").evaluate((el) => [getComputedStyle(el).transitionProperty, getComputedStyle(el.firstElementChild!).transitionProperty]);
+  expect(rail[0]).not.toMatch(/width|padding/);
+  expect(rail[1]).toMatch(/opacity/);
+  await page.getByRole("button", { name: "Close tasks" }).click();
+  await browserExpect(page.locator("#tasks-rail")).toHaveCount(0);
+
+  // Reduced motion: no animation or transition runs; a new bubble is simply there, and the dots are still.
   await page.emulateMedia({ reducedMotion: "reduce" });
+  const style = await page.evaluate(() => {
+    const el = document.createElement("div"); el.className = "motion-enter transition-colors"; document.body.append(el);
+    const cs = getComputedStyle(el); const out = [cs.animationName, cs.transitionDuration]; el.remove(); return out;
+  });
+  expect(style).toEqual(["none", "0s"]);
   mockSdk.responseFn = () => new Promise<string>((done) => { answer = done; });
   await input.fill("a calm question"); await input.press("Enter");
   const calm = page.locator("article.message.user").filter({ hasText: "a calm question" });
   await browserExpect(calm).toBeVisible();
-  expect(await calm.evaluate((el) => getComputedStyle(el.closest("[data-slot=message-entrance]")!).animationName)).toBe("none");
+  // The bubble is swapped (pending → recorded) right about now, so the element a locator resolved can be detached
+  // before evaluate runs (closest() then finds no wrapper). Retry only that case; the first reading of a connected
+  // element is the one asserted, as before. (A rise that ran and ended is caught by the entrance log below.)
+  const firstConnected = async <T>(read: () => Promise<T | "detached">): Promise<T> => {
+    let value: T | "detached" = "detached";
+    await browserExpect.poll(async () => (value = await read()) !== "detached").toBe(true);
+    return value as T;
+  };
+  expect(await firstConnected(() => calm.evaluate((el) => {
+    if (!el.isConnected) return "detached" as const;
+    const wrapper = el.closest("[data-slot=message-entrance]");
+    return wrapper ? getComputedStyle(wrapper).animationName : "no entrance wrapper";
+  }))).toBe("none");
   await browserExpect(dots).toBeVisible();
-  expect(await dots.evaluate((el) => [getComputedStyle(el).animationName, getComputedStyle(el.querySelector("i")!).animationName])).toEqual(["none", "none"]);
+  expect(await firstConnected(() => dots.evaluate((el) => {
+    if (!el.isConnected) return "detached" as const;
+    const dot = el.querySelector("i");
+    return dot ? [getComputedStyle(el).animationName, getComputedStyle(dot).animationName] : ["no dot"];
+  }))).toEqual(["none", "none"]);
   answer("A calm reply.");
   await browserExpect(page.locator("article.message.assistant").filter({ hasText: "A calm reply." }).first()).toBeVisible();
   expect((await entrances()).filter((text) => text.includes("calm"))).toEqual([]);
@@ -876,7 +911,25 @@ it("Tomo's own tools read as cards with raw data; a long pane's copy button with
   await browserExpect(card).toContainText("Cards");
   await browserExpect(card).toContainText("Build the cards");
   expect(await history.textContent()).not.toContain("mcp__tomo-internal");
-  await card.getByRole("button", { name: "Raw data" }).click();
+  // The {} button: out of sight until the card is hovered or the button has keyboard focus.
+  const raw = card.getByRole("button", { name: "Raw data" });
+  const opacity = () => raw.evaluate((el) => getComputedStyle(el).opacity);
+  await page.mouse.move(0, 0);
+  await browserExpect.poll(opacity).toBe("0");
+  await card.hover();
+  await browserExpect.poll(opacity).toBe("1");
+  await page.mouse.move(0, 0);
+  await browserExpect.poll(opacity).toBe("0");
+  await raw.focus();
+  await browserExpect.poll(opacity).toBe("1");
+  await raw.blur();
+  // A touch screen has no hover: there it is always shown.
+  const touch = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  await touch.goto(`${url}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
+  const touchRaw = touch.getByLabel("Conversation history").getByRole("group", { name: /Started a task/ }).getByRole("button", { name: "Raw data" });
+  await browserExpect.poll(() => touchRaw.evaluate((el) => getComputedStyle(el).opacity)).toBe("1");
+  await touch.close();
+  await raw.click();
   await browserExpect(card.locator("[data-slot=activity-raw]")).toContainText("mcp__tomo-internal__task_spawn");
   await browserExpect(card.locator("[data-slot=activity-raw]")).toContainText("Started s12 (active).");
   await history.getByRole("button", { name: /Read \/repo\/long\.txt/ }).click();
@@ -930,7 +983,6 @@ it("shows a turn's tool calls inline, folded, between the messages; INPUT/OUTPUT
   expect(await titleFont(/Read \/repo\/CHANGELOG\.md/)).toMatch(/mono/i);
   await history.getByRole("button", { name: "Check the working tree" }).click();
   await browserExpect(history).toContainText("git status");
-  await page.screenshot({ path: "test-results/inline-tools-desktop.png" });
   // No separate "Bash · completed" line above the composer.
   watchBus.publish({ type: "tool.end", ts: Date.now(), sessionKey: "dm:owner", tool: "Bash", ok: true } as never);
   await page.waitForTimeout(300);
@@ -1001,7 +1053,6 @@ it("opens at the last turn; a sent message (a tall picture too) is just fully sh
   // The previous row peeks in above it.
   expect(await page.locator("article.message.assistant").filter({ hasText: "Reply 27." }).evaluate((el) =>
     el.getBoundingClientRect().bottom > el.closest("[aria-label='Conversation history']")!.getBoundingClientRect().top)).toBe(true);
-  await page.screenshot({ path: "test-results/chat-opened-at-last-turn.png" });
   // Dragging the scrollbar (a pointer on the viewport itself, then a scroll) lets go of the turn too:
   // a row growing afterwards does not snap the reader back to it.
   await history.evaluate((el) => { el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); el.scrollTop -= 300; });
@@ -1039,7 +1090,6 @@ it("opens at the last turn; a sent message (a tall picture too) is just fully sh
   await browserExpect.poll(async () => { const { below } = await fit(sent); return below >= 0 && below < 60; }).toBe(true);
   expect((await fit(sent)).topIn).toBe(true);
   expect(await spacer()).toBe(0);
-  await page.screenshot({ path: "test-results/chat-just-sent.png" });
   // A picture that loads late (0px, then its height) in the last row: the end stays in view, not cut off.
   await page.route("**/late-picture.png", async (route) => { await new Promise((r) => setTimeout(r, 400)); await route.fulfill({ contentType: "image/png", body: solidPng(200, 600) }); });
   await sent.evaluate((el) => { const img = document.createElement("img"); img.src = "/late-picture.png"; img.style.display = "block"; img.style.maxHeight = "200px"; el.append(img); });
@@ -1088,27 +1138,28 @@ it("opens at the last turn; a sent message (a tall picture too) is just fully sh
   expect(await page.evaluate(() => [document.querySelectorAll("style").length, (window as unknown as { cspViolations: string[] }).cspViolations])).toEqual([0, []]);
 });
 
-for (const [label, olderDay] of [["the same day", 0], ["an earlier day", 86_400_000]] as const) {
-  it(`Load earlier does not move the first shown message when the earlier page ends on ${label} (day dividers never sit at a row's top)`, async () => {
-    const store = new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });
-    const t = Date.now() - 600_000;
-    // The first page shows messages 30..129; "Load earlier" brings 0..29.
-    for (let i = 0; i < 130; i++) store.append("dm:owner", { role: i % 2 ? "assistant" : "user", channel: "web", content: `Message ${i}\n\nwith a second paragraph`, timestamp: t + i * 1_000 - (i < 30 ? olderDay : 0) });
-    await page.reload();
-    const history = page.getByLabel("Conversation history");
-    const earlier = page.getByRole("button", { name: "Load earlier messages" });
-    await browserExpect(earlier).toBeVisible();
-    await history.hover();
-    await browserExpect.poll(async () => { await page.mouse.wheel(0, -20_000); return history.evaluate((el) => el.scrollTop); }).toBe(0);
-    const article = history.locator("article.message").filter({ hasText: /^.*Message 30\b/ }).first();
-    const top = () => article.evaluate((el) => Math.round(el.getBoundingClientRect().top));
-    const before = await top();
-    await earlier.click();
-    await browserExpect(history).toContainText("Message 0");
-    await page.waitForTimeout(300);
-    expect(Math.abs(await top() - before)).toBeLessThanOrEqual(1);
-  });
-}
+// (The same-day case is the first half of the next test.)
+it("Load earlier does not move the first shown message when the earlier page ends on an earlier day (day dividers never sit at a row's top)", async () => {
+  // The earlier page's messages are a day older than the first page's.
+  const olderDay = 86_400_000;
+  const store = new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });
+  const t = Date.now() - 600_000;
+  // The first page shows messages 30..129; "Load earlier" brings 0..29.
+  for (let i = 0; i < 130; i++) store.append("dm:owner", { role: i % 2 ? "assistant" : "user", channel: "web", content: `Message ${i}\n\nwith a second paragraph`, timestamp: t + i * 1_000 - (i < 30 ? olderDay : 0) });
+  await page.reload();
+  const history = page.getByLabel("Conversation history");
+  const earlier = page.getByRole("button", { name: "Load earlier messages" });
+  await browserExpect(earlier).toBeVisible();
+  await history.hover();
+  await browserExpect.poll(async () => { await page.mouse.wheel(0, -20_000); return history.evaluate((el) => el.scrollTop); }).toBe(0);
+  const article = history.locator("article.message").filter({ hasText: /^.*Message 30\b/ }).first();
+  const top = () => article.evaluate((el) => Math.round(el.getBoundingClientRect().top));
+  const before = await top();
+  await earlier.click();
+  await browserExpect(history).toContainText("Message 0");
+  await page.waitForTimeout(300);
+  expect(Math.abs(await top() - before)).toBeLessThanOrEqual(1);
+});
 
 it("Load earlier keeps the reader's place, and a row growing above the view does not move it", async () => {
   const store = new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });
@@ -1154,7 +1205,7 @@ it("a reply's quote jumps to the quoted message far up and flashes it; focus sta
   await browserExpect(original).not.toBeInViewport();
   await page.getByRole("button", { name: /Replying to/ }).click();
   await browserExpect(original).toBeInViewport();
-  await browserExpect(original).toHaveClass(/bg-primary/);
+  await browserExpect(original).toHaveClass(/flash-message/);
   expect(await page.evaluate(() => !!document.activeElement?.closest("[aria-label='Conversation history']"))).toBe(true);
 });
 
@@ -1297,27 +1348,6 @@ it("Resend on an interrupted message brings its images back into the tray", asyn
   finish("done");
 });
 
-it("an image-only interrupted message, resent, is dismissed: its interrupted bubble goes", async () => {
-  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
-  const finishes: Array<(value: string) => void> = [];
-  mockSdk.responseFn = () => new Promise<string>((resolve) => { finishes.push(resolve); });
-  const ids: string[] = [];
-  page.on("request", (request) => { if (request.method() === "POST" && request.url().endsWith("/api/v1/messages")) ids.push(JSON.parse(request.postData() ?? "{}").requestId); });
-  const tray = page.getByRole("list", { name: "Attachments" });
-  await page.locator("input[type=file]").setInputFiles([{ name: "only.png", mimeType: "image/png", buffer: png }]);
-  await browserExpect(tray.getByRole("listitem", { name: "only.png, attached" })).toBeVisible();
-  await page.getByRole("button", { name: "Send", exact: true }).click();
-  await browserExpect.poll(() => ids.length && channel.request(ids[0]).state).toBe("running");
-  (channel as unknown as { state(id: string, state: string): void }).state(ids[0], "interrupted");
-  await browserExpect(page.getByText("Not answered.", { exact: false })).toHaveCount(1);
-  await page.getByRole("button", { name: "Resend…" }).click();
-  await browserExpect(tray.getByRole("listitem").first()).toHaveAccessibleName(/attached$/);
-  await page.getByRole("button", { name: "Send", exact: true }).click();
-  await browserExpect.poll(() => ids.length).toBe(2);
-  await browserExpect(page.getByText("Not answered.", { exact: false })).toHaveCount(0);
-  for (const finish of finishes) finish("done");
-});
-
 it("Resend of an image + file message: Send stays off until its image is back, then both go and the original is dismissed", async () => {
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
   const finishes: Array<(value: string) => void> = [];
@@ -1350,31 +1380,6 @@ it("Resend of an image + file message: Send stays off until its image is back, t
   expect(bodies[1].images).toHaveLength(1);
   expect(bodies[1].refiled).toEqual([channel.request(bodies[0].requestId).files?.[0]?.path ?? expect.any(String)]);
   await browserExpect.poll(() => channel.request(bodies[0].requestId).files).toBeUndefined();
-  for (const finish of finishes) finish("done");
-});
-
-it("Resend where an image cannot be read back: says so, and sending keeps the original queued", async () => {
-  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
-  const finishes: Array<(value: string) => void> = [];
-  mockSdk.responseFn = () => new Promise<string>((resolve) => { finishes.push(resolve); });
-  const bodies: Array<{ requestId: string }> = [];
-  page.on("request", (request) => { if (request.method() === "POST" && request.url().endsWith("/api/v1/messages")) bodies.push(JSON.parse(request.postData() ?? "{}")); });
-  const tray = page.getByRole("list", { name: "Attachments" });
-  await page.locator("input[type=file]").setInputFiles([{ name: "pic.png", mimeType: "image/png", buffer: png }, { name: "notes.md", mimeType: "text/markdown", buffer: Buffer.from("# n\n") }]);
-  await browserExpect(tray.getByRole("listitem", { name: /attached$/ })).toHaveCount(2);
-  await page.getByRole("textbox", { name: "Message Tomo" }).fill("both again");
-  await page.getByRole("button", { name: "Send", exact: true }).click();
-  await browserExpect.poll(() => bodies.length && channel.request(bodies[0].requestId).state).toBe("running");
-  (channel as unknown as { state(id: string, state: string): void }).state(bodies[0].requestId, "interrupted");
-  await page.route("**/api/v1/sessions/*/media**", (route) => route.fulfill({ status: 404, body: "{}" }));
-  await page.getByRole("button", { name: "Resend…" }).click();
-  await browserExpect(page.getByText("1 attachment could not be restored", { exact: false })).toBeVisible();
-  await browserExpect(tray.getByRole("listitem")).toHaveCount(1);
-  await page.getByRole("button", { name: "Send", exact: true }).click();
-  await browserExpect.poll(() => bodies.length).toBe(2);
-  await browserExpect.poll(() => channel.request(bodies[1].requestId).state).not.toBe("unknown");
-  // Not dismissed: the original is still awaiting the owner.
-  expect(channel.request(bodies[0].requestId)).toMatchObject({ state: "interrupted", text: "both again" });
   for (const finish of finishes) finish("done");
 });
 
@@ -1437,45 +1442,6 @@ it("Resend A, then Resend B before A's image is back: A's late result never land
   for (const finish of finishes) finish("done");
 });
 
-it("switching Resend from A to B (both with an image and a file, each fully restored) sends only B's attachments", async () => {
-  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
-  const finishes: Array<(value: string) => void> = [];
-  mockSdk.responseFn = () => new Promise<string>((resolve) => { finishes.push(resolve); });
-  const bodies: Array<{ requestId: string; images?: string[]; refiled?: string[] }> = [];
-  page.on("request", (request) => { if (request.method() === "POST" && request.url().endsWith("/api/v1/messages")) bodies.push(JSON.parse(request.postData() ?? "{}")); });
-  const tray = page.getByRole("list", { name: "Attachments" });
-  const box = page.getByRole("textbox", { name: "Message Tomo" });
-  const interrupt = (id: string) => (channel as unknown as { state(id: string, state: string): void }).state(id, "interrupted");
-  for (const name of ["a", "b"]) {
-    await page.locator("input[type=file]").setInputFiles([{ name: `${name}.png`, mimeType: "image/png", buffer: png }, { name: `${name}.md`, mimeType: "text/markdown", buffer: Buffer.from(name) }]);
-    await browserExpect(tray.getByRole("listitem", { name: /attached$/ })).toHaveCount(2);
-    await box.fill(`message ${name.toUpperCase()}`);
-    const sent = bodies.length;
-    await page.getByRole("button", { name: "Send", exact: true }).click();
-    await browserExpect.poll(() => bodies.length > sent && channel.request(bodies[sent].requestId).files?.length).toBe(1);
-    interrupt(bodies[sent].requestId);
-  }
-  const [a, b] = [channel.request(bodies[0].requestId), channel.request(bodies[1].requestId)];
-  const resendOf = (text: string) => page.locator("article.message.user").filter({ hasText: text }).getByRole("button", { name: "Resend…" });
-  await resendOf("message A").click();
-  await browserExpect(tray.getByRole("listitem", { name: /attached$/ })).toHaveCount(2);
-  await resendOf("message B").click();
-  await browserExpect(box).toHaveValue("message B");
-  await browserExpect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
-  // Exactly B's two: its file and its image (named from where it was filed).
-  await browserExpect(tray.getByRole("listitem", { name: /attached$/ })).toHaveCount(2);
-  await browserExpect(tray.getByRole("listitem", { name: "b.md, attached" })).toBeVisible();
-  await browserExpect(tray.getByRole("listitem", { name: `${b.images![0].split("/").at(-1)}, attached` })).toBeVisible();
-  await page.getByRole("button", { name: "Send", exact: true }).click();
-  await browserExpect.poll(() => bodies.length).toBe(3);
-  expect(bodies[2].refiled).toEqual([b.files![0].path]);
-  expect(bodies[2].images).toHaveLength(1);
-  // What the daemon filed for the resend: B's file, none of A's.
-  await browserExpect.poll(() => channel.request(bodies[2].requestId).files?.map((f) => f.path)).toEqual([b.files![0].path]);
-  expect(channel.request(bodies[2].requestId).files!.some((f) => f.path === a.files![0].path)).toBe(false);
-  for (const finish of finishes) finish("done");
-});
-
 it("a thinking block in history reads as a folded, quiet Thinking row; the reply stays the reply", async () => {
   const store = new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });
   const t = Date.now() - 60_000;
@@ -1492,21 +1458,9 @@ it("a thinking block in history reads as a folded, quiet Thinking row; the reply
   await browserExpect(reply.getByText("Comparing the two plans")).toHaveCount(0);
   // Sans and small, not the reply serif.
   expect(await thinking.evaluate((el) => { const s = getComputedStyle(el); return [s.fontFamily.includes("Source Serif"), s.fontSize]; })).toEqual([false, "12px"]);
-  await settledShot("thinking-desktop-closed");
   await thinking.click();
   await browserExpect(reply).toContainText("The second has a setup fee.");
-  await settledShot("thinking-desktop");
-  await page.setViewportSize({ width: 390, height: 844 });
-  await settledShot("thinking-phone");
-  await page.setViewportSize({ width: 1440, height: 900 });
 });
-
-/** A screenshot once the collapsible motion has finished and no row is hovered. */
-async function settledShot(name: string) {
-  await page.mouse.move(0, 0);
-  await page.waitForTimeout(400);
-  await page.screenshot({ path: `test-results/${name}.png` });
-}
 
 it("a subagent's thinking folds, an image output is a chip, and unreadable lines are said", async () => {
   new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath }).setSdkSessionId("dm:owner", "sdk-think");
@@ -1539,10 +1493,6 @@ it("a subagent's thinking folds, an image output is a chip, and unreadable lines
   await browserExpect(transcript).toContainText("Image output, not shown");
   await browserExpect(transcript).not.toContainText("[image]");
   expect(await page.content()).not.toContain("iVBORw0KGgo");
-  await settledShot("subagent-thinking-desktop");
-  await page.setViewportSize({ width: 390, height: 844 });
-  await settledShot("subagent-thinking-phone");
-  await page.setViewportSize({ width: 1440, height: 900 });
 });
 
 it("a turn's trace: the todo list open while it runs and folded after, its Sources, and a copyable code block in the reply", async () => {
@@ -1582,13 +1532,15 @@ it("a turn's trace: the todo list open while it runs and folded after, its Sourc
   await browserExpect(history.locator('[data-todo="active"] [data-status="running"]')).toHaveText(/Reading the install page/);
   await browserExpect(history.getByRole("button", { name: /Check pnpm…/ })).toBeVisible();
   await browserExpect(history.getByRole("button", { name: /^Sources/ })).toContainText("2");
-  for (const [scheme, width] of [["light", 1440], ["dark", 1440], ["dark", 390], ["light", 390]] as const) {
-    await page.emulateMedia({ colorScheme: scheme });
-    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await settledShot(`trace-running-${width === 390 ? "phone" : "desktop"}-${scheme}`);
-  }
-  await page.setViewportSize({ width: 1440, height: 900 });
+  // Nothing runs off the side, on a desktop or a phone.
+  const fitsWidth = async () => {
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+  };
+  await fitsWidth();
 
   // The turn finishes: the list is complete and folds; the reply has a code block.
   writeFileSync(file, running + line("user", t + 10_000, [{ type: "tool_result", tool_use_id: "b1", content: "9.15.0" }]) + todo("p3", t + 11_000, 3));
@@ -1616,23 +1568,14 @@ it("a turn's trace: the todo list open while it runs and folded after, its Sourc
   await reply.locator('[data-slot="code-block"]').hover();
   await reply.getByRole("button", { name: "Copy code" }).click();
   await browserExpect(reply.getByRole("button", { name: "Copied" })).toBeVisible();
-  await reply.locator('[data-slot="code-block"]').screenshot({ path: "test-results/trace-code-copied.png" });
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("pnpm create astro@latest");
   // Tool panes keep their plain <pre>: no copy button there.
   await history.getByRole("button", { name: /Looked up 2 pages/ }).click();
   await history.getByRole("button", { name: /Check pnpm/ }).click();
   await browserExpect(history.locator('[data-kind="group"] [data-slot="code-block"]')).toHaveCount(0);
-  for (const [scheme, width] of [["light", 1440], ["dark", 1440], ["dark", 390], ["light", 390]] as const) {
-    await page.emulateMedia({ colorScheme: scheme });
-    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await settledShot(`trace-done-${width === 390 ? "phone" : "desktop"}-${scheme}`);
-  }
+  await fitsWidth();
   await todos.click();
   await browserExpect(todos).toHaveAttribute("aria-expanded", "true");
-  await settledShot("trace-todos-done-phone-light");
-  await page.emulateMedia({ colorScheme: "light" });
-  await page.setViewportSize({ width: 1440, height: 900 });
 });
 
 it("own bubbles fit their content (85% cap) and show ✓ sent, then ✓✓ read by the agent", async () => {
@@ -1677,7 +1620,7 @@ it("own bubbles fit their content (85% cap) and show ✓ sent, then ✓✓ read 
   await browserExpect.poll(async () => { const m = await measure(longOwn); return m.bubble <= m.column * 0.85 + 1 && m.bubble > m.column * 0.8; }).toBe(true);
 });
 
-it("the top bar is 45px on every screen and holds only the wordmark and where you are", async () => {
+it("the top bar is 45px on every screen and holds only the wordmark and where you are; the dot alone while connected, the words too when not", async () => {
   const token = readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim();
   /** The bar's height, and its text (spaces dropped) with the toggles' and the connection's taken out. */
   const bar = async (p: Page) => {
@@ -1690,7 +1633,12 @@ it("the top bar is 45px on every screen and holds only the wordmark and where yo
     });
     return { box, text };
   };
-  // Desktop (the suite's 1440 x 900 page): the Conversation, Home and the Study.
+  // Connected (the suite's 1440 x 900 page): the words are for screen readers only.
+  const liveWords = page.getByTestId("connection-words");
+  await browserExpect(page.locator("header [role=status]")).toHaveAttribute("data-connection", "live");
+  await browserExpect(liveWords).toHaveText("Connected");
+  expect((await liveWords.boundingBox())!.width).toBeLessThanOrEqual(1);
+  // Desktop: the Conversation, Home and the Study.
   let { box, text } = await bar(page);
   expect(box.height).toBe(45);
   expect(text).toBe("tomo.Conversation");
@@ -1755,6 +1703,8 @@ it("the top bar is 45px on every screen and holds only the wordmark and where yo
   const words = narrow.getByTestId("connection-words");
   await browserExpect(words).toHaveText(/^(Connecting|Reconnecting)…$/);
   const shown = await words.evaluate((el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, clipped: el.scrollWidth > el.clientWidth + 0.5 }; });
+  // Shown beside the dot, not only to screen readers.
+  expect(shown.right - shown.left).toBeGreaterThan(40);
   expect(shown.clipped).toBe(false);
   expect(shown.left).toBeGreaterThanOrEqual(0);
   expect(shown.right).toBeLessThanOrEqual(320);

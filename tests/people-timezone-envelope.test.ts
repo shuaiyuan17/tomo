@@ -72,10 +72,10 @@ const OWNER = { name: "owner", channels: { telegram: "12345" }, replyPolicy: "la
 /** A zone that is never the host's here, and never observes daylight saving. */
 const SENDER_TZ = "Asia/Tokyo";
 
-/** The stamp shape as it was BEFORE this feature: no sender segment at all. */
-const STAMP_WITHOUT_SENDER = /^\[telegram · \w{3} \d{2}\/\d{2} \d{2}:\d{2} [^\]]{2,8}\] /;
+/** The host timestamp without a sender segment. */
+const STAMP_WITHOUT_SENDER = /^\[telegram · \w{3} \d{4}\/\d{2}\/\d{2} \d{2}:\d{2} [^\]]{2,8}\] /;
 /** The stamp shape WITH one: `· sender <mm/dd> <hh:mm> <zone>` before the `]`. */
-const STAMP_WITH_SENDER = /^\[telegram · \w{3} \d{2}\/\d{2} \d{2}:\d{2} [A-Z]{2,5} · sender (\d{2}\/\d{2} \d{2}:\d{2} \S+)\] /;
+const STAMP_WITH_SENDER = /^\[telegram · \w{3} \d{4}\/\d{2}\/\d{2} \d{2}:\d{2} [A-Z]{2,5} · sender (\d{2}\/\d{2} \d{2}:\d{2} \S+)\] /;
 
 function writePerson(dir: string, file: string, content: string): void {
   mkdirSync(dir, { recursive: true });
@@ -164,63 +164,9 @@ describe("sender-local time on the inbound envelope", () => {
     expect(prompt).toContain("ali (Alice Example): @tomo are you around?");
   });
 
-  it("leaves the envelope exactly as it was for a sender with no timezone", async () => {
-    publicPerson("bob.md", `---\nname: Bob Example\ntelegram: 5002\n---\n`);
-
-    const { prompt } = await promptFor({
-      chatId: GROUP_CHAT_ID,
-      text: "@tomo hello",
-      isGroup: true,
-      isMentioned: true,
-      senderName: "Bob Example",
-      senderId: "5002",
-    });
-
-    expect(prompt).toMatch(STAMP_WITHOUT_SENDER);
-    expect(prompt).not.toContain("· sender");
-  });
-
-  it("adds nothing for an unresolvable sender or an unusable timezone", async () => {
-    publicPerson("carol.md", `---\nname: Carol Example\ntelegram: 5003\ntimezone: Not/AZone\n---\n`);
-
-    const broken = await promptFor({
-      chatId: GROUP_CHAT_ID,
-      text: "@tomo hello",
-      isGroup: true,
-      isMentioned: true,
-      senderName: "Carol Example",
-      senderId: "5003",
-    });
-    expect(broken.prompt).toMatch(STAMP_WITHOUT_SENDER);
-    expect(broken.prompt).not.toContain("· sender");
-
-    const stranger = await promptFor({
-      chatId: GROUP_CHAT_ID,
-      text: "@tomo hello",
-      isGroup: true,
-      isMentioned: true,
-      senderName: "Nobody In The Registry",
-      senderId: "9999",
-    });
-    expect(stranger.prompt).toMatch(STAMP_WITHOUT_SENDER);
-    expect(stranger.prompt).not.toContain("· sender");
-  });
-
-  it("adds nothing when the sender keeps the same clock as the host", async () => {
-    publicPerson("dan.md", `---\nname: Dan Example\ntelegram: 5004\ntimezone: ${HOST_TZ}\n---\n`);
-
-    const { prompt } = await promptFor({
-      chatId: GROUP_CHAT_ID,
-      text: "@tomo hello",
-      isGroup: true,
-      isMentioned: true,
-      senderName: "Dan Example",
-      senderId: "5004",
-    });
-
-    expect(prompt).toMatch(STAMP_WITHOUT_SENDER);
-    expect(prompt).not.toContain("· sender");
-  });
+  // The no-segment cases (no timezone, an unusable one, a stranger, the
+  // host's own clock) are formatInboundStamp's and resolveSenderTimeZone's:
+  // inbound-markers.test.ts and people.test.ts pin them.
 
   it("never spends a private record's timezone on a group message", async () => {
     // Same human, private record: DM-only, and a group message must not be

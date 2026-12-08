@@ -81,7 +81,7 @@ export function sdkForceSummarizer(opts: ForceSummarizerOptions): (stretch: Stre
           strictMcpConfig: true,
           settingSources: [],
           plugins: [],
-          maxTurns: 1,
+          // No maxTurns: with no tools there is no second round to cap.
           persistSession: false,
           cwd: tmpdir(),
           abortController,

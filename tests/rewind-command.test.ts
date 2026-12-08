@@ -288,13 +288,18 @@ describe("/rewind", () => {
     const { agent, channel, store } = setup();
     prepare.mockImplementationOnce(() => new Promise(() => {}));
     const holds = () => (agent as unknown as { liveSessionManager: { sessionHolds: Map<string, unknown> } }).liveSessionManager.sessionHolds;
+    // The rewind step's 3 s deadline as 50 ms: what matters is that it is bounded, not its length.
+    type Step = (label: string, timeoutMs: number, run: () => Promise<unknown>) => Promise<void>;
+    const steps = agent as unknown as { boundedShutdownStep: Step };
+    const bounded = steps.boundedShutdownStep.bind(agent);
+    steps.boundedShutdownStep = (label, timeoutMs, run) => bounded(label, label === "rewind" ? 50 : timeoutMs, run);
     void command(channel);
     await vi.waitFor(() => expect(prepare).toHaveBeenCalledOnce());
     expect(holds().size).toBe(1);
     await agent.stop();
     expect(holds().size).toBe(0);
     expect(store.getSdkSessionId("dm:example")).toBe("source-example");
-  }, 10_000);
+  });
 
   it("does not mention a stopped turn when nothing was running", async () => {
     const { agent, channel } = setup();

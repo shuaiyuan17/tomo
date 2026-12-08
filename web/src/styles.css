@@ -27,6 +27,7 @@
   --app-header: calc(45px + env(safe-area-inset-top));
   color-scheme: light;
   --background: #f4efe6;
+  --sidebar-surface: #efe9dd; /* half a step below the page: the sidebar reads as its own plane without a rule */
   --foreground: #2a2622;
   --card: #fbf8f1;
   --card-foreground: #2a2622;
@@ -47,6 +48,16 @@
   --shimmer-base: #70665d;
   --shimmer-glint: #c3cfaf;
   --warn: #93591a; /* ≥ 4.5:1 for the small usage percentages */
+  /* Code syntax tokens on --card (#fbf8f1): ≥ 4.5:1 contrast, tuned to the paper palette. */
+  --tok-kw: #7c3f68;
+  --tok-str: #476437;
+  --tok-com: #7c7267;
+  --tok-num: #9c4b23;
+  --tok-fn: #2d5e94;
+  --tok-type: #2a6f5e;
+  --tok-prop: #6e4c2e;
+  --tok-add: #3f6a34;
+  --tok-del: #a4483a;
   --radius: 0.75rem;
   /* Serif for the brand and Tomo's replies; Chinese always in PingFang (sans). */
   --font-serif: "Source Serif 4", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", sans-serif;
@@ -56,6 +67,7 @@
 .dark {
   color-scheme: dark;
   --background: #1e1c1b;
+  --sidebar-surface: #1a1817;
   --foreground: #e8e2d6;
   --card: #27231f;
   --card-foreground: #e8e2d6;
@@ -76,6 +88,53 @@
   --shimmer-base: #6f675c;
   --shimmer-glint: #fbf6ec;
   --warn: #e0a15a;
+  /* Code syntax tokens on --card (#27231f): ≥ 4.5:1 contrast, muted to match dark paper. */
+  --tok-kw: #d19ec2;
+  --tok-str: #a8c28a;
+  --tok-com: #8c8174;
+  --tok-num: #dfa06c;
+  --tok-fn: #88b4e3;
+  --tok-type: #7ec2ac;
+  --tok-prop: #d9be95;
+  --tok-add: #94bd82;
+  --tok-del: #d9826f;
+}
+/* Fallback before theme-init.js / React mounts when OS prefers dark and the user has not chosen light. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --background: #1e1c1b;
+    --sidebar-surface: #1a1817;
+    --foreground: #e8e2d6;
+    --card: #27231f;
+    --card-foreground: #e8e2d6;
+    --popover: #27231f;
+    --popover-foreground: #e8e2d6;
+    --primary: #c9a97a;
+    --primary-foreground: #1e1c1b;
+    --secondary: #2f2a24;
+    --secondary-foreground: #e8e2d6;
+    --muted: #2f2a24;
+    --muted-foreground: #b3a899;
+    --accent: #35302a;
+    --accent-foreground: #e8e2d6;
+    --destructive: #d9826f;
+    --border: #4e463c;
+    --input: #4e463c;
+    --ring: #c9a97a;
+    --shimmer-base: #6f675c;
+    --shimmer-glint: #fbf6ec;
+    --warn: #e0a15a;
+    --tok-kw: #d19ec2;
+    --tok-str: #a8c28a;
+    --tok-com: #8c8174;
+    --tok-num: #dfa06c;
+    --tok-fn: #88b4e3;
+    --tok-type: #7ec2ac;
+    --tok-prop: #d9be95;
+    --tok-add: #94bd82;
+    --tok-del: #d9826f;
+  }
 }
 
 /* Motion: one ease-out curve, short durations (120–250 ms); everything is
@@ -92,6 +151,14 @@
   --motion-wait: 300ms;
 }
 @theme {
+  /* The app shell's two widths, the same numbers as PHONE_QUERY and OVERLAY_QUERY in layers.ts
+     (tests/web-breakpoints.test.ts holds them together). As breakpoints, so `max-phone:` and
+     `max-overlay:` sort among the pages' own `max-[...]` thresholds by width:
+     max-phone:  below 600px, the phone layout (the sidebar is a drawer);
+     max-overlay: below 1024px, the Tasks rail and the Home conversation slide over the page;
+     min-overlay: 1024px and up, both pinned. */
+  --breakpoint-phone: 600px;
+  --breakpoint-overlay: 1024px;
   --ease-soft: cubic-bezier(0.2, 0.8, 0.2, 1);
   /* Entrances: a gentler ease-out (cubic) than ease-soft, so the rise is visible rather than over in the first frames. */
   --ease-enter: cubic-bezier(0.33, 1, 0.68, 1);
@@ -132,6 +199,9 @@
   --animate-mark: mark-draw 1.9s cubic-bezier(0.45, 0.05, 0.3, 0.95) infinite;
   @keyframes mark-draw { 0% { stroke-dashoffset: 100; } 55% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: -100; } }
   @keyframes rail-in { from { transform: translateX(100%); } }
+  /* A running row's mark (status-mark.tsx): its halo swells and fades, a loop like the shimmer. */
+  --animate-breathe: status-breathe 2s ease-in-out infinite;
+  @keyframes status-breathe { 0%, 100% { transform: scale(1); opacity: 0.3; } 50% { transform: scale(1.35); opacity: 0.12; } }
 }
 
 @layer base {
@@ -173,6 +243,10 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
     .shimmer, [data-slot="trace-line"][data-status="running"] > [data-slot="trace-title"] { color: var(--shimmer-base); background: none; }
   }
 
+  /* The halo round a running row's dot (status-mark.tsx). Under reduced motion it stays, still:
+     running still differs in shape from the bare dot of a task between turns. */
+  .status-breathe::after { content: ""; position: absolute; inset: -3px; border-radius: 9999px; background: var(--primary); opacity: 0.3; animation: var(--animate-breathe); }
+
   /* Rendered markdown (model output): typography only, no executable HTML. */
   .markdown { @apply text-[15px] leading-[1.75]; overflow-wrap: anywhere; }
   /* Tomo's replies read in the serif, like claude.ai; code stays mono. */
@@ -186,6 +260,15 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   /* Long code lines scroll, never wrap (the block is on the card colour, see code-block.tsx). */
   .markdown pre { @apply my-3 max-w-full overflow-auto rounded-lg bg-muted px-4 py-3 text-[13.5px] leading-[1.6]; overflow-wrap: normal; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
   .markdown pre code { @apply text-[1em]; }
+  .tok-kw { color: var(--tok-kw); }
+  .tok-str { color: var(--tok-str); }
+  .tok-com { color: var(--tok-com); font-style: italic; }
+  .tok-num { color: var(--tok-num); }
+  .tok-fn { color: var(--tok-fn); }
+  .tok-type { color: var(--tok-type); }
+  .tok-prop { color: var(--tok-prop); }
+  .tok-add { color: var(--tok-add); }
+  .tok-del { color: var(--tok-del); }
   .markdown code { @apply font-mono text-[0.86em]; }
   .markdown :not(pre) > code { @apply rounded-[5px] bg-foreground/[0.07] px-[0.35em] py-[0.1em]; }
   /* Inside your own bubble the chip darkens against the bubble (it was the bubble's own colour). */
@@ -217,6 +300,8 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 @layer components {
   /* A new bubble or block rises slightly into place. */
   .motion-enter { animation: motion-enter var(--motion-rise) var(--ease-enter) both; }
+  /* A quiet fade-in without vertical travel. */
+  .motion-fade { animation: motion-fade var(--motion-enter) var(--ease-soft) both; }
   /* A new task card drops in. */
   .motion-drop { animation: motion-drop var(--motion-move) var(--ease-soft) both; }
   /* A task card on its way out: fades and collapses so the list does not jump. */
@@ -241,13 +326,14 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
    surface in each mode: light #3d7ab5,#c8623a,#2f9a74 on #fbf8f1; dark #3a70b3,#b65329,#28815e on #27231f.
    One meaning per hue across the page: You, Background, Scheduled, Tasks. Tasks (--series-4) is a plum,
    light #9e497d / dark #bb79a5: the only hues that keep ΔE ≥ 15 (≥ 8 under protan/deutan) from all three
-   others; in dark it sits at L 0.66, above the calm band of the other three, since none inside it does. `--seq-*` is the heatmap's single-hue ramp.
+   others; in dark it sits at L 0.66, above the calm band of the other three, since none inside it does. `--seq-*` is the heatmap's single-hue ramp: the brand's olive
+   (OKLCH hue 128) after the $0 step, so the page's one large color field matches the rest of the UI.
    Dark is muted on purpose: series sit just above 3:1 and the ramp tops out at L 0.64 / C 0.09, so the
    hero figure, not the charts, is the brightest thing on the page; each ramp step is ≥ 0.06 OKLCH L apart. */
 .viz { --series-1:#3d7ab5; --series-2:#c8623a; --series-3:#2f9a74; --series-4:#9e497d; --grid:#e6ddca; --axis:#cfc4ad;
-  --seq-0:#efe8d8; --seq-1:#cfdcea; --seq-2:#a3c0dd; --seq-3:#729fcd; --seq-4:#3d7ab5; --seq-5:#27578a; }
+  --seq-0:#efe8d8; --seq-1:#d5dfca; --seq-2:#b2c49e; --seq-3:#8ca56f; --seq-4:#678045; --seq-5:#485d2a; }
 .dark .viz { --series-1:#3a70b3; --series-2:#b65329; --series-3:#28815e; --series-4:#bb79a5; --grid:#3a342d; --axis:#4e463c;
-  --seq-0:#37322c; --seq-1:#354254; --seq-2:#3e5471; --seq-3:#48668d; --seq-4:#5479a9; --seq-5:#658dc1; }
+  --seq-0:#37322c; --seq-1:#3c4433; --seq-2:#4b583b; --seq-3:#5a6c43; --seq-4:#6a804d; --seq-5:#7b955a; }
 .viz .bar { transition: filter 120ms var(--ease-soft); }
 .viz [data-col]:hover .bar, .viz [data-col]:focus-visible .bar { filter: brightness(1.12); }
 .viz .vgrow { transform-origin: bottom; animation: viz-grow var(--motion-grow) var(--ease-soft) both; }
@@ -258,19 +344,37 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 @keyframes motion-fade { from { opacity: 0; } }
 @keyframes thinking-dot { 0%, 60%, 100% { opacity: 0.35; transform: translateY(0); } 30% { opacity: 0.9; transform: translateY(-3px); } }
 @keyframes motion-drop { from { opacity: 0; transform: translateY(-4px); } }
-@keyframes motion-exit { from { opacity: 1; height: var(--motion-exit-from, auto); } to { opacity: 0; height: 0; padding-top: 0; padding-bottom: 0; margin-top: 0; } }
+@keyframes motion-exit { from { opacity: 1; height: var(--motion-exit-from, auto); } to { opacity: 0; height: 0; padding-top: 0; padding-bottom: 0; margin-top: 0; margin-bottom: 0; border-top-width: 0; border-bottom-width: 0; } }
 @keyframes motion-from-right { from { opacity: 0; transform: translateX(16px); } }
 @keyframes motion-from-left { from { opacity: 0; transform: translateX(-16px); } }
 @keyframes collapsible-open { from { height: 0; opacity: 0; } to { height: var(--radix-collapsible-content-height); opacity: 1; } }
 @keyframes collapsible-close { from { height: var(--radix-collapsible-content-height); opacity: 1; } to { height: 0; opacity: 0; } }
+/* Snappy highlight in, gentle fade out — scoped to active flash only so theme switches never ghost. */
+.flash-message { animation: flash-message 1600ms var(--ease-soft) both; }
+@keyframes flash-message {
+  0% { background-color: transparent; outline: 8px solid transparent; }
+  12%, 55% { background-color: color-mix(in srgb, var(--primary) 10%, transparent); outline: 8px solid color-mix(in srgb, var(--primary) 10%, transparent); }
+  100% { background-color: transparent; outline: 8px solid transparent; }
+}
+.flash-card { animation: flash-card 2500ms var(--ease-soft) both; }
+@keyframes flash-card {
+  0% { background-color: var(--card); }
+  8%, 68% { background-color: color-mix(in srgb, var(--accent) 60%, var(--card)); }
+  100% { background-color: var(--card); }
+}
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+  /* The highlight still shows, without the fade. */
+  .flash-message { background-color: color-mix(in srgb, var(--primary) 10%, transparent); outline: 8px solid color-mix(in srgb, var(--primary) 10%, transparent); }
+  .flash-card { background-color: color-mix(in srgb, var(--accent) 60%, var(--card)); }
 }
 
-/* Everything clickable in the conversation and composer says so (Tailwind v4 buttons default to the arrow). */
+/* Everything clickable says so (Tailwind v4 buttons default to the arrow). */
 /* Not while the Tasks rail is being dragged: its col-resize cursor must win over a button under the pointer. */
-body:not(.rail-resizing) #conversation button:not(:disabled) { cursor: pointer; }
+body:not(.rail-resizing) button:not(:disabled),
+body:not(.rail-resizing) [role="button"]:not([aria-disabled="true"]),
+body:not(.rail-resizing) [role="tab"]:not([disabled]) { cursor: pointer; }
 
 /* Dragging the Tasks rail's edge: one cursor everywhere, no text selection. */
-body.rail-resizing { cursor: col-resize; user-select: none; }
+body.rail-resizing, body.rail-resizing * { cursor: col-resize !important; user-select: none; }

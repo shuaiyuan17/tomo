@@ -10,11 +10,11 @@ vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js"
 
 import type { McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
 import { installAgentTestHooks, mockConfig, mockWorkspace, resetConfig } from "./helpers/agent-harness.js";
-import { buildHooksOption, buildSdkEnv, makeTurnBudget, sdkOptions } from "../src/agent/sdk-options.js";
+import { buildSdkEnv, sdkOptions, usesLcmCompact } from "../src/agent/sdk-options.js";
 import { TOMO_SESSION_KEY_ENV } from "../src/restart-reason.js";
 
 // What sdkOptions() builds for a session: env, tools and connectors, the
-// settings the SDK is started with (auto memory, effort, max turns, thinking).
+// settings the SDK is started with (auto memory, effort, no turn cap, thinking).
 // How hooks are merged is tests/sdk-options-hooks-merge.test.ts.
 
 installAgentTestHooks();
@@ -54,6 +54,24 @@ describe("sdkOptions: the session key in the child env", () => {
  * reach EVERY SDK child — including the branch that used to return no env at
  * all (no session context, subscription auth, no gateway).
  */
+describe("sdkOptions: the id of a new conversation", () => {
+  const id = "0b9c2e1a-7a0f-4d55-9c3e-2f6f3c1d8a10";
+  it("passes newSdkSessionId as the SDK's sessionId for a new conversation", () => {
+    const opts = sdkOptions(internalServer, undefined, undefined, { sessionKey: "dm:owner", newSdkSessionId: id }) as { sessionId?: string; resume?: string };
+    expect(opts.sessionId).toBe(id);
+    expect(opts.resume).toBeUndefined();
+  });
+  it("never together with a resume (the SDK refuses both)", () => {
+    const opts = sdkOptions(internalServer, "sdk-old", undefined, { sessionKey: "dm:owner", newSdkSessionId: id }) as { sessionId?: string; resume?: string };
+    expect(opts.resume).toBe("sdk-old");
+    expect(opts.sessionId).toBeUndefined();
+  });
+  it("sets neither when none is given", () => {
+    const opts = sdkOptions(internalServer, undefined, undefined, { sessionKey: "dm:owner" }) as { sessionId?: string; resume?: string };
+    expect(opts.sessionId).toBeUndefined();
+  });
+});
+
 describe("sdkOptions disables @file mentions", () => {
   const cases: Array<[string, () => ReturnType<typeof sdkOptions>]> = [
     ["no session context", () => sdkOptions(internalServer)],
@@ -146,6 +164,16 @@ describe("buildSdkEnv: gateway and API-key routing", () => {
     expect({ ANTHROPIC_BASE_URL: env.ANTHROPIC_BASE_URL, ANTHROPIC_API_KEY: env.ANTHROPIC_API_KEY }).toEqual(expected);
   });
 
+  it("never passes the daemon's own log file to a session (its shell would log into production)", () => {
+    resetConfig();
+    vi.stubEnv("TOMO_LOG_FILE", "/tmp/prod-tomo.log");
+    // Both paths: the plain pass-through and the per-session env.
+    expect(buildSdkEnv({ disableAutoCompact: false, model: mockConfig.model })).not.toHaveProperty("TOMO_LOG_FILE");
+    expect(buildSdkEnv({ disableAutoCompact: true, model: mockConfig.model, sessionKey: "task:s1" })).not.toHaveProperty("TOMO_LOG_FILE");
+    // The daemon keeps it.
+    expect(process.env.TOMO_LOG_FILE).toBe("/tmp/prod-tomo.log");
+  });
+
   it("sets DISABLE_AUTO_COMPACT only for a session whose compaction Tomo runs (LCM)", () => {
     resetConfig();
     expect(buildSdkEnv({ disableAutoCompact: true, model: mockConfig.model, sessionKey: "dm:shuai" }).DISABLE_AUTO_COMPACT).toBe("1");
@@ -155,6 +183,27 @@ describe("buildSdkEnv: gateway and API-key routing", () => {
     try {
       expect(sdkOptions(internalServer, undefined, undefined, { sessionKey: "dm:shuai" }).env?.DISABLE_AUTO_COMPACT).toBe("1");
       expect(sdkOptions(internalServer, undefined, undefined, { sessionKey: "telegram:-100123" }).env).not.toHaveProperty("DISABLE_AUTO_COMPACT");
+    } finally {
+      mockConfig.lcm.groupCompactStyle = "lcm";
+    }
+  });
+
+  // `usesLcmCompact` decides whether a session's context is managed by Tomo's
+  // LCM (nudges, rollups) or left to someone else; every other test that
+  // touches it mocks it. The schema's default for groupCompactStyle ("lcm")
+  // is checked in config.test.ts, since config is mocked here.
+  it.each([
+    ["lcm", "task:s1", false], // sub-sessions: the harness sends /compact
+    ["lcm", "dm:owner", true],
+    ["lcm", "telegram:-1001234567", true],
+    ["sdk", "telegram:-1001234567", false],
+    ["sdk", "imessage:any;+;chat123", false],
+    ["sdk", "dm:owner", true], // only groups go to SDK auto-compact
+  ] as const)("usesLcmCompact: groupCompactStyle %s, %s → %s", (style, key, expected) => {
+    resetConfig();
+    mockConfig.lcm.groupCompactStyle = style;
+    try {
+      expect(usesLcmCompact(key)).toBe(expected);
     } finally {
       mockConfig.lcm.groupCompactStyle = "lcm";
     }
@@ -193,7 +242,7 @@ describe("sdkOptions: the delegation note follows subsessions.enabled", () => {
     mockWorkspace.lastBuildOptions = undefined;
     sdkOptions(internalServer, undefined, undefined, {
       sessionKey: "task:s1",
-      subsession: { staticPrompt: "task prompt", maxTurns: 10, groupScope: false } as never,
+      subsession: { staticPrompt: "task prompt", groupScope: false } as never,
     });
     expect(mockWorkspace.lastBuildOptions).toBeUndefined();
   });
@@ -258,7 +307,7 @@ describe("sdkOptions claude.ai connectors", () => {
 });
 
 describe("sdkOptions sub-session (task:) sessions", () => {
-  const subsession = { staticPrompt: "task prompt", groupScope: false, maxTurns: 200 };
+  const subsession = { staticPrompt: "task prompt", groupScope: false };
   const external = { gmail: { type: "http", url: "https://example.invalid/mcp" } } as never;
 
   it("loads no claude.ai connector and no external MCP server, even scoped to the owner's DM", () => {
@@ -360,27 +409,28 @@ describe("sdkOptions effort", () => {
   });
 });
 
-// maxTurns 0 means "no limit". The SDK only passes --max-turns to the CLI when
-// the option is truthy, so leaving the key out is what makes it unlimited; and
-// the 75%/90% wrap-up reminders count toward a wall that no longer exists.
-describe("maxTurns: 0 means no limit", () => {
-  it("passes the limit through when one is set", () => {
-    resetConfig({ maxTurns: 50 });
-    expect(sdkOptions(internalServer).maxTurns).toBe(50);
-  });
+// No session caps its turns. Left out, the SDK passes no --max-turns to the
+// CLI, which then has no tool-round cap; and there is no 75%/90% "turn budget"
+// reminder any more, which a task read as "the whole task is out of turns".
+// An old config that still sets maxTurns / subsessions.maxTurns changes none
+// of this (the keys are ignored, see config.test.ts). That no PostToolBatch
+// hook brings the reminder back is checked once, through the real Agent
+// wiring, in subsessions-agent.test.ts.
+describe("no turn cap on any session", () => {
+  const stale = { maxTurns: 50, subsessions: { ...mockConfig.subsessions, maxTurns: 200 } } as never;
+  const sessions = [
+    ["the owner's DM", () => sdkOptions(internalServer, undefined, undefined, { sessionKey: "dm:shuai", undeliveredReply: () => false })],
+    ["a group", () => sdkOptions(internalServer, undefined, undefined, { sessionKey: "telegram:-100123" })],
+    ["a task (sub-session)", () => sdkOptions(internalServer, undefined, undefined, {
+      // The old per-task cap rode on the sub-session context; it is passed
+      // here so putting the cap back would show.
+      sessionKey: "task:s1", subsession: { staticPrompt: "task prompt", groupScope: false, maxTurns: 200 } as never,
+    })],
+  ] as const;
 
-  it("leaves maxTurns out of the SDK options entirely when it is 0", () => {
-    resetConfig({ maxTurns: 0 });
-    const opts = sdkOptions(internalServer);
-    expect(opts).not.toHaveProperty("maxTurns");
-  });
-
-  it("installs no turn-budget reminder when there is no limit", () => {
-    const limited = buildHooksOption({ maxTurns: 50, turnBudget: makeTurnBudget() }) as { hooks: Record<string, unknown[]> };
-    const unlimited = buildHooksOption({ maxTurns: 0, turnBudget: makeTurnBudget() }) as { hooks?: Record<string, unknown[]> };
-    expect(limited.hooks.PostToolBatch).toHaveLength(1);
-    // With nothing else asked for, no hook is registered at all.
-    expect(unlimited.hooks?.PostToolBatch ?? []).toHaveLength(0);
+  it.each(sessions)("%s gets no maxTurns, even with the old keys set", (_label, build) => {
+    resetConfig(stale);
+    expect(build()).not.toHaveProperty("maxTurns");
   });
 });
 
@@ -434,5 +484,54 @@ describe("sdkOptions: Tomo's database is guarded on every session", () => {
     const input = { tool_name: "Bash", tool_input: { command: `rm ${mockConfig.dbPath}-wal` } };
     const decisions = await Promise.all(hooks.map((h) => h(input)));
     expect(decisions.some((d) => d.hookSpecificOutput?.permissionDecision === "deny")).toBe(true);
+  });
+});
+
+describe("sdkOptions: a sub-session's task tools are its own, not its subagents'", () => {
+  type Hook = (input: { tool_name: string; tool_input: unknown; agent_id?: string; agent_type?: string }) => Promise<{ hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string } }>;
+  const decide = async (ctx: Parameters<typeof sdkOptions>[3], input: Parameters<Hook>[0]) => {
+    (mockConfig as { agentProfiles?: unknown }).agentProfiles ??= {};
+    const opts = sdkOptions(internalServer, undefined, undefined, ctx);
+    const hooks = ((opts.hooks as { PreToolUse?: Array<{ hooks: Hook[] }> } | undefined)?.PreToolUse ?? []).flatMap((m) => m.hooks);
+    const decisions = await Promise.all(hooks.map((h) => h(input)));
+    return decisions.find((d) => d.hookSpecificOutput?.permissionDecision === "deny");
+  };
+  const task = { sessionKey: "task:s1", subsession: { staticPrompt: "task prompt", groupScope: false } as never };
+  const tool = (name: string) => `mcp__tomo-internal__${name}`;
+
+  it.each(["task_finish", "task_ask", "task_reply", "task_plan", "task_update", "task_checkpoint", "task_reopen"])("denies %s to a subagent of a task session", async (name) => {
+    resetConfig();
+    for (const agent of [{ agent_id: "a1", agent_type: "general-purpose" }, { agent_id: "a2", agent_type: "fork" }, { agent_id: "a3" }]) {
+      const denied = await decide(task, { tool_name: tool(name), tool_input: { report: "x" }, ...agent });
+      expect(denied?.hookSpecificOutput?.permissionDecisionReason).toContain("Only the sub-session itself");
+    }
+  });
+
+  it("lets the sub-session's own thread call them, and a subagent read task_status", async () => {
+    resetConfig();
+    for (const name of ["task_finish", "task_ask", "task_reply", "task_plan", "task_status"]) {
+      expect(await decide(task, { tool_name: tool(name), tool_input: {} })).toBeUndefined();
+    }
+    expect(await decide(task, { tool_name: tool("task_status"), tool_input: {}, agent_id: "a1" })).toBeUndefined();
+    // Other tools a subagent calls are this guard's business only if they are task tools.
+    expect(await decide(task, { tool_name: "Read", tool_input: { file_path: "/tmp/x" }, agent_id: "a1" })).toBeUndefined();
+  });
+
+  it("is a task session's guard only: the owner's DM subagents are left as they were", async () => {
+    resetConfig();
+    expect(await decide({ sessionKey: "dm:shuai" }, { tool_name: tool("task_status"), tool_input: {}, agent_id: "a1" })).toBeUndefined();
+    expect(await decide({ sessionKey: "dm:shuai" }, { tool_name: tool("task_spawn"), tool_input: {}, agent_id: "a1" })).toBeUndefined();
+  });
+});
+
+describe("sdkOptions: a sub-session gets no silent-turn reminder", () => {
+  it("sets CLAUDE_CODE_SILENT_TURN_REMINDER=0 on a task session's child, and leaves other sessions alone", () => {
+    resetConfig();
+    vi.stubEnv("CLAUDE_CODE_SILENT_TURN_REMINDER", undefined);
+    const task = sdkOptions(internalServer, undefined, undefined, { sessionKey: "task:s1", subsession: { staticPrompt: "task prompt", groupScope: false } as never });
+    expect(task.env?.CLAUDE_CODE_SILENT_TURN_REMINDER).toBe("0");
+    expect(buildSdkEnv({ disableAutoCompact: false, model: mockConfig.model, sessionKey: "task:s2" }).CLAUDE_CODE_SILENT_TURN_REMINDER).toBe("0");
+    expect(sdkOptions(internalServer, undefined, undefined, { sessionKey: "dm:shuai" }).env).not.toHaveProperty("CLAUDE_CODE_SILENT_TURN_REMINDER");
+    expect(sdkOptions(internalServer, undefined, undefined, { sessionKey: "telegram:-100123" }).env).not.toHaveProperty("CLAUDE_CODE_SILENT_TURN_REMINDER");
   });
 });

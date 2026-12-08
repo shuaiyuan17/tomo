@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { WebSubsession, WebSubsessionDetail, WebSubsessionList, WebSubsessionMilestone, WebSubsessionUpdate } from "../../src/web/protocol.js";
+import type { WebSubsession, WebSubsessionCompaction, WebSubsessionDetail, WebSubsessionList, WebSubsessionMilestone, WebSubsessionUpdate } from "../../src/web/protocol.js";
 import { api } from "./api.js";
 import { i18n } from "./i18n/index.js";
 
@@ -188,32 +188,42 @@ export interface PendingSubsessionMessage { requestId: string; text: string; sta
  * failed or unconfirmed message (and its request id, which a retry reuses).
  */
 const pendingStore = new Map<string, PendingSubsessionMessage[]>();
-const pendingListeners = new Set<() => void>();
-export function pendingFor(id: string): PendingSubsessionMessage[] { return pendingStore.get(id) ?? []; }
+const pendingListeners = new Map<string, Set<() => void>>();
+const EMPTY_PENDING: PendingSubsessionMessage[] = [];
+export function pendingFor(id: string): PendingSubsessionMessage[] { return pendingStore.get(id) ?? EMPTY_PENDING; }
 export function updatePending(id: string, update: (old: PendingSubsessionMessage[]) => PendingSubsessionMessage[]): void {
-  const next = update(pendingFor(id));
+  const prev = pendingFor(id);
+  const next = update(prev);
+  if (next === prev) return;
   if (next.length) pendingStore.set(id, next); else pendingStore.delete(id);
-  for (const listener of pendingListeners) listener();
+  const listeners = pendingListeners.get(id);
+  if (listeners) for (const listener of listeners) listener();
 }
 /** One task's messages on their way, re-rendered when they change. */
 export function usePending(id: string): PendingSubsessionMessage[] {
   const [, bump] = useState(0);
   useEffect(() => {
     const listener = () => bump((n) => n + 1);
-    pendingListeners.add(listener);
-    return () => { pendingListeners.delete(listener); };
-  }, []);
+    let set = pendingListeners.get(id);
+    if (!set) { set = new Set(); pendingListeners.set(id, set); }
+    set.add(listener);
+    return () => {
+      set.delete(listener);
+      if (set.size === 0) pendingListeners.delete(id);
+    };
+  }, [id]);
   return pendingFor(id);
 }
 
 /**
- * May a failed send be tried again? Not to a task that ended or is gone; any
+ * May a failed send be tried again? Not to a task that ended or is gone, nor
+ * one a cloud task can't be given (it holds a secret); any
  * other failure may pass (the table or the task's inbox recovers, or the
  * network never delivered it). A retry reuses the request id, which the task
  * drops if it already has it.
  */
 export function canRetrySend(error: string | undefined): boolean {
-  return error !== "subsession_ended" && error !== "subsession_not_found";
+  return error !== "subsession_ended" && error !== "subsession_not_found" && error !== "subsession_secret";
 }
 
 /** Plan, done steps, a line of "Decisions and updates" or a checkpoint: something to show of what the task is doing. */
@@ -303,4 +313,46 @@ export function useSubsessions(revision: number): WebSubsessionList {
     return () => { controller.abort(); clearTimeout(timer); };
   }, [revision, retry]);
   return list;
+}
+
+/**
+ * A token count the way a context window is spoken of: 950, 42k, 222k, 1M,
+ * 1.2M. The same in every language (k and M are the unit's own names here).
+ */
+export function tokenCount(tokens: number): string {
+  const n = Math.max(0, Math.round(tokens));
+  if (n < 1000) return String(n);
+  // 999 500 and up reads as 1M, never "1000k".
+  if (n < 999_500) return `${Math.round(n / 1000)}k`;
+  return `${String(Math.round(n / 100_000) / 10)}M`;
+}
+
+/**
+ * The context reading an opened task shows: the detail's once it has been
+ * read, a missing one included (the detail is read again on every change of
+ * the list, and is the only reading still refreshed for a task that has left
+ * the list while open); the list's until then.
+ */
+export function shownContext(detail: Pick<WebSubsession, "context"> | undefined, summary: Pick<WebSubsession, "context">): WebSubsession["context"] {
+  return detail ? detail.context : summary.context;
+}
+
+/** The task's context as its header shows it: "222k / 1M" with the share used for the bar, or "222k" alone when the window is not known. */
+export function contextReading(context: WebSubsession["context"]): { text: string; used: number; max?: number } | undefined {
+  if (!context) return undefined;
+  const max = context.max !== undefined && context.max > 0 ? context.max : undefined;
+  return { text: max ? `${tokenCount(context.used)} / ${tokenCount(max)}` : tokenCount(context.used), used: context.used, ...(max ? { max } : {}) };
+}
+
+/**
+ * The newest compaction as "222k → 42k" ("222k" alone until the size after
+ * it is known; no sizes when neither is). Only the newest: the record keeps
+ * the last few, so their number is not how often it was compacted.
+ */
+export function lastCompaction(compactions: readonly WebSubsessionCompaction[] | undefined): { at: number; sizes?: string } | undefined {
+  const last = compactions?.at(-1);
+  if (!last) return undefined;
+  const sizes = last.before !== undefined && last.after !== undefined ? `${tokenCount(last.before)} → ${tokenCount(last.after)}`
+    : last.before !== undefined ? tokenCount(last.before) : last.after !== undefined ? `→ ${tokenCount(last.after)}` : undefined;
+  return { at: last.at, ...(sizes ? { sizes } : {}) };
 }

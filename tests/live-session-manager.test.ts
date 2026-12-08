@@ -1338,17 +1338,26 @@ describe("LiveSessionManager memory change notes", () => {
     ["a heading removed", mem("## Work", "- a"), mem("- a")],
     ["more lines than a note may carry", mem("- a"),
       mem("- a", ...Array.from({ length: 11 }, (_, i) => `- n${i}`))],
-  ])("retires the session instead of noting %s", async (_what, before, after) => {
+  ])("tells the session to read its memory again for %s, once, and keeps it", async (_what, before, after) => {
     const { manager, set } = setup(before);
     const first = fake(await manager.getOrCreateLiveSession("dm:owner"));
     set(after);
+    const ticket = manager.takePromptContextNote("dm:owner")!;
+    expect(ticket.prefix).toContain("read the current version: memory_read for MEMORY.md and private/MEMORY.md");
+    expect(ticket.prefix).not.toContain("- a");
+    manager.settlePromptContextNote(ticket);
     expect(manager.takePromptContextNote("dm:owner")).toBeUndefined();
-    // Idle: retired at once, so the turn runs on a session built from the
-    // current files.
-    expect(first.closed).toBe(true);
-    const second = fake(await manager.getOrCreateLiveSession("dm:owner"));
-    expect(second).not.toBe(first);
-    expect(manager.takePromptContextNote("dm:owner")).toBeUndefined();
+    expect(first.closed).toBe(false);
+    expect(await manager.getOrCreateLiveSession("dm:owner")).toBe(first);
+  });
+
+  it("does not point a group session at private memory", async () => {
+    const { manager, set } = setup(mem("- a"));
+    await manager.getOrCreateLiveSession("telegram:-1");
+    set(mem("- a", "# Heading"));
+    const { prefix } = manager.takePromptContextNote("telegram:-1")!;
+    expect(prefix).toContain("read the current version");
+    expect(prefix).not.toContain("private/");
   });
 
   it("gives a summoned group's turn on the dm: session no note, and keeps the change for the owner's next turn", async () => {
@@ -1375,18 +1384,12 @@ describe("LiveSessionManager memory change notes", () => {
     expect(first.closed).toBe(false);
   });
 
-  it("a busy session too big to note is retired once its turn ends, and gets no note meanwhile", async () => {
+  it("tells it to read again when the turn that carried that note did not complete", async () => {
     const { manager, set } = setup(mem("- a"));
-    const first = fake(await manager.getOrCreateLiveSession("dm:owner"));
-    first.busy = true;
+    await manager.getOrCreateLiveSession("dm:owner");
     set(mem("- a", "# Heading"));
-    expect(manager.takePromptContextNote("dm:owner")).toBeUndefined();
-    expect(first.closed).toBe(false);
-    expect(manager.takePromptContextNote("dm:owner")).toBeUndefined();
-    first.busy = false;
-    first.releaseIdle();
-    await flushMicrotasks();
-    expect(first.closed).toBe(true);
+    manager.restorePromptContextNote(manager.takePromptContextNote("dm:owner")!);
+    expect(manager.takePromptContextNote("dm:owner")?.prefix).toContain("read the current version");
   });
 
   describe("when the strict re-read fails", () => {
@@ -1400,12 +1403,16 @@ describe("LiveSessionManager memory change notes", () => {
       expect(first.closed).toBe(false);
     });
 
-    it("sends no note, and retires the session when a rebuilt prompt would differ", async () => {
+    it("lists nothing and says to read again, once, when a rebuilt prompt would differ", async () => {
       const { manager, set } = setup(mem("- a"), { strictRead: failing });
       const first = fake(await manager.getOrCreateLiveSession("dm:owner"));
       set(mem("- a", "- b"));
+      const ticket = manager.takePromptContextNote("dm:owner")!;
+      expect(ticket.prefix).toContain("read the current version");
+      expect(ticket.prefix).not.toContain("- b");
+      manager.settlePromptContextNote(ticket);
       expect(manager.takePromptContextNote("dm:owner")).toBeUndefined();
-      expect(first.closed).toBe(true);
+      expect(first.closed).toBe(false);
     });
   });
 

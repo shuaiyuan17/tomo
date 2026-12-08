@@ -1,7 +1,7 @@
 /**
  * What changed in MEMORY.md and the people roster since a live session's
- * system prompt was built, and whether that can be told as a note instead of
- * retiring the session (see `buildIdentityPrompt` in ./index.ts).
+ * system prompt was built, and whether a note can list it or has to tell the
+ * model to read the files again (`rereadNote`).
  *
  * A note is only ever a list of whole lines added or removed. That is exact
  * only for a SMALL change that leaves the structure alone: a line's meaning in
@@ -9,8 +9,8 @@
  * noted line carries the full heading path it sits under. A change is noted only when
  * every kept line keeps its relative order and count, no heading line is
  * added or removed, and at most MAX_NOTED_LINES lines (MAX_NOTED_CHARS
- * characters) change in all. Anything else retires the session as before,
- * and the next one is built from the current files.
+ * characters) change in all. For anything else the model reads the files
+ * again itself.
  *
  * Pure: no filesystem access, so it is safe to import where the workspace
  * module is mocked.
@@ -35,7 +35,12 @@ export const MAX_NOTED_CHARS = 2_000;
 export type PromptContextChange =
   | { kind: "none" }
   | { kind: "note"; body: string }
-  | { kind: "retire"; reason: "reordered" | "heading" | "too-many" | "too-large" };
+  | { kind: "reread"; reason: "reordered" | "heading" | "too-many" | "too-large" };
+
+/** The note for a change that is not listed line by line. `dm`: the session may read private/MEMORY.md. */
+export function rereadNote(dm: boolean): string {
+  return `Your memory (MEMORY.md${dm ? ", private/MEMORY.md" : ""}, the memory files list) or people registry changed since this conversation's system prompt was built (possibly by you), by more than this note can list. The system prompt still shows the earlier text. Before you rely on it, read the current version: memory_read for MEMORY.md${dm ? " and private/MEMORY.md" : ""}, memory_list for the files, list_people for people.`;
+}
 
 interface LineDiff {
   /** Each with the heading it sits under (in the new / old text), if any:
@@ -72,7 +77,7 @@ function diffLines(before: string[], after: string[]): LineDiff {
         out.push(path.length > 0 ? { line, under: path.map((h) => h.text).join(" > ") } : { line });
       }
     }
-    // A heading itself never goes into a note (it retires), but count it.
+    // A heading itself never goes into a note (the files are read again instead), but count it.
     return [...out, ...lines.filter((l) => isHeading(l) && !other.has(l)).map((line) => ({ line }))];
   };
   return {
@@ -102,14 +107,14 @@ export function classifyPromptContextChange(before: PromptContextLines, after: P
   const a = pick(after);
   const diffs = titles.map((_, i) => diffLines(b[i], a[i]));
   const count = diffs.reduce((n, d) => n + d.added.length + d.removed.length, 0);
-  if (diffs.some((d) => d.moved)) return { kind: "retire", reason: "reordered" };
+  if (diffs.some((d) => d.moved)) return { kind: "reread", reason: "reordered" };
   if (count === 0) return { kind: "none" };
-  if (diffs.some((d) => [...d.added, ...d.removed].some((e) => isHeading(e.line)))) return { kind: "retire", reason: "heading" };
-  if (count > MAX_NOTED_LINES) return { kind: "retire", reason: "too-many" };
+  if (diffs.some((d) => [...d.added, ...d.removed].some((e) => isHeading(e.line)))) return { kind: "reread", reason: "heading" };
+  if (count > MAX_NOTED_LINES) return { kind: "reread", reason: "too-many" };
   const rendered = diffs.map(renderedLines);
   // Measured as rendered: the heading path repeats on every line.
   const chars = rendered.flat().reduce((n, l) => n + l.length, 0);
-  if (chars > MAX_NOTED_CHARS) return { kind: "retire", reason: "too-large" };
+  if (chars > MAX_NOTED_CHARS) return { kind: "reread", reason: "too-large" };
   const sections = titles.map((t, i) => renderSection(t, rendered[i])).filter((x): x is string => x !== undefined);
   return {
     kind: "note",

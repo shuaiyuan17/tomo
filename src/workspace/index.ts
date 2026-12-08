@@ -40,7 +40,7 @@ const LIST_HEAD_BYTES = 16 * 1024;
  * The prompt list's scan time limit: far above a real tree's (about 25 ms
  * for some 600 files, reading heads only), so a scan does not sit near it
  * and flip between complete and cut off from one turn to the next (which
- * would retire a live session for nothing).
+ * would tell a live session of a change for nothing).
  */
 const LIST_SCAN_BUDGET_MS = 2000;
 
@@ -328,7 +328,7 @@ function memoryFilesLines(withoutPrivate: boolean, strict = false): string[] {
   const { entries, truncated, unreadableDirs } = collectMemoryFiles({ memoryDir: root, excludePrivate: withoutPrivate, reportUnreadable: true, headBytes: LIST_HEAD_BYTES, budgetMs: LIST_SCAN_BUDGET_MS });
   // A scan stopped by its time or file cap ends wherever the disk let it, a
   // different place each time: listing that part would differ from build to
-  // build and retire a live session for nothing. One fixed line instead,
+  // build and tell a live session of a change for nothing. One fixed line instead,
   // the same for a strict read, so a small edit elsewhere is still a note.
   if (truncated) return ["(the memory files list could not be built in time: memory_list shows the files)"];
   // A folder that can't be read: its files would read as removed.

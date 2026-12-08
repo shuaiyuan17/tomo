@@ -255,12 +255,11 @@ const TODO_ID = "t-\\d+";
 /**
  * A to-do's line as todo_add / todo_resolve print it (src/todos/format.ts, the
  * English catalog): `t-41 Title · next: … · waiting on owner · review Nov 17 · snoozed 1/3 · ref`.
- * `title` is everything before the last "waiting on" part, as printed: the
- * title and, when it has a different one, its next step. A title can itself
- * hold " · next: ", so splitting the two would sometimes name the wrong to-do;
- * the printed words never do. A line in another shape gives nothing.
+ * `title` ends at the first " · next: ": a card names the to-do, not its next
+ * step. (A title that itself holds those words is cut there.) A line in
+ * another shape gives nothing.
  */
-const TODO_LINE = new RegExp(`^${TODO_ID} (.+) · waiting on (?:me|owner|external) · (due|review) ([^·]+?)(?: · snoozed (\\d+)(?:/(\\d+))?)?(?: · .*)?$`);
+const TODO_LINE = new RegExp(`^${TODO_ID} (.+?)(?: · next: .*)? · waiting on (?:me|owner|external) · (due|review) ([^·]+?)(?: · snoozed (\\d+)(?:/(\\d+))?)?(?: · .*)?$`);
 function todoLine(line: string): Partial<ToolOutcome> {
   const m = TODO_LINE.exec(line);
   if (!m) return {};

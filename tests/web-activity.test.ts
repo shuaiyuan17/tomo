@@ -69,23 +69,23 @@ describe("toolOutcome reads what the real tools return", () => {
     const tools = buildTodoTools({ store: () => new TodoStore(dir), caller: () => "dm:owner" });
     expect(toolOutcome(I("todo_list"), textOf(await run(tools, "todo_list", { filter: "all" })))).toEqual({ count: 0 });
     const added = await run(tools, "todo_add", { title: "Order seeds", next: "Call the nursery", waiting_on: "me" });
-    expect(toolOutcome(I("todo_add"), textOf(added))).toEqual({ id: "t-1", title: "Order seeds · next: Call the nursery", review: expect.any(String) });
+    expect(toolOutcome(I("todo_add"), textOf(added))).toEqual({ id: "t-1", title: "Order seeds", review: expect.any(String) });
     // A title with the separator in it is still read whole.
     const dotted = await run(tools, "todo_add", { title: "Seeds · and soil", next: "Call", waiting_on: "external", ref: "PR 9" });
-    expect(toolOutcome(I("todo_add"), textOf(dotted))).toMatchObject({ id: "t-2", title: "Seeds · and soil · next: Call" });
+    expect(toolOutcome(I("todo_add"), textOf(dotted))).toMatchObject({ id: "t-2", title: "Seeds · and soil" });
     await run(tools, "todo_resolve", { id: "t-2", action: "drop", reason: "dup" });
-    // The printed words, never a split that could name the wrong to-do.
+    // A title holding the next-step words is cut there: a card names the to-do, not its next step.
     const marked = await run(tools, "todo_add", { title: "Plan · next: discuss", next: "Book a room", waiting_on: "me" });
-    expect(toolOutcome(I("todo_add"), textOf(marked))).toMatchObject({ title: "Plan · next: discuss · next: Book a room" });
+    expect(toolOutcome(I("todo_add"), textOf(marked))).toMatchObject({ title: "Plan" });
     const same = await run(tools, "todo_add", { title: "Plan · next: discuss", next: "Plan · next: discuss", waiting_on: "me" });
-    expect(toolOutcome(I("todo_add"), textOf(same))).toMatchObject({ title: "Plan · next: discuss" });
+    expect(toolOutcome(I("todo_add"), textOf(same))).toMatchObject({ title: "Plan" });
     await run(tools, "todo_resolve", { id: "t-4", action: "drop", reason: "dup" });
     await run(tools, "todo_resolve", { id: "t-3", action: "drop", reason: "dup" });
     await run(tools, "todo_add", { title: "Fix the tap", next: "Phone the plumber", waiting_on: "owner" }); // t-5
     expect(toolOutcome(I("todo_list"), textOf(await run(tools, "todo_list", { filter: "all" })))).toEqual({ count: 2 });
-    expect(toolOutcome(I("todo_resolve"), textOf(await run(tools, "todo_resolve", { id: "t-1", action: "done", evidence: "PR 4" })))).toMatchObject({ id: "t-1", title: "Order seeds · next: Call the nursery" });
+    expect(toolOutcome(I("todo_resolve"), textOf(await run(tools, "todo_resolve", { id: "t-1", action: "done", evidence: "PR 4" })))).toMatchObject({ id: "t-1", title: "Order seeds" });
     expect(toolOutcome(I("todo_resolve"), textOf(await run(tools, "todo_resolve", { id: "t-5", action: "snooze", until: "3d", reason: "later" }))))
-      .toMatchObject({ id: "t-5", title: "Fix the tap · next: Phone the plumber", snoozes: 1, maxSnoozes: expect.any(Number), review: expect.any(String) });
+      .toMatchObject({ id: "t-5", title: "Fix the tap", snoozes: 1, maxSnoozes: expect.any(Number), review: expect.any(String) });
     const bad = await run(tools, "todo_resolve", { id: "t-99", action: "done" });
     expect(bad.isError).toBe(true);
     expect(failureReason(I("todo_resolve"), textOf(bad))).not.toMatch(/^todo_resolve/);

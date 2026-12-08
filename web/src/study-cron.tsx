@@ -93,7 +93,7 @@ const CRON_ERRORS: Record<string, `cron:error.${string}`> = {
 type CronAction = "pause" | "resume" | "delete";
 
 /** Pause / resume / delete, each behind a confirmation naming the job. */
-function CronActions({ job, mutator, onDone }: { job: WebCronJob; mutator: Mutator; onDone: () => void }) {
+export function CronActions({ job, mutator, onDone }: { job: WebCronJob; mutator: Mutator; onDone: () => void }) {
   const { t } = useTranslation(["cron", "common"]);
   const [open, setOpen] = useState<CronAction | null>(null);
   // Keep the last action's copy while Radix plays its closing animation.
@@ -131,25 +131,32 @@ function CronActions({ job, mutator, onDone }: { job: WebCronJob; mutator: Mutat
   const cancelRef = useRef<HTMLButtonElement>(null);
   const titleId = useId();
   const descId = useId();
-  // CSP-safe modal confirm (no Radix AlertDialog / react-remove-scroll inline <style>): Escape + Tab focus trap + focus restore.
+  // CSP-safe modal confirm (no Radix AlertDialog / react-remove-scroll inline <style>): the page behind is inert,
+  // Escape closes, Tab stays inside, and closing hands focus back. The portal mounts a render after `open` (useMountedFor).
+  const closeRef = useRef(closeDialog);
+  closeRef.current = closeDialog;
+  const active = open !== null && motion.mounted;
   useEffect(() => {
-    if (open === null) return;
+    if (!active) return;
     const previous = document.activeElement as HTMLElement | null;
-    cancelRef.current?.focus();
+    const page = document.getElementById("root");
+    page?.setAttribute("inert", "");
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { event.preventDefault(); if (!busy) { setOpen(null); setError(null); } return; }
+      if (event.key === "Escape") { event.preventDefault(); closeRef.current(); return; }
       if (event.key === "Tab" && dialogRef.current) trapTab(dialogRef.current, event);
     };
     document.addEventListener("keydown", onKey);
-    return () => { document.removeEventListener("keydown", onKey); previous?.focus(); };
-  }, [open, busy]);
+    return () => { document.removeEventListener("keydown", onKey); page?.removeAttribute("inert"); previous?.focus(); };
+  }, [active]);
+  // While the request runs both buttons are disabled, so the dialog itself holds the focus.
+  useEffect(() => { if (active) (busy ? dialogRef : cancelRef).current?.focus(); }, [active, busy]);
   const iconButton = "size-8 rounded-lg text-muted-foreground max-phone:size-10 hover:bg-foreground/[0.07] hover:text-foreground";
   const dialog = motion.mounted && typeof document !== "undefined" ? createPortal(
     <div data-state={motion.shown ? "open" : "closed"} onClick={closeDialog}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 transition-opacity duration-[180ms] ease-[var(--ease-soft)] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0">
-      <div ref={dialogRef} role="alertdialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={descId}
+      <div ref={dialogRef} tabIndex={-1} role="alertdialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={descId}
         data-state={motion.shown ? "open" : "closed"} onClick={(e) => e.stopPropagation()}
-        className="grid w-full max-w-[calc(100%-2rem)] gap-4 rounded-2xl border bg-card p-6 shadow-lg transition-[opacity,scale] duration-[180ms] ease-[var(--ease-soft)] data-[state=closed]:scale-95 data-[state=closed]:opacity-0 sm:max-w-md">
+        className="grid w-full max-w-[calc(100%-2rem)] gap-4 rounded-2xl border bg-card p-6 shadow-lg outline-none transition-[opacity,scale] duration-[180ms] ease-[var(--ease-soft)] data-[state=closed]:scale-95 data-[state=closed]:opacity-0 sm:max-w-md">
         <div className="flex flex-col gap-2 text-center sm:text-left">
           <h2 id={titleId} className="m-0 font-serif text-[22px] leading-snug font-normal">{copy[shown].title}</h2>
           <p id={descId} className="m-0 text-[13px] leading-relaxed text-muted-foreground">{copy[shown].body}</p>

@@ -2910,6 +2910,42 @@ describe("LiveSessionManager prompt variants (the dm: session's full and shared 
     expect(manager.takePromptContextNote("dm:owner")?.prefix).toContain("+ - one more");
   });
 
+  it("after a switch to shared and back, the owner is told what changed since the full prompt, the dropped note's lines included", async () => {
+    let files = { memory: ["- a"], people: [] as string[] };
+    mockState.buildContext = () => files;
+    const { manager, want } = setup({ promptContextSnapshot: () => files });
+    await manager.runWithRetry({ key: "dm:owner", prompt: "owner 1" });
+    files = { memory: ["- a", "- b"], people: [] };
+    const dropped = manager.takePromptContextNote("dm:owner")!;
+    want(OWNER_WANTS_SHARED);
+    await manager.runWithRetry({ key: "dm:owner", prompt: `${dropped.prefix}owner 2`, contextNote: dropped });
+    manager.settlePromptContextNote(dropped);
+    files = { memory: ["- a", "- b", "- c"], people: [] };
+    want(FULL);
+    await manager.runWithRetry({ key: "dm:owner", prompt: "owner 3" });
+    expect(builtShared()).toEqual([false, true, false]);
+    const told = manager.takePromptContextNote("dm:owner")!;
+    expect(told.prefix).toContain("+ - b");
+    expect(told.prefix).toContain("+ - c");
+    manager.settlePromptContextNote(told);
+    expect(manager.takePromptContextNote("dm:owner")).toBeUndefined();
+  });
+
+  it("a conversation replaced while on the shared variant is not compared with the old one's prompt", async () => {
+    let files = { memory: ["- a"], people: [] as string[] };
+    mockState.buildContext = () => files;
+    const { manager, deps, want } = setup({ promptContextSnapshot: () => files });
+    await manager.runWithRetry({ key: "dm:owner", prompt: "owner 1" });
+    want(OWNER_WANTS_SHARED);
+    await manager.runWithRetry({ key: "dm:owner", prompt: "owner 2" });
+    files = { memory: ["- a", "- b"], people: [] };
+    manager.closeLiveSession("dm:owner");
+    deps.setSdkSessionId("dm:owner", "another-conversation");
+    want(FULL);
+    await manager.runWithRetry({ key: "dm:owner", prompt: "owner 3" });
+    expect(manager.takePromptContextNote("dm:owner")).toBeUndefined();
+  });
+
   it("a memory note written for the full session is dropped when the turn is reloaded onto the shared one", async () => {
     let files = { memory: ["- a"], people: [] as string[] };
     mockState.buildContext = () => files;

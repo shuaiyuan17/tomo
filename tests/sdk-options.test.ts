@@ -302,6 +302,17 @@ describe("sdkOptions allowedTools", () => {
   });
 });
 
+describe("sdkOptions system prompt recording", () => {
+  it("only the shared variant of the owner's DM opts out of the SDK's recorded prompt", () => {
+    resetConfig();
+    const promptOf = (ctx: Parameters<typeof sdkOptions>[3]) => sdkOptions(internalServer, "sdk-1", undefined, ctx).systemPrompt;
+    expect(promptOf({ sessionKey: "dm:shuai", sharedPrompt: true })).toMatchObject({ type: "custom", snapshot: false });
+    // A plain array follows the SDK's default: recorded once, sent on every resume.
+    expect(Array.isArray(promptOf({ sessionKey: "dm:shuai" }))).toBe(true);
+    expect(Array.isArray(promptOf({ sessionKey: "telegram:-100123", sharedPrompt: true }))).toBe(true);
+  });
+});
+
 describe("sdkOptions claude.ai connectors", () => {
   it("disables claude.ai connectors for a group's own session", () => {
     resetConfig();

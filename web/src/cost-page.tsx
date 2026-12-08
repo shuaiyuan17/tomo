@@ -1,7 +1,10 @@
 /* The Study's Cost tab: a ten-week calendar on the left, the picked day on the right (see docs/web-ui.md). */
 import { useEffect, useState, type ReactNode } from "react";
+import { AlertCircle } from "lucide-react";
 import type { WebCost, WebCostLimits } from "../../src/web/protocol.js";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Progress } from "@/components/ui/progress";
+import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { addDays, busiestHour, calendarStart, CATEGORIES, categoryOf, clock, costDayHash, dayEyebrow, hourLabel, localDate, longDay, pickDay,
@@ -24,7 +27,7 @@ type Range = "7" | "30";
 function Failed({ resource }: { resource: Resource<unknown> }) {
   const { t } = useTranslation("cost");
   if (resource.state !== "error") return null;
-  return <div className={cn(card, "px-4 py-3 text-[13px]")} role="alert">{t(ERRORS[resource.code] ?? "error.other")}</div>;
+  return <Alert variant="destructive"><AlertCircle aria-hidden="true" /><AlertDescription>{t(ERRORS[resource.code] ?? "error.other")}</AlertDescription></Alert>;
 }
 
 export function CostPage({ reload, focus }: { reload: number; focus: string | null }) {
@@ -72,10 +75,9 @@ export function CostPage({ reload, focus }: { reload: number; focus: string | nu
 }
 
 function CostSkeleton() {
-  const block = "animate-pulse rounded-md bg-foreground/[0.05]";
   return <div className="grid grid-cols-[minmax(0,340px)_minmax(0,1fr)] items-start gap-4 max-[900px]:grid-cols-1" role="status" aria-label={i18n.t("cost:loading")}>
-    <div className={cn(card, "px-6 py-5")}><div className={cn(block, "mb-5 h-3 w-24")} /><div className={cn(block, "aspect-[10/7] w-full")} /></div>
-    <div className={cn(card, "px-6 py-6")}><div className={cn(block, "h-3 w-28")} /><div className={cn(block, "mt-3 h-7 w-64")} /><div className={cn(block, "mt-5 h-12 w-40")} /><div className={cn(block, "mt-8 h-[150px] w-full")} /></div>
+    <div className={cn(card, "px-6 py-5")}><Skeleton className="mb-5 h-3 w-24" /><Skeleton className="aspect-[10/7] w-full" /></div>
+    <div className={cn(card, "px-6 py-6")}><Skeleton className="h-3 w-28" /><Skeleton className="mt-3 h-7 w-64" /><Skeleton className="mt-5 h-12 w-40" /><Skeleton className="mt-8 h-[150px] w-full" /></div>
   </div>;
 }
 
@@ -130,7 +132,12 @@ function DayPanel({ resource, date, today, typical }: { resource: Resource<WebCo
     {body}
   </section>;
   if (resource.state === "error") return header(<div className="mt-4"><Failed resource={resource} /></div>);
-  if (!value) return header(<p className="mt-4 mb-0 text-sm text-muted-foreground" role="status">{t("common:state.loading")}</p>);
+  if (!value) return header(<div className="mt-5 space-y-5" role="status">
+    <span className="sr-only">{t("common:state.loading")}</span>
+    <Skeleton className="h-12 w-36" />
+    <Skeleton className="h-[140px] w-full" />
+    <div className="space-y-2.5"><Skeleton className="h-4 w-full" /><Skeleton className="h-4 w-5/6" /><Skeleton className="h-4 w-2/3" /></div>
+  </div>);
   const info = value.days[0];
   const turns = value.totals.turns;
   const peak = busiestHour(value.hours);

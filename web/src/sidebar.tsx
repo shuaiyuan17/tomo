@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Progress } from "@/components/ui/progress";
+import { Tip } from "@/components/ui/tooltip";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { View } from "./app-header.js";
 import { CompactButton } from "./compact-button.js";
@@ -64,9 +65,13 @@ export function Sidebar({ sidebarRef, view, onNavigate, drawer, drawerMounted, p
       <ToggleGroup type="single" aria-label={t("theme.label")} value={theme} onValueChange={(value) => { if (value) onTheme(value as Theme); }}
         className="rounded-xl bg-foreground/[0.05] p-0.5 max-phone:rounded-[13px]">
         {THEMES.map(([value, label, Icon]) =>
-          <ToggleGroupItem key={value} value={value} aria-label={t(label)} title={t(label)}
-            className="size-7 rounded-[9px]! px-0 text-muted-foreground max-phone:size-10 max-phone:rounded-[11px]! hover:bg-transparent hover:text-foreground data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-sm dark:data-[state=on]:bg-foreground/[0.13] [&_svg:not([class*='size-'])]:size-3.5 max-phone:[&_svg:not([class*='size-'])]:size-[18px]">
-            <Icon strokeWidth={1.75} /></ToggleGroupItem>)}
+          <Tip key={value} label={t(label)} side="top">
+            <span className="inline-flex">
+              <ToggleGroupItem value={value} aria-label={t(label)}
+                className="size-7 rounded-[9px]! px-0 text-muted-foreground max-phone:size-10 max-phone:rounded-[11px]! hover:bg-transparent hover:text-foreground data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-sm dark:data-[state=on]:bg-foreground/[0.13] [&_svg:not([class*='size-'])]:size-3.5 max-phone:[&_svg:not([class*='size-'])]:size-[18px]">
+                <Icon strokeWidth={1.75} /></ToggleGroupItem>
+            </span>
+          </Tip>)}
       </ToggleGroup>
     </div>
   </aside>;
@@ -92,7 +97,7 @@ function SessionPicker({ sessions, ownerId, session, onSelect, drawer, closeDraw
         className="h-9 w-full min-w-0 justify-between rounded-lg bg-card px-3 text-[13px] max-phone:h-10 font-normal shadow-xs hover:bg-accent">
         <span id="session-value" className="flex min-w-0 flex-1 items-center gap-2">
           <span className="truncate" title={session?.title}>{session ? session.kind === "group" ? t("sidebar.groupTitle", { title: session.title }) : session.title : t("sidebar.noSession")}</span>
-          {session && session.id === ownerId && <span data-testid="session-main" role="img" aria-label={t("sidebar.mainSession")} title={t("sidebar.mainSession")} className="ml-auto flex shrink-0 pl-1"><Pin aria-hidden="true" className="size-3.5 text-primary" strokeWidth={2} /></span>}
+          {session && session.id === ownerId && <Tip label={t("sidebar.mainSession")}><span data-testid="session-main" role="img" aria-label={t("sidebar.mainSession")} className="ml-auto flex shrink-0 pl-1"><Pin aria-hidden="true" className="size-3.5 text-primary" strokeWidth={2} /></span></Tip>}
         </span>
         <ChevronsUpDown className="text-muted-foreground" /></Button>
     </DropdownMenuTrigger>

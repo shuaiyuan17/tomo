@@ -122,7 +122,7 @@ export const chat = {
       store: "未保存：钥匙串不可用。",
     },
     title: "{{agent}} 在请求一个凭据：<code>{{name}}</code>", unverified: "（由 {{agent}} 填写，未验证）",
-    note: "。它会存进钥匙串，不会进聊天，{{agent}} 也看不到。", value: "{{name}} 的值", store: "保存", refuse: "拒绝",
+    note: "。它会存进钥匙串，不会进聊天，{{agent}} 也看不到。", value: "{{name}} 的值", showValue: "显示值", hideValue: "隐藏值", store: "保存", refuse: "拒绝",
   },
   request: {
     queued: "排队中", running: "{{agent}} 正在处理…", completed: "已完成",

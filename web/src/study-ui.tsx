@@ -1,5 +1,9 @@
 import type { ReactNode } from "react";
+import { AlertCircle } from "lucide-react";
 import type { WebBootstrap } from "./api.js";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Empty as EmptyCard, EmptyDescription, EmptyHeader, EmptyMedia } from "@/components/ui/empty";
+import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import type { Resource } from "./study-data.js";
 import { useTranslation } from "./i18n/index.js";
@@ -19,15 +23,39 @@ const ERRORS: Record<string, "error.memory_not_found" | "error.memory_limit" | "
   session_not_found: "error.session_not_found", request_limit: "error.request_limit",
 };
 
-export function Status({ resource, empty, children }: { resource: Resource<unknown>; empty?: ReactNode; children?: ReactNode }) {
+/** Default structured skeleton while a Study resource loads (delayed by `motion-wait` so quick reads never flash). */
+export function StudyListSkeleton({ rows = 3 }: { rows?: number }) {
+  const { t } = useTranslation("common");
+  return <div className="motion-wait space-y-3" role="status">
+    <span className="sr-only">{t("state.loading")}</span>
+    {Array.from({ length: rows }, (_, i) => <div key={i} aria-hidden="true" className={cn(card, "px-5 py-4")}>
+      <div className="flex items-center gap-2.5">
+        <Skeleton className="h-4 w-36" />
+        <Skeleton className="h-4 w-14 rounded-md" />
+      </div>
+      <Skeleton className="mt-2.5 h-3 w-56 max-w-full" />
+      <Skeleton className="mt-3 h-3 w-3/4" />
+    </div>)}
+  </div>;
+}
+
+export function Status({ resource, empty, skeleton, children }: { resource: Resource<unknown>; empty?: ReactNode; skeleton?: ReactNode; children?: ReactNode }) {
   const { t } = useTranslation(["study", "common"]);
-  if (resource.state === "loading") return <p className="motion-wait text-sm text-muted-foreground" role="status">{t("common:state.loading")}</p>;
-  if (resource.state === "error") return <div className={cn(card, "px-4 py-3 text-[13px]")} role="alert">{ERRORS[resource.code] ? t(ERRORS[resource.code]!) : t("error.other")}</div>;
+  if (resource.state === "loading") return <>{skeleton ?? <StudyListSkeleton />}</>;
+  if (resource.state === "error") return <Alert variant="destructive">
+    <AlertCircle aria-hidden="true" />
+    <AlertDescription>{ERRORS[resource.code] ? t(ERRORS[resource.code]!) : t("error.other")}</AlertDescription>
+  </Alert>;
   return <>{empty ?? children}</>;
 }
 
-export function Empty({ children }: { children: ReactNode }) {
-  return <div className={cn(card, "px-5 py-8 text-center text-sm text-muted-foreground")}>{children}</div>;
+export function Empty({ icon, children }: { icon?: ReactNode; children: ReactNode }) {
+  return <EmptyCard className={card}>
+    <EmptyHeader>
+      {icon && <EmptyMedia variant="icon">{icon}</EmptyMedia>}
+      <EmptyDescription>{children}</EmptyDescription>
+    </EmptyHeader>
+  </EmptyCard>;
 }
 
 /** What a Study write needs: the page's bootstrap (CSRF token, daemon epoch) and a way to refresh it. */

@@ -1,9 +1,11 @@
 import { lazy, useEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronRight, X } from "lucide-react";
+import { ChevronRight, ListChecks, X } from "lucide-react";
 import type { WebSession, WebSubsession, WebTask } from "../../src/web/protocol.js";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia } from "@/components/ui/empty";
+import { Switch } from "@/components/ui/switch";
+import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { measureExit, useAppeared, useExiting } from "./motion.js";
 import type { TaskControl } from "./subagent-view.js";
@@ -75,8 +77,8 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
   const ambient = tasks.some((task) => task.ambient);
   const subs = todaysSubsessions(subsessions?.tasks ?? [], today);
   const sections = railSections(view.groups, !!subsessions?.tasks.length);
-  const close = onClose && <Button data-tasks-close variant="ghost" size="icon" aria-label={t("close")} title={t("closeTitle")} onClick={onClose}
-    className="size-8 rounded-lg max-phone:size-10 hover:bg-foreground/[0.07] active:bg-foreground/[0.11] [&_svg:not([class*='size-'])]:size-5"><X strokeWidth={1.75} /></Button>;
+  const close = onClose && <Tip label={t("closeTitle")} side="bottom"><Button data-tasks-close variant="ghost" size="icon" aria-label={t("close")} onClick={onClose}
+    className="size-8 rounded-lg max-phone:size-10 hover:bg-foreground/[0.07] active:bg-foreground/[0.11] [&_svg:not([class*='size-'])]:size-5"><X strokeWidth={1.75} /></Button></Tip>;
   // Task list ↔ task view slide: in from the right when opening, from the left when going back.
   // Above the view: its slide-in leaves it a layer of its own, which would cover the button.
   // Before the sub-session's view: one of its own tasks opens over it, and Back returns to it.
@@ -104,11 +106,16 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
       <h2 id="tasks-heading" className="m-0 text-base font-semibold tracking-[-0.1px]">{t("heading")}</h2>
       {close}
     </div>
-    {ambient && <label className="mb-2.5 flex cursor-pointer items-center gap-2 px-2.5 tracking-[0.02em] text-[10px] text-muted-foreground">
-      <Checkbox checked={showAmbient} onCheckedChange={(value) => setShowAmbient(value === true)} className="size-3.5 rounded-[4px]" />
-      {view.hiddenAmbient ? t("watchersCount", { count: view.hiddenAmbient }) : t("watchers")}</label>}
+    {ambient && <label className="mb-2.5 flex cursor-pointer items-center justify-between gap-2 px-2.5 text-[11.5px] text-muted-foreground">
+      <span>{view.hiddenAmbient ? t("watchersCount", { count: view.hiddenAmbient }) : t("watchers")}</span>
+      <Switch size="sm" checked={showAmbient} onCheckedChange={setShowAmbient} /></label>}
     <div ref={listGutter} className={cn("min-h-0 flex-1 overflow-y-auto focus-visible:outline-offset-0", RAIL_SCROLL)} tabIndex={0} aria-label={t("list")}>
-      {sections.length === 0 ? <p className="m-0 px-2.5 text-[13px] text-muted-foreground">{t("empty")}</p>
+      {sections.length === 0 ? <Empty className="mx-1 my-2 border-dashed bg-transparent px-4 py-6 shadow-none">
+        <EmptyHeader>
+          <EmptyMedia variant="icon" className="size-8 rounded-lg [&_svg:not([class*='size-'])]:size-4"><ListChecks strokeWidth={1.75} /></EmptyMedia>
+          <EmptyDescription className="text-[12.5px]">{t("empty")}</EmptyDescription>
+        </EmptyHeader>
+      </Empty>
         : sections.map((group) => group === "subsessions" ? <div className="[&+&]:mt-4" key="subsessions" data-testid="subsessions">
           <GroupHeading>{t("subsession.group")}</GroupHeading>
           <ul className="m-0 list-none space-y-0.5 p-0">

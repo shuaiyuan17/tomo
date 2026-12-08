@@ -3,6 +3,7 @@ import { ChevronRight } from "lucide-react";
 import type { WebContext } from "../../src/web/protocol.js";
 import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { compactionFreed, composeWindow, fillLabel, fillPercent, fillTone, formatPercent, rollupCounts, rollupTitle,
   type FillTone, type WindowComposition, type WindowSegment } from "./context-view.js";
@@ -40,8 +41,10 @@ export function WindowMeter({ used, max, segments, tone }: { used: number; max: 
   return <div role="meter" aria-label={t("common:context.progress")} aria-valuemin={0} aria-valuemax={max} aria-valuenow={Math.min(used, max)}
     aria-valuetext={t("meterValue", { percent: formatPercent(fillPercent(used, max)), state: fillLabel(tone) })} data-tone={tone}
     className={cn("flex h-3 w-full gap-[2px] overflow-hidden rounded-full", TRACK)}>
-    {segments.map((segment) => <span key={segment.kind} data-segment={segment.kind} title={t("segmentTitle", { name: t(SEGMENT_NAMES[segment.kind]), tokens: formatNumber(segment.tokens) })}
-      className={cn("h-full min-w-[3px] shrink-0 transition-[width] duration-300 first:rounded-l-full", segmentClass(segment.kind, tone))} style={{ width: `${segment.percent}%` }} />)}
+    {segments.map((segment) => <Tip key={segment.kind} label={t("segmentTitle", { name: t(SEGMENT_NAMES[segment.kind]), tokens: formatNumber(segment.tokens) })}>
+      <span data-segment={segment.kind}
+        className={cn("h-full min-w-[3px] shrink-0 transition-[width] duration-300 first:rounded-l-full", segmentClass(segment.kind, tone))} style={{ width: `${segment.percent}%` }} />
+    </Tip>)}
   </div>;
 }
 

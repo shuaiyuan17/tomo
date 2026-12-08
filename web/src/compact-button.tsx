@@ -5,6 +5,7 @@ import { FoldVertical } from "lucide-react";
 import { ApiError, requestCompact, type WebBootstrap } from "./api.js";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { COMPACT_DONE_MS, COMPACT_NOTICE_MS, compactButton, compactError } from "./compact.js";
 import type { WebCompactState } from "../../src/web/protocol.js";
@@ -51,12 +52,16 @@ export function CompactButton({ bootstrap, refresh, ownerSession, running, reque
   };
   return <span className="relative">
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button variant="ghost" size="icon" aria-label={button.label} title={button.label} disabled={button.state === "busy" || button.state === "requested"}
-          className={cn("-my-1 size-7 rounded-lg text-muted-foreground max-phone:-my-2 max-phone:size-9 hover:bg-foreground/[0.07] hover:text-foreground disabled:opacity-40 [&_svg:not([class*='size-'])]:size-3.5",
-            button.state === "requested" && "disabled:opacity-100")}>
-          <FoldVertical strokeWidth={1.75} className={cn(button.state === "requested" && "animate-pulse")} /></Button>
-      </PopoverTrigger>
+      <Tip label={button.label}>
+        <span className="inline-flex">
+          <PopoverTrigger asChild>
+            <Button variant="ghost" size="icon" aria-label={button.label} disabled={button.state === "busy" || button.state === "requested"}
+              className={cn("-my-1 size-7 rounded-lg text-muted-foreground max-phone:-my-2 max-phone:size-9 hover:bg-foreground/[0.07] hover:text-foreground disabled:opacity-40 [&_svg:not([class*='size-'])]:size-3.5",
+                button.state === "requested" && "disabled:opacity-100")}>
+              <FoldVertical strokeWidth={1.75} className={cn(button.state === "requested" && "animate-pulse")} /></Button>
+          </PopoverTrigger>
+        </span>
+      </Tip>
       <PopoverContent align="end" className="w-56 rounded-xl p-3 text-[13px]">
         <p className="m-0 mb-2.5">{t("compact.confirm", { agent })}</p>
         <div className="flex justify-end gap-2">

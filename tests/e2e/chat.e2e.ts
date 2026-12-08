@@ -215,6 +215,8 @@ it("the Tasks and quick-jump chunks: fetched soon after load without being opene
   await browserExpect(page.getByRole("dialog", { name: "Tasks" })).toBeVisible();
   await browserExpect(page.getByRole("button", { name: "Close tasks" })).toHaveCount(0);
   await browserExpect(page.locator("#tasks-rail")).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await browserExpect(page.locator("#tasks-rail")).toBeFocused();
   release();
   await browserExpect(page.getByRole("button", { name: "Close tasks" })).toBeFocused();
   await page.keyboard.press("Escape");

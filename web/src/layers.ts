@@ -41,7 +41,7 @@ export function useStoredFlag(key: string): [boolean, Dispatch<SetStateAction<bo
 export function trapTab(container: HTMLElement, event: KeyboardEvent) {
   const items = [...container.querySelectorAll<HTMLElement>("button, input, select, textarea, a[href], [tabindex]:not([tabindex='-1'])")]
     .filter((element) => !element.hasAttribute("disabled"));
-  if (!items.length) return;
+  if (!items.length) { event.preventDefault(); return; } // Still loading: nowhere to go inside.
   const first = items[0], last = items[items.length - 1];
   const inside = container !== document.activeElement && container.contains(document.activeElement);
   if (event.shiftKey && (document.activeElement === first || !inside)) { event.preventDefault(); last.focus(); }

@@ -9,7 +9,7 @@ afterAll(() => rmSync(ROOT, { recursive: true, force: true }));
 const { buildMemoryTools, MEMORY_TOOL_NAMES } = await import("../src/mcp/memory-tools.js");
 const { MemoryStore, SEARCH_MAX_RESULTS } = await import("../src/memory/store.js");
 const { keptAt, keepOldVersion, sweepMemoryHistory } = await import("../src/memory/history.js");
-const { memoryVersion, readMemoryFile, parseDescription } = await import("../src/workspace/memory-index.js");
+const { collectMemoryFiles, memoryVersion, readMemoryFile, parseDescription } = await import("../src/workspace/memory-index.js");
 
 type ToolResult = { content: Array<{ type: string; text: string }>; isError?: boolean };
 interface ToolHandle { name: string; handler: (args: Record<string, unknown>, extra: unknown) => Promise<ToolResult> }
@@ -378,18 +378,56 @@ describe("memory_read", () => {
 });
 
 describe("memory_search", () => {
-  it("is literal and case-insensitive, with path and line", async () => {
+  it("is case-insensitive, with path and line, in file order with the cores first", async () => {
     put("MEMORY.md", "# M\n- Aisle seats\n");
     put("travel.md", topic("t", "- no red-eye\n- AISLE please\n"));
     const r = await tools().call("memory_search", { query: "aisle" });
     expect(r.text.split("\n")).toEqual(["MEMORY.md:2: - Aisle seats", "travel.md:5: - AISLE please"]);
   });
 
+  it("without a line that holds the query as typed, it is scored like recall: words in any order, Chinese by pieces", async () => {
+    put("trip.md", topic("t", "- seats: aisle on long flights\n- an aisleway\n- 搬家时间定在周六\n- 时间不够\n"));
+    const t = tools();
+    expect((await t.call("memory_search", { query: "flights aisle" })).text).toBe("trip.md:4: - seats: aisle on long flights");
+    expect((await t.call("memory_search", { query: "aisle flights" })).text).not.toContain("aisleway");
+    expect((await t.call("memory_search", { query: "周六搬家" })).text).toBe("trip.md:6: - 搬家时间定在周六");
+  });
+
+  it("finds every copy of a value: inside a longer word, ahead of looser matches, and alone when the query has no space", async () => {
+    put("a.md", topic("a", "- 50 beans\n- window by the seat\n"));
+    put("b.md", topic("b", "- form AA00123\n- build 0.1.50\n- window seat\n"));
+    const search = async (query: string) => (await tools().call("memory_search", { query })).text.split("\n");
+    expect(await search("aa00")).toEqual(["b.md:4: - form AA00123"]);
+    expect(await search("0.1.50")).toEqual(["b.md:5: - build 0.1.50"]);
+    expect(await search("window seat")).toEqual(["b.md:6: - window seat", "a.md:5: - window by the seat"]);
+  });
+
+  it("keeps the best matches: the exact phrase late in a file beats earlier lines with the same words", async () => {
+    put("a.md", topic("a", [...Array.from({ length: 60 }, (_, i) => `- seat by the window ${i}`), "- window seat"].join("\n")));
+    const lines = (await tools().call("memory_search", { query: "window seat" })).text.split("\n");
+    expect(lines.filter((l) => l.startsWith("a.md:"))).toHaveLength(SEARCH_MAX_RESULTS);
+    expect(lines).toContain("a.md:64: - window seat");
+  });
+
   it(`stops at ${SEARCH_MAX_RESULTS} matches`, async () => {
     put("many.md", topic("m", Array.from({ length: 80 }, () => "- hit").join("\n")));
     const lines = (await tools().call("memory_search", { query: "hit" })).text.split("\n");
     expect(lines.filter((l) => l.startsWith("many.md:"))).toHaveLength(SEARCH_MAX_RESULTS);
-    expect(lines.at(-1)).toContain("stopped at");
+    expect(lines.at(-1)).toContain(`showing the best ${SEARCH_MAX_RESULTS}`);
+  });
+
+  it("leaves journal/ out unless asked", async () => {
+    put("journal/2026-11-27.md", "# Journal\n- needle in the journal\n");
+    put("private/journal/2026-11-27.md", "# Journal\n- needle in the private journal\n");
+    put("notes.md", topic("n", "- needle in a note\n"));
+    const t = tools();
+    expect((await t.call("memory_search", { query: "needle" })).text).toBe("notes.md:4: - needle in a note");
+    // Not read either: a big journal must not use up the search's time.
+    const collected = collectMemoryFiles({ memoryDir: mem, excludePrivate: false, includeUnlisted: true, skipJournal: true, withContent: true });
+    expect(collected.entries.map((e) => e.path)).toEqual(["notes.md"]);
+    const all = (await t.call("memory_search", { query: "needle", include_journal: true })).text;
+    expect(all).toContain("journal/2026-11-27.md:2: - needle in the journal");
+    expect(all).toContain("private/journal/2026-11-27.md:2: - needle in the private journal");
   });
 
   it("does not search people or attachments", async () => {

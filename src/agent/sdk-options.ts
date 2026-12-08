@@ -250,10 +250,12 @@ export function sdkOptions(
     systemPrompt,
     permissionMode: "bypassPermissions" as const,
     allowDangerouslySkipPermissions: true,
+    // Not the CLI's own task list (TaskCreate and its siblings): naming any of
+    // them here turns the set back on for models the CLI leaves it off for,
+    // along with a reminder to use it every ten or so turns.
     allowedTools: [
       "Read", "Write", "Edit", "Bash", "Glob", "Grep",
       "WebSearch", "WebFetch", "Agent", "NotebookEdit",
-      "TaskCreate", "TaskUpdate", "TaskGet", "TaskList",
       `mcp__${TOMO_INTERNAL_MCP_NAME}__send_message`,
       `mcp__${TOMO_INTERNAL_MCP_NAME}__list_sessions`,
       `mcp__${TOMO_INTERNAL_MCP_NAME}__rename_group_chat`,
@@ -286,6 +288,9 @@ export function sdkOptions(
       ...(config.credentialBroker?.enabled ? CREDENTIAL_TOOL_NAMES.map((name) => `mcp__${TOMO_INTERNAL_MCP_NAME}__${name}`) : []),
       ...externalMcpAllowedTools,
     ],
+    // Nobody can answer AskUserQuestion's dialog here, and schedule_create is
+    // the scheduler. Both descriptions would ride along on every request.
+    disallowedTools: ["AskUserQuestion", "ScheduleWakeup"],
     // SDK v0.2.133 deprecated passing "Skill" in allowedTools — the new path
     // is the top-level `skills` option. The SDK appends `"Skill"` (or
     // `"Skill(name)"` per entry) to the spawned CLI's --allowedTools only when

@@ -37,7 +37,7 @@ export function buildTodoTools(deps: { store?: () => TodoStore; caller?: () => s
       [
         "Record a commitment that must outlive this conversation: one thing that can be finished, whose next step is known, and whose next mover is known.",
         "",
-        "Not TodoWrite / TaskCreate (those are this turn's plan). Not for ideas, reference material, reminders at a time (use schedule_create) or recurring work (cron).",
+        "Not for this turn's plan, ideas, reference material, reminders at a time (use schedule_create) or recurring work (cron).",
         "",
         "Rules, enforced: `title` is one line; `next` (verb first) and `waiting_on` are required. Details go in the file or issue `ref` points to — there are no notes. The number of open todos is capped; at the cap this fails and lists the least recently touched ones, resolve one first.",
         "",

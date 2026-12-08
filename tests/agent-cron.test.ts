@@ -752,6 +752,8 @@ describe("compact nudges", () => {
 
     await waitFor(() => expect(nudgePrompts()).toHaveLength(1));
     expect(nudgePrompts()[0]).toMatch(/Call the `lcm_prune` tool .*unavailable: `tomo lcm prune-tools/);
+    // It says what a prune costs.
+    expect(nudgePrompts()[0]).toContain("the next turn writes all the remaining context to the prompt cache again");
     await expectNoChangeFor(() => expect(nudgePrompts()).toHaveLength(1));
 
     // Next turn runs on the reloaded session and gives a FRESH reading. Still

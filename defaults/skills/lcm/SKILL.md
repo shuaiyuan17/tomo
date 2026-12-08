@@ -53,7 +53,7 @@ The harness will nudge you via a `<tomo-event type="lcm-rollup" ...>` message wh
 
 ## Other commands
 
-- **Prune tool results** — strip bulky tool output without writing a summary. Fast, safe, no context cost. Do this first when context is heavy. Call `lcm_prune` (optional: `dry_run`, `min_size`, `tools`, `images`). CLI fallback:
+- **Prune tool results** — strip bulky tool output without writing a summary. The conversation itself stays. As with a rollup, the next turn writes all the remaining context to the prompt cache again, so it is not worth it for a small saving or right before a rollup. Call `lcm_prune` (optional: `dry_run`, `min_size`, `tools`, `images`). CLI fallback:
   ```bash
   tomo lcm prune-tools --session-id SESSION_ID
   ```
@@ -75,7 +75,7 @@ The harness will nudge you via a `<tomo-event type="lcm-rollup" ...>` message wh
 
 1. **Harness nudge** — always prioritize. The system tells you exactly which rollup to run.
 2. **Context ≥ 70%** — the harness will nudge you to prune (`lcm_prune`) or roll up today (`lcm_rollup`, daily).
-3. **Heavy tool output** — run `lcm_prune` first (cheap, no summary needed).
+3. **Heavy tool output** — `lcm_prune` (no summary needed), unless you are about to run a rollup anyway.
 4. **Context > 70% or after big tool-heavy tasks** — use the above as appropriate.
 
 ## Writing style for summaries

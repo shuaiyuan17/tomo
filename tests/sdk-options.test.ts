@@ -287,6 +287,19 @@ describe("sdkOptions allowedTools", () => {
     const missing = registered.filter((name) => !allowed.includes(`mcp__tomo-internal__${name}`));
     expect(missing).toEqual([]);
   });
+
+  it("leaves the CLI's own task list off: naming one of its tools would turn it on", () => {
+    resetConfig();
+    for (const sessionKey of ["dm:shuai", "telegram:-100123", "task:s1"]) {
+      const { allowedTools } = sdkOptions(internalServer, undefined, undefined, { sessionKey });
+      expect(allowedTools.filter((name) => /^(Task(Create|Update|Get|List)|TodoWrite)$/.test(name))).toEqual([]);
+    }
+  });
+
+  it("removes the CLI tools that have no use here, and keeps Workflow", () => {
+    resetConfig();
+    expect(sdkOptions(internalServer).disallowedTools).toEqual(["AskUserQuestion", "ScheduleWakeup"]);
+  });
 });
 
 describe("sdkOptions claude.ai connectors", () => {

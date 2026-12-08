@@ -778,7 +778,7 @@ export class ImsgChannel implements Channel {
     // `deferred` = image/document attachments whose file is not on disk yet
     // (still downloading). They are counted in the markers as pending and
     // re-checked in the background once this row has been dispatched.
-    const { images, documents, files, deferred } = await this.intake.loadAttachments(rawAttachments, chatGuid);
+    const { images, documents, files, deferred, oversized } = await this.intake.loadAttachments(rawAttachments, chatGuid);
 
     // Attachment loading may have blocked long enough for a restart + replay to
     // supersede this row. Bail before any side effect (read, dispatch, cursor).
@@ -802,7 +802,7 @@ export class ImsgChannel implements Channel {
     const deferKey = guid || `row:${rowId}`;
     const deferPlan = deferred.length > 0 ? this.intake.planDeferredAttachmentWatch(deferKey, deferred.length) : "none";
     const pendingForMarkers = deferPlan === "arm" || deferPlan === "active" ? deferred : [];
-    const { stickerMarker, imageMarker, docMarker } = this.intake.attachmentMarkers(rawAttachments, images, documents, pendingForMarkers);
+    const { stickerMarker, imageMarker, docMarker } = this.intake.attachmentMarkers(rawAttachments.filter((a) => !oversized.includes(a)), images, documents, pendingForMarkers);
     // Path-only marker: unlike the image/document markers this is the ONLY
     // representation of the file the agent gets — no bytes are attached.
     const fileMarker = formatFileMarker(files);

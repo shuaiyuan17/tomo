@@ -37,6 +37,12 @@ const TELEGRAM_TEXT_LIMIT = 4096;
 const TELEGRAM_CAPTION_LIMIT = 1024;
 /** Per-chat window of recent messages kept for substring targeting. */
 const RECENT_MESSAGES_PER_CHAT = 50;
+/** grammY types its signal after the abort-controller package; it takes a native one. */
+type GrammySignal = Parameters<Bot["api"]["getFile"]>[1];
+/** For one inbound file, lookup and body together. Updates are handled in
+ *  order, so a stalled download holds back every message after it. */
+const DOWNLOAD_TIMEOUT_MS = 60_000;
+const NOT_DOWNLOADED = "[It could not be downloaded, so its contents are not here. Ask for it again if you need it.]";
 
 /** First restart delay after polling exits. */
 export const POLLING_RESTART_MIN_MS = 3000;
@@ -227,13 +233,14 @@ export class TelegramChannel implements Channel {
       // happen long before the agent's allowlist gets a say. Ask first: a chat
       // the agent will refuse gets no getFile, no fetch of up to 20 MB, no
       // HEIC/JPEG normalisation and no write to the inbound image store.
-      const image = this.isAdmitted(String(ctx.chat.id))
+      const admitted = this.isAdmitted(String(ctx.chat.id));
+      const image = admitted
         ? await this.downloadPhoto(largest.file_id, String(ctx.chat.id))
         : undefined;
 
       const caption = this.cleanMention(ctx.message.caption ?? "");
       const savedPaths = image?.savedPath ? [image.savedPath] : [];
-      const marker = formatImageMarker(1, savedPaths);
+      const marker = formatImageMarker(1, savedPaths) + (admitted && !image ? ` ${NOT_DOWNLOADED}` : "");
       const text = caption ? `${marker} ${caption}` : marker;
 
       this.dispatch({
@@ -268,7 +275,8 @@ export class TelegramChannel implements Channel {
 
       // Same admission check as the photo path, and for the same reason —
       // this one can pull a 20 MB PDF and persist it.
-      const document = this.isAdmitted(String(ctx.chat.id))
+      const admitted = this.isAdmitted(String(ctx.chat.id));
+      const document = admitted
         ? await this.downloadDocument(
           doc.file_id,
           doc.mime_type as string,
@@ -280,7 +288,7 @@ export class TelegramChannel implements Channel {
 
       const caption = this.cleanMention(ctx.message.caption ?? "");
       const savedPaths = document?.savedPath ? [document.savedPath] : [];
-      const marker = formatDocumentMarker(1, savedPaths);
+      const marker = formatDocumentMarker(1, savedPaths) + (admitted && !document ? ` ${NOT_DOWNLOADED}` : "");
       const text = caption ? `${marker} ${caption}` : marker;
 
       this.dispatch({
@@ -481,12 +489,13 @@ export class TelegramChannel implements Channel {
       return undefined;
     }
 
+    const signal = AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS);
     try {
-      const file = await this.bot.api.getFile(fileId);
+      const file = await this.bot.api.getFile(fileId, signal as GrammySignal);
       if (!file.file_path) return undefined;
 
       const url = `https://api.telegram.org/file/bot${this.bot.token}/${file.file_path}`;
-      const res = await fetch(url);
+      const res = await fetch(url, { signal });
       if (!res.ok) return undefined;
 
       const buffer = await readDocumentResponseWithCap(res, { fileId, mediaType });
@@ -509,12 +518,13 @@ export class TelegramChannel implements Channel {
   }
 
   private async downloadPhoto(fileId: string, chatId?: string): Promise<ImageAttachment | undefined> {
+    const signal = AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS);
     try {
-      const file = await this.bot.api.getFile(fileId);
+      const file = await this.bot.api.getFile(fileId, signal as GrammySignal);
       if (!file.file_path) return undefined;
 
       const url = `https://api.telegram.org/file/bot${this.bot.token}/${file.file_path}`;
-      const res = await fetch(url);
+      const res = await fetch(url, { signal });
       if (!res.ok) return undefined;
 
       const buffer = Buffer.from(await res.arrayBuffer());

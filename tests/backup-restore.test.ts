@@ -797,7 +797,7 @@ describe("tomo backup restore — rollback and leftovers, end to end", () => {
 
     expect(logs.join("\n")).not.toContain("Restore complete.");
     expect(errors.join("\n")).toContain("Restore INCOMPLETE");
-    expect(errors.join("\n")).toContain("has not been rolled back");
+    expect(errors.join("\n")).toContain("the workspace was not, and is as it was before");
     expect(exitCodes).toContain(1);
     // ...and the staged legs really are in place, which is why it is incomplete
     // rather than failed.

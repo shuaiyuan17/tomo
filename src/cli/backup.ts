@@ -17,7 +17,7 @@ import {
 import { createInterface } from "node:readline";
 import { config, CONFIG_PATH, type DiskGuardConfig } from "../config.js";
 import { diskLevel, formatGiB, freeBytesAt } from "../disk-guard.js";
-import { restoreWorkspaceFromBackup } from "./backup-workspace.js";
+import { restoreWorkspaceFromBackup, workspaceRestoreDest } from "./backup-workspace.js";
 import { acquireMaintenanceLock, maintenanceLockBusyMessage, maintenanceLockPath } from "../db/lock.js";
 import {
   acquireRestoreLock,
@@ -645,6 +645,17 @@ backupCommand
     }
   });
 
+function printRecoveryHints(err: StagedRestoreError): void {
+  console.error("\nSome components could NOT be rolled back:");
+  for (const hint of err.recovery) {
+    console.error(`  ${hint.label}: ${hint.dest} now holds ${hint.occupiedBy}.`);
+    console.error(`    Your data before this restore is at: ${hint.preRestore}`);
+  }
+  console.error("\nRecover by moving each path above back over its destination, e.g.");
+  const first = err.recovery[0];
+  if (first) console.error(`  rm -rf "${first.dest}" && mv "${first.preRestore}" "${first.dest}"`);
+}
+
 backupCommand
   .command("restore <date>")
   .description("Restore from a backup (e.g. 2026-04-10_1430)")
@@ -767,6 +778,7 @@ backupCommand
           { label: "data/", dest: join(TOMO_HOME, "data") },
           { label: "sessions/", dest: sessionsDest },
           { label: "sdk-sessions/", dest: config.sdkSessionsDir },
+          { label: "workspace/", dest: workspaceRestoreDest(config.workspaceDir) },
         ],
       );
       if (leftovers.length > 0) {
@@ -873,14 +885,7 @@ backupCommand
         // operator needs the path of their original data far more than they need
         // reassurance.
         if (err instanceof StagedRestoreError && !err.rollbackClean) {
-          console.error("\nSome components could NOT be rolled back:");
-          for (const hint of err.recovery) {
-            console.error(`  ${hint.label}: ${hint.dest} now holds ${hint.occupiedBy}.`);
-            console.error(`    Your data before this restore is at: ${hint.preRestore}`);
-          }
-          console.error("\nRecover by moving each path above back over its destination, e.g.");
-          const first = err.recovery[0];
-          if (first) console.error(`  rm -rf "${first.dest}" && mv "${first.preRestore}" "${first.dest}"`);
+          printRecoveryHints(err);
         } else {
           console.error("Nothing was replaced — your existing data is as it was.");
         }
@@ -911,16 +916,17 @@ backupCommand
 
       // workspace/ (preserve .claude/ which is populated by init/start).
       //
-      // OUTSIDE THE TRANSACTION ABOVE, deliberately: restoreWorkspaceFromBackup
-      // snapshots and rolls back the live `.claude`, which the other legs have
-      // no equivalent of, and folding it in would mean rebuilding that. The
-      // consequence is stated rather than hidden — if this leg fails, the three
-      // staged legs are already restored and are NOT rolled back with it.
+      // ITS OWN TRANSACTION, after the others: a custom workspace can contain
+      // `~/.tomo`, and nested legs cannot share one (see sessionsNested). If it
+      // fails, the live workspace is left as it was, and the legs above are
+      // already restored and are NOT rolled back with it.
       const workspaceSrc = join(backup.path, "workspace");
       if (existsSync(workspaceSrc)) {
         try {
-          restoreWorkspaceFromBackup(workspaceSrc, config.workspaceDir);
-          console.log("  [ok] workspace/");
+          restoreWorkspaceFromBackup(workspaceSrc, config.workspaceDir, {
+            onLegRestored: (leg) => console.log(`  [ok] ${leg.label}`),
+            onWarning: (message) => console.error(`  [warn] ${message}`),
+          });
         } catch (err) {
           console.error(`  [fail] workspace/: ${(err as Error).message}`);
           const done = legs.map((leg) => leg.label);
@@ -929,9 +935,13 @@ backupCommand
               ? `\nRestore INCOMPLETE. ${done.join(", ")} ${done.length === 1 ? "was" : "were"} restored;`
               : "\nRestore INCOMPLETE. This backup carried no config.json, data/, sessions/ or sdk-sessions/;",
           );
-          console.error("the workspace was not. It is restored outside that transaction (its live");
-          console.error(".claude/ is put back on failure; the rest of the live workspace may be partly");
-          console.error(`replaced), so it has not been rolled back. The backup's copy is at ${workspaceSrc}.`);
+          if (err instanceof StagedRestoreError && !err.rollbackClean) {
+            console.error("the workspace was not.");
+            printRecoveryHints(err);
+          } else {
+            console.error("the workspace was not, and is as it was before.");
+          }
+          console.error(`The backup's copy is at ${workspaceSrc}.`);
           process.exit(1);
           return;
         }

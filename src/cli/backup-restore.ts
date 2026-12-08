@@ -66,6 +66,8 @@ export interface RestoreLeg {
   src: string;
   /** Live destination path. */
   dest: string;
+  /** Finishes the staged copy once it matches the backup (throws to abort before anything live moves). */
+  prepare?: (staging: string) => void;
   /** Extra check of the staged copy (throws to abort before anything live moves). */
   verify?: (staging: string) => void;
 }
@@ -412,6 +414,7 @@ export function restoreLegsStaged(legs: RestoreLeg[], io: StagedRestoreIo = {}):
       if (difference !== null) {
         throw new Error(`${leg.label}: staged copy does not match the backup (${difference})`);
       }
+      leg.prepare?.(staging);
       try {
         leg.verify?.(staging);
       } catch (err) {

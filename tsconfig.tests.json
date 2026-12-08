@@ -30,7 +30,7 @@
     "tests/web-message-meta.test.ts",
     "tests/web-motion-hooks.test.tsx",
     "tests/web-motion.test.ts",
-    "tests/web-overlay-focus.test.tsx",
+    "tests/web-cron-confirm.test.tsx", "tests/web-overlay-focus.test.tsx",
     "tests/web-pending-view.test.ts",
     "tests/web-rail-width.test.ts",
     "tests/web-resume.test.ts",

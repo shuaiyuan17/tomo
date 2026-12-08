@@ -30,7 +30,7 @@ export const HOME_ASSET_CSP = "default-src 'none'; style-src 'unsafe-inline'; sa
  * Browsers fetch them without our headers or credentials (a favicon or
  * manifest request never carries the CSRF header), and they reveal nothing.
  */
-const ICON_FILES = new Set(["/favicon.svg", "/favicon.ico", "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png", "/manifest.webmanifest"]);
+const ICON_FILES = new Set(["/favicon.svg", "/favicon.ico", "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png", "/manifest.webmanifest", "/theme-init.js"]);
 
 export interface HttpDependencies {
   accessToken: string;

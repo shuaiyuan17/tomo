@@ -29,9 +29,15 @@ export function ModelPage({ session, reload, mutator }: { session?: WebSession; 
   /** The refusal code (worded at render); null: none. */
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<WebModelChangeResult | null>(null);
+  const confirmCard = useRef<HTMLElement>(null);
   const confirmButton = useRef<HTMLButtonElement>(null);
   useEffect(() => { setTarget(null); setResult(null); setError(null); setDraft(""); }, [session?.id]);
-  useEffect(() => { if (target) confirmButton.current?.focus(); }, [target]);
+  useEffect(() => {
+    if (!target) return;
+    const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    confirmCard.current?.scrollIntoView?.({ block: "nearest", behavior: reduced ? "auto" : "smooth" });
+    confirmButton.current?.focus({ preventScroll: true });
+  }, [target]);
   if (!session) return <Empty>{t("study:chooseConversation")}</Empty>;
   // A view still loaded for the previously selected conversation is not shown as this one's.
   const view = resource.state === "ready" && resource.value.sessionId === session.id ? resource.value : undefined;
@@ -75,7 +81,7 @@ export function ModelPage({ session, reload, mutator }: { session?: WebSession; 
         : t("unchanged", { model: result.model.label })}</p>}
     </section>
 
-    {target && copy && <section role="group" aria-labelledby="model-confirm-title" className={cn(card, "rounded-2xl px-6 py-5")}
+    {target && copy && <section ref={confirmCard} role="group" aria-labelledby="model-confirm-title" className={cn(card, "motion-enter rounded-2xl px-6 py-5")}
       onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); cancel(); } }}>
       <h2 id="model-confirm-title" className="mt-0 mb-2 font-serif text-[22px] leading-snug font-normal">{copy.title}</h2>
       <p className="mt-0 mb-3 text-[13px] leading-relaxed text-muted-foreground">{copy.body}</p>

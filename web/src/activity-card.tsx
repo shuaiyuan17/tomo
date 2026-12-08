@@ -156,8 +156,7 @@ function Card({ rows, state, head, children, footer, rawOpen, onRawOpen, compact
   const time = state === "running" ? elapsedSince(row.ts, now) : callDuration(row);
   const headId = useId();
   return <section role="group" aria-labelledby={headId} data-activity-card={row.activity?.kind} data-state={state}
-    className={cn("group/card w-[min(560px,100%)] overflow-hidden rounded-lg border bg-card font-sans", state === "error" && "border-destructive/35",
-      state === "running" && "motion-enter")}>
+    className={cn("group/card w-[min(560px,100%)] overflow-hidden rounded-lg border bg-card font-sans", state === "error" && "border-destructive/35")}>
     <div className={cn("px-3.5", compact ? "py-2" : "pt-2.5 pb-3")}>
       <div className="flex min-w-0 items-center gap-2 text-[12px] text-muted-foreground">
         <span aria-hidden="true" className={cn("grid size-4 shrink-0 place-items-center [&_svg]:size-3.5", state === "error" && "text-destructive")}><Icon /></span>

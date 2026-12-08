@@ -95,6 +95,15 @@ describe("Cost charts", () => {
     expect(html.match(/class="bar /g)).toHaveLength(2);
   });
 
+  it("sits the lowest positive segment flush on the axis even when series 0 is zero", () => {
+    const html = renderToStaticMarkup(createElement(Columns, { columns: [{ key: "9", label: "9", title: "9:00–10:00", parts: [0, 5, 2] }],
+      colors: ["red", "green", "blue"], names: ["You", "Background", "Scheduled"] }));
+    const bars = [...html.matchAll(/<span class="bar [^"]*" style="([^"]*)"/g)].map(([, s]) => s);
+    expect(bars).toHaveLength(2);
+    expect(bars[0]).toContain("margin-bottom:0");
+    expect(bars[1]).toContain("margin-bottom:2px");
+  });
+
   it("ranks rows against the largest", () => {
     const html = renderToStaticMarkup(createElement(Ranked, { rows: [{ name: "Morning brief", value: 40, note: "30 runs" }, { name: "Water", value: 10 }] }));
     expect(html).toMatch(/Morning brief<span[^>]*>30 runs<\/span>/);

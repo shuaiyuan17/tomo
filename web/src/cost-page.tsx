@@ -124,7 +124,7 @@ function Glance({ cost, onSelect }: { cost: WebCost; onSelect: (date: string) =>
 function DayPanel({ resource, date, today, typical }: { resource: Resource<WebCost>; date: string; today: string; typical: number | undefined }) {
   const { t } = useTranslation(["cost", "common"]);
   const value = resource.state === "ready" && resource.value.from === date ? resource.value : undefined;
-  const header = (body: ReactNode) => <section key={date} aria-label={longDay(date)} className={cn(card, "motion-enter min-w-0 px-6 py-6 max-phone:px-4 max-phone:py-5")}>
+  const header = (body: ReactNode) => <section aria-label={longDay(date)} className={cn(card, "min-w-0 px-6 py-6 max-phone:px-4 max-phone:py-5")}>
     <p className="eyebrow">{dayEyebrow(date, today)}</p>
     <h2 className="mt-1 mb-0 font-serif text-[24px] leading-tight font-normal tracking-[-0.3px]">{longDay(date)}</h2>
     {body}
@@ -139,7 +139,7 @@ function DayPanel({ resource, date, today, typical }: { resource: Resource<WebCo
     : turns === 0 ? t("dayPanel.noTurns") : undefined;
   const top = value.topTurns;
   const topShare = share(top.reduce((s, t) => s + t.costUsd, 0), value.totals.costUsd);
-  return header(<>
+  return header(<div key={date} className="motion-fade">
     <div className="mt-4 flex flex-wrap items-end gap-x-8 gap-y-3">
       <p className="m-0 text-[48px] leading-none font-semibold tracking-[-0.03em] tabular-nums max-phone:text-[40px]" data-testid="day-cost">{usd(value.totals.costUsd)}<Est className="align-[12px]" /></p>
       <p className="m-0 max-w-[360px] pb-1 text-[13px] leading-snug text-muted-foreground">
@@ -164,7 +164,7 @@ function DayPanel({ resource, date, today, typical }: { resource: Resource<WebCo
       })}</ol>
       <p className={cn(meta, "mt-2 mb-0 leading-relaxed")}>{top.length === turns ? t("dayPanel.all", { count: turns }) : t("dayPanel.largest", { count: turns, top: top.length, share: topShare })}{t("dayPanel.subagents")}</p>
     </>}
-  </>);
+  </div>);
 }
 
 /** A's "Who started it" and "Scheduled jobs", over the last 7 or 30 days. */

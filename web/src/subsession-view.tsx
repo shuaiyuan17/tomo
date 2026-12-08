@@ -243,18 +243,36 @@ function Updates({ updates, roomy }: { updates?: WebSubsessionUpdate[]; roomy?: 
   </section>;
 }
 
+/** True while `el` overflows its clamped box (measures after layout and on width changes). */
+function useClampedOverflow(text: string, open: boolean) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [long, setLong] = useState(() => text.split("\n").length > 3 || text.length > 180);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || open) return;
+    const measure = () => setLong(el.scrollHeight > el.clientHeight + 1);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [text, open]);
+  return { ref, long };
+}
+
 /** What the task saved with task_checkpoint (its side effects so far, what it ruled out): three lines, the rest on Show more. */
 function Checkpoint({ text }: { text?: string }) {
   const { t } = useTranslation("tasks");
   const [open, setOpen] = useState(false);
+  const { ref, long } = useClampedOverflow(text ?? "", open);
   if (!text) return null;
   return <section aria-label={t("subsession.checkpoint.heading")} data-testid="subsession-checkpoint">
     <div className="flex items-center justify-between gap-2">
       <p className={sectionHeading}>{t("subsession.checkpoint.heading")}</p>
-      <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)}
-        className="rounded px-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground">{open ? t("brief.less") : t("brief.more")}</button>
+      {(long || open) && <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)}
+        className="rounded px-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground">{open ? t("brief.less") : t("brief.more")}</button>}
     </div>
-    <div className={cn("text-[12px] leading-snug text-foreground/85", open ? "max-h-[40vh] overflow-y-auto pr-1" : "line-clamp-3")}>
+    <div ref={ref} className={cn("text-[12px] leading-snug text-foreground/85", open ? "max-h-[40vh] overflow-y-auto pr-1" : "line-clamp-3")}>
       <Text breaks>{text}</Text></div>
   </section>;
 }
@@ -332,7 +350,7 @@ export function Chat({ rows, status, id, onRetry, overview, fold, follow }: { ro
         {rows.map((row) => <Fragment key={row.key}><li className="min-w-0">{rowView(row, id, onRetry)}</li>
           {row.kind === "brief" && fold ? <li className="min-w-0">{fold}</li> : null}</Fragment>)}
       </ol>}
-    {overview && status === "ready" && <div className="motion-enter mt-4 min-w-0">{overview}</div>}
+    {overview && status === "ready" && <div className="mt-4 min-w-0">{overview}</div>}
   </div>;
 }
 
@@ -381,13 +399,14 @@ function PendingBubble({ message, onRetry }: { message: PendingSubsessionMessage
 function Brief({ brief, quote, truncated }: { brief: string; quote?: string[]; truncated: boolean }) {
   const { t } = useTranslation("tasks");
   const [open, setOpen] = useState(false);
+  const { ref, long } = useClampedOverflow((quote ? `${quote.join("\n")}\n` : "") + brief, open);
   return <section aria-label={t("brief.heading")} className="rounded-lg border bg-card/70 px-2.5 py-2">
     <div className="mb-1 flex items-center justify-between gap-2">
       <p className="m-0 text-[10.5px] font-medium tracking-[0.08em] text-muted-foreground uppercase">{t("brief.heading")}</p>
-      <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)}
-        className="rounded px-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground">{open ? t("brief.less") : t("brief.more")}</button>
+      {(long || open) && <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)}
+        className="rounded px-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground">{open ? t("brief.less") : t("brief.more")}</button>}
     </div>
-    <div className={cn("text-[12.5px] leading-relaxed", open ? "max-h-[40vh] overflow-y-auto pr-1" : "line-clamp-3")}>
+    <div ref={ref} className={cn("text-[12.5px] leading-relaxed", open ? "max-h-[40vh] overflow-y-auto pr-1" : "line-clamp-3")}>
       {quote && <blockquote className="m-0 mb-2 border-l-2 pl-2 text-muted-foreground"><Text breaks>{quote.join("\n")}</Text></blockquote>}
       <div className="markdown text-[12.5px]! leading-relaxed!"><Text>{truncated ? t("brief.truncated", { text: brief }) : brief}</Text></div></div>
   </section>;
@@ -403,12 +422,20 @@ function Report({ text, truncated, seq }: { text: string; truncated: boolean; se
   </section>;
 }
 
+const SUBSESSION_COMPOSER_MAX_HEIGHT = 160;
+function fitSubsessionComposer(element: HTMLTextAreaElement | null) {
+  if (!element) return;
+  element.style.height = "auto";
+  element.style.height = `${Math.min(element.scrollHeight, SUBSESSION_COMPOSER_MAX_HEIGHT)}px`;
+}
+
 /** A small composer, the DM's in miniature: Enter sends (IME-safe), Shift+Enter breaks the line. */
 function SubsessionComposer({ id, writable, ended, onSend }: { id: string; writable: boolean; ended: boolean; onSend: (text: string) => void }) {
   const { t } = useTranslation("tasks");
   const [draft, setDraft] = useState("");
   const ime = useRef(createCompositionGuard());
   const input = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => { fitSubsessionComposer(input.current); }, [draft]);
   const canSend = writable && draft.trim().length > 0;
   const submit = (e: FormEvent) => {
     e.preventDefault();

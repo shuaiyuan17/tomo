@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ChevronRight, FileText, Folder, Lock, RefreshCw, Search, X } from "lucide-react";
 import { ApiError, mutate } from "./api.js";
 import type { WebConfigField, WebConfigView, WebContext, WebMcpOAuthState, WebMcpReconnectResult, WebMcpView, WebMemoryFile, WebMemorySearch, WebMemoryTree,
@@ -51,18 +51,55 @@ export function Study({ page, onPage, session, reload, inert, mutator, focus, cr
     spinTimer.current = setTimeout(() => setRefreshing(false), 500);
   };
   const agent = useAgentName();
-  const { t } = useTranslation(["study", "common"]);
+  const { t, i18n: language } = useTranslation(["study", "common"]);
   const key = reload + local;
-  return <main id="study" tabIndex={-1} inert={inert} className="mx-auto flex min-h-0 w-full max-w-[1040px] min-w-0 flex-1 flex-col px-10 pt-3 max-overlay:px-6 max-[800px]:px-5 max-phone:px-4 max-phone:pt-1">
+  // Gliding underline indicator + dynamic horizontal scroll-edge fades for the tab strip.
+  const listRef = useRef<HTMLDivElement>(null);
+  const [indicator, setIndicator] = useState<{ left: number; width: number; ready: boolean }>({ left: 0, width: 0, ready: false });
+  const [fade, setFade] = useState<{ left: boolean; right: boolean }>({ left: false, right: false });
+  const measureTabs = useCallback((animate = true) => {
+    const list = listRef.current;
+    if (!list) return;
+    const active = list.querySelector<HTMLElement>('[role="tab"][data-state="active"]');
+    if (active) {
+      setIndicator((old) => {
+        const next = { left: active.offsetLeft + 6, width: Math.max(0, active.offsetWidth - 12), ready: animate ? old.ready : false };
+        return old.left === next.left && old.width === next.width && old.ready === (animate || old.ready)
+          ? old : { ...next, ready: animate && old.width > 0 };
+      });
+    }
+    const maxScroll = list.scrollWidth - list.clientWidth;
+    setFade({ left: list.scrollLeft > 2, right: maxScroll > 2 && list.scrollLeft < maxScroll - 2 });
+  }, []);
+  useLayoutEffect(() => {
+    measureTabs(true);
+    const list = listRef.current;
+    if (!list || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => measureTabs(false));
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [page, language.language, measureTabs]);
+  const fadeMask = fade.left && fade.right
+    ? "[mask-image:linear-gradient(to_right,transparent,black_2rem,black_calc(100%-2rem),transparent)]"
+    : fade.right ? "[mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)]"
+    : fade.left ? "[mask-image:linear-gradient(to_right,transparent,black_2rem)]" : undefined;
+  return <main id="study" tabIndex={-1} inert={inert} className="mx-auto flex min-h-0 w-full max-w-[1040px] min-w-0 flex-1 flex-col px-10 pt-2 max-overlay:px-6 max-[800px]:px-5 max-phone:px-4 max-phone:pt-1">
     {/* The top bar names the Study; the tabs name the page. No title block or description above them. */}
     <h1 className="sr-only">{studyLabel(page)}</h1>
     <Tabs value={page} onValueChange={(value) => onPage(value as StudyPage)} className="min-h-0 flex-1 gap-0">
       <div className="flex items-center gap-2 border-b">
-      <TabsList aria-label={t("sections")} className="h-auto min-w-0 flex-1 justify-start gap-1 overflow-x-auto overflow-y-hidden overscroll-x-contain touch-pan-x rounded-none bg-transparent p-0 [scrollbar-width:none] max-[800px]:pr-8 max-[800px]:[mask-image:linear-gradient(to_right,#000_calc(100%-2.5rem),transparent)]">
+      <TabsList ref={listRef} variant="line" aria-label={t("sections")} onScroll={() => measureTabs(false)}
+        className={cn("relative min-w-0 flex-1 justify-start overflow-x-auto overflow-y-hidden overscroll-x-contain touch-pan-x pb-1 [scrollbar-width:none]", fadeMask)}>
         {STUDY_PAGES.map((value) => <TabsTrigger key={value} value={value} title={t(INTRO[value], { agent })}
-          className="-mb-px h-10 flex-none rounded-none border-0 border-b-2 border-transparent bg-transparent! px-3 text-[13px] font-medium text-muted-foreground shadow-none! hover:text-foreground data-[state=active]:border-primary data-[state=active]:text-foreground dark:data-[state=active]:border-primary">{studyLabel(value)}</TabsTrigger>)}
+          className={cn("h-8 rounded-md px-2.5 text-[13px] font-medium hover:bg-foreground/[0.06] data-[state=active]:text-foreground",
+            indicator.width === 0 && "after:pointer-events-none after:absolute after:inset-x-1.5 after:-bottom-1 after:h-[2px] after:rounded-full after:bg-transparent data-[state=active]:after:bg-primary")}>
+          {studyLabel(value)}</TabsTrigger>)}
+        {indicator.width > 0 && <span aria-hidden="true" data-slot="tabs-indicator"
+          className={cn("pointer-events-none absolute bottom-0 left-0 h-[2px] origin-left rounded-full bg-primary",
+            indicator.ready && "transition-[transform] duration-[200ms] ease-[var(--ease-soft)]")}
+          style={{ width: 1, transform: `translateX(${indicator.left}px) scaleX(${indicator.width})` }} />}
       </TabsList>
-      <Button variant="ghost" size="icon" className="size-8 shrink-0 rounded-lg text-muted-foreground max-phone:size-9 pointer-coarse:size-9 hover:bg-foreground/[0.07] [&_svg:not([class*='size-'])]:size-4" aria-label={t("refresh")} title={t("refresh")} onClick={triggerRefresh}><RefreshCw strokeWidth={1.75} className={cn(refreshing && "animate-spin")} /></Button>
+      <Button variant="ghost" size="icon" className="mb-1 size-8 shrink-0 rounded-lg text-muted-foreground max-phone:size-9 pointer-coarse:size-9 hover:bg-foreground/[0.07] hover:text-foreground [&_svg:not([class*='size-'])]:size-4" aria-label={t("refresh")} title={t("refresh")} onClick={triggerRefresh}><RefreshCw strokeWidth={1.75} className={cn(refreshing && "animate-spin")} /></Button>
       </div>
       <div ref={panelRef} className="min-h-0 flex-1 overflow-y-auto pt-5 pb-10 [scrollbar-color:var(--border)_transparent] [scrollbar-width:thin]" role="tabpanel" aria-label={studyLabel(page)}>
         {page === "todos" && <Todos reload={key} />}

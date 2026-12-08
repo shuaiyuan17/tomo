@@ -99,6 +99,43 @@
   --tok-add: #94bd82;
   --tok-del: #d9826f;
 }
+/* Fallback before theme-init.js / React mounts when OS prefers dark and the user has not chosen light. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --background: #1e1c1b;
+    --sidebar-surface: #1a1817;
+    --foreground: #e8e2d6;
+    --card: #27231f;
+    --card-foreground: #e8e2d6;
+    --popover: #27231f;
+    --popover-foreground: #e8e2d6;
+    --primary: #c9a97a;
+    --primary-foreground: #1e1c1b;
+    --secondary: #2f2a24;
+    --secondary-foreground: #e8e2d6;
+    --muted: #2f2a24;
+    --muted-foreground: #b3a899;
+    --accent: #35302a;
+    --accent-foreground: #e8e2d6;
+    --destructive: #d9826f;
+    --border: #4e463c;
+    --input: #4e463c;
+    --ring: #c9a97a;
+    --shimmer-base: #6f675c;
+    --shimmer-glint: #fbf6ec;
+    --warn: #e0a15a;
+    --tok-kw: #d19ec2;
+    --tok-str: #a8c28a;
+    --tok-com: #8c8174;
+    --tok-num: #dfa06c;
+    --tok-fn: #88b4e3;
+    --tok-type: #7ec2ac;
+    --tok-prop: #d9be95;
+    --tok-add: #94bd82;
+    --tok-del: #d9826f;
+  }
+}
 
 /* Motion: one ease-out curve, short durations (120–250 ms); everything is
    switched off under prefers-reduced-motion (see the end of this file). */
@@ -263,6 +300,8 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 @layer components {
   /* A new bubble or block rises slightly into place. */
   .motion-enter { animation: motion-enter var(--motion-rise) var(--ease-enter) both; }
+  /* A quiet fade-in without vertical travel. */
+  .motion-fade { animation: motion-fade var(--motion-enter) var(--ease-soft) both; }
   /* A new task card drops in. */
   .motion-drop { animation: motion-drop var(--motion-move) var(--ease-soft) both; }
   /* A task card on its way out: fades and collapses so the list does not jump. */
@@ -305,19 +344,37 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 @keyframes motion-fade { from { opacity: 0; } }
 @keyframes thinking-dot { 0%, 60%, 100% { opacity: 0.35; transform: translateY(0); } 30% { opacity: 0.9; transform: translateY(-3px); } }
 @keyframes motion-drop { from { opacity: 0; transform: translateY(-4px); } }
-@keyframes motion-exit { from { opacity: 1; height: var(--motion-exit-from, auto); } to { opacity: 0; height: 0; padding-top: 0; padding-bottom: 0; margin-top: 0; } }
+@keyframes motion-exit { from { opacity: 1; height: var(--motion-exit-from, auto); } to { opacity: 0; height: 0; padding-top: 0; padding-bottom: 0; margin-top: 0; margin-bottom: 0; border-top-width: 0; border-bottom-width: 0; } }
 @keyframes motion-from-right { from { opacity: 0; transform: translateX(16px); } }
 @keyframes motion-from-left { from { opacity: 0; transform: translateX(-16px); } }
 @keyframes collapsible-open { from { height: 0; opacity: 0; } to { height: var(--radix-collapsible-content-height); opacity: 1; } }
 @keyframes collapsible-close { from { height: var(--radix-collapsible-content-height); opacity: 1; } to { height: 0; opacity: 0; } }
+/* Snappy highlight in, gentle fade out — scoped to active flash only so theme switches never ghost. */
+.flash-message { animation: flash-message 1600ms var(--ease-soft) both; }
+@keyframes flash-message {
+  0% { background-color: transparent; outline: 8px solid transparent; }
+  12%, 55% { background-color: color-mix(in srgb, var(--primary) 10%, transparent); outline: 8px solid color-mix(in srgb, var(--primary) 10%, transparent); }
+  100% { background-color: transparent; outline: 8px solid transparent; }
+}
+.flash-card { animation: flash-card 2500ms var(--ease-soft) both; }
+@keyframes flash-card {
+  0% { background-color: var(--card); }
+  8%, 68% { background-color: color-mix(in srgb, var(--accent) 60%, var(--card)); }
+  100% { background-color: var(--card); }
+}
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+  /* The highlight still shows, without the fade. */
+  .flash-message { background-color: color-mix(in srgb, var(--primary) 10%, transparent); outline: 8px solid color-mix(in srgb, var(--primary) 10%, transparent); }
+  .flash-card { background-color: color-mix(in srgb, var(--accent) 60%, var(--card)); }
 }
 
 /* Everything clickable says so (Tailwind v4 buttons default to the arrow). */
 /* Not while the Tasks rail is being dragged: its col-resize cursor must win over a button under the pointer. */
-body:not(.rail-resizing) button:not(:disabled) { cursor: pointer; }
+body:not(.rail-resizing) button:not(:disabled),
+body:not(.rail-resizing) [role="button"]:not([aria-disabled="true"]),
+body:not(.rail-resizing) [role="tab"]:not([disabled]) { cursor: pointer; }
 
 /* Dragging the Tasks rail's edge: one cursor everywhere, no text selection. */
 body.rail-resizing, body.rail-resizing * { cursor: col-resize !important; user-select: none; }

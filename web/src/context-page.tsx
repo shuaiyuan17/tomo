@@ -142,8 +142,8 @@ function Rollups({ value }: { value: WebContext }) {
                 {block.eventsSummarized > 0 && <span className="text-[12px] tabular-nums"><Trans t={t} ns="context" i18nKey="rollups.events" count={block.eventsSummarized} values={{ events: formatNumber(block.eventsSummarized) }} components={{ unit: <span className="text-muted-foreground" /> }} /></span>}
                 {block.timestamp && <span className={meta}>{t("rollups.rolledUp", { when: formatWhen(Date.parse(block.timestamp)) })}</span>}</span>
             </CollapsibleTrigger>
-            <CollapsibleContent className="border-t px-4 pt-3 pb-3"><div className="markdown text-[14px]"><Text>{block.content}</Text></div>
-              {block.truncated && <p className={cn(meta, "mb-0")}>{t("rollups.shortened")}</p>}</CollapsibleContent>
+            <CollapsibleContent><div className="border-t px-4 pt-3 pb-3"><div className="markdown text-[14px]"><Text>{block.content}</Text></div>
+              {block.truncated && <p className={cn(meta, "mb-0")}>{t("rollups.shortened")}</p>}</div></CollapsibleContent>
           </Collapsible></li>)}</ol>}
     {value.summariesTruncated && <p className={cn(meta, "mt-3 mb-0")}>{t("rollups.truncated")}</p>}
   </Section>;

@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, readdirSync, readlinkSync, realpathSync, rmSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { restoreLegsStaged, type StagedRestoreIo } from "./backup-restore.js";
 
@@ -54,6 +54,8 @@ function mergeMissingBackupSkills(backupClaudeDir: string, liveClaudeDir: string
   if (!existsSync(backupSkills)) return;
 
   const liveSkills = join(liveClaudeDir, "skills");
+  // Kept as a link, what it points at is not this restore's to change.
+  if ([liveClaudeDir, liveSkills].some((dir) => lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink())) return;
   mkdirSync(liveSkills, { recursive: true });
   for (const entry of readdirSync(backupSkills, { withFileTypes: true })) {
     const dest = join(liveSkills, entry.name);

@@ -117,8 +117,13 @@ describe("restoreWorkspaceFromBackup", () => {
       symlinkSync("SOUL.md", join(dir, "relative"));
     }
 
+    // Linked skills: the backup's extra ones are not written through the link.
+    mkdirSync(join(src, ".claude", "skills", "backup-only"), { recursive: true });
+    symlinkSync(elsewhere, join(dest, ".claude", "skills"));
+
     restoreWorkspaceFromBackup(src, dest);
 
+    expect(readdirSync(elsewhere)).toEqual(["big.bin"]);
     expect(readlinkSync(join(dest, "tmp", "archive"))).toBe(elsewhere);
     expect(readlinkSync(join(dest, "relative"))).toBe("SOUL.md");
     expect(readFileSync(join(elsewhere, "big.bin"), "utf-8")).toBe("kept");

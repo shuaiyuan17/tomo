@@ -448,6 +448,7 @@ describe("CredentialBroker", () => {
       const broker = make();
       await broker.request("old", "p", SESSION, IM);
       await vi.advanceTimersByTimeAsync(HOUR);
+      await broker.handleInbound(im.ch, reply({ text: "[tapback: like]", rawText: undefined }));
       expect(await broker.request("new", "p", SESSION, IM)).toMatchObject({ ok: false, error: expect.stringContaining("old timed out") });
       // Asked for again, the answer lands under its own name.
       expect(await broker.request("old", "p", SESSION, IM)).toMatchObject({ ok: true });

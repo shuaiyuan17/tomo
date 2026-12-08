@@ -298,10 +298,10 @@ export class CredentialBroker {
     }
     message.text = scrubKnownSecrets(message.text);
     if (!isOwnerDm) return false;
-    this.unanswered.delete(channel.name);
 
     // A tapback or a sticker has no rawText: nobody typed it, so it cannot be a value.
     if (message.rawText === undefined) return false;
+    this.unanswered.delete(channel.name);
 
     // Sent since the open request was made, in its channel: the answer to it,
     // though an earlier request's window (with its slack) may reach this far.

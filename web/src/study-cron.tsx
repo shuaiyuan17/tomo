@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { ChevronRight, Pause, Play, Trash2 } from "lucide-react";
 import type { WebCronJob } from "../../src/web/protocol.js";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { cn } from "@/lib/utils";
 import { ApiError, mutate } from "./api.js";
+import { trapTab } from "./layers.js";
+import { useMountedFor } from "./motion.js";
 import { formatWhen, useResource } from "./study-data.js";
 import { card, Empty, meta, Status, type Mutator } from "./study-ui.js";
 import { i18n, useTranslation } from "./i18n/index.js";
@@ -25,9 +27,9 @@ export function CronJobRow({ job, actions, highlighted }: { job: WebCronJob; act
   const { t } = useTranslation("cron");
   const status = cronStatus(job);
   return <li id={cronRowId(job.id)} tabIndex={-1} aria-current={highlighted ? "true" : undefined}
-    className={cn(card, "scroll-mt-4 px-5 py-4 transition-[box-shadow,background-color] duration-700", !job.enabled && "opacity-75",
+    className={cn(card, "scroll-mt-4 px-5 py-4", !job.enabled && "opacity-75",
       // Inset: the Study panel scrolls (overflow), which clips a ring drawn outside the card.
-      highlighted && "bg-accent/60 ring-2 ring-inset ring-primary/50")}>
+      highlighted && "flash-card ring-2 ring-inset ring-primary/50")}>
     <Collapsible>
       <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
         <div className="min-w-0 flex-1">
@@ -65,7 +67,8 @@ export function CronList({ jobs, actions, focus = null }: { jobs: WebCronJob[]; 
   useEffect(() => {
     if (!focus || !present) return;
     const row = document.getElementById(cronRowId(focus));
-    row?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+    const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    row?.scrollIntoView?.({ block: "center", behavior: reduced ? "auto" : "smooth" });
     row?.focus({ preventScroll: true });
     setHighlighted(focus);
     const timer = setTimeout(() => setHighlighted(null), HIGHLIGHT_MS);
@@ -122,32 +125,57 @@ function CronActions({ job, mutator, onDone }: { job: WebCronJob; mutator: Mutat
   };
   const toggle: CronAction = job.enabled ? "pause" : "resume";
   const shown = open ?? lastAction;
+  const closeDialog = () => { if (!busy) { setOpen(null); setError(null); } };
+  const motion = useMountedFor(open !== null, 180);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const titleId = useId();
+  const descId = useId();
+  // CSP-safe modal confirm (no Radix AlertDialog / react-remove-scroll inline <style>): Escape + Tab focus trap + focus restore.
+  useEffect(() => {
+    if (open === null) return;
+    const previous = document.activeElement as HTMLElement | null;
+    cancelRef.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { event.preventDefault(); if (!busy) { setOpen(null); setError(null); } return; }
+      if (event.key === "Tab" && dialogRef.current) trapTab(dialogRef.current, event);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("keydown", onKey); previous?.focus(); };
+  }, [open, busy]);
   const iconButton = "size-8 rounded-lg text-muted-foreground max-phone:size-10 hover:bg-foreground/[0.07] hover:text-foreground";
-  return <AlertDialog open={open !== null} onOpenChange={(value) => { if (!value && !busy) { setOpen(null); setError(null); } }}>
+  const dialog = motion.mounted && typeof document !== "undefined" ? createPortal(
+    <div data-state={motion.shown ? "open" : "closed"} onClick={closeDialog}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 transition-opacity duration-[180ms] ease-[var(--ease-soft)] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0">
+      <div ref={dialogRef} role="alertdialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={descId}
+        data-state={motion.shown ? "open" : "closed"} onClick={(e) => e.stopPropagation()}
+        className="grid w-full max-w-[calc(100%-2rem)] gap-4 rounded-2xl border bg-card p-6 shadow-lg transition-[opacity,scale] duration-[180ms] ease-[var(--ease-soft)] data-[state=closed]:scale-95 data-[state=closed]:opacity-0 sm:max-w-md">
+        <div className="flex flex-col gap-2 text-center sm:text-left">
+          <h2 id={titleId} className="m-0 font-serif text-[22px] leading-snug font-normal">{copy[shown].title}</h2>
+          <p id={descId} className="m-0 text-[13px] leading-relaxed text-muted-foreground">{copy[shown].body}</p>
+        </div>
+        <dl className="m-0 grid grid-cols-[88px_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1 rounded-xl bg-muted px-4 py-3 text-[13px]">
+          <dt className={meta}>{t("schedule")}</dt><dd className="m-0 font-mono text-xs [overflow-wrap:anywhere]">{job.scheduleLabel}</dd>
+          <dt className={meta}>{t("session")}</dt><dd className="m-0 font-mono text-xs [overflow-wrap:anywhere]">{job.sessionKey}</dd>
+          <dt className={meta}>{t("message")}</dt><dd className="m-0 line-clamp-3 [overflow-wrap:anywhere]">{job.message}</dd>
+        </dl>
+        {error !== null && <p className="m-0 text-[13px] text-destructive" role="alert">{t((CRON_ERRORS[error] ?? "cron:error.other") as "cron:error.other")}</p>}
+        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <Button ref={cancelRef} type="button" variant="outline" disabled={busy} className="rounded-xl" onClick={closeDialog}>{t("common:action.cancel")}</Button>
+          <Button type="button" disabled={busy || error !== null} onClick={() => void confirm()}
+            className={cn("rounded-xl", shown === "delete" && "bg-destructive text-primary-foreground hover:bg-destructive/90")}>{busy ? t("working") : copy[shown].action}</Button>
+        </div>
+      </div>
+    </div>, document.body) : null;
+  return <>
     <div className="flex shrink-0 items-center gap-1">
-      <AlertDialogTrigger asChild><Button variant="ghost" size="icon" className={iconButton} disabled={disabled} onClick={() => show(toggle)}
-        aria-label={job.enabled ? t("pauseLabel", { name: job.name }) : t("resumeLabel", { name: job.name })} title={job.enabled ? t("pause") : t("resume")}>{job.enabled ? <Pause strokeWidth={1.75} /> : <Play strokeWidth={1.75} />}</Button></AlertDialogTrigger>
-      <AlertDialogTrigger asChild><Button variant="ghost" size="icon" className={cn(iconButton, "hover:text-destructive")} disabled={disabled} onClick={() => show("delete")}
-        aria-label={t("deleteLabel", { name: job.name })} title={t("delete")}><Trash2 strokeWidth={1.75} /></Button></AlertDialogTrigger>
+      <Button type="button" variant="ghost" size="icon" className={iconButton} disabled={disabled} onClick={() => show(toggle)}
+        aria-label={job.enabled ? t("pauseLabel", { name: job.name }) : t("resumeLabel", { name: job.name })} title={job.enabled ? t("pause") : t("resume")}>{job.enabled ? <Pause strokeWidth={1.75} /> : <Play strokeWidth={1.75} />}</Button>
+      <Button type="button" variant="ghost" size="icon" className={cn(iconButton, "hover:text-destructive")} disabled={disabled} onClick={() => show("delete")}
+        aria-label={t("deleteLabel", { name: job.name })} title={t("delete")}><Trash2 strokeWidth={1.75} /></Button>
     </div>
-    <AlertDialogContent className="rounded-2xl bg-card sm:max-w-md">
-      <AlertDialogHeader>
-        <AlertDialogTitle className="font-serif text-[22px] leading-snug font-normal">{copy[shown].title}</AlertDialogTitle>
-        <AlertDialogDescription className="text-[13px] leading-relaxed">{copy[shown].body}</AlertDialogDescription>
-      </AlertDialogHeader>
-      <dl className="m-0 grid grid-cols-[88px_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1 rounded-xl bg-muted px-4 py-3 text-[13px]">
-        <dt className={meta}>{t("schedule")}</dt><dd className="m-0 font-mono text-xs [overflow-wrap:anywhere]">{job.scheduleLabel}</dd>
-        <dt className={meta}>{t("session")}</dt><dd className="m-0 font-mono text-xs [overflow-wrap:anywhere]">{job.sessionKey}</dd>
-        <dt className={meta}>{t("message")}</dt><dd className="m-0 line-clamp-3 [overflow-wrap:anywhere]">{job.message}</dd>
-      </dl>
-      {error !== null && <p className="m-0 text-[13px] text-destructive" role="alert">{t((CRON_ERRORS[error] ?? "cron:error.other") as "cron:error.other")}</p>}
-      <AlertDialogFooter>
-        <AlertDialogCancel disabled={busy} className="rounded-xl">{t("common:action.cancel")}</AlertDialogCancel>
-        <AlertDialogAction disabled={busy || error !== null} onClick={(event) => { event.preventDefault(); void confirm(); }}
-          className={cn("rounded-xl", shown === "delete" && "bg-destructive text-primary-foreground hover:bg-destructive/90")}>{busy ? t("working") : copy[shown].action}</AlertDialogAction>
-      </AlertDialogFooter>
-    </AlertDialogContent>
-  </AlertDialog>;
+    {dialog}
+  </>;
 }
 
 export function Cron({ reload, mutator, focus }: { reload: number; mutator: Mutator; focus: string | null }) {

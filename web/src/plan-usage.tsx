@@ -101,7 +101,7 @@ export function PlanUsage({ ready, locked, live }: { ready: boolean;
     {scoped.length > 0 && <Collapsible className="group/models mt-3">
       <CollapsibleTrigger className="flex items-center gap-1 rounded-md px-0.5 py-0.5 text-[12px] max-phone:-my-2 max-phone:py-2.5 text-muted-foreground transition-colors hover:text-foreground">
         <ChevronRight className="size-3.5 transition-transform group-data-[state=open]/models:rotate-90" />{t("usage.byModel", { count: scoped.length })}</CollapsibleTrigger>
-      <CollapsibleContent className="mt-2.5 space-y-3">{scoped.map((window) => <UsageRow key={window.id} title={windowTitle(window)} window={window} now={now} compact />)}</CollapsibleContent>
+      <CollapsibleContent><div className="space-y-3 pt-2.5">{scoped.map((window) => <UsageRow key={window.id} title={windowTitle(window)} window={window} now={now} compact />)}</div></CollapsibleContent>
     </Collapsible>}
     {notice && <p className={cn("m-0 text-[12px] leading-relaxed text-muted-foreground", main.length && "mt-3")} role="status">{usage?.stale ? t("usage.stale", { notice }) : notice}</p>}
   </section>;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { awaitingOutput } from "../web/src/chat-rows.js";
@@ -153,5 +153,26 @@ describe("motion: waiting", () => {
     expect(html).toMatch(/^<div role="status"[^>]*class="motion-wait /);
     expect(html).toContain('<span class="sr-only">Opening your conversation…</span>');
     expect(html).toMatch(/aria-hidden="true" class="animate-pulse"/);
+  });
+});
+
+describe("motion: FOUC, CSP and collapsible regressions", () => {
+  it("guards dark mode against first-paint light flash via CSS media query and CSP-safe pre-paint script", () => {
+    const css = readFileSync(new URL("../web/src/styles.css", import.meta.url), "utf8");
+    const html = readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
+    expect(css).toContain("@media (prefers-color-scheme: dark)");
+    expect(css).toContain(':root:not([data-theme="light"])');
+    expect(html).toContain('<script src="/theme-init.js"></script>');
+    expect(existsSync(new URL("../web/public/theme-init.js", import.meta.url))).toBe(true);
+  });
+
+  it("keeps Cron confirmation CSP-safe (no modal Radix AlertDialog) and keeps CollapsibleContent free of outer padding/margin", () => {
+    const cron = readFileSync(new URL("../web/src/study-cron.tsx", import.meta.url), "utf8");
+    const plan = readFileSync(new URL("../web/src/plan-usage.tsx", import.meta.url), "utf8");
+    const ctx = readFileSync(new URL("../web/src/context-page.tsx", import.meta.url), "utf8");
+    expect(cron).not.toContain("alert-dialog");
+    expect(cron).toContain('role="alertdialog"');
+    expect(plan).not.toMatch(/<CollapsibleContent[^>]*className="[^"]*\bmt-/);
+    expect(ctx).not.toMatch(/<CollapsibleContent[^>]*className="[^"]*\b(pt-|pb-|border-)/);
   });
 });

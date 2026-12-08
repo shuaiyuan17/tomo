@@ -34,6 +34,7 @@ export function Stat({ label, value, note }: { label: ReactNode; value: ReactNod
 }
 
 export interface Column { key: string; label: string; title: string; parts: number[] }
+const firstPart = (parts: number[]) => parts.findIndex((p) => p > 0);
 const lastPart = (parts: number[]) => { let last = 0; parts.forEach((p, i) => { if (p > 0) last = i; }); return last; };
 /**
  * Stacked columns: one baseline, 2px surface gaps between segments, a rounded
@@ -54,17 +55,23 @@ export function Columns({ columns, colors, names, height = 150, format = usd, la
       <div className="absolute inset-0 flex items-end gap-[2px]" onPointerLeave={() => setHover(null)}>
         {columns.map((column, index) => {
           const total = sum(column.parts);
+          const bottom = firstPart(column.parts);
+          const top = lastPart(column.parts);
           return <div key={column.key} data-col tabIndex={0} role="img" aria-label={`${column.title}: ${format(total)}`}
             onPointerEnter={() => setHover(index)} onFocus={() => setHover(index)} onBlur={() => setHover(null)}
             className="relative flex h-full min-w-0 flex-1 flex-col-reverse items-center rounded-sm outline-offset-1">
             {hover === index && <span className="absolute inset-x-[-1px] inset-y-0 rounded-sm bg-foreground/[0.05]" />}
-            {column.parts.map((part, i) => part > 0 && <span key={i} className={cn("bar vgrow relative w-full max-w-[24px] shrink-0", i === lastPart(column.parts) && "rounded-t-[4px]")}
-              style={{ height: `calc(${(part / scale) * 100}% - ${i > 0 ? 2 : 0}px)`, marginBottom: i > 0 ? 2 : 0, minHeight: 1, animationDelay: `${index * 8}ms`, background: colors[i] }} />)}
+            {column.parts.map((part, i) => {
+              if (part <= 0) return null;
+              const gap = i > bottom ? 2 : 0;
+              return <span key={i} className={cn("bar vgrow relative w-full max-w-[24px] shrink-0", i === top && "rounded-t-[4px]")}
+                style={{ height: `calc(${(part / scale) * 100}% - ${gap}px)`, marginBottom: gap, minHeight: 1, animationDelay: `${index * 8}ms`, background: colors[i] }} />;
+            })}
           </div>;
         })}
       </div>
-      {active && hover != null && <div role="tooltip" className="pointer-events-none absolute z-10 min-w-[150px] rounded-lg border bg-popover px-3 py-2 shadow-md animate-in fade-in-0 duration-150"
-        style={{ bottom: `min(${(sum(active.parts) / scale) * 100}% + 8px, 100% - 60px)`, ...(hover / columns.length > 0.5 ? { right: `${(1 - hover / columns.length) * 100}%` } : { left: `${((hover + 1) / columns.length) * 100}%` }) }}>
+      {active && hover != null && <div role="tooltip" className="pointer-events-none absolute z-10 max-w-[calc(100%-0.5rem)] min-w-[150px] rounded-lg border bg-popover px-3 py-2 shadow-md animate-in fade-in-0 duration-150"
+        style={{ bottom: `min(${(sum(active.parts) / scale) * 100}% + 8px, 100% - 60px)`, ...(hover / columns.length > 0.5 ? { right: `min(${(1 - hover / columns.length) * 100}%, calc(100% - 150px))` } : { left: `min(${((hover + 1) / columns.length) * 100}%, calc(100% - 150px))` }) }}>
         <p className="m-0 text-[11px] text-muted-foreground">{active.title}</p>
         <p className="m-0 text-[15px] font-semibold tabular-nums">{format(sum(active.parts))}</p>
         {names.length > 1 && <ul className="m-0 mt-1 list-none space-y-0.5 p-0">{names.map((name, i) => <li key={name} className="flex items-center gap-2 text-[12px]">
@@ -114,7 +121,7 @@ export function Heatmap({ days, today, selected, onSelect }: { days: readonly We
             : !day.recorded ? <span key={weekday} title={dayTitle(day)} data-day={day.date} className="aspect-square w-full rounded-[4px] bg-foreground/[0.035]" />
             : <button key={weekday} type="button" data-day={day.date} onClick={() => onSelect(day.date)} aria-pressed={selected === day.date}
               title={dayTitle(day)} aria-label={day.overcounted ? t("heatmap.overcountedLabel", { day: longDay(day.date), cost: usd(day.costUsd) }) : t("heatmap.title", { day: longDay(day.date), cost: usd(day.costUsd) })}
-              className={cn("aspect-square w-full cursor-pointer rounded-[4px] transition-transform outline-offset-2 hover:scale-110", selected === day.date && "ring-2 ring-foreground ring-offset-2 ring-offset-card", day.overcounted && OVERCOUNTED)}
+              className={cn("relative aspect-square w-full cursor-pointer rounded-[4px] transition-transform outline-offset-2 hover:z-10 hover:scale-110", selected === day.date && "z-10 ring-2 ring-foreground ring-offset-2 ring-offset-card", day.overcounted && OVERCOUNTED)}
               style={{ background: day.overcounted ? "transparent" : `var(--seq-${bin(day.costUsd)})` }} />)}
         </div>;
       })}

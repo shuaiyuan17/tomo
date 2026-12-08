@@ -96,7 +96,7 @@ function OwnBubble({ receipts, receipt, agent, children }: { receipts: boolean; 
     {receipts && <ReadReceiptMark receipt={receipt} agent={agent} />}</div>;
 }
 
-const userBubble = "min-w-0 rounded-2xl rounded-tl-md bg-secondary px-5 py-3.5 max-phone:px-4 max-phone:py-3";
+const userBubble = "min-w-0 rounded-2xl rounded-tl-md bg-secondary py-3.5 pr-7 pl-5 max-phone:py-3 max-phone:pr-6 max-phone:pl-4";
 
 export interface RecordedMessageProps {
   message: HistoryMessage; parsed: ParsedMessage; quotedId?: string;
@@ -120,8 +120,8 @@ export const RecordedMessage = memo(function RecordedMessage(props: RecordedMess
   const { sent, reply, body, tapback } = parsed;
   const interrupted = request && awaitingOwner(request) ? request : undefined;
   const onQuote = quotedId ? () => actions.showMessage(quotedId) : undefined;
-  const articleClass = (gap: string) => cn(`message ${message.role} group/message mx-auto ${gap} max-w-[740px] rounded-2xl transition-[background-color,box-shadow] duration-700`,
-    flash && "bg-primary/10 shadow-[0_0_0_8px_color-mix(in_srgb,var(--primary)_10%,transparent)]");
+  const articleClass = (gap: string) => cn(`message ${message.role} group/message mx-auto ${gap} max-w-[740px] rounded-2xl`,
+    flash && "flash-message");
   const when = <><time dateTime={new Date(message.timestamp).toISOString()} title={messageDateTime(message.timestamp)} className="tabular-nums">{messageTime(message.timestamp)}</time><span>{channelLabel(message.channel)}</span></>;
   const interruptedActions = <InterruptedActions request={interrupted} agent={agent} writable={writable} confirming={confirming} actions={actions} />;
   if (tapback) return <article id={`msg-${message.id}`} className={articleClass("mb-5")}>

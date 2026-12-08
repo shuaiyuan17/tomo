@@ -29,9 +29,11 @@ const NAVIGATION = [["conversation", "nav.conversation", MessageCircle], ["home"
  * conversation, its context window, plan usage and the theme. At phone width
  * it is a drawer (a modal layer) behind the top bar's menu button.
  */
-export function Sidebar({ sidebarRef, view, onNavigate, drawer, phone, inert, sessions, ownerId, session, onSelect, closeDrawer, theme, onTheme, web }: {
+export function Sidebar({ sidebarRef, view, onNavigate, drawer, drawerMounted, phone, inert, sessions, ownerId, session, onSelect, closeDrawer, theme, onTheme, web }: {
   sidebarRef: Ref<HTMLElement>; view: View; onNavigate: (view: View) => void;
-  /** Open as the phone drawer. */ drawer: boolean; phone: boolean; inert: boolean;
+  /** Open as the phone drawer. */ drawer: boolean;
+  /** True while the phone drawer is open or animating closed (prevents fly-out when resizing past 600px). */ drawerMounted?: boolean;
+  phone: boolean; inert: boolean;
   sessions: WebSession[]; ownerId: string | null; session?: WebSession; onSelect: (id: string) => void;
   /** Closes the drawer; `refocus` hands focus back to the menu button. */ closeDrawer: (refocus: boolean) => void;
   theme: Theme; onTheme: (theme: Theme) => void;
@@ -39,7 +41,7 @@ export function Sidebar({ sidebarRef, view, onNavigate, drawer, phone, inert, se
 }) {
   const { t } = useTranslation();
   return <aside ref={sidebarRef} id="sidebar" data-state={drawer ? "open" : "closed"} {...(drawer ? { role: "dialog", "aria-modal": true } : {})}
-    className="flex w-[272px] shrink-0 flex-col gap-1 overflow-y-auto bg-(--sidebar-surface) px-4 pt-4 pb-4 [scrollbar-color:var(--border)_transparent] [scrollbar-width:thin] max-overlay:w-[232px] max-overlay:px-3.5 max-[800px]:w-[204px] max-[800px]:px-3 max-phone:fixed max-phone:top-(--app-header) max-phone:bottom-0 max-phone:left-0 max-phone:z-30 max-phone:w-[min(320px,86vw)] max-phone:bg-background max-phone:px-4 max-phone:pt-4 max-phone:pb-[max(1.25rem,env(safe-area-inset-bottom))] max-phone:shadow-2xl max-phone:transition-transform max-phone:duration-[220ms] max-phone:data-[state=closed]:-translate-x-full max-phone:data-[state=closed]:shadow-none"
+    className={`flex w-[272px] shrink-0 flex-col gap-1 overflow-y-auto bg-(--sidebar-surface) px-4 pt-4 pb-4 [scrollbar-color:var(--border)_transparent] [scrollbar-width:thin] max-overlay:w-[232px] max-overlay:px-3.5 max-[800px]:w-[204px] max-[800px]:px-3 max-phone:fixed max-phone:top-(--app-header) max-phone:bottom-0 max-phone:left-0 max-phone:z-30 max-phone:w-[min(320px,86vw)] max-phone:bg-background max-phone:px-4 max-phone:pt-4 max-phone:pb-[max(1.25rem,env(safe-area-inset-bottom))] max-phone:shadow-2xl max-phone:data-[state=closed]:-translate-x-full max-phone:data-[state=closed]:shadow-none${drawerMounted ? " max-phone:transition-[translate,box-shadow] max-phone:duration-[220ms]" : ""}`}
     aria-label={t("sidebar.label")} inert={inert || (phone && !drawer)} aria-hidden={phone && !drawer ? true : undefined}>
     <nav aria-label={t("sidebar.workspace")} className="mb-6 flex flex-col gap-0.5">
       {NAVIGATION.map(([target, label, Icon]) =>

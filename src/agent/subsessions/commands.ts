@@ -6,6 +6,25 @@ import { currentStep, needsOwner, reportNumber, TERMINAL_STATUSES, type Subsessi
 /** The newest tasks `/s` lists; older ones are counted. */
 const LIST_MAX = 12;
 
+const asksOwner = (r: SubsessionRecord): boolean => needsOwner(r) !== undefined || (r.status === "waiting" && r.waitingOn === "owner");
+
+/** What waits on the owner comes first, however old: past LIST_MAX it would only be counted. */
+const ownerFirst = (a: SubsessionRecord, b: SubsessionRecord): number =>
+  Number(asksOwner(b)) - Number(asksOwner(a)) || b.lastActivityAt - a.lastActivityAt;
+
+function taskLines(t: OwnerT<"subsessions">, service: SubsessionService, tasks: SubsessionRecord[]): OwnerText[] {
+  const lines = tasks.slice(0, LIST_MAX).map((r) => taskLine(t, r, service.backgroundRunning(r)));
+  if (tasks.length > LIST_MAX) lines.push(t("cmd.more", { count: tasks.length - LIST_MAX }));
+  return lines;
+}
+
+/** For `/tasks`: the scope's sub-sessions that are working or wait on the owner, a line each. Throws when the table cannot be read. */
+export function openTaskLines(t: OwnerT<"subsessions">, service: SubsessionService, scope: string): OwnerText[] {
+  if (!service.available()) return [];
+  return taskLines(t, service, service.list(scope)
+    .filter((r) => r.status === "active" || asksOwner(r) || service.backgroundRunning(r)).sort(ownerFirst));
+}
+
 /**
  * The reply to a `/s` command (everything but a message to a task). `scope`
  * is the session the owner wrote from: only its own tasks are seen or
@@ -30,16 +49,11 @@ export async function taskCommandReply(
     return t("cmd.unavailable");
   }
   if (address.kind === "list") {
-    // What waits on the owner comes first, however old: past LIST_MAX it would only be counted.
-    const asks = (r: SubsessionRecord) => (needsOwner(r) || (r.status === "waiting" && r.waitingOn === "owner") ? 1 : 0);
-    const tasks = service.list(scope).filter((r) => r.status !== "archived")
-      .sort((a, b) => asks(b) - asks(a) || b.lastActivityAt - a.lastActivityAt);
+    const tasks = service.list(scope).filter((r) => r.status !== "archived").sort(ownerFirst);
     // Recovered from the backup and not checked yet: said first, every time.
     const untrusted = service.untrusted() ? [t("cmd.untrusted")] : [];
     if (tasks.length === 0) return untrusted.length > 0 ? joinText([...untrusted, t("cmd.empty")]) : t("cmd.empty");
-    const lines = [...untrusted, ...tasks.slice(0, LIST_MAX).map((r) => taskLine(t, r, service.backgroundRunning(r)))];
-    if (tasks.length > LIST_MAX) lines.push(t("cmd.more", { count: tasks.length - LIST_MAX }));
-    return joinText(lines);
+    return joinText([...untrusted, ...taskLines(t, service, tasks)]);
   }
 
   const record = service.get(address.id);

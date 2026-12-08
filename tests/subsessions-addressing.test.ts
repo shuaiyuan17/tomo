@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SUBSESSIONS } from "../src/config.js";
 import { flush, spawnTask, subsessionHarness, type SubsessionHarness, type TurnHandler } from "./helpers/subsession-harness.js";
 import { looksLikeTaskAddress, parseTaskAddress } from "../src/agent/subsessions/address.js";
-import { taskCommandReply } from "../src/agent/subsessions/commands.js";
+import { openTaskLines, taskCommandReply } from "../src/agent/subsessions/commands.js";
 import { MAX_INTERRUPT_STREAK, SETTLE_RETRY_MS, type ScopeSendResult } from "../src/agent/subsessions/service.js";
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
 import { PENDING_INPUT_MAX, appendInput, needsOwner } from "../src/agent/subsessions/types.js";
@@ -22,6 +22,15 @@ describe("parseTaskAddress", () => {
     expect(parseTaskAddress("/s Trust ")).toEqual({ kind: "trust" });
     expect(parseTaskAddress("/s trust me")).toEqual({ kind: "usage" });
     expect(parseTaskAddress("/s s0 hi")).toEqual({ kind: "usage" });
+  });
+
+  it("takes the number without its s", () => {
+    for (const tail of ["", " stop", " done 2", " model opus", " stop the deploy"]) {
+      expect(parseTaskAddress(`/s 117${tail}`)).toEqual(parseTaskAddress(`/s s117${tail}`));
+    }
+    expect(parseTaskAddress("/s 117 stop")).toEqual({ kind: "stop", id: "s117" });
+    for (const text of ["/s 0", "/s 2pm works", "/s 3.5 hours", "/s 117, please stop"]) expect(parseTaskAddress(text)).toEqual({ kind: "usage" });
+    for (const text of ["117 stop", "3 things to fix", "/s117"]) expect(parseTaskAddress(text)).toBeUndefined();
   });
 
   it("is a command only on an exact match", () => {
@@ -600,6 +609,19 @@ describe("/s commands", () => {
     expect(await taskCommandReply(t, h.service, "dm:owner", { kind: "usage" })).toContain("/s s3 stop");
   });
 
+  it("/tasks gets the ones working or waiting on the owner, not the ended or queued", async () => {
+    const h = harness(({ prompt, key }) => {
+      if (prompt.includes("finish me")) { h.service.finish(key, "Done."); return { ok: true }; }
+      return new Promise(() => {});
+    });
+    h.service.start();
+    spawnTask(h, { parentKey: "dm:owner", title: "Ended", brief: "finish me" });
+    await flush();
+    spawnTask(h, { parentKey: "dm:owner", title: "Running" });
+    await flush();
+    expect(openTaskLines(t, h.service, "dm:owner")).toEqual(["s2 · Running — working"]);
+  });
+
   it("/s done clears what a finished task's report asked of the owner, and says when there is nothing", async () => {
     const { formatTaskDetail, formatTaskLine } = await import("../src/mcp/subsession-tools.js");
     const h = harness(({ prompt, key }) => {
@@ -610,6 +632,8 @@ describe("/s commands", () => {
     spawn(h);
     await flush();
     expect(await taskCommandReply(t, h.service, "dm:owner", { kind: "list" })).toBe("s1 · Fix CI — finished, needs you");
+    expect(openTaskLines(t, h.service, "dm:owner")).toEqual(["s1 · Fix CI — finished, needs you"]);
+    expect(openTaskLines(t, h.service, "telegram:-100")).toEqual([]);
     expect(await taskCommandReply(t, h.service, "dm:owner", { kind: "show", id: "s1" })).toContain("Needs you: Review and merge PR #9 (/s s1 done 1 once you have)");
     expect(formatTaskLine(h.service.get("s1")!)).toContain("[finished, needs the owner]");
     expect(formatTaskDetail(h.service.get("s1")!)).toContain("The owner has to: Review and merge PR #9");

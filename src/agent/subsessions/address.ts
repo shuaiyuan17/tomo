@@ -33,7 +33,8 @@ export type TaskAddress =
   | { kind: "message"; id: string; body: string };
 
 const ADDRESS = /^\/s(?:@([A-Za-z0-9_]+))?(?:\s+([\s\S]*))?$/i;
-const TASK_ID = /^s[1-9]\d*$/i;
+/** The `s` may be left out: `/s 117` is `/s s117`. Nothing else starts with a bare number. */
+const TASK_ID = /^s?([1-9]\d*)$/i;
 
 /**
  * Parse `text` as a `/s` address, or undefined when it is not one. `botUsername`
@@ -48,8 +49,9 @@ export function parseTaskAddress(text: string, botUsername?: string): TaskAddres
   const space = rest.search(/\s/);
   const head = space === -1 ? rest : rest.slice(0, space);
   if (/^trust$/i.test(rest)) return { kind: "trust" };
-  if (!TASK_ID.test(head)) return { kind: "usage" };
-  const id = head.toLowerCase();
+  const number = TASK_ID.exec(head)?.[1];
+  if (!number) return { kind: "usage" };
+  const id = `s${number}`;
   const tail = space === -1 ? "" : rest.slice(space).trim();
   if (!tail) return { kind: "show", id };
   if (/^stop$/i.test(tail)) return { kind: "stop", id };

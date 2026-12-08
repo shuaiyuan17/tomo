@@ -78,6 +78,8 @@ export interface ChatCommandDeps {
   /** One session's tasks from the web Tasks panel's board (`TaskBoard.listFor`);
    *  undefined when there is no board (web UI off). */
   listTasks(sessionKey: string, since: number): SessionTaskList | undefined;
+  /** The session's sub-sessions that are working or wait on the owner, a line each (openTaskLines). */
+  openSubsessions(sessionKey: string): OwnerText[];
   /** Send plain text to the owner's private DM (its reply target); false when there is none. */
   sendToOwnerDm(owner: OwnerConfig, text: OwnerText): Promise<boolean>;
   /** The todo store `/todo` reads and writes (tests); defaults to `<tomoHome>/data/todos`. */
@@ -369,7 +371,8 @@ export class ChatCommandHandler {
    * the sender is the owner: the summoned turns run there, so the owner gets
    * the owner's list (summoning is the owner's statement of trust), sent
    * to the owner's private DM — the group only sees "Sent to your DM.".
-   * `/tasks all` lists every task that ended today instead of the last few.
+   * The owner's list starts with the sub-sessions that are working or wait on
+   * them. `/tasks all` lists every task that ended today instead of the last few.
    */
   private async handleTasksCommand(channel: Channel, chatId: string, resolvedKey: string, args: string | undefined, senderId?: string): Promise<void> {
     const t = ownerT("commands");
@@ -394,11 +397,17 @@ export class ChatCommandHandler {
     }
     const now = Date.now();
     const list = this.deps.listTasks(key, startOfLocalDay(now));
-    if (!list) {
+    // The owner's sub-sessions, only where the reply goes to their private chat.
+    const open = key === this.deps.router.ownerSessionKey() ? this.deps.openSubsessions(key) : [];
+    if (!list && open.length === 0) {
       await this.reply(channel, chatId, t("tasks.unavailable"));
       return;
     }
-    const text = formatTaskList(list, { now, all: arg === "all", locale: formatLocale() });
+    const parts = [joinText(open)];
+    if (!list) parts.push(t("tasks.unavailable"));
+    else if (open.length === 0 || list.running.length > 0 || list.ended.length > 0) parts.push(formatTaskList(list, { now, all: arg === "all", locale: formatLocale() }));
+    if (open.length > 0) parts.push(t("tasks.subsessionHint"));
+    const text = joinText(parts.filter(Boolean), "\n\n");
     if (ownerDm) {
       let sent = false;
       try { sent = await this.deps.sendToOwnerDm(ownerDm, text); } catch (err) {

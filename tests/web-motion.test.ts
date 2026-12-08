@@ -167,11 +167,11 @@ describe("motion: FOUC, CSP and collapsible regressions", () => {
   });
 
   it("keeps Cron confirmation CSP-safe (no modal Radix AlertDialog) and keeps CollapsibleContent free of outer padding/margin", () => {
-    const cron = readFileSync(new URL("../web/src/study-cron.tsx", import.meta.url), "utf8");
+    const alertDialog = readFileSync(new URL("../web/src/components/ui/alert-dialog.tsx", import.meta.url), "utf8");
     const plan = readFileSync(new URL("../web/src/plan-usage.tsx", import.meta.url), "utf8");
     const ctx = readFileSync(new URL("../web/src/context-page.tsx", import.meta.url), "utf8");
-    expect(cron).not.toContain("alert-dialog");
-    expect(cron).toContain('role="alertdialog"');
+    expect(alertDialog).not.toContain("radix-ui");
+    expect(alertDialog).toContain('role="alertdialog"');
     expect(plan).not.toMatch(/<CollapsibleContent[^>]*className="[^"]*\bmt-/);
     expect(ctx).not.toMatch(/<CollapsibleContent[^>]*className="[^"]*\b(pt-|pb-|border-)/);
   });

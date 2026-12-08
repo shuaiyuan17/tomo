@@ -35,6 +35,7 @@
     "tests/web-rail-width.test.ts",
     "tests/web-resume.test.ts",
     "tests/web-session-order.test.ts",
+    "tests/web-shadcn-polish.test.tsx",
     "tests/web-shell-name.test.ts",
     "tests/web-status-mark.test.tsx",
     "tests/web-study-context-route.test.ts",

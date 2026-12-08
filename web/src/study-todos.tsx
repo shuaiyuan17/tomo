@@ -1,9 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowUpRight, Check, ChevronRight, X } from "lucide-react";
+import { AlertCircle, ArrowUpRight, Check, CheckSquare, ChevronRight, X } from "lucide-react";
 import type { WebTodoItem, WebTodoResolution, WebTodos } from "../../src/web/protocol.js";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Progress } from "@/components/ui/progress";
+import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { useAgentName } from "./agent-name.js";
 import { useTranslation } from "./i18n/index.js";
@@ -38,10 +40,20 @@ export function Todos({ reload }: { reload: number }) {
   const agent = useAgentName();
   const { t } = useTranslation(["todos", "common", "study"]);
   const now = useNow(resource);
-  if (resource.state === "loading") return <p className="text-sm text-muted-foreground" role="status">{t("common:state.loading")}</p>;
+  if (resource.state === "loading") return <div className="motion-wait space-y-6" role="status">
+    <span className="sr-only">{t("common:state.loading")}</span>
+    <div aria-hidden="true" className={cn(card, "grid grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)] max-phone:grid-cols-2")}>
+      <div className="border-r px-6 py-5 max-phone:col-span-2 max-phone:border-r-0 max-phone:border-b"><Skeleton className="h-2.5 w-16" /><Skeleton className="mt-3 h-7 w-20" /><Skeleton className="mt-3 h-1.5 w-full rounded-full" /></div>
+      <div className="border-r px-6 py-5"><Skeleton className="h-2.5 w-24" /><Skeleton className="mt-3 h-7 w-10" /></div>
+      <div className="px-6 py-5"><Skeleton className="h-2.5 w-24" /><Skeleton className="mt-3 h-7 w-10" /></div>
+    </div>
+    <div aria-hidden="true" className={cn(card, "divide-y")}>
+      {[0, 1, 2].map((i) => <div key={i} className="flex items-start gap-3 px-5 py-3.5"><Skeleton className="mt-1 h-3 w-8" /><div className="flex-1 space-y-2"><Skeleton className="h-4 w-2/3" /><Skeleton className="h-3 w-1/2" /></div></div>)}
+    </div>
+  </div>;
   if (resource.state === "error") {
-    return <div className={cn(card, "px-4 py-3 text-[13px]")} role="alert">{resource.code === "todos_unavailable"
-      ? t("error.unavailable") : resource.code === "request_limit" ? t("study:error.request_limit") : t("study:error.other")}</div>;
+    return <Alert variant="destructive"><AlertCircle aria-hidden="true" /><AlertDescription>{resource.code === "todos_unavailable"
+      ? t("error.unavailable") : resource.code === "request_limit" ? t("study:error.request_limit") : t("study:error.other")}</AlertDescription></Alert>;
   }
   const value = resource.value;
   const summary = summarizeTodos(value, now);
@@ -49,7 +61,7 @@ export function Todos({ reload }: { reload: number }) {
   const headings: Record<WaitingOn, string> = { owner: t("waiting.owner"), me: t("waiting.me", { agent }), external: t("waiting.external") };
   return <div className="space-y-6">
     <Summary summary={summary} agent={agent} />
-    {groups.length === 0 && <Empty>{summary.hidden > 0 ? t("empty.hidden") : t("empty.none", { agent })}</Empty>}
+    {groups.length === 0 && <Empty icon={<CheckSquare strokeWidth={1.75} />}>{summary.hidden > 0 ? t("empty.hidden") : t("empty.none", { agent })}</Empty>}
     {groups.map((group) => <section key={group.waitingOn} aria-labelledby={`todos-${group.waitingOn}`}>
       <div className="mb-2 flex items-baseline gap-2 px-1">
         <h2 id={`todos-${group.waitingOn}`} className="eyebrow">{headings[group.waitingOn]}</h2>

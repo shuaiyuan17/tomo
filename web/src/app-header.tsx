@@ -1,6 +1,9 @@
 import type { ReactNode, Ref } from "react";
-import { ListChecks, MessageCircle, Monitor, PanelLeft } from "lucide-react";
+import { ListChecks, MessageCircle, Monitor, PanelLeft, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Kbd } from "@/components/ui/kbd";
+import { Separator } from "@/components/ui/separator";
+import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import type { useWeb } from "./use-web.js";
 import { useTranslation } from "./i18n/index.js";
@@ -30,13 +33,15 @@ const CONNECTION_LABELS = {
   live: "connection.live", locked: "connection.locked", connecting: "connection.connecting", reconnecting: "connection.reconnecting",
 } as const satisfies Record<ReturnType<typeof useWeb>["connection"], string>;
 
+const COMMAND_SHORTCUT = typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent) ? "⌘K" : "Ctrl+K";
+
 /**
  * The top bar, 45px on every screen: the phone menu button, the wordmark, the
  * name of where you are (one line, nothing under it), and the layer toggles
- * (the conversation beside Home's room, Tasks, the screen) with the
- * connection state.
+ * (quick jump, the conversation beside Home's room, Tasks, the screen) with
+ * the connection state.
  */
-export function AppHeader({ headerRef, title, menu, chat, tasks, screen, connection }: {
+export function AppHeader({ headerRef, title, menu, chat, tasks, screen, onCommand, connection }: {
   headerRef: Ref<HTMLElement>;
   /** Where you are: the page's name, or the group being read. */
   title: string;
@@ -46,18 +51,29 @@ export function AppHeader({ headerRef, title, menu, chat, tasks, screen, connect
   tasks: Toggle & { running: number };
   /** Offered with the owner conversation only. */
   screen?: Toggle;
+  /** Opens the `⌘K` quick-jump command palette. */
+  onCommand?: () => void;
   connection: ReturnType<typeof useWeb>["connection"];
 }) {
   const { t } = useTranslation();
   return <header ref={headerRef} data-testid="app-header" className="relative z-10 flex h-(--app-header) shrink-0 items-center gap-3 border-b px-5 pt-[env(safe-area-inset-top)] max-overlay:px-4 max-phone:gap-2 max-phone:px-2.5">
-    <Button ref={menu.ref} variant="ghost" size="icon" aria-expanded={menu.pressed} aria-controls="sidebar" title={t("header.menu")} aria-label={t("header.menuLabel")}
-      onClick={menu.onToggle}
-      className={cn(touchTarget, "relative hidden size-9 shrink-0 rounded-lg text-foreground hover:bg-foreground/[0.07] aria-expanded:bg-foreground/[0.11] max-phone:inline-flex [&_svg:not([class*='size-'])]:size-[18px]")}><PanelLeft strokeWidth={1.75} /></Button>
+    <Tip label={t("header.menu")} side="bottom">
+      <Button ref={menu.ref} variant="ghost" size="icon" aria-expanded={menu.pressed} aria-controls="sidebar" aria-label={t("header.menuLabel")}
+        onClick={menu.onToggle}
+        className={cn(touchTarget, "relative hidden size-9 shrink-0 rounded-lg text-foreground hover:bg-foreground/[0.07] aria-expanded:bg-foreground/[0.11] max-phone:inline-flex [&_svg:not([class*='size-'])]:size-[18px]")}><PanelLeft strokeWidth={1.75} /></Button>
+    </Tip>
     <a className="flex shrink-0 items-center gap-1.5 font-serif text-[21px] leading-none tracking-[-0.8px] text-foreground no-underline" href="/" aria-label={t("header.homeLink")}>
       <Mark className="size-6" /><span className="max-[360px]:sr-only">tomo<span className="text-primary">.</span></span></a>
-    <span aria-hidden="true" className="h-4 w-px shrink-0 bg-border" />
+    <Separator orientation="vertical" className="h-4" />
     <span data-testid="header-title" className="min-w-0 truncate text-[13px] text-muted-foreground" title={title}>{title}</span>
     <div className="ml-auto flex shrink-0 items-center gap-0.5 max-phone:gap-2 pointer-coarse:gap-2">
+      {onCommand && <Tip label={<span className="inline-flex items-center gap-1.5">{t("command.trigger")}<Kbd className="h-4 border-background/25 bg-background/15 px-1 text-[10px] text-background">{COMMAND_SHORTCUT}</Kbd></span>} side="bottom">
+        <Button type="button" variant="ghost" size="sm" aria-label={t("command.trigger")} onClick={onCommand}
+          className={cn(touchTarget, "relative mr-1 h-7 gap-1.5 rounded-lg border border-transparent px-2 text-xs text-muted-foreground hover:border-border hover:bg-foreground/[0.05] hover:text-foreground max-phone:mr-0 max-phone:size-9 max-phone:px-0 pointer-coarse:size-9 pointer-coarse:px-0")}>
+          <Search className="size-3.5 max-phone:size-[18px] pointer-coarse:size-[18px]" strokeWidth={1.75} />
+          <Kbd className="max-phone:hidden pointer-coarse:hidden">{COMMAND_SHORTCUT}</Kbd>
+        </Button>
+      </Tip>}
       {chat && <ToggleButton toggle={chat} controls="conversation" title={t("nav.conversation")} label={chat.unread ? t("header.chatUnread") : t("header.chat")}>
         <MessageCircle strokeWidth={1.75} />
         {chat.unread && <span aria-hidden="true" data-testid="chat-unread" className="absolute top-1 right-1 size-2 rounded-full bg-primary ring-2 ring-background" />}
@@ -78,6 +94,8 @@ export function AppHeader({ headerRef, title, menu, chat, tasks, screen, connect
 }
 
 function ToggleButton({ toggle, controls, title, label, children }: { toggle: Toggle; controls: string; title: string; label: string; children: ReactNode }) {
-  return <Button ref={toggle.ref} variant="ghost" size="icon" aria-pressed={toggle.pressed} aria-controls={controls} title={title}
-    aria-label={label} onClick={toggle.onToggle} className={toggleClass}>{children}</Button>;
+  return <Tip label={title} side="bottom">
+    <Button ref={toggle.ref} variant="ghost" size="icon" aria-pressed={toggle.pressed} aria-controls={controls}
+      aria-label={label} onClick={toggle.onToggle} className={toggleClass}>{children}</Button>
+  </Tip>;
 }

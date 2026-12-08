@@ -1,6 +1,8 @@
-import { lazy, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { markSubsessionDone, messageSubsession, taskAction } from "./api.js";
+import { CommandPalette } from "./command-palette.js";
 import { activeSubsessions, useSubsessions } from "./subsessions.js";
 import { useWeb } from "./use-web.js";
 import { onResume, repaint } from "./resume.js";
@@ -155,19 +157,39 @@ export function App() {
     document.title = study ? t("title.study", { page: studyLabel(study) }) : home ? t("title.home") : session?.kind === "group" ? t("title.group", { title: session.title }) : t("title.app");
   }, [study, home, session?.kind, session?.title, t, i18n.language]);
 
+  // Quick-jump command palette (`⌘K` / `Ctrl+K`), CSP-safe portal over the app.
+  const [commandOpen, setCommandOpen] = useState(false);
+  // Never over another modal layer (drawer, Tasks overlay, image view, confirmation): each traps Tab and closes on Escape itself.
+  const modalNow = useRef(modal); modalNow.current = modal;
+  const openCommand = useCallback(() => {
+    if (!modalNow.current && !document.querySelector('[role="alertdialog"], [aria-modal="true"]:not([data-slot="command-dialog"])')) setCommandOpen(true);
+  }, []);
+  const commandNow = useRef(commandOpen); commandNow.current = commandOpen;
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        if (commandNow.current) setCommandOpen(false); else openCommand();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [openCommand]);
+
   const navigate = (target: View) => {
     if (target === "home") window.location.hash = "home";
     else setStudy(target === "conversation" ? null : study ?? "todos");
   };
   const skipTarget = study ? "study" : home ? "home" : "conversation";
-  return <AgentNameContext.Provider value={agent}><div data-app-shell className="flex h-[var(--app-height,100dvh)] [transform:var(--app-shift,none)] flex-col">
+  return <TooltipProvider delayDuration={350} skipDelayDuration={200}><AgentNameContext.Provider value={agent}><div data-app-shell className="flex h-[var(--app-height,100dvh)] [transform:var(--app-shift,none)] flex-col">
     <a className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-card focus:p-3" href={`#${skipTarget}`} onClick={(e) => { e.preventDefault(); document.getElementById(skipTarget)?.focus(); }}>{study ? t("skip.to", { target: studyLabel(study) }) : home ? t("skip.home") : t("skip.conversation")}</a>
     <AppHeader headerRef={header} connection={web.connection}
       title={study ? t("nav.study") : home ? t("nav.home") : session?.kind === "group" ? session.title : t("nav.conversation")}
       menu={{ ref: menuButton, pressed: drawer, onToggle: () => { setTasksOpen(false); setHomeChatOpen(false); setMenuOpen((open) => !open); } }}
       chat={home ? { ref: chatButton, pressed: chatPanel, unread: chatUnread, onToggle: () => { setMenuOpen(false); if (overlay) setTasksOpen(false); setHomeChatOpen((open) => !open); } } : undefined}
       tasks={{ ref: tasksButton, pressed: tasksOpen, running, onToggle: () => { setMenuOpen(false); if (overlay) setHomeChatOpen(false); setTasksOpen((open) => !open); } }}
-      screen={screenAllowed ? { ref: screenButton, pressed: screen, onToggle: () => screen ? closeScreen() : setScreenOpen(true) } : undefined} />
+      screen={screenAllowed ? { ref: screenButton, pressed: screen, onToggle: () => screen ? closeScreen() : setScreenOpen(true) } : undefined}
+      onCommand={openCommand} />
     <div className="flex min-h-0 flex-1">
       {phone && drawerMotion.mounted && <div aria-hidden="true" onClick={() => closeMenu()} data-state={drawerMotion.shown ? "open" : "closed"}
         className="fixed inset-0 top-(--app-header) z-20 bg-black/20 transition-opacity dark:bg-black/45 duration-[220ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0" />}
@@ -202,7 +224,10 @@ export function App() {
       {railSize.separator && <div ref={railSize.guide} hidden aria-hidden="true" className="pointer-events-none fixed inset-y-0 left-0 z-40 w-0.5 bg-primary/70" />}
     </div>
     {screenMotion.mounted && <ChunkBoundary what={t("chunk.screen")} className="fixed right-4 bottom-4 z-40 rounded-xl border bg-card shadow-md"><ScreenWindow bootstrap={web.bootstrap} refresh={web.refreshBootstrap} live={web.connection === "live"} compact={phone} shown={screenMotion.shown} onClose={closeScreen} /></ChunkBoundary>}
-  </div></AgentNameContext.Provider>;
+    <CommandPalette open={commandOpen} onOpenChange={setCommandOpen} view={view} study={study} sessions={sessions} ownerId={ownerId} selectedSessionId={selectedId} theme={theme}
+      onNavigate={navigate} onStudyPage={(page) => setStudy(page)} onSelectSession={setSelected} onTheme={setTheme}
+      onToggleTasks={() => { setMenuOpen(false); if (overlay) setHomeChatOpen(false); setTasksOpen((open) => !open); }} />
+  </div></AgentNameContext.Provider></TooltipProvider>;
 }
 
 createRoot(document.getElementById("root")!).render(<App />);

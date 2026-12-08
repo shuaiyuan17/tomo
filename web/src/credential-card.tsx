@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { KeyRound } from "lucide-react";
+import { Eye, EyeOff, KeyRound } from "lucide-react";
 import { ApiError, submitCredential, type WebBootstrap } from "./api.js";
 import { useAgentName } from "./agent-name.js";
 import { Button } from "@/components/ui/button";
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
+import { Tip } from "@/components/ui/tooltip";
 import type { WebCredentialRequest } from "../../src/web/protocol.js";
 import { i18n, Trans, useTranslation } from "./i18n/index.js";
 
@@ -33,11 +35,12 @@ export function CredentialCard({ request, bootstrap, refresh }: { request: WebCr
   const agent = useAgentName();
   const { t } = useTranslation("chat");
   const field = useRef<HTMLInputElement>(null);
+  const [visible, setVisible] = useState(false);
   /** The daemon's refusal code (worded at render, so it follows the language); null: none. */
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(() => Date.now());
-  useEffect(() => { setError(null); setBusy(false); field.current?.focus(); }, [request.id]);
+  useEffect(() => { setError(null); setBusy(false); setVisible(false); field.current?.focus(); }, [request.id]);
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1_000); return () => clearInterval(t); }, []);
   // Whatever happens, the field never outlives the card.
   useEffect(() => () => { if (field.current) field.current.value = ""; }, []);
@@ -54,8 +57,10 @@ export function CredentialCard({ request, bootstrap, refresh }: { request: WebCr
     const value = field.current?.value ?? "";
     if (field.current) field.current.value = "";
     if (!value) return;
+    setVisible(false); // A retry starts hidden again.
     void answer({ value });
   };
+  const toggleLabel = visible ? t("credential.hideValue") : t("credential.showValue");
   return <form onSubmit={store} role="dialog" aria-modal="false" aria-labelledby="credential-title" data-testid="credential-card"
     className="motion-enter mb-2 rounded-2xl border bg-card px-4 py-3 shadow-sm">
     <div className="flex items-center gap-2">
@@ -66,9 +71,18 @@ export function CredentialCard({ request, bootstrap, refresh }: { request: WebCr
     <p className="mt-1 mb-2.5 text-[12.5px] leading-snug text-muted-foreground">
       <span className="text-foreground/80">{request.purpose}</span> <span className="whitespace-nowrap">{t("credential.unverified", { agent })}</span>{t("credential.note", { agent })}</p>
     <div className="flex items-center gap-2">
-      <input ref={field} type="password" name="credential-value" autoComplete="off" spellCheck={false} autoCapitalize="off" autoCorrect="off"
-        aria-label={t("credential.value", { name: request.name })} disabled={busy}
-        className="h-9 min-w-0 flex-1 rounded-lg border border-input bg-transparent px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50" />
+      <InputGroup className="h-9 flex-1 rounded-lg bg-transparent shadow-none">
+        <InputGroupInput ref={field} type={visible ? "text" : "password"} name="credential-value" autoComplete="off" spellCheck={false} autoCapitalize="off" autoCorrect="off"
+          aria-label={t("credential.value", { name: request.name })} disabled={busy}
+          className="px-3 text-sm md:text-sm" />
+        <InputGroupAddon align="inline-end" className="pr-1">
+          <Tip label={toggleLabel}>
+            <InputGroupButton aria-label={toggleLabel} aria-pressed={visible} disabled={busy} onClick={() => setVisible((v) => !v)}>
+              {visible ? <EyeOff strokeWidth={1.75} /> : <Eye strokeWidth={1.75} />}
+            </InputGroupButton>
+          </Tip>
+        </InputGroupAddon>
+      </InputGroup>
       <Button type="submit" size="sm" className="h-9 rounded-lg" disabled={busy}>{t("credential.store")}</Button>
       <Button type="button" variant="ghost" size="sm" className="h-9 rounded-lg" disabled={busy} onClick={() => { if (field.current) field.current.value = ""; void answer({ cancel: true }); }}>{t("credential.refuse")}</Button>
     </div>

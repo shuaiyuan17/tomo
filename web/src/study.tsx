@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { ChevronRight, FileText, Folder, Lock, RefreshCw, Search, X } from "lucide-react";
+import { ChevronRight, FileText, Folder, Lock, MessageSquare, Plug, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
 import { ApiError, mutate } from "./api.js";
 import type { WebConfigField, WebConfigView, WebContext, WebMcpOAuthState, WebMcpReconnectResult, WebMcpView, WebMemoryFile, WebMemorySearch, WebMemoryTree,
   WebSession } from "../../src/web/protocol.js";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { Input } from "@/components/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { useAgentName } from "./agent-name.js";
 import { Text } from "./markdown.js";
@@ -90,16 +91,22 @@ export function Study({ page, onPage, session, reload, inert, mutator, focus, cr
       <div className="flex items-center gap-2 border-b">
       <TabsList ref={listRef} variant="line" aria-label={t("sections")} onScroll={() => measureTabs(false)}
         className={cn("relative min-w-0 flex-1 justify-start overflow-x-auto overflow-y-hidden overscroll-x-contain touch-pan-x pb-1 [scrollbar-width:none]", fadeMask)}>
-        {STUDY_PAGES.map((value) => <TabsTrigger key={value} value={value} title={t(INTRO[value], { agent })}
-          className={cn("h-8 rounded-md px-2.5 text-[13px] font-medium hover:bg-foreground/[0.06] data-[state=active]:text-foreground",
-            indicator.width === 0 && "after:pointer-events-none after:absolute after:inset-x-1.5 after:-bottom-1 after:h-[2px] after:rounded-full after:bg-transparent data-[state=active]:after:bg-primary")}>
-          {studyLabel(value)}</TabsTrigger>)}
+        {STUDY_PAGES.map((value) => <Tip key={value} label={t(INTRO[value], { agent })} side="bottom">
+          <span className="inline-flex">
+            <TabsTrigger value={value}
+              className={cn("h-8 rounded-md px-2.5 text-[13px] font-medium hover:bg-foreground/[0.06] data-[state=active]:text-foreground",
+                indicator.width === 0 && "after:pointer-events-none after:absolute after:inset-x-1.5 after:-bottom-1 after:h-[2px] after:rounded-full after:bg-transparent data-[state=active]:after:bg-primary")}>
+              {studyLabel(value)}</TabsTrigger>
+          </span>
+        </Tip>)}
         {indicator.width > 0 && <span aria-hidden="true" data-slot="tabs-indicator"
           className={cn("pointer-events-none absolute bottom-0 left-0 h-[2px] origin-left rounded-full bg-primary",
             indicator.ready && "transition-[transform] duration-[200ms] ease-[var(--ease-soft)]")}
           style={{ width: 1, transform: `translateX(${indicator.left}px) scaleX(${indicator.width})` }} />}
       </TabsList>
-      <Button variant="ghost" size="icon" className="mb-1 size-8 shrink-0 rounded-lg text-muted-foreground max-phone:size-9 pointer-coarse:size-9 hover:bg-foreground/[0.07] hover:text-foreground [&_svg:not([class*='size-'])]:size-4" aria-label={t("refresh")} title={t("refresh")} onClick={triggerRefresh}><RefreshCw strokeWidth={1.75} className={cn(refreshing && "animate-spin")} /></Button>
+      <Tip label={t("refresh")} side="bottom">
+        <Button variant="ghost" size="icon" className="mb-1 size-8 shrink-0 rounded-lg text-muted-foreground max-phone:size-9 pointer-coarse:size-9 hover:bg-foreground/[0.07] hover:text-foreground [&_svg:not([class*='size-'])]:size-4" aria-label={t("refresh")} onClick={triggerRefresh}><RefreshCw strokeWidth={1.75} className={cn(refreshing && "animate-spin")} /></Button>
+      </Tip>
       </div>
       <div ref={panelRef} className="min-h-0 flex-1 overflow-y-auto pt-5 pb-10 [scrollbar-color:var(--border)_transparent] [scrollbar-width:thin]" role="tabpanel" aria-label={studyLabel(page)}>
         {page === "todos" && <Todos reload={key} />}
@@ -133,16 +140,21 @@ function Memory({ reload, focus }: { reload: number; focus: string | null }) {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const visible = entries.filter((entry) => !entry.path.split("/").slice(0, -1).some((_, i, parts) => collapsed.has(parts.slice(0, i + 1).join("/"))));
   const submit = (event: FormEvent) => { event.preventDefault(); setQuery(draft.trim()); };
-  if (tree.state === "ready" && tree.value.missing) return <Empty>{t("memory.missing")}</Empty>;
+  if (tree.state === "ready" && tree.value.missing) return <Empty icon={<FileText strokeWidth={1.75} />}>{t("memory.missing")}</Empty>;
   return <div className="grid min-h-0 grid-cols-[260px_minmax(0,1fr)] gap-6 max-[900px]:grid-cols-1">
     <div className="flex min-w-0 flex-col gap-3">
-      <form onSubmit={submit} role="search" className="relative">
-        <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" strokeWidth={1.75} />
+      <form onSubmit={submit} role="search">
         <label htmlFor="memory-search" className="sr-only">{t("memory.search")}</label>
-        <Input id="memory-search" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={t("memory.search")} maxLength={200}
-          className="h-10 rounded-xl bg-card pr-9 pl-9 text-[13px] md:text-[13px]" />
-        {query && <Button type="button" variant="ghost" size="icon" aria-label={t("memory.clearSearch")} onClick={() => { setDraft(""); setQuery(""); }}
-          className="absolute top-1/2 right-1 size-8 -translate-y-1/2 rounded-lg text-muted-foreground"><X /></Button>}
+        <InputGroup>
+          <InputGroupAddon align="inline-start"><Search strokeWidth={1.75} aria-hidden="true" /></InputGroupAddon>
+          <InputGroupInput id="memory-search" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={t("memory.search")} maxLength={200}
+            className="px-2 text-[13px] md:text-[13px]" />
+          {query && <InputGroupAddon align="inline-end">
+            <Tip label={t("memory.clearSearch")}>
+              <InputGroupButton aria-label={t("memory.clearSearch")} onClick={() => { setDraft(""); setQuery(""); }}><X /></InputGroupButton>
+            </Tip>
+          </InputGroupAddon>}
+        </InputGroup>
       </form>
       <div className={cn(card, "min-h-0 overflow-hidden")}>
         <ScrollArea className="h-[min(560px,calc(100dvh-340px))] max-[900px]:h-64">
@@ -173,7 +185,7 @@ function Memory({ reload, focus }: { reload: number; focus: string | null }) {
       </div>
     </div>
     <div className="min-w-0">
-      {!selected ? <Empty>{t("memory.choose")}</Empty> : <Status resource={file}>
+      {!selected ? <Empty icon={<FileText strokeWidth={1.75} />}>{t("memory.choose")}</Empty> : <Status resource={file}>
         {file.state === "ready" && <article className={cn(card, "px-7 py-6 max-phone:px-5")} aria-label={file.value.path}>
           <div className="mb-4 flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b pb-3">
             <h2 className="m-0 font-mono text-[13px] font-medium [overflow-wrap:anywhere]">{file.value.path}</h2>
@@ -189,7 +201,7 @@ function Memory({ reload, focus }: { reload: number; focus: string | null }) {
 function Context({ session, reload }: { session?: WebSession; reload: number }) {
   const { t } = useTranslation(["study", "common"]);
   const [resource] = useResource<WebContext>(session ? `/sessions/${session.id}/context` : null, reload);
-  if (!session) return <Empty>{t("chooseConversation")}</Empty>;
+  if (!session) return <Empty icon={<MessageSquare strokeWidth={1.75} />}>{t("chooseConversation")}</Empty>;
   return <Status resource={resource}>{resource.state === "ready" && <ContextView value={resource.value} title={session.title} />}</Status>;
 }
 
@@ -237,7 +249,7 @@ function Mcp({ reload, mutator, ownerId }: { reload: number; mutator: Mutator; o
     return [...value.servers.map((server) => ({ name: server.name, server })), ...extra.map((name) => ({ name, server: undefined }))];
   }, [value]);
   const ownerLive = !!value?.live.sessions.some((s) => s.sessionId === ownerId);
-  return <Status resource={resource} empty={value && !rows.length ? <Empty>{value.live.available && !value.live.sessions.length
+  return <Status resource={resource} empty={value && !rows.length ? <Empty icon={<Plug strokeWidth={1.75} />}>{value.live.available && !value.live.sessions.length
     ? t("mcp.emptyNoSession")
     : t("mcp.empty")}</Empty> : undefined}>
     {value && <>
@@ -280,6 +292,7 @@ function formatValue(field: WebConfigField): ReactNode {
   const value = field.value;
   if (value === undefined || value === null || value === "") return <span className="text-muted-foreground">—</span>;
   if (Array.isArray(value)) return value.length ? <span className="font-mono text-xs [overflow-wrap:anywhere]">{value.map(String).join(", ")}</span> : <span className="text-muted-foreground">{t("config.empty")}</span>;
+  if (typeof value === "boolean") return <Badge variant={value ? "secondary" : "outline"} className="rounded-md font-mono text-[11px] font-normal">{String(value)}</Badge>;
   if (typeof value === "object") return <span className="text-muted-foreground">{t("config.empty")}</span>;
   return <span className="font-mono text-xs [overflow-wrap:anywhere]">{String(value)}</span>;
 }
@@ -298,7 +311,7 @@ function Config({ reload }: { reload: number }) {
   }, [value]);
   return <>
     <LanguageSetting />
-    <Status resource={resource} empty={value?.missing ? <Empty>{t("config.missing")}</Empty> : undefined}>
+    <Status resource={resource} empty={value?.missing ? <Empty icon={<SlidersHorizontal strokeWidth={1.75} />}>{t("config.missing")}</Empty> : undefined}>
     {value && <>
       <p className={cn(meta, "mt-0 mb-4")}>{t("config.note", { when: formatWhen(value.modifiedAt) })}</p>
       <div className="space-y-3">{groups.map(([group, fields], index) => <Collapsible key={group} defaultOpen={index < 3} className={cn(card, "overflow-hidden")}>

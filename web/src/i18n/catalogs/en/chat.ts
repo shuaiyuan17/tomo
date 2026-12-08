@@ -121,7 +121,7 @@ export const chat = {
       store: "Not stored: the keychain is unavailable.",
     },
     title: "{{agent}} is asking for a credential: <code>{{name}}</code>", unverified: "(written by {{agent}}, not verified)",
-    note: ". It goes to the keychain, not the chat, and {{agent}} never sees it.", value: "Value for {{name}}", store: "Store", refuse: "Refuse",
+    note: ". It goes to the keychain, not the chat, and {{agent}} never sees it.", value: "Value for {{name}}", showValue: "Show value", hideValue: "Hide value", store: "Store", refuse: "Refuse",
   },
   request: {
     queued: "Queued", running: "{{agent}} is working…", completed: "Completed",

@@ -65,4 +65,17 @@ export const common = {
       other: "没能让 Tomo 压缩，请再试一次。",
     },
   },
+  command: {
+    trigger: "快速跳转",
+    placeholder: "跳转到对话、书房页面或操作…",
+    empty: "没有找到匹配的命令。",
+    closeLabel: "关闭快速跳转",
+    toggleTasks: "切换任务面板",
+    group: {
+      navigation: "导航",
+      study: "书房",
+      conversations: "对话",
+      actions: "操作",
+    },
+  },
 } satisfies Translation<typeof en>;

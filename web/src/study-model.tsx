@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Check } from "lucide-react";
+import { AlertCircle, Check, Cpu, MessageSquare } from "lucide-react";
 import type { WebModelChangeResult, WebModelView, WebSession } from "../../src/web/protocol.js";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
+import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { useAgentName } from "./agent-name.js";
 import { ApiError, mutate } from "./api.js";
@@ -38,7 +40,7 @@ export function ModelPage({ session, reload, mutator }: { session?: WebSession; 
     confirmCard.current?.scrollIntoView?.({ block: "nearest", behavior: reduced ? "auto" : "smooth" });
     confirmButton.current?.focus({ preventScroll: true });
   }, [target]);
-  if (!session) return <Empty>{t("study:chooseConversation")}</Empty>;
+  if (!session) return <Empty icon={<MessageSquare strokeWidth={1.75} />}>{t("study:chooseConversation")}</Empty>;
   // A view still loaded for the previously selected conversation is not shown as this one's.
   const view = resource.state === "ready" && resource.value.sessionId === session.id ? resource.value : undefined;
   if (!view) return <Status resource={resource.state === "ready" ? { state: "loading" } : resource} />;
@@ -72,7 +74,7 @@ export function ModelPage({ session, reload, mutator }: { session?: WebSession; 
       <p className="mt-3 mb-0 text-[13px] text-muted-foreground">{view.overridden
         ? t("overridden", { model: view.defaultModel.label })
         : t("default")}</p>
-      <p className={cn(meta, "mt-2 mb-0")} title={t("effortTitle")}>{t("effortLine", { effort: effortText(view.effort) })}</p>
+      <Tip label={t("effortTitle")} align="start"><p className={cn(meta, "mt-2 mb-0 w-fit")}>{t("effortLine", { effort: effortText(view.effort) })}</p></Tip>
       {view.busy && view.writable && <p className={cn(meta, "mt-2 mb-0")}>{t("busy", { agent })}</p>}
       {!view.writable && <p className={cn(meta, "mt-2 mb-0")}>{t("readOnly")}</p>}
       {view.writable && !mutator.live && <p className={cn(meta, "mt-2 mb-0")}>{t("offline")}</p>}
@@ -90,7 +92,7 @@ export function ModelPage({ session, reload, mutator }: { session?: WebSession; 
         <dt className={meta}>{t("to")}</dt><dd className="m-0">{target.label === target.id ? <span className="font-mono text-xs [overflow-wrap:anywhere]">{target.id}</span>
           : <>{target.label} <span className="font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">{target.id}</span></>}</dd>
       </dl>
-      {error !== null && <p className="mt-3 mb-0 text-[13px] text-destructive" role="alert">{modelErrorText(error, agent)}</p>}
+      {error !== null && <Alert variant="destructive" className="mt-3"><AlertCircle aria-hidden="true" /><AlertDescription>{modelErrorText(error, agent)}</AlertDescription></Alert>}
       <div className="mt-4 flex justify-end gap-2">
         <Button variant="outline" className="rounded-xl" disabled={busy} onClick={cancel}>{t("common:action.cancel")}</Button>
         <Button ref={confirmButton} className="rounded-xl" disabled={busy || error !== null || !canSwitch} onClick={() => void confirm()}>{busy ? t("switching") : t("switch")}</Button>
@@ -115,8 +117,11 @@ export function ModelPage({ session, reload, mutator }: { session?: WebSession; 
         <label htmlFor="model-other" className="mb-1.5 block text-[13px]">{t("other")}</label>
         <div className="flex gap-2">
           {/* text-base below md: a focused input under 16px makes iOS Safari zoom the page. */}
-          <Input id="model-other" value={draft} onChange={(e) => setDraft(e.target.value)} maxLength={200} autoComplete="off" spellCheck={false}
-            placeholder={t("otherPlaceholder")} disabled={!canSwitch || busy} className="h-10 rounded-xl bg-card font-mono" />
+          <InputGroup className="flex-1">
+            <InputGroupAddon align="inline-start"><Cpu strokeWidth={1.75} aria-hidden="true" /></InputGroupAddon>
+            <InputGroupInput id="model-other" value={draft} onChange={(e) => setDraft(e.target.value)} maxLength={200} autoComplete="off" spellCheck={false}
+              placeholder={t("otherPlaceholder")} disabled={!canSwitch || busy} className="px-2 font-mono" />
+          </InputGroup>
           <Button type="submit" variant="outline" className="h-10 rounded-xl" disabled={!canSwitch || busy || !draft.trim()}>{t("switchOther")}</Button>
         </div>
         <p className={cn(meta, "mt-2 mb-0")}>{view.gateway.configured

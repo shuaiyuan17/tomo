@@ -63,4 +63,17 @@ export const common = {
       other: "Couldn't ask Tomo to compact. Try again.",
     },
   },
+  command: {
+    trigger: "Quick jump",
+    placeholder: "Jump to a conversation, Study page, or action…",
+    empty: "No matching commands.",
+    closeLabel: "Close quick jump",
+    toggleTasks: "Toggle Tasks panel",
+    group: {
+      navigation: "Navigation",
+      study: "The Study",
+      conversations: "Conversations",
+      actions: "Actions",
+    },
+  },
 } as const;

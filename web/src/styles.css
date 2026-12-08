@@ -365,6 +365,9 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+  /* The highlight still shows, without the fade. */
+  .flash-message { background-color: color-mix(in srgb, var(--primary) 10%, transparent); outline: 8px solid color-mix(in srgb, var(--primary) 10%, transparent); }
+  .flash-card { background-color: color-mix(in srgb, var(--accent) 60%, var(--card)); }
 }
 
 /* Everything clickable says so (Tailwind v4 buttons default to the arrow). */

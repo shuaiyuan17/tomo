@@ -1,5 +1,5 @@
 import { i18n } from "./i18n/index.js";
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type RefObject } from "react";
 
 /** Tasks rail width the owner chose by dragging, kept across reloads. */
 export const RAIL_WIDTH_KEY = "tomo.tasksRailWidth";
@@ -80,19 +80,47 @@ export function railWidthForKey(key: string, shift: boolean, width: number, boun
  * widths; the width is written once, on release, so the conversation
  * reflows once.
  */
-export function useRailWidth(options: { enabled: boolean; sidebar: () => number }) {
+export function useRailWidth(options: { enabled: boolean; sidebarRef?: RefObject<HTMLElement | null>; sidebar?: () => number }) {
   const [storage] = useState(safeLocalStorage);
   const [stored, setStored] = useState<number | null>(() => readRailWidth(storage));
   const [viewport, setViewport] = useState(() => (typeof window === "undefined" ? 1440 : window.innerWidth));
+  const [sidebarWidth, setSidebarWidth] = useState(272);
   const guide = useRef<HTMLDivElement>(null);
   const dragging = useRef(false);
   const frame = useRef(0);
+  const sidebarGetter = useRef(options.sidebar);
+  sidebarGetter.current = options.sidebar;
   useEffect(() => {
-    const onResize = () => setViewport(window.innerWidth);
+    if (!options.enabled) return;
+    let resizeFrame = 0;
+    const sync = () => {
+      setViewport(window.innerWidth);
+      const nextSidebar = options.sidebarRef?.current?.offsetWidth ?? sidebarGetter.current?.() ?? 272;
+      setSidebarWidth(nextSidebar);
+    };
+    const onResize = () => {
+      if (resizeFrame) return;
+      resizeFrame = requestAnimationFrame(() => { resizeFrame = 0; sync(); });
+    };
+    sync();
     window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    let observer: ResizeObserver | undefined;
+    const el = options.sidebarRef?.current;
+    if (el && typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(() => setSidebarWidth(el.offsetWidth || 272));
+      observer.observe(el);
+    }
+    return () => {
+      window.removeEventListener("resize", onResize);
+      if (resizeFrame) cancelAnimationFrame(resizeFrame);
+      observer?.disconnect();
+    };
+  }, [options.enabled, options.sidebarRef]);
+  useEffect(() => () => {
+    if (dragging.current) document.body.classList.remove("rail-resizing");
+    cancelAnimationFrame(frame.current);
   }, []);
-  const bounds = options.enabled ? railBounds(viewport, options.sidebar()) : null;
+  const bounds = options.enabled ? railBounds(viewport, sidebarWidth) : null;
   /** The width to apply inline, or null to keep the stylesheet default. */
   const width = bounds && stored !== null ? clampRailWidth(stored, bounds) : null;
   const current = width ?? railDefaultWidth(viewport);

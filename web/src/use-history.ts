@@ -5,9 +5,23 @@ import type { HistoryMessage, HistoryPage } from "../../src/web/protocol.js";
 export type HistoryStatus = "loading" | "loading-older" | "ready" | "error";
 const EMPTY: HistoryPage = { messages: [], nextCursor: null };
 
+function sameStringList(a?: readonly string[], b?: readonly string[]): boolean {
+  if (a === b) return true;
+  return !!a && !!b && a.length === b.length && a.every((value, i) => value === b[i]);
+}
+
+/** Every field of a message but `toolsUsed` (a list). A record, so a field added to the protocol does not compile until it is compared here. */
+const SCALARS = Object.keys({ id: 0, role: 0, content: 0, timestamp: 0, channel: 0, requestId: 0, turnId: 0, mediaRef: 0, senderName: 0, seq: 0,
+  sdkMessageUuid: 0, toolCallCount: 0 } satisfies Record<Exclude<keyof HistoryMessage, "toolsUsed">, 0>) as Exclude<keyof HistoryMessage, "toolsUsed">[];
+
+/** Field-level equality for HistoryMessage (avoids per-message JSON.stringify on every history poll). */
+function sameMessage(a: HistoryMessage, b: HistoryMessage): boolean {
+  return SCALARS.every((key) => a[key] === b[key]) && sameStringList(a.toolsUsed, b.toolsUsed);
+}
+
 /** The earlier copy of a message when nothing in it changed, so rows that read it can skip re-rendering. */
 function keep(old: HistoryMessage | undefined, next: HistoryMessage): HistoryMessage {
-  return old && JSON.stringify(old) === JSON.stringify(next) ? old : next;
+  return old && sameMessage(old, next) ? old : next;
 }
 
 /**

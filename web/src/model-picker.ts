@@ -1,5 +1,9 @@
 import type { WebModelView } from "../../src/web/protocol.js";
-import { i18n } from "./i18n/index.js";
+import { i18n, registerNamespace } from "./i18n/index.js";
+import { model as enModel } from "./i18n/catalogs/en/model.js";
+import { model as zhModel } from "./i18n/catalogs/zh-Hans/model.js";
+
+registerNamespace("model", enModel, zhModel);
 
 /** What the Study's Model page says when a switch is refused, by error code. */
 const MODEL_ERRORS: Record<string, `model:error.${string}`> = {

@@ -1,5 +1,5 @@
 /* The Study's Cost tab: a ten-week calendar on the left, the picked day on the right (see docs/web-ui.md). */
-import { useEffect, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { AlertCircle } from "lucide-react";
 import type { WebCost, WebCostLimits } from "../../src/web/protocol.js";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -32,21 +32,29 @@ function Failed({ resource }: { resource: Resource<unknown> }) {
 
 export function CostPage({ reload, focus }: { reload: number; focus: string | null }) {
   const { t } = useTranslation("cost");
-  const [calendar] = useResource<WebCost>(`/cost?from=${addDays(localDate(), -CALENDAR_SPAN_DAYS)}&top=0`, reload);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `reload` intentionally refreshes today's calendar span
+  const calendarFrom = useMemo(() => addDays(localDate(), -CALENDAR_SPAN_DAYS), [reload]);
+  const [calendar] = useResource<WebCost>(`/cost?from=${calendarFrom}&top=0`, reload);
   const cal = calendar.state === "ready" ? calendar.value : undefined;
   const today = cal?.glance.today;
   const [requested, setRequested] = useState<string | null>(focus);
   // A link or Back/Forward changing the hash moves the page to that day.
   useEffect(() => { setRequested(focus); }, [focus]);
   const selected = today ? pickDay(requested, today) : null;
-  const select = (date: string) => {
+  const select = useCallback((date: string) => {
     setRequested(date);
     // Replace, not push: picking days is browsing one page, and Back should leave the Study.
     history.replaceState(history.state, "", window.location.pathname + window.location.search + costDayHash(date === today ? null : date));
-  };
+  }, [today]);
   const [day] = useResource<WebCost>(selected ? `/cost?from=${selected}&to=${selected}&top=${TOP_TURNS}` : null, reload);
   const [range, setRange] = useState<Range>("7");
   const [period] = useResource<WebCost>(today ? `/cost?from=${addDays(today, range === "7" ? -6 : -29)}&to=${today}&top=0` : null, reload);
+  const { calendarDays, recordedDays } = useMemo(() => {
+    if (!cal) return { calendarDays: [], recordedDays: 0 };
+    const start = calendarStart(cal.glance.today);
+    const days = cal.days.filter((d) => d.date >= start);
+    return { calendarDays: days, recordedDays: days.filter((d) => d.recorded).length };
+  }, [cal]);
 
   if (calendar.state === "loading") return <CostSkeleton />;
   if (calendar.state === "error") return <Failed resource={calendar} />;
@@ -58,8 +66,6 @@ export function CostPage({ reload, focus }: { reload: number; focus: string | nu
       <p className="mx-auto mt-2 mb-0 max-w-[420px] text-[13px] leading-relaxed text-muted-foreground">{t("empty.body")}</p>
     </div></div>;
 
-  const calendarDays = value.days.filter((d) => d.date >= calendarStart(value.glance.today));
-  const recordedDays = calendarDays.filter((d) => d.recorded).length;
   return <div className="viz space-y-4">
     {quota}
     <div className="grid grid-cols-[minmax(0,340px)_minmax(0,1fr)] grid-rows-[auto_auto_1fr] items-start gap-4 [grid-template-areas:'cal_day'_'glance_day'_'range_day'] max-[900px]:grid-cols-2 max-[900px]:grid-rows-none max-[900px]:[grid-template-areas:'cal_glance'_'day_day'_'range_range'] max-phone:grid-cols-1 max-phone:[grid-template-areas:'cal'_'glance'_'day'_'range']">
@@ -82,7 +88,7 @@ function CostSkeleton() {
 }
 
 /** The plan's 5-hour and 7-day quota from the newest sample in limits.ndjson; nothing without one. */
-export function QuotaBar({ limits }: { limits: WebCostLimits }) {
+export const QuotaBar = memo(function QuotaBar({ limits }: { limits: WebCostLimits }) {
   const { t } = useTranslation(["cost", "common"]);
   const windows = quotaWindows(limits.windows);
   if (!windows.length) return null;
@@ -103,9 +109,9 @@ export function QuotaBar({ limits }: { limits: WebCostLimits }) {
       </div>;
     })}</div>
   </section>;
-}
+});
 
-function Glance({ cost, onSelect }: { cost: WebCost; onSelect: (date: string) => void }) {
+const Glance = memo(function Glance({ cost, onSelect }: { cost: WebCost; onSelect: (date: string) => void }) {
   const { thisWeek, lastWeek, last30, typicalDay, busiestDay } = cost.glance;
   const { t } = useTranslation("cost");
   const recorded30 = cost.days.filter((d) => d.date >= last30.from && d.recorded).length;
@@ -121,7 +127,7 @@ function Glance({ cost, onSelect }: { cost: WebCost; onSelect: (date: string) =>
         : t("glance.noFairDays")} />
     </div>
   </Section>;
-}
+});
 
 function DayPanel({ resource, date, today, typical }: { resource: Resource<WebCost>; date: string; today: string; typical: number | undefined }) {
   const { t } = useTranslation(["cost", "common"]);
@@ -146,11 +152,12 @@ function DayPanel({ resource, date, today, typical }: { resource: Resource<WebCo
     : turns === 0 ? t("dayPanel.noTurns") : undefined;
   const top = value.topTurns;
   const topShare = share(top.reduce((s, t) => s + t.costUsd, 0), value.totals.costUsd);
+  const comparison = versusTypical(value.totals.costUsd, typical);
   return header(<div key={date} className="motion-fade">
     <div className="mt-4 flex flex-wrap items-end gap-x-8 gap-y-3">
       <p className="m-0 text-[48px] leading-none font-semibold tracking-[-0.03em] tabular-nums max-phone:text-[40px]" data-testid="day-cost">{usd(value.totals.costUsd)}<Est className="align-[12px]" /></p>
       <p className="m-0 max-w-[360px] pb-1 text-[13px] leading-snug text-muted-foreground">
-        {note ?? <>{versusTypical(value.totals.costUsd, typical) && <span className="font-medium text-foreground">{versusTypical(value.totals.costUsd, typical)} · </span>}
+        {note ?? <>{comparison && <span className="font-medium text-foreground">{comparison} · </span>}
           {peak !== undefined ? t("dayPanel.turnsPeak", { count: turns, hour: hourLabel(peak) }) : t("dayPanel.turns", { count: turns })}</>}</p>
     </div>
     {turns > 0 && <>
@@ -175,7 +182,7 @@ function DayPanel({ resource, date, today, typical }: { resource: Resource<WebCo
 }
 
 /** A's "Who started it" and "Scheduled jobs", over the last 7 or 30 days. */
-function PeriodCards({ resource, range, onRange }: { resource: Resource<WebCost>; range: Range; onRange: (range: Range) => void }) {
+const PeriodCards = memo(function PeriodCards({ resource, range, onRange }: { resource: Resource<WebCost>; range: Range; onRange: (range: Range) => void }) {
   const { t } = useTranslation(["cost", "common"]);
   const value = resource.state === "ready" ? resource.value : undefined;
   const toggle = <ToggleGroup type="single" value={range} onValueChange={(next) => next && onRange(next as Range)} variant="outline" size="sm" aria-label={t("period.label")} className="mb-1">
@@ -199,7 +206,7 @@ function PeriodCards({ resource, range, onRange }: { resource: Resource<WebCost>
     {value && (value.tasks.list.length > 0 || value.tasks.unattributedRelayCostUsd > 0) && <TasksCard tasks={value.tasks} range={range} />}
     {value && value.cloud.costUsd > 0 && <CloudCard cloud={value.cloud} range={range} />}
   </div>;
-}
+});
 
 /** What cloud tasks cost in the range: real money on the API key, so apart from the estimates. */
 export function CloudCard({ cloud, range }: { cloud: WebCost["cloud"]; range: Range }) {

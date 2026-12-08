@@ -58,6 +58,14 @@ export function Study({ page, onPage, session, reload, inert, mutator, focus, cr
   const listRef = useRef<HTMLDivElement>(null);
   const [indicator, setIndicator] = useState<{ left: number; width: number; ready: boolean }>({ left: 0, width: 0, ready: false });
   const [fade, setFade] = useState<{ left: boolean; right: boolean }>({ left: false, right: false });
+  const measureFade = useCallback(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const maxScroll = list.scrollWidth - list.clientWidth;
+    const left = list.scrollLeft > 2;
+    const right = maxScroll > 2 && list.scrollLeft < maxScroll - 2;
+    setFade((old) => (old.left === left && old.right === right ? old : { left, right }));
+  }, []);
   const measureTabs = useCallback((animate = true) => {
     const list = listRef.current;
     if (!list) return;
@@ -69,9 +77,8 @@ export function Study({ page, onPage, session, reload, inert, mutator, focus, cr
           ? old : { ...next, ready: animate && old.width > 0 };
       });
     }
-    const maxScroll = list.scrollWidth - list.clientWidth;
-    setFade({ left: list.scrollLeft > 2, right: maxScroll > 2 && list.scrollLeft < maxScroll - 2 });
-  }, []);
+    measureFade();
+  }, [measureFade]);
   useLayoutEffect(() => {
     measureTabs(true);
     const list = listRef.current;
@@ -89,7 +96,7 @@ export function Study({ page, onPage, session, reload, inert, mutator, focus, cr
     <h1 className="sr-only">{studyLabel(page)}</h1>
     <Tabs value={page} onValueChange={(value) => onPage(value as StudyPage)} className="min-h-0 flex-1 gap-0">
       <div className="flex items-center gap-2 border-b">
-      <TabsList ref={listRef} variant="line" aria-label={t("sections")} onScroll={() => measureTabs(false)}
+      <TabsList ref={listRef} variant="line" aria-label={t("sections")} onScroll={measureFade}
         className={cn("relative min-w-0 flex-1 justify-start overflow-x-auto overflow-y-hidden overscroll-x-contain touch-pan-x pb-1 [scrollbar-width:none]", fadeMask)}>
         {STUDY_PAGES.map((value) => <Tip key={value} label={t(INTRO[value], { agent })} side="bottom">
           <span className="inline-flex">
@@ -138,7 +145,10 @@ function Memory({ reload, focus }: { reload: number; focus: string | null }) {
     if (!selected && entries.some((e) => e.path === "MEMORY.md")) setSelected("MEMORY.md");
   }, [entries, selected]);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const visible = entries.filter((entry) => !entry.path.split("/").slice(0, -1).some((_, i, parts) => collapsed.has(parts.slice(0, i + 1).join("/"))));
+  const visible = useMemo(() => {
+    if (query || collapsed.size === 0) return entries;
+    return entries.filter((entry) => !entry.path.split("/").slice(0, -1).some((_, i, parts) => collapsed.has(parts.slice(0, i + 1).join("/"))));
+  }, [entries, collapsed, query]);
   const submit = (event: FormEvent) => { event.preventDefault(); setQuery(draft.trim()); };
   if (tree.state === "ready" && tree.value.missing) return <Empty icon={<FileText strokeWidth={1.75} />}>{t("memory.missing")}</Empty>;
   return <div className="grid min-h-0 grid-cols-[260px_minmax(0,1fr)] gap-6 max-[900px]:grid-cols-1">
@@ -305,7 +315,9 @@ function Config({ reload }: { reload: number }) {
     const map = new Map<string, WebConfigField[]>();
     for (const field of value?.fields ?? []) {
       const group = field.path.length > 1 ? field.path[0] : "general";
-      map.set(group, [...(map.get(group) ?? []), field]);
+      let bucket = map.get(group);
+      if (!bucket) { bucket = []; map.set(group, bucket); }
+      bucket.push(field);
     }
     return [...map].sort(([a], [b]) => a === "general" ? -1 : b === "general" ? 1 : a.localeCompare(b));
   }, [value]);

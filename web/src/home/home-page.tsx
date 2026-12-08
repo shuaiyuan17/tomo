@@ -10,7 +10,8 @@ import { cronFlashing, homeCaption, localizeHomeStatus, newerStatus, type LocalH
 import { HOME_SNAPSHOT_MAX_BYTES } from "./contract.js";
 import { snapshotBody } from "./snapshot.js";
 import type { RoomFailure, RoomHandle } from "./room-view.js";
-import { i18n } from "../i18n/index.js";
+import { i18n, useTranslation } from "../i18n/index.js";
+export { isHomeHash, useHomeRoute } from "./route.js";
 
 /**
  * The Home page: Tomo's room, drawn from the scene Tomo wrote, and one line
@@ -26,18 +27,6 @@ export const HOME_READ_EVERY_MS = 60_000;
 export function homeReadDue(lastRead: number, now: number, hidden: boolean): boolean { return !hidden && now - lastRead >= HOME_READ_EVERY_MS; }
 type Loaded = { state: "loading" } | { state: "ready"; home: WebHome } | { state: "error"; code: string };
 
-/** `#home`: linkable, and the back button leaves it. */
-export function isHomeHash(hash: string): boolean { return hash === "#home"; }
-export function useHomeRoute(): boolean {
-  const [home, setHome] = useState(() => isHomeHash(window.location.hash));
-  useEffect(() => {
-    const update = () => setHome(isHomeHash(window.location.hash));
-    window.addEventListener("hashchange", update);
-    return () => window.removeEventListener("hashchange", update);
-  }, []);
-  return home;
-}
-
 /** Keeps `now` fresh enough for the caption: every second while a cron flash runs, else every 15 s. */
 function useNow(fast: boolean): number {
   const [now, setNow] = useState(() => Date.now());
@@ -52,6 +41,7 @@ function useNow(fast: boolean): number {
 export function HomePage({ events, bootstrap, refresh, inert }: {
   events: HomeEvents; bootstrap?: WebBootstrap; refresh: () => Promise<WebBootstrap>; inert?: boolean;
 }) {
+  useTranslation("home");
   const agent = useAgentName();
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
   const [fetched, setFetched] = useState<LocalHomeStatus>();

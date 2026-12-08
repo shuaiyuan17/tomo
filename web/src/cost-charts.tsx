@@ -1,5 +1,5 @@
 /* Chart pieces of the Study's Cost page: plain CSS, no chart library. Colours come from `.viz` in styles.css. */
-import { useState, type ReactNode } from "react";
+import { memo, useMemo, useState, type ReactNode } from "react";
 import type { WebCostDay } from "../../src/web/protocol.js";
 import { cn } from "@/lib/utils";
 import { bin, calendarWeeks, longDay, monthOf, niceMax, shortDay, usd, weekdayName } from "./cost.js";
@@ -44,9 +44,15 @@ export function Columns({ columns, colors, names, height = 150, format = usd, la
   format?: (v: number) => string; labelEvery?: (index: number) => boolean }) {
   const { t } = useTranslation("cost");
   const [hover, setHover] = useState<number | null>(null);
-  const scale = niceMax(Math.max(0, ...columns.map((c) => sum(c.parts))));
-  const lines = [0, scale / 2, scale];
+  const { totals, bottoms, tops, scale, lines } = useMemo(() => {
+    const totals = columns.map((c) => sum(c.parts));
+    const bottoms = columns.map((c) => firstPart(c.parts));
+    const tops = columns.map((c) => lastPart(c.parts));
+    const scale = niceMax(Math.max(0, ...totals));
+    return { totals, bottoms, tops, scale, lines: [0, scale / 2, scale] };
+  }, [columns]);
   const active = hover != null ? columns[hover] : null;
+  const activeTotal = hover != null ? totals[hover] : 0;
   return <div className="relative" role="group" aria-label={t("byHourLabel")}>
     <div className="relative ml-9" style={{ height }}>
       {lines.map((value) => <div key={value} className="absolute right-0 -left-9 flex items-center" style={{ bottom: `${(value / scale) * 100}%`, transform: "translateY(50%)" }}>
@@ -54,9 +60,9 @@ export function Columns({ columns, colors, names, height = 150, format = usd, la
         <span className="h-px flex-1" style={{ background: value === 0 ? "var(--axis)" : "var(--grid)" }} /></div>)}
       <div className="absolute inset-0 flex items-end gap-[2px]" onPointerLeave={() => setHover(null)}>
         {columns.map((column, index) => {
-          const total = sum(column.parts);
-          const bottom = firstPart(column.parts);
-          const top = lastPart(column.parts);
+          const total = totals[index];
+          const bottom = bottoms[index];
+          const top = tops[index];
           return <div key={column.key} data-col tabIndex={0} role="img" aria-label={`${column.title}: ${format(total)}`}
             onPointerEnter={() => setHover(index)} onFocus={() => setHover(index)} onBlur={() => setHover(null)}
             className="relative flex h-full min-w-0 flex-1 flex-col-reverse items-center rounded-sm outline-offset-1">
@@ -71,9 +77,9 @@ export function Columns({ columns, colors, names, height = 150, format = usd, la
         })}
       </div>
       {active && hover != null && <div role="tooltip" className="pointer-events-none absolute z-10 max-w-[calc(100%-0.5rem)] min-w-[150px] rounded-lg border bg-popover px-3 py-2 shadow-md animate-in fade-in-0 duration-150"
-        style={{ bottom: `min(${(sum(active.parts) / scale) * 100}% + 8px, 100% - 60px)`, ...(hover / columns.length > 0.5 ? { right: `min(${(1 - hover / columns.length) * 100}%, calc(100% - 150px))` } : { left: `min(${((hover + 1) / columns.length) * 100}%, calc(100% - 150px))` }) }}>
+        style={{ bottom: `min(${(activeTotal / scale) * 100}% + 8px, 100% - 60px)`, ...(hover / columns.length > 0.5 ? { right: `min(${(1 - hover / columns.length) * 100}%, calc(100% - 150px))` } : { left: `min(${((hover + 1) / columns.length) * 100}%, calc(100% - 150px))` }) }}>
         <p className="m-0 text-[11px] text-muted-foreground">{active.title}</p>
-        <p className="m-0 text-[15px] font-semibold tabular-nums">{format(sum(active.parts))}</p>
+        <p className="m-0 text-[15px] font-semibold tabular-nums">{format(activeTotal)}</p>
         {names.length > 1 && <ul className="m-0 mt-1 list-none space-y-0.5 p-0">{names.map((name, i) => <li key={name} className="flex items-center gap-2 text-[12px]">
           <span className="h-[2px] w-3 rounded-full" style={{ background: colors[i] }} /><span className="tabular-nums">{format(active.parts[i] ?? 0)}</span><span className="text-muted-foreground">{name}</span></li>)}</ul>}
       </div>}
@@ -106,9 +112,13 @@ function dayTitle(day: WebCostDay): string {
  * Ten weeks, Monday to Sunday, ending with `today`'s week. A day before the
  * ledger started is a faint, unpickable cell; an over-counted one a dashed box.
  */
-export function Heatmap({ days, today, selected, onSelect }: { days: readonly WebCostDay[]; today: string; selected: string; onSelect: (date: string) => void }) {
-  const { t } = useTranslation("cost");
-  const weeks = calendarWeeks(days, today);
+export const Heatmap = memo(function Heatmap({ days, today, selected, onSelect }: { days: readonly WebCostDay[]; today: string; selected: string; onSelect: (date: string) => void }) {
+  const { t, i18n: language } = useTranslation("cost");
+  const { weeks, hasOvercounted } = useMemo(
+    () => ({ weeks: calendarWeeks(days, today), hasOvercounted: days.some((d) => d.overcounted) }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- language.language triggers re-wording of titles on locale switch
+    [days, today, language.language],
+  );
   return <div>
     <div className="flex gap-[3px]">
       <div className="mr-1 flex flex-col gap-[3px] pt-[18px]" aria-hidden="true">{WEEKDAY_LABELED.map((labeled, i) => <span key={i} className="flex flex-1 items-center text-[10px] text-muted-foreground">{labeled ? weekdayName(i) : ""}</span>)}</div>
@@ -129,6 +139,6 @@ export function Heatmap({ days, today, selected, onSelect }: { days: readonly We
     <div className="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2" aria-hidden="true">
       <span className="flex items-center gap-1.5 text-[10.5px] text-muted-foreground">{usd(0)}{[0, 1, 2, 3, 4, 5].map((step) => <span key={step} className="size-3 rounded-[3px]" style={{ background: `var(--seq-${step})` }} />)}{t("heatmap.top", { cost: usd(200) })}</span>
     </div>
-    {days.some((d) => d.overcounted) && <p className="m-0 mt-2 flex items-center gap-1.5 text-[10.5px] text-muted-foreground"><span className={cn("size-3 shrink-0 rounded-[3px]", OVERCOUNTED)} />{t("heatmap.overcounted")}</p>}
+    {hasOvercounted && <p className="m-0 mt-2 flex items-center gap-1.5 text-[10.5px] text-muted-foreground"><span className={cn("size-3 shrink-0 rounded-[3px]", OVERCOUNTED)} />{t("heatmap.overcounted")}</p>}
   </div>;
-}
+});

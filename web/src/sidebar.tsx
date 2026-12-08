@@ -1,4 +1,4 @@
-import { Fragment, useRef, type Ref } from "react";
+import { Fragment, memo, useMemo, useRef, type Ref } from "react";
 import { BookOpen, ChevronsUpDown, House, MessageCircle, Moon, Pin, Sun, SunMoon } from "lucide-react";
 import type { WebSession } from "../../src/web/protocol.js";
 import { Badge } from "@/components/ui/badge";
@@ -12,7 +12,7 @@ import { CompactButton } from "./compact-button.js";
 import { PlanUsage } from "./plan-usage.js";
 import { pinOwnerFirst } from "./session-order.js";
 import type { Theme } from "./theme.js";
-import type { useWeb } from "./use-web.js";
+import { useWebSelector, type useWeb, type WebStore } from "./use-web.js";
 import { useTranslation } from "./i18n/index.js";
 import { formatNumber } from "./i18n/format.js";
 
@@ -30,7 +30,7 @@ const NAVIGATION = [["conversation", "nav.conversation", MessageCircle], ["home"
  * conversation, its context window, plan usage and the theme. At phone width
  * it is a drawer (a modal layer) behind the top bar's menu button.
  */
-export function Sidebar({ sidebarRef, view, onNavigate, drawer, drawerMounted, phone, inert, sessions, ownerId, session, onSelect, closeDrawer, theme, onTheme, web }: {
+export const Sidebar = memo(function Sidebar({ sidebarRef, view, onNavigate, drawer, drawerMounted, phone, inert, sessions, ownerId, session, onSelect, closeDrawer, theme, onTheme, web, store }: {
   sidebarRef: Ref<HTMLElement>; view: View; onNavigate: (view: View) => void;
   /** Open as the phone drawer. */ drawer: boolean;
   /** True while the phone drawer is open or animating closed (prevents fly-out when resizing past 600px). */ drawerMounted?: boolean;
@@ -38,7 +38,8 @@ export function Sidebar({ sidebarRef, view, onNavigate, drawer, drawerMounted, p
   sessions: WebSession[]; ownerId: string | null; session?: WebSession; onSelect: (id: string) => void;
   /** Closes the drawer; `refocus` hands focus back to the menu button. */ closeDrawer: (refocus: boolean) => void;
   theme: Theme; onTheme: (theme: Theme) => void;
-  web: Pick<Web, "bootstrap" | "refreshBootstrap" | "compact" | "tasks" | "connection" | "rateLimit">;
+  web?: Pick<Web, "bootstrap" | "refreshBootstrap" | "compact" | "tasks" | "connection" | "rateLimit">;
+  store?: WebStore;
 }) {
   const { t } = useTranslation();
   return <aside ref={sidebarRef} id="sidebar" data-state={drawer ? "open" : "closed"} {...(drawer ? { role: "dialog", "aria-modal": true } : {})}
@@ -57,8 +58,8 @@ export function Sidebar({ sidebarRef, view, onNavigate, drawer, drawerMounted, p
     </div>
     <SessionPicker sessions={sessions} ownerId={ownerId} session={session} onSelect={onSelect} drawer={drawer} closeDrawer={closeDrawer} />
     {session?.kind === "group" && <p className="mt-3 text-[13px] leading-relaxed text-muted-foreground">{t("sidebar.groupNote")}</p>}
-    <ContextWindow session={session} web={web} />
-    <PlanUsage ready={!!web.bootstrap} locked={web.connection === "locked"} live={web.rateLimit} />
+    {store ? <ConnectedContextWindow session={session} store={store} /> : web ? <ContextWindow session={session} web={web} /> : null}
+    {store ? <ConnectedPlanUsage store={store} /> : web ? <PlanUsage ready={!!web.bootstrap} locked={web.connection === "locked"} live={web.rateLimit} /> : null}
     {/* Theme: pinned to the bottom of the sidebar (and of the phone drawer). */}
     <div className="mt-auto flex items-center justify-between gap-3 px-0.5 pt-6 max-phone:mt-6">
       <span className="eyebrow">{t("theme.heading")}</span>
@@ -75,7 +76,7 @@ export function Sidebar({ sidebarRef, view, onNavigate, drawer, drawerMounted, p
       </ToggleGroup>
     </div>
   </aside>;
-}
+});
 
 const mainTag = "ml-auto flex shrink-0 items-center gap-1 pl-3 tracking-[0.02em] text-[10px] whitespace-nowrap text-muted-foreground";
 
@@ -90,7 +91,7 @@ function SessionPicker({ sessions, ownerId, session, onSelect, drawer, closeDraw
   const pickedInDrawer = useRef(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const { t } = useTranslation();
-  const pickerSessions = pinOwnerFirst(sessions, ownerId);
+  const pickerSessions = useMemo(() => pinOwnerFirst(sessions, ownerId), [sessions, ownerId]);
   return <DropdownMenu modal={false}>
     <DropdownMenuTrigger asChild disabled={!sessions.length}>
       <Button ref={trigger} variant="outline" aria-labelledby="session-label session-value"
@@ -124,16 +125,43 @@ function SessionPicker({ sessions, ownerId, session, onSelect, drawer, closeDraw
   </DropdownMenu>;
 }
 
+function ConnectedPlanUsage({ store }: { store: WebStore }) {
+  const ready = useWebSelector(store, (s) => !!s.bootstrap);
+  const locked = useWebSelector(store, (s) => s.connection === "locked");
+  const live = useWebSelector(store, (s) => s.rateLimit);
+  return <PlanUsage ready={ready} locked={locked} live={live} />;
+}
+
+function ConnectedContextWindow({ session, store }: { session?: WebSession; store: WebStore }) {
+  const bootstrap = useWebSelector(store, (s) => s.bootstrap);
+  const compact = useWebSelector(store, (s) => s.compact);
+  const running = useWebSelector(store, (s) => {
+    const ownerId = s.bootstrap?.ownerId;
+    if (!ownerId) return 0;
+    let count = 0;
+    for (const task of s.tasks) if (task.sessionId === ownerId && task.state === "running" && !task.ambient) count++;
+    return count;
+  });
+  return <ContextWindowView session={session} bootstrap={bootstrap} refreshBootstrap={store.refreshBootstrap} compact={compact} running={running} />;
+}
+
 /** The selected conversation's context window, with Compact for the owner's own. */
 function ContextWindow({ session, web }: { session?: WebSession; web: Pick<Web, "bootstrap" | "refreshBootstrap" | "compact" | "tasks"> }) {
+  const ownerId = web.bootstrap?.ownerId;
+  const running = web.tasks.filter((t) => t.sessionId === ownerId && t.state === "running" && !t.ambient).length;
+  return <ContextWindowView session={session} bootstrap={web.bootstrap} refreshBootstrap={web.refreshBootstrap} compact={web.compact} running={running} />;
+}
+
+const ContextWindowView = memo(function ContextWindowView({ session, bootstrap, refreshBootstrap, compact, running }: {
+  session?: WebSession; bootstrap: Web["bootstrap"]; refreshBootstrap: Web["refreshBootstrap"]; compact: Web["compact"]; running: number;
+}) {
   const { t } = useTranslation();
   const usage = session?.stats;
-  const ownerId = web.bootstrap?.ownerId;
+  const ownerId = bootstrap?.ownerId;
   return <section className="mt-7 px-0.5" aria-labelledby="context-heading">
     <div className="mb-2 flex items-center justify-between gap-2"><p className="eyebrow m-0" id="context-heading">{t("context.heading")}</p>
-      <CompactButton bootstrap={web.bootstrap} refresh={web.refreshBootstrap} ownerSession={!!session && session.id === ownerId}
-        running={web.tasks.filter((t) => t.sessionId === ownerId && t.state === "running" && !t.ambient).length}
-        request={web.compact} /></div>
+      <CompactButton bootstrap={bootstrap} refresh={refreshBootstrap} ownerSession={!!session && session.id === ownerId}
+        running={running} request={compact} /></div>
     {usage?.contextMax ? <>
       <p className="mb-2 text-base tabular-nums" title={usage.contextEstimated ? t("context.estimated") : t("context.reported")}>
         {usage.contextEstimated ? "~" : ""}{formatNumber(usage.contextUsed)} <span className="text-xs text-muted-foreground">/ {formatNumber(usage.contextMax)}</span></p>
@@ -143,4 +171,4 @@ function ContextWindow({ session, web }: { session?: WebSession; web: Pick<Web, 
       <p className="mt-2 text-[12.5px] leading-relaxed text-muted-foreground">{t("context.empty")}</p>
     </>}
   </section>;
-}
+});

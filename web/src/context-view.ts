@@ -1,6 +1,11 @@
 import type { ContextCategory } from "../../src/sessions/types.js";
-import { i18n, formatLocale as activeLocale } from "./i18n/index.js";
+import { i18n, formatLocale as activeLocale, registerNamespace } from "./i18n/index.js";
+import { context as enContext } from "./i18n/catalogs/en/context.js";
+import { context as zhContext } from "./i18n/catalogs/zh-Hans/context.js";
+import { formatDate } from "./i18n/format.js";
 import { matchLocale } from "../../src/i18n/locales.js";
+
+registerNamespace("context", enContext, zhContext);
 
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: context:fill.*
@@ -130,7 +135,7 @@ function isoWeekStart(year: number, week: number): Date {
  */
 export function rollupTitle(tag: string, locale: string = activeLocale()): string {
   if (tag === "legacy") return i18n.t("context:rollups.legacy");
-  const text = (date: Date, options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(locale, { ...options, timeZone: "UTC" }).format(date);
+  const text = (date: Date, options: Intl.DateTimeFormatOptions) => formatDate(date, { ...options, timeZone: "UTC" }, locale);
   const valid = (date: Date) => !Number.isNaN(date.getTime());
   let match = /^daily (\d{4})-(\d{2})-(\d{2})$/.exec(tag);
   if (match) {

@@ -44,26 +44,7 @@ export function filterCommands(items: readonly CommandItem[], query: string): Co
   });
 }
 
-/**
- * CSP-safe `⌘K` / `Ctrl+K` quick-jump command palette: switch workspace views,
- * Study sections, conversations, theme, or Tasks panel from the keyboard without
- * adding visual chrome when closed.
- */
-export function CommandPalette({
-  open,
-  onOpenChange,
-  view,
-  study,
-  sessions,
-  ownerId,
-  selectedSessionId,
-  theme,
-  onNavigate,
-  onStudyPage,
-  onSelectSession,
-  onTheme,
-  onToggleTasks,
-}: {
+export interface CommandPaletteProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   view: View;
@@ -77,9 +58,36 @@ export function CommandPalette({
   onSelectSession: (id: string) => void;
   onTheme: (theme: Theme) => void;
   onToggleTasks: () => void;
-}) {
+}
+
+/**
+ * CSP-safe `⌘K` / `Ctrl+K` quick-jump command palette: switch workspace views,
+ * Study sections, conversations, theme, or Tasks panel from the keyboard without
+ * adding visual chrome (or memo/JSX work) when closed.
+ */
+export function CommandPalette(props: CommandPaletteProps) {
+  const motion = useMountedFor(props.open, 160);
+  if (!motion.mounted || typeof document === "undefined") return null;
+  return <CommandPaletteDialog {...props} shown={motion.shown} />;
+}
+
+function CommandPaletteDialog({
+  open,
+  shown,
+  onOpenChange,
+  view,
+  study,
+  sessions,
+  ownerId,
+  selectedSessionId,
+  theme,
+  onNavigate,
+  onStudyPage,
+  onSelectSession,
+  onTheme,
+  onToggleTasks,
+}: CommandPaletteProps & { shown: boolean }) {
   const { t } = useTranslation(["common", "study"]);
-  const motion = useMountedFor(open, 160);
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -140,13 +148,13 @@ export function CommandPalette({
 
   useEffect(() => { setSelectedIndex(0); }, [query, open]);
 
-  const active = open && motion.mounted;
   useEffect(() => {
-    if (!active) return;
+    if (!open) return;
     setQuery("");
     const previous = document.activeElement as HTMLElement | null;
     const page = document.getElementById("root");
-    page?.setAttribute("inert", "");
+    const hadInert = page?.hasAttribute("inert") ?? false;
+    if (!hadInert) page?.setAttribute("inert", "");
     inputRef.current?.focus();
     const onKey = (event: KeyboardEvent) => {
       if (event.isComposing || event.keyCode === 229) return; // The input method's own key.
@@ -154,25 +162,23 @@ export function CommandPalette({
       if (event.key === "Tab" && dialogRef.current) trapTab(dialogRef.current, event);
     };
     document.addEventListener("keydown", onKey);
-    return () => { document.removeEventListener("keydown", onKey); page?.removeAttribute("inert"); previous?.focus(); };
-  }, [active]);
+    return () => { document.removeEventListener("keydown", onKey); if (!hadInert) page?.removeAttribute("inert"); previous?.focus(); };
+  }, [open]);
 
   useEffect(() => {
-    if (!active) return;
+    if (!open) return;
     const activeEl = listRef.current?.querySelector<HTMLElement>('[data-selected="true"]');
     activeEl?.scrollIntoView?.({ block: "nearest" });
-  }, [active, selectedIndex]);
-
-  if (!motion.mounted || typeof document === "undefined") return null;
+  }, [open, selectedIndex]);
 
   const clampedIndex = filtered.length ? Math.min(selectedIndex, filtered.length - 1) : -1;
   const activeOptionId = clampedIndex >= 0 ? `${listId}-opt-${filtered[clampedIndex]!.id}` : undefined;
 
   return createPortal(
-    <div data-slot="command-overlay" data-state={motion.shown ? "open" : "closed"} onClick={close}
+    <div data-slot="command-overlay" data-state={shown ? "open" : "closed"} onClick={close}
       className="fixed inset-0 z-50 flex items-start justify-center bg-black/45 px-4 pt-[min(16vh,120px)] pb-6 transition-opacity duration-[160ms] ease-[var(--ease-soft)] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0">
       <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={t("command.trigger")}
-        data-slot="command-dialog" data-state={motion.shown ? "open" : "closed"}
+        data-slot="command-dialog" data-state={shown ? "open" : "closed"}
         onClick={(e) => e.stopPropagation()}
         className="flex max-h-[min(480px,72dvh)] w-full max-w-[520px] flex-col overflow-hidden rounded-2xl border bg-popover text-popover-foreground shadow-2xl transition-[opacity,scale] duration-[160ms] ease-[var(--ease-soft)] data-[state=closed]:scale-[0.97] data-[state=closed]:opacity-0">
         <div className="flex items-center gap-2.5 border-b px-3.5 py-2.5">

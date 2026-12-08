@@ -1,11 +1,11 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowRightIcon, BracesIcon, FilePlusIcon, FileXIcon, FolderInputIcon, NotebookPenIcon, PencilLineIcon, TextCursorInputIcon, CheckIcon, CircleCheckIcon, CircleHelpIcon, ClockIcon, FileIcon, PlusIcon, Trash2Icon, UserRoundIcon } from "lucide-react";
 import type { ToolActivity, ToolOutcome, WebSubsession } from "../../src/web/protocol.js";
 import { cn } from "@/lib/utils";
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
 import { ToolSection } from "@/components/ai/tool";
 import { CopyButton } from "./code-block.js";
-import { IdPill } from "./subsession-view.js";
+import { IdPill } from "./id-pill.js";
 import { ModelBadge } from "./model-badge.js";
 import { RunningMark } from "./running-mark.js";
 import { activityIcon, knownActivity } from "./activity.js";
@@ -13,9 +13,9 @@ import { useActivityEnv, useSubsessionById } from "./activity-env.js";
 import { asksOwner, isOpenSubsession, isWorkingState, subsessionState, subsessionStateLabel } from "./subsessions.js";
 import { callDuration, elapsedSince, type ToolRow } from "./subagent.js";
 import { useNow } from "./use-now.js";
-import { formatLocale, i18n, Trans, useTranslation } from "./i18n/index.js";
+import { i18n, Trans, useTranslation } from "./i18n/index.js";
 import { cronJobHash, memoryFileHash } from "./study-data.js";
-import { formatList } from "./i18n/format.js";
+import { formatDate, formatList } from "./i18n/format.js";
 
 /** Keys this file picks at runtime (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: activity:card.*
@@ -113,7 +113,10 @@ function RawCall({ row }: { row: ToolRow }) {
   const manualBox = useRef<HTMLTextAreaElement>(null);
   // Focused and selected once, when it appears: not again on every re-render (a running card's clock).
   useEffect(() => { if (manual) { manualBox.current?.focus(); manualBox.current?.select(); } }, [manual]);
-  const json = JSON.stringify({ name: row.name, id: row.toolUseId, input: row.input, output: row.result?.output, isError: row.result?.isError ?? false }, null, 2);
+  const json = useMemo(
+    () => JSON.stringify({ name: row.name, id: row.toolUseId, input: row.input, output: row.result?.output, isError: row.result?.isError ?? false }, null, 2),
+    [row.name, row.toolUseId, row.input, row.result?.output, row.result?.isError],
+  );
   const took = callDuration(row);
   return <div className="space-y-2.5">
     <div className="flex items-center gap-2 font-mono text-[11px] text-muted-foreground">
@@ -209,6 +212,7 @@ function TaskFooter({ task }: { task: WebSubsession | null | undefined }) {
 }
 
 function SpawnCard({ row, state, raw }: CardProps & { row: ToolRow & { activity: Extract<ToolActivity, { kind: "task_spawn" }> } }) {
+  useTranslation("activity");
   const activity = row.activity;
   const id = row.result?.outcome?.id;
   const task = useSubsessionById(id);
@@ -371,7 +375,7 @@ function every(ms: number): string {
   return i18n.t("activity:card.everySeconds", { count: Math.max(1, Math.round(ms / 1000)) });
 }
 /** A time the page names in the reader's own zone and language: "Nov 15, 8:30 AM". */
-const when = (at: number) => new Intl.DateTimeFormat(formatLocale(), { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(at);
+const when = (at: number) => formatDate(at, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 function ScheduleCard({ row, state, raw }: CardProps & { row: ToolRow & { activity: Extract<ToolActivity, { kind: "schedule_create" }> } }) {
   const { t } = useTranslation("activity");
@@ -516,7 +520,7 @@ function MemoryCard({ rows, running, raw }: { rows: MemoryRow[]; running: boolea
 interface CardProps { row: ToolRow; state: CardState; raw: { rawOpen: boolean; onRawOpen: (open: boolean) => void } }
 
 /** A card for `rows` (one call, or a run of the same kind), or null when they are not a card's (the caller shows lines). */
-export function ActivityCard({ rows, running, rawOpen, onRawOpen }: { rows: readonly ToolRow[]; running: boolean; rawOpen: boolean; onRawOpen: (open: boolean) => void }) {
+export const ActivityCard = memo(function ActivityCard({ rows, running, rawOpen, onRawOpen }: { rows: readonly ToolRow[]; running: boolean; rawOpen: boolean; onRawOpen: (open: boolean) => void }) {
   const row = rows[0];
   const activity = knownActivity(row);
   if (!activity) return null;
@@ -540,4 +544,4 @@ export function ActivityCard({ rows, running, rawOpen, onRawOpen }: { rows: read
     case "send_message": return <SendCard row={{ ...row, activity }} {...props} />;
     default: return null;
   }
-}
+});

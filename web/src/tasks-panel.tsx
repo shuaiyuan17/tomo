@@ -1,4 +1,4 @@
-import { lazy, useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, ListChecks, X } from "lucide-react";
 import type { WebSession, WebSubsession, WebTask } from "../../src/web/protocol.js";
 import { Button } from "@/components/ui/button";
@@ -19,6 +19,7 @@ import { SubsessionView, type SubsessionDone, type SubsessionSend } from "./subs
 import { StatusMark, subsessionMark, taskMark, type MarkStatus } from "./status-mark.js";
 import { CloudMark } from "./model-badge.js";
 import { RAIL_SCROLL, useScrollbarInPadding } from "./rail-scroll.js";
+import { useNow } from "./use-now.js";
 
 /** A task's transcript view: its own chunk, fetched when a task is opened. */
 const SubagentView = lazy(() => import("./subagent-view.js").then((m) => ({ default: m.SubagentView })));
@@ -38,7 +39,7 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
   openedSub?: string; onOpenSub?: (id: string | undefined) => void;
   /** Counts the page's own requests to open `openedSub`: asking again for the one already open still brings it to the front. */
   openSubRequest?: number }) {
-  const { t } = useTranslation("tasks");
+  const { t, i18n: { language } } = useTranslation("tasks");
   const [showAmbient, setShowAmbient] = useState(false);
   const listGutter = useScrollbarInPadding<HTMLDivElement>();
   /** Open "N shell commands done" rows, per session and parent. */
@@ -64,19 +65,14 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
   const openTask = opened && (tasks.find((t) => t.sessionId === opened.sessionId && t.taskId === opened.taskId)
     ?? (lastOpened.current && { ...lastOpened.current, state: lastOpened.current.state === "running" ? "ended" as const : lastOpened.current.state }));
   lastOpened.current = openTask;
-  const [now, setNow] = useState(() => Date.now());
-  const view = buildTaskView(tasks, sessions, showAmbient);
-  // A sub-session's own work ticks too, in its opened view.
-  const ticking = view.running > 0 || tasks.some((task) => task.subsessionId !== undefined && task.state === "running" && !task.ambient);
-  useEffect(() => {
-    if (!ticking) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1_000);
-    return () => clearInterval(timer);
-  }, [ticking]);
-  const ambient = tasks.some((task) => task.ambient);
-  const subs = todaysSubsessions(subsessions?.tasks ?? [], today);
-  const sections = railSections(view.groups, !!subsessions?.tasks.length);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- a conversation without a title is named in the active language
+  const view = useMemo(() => buildTaskView(tasks, sessions, showAmbient), [tasks, sessions, showAmbient, language]);
+  const ambient = useMemo(() => tasks.some((task) => task.ambient), [tasks]);
+  const subs = useMemo(() => todaysSubsessions(subsessions?.tasks ?? [], today), [subsessions?.tasks, today]);
+  const sections = useMemo(() => railSections(view.groups, !!subsessions?.tasks.length), [view.groups, subsessions?.tasks.length]);
+  const handleBackFromTask = useCallback(() => { setCameBack(true); setOpened(undefined); }, []);
+  const handleBackFromSub = useCallback(() => { setCameBack(true); setOpenedSub(undefined); }, [setOpenedSub]);
+  const handleOpenTask = useCallback((task: WebTask) => setOpened({ sessionId: task.sessionId, taskId: task.taskId }), []);
   const close = onClose && <Tip label={t("closeTitle")} side="bottom"><Button data-tasks-close variant="ghost" size="icon" aria-label={t("close")} onClick={onClose}
     className="size-8 rounded-lg max-phone:size-10 hover:bg-foreground/[0.07] active:bg-foreground/[0.11] [&_svg:not([class*='size-'])]:size-5"><X strokeWidth={1.75} /></Button></Tip>;
   // Task list ↔ task view slide: in from the right when opening, from the left when going back.
@@ -85,9 +81,10 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
   // Its tasks are read-only here (Stop and "to background" are the owner conversation's).
   const taskView = openTask && <div className="motion-from-right relative flex min-h-0 flex-1 flex-col">
     <div className="absolute top-0 right-1 z-10">{close}</div>
-    <ChunkBoundary what={t("view")} className="min-h-0 flex-1"><SubagentView key={`${openTask.sessionId}/${openTask.taskId}`} task={openTask} control={openTask.subsessionId === undefined ? control : undefined} onBack={() => { setCameBack(true); setOpened(undefined); }} /></ChunkBoundary>
+    <ChunkBoundary what={t("view")} className="min-h-0 flex-1"><SubagentView key={`${openTask.sessionId}/${openTask.taskId}`} task={openTask} control={openTask.subsessionId === undefined ? control : undefined} onBack={handleBackFromTask} /></ChunkBoundary>
   </div>;
-  const work = openSub ? subsessionWork(tasks, openSub.id) : undefined;
+  const openSubId = openSub?.id;
+  const work = useMemo(() => (openSubId ? subsessionWork(tasks, openSubId) : undefined), [tasks, openSubId]);
   // Under one of its own tasks the sub-session's view stays mounted, hidden: what is being written to it is still there on Back.
   const over = !!openTask && openTask.subsessionId !== undefined && openTask.subsessionId === openSub?.id;
   if (openSub && subsessions && (!openTask || over)) return <>
@@ -95,9 +92,9 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
     <div className={cn("relative flex min-h-0 flex-1 flex-col", over && "hidden")}>
       <div className="absolute top-0 right-1 z-10">{close}</div>
       <SubsessionView key={openSub.id} summary={openSub} revision={subsessions.revision} send={subsessions.send} done={subsessions.done}
-        work={work && work.rows.length > 0 ? <SubsessionWork id={openSub.id} rows={work.rows} running={work.running} now={now} openFolds={openFolds} setOpenFolds={setOpenFolds}
-          onOpen={(task) => setOpened({ sessionId: task.sessionId, taskId: task.taskId })} /> : undefined}
-        onBack={() => { setCameBack(true); setOpenedSub(undefined); }} />
+        work={work && work.rows.length > 0 ? <SubsessionWork id={openSub.id} rows={work.rows} running={work.running} openFolds={openFolds} setOpenFolds={setOpenFolds}
+          onOpen={handleOpenTask} /> : undefined}
+        onBack={handleBackFromSub} />
     </div>
   </>;
   if (taskView) return taskView;
@@ -131,8 +128,8 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
           </ul>
         </div> : <div className="[&+&]:mt-4" key={group.sessionId}>
           <GroupHeading tag={group.kind === "group" ? t("groupTag") : undefined}>{group.title}</GroupHeading>
-          <GroupRows sessionId={group.sessionId} rows={group.rows} now={now} openFolds={openFolds} setOpenFolds={setOpenFolds}
-            onOpen={(task) => setOpened({ sessionId: task.sessionId, taskId: task.taskId })} />
+          <GroupRows sessionId={group.sessionId} rows={group.rows} openFolds={openFolds} setOpenFolds={setOpenFolds}
+            onOpen={handleOpenTask} />
         </div>)}
       {footer}
     </div>
@@ -144,14 +141,14 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
  * and background commands as the rail's own rows (kind, model, state, time),
  * each opening the same view a conversation's task does.
  */
-function SubsessionWork({ id, rows, running, now, openFolds, setOpenFolds, onOpen }: { id: string; rows: TaskRow[]; running: number; now: number;
+function SubsessionWork({ id, rows, running, openFolds, setOpenFolds, onOpen }: { id: string; rows: TaskRow[]; running: number;
   openFolds: Record<string, boolean>; setOpenFolds: (update: (old: Record<string, boolean>) => Record<string, boolean>) => void; onOpen: (task: WebTask) => void }) {
   const { t } = useTranslation("tasks");
   return <section aria-label={t("subsession.work.heading")} data-testid="subsession-work" className="mt-2.5 -mx-2.5">
     <p className="eyebrow mt-1 mb-1 flex min-w-0 justify-between gap-2 px-2.5"><span>{t("subsession.work.heading")}</span>
       {running > 0 ? <span className="tabular-nums normal-case tracking-normal">{t("subsession.work.running", { count: running })}</span> : null}</p>
     <div className="max-h-[32vh] overflow-y-auto">
-      <GroupRows sessionId={`sub/${id}`} rows={rows} now={now} openFolds={openFolds} setOpenFolds={setOpenFolds} onOpen={onOpen} />
+      <GroupRows sessionId={`sub/${id}`} rows={rows} openFolds={openFolds} setOpenFolds={setOpenFolds} onOpen={onOpen} />
     </div>
   </section>;
 }
@@ -213,32 +210,37 @@ function TreeLines({ depth, guide, elbowY }: { depth: number; guide: TreeGuide; 
   </span>;
 }
 
-function TaskCard({ task, depth, guide, now, onOpen, motion, childrenRunning, settledAt }: { task: WebTask; depth: number; guide?: TreeGuide; now: number; onOpen: () => void; motion?: string;
+/** Only the elapsed clock ticks at 1 Hz (and only while the task or its children are running). */
+function TaskElapsed({ task, childrenRunning, settledAt, running }: { task: WebTask; childrenRunning?: boolean; settledAt?: number; running: boolean }) {
+  const now = useNow(running);
+  return <span data-row-time>{formatElapsed(rowElapsed({ task, ...(childrenRunning ? { childrenRunning: true as const } : {}), ...(settledAt !== undefined ? { settledAt } : {}) }, now))}</span>;
+}
+
+const TaskCard = memo(function TaskCard({ task, depth, guide, onOpen, motion, childrenRunning, settledAt }: { task: WebTask; depth: number; guide?: TreeGuide; onOpen: (task: WebTask) => void; motion?: string;
   childrenRunning?: boolean; settledAt?: number }) {
   const { t } = useTranslation("tasks");
   const step = lastStep(task);
   // A task that ended while work it started still runs reads as working, its time running until the last of that ends.
-  const time = formatElapsed(rowElapsed({ task, ...(childrenRunning ? { childrenRunning: true as const } : {}), ...(settledAt !== undefined ? { settledAt } : {}) }, now));
   const running = task.state === "running" || !!childrenRunning;
   const shell = isShellTask(task.taskType);
   // A command line is named by its short form, in mono; one described in words reads as any other title.
   const title = !shell ? task.description || t("untitled")
     : <span data-shell-label className={isProseDescription(task.description) ? undefined : "font-mono text-[12px] font-normal"}>{shellLabel(task.description)}</span>;
   return <li ref={motion?.includes("motion-exit") ? measureExit : undefined} style={{ marginLeft: depth * INDENT }} className={cn("relative", motion)}>
-    <button type="button" data-task-row={task.taskId} title={shell ? t("shellTitle", { label: shellLabel(task.description), command: task.description }) : [task.description, taskKind(task)].filter(Boolean).join("\n\n")} onClick={onOpen} className={ROW}>
+    <button type="button" data-task-row={task.taskId} title={shell ? t("shellTitle", { label: shellLabel(task.description), command: task.description }) : [task.description, taskKind(task)].filter(Boolean).join("\n\n")} onClick={() => onOpen(task)} className={ROW}>
       <RowText mark={taskMark(task.state, childrenRunning)} title={title} dim={!running}
         meta={[<span data-task-kind className={NAME}>{taskKind(task)}</span>,
           task.model && <span data-row-model title={task.model} className={MODEL_NAME}>{modelLabel(task.model)}</span>,
-          <span data-row-state>{running ? t("working") : stateLabel(task.state)}</span>, <span data-row-time>{time}</span>,
+          <span data-row-state>{running ? t("working") : stateLabel(task.state)}</span>, <TaskElapsed task={task} childrenRunning={childrenRunning} settledAt={settledAt} running={running} />,
           running && task.background && <span data-testid="task-background" title={t("backgroundTitle")}>{t("backgroundTag")}</span>]}
         detail={childrenRunning && task.state !== "running" ? <span data-testid="task-children-running">{t("childrenRunning")}</span> : running ? step : undefined} />
     </button>
     {guide && <TreeLines depth={depth} guide={guide} elbowY={18} />}
   </li>;
-}
+});
 
 /** A sub-session: its title, then its id, state and the plan step it is on (or what it asks of the owner). Opens as a chat. */
-export function SubsessionCard({ task, onOpen }: { task: WebSubsession; onOpen: () => void }) {
+export const SubsessionCard = memo(function SubsessionCard({ task, onOpen }: { task: WebSubsession; onOpen: () => void }) {
   const { t } = useTranslation("tasks");
   const state = subsessionState(task);
   const open = isOpenSubsession(task);
@@ -253,7 +255,7 @@ export function SubsessionCard({ task, onOpen }: { task: WebSubsession; onOpen: 
         detail={detail} />
     </button>
   </li>;
-}
+});
 
 /** A cloud task's spend, for its cloud's hover text. */
 function cloudSpend(task: WebSubsession): { spentUsd?: number; budgetUsd?: number } {
@@ -277,8 +279,8 @@ interface Line { key: string; depth: number; motion?: string; task?: WebTask; fo
 const rowKey = (row: TaskRow) => (row.folded ? `folded:${row.foldKey}` : row.task.taskId);
 
 /** One session's rows: new cards drop in, leaving ones fade and collapse. */
-function GroupRows({ sessionId, rows, now, openFolds, setOpenFolds, onOpen }: {
-  sessionId: string; rows: TaskRow[]; now: number; openFolds: Record<string, boolean>;
+function GroupRows({ sessionId, rows, openFolds, setOpenFolds, onOpen }: {
+  sessionId: string; rows: TaskRow[]; openFolds: Record<string, boolean>;
   setOpenFolds: (update: (old: Record<string, boolean>) => Record<string, boolean>) => void; onOpen: (task: WebTask) => void }) {
   const appeared = useAppeared(rows.map(rowKey), sessionId);
   const shown = useExiting(rows, rowKey);
@@ -296,5 +298,5 @@ function GroupRows({ sessionId, rows, now, openFolds, setOpenFolds, onOpen }: {
   return <ul className="m-0 list-none space-y-0.5 p-0">{lines.map((line, i) => line.fold
     ? <FoldedShells key={line.key} motion={line.motion} count={line.fold.count} depth={line.depth} guide={guides[i]} open={line.fold.open}
         onToggle={() => { const id = line.fold!.id; setOpenFolds((old) => ({ ...old, [id]: !old[id] })); }} />
-    : <TaskCard key={line.key} motion={line.motion} task={line.task!} depth={line.depth} guide={guides[i]} now={now} childrenRunning={line.childrenRunning} settledAt={line.settledAt} onOpen={() => onOpen(line.task!)} />)}</ul>;
+    : <TaskCard key={line.key} motion={line.motion} task={line.task!} depth={line.depth} guide={guides[i]} childrenRunning={line.childrenRunning} settledAt={line.settledAt} onOpen={onOpen} />)}</ul>;
 }

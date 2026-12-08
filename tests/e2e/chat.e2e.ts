@@ -200,6 +200,50 @@ it("a Study chunk that fails to load shows Reload in its place; the rest of the 
   expect(errors).toEqual([]);
 });
 
+it("the Tasks and quick-jump chunks: fetched soon after load without being opened; one that comes late still gets focus, one that fails says so", async () => {
+  const loaded = () => page.evaluate(() => performance.getEntriesByType("resource").map((entry) => entry.name).filter((name) => /\/(tasks-panel|command-palette|home-page)-[\w-]+\.js$/.test(name)).length);
+  await browserExpect.poll(loaded).toBe(3);
+
+  // Narrow, where the rail is a modal layer: its content comes after it opened, and focus moves in then.
+  let release!: () => void;
+  const held = new Promise<void>((r) => { release = r; });
+  await page.route(/\/assets\/tasks-panel-[\w-]+\.js$/, async (route) => { await held; await route.continue(); });
+  await page.route(/\/assets\/command-palette-[\w-]+\.js$/, (route) => route.abort());
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await page.getByRole("button", { name: /^Tasks/ }).click();
+  await browserExpect(page.getByRole("dialog", { name: "Tasks" })).toBeVisible();
+  await browserExpect(page.getByRole("button", { name: "Close tasks" })).toHaveCount(0);
+  await browserExpect(page.locator("#tasks-rail")).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await browserExpect(page.locator("#tasks-rail")).toBeFocused();
+  release();
+  await browserExpect(page.getByRole("button", { name: "Close tasks" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await browserExpect(page.locator("#tasks-rail")).toHaveCount(0);
+
+  // The note floats (the chat keeps its height), and the shortcut puts it away again.
+  const height = () => page.locator("#conversation").evaluate((el) => el.getBoundingClientRect().height);
+  const before = await height();
+  await page.keyboard.press("ControlOrMeta+k");
+  const note = page.getByRole("note").filter({ hasText: "Reload the page to try again." });
+  await browserExpect(note).toBeVisible();
+  expect(await height()).toBe(before);
+  await page.keyboard.press("ControlOrMeta+k");
+  await browserExpect(note).toBeHidden();
+
+  // The rail's own chunk gone: focus is in the rail, and Tab reaches Reload.
+  await page.unroute(/\/assets\/tasks-panel-[\w-]+\.js$/);
+  await page.route(/\/assets\/tasks-panel-[\w-]+\.js$/, (route) => route.abort());
+  await page.reload();
+  await page.getByRole("button", { name: /^Tasks/ }).click();
+  const rail = page.locator("#tasks-rail");
+  await browserExpect(rail.getByRole("note")).toBeVisible();
+  await browserExpect(rail).toBeFocused();
+  await page.keyboard.press("Tab");
+  await browserExpect(rail.getByRole("button", { name: "Reload", exact: true })).toBeFocused();
+});
+
 it("chats over real HTTP/CSRF/IPC/SSE and preserves history, themes, accessibility and group read-only state", async () => {
   const errors: string[] = []; const requests: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));

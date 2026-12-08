@@ -7,7 +7,7 @@ import type { WebData } from "./data.js";
 import { SCREEN_RATES, type ScreenLoop, type ScreenRate } from "./screen.js";
 import { MemoryReadError } from "../workspace/memory-reader.js";
 import { checkRequest, CsrfTokens, securityHeaders } from "./security.js";
-import { CompressedAssets, IMMUTABLE_CACHE, localizeIndexHtml, pickEncoding } from "./static-assets.js";
+import { CompressedAssets, compressDynamic, IMMUTABLE_CACHE, localizeIndexHtml, MIN_COMPRESS_BYTES, pickEncoding, THEME_INIT_CACHE } from "./static-assets.js";
 import { WebAccess } from "./access.js";
 import { webConfigSchema } from "./config.js";
 import { PAIR_PATH, TailnetPairing, type PairDecision, type TailnetPairingOptions } from "./tailnet-pairing.js";
@@ -668,18 +668,40 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
     try {
       const stat = await file.stat();
       if (!stat.isFile() || stat.size > MAX_BUFFER_BYTES) throw new WebError(404, "not_found");
-      const locale = relative === "index.html" ? deps.data.locale() : undefined;
-      const bytes = relative === "index.html" ? localizeIndexHtml(await file.readFile(), locale) : await file.readFile();
       const ext = relative.split(".").pop()!;
-      // Hashed bundle files never change under their name; everything else keeps no-store.
+      // Hashed bundle files never change under their name; /theme-init.js uses short ETag caching; everything else keeps no-store.
       const hashed = relative.startsWith("assets/");
-      const compressible = CompressedAssets.compressible(ext, bytes.length);
-      const encoding = compressible ? pickEncoding(req.headers["accept-encoding"]) : undefined;
-      const body = encoding ? await compressed.get(relative, `${stat.size}:${stat.mtimeMs}:${locale ?? ""}`, encoding, bytes) : bytes;
+      const themeInit = relative === "theme-init.js";
+      const etag = themeInit ? `"${stat.size.toString(36)}-${Math.trunc(stat.mtimeMs).toString(36)}"` : undefined;
+      if (etag && req.headers["if-none-match"] === etag) {
+        res.writeHead(304, { etag, "cache-control": THEME_INIT_CACHE });
+        res.end();
+        return;
+      }
+      const locale = relative === "index.html" ? deps.data.locale() : undefined;
+      const version = locale ? `${stat.size}:${stat.mtimeMs}:${locale}` : `${stat.size}:${stat.mtimeMs}`;
+      const requestedEncoding = pickEncoding(req.headers["accept-encoding"]);
+      // Check the compressed cache before reading the file off disk (matches startup `warm()` keys).
+      const cached = requestedEncoding && CompressedAssets.compressible(ext, stat.size)
+        ? compressed.peek(relative, version, requestedEncoding) : undefined;
+      let compressible: boolean;
+      let encoding: ReturnType<typeof pickEncoding>;
+      let body: Buffer;
+      if (cached) {
+        compressible = true;
+        encoding = requestedEncoding;
+        body = await cached;
+      } else {
+        const raw = await file.readFile();
+        const bytes = relative === "index.html" ? localizeIndexHtml(raw, locale) : raw;
+        compressible = CompressedAssets.compressible(ext, bytes.length);
+        encoding = compressible ? requestedEncoding : undefined;
+        body = encoding ? await compressed.get(relative, version, encoding, bytes) : bytes;
+      }
       res.writeHead(200, { "content-type": ({ html: "text/html; charset=utf-8", js: "text/javascript; charset=utf-8",
         css: "text/css; charset=utf-8", woff2: "font/woff2", svg: "image/svg+xml", ico: "image/x-icon", png: "image/png",
         webmanifest: "application/manifest+json" } as Record<string, string>)[ext], "content-length": body.length,
-        ...(hashed ? { "cache-control": IMMUTABLE_CACHE } : {}),
+        ...(hashed ? { "cache-control": IMMUTABLE_CACHE } : themeInit ? { "cache-control": THEME_INIT_CACHE, etag } : {}),
         ...(compressible ? { vary: "accept-encoding" } : {}), ...(encoding ? { "content-encoding": encoding } : {}) });
       res.end(body);
     } finally { await file.close(); }
@@ -702,10 +724,18 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
 }
 
 function json(res: ServerResponse, status: number, value: unknown): void {
-  const text = JSON.stringify(value);
-  if (Buffer.byteLength(text) > MAX_BUFFER_BYTES) throw new WebError(413, "response_too_large");
-  res.writeHead(status, { "content-type": "application/json; charset=utf-8" });
-  res.end(text);
+  const bytes = Buffer.from(JSON.stringify(value), "utf8");
+  if (bytes.length > MAX_BUFFER_BYTES) throw new WebError(413, "response_too_large");
+  const compressible = bytes.length >= MIN_COMPRESS_BYTES;
+  const encoding = compressible ? pickEncoding(res.req?.headers["accept-encoding"]) : undefined;
+  const body = encoding ? compressDynamic(encoding, bytes) : bytes;
+  res.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "content-length": body.length,
+    ...(compressible ? { vary: "accept-encoding" } : {}),
+    ...(encoding ? { "content-encoding": encoding } : {}),
+  });
+  res.end(body);
 }
 
 /** A raw body of at most `limit` bytes (a larger one is refused before it is read in full). */

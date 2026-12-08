@@ -1,7 +1,7 @@
 import { lstat, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { brotliCompress, constants, gzip } from "node:zlib";
+import { brotliCompress, brotliCompressSync, constants, gzip, gzipSync } from "node:zlib";
 
 /**
  * Transfer policy for the packaged bundle. `/assets/*` names carry a content
@@ -12,9 +12,10 @@ import { brotliCompress, constants, gzip } from "node:zlib";
  * images are already compressed and go out as they are.
  */
 export const IMMUTABLE_CACHE = "public, max-age=31536000, immutable";
+export const THEME_INIT_CACHE = "public, max-age=3600";
 const COMPRESSIBLE = new Set(["html", "js", "css", "svg", "webmanifest"]);
 /** Below this, compression saves less than the header it adds. */
-const MIN_COMPRESS_BYTES = 1024;
+export const MIN_COMPRESS_BYTES = 1024;
 /** Warming skips anything bigger (the server refuses files over its buffer limit anyway). */
 const WARM_MAX_BYTES = 16 * 1024 * 1024;
 export type Encoding = "br" | "gzip";
@@ -55,6 +56,17 @@ const compressors: Record<Encoding, (bytes: Buffer) => Promise<Buffer>> = {
   gzip: (bytes) => promisify(gzip)(bytes, { level: 9 }),
 };
 
+/** Fast compression for dynamic API JSON responses (sub-millisecond on typical payloads). */
+export function compressDynamic(encoding: Encoding, bytes: Buffer): Buffer {
+  return encoding === "br"
+    ? brotliCompressSync(bytes, { params: {
+      [constants.BROTLI_PARAM_MODE]: constants.BROTLI_MODE_TEXT,
+      [constants.BROTLI_PARAM_QUALITY]: 4,
+      [constants.BROTLI_PARAM_SIZE_HINT]: bytes.length,
+    } })
+    : gzipSync(bytes, { level: 4 });
+}
+
 /** Compressed copies by path, valid while the file's size and mtime are unchanged. */
 export class CompressedAssets {
   private entries = new Map<string, { version: string; encoded: Map<Encoding, Promise<Buffer>> }>();
@@ -78,6 +90,12 @@ export class CompressedAssets {
         await this.get(relative, `${stat.size}:${stat.mtimeMs}`, "br", await readFile(join(root, relative)));
       } catch { /* compressed on first request instead */ }
     }
+  }
+
+  /** Check for an already-compressed copy before reading the file from disk. */
+  peek(path: string, version: string, encoding: Encoding): Promise<Buffer> | undefined {
+    const entry = this.entries.get(path);
+    return entry && entry.version === version ? entry.encoded.get(encoding) : undefined;
   }
 
   get(path: string, version: string, encoding: Encoding, bytes: Buffer): Promise<Buffer> {

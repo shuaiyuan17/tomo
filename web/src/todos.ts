@@ -1,7 +1,11 @@
 import type { WebTodoItem, WebTodos } from "../../src/web/protocol.js";
 import { safeHref } from "./links.js";
-import { formatLocale, i18n } from "./i18n/index.js";
-import { formatDate } from "./i18n/format.js";
+import { i18n, registerNamespace } from "./i18n/index.js";
+import { todos as enTodos } from "./i18n/catalogs/en/todos.js";
+import { todos as zhTodos } from "./i18n/catalogs/zh-Hans/todos.js";
+import { formatDate, formatRelativeUnit } from "./i18n/format.js";
+
+registerNamespace("todos", enTodos, zhTodos);
 
 export type WaitingOn = WebTodoItem["waitingOn"];
 
@@ -77,7 +81,7 @@ function shortDate(at: number, now: number): string {
 
 /** -1 → "yesterday", 0 → "today", 5 → "in 5 days" (Intl). */
 function relativeDays(days: number): string {
-  return new Intl.RelativeTimeFormat(formatLocale(), { numeric: "auto" }).format(days, "day");
+  return formatRelativeUnit(days, "day");
 }
 
 /** "Due 3 days ago" / "Due today" for a passed review time; "Review tomorrow" / "Review in 5 days" / "Review Dec 3" otherwise. */

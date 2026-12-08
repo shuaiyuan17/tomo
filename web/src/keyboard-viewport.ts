@@ -54,12 +54,14 @@ export function trackKeyboardViewport(deps: Partial<KeyboardViewportDeps> = {}):
     // Pinch-zoomed: the visual viewport is smaller because it is magnified,
     // not because a keyboard covers it. Leave the page alone.
     if (Math.abs(viewport.scale - 1) > 0.01) { clear(); return; }
-    root.style.setProperty(APP_HEIGHT_VAR, `${Math.round(viewport.height)}px`);
+    // Read layout metrics before writing styles so the browser does not force a synchronous layout.
+    const covered = layoutHeight() - viewport.height > 1;
+    const heightPx = `${Math.round(viewport.height)}px`;
     if (!composing && (win.scrollX || win.scrollY)) win.scrollTo(0, 0);
     // Whatever pan is left (Safari's own, or a scroll kept during composition)
     // the shell follows, so the top bar stays at the top of what is visible.
     const top = Math.max(0, Math.round(viewport.offsetTop + win.scrollY));
-    const covered = layoutHeight() - viewport.height > 1;
+    root.style.setProperty(APP_HEIGHT_VAR, heightPx);
     if (top || covered) root.style.setProperty(APP_SHIFT_VAR, `translate(0, ${top}px)`);
     else root.style.removeProperty(APP_SHIFT_VAR);
   };

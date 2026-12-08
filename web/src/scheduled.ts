@@ -1,5 +1,6 @@
 import type { WebCronJob } from "../../src/web/protocol.js";
 import { i18n, formatLocale as activeLocale } from "./i18n/index.js";
+import { formatDate } from "./i18n/format.js";
 
 /** How many upcoming jobs the Tasks rail shows. */
 export const SCHEDULED_LIMIT = 5;
@@ -23,7 +24,7 @@ export function formatUntil(at: number, now: number, locale: string = activeLoca
   const diff = at - now;
   if (diff < MINUTE) return diff < -MINUTE ? i18n.t("tasks:scheduled.overdue") : i18n.t("tasks:scheduled.dueNow");
   if (diff < 60 * MINUTE) return i18n.t("tasks:scheduled.inMinutes", { count: Math.round(diff / MINUTE) });
-  const format = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(locale, options).format(at);
+  const format = (options: Intl.DateTimeFormatOptions) => formatDate(at, options, locale);
   const time = format({ hour: "numeric", minute: "2-digit" });
   const days = Math.round((startOfDay(at) - startOfDay(now)) / 86_400_000);
   if (days === 0) return diff < 6 * 60 * MINUTE ? i18n.t("tasks:scheduled.inHours", { count: Math.floor(diff / (60 * MINUTE)) }) : i18n.t("tasks:scheduled.today", { time });

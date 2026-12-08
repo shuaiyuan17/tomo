@@ -4,6 +4,8 @@ A `daily YYYY-MM-DD` block replaces today's (or an explicit date's) raw user/ass
 
 ## Command
 
+Call `lcm_rollup` with `level: "daily"` and your `summary`. CLI fallback:
+
 ```bash
 tomo lcm daily --session-id SESSION_ID --summary "<today's summary>"
 ```

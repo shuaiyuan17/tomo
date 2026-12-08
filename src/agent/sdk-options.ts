@@ -273,6 +273,7 @@ export function sdkOptions(
       `mcp__${TOMO_INTERNAL_MCP_NAME}__list_people`,
       `mcp__${TOMO_INTERNAL_MCP_NAME}__upsert_person`,
       `mcp__${TOMO_INTERNAL_MCP_NAME}__lcm_rollup`,
+      `mcp__${TOMO_INTERNAL_MCP_NAME}__lcm_prune`,
       ...TODO_TOOL_NAMES.map((name) => `mcp__${TOMO_INTERNAL_MCP_NAME}__${name}`),
       // A sub-session registers the reading ones, plus write and append for the owner's tasks (internal-server.ts).
       ...MEMORY_TOOL_NAMES.map((name) => `mcp__${TOMO_INTERNAL_MCP_NAME}__${name}`),

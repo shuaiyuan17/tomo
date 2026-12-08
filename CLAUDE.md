@@ -297,7 +297,7 @@ A low-poly 3D room Tomo designs as DATA and the web UI draws (`docs/web-ui.md`, 
 ### LCM (Lifecycle Management)
 
 Custom context management that operates on the SDK's JSONL session files directly (`src/lcm/`):
-- `compact.ts` / `stats.ts` / `prune-tools.ts` — range summarization, usage breakdown, tool-result pruning
+- `compact.ts` / `stats.ts` / `prune-tools.ts` — range summarization, usage breakdown, tool-result pruning. `mcp/lcm-tools.ts` has the rollups and the prune as always-loaded tools (`lcm_rollup`, `lcm_prune`); the nudges ask for those first, with the CLI as the fallback, and the model decides
 - `blocks.ts` + `runner.ts` — hierarchical rollups (daily → weekly → monthly → yearly summary blocks); the runner nudges the agent when a completed period is due for promotion
 - `chain-check.ts` — every rollup/compact entry point (`tomo lcm <level>`, `tomo lcm compact`, `lcm_rollup`) goes through `compactSessionChecked`: the staged rewrite is written under the same session id into a throwaway sibling project dir and loaded with the SDK's own `getSessionMessages`; only if the new block, the older blocks and the fresh tail are all on that chain is it published (archive, rename, trigger). Otherwise — or when the loader cannot read the session at all — nothing is written and an error is returned (fail closed). SDK appends during the check go through the existing late-arrival splice. `tests/lcm-chain-contract.test.ts` runs this against the installed SDK, so an SDK upgrade that changes how the loader reads a rewritten transcript fails there first
 

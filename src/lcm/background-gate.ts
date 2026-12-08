@@ -2,7 +2,7 @@
  * Refuse a compact/rollup while the session has background work.
  *
  * Every rewrite of a session file (`tomo lcm <level>`, `tomo lcm compact`,
- * `tomo lcm prune-tools`, the `lcm_rollup` tool) leaves a compact trigger, and
+ * `tomo lcm prune-tools`, the `lcm_rollup` and `lcm_prune` tools) leaves a compact trigger, and
  * the daemon answers it by closing the live session at the end of the turn so
  * the next turn resumes from the rewritten file. Closing the session kills
  * every background subagent / shell it is running.

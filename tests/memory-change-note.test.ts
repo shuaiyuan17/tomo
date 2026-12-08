@@ -137,7 +137,7 @@ describe("memory change note on a live session", () => {
       await agent.stop();
     });
 
-    it("a change too large for a note retires the session, and the next turn runs on a fresh one without a note", async () => {
+    it("a change too large to list keeps the session, and the next turn is told to read the memory again", async () => {
       const { agent, key } = await liveAgent();
       const live = (agent as unknown as { liveSessionManager: { liveSessions: Map<string, unknown> } }).liveSessionManager.liveSessions;
       const first = live.get(key);
@@ -146,8 +146,10 @@ describe("memory change note on a live session", () => {
       const tg = (agent as unknown as { channels: MockChannel[] }).channels.find((c) => c.name === "telegram")!;
       await tg.simulateMessage(makeMsg({ text: "next" }));
       await drainQueue(agent);
-      expect(live.get(key)).not.toBe(first);
-      expect(mockSdk.promptsBySession.map((p) => p.text).join("\n")).not.toContain(MEMORY_EVENT);
+      expect(live.get(key)).toBe(first);
+      const prompts = mockSdk.promptsBySession.map((p) => p.text).join("\n");
+      expect(prompts).toContain(MEMORY_EVENT);
+      expect(prompts).toContain("read the current version");
       await agent.stop();
     });
   });

@@ -217,7 +217,7 @@ describe("stability: what a live session is told", () => {
     expect(change.kind === "note" && change.body).toContain("Memory files (+ added, - removed):\n+ - b.md — B.");
   });
 
-  it("a folder folds once (12 → 13 retires), then each further file only changes its count line", () => {
+  it("a folder folds once (12 → 13: read again), then each further file only changes its count line", () => {
     const at = (n: number) => render([entry("a.md", "A."), ...files("work", n), entry("z.md", "Z.")]);
     expect(classifyPromptContextChange(snap(at(12)), snap(at(13))).kind).toBe("reread");
     const next = classifyPromptContextChange(snap(at(13)), snap(at(14)));

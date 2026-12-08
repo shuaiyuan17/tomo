@@ -54,8 +54,8 @@ export class ContextNudger {
    *
    * The prune → daily → compact ladder shares one hysteresis latch, so a turn
    * queues exactly one housekeeping turn: first try deterministic
-   * `tomo lcm prune-tools` when enough bulky tool output is reclaimable, then
-   * `tomo lcm daily`, then the lcm compact skill at COMPACT_NUDGE_PCT. The
+   * `lcm_prune` when enough bulky tool output is reclaimable, then a daily
+   * `lcm_rollup`, then the lcm compact skill at COMPACT_NUDGE_PCT. The
    * latch re-arms when usage drops back below nudgeResetPct.
    *
    * The nudge goes through handleCronMessage so it runs in the per-session
@@ -161,17 +161,17 @@ export class ContextNudger {
     } else if (decision.kind === "daily") {
       nudge = formatTomoEvent(
         "context-nudge",
-        `Context usage is at ${pct}% of the window. Please run \`tomo lcm daily --session-id ${sid} --summary "<today-so-far>"\` to roll up today's activity. Two things to know: (1) the daily compact OVERRIDES today's existing daily block — it does not append; write a fresh summary covering the whole day. (2) The command preserves the last ${config.lcm.dailyFreshTail} raw events as fresh tail.${groupNote} After the compact finishes, reply NO_REPLY so we don't send a user-facing message for this housekeeping turn.`,
+        `Context usage is at ${pct}% of the window. Please call the \`lcm_rollup\` tool with level "daily" and a summary of today so far to roll up today's activity (if the tool is unavailable: \`tomo lcm daily --session-id ${sid} --summary "<today-so-far>"\`). Two things to know: (1) the daily compact OVERRIDES today's existing daily block — it does not append; write a fresh summary covering the whole day. (2) The rollup preserves the last ${config.lcm.dailyFreshTail} raw events as fresh tail.${groupNote} After the compact finishes, reply NO_REPLY so we don't send a user-facing message for this housekeeping turn.`,
         { name: "daily" },
       );
       log.info({ key, usedPct: `${pct}%` }, "Context nudge (agent should run lcm daily)");
     } else if (decision.kind === "prune") {
       nudge = formatTomoEvent(
         "context-nudge",
-        `Context usage is at ${pct}% (${ctx.contextUsed}/${ctx.contextMax} tokens). Bulky tool results are holding roughly ${prunableTokens} reclaimable tokens. Run \`tomo lcm prune-tools --session-id ${sid}\` to stub them out — this is cheaper than a rollup and loses nothing conversational.${groupNote} After it finishes, reply NO_REPLY so we don't send a user-facing message for this housekeeping turn.`,
+        `Context usage is at ${pct}% (${ctx.contextUsed}/${ctx.contextMax} tokens). Bulky tool results are holding roughly ${prunableTokens} reclaimable tokens. Call the \`lcm_prune\` tool to stub them out (if it is unavailable: \`tomo lcm prune-tools --session-id ${sid}\`) — this is cheaper than a rollup and loses nothing conversational.${groupNote} After it finishes, reply NO_REPLY so we don't send a user-facing message for this housekeeping turn.`,
         { name: "prune" },
       );
-      log.info({ key, usedPct: `${pct}%`, prunableTokens }, "Context nudge (agent should run lcm prune-tools)");
+      log.info({ key, usedPct: `${pct}%`, prunableTokens }, "Context nudge (agent should run lcm_prune)");
     } else {
       return;
     }

@@ -4,6 +4,8 @@ A `weekly YYYY-Www` block consolidates 7 daily blocks for one ISO week into one 
 
 ## Command
 
+Call `lcm_rollup` with `level: "weekly"` and your `summary`. CLI fallback:
+
 ```bash
 tomo lcm weekly --session-id SESSION_ID --summary "<weekly summary>"
 ```

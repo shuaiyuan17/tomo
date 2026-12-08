@@ -154,7 +154,7 @@ export function nudgeText(p: DuePromotion, sdkSessionId: string, sessionKey: str
   const lines = [
     `An LCM rollup is due. The completed period \`${p.level} ${p.period}\` has ${p.childCount} ${childLabel} ready to consolidate.`,
     "",
-    "⚠️ Before you run this: a rollup reloads the session and will interrupt any subagent that is currently working — its transcript is saved and it can be resumed, but its in-progress turn is cut. If a subagent is running right now, DEFER this rollup until it finishes; the next heartbeat re-nudges, so nothing is lost by waiting. (The command refuses with status \"deferred\" while background tasks are running; if it does, reply NO_REPLY.)",
+    "⚠️ Before you run this: a rollup reloads the session and will interrupt any subagent that is currently working — its transcript is saved and it can be resumed, but its in-progress turn is cut. If a subagent is running right now, DEFER this rollup until it finishes; the next heartbeat re-nudges, so nothing is lost by waiting. (The rollup refuses with status \"deferred\" while background tasks are running; if it does, reply NO_REPLY.)",
     "",
     // Right after the warning, before anything about the summary itself.
     ...(isGroupSessionKey(sessionKey) ? [
@@ -163,13 +163,13 @@ export function nudgeText(p: DuePromotion, sdkSessionId: string, sessionKey: str
     ] : []),
     ...memoryStep,
     ...(p.replacesExistingBlock ? [
-      `IMPORTANT: \`${p.level} ${p.period}\` already has a rollup block. The command below REPLACES that block; it does not append to it.`,
+      `IMPORTANT: \`${p.level} ${p.period}\` already has a rollup block. The rollup below REPLACES that block; it does not append to it.`,
       "Write a fresh summary covering the WHOLE period. Preserve the existing block's important content and integrate the newly eligible source material.",
       "",
     ] : []),
-    "The source blocks are already visible in your context — read them and write the rollup summary in one turn. Run:",
-    `  tomo lcm ${p.level} --session-id ${sdkSessionId} ${flag} ${p.period} --summary "<your text>"`,
-    `  (No shell here — group session or private-memory-barred turn? Call the \`lcm_rollup\` tool instead: level "${p.level}", period "${p.period}", and the same summary. Same effect, no Bash.)`,
+    "The source blocks are already visible in your context — read them and write the rollup summary in one turn. Call:",
+    `  the \`lcm_rollup\` tool: level "${p.level}", period "${p.period}", summary "<your text>"`,
+    `  (Only if that tool is unavailable: tomo lcm ${p.level} --session-id ${sdkSessionId} ${flag} ${p.period} --summary "<your text>")`,
     "",
     "Style: note-to-self, dated facts, key decisions/arcs/quotes over paragraphs of abstraction.",
     "When an elapsed interval carries meaning, write the interval next to the date, not just the date:",
@@ -183,7 +183,7 @@ export function nudgeText(p: DuePromotion, sdkSessionId: string, sessionKey: str
     `  - weekly / monthly / yearly: ~500-${higherLevelBudget} tokens (compress harder at each level)`,
     "If a period genuinely has more irreducible texture than fits, exceed the budget and flag it in the summary.",
     "",
-    "Note: this is the only rollup nudge for this tick. If other periods are also due, the next heartbeat (~1h) will pick up the next one. Don't chain multiple compacts in a single turn — running two `tomo lcm` calls back-to-back can race the SDK's in-memory state and orphan the chain.",
+    "Note: this is the only rollup nudge for this tick. If other periods are also due, the next heartbeat (~1h) will pick up the next one. Don't chain multiple compacts in a single turn — running two rollups back-to-back can race the SDK's in-memory state and orphan the chain.",
     "",
     "After the rollup finishes, reply NO_REPLY so we don't send a user-facing message for this housekeeping turn.",
   ];

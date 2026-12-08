@@ -4,6 +4,8 @@ A `yearly YYYY` block consolidates 12 monthly blocks for one calendar year into 
 
 ## Command
 
+Call `lcm_rollup` with `level: "yearly"` and your `summary`. CLI fallback:
+
 ```bash
 tomo lcm yearly --session-id SESSION_ID --summary "<yearly summary>"
 ```

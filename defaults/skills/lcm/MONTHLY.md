@@ -4,6 +4,8 @@ A `monthly YYYY-MM` block consolidates ~4-5 weekly blocks for one calendar month
 
 ## Command
 
+Call `lcm_rollup` with `level: "monthly"` and your `summary`. CLI fallback:
+
 ```bash
 tomo lcm monthly --session-id SESSION_ID --summary "<monthly summary>"
 ```

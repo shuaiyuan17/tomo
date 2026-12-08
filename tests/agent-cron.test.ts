@@ -751,7 +751,7 @@ describe("compact nudges", () => {
     await drainQueue(agent);
 
     await waitFor(() => expect(nudgePrompts()).toHaveLength(1));
-    expect(nudgePrompts()[0]).toContain("prune-tools");
+    expect(nudgePrompts()[0]).toMatch(/Call the `lcm_prune` tool .*unavailable: `tomo lcm prune-tools/);
     await expectNoChangeFor(() => expect(nudgePrompts()).toHaveLength(1));
 
     // Next turn runs on the reloaded session and gives a FRESH reading. Still
@@ -760,7 +760,7 @@ describe("compact nudges", () => {
     await drainQueue(agent);
 
     await waitFor(() => expect(nudgePrompts()).toHaveLength(2));
-    expect(nudgePrompts()[1]).toContain("tomo lcm daily");
+    expect(nudgePrompts()[1]).toMatch(/call the `lcm_rollup` tool with level "daily".*unavailable: `tomo lcm daily/);
     expect(nudgePrompts()[1]).not.toContain("prune-tools");
 
     await agent.stop();

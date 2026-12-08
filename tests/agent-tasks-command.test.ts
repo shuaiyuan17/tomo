@@ -57,7 +57,7 @@ describe("/tasks chat command", () => {
     expect(tg.sent[1].text).not.toContain("s1 · Fix CI");
     deps.listTasks = () => undefined;
     await tg.simulateCommand("tasks", OWNER_ID, "Shuai", undefined, OWNER_ID);
-    expect(tg.sent[2].text).toMatch(/^s1 · Fix CI — working \(dm:shuai\)\n\n\/s lists/);
+    expect(tg.sent[2].text).toMatch(/^s1 · Fix CI — working \(dm:shuai\)\n\nTasks are unavailable[^\n]*\n\n\/s lists/);
     board.dispose();
     await agent.stop();
   });

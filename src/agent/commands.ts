@@ -403,9 +403,11 @@ export class ChatCommandHandler {
       await this.reply(channel, chatId, t("tasks.unavailable"));
       return;
     }
-    const hasTasks = list && (list.running.length > 0 || list.ended.length > 0);
-    const tasks = list && (hasTasks || open.length === 0) ? [formatTaskList(list, { now, all: arg === "all", locale: formatLocale() })] : [];
-    const text = open.length > 0 ? joinText([joinText(open), ...tasks, t("tasks.subsessionHint")], "\n\n") : joinText(tasks);
+    const parts = [joinText(open)];
+    if (!list) parts.push(t("tasks.unavailable"));
+    else if (open.length === 0 || list.running.length > 0 || list.ended.length > 0) parts.push(formatTaskList(list, { now, all: arg === "all", locale: formatLocale() }));
+    if (open.length > 0) parts.push(t("tasks.subsessionHint"));
+    const text = joinText(parts.filter(Boolean), "\n\n");
     if (ownerDm) {
       let sent = false;
       try { sent = await this.deps.sendToOwnerDm(ownerDm, text); } catch (err) {

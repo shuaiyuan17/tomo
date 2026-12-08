@@ -1839,6 +1839,30 @@ describe("LiveSessionManager.runWithRetry", () => {
     expect(mockState.instances).toHaveLength(2);
   });
 
+  it("/new ends the running turn without running it again in the new session", async () => {
+    const manager = new LiveSessionManager(makeDeps());
+    const prompts: string[] = [];
+    mockState.sendImpl = (prompt, session) => {
+      prompts.push(prompt);
+      if (prompt !== "old") return Promise.resolve("new answer");
+      session.busy = true;
+      return new Promise<string>((_resolve, reject) => {
+        mockState.onInterrupt = (err) => { session.busy = false; reject(err); };
+      });
+    };
+    const onRewound = vi.fn();
+    const old = manager.runWithRetry({ key: "dm:owner", prompt: "old", hasShipped: () => false, onRewound });
+    await vi.waitFor(() => expect(manager.isBusy("dm:owner")).toBe(true));
+
+    manager.closeForNewSession("dm:owner");
+
+    await expect(old).rejects.toMatchObject({ name: "TurnInterruptedError" });
+    // Settles its inbox record: a restart must not replay it either.
+    expect(onRewound).toHaveBeenCalledOnce();
+    await expect(manager.runWithRetry({ key: "dm:owner", prompt: "new" })).resolves.toBe("new answer");
+    expect(prompts).toEqual(["old", "new"]);
+  });
+
   it("keeps the SDK session id on 'Session is closed' errors and retries once", async () => {
     const deps = makeDeps();
     const manager = new LiveSessionManager(deps);

@@ -391,10 +391,10 @@ export class Agent {
       },
       // Persisted (sessions' pending-notes file): a reply the owner never got
       // must still be known to the next turn if the daemon restarts first.
-      queueDeliveryFailureNote: (sessionKey, note) => this.queuePendingNote(
-        sessionKey,
-        formatTomoEvent("errors", note, { name: "delivery" }),
-      ),
+      queueDeliveryFailureNote: (sessionKey, note, ownerOnly) => {
+        const event = formatTomoEvent("errors", note, { name: "delivery" });
+        this.queuePendingNote(sessionKey, ownerOnly && isDmSessionKey(sessionKey) ? markOwnerAudience(event) : event);
+      },
       runWithRetry: (req) => this.runWithRetry(req),
       mirrorMedia: (sessionKey, ref, path) => this.mirrorMediaToWeb(sessionKey, ref, path),
       appendAssistantTranscript: (sessionKey, content, channelName, correlation) => {
@@ -441,7 +441,7 @@ export class Agent {
       sessions: this.sessions,
       pauses: this.pauses,
       modelOverrides: this.modelOverrides,
-      closeLiveSession: (key) => this.liveSessionManager.closeLiveSession(key),
+      closeForNewSession: (key) => this.liveSessionManager.closeForNewSession(key),
       closeToResume: (key) => this.liveSessionManager.closeToResume(key),
       isSessionLive: (key) => this.liveSessionManager.isAlive(key),
       rewindSession: (key, count) => this.rewindSession(key, count),

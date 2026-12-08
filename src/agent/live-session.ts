@@ -33,6 +33,7 @@ import {
 } from "./sdk-result.js";
 import { DELIVERY_TIMEOUT_MS, formatTimeout, normalizeTimeoutMs, queryTimeoutError, withDeliveryTimeout } from "./turn-timeouts.js";
 import { McpAuthRefresher, type McpAuthRefreshOutcome } from "./mcp-auth-refresh.js";
+import { isAgentErrorResponse } from "./delivery-pipeline.js";
 import { renderBlock, renderResponseBlocks, type ResponseBlock } from "./block-render.js";
 import { summarizeToolInput, summarizeToolResult } from "./tool-summary.js";
 import { buildContentBlocks, isTextBlock, isThinkingBlock, isToolUseBlock } from "./content-blocks.js";
@@ -84,6 +85,13 @@ export interface ReplyContext { turnId: string; channel: string; requestId?: str
    * close and replace the session (a compact reload) before the caller looks.
    */
   stopped?: boolean;
+  /**
+   * Set when this steered request merged into a turn that then failed: it
+   * still resolves STEER_MERGED, but nothing answered it. `shown`: the failed
+   * turn was answering a chat message, so its own error reached the chat, or
+   * another message that joined it says it.
+   */
+  joinedFailure?: { error: Error; shown: boolean };
   /**
    * Set when THIS turn's own Bash call ran `tomo restart` and the restart
    * helper it asked for has launched (RestartCoordinator). The shutdown that
@@ -1269,11 +1277,19 @@ export class LiveSession {
     // than resolving with a note the block sink would deliver as if the
     // model had said it — bypassing the turn's error policy and reporting
     // a clean run to cron.
+    let shown = this.isInteractiveTurn();
     if (failure) await req?.reject(failure);
     else await req?.resolve(response);
+    const joinedError = failure ?? (!stopped && isAgentErrorResponse(response) ? new Error(response) : null);
     for (const m of this.mergedRequests) {
       if (failure && m.onJoined) await m.reject(failure);
-      else await m.resolve(STEER_MERGED);
+      else {
+        if (joinedError && m.replyContext) {
+          m.replyContext.joinedFailure = { error: joinedError, shown };
+          shown = true; // One of them says it, not each.
+        }
+        await m.resolve(STEER_MERGED);
+      }
     }
     this.mergedRequests = [];
     this.currentRequest = null;

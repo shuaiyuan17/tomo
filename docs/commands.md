@@ -41,7 +41,7 @@ These are answered by Tomo itself, without a model call. Replies follow config `
 
 | Command | Description |
 |---------|-------------|
-| `/new` | Start a new conversation (resets session) |
+| `/new` | Start a new conversation (resets session). A turn still running is stopped, not run again |
 | `/rewind [N]` | Return to before the last N recorded user messages (default 1; owner's private DM only) |
 | `/model` | Switch model (Claude aliases, direct model IDs, or LiteLLM `provider/model` names) |
 | `/restore` | Restore `config.json` from `config.json.bak` and restart |

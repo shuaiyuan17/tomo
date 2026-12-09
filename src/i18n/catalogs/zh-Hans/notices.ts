@@ -75,7 +75,7 @@ export const notices = {
     cron: "[错误] cron 失败：{{error}}",
     continuity: "[错误] 心跳失败：{{error}}",
     bare: "{{error}}",
-    authHint: "{{error}}\n\nTomo 还没有登录 Claude。登录方法：在运行 Tomo 的 Mac 的终端里执行 `tomo login`，或者在你的 Telegram 或 iMessage 私聊里发送 /login。",
+    authHint: "Tomo 还没有登录 Claude。登录方法：在运行 Tomo 的 Mac 的终端里执行 `tomo login`，再执行 `tomo restart`。在 Telegram 或 iMessage 私聊里发送 /login 也可以。",
     rewindHint: "{{error}}\n\n在你的 owner 私聊里，用 /rewind 回到最近一条用户消息之前，或用 /rewind N 回退更多，然后发送修改后的请求。这只改变对话上下文，已完成的操作不会撤销。",
   },
   cron: {

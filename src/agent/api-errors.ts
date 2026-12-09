@@ -17,8 +17,10 @@ export type VisibleErrorKind = "reply" | "cron" | "continuity" | "bare";
 export function formatVisibleError(kind: VisibleErrorKind, detail: string, locale: Locale = ownerLocale()): OwnerText {
   const t = ownerT("notices", locale);
   const error = isSafeguardError(detail) ? t("error.rewindHint", { error: detail })
-    // The CLI's own words say "run /login", which only works in a Telegram or iMessage DM.
-    : needsClaudeLogin(detail) ? t("error.authHint", { error: detail })
+    // The CLI's own words say "run /login", which only works in a Telegram or
+    // iMessage DM (the web chat sends it to Claude as a message). Replace them
+    // rather than append, so the bubble does not contradict itself.
+    : needsClaudeLogin(detail) ? t("error.authHint")
     : detail;
   switch (kind) {
     case "reply": return t("error.prefix", { error });

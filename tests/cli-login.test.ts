@@ -37,8 +37,11 @@ describe("tomo login", () => {
 describe("a turn that failed for want of a login", () => {
   it("says how to sign in from any channel, the web chat included", () => {
     const text = String(formatVisibleError("reply", "Not logged in · Please run /login", "en"));
-    expect(text).toContain("Not logged in");
     expect(text).toContain("tomo login");
+    expect(text).toContain("tomo restart");
+    // The CLI's own "Please run /login" is replaced, not repeated: /login is
+    // just a message in the web chat.
+    expect(text).not.toContain("Please run /login");
     expect(String(formatVisibleError("reply", "API Error: 529 overloaded", "en"))).not.toContain("tomo login");
     // A rejected API key is not fixed by signing in to Claude.
     expect(String(formatVisibleError("reply", "Invalid API key · Fix external API key", "en"))).not.toContain("tomo login");

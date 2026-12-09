@@ -82,7 +82,7 @@ export const notices = {
     cron: "[error] cron failed: {{error}}",
     continuity: "[error] continuity failed: {{error}}",
     bare: "{{error}}",
-    authHint: "{{error}}\n\nTomo isn't signed in to Claude. To sign in, run `tomo login` in a terminal on the Mac running Tomo, or send /login in your Telegram or iMessage DM.",
+    authHint: "Tomo isn't signed in to Claude. To sign in, run `tomo login` in a terminal on the Mac running Tomo, then `tomo restart`. In a Telegram or iMessage DM, sending /login works too.",
     rewindHint: "{{error}}\n\nIn your owner DM, use /rewind to return to before the last user message, or /rewind N to go back further, then send an edited request. This changes conversation context only; completed actions are not undone.",
   },
   cron: {

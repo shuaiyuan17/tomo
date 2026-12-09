@@ -102,7 +102,7 @@ async function startForeground(): Promise<void> {
   // Validate config before loading the heavy daemon modules so a fresh
   // install fails with a clear message instead of a module-load crash.
   const {
-    config, assertConfigValid, assertAuthConfigured, assertChannelsConfigured,
+    config, assertConfigValid, assertAuthConfigured, assertChannelsConfigured, assertSetUp,
     ignoredEnvOverrideNames, ignoredEnvOverridesNotice, retiredConfigKeys, retiredConfigNotice,
   } = await import("../config.js");
   // An env override that is set but blank is ignored in favour of the config
@@ -113,6 +113,7 @@ async function startForeground(): Promise<void> {
   // sense to someone whose shell already has `TELEGRAM_BOT_TOKEN=` in it.
   const envNotice = ignoredEnvOverridesNotice();
   try {
+    assertSetUp();
     assertConfigValid();
     assertAuthConfigured();
     assertChannelsConfigured();
@@ -537,8 +538,9 @@ async function startDaemon(): Promise<void> {
 
   // Validate config before spawning: the detached child would die instantly
   // with this error buried in tomo.err while we print "started in background".
-  const { assertConfigValid, assertAuthConfigured, assertChannelsConfigured, ignoredEnvOverridesNotice } = await import("../config.js");
+  const { assertConfigValid, assertAuthConfigured, assertChannelsConfigured, assertSetUp, ownerMissingWarning, ignoredEnvOverridesNotice } = await import("../config.js");
   try {
+    assertSetUp();
     assertConfigValid();
     assertAuthConfigured();
     assertChannelsConfigured();
@@ -603,6 +605,8 @@ async function startDaemon(): Promise<void> {
         const { awaitWebAccessLink, renderWebLink } = await import("./web-link.js");
         for (const line of renderWebLink(await awaitWebAccessLink({ tomoHome: TOMO_HOME, daemonPid: childPid }))) console.log(line);
       }
+      const ownerWarning = ownerMissingWarning();
+      if (ownerWarning) console.log(ownerWarning);
       console.log(`Logs: ${logFile}`);
       process.exit(0);
     }

@@ -55,7 +55,7 @@ export const chat = {
   },
   panel: { close: "关闭对话", closeTitle: "关闭（Esc）" },
   notice: {
-    setup: "请在 <code>web.ownerIdentity</code> 里选择主人，然后重启 Tomo。需要明确的主人才能聊天。",
+    setup: "Tomo 还不知道你是谁。在运行 Tomo 的 Mac 上打开终端，运行 <code>tomo config</code> → Owner（新装的话运行 <code>tomo init</code>），再运行 <code>tomo restart</code>。",
     locked: "在运行 Tomo 的 Mac 上执行 <code>tomo web</code>，打开它给出的链接来连接（链接也在 <code>~/.tomo/web-access.log</code> 里）。链接里包含你的私密访问令牌。",
   },
   composer: {

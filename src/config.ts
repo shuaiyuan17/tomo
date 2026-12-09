@@ -1550,6 +1550,28 @@ export function assertConfigValid(issueList: readonly string[] = configIssues): 
 }
 
 /**
+ * Refuse daemon startup on a machine where `tomo init` never ran: no config
+ * file and no owner. Without this the daemon came up owner-less, printed a web
+ * link, and the page could only say "Choose an owner in web.ownerIdentity".
+ * A config file without an owner still starts (groups can work); `tomo start`
+ * prints `ownerMissingWarning` for it instead.
+ */
+export function assertSetUp(
+  cfg: Pick<TomoConfig, "owner"> = config,
+  configFileExists: boolean = existsSync(CONFIG_PATH),
+): void {
+  if (!configFileExists && !cfg.owner) {
+    throw new Error("Tomo isn't set up yet. Run `tomo init` first.");
+  }
+}
+
+/** What `tomo start` says when the config has no owner; null when it has one. */
+export function ownerMissingWarning(cfg: Pick<TomoConfig, "owner"> = config): string | null {
+  if (cfg.owner) return null;
+  return "Tomo doesn't know who you are yet, so it won't answer anyone. Run `tomo config` → Owner, then `tomo restart`.";
+}
+
+/**
  * Validate that there is a way to talk to Tomo: a chat channel, or the web UI
  * on its own. Called at daemon startup — NOT during config build, so that
  * `tomo init`, `tomo --help`, and other CLI commands work on a fresh install

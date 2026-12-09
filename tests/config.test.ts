@@ -203,6 +203,25 @@ describe("config file validation", () => {
     expect(imessageConfigured(config)).toBe(true);
   });
 
+  // A fresh install that skipped `tomo init` used to start an owner-less
+  // daemon whose web page could only say "Choose an owner in web.ownerIdentity".
+  it("refuses to start before `tomo init` has written a config", async () => {
+    const { assertSetUp } = await load(undefined);
+    expect(() => assertSetUp()).toThrow("Run `tomo init` first.");
+  });
+
+  it("starts a config without an owner, but says Tomo won't answer anyone", async () => {
+    const { assertSetUp, ownerMissingWarning } = await load({});
+    expect(() => assertSetUp()).not.toThrow();
+    expect(ownerMissingWarning()).toContain("`tomo config` → Owner");
+  });
+
+  it("has nothing to say about a config with an owner", async () => {
+    const { assertSetUp, ownerMissingWarning } = await load({ owner: { name: "sam", telegram: ["12345"] } });
+    expect(() => assertSetUp()).not.toThrow();
+    expect(ownerMissingWarning()).toBeNull();
+  });
+
   it("treats an absent provider as iMessage off, with no issue raised", async () => {
     const { config, configIssues, imessageConfigured } = await load({
       channels: { imessage: { allowlist: ["+15551234567"] } },

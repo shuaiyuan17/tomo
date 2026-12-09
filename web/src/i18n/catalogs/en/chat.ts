@@ -53,7 +53,7 @@ export const chat = {
   },
   panel: { close: "Close conversation", closeTitle: "Close (Esc)" },
   notice: {
-    setup: "Choose an owner in <code>web.ownerIdentity</code> and restart Tomo. An unambiguous owner is required to chat.",
+    setup: "Tomo doesn't know who you are yet. In a terminal on the Mac running Tomo, run <code>tomo config</code> → Owner (on a new install, <code>tomo init</code>), then <code>tomo restart</code>.",
     locked: "To connect, run <code>tomo web</code> on the Mac running Tomo and open the link it prints (it is also in <code>~/.tomo/web-access.log</code>). The link includes your private access token.",
   },
   composer: {

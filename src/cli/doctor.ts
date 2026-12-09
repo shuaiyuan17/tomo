@@ -14,6 +14,7 @@ import type { StartupProblem } from "../startup-errors.js";
 import type { ImessageChecks } from "../channels/imsg-self-echo.js";
 import type { OwnerConfig } from "../owner.js";
 import type { TelegramTokenCheck } from "./setup-probes.js";
+import { matchesChannelBinding } from "../sessions/keys.js";
 
 export type CheckStatus = "ok" | "warn" | "fail";
 
@@ -41,6 +42,8 @@ export interface DoctorEnv {
   darwinMajor: number | null;
   configIssues: readonly string[];
   authMethod: string;
+  /** Why the configured Anthropic authentication can't work, or null. */
+  authError: string | null;
   liteLlmConfigured: boolean;
   owner: OwnerConfig | undefined;
   telegramToken: string | undefined;
@@ -88,11 +91,13 @@ export async function runDoctorChecks(env: DoctorEnv): Promise<CheckResult[]> {
     : { name: "Config", status: "fail", detail: env.configIssues[0] + (env.configIssues.length > 1 ? ` (and ${env.configIssues.length - 1} more)` : ""), fix: "Fix the value in ~/.tomo/config.json, or change it with `tomo config`" });
 
   // Claude
-  if (env.authMethod === "api-key") {
+  if (env.authError) {
+    add({ name: "Claude", status: "fail", detail: env.authError, fix: "Fix it in `tomo config` → Anthropic authentication" });
+  } else if (env.authMethod === "api-key") {
     add({ name: "Claude", status: "ok", detail: "using an Anthropic API key" });
   } else {
     const auth = await env.claudeAuth();
-    if (auth.kind === "logged-in") add({ name: "Claude", status: "ok", detail: `signed in (${auth.method})` });
+    if (auth.kind === "logged-in") add({ name: "Claude", status: "ok", detail: "a stored login was found (not checked with Anthropic)" });
     else if (auth.kind === "logged-out") {
       add(env.liteLlmConfigured
         ? { name: "Claude", status: "warn", detail: "not signed in; fine only if every model goes through LiteLLM", fix: "Run `tomo login` if Tomo should also use Claude" }
@@ -151,9 +156,12 @@ export async function runDoctorChecks(env: DoctorEnv): Promise<CheckResult[]> {
       } else {
         add({ name: "Messages database", status: "ok", detail: "readable from this terminal" });
       }
-      const checks = env.imessageChecks;
-      if (checks?.ownerAddressOnThisMac) {
-        add({ name: "iMessage account", status: "fail", detail: `this Mac receives messages at your own address ${checks.ownerAddressOnThisMac.address}, so Tomo can't see what you send from it`, fix: "Give Tomo its own Apple ID, or remove your addresses on this Mac: docs/imessage-setup.md" });
+      // Only what the running Tomo saw: the file starts clean at each start.
+      const checks = env.daemonPid !== null ? env.imessageChecks : null;
+      const sighting = checks?.ownerAddressOnThisMac;
+      // Still one of the owner's addresses (they may have changed it since).
+      if (sighting && imessageOwner.some((bound) => matchesChannelBinding("imessage", sighting.address, bound))) {
+        add({ name: "iMessage account", status: "fail", detail: `this Mac receives messages at your own address ${sighting.address}, so Tomo can't see what you send from it`, fix: "Give Tomo its own Apple ID, or remove your addresses on this Mac: docs/imessage-setup.md" });
       }
     }
   }
@@ -235,7 +243,7 @@ async function realDoctorEnv(): Promise<DoctorEnv> {
   const { config, configIssues, imessageConfigured } = await import("../config.js");
   const { resolveClaudeExecutable } = await import("../agent/claude-login.js");
   const { readClaudeCredentials } = await import("../agent/usage-credentials.js");
-  const { getDaemonStatus } = await import("./status-info.js");
+  const { isRecordedProcessLive, readPidFileRecord } = await import("./pidfile.js");
   const { readStartupReport, startupReportPath } = await import("../startup-report.js");
   const { imessageChecksPath, readImessageChecks } = await import("../channels/imsg-self-echo.js");
   const { checkAutostartDrift, isAutostartEnabled, isMacOS } = await import("./service.js");
@@ -249,6 +257,7 @@ async function realDoctorEnv(): Promise<DoctorEnv> {
     darwinMajor: process.platform === "darwin" ? Number(release().split(".")[0]) : null,
     configIssues,
     authMethod: config.auth.method,
+    authError: config.auth.error,
     liteLlmConfigured: config.litellm !== null,
     owner: config.owner,
     telegramToken: config.telegramToken || undefined,
@@ -261,9 +270,10 @@ async function realDoctorEnv(): Promise<DoctorEnv> {
     ),
     telegramGetMe: (token) => checkTelegramToken(token),
     imsgVersion,
-    chatDbReadError: () => chatDbReadError(),
+    chatDbReadError: () => chatDbReadError(config.imsgDbPath ?? undefined),
     terminalApp: terminalAppName() ?? "your terminal app",
-    daemonPid: getDaemonStatus().pid,
+    // Read the pid file without the lock or stale-file cleanup `tomo status` does: doctor writes nothing.
+    daemonPid: (() => { const r = readPidFileRecord(); return r && isRecordedProcessLive(r) ? r.pid : null; })(),
     startupReport: readStartupReport(startupReportPath(config.tomoHome)),
     imessageChecks: readImessageChecks(imessageChecksPath(config.tomoHome)),
     autostart: {

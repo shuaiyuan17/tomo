@@ -9,7 +9,7 @@ import { checkTelegramToken } from "../src/cli/setup-probes.js";
 
 function healthy(o: Partial<DoctorEnv> = {}): DoctorEnv {
   return {
-    nodeVersion: "v24.1.0", platform: "darwin", darwinMajor: 24, configIssues: [], authMethod: "subscription", liteLlmConfigured: false,
+    nodeVersion: "v24.1.0", platform: "darwin", darwinMajor: 24, configIssues: [], authMethod: "subscription", authError: null, liteLlmConfigured: false,
     owner: { name: "sam", telegram: ["111"], imessage: ["sam@example.com"] },
     telegramToken: "123:abc", imessageEnabled: true, imsgCliPath: "imsg", webEnabled: true,
     claudeAuth: async () => ({ kind: "logged-in", method: "Claude account" }),
@@ -42,12 +42,20 @@ describe("tomo doctor", () => {
     ["an owner with no iMessage address", { owner: { name: "sam", telegram: ["111"], imessage: [] } }, "Owner", "tomo config"],
     ["a Telegram owner that is not an ID", { owner: { name: "sam", telegram: ["@sam"], imessage: ["sam@example.com"] } }, "Telegram owner", "@userinfobot"],
     ["Node 23", { nodeVersion: "v23.4.0" }, "Node.js", "node@24"],
+    ["an API key that is not there", { authMethod: "api-key", authError: "auth.method is api-key but no key is set" }, "Claude", "Anthropic authentication"],
     ["macOS 13", { darwinMajor: 22 }, "macOS", "Update macOS"],
     ["the owner's own address on this Mac", { imessageChecks: { ownerAddressOnThisMac: { address: "sam@example.com", lastSeenAt: 1 }, echoesIgnored: null, updatedAt: 1 } }, "iMessage account", "imessage-setup.md"],
   ])("names %s and how to fix it", async (_label, override, name, fix) => {
     const found = (await failures(healthy(override as Partial<DoctorEnv>))).find((r) => r.name === name);
     expect(found?.status).toBe("fail");
     expect(found?.fix).toContain(fix);
+  });
+
+  it("ignores a sighting from a Tomo that is not running, or of an address no longer the owner's", async () => {
+    const sighting = { ownerAddressOnThisMac: { address: "old@example.com", lastSeenAt: 1 }, echoesIgnored: null, updatedAt: 1 };
+    expect(await failures(healthy({ imessageChecks: sighting }))).toEqual([]);
+    expect(await failures(healthy({ daemonPid: null, startupReport: null, imessageChecks: { ...sighting, ownerAddressOnThisMac: { address: "sam@example.com", lastSeenAt: 1 } } })))
+      .toEqual([expect.objectContaining({ name: "Tomo", status: "warn" })]);
   });
 
   it("says why the last start failed, channel by channel", async () => {
@@ -122,4 +130,20 @@ describe("tomo doctor changes nothing", () => {
     expect(output).toContain("the last start crashed: Out of memory.");
     expect(snapshot(home)).toEqual(before);
   }, 90_000);
+});
+
+describe("chatDbReadError", () => {
+  it("reads the file without SQLite, so no -wal or -shm file appears", async () => {
+    const { chatDbReadError } = await import("../src/cli/setup-probes.js");
+    const dir = mkdtempSync(join(tmpdir(), "tomo-chatdb-"));
+    try {
+      const db = join(dir, "chat.db");
+      writeFileSync(db, "SQLite format 3\u0000rest");
+      expect(chatDbReadError(db)).toBeNull();
+      expect(readdirSync(dir)).toEqual(["chat.db"]);
+      expect(chatDbReadError(join(dir, "none.db"))).toBe("missing");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

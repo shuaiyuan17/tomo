@@ -3,9 +3,8 @@
  * `tomo init` wizard. None of them writes anything or sends a message.
  */
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
+import { closeSync, openSync, readSync } from "node:fs";
 import { DEFAULT_CHAT_DB_PATH } from "../channels/imsg-rpc.js";
-import { loadNodeSqlite } from "../db/sqlite.js";
 
 export type TelegramTokenCheck =
   | { kind: "ok"; username: string; id: number }
@@ -44,20 +43,20 @@ export function imsgVersion(cliPath: string): Promise<string | null> {
 }
 
 /**
- * Read the Messages database once, read-only, from this process: null when
- * it works. "no-access" is what a missing Full Disk Access looks like.
+ * Read the first bytes of the Messages database from this process: null when
+ * that works. "no-access" is what a missing Full Disk Access looks like.
+ * A plain file read, not SQLite: even a read-only SQLite connection may
+ * create or touch the database's -wal / -shm files.
  */
 export function chatDbReadError(path = DEFAULT_CHAT_DB_PATH): "missing" | "no-access" | null {
-  if (!existsSync(path)) return "missing";
-  let db: { prepare(sql: string): { get(): unknown }; close(): void } | undefined;
+  let fd: number | undefined;
   try {
-    const { DatabaseSync } = loadNodeSqlite() as unknown as { DatabaseSync: new (p: string, o: { readOnly: boolean }) => NonNullable<typeof db> };
-    db = new DatabaseSync(path, { readOnly: true });
-    db.prepare("SELECT 1 FROM message LIMIT 1").get();
+    fd = openSync(path, "r");
+    readSync(fd, Buffer.alloc(16), 0, 16, 0);
     return null;
-  } catch {
-    return "no-access";
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : "no-access";
   } finally {
-    try { db?.close(); } catch { /* read-only */ }
+    if (fd !== undefined) try { closeSync(fd); } catch { /* read-only */ }
   }
 }

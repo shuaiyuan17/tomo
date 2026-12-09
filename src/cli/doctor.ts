@@ -203,7 +203,7 @@ export async function runDoctorChecks(env: DoctorEnv): Promise<CheckResult[]> {
     }
   } else if (report && (report.state === "failed" || report.state === "crashed")) {
     const down = Object.entries(report.channels).filter((e): e is [string, Extract<ChannelHealth, { state: "down" }>] => e[1].state === "down");
-    add({ name: "Tomo", status: "fail", detail: `not running; the last start ${report.state === "failed" ? "failed" : "crashed"}${report.problem ? `: ${report.problem.reason}` : ""}`, fix: report.problem?.fix ?? (down.length > 0 ? "Fix the channel below, then `tomo start`" : "See `tomo logs`, then `tomo start`") });
+    add({ name: "Tomo", status: "fail", detail: `not running; the last start ${report.state === "failed" ? "failed" : "crashed"}${report.problem ? `: ${report.problem.reason}` : ""}`, fix: lastStartFix(report.problem?.fix, down.length > 0, report.waitingForFix === true) });
     for (const [name, health] of down) add(fromProblem(label(name), health.problem));
   } else {
     add({ name: "Tomo", status: "warn", detail: "not running", fix: "Start it: `tomo start`" });
@@ -225,6 +225,13 @@ export async function runDoctorChecks(env: DoctorEnv): Promise<CheckResult[]> {
 function sameReason(a: string, b: string): boolean {
   const norm = (text: string) => text.trim().replace(/\.$/, "").toLowerCase();
   return norm(a) === norm(b);
+}
+
+/** What to do about a start that failed; under autostart, that it won't retry by itself. */
+function lastStartFix(fix: string | undefined, channelsDown: boolean, waitingForFix: boolean): string {
+  const again = waitingForFix ? "`tomo restart`" : "`tomo start`";
+  const base = fix ?? (channelsDown ? `Fix the channel below, then ${again}` : waitingForFix ? `Fix it, then ${again}` : "See `tomo logs`, then `tomo start`");
+  return waitingForFix ? `${base} (autostart won't retry it on its own)` : base;
 }
 
 function label(channel: string): string {

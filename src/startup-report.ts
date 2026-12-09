@@ -24,6 +24,19 @@ export interface StartupReport {
   /** `starting` until every channel has settled; `failed`/`crashed` are written on the way out. */
   state: "starting" | "running" | "failed" | "crashed" | "stopped";
   channels: Record<string, ChannelHealth>;
+  /**
+   * The LaunchAgent will not start it again by itself: the start failed on a
+   * setup problem (exit 0, which the plist's KeepAlive does not restart), so
+   * the person fixes it and runs `tomo restart`. Absent otherwise.
+   */
+  waitingForFix?: true;
+  /**
+   * How many starts in a row ended on this same setup problem (`key`), this
+   * one included. A LaunchAgent start gives up (exit 0) only after a few, so
+   * a passing failure (a volume not yet mounted, a database briefly locked)
+   * still gets retried.
+   */
+  setupStreak?: { key: string; count: number };
   /** Why the process ended, for `failed` and `crashed`. */
   problem?: StartupProblem;
 }
@@ -54,6 +67,14 @@ export function readStartupReport(path: string): StartupReport | null {
   }
 }
 
+/** What identifies "the same setup problem" across starts: the reason and each down channel's reason. */
+export function setupProblemKey(problem: StartupProblem, channels: Record<string, ChannelHealth>): string {
+  const down = Object.entries(channels)
+    .flatMap(([name, h]) => (h.state === "down" ? [`${name}: ${h.problem.reason}`] : []))
+    .sort();
+  return [problem.reason, ...down].join(" | ");
+}
+
 /** Holds the current report in memory and writes every change through. */
 export class StartupReporter {
   private report: StartupReport;
@@ -73,17 +94,26 @@ export class StartupReporter {
   stopped(): void { this.update({ state: "stopped" }); }
 
   /** The process is about to exit because of `problem`. Synchronous, for the crash path. */
-  ended(state: "failed" | "crashed", problem: StartupProblem): void {
+  ended(
+    state: "failed" | "crashed",
+    problem: StartupProblem,
+    opts: { waitingForFix?: boolean; setupStreak?: { key: string; count: number } } = {},
+  ): boolean {
     // The first cause wins: a crash after a clean stop is the stop's tail, and
     // a failed start goes on to exit through the crash path too.
-    if (this.report.state !== "starting" && this.report.state !== "running") return;
-    this.update({ state, problem });
+    if (this.report.state !== "starting" && this.report.state !== "running") return false;
+    return this.update({
+      state, problem,
+      ...(opts.waitingForFix ? { waitingForFix: true as const } : {}),
+      ...(opts.setupStreak ? { setupStreak: opts.setupStreak } : {}),
+    });
   }
 
-  write(): void { writeStartupReport(this.path, this.report); }
+  /** False when the file could not be written. */
+  write(): boolean { return writeStartupReport(this.path, this.report); }
 
-  private update(change: Partial<StartupReport>): void {
+  private update(change: Partial<StartupReport>): boolean {
     this.report = { ...this.report, ...change, updatedAt: this.now() };
-    this.write();
+    return this.write();
   }
 }

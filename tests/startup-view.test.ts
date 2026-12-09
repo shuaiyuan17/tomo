@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { StartupReporter, readStartupReport, startupReportPath } from "../src/startup-report.js";
@@ -51,6 +51,28 @@ describe("awaitStartupSettled", () => {
     new StartupReporter(path, 1).running();
     const outcome = await awaitStartupSettled({ reportPath: path, pid: 2, isAlive: () => true, pollMs: 5, timeoutMs: 50 });
     expect(outcome).toEqual({ kind: "timeout", report: null });
+  });
+
+  it("returns at once on a failure written after the request, not on one from just before it", async () => {
+    const path = startupReportPath(home());
+    const askedAt = Date.now();
+    new StartupReporter(path, 97, () => askedAt - 500).ended("failed", { reason: "the one being fixed" });
+    const started = Date.now();
+    const before = await awaitLaunchedDaemon({ reportPath: path, readPid: () => null, isAlive: () => false, since: askedAt, appearTimeoutMs: 300, pollMs: 5 });
+    expect(Date.now() - started).toBeGreaterThanOrEqual(290); // waited: may be the old failure
+    expect(before.outcome.kind).toBe("exited");
+    new StartupReporter(path, 96, () => askedAt + 10).ended("failed", { reason: "fresh" });
+    const t0 = Date.now();
+    const fresh = await awaitLaunchedDaemon({ reportPath: path, readPid: () => null, isAlive: () => false, since: askedAt, appearTimeoutMs: 10_000, pollMs: 5 });
+    expect(Date.now() - t0).toBeLessThan(1_000);
+    expect(fresh.outcome).toMatchObject({ kind: "exited", report: { problem: { reason: "fresh" } } });
+  });
+
+  it("says when the report could not be written", () => {
+    const blocker = join(home(), "a-file");
+    writeFileSync(blocker, "");
+    const reporter = new StartupReporter(join(blocker, "startup.json"));
+    expect(reporter.ended("failed", { reason: "x" })).toBe(false);
   });
 });
 

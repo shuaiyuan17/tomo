@@ -6,7 +6,7 @@ import { RESTART_REASON_FILE } from "../config.js";
 import { TOMO_DAEMON_PID_ENV, TOMO_SESSION_KEY_ENV, resolveRestartInitiator, writeRestartReasonFile } from "../restart-reason.js";
 import { createRestartRequest, formatRestartRequestResult } from "../restart-request.js";
 import { spawn } from "node:child_process";
-import { isAutostartEnabled, restartAutostart, stopLaunchdJob } from "./service.js";
+import { isAutostartEnabled, restartAutostart, startAutostartJob, stopLaunchdJob } from "./service.js";
 import { defaultRuntimePaths } from "../runtime-paths.js";
 import {
   isPidAlive,
@@ -194,6 +194,50 @@ export function recordRestartReason(
   writeRestartReasonFile(reasonFile, { reason, ...(sessionKey ? { sessionKey } : {}) });
 }
 
+/**
+ * (Re)start Tomo through its LaunchAgent (kickstart, or bootstrap if it was
+ * unloaded) and say how the channels came up. Shared by `tomo restart` and
+ * `tomo start` with autostart on: a daemon started outside launchd would race
+ * launchd's own, and since the plist restarts only failed exits, a start that
+ * stopped on a setup problem waits for exactly this. False when it did not
+ * come up (already printed why).
+ */
+export async function startThroughLaunchAgent(verb: "Started" | "Restarted"): Promise<boolean> {
+  const askedAt = Date.now();
+  try {
+    if (verb === "Started") await startAutostartJob();
+    else await restartAutostart();
+  } catch (err) {
+    console.error(`Failed to ${verb === "Started" ? "start" : "restart"} the LaunchAgent: ${(err as Error).message}`);
+    // A daemon that came up and died between polls still left its reason.
+    const { readStartupReport, startupReportPath } = await import("../startup-report.js");
+    const { renderStartOutcome } = await import("./startup-view.js");
+    const report = readStartupReport(startupReportPath(defaultRuntimePaths.tomoHome));
+    if (report && report.startedAt >= askedAt - 1_000 && (report.state === "failed" || report.state === "crashed")) {
+      for (const line of renderStartOutcome({ kind: "exited", code: null, report }, report.pid).lines) console.error(line);
+    }
+    return false;
+  }
+  // Same as `tomo start`: say how the channels came up, not just that a process exists.
+  const { awaitLaunchedDaemon, renderStartOutcome } = await import("./startup-view.js");
+  const { startupReportPath } = await import("../startup-report.js");
+  const { pid, outcome } = await awaitLaunchedDaemon({
+    reportPath: startupReportPath(defaultRuntimePaths.tomoHome),
+    readPid: () => getRunningPidRecord()?.pid ?? null,
+    isAlive: (candidate) => isPidAlive(candidate),
+    since: askedAt,
+  });
+  if (pid === null) {
+    const why = outcome.kind === "exited" ? renderStartOutcome(outcome, 0).lines : [];
+    console.error([`${verb} the LaunchAgent, but Tomo did not come up.`, ...why, "`tomo status` and `tomo logs` show more."].join("\n"));
+    return false;
+  }
+  const view = renderStartOutcome(outcome, pid);
+  console.log(`${verb} Tomo (via LaunchAgent).`);
+  for (const line of view.lines) (view.ok ? console.log : console.error)(line);
+  return view.ok;
+}
+
 export const restartCommand = new Command("restart")
   .description("Restart Tomo daemon")
   .option("--reason <reason>", "Reason for restart (sent to agent after restart)")
@@ -222,38 +266,7 @@ export const restartCommand = new Command("restart")
     }
 
     if (isAutostartEnabled()) {
-      const askedAt = Date.now();
-      try {
-        await restartAutostart();
-      } catch (err) {
-        console.error(`Failed to restart LaunchAgent: ${(err as Error).message}`);
-        // A daemon that came up and died between polls still left its reason.
-        const { readStartupReport, startupReportPath } = await import("../startup-report.js");
-        const { renderStartOutcome } = await import("./startup-view.js");
-        const report = readStartupReport(startupReportPath(defaultRuntimePaths.tomoHome));
-        if (report && report.startedAt >= askedAt - 1_000 && (report.state === "failed" || report.state === "crashed")) {
-          for (const line of renderStartOutcome({ kind: "exited", code: null, report }, report.pid).lines) console.error(line);
-        }
-        process.exit(1);
-      }
-      // Same as `tomo start`: say how the channels came up, not just that a process exists.
-      const { awaitLaunchedDaemon, renderStartOutcome } = await import("./startup-view.js");
-      const { startupReportPath } = await import("../startup-report.js");
-      const { pid, outcome } = await awaitLaunchedDaemon({
-        reportPath: startupReportPath(defaultRuntimePaths.tomoHome),
-        readPid: () => getRunningPidRecord()?.pid ?? null,
-        isAlive: (candidate) => isPidAlive(candidate),
-        since: askedAt,
-      });
-      if (pid === null) {
-        const why = outcome.kind === "exited" ? renderStartOutcome(outcome, 0).lines : [];
-        console.error(["Restarted the LaunchAgent, but Tomo did not come up.", ...why, "`tomo status` and `tomo logs` show more."].join("\n"));
-        process.exit(1);
-      }
-      const view = renderStartOutcome(outcome, pid);
-      console.log("Restarted Tomo (via LaunchAgent).");
-      for (const line of view.lines) (view.ok ? console.log : console.error)(line);
-      if (!view.ok) process.exit(1);
+      if (!await startThroughLaunchAgent("Restarted")) process.exit(1);
       return;
     }
 

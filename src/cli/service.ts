@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { defaultRuntimePaths } from "../runtime-paths.js";
 import { DAEMON_STOP_TIMEOUT_MS, isPidAlive, isRecordedProcessLive, readPidFileRecord, stopRecordedDaemon } from "./pidfile.js";
 import { sleep } from "../sleep.js";
+import { readStartupReport, startupReportPath } from "../startup-report.js";
 import { isEnoent } from "../fs-utils.js";
 
 const execFileAsync = promisify(execFile);
@@ -115,6 +116,7 @@ export async function restartAutostart(): Promise<void> {
     );
   }
   const domain = guiDomain();
+  const askedAt = Date.now();
   // The record's pid is what a NEW pid file must differ from; the pid we
   // signal and wait on is only meaningful if it is still the recorded daemon.
   // A recycled pid (SIGKILLed daemon, pid inherited by an editor) is alive but
@@ -161,6 +163,15 @@ export async function restartAutostart(): Promise<void> {
     }
     const newPid = readPidFile();
     if (newPid !== null && newPid !== recordedPid) return;
+    // The new one already failed (a setup problem ends a start within a
+    // second, before a poll sees its pid): no point waiting out the budget.
+    if (waitingOn === null || !isPidAlive(waitingOn)) {
+      const report = readStartupReport(startupReportPath(defaultRuntimePaths.tomoHome));
+      // Strictly after the request: an older failed report is the one being fixed.
+      if (report && report.startedAt >= askedAt && (report.state === "failed" || report.state === "crashed")) {
+        throw new Error("Tomo started but did not come up.");
+      }
+    }
   }
   throw new Error(
     `Restart didn't complete within ${timeoutSec}s (old PID ${oldPid ?? "?"} still alive or no new PID file yet). Check \`tomo status\` and logs.`,
@@ -245,8 +256,16 @@ export function buildPlist(inputs: PlistInputs = {}): string {
     <key>RunAtLoad</key>
     <true/>
 
+    <!-- Restart Tomo when it stops with a failure (a crash, a network error
+         at start), not when it exits 0: a clean "tomo stop" or SIGTERM, or a
+         start that failed on something only the person can fix (a bad token,
+         a missing permission or program, a broken config). Retrying those
+         every 30 seconds cannot help; "tomo restart" starts it again. -->
     <key>KeepAlive</key>
-    <true/>
+    <dict>
+      <key>SuccessfulExit</key>
+      <false/>
+    </dict>
 
     <!-- Do not respawn faster than this. With KeepAlive and launchd's 10s
          default, a start that fails deterministically (a pid file held by a
@@ -362,6 +381,44 @@ export type PlistValue = string | number | boolean | PlistValue[] | { [key: stri
  * (dict, array, string, integer, real, true, false). Not a general plist
  * reader; anything else throws, which the drift check reports as unreadable.
  */
+/**
+ * Whether the installed LaunchAgent restarts Tomo only after a failed exit
+ * (`KeepAlive: { SuccessfulExit: false }`). Older plists say `KeepAlive: true`
+ * and restart on any exit. False when there is no readable plist.
+ */
+export function installedPlistRestartsOnlyFailures(
+  read: () => string = () => readFileSync(LAUNCH_AGENT_PLIST_PATH, "utf-8"),
+): boolean {
+  try {
+    const keepAlive = parsePlist(read()).KeepAlive;
+    // Only that one condition: launchd ORs any others (e.g. Crashed,
+    // PathState) and may relaunch after a clean exit too.
+    return typeof keepAlive === "object" && keepAlive !== null && !Array.isArray(keepAlive)
+      && Object.keys(keepAlive).length === 1
+      && (keepAlive as Record<string, PlistValue>).SuccessfulExit === false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Start the LaunchAgent's job if it is not running: `kickstart` (no `-k`, so
+ * a running daemon is left alone), or `bootstrap` when the job is not loaded.
+ * Returns at once; the caller waits for the daemon (awaitLaunchedDaemon).
+ */
+export async function startAutostartJob(): Promise<void> {
+  if (!isMacOS()) throw new Error("Autostart is only supported on macOS.");
+  if (!existsSync(LAUNCH_AGENT_PLIST_PATH)) {
+    throw new Error("Autostart is not enabled. Run `tomo config` → Autostart to enable it, or `tomo start` to run manually.");
+  }
+  const domain = guiDomain();
+  try {
+    await runLaunchctl(["kickstart", `${domain}/${LAUNCH_AGENT_LABEL}`]);
+  } catch {
+    await runLaunchctl(["bootstrap", domain, LAUNCH_AGENT_PLIST_PATH]);
+  }
+}
+
 export function parsePlist(xml: string): Record<string, PlistValue> {
   // Comments, the XML declaration and the DOCTYPE are tokens of their own
   // (so a comment containing ">" stays one token) and are then skipped.

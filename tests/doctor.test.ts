@@ -75,6 +75,12 @@ describe("tomo doctor", () => {
     expect(await failures(healthy({ now, ignoredDms: { telegram: [{ id: "111", lastSeenAt: now - 60_000 }] } }))).toEqual([]);
   });
 
+  it("says autostart won't retry a start that failed on setup", async () => {
+    const env = healthy({ daemonPid: null, startupReport: { pid: 7, startedAt: 1, updatedAt: 2, state: "failed", waitingForFix: true,
+      problem: { setup: true, reason: "Tomo isn't set up yet. Run `tomo init` first." }, channels: {} } });
+    expect((await failures(env)).find((r) => r.name === "Tomo")?.fix).toBe("Fix it, then `tomo restart` (autostart won't retry it on its own)");
+  });
+
   it("reports a channel the running Tomo could not start", async () => {
     const env = healthy({ startupReport: { pid: 42, startedAt: 1, updatedAt: 2, state: "running",
       channels: { telegram: { state: "down", since: 1, problem: { reason: "Telegram doesn't accept the bot token.", fix: "Copy it again." } } } } });

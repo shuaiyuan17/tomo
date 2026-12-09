@@ -453,3 +453,30 @@ describe("a hot-mount answered while a retired session is closing", () => {
     exit();
   });
 });
+
+describe("a retire that lands between the hot-mount's bookkeeping and its caller", () => {
+  it("does not put the closed session's MCP state back either", async () => {
+    let exit!: () => void;
+    mockState.closeGate = new Promise<void>((r) => { exit = r; });
+    const w = await world("stored");
+    const ext = w.internals.externalMcpServersBySession;
+    const set = ext.set.bind(ext);
+    let retired = false;
+    // pushMcpServers records its result, and the session retires right
+    // after, before applyExternalMcpHotMount resumes from its await.
+    ext.set = (key: string, value: unknown) => {
+      set(key, value);
+      if (!retired) {
+        retired = true;
+        w.setIdentity("identity-v2");
+        void w.manager.getOrCreateLiveSession(KEY);
+      }
+      return ext;
+    };
+    await w.manager.hotMountExternalMcpServer("srv", { type: "http", url: "https://example.invalid/mcp" });
+    expect(retired).toBe(true);
+    expect(w.internals.closing.has(w.session)).toBe(true);
+    expect(ext.has(KEY)).toBe(false);
+    exit();
+  });
+});

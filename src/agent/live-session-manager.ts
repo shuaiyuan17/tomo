@@ -1474,7 +1474,9 @@ export class LiveSessionManager {
         // reconnect — no remove-then-add, and therefore no window in which an
         // active turn's tool call finds the server missing.
         const result = await this.pushMcpServers(key, session, { ...current, [serverName]: server });
-        if (result === "replaced") continue;
+        // Re-checked after the await: the session can be replaced or closed
+        // between pushMcpServers' bookkeeping and this continuation.
+        if (result === "replaced" || this.liveSessions.get(key) !== session || !session.isAlive()) continue;
         if (result === "unsupported") {
           unsupported++;
           continue;

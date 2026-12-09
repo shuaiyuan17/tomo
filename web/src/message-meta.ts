@@ -72,15 +72,6 @@ export function dayLabel(timestamp: number, now = Date.now(), locale: string = a
   return formatDate(date, { weekday: "short", month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) }, locale);
 }
 
-/**
- * The day a divider should announce before a message, or null: before the
- * first message shown, and wherever the day changes from the previous one.
- */
-export function dividerBefore(previous: number | undefined, current: number, now = Date.now(), locale?: string): string | null {
-  if (previous !== undefined && !differentDay(previous, current)) return null;
-  return dayLabel(current, now, locale);
-}
-
 /** A scroller row's time: `late` rows (pending / live, always rendered after the history) never date earlier than the row before them. */
 export interface DayStamp { at?: number; late?: boolean }
 

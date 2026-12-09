@@ -530,45 +530,6 @@ export function sandboxedBashInput(
   return command === null ? null : { ...ti, command };
 }
 
-/** Per-tool predicate for the private-memory guard. Exported for testing. The
- *  rules are intentionally conservative:
- *
- *  - File ops (Read/Edit/Write/MultiEdit/NotebookEdit): deny when the file_path
- *    lands at-or-inside the private dir — lexically, OR after symlinks are
- *    resolved, OR because it steers through a `..` segment anywhere in the
- *    memory tree. See {@link landsInPrivate}.
- *  - Glob: deny when the search root is at-or-inside MEMORY_DIR, or when the
- *    pattern could match any path at-or-inside private/. Wildcard segments
- *    like `pri*` are evaluated by minimatch against synthetic probe paths, so
- *    `memory/pri*\/*.md` is denied just like `memory/private/*.md`. The root
- *    is judged both as SPELLED and as it REALLY resolves — see
- *    {@link searchFrames}. Probes are
- *    spelled both relatively and ABSOLUTELY, because an absolute pattern
- *    anchors itself and is reachable from a root that is not private/'s
- *    ancestor; a pattern containing `..` under a memory-reachable root is
- *    refused outright rather than modelled.
- *  - Grep: same logic against the `glob` filter when present, plus a root
- *    check that mirrors ripgrep's default-recursive behaviour.
- *  - `send_message`: deny when a `MEDIA:` or `STICKER:` tag in the composed message names a
- *    path that lands in private/. THE ATTACHMENT IS THE READ — the file is
- *    opened by the channel and its contents go to the target chat, so a tool
- *    that never touches `file_path` was the way to ship `memory/private/x` into
- *    a group from a turn that could not Read it. Relative paths resolve against
- *    the workspace, the same cwd the agent runs in.
- *  - Bash: see {@link bashTouchesMemory}. NOT THE DECIDING ARM — the hook
- *    sandboxes every Bash call while the bar is up (`./bash-sandbox.ts`), and
- *    withholds the shell only if it cannot (see
- *    {@link PRIVATE_MEMORY_BASH_WITHHELD}). Shell expansion and, worse,
- *    interpreter arguments happen after the hook fires, so the tokens here are
- *    not the paths the command will touch; the kernel sees those. Kept as a
- *    described-shape predicate for callers that want to ask the narrower
- *    question.
- *
- *  Containment is case-folded throughout — see {@link isInside}. False
- *  positives are tolerable because the agent always has an alternative path
- *  through Read on a named public file. */
-
-
 /**
  * Would attaching `p` surface private memory? For the outbound side, where the
  * caller has already decided the turn is barred.

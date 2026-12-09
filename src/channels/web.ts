@@ -132,19 +132,17 @@ const keptReply = (reply: WebReply): WebReply => {
   return { ...reply, text: points.length > WEB_REQUEST_QUOTE_LIMIT ? `${points.slice(0, WEB_REQUEST_QUOTE_LIMIT).join("")}…` : reply.text };
 };
 
-/** A real channel: only Agent's registered MessageHandler accepts input, and
- * only the existing delivery pipeline calls send. HTTP is an optional peer. */
-/**
- * Typed text never reads as a leading `[Sent an image, saved to: …]` marker
- * (only the server writes those, for real uploads): a leading "[" gets a
- * zero-width space in front, which the marker reader does not skip.
- */
 /** Exactly the card's fields, copied: nothing else a caller attached reaches the browser. */
 function permissionView(r: WebPermissionRequest): WebPermissionRequest {
   return { id: r.id, code: r.code, group: r.group, path: r.path, access: r.access, reason: r.reason,
     ...(r.command ? { command: r.command } : {}), expiresAt: r.expiresAt };
 }
 
+/**
+ * Typed text never reads as a leading `[Sent an image, saved to: …]` marker
+ * (only the server writes those, for real uploads): a leading "[" gets a
+ * zero-width space in front, which the marker reader does not skip.
+ */
 export function neutralizeMarker(text: string): string {
   return text.startsWith("[") ? `\u200b${text}` : text;
 }
@@ -189,6 +187,8 @@ export interface WebChannelOptions {
   reactionsPath?: string;
 }
 
+/** A real channel: only Agent's registered MessageHandler accepts input, and
+ * only the existing delivery pipeline calls send. HTTP is an optional peer. */
 export class WebChannel implements Channel {
   readonly name = "web";
   readonly events = new WebEvents();

@@ -110,7 +110,6 @@ export class TodoStoreConflictError extends TodoStoreError {
   }
 }
 
-/** A write the rules refuse. The message is meant for the model or the owner. */
 /**
  * Why the store refused: a kind plus what the message needs. The message is
  * English and is what the model's todo tools return; `/todo` translates the
@@ -163,6 +162,7 @@ export function todoRuleMessage(rule: TodoRule): string {
   }
 }
 
+/** A write the rules refuse. The message is meant for the model or the owner. */
 export class TodoRuleError extends Error {
   constructor(readonly rule: TodoRule) {
     super(todoRuleMessage(rule));

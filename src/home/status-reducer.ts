@@ -6,7 +6,7 @@ import { HOME_SUBSESSION_TYPE, type HomeStatus, type HomeSubagent, type HomeTool
 /**
  * Turns the watch bus into HomeStatus: what Tomo is doing, for its home.
  * Pure: no I/O, no timers; the clock and the one privacy rule are passed in.
- * The subscriber (status-tracker.ts) feeds it events and publishes changes.
+ * The subscriber (service.ts) feeds it events and publishes changes.
  *
  * Decisions, in one place:
  *

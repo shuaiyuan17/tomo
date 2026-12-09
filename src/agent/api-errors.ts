@@ -5,11 +5,6 @@ export function isSafeguardError(text: string): boolean {
   return /^API Error: [^\r\n]+['’]s safeguards flagged this message\b/i.test(text.trim());
 }
 
-/** `text`, plus the /rewind hint when it is a safeguard refusal (English: the shape the pending error note keeps). */
-export function withRecoveryHint(text: string): string {
-  return formatVisibleError("bare", text, "en");
-}
-
 /** Which turn's error a chat sees: a reply, a cron job, a continuity heartbeat; `bare` has no prefix. */
 export type VisibleErrorKind = "reply" | "cron" | "continuity" | "bare";
 

@@ -32,7 +32,7 @@ const SHORT_MAX = 500;
 export function shortErrorMessage(value: unknown): string {
   try {
     // A thrown string is passed through whole, like an Error's message:
-    // isSafeguardError / withRecoveryHint match on it.
+    // isSafeguardError matches on it.
     if (typeof value === "string") return value || "unknown error";
     if (value !== null && typeof value === "object") {
       const record = value as Record<string, unknown>;
@@ -40,7 +40,7 @@ export function shortErrorMessage(value: unknown): string {
       if (typeof pub === "string" && pub) return clip(pub, SHORT_MAX);
       const message = read(() => record.message);
       // An Error's own message is passed through unclipped: it is what was
-      // always shown, and isSafeguardError / withRecoveryHint match on it.
+      // always shown, and isSafeguardError matches on it.
       if (typeof message === "string" && message) return value instanceof Error ? message : clip(message, SHORT_MAX);
       if (value instanceof Error) return read(() => value.name) || "Error";
       return "unknown error (details are in the log)";

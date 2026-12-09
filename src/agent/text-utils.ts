@@ -70,15 +70,6 @@ function dropTagOnlyLines(text: string): string {
     .trim();
 }
 
-export function extractMedia(text: string): { cleanText: string; mediaPaths: string[] } {
-  const mediaPaths: string[] = [];
-  const withoutMedia = text.replace(MEDIA_RE, (_match, quotedPath, unquotedPath) => {
-    mediaPaths.push(String(quotedPath ?? unquotedPath).trim());
-    return TAG_PLACEHOLDER;
-  });
-  return { cleanText: dropTagOnlyLines(withoutMedia), mediaPaths };
-}
-
 export function extractAttachments(text: string): { cleanText: string; mediaPaths: string[]; stickerIds: string[] } {
   const mediaPaths: string[] = [];
   const stickerIds: string[] = [];

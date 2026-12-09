@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { extractAttachments, extractMedia, isSilentReply } from "../src/agent/text-utils.js";
+import { extractAttachments, isSilentReply } from "../src/agent/text-utils.js";
 
 // The whole-reply silence check and the MEDIA:/STICKER: tag extraction from
 // src/agent/text-utils.ts. The trailing-line NO_REPLY rule per block is in
@@ -31,15 +31,15 @@ describe("isSilentReply", () => {
   });
 });
 
-describe("extractMedia", () => {
+describe("extractAttachments: media", () => {
   it("extracts single media path", () => {
-    const { cleanText, mediaPaths } = extractMedia('Here is the image MEDIA: "/tmp/photo.png"');
+    const { cleanText, mediaPaths } = extractAttachments('Here is the image MEDIA: "/tmp/photo.png"');
     expect(mediaPaths).toEqual(["/tmp/photo.png"]);
     expect(cleanText).toBe("Here is the image");
   });
 
   it("extracts multiple media paths", () => {
-    const { cleanText, mediaPaths } = extractMedia(
+    const { cleanText, mediaPaths } = extractAttachments(
       'First image MEDIA: "/tmp/a.png"\nSecond image MEDIA: "/tmp/b.jpg"',
     );
     expect(mediaPaths).toEqual(["/tmp/a.png", "/tmp/b.jpg"]);
@@ -47,30 +47,30 @@ describe("extractMedia", () => {
   });
 
   it("handles unquoted paths", () => {
-    const { mediaPaths } = extractMedia("MEDIA: /tmp/photo.png");
+    const { mediaPaths } = extractAttachments("MEDIA: /tmp/photo.png");
     expect(mediaPaths).toEqual(["/tmp/photo.png"]);
   });
 
   it("handles quoted paths with spaces", () => {
-    const { cleanText, mediaPaths } = extractMedia('Here is the image MEDIA:"/tmp/my photo.png"');
+    const { cleanText, mediaPaths } = extractAttachments('Here is the image MEDIA:"/tmp/my photo.png"');
     expect(mediaPaths).toEqual(["/tmp/my photo.png"]);
     expect(cleanText).toBe("Here is the image");
   });
 
   it("returns empty array when no media", () => {
-    const { cleanText, mediaPaths } = extractMedia("Just a normal message");
+    const { cleanText, mediaPaths } = extractAttachments("Just a normal message");
     expect(mediaPaths).toEqual([]);
     expect(cleanText).toBe("Just a normal message");
   });
 
   it("handles empty string", () => {
-    const { cleanText, mediaPaths } = extractMedia("");
+    const { cleanText, mediaPaths } = extractAttachments("");
     expect(mediaPaths).toEqual([]);
     expect(cleanText).toBe("");
   });
 
   it("case insensitive matching", () => {
-    const { mediaPaths } = extractMedia('media: "/tmp/test.png"');
+    const { mediaPaths } = extractAttachments('media: "/tmp/test.png"');
     expect(mediaPaths).toEqual(["/tmp/test.png"]);
   });
 });

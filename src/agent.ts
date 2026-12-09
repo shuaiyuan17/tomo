@@ -942,12 +942,12 @@ export class Agent {
     return undefined;
   }
 
-  /** Look up a channel by name */
   /** An attachment delivered on another channel, filed for the web view (Channel.mirrorMedia); best effort. */
   private mirrorMediaToWeb(sessionKey: string, ref: string, path: string): void {
     try { this.getChannel("web")?.mirrorMedia?.(sessionKey, ref, path); } catch (err) { log.debug({ err }, "Attachment not mirrored to the web view"); }
   }
 
+  /** Look up a channel by name */
   private getChannel(name: string): Channel | undefined {
     return this.channels.find((ch) => ch.name === name);
   }
@@ -1082,12 +1082,6 @@ export class Agent {
   }
 
   /**
-   * Browser messages the previous run accepted and never finished (web
-   * request journal). They are NOT re-run — one may already have been handed
-   * to the model and partly acted on — so the owner's session is told once,
-   * on its next turn, and the browser shows them as interrupted.
-   */
-  /**
    * Which of these browser requests already have their user message in the
    * owner session's transcript (its recent tail). Read-only; a request not
    * found keeps its interrupted text until the owner deals with it.
@@ -1101,7 +1095,13 @@ export class Agent {
     } catch { return new Set(); }
   }
 
-  /** Returns true once the note is durably queued (written and fsynced). */
+  /**
+   * Browser messages the previous run accepted and never finished (web
+   * request journal). They are NOT re-run — one may already have been handed
+   * to the model and partly acted on — so the owner's session is told once,
+   * on its next turn, and the browser shows them as interrupted.
+   * Returns true once the note is durably queued (written and fsynced).
+   */
   noteInterruptedWebRequests(items: Array<{ timestamp: number; text?: string }>, chatId: string): boolean {
     if (items.length === 0) return true;
     const key = this.router.resolve("web", chatId, false).sessionKey;
@@ -2163,7 +2163,6 @@ export class Agent {
     };
   }
 
-  /** The web Study's view of a session key's model. Never creates a session. */
   /**
    * How the sub-session quota gate takes a fresh usage read when its samples
    * are stale (see QuotaGateReader). Set once by the daemon's start.
@@ -2172,6 +2171,7 @@ export class Agent {
     this.quotaGate.setRefresh(refresh);
   }
 
+  /** The web Study's view of a session key's model. Never creates a session. */
   webModelView(sessionKey: string): ReturnType<typeof describeSessionModel> {
     return describeSessionModel(this.modelOverrides, sessionKey, this.liveSessionManager.hasTurnInFlight(sessionKey));
   }
@@ -2754,11 +2754,6 @@ export class Agent {
     }
   }
 
-  /** Handle a cron-triggered message (queued per session key). Resolves true
-   *  when the turn ran cleanly, false when it errored — errors are fully
-   *  handled here (logged, surfaced to the chat where appropriate), so the
-   *  boolean is a status report for callers like CronScheduler.markRun, not
-   *  something to retry on. Never rejects. */
   /**
    * A turn ended on a reply the model wrote in a thinking block, which is
    * dropped under `showThinking: false` (live-session.ts header). Run one
@@ -2777,6 +2772,11 @@ export class Agent {
     });
   }
 
+  /** Handle a cron-triggered message (queued per session key). Resolves true
+   *  when the turn ran cleanly, false when it errored — errors are fully
+   *  handled here (logged, surfaced to the chat where appropriate), so the
+   *  boolean is a status report for callers like CronScheduler.markRun, not
+   *  something to retry on. Never rejects. */
   async handleCronMessage(message: string, sessionKey: string, options: CronTurnOptions = {}): Promise<boolean> {
     // A sub-session's check-back is a lifecycle event, not a turn of its own:
     // the service wakes the task through its scheduler (slots).
@@ -3291,7 +3291,6 @@ export class Agent {
     return this.pendingNotesQueue.drain(sessionKey, { holdOwnerAudience: !this.isOwnAudienceTurn(sessionKey) });
   }
 
-  /** Channel + per-session vitals snapshot for the watch server. */
   /** Read-only: a background shell's full command, by its tool_use id (web task view). */
   readToolCommand(sessionKey: string, toolUseId: string): string | undefined {
     return this.liveSessionManager.toolCommand(sessionKey, toolUseId);
@@ -3376,6 +3375,7 @@ export class Agent {
     return this.liveSessionManager.reconnectMcpServer(key, serverName);
   }
 
+  /** Channel + per-session vitals snapshot for the watch server. */
   watchOverview(): { channels: string[]; sessions: WatchSessionInfo[] } {
     return {
       channels: this.channels.map((ch) => ch.name),
@@ -3469,7 +3469,7 @@ export class Agent {
 
   async start(): Promise<void> {
     log.info({ channels: this.channels.length }, "Starting Tomo");
-    // Before any turn: from here on the ledger owns every turn (backfill stops here).
+    // Before any turn: from here on the ledger owns every turn (backfilled history stops here).
     this.usageLedger.markStarted();
     // Snapshot what the PREVIOUS run left BEFORE any channel starts ingesting:
     // a message accepted while another channel is still starting is already
@@ -3576,6 +3576,53 @@ export class Agent {
   }
 
   /**
+   * Old versions the memory tools keep (data/memory-history/) last
+   * MEMORY_HISTORY_DAYS days: swept at start and then once a day.
+   */
+  private startMemoryHistorySweep(): void {
+    const dir = memoryHistoryDir(config.tomoHome);
+    const sweep = () => {
+      try {
+        const removed = sweepMemoryHistory(dir, Date.now());
+        if (removed > 0) log.info({ removed }, "Removed expired memory versions");
+      } catch (err) {
+        log.warn({ err }, "Memory history sweep failed");
+      }
+    };
+    sweep();
+    this.memoryHistoryTimer = setInterval(sweep, MEMORY_HISTORY_SWEEP_INTERVAL_MS);
+    this.memoryHistoryTimer.unref();
+  }
+
+  /**
+   * Keep harness-managed OAuth tokens alive while sessions are running. A
+   * live session's Authorization header is minted once, when the session is
+   * built, so nothing else re-reads the token store — without this sweep an
+   * issuer handing out one-hour tokens breaks the server one hour after every
+   * login. Each refresh notifies onServerAuthReady, which hot-mounts the new
+   * header into the sessions already serving that server.
+   */
+  private startMcpTokenRefreshSweep(): void {
+    const servers = config.mcpServers ?? {};
+    if (!Object.values(servers).some((entry) => entry.oauth)) return;
+    const sweep = () => {
+      // Held (not cleared on completion) so stop() can wait for an exchange
+      // that is still in flight: abandoning one mid-write leaves the token
+      // store to a callback racing process exit, and its hot-mounts land on
+      // sessions shutdown has already closed. Awaiting a settled promise is
+      // free, so there is nothing to gain from clearing it.
+      this.mcpSweepInFlight = this.mcpOAuthManager.refreshExpiringTokens(servers)
+        .then((names) => {
+          if (names.length > 0) log.info({ servers: names }, "Refreshed expiring MCP OAuth tokens");
+        })
+        .catch((err) => log.warn({ err }, "MCP OAuth refresh sweep failed"));
+    };
+    sweep();
+    this.mcpTokenRefreshTimer = setInterval(sweep, TOKEN_REFRESH_SWEEP_INTERVAL_MS);
+    this.mcpTokenRefreshTimer.unref();
+  }
+
+  /**
    * Shut down in five phases, ordered by what each one can lose.
    *
    * 1. `closeIngestion()` on every channel — synchronous, no I/O, so the whole
@@ -3603,53 +3650,6 @@ export class Agent {
    * if quiesce fails, and teardown runs even if they do. Both awaits are
    * bounded, because `start.ts` cannot exit until this resolves.
    */
-  /**
-   * Keep harness-managed OAuth tokens alive while sessions are running. A
-   * live session's Authorization header is minted once, when the session is
-   * built, so nothing else re-reads the token store — without this sweep an
-   * issuer handing out one-hour tokens breaks the server one hour after every
-   * login. Each refresh notifies onServerAuthReady, which hot-mounts the new
-   * header into the sessions already serving that server.
-   */
-  /**
-   * Old versions the memory tools keep (data/memory-history/) last
-   * MEMORY_HISTORY_DAYS days: swept at start and then once a day.
-   */
-  private startMemoryHistorySweep(): void {
-    const dir = memoryHistoryDir(config.tomoHome);
-    const sweep = () => {
-      try {
-        const removed = sweepMemoryHistory(dir, Date.now());
-        if (removed > 0) log.info({ removed }, "Removed expired memory versions");
-      } catch (err) {
-        log.warn({ err }, "Memory history sweep failed");
-      }
-    };
-    sweep();
-    this.memoryHistoryTimer = setInterval(sweep, MEMORY_HISTORY_SWEEP_INTERVAL_MS);
-    this.memoryHistoryTimer.unref();
-  }
-
-  private startMcpTokenRefreshSweep(): void {
-    const servers = config.mcpServers ?? {};
-    if (!Object.values(servers).some((entry) => entry.oauth)) return;
-    const sweep = () => {
-      // Held (not cleared on completion) so stop() can wait for an exchange
-      // that is still in flight: abandoning one mid-write leaves the token
-      // store to a callback racing process exit, and its hot-mounts land on
-      // sessions shutdown has already closed. Awaiting a settled promise is
-      // free, so there is nothing to gain from clearing it.
-      this.mcpSweepInFlight = this.mcpOAuthManager.refreshExpiringTokens(servers)
-        .then((names) => {
-          if (names.length > 0) log.info({ servers: names }, "Refreshed expiring MCP OAuth tokens");
-        })
-        .catch((err) => log.warn({ err }, "MCP OAuth refresh sweep failed"));
-    };
-    sweep();
-    this.mcpTokenRefreshTimer = setInterval(sweep, TOKEN_REFRESH_SWEEP_INTERVAL_MS);
-    this.mcpTokenRefreshTimer.unref();
-  }
-
   async stop(): Promise<void> {
     log.info("Shutting down");
     // Set BEFORE anything awaits: turns are still draining, and each one that
@@ -3776,6 +3776,18 @@ export class Agent {
   }
 
   /**
+   * Crash-path entry point for {@link recordUnprocessedInbound}.
+   *
+   * Called from the `uncaughtException` handler, where nothing may be awaited
+   * and no channel may be trusted. This one step is worth taking anyway: it is
+   * a synchronous append to the local transcript, and it is what stops a crash
+   * turning an already-received message into a silent non-answer (#294).
+   */
+  recordUnprocessedInboundOnCrash(): void {
+    this.recordUnprocessedInbound();
+  }
+
+  /**
    * Write the transcript record for inbound that shutdown will never process.
    *
    * Not dispatched instead, deliberately: dispatching would mean starting a
@@ -3808,18 +3820,6 @@ export class Agent {
    * the cursor un-advanced). That is why the shutdown sequence lets in-flight
    * parses finish into this batcher instead of refusing them late.
    */
-  /**
-   * Crash-path entry point for {@link recordUnprocessedInbound}.
-   *
-   * Called from the `uncaughtException` handler, where nothing may be awaited
-   * and no channel may be trusted. This one step is worth taking anyway: it is
-   * a synchronous append to the local transcript, and it is what stops a crash
-   * turning an already-received message into a silent non-answer (#294).
-   */
-  recordUnprocessedInboundOnCrash(): void {
-    this.recordUnprocessedInbound();
-  }
-
   private recordUnprocessedInbound(): void {
     const batched = this.batcher.drainForShutdown();
     // Set with the batcher's own `stopping`, and like it: one-time. From here

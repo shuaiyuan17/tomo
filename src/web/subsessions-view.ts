@@ -37,7 +37,6 @@ function clip(text: string, limit: number): { text: string; cut: boolean } {
   return points.length > limit ? { text: `${points.slice(0, limit).join("")}…`, cut: true } : { text, cut: false };
 }
 
-/** The browser's view of one record, or undefined when it is not one the owner may see (another scope, archived). */
 /**
  * What the daemon knows of a task beyond its record. `background`:
  * SubsessionService.backgroundRunning (only a waiting(external) task carries
@@ -63,6 +62,7 @@ function progressOf(record: SubsessionRecord): WebSubsession["progress"] {
   return { done, total: done + ahead };
 }
 
+/** The browser's view of one record, or undefined when it is not one the owner may see (another scope, archived). */
 export function subsessionView(record: SubsessionRecord, scope: string, now: number, working: boolean, live: SubsessionLive = {}): WebSubsession | undefined {
   if (record.parentKey !== scope || record.status === "archived") return undefined;
   const status = record.status as WebSubsessionStatus;

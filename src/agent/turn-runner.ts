@@ -188,6 +188,13 @@ function excerptOf(text: string, max = 160): string {
   return line.length > max ? `"${line.slice(0, max)}…"` : `"${line}"`;
 }
 
+/** The note for attachments named in a turn whose output is never delivered (a heartbeat, a sub-session report). */
+export function suppressedAttachmentsNote(paths: readonly string[]): string {
+  const shown = paths.slice(0, 5).map((path) => excerptOf(path, 120)).join(", ") + (paths.length > 5 ? `, and ${paths.length - 5} more` : "");
+  return `[not delivered] A background turn's reply named ${paths.length === 1 ? "an attachment" : `${paths.length} attachments`} (${shown}), `
+    + `but that turn's text is never delivered, so nobody received ${paths.length === 1 ? "it" : "them"}. To show ${paths.length === 1 ? "it" : "them"}, send with send_message.`;
+}
+
 /**
  * The note the NEXT turn sees for a block that did not (fully) arrive. Three
  * different facts, three different wordings — the model must not be told
@@ -199,13 +206,6 @@ function excerptOf(text: string, max = 160): string {
  * - UNKNOWN: a timeout, a dead bridge, an abandoned send — it may or may not
  *   have arrived.
  */
-/** The note for attachments named in a turn whose output is never delivered (a heartbeat, a sub-session report). */
-export function suppressedAttachmentsNote(paths: readonly string[]): string {
-  const shown = paths.slice(0, 5).map((path) => excerptOf(path, 120)).join(", ") + (paths.length > 5 ? `, and ${paths.length - 5} more` : "");
-  return `[not delivered] A background turn's reply named ${paths.length === 1 ? "an attachment" : `${paths.length} attachments`} (${shown}), `
-    + `but that turn's text is never delivered, so nobody received ${paths.length === 1 ? "it" : "them"}. To show ${paths.length === 1 ? "it" : "them"}, send with send_message.`;
-}
-
 export function undeliveredBlockNote(channelName: string | undefined, block: string, err: unknown): string {
   const where = channelName ? ` to ${channelName}` : "";
   const why = err === undefined ? "the send timed out and was abandoned" : shortErrorMessage(err);

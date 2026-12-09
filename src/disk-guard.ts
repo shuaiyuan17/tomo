@@ -107,11 +107,6 @@ export function diskPressure(): DiskLevel {
   return active?.level ?? "ok";
 }
 
-/** True while heavy optional work should wait (the disk is `low` or `critical`). */
-export function diskLowForHeavyWork(): boolean {
-  return diskPressure() !== "ok";
-}
-
 export class DiskGuard {
   private current: DiskLevel = "ok";
   private lastState: DiskGuardState | null = null;

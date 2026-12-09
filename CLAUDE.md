@@ -126,9 +126,8 @@ src/
                       #   task-relay (the owning session's turn for a task, taskId when one) make the
                       #   Tasks category — ledger-reader.ts reads older rows into them (task: key;
                       #   relay-wake trigger), never rewriting a row; ledger-reader.ts + cost-report.ts
-                      #   (GET /api/v1/cost: per-file cache, owner's-zone days via local-time.ts);
-                      #   backfill.ts (`tomo usage backfill`: activity log merged into backfill.ndjson
-                      #   whole under a lock; only before ledger-started.json, written once at start)
+                      #   (GET /api/v1/cost: per-file cache, owner's-zone days via local-time.ts;
+                      #   backfill.ndjson, rebuilt history from 0.17 and older, only before ledger-started.json)
   costs.ts, models.ts, litellm.ts        # /cost reports; model aliases; LiteLLM gateway modes
   jsonl.ts, fs-utils.ts, runtime-paths.ts # JSONL readers; atomic writes; SDK session file paths
   file-lock.ts        # withFileLockSync — advisory cross-process lock for the JSON stores

@@ -439,7 +439,7 @@ If LiteLLM returns `System messages are not allowed`, use a LiteLLM build that i
     pet.json                  # Virtual pet state
     summons.json              # Active group summons
     usage/YYYY-MM.ndjson      # Usage ledger: estimated cost and tokens per turn, per model
-    usage/backfill.ndjson     # History from before the ledger started (`tomo usage backfill`)
+    usage/backfill.ndjson     # History from before the ledger started (written by 0.17 and older)
   logs/
     tomo.log                  # Daemon logs (size-rotated: tomo.log.1, tomo.log.2.gz, …)
     activity.ndjson           # Activity log (with metrics enabled)

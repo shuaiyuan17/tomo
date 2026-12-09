@@ -717,24 +717,6 @@ export class LiveSession {
   }
 
   /**
-   * Claim an unowned turn from its first assistant event, labelling the claim
-   * with the kind of block that opened it.
-   *
-   * The label is not decoration. On 2026-08-28 a DM reply the owner never
-   * received was traced to `reason: "assistant_thinking"` in the log: the model
-   * had written its answer inside a `thinking` block, and with `showThinking`
-   * off that block was dropped. Nothing was broken and nothing was logged above
-   * info — the reply simply did not exist as far as delivery was concerned, and
-   * it took a log forensics pass to establish that. So an unowned turn that
-   * opens with a thinking block the flag would hide is a warn, with the length
-   * that made it worth noticing.
-   *
-   * A NON-EMPTY such block is dropped by renderBlock too, so this is still a
-   * shape worth seeing in the log. Nothing about the claim
-   * itself depends on the block's content — `shipBlock` decides delivery, as
-   * it does for every other block.
-   */
-  /**
    * WHOSE RESULT IS THIS. Results are matched to requests by position, so one
    * extra result shifts every later reply onto the next request: on
    * 2026-11-14 a web message got "I'm not sure how to respond to that." and
@@ -801,6 +783,24 @@ export class LiveSession {
     watchBus.publish({ type: "read", sessionKey: this.sessionKey, uuids: read.uuids, requestIds: read.requestIds });
   }
 
+  /**
+   * Claim an unowned turn from its first assistant event, labelling the claim
+   * with the kind of block that opened it.
+   *
+   * The label is not decoration. On 2026-08-28 a DM reply the owner never
+   * received was traced to `reason: "assistant_thinking"` in the log: the model
+   * had written its answer inside a `thinking` block, and with `showThinking`
+   * off that block was dropped. Nothing was broken and nothing was logged above
+   * info — the reply simply did not exist as far as delivery was concerned, and
+   * it took a log forensics pass to establish that. So an unowned turn that
+   * opens with a thinking block the flag would hide is a warn, with the length
+   * that made it worth noticing.
+   *
+   * A NON-EMPTY such block is dropped by renderBlock too, so this is still a
+   * shape worth seeing in the log. Nothing about the claim
+   * itself depends on the block's content — `shipBlock` decides delivery, as
+   * it does for every other block.
+   */
   private claimFirstUnownedEvent(content: unknown[]): void {
     let reason = "assistant_event";
     let openedWithHiddenThinking = false;
@@ -1907,17 +1907,17 @@ export class LiveSession {
     return this.sessionId;
   }
 
+  /** Steered messages riding on the in-flight turn (merged or still pending). */
+  steeredRequestCount(): number {
+    return this.mergedRequests.length + this.pendingSteers.length;
+  }
+
   /**
    * Stop the in-flight turn and retire the session: every request it holds
    * (owner, merged and pending steers) rejects with `err` rather than the
    * generic "Session is closed", so the manager can tell a deliberate stop
    * from a crash and never retries it. Same order as timeoutTurn.
    */
-  /** Steered messages riding on the in-flight turn (merged or still pending). */
-  steeredRequestCount(): number {
-    return this.mergedRequests.length + this.pendingSteers.length;
-  }
-
   interrupt(err: Error): void {
     this.failTurn(err);
     this.close();

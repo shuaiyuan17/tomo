@@ -115,14 +115,12 @@ export interface UsageLedgerRow {
    */
   tools?: number;
   /**
-   * Rebuilt by `tomo usage backfill` from the activity log, not written when
+   * Rebuilt from the activity log (`tomo usage backfill`, 0.17 and older), not written when
    * the result arrived: cost, timings and attribution only — `tokens` are
    * zeros (the activity log never had them) and there is no `models` or
    * `snapshot`.
    */
   backfilled?: true;
-  /** A backfilled row's id (backfillRowId): what a later backfill merges by. */
-  backfillId?: string;
   /**
    * Before the fix of #389 (2026-09-23): a resumed session's first turn was
    * charged the session's whole history, so `costUsd` is too high. Kept, shown
@@ -227,7 +225,7 @@ export class UsageLedger {
 
   /**
    * Record, once ever, when the ledger first started (LEDGER_STARTED_FILE).
-   * `tomo usage backfill` rebuilds history only from before it: from then on
+   * Backfilled history counts only from before it: from then on
    * every turn is the ledger's, a row that failed to land included (its cost
    * rides on the next row), so nothing after it may come from elsewhere.
    * Called at daemon start, before any turn. Never throws.
@@ -381,7 +379,7 @@ export class UsageLedger {
   }
 }
 
-/** `<usage dir>/backfill.ndjson`: history rebuilt by `tomo usage backfill`, replaced whole on each run. */
+/** `<usage dir>/backfill.ndjson`: history from before the ledger, rebuilt by 0.17 and older (`tomo usage backfill`). Only read now. */
 export const BACKFILL_FILE = "backfill.ndjson";
 
 /** `<usage dir>/ledger-started.json`: `{ v: 1, startedAt: <ms epoch> }`, written once ever. */

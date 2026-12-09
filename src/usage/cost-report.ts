@@ -65,7 +65,7 @@ export function buildCostReport(reader: LedgerReader, options: CostReportOptions
   if (files.length > 0) wanted.add(files[0]);
   const chosen = files.filter((f) => wanted.has(f));
   const months = reader.rows(chosen);
-  // History rebuilt by `tomo usage backfill`: all before the ledger started, so it never overlaps the month files.
+  // History rebuilt from the activity log (backfill.ndjson): all before the ledger started, so it never overlaps the month files.
   const backfill = reader.backfillRows();
   const perFile = [...months, backfill];
 

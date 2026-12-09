@@ -147,17 +147,6 @@ export const IMESSAGE_SEND_EFFECTS = [
 ] as const;
 
 /**
- * What a channel reports back about a send the caller cannot otherwise see.
- *
- * Only `replyTo` needs reporting today. Threading support is per message KIND,
- * not per channel: iMessage can thread text (`send.rich`) and attachments
- * (`send.attachment`), both bridge-only, but stickers never (`send.sticker`
- * takes no `reply_to`, and the bridge's `stickerReplyTo` selector is absent).
- * A channel that silently drops the target strands the whole turn unthreaded,
- * because the delivery pipeline attaches it to exactly one message and would
- * consider it spent.
- */
-/**
  * PROVABLY UNDELIVERED. A send can fail in two very different ways, and the
  * difference decides whether the caller may try again by another route.
  *
@@ -273,6 +262,17 @@ export class PartialSendError extends Error {
   }
 }
 
+/**
+ * What a channel reports back about a send the caller cannot otherwise see.
+ *
+ * Only `replyTo` needs reporting today. Threading support is per message KIND,
+ * not per channel: iMessage can thread text (`send.rich`) and attachments
+ * (`send.attachment`), both bridge-only, but stickers never (`send.sticker`
+ * takes no `reply_to`, and the bridge's `stickerReplyTo` selector is absent).
+ * A channel that silently drops the target strands the whole turn unthreaded,
+ * because the delivery pipeline attaches it to exactly one message and would
+ * consider it spent.
+ */
 export interface SendResult {
   /**
    * Whether the requested `replyTo` was actually applied to a message that

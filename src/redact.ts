@@ -24,11 +24,6 @@
 import { scrubKnownSecrets } from "./credentials/redactor.js";
 
 /**
- * Substrings that make a field name a credential regardless of what surrounds
- * them. Matched against the field name lowercased with separators removed, so
- * `api_key`, `apiKey` and `API-KEY` are all `apikey`.
- */
-/**
  * Words that make a field a credential when they appear as a whole segment of
  * its name. SEGMENT, not substring: `tokens` is not a `token`.
  *

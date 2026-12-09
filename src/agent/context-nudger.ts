@@ -20,12 +20,6 @@ const COMPACT_NUDGE_PCT = 80;
 // ASCII (JSON, logs, file contents).
 const PRUNE_NUDGE_MIN_FRAC = 0.10;
 
-/**
- * Dispatches the context-usage nudge turns (prune → daily → compact) and owns
- * their per-session hysteresis latch. The decision itself is
- * `decideContextNudge`; this is the side that reads the session and queues
- * the housekeeping turn through the Agent's cron path.
- */
 /** How an owner-requested compact ended, as far as the harness can tell. */
 export type CompactOutcome = "done" | "unverified" | "failed";
 /** Done only when the recorded context clearly dropped (below 85% of before). */
@@ -33,6 +27,12 @@ export function compactOutcome(usedBefore: number, usedAfter: number): "done" | 
   return usedBefore > 0 && usedAfter > 0 && usedAfter < usedBefore * 0.85 ? "done" : "unverified";
 }
 
+/**
+ * Dispatches the context-usage nudge turns (prune → daily → compact) and owns
+ * their per-session hysteresis latch. The decision itself is
+ * `decideContextNudge`; this is the side that reads the session and queues
+ * the housekeeping turn through the Agent's cron path.
+ */
 export class ContextNudger {
   // Context-usage hysteresis: the highest nudge level already fired for the
   // current over-threshold episode. Cleared when usage drops back below

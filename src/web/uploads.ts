@@ -197,21 +197,6 @@ function stagedUpload(dir: string, uploadId: string, now: number): { kind: "imag
   } finally { closeSync(fd); }
 }
 
-/** Daemon: remove staged uploads once their message is recorded. */
-export function removeUploads(dir: string, uploadIds: readonly string[]): void {
-  for (const id of uploadIds) discardUpload(dir, id);
-}
-
-/**
- * Daemon: CLAIM every upload of one message, atomically per file — each is
- * renamed to `<name>.claim-<tag>` (a rename either happens or not, so two
- * messages naming one upload cannot both get it) — then read and checked
- * (unexpired, an image). Every id is checked before any is used: a
- * duplicate, a missing or a bad one releases the claims taken so far and
- * answers undefined, leaving every upload as it was. `release` puts the
- * files back (the message was not recorded: the page may retry the ids);
- * `finalize` removes them (it was).
- */
 /**
  * Daemon start: claims a crash left behind (claimed, receipt maybe not
  * written). A claim whose request has a receipt was recorded — its staged
@@ -237,6 +222,16 @@ export function recoverClaims(dir: string, recorded: (requestId: string) => bool
 
 /** `kind` "file": a non-image staged as `.bin`; its `type` is a placeholder (the message names the real one). */
 export interface UploadClaim { files: Array<{ id: string; bytes: Buffer; type: string; kind: UploadKind }>; release(): void; finalize(): void }
+/**
+ * Daemon: CLAIM every upload of one message, atomically per file — each is
+ * renamed to `<name>.claim-<tag>` (a rename either happens or not, so two
+ * messages naming one upload cannot both get it) — then read and checked
+ * (unexpired, an image). Every id is checked before any is used: a
+ * duplicate, a missing or a bad one releases the claims taken so far and
+ * answers undefined, leaving every upload as it was. `release` puts the
+ * files back (the message was not recorded: the page may retry the ids);
+ * `finalize` removes them (it was).
+ */
 export function claimUploads(dir: string, uploadIds: readonly string[], tag: string, now = Date.now()): UploadClaim | undefined {
   if (new Set(uploadIds).size !== uploadIds.length || !/^[A-Za-z0-9-]{1,64}$/.test(tag)) return undefined;
   const claimed: Array<{ id: string; from: string; to: string; ext: string }> = [];

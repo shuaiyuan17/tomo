@@ -4,7 +4,6 @@ import {
   formatTomoEvent,
   parseTomoEvent,
   stripLeadingTomoEvents,
-  isHarnessEventText,
   isOwnerAudienceNote,
   isoTimestampWithOffset,
   markOwnerAudience,
@@ -171,27 +170,6 @@ describe("stripLeadingTomoEvents", () => {
 
   it("passes plain text through", () => {
     expect(stripLeadingTomoEvents("just a message")).toBe("just a message");
-  });
-});
-
-describe("isHarnessEventText — tolerant dual-format reader", () => {
-  it("recognizes the new envelope", () => {
-    expect(isHarnessEventText(formatTomoEvent("heartbeat", "It is Fri."))).toBe(true);
-  });
-
-  it("recognizes both legacy conventions", () => {
-    expect(isHarnessEventText("System: It is Fri, Jun 5. Weather ...")).toBe(true);
-    expect(isHarnessEventText("[System: audience switched — ...]")).toBe(true);
-  });
-
-  it("ignores leading whitespace", () => {
-    expect(isHarnessEventText("  \nSystem: hi")).toBe(true);
-  });
-
-  it("rejects real user messages, including ones that mention the markers", () => {
-    expect(isHarnessEventText("hey what's up")).toBe(false);
-    expect(isHarnessEventText("the System: prefix is legacy now")).toBe(false);
-    expect(isHarnessEventText("[via satellite +1555] hello")).toBe(false);
   });
 });
 

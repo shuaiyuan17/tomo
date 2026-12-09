@@ -85,7 +85,6 @@ export const WEB_REQUEST_QUOTE_LIMIT = 200;
 export interface HistoryMessage extends SessionMessage { id: string }
 export interface HistoryPage { messages: HistoryMessage[]; nextCursor: string | null; revision?: string }
 export type WebTaskState = "running" | "completed" | "failed" | "stopped" | "ended";
-/** A subagent / background task for the read-only "working now" panel. */
 /**
  * The owner's sub-sessions (long tasks on `task:<id>` keys, src/agent/subsessions)
  * as the Tasks rail lists them. Archived ones are never shown; ended ones only
@@ -218,6 +217,7 @@ export interface WebSubsessionDoneResult { task: WebSubsession }
 /** A sub-session id as the routes accept it. */
 export const SUBSESSION_ID = /^s[1-9]\d{0,8}$/;
 
+/** A subagent / background task for the read-only "working now" panel. */
 export interface WebTask {
   /**
    * The browser session it runs in. For a task of one of the owner's
@@ -408,12 +408,6 @@ export interface WebUsage {
 export const USAGE_RPC_TIMEOUT_MS = 24_000;
 /** An MCP reconnect waits on the SDK (the daemon gives up at 20s); under the HTTP socket timeout too. */
 export const MCP_RECONNECT_RPC_TIMEOUT_MS = 24_000;
-/**
- * `GET /api/v1/cost?from&to`: the Study Cost page, from the usage ledger
- * (`~/.tomo/data/usage/YYYY-MM.ndjson`). Every dollar figure is the SDK's
- * estimate at API list prices, never a bill. Dates are `YYYY-MM-DD` in
- * `timeZone` (the owner's), whose midnights are the day boundaries.
- */
 /** tasks: sub-sessions' own turns plus the turns their owning session ran for them. */
 export type WebCostCategory = "you" | "background" | "scheduled" | "tasks";
 export type WebCostSplit = Record<WebCostCategory, number>;
@@ -426,7 +420,7 @@ export interface WebCostDay {
   recorded: boolean;
   /** Before the #389 fix (Sep 23): too high, shown marked, never compared. */
   overcounted: boolean;
-  /** Rebuilt from the activity log (`tomo usage backfill`). */
+  /** Rebuilt from the activity log (backfill.ndjson). */
   backfilled: boolean;
 }
 /** One local clock hour, summed over the range. */
@@ -529,6 +523,12 @@ export interface WebCostLimitWindow {
 }
 /** The newest quota sample in `limits.ndjson`; null when there is none. */
 export interface WebCostLimits { sampledAt: string; source: string; windows: WebCostLimitWindow[] }
+/**
+ * `GET /api/v1/cost?from&to`: the Study Cost page, from the usage ledger
+ * (`~/.tomo/data/usage/YYYY-MM.ndjson`). Every dollar figure is the SDK's
+ * estimate at API list prices, never a bill. Dates are `YYYY-MM-DD` in
+ * `timeZone` (the owner's), whose midnights are the day boundaries.
+ */
 export interface WebCost {
   from: string;
   to: string;
@@ -786,7 +786,6 @@ export class WebError extends Error {
 /** What the owner can do to a running task from the task view. */
 export const TASK_ACTIONS = ["stop", "background"] as const;
 export type TaskAction = (typeof TASK_ACTIONS)[number];
-/** This is a closed RPC protocol, never a generic method/file/command proxy. */
 /** A sub-session search query (`GET /api/v1/subsessions?q=`) is cut to this many UTF-16 units, at a whole character. */
 export const SEARCH_QUERY_MAX = 200;
 
@@ -800,6 +799,7 @@ export function clipSearchQuery(query: string): string {
   return out;
 }
 
+/** This is a closed RPC protocol, never a generic method/file/command proxy. */
 export const rpcSchema = z.discriminatedUnion("method", [
   z.object({ method: z.literal("message"), epoch: z.uuid(), input: messageInputSchema }).strict(),
   /** The daemon's current epoch, for local (web-process) mutations. */

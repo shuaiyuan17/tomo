@@ -147,15 +147,6 @@ function registryLinkSignature(entries: SessionEntry[]): string {
 
 export { RECALL_SCAN_BUDGET, type RecallScanBudget, type TranscriptRecall, type TranscriptRecallHit } from "./transcript-search.js";
 
-/**
- * The registry file exists but could not be turned into a session list — a
- * JSON parse failure, a transient `EMFILE`/`EIO`, a half-restored file. Carries
- * the underlying error as `cause`.
- *
- * Thrown by `saveRegistry()` rather than by the read: the read keeps serving
- * the last state we successfully loaded, which is strictly better than `[]`,
- * but nothing may be persisted from it until the file can be read again.
- */
 /** What identifies one published version of the registry file. */
 interface RegistryFileIdentity {
   dev: bigint;
@@ -174,6 +165,15 @@ function sameRegistryFile(a: RegistryFileIdentity | null, b: RegistryFileIdentit
     && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs;
 }
 
+/**
+ * The registry file exists but could not be turned into a session list — a
+ * JSON parse failure, a transient `EMFILE`/`EIO`, a half-restored file. Carries
+ * the underlying error as `cause`.
+ *
+ * Thrown by `saveRegistry()` rather than by the read: the read keeps serving
+ * the last state we successfully loaded, which is strictly better than `[]`,
+ * but nothing may be persisted from it until the file can be read again.
+ */
 export class SessionRegistryReadError extends Error {
   readonly path: string;
   constructor(path: string, cause: unknown) {
@@ -484,25 +484,6 @@ export class SessionStore {
       session.messages.splice(0, session.messages.length - this.tailLimit);
       this.maybeRotateTranscript(key);
     }
-  }
-
-  /** Append a tool summary entry for a completed tool chain */
-  appendToolSummary(key: string, opts: {
-    toolsUsed: string[];
-    toolCallCount: number;
-    content: string;
-    timestamp: number;
-    sdkMessageUuid?: string;
-  }): void {
-    this.append(key, {
-      role: "tool_summary",
-      content: opts.content,
-      channel: "sdk",
-      timestamp: opts.timestamp,
-      toolsUsed: opts.toolsUsed,
-      toolCallCount: opts.toolCallCount,
-      sdkMessageUuid: opts.sdkMessageUuid,
-    });
   }
 
   /** Search the transcript by text query; see `searchTranscript` in transcript-search.ts. */

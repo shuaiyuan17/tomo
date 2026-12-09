@@ -22,16 +22,6 @@ export function isRawJsonlLine(value: unknown): value is RawJsonlLine {
 }
 
 /**
- * Serialize one record from `parseJsonl(text, { preserveUnparseable: true })`.
- * Real records stringify; carried-through lines are emitted exactly as read,
- * including any leading/trailing whitespace within the line.
- *
- * Note this is per-line fidelity, not whole-file fidelity: `parseJsonl` skips
- * blank lines in every mode, so a file round-tripped through parse+serialize
- * loses its blank lines (JSONL has no semantics for them and the SDK never
- * writes them). Every line that carries content survives.
- */
-/**
  * True for a value a JSONL reader may hand out as a record: a plain object,
  * not `null`, a bare number or string, or an array. Every line in the files
  * Tomo reads is an object; one that parses to anything else is corrupt (a
@@ -44,6 +34,16 @@ export function isJsonlRecord(value: unknown): value is object {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+/**
+ * Serialize one record from `parseJsonl(text, { preserveUnparseable: true })`.
+ * Real records stringify; carried-through lines are emitted exactly as read,
+ * including any leading/trailing whitespace within the line.
+ *
+ * Note this is per-line fidelity, not whole-file fidelity: `parseJsonl` skips
+ * blank lines in every mode, so a file round-tripped through parse+serialize
+ * loses its blank lines (JSONL has no semantics for them and the SDK never
+ * writes them). Every line that carries content survives.
+ */
 export function serializeJsonlRecord(value: unknown): string {
   return isRawJsonlLine(value) ? value[RAW_JSONL_LINE] : JSON.stringify(value);
 }

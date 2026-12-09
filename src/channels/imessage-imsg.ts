@@ -32,11 +32,6 @@ const TEXT_CHUNK_LIMIT = 4000;
 const RECENT_MESSAGES_PER_CHAT = 50;
 
 /**
- * True when an outbound message part is exactly one http(s) URL and nothing
- * else — the only shape eligible for a rich link preview send (send.rich's
- * url mode carries no accompanying text).
- */
-/**
  * imsg addresses a conversation two ways, and the params are mutually
  * exclusive: `chat_guid` (a chat selector — what inbound events carry and what
  * sessions are keyed by, e.g. "any;-;+15551234567") or, for the plain `send`
@@ -52,6 +47,11 @@ export function isImsgChatGuid(chatId: string): boolean {
   return chatId.includes(";");
 }
 
+/**
+ * True when an outbound message part is exactly one http(s) URL and nothing
+ * else — the only shape eligible for a rich link preview send (send.rich's
+ * url mode carries no accompanying text).
+ */
 function isBareHttpUrl(part: string): boolean {
   const trimmed = part.trim();
   return /^https?:\/\/\S+$/i.test(trimmed);

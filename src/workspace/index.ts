@@ -459,9 +459,10 @@ function ownerNotes(subsessions: boolean): string {
 }
 
 /**
- * The parts of the system prompt whose change RETIRES live sessions: SOUL,
- * AGENT, IDENTITY and the harness rules. MEMORY.md and the people roster are
- * deliberately not here — they change often (the model itself saves memories
+ * The parts of the system prompt whose change RETIRES the live sessions that
+ * compact in-process (SDK auto-compaction; see the manager's
+ * sweepPromptChanges): SOUL, AGENT, IDENTITY and the harness rules. MEMORY.md
+ * and the people roster are deliberately not here — they change often (the model itself saves memories
  * as it goes), and retiring every session on each save threw away every
  * session's prompt cache and restarted its CLI and MCP servers. A live session
  * keeps the memory and roster it was built with and is told what changed

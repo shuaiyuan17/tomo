@@ -73,7 +73,9 @@ vi.mock("../src/agent/live-session.js", () => {
 });
 
 vi.mock("../src/agent/sdk-options.js", () => ({
-  usesLcmCompact: (key: string) => !key.startsWith("task:"),
+  // As with lcm.groupCompactStyle "sdk": a group compacts in-process, so an
+  // identity change retires it (the "prompt-change retire" row).
+  usesLcmCompact: (key: string) => !key.startsWith("task:") && !key.startsWith("telegram:-"),
   sdkOptions: (_server: unknown, resume: unknown) => {
     mockState.resumes.push(resume);
     return { model: "test-model" };
@@ -119,7 +121,8 @@ interface Internals {
   sessionForTurn(key: string, steer: boolean, token: { interrupted: boolean }): Promise<unknown>;
 }
 
-const KEY = "dm:owner";
+/** A group whose compaction runs in-process (see the sdk-options mock). */
+const KEY = "telegram:-100";
 const LIVE_ID = "sdk-live";
 
 /**

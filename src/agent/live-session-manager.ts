@@ -57,6 +57,18 @@ export const PROMPT_RETIRE_REPORT_WAIT_MS = 10 * 60 * 1000;
  * that stringifies to the same shape only when it is literally the same
  * object — which the identity check below already covers.
  */
+/**
+ * Whether the session on `key` compacts inside its live process (SDK
+ * auto-compaction is on for it: a group with `lcm.groupCompactStyle = "sdk"`)
+ * rather than through tomo's LCM (an on-disk rewrite and a reload). Task
+ * sessions compact in-process too (`/compact`), but are not counted here:
+ * only the identity sweep asks, and a task's prompt has no identity parts.
+ * See sweepPromptChanges.
+ */
+function compactsInProcess(key: string): boolean {
+  return !isTaskSessionKey(key) && !usesLcmCompact(key);
+}
+
 function sameServerConfig(a: McpServerConfig | undefined, b: McpServerConfig): boolean {
   if (a === b) return true;
   if (!a) return false;
@@ -186,8 +198,9 @@ export interface PromptContextTicket {
  */
 export interface LiveSessionManagerDeps {
   /**
-   * The workspace prompt parts whose change retires live sessions (SOUL,
-   * AGENT, IDENTITY, harness rules) — hashed to detect a change. NOT MEMORY.md
+   * The workspace prompt parts whose change retires the live sessions that
+   * compact in-process (SOUL, AGENT, IDENTITY, harness rules; see
+   * sweepPromptChanges) — hashed to detect a change. NOT MEMORY.md
    * or the people roster: those reach a live session as a note instead (see
    * `promptContextSnapshot` and `takePromptContextNote`). Per-session blocks
    * and the SDK cache-boundary marker do not belong here either. A block array
@@ -305,7 +318,7 @@ export const MCP_MANUAL_RECONNECT_WAIT_MS = 20_000;
 /**
  * Owns the LiveSession lifecycle: creation (with SDK-session resume and
  * pre-resume repair), the system-prompt-hash sweep that retires stale
- * sessions, the send/steer retry policy, and shutdown. This is the
+ * sessions that compact in-process, the send/steer retry policy, and shutdown. This is the
  * concurrency-sensitive core moved verbatim out of Agent.
  */
 export class LiveSessionManager {
@@ -922,32 +935,39 @@ export class LiveSessionManager {
 
   /**
    * Detect changes to the prompt's IDENTITY parts (SOUL, AGENT, IDENTITY,
-   * harness rules — `buildIdentityPrompt`) and mark every current session
-   * prompt-stale. MEMORY.md and people-roster edits do not count: they used to
-   * retire every live session (the model saves memories as it goes), wiping
-   * every session's prompt cache and restarting its CLI and MCP servers for a
-   * one-line change. A live session is now told about those as a note before
-   * its next turn (`takePromptContextNote`). For an identity change: mark every
-   * current session prompt-stale
-   * instead of retiring them all on the spot. Retiring en masse dropped every
-   * MCP connection and prompt-cache prefix at once, and yanking a busy session
-   * out of the map orphaned its in-flight turn as a steering target — the next
-   * message for its key spawned a parallel fresh session while the old turn
-   * was still running. Each stale session is retired at its own next idle
-   * boundary (no turn in flight, no queued/steered work) by retireWhenIdle, so
-   * active conversations finish undisturbed and reconnects stagger with each
-   * key's natural traffic. A new conversation gets the changed prompt at once;
-   * a resumed one keeps the prompt the SDK recorded until it is compacted.
+   * harness rules — `buildIdentityPrompt`) and mark the live sessions that
+   * compact IN-PROCESS prompt-stale (`compactsInProcess`). MEMORY.md and
+   * people-roster edits do not count: a live session is told about those as a
+   * note before its next turn (`takePromptContextNote`).
+   *
+   * WHY ONLY THOSE. The SDK records a conversation's system prompt and every
+   * resume sends that record, whatever prompt it is handed. A compaction
+   * inside a live process (SDK auto-compaction, `/compact`) writes a new
+   * record: the prompt THAT PROCESS was started with (checked on SDK
+   * 0.3.337). So for a session that compacts in-process, closing a stale
+   * process before its compaction is what lets the compaction record the new
+   * text. A session tomo's LCM compacts (on disk, then a reload: a new process
+   * built from the current files) gains nothing from a retirement — the
+   * resume replays the record either way — and lost its background work, MCP
+   * connections and warm process for it. Those are left alone.
+   *
+   * A task session (`task:`) compacts in-process too, but is left out: its
+   * prompt does not include the identity parts.
+   *
+   * A stale session is not retired on the spot: yanking a busy one out of the
+   * map orphaned its in-flight turn as a steering target. Each is retired at
+   * its own next idle boundary (no turn in flight, no queued/steered work) by
+   * retireWhenIdle, so active conversations finish undisturbed.
    */
   private sweepPromptChanges(): void {
     const currentHash = this.hashString(flattenSystemPrompt(this.deps.buildIdentityPrompt()));
     if (this.lastPromptHash && currentHash !== this.lastPromptHash) {
-      log.info("System prompt changed; retiring live sessions at their next idle boundary");
+      log.info("System prompt changed; retiring live sessions that compact in-process at their next idle boundary");
       for (const [key, session] of this.liveSessions) {
         // A closing (reaped) entry is already on its way out; retiring it
         // would drop it from the map before its CLI has exited.
         if (this.promptStale.has(session) || this.closing.has(session)) continue;
-        if (isTaskSessionKey(key)) continue;
+        if (!compactsInProcess(key)) continue;
         this.markPromptStale(key, session);
       }
     }
@@ -1035,8 +1055,8 @@ export class LiveSessionManager {
   /**
    * The prompt as `session` should get it. The change note is taken before
    * the turn has its session, and the session can still be replaced after
-   * that (an identity change retires it in getOrCreateLiveSession, a session
-   * error retries on a new one). A replacement is built from the current
+   * that (an identity change retires one that compacts in-process in
+   * getOrCreateLiveSession, a session error retries on a new one). A replacement is built from the current
    * files, so a note written for its predecessor would tell it its prompt
    * shows text it does not: strip it. The ticket travels with the request
    * (`RunWithRetryRequest.contextNote`), so this never matches notes by text.
@@ -1070,7 +1090,8 @@ export class LiveSessionManager {
 
   /**
    * Close a prompt-stale session once it is truly idle — the next message for
-   * its key then creates a fresh session with the new prompt. An already-idle
+   * its key then starts a process with the new prompt, which the session's
+   * next in-process compaction records. An already-idle
    * session closes synchronously (its idle boundary is now). Closing a busy
    * session instead would reject its in-flight turn, and runWithRetry's
    * reset-and-retry branch would re-run the whole turn, repeating side effects
@@ -1090,8 +1111,8 @@ export class LiveSessionManager {
     //
     // Background tasks count too. A turn that launched a background subagent
     // ends while the subagent keeps working, and close() kills it mid-run —
-    // so an edit to a prompt file (MEMORY.md, SOUL.md…) during a long agent
-    // run used to cut the agent off. Wait for the SDK to report the
+    // so an edit to a prompt file (SOUL.md…) during a long agent run used to
+    // cut the agent off. Wait for the SDK to report the
     // background set empty, but only up to a cap: a hung task must not keep
     // a stale prompt alive forever.
     // The cap starts at the first foreground-idle moment with background work,
@@ -1948,8 +1969,8 @@ export class LiveSessionManager {
    */
   private variantSwitchBlocker(key: string, session: LiveSession, own: { interrupted: boolean }): string | undefined {
     if (session.isBusy()) return "a turn is running";
-    // retireWhenIdle is in charge of it, and is waiting on its background work.
-    if (this.promptStale.has(session)) return "it is retiring for a prompt change";
+    // No prompt-stale check: only a dm: session switches variants, and it is
+    // compacted by LCM, so the identity sweep never retires it.
     for (const other of this.dispatches.get(key) ?? []) if (other !== own) return "another turn is starting";
     if (this.sessionHolds.has(key)) return "a rewind or compaction holds the session";
     const work = this.workBlocker(key, session);

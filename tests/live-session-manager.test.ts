@@ -63,6 +63,8 @@ const { mockState } = vi.hoisted(() => ({
     resumes: [] as unknown[],
     /** When set, reconnectMcpServer() waits on it (a reconnect still running). */
     reconnectGate: null as null | Promise<void>,
+    /** lcm.groupCompactStyle as the mocked usesLcmCompact reads it ("sdk": groups compact in-process). */
+    groupCompactStyle: "lcm" as "lcm" | "sdk",
   },
 }));
 
@@ -161,7 +163,8 @@ vi.mock("../src/agent/live-session.js", () => {
 });
 
 vi.mock("../src/agent/sdk-options.js", () => ({
-  usesLcmCompact: (key: string) => !key.startsWith("task:"),
+  // As the real one: tasks and (with groupCompactStyle "sdk") groups compact in-process.
+  usesLcmCompact: (key: string) => !key.startsWith("task:") && !(key.startsWith("telegram:-") && mockState.groupCompactStyle === "sdk"),
   sdkOptions: (_server: unknown, _resume: unknown, _model: unknown, ctx: {
     sessionKey: string;
     onPromptContext?: (c: { memory: string[]; people: string[] }) => void;
@@ -254,6 +257,7 @@ beforeEach(() => {
   mockState.closeGate = null;
   mockState.reconnectGate = null;
   mockState.resumes = [];
+  mockState.groupCompactStyle = "lcm";
   mockConfig.liveSessionIdleTimeoutMs = 60 * 60 * 1000;
 });
 
@@ -295,110 +299,155 @@ describe("LiveSessionManager session lifecycle", () => {
   });
 
   it("retires idle sessions immediately when the system prompt changes", async () => {
+    mockState.groupCompactStyle = "sdk";
     let prompt = "v1";
     const manager = new LiveSessionManager(makeDeps({ buildIdentityPrompt: () => prompt }));
 
-    await manager.getOrCreateLiveSession("telegram:1");
+    await manager.getOrCreateLiveSession("telegram:-1");
     const first = mockState.instances[0];
 
     prompt = "v2";
-    const second = fake(await manager.getOrCreateLiveSession("telegram:2"));
+    const second = fake(await manager.getOrCreateLiveSession("telegram:-2"));
 
     expect(first.closed).toBe(true);
     expect(second).not.toBe(first);
-    // telegram:1 gets a fresh session with the new prompt on next use
-    const replacement = fake(await manager.getOrCreateLiveSession("telegram:1"));
+    // telegram:-1 gets a fresh session with the new prompt on next use
+    const replacement = fake(await manager.getOrCreateLiveSession("telegram:-1"));
     expect(replacement).not.toBe(first);
   });
 
   // The same key asks again after the identity prompt changed: the check runs
   // on reuse too, not only when another key builds a session.
-  it("still retires a live session when SOUL/AGENT/IDENTITY or the harness rules change, even when its key would just reuse it", async () => {
+  it("still retires a group session that compacts in-process when SOUL/AGENT/IDENTITY or the harness rules change, even when its key would just reuse it", async () => {
+    mockState.groupCompactStyle = "sdk";
     let identity = "identity-v1";
     const manager = new LiveSessionManager(makeDeps({
       buildIdentityPrompt: () => identity,
       promptContextSnapshot: () => ({ memory: [], people: [] }),
     }));
-    const first = fake(await manager.getOrCreateLiveSession("dm:owner"));
+    const first = fake(await manager.getOrCreateLiveSession("telegram:-1"));
     identity = "identity-v2";
-    const second = fake(await manager.getOrCreateLiveSession("dm:owner"));
+    const second = fake(await manager.getOrCreateLiveSession("telegram:-1"));
     expect(first.closed).toBe(true);
     expect(second).not.toBe(first);
   });
 
+  // The SDK resends the conversation's recorded prompt on every resume, and
+  // an LCM compaction reloads into a new process anyway: retiring a session
+  // LCM compacts would only cut its work and its MCP connections.
+  it("does not retire sessions LCM compacts (the owner's DM, a default-style group) when the identity prompt changes", async () => {
+    let identity = "identity-v1";
+    const manager = new LiveSessionManager(makeDeps({
+      buildIdentityPrompt: () => identity,
+      promptContextSnapshot: () => ({ memory: [], people: [] }),
+    }));
+    const dm = fake(await manager.getOrCreateLiveSession("dm:owner"));
+    const group = fake(await manager.getOrCreateLiveSession("telegram:-1"));
+    dm.background = true; // a subagent the owner's last turn launched
+    identity = "identity-v2";
+    expect(await manager.getOrCreateLiveSession("dm:owner")).toBe(dm);
+    expect(await manager.getOrCreateLiveSession("telegram:-1")).toBe(group);
+    await flushMicrotasks();
+    expect(dm.closed).toBe(false);
+    expect(group.closed).toBe(false);
+    expect(dm.bgWaits).toHaveLength(0);
+    // Nothing is parked on them: the idle reaper treats them as usual.
+    dm.background = false;
+    expect(manager.reapIdleSessions(dm.lastActivityAt() + 2 * 60 * 60 * 1000)).toEqual(expect.arrayContaining(["dm:owner", "telegram:-1"]));
+  });
+
+  it("splits one identity change: the sdk-style group retires, the DM and the task stay", async () => {
+    mockState.groupCompactStyle = "sdk";
+    let identity = "identity-v1";
+    const manager = new LiveSessionManager(makeDeps({ buildIdentityPrompt: () => identity }));
+    const dm = fake(await manager.getOrCreateLiveSession("dm:owner"));
+    const group = fake(await manager.getOrCreateLiveSession("telegram:-1"));
+    const task = fake(await manager.getOrCreateLiveSession("task:s1"));
+    identity = "identity-v2";
+    expect(await manager.getOrCreateLiveSession("dm:owner")).toBe(dm);
+    expect(group.closed).toBe(true);
+    expect(dm.closed).toBe(false);
+    expect(task.closed).toBe(false);
+    expect(await manager.getOrCreateLiveSession("task:s1")).toBe(task);
+  });
+
   it("does not read the cache-boundary marker as a prompt change", async () => {
+    mockState.groupCompactStyle = "sdk";
     const BOUNDARY = "__SYSTEM_PROMPT_DYNAMIC_BOUNDARY__";
     let prompt: string | string[] = "v1";
     const manager = new LiveSessionManager(makeDeps({ buildIdentityPrompt: () => prompt }));
 
-    const first = fake(await manager.getOrCreateLiveSession("telegram:1"));
+    const first = fake(await manager.getOrCreateLiveSession("telegram:-1"));
 
     // Same workspace content, now handed over as blocks around the marker.
     prompt = ["v1", BOUNDARY];
-    expect(await manager.getOrCreateLiveSession("telegram:1")).toBe(first);
+    expect(await manager.getOrCreateLiveSession("telegram:-1")).toBe(first);
     expect(first.isAlive()).toBe(true);
 
     // A real content change still retires it.
     prompt = ["v2", BOUNDARY];
-    const second = fake(await manager.getOrCreateLiveSession("telegram:1"));
+    const second = fake(await manager.getOrCreateLiveSession("telegram:-1"));
     expect(first.isAlive()).toBe(false);
     expect(second).not.toBe(first);
   });
 
   it("keeps a busy session serving its in-flight conversation across a prompt change", async () => {
+    mockState.groupCompactStyle = "sdk";
     let prompt = "v1";
     const manager = new LiveSessionManager(makeDeps({ buildIdentityPrompt: () => prompt }));
 
-    await manager.getOrCreateLiveSession("telegram:1");
+    await manager.getOrCreateLiveSession("telegram:-1");
     const busySession = mockState.instances[0];
     busySession.busy = true;
 
     prompt = "v2";
-    await manager.getOrCreateLiveSession("telegram:2");
+    await manager.getOrCreateLiveSession("telegram:-2");
 
     // Not retired mid-turn: still alive, still the target for its key so
     // mid-turn messages steer into the running conversation instead of
     // spawning a parallel fresh session.
     expect(busySession.closed).toBe(false);
-    expect(manager.isAlive("telegram:1")).toBe(true);
-    expect(await manager.getOrCreateLiveSession("telegram:1")).toBe(busySession);
+    expect(manager.isAlive("telegram:-1")).toBe(true);
+    expect(await manager.getOrCreateLiveSession("telegram:-1")).toBe(busySession);
 
     // Retired at its idle boundary; the next message gets a fresh session.
     busySession.busy = false;
     busySession.releaseIdle();
     await flushMicrotasks();
     expect(busySession.closed).toBe(true);
-    const replacement = fake(await manager.getOrCreateLiveSession("telegram:1"));
+    const replacement = fake(await manager.getOrCreateLiveSession("telegram:-1"));
     expect(replacement).not.toBe(busySession);
     expect(replacement.isAlive()).toBe(true);
   });
 
   it("does not retire sessions created after the change — they already have the fresh prompt", async () => {
+    mockState.groupCompactStyle = "sdk";
     let prompt = "v1";
     const manager = new LiveSessionManager(makeDeps({ buildIdentityPrompt: () => prompt }));
 
-    await manager.getOrCreateLiveSession("telegram:1");
+    await manager.getOrCreateLiveSession("telegram:-1");
     prompt = "v2";
     // Old session was idle → retired at this boundary; rebuilt with v2.
-    const fresh = fake(await manager.getOrCreateLiveSession("telegram:1"));
+    const fresh = fake(await manager.getOrCreateLiveSession("telegram:-1"));
 
     // Subsequent traffic with an unchanged prompt never touches it.
-    await manager.getOrCreateLiveSession("telegram:2");
+    await manager.getOrCreateLiveSession("telegram:-2");
     expect(fresh.isAlive()).toBe(true);
-    expect(await manager.getOrCreateLiveSession("telegram:1")).toBe(fresh);
+    expect(await manager.getOrCreateLiveSession("telegram:-1")).toBe(fresh);
   });
 
   it("waits for background tasks before retiring an idle prompt-stale session", async () => {
+    mockState.groupCompactStyle = "sdk";
     let prompt = "v1";
     const manager = new LiveSessionManager(makeDeps({ buildIdentityPrompt: () => prompt }));
 
-    await manager.getOrCreateLiveSession("telegram:1");
+    await manager.getOrCreateLiveSession("telegram:-1");
     const session = mockState.instances[0];
     // Turn over, but a background subagent it launched is still running.
     session.background = true;
 
     prompt = "v2";
-    await manager.getOrCreateLiveSession("telegram:2");
+    await manager.getOrCreateLiveSession("telegram:-2");
     await flushMicrotasks();
 
     expect(session.closed).toBe(false);
@@ -428,14 +477,15 @@ describe("LiveSessionManager session lifecycle", () => {
   });
 
   it("retires without the report turn once the report wait runs out", async () => {
+    mockState.groupCompactStyle = "sdk";
     let prompt = "v1";
     const manager = new LiveSessionManager(makeDeps({ buildIdentityPrompt: () => prompt }));
-    await manager.getOrCreateLiveSession("telegram:1");
+    await manager.getOrCreateLiveSession("telegram:-1");
     const session = mockState.instances[0];
     // Drained while a turn was running (result folded into it): no follow-up comes.
     session.awaitingReport = true;
     prompt = "v2";
-    await manager.getOrCreateLiveSession("telegram:2");
+    await manager.getOrCreateLiveSession("telegram:-2");
     await flushMicrotasks();
     expect(session.closed).toBe(false);
     session.turnWaits[0].resolve(false);
@@ -444,13 +494,14 @@ describe("LiveSessionManager session lifecycle", () => {
   });
 
   it("does not close a session whose new turn started while the background wait timed out", async () => {
+    mockState.groupCompactStyle = "sdk";
     let prompt = "v1";
     const manager = new LiveSessionManager(makeDeps({ buildIdentityPrompt: () => prompt }));
-    await manager.getOrCreateLiveSession("telegram:1");
+    await manager.getOrCreateLiveSession("telegram:-1");
     const session = mockState.instances[0];
     session.background = true;
     prompt = "v2";
-    await manager.getOrCreateLiveSession("telegram:2");
+    await manager.getOrCreateLiveSession("telegram:-2");
     await flushMicrotasks();
 
     // A user turn starts during the wait, then the cap expires mid-turn.
@@ -467,15 +518,16 @@ describe("LiveSessionManager session lifecycle", () => {
   });
 
   it("starts the background wait cap at foreground idle, not when retirement was scheduled", async () => {
+    mockState.groupCompactStyle = "sdk";
     vi.useFakeTimers();
     try {
       let prompt = "v1";
       const manager = new LiveSessionManager(makeDeps({ buildIdentityPrompt: () => prompt }));
-      await manager.getOrCreateLiveSession("telegram:1");
+      await manager.getOrCreateLiveSession("telegram:-1");
       const session = mockState.instances[0];
       session.busy = true;
       prompt = "v2";
-      await manager.getOrCreateLiveSession("telegram:2");
+      await manager.getOrCreateLiveSession("telegram:-2");
 
       // A turn longer than the cap, which launches a subagent just before it ends.
       vi.setSystemTime(Date.now() + PROMPT_RETIRE_BACKGROUND_WAIT_MS + 60_000);
@@ -493,15 +545,16 @@ describe("LiveSessionManager session lifecycle", () => {
   });
 
   it("retires a prompt-stale session anyway when background tasks outlive the wait cap", async () => {
+    mockState.groupCompactStyle = "sdk";
     let prompt = "v1";
     const manager = new LiveSessionManager(makeDeps({ buildIdentityPrompt: () => prompt }));
 
-    await manager.getOrCreateLiveSession("telegram:1");
+    await manager.getOrCreateLiveSession("telegram:-1");
     const session = mockState.instances[0];
     session.background = true;
 
     prompt = "v2";
-    await manager.getOrCreateLiveSession("telegram:2");
+    await manager.getOrCreateLiveSession("telegram:-2");
     await flushMicrotasks();
     expect(session.closed).toBe(false);
 
@@ -512,14 +565,15 @@ describe("LiveSessionManager session lifecycle", () => {
   });
 
   it("stop() also closes sessions still retiring after a prompt change", async () => {
+    mockState.groupCompactStyle = "sdk";
     let prompt = "v1";
     const manager = new LiveSessionManager(makeDeps({ buildIdentityPrompt: () => prompt }));
 
-    await manager.getOrCreateLiveSession("telegram:1");
+    await manager.getOrCreateLiveSession("telegram:-1");
     const busySession = mockState.instances[0];
     busySession.busy = true;
     prompt = "v2";
-    const current = fake(await manager.getOrCreateLiveSession("telegram:2"));
+    const current = fake(await manager.getOrCreateLiveSession("telegram:-2"));
 
     await manager.stop();
 
@@ -1060,15 +1114,16 @@ describe("LiveSessionManager idle reaper", () => {
   });
 
   it("leaves a prompt-stale session to its own retirement", async () => {
+    mockState.groupCompactStyle = "sdk";
     let prompt = "v1";
     const manager = new LiveSessionManager(makeDeps({ buildIdentityPrompt: () => prompt }));
-    await manager.getOrCreateLiveSession("telegram:1");
+    await manager.getOrCreateLiveSession("telegram:-1");
     const stale = mockState.instances[0];
     stale.busy = true;
     prompt = "v2";
-    await manager.getOrCreateLiveSession("telegram:2");
+    await manager.getOrCreateLiveSession("telegram:-2");
     stale.busy = false; // idle, but retireWhenIdle is still parked on waitForIdle
-    expect(manager.reapIdleSessions(stale.lastActivityAt() + 2 * HOUR)).not.toContain("telegram:1");
+    expect(manager.reapIdleSessions(stale.lastActivityAt() + 2 * HOUR)).not.toContain("telegram:-1");
   });
 
   it("does nothing when the timeout is 0", async () => {
@@ -1392,6 +1447,20 @@ describe("LiveSessionManager memory change notes", () => {
     expect(manager.takePromptContextNote("dm:owner")?.prefix).toContain("read the current version");
   });
 
+  // A prompt-stale session takes no note (it is about to be replaced). The DM
+  // is no longer marked stale by an identity change, so its notes are not
+  // held behind a retirement that waits on background work.
+  it("keeps telling the DM about memory changes after an identity change, background work running", async () => {
+    let identity = "identity-v1";
+    const { manager, set } = setup(mem("- a"), { identity: () => identity });
+    const dm = fake(await manager.getOrCreateLiveSession("dm:owner"));
+    dm.background = true;
+    identity = "identity-v2";
+    expect(await manager.getOrCreateLiveSession("dm:owner")).toBe(dm);
+    set(mem("- a", "- b"));
+    expect(manager.takePromptContextNote("dm:owner")?.prefix).toContain("+ - b");
+  });
+
   describe("when the strict re-read fails", () => {
     const failing = () => { throw new Error("EACCES"); };
 
@@ -1434,15 +1503,16 @@ describe("LiveSessionManager memory change notes", () => {
     });
 
     it("drops it when an identity change retires the session before the turn reaches it", async () => {
+      mockState.groupCompactStyle = "sdk";
       let identity = "identity-v1";
       const { manager, set } = setup(mem("- a"), { identity: () => identity });
-      const old = fake(await manager.getOrCreateLiveSession("dm:owner"));
+      const old = fake(await manager.getOrCreateLiveSession("telegram:-1"));
       set(mem("- a", "- b"));
       identity = "identity-v2";
-      const ticket = manager.takePromptContextNote("dm:owner")!;
+      const ticket = manager.takePromptContextNote("telegram:-1")!;
       const sent = recordSends();
       mockState.sendImpl = async (prompt, session) => { sent.push({ prompt, session }); return "ok"; };
-      await manager.runWithRetry({ key: "dm:owner", prompt: `${ticket.prefix}hi`, contextNote: ticket });
+      await manager.runWithRetry({ key: "telegram:-1", prompt: `${ticket.prefix}hi`, contextNote: ticket });
       expect(sent).toHaveLength(1);
       expect(sent[0].session).not.toBe(old);
       expect(sent[0].prompt).toBe("hi");

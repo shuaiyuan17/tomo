@@ -193,9 +193,10 @@ async function seed(agent: AgentInstance, tg: MockChannel, seen: Observed[]): Pr
 async function batch(agent: AgentInstance, tg: MockChannel, seen: Observed[], pile: IncomingMessage[], before?: () => void): Promise<void> {
   let release!: () => void;
   const gate = new Promise<void>((r) => { release = r; });
-  mockSdk.responseFn = async (text) => { if (text.includes("HOLD")) await gate; return "ok"; };
-  await tg.simulateMessage(ownerDm("HOLD"));
-  await waitFor(() => expect(ranOn("HOLD")).toHaveLength(1));
+  const hold = `HOLD-${seq}`;
+  mockSdk.responseFn = async (text) => { if (text.includes(hold)) await gate; return "ok"; };
+  await tg.simulateMessage(ownerDm(hold));
+  await waitFor(() => expect(ranOn(hold)).toHaveLength(1));
   before?.();
   for (const m of pile) await tg.simulateMessage(m);
   release();
@@ -1216,6 +1217,36 @@ describe("coalesced batch", () => {
       ]
     `);
     expect(ranOn("B-MIX-GROUP")).toEqual([{ session: OWNER_KEY, variant: "shared" }]);
+    await agent.stop();
+  });
+});
+
+describe("the stamp's sender zone", () => {
+  // Resolving a zone from the people registry is pinned end to end in
+  // people-timezone-envelope.test.ts; here only which zone the turn carries.
+  const zoneByText = (agent: AgentInstance) => vi.spyOn(agent as unknown as { senderTimeZone(c: unknown, m: IncomingMessage): string | undefined }, "senderTimeZone")
+    .mockImplementation((_c, m) => (m.text.includes("TOKYO") ? "Asia/Tokyo" : m.text.includes("PARIS") ? "Europe/Paris" : undefined));
+
+  it("a single message carries its sender's zone", async () => {
+    const { agent, tg, seen } = setup();
+    zoneByText(agent);
+    await tg.simulateMessage(ownerDm("TOKYO single"));
+    await drainQueue(agent);
+    expect(seen.map((s) => s.senderTimeZone)).toEqual(["Asia/Tokyo"]);
+    await agent.stop();
+  });
+
+  it("a batch carries the zone only when every message agrees", async () => {
+    const { agent, tg, seen } = setup({ steering: false });
+    zoneByText(agent);
+    await batch(agent, tg, seen, [ownerDm("TOKYO one"), ownerDm("TOKYO two")]);
+    expect(seen.map((s) => s.senderTimeZone)).toEqual(["Asia/Tokyo"]);
+    seen.length = 0;
+    await batch(agent, tg, seen, [ownerDm("TOKYO three"), ownerDm("PARIS four")]);
+    expect(seen.map((s) => s.senderTimeZone)).toEqual([undefined]);
+    seen.length = 0;
+    await batch(agent, tg, seen, [ownerDm("TOKYO five"), ownerDm("nowhere six")]);
+    expect(seen.map((s) => s.senderTimeZone)).toEqual([undefined]);
     await agent.stop();
   });
 });

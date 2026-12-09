@@ -298,6 +298,9 @@ describe("sub-session tools", () => {
     // Long OR likely to come back; quick one-offs stay; connectors keep work here whatever its length.
     expect(DELEGATION_NOTE).toMatch(/when the work will run long or the owner will likely come back to it with changes or follow-ups/);
     expect(DELEGATION_NOTE).toMatch(/Quick one-off asks stay here/);
+    // A task has no memory: only work that can be briefed self-contained goes; a quick ask that grows can go later.
+    expect(DELEGATION_NOTE).toMatch(/and you can brief it self-contained/);
+    expect(DELEGATION_NOTE).toMatch(/one that turns out long midway can be handed off then, with where things stand/);
     // Reuse first: more work on something a task already did goes to that task.
     expect(DELEGATION_NOTE).toMatch(/check `task_status`: more work on an existing task goes to it with `task_message` \(with `attach_owner_message` for the owner's ask\), finished ones included/);
     expect(DELEGATION_NOTE).toMatch(/connectors or external MCP servers stays here however long it runs/);

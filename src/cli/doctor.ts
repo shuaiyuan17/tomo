@@ -190,9 +190,12 @@ export async function runDoctorChecks(env: DoctorEnv): Promise<CheckResult[]> {
       if (name === "web") continue;
       if (health.state !== "down") continue;
       // The same failure the check above already reported (a rejected bot
-      // token): one line, not two.
-      if (results.some((r) => r.name === label(name) && r.status === "fail")) continue;
-      add(fromProblem(`${label(name)} (running Tomo)`, health.problem));
+      // token): one line, not two, keeping the running Tomo's fix (it says
+      // to restart, which the channel needs to come back). A different
+      // failure keeps its own line.
+      const same = results.findIndex((r) => r.name === label(name) && r.status === "fail" && sameReason(r.detail, health.problem.reason));
+      if (same >= 0) results[same] = fromProblem(label(name), health.problem);
+      else add(fromProblem(`${label(name)} (running Tomo)`, health.problem));
     }
     if (env.webEnabled && env.webState && (env.webState.state === "failed" || env.webState.state === "backoff")) {
       add({ name: "Web UI", status: "fail", detail: `not serving${env.webState.lastError ? ` (${env.webState.lastError})` : ""}`, fix: "See `tomo status`; if another program holds the port, change web.port in config.json and `tomo restart`" });
@@ -216,6 +219,11 @@ export async function runDoctorChecks(env: DoctorEnv): Promise<CheckResult[]> {
     add({ name: "Channels", status: "fail", detail: "no channel, and the web UI is off", fix: "Run `tomo init`, or turn a channel on in `tomo config` → Channels" });
   }
   return results;
+}
+
+function sameReason(a: string, b: string): boolean {
+  const norm = (text: string) => text.trim().replace(/\.$/, "").toLowerCase();
+  return norm(a) === norm(b);
 }
 
 function label(channel: string): string {

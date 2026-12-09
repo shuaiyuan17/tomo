@@ -78,7 +78,11 @@ describe("tomo doctor", () => {
     const env = healthy({ telegramGetMe: async () => ({ kind: "rejected" }), startupReport: { pid: 42, startedAt: 1, updatedAt: 2, state: "running",
       channels: { telegram: { state: "down", since: 1, problem: { reason: "Telegram doesn't accept the bot token.", fix: "Copy it again." } } } } });
     const found = await failures(env);
-    expect(found.filter((r) => r.name.startsWith("Telegram"))).toEqual([expect.objectContaining({ name: "Telegram", status: "fail" })]);
+    expect(found.filter((r) => r.name.startsWith("Telegram"))).toEqual([expect.objectContaining({ name: "Telegram", status: "fail", fix: "Copy it again." })]);
+    // A different failure of the running Tomo keeps its own line.
+    const other = healthy({ telegramGetMe: async () => ({ kind: "rejected" }), startupReport: { pid: 42, startedAt: 1, updatedAt: 2, state: "running",
+      channels: { telegram: { state: "down", since: 1, problem: { reason: "Telegram could not be reached.", fix: "Check the network." } } } } });
+    expect((await failures(other)).filter((r) => r.name.startsWith("Telegram")).map((r) => r.name)).toEqual(["Telegram", "Telegram (running Tomo)"]);
   });
 
   it("says where to check Automation by hand, without counting it as a problem", async () => {

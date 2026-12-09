@@ -1,5 +1,6 @@
 import { Command } from "commander";
 import { existsSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { RESTART_REASON_FILE } from "../config.js";
 import { TOMO_DAEMON_PID_ENV, TOMO_SESSION_KEY_ENV, resolveRestartInitiator, writeRestartReasonFile } from "../restart-reason.js";
@@ -276,7 +277,7 @@ export const logsCommand = new Command("logs")
   .option("-f, --follow", "Follow log output", false)
   .action((opts) => {
     if (!existsSync(LOG_FILE)) {
-      console.log("No log file found. Start Tomo with 'tomo start -d' first.");
+      console.log("No log file found. Start Tomo with 'tomo start' first.");
       return;
     }
 
@@ -287,8 +288,9 @@ export const logsCommand = new Command("logs")
     tailArgs.push(LOG_FILE);
 
     const tail = spawn("tail", tailArgs, { stdio: ["ignore", "pipe", "inherit"] });
-    const pretty = spawn("npx", [
-      "pino-pretty",
+    // Tomo's own copy, not npx: outside Tomo's folder npx downloads one, or fails offline.
+    const pretty = spawn(process.execPath, [
+      createRequire(import.meta.url).resolve("pino-pretty/bin.js"),
       "--ignore", "pid,hostname,channel,chatTitle,session,sender,tool,agent,is_error,group,mentioned,images,documents",
       "--translateTime", "SYS:HH:MM:ss",
       "--messageFormat", "{if channel}[{channel}] {end}{if chatTitle}({chatTitle}) {end}{if session}→{session} {end}{if sender}{sender}: {end}{if agent}{agent} ▸ {end}{msg}",

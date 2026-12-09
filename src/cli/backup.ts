@@ -16,6 +16,7 @@ import {
 } from "node:fs";
 import { createInterface } from "node:readline";
 import { config, CONFIG_PATH, type DiskGuardConfig } from "../config.js";
+import { errorMessage } from "../error-text.js";
 import { diskLevel, formatGiB, freeBytesAt } from "../disk-guard.js";
 import { restoreWorkspaceFromBackup, workspaceRestoreDest } from "./backup-workspace.js";
 import { acquireMaintenanceLock, maintenanceLockBusyMessage, maintenanceLockPath } from "../db/lock.js";
@@ -397,6 +398,29 @@ function pruneOldBackups(backupsDir: string): number {
   return removed;
 }
 
+/** Staging directories this old belong to a backup that was killed, not one still copying. */
+const STALE_STAGING_MS = 48 * 60 * 60 * 1000;
+
+/**
+ * Remove the `<stamp>.tmp` directories of backups that were killed midway
+ * (each can be as big as a backup, and the retention prune does not see them).
+ * Best effort: a leftover that cannot be removed does not stop the new backup.
+ */
+function removeStaleStaging(backupsDir: string): void {
+  if (!existsSync(backupsDir)) return;
+  for (const entry of readdirSync(backupsDir, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !entry.name.endsWith(".tmp") || !isBackupName(entry.name.slice(0, -4))) continue;
+    const path = join(backupsDir, entry.name);
+    try {
+      if (Date.now() - statSync(path).mtimeMs < STALE_STAGING_MS) continue;
+      rmSync(path, { recursive: true, force: true });
+      console.log(`Removed an unfinished backup: ${entry.name}`);
+    } catch (err) {
+      console.error(`Could not remove the unfinished backup ${path}: ${errorMessage(err)}`);
+    }
+  }
+}
+
 /**
  * Where `confirm()` draws its prompt.
  *
@@ -517,6 +541,8 @@ backupCommand
   .action((opts: { force?: boolean }) => {
     const target = backupsDirOrExit("create backup", { write: true });
     if (!target) return;
+    // Before the free-space check: what they hold may be what is missing.
+    removeStaleStaging(target.dir);
     const refusal = opts.force ? null : backupDiskRefusal({ targetDir: target.dir, guard: config.diskGuard, tomoHome: TOMO_HOME });
     if (refusal) {
       console.error(`Backup skipped: ${refusal}`);
@@ -544,70 +570,76 @@ backupCommand
 
     console.log(`Creating backup: ${dest}\n`);
 
-    // 1. config.json
-    const configSrc = join(TOMO_HOME, "config.json");
-    if (existsSync(configSrc)) {
-      cpSync(configSrc, join(tmpDest, "config.json"));
-      console.log("  [ok] config.json");
-    } else {
-      console.log("  [--] config.json (not found)");
-    }
-
-    // 2. workspace/ (excluding .claude/)
-    const workspaceSrc = config.workspaceDir;
-    const workspaceDest = join(tmpDest, "workspace");
-    if (copyIfExists(workspaceSrc, workspaceDest, { filter: workspaceBackupFilter(workspaceSrc) })) {
-      console.log("  [ok] workspace/");
-    } else {
-      console.log("  [--] workspace/ (not found)");
-    }
-
-    // 2b. .claude/skills/ (custom skills — preserve symlinks to avoid bloating backup)
-    const skillsSrc = join(workspaceSrc, ".claude", "skills");
-    const skillsDest = join(workspaceDest, ".claude", "skills");
-    if (existsSync(skillsSrc)) {
-      mkdirSync(join(workspaceDest, ".claude"), { recursive: true });
-      cpSync(skillsSrc, skillsDest, { recursive: true, dereference: false, filter: isCopyableEntry });
-      console.log("  [ok] workspace/.claude/skills/");
-    }
-
-    // 3. data/
-    const dataSrc = join(TOMO_HOME, "data");
-    const dataDest = join(tmpDest, "data");
-    // The database is not file-copied (a copy of a live tomo.db and its -wal
-    // can be from two different moments): it is skipped here and written as
-    // one consistent snapshot below. A failed snapshot fails the backup.
-    if (copyIfExists(dataSrc, dataDest, { filter: (src) => !isLiveDbFile(src, config.dbPath) })) {
-      console.log("  [ok] data/");
-      if (isInsideDir(config.dbPath, dataSrc)) {
-        const dbDest = join(dataDest, relative(dataSrc, config.dbPath));
-        if (snapshotDb(config.dbPath, dbDest)) console.log(`  [ok] data/${relative(dataSrc, config.dbPath)} (consistent snapshot)`);
-      }
-    } else {
-      console.log("  [--] data/ (not found)");
-    }
-
-    // 3b. sessions/ — only when SESSIONS_DIR has moved them out of data/,
-    // which the leg above already carries.
-    if (externalSessions) {
-      if (copyIfExists(externalSessions, join(tmpDest, "sessions"))) {
-        console.log("  [ok] sessions/");
+    try {
+      // 1. config.json
+      const configSrc = join(TOMO_HOME, "config.json");
+      if (existsSync(configSrc)) {
+        cpSync(configSrc, join(tmpDest, "config.json"));
+        console.log("  [ok] config.json");
       } else {
-        console.log("  [--] sessions/ (not found)");
+        console.log("  [--] config.json (not found)");
       }
-    }
 
-    // 4. SDK session files
-    const sdkDir = config.sdkSessionsDir;
-    const sdkDest = join(tmpDest, "sdk-sessions");
-    if (copyIfExists(sdkDir, sdkDest)) {
-      console.log("  [ok] sdk-sessions/");
-    } else {
-      console.log("  [--] sdk-sessions/ (not found)");
-    }
+      // 2. workspace/ (excluding .claude/)
+      const workspaceSrc = config.workspaceDir;
+      const workspaceDest = join(tmpDest, "workspace");
+      if (copyIfExists(workspaceSrc, workspaceDest, { filter: workspaceBackupFilter(workspaceSrc) })) {
+        console.log("  [ok] workspace/");
+      } else {
+        console.log("  [--] workspace/ (not found)");
+      }
 
-    // Atomically move tmp dir to final destination
-    renameSync(tmpDest, dest);
+      // 2b. .claude/skills/ (custom skills — preserve symlinks to avoid bloating backup)
+      const skillsSrc = join(workspaceSrc, ".claude", "skills");
+      const skillsDest = join(workspaceDest, ".claude", "skills");
+      if (existsSync(skillsSrc)) {
+        mkdirSync(join(workspaceDest, ".claude"), { recursive: true });
+        cpSync(skillsSrc, skillsDest, { recursive: true, dereference: false, filter: isCopyableEntry });
+        console.log("  [ok] workspace/.claude/skills/");
+      }
+
+      // 3. data/
+      const dataSrc = join(TOMO_HOME, "data");
+      const dataDest = join(tmpDest, "data");
+      // The database is not file-copied (a copy of a live tomo.db and its -wal
+      // can be from two different moments): it is skipped here and written as
+      // one consistent snapshot below. A failed snapshot fails the backup.
+      if (copyIfExists(dataSrc, dataDest, { filter: (src) => !isLiveDbFile(src, config.dbPath) })) {
+        console.log("  [ok] data/");
+        if (isInsideDir(config.dbPath, dataSrc)) {
+          const dbDest = join(dataDest, relative(dataSrc, config.dbPath));
+          if (snapshotDb(config.dbPath, dbDest)) console.log(`  [ok] data/${relative(dataSrc, config.dbPath)} (consistent snapshot)`);
+        }
+      } else {
+        console.log("  [--] data/ (not found)");
+      }
+
+      // 3b. sessions/ — only when SESSIONS_DIR has moved them out of data/,
+      // which the leg above already carries.
+      if (externalSessions) {
+        if (copyIfExists(externalSessions, join(tmpDest, "sessions"))) {
+          console.log("  [ok] sessions/");
+        } else {
+          console.log("  [--] sessions/ (not found)");
+        }
+      }
+
+      // 4. SDK session files
+      const sdkDir = config.sdkSessionsDir;
+      const sdkDest = join(tmpDest, "sdk-sessions");
+      if (copyIfExists(sdkDir, sdkDest)) {
+        console.log("  [ok] sdk-sessions/");
+      } else {
+        console.log("  [--] sdk-sessions/ (not found)");
+      }
+
+      // Atomically move tmp dir to final destination
+      renameSync(tmpDest, dest);
+    } catch (err) {
+      // A failed copy (a full disk, say) must not keep the space it took.
+      try { rmSync(tmpDest, { recursive: true, force: true }); } catch { /* The next backup tries again. */ }
+      throw err;
+    }
 
     // Prune old backups
     const pruned = pruneOldBackups(backupsDir);

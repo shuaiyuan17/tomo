@@ -34,7 +34,7 @@ npm test                 # vitest, full suite
 npx vitest run tests/<file>   # one file; shared fixtures live in tests/helpers/
 ```
 
-CI runs lint, the test type-check, the build and the tests on Node 22, 24, and 26. Runtime data (config, sessions, logs, workspace) lives under `~/.tomo/`, so a dev run shares state with an installed Tomo on the same machine; run `tomo backup` first if that matters to you.
+CI runs the build and the tests on Node 22, 24, and 26, and lint and the test type-check on one of them. Runtime data (config, sessions, logs, workspace) lives under `~/.tomo/`, so a dev run shares state with an installed Tomo on the same machine; run `tomo backup` first if that matters to you.
 
 ## Code conventions
 

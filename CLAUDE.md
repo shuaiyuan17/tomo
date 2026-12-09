@@ -74,7 +74,7 @@ Never parse a key or build a transcript path by hand: use `src/sessions/keys.ts`
 - **A failed write is retried by a timer**, never at once: a failure that persists would spin.
 - **Schema migrations in `src/db/schema.ts` are append only.** A running process never moves a damaged `tomo.db`: it throws `DbDamagedError`, and `tomo db repair` fixes it with Tomo stopped (`~/.tomo/tomo.lock` proves that). Only `db/sqlite.ts` loads `node:sqlite`.
 - **Only `formatTomoEvent()` (`src/tomo-event.ts`) composes harness messages** (cron, heartbeats, nudges, delegates). It escapes the body so user text cannot close the envelope. Readers accept the old `System:` / `[System: …]` forms too: old transcripts are never migrated.
-- **Private memory never reaches a group**, on any path: prompt, tools, shell, attachments, delivery. An unknown audience counts as a group.
+- **Private memory never reaches a group**, on any path: prompt, tools, shell, attachments, delivery. An unknown audience counts as a group. The one exception is a group the owner set to `unsandboxed`: its shell has full trust.
 - **The Managed Agents API key never goes into `process.env`**: every local session would bill to it.
 - **How Tomo works goes in code-side prompts, events or tool descriptions**, not in `defaults/` workspace files: those are copied once and are the owner's from then on (`tests/workspace-defaults.test.ts`).
 - **The daemon claims its pid file before any `await`** (`startForeground` in `cli/start.ts`), or two can start side by side. Recovery runs before channels ingest; the cron scheduler starts after `agent.start()`.

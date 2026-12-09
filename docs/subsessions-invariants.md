@@ -155,7 +155,7 @@ Rules that cross several invariants, or that only the code showed before. Same s
 
 **Following along**
 
-- Nothing about the mirror is durable: it is a ticket on the owning session's turn, only an own-audience one, one in flight. Mode `turn` adds one merged silent wake after a round with unseen words the OWNER wrote, and none while the quota gate is at its pause (asked when queued and again when it runs).
+- The `conversation` and the `mirrorSeenSeq` cursor are on the record; the mirror's ticket and wake are in memory only. The ticket rides on an own-audience turn of the owning session, one in flight. Mode `turn` adds one merged silent wake after a round with unseen words the OWNER wrote, and none while the quota gate is at its pause (asked when queued and again when it runs).
 - "Needs you" is `needsOwner(record)`: finished AND an `ownerAction`. The sweep never archives it, and stop and cancel refuse it. `done` clears only the ask of the report it names (a bare `/s <id> done` is report 1), so an answer to an old report never clears a newer one. A reopen hides it without clearing it.
 - **Old todos.** Tasks once made a todo each. Those are dropped at start, from the table as read and before recovery or the sweep can forget a task (`legacy-todos.ts`): only the item the record names (else its exact title), and only if it is still word for word as the link left it. One the owner snoozed or handed off stays. A finished task's open item moves onto the record as its `ownerAction` first. Until that pass is complete the sweep archives and forgets nothing.
 

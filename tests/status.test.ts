@@ -174,7 +174,7 @@ describe("renderStatusReport: channel health", () => {
       { name: "imessage", configured: true, health: { state: "down", since: NOW - 1000, problem: { reason: "Full Disk Access is missing.", fix: "Turn it on for Terminal." } } },
     ];
     const out = renderStatusReport(r, NOW);
-    expect(out).toMatch(/telegram\s+connected/);
+    expect(out).toMatch(/telegram\s+started/);
     expect(out).toMatch(/imessage\s+DOWN — Full Disk Access is missing\.$/m);
     expect(out).toContain("Fix: Turn it on for Terminal.");
   });

@@ -177,7 +177,7 @@ export function renderStatusReport(r: StatusReport, now = Date.now()): string {
     if (!c.configured || !h) {
       lines.push(`  ${c.name.padEnd(10)} ${c.configured ? "configured" : "not configured"}`);
     } else if (h.state === "up") {
-      lines.push(`  ${c.name.padEnd(10)} connected`);
+      lines.push(`  ${c.name.padEnd(10)} started`);
     } else if (h.state === "starting") {
       lines.push(`  ${c.name.padEnd(10)} starting`);
     } else {

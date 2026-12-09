@@ -85,6 +85,7 @@ async function startForeground(): Promise<void> {
   daemonMaintenanceLock ??= acquireMaintenanceLock(maintenanceLockPath(TOMO_HOME), { waitMs: MAINTENANCE_LOCK_WAIT_MS });
   if (!daemonMaintenanceLock) {
     console.error(`A maintenance command (tomo db repair / export, tomo backup restore) is running (${maintenanceLockPath(TOMO_HOME)} is locked). Refusing to start until it finishes.`);
+    startupReporter?.ended("failed", { reason: "A maintenance command (tomo db repair / export, tomo backup restore) was running.", fix: "Wait for it to finish, then start Tomo again." });
     process.exit(1);
   }
 

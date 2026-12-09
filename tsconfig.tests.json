@@ -35,7 +35,6 @@
     "tests/web-perf-hygiene.test.ts",
     "tests/web-rail-width.test.ts",
     "tests/web-resume.test.ts",
-    "tests/web-room-view.test.tsx",
     "tests/web-session-order.test.ts",
     "tests/web-shadcn-polish.test.tsx",
     "tests/web-shell-name.test.ts",

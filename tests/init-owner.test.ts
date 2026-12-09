@@ -257,6 +257,9 @@ describe("imsg outside the LaunchAgent's PATH", () => {
     expect(imsgPathForLaunchd("/opt/homebrew/bin:/usr/bin", files("/opt/homebrew/bin/imsg"))).toBeUndefined();
     expect(imsgPathForLaunchd("/usr/bin", files())).toBeUndefined();
     expect(findOnPath("imsg", "bin:/x", files("bin/imsg", "/x/imsg"))).toBe("/x/imsg");
+    // The shell runs ./bin/imsg (relative to where init runs): that one is saved.
+    expect(imsgPathForLaunchd("./bin:/opt/homebrew/bin", files("/Users/alex/proj/bin/imsg", "/opt/homebrew/bin/imsg"), "/Users/alex/proj")).toBe("/Users/alex/proj/bin/imsg");
+    expect(imsgPathForLaunchd(":/opt/homebrew/bin", files("/Users/alex/proj/imsg"), "/Users/alex/proj")).toBe("/Users/alex/proj/imsg");
   });
   it("init writes it as channels.imessage.cliPath, and says so", async () => {
     const { port, logs } = scripted({ multiselect: [["imessage"]], text: ["+1 (555) 555-0123"] });

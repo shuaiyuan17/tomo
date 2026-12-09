@@ -15,7 +15,7 @@ import {
 import { errorMessage } from "../error-text.js";
 import { parseAnthropicAuthConfig } from "../auth.js";
 import { accessSync, constants, statSync } from "node:fs";
-import { delimiter, isAbsolute, join } from "node:path";
+import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { LAUNCH_AGENT_PATH } from "./service.js";
 import type { TelegramSenders, TelegramTokenCheck } from "./setup-probes.js";
 
@@ -309,10 +309,18 @@ function isExecutableFile(path: string): boolean {
   }
 }
 
-/** The first `name` on a PATH-style list (absolute directories only), or undefined. */
-export function findOnPath(name: string, pathList: string, isExecutable: (path: string) => boolean = isExecutableFile): string | undefined {
-  for (const dir of pathList.split(delimiter)) {
-    if (!isAbsolute(dir)) continue;
+/**
+ * The first `name` on a PATH-style list, or undefined. Relative entries (and
+ * an empty one, meaning the current directory) are resolved against `cwd` as
+ * the shell does; without `cwd` they are skipped.
+ */
+export function findOnPath(name: string, pathList: string, isExecutable: (path: string) => boolean = isExecutableFile, cwd?: string): string | undefined {
+  for (const entry of pathList.split(delimiter)) {
+    let dir = entry;
+    if (!isAbsolute(dir)) {
+      if (cwd === undefined) continue;
+      dir = resolve(cwd, dir || ".");
+    }
     const candidate = join(dir, name);
     if (isExecutable(candidate)) return candidate;
   }
@@ -328,8 +336,9 @@ export function findOnPath(name: string, pathList: string, isExecutable: (path: 
 export function imsgPathForLaunchd(
   shellPath: string = process.env.PATH ?? "",
   isExecutable: (path: string) => boolean = isExecutableFile,
+  cwd: string = process.cwd(),
 ): string | undefined {
-  const shell = findOnPath("imsg", shellPath, isExecutable);
+  const shell = findOnPath("imsg", shellPath, isExecutable, cwd);
   if (!shell) return undefined;
   return findOnPath("imsg", LAUNCH_AGENT_PATH, isExecutable) === shell ? undefined : shell;
 }

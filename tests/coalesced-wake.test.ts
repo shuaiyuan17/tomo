@@ -61,6 +61,28 @@ describe("CoalescedWake", () => {
     expect(wake.schedule("a", async () => {}, () => {})).toBe(true);
   });
 
+  it("a turn that rejects after a later wake was queued during it leaves that wake's reservation, so further wakes still merge", async () => {
+    const q = manualQueue();
+    const wake = new CoalescedWake(q.enqueue);
+    const errors: unknown[] = [];
+    let later = 0;
+    wake.schedule("a", async () => {
+      // A note comes in during the turn: its wake queues behind this one.
+      expect(wake.schedule("a", async () => { later++; }, () => {})).toBe(true);
+      throw new Error("API down");
+    }, (err) => errors.push(err));
+    await q.startNext();
+    await flush();
+    expect(errors).toHaveLength(1);
+    expect(wake.isQueued("a")).toBe(true);
+    // A third wake merges into the one still queued: one turn, not two back to back.
+    expect(wake.schedule("a", async () => { later += 10; }, () => {})).toBe(false);
+    expect(q.waiting).toHaveLength(1);
+    await q.startNext();
+    expect(later).toBe(1);
+    expect(wake.isQueued("a")).toBe(false);
+  });
+
   it("frees the key when the queue itself rejects before the task runs", async () => {
     const errors: unknown[] = [];
     const wake = new CoalescedWake(() => Promise.reject(new Error("queue closed")));

@@ -27,7 +27,7 @@ const IDLE_NOTE_EXCERPT = 600;
 
 /** What the idle reminder needs from the service. All read at call time. */
 export interface IdleReminderHost {
-  deps(): Pick<SubsessionServiceDeps, "config" | "store" | "queuePendingNote" | "queuePendingNoteWith" | "messageWake" | "wakeScope">;
+  deps(): Pick<SubsessionServiceDeps, "config" | "store" | "queuePendingNoteWith" | "messageWake" | "wakeScope">;
   /** The service clock (ms epoch). */
   now(): number;
   /** Dispatch is open, sub-sessions are usable, and Tomo is not stopping. */
@@ -174,20 +174,11 @@ export class IdleReminder {
     };
     const name = idleNoteName(record.id, turnAt, JSON.stringify(facts));
     const note = formatIdleNote(record, facts, name);
-    // The mark and the note together where they can be: told exactly once
-    // per stretch. A mark that could not be written takes the note back.
-    const mark = () => {
+    // The mark and the note together: told exactly once per stretch. A mark
+    // that could not be written takes the note back.
+    const saved = this.deps.queuePendingNoteWith(record.parentKey, note, () => {
       this.store.update(record.id, (r) => { if (r.lastTurnAt === turnAt) r.idleNotifiedFor = turnAt; });
-    };
-    let saved = false;
-    if (this.deps.queuePendingNoteWith) {
-      saved = this.deps.queuePendingNoteWith(record.parentKey, note, mark);
-    } else if (this.deps.queuePendingNote(record.parentKey, note)) {
-      try { mark(); saved = true; } catch (err) {
-        this.host.withdrawMessageNote(record.parentKey, (n) => messageNoteNameOf(n) === name);
-        throw err;
-      }
-    }
+    });
     if (!saved) {
       log.warn({ id: record.id }, "Could not hand the idle reminder to the owning session; trying again at the next check");
       this.host.withdrawMessageNote(record.parentKey, (n) => messageNoteNameOf(n) === name);

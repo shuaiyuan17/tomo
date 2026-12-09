@@ -1031,18 +1031,17 @@ export class SubsessionService {
     };
     const already = this.deps.hasPendingNote(record.parentKey, own);
     used.add(matched ?? name);
-    // The note and `commit` (task_ask's wait) in ONE transaction when the
-    // notes and the task table can share one: the question is on the main
-    // session's queue exactly when the task waits on it. A refused wait
-    // rolls the note back with it.
-    const together = !already && !!commit && !!this.deps.queuePendingNoteWith;
+    // The note and `commit` (task_ask's wait) in ONE transaction: the
+    // question is on the main session's queue exactly when the task waits on
+    // it. A refused wait rolls the note back with it.
+    const together = !already && !!commit;
     let refused = false;
     if (!already) {
       const note = formatMessageNote(record, kind, body, name, this.inflight.get(record.id)?.retry === true);
       let saved = false;
       try {
         saved = together
-          ? this.deps.queuePendingNoteWith!(record.parentKey, note, () => {
+          ? this.deps.queuePendingNoteWith(record.parentKey, note, () => {
             if (!commit!(name, at)) {
               refused = true;
               throw new Error("the wait was refused");

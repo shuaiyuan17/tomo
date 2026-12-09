@@ -127,7 +127,9 @@ export function splitMessage(content: string): MessagePart[] {
  */
 export const PREVIEW_LIMIT = 512 * 1024;
 const MARKDOWN_NAME = /\.(?:md|markdown|mdown|mkd)$/i;
-const TEXT_NAME = /\.(?:txt|text|log|csv|tsv|json|jsonl|ndjson|ya?ml|toml|ini|cfg|conf|xml|html?|css|scss|s?js|mjs|cjs|tsx?|jsx|py|rb|go|rs|swift|kt|kts|java|c|h|cc|cpp|hpp|m|mm|cs|php|pl|lua|r|sh|zsh|bash|fish|sql|diff|patch|env|gitignore|dockerfile|makefile|srt|vtt)$/i;
+const TEXT_NAME = /\.(?:txt|text|log|csv|tsv|json|jsonl|ndjson|ya?ml|toml|ini|cfg|conf|xml|html?|css|scss|s?js|mjs|cjs|tsx?|jsx|py|rb|go|rs|swift|kt|kts|java|c|h|cc|cpp|hpp|m|mm|cs|php|pl|lua|r|sh|zsh|bash|fish|sql|diff|patch|env|example|gitignore|srt|vtt)$/i;
+/** Text files known by their whole name. */
+const TEXT_FILE = /^(?:Dockerfile|Makefile|Procfile|Gemfile|README|LICENSE|CHANGELOG)$/i;
 export type PreviewKind = "markdown" | "text" | "pdf";
 /**
  * How a file opens in the page, by its name (the stores keep no type):
@@ -136,7 +138,7 @@ export type PreviewKind = "markdown" | "text" | "pdf";
  */
 export function previewKind(name: string): PreviewKind | undefined {
   if (MARKDOWN_NAME.test(name)) return "markdown";
-  if (TEXT_NAME.test(name)) return "text";
+  if (TEXT_NAME.test(name) || TEXT_FILE.test(name)) return "text";
   if (/\.pdf$/i.test(name)) return "pdf";
   return undefined;
 }

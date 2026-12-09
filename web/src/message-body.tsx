@@ -104,13 +104,15 @@ export function FileCard({ name, size, url }: { name: string; size?: string; url
     if (!kind) { await download(); return; }
     if (kind === "pdf") {
       // Opened now, in the click, or a browser takes it for a pop-up; it is pointed at the file once read.
+      // No tab (a pop-up blocker): downloaded instead, never opened over the chat.
       const tab = window.open("", "_blank");
+      if (!tab) { await download(); return; }
       try {
         const href = URL.createObjectURL(new Blob([await read()], { type: "application/pdf" }));
-        if (tab) { tab.opener = null; tab.location.href = href; } else window.location.assign(href);
+        tab.opener = null; tab.location.href = href;
         setTimeout(() => URL.revokeObjectURL(href), 10 * 60_000);
         setFailed(false);
-      } catch { tab?.close(); setFailed(true); }
+      } catch { tab.close(); setFailed(true); }
       return;
     }
     const mine = ++opening.current;

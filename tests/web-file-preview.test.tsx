@@ -89,6 +89,18 @@ describe("a file in a message opens in the page", () => {
     expect(blobs[0].type).toBe("application/pdf");
     expect(dialog()).toBeNull();
   });
+  it("a PDF whose tab a pop-up blocker refused is downloaded, never opened over the chat", async () => {
+    serve("%PDF-1.4");
+    vi.stubGlobal("open", vi.fn(() => null));
+    const assign = vi.spyOn(window.location, "assign").mockImplementation(() => undefined);
+    const clicks: string[] = [];
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:pdf");
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { clicks.push(this.download); });
+    await render(createElement(SentFileCard, { file: { id: "f".repeat(32), name: "report.pdf", size: 8 }, sessionId: "s1" }));
+    await openFirst();
+    expect(clicks).toEqual(["report.pdf"]);
+    expect(assign).not.toHaveBeenCalled();
+  });
   it("any other file is downloaded", async () => {
     serve("PK");
     const clicks: string[] = [];

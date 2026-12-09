@@ -23,7 +23,7 @@ describe("attachment markers", () => {
   });
   it("how a file opens, by its name: Markdown rendered, text as text, a PDF in the browser, the rest downloaded", () => {
     expect(["notes.md", "README.MARKDOWN"].map(previewKind)).toEqual(["markdown", "markdown"]);
-    expect(["a.txt", "run.log", "data.csv", "x.json", "main.swift", "page.html"].map(previewKind)).toEqual(Array(6).fill("text"));
+    expect(["a.txt", "run.log", "data.csv", "x.json", "main.swift", "page.html", "Dockerfile", "Makefile", ".env.example"].map(previewKind)).toEqual(Array(9).fill("text"));
     expect(previewKind("report.PDF")).toBe("pdf");
     expect(["a.zip", "photo.heic", "notes", "md"].map(previewKind)).toEqual([undefined, undefined, undefined, undefined]);
   });

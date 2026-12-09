@@ -1,5 +1,5 @@
 import { constants, statSync } from "node:fs";
-import { open, realpath, type FileHandle } from "node:fs/promises";
+import { lstat, open, realpath, type FileHandle } from "node:fs/promises";
 import { basename, extname, join, sep } from "node:path";
 import { ownerBindings, ownerDisplayName, ownerSessionKey, OWNER_CHANNELS, type OwnerConfig } from "../owner.js";
 import { SessionStore } from "../sessions/store.js";
@@ -478,6 +478,11 @@ export class WebData {
       const stat = await file.stat();
       // The stores never hard-link; a second link could alias a file elsewhere.
       if (!stat.isFile() || stat.nlink > 1 || stat.size > MAX_ATTACHMENT_BYTES) throw refuse();
+      // What was opened is still the file checked: a directory on the way swapped for a link
+      // between the check and the open resolves elsewhere now.
+      const again = await realpath(real);
+      const there = await lstat(again);
+      if (again !== real || there.ino !== stat.ino || there.dev !== stat.dev) throw refuse();
       return { bytes: await file.readFile(), name: basename(real).replace(/[^A-Za-z0-9._-]/g, "_") };
     } catch (error) { throw error instanceof WebError ? error : refuse(); }
     finally { await file?.close(); }

@@ -21,6 +21,14 @@ import type { SubsessionService } from "./service.js";
 export const MESSAGE_WAKE_RETRY_BASE_MS = 10_000;
 export const MESSAGE_WAKE_RETRY_CAP_MS = 5 * 60_000;
 
+/**
+ * A report's owed wake turn whose note another turn has already read is
+ * tried at most this many times when its turns fail: the note is gone, so
+ * nothing on disk asks for it any more, and the old one-shot wake tried
+ * once. While a note is unread the wake retries without limit.
+ */
+export const REPORT_OWED_MAX_ATTEMPTS = 3;
+
 /** What the silent turn for task messages is asked to do. */
 const MESSAGE_WAKE_TEXT = "A sub-session (or the harness, about one) handed you something for the owner; it is in a note above. Pass it on as that note says (send_message), hold it for a better moment, or fold it into other news. A question waits for the owner's answer: put it to them, and pass their answer back with task_message and attach_owner_message, in the turn of their answer. A task the harness paused at a limit goes on with a task_message of your own once the owner says so (the note says which kind it is). A note that a sub-session is idle is for you alone: decide whether to compact it (task_compact). If nothing needs doing, end with NO_REPLY.";
 
@@ -66,6 +74,8 @@ export class SubsessionWakes {
    * of the same task asked for during it stays owed).
    */
   private readonly reportOwed = new Map<string, Map<string, number>>();
+  /** Failed owed-only turns per session (no note unread after them): bounded by REPORT_OWED_MAX_ATTEMPTS. */
+  private readonly owedFailures = new Map<string, number>();
   /** Note wake retries per session, after turns that left a note unread: one timer per session. */
   private readonly retry: KeyedBackoff;
 
@@ -149,7 +159,8 @@ export class SubsessionWakes {
    * pending together get one turn, with both instructions). It does not run
    * when another turn has already read them all and no report's wake is
    * owed. Retried with backoff while any of them stays unread, or a report's
-   * wake is still owed because its turn failed (see retryNotes). A turn
+   * wake is still owed because its turn failed (see retryNotes), at most
+   * REPORT_OWED_MAX_ATTEMPTS failed turns once no note is unread. A turn
    * that read the notes ends the wake whatever its outcome (one the owner
    * stopped included): the notes decide, and the owed turn only makes sure
    * the report's instruction was given once.
@@ -168,14 +179,15 @@ export class SubsessionWakes {
       }
       // What is owed as the turn starts: a report asked for during it stays owed.
       const owedAtStart = new Map(this.reportOwed.get(parentKey) ?? []);
+      let failed = true;
       try {
-        const ok = await this.deps.runRelayTurn(turn.prompt, parentKey, turn.kind, turn.taskId);
-        const owed = this.reportOwed.get(parentKey);
-        if (ok !== false && owed) {
-          for (const [id, count] of owedAtStart) if (owed.get(id) === count) owed.delete(id);
-          if (owed.size === 0) this.reportOwed.delete(parentKey);
+        failed = (await this.deps.runRelayTurn(turn.prompt, parentKey, turn.kind, turn.taskId)) === false;
+        if (!failed) {
+          this.clearOwed(parentKey, owedAtStart);
+          this.owedFailures.delete(parentKey);
         }
       } finally {
+        if (failed) this.countOwedFailure(parentKey, owedAtStart);
         this.retryNotes(parentKey);
       }
     }, (err) => {
@@ -183,6 +195,35 @@ export class SubsessionWakes {
       // Retried by the turn's own finally when it ran.
       if (!ran) this.retryNotes(parentKey);
     });
+  }
+
+  /** Clears the owed wakes a turn started with (a later one, asked for during it, stays). */
+  private clearOwed(parentKey: string, owedAtStart: Map<string, number>): void {
+    const owed = this.reportOwed.get(parentKey);
+    if (!owed) return;
+    for (const [id, count] of owedAtStart) if (owed.get(id) === count) owed.delete(id);
+    if (owed.size === 0) this.reportOwed.delete(parentKey);
+  }
+
+  /**
+   * A wake turn failed. While a note is unread it is retried without limit
+   * (the note decides). With only owed turns left, after
+   * REPORT_OWED_MAX_ATTEMPTS failures they are dropped, logged once.
+   */
+  private countOwedFailure(parentKey: string, owedAtStart: Map<string, number>): void {
+    if (owedAtStart.size === 0 || this.hasUnreadNote(parentKey)) {
+      this.owedFailures.delete(parentKey);
+      return;
+    }
+    const attempts = (this.owedFailures.get(parentKey) ?? 0) + 1;
+    if (attempts < REPORT_OWED_MAX_ATTEMPTS) {
+      this.owedFailures.set(parentKey, attempts);
+      return;
+    }
+    this.owedFailures.delete(parentKey);
+    this.clearOwed(parentKey, owedAtStart);
+    log.warn({ sessionKey: parentKey, attempts, tasks: [...owedAtStart.keys()] },
+      "Sub-session report turns keep failing and another turn already read the report note; giving up on the report's own turn");
   }
 
   /** The turn the unread notes (and owed report wakes) on `parentKey` call for, or undefined when there is nothing. */
@@ -281,5 +322,6 @@ export class SubsessionWakes {
   stop(): void {
     this.retry.stop();
     this.reportOwed.clear();
+    this.owedFailures.clear();
   }
 }

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
-import { MESSAGE_WAKE_RETRY_BASE_MS, MESSAGE_WAKE_RETRY_CAP_MS, SubsessionWakes } from "../src/agent/subsessions/wakes.js";
+import { MESSAGE_WAKE_RETRY_BASE_MS, MESSAGE_WAKE_RETRY_CAP_MS, REPORT_OWED_MAX_ATTEMPTS, SubsessionWakes } from "../src/agent/subsessions/wakes.js";
 import type { SubsessionService } from "../src/agent/subsessions/service.js";
 import type { BackoffTimers } from "../src/agent/keyed-backoff.js";
 
@@ -430,6 +430,32 @@ describe("SubsessionWakes: report wakes", () => {
     expect(w.turns.map((t) => t.outcome)).toEqual(["throw", "fail", "read"]);
     expect(w.timers.map((t) => t.ms)).toEqual([MESSAGE_WAKE_RETRY_BASE_MS, 2 * MESSAGE_WAKE_RETRY_BASE_MS]);
     expect(pendingTimers(w)).toHaveLength(0);
+  });
+
+  it("an owed turn whose note another turn already read gives up after REPORT_OWED_MAX_ATTEMPTS failed turns, logged once", async () => {
+    const { log } = await import("../src/logger.js");
+    const warn = vi.mocked(log.warn);
+    warn.mockClear();
+    const w = world({ outcomes: Array<Outcome>(10).fill("throw") });
+    w.wakes.report("dm:owner", "s3");
+    await w.drain();
+    expect(REPORT_OWED_MAX_ATTEMPTS).toBe(3);
+    expect(w.turns).toHaveLength(REPORT_OWED_MAX_ATTEMPTS);
+    expect(w.timers).toHaveLength(REPORT_OWED_MAX_ATTEMPTS - 1);
+    expect(pendingTimers(w)).toHaveLength(0);
+    expect(warn.mock.calls.filter((c) => String(c[1]).includes("giving up on the report's own turn"))).toHaveLength(1);
+    // A later wake has nothing owed: no turn.
+    w.wakes.message("dm:owner");
+    await w.drain();
+    expect(w.turns).toHaveLength(REPORT_OWED_MAX_ATTEMPTS);
+
+    // While the note is unread the same failures are retried past that bound.
+    const unread = world({ outcomes: Array<Outcome>(REPORT_OWED_MAX_ATTEMPTS + 2).fill("fail") });
+    unread.reports.set("dm:owner", ["s3"]);
+    unread.wakes.report("dm:owner", "s3");
+    await unread.drain();
+    expect(unread.turns.map((t) => t.outcome).at(-1)).toBe("read");
+    expect(unread.turns).toHaveLength(REPORT_OWED_MAX_ATTEMPTS + 3);
   });
 
   it("a later report of the same task asked for during its first report's turn stays owed", async () => {

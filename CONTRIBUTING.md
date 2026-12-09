@@ -28,6 +28,7 @@ Before opening a PR:
 
 ```bash
 npm run lint             # eslint over src/ and tests/
+npm run typecheck:tests  # tsc over tests/; new test files are picked up by themselves
 npm run build            # tsc
 npm test                 # vitest, full suite
 npx vitest run tests/<file>   # one file; shared fixtures live in tests/helpers/

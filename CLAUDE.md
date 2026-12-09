@@ -12,6 +12,7 @@ Published to npm as `tomo-ai`. Installed globally via `npm install -g tomo-ai`.
 npm run build                  # tsc — compile src/ → dist/
 npm run dev                    # tsx watch, foreground with hot reload
 npm run lint                   # eslint (src/ + tests/)
+npm run typecheck:tests        # tsc over tests/; new test files are picked up by themselves
 npm test                       # vitest — full suite
 npx vitest run tests/<file>    # single test file (shared fixtures in tests/helpers/)
 ```

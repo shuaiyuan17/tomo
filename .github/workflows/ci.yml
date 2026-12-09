@@ -34,7 +34,7 @@ jobs:
       # Lint does not depend on the Node version: run it once.
       - run: npm run lint
         if: matrix.node-version == 24
-      # The browser-side tests' fixtures are typed against the shared protocol.
+      # vitest only strips types. New test files are picked up by themselves.
       - run: npm run typecheck:tests
         if: matrix.node-version == 24
       - run: npm run build

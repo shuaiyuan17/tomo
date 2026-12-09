@@ -106,12 +106,20 @@ const notesOf = (h: H) => h.notes.get("dm:owner") ?? [];
 const isNoticeNote = (n: string) => n.includes(MESSAGE_NOTE_MARKER) && /name="[^"]*:notice:/.test(n);
 /** The task's own words handed to the owner's session (via-main: task_reply, task_ask, the fallback answer). */
 const messageNotes = (h: H) => notesOf(h).filter((n) => n.includes(MESSAGE_NOTE_MARKER) && !isNoticeNote(n));
-/** The next `n` notes carrying the task's own words fail to save (its notices still do). */
+/**
+ * The next `n` notes carrying the task's own words fail to save (its notices
+ * still do). Like the real queue, a failed write leaves the note in memory:
+ * the service must take it back.
+ */
 function failMessageNotes(h: H, n: number): void {
   const deps = depsOf(h);
   const queue = deps.queuePendingNote;
   deps.queuePendingNote = (key, note) => {
-    if (n > 0 && note.includes(MESSAGE_NOTE_MARKER) && !isNoticeNote(note)) { n -= 1; return false; }
+    if (n > 0 && note.includes(MESSAGE_NOTE_MARKER) && !isNoticeNote(note)) {
+      n -= 1;
+      h.notes.set(key, [...(h.notes.get(key) ?? []), note]);
+      return false;
+    }
     return queue(key, note);
   };
 }
@@ -448,9 +456,8 @@ describe("owner messages are never stranded or lost", () => {
     expect(held.status).toBe("finished");
     expect(held.pendingInput.map((i) => i.text).join()).toContain("one more thing");
     expect(held.heldThrough).toBe(held.pendingInput.at(-1)!.seq);
-    failMessageNotes(h, 0);
-    const deps = depsOf(h);
-    deps.queuePendingNote = (key, note) => { h.notes.set(key, [...(h.notes.get(key) ?? []), note]); h.disk.set(key, [...h.notes.get(key)!]); return true; };
+    // Notes save again.
+    depsOf(h).queuePendingNote = (key, note) => { h.notes.set(key, [...(h.notes.get(key) ?? []), note]); h.disk.set(key, [...h.notes.get(key)!]); return true; };
     h.service.ownerMessage("dm:owner", "s1", "and now?");
     await flush();
     const last = h.prompts.at(-1)!;

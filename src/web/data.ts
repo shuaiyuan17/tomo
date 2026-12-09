@@ -467,9 +467,13 @@ export class WebData {
     try {
       const memory = await realpath(join(this.options.workspaceDir, "memory"));
       const real = await realpath(path);
-      // Each root as it really is; never memory/private, whatever links say.
-      const roots = await Promise.all(ATTACHMENT_ROOTS.map((name) => realpath(join(memory, name)).catch(() => undefined)));
-      if (!roots.some((root) => root && real.startsWith(root + sep)) || real.startsWith(join(memory, "private") + sep)) throw refuse();
+      // A root only where it is, never a link elsewhere; and never memory/private, wherever that really is.
+      const roots = await Promise.all(ATTACHMENT_ROOTS.map(async (name) => {
+        const root = join(memory, name);
+        return await realpath(root).catch(() => undefined) === root ? root : undefined;
+      }));
+      const privateRoots = [join(memory, "private"), await realpath(join(memory, "private")).catch(() => undefined)];
+      if (!roots.some((root) => root && real.startsWith(root + sep)) || privateRoots.some((root) => root && real.startsWith(root + sep))) throw refuse();
       file = await open(real, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       const stat = await file.stat();
       // The stores never hard-link; a second link could alias a file elsewhere.

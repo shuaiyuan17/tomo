@@ -172,12 +172,24 @@ describe("attachmentFile: an inbound file or document, as a download", () => {
     const hard = filePath("telegram_test-owner", "hard.md");
     save(join(root, "elsewhere.md")); linkSync(join(root, "elsewhere.md"), hard);
     const secret = save(join(workspaceDir, "memory", "private", filePath("telegram_test-owner", "secret.md").split("/").pop()!));
-    const traversal = join(workspaceDir, "memory", "incoming-files", "..", "private", secret.split("/").pop()!);
+    // Written out, not join()ed: join would normalise the "..".
+    const traversal = `${workspaceDir}/memory/incoming-files/../private/${secret.split("/").pop()!}`;
+    expect(traversal).not.toBe(secret);
     const huge = save(filePath("telegram_test-owner", "huge.log"), Buffer.alloc(MAX_ATTACHMENT_BYTES + 1));
     inbound([], { text: `see ${marker([typed])}` });
     inbound([], { role: "assistant", text: marker([fromTomo]) });
     inbound([], { text: marker([other, webOnTelegram, image, link, hard, secret, traversal, huge]) });
     await data.history(ownerId);
     for (const path of [typed, fromTomo, other, webOnTelegram, image, link, hard, secret, traversal, huge]) await expect(data.attachmentFile(ownerId, path)).rejects.toMatchObject({ status: 404 });
+  });
+  it("refuses everything under a root that is a link elsewhere, even a file a page named", async () => {
+    const elsewhere = join(root, "elsewhere-docs");
+    const named = docPath("telegram_test-owner");
+    mkdirSync(join(elsewhere, named.split("/").at(-2)!), { recursive: true });
+    writeFileSync(join(elsewhere, named.split("/").at(-2)!, named.split("/").pop()!), "%PDF-1.4");
+    symlinkSync(elsewhere, join(workspaceDir, "memory", "incoming-documents"));
+    inbound([], { text: formatDocumentMarker(1, [named]) });
+    await data.history(ownerId);
+    await expect(data.attachmentFile(ownerId, named)).rejects.toMatchObject({ status: 404 });
   });
 });

@@ -113,6 +113,26 @@ describe("runChannelSetup (init channel step)", () => {
     expect(logs.some((l) => l.includes("needs macOS"))).toBe(true);
   });
 
+  it("after Telegram rejects the token: paste another, or skip Telegram for now", async () => {
+    const rejectFirst = async (t: string) => (t === "1:bad" ? { kind: "rejected" as const } : { kind: "unreachable" as const, detail: "offline" });
+    // Retry: the next token is kept.
+    const retry = scripted({ multiselect: [["telegram"]], password: ["1:bad", TOKEN], select: ["retry"], text: ["42"] });
+    expect(await runChannelSetup(retry.port, { isMac: true, probeImsg: async () => true, checkTelegramToken: rejectFirst }))
+      .toEqual({ channels: ["telegram"], telegramToken: TOKEN, telegramUserId: "42" });
+    // Skip with iMessage also picked: iMessage goes on, no Telegram questions.
+    const withImsg = scripted({ multiselect: [["telegram", "imessage"]], password: ["1:bad"], select: ["skip"], text: ["+1 (555) 555-0123"] });
+    expect(await runChannelSetup(withImsg.port, { isMac: true, probeImsg: async () => true, checkTelegramToken: rejectFirst }))
+      .toEqual({ channels: ["imessage"], imessageHandles: ["+15555550123"] });
+    // Skip with only Telegram: web only, and it says what that can't do.
+    const only = scripted({ multiselect: [["telegram"]], password: ["1:bad"], select: ["skip"] });
+    expect(await runChannelSetup(only.port, { isMac: true, probeImsg: async () => true, checkTelegramToken: rejectFirst }))
+      .toEqual({ channels: [] });
+    expect(only.logs.some((l) => l.includes("Reminders, scheduled tasks and notices need Telegram or iMessage"))).toBe(true);
+    // Cancelling the choice cancels setup.
+    const cancel = scripted({ multiselect: [["telegram"]], password: ["1:bad"], select: [CANCEL] });
+    expect(await runChannelSetup(cancel.port, { isMac: true, probeImsg: async () => true, checkTelegramToken: rejectFirst })).toBeNull();
+  });
+
   it("can start with just the web UI: no chat channel, nothing more asked", async () => {
     const { port, logs } = scripted({ multiselect: [["web"]] });
     expect(await runChannelSetup(port, { isMac: true, probeImsg: async () => true })).toEqual({ channels: [] });
@@ -138,7 +158,7 @@ describe("runChannelSetup (init channel step)", () => {
 
     it("re-asks a token Telegram rejects, and names the bot it accepts", async () => {
       const check = vi.fn(async (t: string) => (t === TOKEN ? okToken() : { kind: "rejected" as const }));
-      const { port, logs } = scripted({ multiselect: [["telegram"]], password: ["999:revoked", TOKEN], confirm: [false], text: ["42"] });
+      const { port, logs } = scripted({ multiselect: [["telegram"]], password: ["999:revoked", TOKEN], select: ["retry"], confirm: [false], text: ["42"] });
       const result = await runChannelSetup(port, { isMac: true, probeImsg: async () => true, checkTelegramToken: check, telegramSenders: async () => ({ kind: "ok", senders: [] }) });
       expect(result).toMatchObject({ telegramToken: TOKEN, telegramUserId: "42" });
       expect(check).toHaveBeenCalledTimes(2);

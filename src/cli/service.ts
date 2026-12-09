@@ -391,7 +391,10 @@ export function installedPlistRestartsOnlyFailures(
 ): boolean {
   try {
     const keepAlive = parsePlist(read()).KeepAlive;
+    // Only that one condition: launchd ORs any others (e.g. Crashed,
+    // PathState) and may relaunch after a clean exit too.
     return typeof keepAlive === "object" && keepAlive !== null && !Array.isArray(keepAlive)
+      && Object.keys(keepAlive).length === 1
       && (keepAlive as Record<string, PlistValue>).SuccessfulExit === false;
   } catch {
     return false;

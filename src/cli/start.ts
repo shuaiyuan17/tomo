@@ -587,6 +587,18 @@ async function startDaemon(): Promise<void> {
     process.exit(0);
   }
 
+  // With autostart on, start the LaunchAgent's daemon rather than a second,
+  // unsupervised one beside it (see startThroughLaunchAgent). Before the
+  // checks below: they read this shell's environment, which the LaunchAgent's
+  // daemon does not inherit; its own start reports what is wrong.
+  const { isAutostartEnabled, isMacOS } = await import("./service.js");
+  if (isMacOS() && isAutostartEnabled()) {
+    const { startThroughLaunchAgent } = await import("./daemon.js");
+    const ok = await startThroughLaunchAgent("Started");
+    if (ok) await printWebLinkAndOwnerNotice();
+    process.exit(ok ? 0 : 1);
+  }
+
   // Validate config before spawning: the detached child would die instantly
   // with this error buried in tomo.err while we print "started in background".
   const { assertConfigValid, assertAuthConfigured, assertChannelsConfigured, assertSetUp, ignoredEnvOverridesNotice } = await import("../config.js");
@@ -602,16 +614,6 @@ async function startDaemon(): Promise<void> {
     const envNotice = ignoredEnvOverridesNotice();
     if (envNotice) console.error(envNotice);
     process.exit(1);
-  }
-
-  // With autostart on, start the LaunchAgent's daemon rather than a second,
-  // unsupervised one beside it (see startThroughLaunchAgent).
-  const { isAutostartEnabled, isMacOS } = await import("./service.js");
-  if (isMacOS() && isAutostartEnabled()) {
-    const { startThroughLaunchAgent } = await import("./daemon.js");
-    const ok = await startThroughLaunchAgent("Started");
-    if (ok) await printWebLinkAndOwnerNotice();
-    process.exit(ok ? 0 : 1);
   }
 
   const logFile = join(TOMO_HOME, "logs", "tomo.log");

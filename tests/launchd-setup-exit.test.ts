@@ -31,6 +31,9 @@ describe("how a failed start ends", () => {
     expect(installedPlistRestartsOnlyFailures(() => buildPlist({ nodePath: "/n", cliPath: "/c", home: "/h" }))).toBe(true);
     expect(installedPlistRestartsOnlyFailures(() => buildPlist({ nodePath: "/n", cliPath: "/c", home: "/h" })
       .replace(/<key>KeepAlive<\/key>\s*<dict>[\s\S]*?<\/dict>/, "<key>KeepAlive</key><true/>"))).toBe(false);
+    // Another KeepAlive condition is ORed in by launchd: a clean exit may be relaunched.
+    expect(installedPlistRestartsOnlyFailures(() => buildPlist({ nodePath: "/n", cliPath: "/c", home: "/h" })
+      .replace("<key>SuccessfulExit</key>", "<key>Crashed</key><true/><key>SuccessfulExit</key>"))).toBe(false);
     expect(installedPlistRestartsOnlyFailures(() => { throw new Error("ENOENT"); })).toBe(false);
   });
 

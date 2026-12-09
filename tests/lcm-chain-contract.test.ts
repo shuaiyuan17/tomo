@@ -342,7 +342,7 @@ describe("LCM rewrite, checked by the SDK's own loader before it is published", 
       expect(await chain(f.sessionId)).toEqual([f.oldBlockUuid, summaryUuidIn(path), late]);
     });
 
-    it("touches nothing else: a second root, an unknown parent, an unparseable line, a write in flight", async () => {
+    it("touches nothing else: a second root, an unknown parent, an unparseable line", async () => {
       const f = buildFixture();
       const { path, leaf } = await compactToLeaf(f);
       append(f, path, randomUUID());
@@ -351,10 +351,15 @@ describe("LCM rewrite, checked by the SDK's own loader before it is published", 
       expect(relinkCompactOrphans(f.sessionId, sdkSessionsDir)).toBe(0);
       expect(readFileSync(path, "utf8")).toBe(before);
 
-      append(f, path, leaf);
+    });
+
+    it("still re-links when a writer died in the middle of the last line", async () => {
+      const f = buildFixture();
+      const { path, leaf, summaryUuid } = await compactToLeaf(f);
+      const late = append(f, path, leaf);
       appendFileSync(path, '{"type":"user"');
-      expect(relinkCompactOrphans(f.sessionId, sdkSessionsDir)).toBe(0);
-      expect(readFileSync(path, "utf8").endsWith('{"type":"user"')).toBe(true);
+      expect(relinkCompactOrphans(f.sessionId, sdkSessionsDir)).toBe(1);
+      expect(await chain(f.sessionId)).toEqual([f.oldBlockUuid, summaryUuid, late]);
     });
   });
 

@@ -199,6 +199,17 @@ export function drainOldInodeAfterRename(args: {
   return { appended, partialStillPending };
 }
 
+/** True while `path` still names the inode `fd` was opened on (same dev + ino). */
+export function pathStillOnInode(path: string, fd: number): boolean {
+  try {
+    const opened = fstatSync(fd);
+    const current = statSync(path);
+    return opened.dev === current.dev && opened.ino === current.ino;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Synchronous millisecond sleep. Uses Atomics.wait on a SharedArrayBuffer
  * because compactSession's API contract is sync — we need the loop to yield

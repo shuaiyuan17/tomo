@@ -1,6 +1,6 @@
 import {
   appendFileSync, existsSync, readFileSync, mkdirSync, unlinkSync,
-  openSync, fstatSync, readSync, closeSync, statSync,
+  openSync, fstatSync, readSync, closeSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -13,7 +13,7 @@ import { errorMessage } from "../error-text.js";
 import { removedLoaderIds } from "./loader-ids.js";
 import { compactedTailOf } from "./relink.js";
 import {
-  drainOldInodeAfterRename, readSinceOffsetFromFd, readWholeFileFromFd, sleepMs,
+  drainOldInodeAfterRename, pathStillOnInode, readSinceOffsetFromFd, readWholeFileFromFd, sleepMs,
   sweepStaleStagingFiles, type SdkEntry, type SdkEvent,
 } from "./transcript-io.js";
 
@@ -241,17 +241,6 @@ export async function compactSessionGated(
     return commitRewrite(req, path, sourceFd, prepared, spliced);
   } finally {
     closeSync(sourceFd); // see compactSession
-  }
-}
-
-/** True while `path` still names the inode `fd` was opened on (same dev + ino). */
-function pathStillOnInode(path: string, fd: number): boolean {
-  try {
-    const opened = fstatSync(fd);
-    const current = statSync(path);
-    return opened.dev === current.dev && opened.ino === current.ino;
-  } catch {
-    return false;
   }
 }
 
@@ -489,15 +478,18 @@ function prepareRewrite(req: CompactRequest, sourceFd: number): PreparedRewrite 
   // the leaf to build the API payload; any broken link here silently falls back to
   // timestamp-based stitching, which skips the summary.
   const removedUuids = new Set<string>();
+  const inherited: string[] = [];
   for (const idx of removeSet) {
     const entry = allEvents[idx];
     if (isRawJsonlLine(entry)) continue; // removeSet already excludes these
     // What a removed summary had replaced is now replaced by this one.
-    for (const uuid of compactedTailOf(entry)) removedUuids.add(uuid);
+    inherited.push(...compactedTailOf(entry));
     if (entry.uuid) removedUuids.add(entry.uuid);
   }
   // For records a CLI with the session open writes after this (relink.ts).
-  summaryEvent.compactedTail = [...removedUuids].slice(-COMPACTED_TAIL_UUIDS);
+  // The inherited ones have their own share, or a long range would push them out.
+  summaryEvent.compactedTail = [...inherited.slice(-COMPACTED_TAIL_UUIDS), ...[...removedUuids].slice(-COMPACTED_TAIL_UUIDS)];
+  for (const uuid of inherited) removedUuids.add(uuid);
 
   const newEvents: SdkEntry[] = [];
 

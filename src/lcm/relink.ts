@@ -4,7 +4,7 @@ import { writeFileAtomicSync } from "../fs-utils.js";
 import { isRecord } from "../is-record.js";
 import { errorMessage } from "../error-text.js";
 import { getSdkSessionPath } from "../sessions/store.js";
-import { drainOldInodeAfterRename, readWholeFileFromFd } from "./transcript-io.js";
+import { drainOldInodeAfterRename, pathStillOnInode, readWholeFileFromFd, sleepMs } from "./transcript-io.js";
 
 /**
  * Attach records written AFTER a compact, but parented on a record it
@@ -33,15 +33,28 @@ export function relinkCompactOrphans(sdkSessionId: string, sdkSessionsDir: strin
   let fd: number | undefined;
   try {
     fd = openSync(path, "r");
-    const snapshot = readWholeFileFromFd(fd);
-    // A write in flight: renaming over it would lose its bytes.
-    if (snapshot.hasPartialTail) return 0;
+    const source = fd;
+    let snapshot = readWholeFileFromFd(source);
+    // A write in flight: give it a moment to finish, as compact does.
+    for (let pass = 0; snapshot.hasPartialTail && pass < 7; pass++) {
+      sleepMs(5);
+      snapshot = readWholeFileFromFd(source);
+    }
     const lines = snapshot.text.split("\n");
     const relinked = relinkLines(lines);
     if (relinked === 0) return 0;
-    writeFileAtomicSync(path, lines.join("\n"), { fsync: true });
+    if (snapshot.hasPartialTail) {
+      // Nobody is finishing that line: a writer died in it. It is no record
+      // and never will be; without this the orphans would stay for good.
+      log.warn({ sessionId: sdkSessionId }, "Dropping an unfinished last line while re-linking a session file");
+    }
+    writeFileAtomicSync(path, lines.join("\n"), {
+      fsync: true,
+      // Another rewrite published meanwhile: renaming would undo it.
+      beforeRename: () => { if (!pathStillOnInode(path, source)) throw new Error("the session file was replaced meanwhile"); },
+    });
     drainOldInodeAfterRename({
-      sourceFd: fd, startOffset: snapshot.size, path,
+      sourceFd: source, startOffset: snapshot.size, path,
       removedUuids: new Set(), summaryUuid: "", seenLateUuids: new Set(),
     });
     log.warn({ sessionId: sdkSessionId, relinked }, "Re-linked records written after a compact onto its summary");

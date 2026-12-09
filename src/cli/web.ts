@@ -18,6 +18,7 @@ async function runTailscaleCommand(assumeYes: boolean): Promise<number> {
   const { getRunningPid } = await import("./status-info.js");
   const { loadConfig, saveConfig } = await import("./config/shared.js");
   const { readWebAccessLinks } = await import("./web-link.js");
+  const { readWebStatus } = await import("../web/status-file.js");
   const ts = await import("./tailscale-serve.js");
   const interactive = process.stdin.isTTY === true && process.stdout.isTTY === true;
   return ts.runTailscaleSetup({
@@ -42,6 +43,11 @@ async function runTailscaleCommand(assumeYes: boolean): Promise<number> {
       saveConfig(cfg);
     },
     daemonRunning: () => getRunningPid() !== null,
+    webServing: () => {
+      const pid = getRunningPid();
+      const record = readWebStatus(config.tomoHome);
+      return pid !== null && record?.daemonPid === pid && record.state === "running";
+    },
     restart: () => new Promise((resolve) => {
       const child = spawn(process.execPath, [...process.execArgv, process.argv[1], "restart"], { stdio: "inherit" });
       child.once("error", () => resolve(false));

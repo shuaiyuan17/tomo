@@ -167,6 +167,8 @@ export interface TailscaleSetupDeps {
   assumeYes: boolean;
   saveExternalOrigin: (origin: string) => void;
   daemonRunning: () => boolean;
+  /** The running daemon's web UI is serving (web-status.json, written by that daemon). */
+  webServing: () => boolean;
   /** Restart Tomo; true when it came back. */
   restart: () => Promise<boolean>;
   /** The access links in web-access.log. */
@@ -257,7 +259,7 @@ export async function runTailscaleSetup(d: TailscaleSetupDeps): Promise<number> 
   // for it (it writes the log at web startup): not when the config was saved
   // earlier and the restart declined.
   const running = d.daemonRunning();
-  let live = running && !changed && d.accessLinks().some((l) => l.startsWith(`${origin}/`));
+  let live = running && !changed && d.webServing() && d.accessLinks().some((l) => l.startsWith(`${origin}/`));
   if (running && !live) {
     const restart = await d.confirm("Restart Tomo now so it accepts that address?");
     if (restart === true) live = await d.restart();

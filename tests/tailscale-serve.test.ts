@@ -41,7 +41,7 @@ function setup(ts: ReturnType<typeof fakeTailscale>, o: Partial<TailscaleSetupDe
     run: ts.run, runInteractive: ts.runInteractive, commands: ["/fake/tailscale"],
     confirm: async () => true, assumeYes: false,
     saveExternalOrigin: (origin) => { saved.push(origin); },
-    daemonRunning: () => true, restart: async () => true,
+    daemonRunning: () => true, webServing: () => true, restart: async () => true,
     accessLinks: () => ["http://127.0.0.1:9465/?t=tomo_web_x", `${ORIGIN}/?t=tomo_web_x`],
     out: (l) => out.push(l), err: (l) => out.push(`ERR ${l}`),
     ...o,
@@ -106,10 +106,15 @@ describe("tomo web --tailscale", () => {
     const stale = setup(fakeTailscale(serving), { externalOrigin: ORIGIN, confirm, restart, accessLinks: () => ["http://127.0.0.1:9465/?t=tomo_web_x"] });
     expect(await runTailscaleSetup(stale.deps)).toBe(0);
     expect(restart).toHaveBeenCalledTimes(1);
+    // A link left by an earlier run, while this daemon's web UI isn't serving: not live.
+    const old = setup(fakeTailscale(serving), { externalOrigin: ORIGIN, confirm, restart, webServing: () => false });
+    expect(await runTailscaleSetup(old.deps)).toBe(0);
+    expect(restart).toHaveBeenCalledTimes(2);
+    restart.mockClear();
     // Already in use: nothing to restart.
     const inUse = setup(fakeTailscale(serving), { externalOrigin: ORIGIN, confirm, restart });
     expect(await runTailscaleSetup(inUse.deps)).toBe(0);
-    expect(restart).toHaveBeenCalledTimes(1);
+    expect(restart).not.toHaveBeenCalled();
   });
 
   it("changes nothing when the answer is no, or nobody can answer (no terminal) without --yes", async () => {

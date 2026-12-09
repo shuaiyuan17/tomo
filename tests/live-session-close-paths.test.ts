@@ -23,6 +23,8 @@ const { mockState } = vi.hoisted(() => ({
     closeGate: null as null | Promise<void>,
     /** The resume id each built session was given (sdkOptions' second argument). */
     resumes: [] as unknown[],
+    /** When set, setMcpServers() answers only once it resolves (a hot-mount in flight). */
+    mcpGate: null as null | Promise<void>,
   },
 }));
 
@@ -50,6 +52,10 @@ vi.mock("../src/agent/live-session.js", () => {
     steeredRequestCount() { return 0; }
     waitForIdle() { return new Promise<void>(() => {}); }
     getSessionId() { return this.sessionId; }
+    async setMcpServers(servers: Record<string, unknown>) {
+      await mockState.mcpGate;
+      return { added: Object.keys(servers), removed: [], errors: {} };
+    }
   }
   return {
     LiveSession: FakeLiveSession,
@@ -371,6 +377,7 @@ beforeEach(() => {
   mockState.instances = [];
   mockState.closeGate = null;
   mockState.resumes = [];
+  mockState.mcpGate = null;
 });
 
 afterEach(() => {
@@ -423,5 +430,26 @@ describe("prompt-change retire, end to end", () => {
     expect(mockState.instances).toHaveLength(2);
     expect(next).toBe(mockState.instances[1]);
     expect(mockState.resumes).toEqual([undefined, LIVE_ID]);
+  });
+});
+
+describe("a hot-mount answered while a retired session is closing", () => {
+  it("does not put the closed session's MCP state back", async () => {
+    let exit!: () => void;
+    mockState.closeGate = new Promise<void>((r) => { exit = r; });
+    let answer!: () => void;
+    mockState.mcpGate = new Promise<void>((r) => { answer = r; });
+    const w = await world("stored");
+    const mount = w.manager.hotMountExternalMcpServer("srv", { type: "http", url: "https://example.invalid/mcp" });
+    await flush();
+    w.setIdentity("identity-v2");
+    void w.manager.getOrCreateLiveSession(KEY);
+    await flush();
+    expect(w.internals.closing.has(w.session)).toBe(true);
+    answer();
+    await mount;
+    expect(w.internals.externalMcpServersBySession.has(KEY)).toBe(false);
+    expect(w.internals.mcpServerConfigsBySession.has(KEY)).toBe(false);
+    exit();
   });
 });

@@ -1514,7 +1514,9 @@ export class LiveSessionManager {
    * Push a COMPLETE MCP map to one live session and reconcile the mounted-name
    * bookkeeping from what the runtime reports. `"unsupported"` means the SDK
    * has no live-update capability; `"replaced"` means the session was swapped
-   * out while the call was in flight, so its result must be discarded.
+   * out or closed while the call was in flight, so its result must be
+   * discarded. Closed counts too: a closing entry stays in the map until its
+   * CLI has exited, and its state was already cleared.
    */
   private async pushMcpServers(
     key: string,
@@ -1522,7 +1524,7 @@ export class LiveSessionManager {
     desired: Record<string, McpServerConfig>,
   ): Promise<McpSetServersResult | "unsupported" | "replaced"> {
     const result = await session.setMcpServers(desired);
-    if (this.liveSessions.get(key) !== session) return "replaced";
+    if (this.liveSessions.get(key) !== session || !session.isAlive()) return "replaced";
     if (!result) return "unsupported";
 
     this.mcpServerConfigsBySession.set(key, desired);

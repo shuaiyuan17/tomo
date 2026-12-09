@@ -154,6 +154,15 @@ export async function runChannelSetup(
       const check = opts.checkTelegramToken ? await opts.checkTelegramToken(value) : null;
       if (check?.kind === "rejected") {
         prompts.log.warn("Telegram doesn't accept this token. Copy it again from @BotFather (the whole line after \"Use this token\").");
+        const next = await prompts.select({
+          message: "What now?",
+          options: [
+            { value: "retry", label: "Paste another token" },
+            { value: "skip", label: "Skip Telegram for now", hint: "add it later with `tomo config` → Channels" },
+          ],
+        });
+        if (prompts.isCancel(next)) return null;
+        if (next === "skip") break;
         continue;
       }
       if (check?.kind === "ok") { bot = check.username; prompts.log.success(`Connected to your bot @${bot}`); }
@@ -161,13 +170,19 @@ export async function runChannelSetup(
       result.telegramToken = value;
       break;
     }
-    if (bot && opts.telegramSenders) {
+    if (!result.telegramToken) {
+      channels = channels.filter((c) => c !== "telegram");
+      result.channels = channels;
+      prompts.log.info(channels.length > 0
+        ? "Skipped Telegram. Add it any time with `tomo config` → Channels."
+        : "Skipped Telegram: Tomo answers you in the web UI for now. Reminders, scheduled tasks and notices need Telegram or iMessage; add one any time with `tomo config` → Channels.");
+    } else if (bot && opts.telegramSenders) {
       const code = (opts.makeCode ?? (() => String(100000 + randomInt(900000))))();
       const found = await findOwnTelegramId(prompts, bot, code, () => opts.telegramSenders!(result.telegramToken!, code));
       if (found === null) return null;
       if (found) result.telegramUserId = found;
     }
-    if (!result.telegramUserId) {
+    if (result.telegramToken && !result.telegramUserId) {
       prompts.log.info("Your Telegram user ID makes you the owner: only you get answered in DMs. Message @userinfobot to find it.");
       const id = await promptTelegramUserId(prompts);
       if (id === null) return null;

@@ -11,7 +11,6 @@ import { acquireMaintenanceLock, maintenanceLockBusyMessage, maintenanceLockPath
 import { exportCronJobsToFile, legacyCronFileReplaceable, legacyCronJobsPath } from "../cron/store.js";
 import { LEGACY_PENDING_NOTES_FILENAME, exportPendingNotesToFile } from "../sessions/pending-notes-store.js";
 import { LEGACY_INBOX_FILENAME, exportInboxToFile } from "../agent/durable-inbox.js";
-import { exportSubsessionsToFile, legacySubsessionsFileReplaceable, legacySubsessionsPath } from "../agent/subsessions/store.js";
 import { isRecordedProcessLive, readPidFileRecord } from "./pidfile.js";
 
 /**
@@ -162,20 +161,6 @@ const EXPORTS: Record<string, {
     rollbackNotes: [
       "If you start this version again instead, it imports the file (it replaces the table). Do not delete the file:",
       "this version then takes it that an older Tomo delivered every note, and empties the table.",
-    ],
-  },
-  subsessions: {
-    file: () => legacySubsessionsPath(config.dbPath),
-    // While a real table file is there every sub-session call refuses, and
-    // this version's daemon imports it at its next start, over the rows (the
-    // older Tomo continued from the export).
-    write: (db, out, mark) => exportSubsessionsToFile(db, out, { mark }),
-    noun: "task(s)",
-    marks: true,
-    replaceable: legacySubsessionsFileReplaceable,
-    rollbackNotes: [
-      "If you start this version again instead, it imports the file (it replaces the tasks in the database), so changes the older Tomo made are kept.",
-      "Export pending notes and cron jobs too (`tomo db export pending-notes`, `tomo db export cron`).",
     ],
   },
   inbox: {

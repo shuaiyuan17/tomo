@@ -1,5 +1,5 @@
-import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { TERMINAL_STATUSES, type SubsessionStatus } from "../../src/agent/subsessions/types.js";
 import { sharedTomoDb, type TomoDb } from "../../src/db/index.js";
 
 /**
@@ -44,14 +44,15 @@ export function forgetTable(path: string): void {
 }
 
 /**
- * Put the table back into the old files the way the old store lost one: its
- * content becomes `.bak`, the file itself holds `primary` ("" or broken
- * JSON), and the database has no table yet. The next store imports the
- * backup, untrusted (state "recovered"), as the old store recovered it.
+ * Leave the table as an import of the old file's `.bak` once left it (the
+ * import itself is gone, rows it marked remain): marked untrusted
+ * ("recovered", the owner not told yet) and every open task `restored`. A
+ * test then sees how a start treats such a table. `_primary` is ignored: it
+ * was the content the lost file had.
  */
-export function loseTableToBackup(path: string, primary: string): void {
-  const table = readTableFile(path) as unknown;
-  forgetTable(path);
-  writeFileSync(`${path}.bak`, JSON.stringify(table));
-  writeFileSync(path, primary);
+export function loseTableToBackup(path: string, _primary?: string): void {
+  const table = readTableFile(path) as { tasks: Array<{ status: string; restored?: boolean }>; untrusted?: unknown };
+  for (const task of table.tasks) if (!TERMINAL_STATUSES.has(task.status as SubsessionStatus)) task.restored = true;
+  table.untrusted = { since: Date.now(), reason: "recovered" };
+  writeTableFile(path, table);
 }

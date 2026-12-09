@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { loseTableToBackup, readTableFile, writeTableFile } from "./helpers/subsession-table.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,9 +8,6 @@ import { flush, spawnTask, subsessionHarness, type SubsessionHarness } from "./h
 import { ACTIVE_HEARTBEAT_MS, ENDED_KEEP_MS, FINISHED_KEEP_MS, REGISTRY_RECHECK_MS } from "../src/agent/subsessions/service.js";
 import { formatMirrorNote, formatOwnerMessageEvent, MIRROR_ENTRY_MAX } from "../src/agent/subsessions/prompt.js";
 import { appendInput, needsOwner, type SubsessionRecord, HARNESS } from "../src/agent/subsessions/types.js";
-import { dropLegacyTaskTodos } from "../src/agent/subsessions/legacy-todos.js";
-import { TodoStore } from "../src/todos/store.js";
-import { DEFAULT_TODOS } from "../src/todos/limits.js";
 
 let dir = "";
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "tomo-subp2-")); });
@@ -312,14 +309,14 @@ describe("a task is its own card", () => {
     return h.service.get(task.id)!;
   }
 
-  it("makes no todo, and an old record's todo id is read without it", () => {
+  it("leaves an old record's todo id as it is (nothing reads it; an older Tomo still finds it)", () => {
     const seed = harness();
     const t = seed.store.create({ parentKey: "dm:owner", title: "t", brief: "b" });
     const raw = readTableFile(join(dir, "t.json")) as { tasks: Array<Record<string, unknown>> };
     raw.tasks[0].todoId = "t-1";
     writeTableFile(join(dir, "t.json"), raw);
     const h = harness();
-    expect(h.store.get(t.id)).not.toHaveProperty("todoId");
+    expect(h.store.get(t.id)).toHaveProperty("todoId", "t-1");
   });
 
   it("a report that needs nothing from the owner just finishes, and says so", async () => {
@@ -446,185 +443,17 @@ describe("a task is its own card", () => {
     after.service.stop();
   });
 
-  it("hands startup the table as read, before the sweep forgets an old task (its old todo can still be matched)", async () => {
-    const seed = harness();
-    const task = await finished(seed, undefined);
-    seed.store.transition(task.id, "archive");
-    seed.service.stop();
-    const h = harness({}, { clock: 1_000_000 + ENDED_KEEP_MS + 60_000 });
-    let seen: string[] = [];
-    h.service.recoverAtStartup((records) => { seen = records.map((r) => r.id); return true; });
-    expect(seen).toContain(task.id);
-    expect(h.service.get(task.id)).toBeUndefined();
-    h.service.stop();
-  });
-
   it("keeps an ended cloud task's record until all it spent is in the usage ledger", async () => {
     const seed = harness();
     const task = await finished(seed, undefined);
     seed.store.update(task.id, (r) => { r.backend = "managed"; r.remote = { budgetCents: 500, sessionId: "sesn_1", deleted: true, spentCents: 20, ledgerCents: 5 }; });
     seed.store.transition(task.id, "archive");
     seed.service.stop();
-    const start = () => { const h = harness({}, { clock: 1_000_000 + ENDED_KEEP_MS + 60_000 }); h.service.recoverAtStartup(() => true); h.service.stop(); return h; };
+    const start = () => { const h = harness({}, { clock: 1_000_000 + ENDED_KEEP_MS + 60_000 }); h.service.recoverAtStartup(); h.service.stop(); return h; };
     const h = start();
     expect(h.service.get(task.id)).toBeDefined();
     h.store.update(task.id, (r) => { r.remote!.ledgerCents = 20; });
     expect(start().service.get(task.id)).toBeUndefined();
-  });
-
-  it("forgets no record while the startup hook's work is incomplete, so the next start can still match against it", async () => {
-    const seed = harness();
-    const task = await finished(seed, undefined);
-    seed.store.transition(task.id, "archive");
-    seed.service.stop();
-    const later = 1_000_000 + ENDED_KEEP_MS + 60_000;
-    const failing = harness({}, { clock: later });
-    failing.service.recoverAtStartup(() => false);
-    expect(failing.service.get(task.id)?.status).toBe("archived");
-    failing.service.stop();
-    const throwing = harness({}, { clock: later });
-    throwing.service.recoverAtStartup(() => { throw new Error("todo list unreadable"); });
-    expect(throwing.service.get(task.id)?.status).toBe("archived");
-    throwing.service.stop();
-  });
-
-  it("archives nothing either while the startup hook's work is incomplete: the next start still finds the task finished", async () => {
-    const seed = harness();
-    const task = await finished(seed, undefined);
-    seed.service.stop();
-    const later = 1_000_000 + FINISHED_KEEP_MS + 60_000;
-    const failing = harness({}, { clock: later });
-    failing.service.recoverAtStartup(() => false);
-    expect(failing.service.get(task.id)?.status).toBe("finished");
-    failing.service.stop();
-    // Once the hook completes, the sweep archives as usual.
-    const done = harness({}, { clock: later });
-    done.service.recoverAtStartup(() => true);
-    expect(done.service.get(task.id)?.status).toBe("archived");
-    done.service.stop();
-  });
-
-  it("moves an old todo's unread result onto a finished task: Needs you, and its own ask is never overwritten", async () => {
-    const seed = harness();
-    const plain = await finished(seed, undefined);
-    seed.service.stop();
-    const h = harness();
-    h.service.recoverAtStartup((_records, keepAsk) => keepAsk(plain.id, `Read ${plain.id}'s result`));
-    expect(needsOwner(h.store.get(plain.id)!)).toBe(`Read ${plain.id}'s result`);
-    h.service.stop();
-    const again = harness();
-    again.service.recoverAtStartup((_records, keepAsk) => keepAsk(plain.id, "Something else"));
-    expect(needsOwner(again.store.get(plain.id)!)).toBe(`Read ${plain.id}'s result`);
-    again.service.stop();
-    // Moved once: an ask the owner cleared stays cleared, even when a later start still finds the old todo.
-    const owner = harness();
-    owner.service.start();
-    expect(owner.service.markDone("dm:owner", plain.id).ok).toBe(true);
-    owner.service.stop();
-    const later = harness();
-    let answer: boolean | undefined;
-    later.service.recoverAtStartup((_records, keepAsk) => { answer = keepAsk(plain.id, `Read ${plain.id}'s result`); return true; });
-    expect(answer).toBe(true);
-    expect(needsOwner(later.store.get(plain.id)!)).toBeUndefined();
-    later.service.stop();
-  });
-
-  it("hands the startup hook no record read from the backup, and forgets nothing while it holds any", async () => {
-    const seed = harness();
-    const old = await finished(seed, undefined);
-    seed.store.transition(old.id, "archive");
-    const fresh = spawn(seed);
-    seed.store.update(fresh.id, (r) => { r.restored = true; });
-    seed.service.stop();
-    const h = harness({}, { clock: 1_000_000 + ENDED_KEEP_MS + 60_000 });
-    let seen: string[] = [];
-    h.service.recoverAtStartup((records) => { seen = records.map((r) => r.id); return true; });
-    expect(seen).toContain(old.id);
-    expect(seen).not.toContain(fresh.id);
-    expect(h.service.get(old.id)?.status).toBe("archived");
-    h.service.stop();
-  });
-
-  it("upgrades a finished task's old todo into Needs you, with the real todo list", async () => {
-    const seed = harness();
-    const task = await finished(seed, undefined);
-    seed.service.stop();
-    const todos = new TodoStore(join(dir, "todos"), DEFAULT_TODOS);
-    const item = todos.add({ title: `${task.title} (${task.id})`, next: `Read ${task.id}'s result, then close this`, waiting_on: "owner", ref: task.sessionKey, session: task.parentKey, source: "self" });
-    const h = harness();
-    h.service.recoverAtStartup((records, keepAsk) => dropLegacyTaskTodos(todos, records, keepAsk).complete);
-    expect(needsOwner(h.store.get(task.id)!)).toBe(`Read ${task.id}'s result`);
-    expect(todos.list().map((i) => i.id)).not.toContain(item.id);
-    h.service.start();
-    expect(h.service.markDone("dm:owner", task.id, 1).ok).toBe(true);
-    h.service.stop();
-  });
-
-  it("migrates a table and todo list in the shape a live install left them", () => {
-    // Files as an install running the old todo link wrote them (field for
-    // field: todoId and progress on the records, the todo list's own keys).
-    const DAY = 24 * 60 * 60 * 1000;
-    const now = 1_795_624_200_000;
-    const iso = (ms: number) => new Date(ms).toISOString();
-    const at = (daysAgo: number) => now - daysAgo * DAY;
-    const record = (id: string, title: string, status: string, endedDaysAgo: number | undefined, extra: Record<string, unknown> = {}) => ({
-      id, sessionKey: `task:${id}`, parentKey: "dm:owner", title, brief: "b", quote: ["开个子会话吧"], status,
-      createdAt: at((endedDaysAgo ?? 0) + 0.1), lastActivityAt: at(endedDaysAgo ?? 0), activeMs: 1_000, resumeNeeded: false, startDelivered: true,
-      interruptStreak: 0, failStreak: 0, turnsWithoutProgress: 0, restartRequested: false, reportDelivered: status === "finished" || status === "archived",
-      compactPending: false, postCompactReminder: false, pendingInput: [], replyMap: [], ownerMessageIds: [], conversation: [], conversationSeq: 0,
-      mirrorSeenSeq: 0, nextInputSeq: 2, seenThrough: 0, sent: [], transitions: [{ at: at((endedDaysAgo ?? 0) + 0.1), from: null, to: "queued", event: "spawn" }],
-      todoId: `t-${id.slice(1)}`, progress: "跑 codex 第 1 轮",
-      ...(endedDaysAgo !== undefined ? { endedAt: at(endedDaysAgo) } : {}),
-      ...(status === "finished" || status === "archived" ? { reportSeq: 2, report: "PR 已开" } : {}),
-      ...extra,
-    });
-    writeFileSync(join(dir, "t.json"), JSON.stringify({ version: 1, nextId: 8, tasks: [
-      record("s1", "旧任务：报告还没看", "finished", 1),
-      record("s2", "旧任务：做完四十天了，报告也没看", "finished", 40),
-      record("s3", "旧任务：已经手动关过 todo", "finished", 1),
-      record("s4", "进行中的任务", "active", undefined, { activeSince: at(0.01), activeSeenAt: at(0.01) }),
-      record("s5", "被 owner 推迟过", "finished", 1),
-      record("s6", "已取消", "cancelled", 0.5),
-      record("s7", "归档很久了", "archived", 40),
-    ] }));
-    const todo = (n: number, title: string, next: string, waiting: string, extra: Record<string, unknown> = {}) => ({
-      id: `t-${n}`, title, next, waiting_on: waiting, review_at: iso(now + 7 * DAY), ref: `task:s${n}`, session: "dm:owner",
-      created_at: iso(at(2)), updated_at: iso(at(1)), source: "self", snoozes: 0, ...extra,
-    });
-    mkdirSync(join(dir, "todos"), { recursive: true });
-    writeFileSync(join(dir, "todos", "todos.json"), JSON.stringify({ version: 1, next_id: 10, items: [
-      todo(1, "旧任务：报告还没看 (s1)", "Read s1's result, then close this", "owner"),
-      todo(2, "旧任务：做完四十天了，报告也没看 (s2)", "Read s2's result, then close this", "owner"),
-      todo(4, "进行中的任务 (s4)", "s4 is working on it (/s s4)", "external"),
-      todo(5, "被 owner 推迟过 (s5)", "Read s5's result, then close this", "owner", { snoozes: 1, snooze_reason: "after the trip" }),
-      todo(7, "归档很久了 (s7)", "Read s7's result, then close this", "owner"),
-      { id: "t-9", title: "Owner's own", next: "do it", waiting_on: "me", review_at: iso(now), session: "dm:owner", created_at: iso(at(1)), updated_at: iso(at(1)), source: "owner", snoozes: 0 },
-    ] }));
-    const todos = new TodoStore(join(dir, "todos"), DEFAULT_TODOS);
-    const h = harness({}, { clock: now });
-    h.service.recoverAtStartup((records, keepAsk) => dropLegacyTaskTodos(todos, records, keepAsk).complete);
-    h.service.start();
-    const open = todos.list().map((i) => i.id);
-    // Unread results become the task's Needs you, however old (never archived or forgotten while they ask); their todos go.
-    expect(needsOwner(h.store.get("s1")!)).toBe("Read s1's result");
-    expect(h.store.get("s2")).toMatchObject({ status: "finished", ownerAction: "Read s2's result" });
-    expect(open).not.toContain("t-1");
-    expect(open).not.toContain("t-2");
-    // A task whose todo was already closed asks nothing; an active task's line is the card now.
-    expect(needsOwner(h.store.get("s3")!)).toBeUndefined();
-    expect(open).not.toContain("t-4");
-    // The owner snoozed it: theirs, kept, and nothing added to the card.
-    expect(open).toContain("t-5");
-    expect(h.store.get("s5")?.ownerAction).toBeUndefined();
-    // An archived task's unread result stays the owner's todo, as before; and so does the owner's own item.
-    expect(open).toEqual(expect.arrayContaining(["t-7", "t-9"]));
-    // The old fields are gone from what is written back.
-    const onDisk = readTableFile(join(dir, "t.json")) as { tasks: Record<string, unknown>[] };
-    expect(onDisk.tasks.find((r) => r.id === "s1")).not.toHaveProperty("todoId");
-    // The answer the owner gives is to the report the task shows.
-    expect(h.service.markDone("dm:owner", "s2", 1)).toMatchObject({ ok: false, reason: "newer" });
-    expect(h.service.markDone("dm:owner", "s2", 2).ok).toBe(true);
-    h.service.stop();
   });
 });
 

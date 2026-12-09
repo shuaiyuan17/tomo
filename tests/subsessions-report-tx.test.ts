@@ -174,11 +174,11 @@ describe("ordering around the commit", () => {
     expect(makeSessionStore(join(dir, "sessions"), { dbPath: join(dir, "tomo.db") }).getPendingNotes("dm:owner")).toEqual(["the report", "from the listener"]);
   });
 
-  it("a store first used inside another transaction refuses rather than import there", () => {
+  it("a store first used inside another transaction reads and writes there (it imports nothing)", () => {
     const store = new SubsessionStore(join(dir, "subsessions.json"), { dbPath: join(dir, "tomo.db") });
     const db = sharedTomoDb(join(dir, "tomo.db"));
-    expect(() => db.transaction(() => store.list())).toThrow(/first used inside another/);
-    expect(store.list()).toEqual([]);
+    db.transaction(() => { expect(store.list()).toEqual([]); store.create({ parentKey: "dm:owner", title: "t", brief: "b" }); });
+    expect(store.list()).toHaveLength(1);
   });
 });
 

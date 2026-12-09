@@ -13,6 +13,7 @@ import { formatTomoEvent } from "../src/tomo-event.js";
 import { DurableInbox, INBOX_STALE_NOT_PROCESSED } from "../src/agent/durable-inbox.js";
 import { sharedTomoDb } from "../src/db/index.js";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { writeTableFile } from "./helpers/subsession-table.js";
 
 installAgentTestHooks();
 
@@ -403,7 +404,7 @@ describe("sub-sessions through the Agent", () => {
       });
       // A table that cannot be parsed: sub-sessions stay unavailable this run.
       mkdirSync(join(mockConfig.tomoHome, "data"), { recursive: true });
-      writeFileSync(join(mockConfig.tomoHome, "data", "subsessions.json"), "{ not json");
+      writeTableFile(join(mockConfig.tomoHome, "data", "subsessions.json"), { version: 1, nextId: 2, tasks: [{ id: "s1", status: "bogus" }] });
       const inbox = new DurableInbox({ dbPath: mockConfig.dbPath });
       inbox.accept("telegram", { ...owner("main", { id: "r4", replyToId: "provider-9" }), taskSendsInFlight: ["s7"] },
         { sessionKey: "dm:alex", replyTarget: { channelName: "telegram", chatId: "12345" }, identityName: "alex" });

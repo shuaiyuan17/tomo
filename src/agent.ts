@@ -30,8 +30,6 @@ import { openTaskLines } from "./agent/subsessions/commands.js";
 import { TaskOwnerRouting } from "./agent/subsessions/owner-routing.js";
 import { InboxReplay } from "./agent/inbound-replay.js";
 export { interruptedNoteChunks } from "./agent/inbound-replay.js";
-import { dropLegacyTaskTodos } from "./agent/subsessions/legacy-todos.js";
-import { TodoStore } from "./todos/store.js";
 import { SubsessionStore } from "./agent/subsessions/store.js";
 import { subsessionDetail, subsessionList, subsessionSearch, subsessionView, type SubsessionLive } from "./web/subsessions-view.js";
 import { resolveModelName } from "./models.js";
@@ -3484,10 +3482,7 @@ export class Agent {
       // Sub-session restart recovery runs BEFORE any channel ingests, so no
       // input can reach a task recovery has not looked at yet. It schedules
       // nothing: dispatch opens with start() below, after the inbox replay.
-      // The todos the old per-task todo link made would never close now (the
-      // task record is the card). Dropped from the table as read, before the
-      // sweep forgets a task whose todo is still open.
-      this.subsessions?.recoverAtStartup((records, keepAsk) => dropLegacyTaskTodos(new TodoStore(), records, keepAsk).complete);
+      this.subsessions?.recoverAtStartup();
     } catch (err) {
       log.error({ err }, "Sub-session recovery failed");
     }

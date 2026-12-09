@@ -1,9 +1,7 @@
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { openTomoDb, sharedTomoDb, type TomoDb } from "../../db/index.js";
-import { deleteMeta, digestOf, isPlaceholder, keepAside, metaValue, setMeta, writePlaceholder } from "../../db/legacy.js";
-import { isEnoent, writeJsonAtomicSync } from "../../fs-utils.js";
-import { fileTimestamp } from "../../sessions/transcript-names.js";
+import { deleteMeta, isPlaceholder, metaValue } from "../../db/legacy.js";
 import { log } from "../../logger.js";
 import { taskSessionKey } from "../../sessions/keys.js";
 import { IllegalTransitionError, nextStatus, type SubsessionEvent } from "./state-machine.js";
@@ -54,21 +52,16 @@ import {
  * table never written reads as empty (`missing`); a database that cannot be
  * opened, or a row that does not parse, refuses every read and write
  * (`unreadable`) rather than letting the startup reconcile see "no tasks" and
- * unlink every task's registry entry. `recovered`: this process imported the
- * old file's `.bak` (the file itself was missing or unreadable), and the
- * table is marked untrusted.
+ * unlink every task's registry entry.
  *
- * THE OLD FILE (see importLegacy). On first use the file is imported in one
- * transaction (its `.bak` when the file cannot be read), then a copy kept
- * aside (`.migrated-<ts>`), the `.bak` moved aside too, and a placeholder left
- * at the path: an older Tomo started without `tomo db export subsessions`
- * then finds an unreadable table with no backup and keeps sub-sessions off,
- * instead of starting from an empty one. A real table file found there later
- * is imported only after a rollback export (it replaces the rows: the older
- * Tomo continued from the export) or into a database that has no table yet;
- * any other one is refused, and the file left as it is for the owner.
+ * THE OLD FILE is never read for its tasks: no released Tomo kept tasks
+ * there that the database lacks (sub-sessions first shipped in 0.16, already
+ * in the database). A table file at the old path (a development build's, or
+ * an earlier version's rollback export, which froze the rows it copied) is
+ * left as it is, with a warning (see warnAboutLeftoverFiles); the
+ * placeholder an earlier version of this store left there is ignored.
  */
-export type SubsessionStoreState = "ok" | "missing" | "recovered" | "unreadable";
+export type SubsessionStoreState = "ok" | "missing" | "unreadable";
 
 export class SubsessionStoreError extends Error {
   constructor(message: string, readonly cause?: unknown) {
@@ -110,47 +103,23 @@ export type TransitionOutcome =
   | { ok: true; changed: boolean; from: SubsessionStatus; record: SubsessionRecord }
   | { ok: false; from: SubsessionStatus | null; record?: SubsessionRecord; refused?: string };
 
-const EMPTY: () => SubsessionTable = () => ({ version: 1, nextId: 1, tasks: [] });
-
 /**
- * `meta` row: the digest of the last old table file imported. A file at the
- * old path with that digest is already in the database (a crash between the
- * import's commit and the placeholder, a backup restored from before the
- * first start) and is never imported again.
+ * `meta` row an earlier version's `tomo db export subsessions` (the rollback
+ * export, now removed) set: that version then imports the file over the rows
+ * at its next start. This version never imports it, so the mark is cleared
+ * (see clearRollbackMark): going back to that version after this one has
+ * written must not put the exported, older tasks over the rows.
  */
-export const SUBSESSIONS_IMPORTED_KEY = "legacy_subsessions_imported";
-/**
- * `meta` row set by `tomo db export subsessions` (the rollback), from its
- * snapshot on: the file at the old path continues from the database, so every
- * store call refuses, and the next start imports the file over the rows.
- * Cleared by that import, or by a start that finds only the placeholder (an
- * export whose file never landed).
- */
-export const SUBSESSIONS_EXPORTED_KEY = "legacy_subsessions_exported";
-
-/** The old file's path for a database (`data/subsessions.json` beside `data/tomo.db`). */
-export function legacySubsessionsPath(dbPath: string): string {
-  return join(dirname(dbPath), "subsessions.json");
-}
-
-export function subsessionsPlaceholder(dbPath: string): { movedToDatabase: string; note: string } {
-  return {
-    movedToDatabase: dbPath,
-    note: "Tomo keeps its sub-session tasks in its database now (tables subsessions, subsessions_state). This file is deliberately not a task table, "
-      + "so an older Tomo keeps sub-sessions off instead of starting from an empty list. To go back to an older Tomo: "
-      + "`tomo stop && tomo db export subsessions`, then install it.",
-  };
-}
+const SUBSESSIONS_EXPORTED_KEY = "legacy_subsessions_exported";
 
 export class SubsessionStore {
   /** The database the table lives in. */
   readonly dbPath: string;
-  private readonly backupPath: string;
   private cached: SubsessionTable | null = null;
   private lastState: SubsessionStoreState | null = null;
-  /** This process imported the old `.bak` (until its first write): reads say "recovered". */
-  private recoveredByImport = false;
-  private importChecked = false;
+  private leftoverFilesChecked = false;
+  /** The rollback mark is known to be cleared and committed (see clearRollbackMark). */
+  private rollbackMarkCleared = false;
   /** Writes made through this store, in order (see mutate's after-commit hook). */
   private writes = 0;
   private readonly now: () => number;
@@ -160,12 +129,12 @@ export class SubsessionStore {
   private readonly onChange: (() => void) | undefined;
 
   /**
-   * `path` is the old table file (`data/subsessions.json`), imported on first
-   * use; the database defaults to `tomo.db` beside it.
+   * `path` is the old table file (`data/subsessions.json`): never imported,
+   * only warned about when a real one is there; the database defaults to
+   * `tomo.db` beside it.
    */
   constructor(readonly path: string, opts: { dbPath?: string; now?: () => number; strictTransitions?: boolean; onChange?: () => void } = {}) {
     this.dbPath = opts.dbPath ?? join(dirname(path), "tomo.db");
-    this.backupPath = `${path}.bak`;
     this.now = opts.now ?? Date.now;
     this.strict = opts.strictTransitions ?? false;
     this.onChange = opts.onChange;
@@ -248,8 +217,7 @@ export class SubsessionStore {
    * `waitingOn` or the transition log: those change only through
    * {@link transition}. Returns the updated record, or undefined when there is
    * no such task. A call that changes nothing writes nothing (and so fires no
-   * onChange), unless the table it read needs writing back anyway (it came
-   * from the backup).
+   * onChange).
    */
   update(id: string, fn: (record: SubsessionRecord) => void): SubsessionRecord | undefined {
     let changed = true;
@@ -368,7 +336,7 @@ export class SubsessionStore {
       const before = this.readRows(db);
       const table = clone(before.table);
       const out = fn(table);
-      if (changed && !changed() && before.written && !this.recoveredByImport) return out;
+      if (changed && !changed() && before.written) return out;
       writeRows(db, before, table);
       // Once it is committed: inside another store's transaction (a report
       // note and its delivered mark, see the service), that is the outer one.
@@ -379,14 +347,13 @@ export class SubsessionStore {
       db.afterCommit(() => {
         if (mine === this.writes) this.cached = written;
         this.lastState = "ok";
-        this.recoveredByImport = false;
         try { this.onChange?.(); } catch (err) { log.warn({ err }, "Sub-session change listener failed"); }
       });
       return out;
     });
   }
 
-  /** The database, opened and the old file imported. Throws SubsessionStoreError when it cannot be used. */
+  /** The database, opened. Throws SubsessionStoreError when it cannot be used. */
   private ready(): TomoDb {
     let db: TomoDb;
     try {
@@ -395,19 +362,17 @@ export class SubsessionStore {
       this.lastState = "unreadable";
       throw new SubsessionStoreError(`Sub-session table: Tomo's database ${this.dbPath} could not be opened`, err);
     }
-    try {
-      if (!this.importChecked) {
-        // The import moves files once its rows are in: never inside another
-        // transaction, which could still roll those rows back.
-        if (db.inWriteTransaction()) throw new SubsessionStoreError("The sub-session table is first used inside another database transaction; its import runs on its own (read it once first)");
-        this.importLegacy(db);
-        this.importChecked = true;
-      } else if (metaValue(db, SUBSESSIONS_EXPORTED_KEY) !== undefined) {
-        throw new SubsessionStoreError(`The sub-session tasks were exported for a rollback (\`tomo db export subsessions\`); Tomo imports ${this.path} when it starts`);
+    if (!this.leftoverFilesChecked) {
+      this.leftoverFilesChecked = true;
+      this.warnAboutLeftoverFiles();
+    }
+    if (!this.rollbackMarkCleared) {
+      try {
+        this.clearRollbackMark(db);
+      } catch (err) {
+        this.lastState = "unreadable";
+        throw new SubsessionStoreError(`Sub-session table: could not clear an earlier version's rollback mark in ${this.dbPath}`, err);
       }
-    } catch (err) {
-      this.lastState = "unreadable";
-      throw err instanceof SubsessionStoreError ? err : new SubsessionStoreError(`Sub-session table: ${(err as Error).message}`, err);
     }
     return db;
   }
@@ -426,7 +391,7 @@ export class SubsessionStore {
     // write, its after-commit hook).
     if (!db.inWriteTransaction()) {
       this.cached = stored.table;
-      this.lastState = !stored.written ? "missing" : this.recoveredByImport ? "recovered" : "ok";
+      this.lastState = !stored.written ? "missing" : "ok";
     }
     return stored;
   }
@@ -434,129 +399,32 @@ export class SubsessionStore {
   // --- The old file -------------------------------------------------------
 
   /**
-   * Import `subsessions.json` (or its `.bak`) into the database, in one
-   * transaction, then keep copies aside and leave the placeholder (see the
-   * class comment). What is imported:
-   *
-   * - The file, when it holds a table not imported before, and either the
-   *   database has no table yet (the first start of this version) or a
-   *   rollback export marked it (an older Tomo continued from the export:
-   *   the file replaces the rows). Otherwise the database already has a table
-   *   that did not come from this file: it is refused, nothing changed.
-   * - The `.bak`, untrusted (`recovered`), when the file is missing or will not
-   *   read and the database has no table yet (or a rollback export marked
-   *   it): the old store's own recovery, done once.
-   * - Nothing, when the file is missing and there is no `.bak` (a fresh
-   *   install: `missing`), or only the placeholder is there. A rollback mark
-   *   beside the placeholder is an export that never landed: cleared.
-   *
-   * A file and a `.bak` that both will not read, with no table in the
-   * database, refuse every call: there was a table.
+   * Once per store: an old table file (or its `.bak`) at the old path is
+   * left as it is and only warned about, never imported. It never keeps
+   * sub-sessions off.
    */
-  private importLegacy(db: TomoDb): void {
-    const primary = readLegacyTable(this.path);
-    const backup = readLegacyTable(this.backupPath);
-    const outcome = db.transaction((): { from: "file" | "backup"; tasks: number; replaced: boolean } | null => {
-      const exported = metaValue(db, SUBSESSIONS_EXPORTED_KEY) !== undefined;
-      const stored = readStored(db);
-      const empty = !stored.written && stored.table.tasks.length === 0;
-      if (primary.kind === "table") {
-        // After a rollback export the file is the truth, whatever its bytes
-        // (an older Tomo, or a restored copy, can write the very file imported
-        // before): the mark wins over the digest.
-        if (!exported && metaValue(db, SUBSESSIONS_IMPORTED_KEY) === primary.digest) return null;
-        if (!empty && !exported) {
-          throw new SubsessionStoreError(`${this.path} holds a sub-session table the database has not imported, and the database already has one. `
-            + "Nothing was changed. Move the file aside to keep the database's table, or export with `tomo db export subsessions` first to go back to it.");
-        }
-        replaceRows(db, stored, primary.table);
-        setMeta(db, SUBSESSIONS_IMPORTED_KEY, primary.digest);
-        deleteMeta(db, SUBSESSIONS_EXPORTED_KEY);
-        return { from: "file", tasks: primary.table.tasks.length, replaced: !empty };
-      }
-      if (primary.kind === "placeholder" || (!empty && !exported)) {
-        // The database has the table (or this is the placeholder): a broken
-        // or missing file beside it is not a newer one.
-        if (deleteMeta(db, SUBSESSIONS_EXPORTED_KEY) > 0) log.warn({ file: this.path }, "A sub-session rollback export never wrote its file; the tasks stay in the database");
-        return null;
-      }
-      if (backup.kind === "table") {
-        if (!exported && metaValue(db, SUBSESSIONS_IMPORTED_KEY) === backup.digest) return null;
-        replaceRows(db, stored, this.untrust(backup.table));
-        setMeta(db, SUBSESSIONS_IMPORTED_KEY, backup.digest);
-        deleteMeta(db, SUBSESSIONS_EXPORTED_KEY);
-        return { from: "backup", tasks: backup.table.tasks.length, replaced: !empty };
-      }
-      if (primary.kind === "absent" && backup.kind === "absent") {
-        if (deleteMeta(db, SUBSESSIONS_EXPORTED_KEY) > 0) log.warn({ file: this.path }, "A sub-session rollback export never wrote its file; the tasks stay in the database");
-        return null;
-      }
-      const cause = primary.kind === "bad" ? primary.cause : backup.kind === "bad" ? backup.cause : undefined;
-      throw new SubsessionStoreError(primary.kind === "absent"
-        ? `Sub-session table ${this.path} is missing and its backup is unreadable`
-        : `Sub-session table ${this.path} is unreadable and has no usable backup`, cause);
-    });
-    if (outcome) {
-      if (outcome.from === "backup") {
-        this.recoveredByImport = true;
-        log.warn({ file: this.path, tasks: outcome.tasks }, primary.kind === "absent"
-          ? "Sub-session table missing; imported its backup into the database (untrusted until /s trust)"
-          : "Sub-session table unreadable; imported its backup into the database (untrusted until /s trust)");
-      } else {
-        log.info({ file: this.path, tasks: outcome.tasks, replaced: outcome.replaced }, outcome.replaced
-          ? "Imported the sub-session table file (an older Tomo continued from the rollback export) over the database's"
-          : "Imported the sub-session table file into the database");
+  private warnAboutLeftoverFiles(): void {
+    for (const file of [this.path, `${this.path}.bak`]) {
+      if (isLeftoverTable(file)) {
+        log.warn({ file }, "An old sub-session table file is at this path (left by a development build before 0.16, or by an earlier version's `tomo db export subsessions`). Tomo no longer imports it and leaves it as it is: the tasks in the database are the ones used. Move it away to silence this.");
       }
     }
-    this.finishImport(primary, backup);
   }
 
   /**
-   * After the import committed (or found nothing to do): the old files are
-   * kept aside and the placeholder left at the path. Each step is safe to
-   * repeat, and a failure is retried by the next start. Not after a refusal
-   * (that throws before here): the files stay as they are for the owner.
+   * Clear the rollback mark an earlier version left (see
+   * SUBSESSIONS_EXPORTED_KEY) before this store reads or writes. Inside
+   * another write transaction the delete is part of it, so it commits or
+   * rolls back together with whatever this store then writes there; only a
+   * check made outside one (committed at once) is remembered. A delete that
+   * fails refuses the call: a write must never commit while the mark stands.
    */
-  private finishImport(primary: LegacyTable, backup: LegacyTable): void {
-    // Every step must land before this process writes anything: until the
-    // old files are out of the way, an older Tomo started in between must see
-    // exactly what was imported (the file, or the .bak it would recover from
-    // itself), never an empty table nor one this process has moved on from.
-    // A failure keeps sub-sessions off this start; the next start finishes it
-    // (each step is safe to repeat).
-    try {
-      if (primary.kind === "table") {
-        // The file holds what was imported: the .bak can go first.
-        keepAside(this.path, primary.raw);
-        this.moveBackupAside(backup);
-        writePlaceholder(this.path, subsessionsPlaceholder(this.dbPath));
-      } else {
-        // No usable file: an older Tomo would recover from the .bak, so it
-        // goes only once the placeholder (which still sends it there) is in.
-        if (primary.kind === "bad" && primary.raw) keepCorruptCopy(this.path);
-        if (primary.kind !== "placeholder") writePlaceholder(this.path, subsessionsPlaceholder(this.dbPath));
-        this.moveBackupAside(backup);
-      }
-    } catch (err) {
-      throw new SubsessionStoreError(`Imported the sub-session table, but could not put the old files at ${this.path} aside; sub-sessions stay off until that works (the next start retries)`, err);
+  private clearRollbackMark(db: TomoDb): void {
+    if (metaValue(db, SUBSESSIONS_EXPORTED_KEY) !== undefined) {
+      deleteMeta(db, SUBSESSIONS_EXPORTED_KEY);
+      log.warn({ file: this.path }, "Cleared an earlier version's sub-session rollback mark; this version keeps the tasks in the database and does not import the exported file");
     }
-  }
-
-  private moveBackupAside(backup: LegacyTable): void {
-    if (backup.kind === "absent") return;
-    if (backup.kind === "table") keepAside(this.backupPath, backup.raw);
-    else keepCorruptCopy(this.backupPath);
-    unlinkSync(this.backupPath);
-  }
-
-  /** A table read from `.bak` may be missing tasks, and its records may be stale: it says so from here on, in every write. */
-  private untrust(table: SubsessionTable): SubsessionTable {
-    // A fresh recovery: the owner is told again (no `notified`).
-    table.untrusted = { since: this.now(), reason: table.untrusted?.reason ?? "recovered" };
-    // Every open status in it may be older than what happened since. An
-    // ended one cannot be: cancelled, failed and archived never change.
-    for (const task of table.tasks) if (!TERMINAL_STATUSES.has(task.status)) task.restored = true;
-    return table;
+    if (!db.inWriteTransaction()) this.rollbackMarkCleared = true;
   }
 
   /** Mark the table as possibly missing tasks (see `SubsessionTable.untrusted`). */
@@ -590,21 +458,10 @@ export class SubsessionStore {
 
 interface StoredTable {
   table: SubsessionTable;
-  /** Has the table been written (or imported) at least once? (The state row exists.) */
+  /** Has the table been written at least once? (The state row exists.) */
   written: boolean;
   /** Each stored task's record as parsed, serialized: what a write compares against. */
   rows: Map<string, string>;
-}
-
-/** Copy a file that will not read aside, byte for byte, as `<path>.corrupt-<ts>`, once per content. */
-function keepCorruptCopy(path: string): void {
-  const raw = readFileSync(path);
-  const dir = dirname(path);
-  const prefix = `${basename(path)}.corrupt-`;
-  for (const name of readdirSync(dir)) {
-    if (name.startsWith(prefix) && readFileSync(join(dir, name)).equals(raw)) return;
-  }
-  copyFileSync(path, `${path}.corrupt-${fileTimestamp()}`);
 }
 
 /** The table as stored, from one snapshot (the state row and the task rows never from two moments). */
@@ -646,97 +503,14 @@ function writeRows(db: TomoDb, before: StoredTable, after: SubsessionTable): voi
   }
 }
 
-/** Replace every row with `table`'s (an import). Never lowers nextId: an id once handed out is not reused. */
-function replaceRows(db: TomoDb, before: StoredTable, table: SubsessionTable): void {
-  db.run("DELETE FROM subsessions");
-  const next = { ...table, nextId: Math.max(table.nextId, before.written ? before.table.nextId : 1) };
-  writeRows(db, { table: EMPTY(), written: false, rows: new Map() }, next);
-}
-
-// --- The old file ---------------------------------------------------------
-
-type LegacyTable =
-  | { kind: "absent" }
-  | { kind: "placeholder" }
-  | { kind: "table"; table: SubsessionTable; raw: string; digest: string }
-  | { kind: "bad"; cause: unknown; raw: boolean };
-
-function readLegacyTable(path: string): LegacyTable {
-  let buf: Buffer;
+/** Is there a file at `path` that is not the placeholder an earlier version left (best-effort; a file that will not read counts)? */
+function isLeftoverTable(path: string): boolean {
+  if (!existsSync(path)) return false;
   try {
-    buf = readFileSync(path);
-  } catch (err) {
-    if (isEnoent(err)) return { kind: "absent" };
-    return { kind: "bad", cause: err, raw: false };
+    return !isPlaceholder(JSON.parse(readFileSync(path, "utf8")) as unknown, ["tasks", "nextId", "version"]);
+  } catch {
+    return true;
   }
-  let text: string;
-  try {
-    text = new TextDecoder("utf-8", { fatal: true }).decode(buf);
-  } catch (err) {
-    return { kind: "bad", cause: err, raw: true };
-  }
-  if (text.trim() === "") return { kind: "bad", cause: new Error("empty file"), raw: true };
-  let data: unknown;
-  try {
-    data = JSON.parse(text);
-  } catch (err) {
-    return { kind: "bad", cause: err, raw: true };
-  }
-  if (isPlaceholder(data, ["tasks", "nextId", "version"])) return { kind: "placeholder" };
-  try {
-    return { kind: "table", table: parseTable(data), raw: text, digest: digestOf(buf) };
-  } catch (err) {
-    return { kind: "bad", cause: err, raw: true };
-  }
-}
-
-/**
- * `tomo db export subsessions`: write the table to `out` in the old file's
- * format, fsynced. With `mark` (the rollback, to the old path) the snapshot
- * and the mark commit together BEFORE the file is written (the cron export's
- * order): from the mark on every store call refuses, so nothing changes the
- * rows behind the snapshot, and the file is never there without the mark (a
- * table file without it would be refused at the next start). A file that does
- * not land takes the mark back; one left behind is cleared by the next start,
- * which finds only the placeholder. Returns how many tasks were written.
- */
-export function exportSubsessionsToFile(db: TomoDb, out: string, opts: { mark: boolean }): number {
-  const write = (table: SubsessionTable): number => {
-    mkdirSync(dirname(out), { recursive: true });
-    // `exportedAt` is ignored by an older Tomo; it keeps this file's digest
-    // from ever matching a file imported before.
-    writeJsonAtomicSync(out, { ...table, exportedAt: new Date().toISOString() }, { fsync: true });
-    return table.tasks.length;
-  };
-  if (!opts.mark) return write(readStored(db).table);
-  const table = db.transaction(() => {
-    const stored = readStored(db);
-    // An older Tomo reads a file at the old path before its .bak: a .bak
-    // still there (one this version never imported, or one an older Tomo
-    // wrote after an earlier rollback) may be newer than these rows.
-    if (existsSync(`${out}.bak`)) {
-      throw new Error(`${out}.bak is there, and may hold tasks the database does not have. Start this Tomo once to import it, or move it aside, then export again.`);
-    }
-    if (!stored.written) {
-      throw new Error("The database has no sub-session table yet (this Tomo never started sub-sessions here): there is nothing to export, and nothing at the old path to replace.");
-    }
-    setMeta(db, SUBSESSIONS_EXPORTED_KEY, new Date().toISOString());
-    return stored.table;
-  });
-  try {
-    return write(table);
-  } catch (err) {
-    if (legacySubsessionsFileReplaceable(out)) {
-      try { deleteMeta(db, SUBSESSIONS_EXPORTED_KEY); } catch { /* the next start undoes it */ }
-    }
-    throw err;
-  }
-}
-
-/** Is the file at `path` absent, or only the placeholder (safe for a rollback export to replace)? */
-export function legacySubsessionsFileReplaceable(path: string): boolean {
-  const state = readLegacyTable(path);
-  return state.kind === "absent" || state.kind === "placeholder";
 }
 
 /**
@@ -761,7 +535,7 @@ export function readSubsessionTitles(dbPath: string): Map<string, string> {
 
 /**
  * Shape-check a table read from disk. Core fields must be right or the whole
- * read fails (and the backup is tried); fields added later are defaulted.
+ * read fails (the table is unreadable); fields added later are defaulted.
  * Exported for tests.
  */
 export function parseTable(raw: unknown): SubsessionTable {
@@ -799,18 +573,12 @@ function parseRecord(raw: unknown, index: number): SubsessionRecord {
   const pendingInput = parseInputs(r.pendingInput);
   const lastSeq = pendingInput.at(-1)?.seq ?? 0;
   // `progress` (the old task_progress line) is no longer kept: a record
-  // written before is read without it. `todoId` (the todo sub-sessions once
-  // kept on the owner's list) is read as `legacyTodoId`, for the startup
-  // pass that drops those todos.
+  // written before is read without it.
   const kept = { ...r };
   delete kept.progress;
-  delete kept.todoId;
-  const legacyTodoId = typeof r.todoId === "string" && r.todoId ? r.todoId : typeof r.legacyTodoId === "string" && r.legacyTodoId ? r.legacyTodoId : undefined;
-  delete kept.legacyTodoId;
   delete kept.restored;
   return {
     ...(kept as unknown as SubsessionRecord),
-    ...(legacyTodoId ? { legacyTodoId } : {}),
     id,
     sessionKey: str("sessionKey"),
     parentKey: str("parentKey"),

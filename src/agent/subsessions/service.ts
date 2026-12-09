@@ -237,8 +237,6 @@ export class SubsessionService {
   /** Which task each send in flight belongs to (see `sendingTasks`). */
   private readonly sendOwners = new Map<Promise<unknown>, string>();
   private sweepTimer?: NodeJS.Timeout;
-  /** Set while the startup hook's work is incomplete: no record is archived or forgotten, so a later start can still match against it as it is. */
-  private keepEndedRecords = false;
   /** Handing a finished task's report to its owning session (report-delivery.ts). */
   private readonly reports = new ReportDelivery({
     deps: () => this.deps,
@@ -1710,40 +1708,17 @@ export class SubsessionService {
    * what they would tell the owner waits for start(). Until this returns,
    * `available()` is false, so no input reaches a task recovery has not
    * looked at. Safe to call more than once.
-   *
-   * `onTableRead` is handed the records exactly as read, before recovery,
-   * reconcile or the sweep change or forget any (a migration that has to see
-   * every task: dropping the todos the old todo link made), and `keepAsk`,
-   * which moves an ask onto a finished task's record (its `ownerAction`,
-   * left as it is when the record already has one; once per record, so an
-   * ask the owner cleared never comes back). Only records the table can be
-   * trusted with are handed over (not one read from the backup). It answers whether its
-   * work is complete: until it is (false, or a throw), the sweep archives or
-   * forgets no record in this process, so the next start can still match against them.
-   * Called only when the table could be read.
    */
-  recoverAtStartup(onTableRead?: (records: readonly SubsessionRecord[], keepAsk: (id: string, action: string) => boolean) => boolean): void {
+  recoverAtStartup(): void {
     if (this.recovered || this.broken || !this.deps.config().enabled) return;
     let startState: ReturnType<SubsessionStore["state"]>;
     try {
       const table = this.store.read();
-      // Captured before anything below writes: a write turns "recovered" or
-      // "missing" into "ok", and reconcile must judge the table as it was read.
+      // Captured before anything below writes: a write turns "missing" into
+      // "ok", and reconcile must judge the table as it was read.
       startState = this.store.state();
       this.startState = startState;
       this.trustedAtStart = (startState === "ok" || startState === "missing") && !table.untrusted;
-      if (onTableRead) {
-        // A table recovered from its backup, or a record read from it, may
-        // hold an older status than what happened: the hook acts on neither
-        // (it runs again next start), so its work is not complete.
-        this.keepEndedRecords = true;
-        const trusted = this.trustedAtStart ? table.tasks.filter((r) => !r.restored) : [];
-        const whole = this.trustedAtStart && trusted.length === table.tasks.length;
-        this.safely(() => {
-          const done = onTableRead(trusted, (id, action) => this.keepAsk(id, action));
-          this.keepEndedRecords = !(done && whole);
-        }, "startup hook");
-      }
     } catch (err) {
       this.broken = true;
       log.error({ err, path: this.store.path }, "Sub-session table unreadable; sub-sessions are off until it is repaired. Nothing was unlinked or cancelled.");
@@ -2122,21 +2097,6 @@ export class SubsessionService {
     this.cronRecheckTimer.unref?.();
   }
 
-  /** onTableRead's keepAsk: true once the finished task's old ask has been moved onto it (now or by an earlier start), false when it is not finished or the write failed. */
-  private keepAsk(id: string, action: string): boolean {
-    try {
-      const updated = this.store.update(id, (r) => {
-        if (r.status !== "finished" || r.legacyAskMoved) return;
-        if (!r.ownerAction) r.ownerAction = oneLine(action, OWNER_ACTION_MAX);
-        r.legacyAskMoved = true;
-      });
-      return !!updated && updated.status === "finished" && !!updated.legacyAskMoved;
-    } catch (err) {
-      log.warn({ err, id }, "Could not move a sub-session's old todo onto its record");
-      return false;
-    }
-  }
-
   /** Archive finished tasks after 7 days; forget ended ones after 30. Only what mayCleanUp allows. */
   private sweep(): void {
     const now = this.now();
@@ -2149,10 +2109,6 @@ export class SubsessionService {
     const table = this.store.read();
     for (const task of table.tasks) {
       if (!this.mayCleanUp(task, table)) continue;
-      // While the startup hook's work is incomplete, nothing is archived or
-      // forgotten: the next start matches its old todos against the tasks
-      // as they are now (an archived task's would no longer become its card).
-      if (this.keepEndedRecords) continue;
       // A finished task still owing an answer (pending, or held for the
       // owner's next message) stays finished: archived, it could never be
       // woken to give it, and its input would go with the record.

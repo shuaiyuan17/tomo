@@ -185,8 +185,8 @@ export class ImsgRpcClient {
   private readonly capabilityReprobeMinIntervalMs: number;
   /** Pending timer of the silent startup capability-retry loop. */
   private capabilityRetryTimer: ReturnType<typeof setTimeout> | null = null;
-  /** Single-flight guard: at most one capability probe subprocess at a time. */
-  private capabilityProbeInFlight = false;
+  /** Single-flight: the running re-probe, shared, so a caller that needs its answer awaits it. */
+  private capabilityProbeInFlight: Promise<void> | null = null;
   /** When the last capability probe completed (rate-limits on-demand re-probes). */
   private lastCapabilityProbeAt = 0;
   /**
@@ -831,13 +831,14 @@ export class ImsgRpcClient {
     if (this.capabilities.advancedFeatures) return { available: true, known: true };
     const answeredRecently = this.lastCapabilityProbeError == null
       && Date.now() - this.lastCapabilityProbeAt < this.capabilityReprobeMinIntervalMs;
-    if (!this.stopping && !answeredRecently) await this.reprobeCapabilities("bridge action");
+    if (this.capabilityProbeInFlight) await this.capabilityProbeInFlight;
+    else if (!this.stopping && !answeredRecently) await this.reprobeCapabilities("bridge action");
     return { available: this.capabilities.advancedFeatures, known: this.lastCapabilityProbeError == null };
   }
 
   /**
    * Re-run the capability probe and swap in the fresh snapshot. Single-flight:
-   * concurrent callers coalesce into one subprocess. A probe FAILURE keeps the
+   * concurrent callers coalesce into one subprocess and share its promise. A probe FAILURE keeps the
    * cached snapshot — callers only re-probe while degraded, so there is
    * nothing to lose — and logs at debug (failures while degraded are expected
    * noise, and the actionable warning already fired once at startup). The only
@@ -845,9 +846,17 @@ export class ImsgRpcClient {
    * available, so a transient boot-order race that resolves itself resolves
    * without ever warning.
    */
-  private async reprobeCapabilities(reason: string): Promise<void> {
-    if (this.capabilityProbeInFlight || this.stopping) return;
-    this.capabilityProbeInFlight = true;
+  private reprobeCapabilities(reason: string): Promise<void> {
+    if (this.stopping) return Promise.resolve();
+    if (this.capabilityProbeInFlight) return this.capabilityProbeInFlight;
+    const run = this.runCapabilityReprobe(reason).finally(() => {
+      this.capabilityProbeInFlight = null;
+    });
+    this.capabilityProbeInFlight = run;
+    return run;
+  }
+
+  private async runCapabilityReprobe(reason: string): Promise<void> {
     try {
       const caps = await this.probeCapabilitiesFn();
       // stop() may have run while the probe was in flight — a stopped channel
@@ -870,7 +879,6 @@ export class ImsgRpcClient {
       this.lastCapabilityProbeError = err;
       log.debug({ err, reason }, "imsg capability re-probe failed; keeping cached capabilities");
     } finally {
-      this.capabilityProbeInFlight = false;
       if (!this.stopping) this.lastCapabilityProbeAt = Date.now();
     }
   }

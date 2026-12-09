@@ -207,6 +207,31 @@ describe("imsg bridge check uses a fresh answer, not a stale one", () => {
     await channel.stop();
   });
 
+  it("waits for a re-probe already in flight instead of reading the stale answer", async () => {
+    let calls = 0;
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    const probe = vi.fn(async () => {
+      if (++calls === 1) return CAPS_BASIC;
+      await held; // the second probe is still running when the tapback arrives
+      return CAPS_FULL;
+    });
+    const { channel, requests } = makeChannel({
+      config: { probeCapabilities: probe, capabilityReprobeMinIntervalMs: 0, capabilityRetryDelaysMs: [] },
+    });
+    await channel.start();
+    channel.startTyping(DM_GUID); // degraded: kicks a background re-probe, which hangs
+    expect(probe).toHaveBeenCalledTimes(2);
+
+    const tapback = channel.reactToMessage(DM_GUID, "target-guid", "love");
+    release();
+    await tapback;
+
+    expect(probe).toHaveBeenCalledTimes(2); // shared the in-flight probe
+    expect(requests().map((r) => r.method)).toContain("tapback");
+    await channel.stop();
+  });
+
   it("says the status can't be read when the probe keeps failing", async () => {
     const probe = vi.fn(async () => { throw new Error("spawn imsg ENOENT"); });
     const { channel, requests } = makeChannel({

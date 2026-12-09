@@ -687,6 +687,11 @@ function harness(gh: FakeGitHub) {
     noticeToScope: async (_to, text) => { notes.push(text); },
     noticeOwner: async (text) => { notes.push(text); },
     queuePendingNote: (_key, note) => { notes.push(note); return true; },
+    queuePendingNoteWith: (_key, note, also) => {
+      try { also(); } catch { return false; }
+      notes.push(note);
+      return true;
+    },
     persistPendingNotes: () => true,
     hasPendingNote: () => false,
     wakeScope: () => {},

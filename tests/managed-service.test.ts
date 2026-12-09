@@ -58,6 +58,12 @@ function harness(opts: { api?: FakeManagedApi; store?: SubsessionStore; cfg?: Pa
     noticeToScope: async (_to, text) => { h.notices.push(text); },
     noticeOwner: async (text) => { h.notices.push(text); },
     queuePendingNote: (key, note) => { h.notes.set(key, [...(h.notes.get(key) ?? []), note]); return true; },
+    // One transaction: a companion write that throws keeps no note.
+    queuePendingNoteWith: (key, note, also) => {
+      try { also(); } catch { return false; }
+      h.notes.set(key, [...(h.notes.get(key) ?? []), note]);
+      return true;
+    },
     persistPendingNotes: () => true,
     hasPendingNote: (key, pred) => (h.notes.get(key) ?? []).some(pred),
     wakeScope: () => {},

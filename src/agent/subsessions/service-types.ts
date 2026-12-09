@@ -96,10 +96,9 @@ export interface SubsessionServiceDeps {
    * Queue a note and run `also` in the same database transaction (the notes
    * and the task table share one database): both commit, or neither, and a
    * note that did not commit is not held in memory either. Returns whether
-   * it committed. Absent: the note and what follows it are written apart
-   * (and the delivery's retries reconcile them).
+   * it committed.
    */
-  queuePendingNoteWith?(key: string, note: string, also: () => void): boolean;
+  queuePendingNoteWith(key: string, note: string, also: () => void): boolean;
   /**
    * Take back a note just queued whose write failed (the sender is told it
    * was not handed over, so it must not reach a turn from memory).

@@ -762,11 +762,34 @@ describe("SubsessionService", () => {
 });
 
 describe("SubsessionService: inputs are never lost", () => {
-  // The report fallback without queuePendingNoteWith (note first, then the delivered
-  // mark as its own write): production always supplies it since #710, so only a
-  // pending note left undelivered by an older Tomo still reaches markReportDelivered
-  // and markOwed. The transactional path is in subsessions-report-tx.test.ts.
-  const legacyReportPath = { queuePendingNoteWith: undefined };
+  // A new report's note and its delivered mark commit together
+  // (subsessions-report-tx.test.ts). Only a report whose note is already
+  // queued without the mark (left by an older Tomo) is marked on its own:
+  // markReportDelivered, its retry, and markOwed.
+  /** Process 1 delivers report 1; the record then loses the mark, as an older Tomo left it. The restarted process 2. */
+  async function noteWithoutMark(onTurn?: TurnHandler) {
+    const h = harness({}, working((turn, hh) => hh.service.finish(turn.key, "report 1")));
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    h.service.stop();
+    h.store.update(t.id, (r) => { r.reportDelivered = false; });
+    const h2 = subsessionHarness({ path, onTurn, disk: h.disk, sdk: h.sdk, registry: h.registry });
+    return { h2, t };
+  }
+  /** Only the write that marks report 1 delivered fails, the next `times` times. Returns how many failures are left. */
+  function failMark(h: Harness, times: number): () => number {
+    const update = h.store.update.bind(h.store);
+    let fail = times;
+    vi.spyOn(h.store, "update").mockImplementation((id, fn) => {
+      const probe = { reportSeq: 1, reportDelivered: false } as SubsessionRecord;
+      try { fn(probe); } catch { /* another update, which needs a whole record */ }
+      if (probe.reportDelivered && fail > 0) { fail -= 1; throw new Error("disk full"); }
+      return update(id, fn);
+    });
+    return () => fail;
+  }
+  const reportNotes = (h: Harness) => (h.notes.get("dm:owner") ?? []).filter((n) => n.includes('type="subsession-report"'));
 
   it("keeps a turn's inputs on the record until it completes, and redelivers them after a crash", async () => {
     // Process 1: the turn carrying the message never ends (the daemon dies under it).
@@ -868,74 +891,114 @@ describe("SubsessionService: inputs are never lost", () => {
   it("retries marking a report delivered when that write fails, so a restart does not deliver it again", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
-      const h = harness({}, working((turn, hh) => hh.service.finish(turn.key, "the result")), legacyReportPath);
-      // The write right after the report's wake (marking it delivered) fails once.
-      const update = h.store.update.bind(h.store);
-      let fail = 1;
-      vi.spyOn(h.store, "update").mockImplementation((id, fn) => {
-        if (h.wakes.length === 1 && fail > 0) { fail -= 1; throw new Error("disk full"); }
-        return update(id, fn);
-      });
-      h.service.start();
-      const t = spawn(h);
-      await flush();
-      expect(fail).toBe(0);
-      expect(h.store.get(t.id)).toMatchObject({ status: "finished", reportDelivered: false });
-      vi.advanceTimersByTime(REPORT_RETRY_MS);
-      expect(h.store.get(t.id)?.reportDelivered).toBe(true);
-      // The mark alone was tried again: one note, one wake.
-      expect(h.notes.get("dm:owner")?.filter((n) => n.includes('type="subsession-report"'))).toHaveLength(1);
-      expect(h.wakes).toEqual(["dm:owner"]);
-      h.service.stop();
-      // The owning session read the note; a restart has nothing to deliver again.
-      const h2 = harness();
+      const { h2, t } = await noteWithoutMark();
+      const left = failMark(h2, 1);
       h2.service.start();
       await flush();
-      expect(h2.notes.get("dm:owner") ?? []).toEqual([]);
-      expect(h2.wakes).toEqual([]);
+      expect(left()).toBe(0);
+      expect(h2.store.get(t.id)).toMatchObject({ status: "finished", reportDelivered: false });
+      vi.advanceTimersByTime(REPORT_RETRY_MS);
+      expect(h2.store.get(t.id)?.reportDelivered).toBe(true);
+      // The note found was not written again; the mark alone was tried again: one note, one wake.
+      expect(reportNotes(h2)).toHaveLength(1);
+      expect(h2.wakes).toEqual(["dm:owner"]);
       h2.service.stop();
+      vi.restoreAllMocks();
+      // The owning session read the note; a restart has nothing to deliver again.
+      const h3 = harness();
+      h3.service.start();
+      await flush();
+      expect(h3.notes.get("dm:owner") ?? []).toEqual([]);
+      expect(h3.wakes).toEqual([]);
+      h3.service.stop();
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it("a second task_finish while the first report's mark is still owed does not note the first report again", async () => {
+  it("an old note is already queued, its mark fails, another task_finish arrives: report 1 is noted once, report 2 delivered", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
     for (const exhausted of [false, true]) {
+      for (const read of [true, false]) {
+        const { h2, t } = await noteWithoutMark();
+        // The mark fails once, or through every retry (the service gives up on it).
+        const left = failMark(h2, exhausted ? REPORT_RETRY_MAX + 1 : 1);
+        h2.service.start();
+        await flush();
+        if (exhausted) vi.advanceTimersByTime(REPORT_RETRY_MS * REPORT_RETRY_MAX);
+        expect(left()).toBe(0);
+        expect(h2.store.get(t.id)).toMatchObject({ status: "finished", reportDelivered: false, reportSeq: 1 });
+        // Before the mark's retry, the owner writes and the task finishes again;
+        // report 1's note was read by then, or is still waiting.
+        if (read) h2.notes.set("dm:owner", []);
+        h2.onTurn = async (turn, hh) => { hh.service.noteToolUse(turn.key); hh.service.reopen(turn.key); hh.service.finish(turn.key, "report 2"); return { ok: true }; };
+        expect(h2.service.ownerMessage("dm:owner", t.id, "one more thing")).toMatchObject({ ok: true });
+        await flush();
+        expect(h2.store.get(t.id)).toMatchObject({ status: "finished", reportSeq: 2, reportDelivered: true });
+        const names = () => reportNotes(h2).map((n) => n.match(/name="([^"]+)"/)![1]);
+        // Report 1 is never noted again: kept beside report 2 only while its note is unread.
+        expect(names()).toEqual(read ? [`${t.id}#2`] : [`${t.id}#1`, `${t.id}#2`]);
+        expect(h2.store.get(t.id)?.earlierReports).toEqual(read ? undefined : [{ seq: 1, text: "report 1", noted: true }]);
+        // The old retry is gone with the new delivery: nothing marks or delivers later.
+        vi.advanceTimersByTime(REPORT_RETRY_MS * 2);
+        expect(names()).toEqual(read ? [`${t.id}#2`] : [`${t.id}#1`, `${t.id}#2`]);
+        h2.service.stop();
+        vi.restoreAllMocks();
+        // Nor does a restart.
+        const h3 = subsessionHarness({ path, disk: h2.disk });
+        h3.service.start();
+        await flush();
+        expect(reportNotes(h3)).toHaveLength(read ? 1 : 2);
+        h3.service.stop();
+        forgetTable(path);
+      }
+    }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("an earlier report whose note was not written is delivered with the later one, and not twice", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+    // 1: report 1's own write fails. 2: then the earlier report's note too, held in memory until a retry writes it.
+    for (const fails of [1, 2]) {
       let n = 0;
-      const h = harness({}, working((turn, hh) => hh.service.finish(turn.key, `report ${++n}`)), legacyReportPath);
-      const update = h.store.update.bind(h.store);
-      // The mark fails once, or through every retry (the service gives up on it).
-      let fail = exhausted ? REPORT_RETRY_MAX + 1 : 1;
-      vi.spyOn(h.store, "update").mockImplementation((id, fn) => {
-        // Only the write that marks the report delivered fails.
-        const probe = { reportSeq: 1, reportDelivered: false } as SubsessionRecord;
-        try { fn(probe); } catch { /* another update, which needs a whole record */ }
-        if (probe.reportDelivered && fail > 0) { fail -= 1; throw new Error("disk full"); }
-        return update(id, fn);
-      });
+      const h = harness({}, working((turn, hh) => {
+        n += 1;
+        if (n === 2) hh.service.reopen(turn.key);
+        hh.service.finish(turn.key, `report ${n}`);
+      }));
+      h.noteWriteFails = 1;
       h.service.start();
       const t = spawn(h);
       await flush();
-      if (exhausted) vi.advanceTimersByTime(REPORT_RETRY_MS * REPORT_RETRY_MAX);
-      expect(fail).toBe(0);
-      expect(h.store.get(t.id)).toMatchObject({ status: "finished", reportDelivered: false, reportSeq: 1 });
-      // The owning session read report 1's note; before the mark's retry, the owner writes and the task finishes again.
-      h.notes.set("dm:owner", []);
-      h.onTurn = async (turn, hh) => { hh.service.noteToolUse(turn.key); hh.service.reopen(turn.key); hh.service.finish(turn.key, "report 2"); return { ok: true }; };
-      expect(h.service.ownerMessage("dm:owner", t.id, "one more thing")).toMatchObject({ ok: true });
+      expect(h.store.get(t.id)).toMatchObject({ status: "finished", reportDelivered: false });
+      expect(reportNotes(h)).toEqual([]);
+      // Before report 1's retry, the task finishes again.
+      h.noteWriteFails = fails - 1;
+      expect(h.service.relay(t.id, "one more thing").ok).toBe(true);
       await flush();
-      expect(h.store.get(t.id)).toMatchObject({ status: "finished", reportSeq: 2, reportDelivered: true });
-      const reports = (h.notes.get("dm:owner") ?? []).filter((x) => x.includes('type="subsession-report"'));
-      expect(reports).toHaveLength(1);
-      expect(reports[0]).toContain(`name="${t.id}#2"`);
-      expect(h.store.get(t.id)?.earlierReports).toBeUndefined();
-      // The old retry is gone with the new delivery: nothing marks or delivers later.
-      vi.advanceTimersByTime(REPORT_RETRY_MS * 2);
-      expect((h.notes.get("dm:owner") ?? []).filter((x) => x.includes('type="subsession-report"'))).toHaveLength(1);
+      if (fails === 2) {
+        expect(h.store.get(t.id)).toMatchObject({ reportSeq: 2, reportDelivered: false, earlierReports: [{ seq: 1, text: "report 1" }] });
+        vi.advanceTimersByTime(REPORT_RETRY_MS);
+      }
+      expect(h.store.get(t.id)).toMatchObject({ reportSeq: 2, reportDelivered: true, earlierReports: [{ seq: 1, text: "report 1", noted: true }] });
+      const names = (hh: Harness) => reportNotes(hh).map((x) => x.match(/name="([^"]+)"/)![1]);
+      expect(names(h)).toEqual([`${t.id}#1`, `${t.id}#2`]);
+      expect(h.disk.get("dm:owner")?.filter((x) => x.includes('type="subsession-report"'))).toHaveLength(2);
+      // Every retry left runs out with nothing more to write.
+      vi.advanceTimersByTime(REPORT_RETRY_MS * (REPORT_RETRY_MAX + 1));
+      expect(names(h)).toEqual([`${t.id}#1`, `${t.id}#2`]);
+      expect(h.wakes).toEqual(["dm:owner"]);
       h.service.stop();
-      vi.restoreAllMocks();
+      // A restart delivers neither again.
+      const h2 = subsessionHarness({ path, disk: h.disk });
+      h2.service.start();
+      await flush();
+      expect(names(h2)).toEqual([`${t.id}#1`, `${t.id}#2`]);
+      h2.service.stop();
       forgetTable(path);
     }
     } finally {

@@ -37,7 +37,7 @@ function subsessions(): SubsessionService {
     config: () => ({ ...DEFAULT_SUBSESSIONS, enabled: true, maxRunning: 1 }),
     runTaskTurn: () => new Promise(() => {}),
     noticeToScope: async () => {}, noticeOwner: async () => {},
-    queuePendingNote: () => true, hasPendingNote: () => false, wakeScope: () => {}, contextUsage: () => undefined,
+    queuePendingNote: () => true, queuePendingNoteWith: (_key, _note, also) => { try { also(); return true; } catch { return false; } }, hasPendingNote: () => false, wakeScope: () => {}, contextUsage: () => undefined,
     cronJobCount: () => 0, removeCronJobs: () => {}, stopSession: async () => {}, registryReadable: () => true,
     hasSdkSession: () => false, ensureRegistryEntry: () => {}, unlinkRegistryEntry: () => {}, registryTaskKeys: () => [], isStopping: () => false,
   });

@@ -1,8 +1,7 @@
 /**
  * Handing a finished task's report to its owning session: the pinned note,
  * the wake, the delivered mark, and the in-process retries of each. Its own
- * state is the retry timers and what is known only in memory about a note
- * or a mark that could not be written yet.
+ * state is the retry timers and the marks that could not be written yet.
  */
 import { log } from "../../logger.js";
 import { formatTomoEvent } from "../../tomo-event.js";
@@ -37,8 +36,6 @@ export class ReportDelivery {
    * giving up on the mark does not make the note unwritten.
    */
   readonly markOwed = new Map<string, number | undefined>();
-  /** Reports whose note write failed: the note may sit in memory only. */
-  private readonly unpersistedReports = new Set<string>();
 
   constructor(private readonly host: ReportDeliveryHost) {}
 
@@ -54,15 +51,15 @@ export class ReportDelivery {
     this.reportTimers.clear();
     this.reportAttempts.clear();
     this.markOwed.clear();
-    this.unpersistedReports.clear();
   }
 
   /**
    * The report goes to the owning session as a PINNED pending note (never
    * dropped by the note cap), then a silent turn there to tell the owner.
-   * `reportDelivered` is set only once the note is on disk; a note already
-   * queued or in flight for the same task is not added twice (a restart
-   * redelivery can meet the normal one).
+   * The note and the `reportDelivered` mark commit in ONE transaction; a note
+   * already queued for the same report (left by an older Tomo, or by a mark
+   * that could not be written) is not added twice: only the wake and the mark
+   * follow.
    */
   deliverReport(record: SubsessionRecord): void {
     // An earlier report kept unread whose own note was never written (it
@@ -72,65 +69,46 @@ export class ReportDelivery {
       this.retryReport(record.id);
       return;
     }
-    let present = this.reportNotePending(record);
-    if (present && this.unpersistedReports.has(record.id)) {
-      // The note found is our own, held in memory after its write failed: it
-      // is not durable until a write succeeds.
-      if (!this.deps.persistPendingNotes?.(record.parentKey)) {
-        if (!this.deps.persistPendingNotes) present = false;
-        else {
-          this.retryReport(record.id);
-          return;
-        }
-      }
+    if (this.reportNotePending(record)) {
+      // Its note is on disk already (a note that did not commit is not held
+      // in memory either): wake, then mark. The wake itself is in memory;
+      // what makes it durable is the note: every start wakes the owning
+      // session again for a delivered report whose note is still unread
+      // (see reconcile).
+      this.clearReportRetry(record.id);
+      this.wakeForReport(record);
+      this.markReportDelivered(record.id, record.reportSeq);
+      return;
     }
-    if (!present) {
-      const report = record.report ?? "";
-      const excerpt = report.length > REPORT_NOTE_EXCERPT ? `${report.slice(0, REPORT_NOTE_EXCERPT - 1)}…` : report;
-      const earlier = (record.earlierReports ?? []).map((e) => `#${e.seq}`);
-      const note = formatTomoEvent("subsession-report", [
-        `Sub-session ${record.id} ("${record.title}") finished. Its report #${record.reportSeq ?? 1}${report.length > REPORT_NOTE_EXCERPT ? " (start; read the whole report with task_status)" : ""}:`,
-        excerpt,
-        ...decisionLines(record),
-        ...(earlier.length > 0 ? [`Its earlier report${earlier.length === 1 ? "" : "s"} ${earlier.join(", ")} ${earlier.length === 1 ? "is" : "are"} kept too: task_status shows ${earlier.length === 1 ? "it" : "them"}.`] : []),
-        needsOwner(record)
-          ? `It needs the owner to: ${needsOwner(record)!.replace(/[.。]+$/, "")}. Tell them. The task shows as "Needs you" until they do it: once they say it is done (or no longer needed), call task_done("${record.id}", ${reportNumber(record)}).`
-          : "It needs nothing from the owner.",
-      ].join("\n"), { name: reportNoteName(record) });
-      if (this.deps.queuePendingNoteWith) {
-        // ONE TRANSACTION: the note and the delivered mark commit together,
-        // or neither does (then nothing is held in memory, and the whole
-        // delivery is tried again). No window with the note on disk and the
-        // record still saying undelivered, so no second note. The wake goes
-        // after the commit; a start that finds a delivered report's note
-        // unread wakes the owning session again (see reconcile).
-        const seq = record.reportSeq;
-        const committed = this.deps.queuePendingNoteWith(record.parentKey, note, () => {
-          this.store.update(record.id, (r) => { if (r.reportSeq === seq) r.reportDelivered = true; });
-        });
-        if (!committed) {
-          this.retryReport(record.id);
-          return;
-        }
-        this.unpersistedReports.delete(record.id);
-        this.clearReportRetry(record.id);
-        this.markOwed.delete(record.id);
-        this.wakeForReport(record);
-        return;
-      }
-      if (!this.deps.queuePendingNote(record.parentKey, note)) {
-        this.unpersistedReports.add(record.id);
-        this.retryReport(record.id);
-        return;
-      }
+    const report = record.report ?? "";
+    const excerpt = report.length > REPORT_NOTE_EXCERPT ? `${report.slice(0, REPORT_NOTE_EXCERPT - 1)}…` : report;
+    const earlier = (record.earlierReports ?? []).map((e) => `#${e.seq}`);
+    const note = formatTomoEvent("subsession-report", [
+      `Sub-session ${record.id} ("${record.title}") finished. Its report #${record.reportSeq ?? 1}${report.length > REPORT_NOTE_EXCERPT ? " (start; read the whole report with task_status)" : ""}:`,
+      excerpt,
+      ...decisionLines(record),
+      ...(earlier.length > 0 ? [`Its earlier report${earlier.length === 1 ? "" : "s"} ${earlier.join(", ")} ${earlier.length === 1 ? "is" : "are"} kept too: task_status shows ${earlier.length === 1 ? "it" : "them"}.`] : []),
+      needsOwner(record)
+        ? `It needs the owner to: ${needsOwner(record)!.replace(/[.。]+$/, "")}. Tell them. The task shows as "Needs you" until they do it: once they say it is done (or no longer needed), call task_done("${record.id}", ${reportNumber(record)}).`
+        : "It needs nothing from the owner.",
+    ].join("\n"), { name: reportNoteName(record) });
+    // ONE TRANSACTION: the note and the delivered mark commit together, or
+    // neither does (then nothing is held in memory, and the whole delivery is
+    // tried again). No window with the note on disk and the record still
+    // saying undelivered, so no second note. The wake goes after the commit;
+    // a start that finds a delivered report's note unread wakes the owning
+    // session again (see reconcile).
+    const seq = record.reportSeq;
+    const committed = this.deps.queuePendingNoteWith(record.parentKey, note, () => {
+      this.store.update(record.id, (r) => { if (r.reportSeq === seq) r.reportDelivered = true; });
+    });
+    if (!committed) {
+      this.retryReport(record.id);
+      return;
     }
-    this.unpersistedReports.delete(record.id);
     this.clearReportRetry(record.id);
-    // Wake first, then mark. The wake itself is in memory; what makes it
-    // durable is the note: every start wakes the owning session again for a
-    // delivered report whose note is still unread (see reconcile).
+    this.markOwed.delete(record.id);
     this.wakeForReport(record);
-    this.markReportDelivered(record.id, record.reportSeq);
   }
 
   /**

@@ -1,0 +1,284 @@
+/**
+ * `tomo doctor`: check everything a working Tomo needs, and give a one-line
+ * fix for each problem. STRICTLY READ-ONLY: it reads files, asks programs
+ * for their status, and makes read-only network calls (Telegram's getMe).
+ * It never writes config, state, credentials or permissions, never starts or
+ * stops anything, and never sends a message.
+ *
+ * Every check is a function of {@link DoctorEnv}, so tests run them against a
+ * fake machine.
+ */
+import { Command } from "commander";
+import type { ChannelHealth, StartupReport } from "../startup-report.js";
+import type { StartupProblem } from "../startup-errors.js";
+import type { ImessageChecks } from "../channels/imsg-self-echo.js";
+import type { OwnerConfig } from "../owner.js";
+import type { TelegramTokenCheck } from "./setup-probes.js";
+
+export type CheckStatus = "ok" | "warn" | "fail";
+
+export interface CheckResult {
+  name: string;
+  status: CheckStatus;
+  /** What was found, in a few words. */
+  detail: string;
+  /** One line: what to do about it. Only on warn/fail. */
+  fix?: string;
+}
+
+
+export type ClaudeAuthCheck =
+  | { kind: "logged-in"; method: string }
+  | { kind: "logged-out" }
+  | { kind: "missing"; detail: string }
+  | { kind: "unknown"; detail: string };
+
+/** Everything the checks read: the real machine in `tomo doctor`, a fake one in tests. */
+export interface DoctorEnv {
+  nodeVersion: string;
+  platform: string;
+  /** Darwin kernel major version (macOS 14 = 23); null elsewhere. */
+  darwinMajor: number | null;
+  configIssues: readonly string[];
+  authMethod: string;
+  liteLlmConfigured: boolean;
+  owner: OwnerConfig | undefined;
+  telegramToken: string | undefined;
+  imessageEnabled: boolean;
+  imsgCliPath: string;
+  webEnabled: boolean;
+  claudeAuth: () => Promise<ClaudeAuthCheck>;
+  telegramGetMe: (token: string) => Promise<TelegramTokenCheck>;
+  /** `imsg --version`, or null when it does not run. */
+  imsgVersion: (cliPath: string) => Promise<string | null>;
+  /** Try to read chat.db once from this process: null when it works, else why not. */
+  chatDbReadError: () => "missing" | "no-access" | null;
+  /** The app that needs Full Disk Access for reads from this terminal. */
+  terminalApp: string;
+  daemonPid: number | null;
+  startupReport: StartupReport | null;
+  imessageChecks: ImessageChecks | null;
+  autostart: { supported: boolean; enabled: boolean; drift: string[] | null; reinstallCommand: string };
+}
+
+const MIN_NODE_22 = [22, 16];
+
+function nodeSupported(version: string): boolean {
+  const [major, minor] = version.replace(/^v/, "").split(".").map(Number);
+  if (major === 22) return minor >= MIN_NODE_22[1];
+  return major >= 24;
+}
+
+function fromProblem(name: string, problem: StartupProblem): CheckResult {
+  return { name, status: "fail", detail: problem.reason, ...(problem.fix ? { fix: problem.fix } : {}) };
+}
+
+export async function runDoctorChecks(env: DoctorEnv): Promise<CheckResult[]> {
+  const results: CheckResult[] = [];
+  const add = (r: CheckResult) => results.push(r);
+
+  // Node
+  add(nodeSupported(env.nodeVersion)
+    ? { name: "Node.js", status: "ok", detail: env.nodeVersion }
+    : { name: "Node.js", status: "fail", detail: `${env.nodeVersion} is not supported (needs 22.16+ or 24+)`, fix: "Install Node 24 (brew install node@24), then reinstall Tomo: npm install -g tomo-ai" });
+
+  // Config
+  add(env.configIssues.length === 0
+    ? { name: "Config", status: "ok", detail: "valid" }
+    : { name: "Config", status: "fail", detail: env.configIssues[0] + (env.configIssues.length > 1 ? ` (and ${env.configIssues.length - 1} more)` : ""), fix: "Fix the value in ~/.tomo/config.json, or change it with `tomo config`" });
+
+  // Claude
+  if (env.authMethod === "api-key") {
+    add({ name: "Claude", status: "ok", detail: "using an Anthropic API key" });
+  } else {
+    const auth = await env.claudeAuth();
+    if (auth.kind === "logged-in") add({ name: "Claude", status: "ok", detail: `signed in (${auth.method})` });
+    else if (auth.kind === "logged-out") {
+      add(env.liteLlmConfigured
+        ? { name: "Claude", status: "warn", detail: "not signed in; fine only if every model goes through LiteLLM", fix: "Run `tomo login` if Tomo should also use Claude" }
+        : { name: "Claude", status: "fail", detail: "not signed in, so Tomo can't answer", fix: "Run `tomo login`" });
+    } else if (auth.kind === "missing") {
+      add({ name: "Claude", status: "fail", detail: `Tomo's Claude Code program did not run (${auth.detail})`, fix: "Reinstall Tomo: npm install -g tomo-ai" });
+    } else {
+      add({ name: "Claude", status: "warn", detail: `could not tell whether Claude is signed in (${auth.detail})`, fix: "Run `tomo doctor` again; if Tomo doesn't answer, run `tomo login`" });
+    }
+  }
+
+  // Owner
+  const telegramOwner = env.owner?.telegram ?? [];
+  const imessageOwner = env.owner?.imessage ?? [];
+  if (!env.owner) {
+    add({ name: "Owner", status: "fail", detail: "no owner is set, so Tomo answers nobody", fix: "Set yourself as the owner: `tomo config` → Owner" });
+  } else {
+    const missing = [
+      ...(env.telegramToken && telegramOwner.length === 0 ? ["Telegram"] : []),
+      ...(env.imessageEnabled && imessageOwner.length === 0 ? ["iMessage"] : []),
+    ];
+    add(missing.length === 0
+      ? { name: "Owner", status: "ok", detail: env.owner.name }
+      : { name: "Owner", status: "fail", detail: `no ${missing.join(" or ")} address for ${env.owner.name}, so Tomo ignores your messages there`, fix: "Add it: `tomo config` → Owner" });
+  }
+
+  // Telegram
+  if (env.telegramToken) {
+    const me = await env.telegramGetMe(env.telegramToken);
+    if (me.kind === "ok") add({ name: "Telegram", status: "ok", detail: `bot @${me.username}` });
+    else if (me.kind === "rejected") add({ name: "Telegram", status: "fail", detail: "Telegram doesn't accept the bot token", fix: "Copy the token from @BotFather again: `tomo config` → Channels" });
+    else add({ name: "Telegram", status: "warn", detail: `could not reach Telegram (${me.detail})`, fix: "Check the network, then run `tomo doctor` again" });
+    const badIds = telegramOwner.filter((id) => !/^-?\d+$/.test(id));
+    if (badIds.length > 0) {
+      add({ name: "Telegram owner", status: "fail", detail: `"${badIds[0]}" is not a Telegram user ID (a number)`, fix: "Message @userinfobot for your ID, then `tomo config` → Owner" });
+    }
+  }
+
+  // iMessage
+  if (env.imessageEnabled) {
+    if (env.platform !== "darwin") {
+      add({ name: "iMessage", status: "fail", detail: "iMessage needs macOS", fix: "Turn iMessage off: `tomo config` → Channels" });
+    } else {
+      if (env.darwinMajor !== null && env.darwinMajor < 23) {
+        add({ name: "macOS", status: "fail", detail: "iMessage needs macOS 14 (Sonoma) or newer", fix: "Update macOS, or turn iMessage off in `tomo config` → Channels" });
+      }
+      const version = await env.imsgVersion(env.imsgCliPath);
+      add(version !== null
+        ? { name: "imsg", status: "ok", detail: version }
+        : { name: "imsg", status: "fail", detail: `imsg did not run (${env.imsgCliPath})`, fix: "Install it: brew install steipete/tap/imsg" });
+      const dbError = env.chatDbReadError();
+      if (dbError === "missing") {
+        add({ name: "Messages database", status: "fail", detail: "no Messages history on this Mac yet", fix: "Open Messages, sign in to iMessage, and send or receive one message" });
+      } else if (dbError === "no-access") {
+        add({ name: "Messages database", status: "fail", detail: `this terminal can't read it`, fix: `Give ${env.terminalApp} Full Disk Access: System Settings → Privacy & Security → Full Disk Access` });
+      } else {
+        add({ name: "Messages database", status: "ok", detail: "readable from this terminal" });
+      }
+      const checks = env.imessageChecks;
+      if (checks?.ownerAddressOnThisMac) {
+        add({ name: "iMessage account", status: "fail", detail: `this Mac receives messages at your own address ${checks.ownerAddressOnThisMac.address}, so Tomo can't see what you send from it`, fix: "Give Tomo its own Apple ID, or remove your addresses on this Mac: docs/imessage-setup.md" });
+      }
+    }
+  }
+
+  // The running daemon, or why the last one ended
+  const report = env.startupReport;
+  if (env.daemonPid !== null) {
+    const live = report && report.pid === env.daemonPid ? report : null;
+    add({ name: "Tomo", status: "ok", detail: `running (PID ${env.daemonPid})` });
+    for (const [name, health] of Object.entries(live?.channels ?? {})) {
+      if (name === "web") continue;
+      if (health.state === "down") add(fromProblem(`${label(name)} (running Tomo)`, health.problem));
+    }
+  } else if (report && (report.state === "failed" || report.state === "crashed")) {
+    const down = Object.entries(report.channels).filter((e): e is [string, Extract<ChannelHealth, { state: "down" }>] => e[1].state === "down");
+    add({ name: "Tomo", status: "fail", detail: `not running; the last start ${report.state === "failed" ? "failed" : "crashed"}${report.problem ? `: ${report.problem.reason}` : ""}`, fix: report.problem?.fix ?? (down.length > 0 ? "Fix the channel below, then `tomo start`" : "See `tomo logs`, then `tomo start`") });
+    for (const [name, health] of down) add(fromProblem(label(name), health.problem));
+  } else {
+    add({ name: "Tomo", status: "warn", detail: "not running", fix: "Start it: `tomo start`" });
+  }
+
+  // Autostart
+  if (env.autostart.supported) {
+    if (!env.autostart.enabled) add({ name: "Autostart", status: "warn", detail: "off: Tomo won't start again after a restart of this Mac", fix: "Turn it on: `tomo config` → Autostart" });
+    else if (env.autostart.drift) add({ name: "Autostart", status: "warn", detail: `the LaunchAgent is out of date (${env.autostart.drift[0]})`, fix: `Reinstall it: ${env.autostart.reinstallCommand}` });
+    else add({ name: "Autostart", status: "ok", detail: "on" });
+  }
+
+  if (!env.telegramToken && !env.imessageEnabled && !env.webEnabled) {
+    add({ name: "Channels", status: "fail", detail: "no channel, and the web UI is off", fix: "Run `tomo init`, or turn a channel on in `tomo config` → Channels" });
+  }
+  return results;
+}
+
+function label(channel: string): string {
+  return channel === "telegram" ? "Telegram" : channel === "imessage" ? "iMessage" : channel;
+}
+
+const MARK: Record<CheckStatus, string> = { ok: "✓", warn: "!", fail: "✗" };
+
+export function renderDoctor(results: readonly CheckResult[]): string[] {
+  const width = Math.max(...results.map((r) => r.name.length));
+  const lines: string[] = [];
+  for (const r of results) {
+    lines.push(`${MARK[r.status]} ${r.name.padEnd(width)}  ${r.detail}`);
+    if (r.fix && r.status !== "ok") lines.push(`  ${"".padEnd(width)}  Fix: ${r.fix}`);
+  }
+  const fails = results.filter((r) => r.status === "fail").length;
+  const warns = results.filter((r) => r.status === "warn").length;
+  lines.push("");
+  lines.push(fails === 0 && warns === 0 ? "Everything looks right."
+    : `${fails} problem${fails === 1 ? "" : "s"}${warns > 0 ? `, ${warns} warning${warns === 1 ? "" : "s"}` : ""}.`);
+  return lines;
+}
+
+/**
+ * Whether Claude is signed in, without running Claude Code's login machinery
+ * (its `auth status` rewrites ~/.claude.json): does its program run, and are
+ * its stored OAuth credentials there (Keychain on macOS, else the file)?
+ */
+export async function claudeLoginState(
+  version: () => Promise<boolean>,
+  credentials: () => Promise<{ claudeAiOauth?: { accessToken?: string; refreshToken?: string } }>,
+): Promise<ClaudeAuthCheck> {
+  if (!(await version())) return { kind: "missing", detail: "it did not start" };
+  try {
+    const oauth = (await credentials()).claudeAiOauth;
+    return oauth?.accessToken || oauth?.refreshToken ? { kind: "logged-in", method: "Claude account" } : { kind: "logged-out" };
+  } catch (err) {
+    const kind = (err as { kind?: unknown }).kind;
+    if (kind === "keychain_not_found" || kind === "file_missing") return { kind: "logged-out" };
+    return { kind: "unknown", detail: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+async function realDoctorEnv(): Promise<DoctorEnv> {
+  const { execFile } = await import("node:child_process");
+  const { release } = await import("node:os");
+  const { config, configIssues, imessageConfigured } = await import("../config.js");
+  const { resolveClaudeExecutable } = await import("../agent/claude-login.js");
+  const { readClaudeCredentials } = await import("../agent/usage-credentials.js");
+  const { getDaemonStatus } = await import("./status-info.js");
+  const { readStartupReport, startupReportPath } = await import("../startup-report.js");
+  const { imessageChecksPath, readImessageChecks } = await import("../channels/imsg-self-echo.js");
+  const { checkAutostartDrift, isAutostartEnabled, isMacOS } = await import("./service.js");
+  const { terminalAppName } = await import("../startup-errors.js");
+  const { checkTelegramToken, chatDbReadError, imsgVersion } = await import("./setup-probes.js");
+  let drift: ReturnType<typeof checkAutostartDrift> = null;
+  try { drift = isMacOS() && isAutostartEnabled() ? checkAutostartDrift() : null; } catch { /* reported as up to date */ }
+  return {
+    nodeVersion: process.version,
+    platform: process.platform,
+    darwinMajor: process.platform === "darwin" ? Number(release().split(".")[0]) : null,
+    configIssues,
+    authMethod: config.auth.method,
+    liteLlmConfigured: config.litellm !== null,
+    owner: config.owner,
+    telegramToken: config.telegramToken || undefined,
+    imessageEnabled: imessageConfigured(config),
+    imsgCliPath: config.imsgCliPath,
+    webEnabled: Boolean(config.web?.enabled),
+    claudeAuth: () => claudeLoginState(
+      () => new Promise((resolve) => { execFile(resolveClaudeExecutable(), ["--version"], { timeout: 15_000 }, (err) => resolve(!err)); }),
+      readClaudeCredentials,
+    ),
+    telegramGetMe: (token) => checkTelegramToken(token),
+    imsgVersion,
+    chatDbReadError: () => chatDbReadError(),
+    terminalApp: terminalAppName() ?? "your terminal app",
+    daemonPid: getDaemonStatus().pid,
+    startupReport: readStartupReport(startupReportPath(config.tomoHome)),
+    imessageChecks: readImessageChecks(imessageChecksPath(config.tomoHome)),
+    autostart: {
+      supported: isMacOS(),
+      enabled: isMacOS() && isAutostartEnabled(),
+      drift: drift ? drift.differences : null,
+      reinstallCommand: drift?.reinstallCommand ?? "tomo autostart reinstall",
+    },
+  };
+}
+
+export const doctorCommand = new Command("doctor")
+  .description("Check what Tomo needs (Claude login, channels, permissions, autostart) and say how to fix each problem. Changes nothing.")
+  .action(async () => {
+    const results = await runDoctorChecks(await realDoctorEnv());
+    for (const line of renderDoctor(results)) console.log(line);
+    process.exitCode = results.some((r) => r.status === "fail") ? 1 : 0;
+  });

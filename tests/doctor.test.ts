@@ -1,0 +1,125 @@
+import { execFile } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { claudeLoginState, renderDoctor, runDoctorChecks, type DoctorEnv } from "../src/cli/doctor.js";
+import { checkTelegramToken } from "../src/cli/setup-probes.js";
+
+function healthy(o: Partial<DoctorEnv> = {}): DoctorEnv {
+  return {
+    nodeVersion: "v24.1.0", platform: "darwin", darwinMajor: 24, configIssues: [], authMethod: "subscription", liteLlmConfigured: false,
+    owner: { name: "sam", telegram: ["111"], imessage: ["sam@example.com"] },
+    telegramToken: "123:abc", imessageEnabled: true, imsgCliPath: "imsg", webEnabled: true,
+    claudeAuth: async () => ({ kind: "logged-in", method: "Claude account" }),
+    telegramGetMe: async () => ({ kind: "ok", username: "tomo_bot", id: 1 }),
+    imsgVersion: async () => "0.21.2",
+    chatDbReadError: () => null,
+    terminalApp: "Terminal",
+    daemonPid: 42,
+    startupReport: { pid: 42, startedAt: 1, updatedAt: 2, state: "running", channels: { telegram: { state: "up", since: 1 }, imessage: { state: "up", since: 1 } } },
+    imessageChecks: null,
+    autostart: { supported: true, enabled: true, drift: null, reinstallCommand: "tomo autostart reinstall" },
+    ...o,
+  };
+}
+
+const failures = async (env: DoctorEnv) => (await runDoctorChecks(env)).filter((r) => r.status !== "ok");
+
+describe("tomo doctor", () => {
+  it("passes a healthy setup", async () => {
+    expect(await failures(healthy())).toEqual([]);
+    expect(renderDoctor(await runDoctorChecks(healthy())).at(-1)).toBe("Everything looks right.");
+  });
+
+  it.each([
+    ["no Claude login", { claudeAuth: async () => ({ kind: "logged-out" as const }) }, "Claude", "tomo login"],
+    ["a rejected Telegram token", { telegramGetMe: async () => ({ kind: "rejected" as const }) }, "Telegram", "@BotFather"],
+    ["imsg missing", { imsgVersion: async () => null }, "imsg", "brew install steipete/tap/imsg"],
+    ["no Full Disk Access here", { chatDbReadError: () => "no-access" as const }, "Messages database", "Give Terminal Full Disk Access"],
+    ["no owner", { owner: undefined }, "Owner", "tomo config"],
+    ["an owner with no iMessage address", { owner: { name: "sam", telegram: ["111"], imessage: [] } }, "Owner", "tomo config"],
+    ["a Telegram owner that is not an ID", { owner: { name: "sam", telegram: ["@sam"], imessage: ["sam@example.com"] } }, "Telegram owner", "@userinfobot"],
+    ["Node 23", { nodeVersion: "v23.4.0" }, "Node.js", "node@24"],
+    ["macOS 13", { darwinMajor: 22 }, "macOS", "Update macOS"],
+    ["the owner's own address on this Mac", { imessageChecks: { ownerAddressOnThisMac: { address: "sam@example.com", lastSeenAt: 1 }, echoesIgnored: null, updatedAt: 1 } }, "iMessage account", "imessage-setup.md"],
+  ])("names %s and how to fix it", async (_label, override, name, fix) => {
+    const found = (await failures(healthy(override as Partial<DoctorEnv>))).find((r) => r.name === name);
+    expect(found?.status).toBe("fail");
+    expect(found?.fix).toContain(fix);
+  });
+
+  it("says why the last start failed, channel by channel", async () => {
+    const env = healthy({ daemonPid: null, startupReport: { pid: 7, startedAt: 1, updatedAt: 2, state: "failed", problem: { reason: "None of the channels could start." },
+      channels: { imessage: { state: "down", since: 1, problem: { reason: "Full Disk Access is missing.", fix: "Turn it on for node." } } } } });
+    const found = await failures(env);
+    expect(found.find((r) => r.name === "Tomo")?.detail).toContain("the last start failed: None of the channels could start.");
+    expect(found.find((r) => r.name === "iMessage")).toMatchObject({ status: "fail", fix: "Turn it on for node." });
+  });
+
+  it("reports a channel the running Tomo could not start", async () => {
+    const env = healthy({ startupReport: { pid: 42, startedAt: 1, updatedAt: 2, state: "running",
+      channels: { telegram: { state: "down", since: 1, problem: { reason: "Telegram doesn't accept the bot token.", fix: "Copy it again." } } } } });
+    expect((await failures(env)).find((r) => r.name === "Telegram (running Tomo)")?.fix).toBe("Copy it again.");
+  });
+
+  it("warns about autostart that is off or out of date", async () => {
+    expect((await failures(healthy({ autostart: { supported: true, enabled: false, drift: null, reinstallCommand: "x" } })))[0]).toMatchObject({ name: "Autostart", status: "warn" });
+    expect((await failures(healthy({ autostart: { supported: true, enabled: true, drift: ["ProgramArguments"], reinstallCommand: "tomo autostart reinstall" } })))[0]?.fix).toContain("tomo autostart reinstall");
+  });
+
+  it("tells a missing login from a locked Keychain", async () => {
+    const notFound = Object.assign(new Error("none"), { kind: "keychain_not_found" });
+    expect(await claudeLoginState(async () => true, async () => { throw notFound; })).toEqual({ kind: "logged-out" });
+    expect((await claudeLoginState(async () => true, async () => { throw Object.assign(new Error("locked"), { kind: "keychain_locked" }); })).kind).toBe("unknown");
+    expect(await claudeLoginState(async () => true, async () => ({ claudeAiOauth: { accessToken: "x" } }))).toMatchObject({ kind: "logged-in" });
+    expect((await claudeLoginState(async () => false, async () => ({}))).kind).toBe("missing");
+  });
+});
+
+describe("checkTelegramToken", () => {
+  const respond = (status: number, body: unknown) => vi.fn(async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
+  it("reads the bot's name, and tells a bad token from a network problem", async () => {
+    expect(await checkTelegramToken("t", respond(200, { ok: true, result: { id: 5, username: "tomo_bot" } }))).toEqual({ kind: "ok", username: "tomo_bot", id: 5 });
+    expect(await checkTelegramToken("t", respond(401, { ok: false }))).toEqual({ kind: "rejected" });
+    expect(await checkTelegramToken("t", respond(404, { ok: false }))).toEqual({ kind: "rejected" });
+    expect((await checkTelegramToken("t", (async () => { throw new TypeError("fetch failed"); }) as unknown as typeof fetch)).kind).toBe("unreachable");
+  });
+});
+
+describe("tomo doctor changes nothing", () => {
+  const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+  let home = "";
+  afterEach(() => { if (home) rmSync(home, { recursive: true, force: true }); });
+
+  function snapshot(dir: string): Record<string, string> {
+    const out: Record<string, string> = {};
+    const walk = (d: string) => {
+      for (const name of readdirSync(d)) {
+        const p = join(d, name);
+        const st = statSync(p);
+        if (st.isDirectory()) walk(p);
+        else out[p] = `${st.size}:${st.mtimeMs}:${readFileSync(p, "utf8")}`;
+      }
+    };
+    walk(dir);
+    return out;
+  }
+
+  it("leaves every file under HOME as it was", async () => {
+    home = mkdtempSync(join(tmpdir(), "tomo-doctor-"));
+    mkdirSync(join(home, ".tomo", "data"), { recursive: true });
+    // No Telegram (no network in tests), no iMessage; a failed last start to report.
+    writeFileSync(join(home, ".tomo", "config.json"), JSON.stringify({ owner: { name: "sam", telegram: [], imessage: [] }, channels: {}, web: { port: 19499 } }));
+    writeFileSync(join(home, ".tomo", "data", "startup.json"), JSON.stringify({ pid: 999999, startedAt: 1, updatedAt: 2, state: "crashed", channels: {}, problem: { reason: "Out of memory." } }));
+    const before = snapshot(home);
+    const { output } = await new Promise<{ output: string }>((resolve) => {
+      execFile(process.execPath, ["--import", "tsx", join(REPO_ROOT, "src", "cli.ts"), "doctor"], {
+        cwd: REPO_ROOT, env: { HOME: home, PATH: "/usr/bin:/bin", TOMO_WORKSPACE: join(home, "workspace"), SESSIONS_DIR: join(home, "sessions") }, timeout: 60_000,
+      }, (_err, stdout, stderr) => resolve({ output: stdout + stderr }));
+    });
+    expect(output).toContain("the last start crashed: Out of memory.");
+    expect(snapshot(home)).toEqual(before);
+  }, 90_000);
+});

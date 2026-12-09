@@ -103,6 +103,26 @@ describe("runChannelSetup (init channel step)", () => {
     expect(logs.some((l) => l.includes("needs macOS"))).toBe(true);
   });
 
+  it("can start with just the web UI: no chat channel, nothing more asked", async () => {
+    const { port, logs } = scripted({ multiselect: [["web"]] });
+    expect(await runChannelSetup(port, { isMac: true, probeImsg: async () => true })).toEqual({ channels: [] });
+    // What web only cannot do is said up front.
+    expect(logs.some((l) => l.includes("Reminders, scheduled tasks and notices need Telegram or iMessage"))).toBe(true);
+    // Web picked next to a chat channel changes nothing.
+    const both = scripted({ multiselect: [["web", "telegram"]], password: [TOKEN], text: ["42"] });
+    expect((await runChannelSetup(both.port, { isMac: true, probeImsg: async () => true }))?.channels).toEqual(["telegram"]);
+  });
+
+  it("web only turns a disabled web UI back on, and keeps the rest", () => {
+    const { config: fresh } = buildInitConfig({ userName: "Alex", channels: [], model: "m" });
+    expect(fresh.channels).toEqual({});
+    const { config, replaced } = mergeInitConfig({ web: { enabled: false, port: 9999 }, channels: { telegram: { token: TOKEN } } }, fresh, []);
+    expect(config.web).toEqual({ enabled: true, port: 9999 });
+    expect(config.channels).toEqual({ telegram: { token: TOKEN } });
+    expect(replaced).toContain("web");
+    expect(mergeInitConfig({ web: { enabled: false } }, fresh, ["telegram"]).config.web).toEqual({ enabled: false });
+  });
+
   it("returns null when cancelled", async () => {
     expect(await runChannelSetup(scripted({ multiselect: [CANCEL] }).port, { isMac: true, probeImsg: async () => true })).toBeNull();
     expect(await runChannelSetup(scripted({ multiselect: [["imessage"]], text: [CANCEL] }).port, { isMac: true, probeImsg: async () => true })).toBeNull();

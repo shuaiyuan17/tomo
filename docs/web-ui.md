@@ -1,6 +1,6 @@
 # Local web chat
 
-`tomo start` starts the optional web UI on **127.0.0.1:9465**. Read the private access link with `cat ~/.tomo/web-access.log`; it includes `?t=<token>`. The page removes this parameter from the address bar and uses an HttpOnly cookie thereafter. At least one existing messaging channel must still be configured.
+`tomo start` starts the web UI on **127.0.0.1:9465** and prints the private access link; `tomo web` prints it again (`--open` opens it), and it is also in `~/.tomo/web-access.log`. It includes `?t=<token>`. The page removes this parameter from the address bar and uses an HttpOnly cookie thereafter. The web UI works on its own: no messaging channel is required (pick "Just the web UI for now" in `tomo init`). It only answers what you send it, though: with no Telegram or iMessage, scheduled tasks, reminders and owner notices have nowhere to go until you add one (`tomo config` → Channels).
 
 ```json
 {

@@ -55,7 +55,7 @@ it("keeps private history locked without the access link", async () => {
   await anonymous.goto(url);
   await browserExpect(anonymous.getByText("Access link required", { exact: true })).toBeVisible();
   await browserExpect(anonymous.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
-  await browserExpect(anonymous.getByRole("alert")).toContainText("Open the access link");
+  await browserExpect(anonymous.getByRole("alert")).toContainText("tomo web");
   await anonymous.close();
 });
 

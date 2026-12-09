@@ -13,6 +13,7 @@ tomo stop              # Stop the daemon
 tomo restart           # Restart the daemon
 tomo restart --reason "..."  # Restart and tell the agent why afterward
 tomo status            # PID, uptime, each channel's state, and why the last run ended if it failed
+tomo web               # Print the private link to the web UI (--open: open it in the browser)
 tomo watch             # Live mission-control TUI (activity feed, vitals, log tail)
 tomo logs              # View logs (pretty-printed)
 tomo logs -f           # Follow logs live

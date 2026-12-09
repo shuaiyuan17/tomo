@@ -1550,14 +1550,15 @@ export function assertConfigValid(issueList: readonly string[] = configIssues): 
 }
 
 /**
- * Validate that at least one channel is configured. Called at daemon startup —
- * NOT during config build, so that `tomo init`, `tomo --help`, and other CLI
- * commands work on a fresh install with no config at all.
+ * Validate that there is a way to talk to Tomo: a chat channel, or the web UI
+ * on its own. Called at daemon startup — NOT during config build, so that
+ * `tomo init`, `tomo --help`, and other CLI commands work on a fresh install
+ * with no config at all.
  */
-export function assertChannelsConfigured(cfg: TomoConfig = config): void {
-  if (!cfg.telegramToken && !imessageConfigured(cfg)) {
+export function assertChannelsConfigured(cfg: Pick<TomoConfig, "telegramToken" | "imessageProvider" | "web"> = config): void {
+  if (!cfg.telegramToken && !imessageConfigured(cfg) && !cfg.web?.enabled) {
     throw new Error(
-      "No channels configured. Run 'tomo init' or set TELEGRAM_BOT_TOKEN / IMESSAGE_PROVIDER.",
+      "No way to talk to Tomo: no channel is configured and the web UI is off. Run 'tomo init', or set web.enabled to true in config.json.",
     );
   }
 }

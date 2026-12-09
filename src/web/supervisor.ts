@@ -2,6 +2,7 @@ import { fork, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { availableParallelism, loadavg } from "node:os";
 import { performance } from "node:perf_hooks";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { WebChannel, WebLifecycle } from "../channels/web.js";
 import type { WebDataOptions } from "./data.js";
@@ -389,7 +390,7 @@ export class WebSupervisor implements WebLifecycle {
           this.healthyTimer.unref();
           this.report(`Web UI: http://127.0.0.1:${value.port}/?t=${value.accessToken}`);
           if (this.options.externalOrigin) this.report(`Web UI via Tailscale Serve: ${this.options.externalOrigin}/?t=${value.accessToken}`);
-          this.report("Open the private access link in the runtime home's web-access.log (0600).");
+          this.report(`For the private access link, run \`tomo web\` (it is also in ${join(this.options.tomoHome, "web-access.log")}).`);
           settle();
           return;
         }

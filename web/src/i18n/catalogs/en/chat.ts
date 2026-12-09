@@ -54,7 +54,7 @@ export const chat = {
   panel: { close: "Close conversation", closeTitle: "Close (Esc)" },
   notice: {
     setup: "Choose an owner in <code>web.ownerIdentity</code> and restart Tomo. An unambiguous owner is required to chat.",
-    locked: "Open the access link in Tomo's private <code>web-access.log</code> to connect. The link includes your private access token.",
+    locked: "To connect, run <code>tomo web</code> on the Mac running Tomo and open the link it prints (it is also in <code>~/.tomo/web-access.log</code>). The link includes your private access token.",
   },
   composer: {
     refusal: {
@@ -69,7 +69,7 @@ export const chat = {
     },
     failure: {
       tooLarge: "Message is too large. Shorten it and send again; your draft is kept.",
-      unauthorized: "Open the private link in web-access.log to reconnect. Your draft is kept.",
+      unauthorized: "Run tomo web on the Mac running Tomo and open its link to reconnect. Your draft is kept.",
       groupReadOnly: "Group conversations are read-only.",
       uploadMissing: "An attachment expired before it was sent. Remove it and attach it again; your draft is kept.",
       uploadsDisabled: "Attachments of that kind are off in config. Remove them to send; your draft is kept.",

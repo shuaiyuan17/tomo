@@ -56,7 +56,7 @@ export const chat = {
   panel: { close: "关闭对话", closeTitle: "关闭（Esc）" },
   notice: {
     setup: "请在 <code>web.ownerIdentity</code> 里选择主人，然后重启 Tomo。需要明确的主人才能聊天。",
-    locked: "打开 Tomo 私密的 <code>web-access.log</code> 里的访问链接来连接。链接里包含你的私密访问令牌。",
+    locked: "在运行 Tomo 的 Mac 上执行 <code>tomo web</code>，打开它给出的链接来连接（链接也在 <code>~/.tomo/web-access.log</code> 里）。链接里包含你的私密访问令牌。",
   },
   composer: {
     refusal: {
@@ -71,7 +71,7 @@ export const chat = {
     },
     failure: {
       tooLarge: "消息太长了。缩短后再发，草稿已保留。",
-      unauthorized: "打开 web-access.log 里的私密链接重新连接。草稿已保留。",
+      unauthorized: "在运行 Tomo 的 Mac 上执行 tomo web，打开它给出的链接重新连接。草稿已保留。",
       groupReadOnly: "群对话是只读的。",
       uploadMissing: "有个附件在发送前过期了。移除后重新添加，草稿已保留。",
       uploadsDisabled: "配置里关闭了这类附件。移除后才能发送，草稿已保留。",

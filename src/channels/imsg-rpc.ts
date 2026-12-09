@@ -185,8 +185,8 @@ export class ImsgRpcClient {
   private readonly capabilityReprobeMinIntervalMs: number;
   /** Pending timer of the silent startup capability-retry loop. */
   private capabilityRetryTimer: ReturnType<typeof setTimeout> | null = null;
-  /** Single-flight guard: at most one capability probe subprocess at a time. */
-  private capabilityProbeInFlight = false;
+  /** Single-flight: the running re-probe, shared, so a caller that needs its answer awaits it. */
+  private capabilityProbeInFlight: Promise<void> | null = null;
   /** When the last capability probe completed (rate-limits on-demand re-probes). */
   private lastCapabilityProbeAt = 0;
   /**
@@ -695,13 +695,13 @@ export class ImsgRpcClient {
   private scheduleCapabilityRetry(attempt: number): void {
     if (this.stopping || this.capabilityRetryTimer) return;
     if (attempt >= this.capabilityRetryDelaysMs.length) {
-      // Hard operational prerequisite: without `imsg launch` (bridge
-      // injected), the IMCore-backed outbound RPCs — send.rich, tapback,
-      // message.unsend, group.rename, typing — have no live path and BLOCK
-      // until their request timeouts (30s / 5s) fire. Inbound watch and plain
-      // AppleScript `send` still work, but outbound is effectively dead. Warn
-      // loudly (only now, after the silent retries) so a cutover that skipped
-      // `imsg launch` is obvious in the logs.
+      // The bridge (`imsg launch`, SIP off) is optional: without it the
+      // IMCore-backed RPCs — send.rich, tapback, message.unsend, group.rename,
+      // typing — have no live path and would block until their request
+      // timeouts, so the channel gates each of them on advancedFeatures.
+      // Inbound watch and plain AppleScript `send` still work. Say so once,
+      // after the silent retries, at info: running without it is a supported
+      // setup, not a fault.
       //
       // Two operationally different failures reach this point, and the
       // warning must say which it saw — a confidently wrong remedy is worse
@@ -712,14 +712,14 @@ export class ImsgRpcClient {
       //   timeout, malformed JSON) → capabilities are UNKNOWN, the bridge may
       //   be fine, and `imsg launch` likely won't help.
       if (this.lastCapabilityProbeError == null) {
-        log.warn(
+        log.info(
           { retriesExhausted: this.capabilityRetryDelaysMs.length },
-          "imsg bridge NOT injected (advanced_features=false) after startup retries: run `imsg launch`. Until then, outbound tapback/typing/unsend/rename/threaded-reply RPCs will hang until timeout; only inbound watch and plain sends work. The channel keeps re-probing in the background and picks the bridge up automatically once it is injected.",
+          "imsg bridge not injected (advanced_features=false): running without the optional extras. Plain sends and inbound work; tapbacks, unsend, group rename, typing and threaded replies are off. To turn them on, disable SIP and run `imsg launch`. The channel keeps re-probing in the background and picks the bridge up once it is injected.",
         );
       } else {
         log.warn(
           { err: this.lastCapabilityProbeError, retriesExhausted: this.capabilityRetryDelaysMs.length },
-          "imsg status probe still failing after startup retries — capabilities UNKNOWN, assuming basic features. This is a probe failure, not (necessarily) a missing bridge: check the imsg binary first (`imsg status --json`) before reaching for `imsg launch`. Typing and threaded replies degrade to no-ops (they are capability-gated); tapback/unsend/rename are NOT gated and will still be attempted — if the bridge is in fact absent they hang until their request timeout. The channel keeps re-probing in the background.",
+          "imsg status probe still failing after startup retries — capabilities UNKNOWN, assuming basic features. This is a probe failure, not (necessarily) a missing bridge: check the imsg binary first (`imsg status --json`) before reaching for `imsg launch`. Until a probe answers, the bridge features (tapback, unsend, rename, typing, threaded replies) are refused or skipped rather than attempted. The channel keeps re-probing in the background.",
         );
       }
       return;
@@ -820,8 +820,25 @@ export class ImsgRpcClient {
   }
 
   /**
+   * For an action that only exists through the bridge: is the bridge up right
+   * now? A cached false is not trusted on its own (a startup probe that failed,
+   * or a bridge injected after the last probe): unless a probe ANSWERED within
+   * the re-probe interval, run one now and wait for it. A probe that throws
+   * keeps the cached answer. Returns the verdict, plus whether it rests on a
+   * probe that answered (false = capabilities unknown).
+   */
+  async confirmBridge(): Promise<{ available: boolean; known: boolean }> {
+    if (this.capabilities.advancedFeatures) return { available: true, known: true };
+    const answeredRecently = this.lastCapabilityProbeError == null
+      && Date.now() - this.lastCapabilityProbeAt < this.capabilityReprobeMinIntervalMs;
+    if (this.capabilityProbeInFlight) await this.capabilityProbeInFlight;
+    else if (!this.stopping && !answeredRecently) await this.reprobeCapabilities("bridge action");
+    return { available: this.capabilities.advancedFeatures, known: this.lastCapabilityProbeError == null };
+  }
+
+  /**
    * Re-run the capability probe and swap in the fresh snapshot. Single-flight:
-   * concurrent callers coalesce into one subprocess. A probe FAILURE keeps the
+   * concurrent callers coalesce into one subprocess and share its promise. A probe FAILURE keeps the
    * cached snapshot — callers only re-probe while degraded, so there is
    * nothing to lose — and logs at debug (failures while degraded are expected
    * noise, and the actionable warning already fired once at startup). The only
@@ -829,9 +846,17 @@ export class ImsgRpcClient {
    * available, so a transient boot-order race that resolves itself resolves
    * without ever warning.
    */
-  private async reprobeCapabilities(reason: string): Promise<void> {
-    if (this.capabilityProbeInFlight || this.stopping) return;
-    this.capabilityProbeInFlight = true;
+  private reprobeCapabilities(reason: string): Promise<void> {
+    if (this.stopping) return Promise.resolve();
+    if (this.capabilityProbeInFlight) return this.capabilityProbeInFlight;
+    const run = this.runCapabilityReprobe(reason).finally(() => {
+      this.capabilityProbeInFlight = null;
+    });
+    this.capabilityProbeInFlight = run;
+    return run;
+  }
+
+  private async runCapabilityReprobe(reason: string): Promise<void> {
     try {
       const caps = await this.probeCapabilitiesFn();
       // stop() may have run while the probe was in flight — a stopped channel
@@ -854,7 +879,6 @@ export class ImsgRpcClient {
       this.lastCapabilityProbeError = err;
       log.debug({ err, reason }, "imsg capability re-probe failed; keeping cached capabilities");
     } finally {
-      this.capabilityProbeInFlight = false;
       if (!this.stopping) this.lastCapabilityProbeAt = Date.now();
     }
   }

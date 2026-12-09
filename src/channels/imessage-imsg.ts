@@ -561,9 +561,30 @@ export class ImsgChannel implements Channel {
     );
   }
 
+  /**
+   * Tapback, unsend and group rename only exist through the IMCore bridge
+   * (`imsg launch`, which needs SIP off). Without it the RPC is accepted and
+   * then blocks until its request timeout, so refuse at once with a reason
+   * the model can relay. A cached "no bridge" is re-checked first (it may be
+   * a failed startup probe, or a bridge injected since), so a working bridge
+   * is never refused on stale information.
+   */
+  private async requireBridge(action: string): Promise<void> {
+    const { available, known } = await this.rpc.confirmBridge();
+    if (available) return;
+    throw new Error(
+      known
+        ? `iMessage ${action} needs the optional imsg bridge (\`imsg launch\`, which requires SIP to be off), `
+          + "and it isn't running on this Mac. Plain messages still work."
+        : `iMessage ${action} needs the imsg bridge, and its status can't be read right now `
+          + "(`imsg status --json` is failing). Plain messages still work.",
+    );
+  }
+
   async setChatTitle(chatId: string, title: string): Promise<void> {
-    // Requires the IMCore bridge (imsg launch).
-    await this.rpc.request("group.rename", { chat_guid: this.requireChatGuid(chatId, "rename"), name: title });
+    const chatGuid = this.requireChatGuid(chatId, "rename");
+    await this.requireBridge("group rename");
+    await this.rpc.request("group.rename", { chat_guid: chatGuid, name: title });
   }
 
   async reactToMessage(chatId: string, messageId: string, reaction: MessageReaction, remove = false): Promise<void> {
@@ -573,8 +594,10 @@ export class ImsgChannel implements Channel {
     // shipped binary honors only `kind`: sending `reaction` was silently
     // ignored and defaulted every tapback to 👍 — confirmed on-device.) Our
     // MessageReaction enum values map 1:1 to imsg's --kind values.
+    const chatGuid = this.requireChatGuid(chatId, "tapback");
+    await this.requireBridge("tapback");
     await this.rpc.request("tapback", {
-      chat_guid: this.requireChatGuid(chatId, "tapback"),
+      chat_guid: chatGuid,
       message_guid: messageId,
       kind: reaction,
       remove,
@@ -626,8 +649,10 @@ export class ImsgChannel implements Channel {
     // Requires the IMCore bridge (retractMessagePart). Apple only allows
     // unsend within 2 minutes of sending; recipients see a "message was
     // unsent" notice. Bridge/selector failures surface as RPC errors.
+    const chatGuid = this.requireChatGuid(chatId, "unsend");
+    await this.requireBridge("unsend");
     await this.rpc.request("message.unsend", {
-      chat_guid: this.requireChatGuid(chatId, "unsend"),
+      chat_guid: chatGuid,
       message_guid: messageId,
       part_index: 0,
     });

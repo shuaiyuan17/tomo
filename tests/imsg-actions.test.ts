@@ -171,6 +171,87 @@ describe("imsg group rename and typing", () => {
   });
 });
 
+describe("imsg bridge-only actions without the bridge", () => {
+  // Without `imsg launch` the RPC is accepted and then blocks until its 30s
+  // request timeout. Refuse at once, with a reason, and send nothing.
+  it.each([
+    ["tapback", (c: ReturnType<typeof makeChannel>["channel"]) => c.reactToMessage(DM_GUID, "target-guid", "love")],
+    ["unsend", (c: ReturnType<typeof makeChannel>["channel"]) => c.unsendMessage(DM_GUID, "mine-1")],
+    ["group rename", (c: ReturnType<typeof makeChannel>["channel"]) => c.setChatTitle(GROUP_GUID, "New Title")],
+  ])("refuses %s at once and sends no RPC", async (action, run) => {
+    const { channel, requests } = makeChannel({ caps: CAPS_BASIC });
+    await channel.start();
+    const before = requests().length;
+
+    await expect(run(channel)).rejects.toThrow(new RegExp(`${action} needs the optional imsg bridge`));
+    expect(requests().slice(before).map((r) => r.method)).toEqual(
+      expect.not.arrayContaining(["tapback", "message.unsend", "group.rename"]),
+    );
+    await channel.stop();
+  });
+});
+
+describe("imsg bridge check uses a fresh answer, not a stale one", () => {
+  it("re-probes a cached 'no bridge' and goes ahead when the bridge is up now", async () => {
+    let calls = 0;
+    const probe = vi.fn(async () => (++calls === 1 ? CAPS_BASIC : CAPS_FULL));
+    const { channel, requests } = makeChannel({
+      config: { probeCapabilities: probe, capabilityReprobeMinIntervalMs: 0, capabilityRetryDelaysMs: [] },
+    });
+    await channel.start();
+
+    await channel.reactToMessage(DM_GUID, "target-guid", "love");
+
+    expect(probe).toHaveBeenCalledTimes(2);
+    expect(requests().find((r) => r.method === "tapback")?.params).toMatchObject({ message_guid: "target-guid" });
+    await channel.stop();
+  });
+
+  it("waits for a re-probe already in flight instead of reading the stale answer", async () => {
+    let calls = 0;
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    const probe = vi.fn(async () => {
+      if (++calls === 1) return CAPS_BASIC;
+      await held; // the second probe is still running when the tapback arrives
+      return CAPS_FULL;
+    });
+    const { channel, requests } = makeChannel({
+      config: { probeCapabilities: probe, capabilityReprobeMinIntervalMs: 0, capabilityRetryDelaysMs: [] },
+    });
+    await channel.start();
+    channel.startTyping(DM_GUID); // degraded: kicks a background re-probe, which hangs
+    expect(probe).toHaveBeenCalledTimes(2);
+
+    const tapback = channel.reactToMessage(DM_GUID, "target-guid", "love");
+    release();
+    await tapback;
+
+    expect(probe).toHaveBeenCalledTimes(2); // shared the in-flight probe
+    expect(requests().map((r) => r.method)).toContain("tapback");
+    await channel.stop();
+  });
+
+  it("says the status can't be read when the probe keeps failing", async () => {
+    const probe = vi.fn(async () => { throw new Error("spawn imsg ENOENT"); });
+    const { channel, requests } = makeChannel({
+      config: { probeCapabilities: probe, capabilityReprobeMinIntervalMs: 0, capabilityRetryDelaysMs: [] },
+    });
+    await channel.start();
+
+    await expect(channel.unsendMessage(DM_GUID, "mine-1")).rejects.toThrow(/status can't be read/);
+    expect(requests().map((r) => r.method)).not.toContain("message.unsend");
+    await channel.stop();
+  });
+
+  it("reports an unaddressable bare handle before the bridge", async () => {
+    const { channel } = makeChannel({ caps: CAPS_BASIC });
+    await channel.start();
+    await expect(channel.reactToMessage("+15555550100", "msg-guid", "love")).rejects.toThrow(/bare handle/);
+    await channel.stop();
+  });
+});
+
 // --- Mark read ------------------------------------------------------------------
 
 describe("imsg mark-as-read", () => {

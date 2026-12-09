@@ -15,7 +15,7 @@ export interface LoginDeps {
 
 export function runLogin(deps: LoginDeps): number {
   if (deps.authMethod() === "api-key") {
-    deps.out("Tomo is set to use an Anthropic API key, so it needs no Claude login. Change that in `tomo config` → Anthropic authentication.");
+    deps.out("Tomo is set to use an Anthropic API key (in config.json, or ANTHROPIC_API_KEY in this terminal), so it needs no Claude login. Change that in `tomo config` → Anthropic authentication.");
     return 0;
   }
   if (!deps.login()) {

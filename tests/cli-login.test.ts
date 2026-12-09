@@ -40,5 +40,7 @@ describe("a turn that failed for want of a login", () => {
     expect(text).toContain("Not logged in");
     expect(text).toContain("tomo login");
     expect(String(formatVisibleError("reply", "API Error: 529 overloaded", "en"))).not.toContain("tomo login");
+    // A rejected API key is not fixed by signing in to Claude.
+    expect(String(formatVisibleError("reply", "Invalid API key · Fix external API key", "en"))).not.toContain("tomo login");
   });
 });

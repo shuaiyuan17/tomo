@@ -130,7 +130,7 @@ export const chat = {
     interrupted: "Interrupted by a restart and not answered — {{agent}} may have started on it. Check before sending again",
   },
   apiError: {
-    authentication_failed: "Not signed in to Claude. Run tomo login in a terminal on the Mac running Tomo",
+    authentication_failed: "Claude didn't accept Tomo's sign-in. Run tomo login in a terminal on the Mac running Tomo, or check the API key in tomo config",
     oauth_org_not_allowed: "This Claude account's organization is not allowed here",
     account_on_hold: "The Claude account is on hold", verification_required: "The Claude account needs verification",
     billing_error: "Billing problem on the Claude account", rate_limit: "Usage limit reached", overloaded: "Claude is overloaded",

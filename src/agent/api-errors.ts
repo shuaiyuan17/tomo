@@ -18,7 +18,7 @@ export function formatVisibleError(kind: VisibleErrorKind, detail: string, local
   const t = ownerT("notices", locale);
   const error = isSafeguardError(detail) ? t("error.rewindHint", { error: detail })
     // The CLI's own words say "run /login", which only works in a Telegram or iMessage DM.
-    : classifyTurnError(detail) === "auth" ? t("error.authHint", { error: detail })
+    : needsClaudeLogin(detail) ? t("error.authHint", { error: detail })
     : detail;
   switch (kind) {
     case "reply": return t("error.prefix", { error });
@@ -26,6 +26,15 @@ export function formatVisibleError(kind: VisibleErrorKind, detail: string, local
     case "continuity": return t("error.continuity", { error });
     case "bare": return t("error.bare", { error });
   }
+}
+
+/**
+ * The CLI saying it has no Claude login ("Not logged in · Please run /login").
+ * Narrower than the "auth" class: a rejected API key or a gateway's 401 is not
+ * fixed by signing in to Claude.
+ */
+export function needsClaudeLogin(text: string): boolean {
+  return /^Not logged in\b|Please run \/login\b/i.test(text.trim());
 }
 
 /**

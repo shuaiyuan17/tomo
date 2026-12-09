@@ -281,7 +281,7 @@ export const initCommand = new Command("init")
         probeImsg: () => probeImsgCli(),
         // Checked on the spot, read-only (setup-probes.ts).
         checkTelegramToken: (token) => withSpinner("Checking the token with Telegram", () => checkTelegramToken(token)),
-        telegramSenders: (token) => withSpinner("Looking for your message", () => telegramPrivateSenders(token)),
+        telegramSenders: (token, code) => withSpinner("Looking for your code", () => telegramPrivateSenders(token, code)),
         chatDbReadError: () => chatDbReadError(),
         terminalApp: terminalAppName() ?? "your terminal app",
       });

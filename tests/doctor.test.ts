@@ -161,15 +161,19 @@ describe("telegramPrivateSenders", () => {
     const fetchFn = (async (url: string) => {
       urls.push(url);
       return new Response(JSON.stringify({ ok: true, result: [
-        { message: { chat: { type: "private" }, from: { id: 1, first_name: "Sam", username: "sam" } } },
-        { message: { chat: { type: "private" }, from: { id: 1, first_name: "Sam", username: "sam" } } },
-        { message: { chat: { type: "group" }, from: { id: 2, first_name: "Other" } } },
-        { message: { chat: { type: "private" }, from: { id: 3, is_bot: true, first_name: "Bot" } } },
+        { message: { text: " 482913 ", chat: { type: "private" }, from: { id: 1, first_name: "Sam", username: "sam" } } },
+        { message: { text: "482913", chat: { type: "private" }, from: { id: 1, first_name: "Sam", username: "sam" } } },
+        // A stranger who wrote first, even with the owner's name, is never offered.
+        { message: { text: "hi", chat: { type: "private" }, from: { id: 4, first_name: "Sam", username: "sam_" } } },
+        { message: { text: "482913", chat: { type: "group" }, from: { id: 2, first_name: "Other" } } },
+        { message: { text: "482913", chat: { type: "private" }, from: { id: 3, is_bot: true, first_name: "Bot" } } },
       ] }), { status: 200 });
     }) as unknown as typeof fetch;
-    expect(await telegramPrivateSenders("t", fetchFn)).toEqual({ kind: "ok", senders: [{ id: "1", name: "Sam (@sam)" }] });
+    expect(await telegramPrivateSenders("t", "482913", fetchFn)).toEqual({ kind: "ok", senders: [{ id: "1", name: "Sam (@sam)" }] });
     // No offset: Telegram keeps every update for the running Tomo.
     expect(urls[0]).not.toContain("offset");
-    expect(await telegramPrivateSenders("t", (async () => new Response("{}", { status: 409 })) as unknown as typeof fetch)).toEqual({ kind: "busy" });
+    // And the bot's update subscription is left alone.
+    expect(urls[0]).not.toContain("allowed_updates");
+    expect(await telegramPrivateSenders("t", "1", (async () => new Response("{}", { status: 409 })) as unknown as typeof fetch)).toEqual({ kind: "busy" });
   });
 });

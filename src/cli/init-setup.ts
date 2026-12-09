@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import { execFile, spawnSync } from "node:child_process";
 import { resolveClaudeExecutable, verifyClaudeLogin } from "../agent/claude-login.js";
 import { ownerBindings, ownerSessionKey, OWNER_CHANNELS, type OwnerConfig } from "../owner.js";
@@ -91,7 +92,9 @@ export async function runChannelSetup(
     /** Checks a pasted token with Telegram (getMe). Unset: only its shape is checked. */
     checkTelegramToken?: (token: string) => Promise<TelegramTokenCheck>;
     /** Reads who messaged the bot (getUpdates), to fill in the owner's ID. */
-    telegramSenders?: (token: string) => Promise<TelegramSenders>;
+    telegramSenders?: (token: string, code: string) => Promise<TelegramSenders>;
+    /** The one-time code the owner sends the bot. */
+    makeCode?: () => string;
     /** Reads the Messages database once from this process. */
     chatDbReadError?: () => "missing" | "no-access" | null;
     /** The app that needs Full Disk Access for that read. */
@@ -158,7 +161,8 @@ export async function runChannelSetup(
       break;
     }
     if (bot && opts.telegramSenders) {
-      const found = await findOwnTelegramId(prompts, bot, () => opts.telegramSenders!(result.telegramToken!));
+      const code = (opts.makeCode ?? (() => String(100000 + randomInt(900000))))();
+      const found = await findOwnTelegramId(prompts, bot, code, () => opts.telegramSenders!(result.telegramToken!, code));
       if (found === null) return null;
       if (found) result.telegramUserId = found;
     }
@@ -211,9 +215,10 @@ export async function runChannelSetup(
  * Fill in the owner's Telegram ID from a message they send the bot. Returns
  * the ID, "" to fall back to typing it, or null when cancelled.
  */
-async function findOwnTelegramId(prompts: InitPromptPort, bot: string, senders: () => Promise<TelegramSenders>): Promise<string | null> {
+async function findOwnTelegramId(prompts: InitPromptPort, bot: string, code: string, senders: () => Promise<TelegramSenders>): Promise<string | null> {
+  prompts.log.info("Your Telegram user ID makes you the owner: only you get answered in DMs.");
   const auto = await prompts.confirm({
-    message: `Find your Telegram user ID automatically? Send @${bot} any message first (https://t.me/${bot}), then choose Yes.`,
+    message: `Find it automatically? Send @${bot} this code: ${code} (https://t.me/${bot}), then choose Yes.`,
     initialValue: true,
   });
   if (prompts.isCancel(auto)) return null;
@@ -244,7 +249,7 @@ async function findOwnTelegramId(prompts: InitPromptPort, bot: string, senders: 
       if (pick) prompts.log.success(`You are the owner on Telegram (${pick})`);
       return String(pick);
     }
-    const again = await prompts.confirm({ message: `No message to @${bot} yet. Send it one, then try again?`, initialValue: true });
+    const again = await prompts.confirm({ message: `No ${code} from you to @${bot} yet. Send it, then try again?`, initialValue: true });
     if (prompts.isCancel(again)) return null;
     if (!again) return "";
   }

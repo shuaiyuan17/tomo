@@ -150,8 +150,11 @@ describe("runChannelSetup (init channel step)", () => {
         .mockResolvedValueOnce({ kind: "ok", senders: [{ id: "123456789", name: "Sam (@sam)" }] });
       // Yes, find it; not there yet: try again; yes, that's me.
       const { port, asked } = scripted({ multiselect: [["telegram"]], password: [TOKEN], confirm: [true, true, true] });
-      const result = await runChannelSetup(port, { isMac: true, probeImsg: async () => true, checkTelegramToken: okToken, telegramSenders: senders });
+      const result = await runChannelSetup(port, { isMac: true, probeImsg: async () => true, checkTelegramToken: okToken, telegramSenders: senders, makeCode: () => "482913" });
       expect(result).toMatchObject({ telegramUserId: "123456789" });
+      // The owner proves it is them with a one-time code.
+      expect(senders).toHaveBeenCalledWith(TOKEN, "482913");
+      expect(asked.some((q) => q.includes("Send @tomo_bot this code: 482913"))).toBe(true);
       expect(asked.some((q) => q.includes("Is this you: Sam (@sam), user ID 123456789?"))).toBe(true);
       expect(asked.some((q) => q.startsWith("text:"))).toBe(false);
     });

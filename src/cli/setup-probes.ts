@@ -68,29 +68,33 @@ export type TelegramSenders =
   | { kind: "unreachable"; detail: string };
 
 /**
- * Who has written to the bot in a private chat lately, from getUpdates.
- * Read-only: without an `offset`, Telegram confirms nothing, so the running
- * Tomo still gets every one of these messages later.
+ * Who sent the bot exactly `code` in a private chat, from getUpdates.
+ * Read-only: without an `offset` Telegram confirms nothing (the running Tomo
+ * still gets every message later), and without `allowed_updates` the bot's
+ * update subscription is left as it was. Matching a one-time code means a
+ * stranger who happened to message the bot first is never offered as owner.
  */
 export async function telegramPrivateSenders(
   token: string,
+  code: string,
   fetchFn: typeof fetch = fetch,
   timeoutMs = 10_000,
 ): Promise<TelegramSenders> {
   let res: Response;
   try {
-    res = await fetchFn(`https://api.telegram.org/bot${token}/getUpdates?allowed_updates=%5B%22message%22%5D`, { signal: AbortSignal.timeout(timeoutMs) });
+    res = await fetchFn(`https://api.telegram.org/bot${token}/getUpdates`, { signal: AbortSignal.timeout(timeoutMs) });
   } catch (err) {
     return { kind: "unreachable", detail: (err as { name?: string })?.name === "TimeoutError" ? "timed out" : "network error" };
   }
   if (res.status === 409) return { kind: "busy" };
   try {
-    const body = await res.json() as { ok?: boolean; result?: Array<{ message?: { chat?: { type?: unknown }; from?: { id?: unknown; is_bot?: unknown; first_name?: unknown; last_name?: unknown; username?: unknown } } }> };
+    const body = await res.json() as { ok?: boolean; result?: Array<{ message?: { text?: unknown; chat?: { type?: unknown }; from?: { id?: unknown; is_bot?: unknown; first_name?: unknown; last_name?: unknown; username?: unknown } } }> };
     if (!res.ok || !body.ok || !Array.isArray(body.result)) return { kind: "unreachable", detail: `HTTP ${res.status}` };
     const seen = new Map<string, string>();
     for (const update of body.result) {
       const from = update.message?.from;
       if (update.message?.chat?.type !== "private" || !from || from.is_bot === true || typeof from.id !== "number") continue;
+      if (typeof update.message.text !== "string" || update.message.text.trim() !== code) continue;
       const name = [from.first_name, from.last_name].filter((p): p is string => typeof p === "string" && p !== "").join(" ")
         + (typeof from.username === "string" ? ` (@${from.username})` : "");
       seen.set(String(from.id), name.trim() || String(from.id));

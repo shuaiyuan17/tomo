@@ -313,11 +313,14 @@ const EXPECTED: Record<string, Expect> = {
   "idle reap": (link, child) => link === "stored"
     ? closedClosing(child, { promptStale: "-", result: "reaped" })
     : untouched(child, { result: "skipped" }),
-  // GAPS: never stores an unstored id (it stays only in unpersistedLinks,
-  // and the next session resumes the registry's, here none), and drops the
-  // entry at once: the next session does not wait for the CLI child to exit.
-  "prompt-change retire (retireWhenIdle)": (link, child) => closedNow({
-    unpersisted: link !== "stored", ...dropAtCap(child),
+  // Closed like closeToResume: stores an unstored id (a refused write is
+  // logged and it closes anyway) and keeps the entry as closing. It used to
+  // skip both: the next session resumed the registry's id (here none) next
+  // to a CLI child still writing.
+  "prompt-change retire (retireWhenIdle)": (link, child) => closedClosing(child, {
+    persist: link === "stored" ? "none" : link === "unstored" ? "stored" : "write-failed",
+    failedPersist: link === "unstored-write-fails" ? "logged-and-continued" : "-",
+    unpersisted: link === "unstored-write-fails",
   }),
   // Interrupts (not close), drops at once; the caller waits for the
   // transcript to go quiet. Never persists.

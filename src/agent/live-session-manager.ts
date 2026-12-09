@@ -703,6 +703,9 @@ export class LiveSessionManager {
       // only ever reused would otherwise never notice a workspace change and
       // serve a stale prompt indefinitely.
       this.sweepPromptChanges();
+      // The sweep retired this key's own idle session: it is closing now,
+      // so wait for its CLI to exit like any other closing entry.
+      if (this.closingWait(key)) continue;
 
       const session = this.liveSessions.get(key);
       if (session && this.reloadDueBeforeTurn(key, session)) {
@@ -1072,6 +1075,13 @@ export class LiveSessionManager {
    * session instead would reject its in-flight turn, and runWithRetry's
    * reset-and-retry branch would re-run the whole turn, repeating side effects
    * its first half already performed — so the close waits for true idleness.
+   *
+   * Closed like any session whose conversation goes on (closeToResume): an
+   * SDK id the registry has not stored yet is stored first (a refused write
+   * is logged, and the session closes anyway), and the entry stays, closing,
+   * until the CLI child has exited. Retiring used to drop the entry at once
+   * and skip the store, so the next session could resume another
+   * conversation than this one, next to a child still writing.
    */
   private async retireWhenIdle(key: string, session: LiveSession): Promise<void> {
     // waitForIdle resolves when no turn is in flight, but a queued send()
@@ -1121,8 +1131,7 @@ export class LiveSessionManager {
     // Replaced or closed by another path (error reset, compact reload,
     // shutdown) while we waited — nothing left to retire.
     if (this.liveSessions.get(key) !== session) return;
-    this.dropSession(key, session);
-    session.close();
+    this.closeToResume(key, session);
     log.info({ key }, "Prompt-stale session retired at idle boundary");
   }
 

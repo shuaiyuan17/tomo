@@ -294,21 +294,25 @@ describe("sub-session tools", () => {
     const description = (tools.find((t) => t.name === "task_spawn") as unknown as { description: string }).description;
     expect(description).toContain("`brief` must say everything it needs");
     expect(description).not.toMatch(/quick question|tell the owner first|silently/);
-    expect(DELEGATION_NOTE).toMatch(/Before you call `task_spawn`, tell the owner in a line what you're starting \(and why, if they didn't ask for one\)/);
-    // Long AND briefable; a follow-up alone is no reason; connectors keep work here whatever its length.
-    expect(DELEGATION_NOTE).toMatch(/only when it is long[^.]*and you can brief it self-contained/);
-    expect(DELEGATION_NOTE).toMatch(/A likely follow-up alone is no reason/);
+    expect(DELEGATION_NOTE).toMatch(/Before you call `task_spawn`, tell the owner in one line what you're starting \(and why, if they didn't ask for one\), then stay free to talk/);
+    // Long OR likely to come back; quick one-offs stay; connectors keep work here whatever its length.
+    // Either trigger, and only when the task can be briefed on its own.
+    expect(DELEGATION_NOTE).toMatch(/when the work will run long or the owner will likely come back to it with changes or follow-ups, and you can brief it self-contained\./);
+    expect(DELEGATION_NOTE).toMatch(/Quick one-off asks stay here/);
+    // A task has no memory: only work that can be briefed self-contained goes; a quick ask that grows can go later.
+    expect(DELEGATION_NOTE).toMatch(/one that turns out long midway can be handed off then, with where things stand/);
     // Reuse first: more work on something a task already did goes to that task.
-    expect(DELEGATION_NOTE).toMatch(/Before a new `task_spawn`, look in `task_status`[^.]*goes to that task with `task_message` \(with `attach_owner_message` when it is the owner's ask\), a finished one included/);
+    expect(DELEGATION_NOTE).toMatch(/check `task_status`: more work on an existing task goes to it with `task_message` \(with `attach_owner_message` for the owner's ask\), finished ones included/);
     expect(DELEGATION_NOTE).toMatch(/connectors or external MCP servers stays here however long it runs/);
-    // The prompt is per session, the audience per turn: a summoned group's turn on the DM session is told here.
-    expect(DELEGATION_NOTE).toMatch(/Only in a turn the owner wrote privately: `task_spawn` refuses a turn a group steers/);
   });
 
   it("refuses a turn that may not manage sub-sessions", async () => {
     const svc = service();
     const tools = buildTaskOwnerTools({ service: () => svc, scope: () => undefined });
-    expect((await call(tools, "task_spawn", { title: "x", brief: "y" })).isError).toBe(true);
+    const out = await call(tools, "task_spawn", { title: "x", brief: "y" });
+    expect(out.isError).toBe(true);
+    // A summoned group's turn learns this from the refusal, not the prompt.
+    expect(out.content[0].text).toMatch(/Ask the owner to ask again in private/);
   });
 
   it("task_finish refused for unread input says how many and that they come next turn", async () => {

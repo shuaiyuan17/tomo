@@ -287,7 +287,7 @@ export function buildTaskOwnerTools(deps: {
     const s = deps.service();
     if (!s || !s.available()) return { ok: false, error: fail(name, "sub-sessions are not enabled.") };
     const scope = deps.scope();
-    if (!scope) return { ok: false, error: fail(name, "this turn cannot manage sub-sessions; do it from the owner's own conversation.") };
+    if (!scope) return { ok: false, error: fail(name, "this turn cannot manage sub-sessions: it isn't the owner's private turn (a group steers it). Ask the owner to ask again in private.") };
     return { ok: true, s, scope };
   };
   const own = (s: SubsessionService, scope: string, id: string) => {
@@ -298,7 +298,7 @@ export function buildTaskOwnerTools(deps: {
     tool(
       "task_spawn",
       [
-        "Start a sub-session: a separate session that works on one long task in the background and reports back.",
+        "Start a sub-session: a separate session that works on one task in the background and reports back.",
         "",
         "The task gets no memory and none of this conversation: `brief` must say everything it needs (goal, where things are, what done looks like, what it may do without asking). Put the owner's own words about the task in `quote`, verbatim, so the task sees what they actually asked.",
         "",

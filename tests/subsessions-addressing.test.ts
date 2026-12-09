@@ -945,4 +945,32 @@ describe("direct mode (legacy)", () => {
     expect(h.service.taskForReply("dm:owner", "imessage", "102")).toBeUndefined();
     expect(h.service.taskForReply("telegram:-100", "telegram", "102")).toBeUndefined();
   });
+  it("a fallback answer that fails to send keeps the owner's message; the next turn answers again, told it may have acted", async () => {
+    const h = direct();
+    await askAndWait(h);
+    const deps = depsOf(h);
+    const send = deps.sendToScope;
+    let failures = 1;
+    deps.sendToScope = async (...a) => {
+      if (failures > 0) { failures -= 1; return { ok: false, error: "network down" }; }
+      return send(...a);
+    };
+    let n = 0;
+    h.onTurn = () => {
+      n += 1;
+      return { ok: true, response: n === 1 ? "Done, merged it." : "Merged it earlier; all done." };
+    };
+    h.service.ownerMessage("dm:owner", "s1", "go ahead");
+    await flush();
+    const turns = h.prompts.filter((p) => p.includes("go ahead"));
+    expect(turns).toHaveLength(2);
+    expect(turns[1]).toContain('type="subsession-redelivery"');
+    expect(turns[1]).toContain("could not be sent");
+    // The lost answer is quoted without the harness prefix.
+    expect(turns[1]).toContain("Done, merged it.");
+    expect(turns[1]).not.toContain("[s1 · Fix CI] Done");
+    expect(sentText(h)).toContain("[s1 · Fix CI] Merged it earlier; all done.");
+    expect(sentText(h).some((t) => t.includes("Done, merged it."))).toBe(false);
+    expect(h.service.get("s1")).toMatchObject({ pendingInput: [], failStreak: 0 });
+  });
 });

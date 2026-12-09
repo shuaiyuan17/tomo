@@ -2433,58 +2433,17 @@ export class Agent {
     // Recorded above so the transcript keeps the message; the turn itself is
     // refused rather than answered somewhere it must not be.
     if (!destination) return;
-    const { channel: replyChannel, chatId: replyChatId } = destination;
-
-    // Summoned group message running on the dm session: remind the model how
-    // reply routing works this turn, and flag audience hops (DM ↔ group).
-    // Prompt-only — the transcript keeps the clean tagged message.
-    const isSummoned = isGroup && isDmSessionKey(key);
-    const audiences = [audienceOf(channel.name, message)];
-    const audienceBefore = this.lastAudiences.get(key);
-    const switchNote = this.noteAudienceSwitch(key, audiences);
-    // The audience this message came from, derived exactly like the summon
-    // reminder's targets — a summoned group must be answered in the group,
-    // even though the turn runs on the owner's dm: session. (Distinct from
-    // `audiences` above, which spells a private DM as "dm" for the audience-
-    // switch note; this one must be a send_message target, so it names the
-    // session key.)
-    const audience = [isSummoned ? `${channel.name}:${message.chatId}` : key];
-    const promptText = switchNote + (isSummoned
-      ? `${textForAgent}\n${this.summonReminder([`${channel.name}:${message.chatId}`])}`
-      : textForAgent);
-
-    try {
-      await this.runUserTurn({
-        key,
-        promptText,
-        sourceChannelName: channel.name,
-        stampSource: stampSource(channel.name, message.client),
-        senderTimeZone: this.senderTimeZone(channel, message, people),
-        replyChannel,
-        // Reply-threading only makes sense when the reply lands in the chat the
-        // message came from — not for summoned groups (reply goes to the DM).
-        replyToMessageId: isGroup && replyChatId === message.chatId ? message.id : undefined,
-        replyChatId,
-        images: message.images,
-        documents: message.documents,
-        audiences,
-        origins: [{ channelName: channel.name, chatId: message.chatId }],
-        ...(!isGroup && isDmSessionKey(key) ? { ownerMessages: [ownerTurnMessage(channel, message)] } : {}),
-        suppressErrors: isPassiveGroup,
-        ...(isPassiveGroup ? { ownerNotice: this.ownerNoticeTarget(key, ownerT("notices")("suppressed.turn.message"), `${channel.name}:${message.chatId}`) } : {}),
-        errorLogMessage: "Error handling message",
-        steer,
-        steerAudience: audience,
-        passiveListen: isPassiveGroup,
-        ...(inboxHooks ? { inboxHooks } : {}),
-        ...(channel.name === "web" ? { webRequestId: message.id } : {}),
-      });
-    } catch (err) {
-      // Declined before injection: processInboundItems queues it as its own
-      // turn, which must be told of the audience switch this one would have.
-      if (err instanceof SteerDeclinedError) this.forgetAudienceSwitch(key, audiences, audienceBefore);
-      throw err;
-    }
+    await this.runInboundTurn({
+      key,
+      items: [{ channel, message, resolution }],
+      body: textForAgent,
+      destination,
+      people,
+      steer,
+      inboxHooks,
+      errorLogMessage: "Error handling message",
+      ...(channel.name === "web" ? { webRequestId: message.id } : {}),
+    });
   }
 
   /**
@@ -2539,7 +2498,6 @@ export class Agent {
     const lastChannel = last.channel;
     const lastMessage = last.message;
     const isGroup = lastMessage.isGroup ?? false;
-    const isPassiveGroup = isGroup && this.isPassiveListenGroup(lastChannel.name, lastMessage.chatId);
 
     log.info(
       { channel: lastChannel.name, sender: lastMessage.senderName, count: items.length, group: isGroup || undefined },
@@ -2580,7 +2538,6 @@ export class Agent {
 
     // Transcript recorded; refuse the turn (see resolveReplyDestination).
     if (!destination) return;
-    const { channel: replyChannel, chatId: replyChatId } = destination;
 
     // NUMBERED LINES ARE THE HARNESS'S, AND ONLY THE HARNESS'S. Everything
     // after `N. ` is sender-controlled — the message body, and for a group the
@@ -2603,20 +2560,64 @@ export class Agent {
     const subject = isGroup
       ? `${items.length} messages arrived from this group in quick succession`
       : `User sent ${items.length} messages in quick succession`;
+    await this.runInboundTurn({
+      key,
+      items,
+      body: `[${subject} — read them all together before responding; later messages may revise or cancel earlier ones]\n${numbered}`,
+      destination,
+      people,
+      steer,
+      inboxHooks,
+      // No webRequestId: web never coalesces (see the transcript loop above).
+      errorLogMessage: "Error handling batched messages",
+    });
+  }
+
+  /**
+   * Run the user turn for inbound messages: one message (handleMessage) or a
+   * coalesced batch (handleBatchedMessages), `items` in the prompt's order.
+   * Both build the request here, so who is present is decided in one place:
+   * the audiences the turn registers, the owner's own messages in it, the
+   * audience-switch note and the summon reminder, where each message must be
+   * answered, and the reply threading. The last item stands for the turn
+   * (stamp, threading, passive-listen error policy). `body`: the entry's own
+   * prompt text for the messages, framed here by the notes.
+   */
+  private async runInboundTurn(turn: {
+    key: string;
+    items: readonly InboundItem[];
+    body: string;
+    destination: { channel: Channel; chatId: string };
+    people: PeopleSnapshot;
+    steer: boolean;
+    inboxHooks?: InboxTurnHooks;
+    errorLogMessage: string;
+    /** A single web message's id (web input never coalesces). */
+    webRequestId?: string;
+  }): Promise<void> {
+    const { key, items, people, inboxHooks } = turn;
+    const { channel: replyChannel, chatId: replyChatId } = turn.destination;
+    const last = items[items.length - 1];
+    const isGroup = last.message.isGroup ?? false;
+    const isPassiveGroup = isGroup && this.isPassiveListenGroup(last.channel.name, last.message.chatId);
+    const isDm = isDmSessionKey(key);
+    const isGroupItem = (it: InboundItem) => it.message.isGroup ?? false;
     // On a dm: session any group-originated item is necessarily summoned
     // (non-summoned groups have their own session keys). A batch can even mix
     // DM messages with messages from multiple summoned groups — the per-item
     // [group ...] tags disambiguate; the reminder lists every group target.
-    const summonTargets = isDmSessionKey(key)
-      ? [...new Set(items.filter((it) => it.message.isGroup).map((it) => `${it.channel.name}:${it.message.chatId}`))]
+    // Prompt-only — the transcript keeps the clean tagged message.
+    const summonTargets = isDm
+      ? [...new Set(items.filter(isGroupItem).map((it) => `${it.channel.name}:${it.message.chatId}`))]
       : [];
     const reminder = summonTargets.length > 0
       ? `\n${this.summonReminder(summonTargets, { mixed: items.some((it) => !it.message.isGroup) })}`
       : "";
+    // Flag audience hops (DM ↔ group) on a dm: session. Spelled "dm" for a
+    // private DM; a summoned group's messages by their raw group key.
     const audiences = items.map((it) => audienceOf(it.channel.name, it.message));
     const audienceBefore = this.lastAudiences.get(key);
     const switchNote = this.noteAudienceSwitch(key, audiences);
-    const combined = `${switchNote}[${subject} — read them all together before responding; later messages may revise or cancel earlier ones]\n${numbered}${reminder}`;
     const allImages = items.flatMap((it) => it.message.images ?? []);
     const allDocuments = items.flatMap((it) => it.message.documents ?? []);
 
@@ -2627,46 +2628,45 @@ export class Agent {
     const senderZones = new Set(items.map((it) => this.senderTimeZone(it.channel, it.message, people)));
     const senderTimeZone = senderZones.size === 1 ? [...senderZones][0] : undefined;
 
-    await this.runUserTurnOrForgetSwitch(key, audiences, audienceBefore, {
-      key,
-      promptText: combined,
-      sourceChannelName: lastChannel.name,
-      stampSource: stampSource(lastChannel.name, lastMessage.client),
-      senderTimeZone,
-      replyChannel,
-      replyChatId,
-      replyToMessageId: isGroup && replyChatId === lastMessage.chatId ? lastMessage.id : undefined,
-      images: allImages.length > 0 ? allImages : undefined,
-      documents: allDocuments.length > 0 ? allDocuments : undefined,
-      audiences,
-      origins: items.map((it) => ({ channelName: it.channel.name, chatId: it.message.chatId })),
-      ...(isDmSessionKey(key) ? { ownerMessages: items.filter((it) => !(it.message.isGroup ?? false)).map((it) => ownerTurnMessage(it.channel, it.message)) } : {}),
-      ...(isDmSessionKey(key) && summonTargets.length > 0 ? { ownerItems: items.filter((it) => !(it.message.isGroup ?? false)) } : {}),
-      suppressErrors: isPassiveGroup,
-      ...(isPassiveGroup ? { ownerNotice: this.ownerNoticeTarget(key, ownerT("notices")("suppressed.turn.message"), `${lastChannel.name}:${lastMessage.chatId}`) } : {}),
-      errorLogMessage: "Error handling batched messages",
-      steer,
-      // PER ITEM, not per batch, IN `numbered`'s ORDER. `summonTargets` (the
-      // summon reminder's list) holds only GROUP keys, so a batch that mixed a
-      // private DM message with a summoned group's would have told the model to
-      // answer all of it in the group — the owner's private question posted to
-      // the group, or never answered at all. Each item is paired with the
-      // audience it came from, and the note identifies it by the ordinal
-      // `numbered` gave it above (nothing sender-controlled is quoted); a group
-      // item on a dm: session is necessarily summoned.
-      steerAudience: items.map((it) => (isDmSessionKey(key) && (it.message.isGroup ?? false)
-        ? `${it.channel.name}:${it.message.chatId}`
-        : key)),
-      passiveListen: isPassiveGroup,
-      ...(inboxHooks ? { inboxHooks } : {}),
-    });
-  }
-
-  /** runUserTurn for a batch; a declined steer takes back its audience-switch note (see handleMessage). */
-  private async runUserTurnOrForgetSwitch(key: string, audiences: string[], audienceBefore: string | undefined, req: UserTurnRequest): Promise<void> {
     try {
-      await this.runUserTurn(req);
+      await this.runUserTurn({
+        key,
+        promptText: `${switchNote}${turn.body}${reminder}`,
+        sourceChannelName: last.channel.name,
+        stampSource: stampSource(last.channel.name, last.message.client),
+        senderTimeZone,
+        replyChannel,
+        replyChatId,
+        // Reply-threading only makes sense when the reply lands in the chat the
+        // message came from — not for summoned groups (reply goes to the DM).
+        replyToMessageId: isGroup && replyChatId === last.message.chatId ? last.message.id : undefined,
+        images: allImages.length > 0 ? allImages : undefined,
+        documents: allDocuments.length > 0 ? allDocuments : undefined,
+        audiences,
+        origins: items.map((it) => ({ channelName: it.channel.name, chatId: it.message.chatId })),
+        ...(isDm ? { ownerMessages: items.filter((it) => !isGroupItem(it)).map((it) => ownerTurnMessage(it.channel, it.message)) } : {}),
+        ...(isDm && summonTargets.length > 0 ? { ownerItems: items.filter((it) => !isGroupItem(it)) } : {}),
+        suppressErrors: isPassiveGroup,
+        ...(isPassiveGroup ? { ownerNotice: this.ownerNoticeTarget(key, ownerT("notices")("suppressed.turn.message"), `${last.channel.name}:${last.message.chatId}`) } : {}),
+        errorLogMessage: turn.errorLogMessage,
+        steer: turn.steer,
+        // PER ITEM, not per batch, IN THE PROMPT'S ORDER: where each message
+        // must be ANSWERED (a send_message target, so a session key, not the
+        // "dm" spelling `audiences` uses). `summonTargets` holds only GROUP
+        // keys, so a batch that mixed a private DM message with a summoned
+        // group's would have told the model to answer all of it in the group —
+        // the owner's private question posted to the group, or never answered
+        // at all. The note identifies each item by the ordinal the batch gave
+        // it (nothing sender-controlled is quoted); a group item on a dm:
+        // session is necessarily summoned, and must be answered in the group.
+        steerAudience: items.map((it) => (isDm && isGroupItem(it) ? `${it.channel.name}:${it.message.chatId}` : key)),
+        passiveListen: isPassiveGroup,
+        ...(inboxHooks ? { inboxHooks } : {}),
+        ...(turn.webRequestId ? { webRequestId: turn.webRequestId } : {}),
+      });
     } catch (err) {
+      // Declined before injection: processInboundItems queues it as its own
+      // turn, which must be told of the audience switch this one would have.
       if (err instanceof SteerDeclinedError) this.forgetAudienceSwitch(key, audiences, audienceBefore);
       throw err;
     }

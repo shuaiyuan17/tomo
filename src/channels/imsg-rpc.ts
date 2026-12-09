@@ -174,13 +174,6 @@ export class ImsgRpcClient {
    */
   private startup: Promise<boolean> | null = null;
   private startupOk: boolean | null = null;
-  /**
-   * True once a start has subscribed. Before that, a child that dies belongs
-   * to a start attempt that is failing: the attempt rejects, and retrying it
-   * is the channel starter's job (agent/channel-starter.ts). The watch
-   * restart loop arming as well would race that retry with a second child.
-   */
-  private watchEstablished = false;
   private stopping = false;
   private restartAttempt = 0;
   private readonly rowGiveUpMs: number;
@@ -297,17 +290,9 @@ export class ImsgRpcClient {
       editSupported: this.isEditSupported(),
     }, "imsg capabilities probed");
 
-    // Shutdown began while the probe ran (a start retried late): spawn nothing.
-    if (this.stopping) throw new Error("imsg channel is stopping");
-    // First spawn + subscribe must succeed or this start fails loudly
-    // (missing binary, missing Full Disk Access, ...).
-    try {
-      await this.spawnChildAndSubscribe();
-    } catch (err) {
-      if (this.restartTimer) { clearTimeout(this.restartTimer); this.restartTimer = null; }
-      throw err;
-    }
-    this.watchEstablished = true;
+    // First spawn + subscribe must succeed or daemon startup should fail
+    // loudly (missing binary, missing Full Disk Access, ...).
+    await this.spawnChildAndSubscribe();
 
     // Start the capability retry loop only once startup has SUCCEEDED. If the
     // subscribe above throws, start() rejects and nothing here has armed a
@@ -421,7 +406,7 @@ export class ImsgRpcClient {
 
   /** Schedule a backoff restart of the watch child (no-op once stopping). */
   private scheduleRestart(reason: string): void {
-    if (this.stopping || this.restartTimer || !this.watchEstablished) return;
+    if (this.stopping || this.restartTimer) return;
 
     // A child that survived a while earns a fresh backoff schedule.
     if (Date.now() - this.watchSpawnedAt >= STABLE_CHILD_MS) {

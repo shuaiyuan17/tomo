@@ -1,19 +1,21 @@
 /**
- * Starts the channels so that one failing does not stop the rest: a channel that cannot
- * start (imsg missing, no Full Disk Access, a bad Telegram token, no network)
- * no longer takes the daemon down with it. It is reported as down with a
- * reason a person can act on, retried with backoff, and the others carry on.
+ * Starts the channels so that one broken by a setup mistake does not take the
+ * others down. A channel that fails for a reason we recognise as a setup
+ * problem (imsg missing, no Full Disk Access, a Telegram token Telegram does
+ * not accept) is reported as down with a reason and a fix, torn down, and
+ * left out until the next start: fixing it takes the person, and a restart.
  *
- * Only when NO channel comes up does `startAll` reject: a daemon that nobody
- * can reach is a failed start.
+ * Anything else (a network error, a timeout, a bug) still fails the start as
+ * it always did, so the LaunchAgent restarts a clean process; so does a start
+ * where no channel comes up. There is no retry inside the process.
  */
 import type { Channel } from "../channels/types.js";
 import { log } from "../logger.js";
 import { explainChannelStartError, type StartupProblem } from "../startup-errors.js";
 import type { ChannelHealth } from "../startup-report.js";
 
-/** Retry delays after a failed start; the last one repeats. */
-export const CHANNEL_RETRY_DELAYS_MS = [30_000, 60_000, 120_000, 300_000, 600_000] as const;
+/** How long a failed channel's teardown may take before startup moves on without it. */
+const FAILED_CHANNEL_TEARDOWN_MS = 5_000;
 
 export class NoChannelStartedError extends Error {
   constructor(readonly problems: ReadonlyArray<{ channel: string; problem: StartupProblem }>) {
@@ -22,108 +24,62 @@ export class NoChannelStartedError extends Error {
   }
 }
 
-export interface ChannelStarterOptions {
+export interface StartChannelsOptions {
   onHealth?: (channel: string, health: ChannelHealth) => void;
-  /** A channel that failed its first start has come up on a retry. */
-  onRecovered?: (channel: Channel) => void;
-  retryDelaysMs?: readonly number[];
   explain?: (channel: string, err: unknown) => StartupProblem;
   now?: () => number;
 }
 
-export class ChannelStarter {
-  private readonly health = new Map<string, ChannelHealth>();
-  private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
-  private readonly inFlight = new Set<Promise<unknown>>();
-  private stopped = false;
-  private readonly retryDelaysMs: readonly number[];
-  private readonly explain: (channel: string, err: unknown) => StartupProblem;
-  private readonly now: () => number;
+/**
+ * Start every channel. Resolves with the channels that are up; the ones that
+ * failed with a setup problem have been torn down. Rejects (with the channel's
+ * own error) when one failed for any other reason, and with
+ * {@link NoChannelStartedError} when none came up.
+ */
+export async function startChannels(channels: readonly Channel[], opts: StartChannelsOptions = {}): Promise<Channel[]> {
+  const explain = opts.explain ?? ((name: string, err: unknown) => explainChannelStartError(name, err));
+  const now = opts.now ?? Date.now;
+  const report = (name: string, health: ChannelHealth): void => {
+    try { opts.onHealth?.(name, health); } catch (err) { log.warn({ err }, "Channel health listener threw"); }
+  };
 
-  constructor(private readonly opts: ChannelStarterOptions = {}) {
-    this.retryDelaysMs = opts.retryDelaysMs ?? CHANNEL_RETRY_DELAYS_MS;
-    this.explain = opts.explain ?? ((channel, err) => explainChannelStartError(channel, err));
-    this.now = opts.now ?? Date.now;
-  }
-
-  /** Start every channel; resolves once each has come up or failed. Rejects only if none came up. */
-  async startAll(channels: readonly Channel[]): Promise<void> {
-    for (const ch of channels) this.set(ch.name, { state: "starting" });
-    await Promise.all(channels.map((ch) => this.attempt(ch, 0, false)));
-    // By state, not by the first attempts: a quick failure may already have
-    // been retried into "up" while a slower channel was still failing.
-    if (channels.length > 0 && !channels.some((ch) => this.isUp(ch.name))) {
-      for (const timer of this.timers.values()) clearTimeout(timer);
-      this.timers.clear();
-      // The process is about to exit: nothing will be retried.
-      for (const [name, h] of this.health) if (h.state === "down" && h.retryAt !== null) this.set(name, { ...h, retryAt: null });
-      throw new NoChannelStartedError(channels.map((ch) => {
-        const h = this.health.get(ch.name);
-        return { channel: ch.name, problem: h?.state === "down" ? h.problem : { reason: "did not start" } };
-      }));
-    }
-  }
-
-  snapshot(): Record<string, ChannelHealth> {
-    return Object.fromEntries(this.health);
-  }
-
-  isUp(channel: string): boolean {
-    return this.health.get(channel)?.state === "up";
-  }
-
-  /** No more retries from now on. Synchronous, so shutdown can call it before closing ingestion. */
-  halt(): void {
-    this.stopped = true;
-    for (const timer of this.timers.values()) clearTimeout(timer);
-    this.timers.clear();
-  }
-
-  /** Settles when no start is running any more, so teardown does not race one. */
-  async settled(): Promise<void> {
-    await Promise.allSettled([...this.inFlight]);
-  }
-
-  async stop(): Promise<void> {
-    this.halt();
-    await this.settled();
-  }
-
-  private async attempt(ch: Channel, failures: number, isRetry: boolean): Promise<boolean> {
-    const run = Promise.resolve().then(() => ch.start());
-    this.inFlight.add(run);
+  for (const ch of channels) report(ch.name, { state: "starting" });
+  const results = await Promise.all(channels.map(async (ch) => {
     try {
-      await run;
-      this.set(ch.name, { state: "up", since: this.now() });
-      if (isRetry && !this.stopped) {
-        log.info({ channel: ch.name, attempts: failures + 1 }, `${ch.name} is up after a failed start`);
-        try { this.opts.onRecovered?.(ch); } catch (err) { log.error({ err, channel: ch.name }, "Handling a recovered channel failed"); }
-      }
-      return true;
+      await Promise.resolve().then(() => ch.start());
+      report(ch.name, { state: "up", since: now() });
+      return { ch, ok: true as const };
     } catch (err) {
-      const problem = this.explain(ch.name, err);
-      const delay = this.stopped ? null : this.retryDelaysMs[Math.min(failures, this.retryDelaysMs.length - 1)];
-      const retryAt = delay === null || delay === undefined ? null : this.now() + delay;
-      log.error({ err, channel: ch.name, fix: problem.fix, retryInMs: delay ?? undefined },
-        `${ch.name} could not start: ${problem.reason}`);
-      this.set(ch.name, { state: "down", since: this.now(), problem, retryAt });
-      if (retryAt !== null && delay !== undefined && delay !== null) {
-        const timer = setTimeout(() => {
-          this.timers.delete(ch.name);
-          if (this.stopped) return;
-          void this.attempt(ch, failures + 1, true);
-        }, delay);
-        timer.unref?.();
-        this.timers.set(ch.name, timer);
-      }
-      return false;
-    } finally {
-      this.inFlight.delete(run);
+      const problem = explain(ch.name, err);
+      log.error({ err, channel: ch.name, fix: problem.fix }, `${ch.name} could not start: ${problem.reason}`);
+      report(ch.name, { state: "down", since: now(), problem });
+      return { ch, ok: false as const, err, problem };
     }
-  }
+  }));
 
-  private set(channel: string, health: ChannelHealth): void {
-    this.health.set(channel, health);
-    try { this.opts.onHealth?.(channel, health); } catch (err) { log.warn({ err }, "Channel health listener threw"); }
+  const failed = results.filter((r) => !r.ok);
+  // Not a setup mistake we can name: fail as before, and let a fresh process try.
+  const unexpected = failed.find((r) => !r.problem.setup);
+  if (unexpected) throw unexpected.err;
+  if (channels.length > 0 && failed.length === channels.length) {
+    throw new NoChannelStartedError(failed.map((r) => ({ channel: r.ch.name, problem: r.problem })));
+  }
+  await Promise.all(failed.map((r) => tearDownFailed(r.ch)));
+  return results.filter((r) => r.ok).map((r) => r.ch);
+}
+
+/** Best effort and bounded: a channel that never started has little to tear down. */
+async function tearDownFailed(ch: Channel): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    ch.closeIngestion();
+    await Promise.race([
+      ch.teardown(),
+      new Promise<void>((resolve) => { timer = setTimeout(resolve, FAILED_CHANNEL_TEARDOWN_MS); }),
+    ]);
+  } catch (err) {
+    log.warn({ err, channel: ch.name }, "Tearing down a channel that failed to start failed");
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }

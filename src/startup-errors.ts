@@ -11,6 +11,12 @@ export interface StartupProblem {
   reason: string;
   /** What to do about it, when we know. */
   fix?: string;
+  /**
+   * A setup mistake only the person can fix (a missing program, permission or
+   * token): retrying cannot help, so the other channels run without this one.
+   * Anything else fails the whole start, as a fresh process may do better.
+   */
+  setup?: boolean;
 }
 
 /** The launchd label of Tomo's LaunchAgent (service.ts LAUNCH_AGENT_LABEL; not imported to keep this module light). */
@@ -57,28 +63,32 @@ function explainImessage(err: unknown, env: NodeJS.ProcessEnv, execPath: string)
   // The spawn error arrives either raw or folded into the rejected subscribe's message.
   if ((e?.code === "ENOENT" && typeof e.syscall === "string" && e.syscall.startsWith("spawn")) || /\bspawn \S+ ENOENT\b/.test(message)) {
     return {
+      setup: true,
       reason: "The imsg command isn't installed, or Tomo can't find it.",
       fix: "Install it with `brew install steipete/tap/imsg`. If it lives somewhere else, set its full path in `tomo config` → Channels → iMessage → imsg CLI settings.",
     };
   }
   if ((e?.code === "EACCES" && typeof e.syscall === "string" && e.syscall.startsWith("spawn")) || /\bspawn \S+ EACCES\b/.test(message)) {
-    return { reason: "Tomo found imsg but isn't allowed to run it.", fix: "Check that the imsg file is executable (`chmod +x`)." };
+    return { setup: true, reason: "Tomo found imsg but isn't allowed to run it.", fix: "Check that the imsg file is executable (`chmod +x`)." };
   }
   const detail = rpcDetail(e?.rpcData);
   if (e?.rpcCode === -32002) {
     if (detail && /does not exist/i.test(detail)) {
       return {
+        setup: true,
         reason: "There is no Messages database on this Mac yet.",
         fix: "Open Messages, sign in to iMessage, and send or receive one message. Then run `tomo restart`.",
       };
     }
     return {
+      setup: true,
       reason: "Tomo can't read the Messages database — Full Disk Access is missing.",
       fix: `In System Settings → Privacy & Security → Full Disk Access, turn it on for ${fullDiskAccessHolder(env, execPath)}. Then run \`tomo restart\`.`,
     };
   }
   if (/full disk access|authorization denied|unable to open database/i.test(`${message} ${detail ?? ""}`)) {
     return {
+      setup: true,
       reason: "Tomo can't read the Messages database — Full Disk Access is missing.",
       fix: `In System Settings → Privacy & Security → Full Disk Access, turn it on for ${fullDiskAccessHolder(env, execPath)}. Then run \`tomo restart\`.`,
     };
@@ -90,13 +100,14 @@ function explainTelegram(err: unknown): StartupProblem {
   const e = err as { name?: unknown; error_code?: unknown } | null;
   if (e?.name === "GrammyError" && (e.error_code === 401 || e.error_code === 404)) {
     return {
+      setup: true,
       reason: "Telegram doesn't accept the bot token.",
-      fix: "Copy the token again from @BotFather and save it with `tomo config` → Channels → Telegram → Bot token.",
+      fix: "Copy the token again from @BotFather, save it with `tomo config` → Channels → Telegram → Bot token, then run `tomo restart`.",
     };
   }
   if (e?.name === "HttpError") {
     // grammY's network error. Its message carries the request URL, which holds the token: never show it.
-    return { reason: "Tomo couldn't reach Telegram (network error). It will keep trying." };
+    return { reason: "Tomo couldn't reach Telegram (network error)." };
   }
   if (e?.name === "GrammyError") {
     return { reason: `Telegram refused the request (${String(e.error_code ?? "?")}).` };

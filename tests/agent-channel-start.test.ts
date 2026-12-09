@@ -36,26 +36,21 @@ describe("Agent.start with a channel that cannot start", () => {
     const down = health.imessage as Extract<ChannelHealth, { state: "down" }>;
     expect(down.problem.reason).toMatch(/imsg command isn't installed/);
     expect(down.problem.fix).toMatch(/brew install steipete\/tap\/imsg/);
-    expect(down.retryAt).not.toBeNull();
+    expect(broken.tornDown).toBe(true);
     await agent.stop();
   });
 
   it("still fails the start when no channel comes up", async () => {
     const agent = new Agent();
-    agent.addChannel(new FailingChannel("telegram", new Error("boom")));
+    agent.addChannel(new FailingChannel("telegram", Object.assign(new Error("401"), { name: "GrammyError", error_code: 401 })));
     await expect(agent.start()).rejects.toBeInstanceOf(NoChannelStartedError);
   });
 
-  it("does not retry a failed channel after stop()", async () => {
-    vi.useFakeTimers();
+  it("still fails the start, as before, when a channel fails for a reason that is not a setup mistake", async () => {
     const agent = new Agent();
-    const broken = new FailingChannel("imessage", new Error("boom"));
-    agent.addChannel(broken);
-    agent.addChannel(new MockChannel("telegram"));
-    await agent.start();
-    expect(broken.starts).toBe(1);
-    await agent.stop();
-    await vi.advanceTimersByTimeAsync(60 * 60_000);
-    expect(broken.starts).toBe(1);
+    const network = Object.assign(new Error("Network request for 'getMe' failed!"), { name: "HttpError" });
+    agent.addChannel(new FailingChannel("telegram", network));
+    agent.addChannel(new MockChannel("imessage"));
+    await expect(agent.start()).rejects.toBe(network);
   });
 });

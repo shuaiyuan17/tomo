@@ -15,7 +15,7 @@ import type { StartupProblem } from "./startup-errors.js";
 export type ChannelHealth =
   | { state: "starting" }
   | { state: "up"; since: number }
-  | { state: "down"; since: number; problem: StartupProblem; retryAt: number | null };
+  | { state: "down"; since: number; problem: StartupProblem };
 
 export interface StartupReport {
   pid: number;

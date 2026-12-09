@@ -285,18 +285,6 @@ describe("imsg rpc child lifecycle", () => {
     await channel.stop();
   });
 
-  it("does not arm its own restart loop when the child dies during a failing start (the channel starter retries)", async () => {
-    vi.useFakeTimers();
-    const { channel, spawnFn } = makeChannel({
-      config: { restartDelaysMs: [1_000] },
-      responder: (req, child) => { if (req.method === "watch.subscribe") child.emit("exit", 1, null); },
-    });
-    await expect(channel.start()).rejects.toThrow();
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(spawnFn).toHaveBeenCalledTimes(1);
-    await channel.stop();
-  });
-
   it("fails startup loudly when the first subscribe cannot be established", async () => {
     const { channel } = makeChannel({
       responder: (req, child) => {

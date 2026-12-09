@@ -16,7 +16,7 @@ import { readWebStatus, type WebStatusRecord } from "../web/status-file.js";
 import { diskLevel, formatGiB, freeBytesAt, type DiskLevel } from "../disk-guard.js";
 import { readStartupReport, startupReportPath, type ChannelHealth } from "../startup-report.js";
 import type { StartupProblem } from "../startup-errors.js";
-import { formatRetryIn, renderChannelHealth } from "./startup-view.js";
+import { renderChannelHealth } from "./startup-view.js";
 
 export interface StatusReport {
   version: string;
@@ -152,10 +152,10 @@ export function renderStatusReport(r: StatusReport, now = Date.now()): string {
       const what = r.lastExit.state === "failed" ? "Last start failed" : "Last run crashed";
       lines.push(`${what} ${formatRelative(r.lastExit.at, now)}${r.lastExit.problem ? `: ${r.lastExit.problem.reason}` : ""}`);
       if (r.lastExit.problem?.fix) lines.push(`  Fix: ${r.lastExit.problem.fix}`);
-      // Only the channels that went wrong; a retry time means nothing once the process is gone.
+      // Only the channels that went wrong.
       const down: Record<string, ChannelHealth> = {};
-      for (const [name, h] of Object.entries(r.lastExit.channels)) if (h.state === "down") down[name] = { ...h, retryAt: null };
-      lines.push(...renderChannelHealth(down, now));
+      for (const [name, h] of Object.entries(r.lastExit.channels)) if (h.state === "down") down[name] = h;
+      lines.push(...renderChannelHealth(down));
     }
   }
 
@@ -181,8 +181,7 @@ export function renderStatusReport(r: StatusReport, now = Date.now()): string {
     } else if (h.state === "starting") {
       lines.push(`  ${c.name.padEnd(10)} starting`);
     } else {
-      const retry = h.retryAt !== null && h.retryAt > now ? ` (retrying ${formatRetryIn(h.retryAt, now)})` : "";
-      lines.push(`  ${c.name.padEnd(10)} DOWN — ${h.problem.reason}${retry}`);
+      lines.push(`  ${c.name.padEnd(10)} DOWN — ${h.problem.reason}`);
       if (h.problem.fix) lines.push(`  ${"".padEnd(10)} Fix: ${h.problem.fix}`);
     }
   }

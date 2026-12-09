@@ -20,14 +20,14 @@ describe("awaitStartupSettled", () => {
     reporter.write();
     setTimeout(() => {
       reporter.channel("telegram", { state: "up", since: Date.now() });
-      reporter.channel("imessage", { state: "down", since: Date.now(), problem: { reason: "no FDA", fix: "grant it" }, retryAt: null });
+      reporter.channel("imessage", { state: "down", since: Date.now(), problem: { reason: "no FDA", fix: "grant it" } });
       reporter.running();
     }, 60);
     const outcome = await awaitStartupSettled({ reportPath: path, pid: 4242, isAlive: () => true, pollMs: 10, timeoutMs: 2_000 });
     expect(outcome.kind).toBe("settled");
     const view = renderStartOutcome(outcome, 4242);
     expect(view.ok).toBe(true);
-    expect(view.lines.join("\n")).toMatch(/could not start/);
+    expect(view.lines.join("\n")).toMatch(/one channel is off until you fix it/);
     expect(view.lines.join("\n")).toMatch(/✗ imessage — no FDA/);
     expect(view.lines.join("\n")).toMatch(/Fix: grant it/);
     expect(view.lines.join("\n")).toMatch(/✓ telegram/);
@@ -36,7 +36,7 @@ describe("awaitStartupSettled", () => {
   it("reports a process that died during startup, with its reason", async () => {
     const path = startupReportPath(home());
     const reporter = new StartupReporter(path, 7);
-    reporter.channel("telegram", { state: "down", since: 1, problem: { reason: "bad token" }, retryAt: null });
+    reporter.channel("telegram", { state: "down", since: 1, problem: { reason: "bad token" } });
     reporter.ended("failed", { reason: "None of the channels could start (see each channel below)." });
     const outcome = await awaitStartupSettled({ reportPath: path, pid: 7, isAlive: () => false, pollMs: 10 });
     expect(outcome.kind).toBe("exited");

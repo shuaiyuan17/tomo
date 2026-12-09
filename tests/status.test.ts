@@ -171,11 +171,11 @@ describe("renderStatusReport: channel health", () => {
     const r = baseReport();
     r.channels = [
       { name: "telegram", configured: true, health: { state: "up", since: NOW - 1000 } },
-      { name: "imessage", configured: true, health: { state: "down", since: NOW - 1000, problem: { reason: "Full Disk Access is missing.", fix: "Turn it on for Terminal." }, retryAt: NOW + 30_000 } },
+      { name: "imessage", configured: true, health: { state: "down", since: NOW - 1000, problem: { reason: "Full Disk Access is missing.", fix: "Turn it on for Terminal." } } },
     ];
     const out = renderStatusReport(r, NOW);
     expect(out).toMatch(/telegram\s+connected/);
-    expect(out).toMatch(/imessage\s+DOWN — Full Disk Access is missing\. \(retrying in 30s/);
+    expect(out).toMatch(/imessage\s+DOWN — Full Disk Access is missing\.$/m);
     expect(out).toContain("Fix: Turn it on for Terminal.");
   });
 
@@ -184,12 +184,11 @@ describe("renderStatusReport: channel health", () => {
     r.daemon = { pid: null, uptimeMs: null, autostart: true };
     r.lastExit = {
       state: "failed", at: NOW - 60_000, problem: { reason: "None of the channels could start (see each channel below)." },
-      channels: { telegram: { state: "down", since: NOW - 60_000, problem: { reason: "Telegram doesn't accept the bot token.", fix: "Copy it again." }, retryAt: NOW + 1 } },
+      channels: { telegram: { state: "down", since: NOW - 60_000, problem: { reason: "Telegram doesn't accept the bot token.", fix: "Copy it again." } } },
     };
     const out = renderStatusReport(r, NOW);
     expect(out).toMatch(/Last start failed .*: None of the channels could start/);
     expect(out).toContain("✗ telegram — Telegram doesn't accept the bot token.");
     expect(out).toContain("Fix: Copy it again.");
-    expect(out).not.toMatch(/try again/);
   });
 });

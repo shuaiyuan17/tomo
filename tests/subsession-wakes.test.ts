@@ -458,6 +458,32 @@ describe("SubsessionWakes: report wakes", () => {
     expect(unread.turns).toHaveLength(REPORT_OWED_MAX_ATTEMPTS + 3);
   });
 
+  it("each owed report gets its own attempts, and a queue that keeps rejecting counts against them", async () => {
+    // s3 fails twice, then s4 is owed too: the next failure ends s3 only; s4 gets its own three.
+    const w = world({ outcomes: Array<Outcome>(10).fill("throw") });
+    w.wakes.report("dm:owner", "s3");
+    for (let i = 0; i < 50; i++) await Promise.resolve();
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    pendingTimers(w)[0].fired = true;
+    w.timers[0].fn();
+    for (let i = 0; i < 50; i++) await Promise.resolve();
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(w.turns).toHaveLength(2);
+    w.wakes.report("dm:owner", "s4");
+    await w.drain();
+    // Turn 3 (s3's last, s4's first), then s4's second and third.
+    expect(w.turns).toHaveLength(5);
+    expect(pendingTimers(w)).toHaveLength(0);
+
+    const rejecting = world({ outcomes: Array<Outcome>(10).fill("reject") });
+    rejecting.wakes.report("dm:owner", "s3");
+    await rejecting.drain();
+    expect(rejecting.turns).toHaveLength(REPORT_OWED_MAX_ATTEMPTS);
+    expect(pendingTimers(rejecting)).toHaveLength(0);
+  });
+
   it("a later report of the same task asked for during its first report's turn stays owed", async () => {
     const w = world();
     const deps = (w.wakes as unknown as { deps: { runRelayTurn: (p: string, k: string, kind: unknown, id?: string) => Promise<boolean | void> } }).deps;

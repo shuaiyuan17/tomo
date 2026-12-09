@@ -74,8 +74,8 @@ export class SubsessionWakes {
    * of the same task asked for during it stays owed).
    */
   private readonly reportOwed = new Map<string, Map<string, number>>();
-  /** Failed owed-only turns per session (no note unread after them): bounded by REPORT_OWED_MAX_ATTEMPTS. */
-  private readonly owedFailures = new Map<string, number>();
+  /** Failed owed-only turns per session and task (no note unread after them): bounded by REPORT_OWED_MAX_ATTEMPTS. */
+  private readonly owedFailures = new Map<string, Map<string, number>>();
   /** Note wake retries per session, after turns that left a note unread: one timer per session. */
   private readonly retry: KeyedBackoff;
 
@@ -182,47 +182,58 @@ export class SubsessionWakes {
       let failed = true;
       try {
         failed = (await this.deps.runRelayTurn(turn.prompt, parentKey, turn.kind, turn.taskId)) === false;
-        if (!failed) {
-          this.clearOwed(parentKey, owedAtStart);
-          this.owedFailures.delete(parentKey);
-        }
+        if (!failed) this.clearOwed(parentKey, owedAtStart);
       } finally {
         if (failed) this.countOwedFailure(parentKey, owedAtStart);
         this.retryNotes(parentKey);
       }
     }, (err) => {
       log.error({ err, sessionKey: parentKey }, "Sub-session note turn failed in queue");
-      // Retried by the turn's own finally when it ran.
-      if (!ran) this.retryNotes(parentKey);
+      // Retried by the turn's own finally when it ran. A queue that rejects counts against an owed turn too.
+      if (!ran) {
+        this.countOwedFailure(parentKey, new Map(this.reportOwed.get(parentKey) ?? []));
+        this.retryNotes(parentKey);
+      }
     });
   }
 
   /** Clears the owed wakes a turn started with (a later one, asked for during it, stays). */
   private clearOwed(parentKey: string, owedAtStart: Map<string, number>): void {
     const owed = this.reportOwed.get(parentKey);
-    if (!owed) return;
-    for (const [id, count] of owedAtStart) if (owed.get(id) === count) owed.delete(id);
-    if (owed.size === 0) this.reportOwed.delete(parentKey);
+    const failures = this.owedFailures.get(parentKey);
+    for (const [id, count] of owedAtStart) {
+      if (owed?.get(id) !== count) continue;
+      owed.delete(id);
+      failures?.delete(id);
+    }
+    if (owed?.size === 0) this.reportOwed.delete(parentKey);
+    if (failures?.size === 0) this.owedFailures.delete(parentKey);
   }
 
   /**
    * A wake turn failed. While a note is unread it is retried without limit
-   * (the note decides). With only owed turns left, after
-   * REPORT_OWED_MAX_ATTEMPTS failures they are dropped, logged once.
+   * (the note decides). With only owed turns left, each report's is
+   * dropped after REPORT_OWED_MAX_ATTEMPTS failures of its own, logged once.
    */
   private countOwedFailure(parentKey: string, owedAtStart: Map<string, number>): void {
-    if (owedAtStart.size === 0 || this.hasUnreadNote(parentKey)) {
+    if (owedAtStart.size === 0) return;
+    if (this.hasUnreadNote(parentKey)) {
       this.owedFailures.delete(parentKey);
       return;
     }
-    const attempts = (this.owedFailures.get(parentKey) ?? 0) + 1;
-    if (attempts < REPORT_OWED_MAX_ATTEMPTS) {
-      this.owedFailures.set(parentKey, attempts);
-      return;
+    const failures = this.owedFailures.get(parentKey) ?? new Map<string, number>();
+    const done = new Map<string, number>();
+    for (const [id, count] of owedAtStart) {
+      const attempts = (failures.get(id) ?? 0) + 1;
+      if (attempts >= REPORT_OWED_MAX_ATTEMPTS) done.set(id, count);
+      else failures.set(id, attempts);
     }
-    this.owedFailures.delete(parentKey);
-    this.clearOwed(parentKey, owedAtStart);
-    log.warn({ sessionKey: parentKey, attempts, tasks: [...owedAtStart.keys()] },
+    this.owedFailures.set(parentKey, failures);
+    if (done.size === 0) return;
+    this.clearOwed(parentKey, done);
+    for (const id of done.keys()) failures.delete(id);
+    if (failures.size === 0) this.owedFailures.delete(parentKey);
+    log.warn({ sessionKey: parentKey, attempts: REPORT_OWED_MAX_ATTEMPTS, tasks: [...done.keys()] },
       "Sub-session report turns keep failing and another turn already read the report note; giving up on the report's own turn");
   }
 

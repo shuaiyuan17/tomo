@@ -77,6 +77,7 @@ Add Tomo's address to a group, then send the group secret from `tomo init` (also
 
 ## When something is wrong
 
+- `tomo doctor`: checks imsg, the database permission from your terminal, your owner address and what the running Tomo reported, with a fix for each problem.
 - `tomo status`: each channel, and why one is down.
 - `tomo logs`: the details.
 - No reply and nothing in `tomo status`: the address you text from is not the one you entered in step 6. The log names the address it ignored, once an hour.

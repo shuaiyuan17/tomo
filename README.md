@@ -121,6 +121,7 @@ Trust model and vulnerability reporting: [SECURITY.md](SECURITY.md).
 | CLI | |
 |-----|-|
 | `tomo status` / `tomo logs -f` | Is it running, and what is it saying? |
+| `tomo doctor` | Something's off? Checks the login, channels and permissions, and says how to fix each problem |
 | `tomo watch` | Live mission-control TUI (activity feed, vitals, log tail) |
 | `tomo config` | Interactive settings: auth, model, LiteLLM, owner, channels, groups |
 | `tomo restart` / `tomo stop` | Restart or stop the daemon |

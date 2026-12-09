@@ -28,6 +28,8 @@ export class BlockedInboundLog {
   constructor(
     private readonly intervalMs = BLOCKED_INBOUND_LOG_INTERVAL_MS,
     private readonly now: () => number = Date.now,
+    /** Told about each refused DM it logs (same rate limit), for `tomo status`. */
+    private readonly onIgnoredDm?: (channelName: string, chatId: string, at: number) => void,
   ) {}
 
   /** True when this chat has not been logged within the interval (and records it). */
@@ -55,6 +57,7 @@ export class BlockedInboundLog {
         `Ignored ${what} from a group that is not activated on this channel (no session, no reply). Send the group secret in that group to activate it.`,
       );
     } else {
+      try { this.onIgnoredDm?.(channelName, chatId, this.now()); } catch { /* status only */ }
       log.info(
         fields,
         `Ignored ${what} from a DM sender who is not the owner (no session, no reply). If this is you, bind this handle to your owner identity with \`tomo config\`.`,

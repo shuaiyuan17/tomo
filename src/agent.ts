@@ -49,6 +49,7 @@ import { findGrant, grantForRequest, newGrantId, persistGroupGrant, revokeGroupG
 import { OwnerRouter, type SessionResolution } from "./router.js";
 import { ignoredAllowlistDmEntries, isOwnerHandle, ownerSessionKey } from "./owner.js";
 import { BlockedInboundLog, redactChatIdForLog } from "./agent/blocked-inbound-log.js";
+import { ignoredDmsPath, recordIgnoredDm } from "./ignored-dms.js";
 import {
   annotateSenderName,
   autoBindHandle,
@@ -170,7 +171,8 @@ export class Agent {
   private sessions: SessionStore;
   private router: OwnerRouter;
   /** Owner-facing, rate-limited trace of inbound messages the admission gate refused. */
-  private readonly blockedInbound = new BlockedInboundLog();
+  private readonly blockedInbound = new BlockedInboundLog(undefined, undefined,
+    (channelName, chatId, at) => recordIgnoredDm(ignoredDmsPath(config.tomoHome), channelName, chatId, at));
   private sessionQueue = new SessionQueue();
   /** Per-key chain serializing /rewind (see rewindSession). */
   private rewinds = new Map<string, Promise<void>>();

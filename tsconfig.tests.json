@@ -54,6 +54,7 @@
     "tests/web-tasks-view.test.ts",
     "tests/web-trace.test.tsx",
     "tests/web-use-history.test.tsx",
-    "tests/web-use-now.test.tsx"
+    "tests/web-use-now.test.tsx",
+    "tests/web-use-session-tools.test.tsx"
   ]
 }

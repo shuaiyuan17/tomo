@@ -15,23 +15,29 @@ export type ToolEvents = (listener: (sessionId: string) => void) => () => void;
  * The inline tool calls of one conversation: a scan back to `since` whenever
  * the conversation or the oldest loaded message changes, then tail reads
  * (`after`) on every tool event and `revision` change, and on a timer while a
- * turn runs. A reset (the transcript was replaced) rescans. The state changes
- * only when a read finds something new.
+ * turn runs. A reset (the transcript was replaced) rescans; so does a tail read
+ * with nothing to continue from (the scan failed, or the conversation had no
+ * transcript yet, as right after /new). The state changes only when a read
+ * finds something new.
  */
 export function useSessionTools(sessionId: string, since: number | null, revision: number, active: boolean, onToolEvent: ToolEvents): ToolsState {
   const [state, setState] = useState<ToolsState>(NO_TOOLS);
   const ref = useRef(state);
   const scope = useRef("");
   const [rescan, setRescan] = useState(0);
+  /** The scan still being read, if any: a rescan would only start it over. */
+  const scanning = useRef<AbortController | null>(null);
   const set = (next: ToolsState) => { ref.current = next; setState(next); };
 
   useEffect(() => {
     if (!sessionId || since === null) return;
     if (scope.current !== sessionId) { scope.current = sessionId; set(NO_TOOLS); }
-    const controller = new AbortController();
+    const controller = scanning.current = new AbortController();
+    const done = () => { if (scanning.current === controller) scanning.current = null; };
     void api<SessionTools>(`/sessions/${sessionId}/tools?from=${Math.max(0, Math.floor(since))}`, { signal: controller.signal })
-      .then((page) => { if (!controller.signal.aborted) set(mergeTools(ref.current, page, "full")); }, () => {});
-    return () => controller.abort();
+      .then((page) => { if (!controller.signal.aborted) set(mergeTools(ref.current, page, "full")); }, () => {})
+      .finally(done);
+    return () => { controller.abort(); done(); };
   }, [sessionId, since, rescan]);
 
   useEffect(() => {
@@ -48,7 +54,7 @@ export function useSessionTools(sessionId: string, since: number | null, revisio
         if (current.transcript) {
           const page = await api<SessionTools>(`/sessions/${sessionId}/tools?after=${current.end}&transcript=${encodeURIComponent(current.transcript)}`, { signal: controller.signal });
           if (!controller.signal.aborted && ref.current.transcript === current.transcript) set(mergeTools(ref.current, page, "newer"));
-        }
+        } else if (!scanning.current) setRescan((value) => value + 1);
       } catch (error) {
         if (controller.signal.aborted) return;
         if (error instanceof ApiError && error.status === 409) { setRescan((value) => value + 1); return; }

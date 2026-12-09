@@ -1,0 +1,304 @@
+/**
+ * `tomo web --tailscale`, and the doctor check beside it: share the web UI
+ * with the owner's own devices (the iOS app) through Tailscale Serve.
+ *
+ * Read-only lookups (`tailscale status --json`, `tailscale serve status
+ * --json`) run quietly. The one step that changes this Mac's Tailscale
+ * settings (`tailscale serve --bg …`) runs only after the person says yes.
+ */
+import { execFile, spawn } from "node:child_process";
+import { isEnoent } from "../fs-utils.js";
+import { TAILSCALE_COMMANDS } from "../web/tailnet-pairing.js";
+
+export type TailscaleRunner = (command: string, args: string[]) => Promise<string>;
+
+/** Where to look for the CLI. TOMO_TAILSCALE_CLI names one place instead (an unusual install, or a test's fake). */
+export function tailscaleCommands(env: NodeJS.ProcessEnv = process.env): string[] {
+  const own = env.TOMO_TAILSCALE_CLI?.trim();
+  return own ? [own] : [...TAILSCALE_COMMANDS];
+}
+
+/** The Mac app's binary acts as the CLI only with SHLVL set (see tailscaleStatus). */
+function cliEnv(): NodeJS.ProcessEnv {
+  return { ...process.env, SHLVL: process.env.SHLVL || "1" };
+}
+
+export const runTailscaleQuietly: TailscaleRunner = (command, args) => new Promise((resolve, reject) => {
+  execFile(command, args, { timeout: 5_000, maxBuffer: 8 * 1024 * 1024, env: cliEnv() }, (error, stdout) => {
+    if (error) reject(error); else resolve(String(stdout));
+  });
+});
+
+/** Run with the terminal attached (Serve may print a link to enable HTTPS and wait). Resolves to the exit code. */
+export function runTailscaleInteractive(command: string, args: string[]): Promise<number> {
+  return new Promise((resolve) => {
+    const child = spawn(command, args, { stdio: "inherit", env: cliEnv() });
+    child.once("error", () => resolve(1));
+    child.once("exit", (code) => resolve(code ?? 1));
+  });
+}
+
+export type TailscaleCli =
+  | { kind: "ok"; command: string; statusJson: string }
+  | { kind: "missing" }
+  | { kind: "failed" };
+
+/** The first place whose `tailscale status --json` answers with JSON. */
+export async function findTailscale(run: TailscaleRunner = runTailscaleQuietly, commands: readonly string[] = tailscaleCommands()): Promise<TailscaleCli> {
+  let ran = false;
+  for (const command of commands) {
+    try {
+      const out = await run(command, ["status", "--json"]);
+      JSON.parse(out);
+      return { kind: "ok", command, statusJson: out };
+    } catch (error) {
+      // `tailscale status` exits non-zero when logged out, still printing JSON.
+      const stdout = (error as { stdout?: unknown }).stdout;
+      if (typeof stdout === "string" && stdout.trim().startsWith("{")) {
+        try { JSON.parse(stdout); return { kind: "ok", command, statusJson: stdout }; } catch { /* not JSON */ }
+      }
+      if (!isEnoent(error)) ran = true;
+    }
+  }
+  return ran ? { kind: "failed" } : { kind: "missing" };
+}
+
+export interface TailscaleState {
+  backendState: string;
+  /** This machine's MagicDNS name, without the trailing dot. */
+  host: string | null;
+  login: string | null;
+}
+
+export function parseTailscaleStatus(json: string): TailscaleState {
+  const s = JSON.parse(json) as {
+    BackendState?: unknown;
+    Self?: { DNSName?: unknown; UserID?: unknown };
+    User?: Record<string, { LoginName?: unknown }>;
+  };
+  const dns = typeof s.Self?.DNSName === "string" ? s.Self.DNSName.replace(/\.$/, "") : "";
+  const user = s.Self?.UserID !== undefined ? s.User?.[String(s.Self.UserID)] : undefined;
+  return {
+    backendState: typeof s.BackendState === "string" ? s.BackendState : "Unknown",
+    host: dns.endsWith(".ts.net") ? dns : null,
+    login: typeof user?.LoginName === "string" ? user.LoginName : null,
+  };
+}
+
+export interface ServeRoute {
+  /** Where `https://<host>/` is sent, if anywhere. */
+  proxy: string | null;
+  /** Funnel (the public internet) is on for `<host>:443`. */
+  funnel: boolean;
+}
+
+/** What `tailscale serve status --json` says about `https://<host>/`. */
+export function serveRouteFor(json: string, host: string): ServeRoute {
+  type Cfg = { Web?: Record<string, { Handlers?: Record<string, { Proxy?: unknown }> }>; AllowFunnel?: Record<string, unknown>; Foreground?: Record<string, Cfg> };
+  // Nothing configured: `{}`, or (some versions) a line of text instead of JSON.
+  const text = json.trim();
+  const root = (text.startsWith("{") ? JSON.parse(text) : {}) as Cfg;
+  const configs = [root, ...Object.values(root.Foreground ?? {})];
+  const key = `${host}:443`;
+  let proxy: string | null = null;
+  let funnel = false;
+  for (const cfg of configs) {
+    const p = cfg.Web?.[key]?.Handlers?.["/"]?.Proxy;
+    if (proxy === null && typeof p === "string") proxy = p;
+    if (cfg.AllowFunnel?.[key] === true) funnel = true;
+  }
+  return { proxy, funnel };
+}
+
+/** Does a Serve proxy target mean this machine's loopback port `port`? */
+export function proxyIsPort(proxy: string | null, port: number): boolean {
+  if (!proxy) return false;
+  const text = /^\d+$/.test(proxy) ? `http://127.0.0.1:${proxy}` : /^[a-z]+:\/\//i.test(proxy) ? proxy : `http://${proxy}`;
+  try {
+    const url = new URL(text);
+    return url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)
+      && Number(url.port || 80) === port && (url.pathname === "/" || url.pathname === "");
+  } catch {
+    return false;
+  }
+}
+
+export async function readServeRoute(command: string, host: string, run: TailscaleRunner = runTailscaleQuietly): Promise<ServeRoute> {
+  return serveRouteFor(await run(command, ["serve", "status", "--json"]), host);
+}
+
+// ---------------------------------------------------------------------------
+// `tomo web --tailscale`
+// ---------------------------------------------------------------------------
+
+export interface TailscaleSetupDeps {
+  port: number;
+  webEnabled: boolean;
+  externalOrigin: string | null;
+  tailnetPairing: boolean;
+  run: TailscaleRunner;
+  runInteractive: (command: string, args: string[]) => Promise<number>;
+  commands: readonly string[];
+  /** Ask yes/no; null when the person cancelled, or nobody can answer (not a terminal). */
+  confirm: (message: string) => Promise<boolean | null>;
+  /** --yes: the person already agreed to change Tailscale's settings. */
+  assumeYes: boolean;
+  saveExternalOrigin: (origin: string) => void;
+  daemonRunning: () => boolean;
+  /** Restart Tomo; true when it came back. */
+  restart: () => Promise<boolean>;
+  /** The access links in web-access.log. */
+  accessLinks: () => string[];
+  out: (line: string) => void;
+  err: (line: string) => void;
+}
+
+export async function runTailscaleSetup(d: TailscaleSetupDeps): Promise<number> {
+  if (!d.webEnabled) {
+    d.err("The web UI is off, so there is nothing to share. Set web.enabled to true in ~/.tomo/config.json, run `tomo restart`, then run this again.");
+    return 1;
+  }
+  const cli = await findTailscale(d.run, d.commands);
+  if (cli.kind === "missing") {
+    d.err("Tailscale isn't installed on this Mac. Install it (https://tailscale.com/download/mac, or `brew install --cask tailscale`), sign in, then run `tomo web --tailscale` again.");
+    return 1;
+  }
+  if (cli.kind === "failed") {
+    d.err("Tailscale is installed but its command line didn't answer. Open the Tailscale app (or run `tailscale status` to see why), then run this again.");
+    return 1;
+  }
+  const state = parseTailscaleStatus(cli.statusJson);
+  if (state.backendState === "NeedsLogin" || state.backendState === "NeedsMachineAuth") {
+    d.err("Tailscale is installed but not signed in. Open the Tailscale app and sign in (or run `tailscale up`), then run this again.");
+    return 1;
+  }
+  if (state.backendState !== "Running") {
+    d.err(`Tailscale isn't connected (it says "${state.backendState}"). Turn it on in the Tailscale app (or run \`tailscale up\`), then run this again.`);
+    return 1;
+  }
+  if (!state.host) {
+    d.err("This Mac has no Tailscale name ending in .ts.net. Turn on MagicDNS in the Tailscale admin console (DNS page), then run this again.");
+    return 1;
+  }
+  const origin = `https://${state.host}`;
+  const target = `http://127.0.0.1:${d.port}`;
+  let route: ServeRoute;
+  try {
+    route = await readServeRoute(cli.command, state.host, d.run);
+  } catch {
+    d.err("Couldn't read Tailscale Serve's settings (`tailscale serve status`). Check that Tailscale is up to date, then run this again.");
+    return 1;
+  }
+  if (route.funnel) {
+    d.err(`Tailscale Funnel is on for ${origin}: that puts it on the public internet, which Tomo doesn't support. Turn it off (\`tailscale funnel --https=443 off\`), then run this again.`);
+    return 1;
+  }
+  const serving = proxyIsPort(route.proxy, d.port);
+  if (!serving && route.proxy) {
+    d.err(`Tailscale Serve already sends ${origin} to ${route.proxy}, not to Tomo (${target}). Tomo won't replace it. If you don't need that any more, remove it with \`tailscale serve --https=443 off\`, then run this again.`);
+    return 1;
+  }
+
+  if (!serving) {
+    const ask = `Share Tomo with your tailnet? This runs \`tailscale serve --bg ${target}\`, which changes this Mac's Tailscale settings: your own devices on Tailscale can then open ${origin} (they still need Tomo's access key).`;
+    const yes = d.assumeYes ? true : await d.confirm(ask);
+    if (yes !== true) {
+      d.err(yes === null && !d.assumeYes
+        ? `Nothing changed. To go ahead, run \`tomo web --tailscale\` in a terminal and answer yes, or add --yes.`
+        : "Nothing changed.");
+      return 1;
+    }
+    const code = await d.runInteractive(cli.command, ["serve", "--bg", target]);
+    let after: ServeRoute | null = null;
+    try { after = await readServeRoute(cli.command, state.host, d.run); } catch { /* reported below */ }
+    if (code !== 0 || !after || !proxyIsPort(after.proxy, d.port)) {
+      d.err(`Tailscale Serve wasn't set up${code !== 0 ? ` (tailscale exited with ${code})` : ""}. If it printed a link to turn on HTTPS for your tailnet, open it, then run this again.`);
+      return 1;
+    }
+    d.out(`Tailscale Serve: ${origin} → Tomo (${target})`);
+  } else {
+    d.out(`Tailscale Serve already sends ${origin} to Tomo (${target}).`);
+  }
+
+  const changed = d.externalOrigin !== origin;
+  if (changed) {
+    d.saveExternalOrigin(origin);
+    d.out(d.externalOrigin
+      ? `web.externalOrigin: ${d.externalOrigin} → ${origin}`
+      : `web.externalOrigin set to ${origin}`);
+  }
+  let live = !changed;
+  if (changed && d.daemonRunning()) {
+    const restart = await d.confirm("Restart Tomo now so it accepts that address?");
+    if (restart === true) live = await d.restart();
+    if (!live) d.out("Run `tomo restart` so Tomo accepts the new address.");
+  } else if (!d.daemonRunning()) {
+    d.out("Tomo isn't running: `tomo start` starts it with this address.");
+  }
+
+  d.out("");
+  d.out(`Address for Tomo for iOS: ${origin}`);
+  if (d.tailnetPairing) {
+    d.out(`Pairing: on your iPhone, sign in to Tailscale${state.login ? ` as ${state.login}` : " with the account this Mac uses"}; Tomo for iOS then finds this Mac and pairs by itself.`);
+  } else {
+    d.out("Pairing by Tailscale login is off (web.tailnetPairing is false): enter the address and the access link by hand.");
+  }
+  const link = live ? d.accessLinks().find((l) => l.startsWith(`${origin}/`)) : undefined;
+  if (link) {
+    d.out(`To pair by hand, paste this access link (it's your private key to Tomo; don't share it): ${link}`);
+  } else {
+    d.out("To pair by hand: once Tomo runs with this address, `tomo web` prints its access link.");
+  }
+  return 0;
+}
+
+// ---------------------------------------------------------------------------
+// `tomo doctor`
+// ---------------------------------------------------------------------------
+
+export type ServeObservation =
+  | { kind: "unavailable" }
+  | { kind: "ok"; host: string; route: ServeRoute };
+
+/** Tailscale's view, for doctor: never fails, never changes anything. */
+export async function observeServe(run: TailscaleRunner = runTailscaleQuietly, commands: readonly string[] = tailscaleCommands()): Promise<ServeObservation> {
+  try {
+    const cli = await findTailscale(run, commands);
+    if (cli.kind !== "ok") return { kind: "unavailable" };
+    const state = parseTailscaleStatus(cli.statusJson);
+    if (state.backendState !== "Running" || !state.host) return { kind: "unavailable" };
+    return { kind: "ok", host: state.host, route: await readServeRoute(cli.command, state.host, run) };
+  } catch {
+    return { kind: "unavailable" };
+  }
+}
+
+export interface ServeFinding { status: "warn" | "fail"; detail: string; fix: string }
+
+/** What doctor says about Serve and web.externalOrigin; null when there is nothing to say. */
+export function serveFinding(o: ServeObservation, web: { enabled: boolean; port: number; externalOrigin: string | null }): ServeFinding | null {
+  if (!web.enabled || o.kind !== "ok") return null;
+  const origin = `https://${o.host}`;
+  const toTomo = proxyIsPort(o.route.proxy, web.port);
+  if (toTomo && o.route.funnel) {
+    return { status: "fail", detail: `Tailscale Funnel puts ${origin} (Tomo's web UI) on the public internet`, fix: "Turn Funnel off: tailscale funnel --https=443 off" };
+  }
+  if (toTomo && !web.externalOrigin) {
+    return {
+      status: "warn",
+      detail: `Tailscale Serve sends ${origin} to Tomo, but web.externalOrigin isn't set, so Tomo turns that address away (403 invalid_host): the iOS app says it finds no Tomo, or that the address is wrong`,
+      fix: "Run `tomo web --tailscale`",
+    };
+  }
+  if (toTomo && web.externalOrigin !== origin) {
+    return { status: "warn", detail: `Tailscale Serve sends ${origin} to Tomo, but web.externalOrigin is ${web.externalOrigin}, so Tomo turns that address away`, fix: "Run `tomo web --tailscale`" };
+  }
+  if (!toTomo && web.externalOrigin === origin) {
+    return {
+      status: "warn",
+      detail: o.route.proxy ? `web.externalOrigin is ${origin}, but Tailscale Serve sends it to ${o.route.proxy}, not to Tomo` : `web.externalOrigin is ${origin}, but Tailscale Serve doesn't send it to Tomo`,
+      fix: "Run `tomo web --tailscale`",
+    };
+  }
+  return null;
+}

@@ -42,7 +42,7 @@ export function pairingOptions(config: { tailnetPairing?: boolean; tailnetOwner?
 const OWNER_TTL_MS = 5 * 60_000;
 const FAILURE_TTL_MS = 30_000;
 /** Where the CLI is: on PATH (Homebrew, or the app's "Install CLI"), else inside the Mac app. */
-const TAILSCALE_COMMANDS = ["tailscale", "/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale"];
+export const TAILSCALE_COMMANDS = ["tailscale", "/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale"];
 
 /** Why a pairing was refused: the 403's error code, and the daemon log's reason. */
 export type PairRefusal = "tailnet_pairing_off" | "tailnet_pairing_unavailable" | "tailnet_identity_required"

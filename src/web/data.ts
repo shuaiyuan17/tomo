@@ -179,8 +179,8 @@ export function imagePaths(content: string): string[] {
   return out;
 }
 
-/** Most files taken from one message's markers. */
-export const MAX_MESSAGE_FILES = 20;
+/** Most files taken from one message's markers: past any channel's own per-message count, so every card a message shows opens. */
+export const MAX_MESSAGE_FILES = 100;
 /** Inbound files the web may hand out: the channels' own file cap. */
 export const MAX_ATTACHMENT_BYTES = MAX_FILE_BYTES;
 /** Where the channels file inbound files and documents (channels/fileStore.ts, documentStore.ts). */

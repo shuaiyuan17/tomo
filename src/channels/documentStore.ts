@@ -42,7 +42,6 @@ export function isSupportedDocumentMime(mimeType: string | undefined): boolean {
   return SUPPORTED_DOCUMENT_MIME_TYPES.includes(mimeType.toLowerCase());
 }
 
-/** Map a MIME type to a filesystem extension (no leading dot). Falls back to "bin". */
 /**
  * Longest extension we will derive from a MIME subtype.
  *
@@ -54,6 +53,7 @@ export function isSupportedDocumentMime(mimeType: string | undefined): boolean {
  */
 export const MAX_MIME_EXT_LENGTH = 16;
 
+/** Map a MIME type to a filesystem extension (no leading dot). Falls back to "bin". */
 export function documentMimeToExt(mimeType: string | undefined): string {
   if (!mimeType) return "bin";
   const m = mimeType.toLowerCase();

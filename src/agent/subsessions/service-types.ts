@@ -10,10 +10,10 @@ import type { TurnFailure } from "./failure.js";
 import type { SubsessionStore, TransitionOutcome } from "./store.js";
 import type { PauseKind, SubsessionRecord, SubsessionStatus } from "./types.js";
 
-/** How a task turn ended, as the agent's turn runner saw it. */
 /** task_finish's outcome: `unread` when it was refused for input the task has not read. */
 export type FinishOutcome = TransitionOutcome | { ok: false; from: SubsessionStatus | null; record?: SubsessionRecord; refused?: string; unread: number };
 
+/** How a task turn ended, as the agent's turn runner saw it. */
 export interface TaskTurnOutcome {
   /** Ran to its normal result. */
   ok: boolean;

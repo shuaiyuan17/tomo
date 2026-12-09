@@ -91,15 +91,6 @@ class OAuthTokenExchangeError extends Error {
   }
 }
 
-/**
- * Did the issuer reject the CLIENT, as opposed to the grant? RFC 6749 §5.2
- * reserves 401 for `invalid_client`; every other token error is a 400
- * (`invalid_grant` for a dead refresh token). A bare 401 with no error code
- * counts too — a false positive costs one extra dynamic registration at the
- * next login, a false negative a login link that can never work — but a 401
- * that names some OTHER error is taken at its word.
- */
-
 /** Why `/mcp login` could not start, a fixed kind of ours (the OAuth protocol's own failures are not). */
 export type McpLoginFailure = "unknown_server" | "no_oauth" | "no_headers" | "not_interactive";
 const MCP_LOGIN_MESSAGES: Record<McpLoginFailure, (server: string) => string> = {
@@ -116,6 +107,14 @@ export class McpLoginError extends Error {
   }
 }
 
+/**
+ * Did the issuer reject the CLIENT, as opposed to the grant? RFC 6749 §5.2
+ * reserves 401 for `invalid_client`; every other token error is a 400
+ * (`invalid_grant` for a dead refresh token). A bare 401 with no error code
+ * counts too — a false positive costs one extra dynamic registration at the
+ * next login, a false negative a login link that can never work — but a 401
+ * that names some OTHER error is taken at its word.
+ */
 function isClientRejection(error: unknown): boolean {
   if (!(error instanceof OAuthTokenExchangeError)) return false;
   if (error.code !== undefined) return error.code === "invalid_client";
@@ -1159,16 +1158,16 @@ function supportsHeaders(server: McpServerConfig): server is Extract<McpServerCo
   return server.type === "http" || server.type === "sse";
 }
 
-/**
- * Every configured server bound to `storeKey`. One stored token can serve
- * several server entries (same upstream, different tool surfaces), and all of
- * them need the refreshed header.
- */
 /** Stored revision, treating a missing/pre-migration field as 0. */
 function revisionOf(record: OAuthTokenRecord | undefined): number {
   return typeof record?.revision === "number" ? record.revision : 0;
 }
 
+/**
+ * Every configured server bound to `storeKey`. One stored token can serve
+ * several server entries (same upstream, different tool surfaces), and all of
+ * them need the refreshed header.
+ */
 function serversSharingStoreKey(
   servers: Record<string, ExternalMcpServerConfig>,
   storeKey: string,

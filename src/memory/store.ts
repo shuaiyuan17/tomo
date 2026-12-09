@@ -437,12 +437,6 @@ export class MemoryStore {
   }
 
   /**
-   * The share reminder, on the two writes that decide where something lives:
-   * a new file outside private/, and new lines in MEMORY.md. Only on an
-   * owner's turn: a group's turn writes in its own folder, where that is
-   * the point. Not on every write, or it would be read past.
-   */
-  /**
    * The provenance reminder: a write to a core that added lines without the
    * `- YYYY-MM-DD [source]` prefix. Not asked of headings, index lines
    * (`- [Title](path.md) — …`) or HTML comments: none of them is a fact. Topic files are not
@@ -470,6 +464,12 @@ export class MemoryStore {
     return missing > 0 ? provenanceReminder(rel, missing) : undefined;
   }
 
+  /**
+   * The share reminder, on the two writes that decide where something lives:
+   * a new file outside private/, and new lines in MEMORY.md. Only on an
+   * owner's turn: a group's turn writes in its own folder, where that is
+   * the point. Not on every write, or it would be read past.
+   */
   private shareNote(access: MemoryAccess, rel: string, before: string | null, after: string): string | undefined {
     if (access.privateBarred || isPrivateMemoryPath(rel)) return undefined;
     if (before === null) return access.subsession !== undefined ? subsessionSharedReminder(rel) : sharedReminder(rel);

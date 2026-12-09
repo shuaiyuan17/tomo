@@ -51,14 +51,6 @@ export const PROMPT_RETIRE_BACKGROUND_WAIT_MS = 2 * 60 * 60 * 1000;
 export const PROMPT_RETIRE_REPORT_WAIT_MS = 10 * 60 * 1000;
 
 /**
- * Session-lifecycle failures that a reset-and-retry can genuinely fix:
- * a broken resume chain ("No conversation found") or the SDK child going
- * away ("Session is closed", process exit). Matched narrowly on purpose —
- * a retry re-runs the WHOLE turn, so a broad match (any error merely
- * mentioning "session", e.g. from an MCP tool or the API) would duplicate
- * side effects the turn's first attempt already performed.
- */
-/**
  * Structural equality for two MCP server configs. Only used to recognize a
  * redundant hot-mount, so JSON is enough: these are plain config records
  * (url/headers/args), and an SDK server carries a non-serializable `instance`
@@ -145,6 +137,14 @@ async function withTimeout(promise: Promise<unknown>, ms: number): Promise<boole
   }
 }
 
+/**
+ * Session-lifecycle failures that a reset-and-retry can genuinely fix:
+ * a broken resume chain ("No conversation found") or the SDK child going
+ * away ("Session is closed", process exit). Matched narrowly on purpose —
+ * a retry re-runs the WHOLE turn, so a broad match (any error merely
+ * mentioning "session", e.g. from an MCP tool or the API) would duplicate
+ * side effects the turn's first attempt already performed.
+ */
 function isRecoverableSessionError(errMsg: string): boolean {
   return errMsg.includes("No conversation found")
     || /session (?:is )?closed/i.test(errMsg)
@@ -1951,11 +1951,6 @@ export class LiveSessionManager {
   }
 
   /**
-   * Post-turn bookkeeping shared by runWithRetry's first attempt and its
-   * session-error retry: capture a new SDK session id, persist stats,
-   * reload after an external compact, and run the context-pressure check.
-   */
-  /**
    * Run one attempt of a turn on a session and do its completion bookkeeping
    * on EVERY outcome that means the turn happened: a response, or an SDK
    * error result (budget, an execution or API error — the session
@@ -2047,6 +2042,11 @@ export class LiveSessionManager {
     return planned !== undefined && linked === planned && sid !== planned;
   }
 
+  /**
+   * Post-turn bookkeeping shared by runWithRetry's first attempt and its
+   * session-error retry: capture a new SDK session id, persist stats,
+   * reload after an external compact, and run the context-pressure check.
+   */
   private recordTurnCompletion(key: string, session: LiveSession, outcome: "threshold" | "prompt-too-long" | "turn-failed" = "threshold"): void {
     // Capture session ID if new — or if an earlier capture could not be
     // persisted. The registry may refuse a link change while its file is

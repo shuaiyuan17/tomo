@@ -582,16 +582,16 @@ export function currentStep(record: Pick<SubsessionRecord, "plan" | "status">): 
 /** task_finish's `owner_action`: one line. */
 export const OWNER_ACTION_MAX = 300;
 
-/**
- * What a finished task still asks of the owner (its report's `owner_action`),
- * or undefined when it asks nothing or the task is not finished. A task that
- * returns one is the owner's: shown as "Needs you" and never archived.
- */
 /** The number of the task's latest report: `reportSeq`, or 1 for a record written before reports were counted. */
 export function reportNumber(record: Pick<SubsessionRecord, "reportSeq">): number {
   return record.reportSeq ?? 1;
 }
 
+/**
+ * What a finished task still asks of the owner (its report's `owner_action`),
+ * or undefined when it asks nothing or the task is not finished. A task that
+ * returns one is the owner's: shown as "Needs you" and never archived.
+ */
 export function needsOwner(record: Pick<SubsessionRecord, "status" | "ownerAction">): string | undefined {
   return record.status === "finished" && record.ownerAction ? record.ownerAction : undefined;
 }

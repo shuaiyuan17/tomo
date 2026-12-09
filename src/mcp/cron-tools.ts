@@ -19,8 +19,8 @@ import { errorMessage } from "../error-text.js";
  * surface against the same store, kept for human audit.
  *
  * Each handler instantiates a fresh `CronStore` so it picks up writes
- * from the CLI, the scheduler, or external edits (the constructor calls
- * `load()` from disk). The on-disk JSON is the single source of truth.
+ * from the CLI, the scheduler and the web process. The `cron_jobs` table is
+ * the single source of truth.
  */
 /**
  * @param storePath  Override the jobs file (tests).

@@ -222,13 +222,6 @@ export class SdkResultError extends Error {
 }
 
 /**
- * The owner stopped this turn on purpose (/rewind). Not a session failure:
- * LiveSessionManager never retries it (a retry would repeat whatever the turn
- * already did), and TurnRunner delivers nothing for it — the command's own
- * reply says the turn was stopped. The message must not match the manager's
- * "session closed" patterns.
- */
-/**
  * Owner browser input that was going to join a running turn, but the turn
  * stopped being eligible (background work took over, a group was summoned in,
  * the turn ended) before injection. Thrown BEFORE anything reaches the SDK, so
@@ -256,6 +249,13 @@ export class SharedPromptUnavailableError extends Error {
   }
 }
 
+/**
+ * The owner stopped this turn on purpose (/rewind). Not a session failure:
+ * LiveSessionManager never retries it (a retry would repeat whatever the turn
+ * already did), and TurnRunner delivers nothing for it — the command's own
+ * reply says the turn was stopped. The message must not match the manager's
+ * "session closed" patterns.
+ */
 export class TurnInterruptedError extends Error {
   constructor(message = "Turn stopped by /rewind.") {
     super(message);

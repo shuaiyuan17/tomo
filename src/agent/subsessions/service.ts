@@ -377,12 +377,6 @@ export class SubsessionService {
   }
 
   /**
-   * Usable right now: enabled, the table was readable at start, and restart
-   * recovery has finished. Every entry point (the task tools, relays, cron
-   * fires, background reports) checks this, so nothing reaches a task before
-   * recovery is done with it.
-   */
-  /**
    * Is the task waiting(external) while its own background work still runs?
    * It then wakes by itself when that work reports back, so /s, task_status
    * and the web rail show it as working (in the background), not as waiting.
@@ -398,6 +392,12 @@ export class SubsessionService {
     }
   }
 
+  /**
+   * Usable right now: enabled, the table was readable at start, and restart
+   * recovery has finished. Every entry point (the task tools, relays, cron
+   * fires, background reports) checks this, so nothing reaches a task before
+   * recovery is done with it.
+   */
   available(): boolean {
     return this.deps.config().enabled && !this.broken && this.recovered;
   }

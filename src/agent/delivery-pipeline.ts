@@ -63,11 +63,6 @@ export class PartialDeliveryError extends Error {
 }
 
 /**
- * The transcript entry for a block whose `deliver()` rejected. A partial
- * failure marks only the pieces that are not known to have shipped; anything
- * else marks the whole block, as before.
- */
-/**
  * What a block's send reports when it RESOLVED but did not ship every piece —
  * an attachment withheld by policy (a private-memory path on a barred turn).
  * Not an error: nothing failed, the harness refused on purpose, and the rest
@@ -96,6 +91,11 @@ export function deliveredEntry(block: string, receipt: DeliveryReceipt | void): 
     .join("\n");
 }
 
+/**
+ * The transcript entry for a block whose `deliver()` rejected. A partial
+ * failure marks only the pieces that are not known to have shipped; anything
+ * else marks the whole block, as before.
+ */
 export function failedDeliveryEntry(block: string, err: unknown): string {
   if (!(err instanceof PartialDeliveryError)) return `${DELIVERY_FAILED_MARKER}${block}`;
   return err.segments

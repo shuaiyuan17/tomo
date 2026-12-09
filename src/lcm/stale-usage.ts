@@ -136,14 +136,6 @@ export interface CapUsageResult {
 }
 
 /**
- * Rewrite the session file with every stale reading capped at `ceiling`
- * (see above). Same concurrent-append machinery as prune-tools: a pinned
- * snapshot, late appends spliced (and capped too), an atomic rename, the old
- * inode drained. Only usage fields change, so the parentUuid chain is the one
- * that was on disk. Leaves no compact trigger: the caller has already closed
- * the live session. Nothing is written when nothing needs capping.
- */
-/**
  * Per record: `overhead` plus the estimated content of the record and its
  * ANCESTORS (parentUuid walked back, cut at an SDK compact boundary) — what
  * the context really held when that reply was written. Never a sum in file
@@ -199,6 +191,14 @@ export function ceilingsThrough(entries: SdkEntry[], overhead: number): (index: 
   };
 }
 
+/**
+ * Rewrite the session file with every stale reading capped at `ceiling`
+ * (see above). Same concurrent-append machinery as prune-tools: a pinned
+ * snapshot, late appends spliced (and capped too), an atomic rename, the old
+ * inode drained. Only usage fields change, so the parentUuid chain is the one
+ * that was on disk. Leaves no compact trigger: the caller has already closed
+ * the live session. Nothing is written when nothing needs capping.
+ */
 export function capStaleUsageInFile(args: { sdkSessionId: string; sdkSessionsDir: string; overhead: number }): CapUsageResult {
   const path = getSdkSessionPath(args.sdkSessionId, args.sdkSessionsDir);
   if (!existsSync(path)) return { success: false, capped: 0, error: "Session file not found" };

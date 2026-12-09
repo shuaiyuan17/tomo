@@ -116,6 +116,25 @@ export function originAudienceFor(
   return [scoped === callerSessionKey && callerSessionKey.startsWith("dm:") ? "dm" : scoped];
 }
 
+/** The chat one inbound message came in on. */
+export interface TurnOrigin {
+  channelName: string;
+  chatId: string;
+}
+
+/**
+ * A message the owner wrote, as the harness received it: what a session may
+ * attach when it passes something on (task_message), so the receiver gets the
+ * owner's own words, never the model's retelling of them.
+ */
+export interface OwnerTurnMessage {
+  text: string;
+  /** Unix ms, as the channel gave it. */
+  at: number;
+  /** The channel it came in on (imessage, telegram, web). */
+  channel: string;
+}
+
 /**
  * Which turns are live on which session, and therefore what a session-scoped
  * MCP tool should be judged against right now.
@@ -136,25 +155,6 @@ export function originAudienceFor(
  * concurrent turns agree the answer is unambiguous, and when they disagree
  * `scopedCallerKeyFor` already fails closed.
  */
-/** The chat one inbound message came in on. */
-export interface TurnOrigin {
-  channelName: string;
-  chatId: string;
-}
-
-/**
- * A message the owner wrote, as the harness received it: what a session may
- * attach when it passes something on (task_message), so the receiver gets the
- * owner's own words, never the model's retelling of them.
- */
-export interface OwnerTurnMessage {
-  text: string;
-  /** Unix ms, as the channel gave it. */
-  at: number;
-  /** The channel it came in on (imessage, telegram, web). */
-  channel: string;
-}
-
 export class TurnAudienceRegistry {
   private live = new Map<string, Map<number, string[]>>();
   /** The chats each live turn's messages came in on (inbound turns only). */

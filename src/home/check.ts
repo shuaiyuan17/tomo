@@ -43,9 +43,9 @@ export const PET_MOODS = ["sleeping", "recovering", "blissful", "happy", "conten
 const PART_KEYS = ["id", "shape", "kind", "picture", "sign", "window", "background", "size", "scale", "at", "turn", "color", "on", "reactions", "parts"];
 const KNOWN_KEYS = [...PART_KEYS, "version", "name", "room", "light", "kinds", "objects", "spots", "characters", "floor", "walls", "backdrop",
   "angle", "level", "when", "do", "amount", "speed", "facing", "tomo", "visitors", "pet", "spot", "rules", "overflow", "walk", "wander", "radius", "every", "others", "height"];
-/** Rough width of the text a `{value}` turns into, in characters. */
 /** The smallest a sign's text is drawn, as a share of the panel's height, before it is cut with an ellipsis. */
 export const SIGN_MIN_TEXT_HEIGHT = 0.3;
+/** Rough width of the text a `{value}` turns into, in characters. */
 const VALUE_WIDTH: Record<string, number> = { subagents: 2, tasks: 2, tool: 8, idle: 6, next_job: 10, status: 28, task: 36 };
 
 class Report {

@@ -24,6 +24,8 @@ export class NoChannelStartedError extends Error {
 
 export interface ChannelStarterOptions {
   onHealth?: (channel: string, health: ChannelHealth) => void;
+  /** A channel that failed its first start has come up on a retry. */
+  onRecovered?: (channel: Channel) => void;
   retryDelaysMs?: readonly number[];
   explain?: (channel: string, err: unknown) => StartupProblem;
   now?: () => number;
@@ -47,8 +49,10 @@ export class ChannelStarter {
   /** Start every channel; resolves once each has come up or failed. Rejects only if none came up. */
   async startAll(channels: readonly Channel[]): Promise<void> {
     for (const ch of channels) this.set(ch.name, { state: "starting" });
-    const results = await Promise.all(channels.map((ch) => this.attempt(ch, 0, false)));
-    if (channels.length > 0 && !results.some(Boolean)) {
+    await Promise.all(channels.map((ch) => this.attempt(ch, 0, false)));
+    // By state, not by the first attempts: a quick failure may already have
+    // been retried into "up" while a slower channel was still failing.
+    if (channels.length > 0 && !channels.some((ch) => this.isUp(ch.name))) {
       for (const timer of this.timers.values()) clearTimeout(timer);
       this.timers.clear();
       // The process is about to exit: nothing will be retried.
@@ -68,12 +72,21 @@ export class ChannelStarter {
     return this.health.get(channel)?.state === "up";
   }
 
-  /** No more retries; waits for any start already running, so teardown does not race it. */
-  async stop(): Promise<void> {
+  /** No more retries from now on. Synchronous, so shutdown can call it before closing ingestion. */
+  halt(): void {
     this.stopped = true;
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
+  }
+
+  /** Settles when no start is running any more, so teardown does not race one. */
+  async settled(): Promise<void> {
     await Promise.allSettled([...this.inFlight]);
+  }
+
+  async stop(): Promise<void> {
+    this.halt();
+    await this.settled();
   }
 
   private async attempt(ch: Channel, failures: number, isRetry: boolean): Promise<boolean> {
@@ -82,7 +95,10 @@ export class ChannelStarter {
     try {
       await run;
       this.set(ch.name, { state: "up", since: this.now() });
-      if (isRetry) log.info({ channel: ch.name, attempts: failures + 1 }, `${ch.name} is up again after a failed start`);
+      if (isRetry && !this.stopped) {
+        log.info({ channel: ch.name, attempts: failures + 1 }, `${ch.name} is up after a failed start`);
+        try { this.opts.onRecovered?.(ch); } catch (err) { log.error({ err, channel: ch.name }, "Handling a recovered channel failed"); }
+      }
       return true;
     } catch (err) {
       const problem = this.explain(ch.name, err);

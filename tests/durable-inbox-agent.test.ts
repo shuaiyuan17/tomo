@@ -691,3 +691,34 @@ describe("durable inbox: an interrupted note whose own turn is cut short", () =>
     await third.agent.stop();
   });
 });
+
+describe("durable inbox: a channel that is down at start", () => {
+  it("holds its waiting messages until the channel comes up, then answers them", async () => {
+    const { ChannelStarter } = await import("../src/agent/channel-starter.js");
+    const first = await boot(60_000);
+    mockSdk.responseFn = async () => "answered late";
+    await first.channel.simulateMessage(makeMsg({ id: "h1", chatId: "560", text: "still there?" }));
+    crash(first.agent);
+
+    resetConfig({ inbox: true, imessageInboundSettleMs: 0, tomoHome: mockConfig.tomoHome });
+    const agent = new Agent();
+    // Short retry so the test does not wait the real 30 seconds.
+    const internals = agent as unknown as { channelStarter: InstanceType<typeof ChannelStarter>; replayHeldInbox(name: string): void };
+    internals.channelStarter = new ChannelStarter({ retryDelaysMs: [50], onRecovered: (ch) => internals.replayHeldInbox(ch.name) });
+    let starts = 0;
+    const imessage = new MockChannel("imessage");
+    imessage.start = async () => { if (++starts === 1) throw new Error("no Full Disk Access"); };
+    agent.addChannel(imessage);
+    agent.addChannel(new MockChannel("telegram"));
+    await agent.start();
+
+    // Not answered into a channel that cannot deliver, and still in the inbox.
+    expect(mockSdk.promptsBySession.some((p) => p.text.includes("still there?"))).toBe(false);
+    expect(openInbox().pending().map((r) => r.message.id)).toEqual(["h1"]);
+
+    await waitFor(() => expect(imessage.delivered.map((d) => d.text)).toEqual(["answered late"]));
+    expect(starts).toBe(2);
+    await waitFor(() => expect(openInbox().pending()).toEqual([]));
+    await agent.stop();
+  });
+});

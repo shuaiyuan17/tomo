@@ -61,3 +61,20 @@ describe("ChannelStarter", () => {
     await starter.stop();
   });
 });
+
+describe("ChannelStarter: deciding whether anything came up", () => {
+  it("does not fail the start when a quick failure was retried into up while a slow channel was still failing", async () => {
+    let slowReject!: (err: Error) => void;
+    let quickAttempts = 0;
+    const starter = new ChannelStarter({ retryDelaysMs: [5] });
+    const done = starter.startAll([
+      channel("telegram", async () => { if (++quickAttempts === 1) throw new Error("blip"); }),
+      channel("imessage", () => new Promise<void>((_, reject) => { slowReject = reject; })),
+    ]);
+    await new Promise((r) => setTimeout(r, 40));
+    expect(starter.isUp("telegram")).toBe(true);
+    slowReject(new Error("no FDA"));
+    await expect(done).resolves.toBeUndefined();
+    await starter.stop();
+  });
+});

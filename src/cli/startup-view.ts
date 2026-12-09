@@ -45,12 +45,15 @@ export async function awaitStartupSettled(opts: {
   };
   for (;;) {
     const report = mine();
+    // Let a settled `exited` land, then check the process is still there: a
+    // report that says "running" proves nothing about a process that has died since.
+    await sleep(0);
+    const gone = exitCode !== undefined || !opts.isAlive();
+    if (gone) return { kind: "exited", code: exitCode ?? null, report: mine() ?? report };
     if (report && report.state !== "starting") {
       if (report.state === "running") return { kind: "settled", report };
       return { kind: "exited", code: exitCode ?? null, report };
     }
-    await sleep(0);
-    if (exitCode !== undefined || !opts.isAlive()) return { kind: "exited", code: exitCode ?? null, report: mine() };
     if (Date.now() - started >= timeoutMs) return { kind: "timeout", report };
     await sleep(pollMs);
   }
@@ -102,7 +105,7 @@ export function renderStartOutcome(outcome: StartupWaitOutcome, pid: number, now
   const down = Object.entries(channels).filter(([name, h]) => !HIDDEN_CHANNELS.has(name) && h.state === "down").length;
   if (down === 0) lines.push(`Tomo is running (PID ${pid}).`);
   else if (anyMessagingChannelUp(channels)) lines.push(`Tomo is running (PID ${pid}), but ${down === 1 ? "a channel" : `${down} channels`} could not start:`);
-  else lines.push(`Tomo is running (PID ${pid}), but no chat channel could start — only the web UI works for now:`);
+  else lines.push(`Tomo is running (PID ${pid}), but no chat channel could start. The web UI still works if it is on (\`tomo status\`):`);
   lines.push(...renderChannelHealth(channels, now));
   return { lines, ok: true };
 }

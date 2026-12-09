@@ -236,7 +236,12 @@ export const restartCommand = new Command("restart")
         readPid: () => getRunningPidRecord()?.pid ?? null,
         isAlive: (candidate) => isPidAlive(candidate),
       });
-      const view = renderStartOutcome(outcome, pid ?? 0);
+      if (pid === null) {
+        const why = outcome.kind === "exited" ? renderStartOutcome(outcome, 0).lines : [];
+        console.error(["Restarted the LaunchAgent, but Tomo did not come up.", ...why, "`tomo status` and `tomo logs` show more."].join("\n"));
+        process.exit(1);
+      }
+      const view = renderStartOutcome(outcome, pid);
       console.log("Restarted Tomo (via LaunchAgent).");
       for (const line of view.lines) (view.ok ? console.log : console.error)(line);
       if (!view.ok) process.exit(1);

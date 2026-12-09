@@ -127,7 +127,7 @@ export type OwnerHandlePromptResult =
 export async function promptImessageOwnerHandles(prompts: PromptPort): Promise<OwnerHandlePromptResult> {
   for (;;) {
     const answer = await prompts.text({
-      message: "Your phone number or Apple ID email — the one you'll text Tomo from. Only this sender will be answered. (Several: separate with commas.)",
+      message: "Your own phone number or email, the one you text from (not Tomo's address). Only this sender is answered. Phone and Mac may send from different addresses: enter both, separated by commas.",
       placeholder: "+15555550123 or you@example.com (leave blank to skip)",
     });
     if (prompts.isCancel(answer)) return { kind: "cancelled" };

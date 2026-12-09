@@ -59,7 +59,7 @@ cat ~/.tomo/web-access.log
 - **A Claude login or an Anthropic API key.** Tomo bundles the Claude Code binary through its Agent SDK dependency, so no separate `claude` install is needed; `tomo init` offers to log in, and `/login` in your DM refreshes it later. [LiteLLM gateways](docs/configuration.md#litellm--chatgpt-subscription-models) support other backends.
 - **At least one messaging channel:**
   - **Telegram** — a bot token from [@BotFather](https://t.me/BotFather)
-  - **iMessage** — the [imsg CLI](https://github.com/openclaw/imsg) on a Mac signed in to iMessage (Tomo needs Full Disk Access)
+  - **iMessage** — a Mac with its own iMessage address for Tomo, the [imsg CLI](https://github.com/openclaw/imsg), Full Disk Access and Messages automation. Follow the [iMessage setup guide](docs/imessage-setup.md)
 
 ## What it can do
 

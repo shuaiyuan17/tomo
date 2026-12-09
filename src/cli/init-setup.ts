@@ -135,15 +135,21 @@ export async function runChannelSetup(
 
   if (channels.includes("imessage")) {
     prompts.note([
-      "Tomo reads and sends iMessages through the imsg CLI on this Mac:",
+      "Tomo needs its own iMessage address: on this Mac, Messages must not use",
+      "your everyday number or email, or Tomo can't see what you send.",
       "",
-      "  1. Install imsg: https://github.com/openclaw/imsg",
-      "  2. Give the app that runs Tomo Full Disk Access",
-      "     (System Settings → Privacy & Security → Full Disk Access)",
-      "  3. Text Tomo from your own phone number or Apple ID email",
+      "  1. Best: sign in to Messages here with a separate Apple ID for Tomo.",
+      "     Using your own Apple ID works too, with two settings changed;",
+      "     group chats then mostly don't work. See the guide below.",
+      "  2. Install imsg: brew install steipete/tap/imsg",
+      "  3. Give Full Disk Access to the app that starts Tomo (your terminal,",
+      "     or node when Tomo starts at login), then allow it to control",
+      "     Messages when macOS asks.",
+      "",
+      "Step by step: https://github.com/shuaiyuan17/tomo/blob/main/docs/imessage-setup.md",
     ].join("\n"), "iMessage");
     if (!(await opts.probeImsg())) {
-      prompts.log.warn("imsg was not found on PATH. Install it before `tomo start`, or set its path with `tomo config` → Channels → iMessage.");
+      prompts.log.warn("imsg was not found. Install it (brew install steipete/tap/imsg) before `tomo start`, or set its path with `tomo config` → Channels → iMessage.");
     }
     const handles = await promptImessageOwnerHandles(prompts);
     if (handles.kind === "cancelled") return null;

@@ -424,3 +424,22 @@ describe("synthetic rejection and exception in a real process", () => {
     expect(stderr).toContain("synthetic uncaught exception");
   });
 });
+
+describe("installProcessErrorHandlers fatal exit", () => {
+  it("forces the exit when exit() itself throws (pino's final flush before the log file opened)", () => {
+    const target = new EventEmitter();
+    const exit = vi.fn(() => { throw new Error("sonic boom is not ready yet"); });
+    const forceExit = vi.fn();
+    const stderr = vi.fn();
+    const uninstall = installProcessErrorHandlers({
+      target, logger: { error: vi.fn(), fatal: vi.fn() }, exit, forceExit, writeStderr: stderr,
+    });
+    try {
+      target.emit("uncaughtException", new Error("no channel started"));
+      expect(exit).toHaveBeenCalledWith(1);
+      expect(forceExit).toHaveBeenCalledWith(1);
+    } finally {
+      uninstall();
+    }
+  });
+});

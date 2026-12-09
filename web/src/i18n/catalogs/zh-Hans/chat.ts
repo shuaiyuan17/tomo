@@ -56,6 +56,7 @@ export const chat = {
   panel: { close: "关闭对话", closeTitle: "关闭（Esc）" },
   notice: {
     setup: "Tomo 还不知道你是谁。在运行 Tomo 的 Mac 上打开终端，运行 <code>tomo config</code> → Owner（新装的话运行 <code>tomo init</code>），再运行 <code>tomo restart</code>。",
+    ambiguous: "Tomo 找到了你的好几段旧对话，分不清这里该显示哪一段。在 Telegram 或 iMessage 里给 Tomo 发一条消息，然后刷新这个页面。",
     locked: "在运行 Tomo 的 Mac 上执行 <code>tomo web</code>，打开它给出的链接来连接（链接也在 <code>~/.tomo/web-access.log</code> 里）。链接里包含你的私密访问令牌。",
   },
   composer: {

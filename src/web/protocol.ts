@@ -69,7 +69,11 @@ export interface WebSession {
   stats: Pick<SessionStats, "contextUsed" | "contextMax" | "contextEstimated">;
   lastActiveAt: number | null;
 }
-export interface WebCatalog { sessions: WebSession[]; ownerId: string | null; setupRequired: boolean }
+/** `setupRequired`: why the owner's chat is unavailable. `owner`: no owner is
+ *  configured. `ambiguous`: several older per-channel conversations match the
+ *  owner and none has been picked yet (the owner's next DM starts the shared
+ *  one). Truthy either way, so older pages that test it still work. */
+export interface WebCatalog { sessions: WebSession[]; ownerId: string | null; setupRequired: false | "owner" | "ambiguous" }
 /** `unknown`: may or may not have run (handed to the SDK, then the turn
  *  failed). `interrupted`: accepted, then the daemon restarted before it
  *  settled; never re-run automatically. Neither is retried. */

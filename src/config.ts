@@ -1568,7 +1568,7 @@ export function assertSetUp(
 /** What `tomo start` says when the config has no owner; null when it has one. */
 export function ownerMissingWarning(cfg: Pick<TomoConfig, "owner"> = config): string | null {
   if (cfg.owner) return null;
-  return "Tomo doesn't know who you are yet, so it won't answer anyone. Run `tomo config` → Owner, then `tomo restart`.";
+  return "Tomo doesn't know who you are yet, so it won't answer your DMs or the web chat. Run `tomo config` → Owner, then `tomo restart`.";
 }
 
 /**

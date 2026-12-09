@@ -210,7 +210,7 @@ describe("config file validation", () => {
     expect(() => assertSetUp()).toThrow("Run `tomo init` first.");
   });
 
-  it("starts a config without an owner, but says Tomo won't answer anyone", async () => {
+  it("starts a config without an owner, but says Tomo won't answer the owner's chats", async () => {
     const { assertSetUp, ownerMissingWarning } = await load({});
     expect(() => assertSetUp()).not.toThrow();
     expect(ownerMissingWarning()).toContain("`tomo config` → Owner");

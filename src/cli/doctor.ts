@@ -17,6 +17,7 @@ import { describeIgnoredTelegramDms, ignoredDmsPath, readIgnoredDms, recentIgnor
 import { isOwnerHandle, type OwnerConfig } from "../owner.js";
 import type { TelegramTokenCheck } from "./setup-probes.js";
 import { matchesChannelBinding } from "../sessions/keys.js";
+import { nodeSupported } from "../node-version.js";
 
 /** `info`: something doctor cannot check by itself; not counted as a problem. */
 export type CheckStatus = "ok" | "info" | "warn" | "fail";
@@ -72,13 +73,6 @@ export interface DoctorEnv {
   autostart: { supported: boolean; enabled: boolean; drift: string[] | null; reinstallCommand: string };
 }
 
-const MIN_NODE_22 = [22, 16];
-
-function nodeSupported(version: string): boolean {
-  const [major, minor] = version.replace(/^v/, "").split(".").map(Number);
-  if (major === 22) return minor >= MIN_NODE_22[1];
-  return major >= 24;
-}
 
 function fromProblem(name: string, problem: StartupProblem): CheckResult {
   return { name, status: "fail", detail: problem.reason, ...(problem.fix ? { fix: problem.fix } : {}) };

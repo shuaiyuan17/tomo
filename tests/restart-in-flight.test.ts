@@ -46,7 +46,7 @@ vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js"
 // DYNAMIC, and that is the whole point: a static import is hoisted above the
 // `vi.stubEnv` above, so the module graph would resolve its paths against the
 // developer's real HOME before the stub ever ran.
-const { Agent, installAgentTestHooks } = await import("./helpers/agent-harness.js");
+const { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockSdk } = await import("./helpers/agent-harness.js");
 const { createRestartRequest, formatRestartRequestResult, sweepStaleRestartRequests } = await import("../src/restart-request.js");
 const { RestartCoordinator } = await import("../src/agent/restart-coordinator.js");
 
@@ -86,6 +86,31 @@ const pending = () => {
     return [];
   }
 };
+
+it("claims a request at the end of a real turn (the wiring, not the handler alone)", async () => {
+  const agent = new Agent();
+  const channel = new MockChannel("telegram");
+  agent.addChannel(channel);
+  await agent.start();
+  try {
+    // Filed from inside the turn, as `tomo restart` run by the model does.
+    let spawnedDuringTurn = -1;
+    mockSdk.responseFn = async () => {
+      file("telegram:12345", "output was redirected");
+      await new Promise((resolve) => { setTimeout(resolve, 20); });
+      spawnedDuringTurn = hoisted.spawnCalls.length;
+      return "restarting";
+    };
+    await channel.simulateMessage(makeMsg({ chatId: "12345" }));
+    await drainQueue(agent);
+    expect(spawnedDuringTurn).toBe(0);
+    expect(hoisted.spawnCalls).toHaveLength(1);
+    expect(hoisted.spawnCalls[0]).toContain("output was redirected");
+    expect(pending()).toEqual([]);
+  } finally {
+    await agent.stop();
+  }
+});
 
 describe("a restart already in flight drains the requests it supersedes", () => {
   it("drops a request arriving at the end of a later turn instead of leaving it on disk", () => {

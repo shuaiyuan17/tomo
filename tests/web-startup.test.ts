@@ -8,7 +8,16 @@ const fixture = await vi.hoisted(async () => {
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   return { root: join(tmpdir(), `tomo-web-startup-${process.pid}-${Math.random().toString(36).slice(2)}`),
-    enabled: true, constructionFails: false, registered: [] as Channel[], messages: [] as string[] };
+    enabled: true, constructionFails: false, registered: [] as Channel[], messages: [] as string[], warnings: [] as unknown[],
+    /** "<part> start" / "<part> stop", in call order. */
+    lifecycle: [] as string[],
+    /** A stand-in class that only records being started and stopped. */
+    part(name: string) {
+      return class {
+        start() { fixture.lifecycle.push(`${name} start`); }
+        stop() { fixture.lifecycle.push(`${name} stop`); }
+      };
+    } };
 });
 const assertChannels = vi.hoisted(() => vi.fn());
 vi.mock("../src/runtime-paths.js", () => ({ defaultRuntimePaths: {
@@ -19,22 +28,26 @@ vi.mock("../src/config.js", () => ({
     owner: { name: "owner", telegram: ["test-owner"], imessage: [] },
     tomoHome: fixture.root, dbPath: `${fixture.root}/scheduler-db/data/tomo.db`, workspaceDir: `${fixture.root}/workspace`, sessionsDir: `${fixture.root}/sessions`,
     sdkSessionsDir: `${fixture.root}/sdk`, logsDir: `${fixture.root}/logs`, telegramToken: "synthetic-token",
-    metrics: { enabled: false }, continuity: false,
+    metrics: { enabled: false }, continuity: true,
     logs: { maxSizeMB: 50, keep: 5 }, diskGuard: { enabled: false, lowFreeGB: 8, criticalFreeGB: 3, checkMinutes: 5, path: null },
   },
   assertConfigValid: () => {}, assertAuthConfigured: () => {}, assertChannelsConfigured: assertChannels,
   ignoredEnvOverrideNames: [], ignoredEnvOverridesNotice: () => "",
   retiredConfigKeys: [], retiredConfigNotice: () => undefined,
 }));
-vi.mock("../src/logger.js", () => ({ log: { info: (message: string) => fixture.messages.push(message), warn: () => {}, error: () => {}, debug: () => {} }, configureLogRotation: () => {} }));
+vi.mock("../src/logger.js", () => ({ log: { info: (message: string) => fixture.messages.push(message), warn: (...args: unknown[]) => fixture.warnings.push(args.at(-1)), error: () => {}, debug: () => {} }, configureLogRotation: () => {} }));
 vi.mock("../src/process-handlers.js", () => ({ installBootstrapErrorHandlers: () => {}, installProcessErrorHandlers: () => {}, raiseFatal: (err: unknown) => { throw err; } }));
 vi.mock("../src/agent.js", () => ({ Agent: class {
   prepareOwner() {}
   webSubsessions() { return undefined; }
   onSubsessionsChanged() { return () => {}; }
-  setQuotaRefresh() {}
+  setQuotaRefresh() { fixture.lifecycle.push("quota refresh set"); }
+  setTaskSource() { fixture.lifecycle.push("task source set"); }
+  recordedWebRequests() { fixture.lifecycle.push("web requests read"); return new Set<string>(); }
+  noteInterruptedWebRequests() {}
   addChannel(channel: Channel) { fixture.registered.push(channel); channel.onMessage(async () => true); }
-  async start() { for (const channel of fixture.registered) await channel.start(); }
+  async start() { fixture.lifecycle.push("agent start"); for (const channel of fixture.registered) await channel.start(); }
+  async stop() { await Promise.resolve(); fixture.lifecycle.push("agent stop"); }
 } }));
 vi.mock("../src/channels/index.js", () => ({ TelegramChannel: class { name = "telegram"; onMessage() {} async start() {} async stop() {} } }));
 vi.mock("../src/web/supervisor.js", async (original) => {
@@ -46,25 +59,27 @@ vi.mock("../src/web/supervisor.js", async (original) => {
     }
   } };
 });
-vi.mock("../src/cron/scheduler.js", () => ({ CronScheduler: class { start() {} } }));
+vi.mock("../src/cron/scheduler.js", () => ({ CronScheduler: class extends fixture.part("cron") {} }));
 vi.mock("../src/cron/store.js", async (original) => ({ ...await original<typeof import("../src/cron/store.js")>(), CronStore: class {} }));
-vi.mock("../src/mcp/pet-scheduler.js", () => ({ PetScheduler: class { start() {} } }));
-vi.mock("../src/continuity.js", () => ({ ContinuityRunner: class {} }));
-vi.mock("../src/version.js", () => ({ VersionChecker: class { start() {} }, getCurrentVersion: () => "test" }));
-vi.mock("../src/lcm/runner.js", () => ({ RollupRunner: class { start() {} } }));
-vi.mock("../src/watch/server.js", () => ({ WatchServer: class { start() {} } }));
+vi.mock("../src/mcp/pet-scheduler.js", () => ({ PetScheduler: class extends fixture.part("pets") {} }));
+vi.mock("../src/continuity.js", () => ({ ContinuityRunner: class extends fixture.part("continuity") {} }));
+vi.mock("../src/version.js", () => ({ VersionChecker: class extends fixture.part("version") {}, getCurrentVersion: () => "test" }));
+vi.mock("../src/lcm/runner.js", () => ({ RollupRunner: class extends fixture.part("rollup") {} }));
+vi.mock("../src/watch/server.js", () => ({ WatchServer: class extends fixture.part("watch") {} }));
+vi.mock("../src/disk-guard.js", async (original) => ({ ...await original<typeof import("../src/disk-guard.js")>(), DiskGuard: class extends fixture.part("disk") {} }));
 vi.mock("../src/watch/snapshot.js", () => ({ buildWatchSnapshot: () => ({}) }));
 vi.mock("../src/restart-request.js", () => ({ sweepStaleRestartRequests: () => {} }));
 
 import { startCommand } from "../src/cli/start.js";
 import { watchBus } from "../src/watch/bus.js";
+const WEB_UNAVAILABLE = "Web UI unavailable; messaging channels remain active.";
 const initialSigint = process.listeners("SIGINT");
 const initialSigterm = process.listeners("SIGTERM");
 beforeEach(() => {
   mkdirSync(fixture.root, { recursive: true }); fixture.enabled = true; fixture.constructionFails = false;
   mkdirSync(`${fixture.root}/assets`, { recursive: true });
   writeFileSync(`${fixture.root}/assets/index.html`, "<!doctype html><title>Tomo — Conversation</title>");
-  fixture.registered = []; fixture.messages = []; assertChannels.mockClear(); watchBus.reset();
+  fixture.registered = []; fixture.messages = []; fixture.warnings = []; fixture.lifecycle = []; assertChannels.mockClear(); watchBus.reset();
 });
 afterEach(async () => {
   for (const channel of fixture.registered) await channel.stop();
@@ -82,6 +97,26 @@ it("automatically serves the local web UI from tomo start and retains messaging 
   expect(message).toBeDefined();
   const response = await fetch(message!.slice("Web UI: ".length));
   expect(response.status).toBe(200); expect(await response.text()).toContain("Tomo — Conversation");
+  // The web block is wrapped in a catch that only warns: a throw anywhere in it must not pass here.
+  expect(fixture.warnings).not.toContain(WEB_UNAVAILABLE);
+  expect(fixture.lifecycle).toEqual(expect.arrayContaining(["quota refresh set", "task source set", "web requests read"]));
+});
+it("starts every background part, and on SIGTERM stops each of them before the agent, then exits", async () => {
+  const exit = vi.spyOn(process, "exit").mockImplementation((() => { fixture.lifecycle.push("exit"); }) as () => never);
+  try {
+    await startCommand.parseAsync(["--foreground"], { from: "user" });
+    const parts = ["continuity", "version", "rollup", "disk", "cron", "pets", "watch"];
+    expect(fixture.lifecycle.filter((line) => line.endsWith(" start")).sort()).toEqual([...parts, "agent"].map((name) => `${name} start`).sort());
+    // Jobs may fire the moment a scheduler starts, so the agent is up first.
+    for (const name of ["cron", "pets"]) expect(fixture.lifecycle.indexOf(`${name} start`)).toBeGreaterThan(fixture.lifecycle.indexOf("agent start"));
+
+    fixture.lifecycle = [];
+    const added = process.listeners("SIGTERM").filter((listener) => !initialSigterm.includes(listener));
+    expect(added).toHaveLength(1);
+    await (added[0] as () => Promise<void>)();
+    expect(fixture.lifecycle.slice(-2)).toEqual(["agent stop", "exit"]);
+    expect(fixture.lifecycle.slice(0, -2).sort()).toEqual(parts.map((name) => `${name} stop`).sort());
+  } finally { exit.mockRestore(); }
 });
 it("imports the old jobs file at start, and hands the web process the scheduler's database path explicitly", async () => {
   // A path no homedir()-based default could produce: the web process can only
@@ -110,6 +145,7 @@ it("omits the UI when disabled", async () => {
 it("continues starting messaging when optional web construction fails", async () => {
   fixture.constructionFails = true;
   await expect(startCommand.parseAsync(["--foreground"], { from: "user" })).resolves.toBeDefined();
+  expect(fixture.warnings).toContain(WEB_UNAVAILABLE);
   expect(fixture.registered.map((channel) => channel.name)).toEqual(["telegram"]);
 });
 it("still refuses startup without an existing messaging channel", async () => {

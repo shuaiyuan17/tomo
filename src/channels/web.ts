@@ -149,6 +149,46 @@ export function neutralizeMarker(text: string): string {
   return text.startsWith("[") ? `\u200b${text}` : text;
 }
 
+export interface WebChannelOptions {
+  now?: () => number;
+  ownerKey?: () => string | undefined;
+  /** Reads a shell/Monitor task's output tail from the live session of `sessionKey`. */
+  taskOutput?: (sessionKey: string, taskId: string) => Promise<TaskOutput | undefined>;
+  /** A Bash tool call's full command from the live session, by tool_use id. */
+  toolCommand?: (sessionKey: string, toolUseId: string) => string | undefined;
+  /** Stop one task, or move the foreground task a tool call started to the background. */
+  taskControl?: { stop: (sessionKey: string, taskId: string) => Promise<boolean>; background: (sessionKey: string, toolUseId: string) => Promise<boolean> };
+  /** Queue an owner-requested compact of the given (owner) session; the agent runs it and reports back. */
+  compact?: (sessionKey: string, onSettled: (outcome: "done" | "unverified" | "failed") => void) => "queued" | "already_requested" | "no_owner";
+  /** Reads a subagent's model from its transcript (the SDK's task events carry none). */
+  taskModel?: (sessionKey: string, taskId: string) => Promise<string | undefined>;
+  /** Where pictures the agent sends are copied, so the browser can show them by id. */
+  outgoingMedia?: OutgoingMediaStore;
+  /** Staged browser uploads (`uploadsDir`), the workspace whose inbound image store files them,
+   *  and the one whose inbound file store files other files (absent: saveInboundFiles is off). */
+  uploads?: { dir: string; workspaceDir: string | undefined; fileDir?: string | undefined };
+  /** Durable receipts; loaded here, before any request is accepted. */
+  journal?: WebRequestJournal;
+  /** Soft-stops the running turn of `sessionKey`; false when nothing was running. */
+  stop?: (sessionKey: string) => Promise<boolean>;
+  /** Claude subscription usage for the Plan usage card (cached, debounced). */
+  usage?: (refresh: boolean) => Promise<WebUsage>;
+  /** The Study's Model page: a session key's model, and the agent's shared model switch. */
+  models?: WebModelAccess;
+  /** Every key in the session registry: where a group's browser session id is looked up. */
+  sessionKeys?: () => readonly string[];
+  /** Tomo's home (scene, status, snapshots); absent: the Home page has nothing to show (503). */
+  home?: WebHomeAccess;
+  /** The credential broker's card; absent: the broker is off (409 on submit). */
+  credentials?: WebCredentialAccess;
+  /** The permission broker's cards; absent: 409 on an answer. */
+  permissions?: WebPermissionAccess;
+  /** The owner's sub-sessions (Tasks rail, and writing to one); absent: sub-sessions are off. */
+  subsessions?: WebSubsessionAccess;
+  /** Where Tomo's reactions on web messages are kept (JSON); absent: in memory only. */
+  reactionsPath?: string;
+}
+
 export class WebChannel implements Channel {
   readonly name = "web";
   readonly events = new WebEvents();
@@ -218,42 +258,7 @@ export class WebChannel implements Channel {
   private journalUnavailable = false;
 
   constructor(owner: OwnerConfig | undefined, private readonly bus: WatchBus = watchBus,
-    options: { now?: () => number; ownerKey?: () => string | undefined;
-      /** Reads a shell/Monitor task's output tail from the live session of `sessionKey`. */
-      taskOutput?: (sessionKey: string, taskId: string) => Promise<TaskOutput | undefined>;
-      /** A Bash tool call's full command from the live session, by tool_use id. */
-      toolCommand?: (sessionKey: string, toolUseId: string) => string | undefined;
-      /** Stop one task, or move the foreground task a tool call started to the background. */
-      taskControl?: { stop: (sessionKey: string, taskId: string) => Promise<boolean>; background: (sessionKey: string, toolUseId: string) => Promise<boolean> };
-      /** Queue an owner-requested compact of the given (owner) session; the agent runs it and reports back. */
-      compact?: (sessionKey: string, onSettled: (outcome: "done" | "unverified" | "failed") => void) => "queued" | "already_requested" | "no_owner";
-      /** Reads a subagent's model from its transcript (the SDK's task events carry none). */
-      taskModel?: (sessionKey: string, taskId: string) => Promise<string | undefined>;
-      /** Where pictures the agent sends are copied, so the browser can show them by id. */
-      outgoingMedia?: OutgoingMediaStore;
-      /** Staged browser uploads (`uploadsDir`), the workspace whose inbound image store files them,
-       *  and the one whose inbound file store files other files (absent: saveInboundFiles is off). */
-      uploads?: { dir: string; workspaceDir: string | undefined; fileDir?: string | undefined };
-      /** Durable receipts; loaded here, before any request is accepted. */
-      journal?: WebRequestJournal;
-      /** Soft-stops the running turn of `sessionKey`; false when nothing was running. */
-      stop?: (sessionKey: string) => Promise<boolean>;
-      /** Claude subscription usage for the Plan usage card (cached, debounced). */
-      usage?: (refresh: boolean) => Promise<WebUsage>;
-      /** The Study's Model page: a session key's model, and the agent's shared model switch. */
-      models?: WebModelAccess;
-      /** Every key in the session registry: where a group's browser session id is looked up. */
-      sessionKeys?: () => readonly string[];
-      /** Tomo's home (scene, status, snapshots); absent: the Home page has nothing to show (503). */
-      home?: WebHomeAccess;
-      /** The credential broker's card; absent: the broker is off (409 on submit). */
-      credentials?: WebCredentialAccess;
-      /** The permission broker's cards; absent: 409 on an answer. */
-      permissions?: WebPermissionAccess;
-      /** The owner's sub-sessions (Tasks rail, and writing to one); absent: sub-sessions are off. */
-      subsessions?: WebSubsessionAccess;
-      /** Where Tomo's reactions on web messages are kept (JSON); absent: in memory only. */
-      reactionsPath?: string } = {}) {
+    options: WebChannelOptions = {}) {
     this.homeAccess = options.home;
     this.credentials = options.credentials;
     this.permissions = options.permissions;

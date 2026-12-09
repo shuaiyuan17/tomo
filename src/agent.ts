@@ -1,5 +1,6 @@
 import { formatDateTime, ownerT, type OwnerText } from "./i18n/index.js";
 import type { Channel, ChannelFaultNotice, IncomingMessage, MessageReaction, StopTyping, StopTypingOptions } from "./channels/types.js";
+import type { AllDeps } from "./all-deps.js";
 import type { CompactReservation } from "./lcm/background-gate.js";
 import { forceCompactSession } from "./lcm/force-compact.js";
 import { sdkForceSummarizer } from "./lcm/force-summarizer.js";
@@ -22,6 +23,7 @@ import {
   taskIdFromSessionKey,
 } from "./sessions/keys.js";
 import { SubsessionService, type TaskTurnOutcome } from "./agent/subsessions/service.js";
+import type { SubsessionServiceDeps } from "./agent/subsessions/service-types.js";
 import type { TurnFailure } from "./agent/subsessions/failure.js";
 import { SubsessionWakes } from "./agent/subsessions/wakes.js";
 import { openTaskLines } from "./agent/subsessions/commands.js";
@@ -80,7 +82,7 @@ import { RewindError } from "./agent/session-rewind.js";
 import { SessionQueue } from "./agent/session-queue.js";
 import { PendingNotesQueue } from "./agent/pending-notes-queue.js";
 import { DeliveryPipeline, isAgentErrorResponse, deliveredEntry, failedDeliveryEntry } from "./agent/delivery-pipeline.js";
-import { TurnRunner, type OwnerNoticeTarget, type RunWithRetryRequest, type ShutdownTurnEnd } from "./agent/turn-runner.js";
+import { TurnRunner, type OwnerNoticeTarget, type RunWithRetryRequest, type ShutdownTurnEnd, type TurnRunnerDeps } from "./agent/turn-runner.js";
 import { OwnerErrorNotifier } from "./agent/owner-error-notice.js";
 import { formatGroupTag, stampSource } from "./agent/inbound-markers.js";
 import { CredentialBroker } from "./credentials/broker.js";
@@ -88,7 +90,7 @@ import { captureChannelFor } from "./credentials/capture.js";
 import { BrokerStateFile, KeychainBackend } from "./credentials/store.js";
 import { redactionReady } from "./credentials/redactor.js";
 import { createOrderedBlockTranscript, SHUTDOWN_NOT_PROCESSED } from "./agent/block-transcript.js";
-import { LiveSessionManager, type PromptVariantNeed } from "./agent/live-session-manager.js";
+import { LiveSessionManager, type LiveSessionManagerDeps, type PromptVariantNeed } from "./agent/live-session-manager.js";
 import { ProactiveSendService, type SendResult, type SessionCatalog } from "./agent/proactive-send.js";
 import { appendToTomoEventBody, formatTomoEvent, markOwnerAudience } from "./tomo-event.js";
 import { forceSummaryLedgerRow, UsageLedger, triggerSnippet, type UsageLedgerRow, type UsageSource } from "./usage/ledger.js";
@@ -415,7 +417,7 @@ export class Agent {
       requestRestate: (sessionKey, target) => this.restateUndeliveredReply(sessionKey, target),
       reportSuppressedError: (sessionKey, target, detail) => this.reportSuppressedError(sessionKey, target, detail),
       recordTurnOutcome: (sessionKey, ok) => { if (ok) this.lastGoodTurnAt.set(sessionKey, Date.now()); },
-    });
+    } satisfies AllDeps<TurnRunnerDeps, "blockRetryDelayMs">);
     const summons = new SummonStore(
       join(config.tomoHome, "data", "summons.json"),
       config.summonExpiryMinutes * 60_000,
@@ -570,7 +572,7 @@ export class Agent {
           return "failed" as const;
         }),
       notifyOwner: (text) => this.notifyOwner(text),
-    });
+    } satisfies AllDeps<LiveSessionManagerDeps, "resumeGate">);
     this.forceCompactor = new ForceCompactor({
       hold: (key) => this.liveSessionManager.holdForForceCompact(key),
       quiesce: (hold, beforeClose) => this.liveSessionManager.quiesceForForceCompact(hold, beforeClose),
@@ -730,7 +732,7 @@ export class Agent {
       freshenQuota: () => this.quotaGate.ensureFresh(),
       mirrorWake: (parentKey) => this.wakes.mirror(parentKey),
       messageWake: (parentKey) => this.wakes.message(parentKey),
-    });
+    } satisfies AllDeps<SubsessionServiceDeps, "now">);
   }
 
   /** Why a cloud task can't be spawned right now, or undefined when it can (task_spawn backend "managed"). */

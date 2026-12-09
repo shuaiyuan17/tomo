@@ -8,6 +8,7 @@
  * Every check is a function of {@link DoctorEnv}, so tests run them against a
  * fake machine.
  */
+import { observeServe, serveFinding, type ServeObservation } from "./tailscale-serve.js";
 import { Command } from "commander";
 import type { ChannelHealth, StartupReport } from "../startup-report.js";
 import type { StartupProblem } from "../startup-errors.js";
@@ -71,6 +72,10 @@ export interface DoctorEnv {
   webState: { state: string; lastError: string | null } | null;
   now: number;
   autostart: { supported: boolean; enabled: boolean; drift: string[] | null; reinstallCommand: string };
+  /** The web UI's port and web.externalOrigin, for the Tailscale Serve check. */
+  web?: { port: number; externalOrigin: string | null };
+  /** Tailscale's view of this machine and its Serve settings (read-only). */
+  tailscaleServe?: () => Promise<ServeObservation>;
 }
 
 
@@ -216,6 +221,12 @@ export async function runDoctorChecks(env: DoctorEnv): Promise<CheckResult[]> {
     else add({ name: "Autostart", status: "ok", detail: "on" });
   }
 
+  // Tailscale Serve and web.externalOrigin must agree, or the iOS app is told the wrong thing.
+  if (env.webEnabled && env.web && env.tailscaleServe) {
+    const finding = serveFinding(await env.tailscaleServe(), { enabled: true, ...env.web });
+    if (finding) add({ name: "Tailscale Serve", ...finding });
+  }
+
   if (!env.telegramToken && !env.imessageEnabled && !env.webEnabled) {
     add({ name: "Channels", status: "fail", detail: "no channel, and the web UI is off", fix: "Run `tomo init`, or turn a channel on in `tomo config` → Channels" });
   }
@@ -306,6 +317,8 @@ async function realDoctorEnv(): Promise<DoctorEnv> {
     imessageEnabled: imessageConfigured(config),
     imsgCliPath: config.imsgCliPath,
     webEnabled: Boolean(config.web?.enabled),
+    web: { port: config.web.port, externalOrigin: config.web.externalOrigin ?? null },
+    tailscaleServe: () => observeServe(),
     claudeAuth: () => claudeLoginState(
       () => new Promise((resolve) => { execFile(resolveClaudeExecutable(), ["--version"], { timeout: 15_000 }, (err) => resolve(!err)); }),
       readClaudeCredentials,

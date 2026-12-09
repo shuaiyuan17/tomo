@@ -53,6 +53,8 @@ That's it — message Tomo on the channel you picked, or open the web link `tomo
 tomo web        # add --open to open it in your browser
 ```
 
+To use Tomo from your iPhone (Tomo for iOS) or another device, share it privately over Tailscale with `tomo web --tailscale`. It asks before changing Tailscale's settings ([details](docs/web-ui.md#private-access-through-tailscale-serve)).
+
 ### Requirements
 
 - **Node.js 22.16+ or 24+** (Node 23 is not supported; Tomo keeps its runtime state in the built-in `node:sqlite`)

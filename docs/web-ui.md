@@ -164,7 +164,26 @@ HTTP, asset serving, and history reads run in a supervised process with memory, 
 
 ## Private access through Tailscale Serve
 
-Use [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve) on the same host to terminate HTTPS and forward to loopback:
+This is how Tomo for iOS (and your other devices) reach the web UI. On the Mac, run:
+
+```sh
+tomo web --tailscale
+```
+
+It checks that Tailscale is installed, signed in and has a `.ts.net` name. Then it asks before running `tailscale serve --bg http://127.0.0.1:<web.port>` (`--yes` skips the question). It writes the HTTPS address into `web.externalOrigin`, offers to restart Tomo, and prints the address and how the iOS app pairs. It changes nothing in Tailscale and says why in one sentence when any of these hold:
+- Tailscale isn't installed, signed in or connected;
+- Serve already sends that address somewhere else;
+- Funnel is on.
+
+When Serve is already set up, only `web.externalOrigin` is written. `TOMO_TAILSCALE_CLI` names the `tailscale` binary when it isn't in one of the usual places.
+
+`tomo doctor` warns when the two disagree:
+- Serve sends this Mac's address to Tomo, but `web.externalOrigin` is unset or different. Tomo then answers `403 invalid_host`, and the iOS app reports either "no Tomo found" or a wrong address.
+- `web.externalOrigin` names an address Serve doesn't send to Tomo.
+
+Doctor fails the check when Funnel is on for it.
+
+To do the same by hand, use [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve) on the same host to terminate HTTPS and forward to loopback:
 
 ```sh
 tailscale serve --bg http://127.0.0.1:9465
@@ -176,9 +195,9 @@ Copy the exact HTTPS origin reported by Serve into `web.externalOrigin` and rest
 { "web": { "externalOrigin": "https://test-node.test-tailnet.ts.net" } }
 ```
 
-Use the Tailscale access link from `web-access.log` on a device in that tailnet. Preserve the original Host and Origin through the proxy. The allowlist consists of the exact local origin and this single configured HTTPS `.ts.net` origin; no wildcard, suffix-based request matching, LAN listener, or forwarded-header trust is used (the one exception is pairing, below). Authentication remains mandatory for both origins, and cookies cannot cross between them. Tailnet access rules should also restrict who can reach the service.
+Use the Tailscale access link on a device in that tailnet: `tomo web` prints it once Tomo runs with that address, and it is in `web-access.log`. Preserve the original Host and Origin through the proxy. The allowlist consists of the exact local origin and this single configured HTTPS `.ts.net` origin; no wildcard, suffix-based request matching, LAN listener, or forwarded-header trust is used (the one exception is pairing, below). Authentication remains mandatory for both origins, and cookies cannot cross between them. Tailnet access rules should also restrict who can reach the service.
 
-**Never use Tailscale Funnel.** Funnel exposes a service to the public internet; public deployment is unsupported. Tomo does not configure Tailscale or infer whether an operator enabled Funnel. Use Serve restricted to the tailnet and check its configuration. The implementation is tested with equivalent proxy Host/Origin requests; a live tailnet smoke test remains an operator check.
+**Never use Tailscale Funnel.** Funnel exposes a service to the public internet; public deployment is unsupported. Tomo changes Tailscale's settings only in `tomo web --tailscale`, after asking. It never turns on Funnel, and both that command and `tomo doctor` refuse an address with Funnel on. Use Serve restricted to the tailnet and check its configuration. The implementation is tested with equivalent proxy Host/Origin requests; a live tailnet smoke test remains an operator check.
 
 ### Messages from Tomo for iOS
 

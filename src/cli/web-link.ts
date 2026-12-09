@@ -15,6 +15,15 @@ export function webAccessLogPath(tomoHome: string): string {
   return join(tomoHome, "web-access.log");
 }
 
+/** Every link in web-access.log (local, then the Tailscale one when web.externalOrigin is set). */
+export function readWebAccessLinks(tomoHome: string): string[] {
+  try {
+    return readFileSync(webAccessLogPath(tomoHome), "utf8").split("\n").map((l) => l.trim()).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
 /** The local (127.0.0.1) link from web-access.log, or null. */
 export function readWebAccessLink(tomoHome: string): string | null {
   try {
@@ -90,6 +99,9 @@ export async function runWebCommand(opts: { open?: boolean }): Promise<number> {
     return 1;
   }
   for (const line of lines) console.log(line);
+  const origin = config.web.externalOrigin;
+  const tailnet = origin ? readWebAccessLinks(config.tomoHome).find((l) => l.startsWith(`${origin}/`)) : undefined;
+  if (tailnet) console.log(`From your tailnet (Tomo for iOS, your other devices): ${tailnet}`);
   if (opts.open && process.platform === "darwin") {
     const { spawn } = await import("node:child_process");
     spawn("open", [outcome.link], { stdio: "ignore", detached: true }).on("error", () => {}).unref();

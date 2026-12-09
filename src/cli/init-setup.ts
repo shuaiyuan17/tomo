@@ -13,12 +13,16 @@ import {
   type PromptPort,
 } from "./config/owner-setup.js";
 import { errorMessage } from "../error-text.js";
+import { parseAnthropicAuthConfig } from "../auth.js";
+import { accessSync, constants, statSync } from "node:fs";
+import { delimiter, isAbsolute, join, resolve } from "node:path";
+import { LAUNCH_AGENT_PATH } from "./service.js";
 import type { TelegramSenders, TelegramTokenCheck } from "./setup-probes.js";
 
 export type InitChannel = "telegram" | "imessage";
 
 export interface InitAnswers {
-  /** Write `auth` (an environment API key the user chose to save). */
+  /** Write `auth`: an API key pasted in init, or ANTHROPIC_API_KEY the user chose to save. */
   auth?: { method: "api-key"; apiKey: string };
   userName: string;
   channels: InitChannel[];
@@ -26,6 +30,8 @@ export interface InitAnswers {
   telegramUserId?: string;
   /** Normalized handles; empty when the user explicitly chose to add them later. */
   imessageHandles?: string[];
+  /** imsg's absolute path, when Tomo started at login would not find it on its PATH. */
+  imsgCliPath?: string;
   model: string;
   city?: string;
   groupSecret?: string | null;
@@ -46,7 +52,7 @@ export function buildInitConfig(a: InitAnswers & { ownerName?: string }): { conf
   };
   const channels: Record<string, Record<string, unknown>> = {};
   if (a.channels.includes("telegram") && a.telegramToken) channels.telegram = { token: a.telegramToken };
-  if (a.channels.includes("imessage")) channels.imessage = { provider: "imsg" };
+  if (a.channels.includes("imessage")) channels.imessage = { provider: "imsg", ...(a.imsgCliPath ? { cliPath: a.imsgCliPath } : {}) };
   const config: Record<string, unknown> = {
     owner: {
       name: owner.name,
@@ -79,6 +85,7 @@ export interface ChannelSetupResult {
   telegramToken?: string;
   telegramUserId?: string;
   imessageHandles?: string[];
+  imsgCliPath?: string;
 }
 
 /**
@@ -100,6 +107,8 @@ export async function runChannelSetup(
     chatDbReadError?: () => "missing" | "no-access" | null;
     /** The app that needs Full Disk Access for that read. */
     terminalApp?: string;
+    /** imsg's absolute path to save, when the LaunchAgent's PATH would miss it (imsgPathForLaunchd). */
+    locateImsg?: () => string | undefined;
   },
 ): Promise<ChannelSetupResult | null> {
   let channels: InitChannel[];
@@ -207,6 +216,12 @@ export async function runChannelSetup(
     ].join("\n"), "iMessage");
     if (!(await opts.probeImsg())) {
       prompts.log.warn("imsg was not found. Install it (brew install steipete/tap/imsg) before `tomo start`, or set its path with `tomo config` → Channels → iMessage.");
+    } else {
+      const cliPath = opts.locateImsg?.();
+      if (cliPath) {
+        result.imsgCliPath = cliPath;
+        prompts.log.info(`imsg is at ${cliPath}, outside the PATH Tomo gets when it starts at login; saving that full path.`);
+      }
     }
     const dbError = opts.chatDbReadError?.();
     if (dbError === null) {
@@ -285,6 +300,49 @@ export function ownerSummary(owner: OwnerConfig): string {
   ].join("\n");
 }
 
+function isExecutableFile(path: string): boolean {
+  try {
+    accessSync(path, constants.X_OK);
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The first `name` on a PATH-style list, or undefined. Relative entries (and
+ * an empty one, meaning the current directory) are resolved against `cwd` as
+ * the shell does; without `cwd` they are skipped.
+ */
+export function findOnPath(name: string, pathList: string, isExecutable: (path: string) => boolean = isExecutableFile, cwd?: string): string | undefined {
+  for (const entry of pathList.split(delimiter)) {
+    let dir = entry;
+    if (!isAbsolute(dir)) {
+      if (cwd === undefined) continue;
+      dir = resolve(cwd, dir || ".");
+    }
+    const candidate = join(dir, name);
+    if (isExecutable(candidate)) return candidate;
+  }
+  return undefined;
+}
+
+/**
+ * The imsg this shell runs, when Tomo started by the LaunchAgent (its own,
+ * fixed PATH) would not run the same one: e.g. imsg in ~/.local/bin. Init
+ * saves it as `channels.imessage.cliPath`. Undefined when both find the same
+ * file, or the shell finds none.
+ */
+export function imsgPathForLaunchd(
+  shellPath: string = process.env.PATH ?? "",
+  isExecutable: (path: string) => boolean = isExecutableFile,
+  cwd: string = process.cwd(),
+): string | undefined {
+  const shell = findOnPath("imsg", shellPath, isExecutable, cwd);
+  if (!shell) return undefined;
+  return findOnPath("imsg", LAUNCH_AGENT_PATH, isExecutable) === shell ? undefined : shell;
+}
+
 /** Does the imsg CLI run? (`imsg --version`, 5s.) */
 export function probeImsgCli(cliPath = "imsg"): Promise<boolean> {
   return new Promise((resolve) => {
@@ -293,7 +351,9 @@ export function probeImsgCli(cliPath = "imsg"): Promise<boolean> {
 }
 
 export type ClaudeRuntimeCheck =
-  | { kind: "ok"; version: string; auth: "logged-in" | "api-key" }
+  | { kind: "ok"; version: string; auth: "logged-in" }
+  /** An API key will be used (no login needed): from ANTHROPIC_API_KEY, or saved in config.json. */
+  | { kind: "ok"; version: string; auth: "api-key"; keySource: "environment" | "config" }
   | { kind: "not-logged-in"; version: string }
   /** The check itself could not run to a verdict (rate limit, network,
    *  timeout): the login may be fine — retry, don't send the user to a
@@ -325,6 +385,8 @@ export async function checkClaudeRuntime(deps: {
   version?: (exe: string) => Promise<string>;
   verifyLogin?: () => Promise<void>;
   env?: NodeJS.ProcessEnv;
+  /** config.json's `auth`, when there is a config (`tomo init --force`). */
+  savedAuth?: unknown;
 } = {}): Promise<ClaudeRuntimeCheck> {
   const exe = (deps.resolveExecutable ?? resolveClaudeExecutable)();
   const getVersion = deps.version ?? ((path: string) => new Promise<string>((resolve, reject) => {
@@ -336,7 +398,11 @@ export async function checkClaudeRuntime(deps: {
   } catch (err) {
     return { kind: "missing", error: errorMessage(err) };
   }
-  if ((deps.env ?? process.env).ANTHROPIC_API_KEY?.trim()) return { kind: "ok", version, auth: "api-key" };
+  // Same precedence as the daemon: ANTHROPIC_API_KEY, then a key saved in config.json.
+  const auth = parseAnthropicAuthConfig(deps.savedAuth, deps.env ?? process.env);
+  if (auth.method === "api-key" && auth.apiKey && auth.apiKeySource) {
+    return { kind: "ok", version, auth: "api-key", keySource: auth.apiKeySource };
+  }
   try {
     await (deps.verifyLogin ?? verifyClaudeLogin)();
     return { kind: "ok", version, auth: "logged-in" };
@@ -351,6 +417,33 @@ export async function checkClaudeRuntime(deps: {
 export function runInteractiveClaudeLogin(): boolean {
   const res = spawnSync(resolveClaudeExecutable(), ["auth", "login"], { stdio: "inherit" });
   return res.status === 0;
+}
+
+export type ClaudeAuthChoice = { kind: "browser" } | { kind: "api-key"; apiKey: string } | { kind: "skip" };
+
+/**
+ * Not logged in to Claude: log in with the browser, paste an Anthropic API
+ * key (saved to config.json; never echoed or logged), or go on without.
+ * Null when cancelled.
+ */
+export async function askClaudeAuth(prompts: InitPromptPort): Promise<ClaudeAuthChoice | null> {
+  for (;;) {
+    const how = await prompts.select({
+      message: "How should Tomo use Claude?",
+      options: [
+        { value: "browser", label: "Log in to Claude now", hint: "opens a browser; for a Claude subscription" },
+        { value: "api-key", label: "Paste an Anthropic API key", hint: "pay-as-you-go API billing" },
+        { value: "skip", label: "Skip for now" },
+      ],
+    });
+    if (prompts.isCancel(how)) return null;
+    if (how === "browser" || how === "skip") return { kind: how };
+    const key = await prompts.password({ message: "Anthropic API key (from console.anthropic.com → API keys)" });
+    if (prompts.isCancel(key)) return null;
+    const apiKey = String(key ?? "").trim();
+    if (apiKey) return { kind: "api-key", apiKey };
+    prompts.log.warn("No key pasted.");
+  }
 }
 
 // ---------------------------------------------------------------------------

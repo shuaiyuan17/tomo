@@ -4,6 +4,9 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
   buildInitConfig,
+  askClaudeAuth,
+  findOnPath,
+  imsgPathForLaunchd,
   checkClaudeRuntime,
   classifyVerifyFailure,
   decideOwnerName,
@@ -220,13 +223,81 @@ describe("checkClaudeRuntime (no separately installed `claude` needed)", () => {
   });
   it("skips the login check when an API key will be used", async () => {
     await expect(checkClaudeRuntime({ resolveExecutable: exe, version: async () => "v", verifyLogin: async () => { throw new Error("no"); }, env: { ANTHROPIC_API_KEY: "sk-test" } }))
-      .resolves.toEqual({ kind: "ok", version: "v", auth: "api-key" });
+      .resolves.toEqual({ kind: "ok", version: "v", auth: "api-key", keySource: "environment" });
+  });
+  it("counts an API key saved in config.json (`tomo init --force` must not call that not logged in)", async () => {
+    const noLogin = { resolveExecutable: exe, version: async () => "v", verifyLogin: async () => { throw new Error("no"); }, env: {} };
+    await expect(checkClaudeRuntime({ ...noLogin, savedAuth: { method: "api-key", apiKey: "sk-ant-saved" } }))
+      .resolves.toEqual({ kind: "ok", version: "v", auth: "api-key", keySource: "config" });
+    // A key alone means api-key too (as the daemon reads it).
+    await expect(checkClaudeRuntime({ ...noLogin, savedAuth: { apiKey: "sk-ant-saved" } }))
+      .resolves.toMatchObject({ auth: "api-key", keySource: "config" });
+    // Subscription chosen: the login is what counts, the stored key is not used.
+    await expect(checkClaudeRuntime({ ...noLogin, savedAuth: { method: "subscription", apiKey: "sk-ant-saved" } }))
+      .resolves.toEqual({ kind: "not-logged-in", version: "v" });
+    // The shell's key wins, as for the daemon.
+    await expect(checkClaudeRuntime({ ...noLogin, env: { ANTHROPIC_API_KEY: "sk-env" }, savedAuth: { apiKey: "sk-ant-saved" } }))
+      .resolves.toMatchObject({ keySource: "environment" });
   });
   it("reports not-logged-in (not fatal) and missing (fatal)", async () => {
     await expect(checkClaudeRuntime({ resolveExecutable: exe, version: async () => "v", verifyLogin: async () => { throw new Error("no"); }, env: {} }))
       .resolves.toEqual({ kind: "not-logged-in", version: "v" });
     await expect(checkClaudeRuntime({ resolveExecutable: exe, version: async () => { throw new Error("ENOENT"); }, env: {} }))
       .resolves.toMatchObject({ kind: "missing" });
+  });
+});
+
+describe("imsg outside the LaunchAgent's PATH", () => {
+  const files = (...paths: string[]) => (p: string) => paths.includes(p);
+  it("gives the shell's imsg when the LaunchAgent would find none, or another one", () => {
+    expect(imsgPathForLaunchd("/Users/alex/.local/bin:/usr/bin", files("/Users/alex/.local/bin/imsg"))).toBe("/Users/alex/.local/bin/imsg");
+    expect(imsgPathForLaunchd("/Users/alex/.local/bin:/opt/homebrew/bin", files("/Users/alex/.local/bin/imsg", "/opt/homebrew/bin/imsg"))).toBe("/Users/alex/.local/bin/imsg");
+  });
+  it("nothing to save when both find the same file, or the shell finds none; relative PATH entries are skipped", () => {
+    expect(imsgPathForLaunchd("/opt/homebrew/bin:/usr/bin", files("/opt/homebrew/bin/imsg"))).toBeUndefined();
+    expect(imsgPathForLaunchd("/usr/bin", files())).toBeUndefined();
+    expect(findOnPath("imsg", "bin:/x", files("bin/imsg", "/x/imsg"))).toBe("/x/imsg");
+    // The shell runs ./bin/imsg (relative to where init runs): that one is saved.
+    expect(imsgPathForLaunchd("./bin:/opt/homebrew/bin", files("/Users/alex/proj/bin/imsg", "/opt/homebrew/bin/imsg"), "/Users/alex/proj")).toBe("/Users/alex/proj/bin/imsg");
+    expect(imsgPathForLaunchd(":/opt/homebrew/bin", files("/Users/alex/proj/imsg"), "/Users/alex/proj")).toBe("/Users/alex/proj/imsg");
+  });
+  it("init writes it as channels.imessage.cliPath, and says so", async () => {
+    const { port, logs } = scripted({ multiselect: [["imessage"]], text: ["+1 (555) 555-0123"] });
+    const result = await runChannelSetup(port, { isMac: true, probeImsg: async () => true, locateImsg: () => "/Users/alex/.local/bin/imsg" });
+    expect(result?.imsgCliPath).toBe("/Users/alex/.local/bin/imsg");
+    expect(logs.some((l) => l.includes("/Users/alex/.local/bin/imsg"))).toBe(true);
+    const { config } = buildInitConfig({ userName: "Alex", channels: ["imessage"], imessageHandles: [], imsgCliPath: result?.imsgCliPath, model: "m" });
+    expect((config.channels as Record<string, unknown>).imessage).toEqual({ provider: "imsg", cliPath: "/Users/alex/.local/bin/imsg" });
+    // imsg not running: nothing located, nothing written.
+    const missing = scripted({ multiselect: [["imessage"]], text: ["+1 (555) 555-0123"] });
+    const none = await runChannelSetup(missing.port, { isMac: true, probeImsg: async () => false, locateImsg: () => "/x/imsg" });
+    expect(none?.imsgCliPath).toBeUndefined();
+  });
+});
+
+describe("askClaudeAuth: not logged in to Claude", () => {
+  it("can take a pasted API key; a blank one goes back to the choice", async () => {
+    const { port, logs, asked } = scripted({ select: ["api-key", "api-key"], password: ["", "  sk-ant-pasted  "] });
+    expect(await askClaudeAuth(port)).toEqual({ kind: "api-key", apiKey: "sk-ant-pasted" });
+    expect(asked.filter((a) => a.startsWith("password:"))).toHaveLength(2);
+    // The key is never echoed.
+    expect(logs.join("\n")).not.toContain("sk-ant-pasted");
+  });
+  it("browser login, skip, and Ctrl-C (cancel, not a choice)", async () => {
+    expect(await askClaudeAuth(scripted({ select: ["browser"] }).port)).toEqual({ kind: "browser" });
+    expect(await askClaudeAuth(scripted({ select: ["skip"] }).port)).toEqual({ kind: "skip" });
+    expect(await askClaudeAuth(scripted({ select: [CANCEL] }).port)).toBeNull();
+    expect(await askClaudeAuth(scripted({ select: ["api-key"], password: [CANCEL] }).port)).toBeNull();
+  });
+});
+
+describe("tomo init: Ctrl-C at a yes/no question cancels setup", () => {
+  it("no prompt in the CLI reads a cancel as No", async () => {
+    const { readdirSync, readFileSync } = await import("node:fs");
+    const dir = join(import.meta.dirname, "..", "src", "cli");
+    const files = readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".ts"));
+    const offenders = files.filter((f) => /!\s*(p|prompts)\.isCancel\(/.test(readFileSync(join(dir, f), "utf8")));
+    expect(offenders).toEqual([]);
   });
 });
 

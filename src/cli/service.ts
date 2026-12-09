@@ -12,6 +12,9 @@ import { isEnoent } from "../fs-utils.js";
 const execFileAsync = promisify(execFile);
 
 export const LAUNCH_AGENT_LABEL = "ai.tomo";
+/** The PATH the LaunchAgent gives Tomo: not the shell's, so a program found from a terminal may be missing here. */
+export const LAUNCH_AGENT_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
+
 export const LAUNCH_AGENT_PLIST_PATH = join(
   homedir(),
   "Library",
@@ -297,7 +300,7 @@ export function buildPlist(inputs: PlistInputs = {}): string {
         <key>HOME</key>
         <string>${home}</string>
         <key>PATH</key>
-        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+        <string>${LAUNCH_AGENT_PATH}</string>
         <key>TOMO_LOG_FILE</key>
         <string>${tomoLogPath}</string>
     </dict>

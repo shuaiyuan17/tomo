@@ -1,4 +1,8 @@
-import { Command } from "commander";
+import { Command, Option } from "commander";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { defaultRuntimePaths } from "../runtime-paths.js";
+import { runDetachedAndWait } from "./detached-run.js";
 import {
   checkAutostartDrift,
   enableAutostart,
@@ -27,13 +31,27 @@ const checkCommand = new Command("check")
     process.exitCode = 1;
   });
 
+/** Where a reinstall's own output goes (see the reinstall command). */
+export const REINSTALL_LOG_PATH = join(defaultRuntimePaths.logsDir, "autostart-reinstall.log");
+
 const reinstallCommand = new Command("reinstall")
   .description("Rewrite the LaunchAgent from this version of Tomo and reload it (restarts Tomo)")
-  .action(async () => {
+  .addOption(new Option("--detached-worker", "internal: the reinstall itself, in its own session").hideHelp())
+  .action(async (opts: { detachedWorker?: boolean }) => {
     if (!isMacOS()) { console.error("Autostart is only supported on macOS."); process.exitCode = 1; return; }
     if (!isAutostartEnabled()) {
       console.error("Autostart is not enabled. Enable it with `tomo config` → Autostart.");
       process.exitCode = 1;
+      return;
+    }
+    if (!opts.detachedWorker) {
+      // The reinstall stops Tomo. Run from Tomo's own shell tool, it was killed
+      // with the daemon (exit 137) before the new plist was written. So it runs
+      // in its own session, which outlives this process if need be.
+      console.log(`Reinstalling the LaunchAgent (output also in ${REINSTALL_LOG_PATH})…`);
+      const code = await runDetachedAndWait(process.execPath, [...process.execArgv, process.argv[1], "autostart", "reinstall", "--detached-worker"], REINSTALL_LOG_PATH);
+      try { process.stdout.write(readFileSync(REINSTALL_LOG_PATH, "utf8")); } catch { /* nothing written */ }
+      process.exitCode = code;
       return;
     }
     await enableAutostart();

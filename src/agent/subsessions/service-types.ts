@@ -164,9 +164,10 @@ export interface SubsessionServiceDeps {
    */
   mirrorWake?(parentKey: string): void;
   /**
-   * A silent turn on the owning session for the
-   * `subsession-message` notes its tasks handed it. Merged while one is
-   * queued; it runs only if such a note is still unread when it starts.
+   * A silent turn on the owning session for the `subsession-message` and
+   * `subsession-report` notes its tasks handed it. Merged while one is
+   * queued; it runs only if such a note is still unread when it starts, and
+   * is retried with backoff while one stays unread.
    */
   messageWake?(parentKey: string): void;
   /**

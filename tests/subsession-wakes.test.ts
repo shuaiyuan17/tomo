@@ -60,7 +60,7 @@ function world(opts: { outcomes?: Outcome[] } = {}): World {
     activeKeys: [],
   } as unknown as World;
   const service = {
-    hasMessageNote: (k: string) => (w.notes.get(k) ?? 0) > 0,
+    hasWakeNote: (k: string) => (w.notes.get(k) ?? 0) > 0,
     hasUnseenOwnerWords: (k: string) => w.unseenOwnerWords.has(k),
     mirrorTurnAllowed: () => w.mirrorAllowed,
     mirrorNote: (k: string) => w.mirror.get(k),

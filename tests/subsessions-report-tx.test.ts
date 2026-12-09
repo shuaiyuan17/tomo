@@ -44,7 +44,7 @@ function world() {
   });
   h.service.recoverAtStartup();
   h.service.start();
-  return { sessions, queue, store, service: h.service, wakes: h.wakes };
+  return { sessions, queue, store, service: h.service, wakes: h.messageWakes };
 }
 
 const reportNotes = (notes: string[]) => notes.filter((n) => n.includes('type="subsession-report"'));

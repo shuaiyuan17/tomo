@@ -171,7 +171,7 @@ describe("sub-sessions through the Agent", () => {
     await agent.stop();
   });
 
-  it("writes a task's own turns as `task` and the owning session's report turn for it as `task-relay`, both naming the task", async () => {
+  it("writes a task's own turns as `task`, naming the task, and the owning session's report turn as `task-relay`", async () => {
     const { agent } = await boot();
     mockSdk.responseFn = (text) => {
       if (text.includes("subsession-start")) {
@@ -181,7 +181,7 @@ describe("sub-sessions through the Agent", () => {
       return "NO_REPLY";
     };
     agent.subsessions!.spawn("dm:alex", { title: "Fix it", brief: "b" });
-    await waitFor(() => expect(mockSdk.promptsBySession.some((p) => p.sessionKey === "dm:alex" && p.text.includes("A sub-session finished"))).toBe(true));
+    await waitFor(() => expect(mockSdk.promptsBySession.some((p) => p.sessionKey === "dm:alex" && p.text.includes('<tomo-event type="subsession-report"'))).toBe(true));
     const ledgerIdle = () => (agent as unknown as { usageLedger: { idle(): Promise<void> } }).usageLedger.idle();
     for (let i = 0; i < 100 && !ledger().some((r) => r.sessionKey === "dm:alex" && r.source === "task-relay"); i++) {
       await ledgerIdle();
@@ -190,7 +190,8 @@ describe("sub-sessions through the Agent", () => {
     const rows = ledger();
     expect(rows.filter((r) => r.sessionKey === "task:s1").length).toBeGreaterThan(0);
     for (const r of rows.filter((x) => x.sessionKey === "task:s1")) expect(r).toMatchObject({ source: "task", taskId: "s1" });
-    expect(rows.find((r) => r.sessionKey === "dm:alex" && r.source === "task-relay")).toMatchObject({ taskId: "s1" });
+    // The report rides the merged message wake, which is for the session's notes, not one task.
+    expect(rows.some((r) => r.sessionKey === "dm:alex" && r.source === "task-relay")).toBe(true);
     await agent.stop();
   });
 

@@ -139,7 +139,8 @@ describe("via-main (default): a task's words go to the owning session first", ()
     expect(messageNotes(h, "telegram:-100777")).toHaveLength(1);
     expect(messageNotes(h, "telegram:-100777")[0]).toContain("group-only news");
     expect([...h.notes.keys()].filter((k) => k !== "telegram:-100777").flatMap((k) => h.notes.get(k)!)).toEqual([]);
-    expect(h.messageWakes).toEqual(["telegram:-100777"]);
+    // Its news and its report wake that group's session only.
+    expect(new Set(h.messageWakes)).toEqual(new Set(["telegram:-100777"]));
   });
 
   it("an answer to a message the owner wrote in the web task panel stays in the panel; the owning session sees it through the mirror", async () => {
@@ -1037,11 +1038,11 @@ describe("via-main: a task's unprompted messages wake the main session at most o
     // and the held notes don't count as unread for a message wake or its retry.
     expect(messageNotes(h, "dm:owner")).toHaveLength(2);
     expect(h.messageWakes).toEqual(["dm:owner"]);
-    expect(h.service.hasMessageNote("dm:owner")).toBe(false);
+    expect(h.service.hasWakeNote("dm:owner")).toBe(false);
 
     vi.advanceTimersByTime(NOTIFY_WAKE_WINDOW_MS);
     expect(h.messageWakes).toEqual(["dm:owner", "dm:owner"]);
-    expect(h.service.hasMessageNote("dm:owner")).toBe(true);
+    expect(h.service.hasWakeNote("dm:owner")).toBe(true);
     readAll(h);
     // That wake opened a new window.
     expect((await h.service.reply(key, "merged")).heldUntil).toBeDefined();
@@ -1100,7 +1101,7 @@ describe("via-main: a task's unprompted messages wake the main session at most o
     expect(messageNotes(h, "dm:owner").filter((x) => x.includes("tests pass"))).toHaveLength(2);
     expect(results.map((r) => r.heldUntil)).toEqual([undefined, undefined]);
     // Still unread and wakeable: the first's wake (or its retry) reads both.
-    expect(h.service.hasMessageNote("dm:owner")).toBe(true);
+    expect(h.service.hasWakeNote("dm:owner")).toBe(true);
   });
 
   it("each task has its own window", async () => {

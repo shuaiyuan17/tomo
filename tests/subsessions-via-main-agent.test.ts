@@ -277,3 +277,106 @@ describe("via-main through the Agent", () => {
     expect(retries[0].cleared).toBe(true);
   });
 });
+
+// ---------------------------------------------------------------------------
+// A finished task's report: its note says how to check it, and it is woken
+// for with the message wake (and its backoff) until a turn reads it.
+// ---------------------------------------------------------------------------
+
+/** How a report note's check reads (reportCheck): counted in what a turn saw. */
+const CHECK = "Before you pass it on, check it";
+const count = (text: string, part: string) => text.split(part).length - 1;
+const reportNotes = (agent: Agent, key: string) => peekPendingNotes(agent, key).filter((n) => n.includes('<tomo-event type="subsession-report"'));
+
+/** Spawns a task on dm:alex whose first turn finishes it; the owning session's turns fail `fails` times first. */
+function finishOnFirstTurn(agent: Agent, fails: number): ReturnType<typeof vi.spyOn> {
+  const internals = retryInternals(agent);
+  const original = internals.processContinuity.bind(agent);
+  let left = fails;
+  const turn = vi.spyOn(internals, "processContinuity").mockImplementation((...args: unknown[]) =>
+    args[1] === "dm:alex" && left-- > 0 ? Promise.reject(new Error("API down")) : original(...args));
+  mockSdk.responseFn = (text) => {
+    if (text.includes("subsession-start")) agent.subsessions!.finish("task:s1", "REPORT-BODY");
+    return "NO_REPLY";
+  };
+  agent.subsessions!.spawn("dm:alex", { title: "Fix it", brief: "b" });
+  return turn;
+}
+
+describe("report notes through the Agent", () => {
+  it("a report wake whose turn fails is retried with backoff until a turn reads the note, which carries the check once; then retries stop", async () => {
+    const { agent } = await boot();
+    const retries = interceptRetryTimers(agent);
+    finishOnFirstTurn(agent, 2);
+    await waitFor(() => expect(retries).toHaveLength(1));
+    expect(retries[0].ms).toBe(MESSAGE_WAKE_RETRY_BASE_MS);
+    retries[0].fn();
+    await waitFor(() => expect(retries).toHaveLength(2));
+    expect(retries[1].ms).toBe(2 * MESSAGE_WAKE_RETRY_BASE_MS);
+    expect(reportNotes(agent, "dm:alex")).toHaveLength(1);
+    retries[1].fn();
+    await waitFor(() => expect(reportNotes(agent, "dm:alex")).toEqual([]));
+    const read = prompts("dm:alex").filter((p) => p.includes("REPORT-BODY"));
+    expect(read).toHaveLength(1);
+    // The check is in the note, once; the wake's own words do not repeat it.
+    expect(count(read[0], CHECK)).toBe(1);
+    expect(count(read[0], "task_message s1 saying what is missing")).toBe(1);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(retries).toHaveLength(2);
+    await agent.stop();
+  });
+
+  it("a report note read by the owner's own turn gets no further wake, and that turn read the check", async () => {
+    const { agent, channel } = await boot();
+    const retries = interceptRetryTimers(agent);
+    const turn = finishOnFirstTurn(agent, 1);
+    await waitFor(() => expect(retries).toHaveLength(1));
+    await channel.simulateMessage(makeMsg({ chatId: "12345", text: "how did it go?" }));
+    await waitFor(() => expect(prompts("dm:alex").some((p) => p.includes("how did it go?"))).toBe(true));
+    expect(reportNotes(agent, "dm:alex")).toEqual([]);
+    const ownerTurn = prompts("dm:alex").find((p) => p.includes("how did it go?"))!;
+    expect(ownerTurn).toContain("REPORT-BODY");
+    expect(count(ownerTurn, CHECK)).toBe(1);
+    // The pending retry fires: nothing is unread, so no turn runs and nothing more is scheduled.
+    const calls = turn.mock.calls.length;
+    retries[0].fn();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(turn.mock.calls.length).toBe(calls);
+    expect(retries).toHaveLength(1);
+    expect(prompts("dm:alex").filter((p) => p.includes("REPORT-BODY"))).toHaveLength(1);
+    await agent.stop();
+  });
+
+  it("at start, a session holding an unread report note is woken", async () => {
+    const { agent } = await boot();
+    mockSdk.responseFn = () => "NO_REPLY";
+    const internals = agent as unknown as { sessions: { ensureEntry(k: string): void }; wakes: { wakeUnread(): void }; subsessions: { deps: { queuePendingNote(k: string, n: string): boolean } } };
+    internals.sessions.ensureEntry("dm:alex");
+    internals.subsessions.deps.queuePendingNote("dm:alex", formatTomoEvent("subsession-report", "REPORT-AT-START", { name: "s7#1" }));
+    internals.wakes.wakeUnread();
+    await waitFor(() => expect(prompts("dm:alex").some((p) => p.includes("REPORT-AT-START"))).toBe(true));
+    expect(reportNotes(agent, "dm:alex")).toEqual([]);
+    await agent.stop();
+  });
+
+  it("a report and a message pending together are read in one merged wake", async () => {
+    const { agent } = await boot();
+    mockSdk.responseFn = (text) => {
+      if (text.includes("subsession-start")) {
+        void agent.subsessions!.notify("task:s1", "NEWS-FIRST");
+        agent.subsessions!.finish("task:s1", "REPORT-BODY");
+      }
+      return "NO_REPLY";
+    };
+    agent.subsessions!.spawn("dm:alex", { title: "Fix it", brief: "b" });
+    await waitFor(() => expect(prompts("dm:alex").some((p) => p.includes("REPORT-BODY"))).toBe(true));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(reportNotes(agent, "dm:alex")).toEqual([]);
+    expect(messageNotes(agent, "dm:alex")).toEqual([]);
+    const wakes = prompts("dm:alex");
+    expect(wakes).toHaveLength(1);
+    expect(wakes[0]).toContain("NEWS-FIRST");
+    expect(wakes[0]).toContain("REPORT-BODY");
+    await agent.stop();
+  });
+});

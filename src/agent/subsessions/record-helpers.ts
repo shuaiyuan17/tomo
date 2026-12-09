@@ -139,11 +139,6 @@ export function taskNumber(key: string): number {
   return m ? Number(m[1]) : 0;
 }
 
-/** `[s3 · title]`: how a task's messages are marked in the owner's chat. */
-export function taskPrefix(record: Pick<SubsessionRecord, "id" | "title">): string {
-  return `[${record.id} · ${record.title}]`;
-}
-
 export function truncate(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
 }

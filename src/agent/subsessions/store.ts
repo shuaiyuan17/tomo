@@ -21,7 +21,6 @@ import {
   STEP_RESULT_MAX,
   isTimestamp,
   oneLine,
-  REPLY_MAP_KEEP,
   SENT_KEEP,
   SUBSESSION_STATUSES,
   TERMINAL_STATUSES,
@@ -196,7 +195,6 @@ export class SubsessionStore {
         compactPending: false,
         postCompactReminder: false,
         pendingInput: [],
-        replyMap: [],
         ownerMessageIds: [],
         conversation: [],
         conversationSeq: 0,
@@ -607,10 +605,6 @@ function parseRecord(raw: unknown, index: number): SubsessionRecord {
     nextInputSeq: Math.max(lastSeq + 1, Math.floor(num("nextInputSeq", 1))),
     seenThrough: Math.max(0, Math.floor(num("seenThrough", 0))),
     ...(typeof r.heldThrough === "number" && Number.isFinite(r.heldThrough) ? { heldThrough: Math.max(0, Math.floor(r.heldThrough)) } : { heldThrough: undefined }),
-    replyMap: Array.isArray(r.replyMap)
-      ? r.replyMap.filter((m): m is SubsessionRecord["replyMap"][number] => typeof m === "object" && m !== null
-        && typeof (m as Record<string, unknown>).channel === "string" && typeof (m as Record<string, unknown>).messageId === "string")
-      : [],
     ownerMessageIds: Array.isArray(r.ownerMessageIds) ? r.ownerMessageIds.filter((p): p is string => typeof p === "string") : [],
     conversation: Array.isArray(r.conversation)
       ? r.conversation.filter((e): e is SubsessionRecord["conversation"][number] => typeof e === "object" && e !== null
@@ -776,7 +770,7 @@ function parseAskViaMain(value: unknown, status: SubsessionStatus, waitingOn: un
   if (status !== "waiting" || waitingOn !== "owner" || !value || typeof value !== "object") return { askViaMain: undefined };
   const v = value as Record<string, unknown>;
   if (!isTimestamp(v.at) || typeof v.text !== "string" || !v.text.trim()) return { askViaMain: undefined };
-  return { askViaMain: { at: v.at, text: v.text, ...(typeof v.note === "string" && v.note ? { note: v.note } : {}), ...(v.direct === true ? { direct: true as const } : {}) } };
+  return { askViaMain: { at: v.at, text: v.text, ...(typeof v.note === "string" && v.note ? { note: v.note } : {}) } };
 }
 
 /**
@@ -865,7 +859,6 @@ function parsePlan(raw: unknown[]): SubsessionPlanStep[] {
 function trimLists(record: SubsessionRecord): void {
   if (record.sent.length > SENT_KEEP) record.sent = record.sent.slice(-SENT_KEEP);
   if (record.transitions.length > TRANSITION_LOG_KEEP) record.transitions = record.transitions.slice(-TRANSITION_LOG_KEEP);
-  if (record.replyMap.length > REPLY_MAP_KEEP) record.replyMap = record.replyMap.slice(-REPLY_MAP_KEEP);
   if (record.conversation.length > CONVERSATION_KEEP) record.conversation = record.conversation.slice(-CONVERSATION_KEEP);
   if (record.plan && record.plan.length > PLAN_MAX_STEPS) record.plan = record.plan.slice(0, PLAN_MAX_STEPS);
   if (record.doneSteps && record.doneSteps.length > DONE_STEPS_KEEP) record.doneSteps = record.doneSteps.slice(-DONE_STEPS_KEEP);

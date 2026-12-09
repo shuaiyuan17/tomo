@@ -29,22 +29,12 @@ export interface SubsessionSentMessage {
   /**
    * "main": handed to the owning session as a note, which decides whether
    * and how the owner hears it. "panel": an answer that stayed in the web
-   * task panel the owner wrote from. Unset: sent to the owner's chat as is.
+   * task panel the owner wrote from. Unset: on an old record, sent straight
+   * to the owner's chat (the retired ownerMessages "direct").
    */
   via?: "main" | "panel";
   /** via "panel": the highest input seq its turn answered (a retried turn's same answer is kept once). */
   answers?: number;
-}
-
-/**
- * A provider message id the task sent, so the owner's reply to it (a thread
- * reply or a tapback) is routed back to the task. Kept on the record, not in
- * memory, so replies still route after a restart.
- */
-export interface SubsessionReplyRef {
-  channel: string;
-  messageId: string;
-  at: number;
 }
 
 /**
@@ -334,8 +324,6 @@ export interface SubsessionRecord {
   pendingInput: SubsessionInput[];
   /** The seq the next input gets (per task, never reused). */
   nextInputSeq: number;
-  /** Provider ids of what it sent, newest last (at most REPLY_MAP_KEEP). */
-  replyMap: SubsessionReplyRef[];
   /**
    * Inbound message ids already delivered to it (at most OWNER_MESSAGE_IDS_KEEP):
    * a crash between the delivery and the inbox's `done` replays the message,
@@ -379,23 +367,18 @@ export interface SubsessionRecord {
   sent: SubsessionSentMessage[];
   /**
    * The question a task_ask is waiting on, kept while the task waits for
-   * the owner. ownerMessages "via-main": handed to the owning session, which
-   * passes it on, and its task_message with the owner's answer ends the
-   * wait. "direct" (`direct`): sent to the owner's chat, which they answer
-   * with /s or a reply. Either way a note from the main session alone does
-   * not end it. The store drops it on any transition out of waiting(owner).
+   * the owner: handed to the owning session, which passes it on, and its
+   * task_message with the owner's answer ends the wait. A note from the main
+   * session alone does not end it. The store drops it on any transition out
+   * of waiting(owner). An old record's question that was sent straight to
+   * the owner (the retired ownerMessages "direct") has no note; it is
+   * answered the same way.
    */
   askViaMain?: {
     at: number;
     text: string;
     /** Its note's name (to take it back). */
     note?: string;
-    /**
-     * ownerMessages "direct": the question went straight to the owner's chat,
-     * not through the main session (no note to take back, nothing to retract
-     * there). The wait is the same: only the owner's own words end it.
-     */
-    direct?: true;
   };
   /**
    * Why the harness paused it (`SubsessionService.pause`), kept while it
@@ -537,7 +520,6 @@ export interface SubsessionTable {
 
 export const SENT_KEEP = 20;
 export const TRANSITION_LOG_KEEP = 50;
-export const REPLY_MAP_KEEP = 200;
 export const OWNER_MESSAGE_IDS_KEEP = 50;
 export const CONVERSATION_KEEP = 40;
 export const DONE_STEPS_KEEP = 20;

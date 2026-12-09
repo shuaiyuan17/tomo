@@ -19,7 +19,7 @@ function record(id: string, extra: Partial<SubsessionRecord> = {}): SubsessionRe
     id, sessionKey: `task:${id}`, parentKey: "dm:owner", title: `Task ${id}`, brief: "Do the thing.", status: "active",
     createdAt: NOW - 2 * H, lastActivityAt: NOW - 60_000, activeMs: 1000, resumeNeeded: false, startDelivered: true,
     interruptStreak: 0, failStreak: 0, turnsWithoutProgress: 0, restartRequested: false, reportDelivered: false,
-    compactPending: false, postCompactReminder: false, pendingInput: [], nextInputSeq: 1, replyMap: [], ownerMessageIds: [],
+    compactPending: false, postCompactReminder: false, pendingInput: [], nextInputSeq: 1, ownerMessageIds: [],
     conversation: [], conversationSeq: 0, mirrorSeenSeq: 0, seenThrough: 0, sent: [], transitions: [], ...extra,
   };
 }

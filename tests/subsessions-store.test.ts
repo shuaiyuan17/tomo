@@ -26,7 +26,7 @@ function legacyTable(n: number, extra: (i: number) => Record<string, unknown> = 
       createdAt: 1_000 * i, lastActivityAt: 2_000 * i, activeMs: 5 * i, resumeNeeded: false, startDelivered: true, interruptStreak: 0, failStreak: 0,
       turnsWithoutProgress: 0, restartRequested: false, reportDelivered: i > 2, compactPending: false, postCompactReminder: false,
       pendingInput: i === 1 ? [{ seq: 4, text: "hello", from: "harness" }] : [], nextInputSeq: 5, seenThrough: 3,
-      replyMap: [], ownerMessageIds: [], conversation: [{ seq: 1, at: 3, from: "task", text: `said ${i}` }], conversationSeq: 1, mirrorSeenSeq: 1,
+      ownerMessageIds: [], conversation: [{ seq: 1, at: 3, from: "task", text: `said ${i}` }], conversationSeq: 1, mirrorSeenSeq: 1,
       sent: [], transitions: [{ at: 1_000 * i, from: null, to: "queued", event: "spawn" }],
       ...(i > 2 ? { report: `Report ${i}`, reportSeq: 1, endedAt: 9_000 } : {}),
       ...extra(i),

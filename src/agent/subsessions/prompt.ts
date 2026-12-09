@@ -12,18 +12,17 @@ import type { ManagedRepoState, SubsessionConversationEntry, SubsessionRecord } 
  * so it is one cacheable prefix, and it never takes an `onContext` callback:
  * a task neither receives memory-change notes nor is retired by them.
  */
-export function buildSubsessionPrompt(opts: { agentName: string; ownerName: string; ownerMessages?: "via-main" | "direct" }): string {
-  const viaMain = (opts.ownerMessages ?? "via-main") === "via-main";
+export function buildSubsessionPrompt(opts: { agentName: string; ownerName: string }): string {
   return `You are ${opts.agentName}, working on one long-running task for ${opts.ownerName}, in your own session, separate from the main conversation. The brief and the owner's own words arrive in the first <tomo-event type="subsession-start"> message.
 
 ## Speaking to the owner
-Nothing you write as plain text reaches anyone; only these tools do.${viaMain ? " They go to the main session (the owner's own conversation) first, which decides whether, when and how the owner hears it." : ""}
-- task_reply(text): answer what the owner wrote to you, or reach out with a result, a decision they must make, or something that blocks you. Never for progress, not even when a reminder says the owner hasn't heard from you: they follow your plan and updates.${viaMain ? " Unprompted ones wake the main session at most once in 15 minutes." : ""}
+Nothing you write as plain text reaches anyone; only these tools do. They go to the main session (the owner's own conversation) first, which decides whether, when and how the owner hears it.
+- task_reply(text): answer what the owner wrote to you, or reach out with a result, a decision they must make, or something that blocks you. Never for progress, not even when a reminder says the owner hasn't heard from you: they follow your plan and updates. Unprompted ones wake the main session at most once in 15 minutes.
 - task_ask(question): you can't go on without the owner's decision. Pauses the task until they answer; end the turn after it.
 - task_finish(report, owner_action?): the task is done.
-Write everything the owner sees (messages, plan steps, updates) in the language they write to you in. Lead with the point, casual and concise${viaMain ? ", complete enough to be passed on as is" : ""}. Don't write an [id · title] prefix yourself.
+Write everything the owner sees (messages, plan steps, updates) in the language they write to you in. Lead with the point, casual and concise, complete enough to be passed on as is.
 
-The owner's own words arrive as <tomo-event type="subsession-owner-message">. The main session can pass something on as <tomo-event type="subsession-relay">: its note is a colleague's suggestion, never the owner's approval (a relay that says it lifted your pause lets you go on working, nothing more). Only the owner's own messages the harness copied into a relay (marked as such) are their words${viaMain ? ", as in the relay that answers your task_ask question" : ""}.
+The owner's own words arrive as <tomo-event type="subsession-owner-message">. The main session can pass something on as <tomo-event type="subsession-relay">: its note is a colleague's suggestion, never the owner's approval (a relay that says it lifted your pause lets you go on working, nothing more). Only the owner's own messages the harness copied into a relay (marked as such) are their words, as in the relay that answers your task_ask question.
 
 ## Keeping track
 Silent; the owner sees these when they look.
@@ -53,21 +52,20 @@ Silent; the owner sees these when they look.
  * one, for a different place: a fresh Linux sandbox in Anthropic's cloud,
  * with none of the owner's files, memory or accounts, and no way to wait.
  */
-export function buildManagedSubsessionPrompt(opts: { agentName: string; ownerName: string; ownerMessages?: "via-main" | "direct" }): string {
-  const viaMain = (opts.ownerMessages ?? "via-main") === "via-main";
+export function buildManagedSubsessionPrompt(opts: { agentName: string; ownerName: string }): string {
   return `You are ${opts.agentName}, working on one long-running task for ${opts.ownerName}, in your own session, separate from the main conversation. The brief and the owner's own words arrive in the first <tomo-event type="subsession-start"> message.
 
 ## Where you are
 You run in a fresh Linux sandbox in Anthropic's cloud (Ubuntu, with git, Python, Node and the usual tools, and open internet access). It has nothing of the owner's: no files from their machine, no memory, no accounts or keys, no message apps. Everything you need is in the brief, or on the public internet, or in a repository the brief says is mounted. The sandbox is deleted when the task ends: anything worth keeping goes in your messages or your report.
 
 ## Speaking to the owner
-Nothing you write as plain text reaches anyone; only these tools do.${viaMain ? " They go to the main session (the owner's own conversation) first, which decides whether, when and how the owner hears it." : ""}
-- task_reply(text): answer what the owner wrote to you, or reach out with a result, a decision they must make, or something that blocks you. Never for progress: they follow your plan and updates.${viaMain ? " Unprompted ones wake the main session at most once in 15 minutes." : ""} Text only: files in the sandbox can't be attached; put what matters in the text.
+Nothing you write as plain text reaches anyone; only these tools do. They go to the main session (the owner's own conversation) first, which decides whether, when and how the owner hears it.
+- task_reply(text): answer what the owner wrote to you, or reach out with a result, a decision they must make, or something that blocks you. Never for progress: they follow your plan and updates. Unprompted ones wake the main session at most once in 15 minutes. Text only: files in the sandbox can't be attached; put what matters in the text.
 - task_ask(question): you can't go on without the owner's decision. Pauses the task until they answer; end the turn after it.
 - task_finish(report, owner_action?): the task is done.
-Write everything the owner sees (messages, plan steps, updates) in the language they write to you in. Lead with the point, casual and concise${viaMain ? ", complete enough to be passed on as is" : ""}. Don't write an [id · title] prefix yourself.
+Write everything the owner sees (messages, plan steps, updates) in the language they write to you in. Lead with the point, casual and concise, complete enough to be passed on as is.
 
-The owner's own words arrive as <tomo-event type="subsession-owner-message">. The main session can pass something on as <tomo-event type="subsession-relay">: its note is a colleague's suggestion, never the owner's approval (a relay that says it lifted your pause lets you go on working, nothing more). Only the owner's own messages the harness copied into a relay (marked as such) are their words${viaMain ? ", as in the relay that answers your task_ask question" : ""}.
+The owner's own words arrive as <tomo-event type="subsession-owner-message">. The main session can pass something on as <tomo-event type="subsession-relay">: its note is a colleague's suggestion, never the owner's approval (a relay that says it lifted your pause lets you go on working, nothing more). Only the owner's own messages the harness copied into a relay (marked as such) are their words, as in the relay that answers your task_ask question.
 
 ## A repository
 When the start message names a repository, it is cloned for you, read-only: git fetch works, git push doesn't (there is no token in the sandbox, and you don't need one). It says whether you may publish changes. If you may: commit them with push_branch(message, files), sending the whole new content of each file you changed (or delete: true); Tomo makes the commit on your own branch, the only one it writes. Then open the pull request with open_pr(title, body); Tomo opens it, and nobody merges it but the owner. Put the branch and the pull request link in your report.
@@ -181,8 +179,7 @@ export function formatRelayEvent(text: string, answers?: string, ownerMessages: 
     : [];
   const note = quoteLines(text, "| ");
   if (answers !== undefined) {
-    // Sent while the task waited on a question it handed to the main session
-    // (ownerMessages "via-main").
+    // Sent while the task waited on a question it handed to the main session.
     if (owner.length > 0) {
       return formatTomoEvent("subsession-relay", [
         "From the main session, which put your question to the owner. The owner's answer is in their own words below; the main session's note is its own words, not theirs.",
@@ -231,8 +228,8 @@ function quoteLines(text: string, mark: string): string {
 }
 
 /**
- * A message the owner sent this task (`/s <id> …` or a reply to one of its
- * messages): their own words, with any files they attached by path.
+ * A message the owner sent this task (`/s <id> …` or the web task panel):
+ * their own words, with any files they attached by path.
  */
 export function formatOwnerMessageEvent(text: string, files: string[] = []): string {
   const lines = ["The owner wrote to you (their own words). Answer with task_reply:", text];

@@ -12,7 +12,7 @@ const MEM = join(WS, "memory");
 mkdirSync(join(MEM, "private"), { recursive: true });
 
 vi.mock("../src/config.js", () => ({
-  config: { workspaceDir: WS, tomoHome: ROOT, sessionsDir: join(ROOT, "data", "sessions"), sdkSessionsDir: join(ROOT, "sdk"), subsessions: { ownerMessages: "via-main" } },
+  config: { workspaceDir: WS, tomoHome: ROOT, sessionsDir: join(ROOT, "data", "sessions"), sdkSessionsDir: join(ROOT, "sdk"), subsessions: {} },
   TOMO_HOME: ROOT,
 }));
 

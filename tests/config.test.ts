@@ -570,7 +570,7 @@ describe("subsessions", () => {
     const { config, DEFAULT_SUBSESSIONS } = await load({});
     expect(config.subsessions).toEqual(DEFAULT_SUBSESSIONS);
     expect(config.subsessions.enabled).toBe(true);
-    expect(DEFAULT_SUBSESSIONS).toEqual({ enabled: true, maxRunning: 2, maxOpen: 5, maxContextTokens: 500_000, defaultModel: null, mirror: "turn", ownerMessages: "via-main", maxActiveHours: 24, quotaPauseAtPct: 85,
+    expect(DEFAULT_SUBSESSIONS).toEqual({ enabled: true, maxRunning: 2, maxOpen: 5, maxContextTokens: 500_000, defaultModel: null, mirror: "turn", maxActiveHours: 24, quotaPauseAtPct: 85,
       idleCompact: { enabled: true, idleMinutes: 55, minTokens: 150_000 } });
   });
 
@@ -601,11 +601,22 @@ describe("subsessions", () => {
     }
   });
 
-  it("sends a task's messages through the main session unless ownerMessages is direct", async () => {
-    expect((await load({ subsessions: { ownerMessages: "direct" } })).config.subsessions.ownerMessages).toBe("direct");
+  it("still accepts ownerMessages: \"via-main\" silently, and \"direct\" with one warning, running as via-main", async () => {
+    const viaMain = await load({ subsessions: { ownerMessages: "via-main" } });
+    expect(viaMain.configIssues).toEqual([]);
+    expect(viaMain.config.subsessions).not.toHaveProperty("ownerMessages");
+    expect(viaMain.retiredConfigNotice()).toBeUndefined();
+    const direct = await load({ subsessions: { ownerMessages: "direct" } });
+    expect(direct.configIssues).toEqual([]);
+    expect(() => direct.assertConfigValid()).not.toThrow();
+    expect(direct.config.subsessions).not.toHaveProperty("ownerMessages");
+    expect(direct.retiredConfigKeys).toEqual(["subsessions.ownerMessages"]);
+    expect(direct.retiredConfigNotice()).toBe('subsessions.ownerMessages "direct" is no longer supported; sub-session messages go through the main conversation ("via-main")');
+    const both = await load({ maxTurns: 5, subsessions: { ownerMessages: "direct" } });
+    expect(both.retiredConfigNotice()).toMatch(/^maxTurns is no longer used; turns are not capped \(ignoring maxTurns\); subsessions\.ownerMessages "direct"/);
     const bad = await load({ subsessions: { ownerMessages: "phone" } });
-    expect(bad.config.subsessions.ownerMessages).toBe("via-main");
     expect(bad.configIssues.join("\n")).toContain("subsessions.ownerMessages");
+    expect(bad.retiredConfigNotice()).toBeUndefined();
   });
 
   it("can be turned off, and takes a wall-clock cap (0 = none)", async () => {

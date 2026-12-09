@@ -21,7 +21,7 @@ function viaLabel(via: "main" | "panel" | undefined): string {
 }
 
 /** What a task_reply that went through is told. */
-function sentText(via: "direct" | "main" | "panel" | undefined): string {
+function sentText(via: "main" | "panel" | undefined): string {
   if (via === "main") return "Handed to the main session, which passes it on to the owner.";
   if (via === "panel") return "Shown in the web task panel, where the owner wrote to you.";
   return "Sent.";
@@ -100,7 +100,7 @@ export function formatTaskDetail(r: SubsessionRecord, now = Date.now(), backgrou
   }
   for (const e of r.earlierReports ?? []) lines.push(`Earlier report #${e.seq} (replaced by a later one before it was read):`, e.text);
   if (r.report) lines.push(r.reportSeq ? `Report #${r.reportSeq}:` : "Report:", r.report);
-  if (r.askViaMain) lines.push(r.askViaMain.direct ? "Question waiting for the owner's answer (sent to them directly):" : "Question waiting for the owner's answer (pass it on with task_message):", r.askViaMain.text);
+  if (r.askViaMain) lines.push("Question waiting for the owner's answer (pass it on with task_message):", r.askViaMain.text);
   if (r.sent.length > 0) {
     lines.push("Messages to the owner (newest last):");
     for (const m of r.sent.slice(-5)) lines.push(`- ${new Date(m.at).toISOString()}${viaLabel(m.via)}: ${m.text}`);
@@ -118,8 +118,7 @@ export function formatTaskDetail(r: SubsessionRecord, now = Date.now(), backgrou
  * its own record, and speaks only to its owning scope (resolved from the
  * record's parentKey by the service, never chosen by the model).
  */
-export function buildTaskSelfTools(deps: { service: () => SubsessionService | undefined; key: string; ownerMessages?: "via-main" | "direct"; managed?: boolean }) {
-  const viaMain = (deps.ownerMessages ?? "via-main") === "via-main";
+export function buildTaskSelfTools(deps: { service: () => SubsessionService | undefined; key: string; managed?: boolean }) {
   // A cloud-hosted task (backend managed): its files are in the sandbox, not
   // here, and a MEDIA: path would name a file on this machine.
   const managed = deps.managed === true;
@@ -130,7 +129,7 @@ export function buildTaskSelfTools(deps: { service: () => SubsessionService | un
   return [
     tool(
       "task_reply",
-      `Send the owner a message: your answer to a message they sent you (once per message), or, unprompted, a result, a decision they must make, or something that blocks you. Never for progress (that is task_plan).${viaMain ? " It goes to the main session, which decides whether, when and how the owner hears it; in a turn answering a message the owner wrote in the web task panel, every task_reply stays in that panel, where they are reading." : ""}${managed ? " Text only." : " A MEDIA:/path line attaches a file."}`,
+      `Send the owner a message: your answer to a message they sent you (once per message), or, unprompted, a result, a decision they must make, or something that blocks you. Never for progress (that is task_plan). It goes to the main session, which decides whether, when and how the owner hears it; in a turn answering a message the owner wrote in the web task panel, every task_reply stays in that panel, where they are reading.${managed ? " Text only." : " A MEDIA:/path line attaches a file."}`,
       { text: z.string().min(1).max(4000).describe("The message. Lead with the point.") },
       async ({ text }) => {
         const r = service("task_reply");
@@ -143,7 +142,7 @@ export function buildTaskSelfTools(deps: { service: () => SubsessionService | un
     ),
     tool(
       "task_ask",
-      `Ask the owner something only they can decide, and pause the task until they answer: a yes for something that sends, posts, pays, deletes or can't be undone, or a choice the brief leaves open. Ask one question, with the options. End the turn after it; ${viaMain ? "the main session puts it to the owner, and their answer comes back as a subsession-relay that quotes your question." : "their answer arrives as a message from them."}`,
+      `Ask the owner something only they can decide, and pause the task until they answer: a yes for something that sends, posts, pays, deletes or can't be undone, or a choice the brief leaves open. Ask one question, with the options. End the turn after it; the main session puts it to the owner, and their answer comes back as a subsession-relay that quotes your question.`,
       { question: z.string().min(1).max(4000).describe("The question, with the options and what each sets off.") },
       async ({ question }) => {
         const r = service("task_ask");

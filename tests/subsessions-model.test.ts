@@ -131,7 +131,7 @@ class World {
   sdk = new Set<string>();
   quota: number | undefined;
   inflight = new Map<string, InFlight>();
-  faults = { noteWrites: 0, sends: 0, notices: 0 };
+  faults = { noteWrites: 0, notices: 0 };
   violations: string[] = [];
   /** Tokens carried by a turn that the runner reported as completed (ok). */
   carriedOk = new Set<number>();
@@ -200,10 +200,6 @@ class World {
         w.sdk.add(key);
         w.inflight.set(key, { key, prompt, tokens, resolve });
       }),
-      sendToScope: async () => {
-        if (w.faults.sends > 0) { w.faults.sends -= 1; return { ok: false, error: "injected: channel down" }; }
-        return { ok: true };
-      },
       noticeToScope: async () => {
         if (w.faults.notices > 0) { w.faults.notices -= 1; throw new Error("injected: notice send failed"); }
       },
@@ -335,7 +331,6 @@ type Op =
   | { k: "crash"; downMs: number }
   | { k: "faultStore"; n: number; skip: number }
   | { k: "faultNote"; n: number }
-  | { k: "faultSend"; n: number }
   | { k: "faultNotice"; n: number };
 
 const task = fc.nat({ max: 3 });
@@ -363,7 +358,6 @@ const opArb: fc.Arbitrary<Op> = fc.oneof(
   { arbitrary: fc.record({ k: fc.constant("crash" as const), downMs: fc.constantFrom(1_000, 1_000, 3 * 3_600_000, 8 * DAY, 31 * DAY) }), weight: 2 },
   { arbitrary: fc.record({ k: fc.constant("faultStore" as const), n: fc.integer({ min: 1, max: 2 }), skip: fc.nat({ max: 3 }) }), weight: 2 },
   { arbitrary: fc.record({ k: fc.constant("faultNote" as const), n: fc.integer({ min: 1, max: 2 }) }), weight: 1 },
-  { arbitrary: fc.record({ k: fc.constant("faultSend" as const), n: fc.integer({ min: 1, max: 2 }) }), weight: 1 },
   { arbitrary: fc.record({ k: fc.constant("faultNotice" as const), n: fc.integer({ min: 1, max: 2 }) }), weight: 1 },
 );
 
@@ -547,9 +541,6 @@ async function apply(w: World, op: Op): Promise<void> {
     case "faultNote":
       w.faults.noteWrites = op.n;
       return;
-    case "faultSend":
-      w.faults.sends = op.n;
-      return;
     case "faultNotice":
       w.faults.notices = op.n;
       return;
@@ -650,11 +641,9 @@ function checkInvariants(w: World): void {
       w.violate(`${r.id}: report ${r.reportSeq} marked delivered with no note written`);
     }
     // A question note stands only for the question the task waits on.
-    if (w.cfg.ownerMessages === "via-main") {
-      const asks = w.notes.map((n) => messageNoteNameOf(n.text)).filter((n): n is string => !!n && n.startsWith(`${r.id}:ask:`));
-      if (asks.length > 1) w.violate(`${r.id}: ${asks.length} question notes stand`);
-      if (asks.length === 1 && r.askViaMain?.note !== asks[0]) w.violate(`${r.id}: question note ${asks[0]} stands while the task waits on ${r.askViaMain?.note ?? "nothing"}`);
-    }
+    const asks = w.notes.map((n) => messageNoteNameOf(n.text)).filter((n): n is string => !!n && n.startsWith(`${r.id}:ask:`));
+    if (asks.length > 1) w.violate(`${r.id}: ${asks.length} question notes stand`);
+    if (asks.length === 1 && r.askViaMain?.note !== asks[0]) w.violate(`${r.id}: question note ${asks[0]} stands while the task waits on ${r.askViaMain?.note ?? "nothing"}`);
     if (r.status === "cancelled" && (w.cron.get(r.sessionKey) ?? 0) > 0) w.violate(`${r.id}: cancelled with cron jobs left`);
   }
   // A record is forgotten only once it ended for good, and a failed one's
@@ -684,7 +673,7 @@ function checkInvariants(w: World): void {
 async function drain(w: World): Promise<void> {
   w.proc.store.failWrites = 0;
   w.proc.store.skipWrites = 0;
-  w.faults = { noteWrites: 0, sends: 0, notices: 0 };
+  w.faults = { noteWrites: 0, notices: 0 };
   w.quota = undefined;
   w.cron.clear();
   w.background.clear();
@@ -780,18 +769,17 @@ async function runOps(ops: Op[], cfg: Partial<SubsessionConfig>): Promise<string
  */
 const REGRESSIONS: Array<[Op[], Partial<SubsessionConfig>]> = [
   // task_ask gave the slot away mid-turn; finishing and reopening in that turn made two tasks active.
-  [[{ k: "spawn" }, { k: "ask", t: 0 }, { k: "finish", t: 0 }, { k: "reopen", t: 0 }], { maxRunning: 1, ownerMessages: "via-main" }],
+  [[{ k: "spawn" }, { k: "ask", t: 0 }, { k: "finish", t: 0 }, { k: "reopen", t: 0 }], { maxRunning: 1 }],
   // The write that marks a report delivered failed: nothing retried it.
-  [[{ k: "tool", t: 0 }, { k: "faultStore", n: 1, skip: 1 }, { k: "finish", t: 0 }, { k: "end", t: 0, how: "ok" }], { maxRunning: 1, ownerMessages: "via-main" }],
+  [[{ k: "tool", t: 0 }, { k: "faultStore", n: 1, skip: 1 }, { k: "finish", t: 0 }, { k: "end", t: 0, how: "ok" }], { maxRunning: 1 }],
   // The start of a queued task failed to write when a slot freed: it escaped the scheduler.
-  [[{ k: "spawn" }, { k: "tool", t: 0 }, { k: "finish", t: 0 }, { k: "faultStore", n: 1, skip: 1 }, { k: "end", t: 0, how: "ok" }], { maxRunning: 1, ownerMessages: "via-main" }],
+  [[{ k: "spawn" }, { k: "tool", t: 0 }, { k: "finish", t: 0 }, { k: "faultStore", n: 1, skip: 1 }, { k: "end", t: 0, how: "ok" }], { maxRunning: 1 }],
   // task_ask, then the turn failed: a restart ended the wait for the owner.
-  [[{ k: "ask", t: 0 }, { k: "end", t: 0, how: "fail" }, { k: "crash", downMs: 1_000 }], { maxRunning: 1, ownerMessages: "via-main" }],
+  [[{ k: "ask", t: 0 }, { k: "end", t: 0, how: "fail" }, { k: "crash", downMs: 1_000 }], { maxRunning: 1 }],
 ];
 
 const cfgArb = fc.record({
   maxRunning: fc.constantFrom(1, 2),
-  ownerMessages: fc.constantFrom<SubsessionConfig["ownerMessages"]>("via-main", "direct"),
 });
 
 beforeEach(() => {

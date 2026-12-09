@@ -46,7 +46,7 @@ export class SubsessionWakes {
   private readonly mirrorInFlight = new Set<string>();
   /** Sessions with a mirror wake turn queued: later rounds ride on it. */
   private readonly mirrorWakes: CoalescedWake;
-  /** Sessions with a task-message wake turn queued (subsessions.ownerMessages "via-main"). */
+  /** Sessions with a task-message wake turn queued. */
   private readonly messageWakes: CoalescedWake;
   /** Message wake retries per session, after turns that left the note unread: one timer per session. */
   private readonly retry: KeyedBackoff;
@@ -99,8 +99,7 @@ export class SubsessionWakes {
 
   /**
    * A silent turn on the owning session for the messages its tasks handed it
-   * (`subsession-message` notes: task_reply / task_ask with
-   * ownerMessages "via-main"). The notes ride in as the turn's pending-notes
+   * (`subsession-message` notes: task_reply / task_ask). The notes ride in as the turn's pending-notes
    * prefix; the turn decides whether and how the owner hears them. One
    * queued at a time per session, and it does not run when another turn has
    * already read them all. Unlike the mirror wake, not held back at the quota

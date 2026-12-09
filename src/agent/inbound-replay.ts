@@ -81,7 +81,7 @@ export class InboxReplay {
       // A message to a sub-session is not answered late in a chat: it waits
       // in the task's own queue like any other input, so the replay window
       // does not apply (ownerMessageIds dedups one handed over before).
-      const forTask = channel !== undefined && this.taskRouting.replayTaskKey(rec.channel, restoreMessage({ ...rec.message, images: undefined, documents: undefined }), rec.resolution) !== undefined;
+      const forTask = channel !== undefined && isTaskSessionKey(key);
       if (!forTask && (!channel || maxAgeMs <= 0 || now - rec.receivedAt > maxAgeMs)) {
         let message = restoreMessage({ ...rec.message, images: undefined, documents: undefined });
         let recordAt = key;
@@ -89,24 +89,6 @@ export class InboxReplay {
         // recorded in the owner's own conversation, where they can see it was
         // not processed: a task key's transcript is one nobody reads.
         const owner = isTaskSessionKey(key) ? this.router.ownerSessionKey() : undefined;
-        // An owner reply sent while a task was sending, still unmatched: the
-        // owner's session is told it may have been meant for that task.
-        const ref = message.replyToId ?? message.reactedToId;
-        const scope = this.router.ownerSessionKey();
-        if (!owner && scope && key === scope && ref && message.taskSendsInFlight?.length) {
-          // Matched once its sends settled and handed to that task before the
-          // crash (only the inbox's done-write was lost): the task has it, and
-          // asking the owner to send it again would run it twice.
-          const messageId = taskMessageId(rec.channel, message);
-          if (message.taskSendsInFlight.some((id) => this.taskRouting.taskHasOwnerMessage(id, messageId) === true)) {
-            this.inbox.markDone([rec.id]);
-            continue;
-          }
-          if (!this.taskRouting.warnUnmatchedReply(scope, ref, message.taskSendsInFlight, message.text)) {
-            log.error({ inboxId: rec.id }, "Could not persist the note for a stale unmatched reply; the inbox record is kept for the next start");
-            continue;
-          }
-        }
         if (owner) {
           const id = taskIdFromSessionKey(key) ?? key;
           // Handed over before the crash (only the inbox's done-write was
@@ -171,7 +153,6 @@ export class InboxReplay {
     if (stale.size > 0) this.recordInboundItems(stale, INBOX_STALE_NOT_PROCESSED);
 
     const perSession = new Map<string, number>();
-    for (const item of replay) item.rec = { ...item.rec, resolution: this.taskRouting.replayResolution(item.rec.channel, restoreMessage(item.rec.message), item.rec.resolution) };
     for (const { rec } of replay) perSession.set(rec.resolution.sessionKey, (perSession.get(rec.resolution.sessionKey) ?? 0) + 1);
     for (const [key, count] of perSession) {
       this.queuePendingNote(key, formatTomoEvent(

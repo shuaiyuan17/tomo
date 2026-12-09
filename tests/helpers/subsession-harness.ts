@@ -30,8 +30,6 @@ export interface SubsessionHarness {
   notes: Map<string, string[]>;
   /** Pending notes per session, as written to disk. */
   disk: Map<string, string[]>;
-  /** sendToScope: what reached a scope's chat. */
-  sent: Array<{ parentKey: string; text: string }>;
   /** noticeToScope (`to` is the scope) and noticeOwner (`to` is "owner"). */
   notices: Array<{ to: string; text: string }>;
   /** wakeScope calls. */
@@ -66,12 +64,6 @@ export interface SubsessionHarness {
   duringNoteWrite?: () => void;
   /** Later re-writes of the held notes that fail. */
   persistFails: number;
-  /** The next N sends to the owning scope fail. */
-  sendFails: number;
-  /** Sends that throw (a channel failure surfacing as an exception). */
-  sendThrows: number;
-  /** Message ids the next send answers with. */
-  nextIds: string[];
   registryReadable: boolean;
   /** hasTurnInFlight's answer. */
   inFlight: boolean;
@@ -120,7 +112,6 @@ export function subsessionHarness(opts: SubsessionHarnessOptions): SubsessionHar
     get prompts(): string[] { return (this as unknown as SubsessionHarness).turns.map((t) => t.prompt); },
     notes: new Map(),
     disk: opts.disk ?? new Map(),
-    sent: [],
     notices: [],
     wakes: [],
     wakeSawDelivered: [],
@@ -138,9 +129,6 @@ export function subsessionHarness(opts: SubsessionHarnessOptions): SubsessionHar
     background: new Set(),
     noteWriteFails: 0,
     persistFails: 0,
-    sendFails: 0,
-    sendThrows: 0,
-    nextIds: [],
     registryReadable: true,
     inFlight: false,
     clock: opts.clock ?? 0,
@@ -159,12 +147,6 @@ export function subsessionHarness(opts: SubsessionHarnessOptions): SubsessionHar
       h.sdk.add(key);
       await new Promise((r) => setImmediate(r));
       return h.onTurn(turn, h);
-    },
-    sendToScope: async (parentKey, text) => {
-      if (h.sendFails > 0) { h.sendFails -= 1; return { ok: false, error: "channel down" }; }
-      if (h.sendThrows > 0) { h.sendThrows -= 1; throw new Error("channel send threw"); }
-      h.sent.push({ parentKey, text });
-      return { ok: true, channel: "telegram", messageIds: h.nextIds.splice(0) };
     },
     noticeToScope: async (to, text) => { h.notices.push({ to, text }); },
     noticeOwner: async (text) => {

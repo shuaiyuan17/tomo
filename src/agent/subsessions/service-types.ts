@@ -49,14 +49,6 @@ export interface TaskTurnOutcome {
   budget?: { spentCents: number; capCents: number; unsent?: true };
 }
 
-/** Where a task's outward message landed: provider ids, for reply threading. */
-export interface ScopeSendResult {
-  ok: boolean;
-  error?: string;
-  channel?: string;
-  messageIds?: string[];
-}
-
 export type OwnerMessageResult =
   | { ok: true; record: SubsessionRecord; duplicate: boolean }
   /**
@@ -84,12 +76,6 @@ export interface SubsessionServiceDeps {
    * lead its message), with no pending notes or stamp in front.
    */
   runTaskTurn(key: string, prompt: string, opts: { bare: boolean }): Promise<TaskTurnOutcome>;
-  /**
-   * Put `text` (the task's own words, prefix included) into the owning
-   * session's chat, recorded there like any direct send. `taskKey` is the
-   * caller, whose audience decides which attachments may go.
-   */
-  sendToScope(parentKey: string, text: string, taskKey: string, noteFrom: string, harnessPrefix: string): Promise<ScopeSendResult>;
   /** Is a turn in flight on the key right now? */
   hasTurnInFlight?(key: string): boolean;
   /**
@@ -100,7 +86,10 @@ export interface SubsessionServiceDeps {
   hasBackgroundWork?(key: string): boolean;
   /** Close the key's live session (idle), so its next turn is built afresh. */
   closeSession?(key: string): void;
-  /** A harness notice about a task, to the owning scope's chat. Rejects when it did not go out. */
+  /**
+   * A harness notice about a task, to the owning scope's chat: only when its
+   * note to the owning session could not be saved. Rejects when it did not go out.
+   */
   noticeToScope(parentKey: string, text: OwnerText): Promise<void>;
   queuePendingNote(key: string, note: string): boolean;
   /**
@@ -125,7 +114,7 @@ export interface SubsessionServiceDeps {
   persistPendingNotes?(key: string): boolean;
   /** A harness notice to the owner's own chat (no task to attribute it to). `false`: it could not be sent (no reachable DM). */
   noticeOwner(text: OwnerText): Promise<boolean | void>;
-  /** The owner's own main session key (where notices about sub-sessions as a whole go, ownerMessages "via-main"). */
+  /** The owner's own main session key (where notices about sub-sessions as a whole go). */
   ownerKey?(): string | undefined;
   /**
    * A silent turn on the owning session that reads the notes queued for it.
@@ -176,7 +165,7 @@ export interface SubsessionServiceDeps {
    */
   mirrorWake?(parentKey: string): void;
   /**
-   * ownerMessages "via-main": a silent turn on the owning session for the
+   * A silent turn on the owning session for the
    * `subsession-message` notes its tasks handed it. Merged while one is
    * queued; it runs only if such a note is still unread when it starts.
    */
@@ -197,14 +186,13 @@ export interface SubsessionServiceDeps {
 export type SpawnResult = { ok: true; record: SubsessionRecord } | { ok: false; error: string };
 
 /**
- * How a task's words went: `direct` to the owner's chat, `main` as a note to
- * the owning session, `panel` kept in the web task panel. `waiting`
+ * How a task's words went: `main` as a note to the owning session, `panel` kept in the web task panel. `waiting`
  * (task_ask): the task now waits for the owner.
  */
 export interface SpeakResult {
   ok: boolean;
   error?: string;
-  via?: "direct" | "main" | "panel";
+  via?: "main" | "panel";
   waiting?: boolean;
   /** task_ask: not handed over after all (input is pending that the turn has not read). */
   withdrawn?: boolean;

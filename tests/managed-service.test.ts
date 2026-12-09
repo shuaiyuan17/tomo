@@ -30,16 +30,14 @@ interface H {
   notes: Map<string, string[]>;
   notices: string[];
   localTurns: string[];
-  /** What went straight to the owner's chat (ownerMessages "direct"). */
-  sent: string[];
   enabled: boolean;
 }
 
 function harness(opts: { api?: FakeManagedApi; store?: SubsessionStore; cfg?: Partial<SubsessionConfig> } = {}): H {
   const store = opts.store ?? new SubsessionStore(join(dir, "subsessions.json"), { strictTransitions: true });
   const api = opts.api ?? new FakeManagedApi();
-  const h = { store, api, notes: new Map<string, string[]>(), notices: [] as string[], localTurns: [] as string[], sent: [] as string[], enabled: true } as H;
-  const tools = (key: string) => buildTaskSelfTools({ service: () => h.service, key, ownerMessages: "direct", managed: true }) as unknown as TaskToolDefinition[];
+  const h = { store, api, notes: new Map<string, string[]>(), notices: [] as string[], localTurns: [] as string[], enabled: true } as H;
+  const tools = (key: string) => buildTaskSelfTools({ service: () => h.service, key, managed: true }) as unknown as TaskToolDefinition[];
   h.backend = new ManagedBackend({
     config: () => ({ credentialName: "anthropic-managed", defaultModel: "claude-opus-5-5", budgetStepCents: 500 }),
     readApiKey: async () => "sk-ant-api03-test-key-0123456789abcdef",
@@ -55,9 +53,8 @@ function harness(opts: { api?: FakeManagedApi; store?: SubsessionStore; cfg?: Pa
   });
   h.service = new SubsessionService({
     store,
-    config: () => ({ ...DEFAULT_SUBSESSIONS, ownerMessages: "direct", enabled: true, ...opts.cfg }),
+    config: () => ({ ...DEFAULT_SUBSESSIONS, enabled: true, ...opts.cfg }),
     runTaskTurn: async (key) => { h.localTurns.push(key); return { ok: true }; },
-    sendToScope: async (_to, text) => { h.sent.push(text); return { ok: true }; },
     noticeToScope: async (_to, text) => { h.notices.push(text); },
     noticeOwner: async (text) => { h.notices.push(text); },
     queuePendingNote: (key, note) => { h.notes.set(key, [...(h.notes.get(key) ?? []), note]); return true; },
@@ -163,23 +160,22 @@ describe("cloud tasks: what it says and is told", () => {
     await vi.waitFor(() => expect(h.store.get("s1")?.status).toBe("waiting"), { timeout: 3_000 });
     return h;
   }
-  const said = (h: H) => [...h.sent, ...(h.notes.get("dm:owner") ?? [])].join("\n");
+  const said = (h: H) => (h.notes.get("dm:owner") ?? []).join("\n");
 
-  for (const ownerMessages of ["via-main", "direct"] as const) {
-    it(`its words carry no file or sticker of this machine (${ownerMessages})`, async () => {
-      const h = await started({ ownerMessages }, "Social media: none\nMEDIA:/tmp/a.png\nSTICKER:abc");
-      for (const tag of ["MEDIA:/tmp/a.png", "media: \"/tmp/a b.png\"", "STICKER:abc", "MEDIA:"]) {
-        expect(await h.service.reply("task:s1", `here\n${tag}`)).toMatchObject({ ok: false, error: expect.stringContaining("can't be sent from the cloud") });
-        expect(await h.service.ask("task:s1", `this one?\n${tag}`)).toMatchObject({ ok: false, error: expect.stringContaining("can't be sent from the cloud") });
-      }
-      expect(said(h)).not.toContain("/tmp/a");
-      // A turn's plain text, sent because it called no tool: the words go, the tags don't.
-      h.service.ownerMessage("dm:owner", "s1", "anything?");
-      await vi.waitFor(() => expect(said(h)).toContain("/tmp/a.png"), { timeout: 3_000 });
-      expect(said(h)).toContain("Social media - none");
-      expect(said(h)).not.toMatch(/\b(MEDIA|STICKER):/i);
-    });
-  }
+  it("its words carry no file or sticker of this machine", async () => {
+    const h = await started({}, "Social media: none\nMEDIA:/tmp/a.png\nSTICKER:abc");
+    for (const tag of ["MEDIA:/tmp/a.png", "media: \"/tmp/a b.png\"", "STICKER:abc", "MEDIA:"]) {
+      expect(await h.service.reply("task:s1", `here\n${tag}`)).toMatchObject({ ok: false, error: expect.stringContaining("can't be sent from the cloud") });
+      expect(await h.service.ask("task:s1", `this one?\n${tag}`)).toMatchObject({ ok: false, error: expect.stringContaining("can't be sent from the cloud") });
+    }
+    expect(said(h)).not.toContain("/tmp/a");
+    // A turn's plain text, sent because it called no tool: the words go, the tags don't.
+    h.service.ownerMessage("dm:owner", "s1", "anything?");
+    await vi.waitFor(() => expect(said(h)).toContain("/tmp/a.png"), { timeout: 3_000 });
+    expect(said(h)).toContain("Social media - none");
+    expect(said(h)).not.toMatch(/\b(MEDIA|STICKER):/i);
+  });
+
 
   it("nor does its report", async () => {
     const h = harness();

@@ -40,14 +40,16 @@ export function relinkCompactOrphans(sdkSessionId: string, sdkSessionsDir: strin
       sleepMs(5);
       snapshot = readWholeFileFromFd(source);
     }
+    if (snapshot.hasPartialTail) {
+      // Still unfinished: never rename over bytes someone may be writing. A
+      // line a dead writer left is ended by the next append, and the resume
+      // after that re-links.
+      log.warn({ sessionId: sdkSessionId }, "A write to the session file is unfinished; not checking it for orphaned records");
+      return 0;
+    }
     const lines = snapshot.text.split("\n");
     const relinked = relinkLines(lines);
     if (relinked === 0) return 0;
-    if (snapshot.hasPartialTail) {
-      // Nobody is finishing that line: a writer died in it. It is no record
-      // and never will be; without this the orphans would stay for good.
-      log.warn({ sessionId: sdkSessionId }, "Dropping an unfinished last line while re-linking a session file");
-    }
     writeFileAtomicSync(path, lines.join("\n"), {
       fsync: true,
       // Another rewrite published meanwhile: renaming would undo it.

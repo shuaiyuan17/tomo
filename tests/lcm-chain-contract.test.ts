@@ -353,11 +353,16 @@ describe("LCM rewrite, checked by the SDK's own loader before it is published", 
 
     });
 
-    it("still re-links when a writer died in the middle of the last line", async () => {
+    it("never renames over an unfinished write", async () => {
       const f = buildFixture();
       const { path, leaf, summaryUuid } = await compactToLeaf(f);
       const late = append(f, path, leaf);
-      appendFileSync(path, '{"type":"user"');
+      appendFileSync(path, '{"type":"last-prompt"');
+      const before = readFileSync(path, "utf8");
+      expect(relinkCompactOrphans(f.sessionId, sdkSessionsDir)).toBe(0);
+      expect(readFileSync(path, "utf8")).toBe(before);
+
+      appendFileSync(path, "}\n");
       expect(relinkCompactOrphans(f.sessionId, sdkSessionsDir)).toBe(1);
       expect(await chain(f.sessionId)).toEqual([f.oldBlockUuid, summaryUuid, late]);
     });

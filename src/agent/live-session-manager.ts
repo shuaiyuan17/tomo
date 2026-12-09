@@ -705,6 +705,13 @@ export class LiveSessionManager {
       this.sweepPromptChanges();
 
       const session = this.liveSessions.get(key);
+      if (session && this.reloadDueBeforeTurn(key, session)) {
+        this.consumeReloadTrigger(key, this.sdkIdOf(key, session));
+        this.closeToResume(key, session);
+        this.compactReservations.clear(key);
+        log.info({ key }, "Session file was rewritten while the session was idle; reloading it before this turn");
+        continue;
+      }
       if (session?.isAlive()) { session.noteActivity(); return session; }
 
       const created = await (this.liveSessionCreates.get(key) ?? this.startCreate(key));
@@ -1660,7 +1667,7 @@ export class LiveSessionManager {
         // Both checked again with NO await before the prompt is handed over: a
         // compact may have rewritten the file, and a group's turn may have
         // registered on the key, during the waits above.
-        if (this.reloadDueBeforeTurn(key, session)) continue;
+        if (this.reloadDueBeforeTurn(key, session)) continue; // getOrCreateLiveSession reloads it
         if (!this.lacksRequiredSharedPrompt(key, session)) break;
         if (steer) throw new SteerDeclinedError();
       }
@@ -1843,13 +1850,6 @@ export class LiveSessionManager {
     let deadline: number | undefined;
     for (;;) {
       const session = await this.getOrCreateLiveSession(key, () => token.interrupted);
-      if (!token.interrupted && this.reloadDueBeforeTurn(key, session)) {
-        this.consumeReloadTrigger(key, this.sdkIdOf(key, session));
-        this.closeToResume(key, session);
-        this.compactReservations.clear(key);
-        log.info({ key }, "Session file was rewritten while the session was idle; reloading it before this turn");
-        continue;
-      }
       // A dead session (discarded by a rewind or by shutdown) and a turn a
       // rewind stopped are the caller's to end. NOT `stopping` with a live
       // session: the caller comes back here for as long as a group's turn has
@@ -1898,7 +1898,7 @@ export class LiveSessionManager {
    * the end of its turn (recordTurnCompletion).
    */
   private reloadDueBeforeTurn(key: string, session: LiveSession): boolean {
-    if (this.stopping || !session.isAlive() || session.isBusy()) return false;
+    if (this.stopping || this.liveSessions.get(key) !== session || !session.isAlive() || session.isBusy()) return false;
     const sid = this.sdkIdOf(key, session);
     return !!sid && existsSync(getCompactTriggerPath(sid, config.sdkSessionsDir));
   }

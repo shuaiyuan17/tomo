@@ -426,7 +426,7 @@ export interface WebCostDay {
   recorded: boolean;
   /** Before the #389 fix (Sep 23): too high, shown marked, never compared. */
   overcounted: boolean;
-  /** Rebuilt from the activity log (`tomo usage backfill`). */
+  /** Rebuilt from the activity log (backfill.ndjson). */
   backfilled: boolean;
 }
 /** One local clock hour, summed over the range. */

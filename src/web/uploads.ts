@@ -197,11 +197,6 @@ function stagedUpload(dir: string, uploadId: string, now: number): { kind: "imag
   } finally { closeSync(fd); }
 }
 
-/** Daemon: remove staged uploads once their message is recorded. */
-export function removeUploads(dir: string, uploadIds: readonly string[]): void {
-  for (const id of uploadIds) discardUpload(dir, id);
-}
-
 /**
  * Daemon: CLAIM every upload of one message, atomically per file — each is
  * renamed to `<name>.claim-<tag>` (a rename either happens or not, so two

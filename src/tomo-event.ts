@@ -190,8 +190,7 @@ function parseAttrs(raw: string): Map<string, string> {
 /**
  * Parse a `<tomo-event>` envelope at the start of `text`. Returns null when
  * the text doesn't begin with a complete envelope (including all legacy
- * `System:` / `[System: ...]` messages — use isHarnessEventText for the
- * tolerant dual-format check).
+ * `System:` / `[System: ...]` messages).
  */
 export function parseTomoEvent(text: string): ParsedTomoEvent | null {
   const m = LEADING_ENVELOPE_RE.exec(text.trimStart());
@@ -259,17 +258,4 @@ export function stripLeadingTomoEvents(text: string): string {
     out = out.replace(/^<tomo-event\b[^>]*>[\s\S]*?<\/tomo-event>\s*/, "");
   }
   return out;
-}
-
-/**
- * Tolerant dual-format check: does this text begin with a harness-composed
- * event, in either the new `<tomo-event>` envelope or one of the legacy
- * conventions (`System: ...` bare prefix, `[System: ...]` bracketed note)?
- * Old transcripts are never migrated, so readers must accept both.
- */
-export function isHarnessEventText(text: string): boolean {
-  const t = text.trimStart();
-  return t.startsWith(TOMO_EVENT_OPEN_TAG)
-    || t.startsWith(LEGACY_SYSTEM_PREFIX)
-    || t.startsWith(LEGACY_BRACKETED_SYSTEM_PREFIX);
 }

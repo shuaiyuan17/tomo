@@ -486,25 +486,6 @@ export class SessionStore {
     }
   }
 
-  /** Append a tool summary entry for a completed tool chain */
-  appendToolSummary(key: string, opts: {
-    toolsUsed: string[];
-    toolCallCount: number;
-    content: string;
-    timestamp: number;
-    sdkMessageUuid?: string;
-  }): void {
-    this.append(key, {
-      role: "tool_summary",
-      content: opts.content,
-      channel: "sdk",
-      timestamp: opts.timestamp,
-      toolsUsed: opts.toolsUsed,
-      toolCallCount: opts.toolCallCount,
-      sdkMessageUuid: opts.sdkMessageUuid,
-    });
-  }
-
   /** Search the transcript by text query; see `searchTranscript` in transcript-search.ts. */
   searchTranscript(key: string, opts: {
     query?: string;

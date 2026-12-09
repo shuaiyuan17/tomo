@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { claimUploads, recoverClaims, discardUpload, MAX_STAGED_UPLOADS, MAX_UPLOAD_BYTES, stageUpload, sweepUploads, readUpload, removeUploads, UPLOAD_TTL_MS, UploadError } from "../src/web/uploads.js";
+import { claimUploads, recoverClaims, discardUpload, MAX_STAGED_UPLOADS, MAX_UPLOAD_BYTES, stageUpload, sweepUploads, readUpload, UPLOAD_TTL_MS, UploadError } from "../src/web/uploads.js";
 import { WebChannel } from "../src/channels/web.js";
 import { WatchBus } from "../src/watch/bus.js";
 import { isImageFiledFor } from "../src/channels/imageStore.js";
@@ -50,7 +50,7 @@ describe("staged uploads (server)", () => {
     const { uploadId } = stageUpload(dir, PNG);
     expect(readUpload(dir, uploadId)?.bytes.equals(PNG)).toBe(true);
     expect(readUpload(dir, uploadId)?.type).toBe("image/png");
-    removeUploads(dir, [uploadId]);
+    discardUpload(dir, uploadId);
     expect(readUpload(dir, uploadId)).toBeUndefined();
     for (const bad of ["../x", "", "A".repeat(32), `${uploadId}.png`]) expect(readUpload(dir, bad)).toBeUndefined();
     const other = stageUpload(dir, PNG).uploadId;

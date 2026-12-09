@@ -394,14 +394,6 @@ export function groupSummary(tools: ToolRow[]): string {
 }
 
 /**
- * Whether a group is open: the reader's own choice if made; otherwise closed
- * (every group, the growing last one too: its summary line names the running call).
- */
-export function groupOpen(choices: Readonly<Record<string, boolean>>, key: string): boolean {
-  return choices[key] ?? false;
-}
-
-/**
  * A group's one line. While its turn runs it says only what the agent is
  * doing now: the latest call's title, shimmering ("Run the test suite…"; no
  * ellipsis in the moment between two calls). Once the turn is over it sums
@@ -411,10 +403,4 @@ export function groupLabel(tools: ToolRow[], running = false): { lead: string; r
   const latest = tools.at(-1);
   if (!running || !latest) return { lead: groupSummary(tools) };
   return { lead: "", running: `${activityLine(latest)?.title ?? (latest.summary || latest.name)}${latest.result ? "" : "…"}` };
-}
-
-/** The call still waiting for its result in a running group, if any. */
-export function pendingTool(tools: ToolRow[]): ToolRow | undefined {
-  const last = tools.at(-1);
-  return last && !last.result ? last : undefined;
 }

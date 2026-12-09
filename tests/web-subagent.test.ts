@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { behind, elapsedSince, followStep, groupLabel, groupOpen, groupRows, groupStart, groupSummary, INITIAL_TRANSCRIPT, isOutputTask, MAX_KEPT_ITEMS, pendingTool,
+import { behind, elapsedSince, followStep, groupLabel, groupRows, groupStart, groupSummary, INITIAL_TRANSCRIPT, isOutputTask, MAX_KEPT_ITEMS,
   POLL_MS, preview, PREVIEW_CHARS, stripAnsi, transcriptReducer, viewRows, type ToolRow, type TranscriptAction, type TranscriptState } from "../web/src/subagent.js";
 import type { SubagentItem, SubagentPage } from "../src/web/protocol.js";
 
@@ -166,14 +166,11 @@ describe("tool-call groups", () => {
     expect(groupSummary(tools)).toBe("Read 3 files, ran 2 commands, ran a search, edited a file");
     const mixed = [{ name: "mcp__tomo-internal__recall" }, { name: "Edit" }, { name: "Write" }, { name: "Agent" }, { name: "WebFetch" }, { name: "Glob" }, { name: "Grep" }] as ToolRow[];
     expect(groupSummary(mixed)).toBe("Used a tool, edited 2 files, started a subagent, looked up a page, ran 2 searches");
-    expect(pendingTool(tools)).toBeUndefined();
-    const running = viewRows([...call("Read", "1"), ...call("Bash", "2", false)]) as ToolRow[];
-    expect(pendingTool(running)?.name).toBe("Bash");
   });
 
   it("a closed running group says only what it is doing now: the latest call by its title; the summary comes when the turn is over", () => {
     const running = viewRows([...call("Read", "1"), ...call("Read", "2"), ...call("Bash", "3", false)]) as ToolRow[];
-    const pending = pendingTool(running)!;
+    const pending = running.at(-1)!;
     expect(groupLabel(running, true)).toEqual({ lead: "", running: `${pending.summary || "Bash"}…` });
     const described = { ...pending, summary: "Run the test suite" };
     expect(groupLabel([described], true)).toEqual({ lead: "", running: "Run the test suite…" });
@@ -183,10 +180,7 @@ describe("tool-call groups", () => {
     expect(groupLabel(running)).toEqual({ lead: groupSummary(running) });
   });
 
-  it("open state: every group starts closed, the running last one too; the reader's choice sticks to the key", () => {
-    expect(groupOpen({}, "k")).toBe(false);
-    expect(groupOpen({ k: false }, "k")).toBe(false);
-    expect(groupOpen({ k: true }, "k")).toBe(true);
+  it("a group keeps its key as it grows, so a stored open/closed choice keeps applying", () => {
     // The key survives growth, so a stored choice keeps applying after new calls arrive.
     const before = groupRows(viewRows([...call("Read", "g1"), ...call("Read", "g2")]));
     const after = groupRows(viewRows([...call("Read", "g1"), ...call("Read", "g2"), ...call("Bash", "g3")]));

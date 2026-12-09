@@ -333,9 +333,6 @@ export function repoResource(repo: Pick<ManagedRepoState, "name" | "baseSha">, t
   };
 }
 
-/** Where the repository is in the sandbox (the platform's default mount). */
-export const repoMountPath = (repo: Pick<ManagedRepoState, "name">) => `/workspace/${repo.name.split("/")[1]}`;
-
 // ---------------------------------------------------------------------------
 // push_branch, open_pr, and the repository's state for the report
 // ---------------------------------------------------------------------------

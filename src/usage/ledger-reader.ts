@@ -139,8 +139,7 @@ export class LedgerReader {
    * start marker. Anything at or after it is the live ledger's (a turn whose
    * row failed to land has its cost on the next live row), so it is dropped
    * here even if a backfill wrote it; without a marker there is no history to
-   * add. The file is replaced whole on each backfill, so the cache reads it
-   * again then.
+   * add.
    */
   backfillRows(): CostRow[] {
     const startedAt = readLedgerStarted(this.dir);

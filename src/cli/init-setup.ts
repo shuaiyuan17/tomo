@@ -79,8 +79,8 @@ export interface ChannelSetupResult {
 }
 
 /**
- * The channel step of `tomo init`: Telegram, iMessage, or both (the local
- * web UI is always on). Null when cancelled.
+ * The channel step of `tomo init`: Telegram, iMessage, both, or neither (the
+ * local web UI is always on, and is enough to start with). Null when cancelled.
  */
 export async function runChannelSetup(
   prompts: InitPromptPort,
@@ -89,21 +89,23 @@ export async function runChannelSetup(
   let channels: InitChannel[];
   for (;;) {
     const picked = await prompts.multiselect({
-      message: "Where will you talk to Tomo? (space to select; the local web UI is always on)",
+      message: "Where will you talk to Tomo? (space to select; the web UI in your browser is always on)",
       options: [
         { value: "telegram", label: "Telegram", hint: "a bot you create with @BotFather" },
         { value: "imessage", label: "iMessage", hint: opts.isMac ? "this Mac's Messages app, via the imsg CLI" : "macOS only" },
+        { value: "web", label: "Just the web UI for now", hint: "add Telegram or iMessage later with `tomo config`" },
       ],
       required: true,
     });
     if (prompts.isCancel(picked)) return null;
-    channels = (picked as string[]).filter((c): c is InitChannel => c === "telegram" || c === "imessage");
+    const values = picked as string[];
+    channels = values.filter((c): c is InitChannel => c === "telegram" || c === "imessage");
     if (channels.includes("imessage") && !opts.isMac) {
       prompts.log.warn("iMessage needs macOS; skipping it.");
       channels = channels.filter((c) => c !== "imessage");
     }
-    if (channels.length > 0) break;
-    prompts.log.warn("Pick at least one channel.");
+    if (channels.length > 0 || values.includes("web")) break;
+    prompts.log.warn("Pick a channel, or \"Just the web UI for now\".");
   }
 
   const result: ChannelSetupResult = { channels };
@@ -290,6 +292,13 @@ export function mergeInitConfig(
     imessage: picked.includes("imessage") ? freshOwner.imessage : (oldOwner.imessage ?? []),
   };
   replaced.add("owner");
+
+  // Web only: the web UI is the way in, so a config that turned it off turns it back on.
+  const web = out.web && typeof out.web === "object" ? out.web as Record<string, unknown> : undefined;
+  if (picked.length === 0 && web?.enabled === false) {
+    out.web = { ...web, enabled: true };
+    replaced.add("web");
+  }
 
   const freshChannels = (fresh.channels ?? {}) as Record<string, Record<string, unknown>>;
   if (Object.keys(freshChannels).length > 0) {

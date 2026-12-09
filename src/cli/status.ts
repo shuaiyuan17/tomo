@@ -272,7 +272,7 @@ function renderWeb(web: NonNullable<StatusReport["web"]>, now: number): string {
   // running: while it is starting, backing off or failed (typically "port in
   // use"), the listener may be someone else.
   const supervisedDown = rec !== null && rec.state !== "running";
-  if (web.listening && !supervisedDown) return `listening on 127.0.0.1:${web.port}`;
+  if (web.listening && !supervisedDown) return `listening on 127.0.0.1:${web.port} (\`tomo web\` prints your link)`;
   const detail: string[] = [];
   if (rec && rec.restarts > 0) detail.push(`${rec.restarts} consecutive failed start${rec.restarts === 1 ? "" : "s"}`);
   if (rec?.lastError) detail.push(`last: ${rec.lastError}`);

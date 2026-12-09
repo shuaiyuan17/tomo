@@ -7,6 +7,7 @@ import { printBanner } from "./banner.js";
 import { writeMemoryCores } from "./memory-skeleton.js";
 import { enableAutostart, isAutostartEnabled, isMacOS } from "./service.js";
 import { awaitLaunchedDaemon, renderStartOutcome } from "./startup-view.js";
+import { awaitWebAccessLink, renderWebLink } from "./web-link.js";
 import { startupReportPath } from "../startup-report.js";
 import { getRunningPid, isPidAlive } from "./status-info.js";
 import { writeJsonAtomicSync } from "../fs-utils.js";
@@ -271,6 +272,7 @@ export const initCommand = new Command("init")
 
     // 4. Configuration
     let channelsPicked: InitChannel[] = [];
+    let webOnly = false;
     if (!isReinit) {
       p.log.step("Channels");
       const setup = await runChannelSetup(initPrompts, { isMac: isMacOS(), probeImsg: () => probeImsgCli() });
@@ -279,6 +281,7 @@ export const initCommand = new Command("init")
         process.exit(0);
       }
       channelsPicked = setup.channels;
+      webOnly = setup.channels.length === 0;
 
       const model = await p.select({
         message: "Default model",
@@ -409,11 +412,18 @@ export const initCommand = new Command("init")
       "Your files",
     );
 
-    const where = channelsPicked.length === 0 ? "" : ` on ${channelsPicked.map((c) => (c === "telegram" ? "Telegram" : "iMessage")).join(" or ")}`;
+    const where = webOnly ? " in the web UI" : channelsPicked.length === 0 ? "" : ` on ${channelsPicked.map((c) => (c === "telegram" ? "Telegram" : "iMessage")).join(" or ")}`;
     // Say "running" only once the daemon has actually come up: the plist
     // existing proves nothing (a missing permission makes launchd restart a
     // dying process every 30 seconds).
-    const running = autostartedNow ? await waitForAutostartedDaemon(autostartAskedAt) : isAutostartEnabled() && getRunningPid() !== null;
+    const started = autostartedNow ? await waitForAutostartedDaemon(autostartAskedAt) : null;
+    const runningPid = started ? started.pid : isAutostartEnabled() ? getRunningPid() : null;
+    const running = started ? started.state : runningPid !== null;
+    // The way into the web UI, once it is serving (web-link.ts).
+    if (runningPid !== null && running !== "down" && webEnabledIn(configPath)) {
+      const outcome = await awaitWebAccessLink({ tomoHome: defaultRuntimePaths.tomoHome, daemonPid: runningPid });
+      p.log.info(renderWebLink(outcome).join("\n"));
+    }
     if (running === "up") {
       p.outro(`${agentLabel} is running — say hi${where}!`);
     } else if (running === "starting") {
@@ -444,12 +454,22 @@ export function writeInitConfig(configPath: string, backupPath: string, config: 
   writeJsonAtomicSync(configPath, config, { mode: 0o600 });
 }
 
+/** Whether the config init just wrote leaves the web UI on (it is on unless turned off). */
+function webEnabledIn(configPath: string): boolean {
+  try {
+    const raw = JSON.parse(readFileSync(configPath, "utf-8")) as { web?: { enabled?: unknown } };
+    return raw.web?.enabled !== false;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * After enabling autostart: wait for launchd's daemon to start, and print how
  * each channel did. "up": every channel is up; "partial": running, but a chat
  * channel is down; "down": not running.
  */
-async function waitForAutostartedDaemon(since: number): Promise<"up" | "partial" | "starting" | "down"> {
+async function waitForAutostartedDaemon(since: number): Promise<{ state: "up" | "partial" | "starting" | "down"; pid: number | null }> {
   const s = p.spinner();
   s.start("Waiting for Tomo to start");
   const { pid, outcome } = await awaitLaunchedDaemon({
@@ -463,14 +483,14 @@ async function waitForAutostartedDaemon(since: number): Promise<"up" | "partial"
   if (pid === null && outcome.kind === "timeout") {
     s.stop("Tomo has not started yet");
     p.log.warn("Nothing started within 15 seconds. `tomo status` shows whether it is running; `tomo logs` shows why not.");
-    return "down";
+    return { state: "down", pid: null };
   }
   s.stop(head ?? "Tomo started");
   if (rest.length > 0) (view.ok ? p.log.info : p.log.error)(rest.join("\n"));
-  if (!view.ok) return "down";
-  if (outcome.kind === "timeout") return "starting";
+  if (!view.ok) return { state: "down", pid };
+  if (outcome.kind === "timeout") return { state: "starting", pid };
   const down = outcome.report ? Object.values(outcome.report.channels).some((h) => h.state === "down") : false;
-  return down ? "partial" : "up";
+  return { state: down ? "partial" : "up", pid };
 }
 
 async function askPersonality(): Promise<Personality | null> {

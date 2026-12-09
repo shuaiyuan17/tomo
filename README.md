@@ -38,26 +38,26 @@ npm install -g tomo-ai
 ```
 
 ```bash
-tomo init       # Pick Telegram and/or iMessage, set yourself as the owner, choose a model
+tomo init       # Pick Telegram, iMessage, or just the web UI; set yourself as the owner; choose a model
 ```
 
 ```bash
 tomo start      # Runs in the background
 ```
 
-That's it — message Tomo on the channel you picked. `tomo init` creates your owner session up front, so a channel you connect later (`tomo config` → Owner / Channels) joins the same conversation.
+That's it — message Tomo on the channel you picked, or open the web link `tomo start` prints. `tomo init` creates your owner session up front, so a channel you connect later (`tomo config` → Owner / Channels) joins the same conversation.
 
-**Web chat.** The local web UI is on by default at `127.0.0.1:9465`. Get your private access link with:
+**Web chat.** The local web UI is on by default at `127.0.0.1:9465`, and is enough to start with: pick "Just the web UI for now" in `tomo init` and add a chat app later. `tomo start` prints your private access link; get it again with:
 
 ```bash
-cat ~/.tomo/web-access.log
+tomo web        # add --open to open it in your browser
 ```
 
 ### Requirements
 
 - **Node.js 22.16+ or 24+** (Node 23 is not supported; Tomo keeps its runtime state in the built-in `node:sqlite`)
 - **A Claude login or an Anthropic API key.** Tomo bundles the Claude Code binary through its Agent SDK dependency, so no separate `claude` install is needed; `tomo init` offers to log in, and `/login` in your DM refreshes it later. [LiteLLM gateways](docs/configuration.md#litellm--chatgpt-subscription-models) support other backends.
-- **At least one messaging channel:**
+- **Optionally, a messaging channel** (the web UI works without one):
   - **Telegram** — a bot token from [@BotFather](https://t.me/BotFather)
   - **iMessage** — a Mac with its own iMessage address for Tomo, the [imsg CLI](https://github.com/openclaw/imsg), Full Disk Access and Messages automation. Follow the [iMessage setup guide](docs/imessage-setup.md)
 

@@ -598,6 +598,11 @@ async function startDaemon(): Promise<void> {
     const view = renderStartOutcome(settled, childPid);
     for (const line of view.lines) (view.ok ? console.log : console.error)(line);
     if (view.ok) {
+      const { config } = await import("../config.js");
+      if (config.web?.enabled) {
+        const { awaitWebAccessLink, renderWebLink } = await import("./web-link.js");
+        for (const line of renderWebLink(await awaitWebAccessLink({ tomoHome: TOMO_HOME, daemonPid: childPid }))) console.log(line);
+      }
       console.log(`Logs: ${logFile}`);
       process.exit(0);
     }

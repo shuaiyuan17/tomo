@@ -1298,6 +1298,18 @@ describe("skillsCanUseTool", () => {
     expect(await allow("Bash", { command: "cp /ws/.claude/skills/a.md ~/.claude/settings.json" })).toBe("deny");
   });
 
+  it("tells the agent how to rewrite a Bash command that touches nothing protected", async () => {
+    const message = async (command: string) => {
+      const result = await skillsCanUseTool("Bash", { command });
+      return result.behavior === "deny" ? result.message : "";
+    };
+    const unclear = await message("(cd dist && zip -r ../out.zip .); rm -rf dist");
+    expect(unclear).toContain("separate commands with absolute paths");
+    expect(unclear).not.toContain("skills");
+    expect(await message("rm -rf /ws/.claude/agents")).toContain("/ws/.claude/skills/");
+    expect(await message("cd /repo && rm -rf .git")).toContain("/ws/.claude/skills/");
+  });
+
   it("names the auto-approved prefix in the denial", async () => {
     const result = await skillsCanUseTool("Write", { file_path: "/ws/.claude/settings.json", content: "x" });
     expect(result.behavior).toBe("deny");

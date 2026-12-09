@@ -45,10 +45,25 @@ export async function skillsCanUseTool(
   if (toolName === "Bash" && typeof input.command === "string" && bashStaysInSkills(input.command)) {
     return { behavior: "allow", updatedInput: input };
   }
+  // The usual reason a command that touches nothing protected ends up here:
+  // the SDK asks whenever it cannot tell what a command writes or deletes. Say
+  // what to do, or the agent reads it as broken permissions and retries.
+  if (toolName === "Bash" && typeof input.command === "string" && !namesProtectedPath(input.command)) {
+    return { behavior: "deny", message: BASH_UNCLEAR_DENIAL };
+  }
   return {
     behavior: "deny",
     message: `Permission required for ${toolName}${filePath ? ` on ${filePath}` : ""} — only ${SKILLS_DIR}** is auto-approved at this step.`,
   };
+}
+
+const BASH_UNCLEAR_DENIAL =
+  "This command was not run: it could not be determined what it writes or deletes (often a `cd` followed by `rm` or a redirect, "
+  + "or a path built by the shell). Retrying it as it is will be refused again. Split it into separate commands with absolute paths.";
+
+/** Does the command spell `.claude` or `.git` as a path segment? Wording only, never a permission. */
+function namesProtectedPath(cmd: string): boolean {
+  return bashTokens(cmd).some((token) => /(^|[/=])\.(claude|git)(\/|$)/.test(token));
 }
 
 /** Does `p` really land at-or-inside `<ws>/.claude/skills`? Both sides are

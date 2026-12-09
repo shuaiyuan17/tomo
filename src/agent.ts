@@ -3642,7 +3642,6 @@ export class Agent {
    * bounded, because `start.ts` cannot exit until this resolves.
    */
   async stop(): Promise<void> {
-    this.ignoredDms?.flushPending();
     log.info("Shutting down");
     // Set BEFORE anything awaits: turns are still draining, and each one that
     // ends runs the deferred-restart check. From here on a restart request is
@@ -3734,6 +3733,8 @@ export class Agent {
           () => Promise.all(this.channels.map((ch) => ch.teardown())),
         );
         this.inbox?.close();
+        // After teardown, so a DM refused while channels wound down is kept.
+        this.ignoredDms?.flushPending();
         // The last turns' ledger rows are queued writes; let them land.
         await this.boundedShutdownStep("usage ledger", USAGE_LEDGER_SHUTDOWN_TIMEOUT_MS, () => this.usageLedger.idle());
       }

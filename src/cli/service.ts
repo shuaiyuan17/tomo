@@ -165,9 +165,10 @@ export async function restartAutostart(): Promise<void> {
     if (newPid !== null && newPid !== recordedPid) return;
     // The new one already failed (a setup problem ends a start within a
     // second, before a poll sees its pid): no point waiting out the budget.
-    if (waitingOn === null) {
+    if (waitingOn === null || !isPidAlive(waitingOn)) {
       const report = readStartupReport(startupReportPath(defaultRuntimePaths.tomoHome));
-      if (report && report.startedAt >= askedAt - 1_000 && (report.state === "failed" || report.state === "crashed")) {
+      // Strictly after the request: an older failed report is the one being fixed.
+      if (report && report.startedAt >= askedAt && (report.state === "failed" || report.state === "crashed")) {
         throw new Error("Tomo started but did not come up.");
       }
     }

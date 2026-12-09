@@ -126,8 +126,10 @@ export async function awaitLaunchedDaemon(opts: {
     // the report says why, so don't wait out the timeout for it.
     const report = readStartupReport(opts.reportPath);
     const recent = report && report.startedAt >= opts.since - 1_000 ? report : null;
-    if (recent && (recent.state === "failed" || recent.state === "crashed")) {
-      return { pid: null, outcome: { kind: "exited", code: null, report: recent } };
+    // Early only for a report strictly after the request: one from just
+    // before it is likely the failure the person is retrying after a fix.
+    if (report && report.startedAt >= opts.since && (report.state === "failed" || report.state === "crashed")) {
+      return { pid: null, outcome: { kind: "exited", code: null, report } };
     }
     if (Date.now() - started >= appearTimeoutMs) {
       return { pid: null, outcome: recent && recent.state !== "running" && recent.state !== "starting"

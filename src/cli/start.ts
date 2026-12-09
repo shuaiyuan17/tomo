@@ -42,10 +42,13 @@ async function endFailedStart(problem: StartupProblem): Promise<{ code: number; 
     plistRestartsOnlyFailures = installedPlistRestartsOnlyFailures();
   }
   const result = startupFailureExit(problem, { plistRestartsOnlyFailures, streak: count });
-  startupReporter?.ended("failed", problem, {
+  const written = startupReporter?.ended("failed", problem, {
     waitingForFix: result.waitingForFix,
     ...(problem.setup ? { setupStreak: { key, count } } : {}),
-  });
+  }) ?? false;
+  // Stop retrying only if status and doctor can say why: otherwise keep the
+  // old behaviour (launchd retries).
+  if (result.waitingForFix && !written) return { code: 1, waitingForFix: false };
   return result;
 }
 

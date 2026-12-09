@@ -98,21 +98,22 @@ export class StartupReporter {
     state: "failed" | "crashed",
     problem: StartupProblem,
     opts: { waitingForFix?: boolean; setupStreak?: { key: string; count: number } } = {},
-  ): void {
+  ): boolean {
     // The first cause wins: a crash after a clean stop is the stop's tail, and
     // a failed start goes on to exit through the crash path too.
-    if (this.report.state !== "starting" && this.report.state !== "running") return;
-    this.update({
+    if (this.report.state !== "starting" && this.report.state !== "running") return false;
+    return this.update({
       state, problem,
       ...(opts.waitingForFix ? { waitingForFix: true as const } : {}),
       ...(opts.setupStreak ? { setupStreak: opts.setupStreak } : {}),
     });
   }
 
-  write(): void { writeStartupReport(this.path, this.report); }
+  /** False when the file could not be written. */
+  write(): boolean { return writeStartupReport(this.path, this.report); }
 
-  private update(change: Partial<StartupReport>): void {
+  private update(change: Partial<StartupReport>): boolean {
     this.report = { ...this.report, ...change, updatedAt: this.now() };
-    this.write();
+    return this.write();
   }
 }

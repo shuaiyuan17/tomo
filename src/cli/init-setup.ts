@@ -229,6 +229,10 @@ async function findOwnTelegramId(prompts: InitPromptPort, bot: string, code: str
       prompts.log.warn("Another program is reading this bot's messages (is Tomo already running with it?). Enter your ID by hand.");
       return "";
     }
+    if (found.kind === "backlog") {
+      prompts.log.warn("This bot has too many unread messages to find yours. Enter your ID by hand.");
+      return "";
+    }
     if (found.kind === "unreachable") {
       prompts.log.warn(`Couldn't reach Telegram (${found.detail}). Enter your ID by hand.`);
       return "";

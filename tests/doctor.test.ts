@@ -174,6 +174,8 @@ describe("telegramPrivateSenders", () => {
     expect(urls[0]).not.toContain("offset");
     // And the bot's update subscription is left alone.
     expect(urls[0]).not.toContain("allowed_updates");
+    const full = { ok: true, result: Array.from({ length: 100 }, () => ({ message: { text: "old", chat: { type: "private" }, from: { id: 9, first_name: "X" } } })) };
+    expect(await telegramPrivateSenders("t", "482913", (async () => new Response(JSON.stringify(full), { status: 200 })) as unknown as typeof fetch)).toEqual({ kind: "backlog" });
     expect(await telegramPrivateSenders("t", "1", (async () => new Response("{}", { status: 409 })) as unknown as typeof fetch)).toEqual({ kind: "busy" });
   });
 });

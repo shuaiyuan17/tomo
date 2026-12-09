@@ -65,6 +65,8 @@ export type TelegramSenders =
   | { kind: "ok"; senders: Array<{ id: string; name: string }> }
   /** Another program reads this bot's updates (a webhook, or a running Tomo). */
   | { kind: "busy" }
+  /** A full page of older updates hides any new message (getUpdates returns 100 at most). */
+  | { kind: "backlog" }
   | { kind: "unreachable"; detail: string };
 
 /**
@@ -99,6 +101,7 @@ export async function telegramPrivateSenders(
         + (typeof from.username === "string" ? ` (@${from.username})` : "");
       seen.set(String(from.id), name.trim() || String(from.id));
     }
+    if (seen.size === 0 && body.result.length >= 100) return { kind: "backlog" };
     return { kind: "ok", senders: [...seen].map(([id, name]) => ({ id, name })) };
   } catch {
     return { kind: "unreachable", detail: `HTTP ${res.status}` };

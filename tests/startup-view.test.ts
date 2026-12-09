@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { StartupReporter, readStartupReport, startupReportPath } from "../src/startup-report.js";
-import { awaitStartupSettled, renderStartOutcome } from "../src/cli/startup-view.js";
+import { awaitLaunchedDaemon, awaitStartupSettled, renderStartOutcome } from "../src/cli/startup-view.js";
 
 const dirs: string[] = [];
 function home(): string {
@@ -71,5 +71,28 @@ describe("StartupReporter: first cause wins", () => {
     reporter.ended("failed", { reason: "first" });
     reporter.ended("crashed", { reason: "second" });
     expect(readStartupReport(path)).toMatchObject({ state: "failed", problem: { reason: "first" } });
+  });
+});
+
+describe("awaitLaunchedDaemon", () => {
+  it("explains a launch that died before anyone looked, from the report it left", async () => {
+    const path = startupReportPath(home());
+    const askedAt = Date.now();
+    const reporter = new StartupReporter(path, 99);
+    reporter.channel("imessage", { state: "down", since: askedAt, problem: { reason: "no FDA" } });
+    reporter.ended("failed", { reason: "None of the channels could start (see each channel below)." });
+    await new Promise((r) => setTimeout(r, 30));
+    const { pid, outcome } = await awaitLaunchedDaemon({ reportPath: path, readPid: () => null, isAlive: () => false, since: askedAt, appearTimeoutMs: 20, pollMs: 5 });
+    expect(pid).toBeNull();
+    expect(outcome.kind).toBe("exited");
+    expect(renderStartOutcome(outcome, 0).lines.join("\n")).toMatch(/no FDA/);
+  });
+
+  it("does not blame this launch on an older run's report", async () => {
+    const path = startupReportPath(home());
+    const old = new StartupReporter(path, 98, () => 1_000);
+    old.ended("failed", { reason: "old" });
+    const { outcome } = await awaitLaunchedDaemon({ reportPath: path, readPid: () => null, isAlive: () => false, since: Date.now(), appearTimeoutMs: 20, pollMs: 5 });
+    expect(outcome).toEqual({ kind: "timeout", report: null });
   });
 });

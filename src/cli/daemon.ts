@@ -222,6 +222,7 @@ export const restartCommand = new Command("restart")
     }
 
     if (isAutostartEnabled()) {
+      const askedAt = Date.now();
       try {
         await restartAutostart();
       } catch (err) {
@@ -235,6 +236,7 @@ export const restartCommand = new Command("restart")
         reportPath: startupReportPath(defaultRuntimePaths.tomoHome),
         readPid: () => getRunningPidRecord()?.pid ?? null,
         isAlive: (candidate) => isPidAlive(candidate),
+        since: askedAt,
       });
       if (pid === null) {
         const why = outcome.kind === "exited" ? renderStartOutcome(outcome, 0).lines : [];

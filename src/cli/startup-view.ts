@@ -105,6 +105,8 @@ export async function awaitLaunchedDaemon(opts: {
   reportPath: string;
   readPid: () => number | null;
   isAlive: (pid: number) => boolean;
+  /** When the launch was asked for: a report older than this is from an earlier run. */
+  since: number;
   appearTimeoutMs?: number;
   settleTimeoutMs?: number;
   pollMs?: number;
@@ -123,7 +125,7 @@ export async function awaitLaunchedDaemon(opts: {
     if (Date.now() - started >= appearTimeoutMs) {
       // It may have started and died already: the last report says why.
       const report = readStartupReport(opts.reportPath);
-      const recent = report && report.updatedAt >= started - 1_000 ? report : null;
+      const recent = report && report.startedAt >= opts.since - 1_000 ? report : null;
       return { pid: null, outcome: recent && recent.state !== "running" && recent.state !== "starting"
         ? { kind: "exited", code: null, report: recent }
         : { kind: "timeout", report: null } };

@@ -373,6 +373,7 @@ export const initCommand = new Command("init")
 
     // 4b. Autostart (first-time only, macOS only)
     let autostartedNow = false;
+    let autostartAskedAt = Date.now();
     if (!isReinit && isMacOS()) {
       const autostart = await p.confirm({
         message: "Start Tomo automatically when you log in?",
@@ -382,6 +383,7 @@ export const initCommand = new Command("init")
         const s = p.spinner();
         s.start("Enabling autostart");
         try {
+          autostartAskedAt = Date.now();
           await enableAutostart();
           s.stop("Autostart enabled");
           autostartedNow = true;
@@ -411,7 +413,7 @@ export const initCommand = new Command("init")
     // Say "running" only once the daemon has actually come up: the plist
     // existing proves nothing (a missing permission makes launchd restart a
     // dying process every 30 seconds).
-    const running = autostartedNow ? await waitForAutostartedDaemon() : isAutostartEnabled() && getRunningPid() !== null;
+    const running = autostartedNow ? await waitForAutostartedDaemon(autostartAskedAt) : isAutostartEnabled() && getRunningPid() !== null;
     if (running === "up") {
       p.outro(`${agentLabel} is running — say hi${where}!`);
     } else if (running === "starting") {
@@ -447,13 +449,14 @@ export function writeInitConfig(configPath: string, backupPath: string, config: 
  * each channel did. "up": every channel is up; "partial": running, but a chat
  * channel is down; "down": not running.
  */
-async function waitForAutostartedDaemon(): Promise<"up" | "partial" | "starting" | "down"> {
+async function waitForAutostartedDaemon(since: number): Promise<"up" | "partial" | "starting" | "down"> {
   const s = p.spinner();
   s.start("Waiting for Tomo to start");
   const { pid, outcome } = await awaitLaunchedDaemon({
     reportPath: startupReportPath(defaultRuntimePaths.tomoHome),
     readPid: () => getRunningPid(),
     isAlive: (candidate) => isPidAlive(candidate),
+    since,
   });
   const view = renderStartOutcome(outcome, pid ?? 0);
   const [head, ...rest] = view.lines;

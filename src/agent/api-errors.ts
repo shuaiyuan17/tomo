@@ -17,8 +17,13 @@ export type VisibleErrorKind = "reply" | "cron" | "continuity" | "bare";
 export function formatVisibleError(kind: VisibleErrorKind, detail: string, locale: Locale = ownerLocale()): OwnerText {
   const t = ownerT("notices", locale);
   const error = isSafeguardError(detail) ? t("error.rewindHint", { error: detail })
-    // The CLI's own words say "run /login", which only works in a Telegram or iMessage DM.
-    : needsClaudeLogin(detail) ? t("error.authHint", { error: detail })
+    // The CLI's own words say "run /login", which only works in a Telegram or
+    // iMessage DM (the web chat sends it to Claude as a message). Replace them
+    // rather than append, so the bubble does not contradict itself.
+    : isNotLoggedIn(detail) ? t("error.authHint")
+    // Other "… · Please run /login" lines (a rejected API key) keep their own
+    // words: they name the real problem, which signing in may not fix.
+    : needsClaudeLogin(detail) ? t("error.authHintAfter", { error: withoutLoginInstruction(detail) })
     : detail;
   switch (kind) {
     case "reply": return t("error.prefix", { error });
@@ -35,6 +40,19 @@ export function formatVisibleError(kind: VisibleErrorKind, detail: string, local
  */
 export function needsClaudeLogin(text: string): boolean {
   return /^Not logged in\b|Please run \/login\b/i.test(text.trim());
+}
+
+/**
+ * The detail without the CLI's "Please run /login": in the web chat that is
+ * just a message to Claude. The rest (a rejected API key, say) is kept.
+ */
+export function withoutLoginInstruction(text: string): string {
+  return text.replace(/\s*·?\s*Please run \/login\b\.?/gi, "").trim() || text.trim();
+}
+
+/** Exactly "no Claude login": the CLI's whole line can be replaced by how to sign in. */
+export function isNotLoggedIn(text: string): boolean {
+  return /^Not logged in\b/i.test(text.trim());
 }
 
 /**

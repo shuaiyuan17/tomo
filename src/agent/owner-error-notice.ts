@@ -1,6 +1,6 @@
 import { joinText, ownerT, type OwnerT, type OwnerText } from "../i18n/index.js";
 import { log } from "../logger.js";
-import { classifyTurnError, type TurnErrorClass } from "./api-errors.js";
+import { classifyTurnError, isNotLoggedIn, withoutLoginInstruction, type TurnErrorClass } from "./api-errors.js";
 
 /**
  * OWNER NOTICES FOR ERRORS KEPT OUT OF A CHAT.
@@ -121,7 +121,9 @@ export function formatOwnerNotice(report: SuppressedErrorReport, cls: TurnErrorC
   const lines = [
     t("suppressed.header", { turn: report.turnKind, label: report.label }),
     t("suppressed.kind", { kind: classLabel(t, cls) }),
-    t("suppressed.error", { error: errorExcerpt(report.detail) }),
+    // The CLI's "Not logged in · Please run /login" names a fix that is only a
+    // message in the web chat; the recovery line below says what works.
+    t("suppressed.error", { error: isNotLoggedIn(report.detail) ? t("suppressed.notLoggedIn") : errorExcerpt(withoutLoginInstruction(report.detail)) }),
   ];
   if (dropped > 0) lines.push(t("suppressed.dropped", { count: dropped }));
   lines.push(recoveryHint(t, cls, report, failedAt));

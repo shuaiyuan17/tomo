@@ -371,8 +371,9 @@ describe("CLI API error delivery", () => {
     expect(texts).not.toContain(NOT_LOGGED_IN);
     expect(texts).toHaveLength(1);
     expect(texts[0]).toMatch(/^\[error\] /);
-    expect(texts[0]).toContain(NOT_LOGGED_IN);
-    // And how to sign in that works from any channel, the web chat included.
+    // In its place, how to sign in that works from any channel, the web chat
+    // included (where "/login" is just a message to Claude).
+    expect(texts[0]).not.toContain("Please run /login");
     expect(texts[0]).toContain("tomo login");
     expect(r.transcript).not.toContain(NOT_LOGGED_IN);
     expect(r.transcript).toEqual([texts[0]]);
@@ -392,7 +393,7 @@ describe("CLI API error delivery", () => {
     expect(texts[0]).toBe("Earlier output");
     expect(texts).not.toContain(NOT_LOGGED_IN);
     expect(texts).toHaveLength(2);
-    expect(texts[1]).toContain(NOT_LOGGED_IN);
+    expect(texts[1]).toMatch(/^\[error\] .*tomo login/);
   });
 
   const refused = () => [apiErrorMessage(NOT_LOGGED_IN), { ...result(), is_error: true, result: NOT_LOGGED_IN }];
@@ -433,7 +434,7 @@ describe("CLI API error delivery", () => {
     const ok = await r.run([...before, apiErrorMessage(NOT_LOGGED_IN, kind), { ...result(), is_error: true, result: NOT_LOGGED_IN }]);
     expect(ok).toBe(false);
     expect(harnessRef.current!.inputs).toHaveLength(1);
-    expect(r.channel.sent.map((message) => message.text)).toEqual([expect.stringMatching(/^\[error\] Not logged in · Please run \/login\n\n.*`tomo login`/s)]);
+    expect(r.channel.sent.map((message) => message.text)).toEqual([expect.stringMatching(/^\[error\] Tomo isn't signed in to Claude\..*`tomo login`/s)]);
   });
 
   it("does not resend a turn the owner asked to stop", async () => {

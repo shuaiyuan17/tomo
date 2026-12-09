@@ -165,7 +165,7 @@ describe("owner notice for errors kept out of a chat", () => {
     expect(tg.delivered[0].chatId).toBe(OWNER_CHAT);
     expect(tg.delivered[0].text).toContain("A background turn in this DM session (dm:owner) failed");
     expect(tg.delivered[0].text).toContain("Kind: authentication failure");
-    expect(tg.delivered[0].text).toContain("send /login in this DM");
+    expect(tg.delivered[0].text).toContain("run `tomo login` on the Mac running Tomo, then `tomo restart`");
     expect(im.delivered).toEqual([]);
 
     await agent.stop();

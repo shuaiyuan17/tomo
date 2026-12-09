@@ -292,6 +292,19 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
           res.end(file.bytes);
           return;
         }
+        // A file or document the owner sent from a messaging channel or this
+        // page: an ordinary API read (cookie + x-tomo-request), fetched by the
+        // page and shown by it. As served, only ever a download.
+        const inboundFile = /^\/api\/v1\/sessions\/([A-Za-z0-9_-]{43})\/file$/.exec(url.pathname);
+        if (inboundFile) {
+          const path = url.searchParams.get("path") ?? "";
+          if (!path || path.length > 1024) throw new WebError(400, "invalid_file");
+          const file = await deps.data.attachmentFile(inboundFile[1], path);
+          res.writeHead(200, { "content-type": "application/octet-stream", "content-length": file.bytes.length, "cache-control": "no-store", "x-content-type-options": "nosniff",
+            "content-disposition": `attachment; filename="${file.name}"`, "content-security-policy": "sandbox; default-src 'none'" });
+          res.end(file.bytes);
+          return;
+        }
         // A staged upload, for a page restoring its tray after a reload: an
         // ordinary API read (cookie + x-tomo-request), owner-only like uploading.
         const staged = /^\/api\/v1\/uploads\/([a-f0-9]{32})$/.exec(url.pathname);

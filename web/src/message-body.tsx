@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, useState } from "react";
-import { Download, Eye, FileIcon, ImageIcon, X } from "lucide-react";
+import { Download, FileIcon, ImageIcon, X } from "lucide-react";
 import { Text } from "./markdown.js";
-import { isPreviewable, splitMessage, type SentFile } from "./attachments.js";
+import { PREVIEW_LIMIT, previewKind, previewText, splitMessage, type SentFile } from "./attachments.js";
 import { formatSize } from "./uploads.js";
 import { trapTab } from "./layers.js";
 import { useMountedFor } from "./motion.js";
@@ -55,71 +55,92 @@ function ReplyParts({ body, sessionId, onView }: { body: string; sessionId: stri
         {part.more > 0 && <span className="inline-flex h-16 items-center rounded-xl border bg-muted/50 px-3 text-[12px] text-muted-foreground">{i18n.t("chat:trace.more", { count: part.more })}</span>}
       </div>;
       if (part.files) return <div key={index} className="my-1.5 flex flex-wrap gap-2">
-        {part.files.map((file, i) => <FileCard key={`${file.name}:${i}`} name={file.name} size={file.size} />)}</div>;
+        {part.files.map((file, i) => <FileCard key={`${file.name}:${i}`} name={file.name} size={file.size} url={file.path ? fileUrl(sessionId, file.path) : undefined} />)}</div>;
       return <span key={index} className="my-1 mr-1.5 inline-flex items-center gap-1.5 rounded-lg border bg-card/70 px-2 py-1 text-[12px] text-muted-foreground">
         <FileIcon className="size-3.5" aria-hidden="true" />{part.names.length ? part.names.join(", ") : part.label}</span>;
     })}
   </>;
 }
 
-/** A file sent in a message (not an image): icon, name, size — never the path. */
-export function FileCard({ name, size }: { name: string; size?: string }) {
-  return <span role="group" aria-label={size ? i18n.t("chat:file.labelSize", { name, size }) : i18n.t("chat:file.label", { name })} data-file-card=""
-    className="inline-flex max-w-[280px] items-center gap-2.5 rounded-xl border bg-card/70 px-3 py-2">
-    <FileIcon className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-    <span className="flex min-w-0 flex-col leading-tight">
-      <span className="truncate font-sans text-[13px] text-foreground">{name}</span>
-      {size && <span className="font-sans text-[11px] text-muted-foreground tabular-nums">{size}</span>}</span></span>;
-}
-
 /**
- * A file the agent sent: name, size, Download — and Preview for a small text
- * file. Both read it with fetch (same origin, the session's cookie, like any
- * API read), never by navigating to it: the bytes stay opaque to the page
- * until the owner asks, and a download is handed over as a blob.
+ * A file in a message (not an image): icon, name, size — never the path.
+ * With `url` (the session's route for it) the card opens it: Markdown and
+ * other text in an overlay like the Lightbox, a PDF in the browser's own
+ * viewer (a new tab), anything else as a download; Download is always there.
+ * The bytes are read with fetch (same origin, the session's cookie and the
+ * API header), never by navigating to the route: they stay opaque to the
+ * page until the owner asks, and are handed over as a blob.
  */
-export function SentFileCard({ file, sessionId }: { file: SentFile; sessionId: string }) {
-  const [preview, setPreview] = useState<{ text?: string; failed?: boolean } | null>(null);
+export function FileCard({ name, size, url }: { name: string; size?: string; url?: string }) {
+  const [preview, setPreview] = useState<FilePreviewState | null>(null);
   const [failed, setFailed] = useState(false);
+  // Which opening a read belongs to: one that answers after its preview was closed does not open it again.
+  const opening = useRef(0);
+  const label = size ? i18n.t("chat:file.labelSize", { name, size }) : i18n.t("chat:file.label", { name });
+  const icon = <FileIcon className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />;
+  const caption = <span className="flex min-w-0 flex-1 flex-col leading-tight">
+    <span className="truncate font-sans text-[13px] text-foreground">{name}</span>
+    {failed ? <span className="font-sans text-[11px] text-destructive">{i18n.t("chat:file.failed")}</span>
+      : size && <span className="font-sans text-[11px] text-muted-foreground tabular-nums">{size}</span>}</span>;
+  if (!url) return <span role="group" aria-label={label} data-file-card=""
+    className="inline-flex max-w-[280px] items-center gap-2.5 rounded-xl border bg-card/70 px-3 py-2">{icon}{caption}</span>;
   const read = async () => {
-    const response = await fetch(sentUrl(sessionId, file.id), { credentials: "same-origin", headers: { "x-tomo-request": "1" } });
+    const response = await fetch(url, { credentials: "same-origin", headers: { "x-tomo-request": "1" } });
     if (!response.ok) throw new Error(String(response.status));
     return response.blob();
   };
-  const download = async () => {
+  const download = async (blob?: Blob) => {
     try {
-      const url = URL.createObjectURL(await read());
+      const href = URL.createObjectURL(blob ?? await read());
       const link = document.createElement("a");
-      link.href = url; link.download = file.name; link.rel = "noopener";
+      link.href = href; link.download = name; link.rel = "noopener";
       document.body.append(link); link.click(); link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      setTimeout(() => URL.revokeObjectURL(href), 60_000);
       setFailed(false);
     } catch { setFailed(true); }
   };
-  // Which opening a read belongs to: one that answers after its preview was closed does not open it again.
-  const opening = useRef(0);
+  const kind = previewKind(name);
   const open = async () => {
+    if (!kind) { await download(); return; }
+    if (kind === "pdf") {
+      // Opened now, in the click, or a browser takes it for a pop-up; it is pointed at the file once read.
+      const tab = window.open("", "_blank");
+      try {
+        const href = URL.createObjectURL(new Blob([await read()], { type: "application/pdf" }));
+        if (tab) { tab.opener = null; tab.location.href = href; } else window.location.assign(href);
+        setTimeout(() => URL.revokeObjectURL(href), 10 * 60_000);
+        setFailed(false);
+      } catch { tab?.close(); setFailed(true); }
+      return;
+    }
     const mine = ++opening.current;
-    setPreview({});
-    let next: { text?: string; failed?: boolean };
-    try { next = { text: await (await read()).text() }; } catch { next = { failed: true }; }
+    setPreview({ kind });
+    let next: FilePreviewState;
+    try {
+      const blob = await read();
+      next = { kind, blob, ...previewText(new Uint8Array(await blob.arrayBuffer())) };
+    } catch { next = { kind, failed: true }; }
     if (opening.current === mine) setPreview(next);
   };
   const closePreview = () => { opening.current++; setPreview(null); };
-  const size = formatSize(file.size);
-  return <span role="group" aria-label={i18n.t("chat:file.labelSize", { name: file.name, size })} data-sent-file=""
-    className="inline-flex max-w-[320px] items-center gap-2.5 rounded-xl border bg-card/70 py-2 pr-1.5 pl-3">
-    <FileIcon className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-    <span className="flex min-w-0 flex-1 flex-col leading-tight">
-      <span className="truncate font-sans text-[13px] text-foreground">{file.name}</span>
-      <span className={cn("font-sans text-[11px] tabular-nums", failed ? "text-destructive" : "text-muted-foreground")}>{failed ? i18n.t("chat:file.failed") : size}</span></span>
-    {isPreviewable(file) && <button type="button" onClick={() => void open()} aria-label={i18n.t("chat:file.preview", { name: file.name })} title={i18n.t("chat:file.previewTitle")}
-      className="grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground"><Eye className="size-4" strokeWidth={1.75} /></button>}
-    <button type="button" onClick={() => void download()} aria-label={i18n.t("chat:file.download", { name: file.name })} title={i18n.t("chat:file.download", { name: file.name })}
-      className="grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground"><Download className="size-4" strokeWidth={1.75} /></button>
-    <TextPreview name={file.name} preview={preview} onClose={closePreview} />
+  const iconButton = "grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground";
+  return <span role="group" aria-label={label} data-file-card="" data-openable=""
+    className="inline-flex max-w-[320px] items-center gap-1 rounded-xl border bg-card/70 py-1 pr-1.5 pl-1">
+    <button type="button" onClick={() => void open()} aria-label={kind ? i18n.t("chat:file.preview", { name }) : i18n.t("chat:file.download", { name })}
+      title={kind ? i18n.t("chat:file.previewTitle") : i18n.t("chat:file.download", { name })}
+      className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1 text-left hover:bg-foreground/[0.04]">{icon}{caption}</button>
+    <button type="button" onClick={() => void download()} aria-label={i18n.t("chat:file.download", { name })} title={i18n.t("chat:file.download", { name })}
+      className={iconButton}><Download className="size-4" strokeWidth={1.75} /></button>
+    <FilePreview name={name} preview={preview} onClose={closePreview} onDownload={(blob) => void download(blob)} />
   </span>;
 }
+
+/** A file the agent sent, by its outgoing-store id. */
+export function SentFileCard({ file, sessionId }: { file: SentFile; sessionId: string }) {
+  return <FileCard name={file.name} size={formatSize(file.size)} url={sentUrl(sessionId, file.id)} />;
+}
+
+interface FilePreviewState { kind: "markdown" | "text"; blob?: Blob; text?: string; truncated?: boolean; failed?: boolean }
 
 /**
  * An overlay's keyboard contract: focus moves to its close button, Tab stays
@@ -145,15 +166,25 @@ function useOverlayFocus(open: boolean, mounted: boolean, onClose: () => void) {
   return { dialog, close };
 }
 
-/** A sent text file, read in place: plain text (never rendered as HTML or markdown), in an overlay like the Lightbox. */
-function TextPreview({ name, preview, onClose }: { name: string; preview: { text?: string; failed?: boolean } | null; onClose: () => void }) {
+/**
+ * A text file read in place, in an overlay like the Lightbox: Markdown
+ * rendered as chat messages are (no raw HTML, no remote images, safe links
+ * only), anything else as plain monospaced text. A file past PREVIEW_LIMIT
+ * shows its beginning and says so.
+ */
+function FilePreview({ name, preview, onClose, onDownload }: { name: string; preview: FilePreviewState | null; onClose: () => void; onDownload: (blob?: Blob) => void }) {
   const open = preview !== null;
   const motion = useMountedFor(open, 180);
-  const last = useRef<{ text?: string; failed?: boolean } | null>(null);
+  const last = useRef<FilePreviewState | null>(null);
   if (preview) last.current = preview;
   const { dialog, close } = useOverlayFocus(open, motion.mounted, onClose);
   if (!motion.mounted) return null;
   const shown = preview ?? last.current;
+  const body = shown?.failed ? <p className="m-0 p-4 text-[13px] text-destructive">{i18n.t("chat:file.failed")}</p>
+    : shown?.text === undefined ? <p className="m-0 p-4 text-[13px] text-muted-foreground">{i18n.t("chat:file.loading")}</p>
+    : shown.kind === "markdown" ? <div className="markdown px-6 py-5 max-phone:px-4" data-preview-markdown=""><Text>{shown.text}</Text></div>
+    : <pre className="!m-0 !rounded-none !bg-transparent !p-4 font-mono !text-[12.5px] !leading-relaxed break-words whitespace-pre-wrap text-foreground" data-preview-text="">{shown.text}</pre>;
+  const iconButton = "grid size-8 place-items-center rounded-lg text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground";
   return <div ref={dialog} role="dialog" aria-modal="true" aria-label={i18n.t("chat:file.preview", { name })} onClick={onClose} data-file-preview=""
     data-state={motion.shown ? "open" : "closed"}
     className="group/dialog fixed inset-0 z-50 flex items-center justify-center overscroll-contain bg-black/60 p-4 transition-opacity duration-[180ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0 sm:p-8">
@@ -162,15 +193,18 @@ function TextPreview({ name, preview, onClose }: { name: string; preview: { text
       <div className="flex shrink-0 items-center gap-2 border-b py-2 pr-2 pl-4">
         <FileIcon className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
         <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{name}</span>
-        <button ref={close} type="button" aria-label={i18n.t("chat:file.closePreview")} onClick={onClose}
-          className="grid size-8 place-items-center rounded-lg text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground"><X className="size-4" /></button></div>
-      <pre className="m-0 min-h-24 flex-1 overflow-auto p-4 font-mono text-[12.5px] leading-relaxed break-words whitespace-pre-wrap text-foreground">
-        {shown?.failed ? i18n.t("chat:file.failed") : shown?.text ?? i18n.t("chat:file.loading")}</pre>
+        <button ref={close} type="button" aria-label={i18n.t("chat:file.closePreview")} onClick={onClose} className={cn(iconButton, "order-last")}><X className="size-4" /></button>
+        <button type="button" aria-label={i18n.t("chat:file.download", { name })} title={i18n.t("chat:file.download", { name })} onClick={() => onDownload(shown?.blob)}
+          className={iconButton}><Download className="size-4" strokeWidth={1.75} /></button></div>
+      {shown?.truncated && <p className="m-0 shrink-0 border-b bg-muted/40 px-4 py-1.5 text-[12px] text-muted-foreground" data-preview-truncated="">
+        {i18n.t("chat:file.truncated", { shown: formatSize(PREVIEW_LIMIT), size: formatSize(shown.blob?.size ?? 0) })}</p>}
+      <div className="min-h-24 flex-1 overflow-auto">{body}</div>
     </div>
   </div>;
 }
 
 const sentUrl = (sessionId: string, id: string) => `/api/v1/sessions/${sessionId}/outgoing/${id}`;
+const fileUrl = (sessionId: string, path: string) => `/api/v1/sessions/${sessionId}/file?path=${encodeURIComponent(path)}`;
 const mediaUrl = (sessionId: string, path: string) => `/api/v1/sessions/${sessionId}/media?path=${encodeURIComponent(path)}`;
 
 function Thumbnail({ src, sticker, onOpen }: { src: string; sticker: boolean; onOpen: () => void }) {

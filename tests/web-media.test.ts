@@ -3,7 +3,9 @@ import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SessionStore } from "../src/sessions/store.js";
-import { imagePaths, imageSessionKeys, MAX_MESSAGE_IMAGES, sniffImageType, WebData } from "../src/web/data.js";
+import { attachmentPaths, imagePaths, imageSessionKeys, isAttachmentFiledFor, MAX_ATTACHMENT_BYTES, MAX_MESSAGE_IMAGES, sniffImageType, WebData } from "../src/web/data.js";
+import { buildFilePath, formatFileMarker } from "../src/channels/fileStore.js";
+import { buildDocumentPath, formatDocumentMarker } from "../src/channels/documentStore.js";
 import { buildImagePath } from "../src/channels/imageStore.js";
 import { webSessionId } from "../src/web/owner.js";
 import { ONE_PIXEL_PNG } from "./helpers/png.js";
@@ -119,5 +121,63 @@ describe("mediaFile", () => {
     inbound([other, otherChat, link, hard, fake, secret, traversal]);
     await data.history(ownerId);
     for (const path of [other, otherChat, link, hard, fake, secret, traversal]) await expect(data.mediaFile(ownerId, path)).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe("attachmentFile: an inbound file or document, as a download", () => {
+  const when = new Date(2026, 10, 14, 12, 35, 33);
+  const filePath = (sessionKey: string, filename: string) => buildFilePath(workspaceDir, "text/markdown", { sessionKey, filename, timestamp: when } as never).fullPath;
+  const docPath = (sessionKey: string) => buildDocumentPath(workspaceDir, "application/pdf", { sessionKey, guid: "abcd-1234", filename: "report", timestamp: when } as never).fullPath;
+  const save = (path: string, bytes: string | Buffer = "# Notes\n") => { mkdirSync(join(path, ".."), { recursive: true }); writeFileSync(path, bytes); return path; };
+  const marker = (paths: string[]) => formatFileMarker(paths.map((savedPath) => ({ filename: savedPath.split("/").pop()!.replace(/^\d{6}_[^_]+_[^_]+_/, ""), mimeType: "text/markdown", byteSize: 8, status: "saved" as const, savedPath })));
+
+  it("reads paths only from the leading file and document markers, whatever their wording around them", () => {
+    const a = "/w/memory/incoming-files/2026-11-14/123533_telegram_1_v1.2.md", b = "/w/memory/incoming-files/2026-11-14/123533_telegram_1_b.txt";
+    const notices = [{ filename: "v1.2.md", mimeType: "text/markdown", byteSize: 3, status: "saved" as const, savedPath: a },
+      { filename: "big.zip", mimeType: "application/zip", byteSize: 1, status: "too-large" as const },
+      { filename: "b.txt", mimeType: "application/octet-stream", mimeUnknown: true, byteSize: 9, status: "saved" as const, savedPath: b }];
+    expect(attachmentPaths(`${formatFileMarker(notices)} hi`)).toEqual([a, b]);
+    expect(attachmentPaths(`[replying to: "x"] ${formatDocumentMarker(2, ["/d/1.pdf", "/d/2.pdf"])}`)).toEqual(["/d/1.pdf", "/d/2.pdf"]);
+    expect(attachmentPaths(`look ${formatFileMarker(notices)}`)).toEqual([]);
+  });
+  it("a name is filed for a session only with its whole session part", () => {
+    const name = filePath("telegram_-1001234", "notes.md").split("/").pop()!;
+    expect(isAttachmentFiledFor(name, ["telegram_-1001234"])).toBe(true);
+    expect(isAttachmentFiledFor(name, ["telegram_-100123"])).toBe(false);
+    expect(isAttachmentFiledFor(docPath("telegram_-1001234").split("/").pop()!, ["telegram_-1001234"])).toBe(true);
+  });
+  it("serves a file or document of this session's chat once a served page named it, under its own name", async () => {
+    const md = save(filePath("telegram_test-owner", "notes.md"));
+    const pdf = save(docPath("telegram_test-owner"), "%PDF-1.4");
+    const web = save(filePath("web_owner", "plan.md"));
+    inbound([], { text: `${marker([md])} see` });
+    inbound([], { text: formatDocumentMarker(1, [pdf]) });
+    inbound([], { channel: "web", text: marker([web]) });
+    await expect(data.attachmentFile(ownerId, md)).rejects.toMatchObject({ status: 404 });
+    await data.history(ownerId);
+    expect(await data.attachmentFile(ownerId, md)).toMatchObject({ name: md.split("/").pop(), bytes: Buffer.from("# Notes\n") });
+    expect((await data.attachmentFile(ownerId, pdf)).bytes.toString()).toBe("%PDF-1.4");
+    expect((await data.attachmentFile(ownerId, web)).bytes.toString()).toBe("# Notes\n");
+    await expect(data.attachmentFile(webSessionId("telegram:-1"), md)).rejects.toMatchObject({ status: 404 });
+  });
+  it("refuses look-alikes, another chat's file, images, traversal, links, private memory and files over the cap", async () => {
+    const typed = save(filePath("telegram_test-owner", "typed.md"));
+    const fromTomo = save(filePath("telegram_test-owner", "tomo.md"));
+    const other = save(filePath("telegram_-999", "other.md"));
+    const webOnTelegram = save(filePath("web_owner", "w.md"));
+    const image = join(images, name("telegram_test-owner"));
+    writeFileSync(image, PNG);
+    const link = filePath("telegram_test-owner", "link.md");
+    save(join(root, "outside.md")); mkdirSync(join(link, ".."), { recursive: true }); symlinkSync(join(root, "outside.md"), link);
+    const hard = filePath("telegram_test-owner", "hard.md");
+    save(join(root, "elsewhere.md")); linkSync(join(root, "elsewhere.md"), hard);
+    const secret = save(join(workspaceDir, "memory", "private", filePath("telegram_test-owner", "secret.md").split("/").pop()!));
+    const traversal = join(workspaceDir, "memory", "incoming-files", "..", "private", secret.split("/").pop()!);
+    const huge = save(filePath("telegram_test-owner", "huge.log"), Buffer.alloc(MAX_ATTACHMENT_BYTES + 1));
+    inbound([], { text: `see ${marker([typed])}` });
+    inbound([], { role: "assistant", text: marker([fromTomo]) });
+    inbound([], { text: marker([other, webOnTelegram, image, link, hard, secret, traversal, huge]) });
+    await data.history(ownerId);
+    for (const path of [typed, fromTomo, other, webOnTelegram, image, link, hard, secret, traversal, huge]) await expect(data.attachmentFile(ownerId, path)).rejects.toMatchObject({ status: 404 });
   });
 });

@@ -467,6 +467,51 @@ describe("GET /sessions/<id>/outgoing/<id>: a file the agent sent is only ever a
   });
 });
 
+describe("GET /sessions/<id>/file: a file the owner sent, by its marker's path, only ever a download", () => {
+  it("an API read (cookie and x-tomo-request), served as a sandboxed attachment; a path no page named is 404", async () => {
+    const sessionsDir = join(root, "sessions"), sdkSessionsDir = join(root, "sdk"), assetsDir = join(root, "assets"), workspace = join(root, "workspace");
+    mkdirSync(assetsDir, { recursive: true }); writeFileSync(join(assetsDir, "index.html"), "<!doctype html>");
+    const { SessionStore } = await import("../src/sessions/store.js");
+    const sessions = new SessionStore(sessionsDir, 20, sdkSessionsDir);
+    const saved = buildFilePath(workspace, "text/html", { sessionKey: "telegram_test-owner", filename: "page.html" }).fullPath;
+    mkdirSync(join(saved, ".."), { recursive: true }); writeFileSync(saved, "<script>alert(1)</script>");
+    sessions.append("dm:owner", { role: "user", channel: "telegram", timestamp: Date.now(),
+      content: formatFileMarker([{ filename: "page.html", mimeType: "text/html", byteSize: 25, status: "saved", savedPath: saved }]) });
+    const accessToken = "tomo_web_" + "d".repeat(64);
+    const service = await startWebHttp(0, { accessToken, assetsDir, data: new WebData({ sessionsDir, sdkSessionsDir, workspaceDir: workspace, owner: { name: "owner", telegram: ["test-owner"], imessage: [] } }),
+      subscribe: () => () => {}, rpc: async () => ({ snapshot: { requests: [], blocks: [] }, replay: null }) });
+    const call = (path: string, headers: Record<string, string> = {}) => new Promise<{ status: number; body: Buffer; headers: HttpIncoming["headers"] }>((resolve, reject) => {
+      const req = request({ host: "127.0.0.1", port: service.port, path, headers: { "sec-fetch-site": "same-origin", "sec-fetch-dest": "empty", "x-tomo-request": "1", ...headers } }, (res) => {
+        const parts: Buffer[] = []; res.on("data", (part: Buffer) => parts.push(part));
+        res.on("end", () => resolve({ status: res.statusCode!, body: Buffer.concat(parts), headers: res.headers }));
+      });
+      req.on("error", reject); req.end();
+    });
+    try {
+      const boot = await call(`/api/v1/bootstrap?t=${accessToken}`);
+      const cookie = String(boot.headers["set-cookie"]![0]).split(";")[0];
+      const sid = webSessionId("dm:owner");
+      const url = `/api/v1/sessions/${sid}/file?path=${encodeURIComponent(saved)}`;
+      expect((await call(url, { cookie })).status).toBe(404);
+      expect((await call(`/api/v1/sessions/${sid}/messages`, { cookie })).status).toBe(200);
+      const got = await call(url, { cookie });
+      expect(got.status).toBe(200);
+      expect(got.headers["content-type"]).toBe("application/octet-stream");
+      expect(got.headers["content-disposition"]).toBe(`attachment; filename="${saved.split("/").pop()}"`);
+      expect(got.headers["content-security-policy"]).toContain("sandbox");
+      expect(got.headers["x-content-type-options"]).toBe("nosniff");
+      expect(got.headers["cache-control"]).toBe("no-store");
+      expect(got.body.toString()).toBe("<script>alert(1)</script>");
+      // Not an <img>-style read: without the API header, as a navigation, cross-site or without the cookie it is refused.
+      expect((await call(url, { cookie, "x-tomo-request": "" })).status).toBe(403);
+      expect((await call(url, { cookie, "sec-fetch-site": "cross-site" })).status).toBe(403);
+      expect((await call(url)).status).toBe(401);
+      expect((await call(`/api/v1/sessions/${sid}/file?path=${encodeURIComponent(join(workspace, "memory", "private", "x.md"))}`, { cookie })).status).toBe(404);
+      expect((await call(`/api/v1/sessions/${sid}/file`, { cookie })).status).toBe(400);
+    } finally { await service.close(); }
+  });
+});
+
 describe("the page's side", () => {
   const file = (name: string, type: string, size = 10) => ({ name, type, size }) as File;
   it("with files on, any file may be attached (images still as images); the cap is 32 MB", () => {
@@ -488,13 +533,15 @@ describe("the page's side", () => {
     expect(formatSize(820)).toBe("820 B");
     expect(formatSize(14_540)).toBe("14.2 KB");
   });
-  it("the history reads the server's file marker back as a card per file (name and size), never the path", () => {
+  it("the history reads the server's file marker back as a card per file (name, size, and where it was filed, to open it by)", () => {
     const marker = formatFileMarker([
       { filename: "notes.md", mimeType: "text/markdown", byteSize: 1234, savedPath: "/w/memory/incoming-files/2026-11-15/101010_web_owner_notes.md", status: "saved" },
       { filename: "blob", mimeType: "application/octet-stream", mimeUnknown: true, byteSize: 5, savedPath: "/w/memory/incoming-files/2026-11-15/101010_web_owner_blob", status: "saved" },
     ]);
     const parts = splitAttachments(`${marker} hi`);
-    expect(parts[0]).toEqual({ kind: "attachment", label: "2 files", names: ["notes.md", "blob"], files: [{ name: "notes.md", size: "1.2 KB" }, { name: "blob", size: "5 B" }] });
+    expect(parts[0]).toEqual({ kind: "attachment", label: "2 files", names: ["notes.md", "blob"], files: [
+      { name: "notes.md", size: "1.2 KB", path: "/w/memory/incoming-files/2026-11-15/101010_web_owner_notes.md" },
+      { name: "blob", size: "5 B", path: "/w/memory/incoming-files/2026-11-15/101010_web_owner_blob" }] });
     expect(parts[1]).toEqual({ kind: "text", text: "hi" });
   });
 });

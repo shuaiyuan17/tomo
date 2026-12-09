@@ -38,6 +38,8 @@ import { TodoStore } from "../../src/todos/store.js";
 import { DEFAULT_TODOS } from "../../src/todos/limits.js";
 import { HomeService } from "../../src/home/service.js";
 import { OutgoingMediaStore, outgoingImagesDir } from "../../src/web/outgoing-media.js";
+import { buildFilePath, formatFileMarker } from "../../src/channels/fileStore.js";
+import { buildDocumentPath, formatDocumentMarker } from "../../src/channels/documentStore.js";
 import { uploadsDir } from "../../src/web/uploads.js";
 import type { WebPermissionRequest, WebSubsession } from "../../src/web/protocol.js";
 
@@ -203,6 +205,45 @@ function seedWorkspace(store: SessionStore): string {
   return cronPath;
 }
 
+/** A valid one-page PDF showing `text` (Helvetica, no other resources). */
+function onePagePdf(text: string): Buffer {
+  const stream = `BT /F1 28 Tf 72 700 Td (${text.replace(/[()\\]/g, "\\$&")}) Tj ET`;
+  const objects = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"];
+  let out = "%PDF-1.4\n";
+  const offsets = objects.map((body, i) => { const at = out.length; out += `${i + 1} 0 obj\n${body}\nendobj\n`; return at; });
+  const xref = out.length;
+  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}`;
+  out += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(out, "latin1");
+}
+
+const TRIP_MD = `# Kyoto, three days
+
+A short plan — **trains booked**, rooms still open.
+
+## Days
+
+| Day | Where | Notes |
+|---|---|---|
+| 1 | Arashiyama | Bamboo grove early, before 8 |
+| 2 | Fushimi Inari | Hike to the top, lunch at the base |
+| 3 | Nishiki market | Knives for Mom |
+
+## To do
+
+- [x] Shinkansen tickets
+- [ ] Ryokan for night 2
+- [ ] Pocket wifi
+
+> Leave a free afternoon; it always fills up.
+
+\`\`\`sh
+open https://example.com/kyoto-map
+\`\`\`
+`;
+
 /** The owner's conversation: channels, an image, a reply quote, long markdown, and the SDK's tool calls and a subagent. */
 function seedConversation(store: SessionStore): void {
   store.setSdkSessionId("dm:owner", "sdk-rich");
@@ -218,6 +259,19 @@ function seedConversation(store: SessionStore): void {
   add("user", formatReactionMarker("love", "Sure — give me a minute to read through it."), "telegram", day1 + 90_000);
   add("assistant", "NO_REPLY", "telegram", day1 + 91_000);
   add("user", `[Sent an image, saved to: ${image}] this is what I see in Finder`, "telegram", day1 + 120_000);
+  // Files from Telegram: a Markdown plan and a long log, each opened in place (file-preview steps).
+  const saveFile = (filename: string, text: string) => {
+    const path = buildFilePath(mockConfig.workspaceDir, "text/plain", { sessionKey: "telegram_test-owner", filename, timestamp: new Date(day1) }).fullPath;
+    mkdirSync(resolve(path, ".."), { recursive: true });
+    writeFileSync(path, text);
+    return { filename, mimeType: filename.endsWith(".md") ? "text/markdown" : "text/plain", byteSize: Buffer.byteLength(text), status: "saved" as const, savedPath: path };
+  };
+  const logLines = Array.from({ length: 12_000 }, (_, i) => `2026-11-13T09:${String(Math.floor(i / 200) % 60).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}Z INFO worker-${i % 4} handled request ${i} in ${(i * 7) % 300} ms`);
+  add("user", `${formatFileMarker([saveFile("trip-plan.md", TRIP_MD), saveFile("server.log", logLines.join("\n"))])} plan and the log from last night`, "telegram", day1 + 150_000);
+  const pdf = buildDocumentPath(mockConfig.workspaceDir, "application/pdf", { sessionKey: "telegram_test-owner", guid: "pdf00001", filename: "q3-report", timestamp: new Date(day1) }).fullPath;
+  mkdirSync(resolve(pdf, ".."), { recursive: true });
+  writeFileSync(pdf, onePagePdf("Q3 report: revenue up 12%"));
+  add("user", `${formatDocumentMarker(1, [pdf])} and the report`, "telegram", day1 + 160_000);
   add("assistant", "Picked up the stale #383 and split it into 3 PRs, the first is merged", "imessage", day1 + 180_000);
   add("user", '[replying to: "Picked up the stale #383 and split it into 3 PRs, the first…"] nice!! and the second?', "imessage", day1 + 240_000);
   const q = BASE - 40 * 60_000;
@@ -649,6 +703,30 @@ async function conversationSteps(page: Page, vp: Viewport, theme: Theme): Promis
   }
 }
 
+/** A file the owner sent, opened in place: Markdown rendered, a long log cut with a note. */
+async function filePreviewSteps(page: Page, vp: Viewport, theme: Theme): Promise<void> {
+  const s = (surface: string, state: string, act: (snap: Snap) => Promise<void>) => step(page, vp, theme, surface, state, act);
+  await s("file-preview", "cards", async (snap) => {
+    await reset(page);
+    await history(page).getByRole("button", { name: "Preview trip-plan.md" }).evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await page.waitForTimeout(300);
+    await snap();
+  });
+  for (const [state, name] of [["markdown", "trip-plan.md"], ["long-text", "server.log"]] as const) {
+    await s("file-preview", state, async (snap) => {
+      await reset(page);
+      const card = history(page).getByRole("button", { name: `Preview ${name}` });
+      await card.evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await card.click({ timeout: 3000 });
+      await page.getByRole("dialog", { name: `Preview ${name}` }).locator("h1, pre").first().waitFor();
+      await page.waitForTimeout(300);
+      await snap();
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(250);
+    });
+  }
+}
+
 /** A message's actions (reply, react, copy): the reaction picker open, and the composer replying. */
 async function messageActionSteps(page: Page, vp: Viewport, theme: Theme): Promise<void> {
   const s = (surface: string, state: string, act: (snap: Snap) => Promise<void>) => step(page, vp, theme, surface, state, act);
@@ -877,6 +955,7 @@ for (const vp of Object.keys(VIEWPORTS) as Viewport[]) for (const theme of THEME
     await boot({ conversation: true });
     const page = await open(vp, theme);
     await conversationSteps(page, vp, theme);
+    await filePreviewSteps(page, vp, theme);
     await messageActionSteps(page, vp, theme);
     await permissionSteps(page, vp, theme);
     await chromeSteps(page, vp, theme);

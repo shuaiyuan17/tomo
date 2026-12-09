@@ -23,6 +23,12 @@ describe("tomo init: the memory skeleton", () => {
     expect(readFileSync(join(mem, "private", "MEMORY.md"), "utf8")).toBe("## Don't keep\n\n## Private\n");
   });
 
+  it("writes no owner line for an empty name", () => {
+    const mem = join(ROOT, "empty-name");
+    writeMemoryCores(mem, { userName: "  ", agentName: "Tomo" }, false);
+    expect(readFileSync(join(mem, "MEMORY.md"), "utf8")).toBe("## Owner\n\n## Rules\n\n## Preferences\n\n## Ongoing\n");
+  });
+
   it("without a personality, writes the bare headings", () => {
     const mem = join(ROOT, "b");
     writeMemoryCores(mem, null, false);

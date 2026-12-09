@@ -7,6 +7,7 @@ import {
   checkClaudeRuntime,
   classifyVerifyFailure,
   decideOwnerName,
+  requireUserName,
   envApiKeyNeedingSave,
   mergeInitConfig,
   precreateOwnerSessionUnlessAdoptable,
@@ -17,6 +18,15 @@ import { resolveOwner } from "../src/owner.js";
 import { CANCEL, scriptedPrompts as scripted } from "./helpers/scripted-prompts.js";
 
 const TOKEN = "123456:ABC-test-token";
+
+describe("requireUserName: the name question can't be left empty", () => {
+  it("asks again for an empty or blank answer, takes any name", () => {
+    expect(requireUserName("")).toMatch(/name/);
+    expect(requireUserName("   ")).toMatch(/name/);
+    expect(requireUserName(undefined)).toMatch(/name/);
+    expect(requireUserName("小明")).toBeUndefined();
+  });
+});
 
 describe("buildInitConfig: tomo init writes `owner`, never `identities`", () => {
   it.each([

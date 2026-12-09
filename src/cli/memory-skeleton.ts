@@ -27,7 +27,8 @@ export function writeMemoryCores(memoryDir: string, personality: { userName: str
   mkdirSync(join(memoryDir, "private"), { recursive: true });
   const shared = join(memoryDir, "MEMORY.md");
   if (!existsSync(shared) || overwrite) {
-    const owner = personality
+    // No name, no line: "call them ." is half a sentence.
+    const owner = personality?.userName.trim()
       ? [`- ${localDate()} [said] ${personality.userName} set up ${personality.agentName}; call them ${personality.userName}.`]
       : [];
     writeFileSync(shared, ["## Owner", ...owner, "", "## Rules", "", "## Preferences", "", "## Ongoing", ""].join("\n"));

@@ -133,7 +133,11 @@ describe("checkTelegramUserId / deriveOwnerName / group entries", () => {
   it("derives the session-id name the way init always has", () => {
     expect(deriveOwnerName("Alex Example")).toBe("alex");
     expect(deriveOwnerName("   ")).toBe("owner");
-    expect(deriveOwnerName("Željko")).toBe("željko");
+    // The session key must stay canonical (dm:[a-z0-9_-]+), or the owner's
+    // own cron tools refuse it.
+    expect(deriveOwnerName("Željko")).toBe("zeljko");
+    expect(deriveOwnerName("小明")).toBe("owner");
+    expect(deriveOwnerName("J.D. Smith")).toBe("jd");
   });
 
   it("the Groups editor only takes group ids", () => {

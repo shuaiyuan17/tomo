@@ -91,8 +91,13 @@ export function checkTelegramUserId(raw: string): { kind: "ok"; id: string } | {
  * key — falling back to "owner".
  */
 export function deriveOwnerName(userName: string): string {
-  const first = userName.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
-  return first || "owner";
+  // Only [a-z0-9_-]: the session key `dm:<name>` must be canonical, or the
+  // owner's own cron tools refuse it (isCanonicalDmSessionKey). Accents are
+  // dropped ("Željko" → "zeljko"); a name with no such letters ("小明") gets
+  // "owner". The name as typed is kept as displayName.
+  const first = userName.trim().split(/\s+/)[0] ?? "";
+  const slug = first.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9_-]/g, "");
+  return slug || "owner";
 }
 
 // ---------------------------------------------------------------------------

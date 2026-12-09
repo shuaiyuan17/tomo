@@ -25,7 +25,7 @@ If you can, use a separate Apple ID.
 
 ### If it's set up wrong
 
-You text Tomo and nothing happens, with no error. `tomo status` warns when this Mac receives messages at one of your own addresses, and the log says the same. When you text yourself on a Mac that still has your address, Tomo ignores its own words coming back instead of answering itself.
+You text Tomo and nothing happens, with no error. `tomo status` warns when this Mac receives messages at one of your own addresses, and the log says the same. Tomo also ignores anything this Mac receives at your own addresses: those messages are meant for you, and its own replies to you come back that way, so it never answers itself.
 
 ## 2. Open Messages once
 

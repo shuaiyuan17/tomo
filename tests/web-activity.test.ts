@@ -36,7 +36,7 @@ function subsessions(): SubsessionService {
     store: new SubsessionStore(join(mkdtempSync(join(ROOT, "s-")), "t.json")),
     config: () => ({ ...DEFAULT_SUBSESSIONS, enabled: true, maxRunning: 1 }),
     runTaskTurn: () => new Promise(() => {}),
-    sendToScope: async () => ({ ok: true }), noticeToScope: async () => {}, noticeOwner: async () => {},
+    noticeToScope: async () => {}, noticeOwner: async () => {},
     queuePendingNote: () => true, hasPendingNote: () => false, wakeScope: () => {}, contextUsage: () => undefined,
     cronJobCount: () => 0, removeCronJobs: () => {}, stopSession: async () => {}, registryReadable: () => true,
     hasSdkSession: () => false, ensureRegistryEntry: () => {}, unlinkRegistryEntry: () => {}, registryTaskKeys: () => [], isStopping: () => false,

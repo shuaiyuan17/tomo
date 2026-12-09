@@ -44,7 +44,7 @@ export function createManagedBackend(store: SubsessionStore, subsessions: () => 
   // The task_* tools, task_finish adding what the repository holds to the
   // report, and open_pr (refused unless the task may push).
   const tools = (key: string) => withRepoTools(buildTaskSelfTools({
-    service: subsessions, key, ownerMessages: config.subsessions.ownerMessages, managed: true,
+    service: subsessions, key, managed: true,
   }) as unknown as TaskToolDefinition[], key, taskRepos);
   const getRecord = (id: string) => { try { return store.get(id); } catch { return undefined; } };
   const updateRemote: ManagedBackendDeps["updateRemote"] = (id, patch) => store.update(id, (r) => {
@@ -65,7 +65,6 @@ export function createManagedBackend(store: SubsessionStore, subsessions: () => 
       system: buildManagedSubsessionPrompt({
         agentName: config.agentName ?? "Tomo",
         ownerName: config.owner?.displayName ?? config.owner?.name ?? "the owner",
-        ownerMessages: config.subsessions.ownerMessages,
       }),
       // The descriptions do not depend on the key; one set for the agent object.
       customTools: customToolsFrom(tools("task:s0")),

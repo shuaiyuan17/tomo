@@ -36,7 +36,6 @@ function world(step: Step, opts: { withdraw?: boolean } = {}) {
   const h = subsessionHarness({
     path: join(dir, "subsessions.json"),
     store,
-    cfg: { ownerMessages: "via-main" },
     onTurn: ({ key, prompt }, hh) => {
       hh.service.noteToolUse(key);
       if (step === "ask" && prompt.includes("subsession-start")) asked.push(hh.service.ask(key, "Merge it?"));

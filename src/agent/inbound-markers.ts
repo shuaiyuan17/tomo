@@ -203,10 +203,10 @@ const LEGACY_SYSTEM_LINE_RE = new RegExp(
 );
 
 /**
- * `[s3 · title] …` — how a sub-session's messages are marked in the owner's
- * chat (taskPrefix, src/agent/subsessions/service.ts). Only the harness writes
- * it, on the task's own sends; the main session writing one would pass its
- * own words off as a sub-session's.
+ * `[s3 · title] …` — how a sub-session's messages were marked in the owner's
+ * chat before they all went through the main session (the retired
+ * ownerMessages "direct"). Nothing writes it any more; the main session
+ * writing one would pass its own words off as a sub-session's.
  */
 const TASK_PREFIX_LINE_RE = new RegExp(`${LINE_START}\\[s[1-9]\\d*${escapeRe(STAMP_SEPARATOR)}`);
 

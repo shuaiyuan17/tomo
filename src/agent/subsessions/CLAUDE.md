@@ -8,7 +8,7 @@ A long task runs in its own SDK session under `task:<id>`. What it keeps true, r
 - **One scheduler.** Every autonomous start lands in `queued`, and only `schedule()` makes it `active`. The owner's own word never waits for a slot.
 - **Only stored origin makes input the owner's** (`from: "owner"`, `checked`), never its text. The main session's note is `from: "main"`: it answers no `task_ask` and is never the owner's yes. It lifts only the pauses in `MAIN_RELEASABLE_PAUSES`.
 - **Input is append-only, at-least-once, never dropped.** It leaves only in the write that records the turn that carried it.
-- **Turns are silent.** A task speaks only through `task_reply`, `task_ask` and `task_finish`, by default via the owning session. "Handed over" is said only once the note is on disk.
+- **Turns are silent.** A task speaks only through `task_reply`, `task_ask` and `task_finish`, always via the owning session (there is no "direct" mode any more). "Handed over" is said only once the note is on disk. Only a harness notice whose note cannot be saved, or one about the list while the session registry is unreadable, goes straight to the chat (`tellDirect`, `noticeOwner`), so it is not lost.
 - **Unattended, so fenced**: no external MCP server, no claude.ai connector, nothing the CLI discovers itself (`strictMcpConfig`, `skipMcpDiscovery`).
 - **A failed write is retried by timer** (`SETTLE_RETRY_MS`), never re-kicked at once.
 - **Recovery runs before any channel ingests**, is one idempotent pass, and dispatch opens only after the inbox replay. Every destructive cleanup asks `mayCleanUp()`. An unreadable registry or cron store means "unknown", never "none".

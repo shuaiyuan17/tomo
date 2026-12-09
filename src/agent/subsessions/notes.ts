@@ -102,7 +102,7 @@ export function noticeNoteName(id: string | undefined, notice: string, cause: No
   return `${id ?? "subsessions"}:notice:${occurrence}:${createHash("sha256").update(`${notice}\n${JSON.stringify(cause)}`).digest("hex").slice(0, 16)}`;
 }
 
-/** A harness notice, handed to the owning session instead of the owner's chat (ownerMessages "via-main"). */
+/** A harness notice, handed to the owning session instead of the owner's chat. */
 export function formatNoticeNote(notice: string, cause: NoticeCause, name: string, record?: SubsessionRecord): string {
   const lines: string[] = [];
   if (record) {

@@ -214,7 +214,6 @@ export class Agent {
     subsessions: () => this.subsessions,
     router: () => this.router,
     inbox: () => this.inbox,
-    queuePendingNote: (sessionKey, note) => this.queuePendingNote(sessionKey, note),
     dispatchInbound: (channel, message, resolution, inboxId) => this.dispatchInbound(channel, message, resolution, inboxId),
   });
   private readonly inboxReplay = new InboxReplay({
@@ -677,13 +676,6 @@ export class Agent {
       // With the broker off, stored credentials are never loaded into the redactor: unknown, so refused.
       managedSecretsKnown: () => config.credentialBroker.enabled && redactionReady(),
       runTaskTurn: (key, prompt, opts) => this.runTaskTurn(key, prompt, opts),
-      sendToScope: async (parentKey, text, taskKey, noteFrom, harnessPrefix) => {
-        // No direct-send note: the owning session sees what its tasks say through the mirror.
-        const result = await this.proactive.sendToSession(parentKey, text, taskKey, { noteFrom, harnessPrefix, skipNote: true });
-        return result.ok
-          ? { ok: true, ...(result.channel ? { channel: result.channel } : {}), ...(result.messageIds ? { messageIds: result.messageIds } : {}) }
-          : { ok: false, error: result.error };
-      },
       noticeToScope: async (parentKey, text) => {
         if (parentKey === this.router.ownerSessionKey()) {
           if (!await this.notifyOwner(text)) throw new Error("no owner chat took the notice");
@@ -751,7 +743,6 @@ export class Agent {
       staticPrompt: buildSubsessionPrompt({
         agentName: config.agentName ?? "Tomo",
         ownerName: config.owner?.displayName ?? config.owner?.name ?? "the owner",
-        ownerMessages: config.subsessions.ownerMessages,
       }),
       groupScope: this.taskScopeIsGroup(key),
       ...(effort && (EFFORT_LEVELS as readonly string[]).includes(effort) ? { effort: effort as EffortLevel } : {}),
@@ -1298,24 +1289,16 @@ export class Agent {
       return true;
     }
 
-    // A sub-session addressed by the owner (`/s …`, or a reply to one of its
-    // messages): their own DM only, after every gate above and before the
+    // A sub-session addressed by the owner (`/s …`): their own DM only, after every gate above and before the
     // inbox. A command is answered here and consumed, like a broker's
     // message; a message keeps its path below (inbox, dedup, replay) with
     // the task's key. Not from the web UI yet: a web request is bound to a
     // reply this route would never give.
     let taskKey: string | undefined;
-    let unmatchedReply = false;
     if (this.subsessions && !isGroup && channel.name !== "web" && this.router.isOwnerSender(channel.name, message.senderId)) {
       const routed = await this.taskRouting.routeOwnerToTask(channel, message);
       if (routed === "consumed") return true;
-      if (routed && "sending" in routed) {
-        // Which tasks were sending, kept WITH the message (so in the inbox
-        // too): if it still matches nothing after they settle — or after a
-        // restart — the owner session is told it may have been meant for them.
-        unmatchedReply = true;
-        message = { ...message, taskSendsInFlight: routed.sending };
-      } else if (routed) ({ message, taskKey } = routed);
+      if (routed) ({ message, taskKey } = routed);
     }
 
     // Resolve ONCE, at receipt — this decides both which queue the message
@@ -1363,12 +1346,6 @@ export class Agent {
         );
       }
     }
-
-    // A reply that matched no task while a task's send was still in flight:
-    // the owner may be answering that very message, whose ids are not known
-    // yet. Wait for the sends to settle — AFTER custody, so a crash here
-    // loses nothing (the replay matches the reply again) — then look again.
-    if (unmatchedReply) resolution = await this.taskRouting.settleUnmatchedReply(channel.name, message, resolution);
 
     const accepted = this.dispatchInbound(channel, message, resolution, inboxId);
     // Refused only past the shutdown drain. A durably persisted message is
@@ -2142,7 +2119,7 @@ export class Agent {
       message: (id, text, requestId) => {
         const scope = this.router.ownerSessionKey();
         if (!scope) return { ok: false, reason: "unknown" };
-        // From the panel: the task's answer stays in the panel (ownerMessages "via-main").
+        // From the panel: the task's answer stays in the panel.
         const result = service.ownerMessage(scope, id, text, { messageId: `web:${requestId}`, source: "panel" });
         if (!result.ok) return { ok: false, reason: result.reason };
         if (!result.duplicate) log.info({ channel: "web", task: result.record.id, status: result.record.status }, "Owner message handed to a sub-session");
@@ -3140,7 +3117,7 @@ export class Agent {
   // delegates so the MCP server wiring keeps calling Agent's public surface.
   // See agent/proactive-send.ts.
 
-  async sendToSession(target: string, text: string, callerSessionKey?: string, options?: { replyTo?: string; effect?: string; noteFrom?: string }): Promise<SendResult> {
+  async sendToSession(target: string, text: string, callerSessionKey?: string, options?: { replyTo?: string; effect?: string }): Promise<SendResult> {
     return this.proactive.sendToSession(target, text, callerSessionKey, options);
   }
 

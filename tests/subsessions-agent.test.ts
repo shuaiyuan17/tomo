@@ -6,14 +6,13 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/a
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
 import { join } from "node:path";
-import type { OutgoingMessage, SendResult } from "../src/channels/types.js";
+import type { IncomingMessage, OutgoingMessage, SendResult } from "../src/channels/types.js";
 import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, peekPendingNotes, resetConfig, waitFor } from "./helpers/agent-harness.js";
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
 import { formatTomoEvent } from "../src/tomo-event.js";
 import { DurableInbox, INBOX_STALE_NOT_PROCESSED } from "../src/agent/durable-inbox.js";
 import { sharedTomoDb } from "../src/db/index.js";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { writeTableFile } from "./helpers/subsession-table.js";
 
 installAgentTestHooks();
 
@@ -31,10 +30,10 @@ class IdChannel extends MockChannel {
   }
 }
 
-async function boot(enabled = true, channel: MockChannel = new MockChannel("telegram"), ownerMessages: "via-main" | "direct" = "via-main"): Promise<{ agent: Agent; channel: MockChannel }> {
+async function boot(enabled = true, channel: MockChannel = new MockChannel("telegram")): Promise<{ agent: Agent; channel: MockChannel }> {
   resetConfig({
     identities: [{ name: "alex", channels: { telegram: "12345" }, replyPolicy: "last-active" }],
-    subsessions: { ...mockConfig.subsessions, enabled, ownerMessages },
+    subsessions: { ...mockConfig.subsessions, enabled },
     tomoHome: mockConfig.tomoHome,
   });
   const agent = new Agent();
@@ -266,7 +265,7 @@ describe("sub-sessions through the Agent", () => {
       await agent.stop();
     });
 
-    it("still warns after a restart that came before a reply sent during a task's send was matched", async () => {
+    it("replays an inbox record left by the retired direct mode (an owner reply caught in a task's send) to the owner's session, as a plain message", async () => {
       resetConfig({
         identities: [{ name: "alex", channels: { telegram: "12345" }, replyPolicy: "last-active" }],
         subsessions: { ...mockConfig.subsessions, enabled: true },
@@ -277,9 +276,11 @@ describe("sub-sessions through the Agent", () => {
       const t = store.create({ parentKey: "dm:alex", title: "Fix it", brief: "b" });
       store.transition(t.id, "start");
       store.transition(t.id, "ask", { reason: "asked" });
-      // In the inbox when the last run died: an owner reply, unmatched, sent while s1 was sending.
+      // In the inbox when the last run died, written by a version that still
+      // had ownerMessages "direct": an owner reply, unmatched, sent while s1
+      // was sending. The field it carried is no longer read.
       const inbox = new DurableInbox({ dbPath: mockConfig.dbPath });
-      inbox.accept("telegram", { ...owner("main", { id: "r3", replyToId: "provider-8" }), taskSendsInFlight: [t.id] },
+      inbox.accept("telegram", { ...owner("main", { id: "r3", replyToId: "provider-8" }), taskSendsInFlight: [t.id] } as IncomingMessage,
         { sessionKey: "dm:alex", replyTarget: { channelName: "telegram", chatId: "12345" }, identityName: "alex" });
       inbox.close();
       const ownerTexts: string[] = [];
@@ -292,32 +293,8 @@ describe("sub-sessions through the Agent", () => {
       agent.addChannel(new MockChannel("telegram"));
       await agent.start();
       await waitFor(() => expect(ownerTexts.some((x) => x.includes("main"))).toBe(true));
-      expect(ownerTexts.find((x) => x.includes("main"))).toContain("may be answering it");
-      await agent.stop();
-    });
-
-    it("warns by task id on replay even when the task table cannot be read", async () => {
-      resetConfig({
-        identities: [{ name: "alex", channels: { telegram: "12345" }, replyPolicy: "last-active" }],
-        subsessions: { ...mockConfig.subsessions, enabled: true },
-        inbox: true,
-        tomoHome: mockConfig.tomoHome,
-      });
-      // A table that cannot be parsed: sub-sessions stay unavailable this run.
-      mkdirSync(join(mockConfig.tomoHome, "data"), { recursive: true });
-      writeTableFile(join(mockConfig.tomoHome, "data", "subsessions.json"), { version: 1, nextId: 2, tasks: [{ id: "s1", status: "bogus" }] });
-      const inbox = new DurableInbox({ dbPath: mockConfig.dbPath });
-      inbox.accept("telegram", { ...owner("main", { id: "r4", replyToId: "provider-9" }), taskSendsInFlight: ["s7"] },
-        { sessionKey: "dm:alex", replyTarget: { channelName: "telegram", chatId: "12345" }, identityName: "alex" });
-      inbox.close();
-      const ownerTexts: string[] = [];
-      mockSdk.responseFn = (text) => { ownerTexts.push(text); return "ok"; };
-      const agent = new Agent();
-      agent.addChannel(new MockChannel("telegram"));
-      await agent.start();
-      expect(agent.subsessions?.available()).toBe(false);
-      await waitFor(() => expect(ownerTexts.some((x) => x.includes("main"))).toBe(true));
-      expect(ownerTexts.find((x) => x.includes("main"))).toContain("/s s7 <message>");
+      expect(ownerTexts.find((x) => x.includes("main"))).not.toContain("may be answering it");
+      expect(store.get(t.id)?.ownerMessageIds).toEqual([]);
       await agent.stop();
     });
 
@@ -411,59 +388,6 @@ describe("sub-sessions through the Agent", () => {
       } finally {
         spy.mockRestore();
       }
-    });
-
-    it("a reply caught in the send race that matches the task now reaches it too", async () => {
-      const { store, t } = waitingTask();
-      store.update(t.id, (r) => { r.replyMap.push({ channel: "telegram", messageId: "provider-11", at: Date.now() }); });
-      mockSdk.responseFn = () => new Promise(() => {});
-      leaveInInbox({ ...makeMsg({ id: "r5", chatId: "12345", senderId: "12345", text: "blue", replyToId: "provider-11" }), taskSendsInFlight: [t.id] }, "dm:alex");
-      const agent = await staleBoot();
-      await waitFor(() => expect(taskPrompts("task:s1").map((p) => p.text).join("\n")).toContain("blue"));
-      await agent.stop();
-    });
-
-    it("an unmatched reply caught in the send race is recorded, and the owner's session warned", async () => {
-      waitingTask();
-      mockSdk.responseFn = () => new Promise(() => {});
-      leaveInInbox({ ...makeMsg({ id: "r6", chatId: "12345", senderId: "12345", text: "blue", replyToId: "provider-12" }), taskSendsInFlight: ["s1"] }, "dm:alex");
-      const agent = await staleBoot();
-      expect(transcript("dm:alex")).toContain(INBOX_STALE_NOT_PROCESSED);
-      const warning = peekPendingNotes(agent, "dm:alex").find((n) => n.includes("/s s1 <message>"));
-      // Quotes the reply itself (no "next message" follows a stale one), and is pinned.
-      expect(warning).toContain("blue");
-      expect(warning).toContain('type="inbox"');
-      expect(warning).not.toContain("next message");
-      expect(pendingInbox()).toEqual([]);
-      await agent.stop();
-    });
-
-    it.each(["telegram", "imessage"])("an unmatched reply the task already has is not warned about (%s channel)", async (channelName) => {
-      // Matched once its send settled and handed over before the crash; only
-      // the inbox's done-write was lost. Asking the owner to resend would run it twice.
-      const { store, t } = waitingTask();
-      store.update(t.id, (r) => { r.ownerMessageIds.push("telegram:r7"); });
-      mockSdk.responseFn = () => new Promise(() => {});
-      leaveInInbox({ ...makeMsg({ id: "r7", chatId: "12345", senderId: "12345", text: "blue", replyToId: "provider-13" }), taskSendsInFlight: [t.id] }, "dm:alex");
-      const agent = await staleBoot(channelName);
-      expect(peekPendingNotes(agent, "dm:alex").some((n) => n.includes("stale-unmatched-reply"))).toBe(false);
-      expect(transcript("dm:alex")).not.toContain(INBOX_STALE_NOT_PROCESSED);
-      expect(pendingInbox()).toEqual([]);
-      await agent.stop();
-    });
-
-    it("an unmatched reply the task does not have is still warned about, with its channel gone", async () => {
-      const { store, t } = waitingTask();
-      store.update(t.id, (r) => { r.ownerMessageIds.push("telegram:other"); });
-      mockSdk.responseFn = () => new Promise(() => {});
-      leaveInInbox({ ...makeMsg({ id: "r8", chatId: "12345", senderId: "12345", text: "blue", replyToId: "provider-14" }), taskSendsInFlight: [t.id] }, "dm:alex");
-      const agent = await staleBoot("imessage");
-      const warning = peekPendingNotes(agent, "dm:alex").find((n) => n.includes("stale-unmatched-reply"));
-      expect(warning).toContain("/s s1 <message>");
-      expect(warning).toContain("blue");
-      expect(transcript("dm:alex")).toContain(INBOX_STALE_NOT_PROCESSED);
-      expect(pendingInbox()).toEqual([]);
-      await agent.stop();
     });
 
     it("says nothing when the task already has it (only the inbox's done-write was lost)", async () => {
@@ -578,230 +502,4 @@ describe("sub-sessions through the Agent", () => {
     await agent.stop();
   });
 
-  it("keeps a task's own words, sent to the owner, out of a summoned group's turn", async () => {
-    const { agent, channel } = await boot();
-    const internals = agent as unknown as {
-      router: { summonGroup(channel: string, chatId: string, identity: string): void };
-      subsessions: { deps: { sendToScope(parentKey: string, text: string, taskKey: string, noteFrom: string): Promise<{ ok: boolean }> } };
-    };
-    internals.router.summonGroup("telegram", "-100271", "alex");
-    mockSdk.responseFn = () => "NO_REPLY";
-    await channel.simulateMessage(makeMsg({ chatId: "12345", text: "hi" }));
-    await drainQueue(agent);
-    mockSdk.promptsBySession = [];
-    // The task tells the owner something private (task_reply's unprompted path).
-    expect((await internals.subsessions.deps.sendToScope("dm:alex", "[s1 · t] SECRET-WORDS", "task:s1", "Your sub-session s1")).ok).toBe(true);
-    expect(await agent.handleCronMessage("Scheduled group task", "telegram:-100271", { waitForHandoff: true })).toBe(true);
-    const groupTurn = mockSdk.promptsBySession.filter((p) => p.sessionKey === "dm:alex").map((p) => p.text).join("\n");
-    expect(groupTurn).toContain("Scheduled group task");
-    expect(groupTurn).not.toContain("SECRET-WORDS");
-    // No direct-send note at all here: the owner's own turns see what a task
-    // said through the mirror, which is own-audience only.
-    mockSdk.promptsBySession = [];
-    await channel.simulateMessage(makeMsg({ chatId: "12345", text: "anything new?" }));
-    await drainQueue(agent);
-    const ownerTurn = mockSdk.promptsBySession.filter((p) => p.sessionKey === "dm:alex").map((p) => p.text).join("\n");
-    expect(ownerTurn).not.toContain("SECRET-WORDS");
-    await agent.stop();
-  });
-});
-
-// ---------------------------------------------------------------------------
-// ownerMessages "direct" (legacy): the task's words go straight to the
-// owner's chat with an [id · title] prefix, the owner's reply to one of them
-// finds the task by its provider id (replyMap), and the mirror is how the
-// owner's session sees what the task said. Only what that mode alone does is
-// here. Deleting "direct" deletes this block.
-// ---------------------------------------------------------------------------
-describe("direct mode (legacy)", () => {
-  const owner = (text: string, extra: Record<string, unknown> = {}) => makeMsg({ chatId: "12345", senderId: "12345", text, rawText: text, ...extra });
-  const ownerPrompts = () => mockSdk.promptsBySession.filter((p) => p.sessionKey === "dm:alex");
-
-  it("keeps the text a task sent straight to the owner out of a summoned group's turn on the owner's session", async () => {
-    const channel = new IdChannel("telegram");
-    const { agent } = await boot(true, channel, "direct");
-    (agent as unknown as { router: { summonGroup(ch: string, chatId: string, identity: string): void } })
-      .router.summonGroup("telegram", "-100271", "alex");
-    let release!: () => void;
-    const gate = new Promise<string>((r) => { release = () => r("NO_REPLY"); });
-    mockSdk.responseFn = () => gate;
-    const spawned = agent.subsessions!.spawn("dm:alex", { title: "Deploy", brief: "b" });
-    if (!spawned.ok) throw new Error(spawned.error);
-    await waitFor(() => expect(taskPrompts("task:s1")).toHaveLength(1));
-    // The real task-send path: the channel send, then the direct-send note on dm:alex.
-    expect(await agent.subsessions!.notify("task:s1", "the private deploy plan")).toMatchObject({ ok: true });
-    expect(channel.delivered.some((d) => d.text.includes("the private deploy plan"))).toBe(true);
-
-    mockSdk.responseFn = () => "NO_REPLY";
-    release();
-    await expect(agent.handleCronMessage("Scheduled group task", "telegram:-100271", { waitForHandoff: true })).resolves.toBe(true);
-    const groupTurn = mockSdk.promptsBySession.filter((p) => p.sessionKey === "dm:alex" && p.text.includes("Scheduled group task"));
-    expect(groupTurn).toHaveLength(1);
-    expect(groupTurn[0].text).not.toContain("the private deploy plan");
-
-    // The owner's own turns get it.
-    await channel.simulateMessage(makeMsg({ chatId: "12345", text: "how is it going?" }));
-    await drainQueue(agent);
-    const ownerTurns = mockSdk.promptsBySession.filter((p) => p.sessionKey === "dm:alex" && !p.text.includes("Scheduled group task"));
-    expect(ownerTurns.some((p) => p.text.includes("how is it going?"))).toBe(true);
-    expect(ownerTurns.some((p) => p.text.includes("the private deploy plan"))).toBe(true);
-    await agent.stop();
-  });
-
-  it("routes a reply to one of the task's messages back to the task", async () => {
-    const { agent, channel } = await boot(true, new IdChannel("telegram"), "direct");
-    mockSdk.responseFn = (text) => (text.includes("subsession-") ? new Promise(() => {}) : "owner reply");
-    // A message from the owner first, so the owner's reply target is known.
-    await channel.simulateMessage(owner("hi"));
-    await drainQueue(agent);
-    const before = ownerPrompts().length;
-    agent.subsessions!.spawn("dm:alex", { title: "Fix it", brief: "b" });
-    expect((await agent.subsessions!.notify("task:s1", "Which branch?")).ok).toBe(true);
-    const asked = channel.sent.find((m) => m.text.startsWith("[s1 · Fix it] Which branch?"));
-    expect(asked).toBeDefined();
-    const id = agent.subsessions!.get("s1")!.replyMap.at(-1)!.messageId;
-    await channel.simulateMessage(owner("main", { replyToId: id }));
-    await waitFor(() => expect(agent.subsessions!.get("s1")!.pendingInput.map((i) => i.text).join("\n")).toContain("main"));
-    expect(ownerPrompts()).toHaveLength(before);
-    await agent.stop();
-  });
-
-  it("matches a reply sent while the task's message is still sending, once the inbox has it", async () => {
-    resetConfig({
-      identities: [{ name: "alex", channels: { telegram: "12345" }, replyPolicy: "last-active" }],
-      subsessions: { ...mockConfig.subsessions, ownerMessages: "direct", enabled: true },
-      inbox: true,
-      tomoHome: mockConfig.tomoHome,
-    });
-    let release!: () => void;
-    const gate = new Promise<void>((r) => { release = r; });
-    class GateChannel extends IdChannel {
-      override async send(msg: OutgoingMessage): Promise<SendResult> {
-        const result = await super.send(msg);
-        // The provider already shows the task's message; its ids come back late.
-        if (msg.text.startsWith("[s1 ")) await gate;
-        return result;
-      }
-    }
-    const channel = new GateChannel("telegram");
-    const agent = new Agent();
-    agent.addChannel(channel);
-    await agent.start();
-    mockSdk.responseFn = (text) => (text.includes("subsession-") ? new Promise(() => {}) : "owner reply");
-    await channel.simulateMessage(owner("hi"));
-    await drainQueue(agent);
-    const before = ownerPrompts().length;
-    agent.subsessions!.spawn("dm:alex", { title: "Fix it", brief: "b" });
-    const notifying = agent.subsessions!.notify("task:s1", "Which branch?");
-    await waitFor(() => expect(channel.sent.some((m) => m.text.startsWith("[s1 · Fix it] Which branch?"))).toBe(true));
-    const inbox = (agent as unknown as { inbox: { pending(): Array<{ message: { id: string } }> } }).inbox;
-    // The id the provider will report for that message (IdChannel counts up).
-    const id = String(500 + channel.sent.findIndex((m) => m.text.startsWith("[s1 · Fix it] Which branch?")));
-    const replying = channel.simulateMessage(owner("main", { id: "r1", replyToId: id }));
-    // Custody first: the reply is in the inbox while it waits for the send.
-    await waitFor(() => expect(inbox.pending().some((r) => r.message.id === "r1")).toBe(true));
-    release();
-    expect((await notifying).ok).toBe(true);
-    expect(await replying).toBe(true);
-    await waitFor(() => expect(agent.subsessions!.get("s1")!.pendingInput.map((i) => i.text).join("\n")).toContain("main"));
-    expect(ownerPrompts()).toHaveLength(before);
-    await agent.stop();
-  });
-
-  it("tells the owner's session when a reply sent during a task's send still matches nothing once the send settles", async () => {
-    resetConfig({
-      identities: [{ name: "alex", channels: { telegram: "12345" }, replyPolicy: "last-active" }],
-      subsessions: { ...mockConfig.subsessions, ownerMessages: "direct", enabled: true },
-      inbox: true,
-      tomoHome: mockConfig.tomoHome,
-    });
-    let release!: () => void;
-    const gate = new Promise<void>((r) => { release = r; });
-    // The task's send settles with no provider id: nothing to match a reply on.
-    class NoIdGateChannel extends MockChannel {
-      override async send(msg: OutgoingMessage): Promise<SendResult> {
-        const result = await super.send(msg);
-        if (msg.text.startsWith("[s1 ")) await gate;
-        return result;
-      }
-    }
-    const channel = new NoIdGateChannel("telegram");
-    const agent = new Agent();
-    agent.addChannel(channel);
-    await agent.start();
-    const ownerTexts: string[] = [];
-    mockSdk.responseFn = (text) => {
-      if (text.includes("subsession-start")) return new Promise(() => {});
-      ownerTexts.push(text);
-      return "owner reply";
-    };
-    agent.subsessions!.spawn("dm:alex", { title: "Fix it", brief: "b" });
-    const notifying = agent.subsessions!.notify("task:s1", "Which branch?");
-    await waitFor(() => expect(channel.sent.some((m) => m.text.startsWith("[s1 · Fix it] Which branch?"))).toBe(true));
-    const replying = channel.simulateMessage(owner("main", { id: "r2", replyToId: "provider-7" }));
-    await new Promise((r) => setTimeout(r, 20));
-    release();
-    await notifying;
-    expect(await replying).toBe(true);
-    await waitFor(() => expect(ownerTexts.some((t) => t.includes("main"))).toBe(true));
-    const turn = ownerTexts.find((t) => t.includes("main"))!;
-    expect(turn).toContain("may be answering it");
-    expect(turn).toContain("/s s1 <message>");
-    await agent.stop();
-  });
-
-  it("shows the owner's session what a task said through the mirror, once, and not as a direct-send note", async () => {
-    const { agent, channel } = await boot(true, new IdChannel("telegram"), "direct");
-    mockSdk.responseFn = (text) => (text.includes("subsession-") && !text.includes('name="mirror"') ? new Promise(() => {}) : "ok");
-    await channel.simulateMessage(owner("hi"));
-    await drainQueue(agent);
-    agent.subsessions!.spawn("dm:alex", { title: "Fix it", brief: "b" });
-    expect((await agent.subsessions!.notify("task:s1", "Which branch?")).ok).toBe(true);
-    await channel.simulateMessage(owner("what's new?"));
-    await waitFor(() => expect(ownerPrompts().at(-1)?.text).toContain("what's new?"));
-    const seen = ownerPrompts().at(-1)!.text;
-    expect(seen).toContain('<tomo-event type="subsession-activity" name="mirror"');
-    expect(seen).toContain("- s1 (notify): Which branch?");
-    expect(seen).not.toContain('type="direct-send"');
-    await waitFor(() => expect(agent.subsessions!.hasUnseenMirror("dm:alex")).toBe(false));
-    await channel.simulateMessage(owner("and now?"));
-    await waitFor(() => expect(ownerPrompts().at(-1)?.text).toContain("and now?"));
-    expect(ownerPrompts().at(-1)!.text).not.toContain('name="mirror"');
-    await agent.stop();
-  });
-
-  it("a queued mirror turn that comes up once the quota window is at the pause does not run", async () => {
-    const { agent, channel } = await boot(true, new IdChannel("telegram"), "direct");
-    mockSdk.responseFn = (text) => (text.includes("subsession-start") ? new Promise(() => {}) : "ok");
-    await channel.simulateMessage(owner("hi"));
-    await drainQueue(agent);
-    agent.subsessions!.spawn("dm:alex", { title: "Fix it", brief: "b" });
-    expect((await agent.subsessions!.reply("task:s1", "Using main.")).ok).toBe(true);
-    expect(agent.subsessions!.hasUnseenMirror("dm:alex")).toBe(true);
-    const before = ownerPrompts().length;
-    // Allowed when queued, past the pause by the time it runs.
-    let allowed = true;
-    vi.spyOn(agent.subsessions!, "mirrorTurnAllowed").mockImplementation(() => allowed);
-    (agent as unknown as { wakes: { mirror(k: string): void } }).wakes.mirror("dm:alex");
-    allowed = false;
-    await new Promise((r) => setTimeout(r, 100));
-    expect(ownerPrompts()).toHaveLength(before);
-    expect(agent.subsessions!.hasUnseenMirror("dm:alex")).toBe(true);
-    await agent.stop();
-  });
-
-  it("a queued mirror turn does not run once only the task's own words are left unseen", async () => {
-    const { agent, channel } = await boot(true, new IdChannel("telegram"), "direct");
-    mockSdk.responseFn = (text) => (text.includes("subsession-start") ? new Promise(() => {}) : "ok");
-    await channel.simulateMessage(owner("hi"));
-    await drainQueue(agent);
-    agent.subsessions!.spawn("dm:alex", { title: "Fix it", brief: "b" });
-    expect((await agent.subsessions!.reply("task:s1", "Using main.")).ok).toBe(true);
-    expect(agent.subsessions!.hasUnseenMirror("dm:alex")).toBe(true);
-    const before = ownerPrompts().length;
-    (agent as unknown as { wakes: { mirror(k: string): void } }).wakes.mirror("dm:alex");
-    await new Promise((r) => setTimeout(r, 100));
-    expect(ownerPrompts()).toHaveLength(before);
-    await agent.stop();
-  });
 });

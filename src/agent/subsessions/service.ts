@@ -32,10 +32,10 @@ import { COMPACTIONS_KEEP, type SubsessionCompaction, MAIN_RELEASABLE_PAUSES, ty
 
 /** A cloud-hosted task's backend while none is set up. */
 export { MESSAGE_NOTE_MARKER, messageNoteNameOf };
-import type { FinishOutcome, MainRelease, MirrorNote, OwnerMessageResult, PlanOutcome, ScopeSendResult, SpawnResult, SpeakResult, SubsessionServiceDeps, TaskTurnOutcome } from "./service-types.js";
-export type { FinishOutcome, MainRelease, MirrorNote, OwnerMessageResult, PlanOutcome, ScopeSendResult, SpawnResult, SpeakResult, SubsessionServiceDeps, TaskTurnOutcome } from "./service-types.js";
-import { NOT_RELEASABLE, grantQuotaPass, hasNewOwnerInput, hasPendingInput, holdInput, inputQueueFull, isOwnerInput, isOwnerMessageInput, mainMayRelease, newOwnerInputPending, ownerWords, planNeedsReason, pushConversation, sameQuestion, taskNumber, taskPrefix, truncate, withoutTimes } from "./record-helpers.js";
-export { planNeedsReason, taskPrefix } from "./record-helpers.js";
+import type { FinishOutcome, MainRelease, MirrorNote, OwnerMessageResult, PlanOutcome, SpawnResult, SpeakResult, SubsessionServiceDeps, TaskTurnOutcome } from "./service-types.js";
+export type { FinishOutcome, MainRelease, MirrorNote, OwnerMessageResult, PlanOutcome, SpawnResult, SpeakResult, SubsessionServiceDeps, TaskTurnOutcome } from "./service-types.js";
+import { NOT_RELEASABLE, grantQuotaPass, hasNewOwnerInput, hasPendingInput, holdInput, inputQueueFull, isOwnerInput, isOwnerMessageInput, mainMayRelease, newOwnerInputPending, ownerWords, planNeedsReason, pushConversation, sameQuestion, taskNumber, truncate, withoutTimes } from "./record-helpers.js";
+export { planNeedsReason } from "./record-helpers.js";
 import { REPORT_NOTE_EXCERPT, ReportDelivery } from "./report-delivery.js";
 export { REPORT_RETRY_MAX, REPORT_RETRY_MS } from "./report-delivery.js";
 import { IdleReminder } from "./idle-reminder.js";
@@ -233,9 +233,6 @@ export class SubsessionService {
   private readonly continueOwed = new Set<string>();
   /** Per task, what it did since its turn began (see TurnTally). */
   private readonly tally = new Map<string, TurnTally>();
-  private readonly inFlightSends = new Map<string, Set<Promise<unknown>>>();
-  /** Which task each send in flight belongs to (see `sendingTasks`). */
-  private readonly sendOwners = new Map<Promise<unknown>, string>();
   private sweepTimer?: NodeJS.Timeout;
   /** Handing a finished task's report to its owning session (report-delivery.ts). */
   private readonly reports = new ReportDelivery({
@@ -671,11 +668,11 @@ export class SubsessionService {
     const origin: InputOrigin = ownerMessages.length > 0
       ? { from: "owner", words: ownerMessages.map((m) => m.text).join("\n\n"), saidAt: Math.max(...ownerMessages.map((m) => m.at)) }
       : { from: "main", words: text };
-    // Framed as the answer to the question the main session put to the owner;
-    // a question the task sent the owner directly was not put by it. A note
+    // Framed as the answer to the question the main session put to the owner
+    // (an old record's question sent straight to the owner too). A note
     // with none of the owner's words is the session's own (autonomous) work:
     // it queues a task waiting on something external, never past the cap.
-    const outcome = this.deliverInput(id, ownerMessages.length > 0 ? "relay" : "note", (r) => formatRelayEvent(text, r.askViaMain && !r.askViaMain.direct ? r.askViaMain.text : undefined, ownerMessages), origin);
+    const outcome = this.deliverInput(id, ownerMessages.length > 0 ? "relay" : "note", (r) => formatRelayEvent(text, r.askViaMain?.text, ownerMessages), origin);
     if (!outcome.ok || !opts.interrupt) return outcome;
     return { ...outcome, interrupted: inFlight !== undefined && this.interruptTurn(id, inFlight) };
   }
@@ -758,8 +755,8 @@ export class SubsessionService {
   }
 
   /**
-   * The owner wrote to a task (`/s <id> …`, or a reply to one of its
-   * messages). `scope` is the session the owner wrote from: a task owned by
+   * The owner wrote to a task (`/s <id> …`, or the web task panel).
+   * `scope` is the session the owner wrote from: a task owned by
    * another scope is unknown here. `messageId` dedups a replayed delivery.
    * The message is on disk (the task's pendingInput) when this returns ok.
    * `also` runs inside that same write (a throw from it fails the delivery:
@@ -797,45 +794,6 @@ export class SubsessionService {
     }
     if (!outcome.ok) return { ok: false, reason: outcome.refused ? "full" : "ended" };
     return { ok: true, record: outcome.record, duplicate: false };
-  }
-
-  /**
-   * Sends of task messages in flight, per owning scope. The provider can show
-   * a message (and the owner reply to it) before the send resolves with its
-   * ids, so a reply that matches no task waits for these to settle and is
-   * looked up again (see `whenSendsSettle`).
-   */
-  sendsInFlight(scope: string): boolean {
-    return (this.inFlightSends.get(scope)?.size ?? 0) > 0;
-  }
-
-  /** The tasks with a send still in flight in `scope`, by id. */
-  sendingTasks(scope: string): SubsessionRecord[] {
-    const ids = new Set([...(this.inFlightSends.get(scope) ?? [])].map((p) => this.sendOwners.get(p)).filter((id): id is string => !!id));
-    return [...ids].map((id) => this.safeGet(id)).filter((r): r is SubsessionRecord => !!r);
-  }
-
-  /** Resolves when every send in flight for `scope` has settled and been recorded, or after `timeoutMs`. */
-  async whenSendsSettle(scope: string, timeoutMs: number): Promise<void> {
-    const pending = [...(this.inFlightSends.get(scope) ?? [])];
-    if (pending.length === 0) return;
-    let timer: NodeJS.Timeout | undefined;
-    await Promise.race([
-      Promise.allSettled(pending),
-      new Promise<void>((resolve) => { timer = setTimeout(resolve, timeoutMs); timer.unref?.(); }),
-    ]);
-    if (timer) clearTimeout(timer);
-  }
-
-  /** The task one of whose messages the owner replied or reacted to. */
-  taskForReply(scope: string, channel: string, messageId: string): SubsessionRecord | undefined {
-    let tasks: SubsessionRecord[];
-    try {
-      tasks = this.store.list().filter((t) => t.parentKey === scope && t.status !== "archived");
-    } catch {
-      return undefined;
-    }
-    return tasks.find((t) => t.replyMap.some((m) => m.channel === channel && m.messageId === messageId));
   }
 
   /**
@@ -896,25 +854,11 @@ export class SubsessionService {
     const guard = (r: SubsessionRecord) => (r.pendingInput.some((i) => i.seq > (this.inflight.get(r.id)?.through ?? 0))
       ? "input is pending that this turn does not carry" : undefined);
     if (record.backend === "managed" && hasAttachmentTag(question)) return { ok: false, error: NO_CLOUD_FILES };
-    if (this.deps.config().ownerMessages !== "direct") return this.askViaMain(record, question.trim(), guard);
-    const sent = await this.speak(key, "ask", question);
-    if (!sent.ok) return sent;
-    const at = this.now();
-    const outcome = this.transition(record.id, "ask", {
-      reason: `asked the owner: ${truncate(question.trim(), 200)}`,
-      guard,
-      // The wait on it, as via the main session: a note from the main session
-      // alone is held for the owner's answer and does not end it.
-      patch: (r) => { r.askViaMain = { at, text: question.trim(), direct: true }; },
-    });
-    if (!outcome.ok) return { ...sent, waiting: false };
-    this.continueOwed.delete(record.id);
-    this.schedule();
-    return { ...sent, waiting: true };
+    return this.askViaMain(record, question.trim(), guard);
   }
 
   /**
-   * ownerMessages "via-main": the question's note and the wait on it go
+   * The question's note and the wait on it go
    * together, in ONE database transaction (the pending notes and the task
    * table share tomo.db): a task never waits on a question nobody holds, and
    * no question stands for a task that does not wait on it, whatever crashes
@@ -950,7 +894,7 @@ export class SubsessionService {
     return { ...result, waiting: true };
   }
 
-  private async speak(key: string, kind: SpeakKind, text: string): Promise<SpeakResult> {
+  private speak(key: string, kind: SpeakKind, text: string): SpeakResult {
     const record = this.store.byKey(key);
     if (!record) return { ok: false, error: "No task record for this session." };
     if (TERMINAL_STATUSES.has(record.status)) return { ok: false, error: `This task is ${record.status}; nothing more is sent.` };
@@ -962,50 +906,10 @@ export class SubsessionService {
       if (kind !== "fallback") return { ok: false, error: NO_CLOUD_FILES };
       body = defuseAttachmentTags(body);
     }
-    if (this.deps.config().ownerMessages !== "direct") {
-      // An answer to the owner's message from the web task panel stays there.
-      // Not one with a file: the panel shows text only, so the main session sends it.
-      const via = (kind === "reply" || kind === "fallback") && !/^\s*MEDIA:/m.test(body) && this.answersPanel(record) ? "panel" : "main";
-      return via === "panel" ? this.keepInPanel(record, kind, body) : this.handToMain(record, kind, body);
-    }
-    const prefix = taskPrefix(record);
-    const work = (async () => {
-      const result = await this.sendOut(record, `${prefix} ${body}`, prefix);
-      if (result.ok) {
-        if (kind !== "fallback") this.tallyOf(record.id).spoke = true;
-        const at = this.now();
-        try {
-          this.store.update(record.id, (r) => {
-            r.sent.push({ at, kind, text: body });
-            pushConversation(r, { at, from: "task", kind, text: truncate(body, CONVERSATION_TEXT_MAX) });
-            if (result.channel) {
-              for (const messageId of result.messageIds ?? []) r.replyMap.push({ channel: result.channel, messageId, at });
-            }
-          });
-        } catch (err) {
-          // Out, but not in the conversation the mirror reads: the owning
-          // session gets it as a note instead, so it still sees what was said.
-          log.error({ err, id: record.id }, "Could not record a sub-session's sent message; the owning session gets it as a note");
-          this.deps.queuePendingNote(record.parentKey, formatTomoEvent("subsession-activity",
-            `Sub-session ${record.id} ("${record.title}") said to the owner (${kind}): ${truncate(body, ACTIVITY_NOTE_EXCERPT)}`,
-            { name: record.id }));
-        }
-      }
-      return result;
-    })();
-    // Settles only once the ids are recorded (see whenSendsSettle).
-    const sends = this.inFlightSends.get(record.parentKey) ?? new Set<Promise<unknown>>();
-    sends.add(work);
-    this.sendOwners.set(work, record.id);
-    this.inFlightSends.set(record.parentKey, sends);
-    try {
-      const result = await work;
-      return { ok: result.ok, ...(result.error ? { error: result.error } : {}), ...(result.ok ? { via: "direct" as const } : {}) };
-    } finally {
-      sends.delete(work);
-      this.sendOwners.delete(work);
-      if (sends.size === 0) this.inFlightSends.delete(record.parentKey);
-    }
+    // An answer to the owner's message from the web task panel stays there.
+    // Not one with a file: the panel shows text only, so the main session sends it.
+    const via = (kind === "reply" || kind === "fallback") && !/^\s*MEDIA:/m.test(body) && this.answersPanel(record) ? "panel" : "main";
+    return via === "panel" ? this.keepInPanel(record, kind, body) : this.handToMain(record, kind, body);
   }
 
   /**
@@ -1042,7 +946,7 @@ export class SubsessionService {
   }
 
   /**
-   * ownerMessages "via-main", an answer to a panel message: no send. It is
+   * An answer to a panel message: no send. It is
    * recorded in the conversation, which the panel shows, and which the
    * owning session sees through the mirror like any exchange the owner had
    * with the task. A record that cannot be written leaves the answer
@@ -1082,7 +986,7 @@ export class SubsessionService {
   }
 
   /**
-   * ownerMessages "via-main": the task's words go to the owning session as
+   * The task's words go to the owning session as
    * a PINNED `subsession-message` note (never dropped by the note cap, read
    * by its next turn whatever wakes it), plus a merged silent wake there.
    * The task is told they were handed over only once the note is on disk; a
@@ -1303,30 +1207,6 @@ export class SubsessionService {
   private markDelivery(id: string, words: string, delivered: boolean): void {
     if (delivered) this.tally.get(id)?.undelivered.delete(words);
     else this.tallyOf(id).undelivered.add(words);
-  }
-
-  /**
-   * EVERY send of a task's words to its owning scope goes through here. A
-   * send that fails, by its result or by throwing, marks the turn's answer
-   * as undelivered (part of the turn's result: the inputs it carried stay
-   * owed). Only a later send of the same text that goes out clears that
-   * mark (the model was told the send failed, and sent it again); a send of
-   * other words, which answers something else, does not.
-   */
-  private async sendOut(record: SubsessionRecord, text: string, harnessPrefix: string): Promise<ScopeSendResult> {
-    let result: ScopeSendResult;
-    try {
-      result = await this.deps.sendToScope(record.parentKey, text, record.sessionKey,
-        `Your sub-session ${record.id} ("${record.title}")`, harnessPrefix);
-    } catch (err) {
-      result = { ok: false, error: err instanceof Error ? err.message : String(err) };
-    }
-    // Keyed (and later quoted) without the harness prefix: a model that
-    // copies the quote back must not send the prefix twice.
-    const prefix = `${taskPrefix(record)} `;
-    const words = text.startsWith(prefix) ? text.slice(prefix.length) : text;
-    this.markDelivery(record.id, words, result.ok);
-    return result;
   }
 
   /**
@@ -2628,7 +2508,7 @@ export class SubsessionService {
     if (!key) return outcome;
     let sent: { ok: boolean; error?: string };
     try {
-      sent = await this.speak(key, "fallback", truncate(text, FALLBACK_MAX));
+      sent = this.speak(key, "fallback", truncate(text, FALLBACK_MAX));
     } catch (err) {
       sent = { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
@@ -2977,9 +2857,10 @@ export class SubsessionService {
     const notice = ownerT("subsessions")("finishedUnanswered", { id: record.id, title: record.title });
     const cause: NoticeCause = { kind: "finished_unanswered", reason: "it is finished and could not answer what it was sent (it was stopped, or its turns kept failing)", finished: true,
       detail: `The task keeps these messages and gets them again with the owner's next message to it. Answer the owner yourself if you can, or tell them the task will get them when they next write to it. What it was sent:\n\n${texts.join("\n\n")}` };
-    // ownerMessages "via-main": one pinned note carries the notice and the
-    // messages (and its wake); the separate note below is the direct mode's.
-    if (this.viaMain() && this.noticeToMain(record.parentKey, notice, cause, record)) return;
+    // One pinned note carries the notice and the messages (and its wake).
+    // Only when it cannot be saved: the messages in a plain note with a wake,
+    // and the notice straight to the chat, so neither is lost.
+    if (this.noticeToMain(record.parentKey, notice, cause, record)) return;
     this.deps.queuePendingNote(record.parentKey, formatTomoEvent("subsession-unanswered",
       `Sub-session ${record.id} ("${record.title}") is finished and could not answer what it was sent (it was stopped, or its turns kept failing). The task keeps these messages and gets them again with the owner's next message to it. What it was sent:\n\n${texts.join("\n\n")}`,
       { name: record.id }));
@@ -3218,9 +3099,7 @@ export class SubsessionService {
       // Out of its usage pause: the timer that would have let it go on goes too.
       if (outcome.ok && outcome.record.pausedBy?.kind !== "quota") this.clearQuotaResume(id);
       // Ended by anything but the relay that answers it, or replaced by a new
-      // question: it no longer stands. A question sent to the owner directly
-      // has nothing at the main session to take back.
-      if (ask?.direct) return;
+      // question: it no longer stands.
       if (outcome.ok && ask && event === "relay" && !outcome.record.askViaMain) {
         // Answered by the main session: an unread copy of the question must not
         // be put to the owner later.
@@ -3462,19 +3341,15 @@ export class SubsessionService {
     return { ok: true, record, ...(before !== undefined ? { before } : {}) };
   }
 
-  private viaMain(): boolean {
-    return this.deps.config().ownerMessages !== "direct";
-  }
-
   /**
-   * A harness notice about a task. ownerMessages "via-main": handed to the
-   * owning session (record.parentKey: a group's task to that group, never the
-   * owner's DM) as a pinned note with a wake, which decides whether and how
-   * the owner hears it; only when that note cannot be saved does it go
-   * straight to the chat, so it is never lost. "direct": to the chat, as before.
+   * A harness notice about a task: handed to the owning session
+   * (record.parentKey: a group's task to that group, never the owner's DM)
+   * as a pinned note with a wake, which decides whether and how the owner
+   * hears it; only when that note cannot be saved does it go straight to
+   * the chat (tellDirect), so it is never lost.
    */
   private tellScope(record: SubsessionRecord, notice: OwnerText, cause: NoticeCause, told?: () => void): void {
-    if (this.viaMain() && this.noticeToMain(record.parentKey, notice, cause, record)) {
+    if (this.noticeToMain(record.parentKey, notice, cause, record)) {
       told?.();
       return;
     }
@@ -3510,7 +3385,10 @@ export class SubsessionService {
     return true;
   }
 
-  /** A harness notice to the owner's chat, and a note so the owning session knows it was said. */
+  /**
+   * The fallback for a notice whose note could not be saved: straight to the
+   * owning scope's chat, and a note so the owning session knows it was said.
+   */
   private tellDirect(record: SubsessionRecord, notice: OwnerText, told?: () => void): void {
     this.deps.queuePendingNote(record.parentKey, formatTomoEvent("subsession-activity",
       `The harness told the owner about sub-session ${record.id} ("${record.title}"): ${truncate(notice, ACTIVITY_NOTE_EXCERPT)}`,
@@ -3519,17 +3397,17 @@ export class SubsessionService {
   }
 
   /**
-   * A notice about sub-sessions as a whole (no task). ownerMessages
-   * "via-main": to the owner's main session, like a task's notice. Straight
-   * to the owner's DM when the session registry cannot be read (the main
-   * session cannot load its own conversation then either), when the owner's
-   * session is not known, in "direct" mode, or when the note cannot be saved.
+   * A notice about sub-sessions as a whole (no task): to the owner's main
+   * session, like a task's notice. Straight to the owner's DM when the
+   * session registry cannot be read (the main session cannot load its own
+   * conversation then either), when the owner's session is not known, or
+   * when the note cannot be saved.
    * `sent`: called once the notice has gone out or its note is on disk (not
    * when it could not be sent, or failed).
    */
   private noticeOwner(text: OwnerText, sent?: () => void): void {
     let ownerKey: string | undefined;
-    try { ownerKey = this.viaMain() && this.deps.registryReadable() ? this.deps.ownerKey?.() : undefined; } catch { ownerKey = undefined; }
+    try { ownerKey = this.deps.registryReadable() ? this.deps.ownerKey?.() : undefined; } catch { ownerKey = undefined; }
     if (ownerKey && this.noticeToMain(ownerKey, text, { kind: "subsessions", reason: "a problem with the sub-session list itself" })) {
       sent?.();
       return;

@@ -142,8 +142,6 @@ describe("sub-session prompt", () => {
     expect(prompt).toContain("Never for progress, not even when a reminder says the owner hasn't heard from you");
     expect(prompt).toContain("at most once in 15 minutes");
     expect(prompt).toContain("Subagents you start (Agent tool) can't use the task_* tools");
-    // The wake limit is the main session's: not said when messages go straight to the owner.
-    expect(buildSubsessionPrompt({ agentName: "Tomo", ownerName: "Shuai", ownerMessages: "direct" })).not.toContain("at most once in 15 minutes");
   });
 
   it("says task_finish is refused while a message the task has not read is waiting (in the tool, where it applies)", () => {

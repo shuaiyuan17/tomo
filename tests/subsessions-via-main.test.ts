@@ -3,20 +3,20 @@ import { readTableFile, writeTableFile } from "./helpers/subsession-table.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_SUBSESSIONS, type SubsessionConfig } from "../src/config.js";
+import type { SubsessionConfig } from "../src/config.js";
 import { flush, spawnTask, subsessionHarness, type SubsessionHarness } from "./helpers/subsession-harness.js";
 import { ENDED_KEEP_MS, MESSAGE_NOTE_MARKER, NOTIFY_WAKE_WINDOW_MS, SETTLE_RETRY_MS, type TaskTurnOutcome } from "../src/agent/subsessions/service.js";
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
 import { formatMessageNote, messageNoteName } from "../src/agent/subsessions/notes.js";
-import { buildSubsessionPrompt } from "../src/agent/subsessions/prompt.js";
+import { buildManagedSubsessionPrompt, buildSubsessionPrompt } from "../src/agent/subsessions/prompt.js";
 import { buildTaskSelfTools } from "../src/mcp/subsession-tools.js";
 import { appendInput } from "../src/agent/subsessions/types.js";
 
 // ---------------------------------------------------------------------------
-// subsessions.ownerMessages: a task's task_reply / task_ask go
-// to the owning session first ("via-main", the default), except an answer to
-// a message the owner wrote in the web task panel; "direct" sends them
-// straight to the owner's chat, as before.
+// A task's task_reply / task_ask go to the owning session first, except an
+// answer to a message the owner wrote in the web task panel. (The old
+// ownerMessages "direct", which sent them straight to the owner's chat, is
+// gone; records it left behind still read and finish.)
 // ---------------------------------------------------------------------------
 
 type H = SubsessionHarness;
@@ -63,20 +63,12 @@ function sayOnFirstTurn(tool: "notify" | "reply" | "ask", text: string): OnTurn 
   };
 }
 
-describe("subsessions.ownerMessages", () => {
-  it("defaults to via-main (file parsing: config.test.ts)", () => {
-    expect(DEFAULT_SUBSESSIONS.ownerMessages).toBe("via-main");
-  });
-
-  it("tells the task where its words go, by mode", () => {
-    const viaMain = buildSubsessionPrompt({ agentName: "T", ownerName: "O" });
-    expect(viaMain).toContain("go to the main session (the owner's own conversation) first");
-    const reply = (mode: "via-main" | "direct") => buildTaskSelfTools({ service: () => undefined, key: "task:s1", ownerMessages: mode }).find((t) => t.name === "task_reply")!.description;
-    expect(reply("via-main")).toContain("every task_reply stays in that panel");
-    const direct = buildSubsessionPrompt({ agentName: "T", ownerName: "O", ownerMessages: "direct" });
-    expect(direct).not.toContain("main session (the owner's own conversation) first");
-    expect(direct).toContain("Nothing you write as plain text reaches anyone; only these tools do.");
-    expect(reply("direct")).not.toContain("main session");
+describe("where a task's words go", () => {
+  it("the task is told they go to the main session first", () => {
+    expect(buildSubsessionPrompt({ agentName: "T", ownerName: "O" })).toContain("go to the main session (the owner's own conversation) first");
+    expect(buildManagedSubsessionPrompt({ agentName: "T", ownerName: "O" })).toContain("go to the main session (the owner's own conversation) first");
+    const reply = buildTaskSelfTools({ service: () => undefined, key: "task:s1" }).find((t) => t.name === "task_reply")!.description;
+    expect(reply).toContain("every task_reply stays in that panel");
   });
 });
 
@@ -86,7 +78,6 @@ describe("via-main (default): a task's words go to the owning session first", ()
     h.service.start();
     const t = spawn(h);
     await flush();
-    expect(h.sent).toEqual([]);
     const notes = messageNotes(h, "dm:owner");
     expect(notes).toHaveLength(1);
     expect(notes[0]).toContain(`Sub-session ${t.id} ("Fix CI")`);
@@ -126,7 +117,6 @@ describe("via-main (default): a task's words go to the owning session first", ()
     h.messageWakes = [];
     expect(h.service.ownerMessage("dm:owner", t.id, "is it the flaky test?").ok).toBe(true);
     await flush();
-    expect(h.sent).toEqual([]);
     const notes = messageNotes(h, "dm:owner");
     expect(notes).toHaveLength(1);
     expect(notes[0]).toContain("answers the owner's message");
@@ -150,7 +140,6 @@ describe("via-main (default): a task's words go to the owning session first", ()
     expect(messageNotes(h, "telegram:-100777")[0]).toContain("group-only news");
     expect([...h.notes.keys()].filter((k) => k !== "telegram:-100777").flatMap((k) => h.notes.get(k)!)).toEqual([]);
     expect(h.messageWakes).toEqual(["telegram:-100777"]);
-    expect(h.sent).toEqual([]);
   });
 
   it("an answer to a message the owner wrote in the web task panel stays in the panel; the owning session sees it through the mirror", async () => {
@@ -167,7 +156,6 @@ describe("via-main (default): a task's words go to the owning session first", ()
     h.messageWakes = [];
     expect(h.service.ownerMessage("dm:owner", t.id, "hi from the panel", { messageId: "web:1", source: "panel" }).ok).toBe(true);
     await flush();
-    expect(h.sent).toEqual([]);
     expect(messageNotes(h, "dm:owner")).toEqual([]);
     // No wake for the answer; one only for a notice (the task pausing again after it).
     expect(h.messageWakes).toHaveLength(noticeNotes(h, "dm:owner").length);
@@ -183,7 +171,6 @@ describe("via-main (default): a task's words go to the owning session first", ()
     await flush();
     expect(messageNotes(h, "dm:owner")).toHaveLength(1);
     expect(messageNotes(h, "dm:owner")[0]).toContain("phone answer");
-    expect(h.sent).toEqual([]);
   });
 
   it("the panel source survives a restart: the input on disk still answers into the panel", () => {
@@ -213,7 +200,6 @@ describe("via-main: task_ask round trip", () => {
     h.service.start();
     const t = spawn(h);
     await flush();
-    expect(h.sent).toEqual([]);
     expect(h.store.get(t.id)).toMatchObject({ status: "waiting", waitingOn: "owner", askViaMain: { text: "Merge now? A) yes B) wait for review" } });
     const note = messageNotes(h, "dm:owner")[0];
     expect(note).toContain("asks the owner (task_ask)");
@@ -354,7 +340,6 @@ describe("via-main: task_ask round trip", () => {
     expect(h.prompts.length).toBeGreaterThanOrEqual(2);
     expect(h.prompts[1]).toContain("never mind, use main");
     expect(h.store.get(t.id)!.askViaMain).toBeUndefined();
-    expect(h.sent).toEqual([]);
   });
 });
 
@@ -1143,28 +1128,59 @@ describe("via-main: a task's unprompted messages wake the main session at most o
   });
 });
 
-// ---------------------------------------------------------------------------
-// ownerMessages "direct" (legacy). Deleting "direct" deletes this block.
-// ---------------------------------------------------------------------------
-describe("direct mode (legacy)", () => {
-  it("news and answers go straight to the owner's chat with the prefix, and no note", async () => {
+describe("a record left by the retired ownerMessages \"direct\"", () => {
+  /** Plant the fields only that mode wrote: provider ids, a question sent straight to the owner (no note), a message with no `via`. */
+  function asDirectLeftIt(id: string, question: string): void {
+    const path = join(dir, "subsessions.json");
+    const table = readTableFile(path);
+    const raw = table.tasks.find((t: { id: string }) => t.id === id);
+    raw.replyMap = [{ channel: "telegram", messageId: "provider-1", at: 1 }, { channel: "imessage", messageId: "guid-2", at: 2 }];
+    raw.askViaMain = { at: raw.askViaMain.at, text: question, direct: true };
+    raw.sent.push({ at: 3, kind: "ask", text: question });
+    writeTableFile(path, table);
+  }
+
+  it("reads, and its question is answered through the main session and the task finishes", async () => {
     let n = 0;
-    const h = harness({ ownerMessages: "direct" }, async (key, prompt, hh) => {
+    const h = harness({}, async (key, _prompt, hh) => {
       n += 1;
-      if (n === 1) await hh.service.notify(key, "direct news");
-      if (prompt.includes("from the panel")) await hh.service.reply(key, "direct answer");
-      if (n === 2) await hh.service.ask(key, "ok?");
+      hh.service.noteToolUse(key);
+      if (n === 1) await hh.service.ask(key, "Deploy now?");
+      else hh.service.finish(key, "deployed");
       return { ok: true };
     });
     h.service.start();
     const t = spawn(h);
     await flush();
-    expect(h.sent.map((s) => s.text)).toEqual([`[${t.id} · Fix CI] direct news`, `[${t.id} · Fix CI] ok?`]);
-    h.service.ownerMessage("dm:owner", t.id, "from the panel", { source: "panel" });
+    h.notes.set("dm:owner", []);
+    asDirectLeftIt(t.id, "Deploy now?");
+    // Read through a fresh store, as the next start would.
+    const fresh = new SubsessionStore(join(dir, "subsessions.json"));
+    const read = fresh.get(t.id)!;
+    expect(read).toMatchObject({ status: "waiting", waitingOn: "owner", askViaMain: { text: "Deploy now?" } });
+    expect(read.askViaMain).not.toHaveProperty("direct");
+    // replyMap rides along as an unknown field (as every field a newer or
+    // older version wrote does), read by nothing.
+    expect(read.sent.at(-1)).toEqual({ at: 3, kind: "ask", text: "Deploy now?" });
+    // The main session passes the owner's answer on; the question is quoted, and nothing at the main session is withdrawn.
+    expect(h.service.relay(t.id, "They said yes.", [{ text: "yes, deploy", at: Date.now(), channel: "telegram" }]).ok).toBe(true);
     await flush();
-    expect(h.sent.at(-1)!.text).toBe(`[${t.id} · Fix CI] direct answer`);
-    expect(messageNotes(h, "dm:owner")).toEqual([]);
-    expect(h.messageWakes).toEqual([]);
+    expect(h.prompts.at(-1)).toContain("Deploy now?");
+    expect(h.prompts.at(-1)).toContain("yes, deploy");
+    expect(h.store.get(t.id)).toMatchObject({ status: "finished", report: "deployed" });
     expect(h.store.get(t.id)!.askViaMain).toBeUndefined();
+  });
+
+  it("a question it holds that ends another way is retracted with a note, not left standing", async () => {
+    const h = harness({}, sayOnFirstTurn("ask", "Deploy now?"));
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    h.notes.set("dm:owner", []);
+    asDirectLeftIt(t.id, "Deploy now?");
+    expect(await h.service.cancel(t.id, "the owner stopped it")).toMatchObject({ ok: true });
+    await flush();
+    expect(h.store.get(t.id)).toMatchObject({ status: "cancelled" });
+    expect((h.notes.get("dm:owner") ?? []).some((x) => x.includes("no longer waits on its question") && x.includes("Deploy now?"))).toBe(true);
   });
 });

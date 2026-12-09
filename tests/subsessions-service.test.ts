@@ -22,7 +22,7 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 function harness(cfg: Partial<SubsessionConfig> = {}, onTurn: TurnHandler = () => ({ ok: true }), deps?: Partial<SubsessionServiceDeps>): Harness {
-  return subsessionHarness({ path, cfg: { ownerMessages: "via-main", ...cfg }, onTurn, deps });
+  return subsessionHarness({ path, cfg, onTurn, deps });
 }
 
 /** A turn that makes progress (a tool call) and then does `then`. */
@@ -36,7 +36,7 @@ function working(then?: (turn: Turn, h: Harness) => void): TurnHandler {
 
 const spawn = (h: Harness, title = "Fix the bug", parentKey = "dm:owner") => spawnTask(h, { parentKey, title, brief: "Do the thing.", quote: ["please fix it"] });
 
-/** A harness notice about a task, handed to the owning session as a pinned note (ownerMessages "via-main"). */
+/** A harness notice about a task, handed to the owning session as a pinned note. */
 const isNoticeNote = (n: string) => n.includes(MESSAGE_NOTE_MARKER) && /name="[^"]*:notice:/.test(n);
 /** The notices `key`'s session was handed (via-main: pinned notes there, never the chat). */
 const noticeNotes = (h: Harness, key = "dm:owner") => (h.notes.get(key) ?? []).filter(isNoticeNote);
@@ -720,7 +720,6 @@ describe("SubsessionService", () => {
     expect(answers).toHaveLength(1);
     expect(answers[0]).toContain("answer 3");
     expect(h.store.get(t.id)!.sent.map((m) => m.text)).toEqual(["answer 3"]);
-    expect(h.sent).toEqual([]);
     expect(h.store.get(t.id)?.pendingInput).toEqual([]);
   });
 
@@ -757,7 +756,6 @@ describe("SubsessionService", () => {
     expect(new Set(h.messageWakes)).toEqual(new Set(["telegram:-100123"]));
     expect(h.notes.get("dm:owner")).toBeUndefined();
     expect(h.notices).toEqual([]);
-    expect(h.sent).toEqual([]);
     expect(h.service.list("dm:owner")).toEqual([]);
     expect(h.service.parentKeyOf(t.sessionKey)).toBe("telegram:-100123");
   });
@@ -1968,7 +1966,6 @@ describe("SubsessionService: append-only inputs and one recovery phase", () => {
     // Handed over once (the retry), and the failed first attempt left nothing behind.
     expect(messageNotes(h).filter((n) => n.includes("status: halfway"))).toHaveLength(1);
     expect(messageNotes(h).filter((n) => n.includes("progress"))).toEqual([]);
-    expect(h.sent).toEqual([]);
   });
 
   it("keeps the input when a send failed and a later send of OTHER words went out: that one answered something else", async () => {
@@ -2001,7 +1998,6 @@ describe("SubsessionService: append-only inputs and one recovery phase", () => {
     expect(h.turns[2].prompt).not.toContain("unrelated: tests are running");
     // Handed over once, by the turn that got the question again (the failed note was taken back).
     expect(messageNotes(h).filter((x) => x.includes("the answer to your question"))).toHaveLength(1);
-    expect(h.sent).toEqual([]);
     expect(h.store.get(t.id)).toMatchObject({ status: "finished", pendingInput: [] });
   });
 
@@ -2187,7 +2183,7 @@ describe("SubsessionService: append-only inputs and one recovery phase", () => {
   it("reads the task table the same number of times at start however many ended tasks it holds", () => {
     const readsWith = (count: number) => {
       const own = mkdtempSync(join(dir, "reads-"));
-      const h = subsessionHarness({ path: join(own, "subsessions.json"), cfg: { ownerMessages: "direct" }, onTurn: () => ({ ok: true }) });
+      const h = subsessionHarness({ path: join(own, "subsessions.json"), onTurn: () => ({ ok: true }) });
       for (let i = 0; i < count; i++) seed(h, "finished", (st, id) => st.update(id, (r) => { r.reportDelivered = true; }));
       const read = vi.spyOn(h.store, "read");
       h.service.recoverAtStartup(); // the reconcile and the sweep run here
@@ -3951,7 +3947,7 @@ describe("SubsessionService: nothing of a turn is left once it ends (S8)", () =>
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
       try {
         let during: string[] = [];
-        const h = harness({ ownerMessages: "via-main" }, async (turn, hh) => {
+        const h = harness({}, async (turn, hh) => {
           hh.service.noteToolUse(turn.key);
           if (hh.turns.length > 1) {
             hh.service.finish(turn.key, "done");
@@ -3979,7 +3975,7 @@ describe("SubsessionService: nothing of a turn is left once it ends (S8)", () =>
 
   it("a turn stopped by an interrupt leaves no mark of the interrupt", async () => {
     let release!: (o: TaskTurnOutcome) => void;
-    const h = harness({ ownerMessages: "via-main" }, (turn, hh) => {
+    const h = harness({}, (turn, hh) => {
       hh.service.noteToolUse(turn.key);
       if (hh.turns.length > 1) {
         hh.service.finish(turn.key, "done");
@@ -3995,169 +3991,5 @@ describe("SubsessionService: nothing of a turn is left once it ends (S8)", () =>
     await flush();
     expect(h.turns.length).toBeGreaterThan(1);
     expect(turnStateLeft(h)).toEqual([]);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// ownerMessages "direct" (legacy): a task's words and the harness's notices
-// go straight to the owner's chat with an [id · title] prefix. Only what that
-// mode alone does is here; everything both modes do is tested above in
-// via-main, the default. Deleting "direct" deletes this block.
-// ---------------------------------------------------------------------------
-describe("direct mode (legacy)", () => {
-  const direct = (cfg: Partial<SubsessionConfig> = {}, onTurn?: TurnHandler, deps?: Partial<SubsessionServiceDeps>): Harness => harness({ ownerMessages: "direct", ...cfg }, onTurn, deps);
-
-  it("a harness notice goes straight to the chat, with an activity note so the owning session knows it was said", async () => {
-    const h = direct();
-    h.service.start();
-    const t = spawn(h);
-    await flush();
-    expect(h.turns).toHaveLength(3);
-    expect(h.turns[1].prompt).toContain('type="subsession-continue"');
-    expect(h.store.get(t.id)).toMatchObject({ status: "waiting", waitingOn: "owner" });
-    expect(h.notices).toHaveLength(1);
-    expect(h.notes.get("dm:owner")?.some((n) => n.includes('type="subsession-activity"'))).toBe(true);
-  });
-
-  it("a finished task that could not answer: the notice to the chat, and what it was sent in a separate note with a wake", async () => {
-    const h = direct({}, working((turn, hh) => hh.service.finish(turn.key, "ok")));
-    h.service.start();
-    const t = spawn(h);
-    await flush();
-    expect(h.store.get(t.id)?.status).toBe("finished");
-    h.onTurn = () => ({ ok: false });
-    h.service.relay(t.id, "one more thing");
-    await flush();
-    expect(h.turns).toHaveLength(3);
-    expect(h.store.get(t.id)).toMatchObject({ status: "finished", failStreak: 0, heldThrough: 1 });
-    expect(h.notices.at(-1)?.text).toContain("Couldn't answer the message it was sent");
-    // The durable copy: the owning session gets what the task was sent, as a note.
-    const handed = h.notes.get("dm:owner")?.filter((n) => n.includes('type="subsession-unanswered"') && n.includes("one more thing"));
-    expect(handed).toHaveLength(1);
-    expect(h.wakes).toContain("dm:owner"); // and the owning session is woken to deal with it
-  });
-
-  it("keeps the input a turn answered when its send to the chat failed, and sends it again", async () => {
-    let n = 0;
-    const h = direct({}, async (turn, hh) => {
-      n += 1;
-      if (n === 1) { hh.service.noteToolUse(turn.key); hh.store.transition("s1", "stuck"); return { ok: true }; }
-      // Answer the relay; the send may fail.
-      await hh.service.notify(turn.key, `answer ${n}`);
-      if (n >= 3) hh.service.finish(turn.key, "done");
-      return { ok: true };
-    });
-    h.service.start();
-    const t = spawn(h);
-    await flush();
-    expect(h.store.get(t.id)?.waitingOn).toBe("owner");
-    h.sendFails = 1;
-    h.service.relay(t.id, "what is the status?", said("yes"));
-    await flush();
-    // Turn 2's answer was lost: the relay stayed and turn 3 got it again.
-    expect(h.turns).toHaveLength(3);
-    expect(h.turns[2].prompt).toContain("what is the status?");
-    expect(h.turns[2].prompt).toContain('name="answer"');
-    expect(h.sent.map((m) => m.text).join()).toContain("answer 3");
-    expect(h.store.get(t.id)?.pendingInput).toEqual([]);
-  });
-
-  it("keeps the input when the send of its answer throws, not only when it fails", async () => {
-    let n = 0;
-    const h = direct({}, async (turn, hh) => {
-      n += 1;
-      if (n === 1) { hh.service.noteToolUse(turn.key); hh.store.transition("s1", "stuck"); return { ok: true }; }
-      const sent = await hh.service.notify(turn.key, `answer ${n}`);
-      if (n === 2) expect(sent.ok).toBe(false);
-      if (n >= 3) hh.service.finish(turn.key, "done");
-      return { ok: true };
-    });
-    h.service.start();
-    const t = spawn(h);
-    await flush();
-    h.sendThrows = 1;
-    h.service.relay(t.id, "what is the status?", said("yes"));
-    await flush();
-    expect(h.turns).toHaveLength(3);
-    expect(h.turns[2].prompt).toContain("what is the status?");
-    expect(h.turns[2].prompt).toContain('name="answer"');
-    // The words that never went out are quoted without the harness prefix, so a copy is not sent with two.
-    expect(h.turns[2].prompt).toContain("answer 2");
-    expect(h.turns[2].prompt).not.toContain("[s1 · Fix the bug] answer 2");
-    expect(h.sent.map((m) => m.text).join()).toContain("answer 3");
-  });
-
-  it("sends a group task's words to that group's chat with the [id · title] prefix, not to a hardcoded owner key", async () => {
-    const h = direct();
-    h.service.start();
-    const t = spawn(h, "group thing", "telegram:-100123");
-    await flush();
-    expect(h.notices.map((n) => n.to)).toEqual(["telegram:-100123"]);
-    await h.service.notify(t.sessionKey, "need a decision");
-    expect(h.sent).toEqual([{ parentKey: "telegram:-100123", text: "[s1 · group thing] need a decision" }]);
-    expect(h.service.list("dm:owner")).toEqual([]);
-    expect(h.service.parentKeyOf(t.sessionKey)).toBe("telegram:-100123");
-  });
-
-  it("a background turn while a driver turn's answer is still sending: what that turn carried is read", async () => {
-    let n = 0;
-    let release!: () => void;
-    const h = direct({}, (turn, hh) => {
-      n += 1;
-      if (n === 1) { hh.service.noteToolUse(turn.key); hh.cron.set(turn.key, 1); return { ok: true }; }
-      // Answers the owner in plain text: its fallback send is what is in flight.
-      if (n === 2) return { ok: true, response: "on it" };
-      return new Promise(() => {});
-    });
-    const deps = (h.service as unknown as { deps: { sendToScope: (k: string, t: string) => Promise<{ ok: boolean }> } }).deps;
-    const send = deps.sendToScope;
-    deps.sendToScope = (k, t) => new Promise((r) => { release = () => { void send(k, t).then(r); }; });
-    h.service.start();
-    const t = spawn(h);
-    await flush();
-    h.service.relay(t.id, "go on", said("go on"));
-    await flush();
-    expect(h.turns).toHaveLength(2);
-    expect(release).toBeDefined();
-    // The driver's SDK turn is over; its result is not recorded yet. A
-    // background turn now: "go on" was in the session's last turn, "also
-    // the docs" never was.
-    h.service.relay(t.id, "also the docs");
-    expect(h.service.finish(t.sessionKey, "done")).toMatchObject({ ok: false, unread: 1 });
-    release();
-    await flush();
-  });
-  it("keeps the input when a send failed and a later send of OTHER words went out: that one answered something else", async () => {
-    let n = 0;
-    const h = direct({}, async (turn, hh) => {
-      n += 1;
-      if (n === 1) { hh.service.noteToolUse(turn.key); hh.store.transition("s1", "stuck"); return { ok: true }; }
-      if (n === 2) {
-        hh.sendFails = 1;
-        expect((await hh.service.notify(turn.key, "the answer to your question")).ok).toBe(false);
-        expect((await hh.service.notify(turn.key, "unrelated: tests are running")).ok).toBe(true);
-        hh.service.noteToolUse(turn.key);
-        return { ok: true };
-      }
-      await hh.service.notify(turn.key, "the answer to your question");
-      hh.service.finish(turn.key, "done");
-      return { ok: true };
-    });
-    h.service.start();
-    const t = spawn(h);
-    await flush();
-    h.service.relay(t.id, "what is the answer?", said("yes"));
-    await flush();
-    // The turn that lost its answer kept the input; the next one got it
-    // again, shown the message that never went out.
-    expect(h.turns).toHaveLength(3);
-    expect(h.turns[2].prompt).toContain("what is the answer?");
-    expect(h.turns[2].prompt).toContain('name="answer"');
-    expect(h.turns[2].prompt).toContain("the answer to your question");
-    expect(h.turns[2].prompt).not.toContain("unrelated: tests are running");
-    // Quoted without the harness prefix, so a copy of it is not sent with two.
-    expect(h.turns[2].prompt).not.toContain("[s1 · Fix the bug] the answer");
-    expect(h.sent.map((m) => m.text).filter((x) => x.includes("the answer to your question"))).toHaveLength(1);
-    expect(h.store.get(t.id)).toMatchObject({ status: "finished", pendingInput: [] });
   });
 });

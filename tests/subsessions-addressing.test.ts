@@ -2,11 +2,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_SUBSESSIONS, type SubsessionConfig } from "../src/config.js";
+import { DEFAULT_SUBSESSIONS } from "../src/config.js";
 import { flush, spawnTask, subsessionHarness, type SubsessionHarness, type TurnHandler } from "./helpers/subsession-harness.js";
 import { looksLikeTaskAddress, parseTaskAddress } from "../src/agent/subsessions/address.js";
 import { openTaskLines, taskCommandReply } from "../src/agent/subsessions/commands.js";
-import { MAX_INTERRUPT_STREAK, MESSAGE_NOTE_MARKER, SETTLE_RETRY_MS, type ScopeSendResult } from "../src/agent/subsessions/service.js";
+import { MAX_INTERRUPT_STREAK, MESSAGE_NOTE_MARKER, SETTLE_RETRY_MS } from "../src/agent/subsessions/service.js";
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
 import { PENDING_INPUT_MAX, appendInput, needsOwner } from "../src/agent/subsessions/types.js";
 import { ownerT } from "../src/i18n/index.js";
@@ -86,10 +86,10 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 type H = SubsessionHarness;
 
-function harness(onTurn: TurnHandler = () => ({ ok: true }), maxRunning = DEFAULT_SUBSESSIONS.maxRunning, ownerMessages: SubsessionConfig["ownerMessages"] = "via-main"): H {
+function harness(onTurn: TurnHandler = () => ({ ok: true }), maxRunning = DEFAULT_SUBSESSIONS.maxRunning): H {
   const h = subsessionHarness({
     path: join(dir, "t.json"),
-    cfg: { maxRunning, ownerMessages },
+    cfg: { maxRunning },
     onTurn,
     deps: { hasSdkSession: () => true },
   });
@@ -98,8 +98,6 @@ function harness(onTurn: TurnHandler = () => ({ ok: true }), maxRunning = DEFAUL
   return h;
 }
 
-/** What reached the owner's chat (ownerMessages "direct"; empty in via-main). */
-const sentText = (h: H) => h.sent.map((s) => s.text);
 /** The notes queued for the owner's session. */
 const notesOf = (h: H) => h.notes.get("dm:owner") ?? [];
 /** A harness notice handed to the owning session (via-main), not the task's own words. */
@@ -148,7 +146,6 @@ describe("owner messages to a task", () => {
     expect(asked[0]).toContain("Merge it?");
     expect(h.messageWakes).toContain("dm:owner");
     expect(h.service.get("s1")).toMatchObject({ status: "waiting", waitingOn: "owner", askViaMain: { text: "Merge it?" } });
-    expect(h.service.get("s1")?.askViaMain?.direct).toBeUndefined();
     expect(h.service.get("s1")?.sent.at(-1)).toMatchObject({ kind: "ask", via: "main" });
 
     h.onTurn = async ({ key }) => { await h.service.reply(key, "Merged."); return { ok: true }; };
@@ -159,7 +156,6 @@ describe("owner messages to a task", () => {
     expect(answered).toContain("yes, merge");
     expect(messageNotes(h).some((n) => n.includes("Merged."))).toBe(true);
     expect(h.service.get("s1")?.sent.find((m) => m.kind === "reply")).toMatchObject({ via: "main", text: "Merged." });
-    expect(h.sent).toEqual([]);
   });
 
   it("is delivered once: a replayed message id is a duplicate", async () => {
@@ -198,7 +194,6 @@ describe("owner messages to a task", () => {
     expect(fallback).toHaveLength(1);
     expect(fallback[0]).toContain("its turn's text; it sent no task_reply");
     expect(h.service.get("s1")?.sent.at(-1)).toMatchObject({ kind: "fallback", via: "main", text: "Done, merged it." });
-    expect(h.sent).toEqual([]);
   });
 
   it("sends no fallback for a turn the owner did not start, or one that answered", async () => {
@@ -211,12 +206,10 @@ describe("owner messages to a task", () => {
     await flush();
     expect(messageNotes(h)).toEqual([]);
     expect(h.service.get("s1")?.sent).toEqual([]);
-    expect(sentText(h)).toEqual([]);
   });
 });
 
 type Deps = {
-  sendToScope: (...a: unknown[]) => Promise<ScopeSendResult>;
   queuePendingNote: (key: string, note: string) => boolean;
   noticeToScope: (to: string, text: string) => Promise<void>;
   store: SubsessionStore;
@@ -236,7 +229,6 @@ describe("the question's wait and the owner's word", () => {
     expect(h.prompts.some((p) => p.includes("yes, merge"))).toBe(true);
     expect(messageNotes(h).filter((n) => n.includes("Merged.") && n.includes("its turn's text; it sent no task_reply"))).toHaveLength(1);
     expect(h.service.get("s1")?.sent.filter((m) => m.kind === "fallback")).toMatchObject([{ via: "main", text: "Merged." }]);
-    expect(h.sent).toEqual([]);
   });
 
   it("owner words passed on in a relay need no answer: a turn that says nothing uses them up", async () => {
@@ -261,7 +253,6 @@ describe("the question's wait and the owner's word", () => {
     await flush();
     expect(messageNotes(h)).toEqual([]);
     expect(h.service.get("s1")?.sent).toEqual([]);
-    expect(sentText(h)).toEqual([]);
   });
 });
 
@@ -338,7 +329,6 @@ describe("owner messages are never stranded or lost", () => {
     expect(turns[1]).toContain("Done, merged it.");
     expect(messageNotes(h).filter((n) => n.includes("Merged it earlier; all done."))).toHaveLength(1);
     expect(messageNotes(h).some((n) => n.includes("Done, merged it."))).toBe(false);
-    expect(h.sent).toEqual([]);
     expect(h.service.get("s1")).toMatchObject({ pendingInput: [], failStreak: 0 });
   });
 
@@ -367,7 +357,6 @@ describe("owner messages are never stranded or lost", () => {
     expect(turns[1]).not.toContain("CI is still running");
     expect(messageNotes(h).filter((t) => t.includes("Merged it."))).toHaveLength(1);
     expect(messageNotes(h).filter((t) => t.includes("CI is still running on main."))).toHaveLength(1);
-    expect(h.sent).toEqual([]);
     expect(h.service.get("s1")).toMatchObject({ pendingInput: [] });
   });
 
@@ -449,7 +438,6 @@ describe("owner messages are never stranded or lost", () => {
     // The owner's words, not the event they were delivered in.
     expect(handed[0]).not.toContain("subsession-owner-message");
     expect(h.messageWakes).toEqual(["dm:owner"]);
-    expect(h.sent).toEqual([]);
     expect(h.notices).toEqual([]);
     // Held on the task, never deleted: the owner's next message brings it back.
     const held = h.service.get("s1")!;
@@ -787,197 +775,5 @@ describe("the owner's word gets past the cap and quota pauses", () => {
     await flush();
     expect(h.service.get(second.id)?.status).toBe("active");
     expect(h.prompts.filter((p) => p.includes("subsession-start"))).toHaveLength(2);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// ownerMessages "direct" (legacy): the task's words go straight to the
-// owner's chat with an [id · title] prefix, task_ask's question too (stored
-// as a direct wait), and the owner's reply to one of those messages finds the
-// task through its replyMap. Only what that mode alone does is here.
-// Deleting "direct" deletes this block.
-// ---------------------------------------------------------------------------
-describe("direct mode (legacy)", () => {
-  const direct = (onTurn?: TurnHandler, maxRunning?: number): H => harness(onTurn, maxRunning, "direct");
-
-  it("an answer that lands while task_ask is still sending is not stranded in waiting(owner)", async () => {
-    const h = direct();
-    let release!: () => void;
-    const sending = new Promise<void>((r) => { release = r; });
-    const realSend = (h.service as unknown as { deps: { sendToScope: (...a: unknown[]) => Promise<ScopeSendResult> } }).deps;
-    const send = realSend.sendToScope;
-    realSend.sendToScope = async (...a) => { await sending; return send(...a); };
-    h.onTurn = async ({ prompt, key }) => {
-      if (prompt.includes("subsession-start")) {
-        const asked = h.service.ask(key, "Merge it?");
-        await new Promise((r) => setImmediate(r));
-        h.service.ownerMessage("dm:owner", "s1", "yes, merge", { messageId: "telegram:9" });
-        release();
-        await asked;
-      }
-      return { ok: true, response: "Merging." };
-    };
-    h.service.start();
-    spawn(h);
-    await flush();
-    expect(h.prompts.some((p) => p.includes("yes, merge"))).toBe(true);
-    expect(h.service.get("s1")?.pendingInput).toEqual([]);
-  });
-
-  it("task_ask sends the question with the prefix and waits for the owner; the owner's message wakes it", async () => {
-    const h = direct();
-    await askAndWait(h);
-    expect(sentText(h)).toEqual(["[s1 · Fix CI] Merge it?"]);
-    expect(h.service.get("s1")).toMatchObject({ status: "waiting", waitingOn: "owner" });
-    expect(h.service.get("s1")?.sent.at(-1)).toMatchObject({ kind: "ask" });
-
-    h.onTurn = async ({ key }) => { await h.service.reply(key, "Merged."); return { ok: true }; };
-    const result = h.service.ownerMessage("dm:owner", "s1", "yes, merge", { messageId: "telegram:7" });
-    expect(result).toMatchObject({ ok: true, duplicate: false });
-    await flush();
-    const answered = h.prompts.find((p) => p.includes('<tomo-event type="subsession-owner-message"'));
-    expect(answered).toContain("yes, merge");
-    expect(sentText(h)).toContain("[s1 · Fix CI] Merged.");
-  });
-
-  it("a note from the main session alone does not end the wait on a question sent directly", async () => {
-    const h = direct();
-    await askAndWait(h);
-    const turns = h.prompts.length;
-    expect(h.service.get("s1")?.askViaMain).toMatchObject({ text: "Merge it?", direct: true });
-    expect(h.service.relay("s1", "they will probably say yes")).toMatchObject({ ok: true, held: "answer" });
-    await flush();
-    expect(h.prompts).toHaveLength(turns);
-    expect(h.service.get("s1")).toMatchObject({ status: "waiting", waitingOn: "owner" });
-    // Nothing was handed to the main session, so nothing is taken back there.
-    expect(notesOf(h)).toEqual([]);
-    // The owner's answer wakes it, with the held note.
-    h.onTurn = () => ({ ok: true, response: "Merging." });
-    h.service.ownerMessage("dm:owner", "s1", "yes, merge");
-    await flush();
-    const answer = h.prompts[turns];
-    expect(answer).toContain("they will probably say yes");
-    expect(answer).toContain("yes, merge");
-    expect(answer.indexOf("they will probably say yes")).toBeLessThan(answer.indexOf("yes, merge"));
-    expect(notesOf(h).filter((n) => n.includes("no longer waits"))).toEqual([]);
-  });
-
-  it("a finished task whose answers never send keeps the message, and the owning session gets a copy and a wake", async () => {
-    const h = direct(({ prompt, key }) => {
-      if (prompt.includes("subsession-start")) h.service.finish(key, "done");
-      return { ok: true, response: "an answer" };
-    });
-    const deps = depsOf(h);
-    h.service.start();
-    spawn(h);
-    await flush();
-    deps.sendToScope = async () => ({ ok: false, error: "network down" });
-    h.wakes.length = 0;
-    h.service.ownerMessage("dm:owner", "s1", "one more thing");
-    await flush();
-    expect(h.prompts.filter((p) => p.includes("one more thing"))).toHaveLength(2);
-    const handed = notesOf(h).filter((n) => n.includes('type="subsession-unanswered"'));
-    expect(handed).toHaveLength(1);
-    expect(handed[0]).toContain("one more thing");
-    // The owner's words, not the event they were delivered in.
-    expect(handed[0]).not.toContain("subsession-owner-message");
-    expect(h.wakes).toEqual(["dm:owner"]);
-    // Held on the task, never deleted: the owner's next message brings it back.
-    const held = h.service.get("s1")!;
-    expect(held.status).toBe("finished");
-    expect(held.pendingInput.map((i) => i.text).join()).toContain("one more thing");
-    expect(held.heldThrough).toBe(held.pendingInput.at(-1)!.seq);
-    deps.sendToScope = async () => ({ ok: true });
-    h.service.ownerMessage("dm:owner", "s1", "and now?");
-    await flush();
-    const last = h.prompts.at(-1)!;
-    expect(last).toContain("one more thing");
-    expect(last).toContain("and now?");
-    expect(h.service.get("s1")?.pendingInput).toEqual([]);
-  });
-
-  it("names the tasks still sending, for a reply that cannot wait for them", async () => {
-    const h = direct(() => new Promise(() => {}));
-    h.service.start();
-    spawn(h);
-    await flush();
-    depsOf(h).sendToScope = () => new Promise(() => {});
-    void h.service.notify("task:s1", "never lands");
-    await flush();
-    expect(h.service.sendingTasks("dm:owner").map((t) => t.id)).toEqual(["s1"]);
-    expect(h.service.sendingTasks("telegram:-100")).toEqual([]);
-  });
-
-  it("a reply to a message still being sent finds its task once the send settles", async () => {
-    const h = direct(() => new Promise(() => {}));
-    h.service.start();
-    spawn(h);
-    await flush();
-    let release!: () => void;
-    const gate = new Promise<void>((r) => { release = r; });
-    const deps = depsOf(h);
-    const send = deps.sendToScope;
-    deps.sendToScope = async (...a) => { await gate; h.nextIds = ["555"]; return send(...a); };
-    const notified = h.service.notify("task:s1", "CI is green");
-    await flush();
-    expect(h.service.sendsInFlight("dm:owner")).toBe(true);
-    expect(h.service.taskForReply("dm:owner", "telegram", "555")).toBeUndefined();
-    const settled = h.service.whenSendsSettle("dm:owner", 5_000);
-    release();
-    await settled;
-    expect(h.service.taskForReply("dm:owner", "telegram", "555")?.id).toBe("s1");
-    expect(h.service.sendsInFlight("dm:owner")).toBe(false);
-    await notified;
-  });
-
-  it("whenSendsSettle gives up after its timeout", async () => {
-    const h = direct(() => new Promise(() => {}));
-    h.service.start();
-    spawn(h);
-    await flush();
-    depsOf(h).sendToScope = () => new Promise(() => {});
-    void h.service.notify("task:s1", "never lands");
-    await flush();
-    const t0 = Date.now();
-    await h.service.whenSendsSettle("dm:owner", 20);
-    expect(Date.now() - t0).toBeLessThan(2_000);
-  });
-
-  it("records what the task sent, and finds the task by it", async () => {
-    const h = direct();
-    h.nextIds = ["101", "102"];
-    await askAndWait(h);
-    expect(h.service.get("s1")?.replyMap.map((m) => m.messageId)).toEqual(["101", "102"]);
-    expect(h.service.taskForReply("dm:owner", "telegram", "102")?.id).toBe("s1");
-    expect(h.service.taskForReply("dm:owner", "imessage", "102")).toBeUndefined();
-    expect(h.service.taskForReply("telegram:-100", "telegram", "102")).toBeUndefined();
-  });
-  it("a fallback answer that fails to send keeps the owner's message; the next turn answers again, told it may have acted", async () => {
-    const h = direct();
-    await askAndWait(h);
-    const deps = depsOf(h);
-    const send = deps.sendToScope;
-    let failures = 1;
-    deps.sendToScope = async (...a) => {
-      if (failures > 0) { failures -= 1; return { ok: false, error: "network down" }; }
-      return send(...a);
-    };
-    let n = 0;
-    h.onTurn = () => {
-      n += 1;
-      return { ok: true, response: n === 1 ? "Done, merged it." : "Merged it earlier; all done." };
-    };
-    h.service.ownerMessage("dm:owner", "s1", "go ahead");
-    await flush();
-    const turns = h.prompts.filter((p) => p.includes("go ahead"));
-    expect(turns).toHaveLength(2);
-    expect(turns[1]).toContain('type="subsession-redelivery"');
-    expect(turns[1]).toContain("could not be sent");
-    // The lost answer is quoted without the harness prefix.
-    expect(turns[1]).toContain("Done, merged it.");
-    expect(turns[1]).not.toContain("[s1 · Fix CI] Done");
-    expect(sentText(h)).toContain("[s1 · Fix CI] Merged it earlier; all done.");
-    expect(sentText(h).some((t) => t.includes("Done, merged it."))).toBe(false);
-    expect(h.service.get("s1")).toMatchObject({ pendingInput: [], failStreak: 0 });
   });
 });

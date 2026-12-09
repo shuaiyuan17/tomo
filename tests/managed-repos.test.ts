@@ -666,7 +666,7 @@ function harness(gh: FakeGitHub) {
     repoOf: (key) => store.get(key.replace("task:", ""))?.remote?.repo,
     updateRepo: (key, patch) => { store.update(key.replace("task:", ""), (r) => { if (r.remote?.repo) patch(r.remote.repo); }); },
   };
-  const tools = (key: string) => withRepoTools(buildTaskSelfTools({ service: () => h.service, key, ownerMessages: "direct", managed: true }) as unknown as TaskToolDefinition[], key, taskRepos);
+  const tools = (key: string) => withRepoTools(buildTaskSelfTools({ service: () => h.service, key, managed: true }) as unknown as TaskToolDefinition[], key, taskRepos);
   h.backend = new ManagedBackend({
     config: () => ({ credentialName: "anthropic-managed", defaultModel: "claude-opus-5-5", budgetStepCents: 500 }),
     readApiKey: async (name) => keychain[name] ?? null,
@@ -682,9 +682,8 @@ function harness(gh: FakeGitHub) {
   });
   h.service = new SubsessionService({
     store,
-    config: () => ({ ...DEFAULT_SUBSESSIONS, ownerMessages: "direct", enabled: true }),
+    config: () => ({ ...DEFAULT_SUBSESSIONS, enabled: true }),
     runTaskTurn: async () => ({ ok: true }),
-    sendToScope: async () => ({ ok: true }),
     noticeToScope: async (_to, text) => { notes.push(text); },
     noticeOwner: async (text) => { notes.push(text); },
     queuePendingNote: (_key, note) => { notes.push(note); return true; },

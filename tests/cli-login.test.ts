@@ -45,6 +45,7 @@ describe("a turn that failed for want of a login", () => {
     // A rejected key that also says "Please run /login" keeps its own words.
     const key = String(formatVisibleError("reply", "Invalid API key · Please run /login", "en"));
     expect(key).toContain("Invalid API key");
+    expect(key).not.toContain("Please run /login");
     expect(key).toContain("tomo login");
     expect(String(formatVisibleError("reply", "API Error: 529 overloaded", "en"))).not.toContain("tomo login");
     // A rejected API key is not fixed by signing in to Claude.

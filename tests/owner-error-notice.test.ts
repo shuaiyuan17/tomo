@@ -141,6 +141,9 @@ describe("OwnerErrorNotifier", () => {
     expect(h.sent[0]).not.toContain("Please run /login");
     expect(h.sent[0]).toContain("Tomo isn't signed in to Claude");
     expect(h.sent[0]).toContain("tomo login");
+    await h.notifier.report(report({ noticeKey: "k2", detail: "Invalid API key · Please run /login" }));
+    expect(h.sent[1]).toContain("Invalid API key");
+    expect(h.sent[1]).not.toContain("Please run /login");
   });
 
   it("gives an auth hint pointing at /login, and /rewind only for a dm-hosted turn", async () => {

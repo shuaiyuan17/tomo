@@ -84,7 +84,7 @@ To use Anthropic API billing instead, run `tomo config`, choose **Anthropic auth
 
 ## iMessage
 
-Pick iMessage in `tomo init` or `tomo config` → Channels, or edit the config. The Tomo process needs Full Disk Access; advanced features additionally need `imsg launch`.
+Pick iMessage in `tomo init` or `tomo config` → Channels, or edit the config. First set up the Mac as in [imessage-setup.md](imessage-setup.md): its own address for Tomo, imsg, Full Disk Access and Messages automation; advanced features additionally need `imsg launch`.
 
 ```json
 {

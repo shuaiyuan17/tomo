@@ -77,6 +77,25 @@ describe("runChannelSetup (init channel step)", () => {
     expect(logs.some((l) => l.includes("iMessage DMs are ignored"))).toBe(true);
   });
 
+  it("iMessage: says Tomo needs its own address and points to the setup guide, which exists", async () => {
+    const { existsSync, readFileSync } = await import("node:fs");
+    const { port, logs } = scripted({ multiselect: [["imessage"]], text: ["+1 (555) 555-0123"] });
+    await runChannelSetup(port, { isMac: true, probeImsg: async () => true });
+    const note = logs.find((l) => l.startsWith("note:")) ?? "";
+    expect(note).toMatch(/own iMessage address/);
+    expect(note).toMatch(/separate Apple ID/);
+    expect(note).toContain("brew install steipete/tap/imsg");
+    const link = /https:\/\/github\.com\/shuaiyuan17\/tomo\/blob\/main\/(docs\/imessage-setup\.md)/.exec(note);
+    expect(link).not.toBeNull();
+    const guide = join(import.meta.dirname, "..", link![1]);
+    expect(existsSync(guide)).toBe(true);
+    // The guide covers what the wizard leaves to it.
+    const text = readFileSync(guide, "utf8");
+    for (const topic of ["own Apple ID", "Start new conversations from", "You can be reached", "Group chats mostly don't work", "Full Disk Access", "Automation", "macOS 14"]) {
+      expect(text).toContain(topic);
+    }
+  });
+
   it("drops iMessage off macOS and requires at least one channel", async () => {
     const { port, logs } = scripted({ multiselect: [["imessage"], ["telegram"]], password: [TOKEN], text: ["42"] });
     const result = await runChannelSetup(port, { isMac: false, probeImsg: async () => true });

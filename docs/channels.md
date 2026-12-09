@@ -39,7 +39,7 @@ Uses the local [imsg CLI](https://github.com/openclaw/imsg) on a Mac signed in t
 - Group chat observes all messages and only responds when relevant (replies `NO_REPLY` to stay silent)
 - Inbound tapbacks and built-in reply context; message editing is gated on a live macOS selector probe
 
-Only the bound handle's DMs are answered; iMessage groups need the group secret (or an explicit `allowlist` entry with the group's chat GUID). Configuration: [configuration.md](configuration.md#imessage).
+Only the bound handle's DMs are answered; iMessage groups need the group secret (or an explicit `allowlist` entry with the group's chat GUID). Setting it up, including which Apple ID to use: [imessage-setup.md](imessage-setup.md). Configuration: [configuration.md](configuration.md#imessage).
 
 ## Web UI
 

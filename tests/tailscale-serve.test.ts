@@ -74,7 +74,7 @@ describe("reading Tailscale", () => {
 describe("tomo web --tailscale", () => {
   it("asks first, then sets up Serve, saves web.externalOrigin, restarts, and prints what the iOS app needs", async () => {
     const ts = fakeTailscale();
-    const confirm = vi.fn(async () => true);
+    const confirm = vi.fn(async (_message: string) => true);
     const s = setup(ts, { confirm });
     expect(await runTailscaleSetup(s.deps)).toBe(0);
     expect(confirm.mock.calls[0][0]).toContain("tailscale serve --bg http://127.0.0.1:9465");
@@ -101,7 +101,7 @@ describe("tomo web --tailscale", () => {
 
   it("offers the restart again when the address is saved but the running Tomo doesn't use it yet", async () => {
     const serving = { serve: { Web: { [`${HOST}:443`]: { Handlers: { "/": { Proxy: "http://127.0.0.1:9465" } } } } } };
-    const confirm = vi.fn(async () => true);
+    const confirm = vi.fn(async (_message: string) => true);
     const restart = vi.fn(async () => true);
     const stale = setup(fakeTailscale(serving), { externalOrigin: ORIGIN, confirm, restart, accessLinks: () => ["http://127.0.0.1:9465/?t=tomo_web_x"] });
     expect(await runTailscaleSetup(stale.deps)).toBe(0);
@@ -133,7 +133,7 @@ describe("tomo web --tailscale", () => {
 
   it("Serve already pointing at Tomo: no change to Tailscale, only the missing externalOrigin", async () => {
     const ts = fakeTailscale({ serve: { Web: { [`${HOST}:443`]: { Handlers: { "/": { Proxy: "http://127.0.0.1:9465" } } } } } });
-    const confirm = vi.fn(async () => true);
+    const confirm = vi.fn(async (_message: string) => true);
     const s = setup(ts, { confirm });
     expect(await runTailscaleSetup(s.deps)).toBe(0);
     expect(ts.runInteractive).not.toHaveBeenCalled();

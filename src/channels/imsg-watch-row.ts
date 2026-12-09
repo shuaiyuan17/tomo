@@ -20,6 +20,8 @@ export interface ImsgWatchRowFields {
   isFromMe: boolean;
   /** The sender's handle as reported (not normalized); "" when absent. */
   sender: string;
+  /** The address this Mac's account received the row at (sent from, for our own rows); "" when absent. */
+  destination: string;
   /** Display name, falling back to the handle, then "Unknown". */
   senderName: string;
   /** `created_at` in ms, or the current time when missing or unparseable. */
@@ -44,6 +46,7 @@ export function readWatchRowFields(data: Record<string, unknown>): ImsgWatchRowF
     text: typeof data.text === "string" ? data.text : "",
     isFromMe: data.is_from_me === true,
     sender,
+    destination: typeof data.destination_caller_id === "string" ? data.destination_caller_id : "",
     senderName: (typeof data.sender_name === "string" && data.sender_name) || sender || "Unknown",
     timestampMs: Number.isFinite(timestamp) ? timestamp : Date.now(),
     isGroup: data.is_group === true || chatGuid.includes(";+;"),

@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename } from "node:path";
 import type { AdmissionPredicate, Channel, OwnerNotify, IncomingMessage, OutgoingMessage, SendResult, MessageHandler, CommandHandler, MessageReaction, RecentChatMessage, StopTyping } from "./types.js";
-import { AttachmentUnreadableError, PartialSendError, markNothingSent, markPartsSent } from "./types.js";
+import { AttachmentUnreadableError, PartialSendError, isNothingSent, markNothingSent, markPartsSent } from "./types.js";
 import { formatFileMarker } from "./fileStore.js";
 import { log } from "../logger.js";
 import { splitText, formatReactionMarker, formatReplyContextMarker, isSatelliteService, SATELLITE_MARKER } from "./text-utils.js";
@@ -13,6 +13,8 @@ import { normalizeImessageHandle } from "../sessions/keys.js";
 import type { ImsgChannelConfig } from "./imsg-channel-config.js";
 import { ImsgAttachmentIntake } from "./imsg-inbound-attachments.js";
 import { DEFAULT_CHAT_DB_PATH, ImsgRpcClient, ImsgRpcResponseError } from "./imsg-rpc.js";
+import { ATTACHMENT_SEND, OwnAddressWatch, SelfEchoGuard, destinationOfMessage, recentReceivingAddresses } from "./imsg-self-echo.js";
+import { loadNodeSqlite } from "../db/sqlite.js";
 import { startTypingLoop } from "./typing-loop.js";
 import { composeInboundText, parseWatchRowCommand, readWatchRowFields, type ImsgWatchRowFields } from "./imsg-watch-row.js";
 
@@ -99,9 +101,33 @@ export class ImsgChannel implements Channel {
 
   private readonly intake: ImsgAttachmentIntake;
   private readonly rpc: ImsgRpcClient;
+  /** Tomo's own words coming back as messages (an account that also holds the owner's address). */
+  private readonly selfEcho: SelfEchoGuard;
+  private readonly ownAddressWatch: OwnAddressWatch;
+  private readonly chatDbPath: string;
+  private readonly openChatDb: NonNullable<ImsgChannelConfig["openChatDb"]>;
+  private fromOtherDevice = { count: 0, loggedAt: 0 };
+  private readonly checkOwnerAddresses: boolean;
 
   constructor(config: ImsgChannelConfig = {}) {
     this.messageGuidDedupe = new MessageGuidDedupeStore(config.dedupeStorePath ?? null);
+    const ownerHandles = config.ownerHandles ?? (() => []);
+    this.checkOwnerAddresses = config.ownerHandles !== undefined;
+    this.ownAddressWatch = new OwnAddressWatch({ ownerHandles, statePath: config.checksStatePath ?? null });
+    this.chatDbPath = config.dbPath ?? DEFAULT_CHAT_DB_PATH;
+    this.openChatDb = config.openChatDb ?? ((path) => {
+      const { DatabaseSync } = loadNodeSqlite() as unknown as { DatabaseSync: new (p: string, o: { readOnly: boolean }) => ReturnType<NonNullable<ImsgChannelConfig["openChatDb"]>> };
+      return new DatabaseSync(path, { readOnly: true });
+    });
+    this.selfEcho = new SelfEchoGuard({
+      ownerHandles,
+      lookupDestination: (guid) => {
+        const address = this.withChatDb((db) => destinationOfMessage(db, guid)) ?? null;
+        if (address) this.ownAddressWatch.noteReceivedAt(address);
+        return address;
+      },
+      onDrop: () => this.ownAddressWatch.noteEchoIgnored(),
+    });
     this.serviceLookup = config.serviceLookup ?? new ChatDbServiceLookup(config.dbPath ?? DEFAULT_CHAT_DB_PATH);
     this.intake = new ImsgAttachmentIntake(config, {
       handlers: this.handlers,
@@ -197,8 +223,35 @@ export class ImsgChannel implements Channel {
     log.info("iMessage channel (imsg) starting");
 
     await this.rpc.start();
+    if (this.checkOwnerAddresses) this.checkRecentReceivingAddresses();
 
     log.info("iMessage channel (imsg) ready");
+  }
+
+  /**
+   * At start, without waiting for traffic: did this Mac receive anything at
+   * one of the owner's own addresses in the last day? Read-only and best
+   * effort (OwnAddressWatch logs and records a hit).
+   */
+  private checkRecentReceivingAddresses(): void {
+    // A day: long enough to catch a setup that is wrong now, short enough
+    // that one fixed yesterday stops being reported.
+    const seen = this.withChatDb((db) => recentReceivingAddresses(db, Date.now() - 24 * 3_600_000)) ?? [];
+    for (const { address, at } of seen) this.ownAddressWatch.noteReceivedAt(address, at);
+  }
+
+  /** One read-only use of chat.db; undefined when it cannot be opened. */
+  private withChatDb<T>(read: (db: ReturnType<typeof this.openChatDb>) => T): T | undefined {
+    let db: ReturnType<typeof this.openChatDb> | undefined;
+    try {
+      db = this.openChatDb(this.chatDbPath);
+      return read(db);
+    } catch (err) {
+      log.debug({ err }, "iMessage: could not read chat.db");
+      return undefined;
+    } finally {
+      try { db?.close(); } catch { /* read-only */ }
+    }
   }
 
   /**
@@ -266,6 +319,25 @@ export class ImsgChannel implements Channel {
   }
 
   async send(message: OutgoingMessage): Promise<SendResult | void> {
+    // Remember what goes out BEFORE it goes (its echo can arrive before the
+    // send returns) and until it is over, for the self-echo fallback.
+    const words = message.text ? splitText(message.text, TEXT_CHUNK_LIMIT) : [];
+    if (message.photo) words.push(message.text ?? "");
+    if (message.photo || message.sticker) words.push(ATTACHMENT_SEND);
+    const sent = words.map((w) => this.selfEcho.noteOutgoing(w));
+    let wentOut = true;
+    try {
+      return await this.sendMessage(message);
+    } catch (err) {
+      // Only a refusal before anything went out proves no echo is coming.
+      wentOut = !isNothingSent(err) && !(err instanceof AttachmentUnreadableError);
+      throw err;
+    } finally {
+      for (const done of sent) done(wentOut);
+    }
+  }
+
+  private async sendMessage(message: OutgoingMessage): Promise<SendResult | void> {
     if (message.sticker) {
       await this.sendSticker(message.chatId, message.sticker);
       // A sticker can never carry a reply target here: `send.sticker` takes no
@@ -724,6 +796,17 @@ export class ImsgChannel implements Channel {
     // Skip our own rows (outbound echo — imsg emits is_from_me rows on the
     // watch stream, debounced 500ms server-side so send follow-ups settle).
     if (isFromMe) {
+      this.noteFromMeRow(row);
+      this.rpc.advanceCursor(rowId);
+      return;
+    }
+
+    // Received at one of the owner's own addresses: this Mac's account holds it.
+    if (row.destination) this.ownAddressWatch.noteReceivedAt(row.destination);
+    // Tomo's own words coming back (imsg-self-echo.ts): never a message, or
+    // Tomo would answer itself without end.
+    if (this.selfEcho.check(row)) {
+      if (guid) this.messageGuidDedupe.record(guid);
       this.rpc.advanceCursor(rowId);
       return;
     }
@@ -951,6 +1034,8 @@ export class ImsgChannel implements Channel {
     // dropped message.
     if (row.isFromMe) return;
     if (data.is_reaction_add !== true) return;
+    // Our own tapback coming back from the owner's own address (imsg-self-echo.ts).
+    if (this.selfEcho.check({ ...row, text: "" })) return;
     if (row.guid && this.messageGuidDedupe.checkAndRecord(row.guid)) return;
 
     const reactionType = typeof data.reaction_type === "string" ? data.reaction_type : "";
@@ -981,6 +1066,22 @@ export class ImsgChannel implements Channel {
 
     await Promise.all(this.handlers.map((handler) =>
       handler(message).catch((err) => log.error({ err }, "iMessage tapback handler failed"))));
+  }
+
+  /**
+   * A "from me" DM row that is not something Tomo just sent was sent from
+   * this Mac's account on another device. Skipped as always, but no longer
+   * silently: if that is the owner texting Tomo, it will never be answered.
+   */
+  private noteFromMeRow(row: ImsgWatchRowFields): void {
+    if (row.isGroup || !row.text.trim() || this.selfEcho.sentRecently(row.text, row.timestampMs)) return;
+    this.fromOtherDevice.count++;
+    const now = Date.now();
+    if (now - this.fromOtherDevice.loggedAt < 60 * 60_000) return;
+    log.info({ skipped: this.fromOtherDevice.count },
+      "iMessage: skipped messages sent from this Mac's own Messages account on another device. "
+      + "If that was you texting Tomo, it can't answer: Tomo needs its own address (docs/imessage-setup.md)");
+    this.fromOtherDevice = { count: 0, loggedAt: now };
   }
 
   private recordRecentMessage(chatGuid: string, message: RecentChatMessage): void {

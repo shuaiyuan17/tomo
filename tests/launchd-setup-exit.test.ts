@@ -90,6 +90,9 @@ describe("tomo start --foreground in a real process", () => {
 
   it("a config that fails validation: given up under a new plist; always retried under an old one or from a terminal", async () => {
     setUp({ owner: { name: "sam" }, web: { port: "not a port" } }, true);
+    // Failures from a terminal don't count toward launchd's streak.
+    for (let i = 1; i < N; i++) expect((await start({})).code).toBe(1);
+    expect(report().setupStreak).toBeUndefined();
     for (let i = 1; i < N; i++) expect((await start(launchd)).code).toBe(1);
     expect((await start(launchd)).code).toBe(0);
     expect(report().waitingForFix).toBe(true);

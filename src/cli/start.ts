@@ -34,17 +34,20 @@ let previousStartupReport: StartupReport | null = null;
 async function endFailedStart(problem: StartupProblem): Promise<{ code: number; waitingForFix: boolean }> {
   const channels = startupReporter?.current().channels ?? {};
   const key = setupProblemKey(problem, channels);
-  const prev = previousStartupReport;
-  const count = problem.setup && prev?.state === "failed" && prev.setupStreak?.key === key ? prev.setupStreak.count + 1 : 1;
   let plistRestartsOnlyFailures = false;
   if (problem.setup && runningUnderLaunchAgent()) {
     const { installedPlistRestartsOnlyFailures } = await import("./service.js");
     plistRestartsOnlyFailures = installedPlistRestartsOnlyFailures();
   }
+  // Only starts launchd would retry count: a failed start from a terminal, or
+  // under an old plist, neither adds to the streak nor continues one.
+  const counted = problem.setup === true && plistRestartsOnlyFailures;
+  const prev = previousStartupReport;
+  const count = counted && prev?.state === "failed" && prev.setupStreak?.key === key ? prev.setupStreak.count + 1 : 1;
   const result = startupFailureExit(problem, { plistRestartsOnlyFailures, streak: count });
   const written = startupReporter?.ended("failed", problem, {
     waitingForFix: result.waitingForFix,
-    ...(problem.setup ? { setupStreak: { key, count } } : {}),
+    ...(counted ? { setupStreak: { key, count } } : {}),
   }) ?? false;
   // Stop retrying only if status and doctor can say why: otherwise keep the
   // old behaviour (launchd retries).

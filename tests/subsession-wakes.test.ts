@@ -390,6 +390,57 @@ describe("SubsessionWakes: report wakes", () => {
     expect(pendingTimers(w)).toHaveLength(0);
   });
 
+  it("a report's wake runs its turn once even when another turn (a mirror round, the owner's) took the note first, then stops", async () => {
+    const w = world();
+    w.reports.set("dm:owner", ["s3"]);
+    w.wakes.report("dm:owner", "s3");
+    // Another turn on the session drains the note before the wake starts.
+    w.reports.delete("dm:owner");
+    await w.drain();
+    expect(w.turns).toHaveLength(1);
+    expect(w.turns[0].prompt).toContain("A sub-session finished; its report is in a note above.");
+    expect(w.turns[0].taskId).toBe("s3");
+    expect(w.timers).toHaveLength(0);
+    // Owed once only: a later wake with nothing unread runs nothing.
+    w.wakes.message("dm:owner");
+    await w.drain();
+    expect(w.turns).toHaveLength(1);
+
+    // A message wake alone keeps its rule: nothing unread, no turn.
+    const m = world();
+    m.wakes.message("dm:owner");
+    await m.drain();
+    expect(m.turns).toHaveLength(0);
+  });
+
+  it("an owed report wake whose turn throws is retried with backoff until one runs", async () => {
+    const w = world({ outcomes: ["throw", "throw"] });
+    w.wakes.report("dm:owner", "s3");
+    await w.drain();
+    expect(w.turns.map((t) => t.outcome)).toEqual(["throw", "throw", "read"]);
+    expect(w.timers.map((t) => t.ms)).toEqual([MESSAGE_WAKE_RETRY_BASE_MS, 2 * MESSAGE_WAKE_RETRY_BASE_MS]);
+    expect(pendingTimers(w)).toHaveLength(0);
+  });
+
+  it("a report owed during a running wake turn keeps its own turn", async () => {
+    const w = world();
+    w.reports.set("dm:owner", ["s3"]);
+    const deps = (w.wakes as unknown as { deps: { runRelayTurn: (p: string, k: string, kind: unknown, id?: string) => Promise<void> } }).deps;
+    const inner = deps.runRelayTurn;
+    let first = true;
+    deps.runRelayTurn = async (...args) => {
+      if (first) {
+        first = false;
+        // s4 finishes while s3's turn runs; another turn will take its note before its own wake.
+        w.wakes.report("dm:owner", "s4");
+      }
+      await inner(...args);
+    };
+    w.wakes.report("dm:owner", "s3");
+    await w.drain();
+    expect(w.turns.map((t) => t.taskId)).toEqual(["s3", "s4"]);
+  });
+
   it("two tasks' reports in one turn name no single task", async () => {
     const w = world();
     w.reports.set("dm:owner", ["s3", "s4"]);

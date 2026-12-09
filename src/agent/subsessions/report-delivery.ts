@@ -200,7 +200,7 @@ export class ReportDelivery {
   wakeForReport(record: SubsessionRecord): void {
     const reportWake = this.deps.reportWake;
     if (reportWake) {
-      this.outward(() => reportWake(record.parentKey));
+      this.outward(() => reportWake(record.parentKey, record.id));
       return;
     }
     this.outward(() => this.deps.wakeScope(record.parentKey, formatTomoEvent("subsession-report", REPORT_WAKE_TEXT, { name: "check" }), record.id));

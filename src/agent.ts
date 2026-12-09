@@ -722,7 +722,7 @@ export class Agent {
       freshenQuota: () => this.quotaGate.ensureFresh(),
       mirrorWake: (parentKey) => this.wakes.mirror(parentKey),
       messageWake: (parentKey) => this.wakes.message(parentKey),
-      reportWake: (parentKey) => this.wakes.report(parentKey),
+      reportWake: (parentKey, taskId) => this.wakes.report(parentKey, taskId),
     } satisfies AllDeps<SubsessionServiceDeps, "now">);
   }
 

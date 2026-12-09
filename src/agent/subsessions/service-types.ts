@@ -175,7 +175,7 @@ export interface SubsessionServiceDeps {
    * until they are read (merged with a message wake for the same session).
    * Without it, a report gets one wakeScope turn.
    */
-  reportWake?(parentKey: string): void;
+  reportWake?(parentKey: string, taskId: string): void;
   /**
    * The backend for cloud-hosted tasks (records with `backend: "managed"`),
    * or undefined while it is not set up (switch off, no key).

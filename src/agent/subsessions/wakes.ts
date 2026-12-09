@@ -52,6 +52,14 @@ export class SubsessionWakes {
   private readonly mirrorWakes: CoalescedWake;
   /** Sessions with a note wake turn queued (task messages and reports share it: one at a time per session). */
   private readonly noteWakes: CoalescedWake;
+  /**
+   * Reports whose wake turn has not run yet, per session (task ids). A report
+   * wake runs its turn at least once even when another turn (the owner's, a
+   * mirror round, a heartbeat) took the note first: that turn was not asked
+   * to check the report and tell the owner. In memory: at start, an unread
+   * note is what brings the wake back.
+   */
+  private readonly reportOwed = new Map<string, Set<string>>();
   /** Note wake retries per session, after turns that left a note unread: one timer per session. */
   private readonly retry: KeyedBackoff;
 
@@ -115,10 +123,17 @@ export class SubsessionWakes {
 
   /**
    * A silent turn on the owning session for a finished task's report (its
-   * `subsession-report` note), retried like a message wake until a turn has
-   * read the note. Not held back at the quota pause either.
+   * `subsession-report` note): it runs once even if another turn took the
+   * note first, and is retried like a message wake while the note stays
+   * unread. Not held back at the quota pause either.
    */
-  report(parentKey: string): void {
+  report(parentKey: string, taskId?: string): void {
+    if (!this.subsessions) return;
+    if (taskId !== undefined) {
+      const owed = this.reportOwed.get(parentKey) ?? new Set<string>();
+      owed.add(taskId);
+      this.reportOwed.set(parentKey, owed);
+    }
     this.notes(parentKey);
   }
 
@@ -126,9 +141,10 @@ export class SubsessionWakes {
    * The note wake: one queued at a time per session, for whatever task
    * messages and reports are unread when it starts (a report and a message
    * pending together get one turn, with both instructions). It does not run
-   * when another turn has already read them all. Retried with backoff while
-   * any of them stays unread (see retryNotes): whether to wake again is
-   * decided by the notes, never by how the turn ended.
+   * when another turn has already read them all and no report's wake is
+   * owed. Retried with backoff while any of them stays unread, or a report's
+   * wake is still owed because its turn threw (see retryNotes): whether to
+   * wake again is decided by the notes, never by how a turn that ran ended.
    */
   private notes(parentKey: string): void {
     if (this.noteWakes.isQueued(parentKey)) return;
@@ -144,6 +160,12 @@ export class SubsessionWakes {
       }
       try {
         await this.deps.runRelayTurn(turn.prompt, parentKey, turn.kind, turn.taskId);
+        // The reports this turn was asked about have had their turn; one owed since stays.
+        const owed = this.reportOwed.get(parentKey);
+        if (owed) {
+          for (const id of turn.reports) owed.delete(id);
+          if (owed.size === 0) this.reportOwed.delete(parentKey);
+        }
       } finally {
         this.retryNotes(parentKey);
       }
@@ -154,15 +176,15 @@ export class SubsessionWakes {
     });
   }
 
-  /** The turn the unread notes on `parentKey` call for, or undefined when none is unread. */
-  private noteTurn(parentKey: string): { prompt: string; kind: OwnerText; taskId?: string } | undefined {
+  /** The turn the unread notes (and owed report wakes) on `parentKey` call for, or undefined when there is nothing. */
+  private noteTurn(parentKey: string): { prompt: string; kind: OwnerText; taskId?: string; reports: string[] } | undefined {
     const subsessions = this.subsessions;
     if (!subsessions) return undefined;
     const messages = subsessions.hasMessageNote(parentKey);
-    const reports = subsessions.unreadReportTasks(parentKey);
+    const reports = [...new Set([...subsessions.unreadReportTasks(parentKey), ...(this.reportOwed.get(parentKey) ?? [])])];
     if (!messages && reports.length === 0) return undefined;
     if (reports.length === 0) {
-      return { prompt: appendToTomoEventBody(formatTomoEvent("subsession-message", MESSAGE_WAKE_TEXT, { name: "check" }), CONTINUITY_DELIVERY_NOTE), kind: ownerT("notices")("suppressed.turn.subsessionMessage") };
+      return { prompt: appendToTomoEventBody(formatTomoEvent("subsession-message", MESSAGE_WAKE_TEXT, { name: "check" }), CONTINUITY_DELIVERY_NOTE), kind: ownerT("notices")("suppressed.turn.subsessionMessage"), reports };
     }
     const text = messages ? `${REPORT_WAKE_TEXT}\n\nThere are also messages from sub-sessions in notes above. ${MESSAGE_WAKE_TEXT}` : REPORT_WAKE_TEXT;
     return {
@@ -170,6 +192,7 @@ export class SubsessionWakes {
       kind: ownerT("notices")("suppressed.turn.subsessionReport"),
       // The usage row names the task only when the turn is for one task's report alone.
       ...(reports.length === 1 && !messages ? { taskId: reports[0] } : {}),
+      reports,
     };
   }
 
@@ -177,6 +200,11 @@ export class SubsessionWakes {
   private hasUnreadNote(parentKey: string): boolean {
     const subsessions = this.subsessions;
     return !!subsessions && (subsessions.hasMessageNote(parentKey) || subsessions.unreadReportTasks(parentKey).length > 0);
+  }
+
+  /** A note is unread, or a report's wake turn has not run yet (it threw). */
+  private hasWakeOwed(parentKey: string): boolean {
+    return this.reportOwed.has(parentKey) || this.hasUnreadNote(parentKey);
   }
 
   /**
@@ -217,7 +245,7 @@ export class SubsessionWakes {
    * from the base again. stop() drops the pending timers.
    */
   private retryNotes(parentKey: string): void {
-    if (!this.hasUnreadNote(parentKey)) {
+    if (!this.hasWakeOwed(parentKey)) {
       this.retry.reset(parentKey);
       return;
     }
@@ -235,8 +263,9 @@ export class SubsessionWakes {
     this.mirrorInFlight.delete(key);
   }
 
-  /** Drops the pending note-wake retry timers (Agent.stop). */
+  /** Drops the pending note-wake retry timers and owed report wakes (Agent.stop). */
   stop(): void {
     this.retry.stop();
+    this.reportOwed.clear();
   }
 }

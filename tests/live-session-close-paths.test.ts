@@ -201,7 +201,7 @@ const ROWS: Row[] = [
       const id = await w.manager.quiesceForForceCompact(hold, () => true);
       return `${id ?? "null"}${hold.untilExit ? ", held until exit" : ""}`;
     } },
-  { name: "prompt-variant switch (closeReaped)", seedStale: false,
+  { name: "prompt-variant switch", seedStale: false,
     act: (w) => { w.needShared(); void w.internals.sessionForTurn(KEY, false, { interrupted: false }); } },
   { name: "closeToResume (timeout, model switch, compact reload, retry)", seedStale: true,
     act: (w) => { w.manager.closeToResume(KEY); } },
@@ -337,7 +337,7 @@ const EXPECTED: Record<string, Expect> = {
     }),
   // Stores an unstored id or REFUSES to switch (the turn runs on the old
   // session); closes keeping the entry as closing.
-  "prompt-variant switch (closeReaped)": (link, child) => link === "unstored-write-fails"
+  "prompt-variant switch": (link, child) => link === "unstored-write-fails"
     ? untouched(child, { persist: "write-failed", failedPersist: "refused" })
     : closedClosing(child, { promptStale: "-", persist: link === "stored" ? "none" : "stored" }),
   // Stores an unstored id, or logs the failure and closes anyway.

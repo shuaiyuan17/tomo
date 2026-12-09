@@ -415,6 +415,14 @@ describe("synthetic rejection and exception in a real process", () => {
     expect(stderr).toContain("Full Disk Access");
   });
 
+  it("still exits, and runs the later exit listeners, when an exit listener throws", { timeout: 60_000 }, async () => {
+    const { code, stdout, stderr } = await runChild("startup-fatal-exit-throws");
+    expect(code).toBe(1);
+    expect(stdout).not.toContain("ALIVE");
+    expect(stdout).toContain("CLEANUP");
+    expect(stderr).toContain("exit was interrupted");
+  });
+
   it("exits non-zero on a synthetic uncaught exception, with the marker on stderr", { timeout: 60_000 }, async () => {
     const { code, stdout, stderr } = await runChild("exception");
     expect(code).toBe(1);                // launchd KeepAlive sees a failure

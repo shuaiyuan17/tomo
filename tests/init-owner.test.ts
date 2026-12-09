@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -121,6 +121,59 @@ describe("runChannelSetup (init channel step)", () => {
     expect(config.channels).toEqual({ telegram: { token: TOKEN } });
     expect(replaced).toContain("web");
     expect(mergeInitConfig({ web: { enabled: false } }, fresh, ["telegram"]).config.web).toEqual({ enabled: false });
+  });
+
+  describe("checks on the spot", () => {
+    const okToken = async () => ({ kind: "ok" as const, username: "tomo_bot", id: 9 });
+
+    it("re-asks a token Telegram rejects, and names the bot it accepts", async () => {
+      const check = vi.fn(async (t: string) => (t === TOKEN ? okToken() : { kind: "rejected" as const }));
+      const { port, logs } = scripted({ multiselect: [["telegram"]], password: ["999:revoked", TOKEN], confirm: [false], text: ["42"] });
+      const result = await runChannelSetup(port, { isMac: true, probeImsg: async () => true, checkTelegramToken: check, telegramSenders: async () => ({ kind: "ok", senders: [] }) });
+      expect(result).toMatchObject({ telegramToken: TOKEN, telegramUserId: "42" });
+      expect(check).toHaveBeenCalledTimes(2);
+      expect(logs.some((l) => l.startsWith("warn:") && l.includes("Telegram doesn't accept this token"))).toBe(true);
+      expect(logs).toContain("success: Connected to your bot @tomo_bot");
+    });
+
+    it("keeps the token when Telegram can't be reached, and asks for the ID by hand", async () => {
+      const { port, logs } = scripted({ multiselect: [["telegram"]], password: [TOKEN], text: ["42"] });
+      const result = await runChannelSetup(port, { isMac: true, probeImsg: async () => true,
+        checkTelegramToken: async () => ({ kind: "unreachable", detail: "network error" }), telegramSenders: async () => { throw new Error("not called"); } });
+      expect(result).toMatchObject({ telegramToken: TOKEN, telegramUserId: "42" });
+      expect(logs.some((l) => l.includes("Couldn't reach Telegram"))).toBe(true);
+    });
+
+    it("fills in the owner's ID from the message they send the bot", async () => {
+      const senders = vi.fn()
+        .mockResolvedValueOnce({ kind: "ok", senders: [] })
+        .mockResolvedValueOnce({ kind: "ok", senders: [{ id: "123456789", name: "Sam (@sam)" }] });
+      // Yes, find it; not there yet: try again; yes, that's me.
+      const { port, asked } = scripted({ multiselect: [["telegram"]], password: [TOKEN], confirm: [true, true, true] });
+      const result = await runChannelSetup(port, { isMac: true, probeImsg: async () => true, checkTelegramToken: okToken, telegramSenders: senders, makeCode: () => "482913" });
+      expect(result).toMatchObject({ telegramUserId: "123456789" });
+      // The owner proves it is them with a one-time code.
+      expect(senders).toHaveBeenCalledWith(TOKEN, "482913");
+      expect(asked.some((q) => q.includes("Send @tomo_bot this code: 482913"))).toBe(true);
+      expect(asked.some((q) => q.includes("Is this you: Sam (@sam), user ID 123456789?"))).toBe(true);
+      expect(asked.some((q) => q.startsWith("text:"))).toBe(false);
+    });
+
+    it("falls back to typing the ID when another program reads the bot", async () => {
+      const { port, logs } = scripted({ multiselect: [["telegram"]], password: [TOKEN], confirm: [true], text: ["42"] });
+      const result = await runChannelSetup(port, { isMac: true, probeImsg: async () => true, checkTelegramToken: okToken, telegramSenders: async () => ({ kind: "busy" }) });
+      expect(result?.telegramUserId).toBe("42");
+      expect(logs.some((l) => l.includes("Another program is reading this bot's messages"))).toBe(true);
+    });
+
+    it("tries reading the Messages database once and says who needs Full Disk Access", async () => {
+      const denied = scripted({ multiselect: [["imessage"]], text: ["me@example.com"] });
+      await runChannelSetup(denied.port, { isMac: true, probeImsg: async () => true, chatDbReadError: () => "no-access", terminalApp: "iTerm" });
+      expect(denied.logs.some((l) => l.startsWith("warn:") && l.includes("Give iTerm Full Disk Access"))).toBe(true);
+      const fine = scripted({ multiselect: [["imessage"]], text: ["me@example.com"] });
+      await runChannelSetup(fine.port, { isMac: true, probeImsg: async () => true, chatDbReadError: () => null });
+      expect(fine.logs).toContain("success: This terminal can read the Messages database.");
+    });
   });
 
   it("returns null when cancelled", async () => {

@@ -19,7 +19,7 @@ import type { TranscriptReadFile } from "./store-support.js";
 export interface TranscriptSource {
   /** The key's files in read order, newest first (SessionStore.transcriptReadSet). */
   readSet(key: string): { files: TranscriptReadFile[]; hasSidecars: boolean };
-  /** The key's transcript may not be read yet (SessionStore.withholdsTranscript). Asked before `readSet`. */
+  /** The key's transcript may not be read yet (LegacyTranscriptMigration.withholdsTranscript). Asked before `readSet`. */
   withheld(key: string): boolean;
 }
 

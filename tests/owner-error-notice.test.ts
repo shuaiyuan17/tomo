@@ -135,10 +135,18 @@ describe("OwnerErrorNotifier", () => {
     expect(h.sent[1]).toContain("--from-time <time of the last turn that worked>");
   });
 
+  it("does not repeat the CLI's 'Please run /login', which is only a message in the web chat", async () => {
+    const h = make();
+    await h.notifier.report(report({ detail: "Not logged in · Please run /login" }));
+    expect(h.sent[0]).not.toContain("Please run /login");
+    expect(h.sent[0]).toContain("Tomo isn't signed in to Claude");
+    expect(h.sent[0]).toContain("tomo login");
+  });
+
   it("gives an auth hint pointing at /login, and /rewind only for a dm-hosted turn", async () => {
     const h = make();
     await h.notifier.report(report({ detail: "Failed to authenticate. API Error: 401 x" }));
-    expect(h.sent[0]).toContain("send /login in this DM");
+    expect(h.sent[0]).toContain("run `tomo login` on the Mac running Tomo, then `tomo restart`");
     await h.notifier.report(report({ noticeKey: "k2", rewindable: true }));
     expect(h.sent[1]).toContain("/rewind");
     await h.notifier.report(report({ noticeKey: "k3" }));

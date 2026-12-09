@@ -115,7 +115,7 @@ it("names a typed API error instead of a bare failure, until the next message", 
   mockSdk.queryControllers.at(-1)!.pushEvent({ type: "assistant", error: "authentication_failed", parent_tool_use_id: null, message: { content: [] } });
   mockSdk.nextResult = { is_error: true, result: "API Error: 401 authentication_error" };
   release("");
-  await browserExpect(page.locator(".feedback")).toHaveText("Claude didn't accept Tomo's sign-in. Run tomo login in a terminal on the Mac running Tomo, or check the API key in tomo config — not answered");
+  await browserExpect(page.locator(".feedback")).toHaveText("Claude didn't accept Tomo's sign-in. Run tomo login, then tomo restart, in a terminal on the Mac running Tomo, or check the API key in tomo config — not answered");
 });
 
 it("on a phone: no zoom-triggering fields, a compact header, and the view follows a picture once it loads", async () => {

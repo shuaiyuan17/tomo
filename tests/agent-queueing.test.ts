@@ -13,6 +13,7 @@ import {
   installAgentTestHooks,
   makeMsg,
   mockSdk,
+  mockConfig,
   mockWorkspace,
   ownerIdentity,
   queryState,
@@ -26,7 +27,8 @@ installAgentTestHooks();
 // ===== Message queueing =====
 
 describe("system prompt changes", () => {
-  it("defers closing a busy session until its in-flight turn finishes", async () => {
+  it("defers closing a busy group session that compacts in-process until its in-flight turn finishes", async () => {
+    resetConfig({ lcm: { ...mockConfig.lcm, groupCompactStyle: "sdk" } });
     const agent = new Agent();
     const channel = new MockChannel("telegram");
     agent.addChannel(channel);
@@ -43,18 +45,18 @@ describe("system prompt changes", () => {
     };
 
     // Get session A's turn in flight, then hold it open.
-    await channel.simulateMessage(makeMsg({ chatId: "111", text: "slow request" }));
+    await channel.simulateMessage(makeMsg({ chatId: "-111", text: "slow request", isGroup: true, isMentioned: true }));
     await waitFor(() => expect(invocations).toHaveLength(1));
 
     // Prompt changes; session B's message triggers the retire-all sweep
     // while A's turn is still running.
     mockWorkspace.systemPrompt = "Updated system prompt";
-    await channel.simulateMessage(makeMsg({ chatId: "222", text: "quick request" }));
-    await waitFor(() => expect(channel.delivered.filter((d) => d.chatId === "222")).toHaveLength(1));
+    await channel.simulateMessage(makeMsg({ chatId: "-222", text: "quick request", isGroup: true, isMentioned: true }));
+    await waitFor(() => expect(channel.delivered.filter((d) => d.chatId === "-222")).toHaveLength(1));
 
     // A's turn survived the sweep: it completes and delivers exactly once.
     releaseTurn();
-    await waitFor(() => expect(channel.delivered.filter((d) => d.chatId === "111")).toHaveLength(1));
+    await waitFor(() => expect(channel.delivered.filter((d) => d.chatId === "-111")).toHaveLength(1));
     await drainQueue(agent);
 
     // No reset-and-retry double fire: the slow turn ran once, and only two
@@ -66,32 +68,59 @@ describe("system prompt changes", () => {
     await agent.stop();
   });
 
-  it("retires idle sessions on prompt change so their next turn gets the new prompt", async () => {
+  // A group with groupCompactStyle "sdk" compacts in its live process, and
+  // that compaction records the prompt the process started with: it is
+  // retired so the next one starts on the new prompt.
+  it("retires an idle group that compacts in-process on a prompt change, so its next turn gets the new prompt", async () => {
+    resetConfig({ lcm: { ...mockConfig.lcm, groupCompactStyle: "sdk" } });
     const agent = new Agent();
     const channel = new MockChannel("telegram");
     agent.addChannel(channel);
     // query() is a file-level mock; count only this test's calls.
     const queryCallsBefore = (sdkMock.query as unknown as { mock: { calls: unknown[] } }).mock.calls.length;
+    const groupMsg = (chatId: string, text: string) => makeMsg({ chatId, text, isGroup: true, isMentioned: true });
 
-    await channel.simulateMessage(makeMsg({ chatId: "111", text: "first" }));
+    await channel.simulateMessage(groupMsg("-111", "first"));
     await drainQueue(agent);
 
     // Session B's creation triggers the sweep; idle session A is retired.
     mockWorkspace.systemPrompt = "Updated system prompt";
-    await channel.simulateMessage(makeMsg({ chatId: "222", text: "other chat" }));
+    await channel.simulateMessage(groupMsg("-222", "other chat"));
     await drainQueue(agent);
 
     // A's next message can't reuse the retired session — a third SDK
     // session is created, carrying the new prompt.
-    await channel.simulateMessage(makeMsg({ chatId: "111", text: "second" }));
+    await channel.simulateMessage(groupMsg("-111", "second"));
     await drainQueue(agent);
 
     const queryCalls = (sdkMock.query as unknown as {
       mock: { calls: Array<[{ options: { systemPrompt: string } }]> };
     }).mock.calls;
     expect(queryCalls.length - queryCallsBefore).toBe(3);
-    expect(queryCalls[queryCalls.length - 1][0].options.systemPrompt).toContain("Updated system prompt");
-    expect(channel.delivered.filter((d) => d.chatId === "111")).toHaveLength(2);
+    expect(JSON.stringify(queryCalls[queryCalls.length - 1][0].options.systemPrompt)).toContain("Updated system prompt");
+    expect(channel.delivered.filter((d) => d.chatId === "-111")).toHaveLength(2);
+
+    await agent.stop();
+  });
+
+  // The owner's DM is compacted by LCM. A resume sends the prompt the SDK
+  // recorded whatever it is handed, and an LCM compaction reloads into a new
+  // process anyway: a retirement would only cut its work and MCP connections.
+  it("keeps the owner's live DM session across a prompt change", async () => {
+    const agent = new Agent();
+    const channel = new MockChannel("telegram");
+    agent.addChannel(channel);
+    const queryCallsBefore = (sdkMock.query as unknown as { mock: { calls: unknown[] } }).mock.calls.length;
+
+    await channel.simulateMessage(makeMsg({ text: "first" }));
+    await drainQueue(agent);
+    mockWorkspace.systemPrompt = "Updated system prompt";
+    await channel.simulateMessage(makeMsg({ text: "second" }));
+    await drainQueue(agent);
+
+    const queryCalls = (sdkMock.query as unknown as { mock: { calls: unknown[] } }).mock.calls;
+    expect(queryCalls.length - queryCallsBefore).toBe(1);
+    expect(channel.delivered).toHaveLength(2);
 
     await agent.stop();
   });

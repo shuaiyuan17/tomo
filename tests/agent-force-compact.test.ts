@@ -33,7 +33,7 @@ it("a turn that ends past lcm.forceCompactAtPct starts the forced compaction of 
     mockSdk.contextUsage = { totalTokens: 190_000, maxTokens: 200_000 };
     await channel.simulateMessage(makeMsg({ chatId: "full" }));
     await waitFor(() => expect(forceCompactSession).toHaveBeenCalledOnce());
-    expect(forceCompactSession).toHaveBeenCalledWith(expect.objectContaining({ contextMax: 200_000 }));
+    expect(forceCompactSession).toHaveBeenCalledWith(expect.objectContaining({ sdkSessionId: "mock-sdk-session-123", contextMax: 200_000 }));
     // The mock SDK gives every session one id, so the session is checked by its key.
     expect(hold.mock.calls).toEqual([["telegram:full"]]);
   } finally {

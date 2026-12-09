@@ -5,10 +5,13 @@ import { defaultRuntimePaths } from "../runtime-paths.js";
 import { acquirePidFile, readPidFileRecord, releasePidFile } from "./pidfile.js";
 import { acquireMaintenanceLock, maintenanceLockPath, type MaintenanceLock } from "../db/lock.js";
 import { getRunningPid } from "./status-info.js";
+import type { AllDeps } from "../all-deps.js";
 import type { CronJob } from "../cron/types.js";
 import { sleep } from "../sleep.js";
 import { ownerSessionKey } from "../owner.js";
 import type { HomeSubsession } from "../home/status-reducer.js";
+import type { WebChannelOptions } from "../channels/web.js";
+import type { WebSupervisorOptions } from "../web/supervisor.js";
 
 const TOMO_HOME = defaultRuntimePaths.tomoHome;
 const PID_FILE = defaultRuntimePaths.pidFile;
@@ -339,13 +342,13 @@ async function startForeground(): Promise<void> {
         ...(agent.credentialBroker ? { credentials: {
           current: () => agent.credentialBroker?.formRequest("web") ?? null,
           submit: (id, input) => agent.credentialBroker!.fulfill(id, input),
-        } } : {}) });
+        } } : {}) } satisfies AllDeps<WebChannelOptions, "now" | "credentials">);
       const supervisor = new WebSupervisor(web, {
         ...config.web, owner: config.owner,
         sessionsDir: config.sessionsDir, sdkSessionsDir: config.sdkSessionsDir, tomoHome: config.tomoHome,
         workspaceDir: config.workspaceDir, agentName: config.agentName, locale: config.locale, uploadsEnabled: config.saveInboundImages, fileUploadsEnabled: config.saveInboundFiles, cronDbPath: config.dbPath, todoLimits: config.todos, mcpStatus: () => agent.readMcpStatuses(), mcpOAuth: () => agent.mcpOAuthStates(), mcpReconnect: (server) => agent.reconnectOwnerMcpServer(server),
         diagnostic: (message, level = "info") => log[level](message),
-      });
+      } satisfies AllDeps<WebSupervisorOptions, "externalOrigin" | "tailnetPairing" | "tailnetOwner" | "assetsDir">);
       web.attach(supervisor);
       home.attachWeb({ publish: (event) => web.events.publish(event), available: () => supervisor.status().state === "running",
         mayShowTask: (key) => web.mayShowTask(key) });

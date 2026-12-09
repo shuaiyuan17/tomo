@@ -13,12 +13,13 @@ import {
   type PromptPort,
 } from "./config/owner-setup.js";
 import { errorMessage } from "../error-text.js";
+import { parseAnthropicAuthConfig } from "../auth.js";
 import type { TelegramSenders, TelegramTokenCheck } from "./setup-probes.js";
 
 export type InitChannel = "telegram" | "imessage";
 
 export interface InitAnswers {
-  /** Write `auth` (an environment API key the user chose to save). */
+  /** Write `auth`: an API key pasted in init, or ANTHROPIC_API_KEY the user chose to save. */
   auth?: { method: "api-key"; apiKey: string };
   userName: string;
   channels: InitChannel[];
@@ -293,7 +294,9 @@ export function probeImsgCli(cliPath = "imsg"): Promise<boolean> {
 }
 
 export type ClaudeRuntimeCheck =
-  | { kind: "ok"; version: string; auth: "logged-in" | "api-key" }
+  | { kind: "ok"; version: string; auth: "logged-in" }
+  /** An API key will be used (no login needed): from ANTHROPIC_API_KEY, or saved in config.json. */
+  | { kind: "ok"; version: string; auth: "api-key"; keySource: "environment" | "config" }
   | { kind: "not-logged-in"; version: string }
   /** The check itself could not run to a verdict (rate limit, network,
    *  timeout): the login may be fine — retry, don't send the user to a
@@ -325,6 +328,8 @@ export async function checkClaudeRuntime(deps: {
   version?: (exe: string) => Promise<string>;
   verifyLogin?: () => Promise<void>;
   env?: NodeJS.ProcessEnv;
+  /** config.json's `auth`, when there is a config (`tomo init --force`). */
+  savedAuth?: unknown;
 } = {}): Promise<ClaudeRuntimeCheck> {
   const exe = (deps.resolveExecutable ?? resolveClaudeExecutable)();
   const getVersion = deps.version ?? ((path: string) => new Promise<string>((resolve, reject) => {
@@ -336,7 +341,11 @@ export async function checkClaudeRuntime(deps: {
   } catch (err) {
     return { kind: "missing", error: errorMessage(err) };
   }
-  if ((deps.env ?? process.env).ANTHROPIC_API_KEY?.trim()) return { kind: "ok", version, auth: "api-key" };
+  // Same precedence as the daemon: ANTHROPIC_API_KEY, then a key saved in config.json.
+  const auth = parseAnthropicAuthConfig(deps.savedAuth, deps.env ?? process.env);
+  if (auth.method === "api-key" && auth.apiKey && auth.apiKeySource) {
+    return { kind: "ok", version, auth: "api-key", keySource: auth.apiKeySource };
+  }
   try {
     await (deps.verifyLogin ?? verifyClaudeLogin)();
     return { kind: "ok", version, auth: "logged-in" };
@@ -351,6 +360,33 @@ export async function checkClaudeRuntime(deps: {
 export function runInteractiveClaudeLogin(): boolean {
   const res = spawnSync(resolveClaudeExecutable(), ["auth", "login"], { stdio: "inherit" });
   return res.status === 0;
+}
+
+export type ClaudeAuthChoice = { kind: "browser" } | { kind: "api-key"; apiKey: string } | { kind: "skip" };
+
+/**
+ * Not logged in to Claude: log in with the browser, paste an Anthropic API
+ * key (saved to config.json; never echoed or logged), or go on without.
+ * Null when cancelled.
+ */
+export async function askClaudeAuth(prompts: InitPromptPort): Promise<ClaudeAuthChoice | null> {
+  for (;;) {
+    const how = await prompts.select({
+      message: "How should Tomo use Claude?",
+      options: [
+        { value: "browser", label: "Log in to Claude now", hint: "opens a browser; for a Claude subscription" },
+        { value: "api-key", label: "Paste an Anthropic API key", hint: "pay-as-you-go API billing" },
+        { value: "skip", label: "Skip for now" },
+      ],
+    });
+    if (prompts.isCancel(how)) return null;
+    if (how === "browser" || how === "skip") return { kind: how };
+    const key = await prompts.password({ message: "Anthropic API key (from console.anthropic.com → API keys)" });
+    if (prompts.isCancel(key)) return null;
+    const apiKey = String(key ?? "").trim();
+    if (apiKey) return { kind: "api-key", apiKey };
+    prompts.log.warn("No key pasted.");
+  }
 }
 
 // ---------------------------------------------------------------------------

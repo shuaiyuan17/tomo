@@ -19,6 +19,7 @@ import { defaultRuntimePaths } from "../runtime-paths.js";
 import { DEFAULT_MODEL, PICKER_MODELS } from "../models.js";
 import {
   buildInitConfig,
+  askClaudeAuth,
   checkClaudeRuntime,
   decideOwnerName,
   envApiKeyNeedingSave,
@@ -91,9 +92,23 @@ export const initCommand = new Command("init")
     // from the Agent SDK's bundled binary (sessions and /login alike), so no
     // separately installed `claude` on PATH is required — only a login, or an
     // API key.
+    // The current config (for --force: merged onto, never rebuilt from scratch).
+    let existingConfig: Record<string, unknown> | undefined;
+    if (existsSync(configPath)) {
+      try {
+        const parsed = JSON.parse(readFileSync(configPath, "utf-8")) as unknown;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) existingConfig = parsed as Record<string, unknown>;
+      } catch {
+        p.log.warn("The existing config.json does not parse; --force will replace it (it is kept as a backup only if it parses).");
+      }
+    }
+
+    // An API key to save to config.json: pasted below, or ANTHROPIC_API_KEY from this shell.
+    let apiKeyToSave: string | undefined;
     const s0 = p.spinner();
     s0.start("Checking the Claude Code runtime");
-    const runtime = await checkClaudeRuntime();
+    // A key saved in config.json counts, as it does for the daemon.
+    const runtime = await checkClaudeRuntime({ savedAuth: existingConfig?.auth });
     if (runtime.kind === "missing") {
       s0.stop("Claude Code runtime not found");
       p.log.error("Tomo's bundled Claude Code binary did not run. Reinstall with `npm install -g tomo-ai`, or point TOMO_CLAUDE_PATH at a Claude Code binary.");
@@ -107,11 +122,17 @@ export const initCommand = new Command("init")
         : "the check timed out";
       p.log.warn(`Couldn't verify your Claude login because ${why}. That says nothing about the login itself — continuing. If Tomo doesn't answer later, run \`tomo login\`.`);
     } else if (runtime.kind === "ok") {
-      s0.stop(`Claude Code ready (${runtime.version}; ${runtime.auth === "api-key" ? "using ANTHROPIC_API_KEY" : "logged in"})`);
+      const using = runtime.auth === "logged-in" ? "logged in"
+        : runtime.keySource === "environment" ? "using ANTHROPIC_API_KEY" : "using the API key saved in config.json";
+      s0.stop(`Claude Code ready (${runtime.version}; ${using})`);
     } else {
       s0.stop(`Claude Code found (${runtime.version}) but not logged in`);
-      const login = await p.confirm({ message: "Log in to Claude now? (opens a browser)", initialValue: true });
-      if (!p.isCancel(login) && login && runInteractiveClaudeLogin()) {
+      const choice = await askClaudeAuth(initPrompts);
+      if (choice === null) cancelSetup();
+      if (choice.kind === "api-key") {
+        apiKeyToSave = choice.apiKey;
+        p.log.success("Got it: Tomo saves the API key to ~/.tomo/config.json (owner-only, 0600).");
+      } else if (choice.kind === "browser" && runInteractiveClaudeLogin()) {
         p.log.success("Logged in to Claude");
       } else {
         p.log.warn([
@@ -122,28 +143,17 @@ export const initCommand = new Command("init")
       }
     }
 
-    // The current config (for --force: merged onto, never rebuilt from scratch).
-    let existingConfig: Record<string, unknown> | undefined;
-    if (existsSync(configPath)) {
-      try {
-        const parsed = JSON.parse(readFileSync(configPath, "utf-8")) as unknown;
-        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) existingConfig = parsed as Record<string, unknown>;
-      } catch {
-        p.log.warn("The existing config.json does not parse; --force will replace it (it is kept as a backup only if it parses).");
-      }
-    }
-
     // An API key only in the shell environment is invisible to the launchd
     // autostart job: offer to save it, or say plainly that autostart lacks it.
-    let envApiKeyToSave: string | undefined;
     const envApiKey = envApiKeyNeedingSave(runtime, process.env, existingConfig);
     if (envApiKey) {
       const save = await p.confirm({
         message: "ANTHROPIC_API_KEY is set only in this shell. Save it to ~/.tomo/config.json (owner-only, 0600) so Tomo has it when it starts at login?",
         initialValue: true,
       });
-      if (!p.isCancel(save) && save) {
-        envApiKeyToSave = envApiKey;
+      if (p.isCancel(save)) cancelSetup();
+      if (save) {
+        apiKeyToSave = envApiKey;
       } else {
         p.log.warn("Not saved. Tomo started at login (launchd) will NOT see ANTHROPIC_API_KEY and will fall back to your Claude login. Save it later with `tomo config` → Anthropic authentication.");
       }
@@ -151,9 +161,9 @@ export const initCommand = new Command("init")
 
     if (isReinit) {
       p.log.info("Existing config found. Use --force to re-run setup (your other settings are kept).");
-      if (envApiKeyToSave) {
+      if (apiKeyToSave) {
         const cfg = loadConfig();
-        cfg.auth = { method: "api-key", apiKey: envApiKeyToSave };
+        cfg.auth = { method: "api-key", apiKey: apiKeyToSave };
         saveConfig(cfg);
         p.log.success("API key saved to config.json");
       }
@@ -226,7 +236,8 @@ export const initCommand = new Command("init")
         message: `Overwrite your existing ${ownFiles.join(", ")} with fresh templates? (No keeps them.)`,
         initialValue: false,
       });
-      overwriteOwnFiles = !p.isCancel(ok) && ok === true;
+      if (p.isCancel(ok)) cancelSetup();
+      overwriteOwnFiles = ok === true;
     }
     s.start("Setting up workspace");
     const templates = ["SOUL.md", "AGENT.md", "IDENTITY.md"];
@@ -356,7 +367,7 @@ export const initCommand = new Command("init")
 
       const { config: freshConfig, owner } = buildInitConfig({
         ownerName,
-        ...(envApiKeyToSave ? { auth: { method: "api-key" as const, apiKey: envApiKeyToSave } } : {}),
+        ...(apiKeyToSave ? { auth: { method: "api-key" as const, apiKey: apiKeyToSave } } : {}),
         userName: personality?.userName ?? "",
         channels: setup.channels,
         telegramToken: setup.telegramToken,
@@ -393,7 +404,8 @@ export const initCommand = new Command("init")
         message: "Start Tomo automatically when you log in?",
         initialValue: true,
       });
-      if (!p.isCancel(autostart) && autostart) {
+      if (p.isCancel(autostart)) cancelSetup();
+      if (autostart) {
         const s = p.spinner();
         s.start("Enabling autostart");
         try {
@@ -563,4 +575,10 @@ function applyPersonality(file: string, content: string, p: Personality): string
   }
 
   return content;
+}
+
+/** Ctrl-C at any question: stop, rather than take it as "No" and go on. */
+function cancelSetup(): never {
+  p.cancel("Setup cancelled.");
+  process.exit(0);
 }

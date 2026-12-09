@@ -2,7 +2,7 @@ import { ownerT, type OwnerText } from "../i18n/index.js";
 import type { Channel } from "../channels/types.js";
 import { config } from "../config.js";
 import { log } from "../logger.js";
-import { isOwnerHandle } from "../owner.js";
+import { OWNER_CHANNELS, isOwnerHandle, ownerBindings } from "../owner.js";
 import type { OwnerRouter } from "../router.js";
 import type { SessionStore } from "../sessions/index.js";
 import {
@@ -119,10 +119,19 @@ export class OwnerNotices {
       && isOwnerHandle(owner, t.channelName, t.chatId);
     const persisted = this.router.getReplyTarget(ownerKey);
     const configured = this.router.deriveReplyTargetFromConfig(owner.name);
-    const target = isPrivateBinding(persisted) ? persisted : isPrivateBinding(configured) ? configured : undefined;
-    if (!target) return undefined;
-    const channel = this.getChannel(target.channelName);
-    return channel ? { channel, chatId: target.chatId } : undefined;
+    // In that order, then any other handle of the owner: the first on a
+    // channel that is running (one that could not start is not loaded).
+    const candidates: Array<ReplyTarget | undefined> = [persisted, configured,
+      ...OWNER_CHANNELS.map((channelName): ReplyTarget | undefined => {
+        const first = ownerBindings(owner, channelName)[0];
+        return first ? { channelName, chatId: first } : undefined;
+      })];
+    for (const target of candidates) {
+      if (!isPrivateBinding(target)) continue;
+      const channel = this.getChannel(target.channelName);
+      if (channel) return { channel, chatId: target.chatId };
+    }
+    return undefined;
   }
 
   /** Deliver an owner notice; false (nothing sent) when no owner target. */
@@ -180,7 +189,12 @@ export class OwnerNotices {
     if (!target) { log.debug("Notification: no active DM session"); return; }
 
     const channel = this.getChannel(target.channelName);
-    if (!channel) return;
+    if (!channel) {
+      // Its channel is not running: reach the owner on one that is.
+      const other = config.owner ? this.resolveOwnerNoticeTarget(undefined) : undefined;
+      if (other) await other.channel.send({ chatId: other.chatId, text });
+      return;
+    }
 
     await channel.send({ chatId: target.chatId, text });
   }

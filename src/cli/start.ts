@@ -12,6 +12,8 @@ import { ownerSessionKey } from "../owner.js";
 import type { HomeSubsession } from "../home/status-reducer.js";
 import type { WebChannelOptions } from "../channels/web.js";
 import type { WebSupervisorOptions } from "../web/supervisor.js";
+import { StartupReporter, startupReportPath } from "../startup-report.js";
+import { explainStartupFailure } from "../startup-errors.js";
 
 const TOMO_HOME = defaultRuntimePaths.tomoHome;
 const PID_FILE = defaultRuntimePaths.pidFile;
@@ -19,6 +21,8 @@ const PID_FILE = defaultRuntimePaths.pidFile;
 const MAINTENANCE_LOCK_WAIT_MS = 5_000;
 /** Held for the daemon's whole life; see acquireMaintenanceLock. */
 let daemonMaintenanceLock: MaintenanceLock | null = null;
+/** This daemon's startup report (startup-report.ts), once its pid file is claimed. */
+let startupReporter: StartupReporter | null = null;
 
 export const startCommand = new Command("start")
   .description("Start Tomo")
@@ -33,6 +37,7 @@ export const startCommand = new Command("start")
       if (opts.foreground) await startForeground();
       else await startDaemon();
     } catch (err) {
+      startupReporter?.ended("failed", explainStartupFailure(err));
       const { raiseFatal } = await import("../process-handlers.js");
       raiseFatal(err, "startup");
     }
@@ -66,6 +71,9 @@ async function startForeground(): Promise<void> {
   // disk would make the next `tomo start` print a stale-takeover line for a
   // daemon that never started.
   process.on("exit", () => releasePidFile(PID_FILE));
+  // What `tomo start` / `tomo status` read to say how this start went.
+  startupReporter = new StartupReporter(startupReportPath(TOMO_HOME));
+  startupReporter.write();
 
   // SECOND, still before any await: the lock the maintenance commands
   // (`tomo db repair` / `db export`, `tomo backup restore`) take. A daemon
@@ -77,6 +85,7 @@ async function startForeground(): Promise<void> {
   daemonMaintenanceLock ??= acquireMaintenanceLock(maintenanceLockPath(TOMO_HOME), { waitMs: MAINTENANCE_LOCK_WAIT_MS });
   if (!daemonMaintenanceLock) {
     console.error(`A maintenance command (tomo db repair / export, tomo backup restore) is running (${maintenanceLockPath(TOMO_HOME)} is locked). Refusing to start until it finishes.`);
+    startupReporter?.ended("failed", { reason: "A maintenance command (tomo db repair / export, tomo backup restore) was running.", fix: "Wait for it to finish, then start Tomo again." });
     process.exit(1);
   }
 
@@ -110,6 +119,7 @@ async function startForeground(): Promise<void> {
   } catch (err) {
     console.error((err as Error).message);
     if (envNotice) console.error(envNotice);
+    startupReporter?.ended("failed", { reason: (err as Error).message });
     process.exit(1);
   }
 
@@ -130,7 +140,10 @@ async function startForeground(): Promise<void> {
   // See src/process-handlers.ts for why a rejection is survived and an
   // uncaught exception is not.
   let salvageInbound: (() => void) | null = null;
-  installProcessErrorHandlers({ logger: log, beforeExit: () => salvageInbound?.() });
+  installProcessErrorHandlers({ logger: log, beforeExit: (err) => {
+    startupReporter?.ended(startupReporter.current().state === "starting" ? "failed" : "crashed", explainStartupFailure(err));
+    salvageInbound?.();
+  } });
   const { TelegramChannel } = await import("../channels/index.js");
   const { CronScheduler } = await import("../cron/scheduler.js");
   const { PetScheduler } = await import("../mcp/pet-scheduler.js");
@@ -212,6 +225,7 @@ async function startForeground(): Promise<void> {
   }
 
   const agent = new Agent();
+  agent.setChannelHealthListener((name, health) => startupReporter?.channel(name, health));
   // Owner notices, legacy adoption and the pre-created owner session entry —
   // before any channel can deliver a message.
   agent.prepareOwner();
@@ -496,6 +510,7 @@ async function startForeground(): Promise<void> {
     } catch (err) {
       log.error({ err }, "Agent shutdown failed; exiting anyway");
     }
+    startupReporter?.stopped();
     releasePidFile(PID_FILE);
     process.exit(0);
   };
@@ -506,6 +521,7 @@ async function startForeground(): Promise<void> {
   scheduler.start();
   petScheduler.start();
   watchServer.start();
+  startupReporter?.running();
 }
 
 async function startDaemon(): Promise<void> {
@@ -562,13 +578,29 @@ async function startDaemon(): Promise<void> {
     child.on("error", () => resolve(1));
   });
   const outcome = await awaitBackgroundClaim({ pidFile: PID_FILE, childPid: child.pid ?? -1, exited });
-  child.unref();
 
   if (outcome.kind === "claimed") {
-    console.log(`Tomo started in background (PID ${child.pid})`);
-    console.log(`Logs: ${logFile}`);
-    process.exit(0);
+    // Claiming the pid file is the child's first act; its channels have not
+    // even begun to connect. Wait until each has come up or failed, so a
+    // missing permission or a bad token is reported here, not found later.
+    const { awaitStartupSettled, renderStartOutcome } = await import("./startup-view.js");
+    const { isPidAlive } = await import("./pidfile.js");
+    const childPid = child.pid ?? -1;
+    if (process.stdout.isTTY) console.log("Starting Tomo…");
+    const settled = await awaitStartupSettled({
+      reportPath: startupReportPath(TOMO_HOME), pid: childPid, exited, isAlive: () => isPidAlive(childPid),
+    });
+    child.unref();
+    const view = renderStartOutcome(settled, childPid);
+    for (const line of view.lines) (view.ok ? console.log : console.error)(line);
+    if (view.ok) {
+      console.log(`Logs: ${logFile}`);
+      process.exit(0);
+    }
+    console.error(`Full output: ${errFile}`);
+    process.exit(1);
   }
+  child.unref();
   const { readFileSync } = await import("node:fs");
   let tail = "";
   try {

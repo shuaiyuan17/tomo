@@ -691,3 +691,24 @@ describe("durable inbox: an interrupted note whose own turn is cut short", () =>
     await third.agent.stop();
   });
 });
+
+describe("durable inbox: a channel that cannot start", () => {
+  it("keeps its waiting messages for the next start instead of answering them into a dead channel", async () => {
+    const first = await boot(60_000);
+    await first.channel.simulateMessage(makeMsg({ id: "h1", chatId: "560", text: "still there?" }));
+    crash(first.agent);
+
+    resetConfig({ inbox: true, imessageInboundSettleMs: 0, tomoHome: mockConfig.tomoHome });
+    const agent = new Agent();
+    const imessage = new MockChannel("imessage");
+    imessage.start = async () => { throw Object.assign(new Error("spawn imsg ENOENT"), { code: "ENOENT", syscall: "spawn imsg" }); };
+    agent.addChannel(imessage);
+    agent.addChannel(new MockChannel("telegram"));
+    await agent.start();
+
+    expect(mockSdk.promptsBySession.some((p) => p.text.includes("still there?"))).toBe(false);
+    expect(transcript("imessage:560")).not.toContain("still there?");
+    expect(openInbox().pending().map((r) => r.message.id)).toEqual(["h1"]);
+    await agent.stop();
+  });
+});

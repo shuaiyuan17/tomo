@@ -7,12 +7,12 @@ Two surfaces: the `tomo` CLI on the machine running the daemon, and slash comman
 ```bash
 tomo init              # First-time setup
 tomo config            # Interactive settings (authentication, model, LiteLLM, owner, channels, groups)
-tomo start             # Start in background (daemon)
+tomo start             # Start in background (daemon); waits until each channel is up or says why it is not
 tomo start -f          # Start in foreground (for dev)
 tomo stop              # Stop the daemon
 tomo restart           # Restart the daemon
 tomo restart --reason "..."  # Restart and tell the agent why afterward
-tomo status            # Show PID and uptime
+tomo status            # PID, uptime, each channel's state, and why the last run ended if it failed
 tomo watch             # Live mission-control TUI (activity feed, vitals, log tail)
 tomo logs              # View logs (pretty-printed)
 tomo logs -f           # Follow logs live

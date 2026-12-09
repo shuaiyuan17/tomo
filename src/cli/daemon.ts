@@ -222,13 +222,38 @@ export const restartCommand = new Command("restart")
     }
 
     if (isAutostartEnabled()) {
+      const askedAt = Date.now();
       try {
         await restartAutostart();
-        console.log("Restarted Tomo (via LaunchAgent).");
       } catch (err) {
         console.error(`Failed to restart LaunchAgent: ${(err as Error).message}`);
+        // A daemon that came up and died between polls still left its reason.
+        const { readStartupReport, startupReportPath } = await import("../startup-report.js");
+        const { renderStartOutcome } = await import("./startup-view.js");
+        const report = readStartupReport(startupReportPath(defaultRuntimePaths.tomoHome));
+        if (report && report.startedAt >= askedAt - 1_000 && (report.state === "failed" || report.state === "crashed")) {
+          for (const line of renderStartOutcome({ kind: "exited", code: null, report }, report.pid).lines) console.error(line);
+        }
         process.exit(1);
       }
+      // Same as `tomo start`: say how the channels came up, not just that a process exists.
+      const { awaitLaunchedDaemon, renderStartOutcome } = await import("./startup-view.js");
+      const { startupReportPath } = await import("../startup-report.js");
+      const { pid, outcome } = await awaitLaunchedDaemon({
+        reportPath: startupReportPath(defaultRuntimePaths.tomoHome),
+        readPid: () => getRunningPidRecord()?.pid ?? null,
+        isAlive: (candidate) => isPidAlive(candidate),
+        since: askedAt,
+      });
+      if (pid === null) {
+        const why = outcome.kind === "exited" ? renderStartOutcome(outcome, 0).lines : [];
+        console.error(["Restarted the LaunchAgent, but Tomo did not come up.", ...why, "`tomo status` and `tomo logs` show more."].join("\n"));
+        process.exit(1);
+      }
+      const view = renderStartOutcome(outcome, pid);
+      console.log("Restarted Tomo (via LaunchAgent).");
+      for (const line of view.lines) (view.ok ? console.log : console.error)(line);
+      if (!view.ok) process.exit(1);
       return;
     }
 

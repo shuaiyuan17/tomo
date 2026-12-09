@@ -372,6 +372,8 @@ describe("CLI API error delivery", () => {
     expect(texts).toHaveLength(1);
     expect(texts[0]).toMatch(/^\[error\] /);
     expect(texts[0]).toContain(NOT_LOGGED_IN);
+    // And how to sign in that works from any channel, the web chat included.
+    expect(texts[0]).toContain("tomo login");
     expect(r.transcript).not.toContain(NOT_LOGGED_IN);
     expect(r.transcript).toEqual([texts[0]]);
     // The web UI still hears about it.
@@ -431,7 +433,7 @@ describe("CLI API error delivery", () => {
     const ok = await r.run([...before, apiErrorMessage(NOT_LOGGED_IN, kind), { ...result(), is_error: true, result: NOT_LOGGED_IN }]);
     expect(ok).toBe(false);
     expect(harnessRef.current!.inputs).toHaveLength(1);
-    expect(r.channel.sent.map((message) => message.text)).toEqual([`[error] ${NOT_LOGGED_IN}`]);
+    expect(r.channel.sent.map((message) => message.text)).toEqual([expect.stringMatching(/^\[error\] Not logged in · Please run \/login\n\n.*`tomo login`/s)]);
   });
 
   it("does not resend a turn the owner asked to stop", async () => {

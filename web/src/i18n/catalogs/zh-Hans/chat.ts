@@ -131,7 +131,7 @@ export const chat = {
     interrupted: "被重启中断，没有回复，{{agent}} 可能已经开始处理了。再发之前先看一下",
   },
   apiError: {
-    authentication_failed: "Claude 登录已过期。发送 /login 重新登录",
+    authentication_failed: "Claude 没有接受 Tomo 的登录。在运行 Tomo 的 Mac 的终端里执行 tomo login，或者在 tomo config 里检查 API key",
     oauth_org_not_allowed: "这个 Claude 账号的组织不被允许使用",
     account_on_hold: "Claude 账号已被暂停", verification_required: "Claude 账号需要验证",
     billing_error: "Claude 账号的付款有问题", rate_limit: "已达到用量上限", overloaded: "Claude 现在负载过高",

@@ -11,18 +11,30 @@ export type VisibleErrorKind = "reply" | "cron" | "continuity" | "bare";
 /**
  * The error line a chat is shown when a turn fails: a fixed prefix, the
  * error detail as it came (the CLI's or the API's own words), and for a
- * safeguard refusal the /rewind hint. `locale` "en" is also the pending
+ * safeguard refusal the /rewind hint, for a missing login how to sign in. `locale` "en" is also the pending
  * error note the model reads next turn.
  */
 export function formatVisibleError(kind: VisibleErrorKind, detail: string, locale: Locale = ownerLocale()): OwnerText {
   const t = ownerT("notices", locale);
-  const error = isSafeguardError(detail) ? t("error.rewindHint", { error: detail }) : detail;
+  const error = isSafeguardError(detail) ? t("error.rewindHint", { error: detail })
+    // The CLI's own words say "run /login", which only works in a Telegram or iMessage DM.
+    : needsClaudeLogin(detail) ? t("error.authHint", { error: detail })
+    : detail;
   switch (kind) {
     case "reply": return t("error.prefix", { error });
     case "cron": return t("error.cron", { error });
     case "continuity": return t("error.continuity", { error });
     case "bare": return t("error.bare", { error });
   }
+}
+
+/**
+ * The CLI saying it has no Claude login ("Not logged in · Please run /login").
+ * Narrower than the "auth" class: a rejected API key or a gateway's 401 is not
+ * fixed by signing in to Claude.
+ */
+export function needsClaudeLogin(text: string): boolean {
+  return /^Not logged in\b|Please run \/login\b/i.test(text.trim());
 }
 
 /**

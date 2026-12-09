@@ -19,6 +19,7 @@ import { todoCommand } from "./cli/todo.js";
 import { dbCommand } from "./cli/db.js";
 import { autostartCommand } from "./cli/autostart.js";
 import { webCommand } from "./cli/web.js";
+import { loginCommand } from "./cli/login.js";
 
 // Read version at runtime from package.json (works in dev via tsx and after
 // build under dist/) so it can't drift from package.json on release bumps.
@@ -32,6 +33,7 @@ const program = new Command()
   .version(pkg.version);
 
 program.addCommand(initCommand);
+program.addCommand(loginCommand);
 program.addCommand(configCommand);
 program.addCommand(startCommand);
 program.addCommand(stopCommand);

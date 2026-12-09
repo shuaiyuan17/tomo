@@ -107,7 +107,7 @@ describe("composer status: what the SDK says about the turn", () => {
     // A running turn is not the stopped one: the old outcome is not shown over it.
     expect(line(req("running"), stopped)).toBe("");
     expect(line(req("failed"), { status: { kind: "error", error: "authentication_failed" }, at: 0 }))
-      .toBe("Claude login expired. Send /login to sign in again — not answered");
+      .toBe("Claude didn't accept Tomo's sign-in. Run tomo login in a terminal on the Mac running Tomo, or check the API key in tomo config — not answered");
     expect(turnOutcome({ status: { kind: "error", error: "brand_new" }, at: 0 })).toBe("The model returned an error — not answered");
   });
 

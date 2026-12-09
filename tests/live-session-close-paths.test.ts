@@ -21,6 +21,8 @@ const { mockState } = vi.hoisted(() => ({
     instances: [] as FakeSession[],
     /** When set, every closed session's whenClosed() waits on it (the CLI child still exiting). */
     closeGate: null as null | Promise<void>,
+    /** The resume id each built session was given (sdkOptions' second argument). */
+    resumes: [] as unknown[],
   },
 }));
 
@@ -66,7 +68,10 @@ vi.mock("../src/agent/live-session.js", () => {
 
 vi.mock("../src/agent/sdk-options.js", () => ({
   usesLcmCompact: (key: string) => !key.startsWith("task:"),
-  sdkOptions: () => ({ model: "test-model" }),
+  sdkOptions: (_server: unknown, resume: unknown) => {
+    mockState.resumes.push(resume);
+    return { model: "test-model" };
+  },
 }));
 
 vi.mock("../src/config.js", async () => {
@@ -133,7 +138,7 @@ async function flush(): Promise<void> {
   for (let i = 0; i < 30; i++) await Promise.resolve();
 }
 
-async function world(link: Link): Promise<World> {
+async function world(link: Link, opts: { rebuild?: boolean } = {}): Promise<World> {
   let registry: string | undefined = link === "stored" ? LIVE_ID : undefined;
   let identity = "identity-v1";
   let need = { shared: false, required: false };
@@ -155,7 +160,7 @@ async function world(link: Link): Promise<World> {
     // Only the first build finishes: a replacement session never publishes,
     // so what the table reads is what the close left behind.
     buildExternalMcpServers: async () => {
-      if (builds++ > 0) await new Promise<never>(() => {});
+      if (builds++ > 0 && !opts.rebuild) await new Promise<never>(() => {});
       return {};
     },
     buildGroupContext: () => undefined,
@@ -365,6 +370,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   mockState.instances = [];
   mockState.closeGate = null;
+  mockState.resumes = [];
 });
 
 afterEach(() => {
@@ -397,4 +403,25 @@ describe("live session close paths", () => {
       }
     });
   }
+});
+
+describe("prompt-change retire, end to end", () => {
+  it("the key's next session starts only once the retired CLI child has exited, and resumes the id it stored", async () => {
+    let exit!: () => void;
+    mockState.closeGate = new Promise<void>((r) => { exit = r; });
+    const w = await world("unstored", { rebuild: true });
+    w.setIdentity("identity-v2");
+    let next: unknown;
+    const asked = w.manager.getOrCreateLiveSession(KEY).then((s) => { next = s; });
+    await flush();
+    expect(w.session.closed).toBe(true);
+    // No second child on a transcript the first may still be writing.
+    expect(mockState.instances).toHaveLength(1);
+    expect(next).toBeUndefined();
+    exit();
+    await asked;
+    expect(mockState.instances).toHaveLength(2);
+    expect(next).toBe(mockState.instances[1]);
+    expect(mockState.resumes).toEqual([undefined, LIVE_ID]);
+  });
 });

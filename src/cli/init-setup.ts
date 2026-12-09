@@ -11,6 +11,7 @@ import {
   type PromptPort,
 } from "./config/owner-setup.js";
 import { errorMessage } from "../error-text.js";
+import type { TelegramSenders, TelegramTokenCheck } from "./setup-probes.js";
 
 export type InitChannel = "telegram" | "imessage";
 
@@ -84,7 +85,18 @@ export interface ChannelSetupResult {
  */
 export async function runChannelSetup(
   prompts: InitPromptPort,
-  opts: { isMac: boolean; probeImsg: () => Promise<boolean> },
+  opts: {
+    isMac: boolean;
+    probeImsg: () => Promise<boolean>;
+    /** Checks a pasted token with Telegram (getMe). Unset: only its shape is checked. */
+    checkTelegramToken?: (token: string) => Promise<TelegramTokenCheck>;
+    /** Reads who messaged the bot (getUpdates), to fill in the owner's ID. */
+    telegramSenders?: (token: string) => Promise<TelegramSenders>;
+    /** Reads the Messages database once from this process. */
+    chatDbReadError?: () => "missing" | "no-access" | null;
+    /** The app that needs Full Disk Access for that read. */
+    terminalApp?: string;
+  },
 ): Promise<ChannelSetupResult | null> {
   let channels: InitChannel[];
   for (;;) {
@@ -126,17 +138,36 @@ export async function runChannelSetup(
       "",
       "  Open BotFather: https://t.me/BotFather",
     ].join("\n"), "Telegram");
+    let bot: string | undefined;
     for (;;) {
       const token = await prompts.password({ message: "Paste your bot token" });
       if (prompts.isCancel(token)) return null;
       const value = String(token ?? "").trim();
-      if (/^\d+:.+$/.test(value)) { result.telegramToken = value; break; }
-      prompts.log.warn("That doesn't look like a bot token. It should be like: 123456:ABC-DEF...");
+      if (!/^\d+:.+$/.test(value)) {
+        prompts.log.warn("That doesn't look like a bot token. It should be like: 123456:ABC-DEF...");
+        continue;
+      }
+      const check = opts.checkTelegramToken ? await opts.checkTelegramToken(value) : null;
+      if (check?.kind === "rejected") {
+        prompts.log.warn("Telegram doesn't accept this token. Copy it again from @BotFather (the whole line after \"Use this token\").");
+        continue;
+      }
+      if (check?.kind === "ok") { bot = check.username; prompts.log.success(`Connected to your bot @${bot}`); }
+      else if (check?.kind === "unreachable") prompts.log.warn(`Couldn't reach Telegram to check the token (${check.detail}); keeping it. \`tomo doctor\` checks it later.`);
+      result.telegramToken = value;
+      break;
     }
-    prompts.log.info("Your Telegram user ID makes you the owner: only you get answered in DMs. Message @userinfobot to find it.");
-    const id = await promptTelegramUserId(prompts);
-    if (id === null) return null;
-    result.telegramUserId = id;
+    if (bot && opts.telegramSenders) {
+      const found = await findOwnTelegramId(prompts, bot, () => opts.telegramSenders!(result.telegramToken!));
+      if (found === null) return null;
+      if (found) result.telegramUserId = found;
+    }
+    if (!result.telegramUserId) {
+      prompts.log.info("Your Telegram user ID makes you the owner: only you get answered in DMs. Message @userinfobot to find it.");
+      const id = await promptTelegramUserId(prompts);
+      if (id === null) return null;
+      result.telegramUserId = id;
+    }
   }
 
   if (channels.includes("imessage")) {
@@ -157,6 +188,14 @@ export async function runChannelSetup(
     if (!(await opts.probeImsg())) {
       prompts.log.warn("imsg was not found. Install it (brew install steipete/tap/imsg) before `tomo start`, or set its path with `tomo config` → Channels → iMessage.");
     }
+    const dbError = opts.chatDbReadError?.();
+    if (dbError === null) {
+      prompts.log.success("This terminal can read the Messages database.");
+    } else if (dbError === "no-access") {
+      prompts.log.warn(`This terminal can't read the Messages database yet. Give ${opts.terminalApp ?? "your terminal app"} Full Disk Access (System Settings → Privacy & Security → Full Disk Access), then quit and reopen it. If Tomo starts at login, the node program needs it too: the guide above shows how.`);
+    } else if (dbError === "missing") {
+      prompts.log.warn("There is no Messages history on this Mac yet. Open Messages, sign in to iMessage, and send or receive one message.");
+    }
     const handles = await promptImessageOwnerHandles(prompts);
     if (handles.kind === "cancelled") return null;
     result.imessageHandles = handles.kind === "handles" ? handles.handles : [];
@@ -166,6 +205,50 @@ export async function runChannelSetup(
   }
 
   return result;
+}
+
+/**
+ * Fill in the owner's Telegram ID from a message they send the bot. Returns
+ * the ID, "" to fall back to typing it, or null when cancelled.
+ */
+async function findOwnTelegramId(prompts: InitPromptPort, bot: string, senders: () => Promise<TelegramSenders>): Promise<string | null> {
+  const auto = await prompts.confirm({
+    message: `Find your Telegram user ID automatically? Send @${bot} any message first (https://t.me/${bot}), then choose Yes.`,
+    initialValue: true,
+  });
+  if (prompts.isCancel(auto)) return null;
+  if (!auto) return "";
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const found = await senders();
+    if (found.kind === "busy") {
+      prompts.log.warn("Another program is reading this bot's messages (is Tomo already running with it?). Enter your ID by hand.");
+      return "";
+    }
+    if (found.kind === "unreachable") {
+      prompts.log.warn(`Couldn't reach Telegram (${found.detail}). Enter your ID by hand.`);
+      return "";
+    }
+    if (found.senders.length === 1) {
+      const [only] = found.senders;
+      const yes = await prompts.confirm({ message: `Is this you: ${only.name}, user ID ${only.id}?`, initialValue: true });
+      if (prompts.isCancel(yes)) return null;
+      if (yes) { prompts.log.success(`You are the owner on Telegram (${only.id})`); return only.id; }
+      return "";
+    }
+    if (found.senders.length > 1) {
+      const pick = await prompts.select({
+        message: "Which of these is you?",
+        options: [...found.senders.map((s) => ({ value: s.id, label: s.name, hint: s.id })), { value: "", label: "None of these" }],
+      });
+      if (prompts.isCancel(pick)) return null;
+      if (pick) prompts.log.success(`You are the owner on Telegram (${pick})`);
+      return String(pick);
+    }
+    const again = await prompts.confirm({ message: `No message to @${bot} yet. Send it one, then try again?`, initialValue: true });
+    if (prompts.isCancel(again)) return null;
+    if (!again) return "";
+  }
+  return "";
 }
 
 /** Shown after the channel step so the owner knows their session id is fixed. */

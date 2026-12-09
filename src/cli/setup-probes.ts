@@ -60,3 +60,43 @@ export function chatDbReadError(path = DEFAULT_CHAT_DB_PATH): "missing" | "no-ac
     if (fd !== undefined) try { closeSync(fd); } catch { /* read-only */ }
   }
 }
+
+export type TelegramSenders =
+  | { kind: "ok"; senders: Array<{ id: string; name: string }> }
+  /** Another program reads this bot's updates (a webhook, or a running Tomo). */
+  | { kind: "busy" }
+  | { kind: "unreachable"; detail: string };
+
+/**
+ * Who has written to the bot in a private chat lately, from getUpdates.
+ * Read-only: without an `offset`, Telegram confirms nothing, so the running
+ * Tomo still gets every one of these messages later.
+ */
+export async function telegramPrivateSenders(
+  token: string,
+  fetchFn: typeof fetch = fetch,
+  timeoutMs = 10_000,
+): Promise<TelegramSenders> {
+  let res: Response;
+  try {
+    res = await fetchFn(`https://api.telegram.org/bot${token}/getUpdates?allowed_updates=%5B%22message%22%5D`, { signal: AbortSignal.timeout(timeoutMs) });
+  } catch (err) {
+    return { kind: "unreachable", detail: (err as { name?: string })?.name === "TimeoutError" ? "timed out" : "network error" };
+  }
+  if (res.status === 409) return { kind: "busy" };
+  try {
+    const body = await res.json() as { ok?: boolean; result?: Array<{ message?: { chat?: { type?: unknown }; from?: { id?: unknown; is_bot?: unknown; first_name?: unknown; last_name?: unknown; username?: unknown } } }> };
+    if (!res.ok || !body.ok || !Array.isArray(body.result)) return { kind: "unreachable", detail: `HTTP ${res.status}` };
+    const seen = new Map<string, string>();
+    for (const update of body.result) {
+      const from = update.message?.from;
+      if (update.message?.chat?.type !== "private" || !from || from.is_bot === true || typeof from.id !== "number") continue;
+      const name = [from.first_name, from.last_name].filter((p): p is string => typeof p === "string" && p !== "").join(" ")
+        + (typeof from.username === "string" ? ` (@${from.username})` : "");
+      seen.set(String(from.id), name.trim() || String(from.id));
+    }
+    return { kind: "ok", senders: [...seen].map(([id, name]) => ({ id, name })) };
+  } catch {
+    return { kind: "unreachable", detail: `HTTP ${res.status}` };
+  }
+}

@@ -153,3 +153,23 @@ describe("chatDbReadError", () => {
     }
   });
 });
+
+describe("telegramPrivateSenders", () => {
+  it("lists who wrote to the bot privately, without confirming any update", async () => {
+    const { telegramPrivateSenders } = await import("../src/cli/setup-probes.js");
+    const urls: string[] = [];
+    const fetchFn = (async (url: string) => {
+      urls.push(url);
+      return new Response(JSON.stringify({ ok: true, result: [
+        { message: { chat: { type: "private" }, from: { id: 1, first_name: "Sam", username: "sam" } } },
+        { message: { chat: { type: "private" }, from: { id: 1, first_name: "Sam", username: "sam" } } },
+        { message: { chat: { type: "group" }, from: { id: 2, first_name: "Other" } } },
+        { message: { chat: { type: "private" }, from: { id: 3, is_bot: true, first_name: "Bot" } } },
+      ] }), { status: 200 });
+    }) as unknown as typeof fetch;
+    expect(await telegramPrivateSenders("t", fetchFn)).toEqual({ kind: "ok", senders: [{ id: "1", name: "Sam (@sam)" }] });
+    // No offset: Telegram keeps every update for the running Tomo.
+    expect(urls[0]).not.toContain("offset");
+    expect(await telegramPrivateSenders("t", (async () => new Response("{}", { status: 409 })) as unknown as typeof fetch)).toEqual({ kind: "busy" });
+  });
+});

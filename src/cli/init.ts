@@ -8,6 +8,8 @@ import { writeMemoryCores } from "./memory-skeleton.js";
 import { enableAutostart, isAutostartEnabled, isMacOS } from "./service.js";
 import { awaitLaunchedDaemon, renderStartOutcome } from "./startup-view.js";
 import { awaitWebAccessLink, renderWebLink } from "./web-link.js";
+import { chatDbReadError, checkTelegramToken, telegramPrivateSenders } from "./setup-probes.js";
+import { terminalAppName } from "../startup-errors.js";
 import { startupReportPath } from "../startup-report.js";
 import { getRunningPid, isPidAlive } from "./status-info.js";
 import { writeJsonAtomicSync } from "../fs-utils.js";
@@ -274,7 +276,15 @@ export const initCommand = new Command("init")
     let webOnly = false;
     if (!isReinit) {
       p.log.step("Channels");
-      const setup = await runChannelSetup(initPrompts, { isMac: isMacOS(), probeImsg: () => probeImsgCli() });
+      const setup = await runChannelSetup(initPrompts, {
+        isMac: isMacOS(),
+        probeImsg: () => probeImsgCli(),
+        // Checked on the spot, read-only (setup-probes.ts).
+        checkTelegramToken: (token) => withSpinner("Checking the token with Telegram", () => checkTelegramToken(token)),
+        telegramSenders: (token) => withSpinner("Looking for your message", () => telegramPrivateSenders(token)),
+        chatDbReadError: () => chatDbReadError(),
+        terminalApp: terminalAppName() ?? "your terminal app",
+      });
       if (!setup) {
         p.cancel("Setup cancelled.");
         process.exit(0);
@@ -490,6 +500,13 @@ async function waitForAutostartedDaemon(since: number): Promise<{ state: "up" | 
   if (outcome.kind === "timeout") return { state: "starting", pid };
   const down = outcome.report ? Object.values(outcome.report.channels).some((h) => h.state === "down") : false;
   return { state: down ? "partial" : "up", pid };
+}
+
+/** Run a short network check under a spinner. */
+async function withSpinner<T>(message: string, run: () => Promise<T>): Promise<T> {
+  const s = p.spinner();
+  s.start(message);
+  try { return await run(); } finally { s.stop(message); }
 }
 
 async function askPersonality(): Promise<Personality | null> {

@@ -27,23 +27,23 @@ npm run dev              # tsx watch, foreground with hot reload
 Before opening a PR:
 
 ```bash
-npm run lint             # eslint over src/ and tests/
+npm run lint             # eslint over src/, tests/ and web/
 npm run typecheck:tests  # tsc over tests/; new test files are picked up by themselves
 npm run build            # tsc
 npm test                 # vitest, full suite
 npx vitest run tests/<file>   # one file; shared fixtures live in tests/helpers/
 ```
 
-CI runs the same three commands on Node 22, 24, and 26. Runtime data (config, sessions, logs, workspace) lives under `~/.tomo/`, so a dev run shares state with an installed Tomo on the same machine; run `tomo backup` first if that matters to you.
+CI runs the build and the tests on Node 22, 24, and 26, and lint and the test type-check on one of them. Runtime data (config, sessions, logs, workspace) lives under `~/.tomo/`, so a dev run shares state with an installed Tomo on the same machine; run `tomo backup` first if that matters to you.
 
 ## Code conventions
 
-The authoritative reference is [CLAUDE.md](CLAUDE.md), which documents the architecture, the session-key and message-flow invariants, and the rules that are easy to break by accident (JSONL rewrites, harness envelopes, private-memory boundaries). Read the section for the area you are touching. The short version:
+The authoritative reference is [CLAUDE.md](CLAUDE.md): the rules that hold everywhere, and a table of which `CLAUDE.md` to read for each area (they sit next to the code). Read the one for the area you are touching. The short version:
 
 - ESM, TypeScript strict, imports end in `.js`, named exports only.
 - Log through `log` from `src/logger.ts`.
 - Config is zod-validated in `src/config.ts`; a new key needs a schema entry, an entry in `docs/configuration.md` (or the topic doc it belongs to), and a test.
-- Anything that rewrites a session JSONL file must preserve unparseable lines (see the LCM section of CLAUDE.md).
+- Anything that rewrites a session JSONL file must preserve unparseable lines (see [src/lcm/CLAUDE.md](src/lcm/CLAUDE.md)).
 - Tests live in `tests/` and mirror `src/`. Behavior changes need a test; bug fixes need one that fails before the fix.
 
 ## Pull requests
@@ -52,7 +52,7 @@ The authoritative reference is [CLAUDE.md](CLAUDE.md), which documents the archi
 - Fill in the PR template. The **Evidence** section is what gets read first: a focused test, `tomo logs` output, or a redacted chat transcript beats prose.
 - Title the PR by the user-visible change, optionally prefixed with an area (`telegram:`, `cron:`, `lcm:`), matching the existing history. Conventional Commits prefixes are fine too; neither is enforced.
 - Say which platform you tested on. iMessage paths only run on macOS.
-- Update the docs for any new config key, CLI flag, or chat command (`docs/configuration.md`, `docs/commands.md`; the README only for headline features), and CLAUDE.md if you changed an invariant it documents.
+- Update the docs for any new config key, CLI flag, or chat command (`docs/configuration.md`, `docs/commands.md`; the README only for headline features), and the rule itself if you changed one: in the `CLAUDE.md` nearest the code or the module's header. The root CLAUDE.md is only for rules that hold everywhere, and a test keeps it under 10 KB.
 - Keep tokens, phone numbers, and chat IDs out of the diff, the description, and test fixtures.
 - Leave **Allow edits from maintainers** on so the branch can be finished if you step away.
 

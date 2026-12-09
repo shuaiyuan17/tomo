@@ -34,7 +34,7 @@ const NARRATOR_PARAGRAPH_START = "Now the user turns to you";
 //
 // `<tomo-event>` IS NOT HERE, deliberately. It is a harness envelope like the
 // rest, but it is the one shape that has its own owner: inbound-markers.ts
-// lists it in MARKER_SHAPES and applies the policy CLAUDE.md and the changelog
+// lists it in MARKER_SHAPES and applies the policy its header and the changelog
 // state for a fabricated marker — MARK, DON'T TRUNCATE, and skip lines inside
 // a code fence. Both ran, in that order, on the same text: this filter cut at
 // the first `<tomo-event` line, so by the time detectFabricatedMarkers saw the

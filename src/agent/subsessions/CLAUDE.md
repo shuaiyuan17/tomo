@@ -1,0 +1,23 @@
+# src/agent/subsessions (and ../managed)
+
+A long task runs in its own SDK session under `task:<id>`. What it keeps true, rule by rule with the code and test for each: **`docs/subsessions-invariants.md`. Read it before changing behaviour here.** Config and what the owner sees: `docs/configuration.md#sub-sessions`.
+
+- **A feature with its own state gets its own file, not `service.ts`.** `service.ts` is the state machine at work (schedule, drive, plan, settle a turn) and stays one file: its invariants only read well together. Timers, retries, a throttle, a reminder go in a class of their own that reaches the service through a small host object, as `report-delivery.ts` does. Per-turn state goes on `TurnInFlight` or `TurnTally`, never in a new collection keyed by task.
+- **The table is the truth** (`subsessions` in `tomo.db`). Every status change goes through `SubsessionStore.transition`; tests throw on an illegal one, production logs and refuses. Whether a turn is in flight is never persisted.
+- **The owning scope is only in the record** (`parentKey`). Delivery, notices, the report and the privacy bar are resolved from it, and an unknown task counts as a group. A group's task never reaches the owner's DM.
+- **One scheduler.** Every autonomous start lands in `queued`, and only `schedule()` makes it `active`. The owner's own word never waits for a slot.
+- **Only stored origin makes input the owner's** (`from: "owner"`, `checked`), never its text. The main session's note is `from: "main"`: it answers no `task_ask` and is never the owner's yes. It lifts only the pauses in `MAIN_RELEASABLE_PAUSES`.
+- **Input is append-only, at-least-once, never dropped.** It leaves only in the write that records the turn that carried it.
+- **Turns are silent.** A task speaks only through `task_reply`, `task_ask` and `task_finish`, by default via the owning session. "Handed over" is said only once the note is on disk.
+- **Unattended, so fenced**: no external MCP server, no claude.ai connector, nothing the CLI discovers itself (`strictMcpConfig`, `skipMcpDiscovery`).
+- **A failed write is retried by timer** (`SETTLE_RETRY_MS`), never re-kicked at once.
+- **Recovery runs before any channel ingests**, is one idempotent pass, and dispatch opens only after the inbox replay. Every destructive cleanup asks `mayCleanUp()`. An unreadable registry or cron store means "unknown", never "none".
+
+## Cloud tasks (`../managed`)
+
+A record with `backend: "managed"` runs on Claude Managed Agents behind the same `TaskBackend` (`backend.ts`). `task_*` calls run here, deduped by event id.
+
+- **The API key is passed explicitly, never through `process.env`**: every local session would bill to it.
+- **The read-write GitHub PAT stays on this machine**, used only by `push_branch` / `open_pr` on the task's own branch (`tomo/<id>-<slug>`). The remote session gets the read-only one, as a session resource.
+- The brief and every later message are checked for secrets before they leave (`secrets.ts`).
+- Only the owner's own word raises a spent budget.

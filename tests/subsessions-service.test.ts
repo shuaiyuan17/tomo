@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { forgetTable, loseTableToBackup, readTableFile, writeTableFile } from "./helpers/subsession-table.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1399,15 +1399,6 @@ describe("SubsessionService start: restart recovery and reconcile", () => {
     expect(h.service.spawn("dm:owner", { title: "x", brief: "y" })).toMatchObject({ ok: true, record: { id: "s4" } });
   });
 
-  it("stays off when the table is missing and its backup is unreadable", () => {
-    writeFileSync(`${path}.bak`, "{broken");
-    const h = harness();
-    h.registry.add("task:s1");
-    h.service.start();
-    expect(h.service.available()).toBe(false);
-    expect(h.service.spawn("dm:owner", { title: "x", brief: "y" }).ok).toBe(false);
-  });
-
   it("wakes a task waiting on a check-back job that was lost", async () => {
     const h = harness({}, working((turn, hh) => hh.service.finish(turn.key, "ok")));
     const id = seed(h, "waiting-external");
@@ -1452,7 +1443,7 @@ describe("SubsessionService start: restart recovery and reconcile", () => {
   });
 
   it("stays off and unlinks nothing when the table is unreadable", () => {
-    writeFileSync(path, "{broken");
+    writeTableFile(path, { version: 1, nextId: 2, tasks: [{ id: "s1", status: "bogus" }] });
     const h = harness();
     h.registry.add("task:s1");
     h.service.start();

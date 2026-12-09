@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
+import { writeTableFile } from "./helpers/subsession-table.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -247,7 +248,7 @@ describe("via-main notices: the cause, privacy, nothing lost or twice", () => {
   });
 
   it("a notice about the list said again at the next start, while the first is unread, is not handed over twice", async () => {
-    writeFileSync(join(dir, "subsessions.json"), "{ not json");
+    writeTableFile(join(dir, "subsessions.json"), { version: 1, nextId: 2, tasks: [{ id: "s1", status: "bogus" }] });
     const shared = { disk: new Map<string, string[]>(), sdk: new Set<string>() };
     const first = harness({}, noTool, shared);
     first.service.start();
@@ -281,7 +282,7 @@ describe("via-main notices: the cause, privacy, nothing lost or twice", () => {
 
 describe("notices about the sub-session list itself", () => {
   it("an unreadable list: via-main hands it to the owner's main session", async () => {
-    writeFileSync(join(dir, "subsessions.json"), "{ not json");
+    writeTableFile(join(dir, "subsessions.json"), { version: 1, nextId: 2, tasks: [{ id: "s1", status: "bogus" }] });
     const h = harness();
     h.service.start();
     await flush();
@@ -292,7 +293,7 @@ describe("notices about the sub-session list itself", () => {
   });
 
   it("an unreadable list: direct sends it to the owner's DM", async () => {
-    writeFileSync(join(dir, "subsessions.json"), "{ not json");
+    writeTableFile(join(dir, "subsessions.json"), { version: 1, nextId: 2, tasks: [{ id: "s1", status: "bogus" }] });
     const h = harness({ ownerMessages: "direct" });
     h.service.start();
     await flush();

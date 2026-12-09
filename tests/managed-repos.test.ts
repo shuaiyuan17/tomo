@@ -5,7 +5,7 @@
  * open_pr (the task's own branch only), and what the report says.
  */
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -25,6 +25,7 @@ import {
 import { buildTaskOwnerTools, buildTaskSelfTools } from "../src/mcp/subsession-tools.js";
 import type { ManagedRepoState } from "../src/agent/subsessions/types.js";
 import { FakeManagedApi, type FakeSession } from "./helpers/fake-managed-api.js";
+import { readTableFile } from "./helpers/subsession-table.js";
 import { configLoader } from "./helpers/config-loader.js";
 import type { ManagedEvent } from "../src/agent/managed/api.js";
 
@@ -768,7 +769,7 @@ describe("a cloud task on a repository, end to end", () => {
     expect(report).toContain("- Pull request #7: https://github.com/Owner/Repo/pull/7 (tomo/s1-fix-a-typo → main)");
 
     // The write token never leaves Tomo's own GitHub calls; the read-only one only goes in the resource.
-    const local = [readFileSync(join(dir, "subsessions.json"), "utf8"), lines.join("\n"), h.notes.join("\n"), JSON.stringify(process.env)];
+    const local = [JSON.stringify(readTableFile(join(dir, "subsessions.json"))), lines.join("\n"), h.notes.join("\n"), JSON.stringify(process.env)];
     const sentOff = [JSON.stringify(h.api.sent), JSON.stringify(h.api.agents), JSON.stringify(session.events)];
     for (const text of [...sentOff, JSON.stringify(created), ...local]) expect(text).not.toContain(WRITE);
     for (const text of [...sentOff, JSON.stringify({ ...created, resources: undefined }), ...local]) expect(text).not.toContain(READ);
@@ -821,7 +822,7 @@ describe("a cloud task on a repository, end to end", () => {
     h.service.start();
     h.service.spawn("dm:owner", { title: "t", brief: "b", backend: "managed", repo: readRepo() });
     await vi.waitFor(() => expect(JSON.stringify(h.store.get("s1"))).toContain("was rejected"), { timeout: 3_000 });
-    expect(readFileSync(join(dir, "subsessions.json"), "utf8")).not.toContain(READ);
+    expect(JSON.stringify(readTableFile(join(dir, "subsessions.json")))).not.toContain(READ);
   });
 
   it("a repository is only for a cloud task", () => {

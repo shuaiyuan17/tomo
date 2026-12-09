@@ -50,3 +50,23 @@ describe("startChannels", () => {
     expect(health.imessage).toMatchObject({ state: "down", problem: { reason: "sync" } });
   });
 });
+
+describe("startChannels: unexpected failures", () => {
+  it("fails at once on an unexpected failure, without waiting for a slow channel", async () => {
+    const network = new Error("ETIMEDOUT");
+    const slow = channel("imessage", () => new Promise<void>(() => {}));
+    await expect(startChannels(asChannels(channel("telegram", async () => { throw network; }), slow),
+      { explain: () => ({ reason: "network" }) })).rejects.toBe(network);
+  });
+
+  it("closes a failed channel's ingestion as soon as it fails, before the others finish", async () => {
+    let finishSlow!: () => void;
+    const broken = channel("imessage", async () => { throw new Error("no FDA"); });
+    const slow = channel("telegram", () => new Promise<void>((r) => { finishSlow = r; }));
+    const done = startChannels(asChannels(broken, slow), { explain: () => setupProblem("no FDA") });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(broken.closed).toBe(1);
+    finishSlow();
+    await done;
+  });
+});

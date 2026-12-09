@@ -5,7 +5,7 @@ vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
-const { Agent, MockChannel, installAgentTestHooks } = await import("./helpers/agent-harness.js");
+const { Agent, MockChannel, installAgentTestHooks, resetConfig } = await import("./helpers/agent-harness.js");
 const { NoChannelStartedError } = await import("../src/agent/channel-starter.js");
 type ChannelHealth = import("../src/startup-report.js").ChannelHealth;
 
@@ -52,5 +52,20 @@ describe("Agent.start with a channel that cannot start", () => {
     agent.addChannel(new FailingChannel("telegram", network));
     agent.addChannel(new MockChannel("imessage"));
     await expect(agent.start()).rejects.toBe(network);
+  });
+});
+
+describe("owner notices when a channel could not start", () => {
+  it("reach the owner on a channel that is running", async () => {
+    resetConfig({ owner: { name: "alex", telegram: ["111"], imessage: ["alex@example.com"] } });
+    const agent = new Agent();
+    agent.addChannel(new FailingChannel("telegram", Object.assign(new Error("401"), { name: "GrammyError", error_code: 401 })));
+    const imessage = new MockChannel("imessage");
+    agent.addChannel(imessage);
+    await agent.start();
+    await expect(agent.notifyOwner("hello" as never)).resolves.toBe(true);
+    await agent.sendNotification("again" as never);
+    expect(imessage.sent.map((m) => m.chatId)).toEqual(["alex@example.com", "alex@example.com"]);
+    await agent.stop();
   });
 });

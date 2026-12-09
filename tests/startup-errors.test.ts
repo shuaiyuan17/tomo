@@ -69,3 +69,20 @@ describe("explainChannelStartError: imsg spawn failure folded into the subscribe
     expect(explainChannelStartError("imessage", err, {}).reason).toMatch(/isn't installed/);
   });
 });
+
+describe("explainChannelStartError: edge cases", () => {
+  it("recognises a missing imsg at a path with spaces", () => {
+    const err = new Error("imsg rpc watch.subscribe not sent: the imsg rpc child never started (spawn error: spawn /Applications/My Tools/imsg ENOENT)");
+    expect(explainChannelStartError("imessage", err, {})).toMatchObject({ setup: true, reason: expect.stringMatching(/isn't installed/) });
+  });
+
+  it("keeps a Telegram token out of the overall failure reason", () => {
+    const err = new Error("request to https://api.telegram.org/bot1234567890:AAH-abcdefghijklmnopqrstuvwxyz012345/getMe failed");
+    expect(explainStartupFailure(err).reason).not.toMatch(/AAH-abc/);
+  });
+
+  it("marks only the known setup mistakes as setup problems", () => {
+    expect(explainChannelStartError("telegram", Object.assign(new Error("x"), { name: "HttpError" })).setup).toBeFalsy();
+    expect(explainChannelStartError("imessage", new Error("timed out")).setup).toBeFalsy();
+  });
+});

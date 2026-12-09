@@ -227,6 +227,13 @@ export const restartCommand = new Command("restart")
         await restartAutostart();
       } catch (err) {
         console.error(`Failed to restart LaunchAgent: ${(err as Error).message}`);
+        // A daemon that came up and died between polls still left its reason.
+        const { readStartupReport, startupReportPath } = await import("../startup-report.js");
+        const { renderStartOutcome } = await import("./startup-view.js");
+        const report = readStartupReport(startupReportPath(defaultRuntimePaths.tomoHome));
+        if (report && report.startedAt >= askedAt - 1_000 && (report.state === "failed" || report.state === "crashed")) {
+          for (const line of renderStartOutcome({ kind: "exited", code: null, report }, report.pid).lines) console.error(line);
+        }
         process.exit(1);
       }
       // Same as `tomo start`: say how the channels came up, not just that a process exists.

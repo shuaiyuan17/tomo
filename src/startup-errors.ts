@@ -61,14 +61,14 @@ function explainImessage(err: unknown, env: NodeJS.ProcessEnv, execPath: string)
   const e = err as { code?: unknown; syscall?: unknown; rpcCode?: unknown; rpcData?: unknown; message?: unknown } | null;
   const message = typeof e?.message === "string" ? e.message : "";
   // The spawn error arrives either raw or folded into the rejected subscribe's message.
-  if ((e?.code === "ENOENT" && typeof e.syscall === "string" && e.syscall.startsWith("spawn")) || /\bspawn \S+ ENOENT\b/.test(message)) {
+  if ((e?.code === "ENOENT" && typeof e.syscall === "string" && e.syscall.startsWith("spawn")) || /\bspawn .+ ENOENT\b/.test(message)) {
     return {
       setup: true,
       reason: "The imsg command isn't installed, or Tomo can't find it.",
       fix: "Install it with `brew install steipete/tap/imsg`. If it lives somewhere else, set its full path in `tomo config` → Channels → iMessage → imsg CLI settings.",
     };
   }
-  if ((e?.code === "EACCES" && typeof e.syscall === "string" && e.syscall.startsWith("spawn")) || /\bspawn \S+ EACCES\b/.test(message)) {
+  if ((e?.code === "EACCES" && typeof e.syscall === "string" && e.syscall.startsWith("spawn")) || /\bspawn .+ EACCES\b/.test(message)) {
     return { setup: true, reason: "Tomo found imsg but isn't allowed to run it.", fix: "Check that the imsg file is executable (`chmod +x`)." };
   }
   const detail = rpcDetail(e?.rpcData);
@@ -112,7 +112,7 @@ function explainTelegram(err: unknown): StartupProblem {
   if (e?.name === "GrammyError") {
     return { reason: `Telegram refused the request (${String(e.error_code ?? "?")}).` };
   }
-  return { reason: firstLine(err).replace(/bot\d+:[A-Za-z0-9_-]+/g, "bot<token>") };
+  return { reason: firstLine(err) };
 }
 
 function rpcDetail(data: unknown): string | undefined {
@@ -131,7 +131,8 @@ function firstLine(err: unknown): string {
   } catch {
     text = "";
   }
-  const line = text.split("\n").find((l) => l.trim())?.trim() ?? "";
+  // A Telegram request URL carries the bot token: never show it.
+  const line = (text.split("\n").find((l) => l.trim())?.trim() ?? "").replace(/bot\d+:[A-Za-z0-9_-]+/g, "bot<token>").replace(/\d{5,}:[A-Za-z0-9_-]{20,}/g, "<token>");
   if (!line) return "It failed to start (no details; see ~/.tomo/logs/tomo.log).";
   return line.length > 240 ? `${line.slice(0, 239)}…` : line;
 }

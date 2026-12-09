@@ -44,7 +44,12 @@ export async function startChannels(channels: readonly Channel[], opts: StartCha
   };
 
   for (const ch of channels) report(ch.name, { state: "starting" });
-  const results = await Promise.all(channels.map(async (ch) => {
+  // An unexpected failure fails the start at once, as before: no waiting on a
+  // slow channel for a process that is about to exit anyway.
+  let failFast!: (err: unknown) => void;
+  const fatal = new Promise<never>((_, reject) => { failFast = reject; });
+  fatal.catch(() => {});
+  const attempts = Promise.all(channels.map(async (ch) => {
     try {
       await Promise.resolve().then(() => ch.start());
       report(ch.name, { state: "up", since: now() });
@@ -53,14 +58,17 @@ export async function startChannels(channels: readonly Channel[], opts: StartCha
       const problem = explain(ch.name, err);
       log.error({ err, channel: ch.name, fix: problem.fix }, `${ch.name} could not start: ${problem.reason}`);
       report(ch.name, { state: "down", since: now(), problem });
+      // Not a setup mistake we can name: let a fresh process try.
+      if (!problem.setup) failFast(err);
+      // Shut its door now, before the others finish: nothing of it (a
+      // restart timer of its own) may come alive in the meantime.
+      else try { ch.closeIngestion(); } catch { /* torn down below */ }
       return { ch, ok: false as const, err, problem };
     }
   }));
+  const results = await Promise.race([attempts, fatal]);
 
   const failed = results.filter((r) => !r.ok);
-  // Not a setup mistake we can name: fail as before, and let a fresh process try.
-  const unexpected = failed.find((r) => !r.problem.setup);
-  if (unexpected) throw unexpected.err;
   if (channels.length > 0 && failed.length === channels.length) {
     throw new NoChannelStartedError(failed.map((r) => ({ channel: r.ch.name, problem: r.problem })));
   }
@@ -72,7 +80,6 @@ export async function startChannels(channels: readonly Channel[], opts: StartCha
 async function tearDownFailed(ch: Channel): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    ch.closeIngestion();
     await Promise.race([
       ch.teardown(),
       new Promise<void>((resolve) => { timer = setTimeout(resolve, FAILED_CHANNEL_TEARDOWN_MS); }),

@@ -254,7 +254,7 @@ function makeRig(settings: {
   const deps: TurnRunnerDeps = {
     drainPendingNotes: () => "",
     runWithRetry: settings.runWithRetry
-      ?? ((req) => session.send(req.prompt, undefined, undefined, req.onBlock, req.onBlockAbandoned)),
+      ?? ((req) => session.send({ text: req.prompt, onBlock: req.onBlock, onBlockAbandoned: req.onBlockAbandoned })),
     appendAssistantTranscript: (_key, content) => { transcript.push(content); },
     queuePendingErrorNote: () => {},
     queueDeliveryFailureNote: (_key, note) => { errorNotes.push(note); },
@@ -436,7 +436,7 @@ describe("CLI API error delivery", () => {
 
   it("does not resend a turn the owner asked to stop", async () => {
     const r = rig();
-    const turn = r.session.send("hello");
+    const turn = r.session.send({ text: "hello" });
     turn.catch(() => {});
     while (harnessRef.current!.inputs.length === 0) await new Promise((resolve) => setTimeout(resolve, 1));
     (r.session as unknown as { q: { interrupt: () => Promise<void> } }).q.interrupt = async () => {};
@@ -803,7 +803,7 @@ describe("a turn's blocks belong to that turn alone", () => {
 
     try {
       // Turn A starts and produces its first block, then stalls in a tool.
-      const turnA = session.send("A?", undefined, undefined, async (b) => { toA.push(b); });
+      const turnA = session.send({ text: "A?", onBlock: async (b) => { toA.push(b); } });
       while (harness.inputs.length === 0) await new Promise((r) => setTimeout(r, 1));
       harness.enqueue([assistant([textBlock("A1")]), assistant([toolUseBlock("codex", "t1")])]);
 
@@ -814,7 +814,7 @@ describe("a turn's blocks belong to that turn alone", () => {
       // The heartbeat turn is dispatched now, while A is still in flight. It
       // must not be able to touch A: send() waits for genuine idleness, so B
       // does not become the session's current request until A has resolved.
-      const turnB = session.send("heartbeat", undefined, undefined, async (b) => { toB.push(b); });
+      const turnB = session.send({ text: "heartbeat", onBlock: async (b) => { toB.push(b); } });
       await quietWindow();
       expect(harness.inputs).toHaveLength(1); // B has NOT been dispatched
 
@@ -861,7 +861,7 @@ describe("a turn's blocks belong to that turn alone", () => {
       // claiming would take currentRequest and clear `parts` out from under the
       // unowned turn, and the unowned turn's later text would then ship through
       // B's sink — to B's target, in B's turn.
-      const turnB = session.send("heartbeat", undefined, undefined, async (b) => { toB.push(b); });
+      const turnB = session.send({ text: "heartbeat", onBlock: async (b) => { toB.push(b); } });
       await quietWindow();
       expect(harness.inputs).toHaveLength(0); // B has NOT been dispatched
 
@@ -892,8 +892,8 @@ describe("a turn's blocks belong to that turn alone", () => {
       // Both callers find the session idle in the same tick. "await
       // waitForIdle(); this.currentRequest = req;" let both through — the
       // second silently replacing the first's request and clearing its parts.
-      const first = session.send("first");
-      const second = session.send("second");
+      const first = session.send({ text: "first" });
+      const second = session.send({ text: "second" });
       await quietWindow();
 
       expect(harness.inputs).toEqual(["first"]);
@@ -1396,10 +1396,10 @@ describe("inactivity accounting is suspended while a block is being delivered", 
     const delivered: string[] = [];
 
     try {
-      const turn = session.send("hi", undefined, undefined, async (b) => {
+      const turn = session.send({ text: "hi", onBlock: async (b) => {
         delivered.push(b);
         await wedged;
-      });
+      } });
       await vi.advanceTimersByTimeAsync(5);
 
       harness.enqueue([assistant([textBlock("A")])]);
@@ -1434,10 +1434,10 @@ describe("inactivity accounting is suspended while a block is being delivered", 
     try {
       // The send of block A never settles at all. B's send is normal, so the
       // turn can still finish once A has been given up on.
-      const turn = session.send("hi", undefined, undefined, async (b) => {
+      const turn = session.send({ text: "hi", onBlock: async (b) => {
         delivered.push(b);
         if (b === "A") await new Promise<void>(() => {});
-      });
+      } });
       await vi.advanceTimersByTimeAsync(5);
 
       harness.enqueue([assistant([textBlock("A")])]);

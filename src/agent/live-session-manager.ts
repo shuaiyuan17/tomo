@@ -1708,11 +1708,11 @@ export class LiveSessionManager {
       }
       const sessionPrompt = this.promptForSession(key, req.contextNote, session, prompt);
       return await this.runTurnOnSession(key, session, steer, () => (steer
-        ? session!.steer(sessionPrompt, images, documents, onBlock, onBlockAbandoned, origin, steerAudience, {
+        ? session!.steer({ text: sessionPrompt, images, documents, onBlock, onBlockAbandoned, origin, audience: steerAudience, join: {
           replyContext: req.replyContext, onJoined: req.onJoined, onHandedOff: req.onHandedOff,
           onPromptHandedOff,
-          canJoin: () => this.deps.isOwnAudienceTurn(key) })
-        : session!.send(sessionPrompt, images, documents, onBlock, onBlockAbandoned, origin, silentDelivery, req.replyContext, onPromptHandedOff)));
+          canJoin: () => this.deps.isOwnAudienceTurn(key) } })
+        : session!.send({ text: sessionPrompt, images, documents, onBlock, onBlockAbandoned, origin, silentDelivery, replyContext: req.replyContext, onPromptHandedOff })));
     } catch (err) {
       // Declined before injection: nothing ran. The caller re-queues it.
       if (err instanceof SteerDeclinedError) throw err;
@@ -1831,7 +1831,7 @@ export class LiveSessionManager {
         const retryPrompt = this.promptForSession(key, req.contextNote, retrySession, prompt);
         try {
           return await this.runTurnOnSession(key, retrySession, false, () =>
-            retrySession.send(retryPrompt, images, documents, onBlock, onBlockAbandoned, origin, silentDelivery, req.replyContext, onPromptHandedOff));
+            retrySession.send({ text: retryPrompt, images, documents, onBlock, onBlockAbandoned, origin, silentDelivery, replyContext: req.replyContext, onPromptHandedOff }));
         } catch (retryErr) {
           // Ended as a first attempt would be: by /rewind, by shutdown, or by
           // its own timeout (closed the same way, so the turn after it waits

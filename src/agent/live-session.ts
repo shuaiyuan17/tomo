@@ -113,6 +113,33 @@ export interface SteerJoin {
   /** See TurnRequest.onPromptHandedOff (any steered input, not only web). */
   onPromptHandedOff?: () => void;
 }
+/** The input fields send() and steer() share. */
+interface TurnInputOptions {
+  text: string;
+  images?: Array<{ data: string; mediaType: string }>;
+  documents?: Array<{ data: string; mediaType: string; filename?: string }>;
+  onBlock?: (block: string, outgoing?: string) => void | Promise<void>;
+  onBlockAbandoned?: () => void;
+  origin?: SDKMessageOrigin;
+}
+/** Arguments to LiveSession.send(). */
+export interface SendOptions extends TurnInputOptions {
+  /** This turn's reply text will not be delivered (see TurnRequest). */
+  silentDelivery?: boolean;
+  replyContext?: ReplyContext;
+  /** See MessageRequest.onPromptHandedOff. */
+  onPromptHandedOff?: () => void;
+}
+/** Arguments to LiveSession.steer(). */
+export interface SteerOptions extends TurnInputOptions {
+  /** Where this message must be ANSWERED when the turn it joins is silent —
+   *  the GROUP key for a summoned-group message, whose turn runs on the
+   *  owner's dm: session. One entry per item, in the batch's own numbering
+   *  order, for a coalesced batch. Defaults to this session's own key. */
+  audience?: string[];
+  /** Defaults to `{}`. */
+  join?: SteerJoin;
+}
 export interface TurnRequest {
   replyContext?: ReplyContext;
   /** True opts this joined request into the existing block-delivery pipeline. */
@@ -1769,19 +1796,8 @@ export class LiveSession {
     });
   }
 
-  async send(
-    text: string,
-    images?: Array<{ data: string; mediaType: string }>,
-    documents?: Array<{ data: string; mediaType: string; filename?: string }>,
-    onBlock?: (block: string, outgoing?: string) => void | Promise<void>,
-    onBlockAbandoned?: () => void,
-    origin?: SDKMessageOrigin,
-    /** This turn's reply text will not be delivered (see TurnRequest). */
-    silentDelivery?: boolean,
-    replyContext?: ReplyContext,
-    /** See MessageRequest.onPromptHandedOff. */
-    onPromptHandedOff?: () => void,
-  ): Promise<string> {
+  async send(options: SendOptions): Promise<string> {
+    const { text, images, documents, onBlock, onBlockAbandoned, origin, silentDelivery, replyContext, onPromptHandedOff } = options;
     if (!this.alive) throw new Error("Session is closed");
 
     const content = buildContentBlocks(text, images, documents);
@@ -1823,20 +1839,8 @@ export class LiveSession {
    *   - ran as its own follow-up turn → resolves with that turn's response.
    * Falls back to a plain send() when no turn is in flight.
    */
-  async steer(
-    text: string,
-    images?: Array<{ data: string; mediaType: string }>,
-    documents?: Array<{ data: string; mediaType: string; filename?: string }>,
-    onBlock?: (block: string, outgoing?: string) => void | Promise<void>,
-    onBlockAbandoned?: () => void,
-    origin?: SDKMessageOrigin,
-    /** Where this message must be ANSWERED when the turn it joins is silent —
-     *  the GROUP key for a summoned-group message, whose turn runs on the
-     *  owner's dm: session. One entry per item, in the batch's own numbering
-     *  order, for a coalesced batch. Defaults to this session's own key. */
-    audience?: string[],
-    join: SteerJoin = {},
-  ): Promise<string> {
+  async steer(options: SteerOptions): Promise<string> {
+    const { text, images, documents, onBlock, onBlockAbandoned, origin, audience, join = {} } = options;
     const { replyContext, onJoined, canJoin, onHandedOff, onPromptHandedOff } = join;
     if (!this.alive) throw new Error("Session is closed");
     // Ingress may have observed a different turn before asynchronous prompt /
@@ -1847,7 +1851,7 @@ export class LiveSession {
     if (replyContext?.channel === "web" && (!this.isBusy() || !this.isInteractiveTurn() || canJoin?.() !== true)) {
       throw new SteerDeclinedError();
     }
-    if (!this.isBusy()) return this.send(text, images, documents, onBlock, onBlockAbandoned, origin, false, replyContext, onPromptHandedOff);
+    if (!this.isBusy()) return this.send({ text, images, documents, onBlock, onBlockAbandoned, origin, silentDelivery: false, replyContext, onPromptHandedOff });
 
     // THE TURN THIS IS JOINING MAY BE SILENT. A steered message is answered in
     // the in-flight turn's reply text, and a turn started with

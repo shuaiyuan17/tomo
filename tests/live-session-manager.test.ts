@@ -23,8 +23,8 @@ interface FakeSession {
     removed: string[];
     errors: Record<string, string>;
   } | null>;
-  send(prompt: string, images?: unknown, documents?: unknown, onBlock?: (b: string) => void | Promise<void>): Promise<string>;
-  steer(prompt: string, images?: unknown, documents?: unknown, onBlock?: (b: string) => void | Promise<void>): Promise<string>;
+  send(options: { text: string; onBlock?: (b: string) => void | Promise<void> }): Promise<string>;
+  steer(options: { text: string; onBlock?: (b: string) => void | Promise<void> }): Promise<string>;
   // Knobs and records the tests set or read directly.
   background: boolean;
   ambient: boolean;
@@ -129,13 +129,13 @@ vi.mock("../src/agent/live-session.js", () => {
       if (this.closed) throw new Error("Session is closed");
       return result;
     }
-    sendArgs: unknown[][] = [];
-    async send(prompt: string, _i?: unknown, _d?: unknown, onBlock?: (b: string) => void | Promise<void>, ...rest: unknown[]) {
-      this.sendArgs.push(rest);
-      return mockState.sendImpl ? mockState.sendImpl(prompt, this, onBlock) : "ok";
+    sendArgs: Array<Record<string, unknown>> = [];
+    async send(options: { text: string; onBlock?: (b: string) => void | Promise<void> }) {
+      this.sendArgs.push(options);
+      return mockState.sendImpl ? mockState.sendImpl(options.text, this, options.onBlock) : "ok";
     }
-    async steer(prompt: string, _i?: unknown, _d?: unknown, onBlock?: (b: string) => void | Promise<void>) {
-      return mockState.sendImpl ? mockState.sendImpl(prompt, this, onBlock) : "steered";
+    async steer({ text, onBlock }: { text: string; onBlock?: (b: string) => void | Promise<void> }) {
+      return mockState.sendImpl ? mockState.sendImpl(text, this, onBlock) : "steered";
     }
   }
   return {
@@ -1968,7 +1968,7 @@ describe("LiveSessionManager.runWithRetry", () => {
       mockState.sendImpl = async (_prompt, session) => {
         calls += 1;
         if (calls > 1) return "recovered";
-        if (opts.taken) ((session as unknown as { sendArgs: unknown[][] }).sendArgs[0][4] as () => void)();
+        if (opts.taken) ((session as unknown as { sendArgs: Array<Record<string, unknown>> }).sendArgs[0].onPromptHandedOff as () => void)();
         throw new Error("Session is closed");
       };
       return { manager, exit: () => exit(), calls: () => calls };
@@ -1983,7 +1983,7 @@ describe("LiveSessionManager.runWithRetry", () => {
       expect(mockState.instances).toHaveLength(1);
       d.exit();
       await expect(turn).resolves.toBe("recovered");
-      const [, , , context, handedOff] = (mockState.instances[1] as unknown as { sendArgs: unknown[][] }).sendArgs[0];
+      const { replyContext: context, onPromptHandedOff: handedOff } = (mockState.instances[1] as unknown as { sendArgs: Array<Record<string, unknown>> }).sendArgs[0];
       expect(context).toBe(replyContext);
       (handedOff as () => void)();
       expect(onPromptHandedOff).toHaveBeenCalledOnce();

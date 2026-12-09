@@ -92,7 +92,7 @@ export function renderStartOutcome(outcome: StartupWaitOutcome, pid: number): { 
   const down = Object.entries(channels).filter(([name, h]) => !HIDDEN_CHANNELS.has(name) && h.state === "down").length;
   if (down === 0) lines.push(`Tomo is running (PID ${pid}).`);
   else if (anyMessagingChannelUp(channels)) lines.push(`Tomo is running (PID ${pid}), but ${down === 1 ? "one channel is" : `${down} channels are`} off until you fix ${down === 1 ? "it" : "them"}:`);
-  else lines.push(`Tomo is running (PID ${pid}), but no chat channel could start; \`tomo status\` shows whether the web UI is up:`);
+  else lines.push(`Tomo is running (PID ${pid}), but no chat channel could start:`);
   lines.push(...renderChannelHealth(channels));
   return { lines, ok: true };
 }

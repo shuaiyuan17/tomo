@@ -26,6 +26,7 @@ import {
   precreateOwnerSessionUnlessAdoptable,
   ownerSummary,
   probeImsgCli,
+  requireUserName,
   runChannelSetup,
   runInteractiveClaudeLogin,
   type InitChannel,
@@ -304,7 +305,7 @@ export const initCommand = new Command("init")
       }
 
       const city = await p.text({
-        message: "Your city (for weather in continuity)",
+        message: "Your city (for the weather; optional)",
         placeholder: "e.g., Seattle, Tokyo, Los Angeles (use full name, leave empty to skip)",
       });
 
@@ -314,7 +315,8 @@ export const initCommand = new Command("init")
       }
 
       // Group chats are off until a group is activated with this secret.
-      const enableGroups = await p.confirm({
+      // The web UI has no groups: with no chat app, don't ask.
+      const enableGroups = webOnly ? false : await p.confirm({
         message: "Enable group chats? (each group is activated by sending a secret in it)",
         initialValue: false,
       });
@@ -520,6 +522,8 @@ async function askPersonality(): Promise<Personality | null> {
   const userName = await p.text({
     message: "What should your assistant call you?",
     placeholder: "Your name or nickname",
+    // Left empty, MEMORY.md said "call them ." and the session was dm:owner.
+    validate: requireUserName,
   });
   if (p.isCancel(userName)) return null;
 

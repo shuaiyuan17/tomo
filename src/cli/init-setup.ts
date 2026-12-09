@@ -420,6 +420,12 @@ export function mergeInitConfig(
  * existing name is kept unless the user explicitly picks the new one — and
  * is told that the old session, its history and cron jobs stay on the old key.
  */
+/** Left empty, MEMORY.md said "call them ." and the session was dm:owner.
+ *  The "what should your assistant call you?" answer must not be empty. */
+export function requireUserName(value: string | undefined): string | undefined {
+  return (value ?? "").trim() ? undefined : "Type a name or nickname (you can change it later).";
+}
+
 export async function decideOwnerName(
   prompts: PromptPort,
   existingName: string | undefined,

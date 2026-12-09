@@ -18,8 +18,8 @@ import type { BackoffTimers } from "../src/agent/keyed-backoff.js";
 // real Agent in subsessions-via-main-agent.test.ts.
 // ---------------------------------------------------------------------------
 
-/** What one wake's turn does: reads the note, throws, ends without reading it, or never runs (the queue rejects). */
-type Outcome = "read" | "throw" | "unread" | "reject";
+/** What one wake's turn does: reads the note, throws, ends without reading it, fails (handled: resolves false, the note back), or never runs (the queue rejects). */
+type Outcome = "read" | "throw" | "unread" | "fail" | "reject";
 
 type Timer = { fn: () => void; ms: number; cleared: boolean; fired: boolean };
 
@@ -97,6 +97,7 @@ function world(opts: { outcomes?: Outcome[] } = {}): World {
       w.turns.push({ key, kind, outcome, prompt, ...(taskId ? { taskId } : {}) });
       if (outcome === "throw") throw new Error("API down");
       if (outcome === "unread") return;
+      if (outcome === "fail") return false;
       // A turn reads every note pending for its session (they ride in as its prefix).
       w.notes.delete(key);
       w.reports.delete(key);
@@ -216,7 +217,7 @@ describe("SubsessionWakes: message wakes", () => {
   });
 
   it("property: whatever the turns do and whenever new notes (messages or reports) come, every wake is followed by a turn that reads the note, with at most one retry timer per session", async () => {
-    const outcome = fc.constantFrom<Outcome>("read", "throw", "unread", "reject");
+    const outcome = fc.constantFrom<Outcome>("read", "throw", "unread", "fail", "reject");
     const step = fc.record({ key: fc.constantFrom("dm:owner", "telegram:-1001"), kind: fc.constantFrom("message", "report"), outcomes: fc.array(outcome, { maxLength: 3 }) });
     await fc.assert(fc.asyncProperty(fc.array(step, { minLength: 1, maxLength: 6 }), async (steps) => {
       const w = world();
@@ -413,12 +414,31 @@ describe("SubsessionWakes: report wakes", () => {
     expect(m.turns).toHaveLength(0);
   });
 
-  it("an owed report wake whose turn throws is retried with backoff until one runs", async () => {
-    const w = world({ outcomes: ["throw", "throw"] });
+  it("an owed report wake whose turn throws or fails is retried with backoff until one runs", async () => {
+    const w = world({ outcomes: ["throw", "fail"] });
     w.wakes.report("dm:owner", "s3");
     await w.drain();
-    expect(w.turns.map((t) => t.outcome)).toEqual(["throw", "throw", "read"]);
+    expect(w.turns.map((t) => t.outcome)).toEqual(["throw", "fail", "read"]);
     expect(w.timers.map((t) => t.ms)).toEqual([MESSAGE_WAKE_RETRY_BASE_MS, 2 * MESSAGE_WAKE_RETRY_BASE_MS]);
+    expect(pendingTimers(w)).toHaveLength(0);
+  });
+
+  it("a later report of the same task asked for during its first report's turn stays owed", async () => {
+    const w = world();
+    const deps = (w.wakes as unknown as { deps: { runRelayTurn: (p: string, k: string, kind: unknown, id?: string) => Promise<boolean | void> } }).deps;
+    const inner = deps.runRelayTurn;
+    let first = true;
+    deps.runRelayTurn = async (...args) => {
+      if (first) {
+        first = false;
+        // s3 finishes again (report #2) while the turn for report #1 runs; another turn takes its note first.
+        w.wakes.report("dm:owner", "s3");
+      }
+      return inner(...args);
+    };
+    w.wakes.report("dm:owner", "s3");
+    await w.drain();
+    expect(w.turns.map((t) => t.taskId)).toEqual(["s3", "s3"]);
     expect(pendingTimers(w)).toHaveLength(0);
   });
 

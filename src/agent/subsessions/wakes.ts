@@ -36,8 +36,12 @@ export interface SubsessionWakesDeps {
   isOwnAudienceTurn(key: string): boolean;
   /** The registry's active entries (SessionStore.listActiveEntries). */
   listActiveEntries(): Array<{ channelKey: string }>;
-  /** A silent `task-relay` continuity turn on `key` (Agent.processContinuity); `taskId`: the one task it is for, when there is one. */
-  runRelayTurn(prompt: string, key: string, turnKind: OwnerText, taskId?: string): Promise<void>;
+  /**
+   * A silent `task-relay` continuity turn on `key` (Agent.processContinuity);
+   * `taskId`: the one task it is for, when there is one. Resolves false when
+   * the turn failed (handled, not thrown); a turn the owner stopped is not a failure.
+   */
+  runRelayTurn(prompt: string, key: string, turnKind: OwnerText, taskId?: string): Promise<boolean | void>;
 }
 
 /**
@@ -57,9 +61,11 @@ export class SubsessionWakes {
    * wake runs its turn at least once even when another turn (the owner's, a
    * mirror round, a heartbeat) took the note first: that turn was not asked
    * to check the report and tell the owner. In memory: at start, an unread
-   * note is what brings the wake back.
+   * note is what brings the wake back. Per task, a count of the wakes asked
+   * for, so a turn clears only what was owed when it started (a later report
+   * of the same task asked for during it stays owed).
    */
-  private readonly reportOwed = new Map<string, Set<string>>();
+  private readonly reportOwed = new Map<string, Map<string, number>>();
   /** Note wake retries per session, after turns that left a note unread: one timer per session. */
   private readonly retry: KeyedBackoff;
 
@@ -130,8 +136,8 @@ export class SubsessionWakes {
   report(parentKey: string, taskId?: string): void {
     if (!this.subsessions) return;
     if (taskId !== undefined) {
-      const owed = this.reportOwed.get(parentKey) ?? new Set<string>();
-      owed.add(taskId);
+      const owed = this.reportOwed.get(parentKey) ?? new Map<string, number>();
+      owed.set(taskId, (owed.get(taskId) ?? 0) + 1);
       this.reportOwed.set(parentKey, owed);
     }
     this.notes(parentKey);
@@ -143,8 +149,10 @@ export class SubsessionWakes {
    * pending together get one turn, with both instructions). It does not run
    * when another turn has already read them all and no report's wake is
    * owed. Retried with backoff while any of them stays unread, or a report's
-   * wake is still owed because its turn threw (see retryNotes): whether to
-   * wake again is decided by the notes, never by how a turn that ran ended.
+   * wake is still owed because its turn failed (see retryNotes). A turn
+   * that read the notes ends the wake whatever its outcome (one the owner
+   * stopped included): the notes decide, and the owed turn only makes sure
+   * the report's instruction was given once.
    */
   private notes(parentKey: string): void {
     if (this.noteWakes.isQueued(parentKey)) return;
@@ -158,12 +166,13 @@ export class SubsessionWakes {
         this.retry.reset(parentKey);
         return;
       }
+      // What is owed as the turn starts: a report asked for during it stays owed.
+      const owedAtStart = new Map(this.reportOwed.get(parentKey) ?? []);
       try {
-        await this.deps.runRelayTurn(turn.prompt, parentKey, turn.kind, turn.taskId);
-        // The reports this turn was asked about have had their turn; one owed since stays.
+        const ok = await this.deps.runRelayTurn(turn.prompt, parentKey, turn.kind, turn.taskId);
         const owed = this.reportOwed.get(parentKey);
-        if (owed) {
-          for (const id of turn.reports) owed.delete(id);
+        if (ok !== false && owed) {
+          for (const [id, count] of owedAtStart) if (owed.get(id) === count) owed.delete(id);
           if (owed.size === 0) this.reportOwed.delete(parentKey);
         }
       } finally {
@@ -177,14 +186,14 @@ export class SubsessionWakes {
   }
 
   /** The turn the unread notes (and owed report wakes) on `parentKey` call for, or undefined when there is nothing. */
-  private noteTurn(parentKey: string): { prompt: string; kind: OwnerText; taskId?: string; reports: string[] } | undefined {
+  private noteTurn(parentKey: string): { prompt: string; kind: OwnerText; taskId?: string } | undefined {
     const subsessions = this.subsessions;
     if (!subsessions) return undefined;
     const messages = subsessions.hasMessageNote(parentKey);
-    const reports = [...new Set([...subsessions.unreadReportTasks(parentKey), ...(this.reportOwed.get(parentKey) ?? [])])];
+    const reports = [...new Set([...subsessions.unreadReportTasks(parentKey), ...(this.reportOwed.get(parentKey)?.keys() ?? [])])];
     if (!messages && reports.length === 0) return undefined;
     if (reports.length === 0) {
-      return { prompt: appendToTomoEventBody(formatTomoEvent("subsession-message", MESSAGE_WAKE_TEXT, { name: "check" }), CONTINUITY_DELIVERY_NOTE), kind: ownerT("notices")("suppressed.turn.subsessionMessage"), reports };
+      return { prompt: appendToTomoEventBody(formatTomoEvent("subsession-message", MESSAGE_WAKE_TEXT, { name: "check" }), CONTINUITY_DELIVERY_NOTE), kind: ownerT("notices")("suppressed.turn.subsessionMessage") };
     }
     const text = messages ? `${REPORT_WAKE_TEXT}\n\nThere are also messages from sub-sessions in notes above. ${MESSAGE_WAKE_TEXT}` : REPORT_WAKE_TEXT;
     return {
@@ -192,7 +201,6 @@ export class SubsessionWakes {
       kind: ownerT("notices")("suppressed.turn.subsessionReport"),
       // The usage row names the task only when the turn is for one task's report alone.
       ...(reports.length === 1 && !messages ? { taskId: reports[0] } : {}),
-      reports,
     };
   }
 
@@ -202,7 +210,7 @@ export class SubsessionWakes {
     return !!subsessions && (subsessions.hasMessageNote(parentKey) || subsessions.unreadReportTasks(parentKey).length > 0);
   }
 
-  /** A note is unread, or a report's wake turn has not run yet (it threw). */
+  /** A note is unread, or a report's wake turn has not run yet (it failed). */
   private hasWakeOwed(parentKey: string): boolean {
     return this.reportOwed.has(parentKey) || this.hasUnreadNote(parentKey);
   }

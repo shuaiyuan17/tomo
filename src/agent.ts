@@ -232,7 +232,7 @@ export class Agent {
     pendingNotesQueue: () => this.pendingNotesQueue,
     queuePendingNote: (sessionKey, note) => this.queuePendingNote(sessionKey, note),
     enqueueForSession: (sessionKey, task) => this.enqueueForSession(sessionKey, task),
-    processContinuity: (prompt, key, audiences, turnKind, usageSource) => this.processContinuity(prompt, key, audiences, turnKind, usageSource),
+    processContinuity: async (prompt, key, audiences, turnKind, usageSource) => { await this.processContinuity(prompt, key, audiences, turnKind, usageSource); },
     notifyOwner: (text) => this.notifyOwner(text),
   });
   private readonly wakes = new SubsessionWakes({
@@ -2968,7 +2968,7 @@ export class Agent {
       key = `${channel.name}:${chatId}`;
     }
 
-    return this.enqueueForSession(key, () => this.processContinuity(prompt, key, undefined, ownerT("notices")("suppressed.turn.heartbeat"), "heartbeat"))
+    return this.enqueueForSession(key, async () => { await this.processContinuity(prompt, key, undefined, ownerT("notices")("suppressed.turn.heartbeat"), "heartbeat"); })
       .catch((err) => {
         log.error({ err, sessionKey: key }, "Continuity failed in queue");
       });
@@ -3011,12 +3011,13 @@ export class Agent {
     // group is summoned, is the group's turn wherever it runs — same rule as
     // the cron handoff in processCronMessage.
     const audiences = summonedKey ? [sessionKey] : undefined;
-    return this.enqueueForSession(targetKey, () => this.processContinuity(routedPrompt, targetKey, audiences, ownerT("notices")("suppressed.turn.restart"), "restart"))
+    return this.enqueueForSession(targetKey, async () => { await this.processContinuity(routedPrompt, targetKey, audiences, ownerT("notices")("suppressed.turn.restart"), "restart"); })
       .catch((err) => {
         log.error({ err, sessionKey: targetKey }, "Restart notice failed in queue");
       });
   }
 
+  /** A silent continuity turn; resolves false when it failed (TurnRunner.runTurn). */
   private async processContinuity(
     prompt: string,
     key: string,
@@ -3025,13 +3026,13 @@ export class Agent {
     usageSource: UsageSource,
     /** `task-relay`: the one task the turn is for, when there is one. */
     taskId?: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const turnId = audiences ? this.turnAudiences.begin(key, audiences) : undefined;
     try {
       // A summoned group's restart notice runs on the owner's dm: session;
       // its failure still belongs to (and is reported as) the group's.
       const groupKey = audiences?.find((a) => isGroupSessionKey(a));
-      await this.runContinuityTurn(prompt, key, turnKind, usageSource, groupKey, taskId);
+      return await this.runContinuityTurn(prompt, key, turnKind, usageSource, groupKey, taskId);
     } finally {
       if (turnId !== undefined) this.turnAudiences.end(key, turnId);
     }
@@ -3044,8 +3045,9 @@ export class Agent {
     usageSource: UsageSource,
     noticeGroupKey?: string,
     taskId?: string,
-  ): Promise<void> {
-    await this.turnRunner.runTurn({
+  ): Promise<boolean> {
+    // False when the turn failed (TurnRunner.runTurn): a report's owed wake is tried again.
+    return await this.turnRunner.runTurn({
       key,
       source: "continuity",
       usage: { source: usageSource, ...(taskId ? { taskId } : {}) },

@@ -49,6 +49,7 @@ import { findGrant, grantForRequest, newGrantId, persistGroupGrant, revokeGroupG
 import { OwnerRouter, type SessionResolution } from "./router.js";
 import { ignoredAllowlistDmEntries, isOwnerHandle, ownerSessionKey } from "./owner.js";
 import { BlockedInboundLog, redactChatIdForLog } from "./agent/blocked-inbound-log.js";
+import { IgnoredDmRecorder, ignoredDmsPath } from "./ignored-dms.js";
 import {
   annotateSenderName,
   autoBindHandle,
@@ -170,7 +171,10 @@ export class Agent {
   private sessions: SessionStore;
   private router: OwnerRouter;
   /** Owner-facing, rate-limited trace of inbound messages the admission gate refused. */
-  private readonly blockedInbound = new BlockedInboundLog();
+  /** Made on the first ignored DM (it reads the file once). */
+  private ignoredDms: IgnoredDmRecorder | null = null;
+  private readonly blockedInbound = new BlockedInboundLog(undefined, undefined,
+    (channelName, chatId, at) => (this.ignoredDms ??= new IgnoredDmRecorder(ignoredDmsPath(config.tomoHome))).record(channelName, chatId, at));
   private sessionQueue = new SessionQueue();
   /** Per-key chain serializing /rewind (see rewindSession). */
   private rewinds = new Map<string, Promise<void>>();
@@ -3729,6 +3733,8 @@ export class Agent {
           () => Promise.all(this.channels.map((ch) => ch.teardown())),
         );
         this.inbox?.close();
+        // After teardown, so a DM refused while channels wound down is kept.
+        this.ignoredDms?.flushPending();
         // The last turns' ledger rows are queued writes; let them land.
         await this.boundedShutdownStep("usage ledger", USAGE_LEDGER_SHUTDOWN_TIMEOUT_MS, () => this.usageLedger.idle());
       }

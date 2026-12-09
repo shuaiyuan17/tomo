@@ -13,7 +13,8 @@ import type { ChannelHealth, StartupReport } from "../startup-report.js";
 import type { StartupProblem } from "../startup-errors.js";
 import type { ImessageChecks } from "../channels/imsg-self-echo.js";
 import { IMESSAGE_SETUP_URL } from "../docs-links.js";
-import type { OwnerConfig } from "../owner.js";
+import { describeIgnoredTelegramDms, ignoredDmsPath, readIgnoredDms, recentIgnoredTelegramDms, type IgnoredDms } from "../ignored-dms.js";
+import { isOwnerHandle, type OwnerConfig } from "../owner.js";
 import type { TelegramTokenCheck } from "./setup-probes.js";
 import { matchesChannelBinding } from "../sessions/keys.js";
 
@@ -63,6 +64,8 @@ export interface DoctorEnv {
   daemonPid: number | null;
   startupReport: StartupReport | null;
   imessageChecks: ImessageChecks | null;
+  /** DMs the daemon ignored as not the owner's (ignored-dms.json). */
+  ignoredDms: IgnoredDms;
   /** The running daemon's web UI state (web-status.json), when it wrote one. */
   webState: { state: string; lastError: string | null } | null;
   now: number;
@@ -143,6 +146,10 @@ export async function runDoctorChecks(env: DoctorEnv): Promise<CheckResult[]> {
     if (badIds.length > 0) {
       add({ name: "Telegram owner", status: "fail", detail: `"${badIds[0]}" is not a Telegram user ID (a number)`, fix: "Message @userinfobot for your ID, then `tomo config` → Owner" });
     }
+    // Someone wrote to the bot and was ignored: often the owner, with a wrong ID.
+    const strangers = recentIgnoredTelegramDms(env.ignoredDms, env.now).filter((e) => !isOwnerHandle(env.owner, "telegram", e.id));
+    const ignored = describeIgnoredTelegramDms(strangers);
+    if (ignored) add({ name: "Telegram owner", status: "warn", detail: ignored.detail, fix: ignored.fix });
   }
 
   // iMessage
@@ -309,6 +316,7 @@ async function realDoctorEnv(): Promise<DoctorEnv> {
     daemonPid,
     startupReport: readStartupReport(startupReportPath(config.tomoHome)),
     imessageChecks: readImessageChecks(imessageChecksPath(config.tomoHome)),
+    ignoredDms: readIgnoredDms(ignoredDmsPath(config.tomoHome)),
     webState: (() => { const r = readWebStatus(config.tomoHome); return r && daemonPid !== null && r.daemonPid === daemonPid ? r : null; })(),
     now: Date.now(),
     autostart: {

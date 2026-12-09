@@ -19,6 +19,8 @@ import { readStartupReport, startupReportPath, type ChannelHealth } from "../sta
 import type { StartupProblem } from "../startup-errors.js";
 import { renderChannelHealth } from "./startup-view.js";
 import { imessageChecksPath, readImessageChecks, type ImessageChecks } from "../channels/imsg-self-echo.js";
+import { describeIgnoredTelegramDms, ignoredDmsPath, readIgnoredDms, recentIgnoredTelegramDms, type IgnoredDm } from "../ignored-dms.js";
+import { isOwnerHandle } from "../owner.js";
 
 export interface StatusReport {
   version: string;
@@ -31,6 +33,8 @@ export interface StatusReport {
   lastExit?: { state: "failed" | "crashed"; at: number; problem?: StartupProblem; channels: Record<string, ChannelHealth> };
   /** What the running iMessage channel noticed about this Mac's account (imsg-self-echo.ts). */
   imessageChecks?: ImessageChecks;
+  /** Telegram DMs ignored in the last day from someone who is not the owner. */
+  ignoredTelegramDms?: IgnoredDm[];
   /**
    * The web UI. `listening` is a live TCP probe of the port, so it is right
    * even when the supervisor's record is missing or stale; `record` is that
@@ -117,6 +121,9 @@ export async function gatherStatus(): Promise<StatusReport> {
     return h ? { health: h } : {};
   };
   const checks = daemon.pid !== null && imessageConfigured(config) ? readImessageChecks(imessageChecksPath(config.tomoHome)) : null;
+  const ignoredTelegramDms = config.telegramToken
+    ? recentIgnoredTelegramDms(readIgnoredDms(ignoredDmsPath(config.tomoHome)), Date.now()).filter((e) => !isOwnerHandle(config.owner, "telegram", e.id))
+    : [];
 
   let autostartDrift: AutostartDrift | null = null;
   try { autostartDrift = checkAutostartDrift(); } catch { /* reported nowhere else either */ }
@@ -132,6 +139,7 @@ export async function gatherStatus(): Promise<StatusReport> {
     ],
     ...(web ? { web } : {}),
     ...(checks && (checks.ownerAddressOnThisMac || checks.echoesIgnored) ? { imessageChecks: checks } : {}),
+    ...(ignoredTelegramDms.length > 0 ? { ignoredTelegramDms } : {}),
     sessions,
     ...(disk ? { disk } : {}),
     cron: {
@@ -194,6 +202,7 @@ export function renderStatusReport(r: StatusReport, now = Date.now()): string {
 
   if (r.web) lines.push(`  ${"web".padEnd(10)} ${renderWeb(r.web, now)}`);
   lines.push(...renderImessageChecks(r.imessageChecks, now));
+  lines.push(...renderIgnoredTelegramDms(r.ignoredTelegramDms, now));
 
   if (r.disk) {
     lines.push("");
@@ -236,6 +245,16 @@ export function renderStatusReport(r: StatusReport, now = Date.now()): string {
   }
 
   return lines.join("\n");
+}
+
+/** Someone wrote to the bot and was ignored: often the owner with a wrong user ID. */
+export function renderIgnoredTelegramDms(dms: readonly IgnoredDm[] | undefined, now: number): string[] {
+  const described = describeIgnoredTelegramDms(dms ?? []);
+  if (!described || !dms) return [];
+  return [
+    `  ⚠ Telegram: ${described.detail} (last ${formatRelative(dms[0].lastSeenAt, now)}).`,
+    `    ${described.fix}.`,
+  ];
 }
 
 /** Warnings about the Mac's Messages account; nothing when all is well. */

@@ -19,7 +19,7 @@ function healthy(o: Partial<DoctorEnv> = {}): DoctorEnv {
     terminalApp: "Terminal",
     daemonPid: 42,
     startupReport: { pid: 42, startedAt: 1, updatedAt: 2, state: "running", channels: { telegram: { state: "up", since: 1 }, imessage: { state: "up", since: 1 } } },
-    imessageChecks: null,
+    imessageChecks: null, ignoredDms: { telegram: [] },
     webState: null,
     now: 1_000,
     autostart: { supported: true, enabled: true, drift: null, reinstallCommand: "tomo autostart reinstall" },
@@ -66,6 +66,13 @@ describe("tomo doctor", () => {
     const found = await failures(env);
     expect(found.find((r) => r.name === "Tomo")?.detail).toContain("the last start failed: None of the channels could start.");
     expect(found.find((r) => r.name === "iMessage")).toMatchObject({ status: "fail", fix: "Turn it on for node." });
+  });
+
+  it("says who wrote to the bot and was ignored, unless that is now the owner", async () => {
+    const now = 10 * 3_600_000;
+    const found = await failures(healthy({ now, ignoredDms: { telegram: [{ id: "999", lastSeenAt: now - 60_000 }] } }));
+    expect(found).toEqual([expect.objectContaining({ name: "Telegram owner", status: "warn", fix: expect.stringContaining("your Telegram user ID is 999") })]);
+    expect(await failures(healthy({ now, ignoredDms: { telegram: [{ id: "111", lastSeenAt: now - 60_000 }] } }))).toEqual([]);
   });
 
   it("reports a channel the running Tomo could not start", async () => {

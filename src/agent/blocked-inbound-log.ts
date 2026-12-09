@@ -28,6 +28,8 @@ export class BlockedInboundLog {
   constructor(
     private readonly intervalMs = BLOCKED_INBOUND_LOG_INTERVAL_MS,
     private readonly now: () => number = Date.now,
+    /** Told about every refused DM (not rate-limited), for `tomo status`. */
+    private readonly onIgnoredDm?: (channelName: string, chatId: string, at: number) => void,
   ) {}
 
   /** True when this chat has not been logged within the interval (and records it). */
@@ -47,6 +49,11 @@ export class BlockedInboundLog {
 
   /** Log a refused inbound message, at most once per chat per interval. */
   record(channelName: string, chatId: string, isGroup: boolean, what = "message"): void {
+    // Every refused DM, not just the logged ones: the recorder keeps it in
+    // memory and limits its own writes, and a retry must bring a sender back.
+    if (!isGroup) {
+      try { this.onIgnoredDm?.(channelName, chatId, this.now()); } catch { /* status only */ }
+    }
     if (!this.shouldLog(channelName, chatId)) return;
     const fields = { channel: channelName, chat: redactChatIdForLog(chatId) };
     if (isGroup) {

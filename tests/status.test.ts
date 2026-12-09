@@ -190,6 +190,9 @@ describe("renderStatusReport: channel health", () => {
     expect(out).toMatch(/Last start failed .*: None of the channels could start/);
     expect(out).toContain("✗ telegram — Telegram doesn't accept the bot token.");
     expect(out).toContain("Fix: Copy it again.");
+    expect(out).not.toContain("won't retry");
+    r.lastExit.waitingForFix = true;
+    expect(renderStatusReport(r, NOW)).toContain("Autostart won't retry this on its own: fix it, then run `tomo restart`.");
   });
 });
 

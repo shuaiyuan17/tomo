@@ -109,6 +109,32 @@ export function installBootstrapErrorHandlers(): () => void {
 }
 
 /**
+ * End the process even though an `exit` listener threw (pino's final flush
+ * throws "sonic boom is not ready yet" when the log file has not opened). The
+ * throwing listener stopped Node from running the ones after it (the pid-file
+ * release among them): run each one now, each on its own, so a second throw
+ * cannot stop the rest. They are idempotent cleanups.
+ */
+export function forceExitProcess(code: number): void {
+  for (const listener of process.listeners("exit")) {
+    try { (listener as (code: number) => void).call(process, code); } catch { /* keep going */ }
+  }
+  const really = (process as unknown as { reallyExit?: (code: number) => void }).reallyExit;
+  if (typeof really === "function") really.call(process, code);
+  process.kill(process.pid, "SIGKILL");
+}
+
+/** `process.exit(code)` that still ends the process when an exit listener throws. */
+export function exitProcess(code: number): never {
+  try {
+    process.exit(code);
+  } catch {
+    forceExitProcess(code);
+  }
+  throw new Error("unreachable: the process should have exited");
+}
+
+/**
  * Install the daemon's last-resort error handlers.
  *
  * Before this, `grep -rn "unhandledRejection\|uncaughtException" src/` returned
@@ -160,17 +186,7 @@ export function installProcessErrorHandlers(options: ProcessErrorHandlerOptions 
 
   const logger = options.logger ?? consoleLogger;
   const exit = options.exit ?? ((code: number) => process.exit(code));
-  const forceExit = options.forceExit ?? ((code: number) => {
-    // The throwing listener stopped Node from running the ones after it (the
-    // pid-file release among them). Run each one now, each on its own, so a
-    // second throw cannot stop the rest. They are idempotent cleanups.
-    for (const listener of process.listeners("exit")) {
-      try { (listener as (code: number) => void).call(process, code); } catch { /* keep going */ }
-    }
-    const really = (process as unknown as { reallyExit?: (code: number) => void }).reallyExit;
-    if (typeof really === "function") really.call(process, code);
-    process.kill(process.pid, "SIGKILL");
-  });
+  const forceExit = options.forceExit ?? forceExitProcess;
   const writeStderr = options.writeStderr ?? ((line: string) => { process.stderr.write(line); });
   const now = options.now ?? Date.now;
   const schedule = options.schedule ?? ((fn, ms) => { setTimeout(fn, ms).unref(); });

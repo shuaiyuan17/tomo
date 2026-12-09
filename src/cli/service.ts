@@ -245,8 +245,16 @@ export function buildPlist(inputs: PlistInputs = {}): string {
     <key>RunAtLoad</key>
     <true/>
 
+    <!-- Restart Tomo when it stops with a failure (a crash, a network error
+         at start), not when it exits 0: a clean "tomo stop" or SIGTERM, or a
+         start that failed on something only the person can fix (a bad token,
+         a missing permission or program, a broken config). Retrying those
+         every 30 seconds cannot help; "tomo restart" starts it again. -->
     <key>KeepAlive</key>
-    <true/>
+    <dict>
+      <key>SuccessfulExit</key>
+      <false/>
+    </dict>
 
     <!-- Do not respawn faster than this. With KeepAlive and launchd's 10s
          default, a start that fails deterministically (a pid file held by a

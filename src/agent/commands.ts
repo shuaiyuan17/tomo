@@ -37,6 +37,7 @@ import type { SessionTaskList } from "../web/tasks.js";
 import { formatTaskList, startOfLocalDay } from "./tasks-command.js";
 import { parseTodoArgs, runTodoCommand, todoUnavailable, todoUsage } from "./todo-command.js";
 import { TodoStore } from "../todos/store.js";
+import { RELAUNCH_ON_EXIT_ENV } from "../startup-errors.js";
 
 /** Back up ~/.tomo/config.json before a programmatic rewrite. */
 export { backupConfigFile } from "./model-switch.js";
@@ -725,6 +726,9 @@ export class ChatCommandHandler {
     setTimeout(() => {
       const cli = process.argv[1];
       if (!cli) {
+        // No CLI to run `tomo restart`: stop, exiting non-zero so the
+        // LaunchAgent (which restarts only on failure) brings Tomo back.
+        process.env[RELAUNCH_ON_EXIT_ENV] = "1";
         process.kill(process.pid, "SIGTERM");
         return;
       }

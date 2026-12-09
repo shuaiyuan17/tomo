@@ -24,6 +24,12 @@ export interface StartupReport {
   /** `starting` until every channel has settled; `failed`/`crashed` are written on the way out. */
   state: "starting" | "running" | "failed" | "crashed" | "stopped";
   channels: Record<string, ChannelHealth>;
+  /**
+   * The LaunchAgent will not start it again by itself: the start failed on a
+   * setup problem (exit 0, which the plist's KeepAlive does not restart), so
+   * the person fixes it and runs `tomo restart`. Absent otherwise.
+   */
+  waitingForFix?: true;
   /** Why the process ended, for `failed` and `crashed`. */
   problem?: StartupProblem;
 }
@@ -73,11 +79,11 @@ export class StartupReporter {
   stopped(): void { this.update({ state: "stopped" }); }
 
   /** The process is about to exit because of `problem`. Synchronous, for the crash path. */
-  ended(state: "failed" | "crashed", problem: StartupProblem): void {
+  ended(state: "failed" | "crashed", problem: StartupProblem, opts: { waitingForFix?: boolean } = {}): void {
     // The first cause wins: a crash after a clean stop is the stop's tail, and
     // a failed start goes on to exit through the crash path too.
     if (this.report.state !== "starting" && this.report.state !== "running") return;
-    this.update({ state, problem });
+    this.update({ state, problem, ...(opts.waitingForFix ? { waitingForFix: true as const } : {}) });
   }
 
   write(): void { writeStartupReport(this.path, this.report); }

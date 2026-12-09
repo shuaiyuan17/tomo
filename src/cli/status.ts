@@ -30,7 +30,7 @@ export interface StatusReport {
   configIssues: readonly string[];
   channels: Array<{ name: string; configured: boolean; health?: ChannelHealth }>;
   /** Why the last run ended, when it did not stop cleanly and nothing is running now. */
-  lastExit?: { state: "failed" | "crashed"; at: number; problem?: StartupProblem; channels: Record<string, ChannelHealth> };
+  lastExit?: { state: "failed" | "crashed"; at: number; problem?: StartupProblem; channels: Record<string, ChannelHealth>; waitingForFix?: true };
   /** What the running iMessage channel noticed about this Mac's account (imsg-self-echo.ts). */
   imessageChecks?: ImessageChecks;
   /** Telegram DMs ignored in the last day from someone who is not the owner. */
@@ -114,7 +114,7 @@ export async function gatherStatus(): Promise<StatusReport> {
   const startup = readStartupReport(startupReportPath(config.tomoHome));
   const live = startup && daemon.pid !== null && startup.pid === daemon.pid ? startup : null;
   const lastExit: StatusReport["lastExit"] = daemon.pid === null && startup && (startup.state === "failed" || startup.state === "crashed")
-    ? { state: startup.state, at: startup.updatedAt, ...(startup.problem ? { problem: startup.problem } : {}), channels: startup.channels }
+    ? { state: startup.state, at: startup.updatedAt, ...(startup.problem ? { problem: startup.problem } : {}), channels: startup.channels, ...(startup.waitingForFix ? { waitingForFix: true as const } : {}) }
     : undefined;
   const health = (name: string): { health?: ChannelHealth } => {
     const h = live?.channels[name];
@@ -170,6 +170,7 @@ export function renderStatusReport(r: StatusReport, now = Date.now()): string {
       const down: Record<string, ChannelHealth> = {};
       for (const [name, h] of Object.entries(r.lastExit.channels)) if (h.state === "down") down[name] = h;
       lines.push(...renderChannelHealth(down));
+      if (r.lastExit.waitingForFix) lines.push("Autostart won't retry this on its own: fix it, then run `tomo restart`.");
     }
   }
 

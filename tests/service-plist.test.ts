@@ -21,6 +21,10 @@ describe("LaunchAgent respawn throttle", () => {
     expect(plist).toMatch(/<key>ThrottleInterval<\/key>\s*<integer>30<\/integer>/);
   });
 
+  it("restarts only on a failed exit, so a setup problem (exit 0) is not retried forever", () => {
+    expect(parsePlist(buildPlist()).KeepAlive).toEqual({ SuccessfulExit: false });
+  });
+
   it("gives the daemon its full bounded shutdown before launchd SIGKILLs it", () => {
     // launchd's default ExitTimeOut is 20s. Tomo's graceful shutdown is
     // bounded at ~33s, so without this key every `launchctl bootout`, every
@@ -134,6 +138,9 @@ describe("plistDrift", () => {
     const diffs = plistDrift(OLD_PLIST, rendered, sameCli);
     expect(diffs).toEqual([
       `ProgramArguments[0]: "/opt/homebrew/Cellar/node@22/22.22.0/bin/node", expected "/opt/homebrew/opt/node@22/bin/node"`,
+      // An old plist restarts on every exit; the drift warning is how its
+      // owner learns to run `tomo autostart reinstall`.
+      `KeepAlive: true, expected {"SuccessfulExit":false}`,
       "ThrottleInterval: missing, expected 30",
       `ExitTimeOut: missing, expected ${LAUNCH_AGENT_EXIT_TIMEOUT_SEC}`,
       `ProcessType: missing, expected "Interactive"`,

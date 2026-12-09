@@ -36,7 +36,7 @@ vi.mock("../src/config.js", () => ({
   retiredConfigKeys: [], retiredConfigNotice: () => undefined,
 }));
 vi.mock("../src/logger.js", () => ({ log: { info: (message: string) => fixture.messages.push(message), warn: (...args: unknown[]) => fixture.warnings.push(args.at(-1)), error: () => {}, debug: () => {} }, configureLogRotation: () => {} }));
-vi.mock("../src/process-handlers.js", () => ({ installBootstrapErrorHandlers: () => {}, installProcessErrorHandlers: () => {}, raiseFatal: (err: unknown) => { throw err; } }));
+vi.mock("../src/process-handlers.js", () => ({ installBootstrapErrorHandlers: () => {}, installProcessErrorHandlers: () => {}, raiseFatal: (err: unknown) => { throw err; }, exitProcess: (code: number) => process.exit(code) }));
 vi.mock("../src/agent.js", () => ({ Agent: class {
   prepareOwner() {}
   setChannelHealthListener() {}

@@ -13,7 +13,7 @@ import type { HomeSubsession } from "../home/status-reducer.js";
 import type { WebChannelOptions } from "../channels/web.js";
 import type { WebSupervisorOptions } from "../web/supervisor.js";
 import { StartupReporter, startupReportPath } from "../startup-report.js";
-import { explainStartupFailure } from "../startup-errors.js";
+import { explainStartupFailure, RELAUNCH_EXIT_CODE, RELAUNCH_ON_EXIT_ENV, startupFailureExit } from "../startup-errors.js";
 
 const TOMO_HOME = defaultRuntimePaths.tomoHome;
 const PID_FILE = defaultRuntimePaths.pidFile;
@@ -37,7 +37,17 @@ export const startCommand = new Command("start")
       if (opts.foreground) await startForeground();
       else await startDaemon();
     } catch (err) {
-      startupReporter?.ended("failed", explainStartupFailure(err));
+      const problem = explainStartupFailure(err);
+      const { code, waitingForFix } = startupFailureExit(problem);
+      startupReporter?.ended("failed", problem, { waitingForFix });
+      if (waitingForFix) {
+        // A setup problem under the LaunchAgent: exit 0 so launchd does not
+        // relaunch it every 30 seconds (see startupFailureExit). The report
+        // says why for `tomo status` / `tomo doctor`.
+        const { exitProcess } = await import("../process-handlers.js");
+        console.error(`Tomo could not start: ${problem.reason} It will not retry on its own; fix it, then run \`tomo restart\`.`);
+        exitProcess(code);
+      }
       const { raiseFatal } = await import("../process-handlers.js");
       raiseFatal(err, "startup");
     }
@@ -120,8 +130,12 @@ async function startForeground(): Promise<void> {
   } catch (err) {
     console.error((err as Error).message);
     if (envNotice) console.error(envNotice);
-    startupReporter?.ended("failed", { reason: (err as Error).message });
-    process.exit(1);
+    // A config the person has to fix: under the LaunchAgent, don't get relaunched for it.
+    const problem = { setup: true, reason: (err as Error).message };
+    const { code, waitingForFix } = startupFailureExit(problem);
+    startupReporter?.ended("failed", problem, { waitingForFix });
+    const { exitProcess } = await import("../process-handlers.js");
+    exitProcess(code);
   }
 
   const { Agent } = await import("../agent.js");
@@ -517,7 +531,10 @@ async function startForeground(): Promise<void> {
     }
     startupReporter?.stopped();
     releasePidFile(PID_FILE);
-    process.exit(0);
+    // A clean stop exits 0, which the LaunchAgent does not restart. A restart
+    // that could only signal itself (commands.ts scheduleRestart) asks for a
+    // non-zero exit so launchd brings it back.
+    process.exit(process.env[RELAUNCH_ON_EXIT_ENV] === "1" ? RELAUNCH_EXIT_CODE : 0);
   };
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
@@ -532,13 +549,15 @@ async function startForeground(): Promise<void> {
 async function startDaemon(): Promise<void> {
   const existing = getRunningPid();
   if (existing) {
-    console.log(`Tomo is already running (PID ${existing})`);
-    process.exit(1);
+    // What was asked for is true: not an error. (`tomo init` with autostart
+    // already started it; the README's next step is `tomo start`.)
+    console.log(`Tomo is already running (PID ${existing}). \`tomo restart\` restarts it.`);
+    process.exit(0);
   }
 
   // Validate config before spawning: the detached child would die instantly
   // with this error buried in tomo.err while we print "started in background".
-  const { assertConfigValid, assertAuthConfigured, assertChannelsConfigured, assertSetUp, ownerMissingWarning, ignoredEnvOverridesNotice } = await import("../config.js");
+  const { assertConfigValid, assertAuthConfigured, assertChannelsConfigured, assertSetUp, ignoredEnvOverridesNotice } = await import("../config.js");
   try {
     assertSetUp();
     assertConfigValid();
@@ -551,6 +570,16 @@ async function startDaemon(): Promise<void> {
     const envNotice = ignoredEnvOverridesNotice();
     if (envNotice) console.error(envNotice);
     process.exit(1);
+  }
+
+  // With autostart on, start the LaunchAgent's daemon rather than a second,
+  // unsupervised one beside it (see startThroughLaunchAgent).
+  const { isAutostartEnabled, isMacOS } = await import("./service.js");
+  if (isMacOS() && isAutostartEnabled()) {
+    const { startThroughLaunchAgent } = await import("./daemon.js");
+    const ok = await startThroughLaunchAgent("Started");
+    if (ok) await printWebLinkAndOwnerNotice();
+    process.exit(ok ? 0 : 1);
   }
 
   const logFile = join(TOMO_HOME, "logs", "tomo.log");
@@ -600,13 +629,7 @@ async function startDaemon(): Promise<void> {
     const view = renderStartOutcome(settled, childPid);
     for (const line of view.lines) (view.ok ? console.log : console.error)(line);
     if (view.ok) {
-      const { config } = await import("../config.js");
-      if (config.web?.enabled) {
-        const { awaitWebAccessLink, renderWebLink } = await import("./web-link.js");
-        for (const line of renderWebLink(await awaitWebAccessLink({ tomoHome: TOMO_HOME, daemonPid: childPid }))) console.log(line);
-      }
-      const ownerWarning = ownerMissingWarning();
-      if (ownerWarning) console.log(ownerWarning);
+      await printWebLinkAndOwnerNotice(childPid);
       console.log(`Logs: ${logFile}`);
       process.exit(0);
     }
@@ -629,6 +652,18 @@ async function startDaemon(): Promise<void> {
     );
   }
   process.exit(1);
+}
+
+/** After a good start: the web link (when the web UI is on) and the no-owner warning. */
+async function printWebLinkAndOwnerNotice(daemonPid?: number): Promise<void> {
+  const { config, ownerMissingWarning } = await import("../config.js");
+  const pid = daemonPid ?? getRunningPid() ?? undefined;
+  if (config.web?.enabled && pid !== undefined) {
+    const { awaitWebAccessLink, renderWebLink } = await import("./web-link.js");
+    for (const line of renderWebLink(await awaitWebAccessLink({ tomoHome: TOMO_HOME, daemonPid: pid }))) console.log(line);
+  }
+  const ownerWarning = ownerMissingWarning();
+  if (ownerWarning) console.log(ownerWarning);
 }
 
 export type BackgroundClaimOutcome =

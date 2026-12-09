@@ -22,6 +22,28 @@ export interface StartupProblem {
 /** The launchd label of Tomo's LaunchAgent (service.ts LAUNCH_AGENT_LABEL; not imported to keep this module light). */
 const LAUNCH_AGENT_LABEL = "ai.tomo";
 
+/** This process is the daemon the LaunchAgent started. */
+export function runningUnderLaunchAgent(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.XPC_SERVICE_NAME === LAUNCH_AGENT_LABEL;
+}
+
+/** Set by a daemon that restarts itself by SIGTERM: exit non-zero so the LaunchAgent relaunches it. */
+export const RELAUNCH_ON_EXIT_ENV = "TOMO_RELAUNCH_ON_EXIT";
+export const RELAUNCH_EXIT_CODE = 75;
+
+/**
+ * How a start that failed on `problem` ends. Under the LaunchAgent a setup
+ * problem (a bad token, a missing permission or program, a broken config)
+ * exits 0: the plist restarts only on a non-zero exit, and retrying every
+ * 30 seconds cannot fix what only the person can. Anything else exits 1, so
+ * launchd tries again (a network blip, a crash). Outside launchd a failure is
+ * always 1.
+ */
+export function startupFailureExit(problem: StartupProblem, env: NodeJS.ProcessEnv = process.env): { code: number; waitingForFix: boolean } {
+  const waitingForFix = problem.setup === true && runningUnderLaunchAgent(env);
+  return { code: waitingForFix ? 0 : 1, waitingForFix };
+}
+
 const TERMINAL_APPS: Record<string, string> = {
   Apple_Terminal: "Terminal",
   "iTerm.app": "iTerm",
@@ -145,7 +167,8 @@ function firstLine(err: unknown): string {
 /** Why the whole daemon could not start (or stopped): for the report `tomo status` shows. */
 export function explainStartupFailure(err: unknown): StartupProblem {
   if ((err as { name?: unknown } | null)?.name === "NoChannelStartedError") {
-    return { reason: "None of the channels could start (see each channel below)." };
+    // Thrown only when every channel failed on a setup problem (others fail fast).
+    return { setup: true, reason: "None of the channels could start (see each channel below)." };
   }
   return { reason: firstLine(err) };
 }

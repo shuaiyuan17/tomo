@@ -109,6 +109,10 @@ export async function runChannelSetup(
   }
 
   const result: ChannelSetupResult = { channels };
+  if (channels.length === 0) {
+    // The web UI only answers while you are on it: nothing reaches you unasked.
+    prompts.log.info("Tomo answers you in the web UI. Reminders, scheduled tasks and notices need Telegram or iMessage; add one any time with `tomo config` → Channels.");
+  }
 
   if (channels.includes("telegram")) {
     prompts.note([

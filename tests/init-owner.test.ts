@@ -104,8 +104,10 @@ describe("runChannelSetup (init channel step)", () => {
   });
 
   it("can start with just the web UI: no chat channel, nothing more asked", async () => {
-    const { port } = scripted({ multiselect: [["web"]] });
+    const { port, logs } = scripted({ multiselect: [["web"]] });
     expect(await runChannelSetup(port, { isMac: true, probeImsg: async () => true })).toEqual({ channels: [] });
+    // What web only cannot do is said up front.
+    expect(logs.some((l) => l.includes("Reminders, scheduled tasks and notices need Telegram or iMessage"))).toBe(true);
     // Web picked next to a chat channel changes nothing.
     const both = scripted({ multiselect: [["web", "telegram"]], password: [TOKEN], text: ["42"] });
     expect((await runChannelSetup(both.port, { isMac: true, probeImsg: async () => true }))?.channels).toEqual(["telegram"]);

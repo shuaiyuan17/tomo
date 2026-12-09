@@ -7,6 +7,7 @@ import {
   addOwnerHandles,
   convertLegacyIdentities,
   currentOwner,
+  deriveOwnerName,
   ensureOwnerBlock,
   promptImessageOwnerHandles,
   promptTelegramUserId,
@@ -42,11 +43,11 @@ export async function configOwner(): Promise<void> {
     if (!owner) {
       p.log.warn("No owner is set, so every DM is ignored.");
       const name = await p.text({
-        message: "Your name (first word becomes your session id)",
+        message: "Your name (its first word, in plain letters, becomes your session id)",
         placeholder: "e.g. alex",
       });
       if (p.isCancel(name)) return;
-      const ownerName = String(name ?? "").trim().split(/\s+/)[0]?.toLowerCase() || "owner";
+      const ownerName = deriveOwnerName(String(name ?? ""));
       ensureOwnerBlock(cfg, ownerName);
       setOwnerDisplayName(cfg, String(name ?? ""));
       saveConfig(cfg);

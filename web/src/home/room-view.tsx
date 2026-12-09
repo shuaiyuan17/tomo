@@ -91,7 +91,7 @@ export function RoomView({ scene, revision, status, now, label, handle, onFailur
     // eslint-disable-next-line react-hooks/exhaustive-deps -- language.language: signValues reads the current language through i18n
     [status, now, language.language]);
   // The sun and moon move slowly: their place is rounded so a tick does not redraw the window for nothing.
-  const signature = JSON.stringify([[...state.conditions].sort(), state.values, state.subagents, state.hasPet, { ...state.sky, progress: Math.round(state.sky.progress * 200) }]);
+  const signature = JSON.stringify([[...state.conditions].sort(), state.values, state.subagents, state.fill === undefined ? null : Math.round(state.fill * 100), state.hasPet, { ...state.sky, progress: Math.round(state.sky.progress * 200) }]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `signature` stands in for `state`, which is new every tick
   useEffect(() => { if (ready) stage.current?.setState(state); }, [signature, ready, scene, revision]);
 

@@ -96,10 +96,16 @@ export function SentFileCard({ file, sessionId }: { file: SentFile; sessionId: s
       setFailed(false);
     } catch { setFailed(true); }
   };
+  // Which opening a read belongs to: one that answers after its preview was closed does not open it again.
+  const opening = useRef(0);
   const open = async () => {
+    const mine = ++opening.current;
     setPreview({});
-    try { setPreview({ text: await (await read()).text() }); } catch { setPreview({ failed: true }); }
+    let next: { text?: string; failed?: boolean };
+    try { next = { text: await (await read()).text() }; } catch { next = { failed: true }; }
+    if (opening.current === mine) setPreview(next);
   };
+  const closePreview = () => { opening.current++; setPreview(null); };
   const size = formatSize(file.size);
   return <span role="group" aria-label={i18n.t("chat:file.labelSize", { name: file.name, size })} data-sent-file=""
     className="inline-flex max-w-[320px] items-center gap-2.5 rounded-xl border bg-card/70 py-2 pr-1.5 pl-3">
@@ -111,7 +117,7 @@ export function SentFileCard({ file, sessionId }: { file: SentFile; sessionId: s
       className="grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground"><Eye className="size-4" strokeWidth={1.75} /></button>}
     <button type="button" onClick={() => void download()} aria-label={i18n.t("chat:file.download", { name: file.name })} title={i18n.t("chat:file.download", { name: file.name })}
       className="grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground"><Download className="size-4" strokeWidth={1.75} /></button>
-    <TextPreview name={file.name} preview={preview} onClose={() => setPreview(null)} />
+    <TextPreview name={file.name} preview={preview} onClose={closePreview} />
   </span>;
 }
 

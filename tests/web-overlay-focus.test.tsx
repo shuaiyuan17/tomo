@@ -51,3 +51,14 @@ describe.each(Object.entries(overlays))("%s", (_name, element) => {
     expect(document.activeElement).toBe(trigger);
   });
 });
+
+it("a file preview closed while it loads stays closed when the file arrives", async () => {
+  let arrive!: (response: Response) => void;
+  vi.stubGlobal("fetch", () => new Promise<Response>((resolve) => { arrive = resolve; }));
+  await act(async () => root.render(overlays["a file preview"]));
+  await act(async () => host.querySelector<HTMLButtonElement>("button")!.click());
+  await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true })); });
+  await act(async () => { vi.advanceTimersByTime(200); });
+  await act(async () => { arrive(new Response("hello")); await vi.advanceTimersByTimeAsync(50); });
+  expect(host.querySelector("[role=dialog]")).toBeNull();
+});

@@ -415,6 +415,14 @@ describe("synthetic rejection and exception in a real process", () => {
     expect(stderr).toContain("Full Disk Access");
   });
 
+  it("still exits, and runs the later exit listeners, when an exit listener throws", { timeout: 60_000 }, async () => {
+    const { code, stdout, stderr } = await runChild("startup-fatal-exit-throws");
+    expect(code).toBe(1);
+    expect(stdout).not.toContain("ALIVE");
+    expect(stdout).toContain("CLEANUP");
+    expect(stderr).toContain("exit was interrupted");
+  });
+
   it("exits non-zero on a synthetic uncaught exception, with the marker on stderr", { timeout: 60_000 }, async () => {
     const { code, stdout, stderr } = await runChild("exception");
     expect(code).toBe(1);                // launchd KeepAlive sees a failure
@@ -422,5 +430,24 @@ describe("synthetic rejection and exception in a real process", () => {
     expect(stdout).toContain(`marker=${UNCAUGHT_EXCEPTION_MARKER}`);
     expect(stderr).toContain(UNCAUGHT_EXCEPTION_MARKER);
     expect(stderr).toContain("synthetic uncaught exception");
+  });
+});
+
+describe("installProcessErrorHandlers fatal exit", () => {
+  it("forces the exit when exit() itself throws (pino's final flush before the log file opened)", () => {
+    const target = new EventEmitter();
+    const exit = vi.fn(() => { throw new Error("sonic boom is not ready yet"); });
+    const forceExit = vi.fn();
+    const stderr = vi.fn();
+    const uninstall = installProcessErrorHandlers({
+      target, logger: { error: vi.fn(), fatal: vi.fn() }, exit, forceExit, writeStderr: stderr,
+    });
+    try {
+      target.emit("uncaughtException", new Error("no channel started"));
+      expect(exit).toHaveBeenCalledWith(1);
+      expect(forceExit).toHaveBeenCalledWith(1);
+    } finally {
+      uninstall();
+    }
   });
 });

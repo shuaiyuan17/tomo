@@ -37,6 +37,14 @@ export interface ProcessErrorHandlerOptions {
   beforeExit?: (err: Error) => void;
   /** Injected for tests. Defaults to `process.exit`. */
   exit?: (code: number) => void;
+  /**
+   * Injected for tests. Ends the process when `exit` itself throws: an
+   * `exit` listener can (pino's final flush throws "sonic boom is not ready
+   * yet" when the log file has not opened yet), and then the daemon lived on
+   * after saying it could not start. Defaults to running every `exit` listener
+   * (each in its own try/catch), then Node's `reallyExit`.
+   */
+  forceExit?: (code: number) => void;
   /** Injected for tests. Defaults to `process.stderr.write`. */
   writeStderr?: (line: string) => void;
   /** Injected for tests. Defaults to `Date.now`. */
@@ -152,6 +160,17 @@ export function installProcessErrorHandlers(options: ProcessErrorHandlerOptions 
 
   const logger = options.logger ?? consoleLogger;
   const exit = options.exit ?? ((code: number) => process.exit(code));
+  const forceExit = options.forceExit ?? ((code: number) => {
+    // The throwing listener stopped Node from running the ones after it (the
+    // pid-file release among them). Run each one now, each on its own, so a
+    // second throw cannot stop the rest. They are idempotent cleanups.
+    for (const listener of process.listeners("exit")) {
+      try { (listener as (code: number) => void).call(process, code); } catch { /* keep going */ }
+    }
+    const really = (process as unknown as { reallyExit?: (code: number) => void }).reallyExit;
+    if (typeof really === "function") really.call(process, code);
+    process.kill(process.pid, "SIGKILL");
+  });
   const writeStderr = options.writeStderr ?? ((line: string) => { process.stderr.write(line); });
   const now = options.now ?? Date.now;
   const schedule = options.schedule ?? ((fn, ms) => { setTimeout(fn, ms).unref(); });
@@ -259,7 +278,12 @@ export function installProcessErrorHandlers(options: ProcessErrorHandlerOptions 
       }
     }
 
-    exit(1);
+    try {
+      exit(1);
+    } catch (exitErr) {
+      try { writeStderr(`${UNCAUGHT_EXCEPTION_MARKER} exit was interrupted (${describeReason(exitErr)}); forcing it\n`); } catch { /* stderr closed */ }
+      forceExit(1);
+    }
   };
 
   target.on("unhandledRejection", onRejection);

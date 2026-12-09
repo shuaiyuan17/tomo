@@ -73,7 +73,7 @@ export const notices = {
     class: { safeguard: "safety classifier refusal", auth: "authentication failure", usageLimit: "usage limit reached", other: "error" },
     recoverySafeguard: "Recovery: compact the range since the last good turn: {{command}}. Until that is done and the session reloads, the next turn there may still be refused.",
     recoverySafeguardRewind: "Recovery: compact the range since the last good turn: {{command}} — or send /rewind in this DM. Until that is done and the session reloads, the next turn there may still be refused.",
-    recoveryAuth: "Recovery: send /login in this DM to refresh the Claude login (handled by Tomo directly, no model turn needed). If that fails, run `claude auth login` on the host.",
+    recoveryAuth: "Recovery: send /login in this DM to refresh the Claude login (handled by Tomo directly, no model turn needed). If that fails, run `tomo login` on the Mac running Tomo.",
     recoveryUsageLimit: "Recovery: wait for the usage window to reset (/usage shows when).",
     recoveryOther: "Recovery: check the Tomo log (~/.tomo/logs/tomo.log) for details.",
   },
@@ -82,6 +82,7 @@ export const notices = {
     cron: "[error] cron failed: {{error}}",
     continuity: "[error] continuity failed: {{error}}",
     bare: "{{error}}",
+    authHint: "{{error}}\n\nTomo isn't signed in to Claude. To sign in, run `tomo login` in a terminal on the Mac running Tomo, or send /login in your Telegram or iMessage DM.",
     rewindHint: "{{error}}\n\nIn your owner DM, use /rewind to return to before the last user message, or /rewind N to go back further, then send an edited request. This changes conversation context only; completed actions are not undone.",
   },
   cron: {

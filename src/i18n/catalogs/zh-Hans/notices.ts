@@ -66,7 +66,7 @@ export const notices = {
     class: { safeguard: "被安全分类器拒绝", auth: "认证失败", usageLimit: "达到用量上限", other: "错误" },
     recoverySafeguard: "恢复方法：压缩上次正常回合以来的内容：{{command}}。在完成压缩并重新加载 session 之前，那里的下一个回合仍可能被拒绝。",
     recoverySafeguardRewind: "恢复方法：压缩上次正常回合以来的内容：{{command}}，或者在这个私聊里发送 /rewind。在完成压缩并重新加载 session 之前，那里的下一个回合仍可能被拒绝。",
-    recoveryAuth: "恢复方法：在这个私聊里发送 /login 刷新 Claude 登录（由 Tomo 直接处理，不需要模型回合）。如果不行，请在主机上运行 `claude auth login`。",
+    recoveryAuth: "恢复方法：在这个私聊里发送 /login 刷新 Claude 登录（由 Tomo 直接处理，不需要模型回合）。如果不行，请在运行 Tomo 的 Mac 上执行 `tomo login`。",
     recoveryUsageLimit: "恢复方法：等用量窗口重置（/usage 可以看到时间）。",
     recoveryOther: "恢复方法：查看 Tomo 日志（~/.tomo/logs/tomo.log）了解详情。",
   },
@@ -75,6 +75,7 @@ export const notices = {
     cron: "[错误] cron 失败：{{error}}",
     continuity: "[错误] 心跳失败：{{error}}",
     bare: "{{error}}",
+    authHint: "{{error}}\n\nTomo 还没有登录 Claude。登录方法：在运行 Tomo 的 Mac 的终端里执行 `tomo login`，或者在你的 Telegram 或 iMessage 私聊里发送 /login。",
     rewindHint: "{{error}}\n\n在你的 owner 私聊里，用 /rewind 回到最近一条用户消息之前，或用 /rewind N 回退更多，然后发送修改后的请求。这只改变对话上下文，已完成的操作不会撤销。",
   },
   cron: {

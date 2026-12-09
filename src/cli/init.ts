@@ -102,7 +102,7 @@ export const initCommand = new Command("init")
       const why = runtime.reason === "rate-limited" ? "the Claude service is rate-limiting or overloaded"
         : runtime.reason === "network" ? "the network or the Claude service is unreachable"
         : "the check timed out";
-      p.log.warn(`Couldn't verify your Claude login because ${why}. That says nothing about the login itself — continuing. If Tomo doesn't answer later, retry \`tomo init\` or send /login from your owner DM.`);
+      p.log.warn(`Couldn't verify your Claude login because ${why}. That says nothing about the login itself — continuing. If Tomo doesn't answer later, run \`tomo login\`.`);
     } else if (runtime.kind === "ok") {
       s0.stop(`Claude Code ready (${runtime.version}; ${runtime.auth === "api-key" ? "using ANTHROPIC_API_KEY" : "logged in"})`);
     } else {
@@ -113,9 +113,8 @@ export const initCommand = new Command("init")
       } else {
         p.log.warn([
           "Continuing without a Claude login. Tomo will not answer until you either:",
-          "  • send /login from your owner DM once Tomo is running,",
-          "  • set an API key with `tomo config` → Anthropic authentication, or",
-          "  • run `tomo init` again.",
+          "  • run `tomo login` (or send /login from your Telegram or iMessage DM once Tomo is running), or",
+          "  • set an API key with `tomo config` → Anthropic authentication.",
         ].join("\n"));
       }
     }

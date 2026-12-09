@@ -56,7 +56,7 @@ tomo web        # add --open to open it in your browser
 ### Requirements
 
 - **Node.js 22.16+ or 24+** (Node 23 is not supported; Tomo keeps its runtime state in the built-in `node:sqlite`)
-- **A Claude login or an Anthropic API key.** Tomo bundles the Claude Code binary through its Agent SDK dependency, so no separate `claude` install is needed; `tomo init` offers to log in, and `/login` in your DM refreshes it later. [LiteLLM gateways](docs/configuration.md#litellm--chatgpt-subscription-models) support other backends.
+- **A Claude login or an Anthropic API key.** Tomo bundles the Claude Code binary through its Agent SDK dependency, so no separate `claude` install is needed; `tomo init` offers to log in, and `tomo login` (or `/login` in your DM) refreshes it later. [LiteLLM gateways](docs/configuration.md#litellm--chatgpt-subscription-models) support other backends.
 - **Optionally, a messaging channel** (the web UI works without one):
   - **Telegram** — a bot token from [@BotFather](https://t.me/BotFather)
   - **iMessage** — a Mac with its own iMessage address for Tomo, the [imsg CLI](https://github.com/openclaw/imsg), Full Disk Access and Messages automation. Follow the [iMessage setup guide](docs/imessage-setup.md)

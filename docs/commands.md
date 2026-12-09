@@ -6,6 +6,7 @@ Two surfaces: the `tomo` CLI on the machine running the daemon, and slash comman
 
 ```bash
 tomo init              # First-time setup
+tomo login             # Sign Tomo in to Claude (the same login /login makes in a DM)
 tomo config            # Interactive settings (authentication, model, LiteLLM, owner, channels, groups)
 tomo start             # Start in background (daemon); waits until each channel is up or says why it is not
 tomo start -f          # Start in foreground (for dev)

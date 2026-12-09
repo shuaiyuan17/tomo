@@ -26,6 +26,7 @@ import {
   mergeInitConfig,
   precreateOwnerSessionUnlessAdoptable,
   ownerSummary,
+  imsgPathForLaunchd,
   probeImsgCli,
   requireUserName,
   runChannelSetup,
@@ -296,6 +297,8 @@ export const initCommand = new Command("init")
         telegramSenders: (token, code) => withSpinner("Looking for your code", () => telegramPrivateSenders(token, code)),
         chatDbReadError: () => chatDbReadError(),
         terminalApp: terminalAppName() ?? "your terminal app",
+        // A cliPath already set (by hand) stays as it is.
+        locateImsg: () => (existingImsgCliPath(existingConfig) ? undefined : imsgPathForLaunchd()),
       });
       if (!setup) {
         p.cancel("Setup cancelled.");
@@ -373,6 +376,7 @@ export const initCommand = new Command("init")
         telegramToken: setup.telegramToken,
         telegramUserId: setup.telegramUserId,
         imessageHandles: setup.imessageHandles,
+        imsgCliPath: setup.imsgCliPath,
         model: model as string,
         city: (city as string) ?? "",
         groupSecret,
@@ -581,4 +585,9 @@ function applyPersonality(file: string, content: string, p: Personality): string
 function cancelSetup(): never {
   p.cancel("Setup cancelled.");
   process.exit(0);
+}
+
+function existingImsgCliPath(config: Record<string, unknown> | undefined): boolean {
+  const channels = config?.channels as Record<string, { cliPath?: unknown } | undefined> | undefined;
+  return typeof channels?.imessage?.cliPath === "string" && channels.imessage.cliPath.trim() !== "";
 }

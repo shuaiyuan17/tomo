@@ -14,6 +14,9 @@ import {
 } from "./config/owner-setup.js";
 import { errorMessage } from "../error-text.js";
 import { parseAnthropicAuthConfig } from "../auth.js";
+import { accessSync, constants, statSync } from "node:fs";
+import { delimiter, isAbsolute, join } from "node:path";
+import { LAUNCH_AGENT_PATH } from "./service.js";
 import type { TelegramSenders, TelegramTokenCheck } from "./setup-probes.js";
 
 export type InitChannel = "telegram" | "imessage";
@@ -27,6 +30,8 @@ export interface InitAnswers {
   telegramUserId?: string;
   /** Normalized handles; empty when the user explicitly chose to add them later. */
   imessageHandles?: string[];
+  /** imsg's absolute path, when Tomo started at login would not find it on its PATH. */
+  imsgCliPath?: string;
   model: string;
   city?: string;
   groupSecret?: string | null;
@@ -47,7 +52,7 @@ export function buildInitConfig(a: InitAnswers & { ownerName?: string }): { conf
   };
   const channels: Record<string, Record<string, unknown>> = {};
   if (a.channels.includes("telegram") && a.telegramToken) channels.telegram = { token: a.telegramToken };
-  if (a.channels.includes("imessage")) channels.imessage = { provider: "imsg" };
+  if (a.channels.includes("imessage")) channels.imessage = { provider: "imsg", ...(a.imsgCliPath ? { cliPath: a.imsgCliPath } : {}) };
   const config: Record<string, unknown> = {
     owner: {
       name: owner.name,
@@ -80,6 +85,7 @@ export interface ChannelSetupResult {
   telegramToken?: string;
   telegramUserId?: string;
   imessageHandles?: string[];
+  imsgCliPath?: string;
 }
 
 /**
@@ -101,6 +107,8 @@ export async function runChannelSetup(
     chatDbReadError?: () => "missing" | "no-access" | null;
     /** The app that needs Full Disk Access for that read. */
     terminalApp?: string;
+    /** imsg's absolute path to save, when the LaunchAgent's PATH would miss it (imsgPathForLaunchd). */
+    locateImsg?: () => string | undefined;
   },
 ): Promise<ChannelSetupResult | null> {
   let channels: InitChannel[];
@@ -208,6 +216,12 @@ export async function runChannelSetup(
     ].join("\n"), "iMessage");
     if (!(await opts.probeImsg())) {
       prompts.log.warn("imsg was not found. Install it (brew install steipete/tap/imsg) before `tomo start`, or set its path with `tomo config` → Channels → iMessage.");
+    } else {
+      const cliPath = opts.locateImsg?.();
+      if (cliPath) {
+        result.imsgCliPath = cliPath;
+        prompts.log.info(`imsg is at ${cliPath}, outside the PATH Tomo gets when it starts at login; saving that full path.`);
+      }
     }
     const dbError = opts.chatDbReadError?.();
     if (dbError === null) {
@@ -284,6 +298,40 @@ export function ownerSummary(owner: OwnerConfig): string {
     ...(owner.telegram.length ? [`Telegram: ${owner.telegram.join(", ")}`] : []),
     ...(owner.imessage.length ? [`iMessage: ${owner.imessage.join(", ")}`] : []),
   ].join("\n");
+}
+
+function isExecutableFile(path: string): boolean {
+  try {
+    accessSync(path, constants.X_OK);
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** The first `name` on a PATH-style list (absolute directories only), or undefined. */
+export function findOnPath(name: string, pathList: string, isExecutable: (path: string) => boolean = isExecutableFile): string | undefined {
+  for (const dir of pathList.split(delimiter)) {
+    if (!isAbsolute(dir)) continue;
+    const candidate = join(dir, name);
+    if (isExecutable(candidate)) return candidate;
+  }
+  return undefined;
+}
+
+/**
+ * The imsg this shell runs, when Tomo started by the LaunchAgent (its own,
+ * fixed PATH) would not run the same one: e.g. imsg in ~/.local/bin. Init
+ * saves it as `channels.imessage.cliPath`. Undefined when both find the same
+ * file, or the shell finds none.
+ */
+export function imsgPathForLaunchd(
+  shellPath: string = process.env.PATH ?? "",
+  isExecutable: (path: string) => boolean = isExecutableFile,
+): string | undefined {
+  const shell = findOnPath("imsg", shellPath, isExecutable);
+  if (!shell) return undefined;
+  return findOnPath("imsg", LAUNCH_AGENT_PATH, isExecutable) === shell ? undefined : shell;
 }
 
 /** Does the imsg CLI run? (`imsg --version`, 5s.) */

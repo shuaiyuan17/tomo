@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import {
   buildInitConfig,
   askClaudeAuth,
+  findOnPath,
+  imsgPathForLaunchd,
   checkClaudeRuntime,
   classifyVerifyFailure,
   decideOwnerName,
@@ -242,6 +244,31 @@ describe("checkClaudeRuntime (no separately installed `claude` needed)", () => {
       .resolves.toEqual({ kind: "not-logged-in", version: "v" });
     await expect(checkClaudeRuntime({ resolveExecutable: exe, version: async () => { throw new Error("ENOENT"); }, env: {} }))
       .resolves.toMatchObject({ kind: "missing" });
+  });
+});
+
+describe("imsg outside the LaunchAgent's PATH", () => {
+  const files = (...paths: string[]) => (p: string) => paths.includes(p);
+  it("gives the shell's imsg when the LaunchAgent would find none, or another one", () => {
+    expect(imsgPathForLaunchd("/Users/alex/.local/bin:/usr/bin", files("/Users/alex/.local/bin/imsg"))).toBe("/Users/alex/.local/bin/imsg");
+    expect(imsgPathForLaunchd("/Users/alex/.local/bin:/opt/homebrew/bin", files("/Users/alex/.local/bin/imsg", "/opt/homebrew/bin/imsg"))).toBe("/Users/alex/.local/bin/imsg");
+  });
+  it("nothing to save when both find the same file, or the shell finds none; relative PATH entries are skipped", () => {
+    expect(imsgPathForLaunchd("/opt/homebrew/bin:/usr/bin", files("/opt/homebrew/bin/imsg"))).toBeUndefined();
+    expect(imsgPathForLaunchd("/usr/bin", files())).toBeUndefined();
+    expect(findOnPath("imsg", "bin:/x", files("bin/imsg", "/x/imsg"))).toBe("/x/imsg");
+  });
+  it("init writes it as channels.imessage.cliPath, and says so", async () => {
+    const { port, logs } = scripted({ multiselect: [["imessage"]], text: ["+1 (555) 555-0123"] });
+    const result = await runChannelSetup(port, { isMac: true, probeImsg: async () => true, locateImsg: () => "/Users/alex/.local/bin/imsg" });
+    expect(result?.imsgCliPath).toBe("/Users/alex/.local/bin/imsg");
+    expect(logs.some((l) => l.includes("/Users/alex/.local/bin/imsg"))).toBe(true);
+    const { config } = buildInitConfig({ userName: "Alex", channels: ["imessage"], imessageHandles: [], imsgCliPath: result?.imsgCliPath, model: "m" });
+    expect((config.channels as Record<string, unknown>).imessage).toEqual({ provider: "imsg", cliPath: "/Users/alex/.local/bin/imsg" });
+    // imsg not running: nothing located, nothing written.
+    const missing = scripted({ multiselect: [["imessage"]], text: ["+1 (555) 555-0123"] });
+    const none = await runChannelSetup(missing.port, { isMac: true, probeImsg: async () => false, locateImsg: () => "/x/imsg" });
+    expect(none?.imsgCliPath).toBeUndefined();
   });
 });
 

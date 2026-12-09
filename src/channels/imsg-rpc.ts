@@ -695,13 +695,13 @@ export class ImsgRpcClient {
   private scheduleCapabilityRetry(attempt: number): void {
     if (this.stopping || this.capabilityRetryTimer) return;
     if (attempt >= this.capabilityRetryDelaysMs.length) {
-      // Hard operational prerequisite: without `imsg launch` (bridge
-      // injected), the IMCore-backed outbound RPCs — send.rich, tapback,
-      // message.unsend, group.rename, typing — have no live path and BLOCK
-      // until their request timeouts (30s / 5s) fire. Inbound watch and plain
-      // AppleScript `send` still work, but outbound is effectively dead. Warn
-      // loudly (only now, after the silent retries) so a cutover that skipped
-      // `imsg launch` is obvious in the logs.
+      // The bridge (`imsg launch`, SIP off) is optional: without it the
+      // IMCore-backed RPCs — send.rich, tapback, message.unsend, group.rename,
+      // typing — have no live path and would block until their request
+      // timeouts, so the channel gates each of them on advancedFeatures.
+      // Inbound watch and plain AppleScript `send` still work. Say so once,
+      // after the silent retries, at info: running without it is a supported
+      // setup, not a fault.
       //
       // Two operationally different failures reach this point, and the
       // warning must say which it saw — a confidently wrong remedy is worse
@@ -712,14 +712,14 @@ export class ImsgRpcClient {
       //   timeout, malformed JSON) → capabilities are UNKNOWN, the bridge may
       //   be fine, and `imsg launch` likely won't help.
       if (this.lastCapabilityProbeError == null) {
-        log.warn(
+        log.info(
           { retriesExhausted: this.capabilityRetryDelaysMs.length },
-          "imsg bridge NOT injected (advanced_features=false) after startup retries: run `imsg launch`. Until then, outbound tapback/typing/unsend/rename/threaded-reply RPCs will hang until timeout; only inbound watch and plain sends work. The channel keeps re-probing in the background and picks the bridge up automatically once it is injected.",
+          "imsg bridge not injected (advanced_features=false): running without the optional extras. Plain sends and inbound work; tapbacks, unsend, group rename, typing and threaded replies are off. To turn them on, disable SIP and run `imsg launch`. The channel keeps re-probing in the background and picks the bridge up once it is injected.",
         );
       } else {
         log.warn(
           { err: this.lastCapabilityProbeError, retriesExhausted: this.capabilityRetryDelaysMs.length },
-          "imsg status probe still failing after startup retries — capabilities UNKNOWN, assuming basic features. This is a probe failure, not (necessarily) a missing bridge: check the imsg binary first (`imsg status --json`) before reaching for `imsg launch`. Typing and threaded replies degrade to no-ops (they are capability-gated); tapback/unsend/rename are NOT gated and will still be attempted — if the bridge is in fact absent they hang until their request timeout. The channel keeps re-probing in the background.",
+          "imsg status probe still failing after startup retries — capabilities UNKNOWN, assuming basic features. This is a probe failure, not (necessarily) a missing bridge: check the imsg binary first (`imsg status --json`) before reaching for `imsg launch`. Until a probe answers, the bridge features (tapback, unsend, rename, typing, threaded replies) are refused or skipped rather than attempted. The channel keeps re-probing in the background.",
         );
       }
       return;

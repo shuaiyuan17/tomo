@@ -187,12 +187,14 @@ describe("imsg edit gating requires the full capability set", () => {
 // restart, and a race that resolves itself resolves without a warning.
 
 describe("imsg capability re-probe (#258)", () => {
-  const bridgeWarns = (spy: { mock: { calls: unknown[][] } }) =>
-    spy.mock.calls.filter((c) => c.some((a) => typeof a === "string" && a.includes("imsg bridge NOT injected")));
+  // Running without the bridge is a supported setup: the notice is info, never a warning.
+  const bridgeNotices = (spy: { mock: { calls: unknown[][] } }) =>
+    spy.mock.calls.filter((c) => c.some((a) => typeof a === "string" && a.includes("imsg bridge not injected")));
 
   it("retries a degraded startup probe with backoff and upgrades SILENTLY when the bridge comes up", async () => {
     vi.useFakeTimers();
     const warnSpy = vi.spyOn(log, "warn");
+    const infoSpy = vi.spyOn(log, "info");
     let probeCount = 0;
     const probe = vi.fn(async () => {
       probeCount++;
@@ -225,7 +227,8 @@ describe("imsg capability re-probe (#258)", () => {
     // The loop ended (no further probes) and the whole race resolved silently.
     await vi.advanceTimersByTimeAsync(60_000);
     expect(probe).toHaveBeenCalledTimes(3);
-    expect(bridgeWarns(warnSpy)).toHaveLength(0);
+    expect(bridgeNotices(infoSpy)).toHaveLength(0);
+    expect(bridgeNotices(warnSpy)).toHaveLength(0);
     await channel.stop();
   });
 
@@ -256,17 +259,19 @@ describe("imsg capability re-probe (#258)", () => {
   it("warns only after the retry schedule is exhausted, then a later on-demand re-probe still heals", async () => {
     vi.useFakeTimers();
     const warnSpy = vi.spyOn(log, "warn");
+    const infoSpy = vi.spyOn(log, "info");
     let bridgeUp = false;
     const probe = vi.fn(async () => (bridgeUp ? CAPS_FULL : CAPS_BASIC));
     const { channel, requests } = makeChannel({
       config: { probeCapabilities: probe, capabilityRetryDelaysMs: [1_000] },
     });
     await channel.start();
-    expect(bridgeWarns(warnSpy)).toHaveLength(0); // silent while retries are pending
+    expect(bridgeNotices(infoSpy)).toHaveLength(0); // silent while retries are pending
+    expect(bridgeNotices(warnSpy)).toHaveLength(0);
 
     await vi.advanceTimersByTimeAsync(1_000); // last retry fails → the warning fires ONCE
     expect(probe).toHaveBeenCalledTimes(2);
-    expect(bridgeWarns(warnSpy)).toHaveLength(1);
+    expect(bridgeNotices(infoSpy)).toHaveLength(1);
 
     // The bridge appears later (Messages.app finally up, or the user ran
     // `imsg launch`). A gated call past the rate-limit floor kicks a
@@ -282,7 +287,7 @@ describe("imsg capability re-probe (#258)", () => {
     await settle();
     await stopTyping();
     expect(requests().some((r) => r.method === "typing")).toBe(true);
-    expect(bridgeWarns(warnSpy)).toHaveLength(1); // still exactly one warning
+    expect(bridgeNotices(infoSpy)).toHaveLength(1); // still exactly one warning
     await channel.stop();
   });
 
@@ -402,6 +407,7 @@ describe("imsg capability re-probe (#258)", () => {
     // subsystem (the same confidently-wrong-message shape #258 is about).
     vi.useFakeTimers();
     const warnSpy = vi.spyOn(log, "warn");
+    const infoSpy = vi.spyOn(log, "info");
     const probe = vi.fn(async () => { throw new Error("spawn imsg ENOENT"); });
     const { channel } = makeChannel({
       config: { probeCapabilities: probe, capabilityRetryDelaysMs: [1_000] },
@@ -413,13 +419,14 @@ describe("imsg capability re-probe (#258)", () => {
     const probeFailWarns = warnSpy.mock.calls.filter((c) =>
       c.some((a) => typeof a === "string" && a.includes("imsg status probe still failing")));
     expect(probeFailWarns).toHaveLength(1);
-    expect(bridgeWarns(warnSpy)).toHaveLength(0); // never blames the bridge
+    expect(bridgeNotices(infoSpy)).toHaveLength(0); // never blames the bridge
     await channel.stop();
   });
 
   it("blames the bridge at exhaustion when the LAST probe answered (even if earlier ones threw)", async () => {
     vi.useFakeTimers();
     const warnSpy = vi.spyOn(log, "warn");
+    const infoSpy = vi.spyOn(log, "info");
     let probeCount = 0;
     const probe = vi.fn(async () => {
       probeCount++;
@@ -433,7 +440,8 @@ describe("imsg capability re-probe (#258)", () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(probe).toHaveBeenCalledTimes(2);
 
-    expect(bridgeWarns(warnSpy)).toHaveLength(1); // accurate: run `imsg launch`
+    expect(bridgeNotices(infoSpy)).toHaveLength(1); // accurate: run `imsg launch`
+    expect(bridgeNotices(warnSpy)).toHaveLength(0); // and not as a warning
     const probeFailWarns = warnSpy.mock.calls.filter((c) =>
       c.some((a) => typeof a === "string" && a.includes("imsg status probe still failing")));
     expect(probeFailWarns).toHaveLength(0);

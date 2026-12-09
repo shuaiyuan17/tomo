@@ -171,6 +171,26 @@ describe("imsg group rename and typing", () => {
   });
 });
 
+describe("imsg bridge-only actions without the bridge", () => {
+  // Without `imsg launch` the RPC is accepted and then blocks until its 30s
+  // request timeout. Refuse at once, with a reason, and send nothing.
+  it.each([
+    ["tapback", (c: ReturnType<typeof makeChannel>["channel"]) => c.reactToMessage(DM_GUID, "target-guid", "love")],
+    ["unsend", (c: ReturnType<typeof makeChannel>["channel"]) => c.unsendMessage(DM_GUID, "mine-1")],
+    ["group rename", (c: ReturnType<typeof makeChannel>["channel"]) => c.setChatTitle(GROUP_GUID, "New Title")],
+  ])("refuses %s at once and sends no RPC", async (action, run) => {
+    const { channel, requests } = makeChannel({ caps: CAPS_BASIC });
+    await channel.start();
+    const before = requests().length;
+
+    await expect(run(channel)).rejects.toThrow(new RegExp(`${action} needs the optional imsg bridge`));
+    expect(requests().slice(before).map((r) => r.method)).toEqual(
+      expect.not.arrayContaining(["tapback", "message.unsend", "group.rename"]),
+    );
+    await channel.stop();
+  });
+});
+
 // --- Mark read ------------------------------------------------------------------
 
 describe("imsg mark-as-read", () => {

@@ -11,7 +11,7 @@ import { log } from "./logger.js";
  *
  * Telegram only: a private chat's id there is the sender's user ID, the value
  * the owner has to enter. Kept small (the latest few senders) and written at
- * most once per sender per hour (BlockedInboundLog's own rate limit).
+ * most once a minute (IgnoredDmRecorder).
  */
 export interface IgnoredDm { id: string; lastSeenAt: number }
 export interface IgnoredDms { telegram: IgnoredDm[] }
@@ -22,28 +22,69 @@ export function ignoredDmsPath(tomoHome: string): string {
   return join(tomoHome, "data", "ignored-dms.json");
 }
 
+/** Throws on unreadable or malformed text. */
+function parseIgnoredDms(text: string): IgnoredDms {
+  const parsed = JSON.parse(text) as Partial<IgnoredDms> | null;
+  const list = Array.isArray(parsed?.telegram) ? parsed.telegram : [];
+  return {
+    telegram: list.filter((e): e is IgnoredDm => typeof e?.id === "string" && typeof e.lastSeenAt === "number").slice(0, KEEP),
+  };
+}
+
 export function readIgnoredDms(path: string): IgnoredDms {
   try {
-    const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<IgnoredDms> | null;
-    const list = Array.isArray(parsed?.telegram) ? parsed.telegram : [];
-    return {
-      telegram: list.filter((e): e is IgnoredDm => typeof e?.id === "string" && typeof e.lastSeenAt === "number").slice(0, KEEP),
-    };
+    return parseIgnoredDms(readFileSync(path, "utf8"));
   } catch {
     return { telegram: [] };
   }
 }
 
-/** Remember one ignored DM (newest first, one entry per sender). A failed write is only logged. */
-export function recordIgnoredDm(path: string, channel: string, chatId: string, at: number): void {
-  if (channel !== "telegram" || !/^\d+$/.test(chatId)) return;
-  try {
-    const current = readIgnoredDms(path);
-    const telegram = [{ id: chatId, lastSeenAt: at }, ...current.telegram.filter((e) => e.id !== chatId)].slice(0, KEEP);
-    mkdirSync(dirname(path), { recursive: true });
-    writeJsonAtomicSync(path, { telegram });
-  } catch (err) {
-    log.debug({ err }, "Could not record an ignored DM for tomo status");
+/**
+ * Remembers ignored DMs in memory and writes the file at most once a minute
+ * (a trailing write catches the last ones), so a flood of distinct senders
+ * costs no more than one small write a minute. Owner-only file mode: it holds
+ * full user IDs, which the log redacts. If the existing file can't be read
+ * (other than missing), it is left alone and nothing is written.
+ */
+export class IgnoredDmRecorder {
+  private entries: IgnoredDm[] = [];
+  private readonly writable: boolean;
+  private lastWriteAt = -Infinity;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(
+    private readonly path: string,
+    private readonly now: () => number = Date.now,
+    private readonly minIntervalMs = 60_000,
+  ) {
+    let writable = true;
+    try {
+      this.entries = parseIgnoredDms(readFileSync(path, "utf8")).telegram;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") writable = false;
+    }
+    this.writable = writable;
+  }
+
+  record(channel: string, chatId: string, at: number): void {
+    if (!this.writable || channel !== "telegram" || !/^\d+$/.test(chatId)) return;
+    this.entries = [{ id: chatId, lastSeenAt: at }, ...this.entries.filter((e) => e.id !== chatId)].slice(0, KEEP);
+    const wait = this.lastWriteAt + this.minIntervalMs - this.now();
+    if (wait <= 0) { this.flush(); return; }
+    if (this.timer) return;
+    this.timer = setTimeout(() => { this.timer = null; this.flush(); }, wait);
+    this.timer.unref?.();
+  }
+
+  /** Write now (tests; the trailing timer). */
+  flush(): void {
+    this.lastWriteAt = this.now();
+    try {
+      mkdirSync(dirname(this.path), { recursive: true });
+      writeJsonAtomicSync(this.path, { telegram: this.entries }, { mode: 0o600 });
+    } catch (err) {
+      log.debug({ err }, "Could not record an ignored DM for tomo status");
+    }
   }
 }
 

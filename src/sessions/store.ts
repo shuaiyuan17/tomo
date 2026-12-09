@@ -319,6 +319,10 @@ export class SessionStore {
       tailMessages?: number;
       rotateBytes?: number;
       readOnly?: boolean;
+      /** False for a command that only looks: expired sessions are left for
+       *  the daemon to delete. Unlike `readOnly`, an old or damaged registry
+       *  is still migrated or recovered, so the command sees every session. */
+      cleanup?: boolean;
       /** Tomo's database (pending notes live there). Defaults to `RuntimePaths.dbPath`. */
       dbPath?: string;
       /** The daemon's store: imports the old pending notes file and copies a
@@ -357,7 +361,7 @@ export class SessionStore {
     this.loadRegistry();
     if (!this.readOnly) {
       this.seedRegistryBackup();
-      this.cleanupExpired();
+      if (opts?.cleanup !== false) this.cleanupExpired();
     }
   }
 

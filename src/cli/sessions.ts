@@ -16,7 +16,7 @@ sessionsCommand
   .command("list")
   .description("List all sessions")
   .action(() => {
-    const store = new SessionStore(config.sessionsDir, 0, config.sdkSessionsDir);
+    const store = new SessionStore(config.sessionsDir, 0, config.sdkSessionsDir, { cleanup: false });
     const entries = store.listAllSessions();
 
     if (entries.length === 0) {

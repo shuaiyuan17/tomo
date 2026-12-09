@@ -64,7 +64,7 @@ vi.mock("../src/runtime-paths.js", () => ({
   },
 }));
 
-const { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } = await import("node:fs");
+const { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } = await import("node:fs");
 const { backupCommand, setPromptOutput, DEFAULT_RETENTION_DAYS } = await import("../src/cli/backup.js");
 
 const run = (argv: string[], answer?: string[]) => runBackupCommand(backupCommand, setPromptOutput, argv, answer);
@@ -256,6 +256,30 @@ describe("create: retention prune", () => {
 
     expect(readdirSync(paths.backups)).toContain(recent);
     expect(logs.join("\n")).not.toContain("Pruned");
+  });
+});
+
+describe("create: unfinished backups", () => {
+  it("leaves nothing behind when a copy fails", async () => {
+    liveFixture();
+    writeFileSync(join(paths.tomoHome, "data", "tomo.db"), "not a database ".repeat(100));
+    await expect(run(["create"])).rejects.toThrow();
+    expect(readdirSync(paths.backups)).toEqual([]);
+  });
+
+  it("removes the staging directory of a killed backup, never one that may still be copying or that is not its own", async () => {
+    liveFixture();
+    const old = new Date(Date.now() - 3 * 86_400_000);
+    const names = { killed: "2020-01-01_0300.tmp", copying: "2020-01-02_0300.tmp", foreign: "mine.tmp" };
+    for (const name of Object.values(names)) {
+      mkdirSync(join(paths.backups, name), { recursive: true });
+      if (name !== names.copying) utimesSync(join(paths.backups, name), old, old);
+    }
+    const { logs } = await run(["create"]);
+    const left = readdirSync(paths.backups);
+    expect(left).not.toContain(names.killed);
+    expect(left).toEqual(expect.arrayContaining([names.copying, names.foreign]));
+    expect(logs.join("\n")).toContain("Backup complete");
   });
 });
 

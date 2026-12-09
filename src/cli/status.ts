@@ -56,7 +56,7 @@ export async function gatherStatus(): Promise<StatusReport> {
 
   const daemon = getDaemonStatus();
 
-  const store = new SessionStore(defaultRuntimePaths.sessionsDir, 0, defaultRuntimePaths.sdkSessionsDir);
+  const store = new SessionStore(defaultRuntimePaths.sessionsDir, 0, defaultRuntimePaths.sdkSessionsDir, { cleanup: false });
   const sessions = store
     .listAllSessions()
     .filter((e) => e.unlinkedAt === null)

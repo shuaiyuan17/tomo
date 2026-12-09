@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { existsSync } from "node:fs";
 import { compactRefusal, daemonUnreachableRefusal } from "../lcm/background-gate.js";
 import { reserveCompact } from "../watch/background-query.js";
+import { wholeNumber } from "./whole-number.js";
 
 async function getRuntimeDirs(): Promise<{ sessionsDir: string; sdkSessionsDir: string; workspaceDir: string }> {
   const { config } = await import("../config.js");
@@ -92,7 +93,7 @@ lcmCommand
   .requiredOption("--channel-key <key>", "Channel key (e.g. telegram_123456789)")
   .action(async (opts) => {
     const paths = await getRuntimeDirs();
-    const store = new SessionStore(paths.sessionsDir, 20, paths.sdkSessionsDir);
+    const store = new SessionStore(paths.sessionsDir, 20, paths.sdkSessionsDir, { cleanup: false });
     const sid = store.getSdkSessionId(opts.channelKey);
     if (sid) {
       console.log(sid);
@@ -352,13 +353,13 @@ lcmCommand
   .option("--channel-key <key>", "Channel key (e.g. telegram_123456789)")
   .option("--session-id <id>", "SDK session ID (searches archive too)")
   .option("--query <text>", "Text to search for")
-  .option("--from-seq <n>", "Start seq number", parseInt)
-  .option("--to-seq <n>", "End seq number", parseInt)
-  .option("--limit <n>", "Max results", parseInt)
+  .option("--from-seq <n>", "Start seq number", wholeNumber)
+  .option("--to-seq <n>", "End seq number", wholeNumber)
+  .option("--limit <n>", "Max results", wholeNumber)
   .option("--json", "Output raw JSON")
   .action(async (opts) => {
     const paths = await getRuntimeDirs();
-    const store = new SessionStore(paths.sessionsDir, 20, paths.sdkSessionsDir);
+    const store = new SessionStore(paths.sessionsDir, 20, paths.sdkSessionsDir, { cleanup: false });
     const limit = opts.limit ?? 50;
     const results: Array<{ role: string; content: string; timestamp: number; seq?: number; source?: string }> = [];
 
@@ -414,7 +415,7 @@ lcmCommand
   .command("prune-tools")
   .description("Prune bulky tool results and base64 images from a session")
   .requiredOption("--session-id <id>", "SDK session ID")
-  .option("--min-size <chars>", "Only prune entries larger than N chars (default 500)", parseInt)
+  .option("--min-size <chars>", "Only prune entries larger than N chars (default 500)", wholeNumber)
   .option("--tools <names>", "Comma-separated tool names to prune (e.g. Read,Bash,WebSearch)")
   .option("--no-images", "Skip pruning base64 images")
   .option("--dry-run", "Preview what would be pruned without modifying")

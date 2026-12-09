@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.17.2 (2026-12-08)
+
+Includes privacy and hardening fixes; upgrading is recommended.
+
+### Features
+
+- **Quick jump** (#809): ⌘K / Ctrl+K in the web UI opens any page, Study tab or conversation.
+- **Sub-sessions in chat** (#814): `/tasks` in your private chat starts with the sub-sessions that are working or waiting for you, and `/s 3` works like `/s s3`.
+- **Task progress** (#811): the Tasks rail shows how much of a working task's plan is done, and visitors on the Home page grow as their context fills.
+- **Better memory search** (#712): `memory_search` matches whole words in any order and shows the best results. **Behaviour change:** journals are searched only with `include_journal`.
+- **`lcm_prune`** (#815): Tomo can trim old tool output from its own conversation with a built-in tool.
+
+### Bug fixes
+
+- A message sent during a turn that then fails is no longer lost, and `/new` stops the running turn instead of running it again (#813).
+- Compacting a conversation from another session no longer loses its summaries (#820).
+- A large memory change no longer restarts the conversation (#818); after a forced compaction, Tomo is asked to save what those days left in memory (#712).
+- A failed `tomo backup restore` leaves the workspace as it was; oversized images and documents and stalled Telegram downloads are reported instead of blocking the message (#812).
+- A refused shell command now says how to rewrite it (#821).
+- Web: no light flash when opening in dark mode, a working cron confirmation, and cleaner activity cards (#808, #814, #816).
+
+### Security
+
+- Stricter separation between group chats and the owner's memory. **Behaviour change:** groups save memory only through the memory tools, whatever `memory.storeGuard` says (#712, #819).
+- Hardening in credential requests (#812).
+
+### Other
+
+- The web UI loads faster and redraws less (#810), with clearer loading, empty and error states (#809).
+- Unused Claude Code tools are no longer sent with each request (#817). `/loop` without an interval no longer works; use scheduled tasks.
+
+### Dependencies
+
+- Minor bumps: `minimatch`, `radix-ui`, `lucide-react`; transitive refresh. CI: `actions/cache` 4 → 6 (#598). `npm audit`: 0 vulnerabilities.
+
 ## 0.17.1 (2026-12-07)
 
 Fixes only; upgrading is recommended.

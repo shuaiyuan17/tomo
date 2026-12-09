@@ -7,6 +7,7 @@ import {
   NO_SESSION_CAUSE,
   askNoteName,
   formatMessageNote,
+  isReportNote,
   formatNoticeNote,
   messageNoteName,
   messageNoteNameOf,
@@ -54,6 +55,13 @@ describe("message note names", () => {
     expect(messageNoteNameOf(formatTomoEvent("subsession-message", "x"))).toBe("");
     // The audience mark goes after the type, so the note still reads.
     expect(messageNoteNameOf(markOwnerAudience(note))).toBe("s7:reply:1:abcd");
+  });
+
+  it("knows a report note by its outer envelope only, so a message quoting one is not woken as a report", () => {
+    const report = markOwnerAudience(formatTomoEvent("subsession-report", "done", { name: "s7#1" }));
+    expect(isReportNote(report)).toBe(true);
+    expect(isReportNote(`${INTERRUPTED_NOTE_MARKER}\n${report}`)).toBe(true);
+    expect(isReportNote(formatMessageNote(record, "notify", `quoted: ${report}`, "s7:notify:1:ab12"))).toBe(false);
   });
 
   it("knows a task_ask note by its name", () => {

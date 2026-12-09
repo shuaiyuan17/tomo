@@ -28,7 +28,7 @@ import {
 import type { OwnerTurnMessage } from "../audience.js";
 import { classifyFailure, failureDetail } from "./failure.js";
 import { INPUT_FULL_CAUSE, MESSAGE_NOTE_MARKER, NO_SESSION_CAUSE, askNoteName, formatMessageNote, parseIdleNoteName, formatNoticeNote, messageNoteName, messageNoteNameOf, noticeNoteName, parseMessageNoteName, type NoticeCause, type SpeakKind } from "./notes.js";
-import { COMPACTIONS_KEEP, type SubsessionCompaction, MAIN_RELEASABLE_PAUSES, type PauseKind, OPEN_STATUSES, OWNER_ACTION_MAX, PENDING_INPUT_MAX, PENDING_INPUT_OWNER_RESERVE, needsOwner, reportNumber, CHECKPOINT_MAX, PLAN_MAX_STEPS, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, STEP_RESULT_MAX, TERMINAL_STATUSES, joinedLine, oneLine, type SubsessionPlanStep, activeTotalMs, appendInput, HARNESS, type InputOrigin, lastInputSeq, type SubsessionConversationEntry, type SubsessionInput, type SubsessionRecord } from "./types.js";
+import { COMPACTIONS_KEEP, type SubsessionCompaction, MAIN_RELEASABLE_PAUSES, type PauseKind, OPEN_STATUSES, OWNER_ACTION_MAX, PENDING_INPUT_MAX, PENDING_INPUT_OWNER_RESERVE, needsOwner, reportNumber, CHECKPOINT_MAX, PLAN_MAX_STEPS, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, STEP_RESULT_MAX, TERMINAL_STATUSES, joinedLine, oneLine, type SubsessionPlanStep, activeTotalMs, appendInput, HARNESS, type InputOrigin, lastInputSeq, type SubsessionConversationEntry, type SubsessionInput, type SubsessionRecord, type SubsessionTable } from "./types.js";
 
 /** A cloud-hosted task's backend while none is set up. */
 export { MESSAGE_NOTE_MARKER, messageNoteNameOf };
@@ -622,7 +622,7 @@ export class SubsessionService {
 
   /** Whether the table is marked as possibly missing tasks or stale (see `SubsessionTable.untrusted`), so cleanup waits for `/s trust`. */
   untrusted(): boolean {
-    try { return !!this.store.read().untrusted || this.store.list().some((t) => t.restored); } catch { return false; }
+    try { const table = this.store.read(); return !!table.untrusted || table.tasks.some((t) => t.restored); } catch { return false; }
   }
 
   /** Why these words may not go to a cloud task: they hold a secret (`what`), or the stored credentials to check them for are not known. */
@@ -1826,11 +1826,12 @@ export class SubsessionService {
    * finished). Without a record: may an entry the table does not know be
    * unlinked (the table must also have existed and hold tasks: an empty or
    * missing one next to task entries in the registry is a lost table, not a
-   * cleanup).
+   * cleanup). A loop over every task passes the `table` it read: reading it
+   * again per task costs the square of their number, on the main thread.
    */
-  private mayCleanUp(record?: SubsessionRecord): boolean {
+  private mayCleanUp(record?: SubsessionRecord, table?: SubsessionTable): boolean {
     if (!this.trustedAtStart) return false;
-    const table = this.store.read();
+    table ??= this.store.read();
     if (table.untrusted) return false;
     if (!record) return this.startState === "ok" && table.tasks.length > 0;
     return !record.restored;
@@ -2024,8 +2025,9 @@ export class SubsessionService {
       this.safely(() => this.idleReminder.withdrawStale(parentKey), "take back stale idle reminders");
       this.safely(() => { if (this.hasMessageNote(parentKey)) this.wakeForMessages(parentKey); }, "wake for unread task messages");
     }
-    for (const task of this.store.list()) {
-      if ((TERMINAL_STATUSES.has(task.status) || task.status === "finished") && this.mayCleanUp(task)) {
+    const current = this.store.read();
+    for (const task of current.tasks) {
+      if ((TERMINAL_STATUSES.has(task.status) || task.status === "finished") && this.mayCleanUp(task, current)) {
         // Unknown (cron unreadable) is tried too; removing throws then, and is logged.
         if (this.deps.cronJobCount(task.sessionKey) !== 0) this.safely(() => this.deps.removeCronJobs(task.sessionKey), "remove cron jobs");
       }
@@ -2144,8 +2146,9 @@ export class SubsessionService {
     // session deleted: its record keeps the id, and a deletion that failed
     // is tried again here.
     for (const task of this.store.list()) if (TERMINAL_STATUSES.has(task.status)) this.releaseRemote(task);
-    for (const task of this.store.list()) {
-      if (!this.mayCleanUp(task)) continue;
+    const table = this.store.read();
+    for (const task of table.tasks) {
+      if (!this.mayCleanUp(task, table)) continue;
       // While the startup hook's work is incomplete, nothing is archived or
       // forgotten: the next start matches its old todos against the tasks
       // as they are now (an archived task's would no longer become its card).

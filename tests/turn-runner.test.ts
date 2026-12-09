@@ -379,6 +379,19 @@ describe("TurnRunner reply turns", () => {
     expect(h.typingStops).toEqual([{ clear: true }]);
   });
 
+  it.each([
+    { name: "an error response", respond: async (): Promise<string> => "API Error: 529" },
+    { name: "a thrown error", respond: async (): Promise<string> => { throw new Error("API Error: 529"); } },
+  ])("$name the chat cannot take ends the turn: one send, one note, nothing recorded, no rejection", async ({ respond }) => {
+    const h = makeHarness(respond);
+    const send = vi.spyOn(h.channel, "send").mockRejectedValue(new Error("network down"));
+    await expect(h.runner.runTurn(replySpec(h, { transcript: "on-delivery" }))).resolves.toBe(false);
+    expect(send.mock.calls.map(([m]) => m.text)).toEqual(["[error] API Error: 529"]);
+    expect(h.errorNotes.map((n) => n.visibleError)).toEqual(["[error] API Error: 529"]);
+    expect(h.transcript).toEqual([]);
+    expect(h.typingStops).toEqual([{ clear: true }]);
+  });
+
   it("never shows stderr or RPC payloads in the chat, only the short message", async () => {
     const stderr = "FATAL: /private/path/to/secret.db is locked by pid 4242";
     const rpcFailure = Object.assign(new Error("Mutation lane blocked"), { stderr, data: { lane: "send", token: "abc" } });

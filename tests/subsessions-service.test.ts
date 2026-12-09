@@ -2179,6 +2179,20 @@ describe("SubsessionService: append-only inputs and one recovery phase", () => {
     expect(h.notices.some((n) => n.text.includes("could not be found"))).toBe(true);
   });
 
+  it("reads the task table the same number of times at start however many ended tasks it holds", () => {
+    const readsWith = (count: number) => {
+      const own = mkdtempSync(join(dir, "reads-"));
+      const h = subsessionHarness({ path: join(own, "subsessions.json"), cfg: { ownerMessages: "direct" }, onTurn: () => ({ ok: true }) });
+      for (let i = 0; i < count; i++) seed(h, "finished", (st, id) => st.update(id, (r) => { r.reportDelivered = true; }));
+      const read = vi.spyOn(h.store, "read");
+      h.service.recoverAtStartup(); // the reconcile and the sweep run here
+      const reads = read.mock.calls.length;
+      read.mockRestore();
+      return reads;
+    };
+    expect(readsWith(12)).toBe(readsWith(2));
+  });
+
   it("never archives a finished task that still owes an answer, pending or held, however old", () => {
     const old = Date.now() - FINISHED_KEEP_MS - 24 * 60 * 60 * 1000;
     const h = harness();

@@ -836,7 +836,7 @@ export class TurnRunner {
         return false;
       }
       const target = this.resolveSendTarget(delivery);
-      if (target) await target.channel.send({ chatId: target.chatId, text: visibleError });
+      if (target) await this.sendError(spec, target, visibleError);
       await stopTyping({ clear: true });
       return false;
     }
@@ -1195,8 +1195,7 @@ export class TurnRunner {
 
     const target = this.resolveSendTarget(spec.delivery);
     try {
-      if (target) {
-        await target.channel.send({ chatId: target.chatId, text: visibleError });
+      if (target && await this.sendError(spec, target, visibleError)) {
         // A delivered message must be recorded, whatever it says (#203). This
         // is also the entry that follows the turn's already-shipped blocks on a
         // turn that died mid-delivery, so recall reads back what the owner
@@ -1207,6 +1206,21 @@ export class TurnRunner {
       await stopTyping({ clear: true });
     }
     return false;
+  }
+
+  /**
+   * Send a turn's error text; true once it went out. A failed send is logged
+   * and ends there: the error is already queued as a note for the next turn,
+   * and throwing would report the send's own failure in its place.
+   */
+  private async sendError(spec: TurnSpec, target: { channel: Channel; chatId: string }, text: string): Promise<boolean> {
+    try {
+      await target.channel.send({ chatId: target.chatId, text });
+      return true;
+    } catch (err) {
+      log.error({ err, sessionKey: spec.key }, "Could not send a turn's error to the chat");
+      return false;
+    }
   }
 
   /** Hand an error the policy kept out of the chat to the owner notifier. */

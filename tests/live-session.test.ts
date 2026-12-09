@@ -152,10 +152,10 @@ describe("LiveSession.interrupt (/rewind)", () => {
     const shipped: string[] = [];
     let unblock!: () => void;
     const blocked = new Promise<void>((resolve) => { unblock = resolve; });
-    const turn = session.send("Work", undefined, undefined, async (block) => {
+    const turn = session.send({ text: "Work", onBlock: async (block) => {
       shipped.push(block);
       if (shipped.length === 1) await blocked; // a slow channel send, mid-turn
-    });
+    } });
     const outcome = turn.then(() => null, (err: Error) => err);
 
     harness.pushEvent(assistantEvent("First block"));
@@ -307,7 +307,7 @@ describe("LiveSession background-task tracking", () => {
 
     // A user message claims the session first: waiters wake, flag stays.
     const started = session.waitForTurnStart(5_000);
-    const turn = session.send("hi", undefined, undefined, () => {});
+    const turn = session.send({ text: "hi", onBlock: () => {} });
     expect(await started).toBe(true);
     expect(session.isAwaitingTaskReport()).toBe(true);
     harness.pushEvent(assistantEvent("hello"));
@@ -610,7 +610,7 @@ describe("LiveSession timeouts", () => {
     vi.useFakeTimers();
     const { session, harness } = makeSession({ timeoutMs: 250 });
 
-    const p = session.send("short timeout");
+    const p = session.send({ text: "short timeout" });
     const rejected = expect(p).rejects.toThrow("Query timed out after 250ms");
     await flushMicrotasks();
     expect(harness.inputs).toEqual(["short timeout"]);
@@ -630,7 +630,7 @@ describe("LiveSession timeouts", () => {
     vi.useFakeTimers();
     const { session, harness } = makeSession();
 
-    const p = session.send("slow");
+    const p = session.send({ text: "slow" });
     const rejected = expect(p).rejects.toThrow("Query timed out after 10 minutes");
     await flushMicrotasks();
     expect(harness.inputs).toEqual(["slow"]);
@@ -640,7 +640,7 @@ describe("LiveSession timeouts", () => {
 
     expect(session.isAlive()).toBe(false);
     expect(session.isBusy()).toBe(false);
-    await expect(session.send("next")).rejects.toThrow("Session is closed");
+    await expect(session.send({ text: "next" })).rejects.toThrow("Session is closed");
     expect(harness.inputs).toEqual(["slow"]);
   });
 
@@ -648,7 +648,7 @@ describe("LiveSession timeouts", () => {
     vi.useFakeTimers();
     const { session, harness } = makeSession();
 
-    const p = session.send("research");
+    const p = session.send({ text: "research" });
     await flushMicrotasks();
     expect(harness.inputs).toEqual(["research"]);
 
@@ -684,11 +684,11 @@ describe("LiveSession timeouts", () => {
     vi.useFakeTimers();
     const { session, harness } = makeSession();
 
-    const p1 = session.send("first");
+    const p1 = session.send({ text: "first" });
     await flushMicrotasks();
     expect(harness.inputs).toEqual(["first"]);
 
-    const p2 = session.steer("second");
+    const p2 = session.steer({ text: "second" });
     const p2Rejected = expect(p2).rejects.toThrow("Query timed out after 10 minutes");
     await flushMicrotasks();
     expect(harness.inputs).toEqual(["first", "second"]);
@@ -707,7 +707,7 @@ describe("LiveSession timeouts", () => {
 
     expect(session.isAlive()).toBe(false);
     expect(session.isBusy()).toBe(false);
-    await expect(session.send("third")).rejects.toThrow("Session is closed");
+    await expect(session.send({ text: "third" })).rejects.toThrow("Session is closed");
     expect(harness.inputs).toEqual(["first", "second"]);
   });
 });
@@ -716,10 +716,10 @@ describe("LiveSession steering", () => {
   it("merges a steered message into the in-flight turn when the CLI echoes it", async () => {
     const { session, harness } = makeSession();
 
-    const p1 = session.send("first");
+    const p1 = session.send({ text: "first" });
     await waitFor(() => harness.inputs.length === 1);
 
-    const p2 = session.steer("second");
+    const p2 = session.steer({ text: "second" });
     await waitFor(() => harness.inputs.length === 2);
     expect(session.isBusy()).toBe(true);
 
@@ -746,10 +746,10 @@ describe("LiveSession steering", () => {
   it("tells a steered message it landed in a silent turn", async () => {
     const { session, harness } = makeSession();
 
-    const p1 = session.send("heartbeat", undefined, undefined, undefined, undefined, undefined, true);
+    const p1 = session.send({ text: "heartbeat", silentDelivery: true });
     await waitFor(() => harness.inputs.length === 1);
 
-    const p2 = session.steer("what's on my calendar?");
+    const p2 = session.steer({ text: "what's on my calendar?" });
     await waitFor(() => harness.inputs.length === 2);
 
     expect(harness.inputs[1]).toBe(
@@ -772,10 +772,10 @@ describe("LiveSession steering", () => {
 
     // No silentDelivery: an ordinary user (or plain cron) turn ships its
     // reply text, so the steered question is answered in the chat as before.
-    const p1 = session.send("first");
+    const p1 = session.send({ text: "first" });
     await waitFor(() => harness.inputs.length === 1);
 
-    const p2 = session.steer("what's on my calendar?");
+    const p2 = session.steer({ text: "what's on my calendar?" });
     await waitFor(() => harness.inputs.length === 2);
 
     expect(harness.inputs[1]).toBe("what's on my calendar?");
@@ -791,9 +791,9 @@ describe("LiveSession steering", () => {
   it("ignores non-replay user events for merge detection", async () => {
     const { session, harness } = makeSession();
 
-    const p1 = session.send("first");
+    const p1 = session.send({ text: "first" });
     await waitFor(() => harness.inputs.length === 1);
-    const p2 = session.steer("second");
+    const p2 = session.steer({ text: "second" });
     await waitFor(() => harness.inputs.length === 2);
 
     // Same text but not an isReplay event — must not count as merged.
@@ -812,10 +812,10 @@ describe("LiveSession steering", () => {
   it("resolves doubly-spilled steers in order across separate follow-up turns", async () => {
     const { session, harness } = makeSession();
 
-    const p1 = session.send("first");
+    const p1 = session.send({ text: "first" });
     await waitFor(() => harness.inputs.length === 1);
-    const p2 = session.steer("second");
-    const p3 = session.steer("third");
+    const p2 = session.steer({ text: "second" });
+    const p3 = session.steer({ text: "third" });
     await waitFor(() => harness.inputs.length === 3);
 
     harness.pushEvent(assistantEvent("reply one"));
@@ -839,10 +839,10 @@ describe("LiveSession steering", () => {
   it("folds remaining steers into the promoted turn when its batch echo arrives", async () => {
     const { session, harness } = makeSession();
 
-    const p1 = session.send("first");
+    const p1 = session.send({ text: "first" });
     await waitFor(() => harness.inputs.length === 1);
-    const p2 = session.steer("second");
-    const p3 = session.steer("third");
+    const p2 = session.steer({ text: "second" });
+    const p3 = session.steer({ text: "third" });
     await waitFor(() => harness.inputs.length === 3);
 
     harness.pushEvent(assistantEvent("reply one"));
@@ -862,10 +862,10 @@ describe("LiveSession steering", () => {
   it("runs a steered message as its own follow-up turn when it misses the in-flight turn", async () => {
     const { session, harness } = makeSession();
 
-    const p1 = session.send("first");
+    const p1 = session.send({ text: "first" });
     await waitFor(() => harness.inputs.length === 1);
 
-    const p2 = session.steer("second");
+    const p2 = session.steer({ text: "second" });
     await waitFor(() => harness.inputs.length === 2);
 
     // Turn 1 ends without the steered message being echoed → it spilled to
@@ -884,9 +884,9 @@ describe("LiveSession steering", () => {
   it("send() waits for a promoted steered turn to finish before dispatching", async () => {
     const { session, harness } = makeSession();
 
-    const p1 = session.send("first");
+    const p1 = session.send({ text: "first" });
     await waitFor(() => harness.inputs.length === 1);
-    const p2 = session.steer("second");
+    const p2 = session.steer({ text: "second" });
     await waitFor(() => harness.inputs.length === 2);
 
     // End turn 1 — the steered request is promoted to own the next turn.
@@ -895,7 +895,7 @@ describe("LiveSession steering", () => {
     await expect(p1).resolves.toBe("reply one");
 
     // A queued send() must not stomp the promoted turn.
-    const p3 = session.send("third");
+    const p3 = session.send({ text: "third" });
     await new Promise((r) => setTimeout(r, 20));
     expect(harness.inputs.length).toBe(2);
 
@@ -912,7 +912,7 @@ describe("LiveSession steering", () => {
   it("steer() on an idle session behaves like send()", async () => {
     const { session, harness } = makeSession();
 
-    const p = session.steer("solo");
+    const p = session.steer({ text: "solo" });
     await waitFor(() => harness.inputs.length === 1);
     expect(session.isBusy()).toBe(true);
 
@@ -925,9 +925,9 @@ describe("LiveSession steering", () => {
   it("a stream failure rejects the owner and all steered requests", async () => {
     const { session, harness } = makeSession();
 
-    const p1 = session.send("first");
+    const p1 = session.send({ text: "first" });
     await waitFor(() => harness.inputs.length === 1);
-    const p2 = session.steer("second");
+    const p2 = session.steer({ text: "second" });
     await waitFor(() => harness.inputs.length === 2);
 
     harness.fail(new Error("boom"));
@@ -940,10 +940,10 @@ describe("LiveSession steering", () => {
   it("multiple steered messages can merge and spill independently", async () => {
     const { session, harness } = makeSession();
 
-    const p1 = session.send("first");
+    const p1 = session.send({ text: "first" });
     await waitFor(() => harness.inputs.length === 1);
-    const p2 = session.steer("second");
-    const p3 = session.steer("third");
+    const p2 = session.steer({ text: "second" });
+    const p3 = session.steer({ text: "third" });
     await waitFor(() => harness.inputs.length === 3);
 
     // "second" merges into turn 1; "third" misses it and spills.
@@ -974,7 +974,7 @@ describe("LiveSession subagent events", () => {
   it("keeps subagent narration out of the response", async () => {
     const { session, harness } = makeSession();
 
-    const p = session.send("first");
+    const p = session.send({ text: "first" });
     await waitFor(() => harness.inputs.length === 1);
 
     harness.pushEvent(subagentAssistantEvent("inner monologue"));
@@ -987,7 +987,7 @@ describe("LiveSession subagent events", () => {
   it("keeps a subagent's thinking out of the response even when showThinking is on", async () => {
     const { session, harness } = makeSession({ showThinking: true });
 
-    const p = session.send("first");
+    const p = session.send({ text: "first" });
     await waitFor(() => harness.inputs.length === 1);
 
     harness.pushEvent({
@@ -1004,9 +1004,9 @@ describe("LiveSession subagent events", () => {
   it("ignores subagent replay echoes for steer merge detection", async () => {
     const { session, harness } = makeSession();
 
-    const p1 = session.send("first");
+    const p1 = session.send({ text: "first" });
     await waitFor(() => harness.inputs.length === 1);
-    const p2 = session.steer("second");
+    const p2 = session.steer({ text: "second" });
     await waitFor(() => harness.inputs.length === 2);
 
     // Same text, replay-flagged, but from inside a subagent — must not merge.
@@ -1045,7 +1045,7 @@ describe("LiveSession thinking blocks", () => {
   it("drops an empty thinking block, keeping only the text block", async () => {
     const { session, harness } = makeSession();
 
-    const p = session.send("hi");
+    const p = session.send({ text: "hi" });
     await waitFor(() => harness.inputs.length === 1);
     harness.pushEvent({
       type: "assistant",
@@ -1059,7 +1059,7 @@ describe("LiveSession thinking blocks", () => {
   it("drops a non-empty thinking block from the response when showThinking is off — under `omitted` it is a summary", async () => {
     const { session, harness } = makeSession();
 
-    const p = session.send("hi");
+    const p = session.send({ text: "hi" });
     await waitFor(() => harness.inputs.length === 1);
     harness.pushEvent({
       type: "assistant",
@@ -1075,7 +1075,7 @@ describe("LiveSession thinking blocks", () => {
   it("includes thinking blocks, marked, when showThinking is on", async () => {
     const { session, harness } = makeSession({ showThinking: true });
 
-    const p = session.send("hi");
+    const p = session.send({ text: "hi" });
     await waitFor(() => harness.inputs.length === 1);
     harness.pushEvent({
       type: "assistant",
@@ -1089,7 +1089,7 @@ describe("LiveSession thinking blocks", () => {
   it("never truncates a text block that looks like thinking or tool debris", async () => {
     const { session, harness } = makeSession();
 
-    const p = session.send("translate Zählung to English, one word");
+    const p = session.send({ text: "translate Zählung to English, one word" });
     await waitFor(() => harness.inputs.length === 1);
     harness.pushEvent(assistantEvent("count"));
     harness.pushEvent(resultEvent());
@@ -1100,7 +1100,7 @@ describe("LiveSession thinking blocks", () => {
   it("skips redacted_thinking blocks even when showThinking is on", async () => {
     const { session, harness } = makeSession({ showThinking: true });
 
-    const p = session.send("hi");
+    const p = session.send({ text: "hi" });
     await waitFor(() => harness.inputs.length === 1);
     harness.pushEvent({
       type: "assistant",
@@ -1125,7 +1125,7 @@ describe("LiveSession thinking blocks", () => {
 describe("LiveSession per-block filtering", () => {
   const multiBlockTurn = async (blockTexts: string[]) => {
     const { session, harness } = makeSession();
-    const p = session.send("go");
+    const p = session.send({ text: "go" });
     await waitFor(() => harness.inputs.length === 1);
     for (const text of blockTexts) harness.pushEvent(assistantEvent(text));
     harness.pushEvent(resultEvent());
@@ -1164,13 +1164,11 @@ describe("LiveSession close during an outstanding block delivery", () => {
     let releaseSend!: () => void;
     const parked = new Promise<void>((r) => { releaseSend = r; });
 
-    const turn = session.send(
-      "go",
-      undefined,
-      undefined,
-      async () => { events.push("send-parked"); await parked; events.push("send-late-completed"); },
-      () => events.push("abandoned"),
-    );
+    const turn = session.send({
+      text: "go",
+      onBlock: async () => { events.push("send-parked"); await parked; events.push("send-late-completed"); },
+      onBlockAbandoned: () => events.push("abandoned"),
+    });
     await waitFor(() => harness.inputs.length === 1);
     harness.pushEvent(assistantEvent("A"));
     await waitFor(() => events.includes("send-parked"));
@@ -1214,7 +1212,7 @@ describe("LiveSession error results", () => {
   it("ends an error_max_turns turn like any other, with the blocks that did ship", async () => {
     const { session, harness } = makeSession();
     const blocks: string[] = [];
-    const p = session.send("do a lot", undefined, undefined, async (b) => { blocks.push(b); });
+    const p = session.send({ text: "do a lot", onBlock: async (b) => { blocks.push(b); } });
     await waitFor(() => harness.inputs.length === 1);
 
     harness.pushEvent(assistantEvent("partial progress"));
@@ -1230,7 +1228,7 @@ describe("LiveSession error results", () => {
 
   it("still fails an error_max_turns turn that ended on an API error", async () => {
     const { session, harness } = makeSession();
-    const p = session.send("do a lot");
+    const p = session.send({ text: "do a lot" });
     await waitFor(() => harness.inputs.length === 1);
     harness.pushEvent({ ...assistantEvent("API Error: 400 bad request"), error: "invalid_request" });
     harness.pushEvent(errorResult("error_max_turns"));
@@ -1245,12 +1243,12 @@ describe("LiveSession error results", () => {
     ["error_max_structured_output_retries", /stopped early/],
   ])("rejects a %s result as a failed turn, and the session stays usable", async (subtype, message) => {
     const { session, harness } = makeSession();
-    const p = session.send("go");
+    const p = session.send({ text: "go" });
     await waitFor(() => harness.inputs.length === 1);
     harness.pushEvent(errorResult(subtype));
     await expect(p).rejects.toThrow(message);
 
-    const again = session.send("again");
+    const again = session.send({ text: "again" });
     await waitFor(() => harness.inputs.length === 2);
     harness.pushEvent(assistantEvent("fine now"));
     harness.pushEvent(resultEvent());
@@ -1260,7 +1258,7 @@ describe("LiveSession error results", () => {
   it("rejects a success result flagged is_error with the API error text, even after earlier blocks", async () => {
     const { session, harness } = makeSession();
     const blocks: string[] = [];
-    const p = session.send("hi", undefined, undefined, async (b) => { blocks.push(b); });
+    const p = session.send({ text: "hi", onBlock: async (b) => { blocks.push(b); } });
     await waitFor(() => harness.inputs.length === 1);
     harness.pushEvent(assistantEvent("working on it"));
     harness.pushEvent({ ...resultEvent(), is_error: true, result: "API Error: 429 rate limited" });
@@ -1271,9 +1269,9 @@ describe("LiveSession error results", () => {
 
   it("resolves merged steers and promotes pending ones after a failed turn", async () => {
     const { session, harness } = makeSession();
-    const p1 = session.send("first");
+    const p1 = session.send({ text: "first" });
     await waitFor(() => harness.inputs.length === 1);
-    const p2 = session.steer("second");
+    const p2 = session.steer({ text: "second" });
     await waitFor(() => harness.inputs.length === 2);
 
     harness.pushEvent(userEcho("second"));
@@ -1290,12 +1288,12 @@ describe("LiveSession error results", () => {
     ["an error result on a turn that shows it", () => [errorResult("error_during_execution")], { turnId: "t", channel: "imessage", interactive: true }],
   ])("tells a merged steer that its turn failed: %s", async (_what, events, hostContext) => {
     const { session, harness } = makeSession();
-    const host = session.send("first", undefined, undefined, undefined, undefined, undefined, false, hostContext).catch(() => undefined);
+    const host = session.send({ text: "first", silentDelivery: false, replyContext: hostContext }).catch(() => undefined);
     await waitFor(() => harness.inputs.length === 1);
     const replyContext: ReplyContext = { turnId: "s", channel: "imessage" };
-    const steered = session.steer("second", undefined, undefined, undefined, undefined, undefined, undefined, { replyContext });
+    const steered = session.steer({ text: "second", join: { replyContext } });
     const another: ReplyContext = { turnId: "s2", channel: "imessage" };
-    void session.steer("third", undefined, undefined, undefined, undefined, undefined, undefined, { replyContext: another });
+    void session.steer({ text: "third", join: { replyContext: another } });
     await waitFor(() => harness.inputs.length === 3);
 
     harness.pushEvent(userEcho("second"));
@@ -1310,7 +1308,7 @@ describe("LiveSession error results", () => {
 
   it("leaves a clean success result untouched", async () => {
     const { session, harness } = makeSession();
-    const p = session.send("hi");
+    const p = session.send({ text: "hi" });
     await waitFor(() => harness.inputs.length === 1);
     harness.pushEvent(assistantEvent("fine"));
     harness.pushEvent({ ...resultEvent(), is_error: false });
@@ -1328,13 +1326,13 @@ describe("LiveSession token accounting", () => {
   it("differences cumulative modelUsage per turn across every model, not the main-loop-only usage", async () => {
     const { session, harness } = makeSession();
 
-    const p1 = session.send("one");
+    const p1 = session.send({ text: "one" });
     await waitFor(() => harness.inputs.length === 1);
     harness.pushEvent({ ...resultEvent(), usage: { input_tokens: 10, output_tokens: 5 }, modelUsage: modelUsage(1) });
     await p1;
     expect(session.lastResult).toMatchObject({ inputTokens: 1010, outputTokens: 505, cacheReadTokens: 100, cacheCreationTokens: 1 });
 
-    const p2 = session.send("two");
+    const p2 = session.send({ text: "two" });
     await waitFor(() => harness.inputs.length === 2);
     harness.pushEvent({ ...resultEvent(), usage: { input_tokens: 10, output_tokens: 5 }, modelUsage: modelUsage(3) });
     await p2;
@@ -1345,14 +1343,14 @@ describe("LiveSession token accounting", () => {
   it("never records a negative turn cost when the cumulative total resets", async () => {
     const { session, harness } = makeSession();
 
-    const p1 = session.send("one");
+    const p1 = session.send({ text: "one" });
     await waitFor(() => harness.inputs.length === 1);
     harness.pushEvent({ ...resultEvent(), total_cost_usd: 0.5 });
     await p1;
     expect(session.lastResult?.costUsd).toBeCloseTo(0.5);
 
     // A crash result carries zeroed totals; a /clear restarts the running sum.
-    const p2 = session.send("two");
+    const p2 = session.send({ text: "two" });
     await waitFor(() => harness.inputs.length === 2);
     harness.pushEvent({ ...resultEvent(), total_cost_usd: 0.1 });
     await p2;
@@ -1368,7 +1366,7 @@ describe("LiveSession token accounting", () => {
     n: number,
     result: Record<string, unknown>,
   ) {
-    const p = session.send(`turn ${n}`);
+    const p = session.send({ text: `turn ${n}` });
     await waitFor(() => harness.inputs.length === n);
     harness.pushEvent({ ...resultEvent(), ...result });
     await p;
@@ -1497,7 +1495,7 @@ describe("LiveSession token accounting", () => {
 
   it("falls back to usage when a result carries no modelUsage", async () => {
     const { session, harness } = makeSession();
-    const p = session.send("one");
+    const p = session.send({ text: "one" });
     await waitFor(() => harness.inputs.length === 1);
     harness.pushEvent({ ...resultEvent(), usage: { input_tokens: 7, output_tokens: 3, cache_read_input_tokens: 2 } });
     await p;
@@ -1509,9 +1507,9 @@ describe("LiveSession message origin", () => {
   it("stamps the given origin on send() and steer() messages and omits it otherwise", async () => {
     const { session, harness } = makeSession();
 
-    const p1 = session.send("typed", undefined, undefined, undefined, undefined, { kind: "human" });
+    const p1 = session.send({ text: "typed", origin: { kind: "human" } });
     await waitFor(() => harness.inputs.length === 1);
-    const p2 = session.steer("more", undefined, undefined, undefined, undefined, { kind: "unclassified" });
+    const p2 = session.steer({ text: "more", origin: { kind: "unclassified" } });
     await waitFor(() => harness.inputs.length === 2);
     expect(harness.origins).toEqual([{ kind: "human" }, { kind: "unclassified" }]);
 
@@ -1521,7 +1519,7 @@ describe("LiveSession message origin", () => {
     await p1;
     await p2;
 
-    const p3 = session.send("bare");
+    const p3 = session.send({ text: "bare" });
     await waitFor(() => harness.inputs.length === 3);
     expect(harness.origins[2]).toBeUndefined();
     harness.pushEvent(resultEvent());
@@ -1539,9 +1537,9 @@ describe("LiveSession: which request a result belongs to (2026-11-14 lost reply)
 
   it("stamps a client uuid on every message it sends", async () => {
     const { session, harness } = makeSession();
-    void session.send("one").catch(() => {});
+    void session.send({ text: "one" }).catch(() => {});
     await flushMicrotasks();
-    void session.steer("two").catch(() => {});
+    void session.steer({ text: "two" }).catch(() => {});
     await flushMicrotasks();
     expect(harness.uuids).toHaveLength(2);
     expect(new Set(harness.uuids).size).toBe(2);
@@ -1552,7 +1550,7 @@ describe("LiveSession: which request a result belongs to (2026-11-14 lost reply)
     const { session, harness } = makeSession();
     const web: string[] = [];
     const nudge: string[] = [];
-    const p1 = session.send("Nice, it looks great now!", undefined, undefined, (b) => { web.push(b); });
+    const p1 = session.send({ text: "Nice, it looks great now!", onBlock: (b) => { web.push(b); } });
     await flushMicrotasks();
     harness.pushEvent(staleNotification);
     harness.pushEvent(staleResult);
@@ -1562,7 +1560,7 @@ describe("LiveSession: which request a result belongs to (2026-11-14 lost reply)
     // The context nudge arrives now. Before the fix the session looked idle
     // here, the nudge took the turn, and the real reply resolved IT (output
     // suppressed) while the web got the fallback line.
-    const p2 = session.send("<tomo-event type=\"context-nudge\">", undefined, undefined, (b) => { nudge.push(b); });
+    const p2 = session.send({ text: "<tomo-event type=\"context-nudge\">", onBlock: (b) => { nudge.push(b); } });
     await flushMicrotasks(20);
     expect(harness.inputs).toHaveLength(1);
 
@@ -1586,7 +1584,7 @@ describe("LiveSession: which request a result belongs to (2026-11-14 lost reply)
     // origin alone, the request stayed open while the CLI sat idle waiting
     // on the next background job, until the query timeout fired.
     const { session, harness } = makeSession();
-    const p1 = session.send("<tomo-event type=\"subsession-relay\">a background task reported back");
+    const p1 = session.send({ text: "<tomo-event type=\"subsession-relay\">a background task reported back" });
     await flushMicrotasks();
     harness.pushEvent(assistantEvent("Started the simulator run; waiting for it."));
     harness.pushEvent({ ...answering(harness.uuids[0]), origin: { kind: "task-notification" }, num_turns: 2 });
@@ -1597,7 +1595,7 @@ describe("LiveSession: which request a result belongs to (2026-11-14 lost reply)
 
   it("a task-notification result naming only an earlier message is still not ours", async () => {
     const { session, harness } = makeSession();
-    const p1 = session.send("hello");
+    const p1 = session.send({ text: "hello" });
     await flushMicrotasks();
     harness.pushEvent({ ...answering("00000000-0000-4000-8000-000000000000"), origin: { kind: "task-notification" }, num_turns: 3 });
     await flushMicrotasks(20);
@@ -1609,7 +1607,7 @@ describe("LiveSession: which request a result belongs to (2026-11-14 lost reply)
 
   it("backstop: an unstamped success that ran nothing and said nothing is nobody's answer", async () => {
     const { session, harness } = makeSession();
-    const p1 = session.send("hello");
+    const p1 = session.send({ text: "hello" });
     await flushMicrotasks();
     harness.pushEvent({ ...resultEvent(), num_turns: 0, result: "" });
     await flushMicrotasks(20);
@@ -1621,7 +1619,7 @@ describe("LiveSession: which request a result belongs to (2026-11-14 lost reply)
 
   it("a stamped result naming a different request is reported (error, both uuids) but still ends the current request", async () => {
     const { session, harness } = makeSession();
-    const p1 = session.send("hello");
+    const p1 = session.send({ text: "hello" });
     await flushMicrotasks();
     harness.pushEvent(assistantEvent("reply"));
     const other = "00000000-0000-4000-8000-000000000000";
@@ -1635,7 +1633,7 @@ describe("LiveSession: which request a result belongs to (2026-11-14 lost reply)
 
   it("a stamped result naming the current request raises no alarm", async () => {
     const { session, harness } = makeSession();
-    const p1 = session.send("hello", undefined, undefined, () => {});
+    const p1 = session.send({ text: "hello", onBlock: () => {} });
     await flushMicrotasks();
     harness.pushEvent(assistantEvent("reply"));
     harness.pushEvent(answering(harness.uuids[0]));
@@ -1646,7 +1644,7 @@ describe("LiveSession: which request a result belongs to (2026-11-14 lost reply)
   it("a turn whose text came only in the result ships it as a block and resolves with it", async () => {
     const { session, harness } = makeSession();
     const shipped: string[] = [];
-    const p1 = session.send("hello", undefined, undefined, (b) => { shipped.push(b); });
+    const p1 = session.send({ text: "hello", onBlock: (b) => { shipped.push(b); } });
     await flushMicrotasks();
     harness.pushEvent(assistantToolEvent("Bash", "t1"));
     harness.pushEvent(toolResultEvent("t1"));
@@ -1658,7 +1656,7 @@ describe("LiveSession: which request a result belongs to (2026-11-14 lost reply)
   it("result-only text goes through the same render: a scaffold leak in it is filtered", async () => {
     const { session, harness } = makeSession();
     const shipped: string[] = [];
-    const p1 = session.send("hello", undefined, undefined, (b) => { shipped.push(b); });
+    const p1 = session.send({ text: "hello", onBlock: (b) => { shipped.push(b); } });
     await flushMicrotasks();
     harness.pushEvent(assistantToolEvent("Bash", "t1"));
     harness.pushEvent({ ...answering(harness.uuids[0]), result: "leaked\n_end_of_dialog_\nUser: hi" });
@@ -1669,7 +1667,7 @@ describe("LiveSession: which request a result belongs to (2026-11-14 lost reply)
 
   it("result text is not used when the turn's frames already carried text", async () => {
     const { session, harness } = makeSession();
-    const p1 = session.send("hello", undefined, undefined, () => {});
+    const p1 = session.send({ text: "hello", onBlock: () => {} });
     await flushMicrotasks();
     harness.pushEvent(assistantEvent("the reply"));
     harness.pushEvent({ ...answering(harness.uuids[0]), result: "the reply" });
@@ -1678,7 +1676,7 @@ describe("LiveSession: which request a result belongs to (2026-11-14 lost reply)
 
   it("a turn with no text anywhere resolves EMPTY_REPLY (silent, not a success) and warns", async () => {
     const { session, harness } = makeSession();
-    const p1 = session.send("hello");
+    const p1 = session.send({ text: "hello" });
     await flushMicrotasks();
     harness.pushEvent(assistantToolEvent("Bash", "t1"));
     harness.pushEvent(toolResultEvent("t1"));
@@ -1689,7 +1687,7 @@ describe("LiveSession: which request a result belongs to (2026-11-14 lost reply)
 
   it("a literal NO_REPLY from the model is an ordinary silent reply, not an empty one", async () => {
     const { session, harness } = makeSession();
-    const p1 = session.send("hello", undefined, undefined, () => {});
+    const p1 = session.send({ text: "hello", onBlock: () => {} });
     await flushMicrotasks();
     harness.pushEvent(assistantEvent("NO_REPLY"));
     harness.pushEvent(answering(harness.uuids[0]));
@@ -1711,7 +1709,7 @@ describe("LiveSession.stop (owner Stop) and SDK signals", () => {
   it("asks the SDK to interrupt and settles the stopped turn with what it had said, not as a failure", async () => {
     const { session, harness } = makeSession();
     const { seen, off } = await signals();
-    const turn = session.send("long job", undefined, undefined, () => {});
+    const turn = session.send({ text: "long job", onBlock: () => {} });
     await flushMicrotasks();
     harness.pushEvent(assistantEvent("Starting on it."));
     await flushMicrotasks();
@@ -1726,12 +1724,12 @@ describe("LiveSession.stop (owner Stop) and SDK signals", () => {
 
   it("a stopped turn that had said nothing is silent, and the next turn's failure is still a failure", async () => {
     const { session, harness } = makeSession();
-    const first = session.send("one");
+    const first = session.send({ text: "one" });
     await flushMicrotasks();
     await session.stop();
     harness.pushEvent(interrupted(harness.uuids[0]));
     await expect(first).resolves.toBe("NO_REPLY");
-    const second = session.send("two");
+    const second = session.send({ text: "two" });
     await flushMicrotasks();
     harness.pushEvent(interrupted(harness.uuids[1]));
     await expect(second).rejects.toBeInstanceOf(SdkResultError);
@@ -1741,7 +1739,7 @@ describe("LiveSession.stop (owner Stop) and SDK signals", () => {
     const { session, harness } = makeSession();
     await expect(session.stop()).resolves.toBe(false);
     expect(interruptState.calls).toBe(0);
-    const turn = session.send("one");
+    const turn = session.send({ text: "one" });
     await flushMicrotasks();
     interruptState.fail = true;
     await expect(session.stop()).resolves.toBe(false);
@@ -1752,7 +1750,7 @@ describe("LiveSession.stop (owner Stop) and SDK signals", () => {
   it("publishes retries, rate limits, tool progress and suggestions without touching the turn", async () => {
     const { session, harness } = makeSession();
     const { seen, off } = await signals();
-    const turn = session.send("hello", undefined, undefined, () => {});
+    const turn = session.send({ text: "hello", onBlock: () => {} });
     await flushMicrotasks();
     harness.pushEvent({ type: "system", subtype: "api_retry", attempt: 2, max_retries: 10, retry_delay_ms: 4000, error_status: 529, error: "overloaded" });
     harness.pushEvent({ type: "rate_limit_event", rate_limit_info: { status: "allowed_warning", rateLimitType: "five_hour", resetsAt: 1_800_000_000, utilization: 0.9 } });
@@ -1789,7 +1787,7 @@ describe("LiveSession: read receipts (user_message_uuids)", () => {
 
   it("marks a message read the first frame that names it, and only once", async () => {
     const { session, harness } = makeSession();
-    const p = session.send("hi", undefined, undefined, undefined, undefined, undefined, false, ctx("req-1"));
+    const p = session.send({ text: "hi", silentDelivery: false, replyContext: ctx("req-1") });
     await flushMicrotasks();
     const uuid = harness.uuids[0]!;
     expect(uuid).toMatch(/^[0-9a-f-]{36}$/);
@@ -1803,11 +1801,11 @@ describe("LiveSession: read receipts (user_message_uuids)", () => {
 
   it("a message folded in mid-turn is marked read when the turn reports it, the first not again", async () => {
     const { session, harness } = makeSession();
-    const p1 = session.send("first", undefined, undefined, undefined, undefined, undefined, false, ctx("req-1"));
+    const p1 = session.send({ text: "first", silentDelivery: false, replyContext: ctx("req-1") });
     await flushMicrotasks();
     harness.pushEvent(stamped("working", harness.uuids[0]));
     await flushMicrotasks(10);
-    const p2 = session.steer("second", undefined, undefined, undefined, undefined, undefined, undefined, { replyContext: ctx("req-2"), canJoin: () => true });
+    const p2 = session.steer({ text: "second", join: { replyContext: ctx("req-2"), canJoin: () => true } });
     await flushMicrotasks();
     expect(reads).toEqual([{ uuids: [harness.uuids[0]], requestIds: ["req-1"] }]);
     harness.pushEvent(userEcho("second"));
@@ -1819,10 +1817,10 @@ describe("LiveSession: read receipts (user_message_uuids)", () => {
 
   it("every member of a batch the CLI merged into the next turn is marked read, queued ones only when that turn reads them", async () => {
     const { session, harness } = makeSession();
-    const p1 = session.send("first", undefined, undefined, undefined, undefined, undefined, false, ctx("req-1"));
+    const p1 = session.send({ text: "first", silentDelivery: false, replyContext: ctx("req-1") });
     await flushMicrotasks();
-    const p2 = session.steer("second", undefined, undefined, undefined, undefined, undefined, undefined, { replyContext: ctx("req-2"), canJoin: () => true });
-    const p3 = session.steer("third", undefined, undefined, undefined, undefined, undefined, undefined, { replyContext: ctx("req-3"), canJoin: () => true });
+    const p2 = session.steer({ text: "second", join: { replyContext: ctx("req-2"), canJoin: () => true } });
+    const p3 = session.steer({ text: "third", join: { replyContext: ctx("req-3"), canJoin: () => true } });
     await flushMicrotasks();
     harness.pushEvent(stamped("one", harness.uuids[0]));
     harness.pushEvent(resultEvent());
@@ -1839,13 +1837,13 @@ describe("LiveSession: read receipts (user_message_uuids)", () => {
 
   it("an older producer that stamps nothing: no receipt and no error; one that stamps only user_message_uuid still works", async () => {
     const { session, harness } = makeSession();
-    const p1 = session.send("old", undefined, undefined, undefined, undefined, undefined, false, ctx("req-1"));
+    const p1 = session.send({ text: "old", silentDelivery: false, replyContext: ctx("req-1") });
     await flushMicrotasks();
     harness.pushEvent(assistantEvent("reply"));
     harness.pushEvent(resultEvent());
     await expect(p1).resolves.toBe("reply");
     expect(reads).toEqual([]);
-    const p2 = session.send("newer", undefined, undefined, undefined, undefined, undefined, false, ctx("req-2"));
+    const p2 = session.send({ text: "newer", silentDelivery: false, replyContext: ctx("req-2") });
     await flushMicrotasks();
     harness.pushEvent({ ...assistantEvent("ok"), user_message_uuid: harness.uuids[1] });
     harness.pushEvent(resultEvent());
@@ -1855,7 +1853,7 @@ describe("LiveSession: read receipts (user_message_uuids)", () => {
 
   it("ignores uuids it did not send, and subagent frames", async () => {
     const { session, harness } = makeSession();
-    const p = session.send("hi");
+    const p = session.send({ text: "hi" });
     await flushMicrotasks();
     harness.pushEvent({ ...stamped("sub", harness.uuids[0]), parent_tool_use_id: "tool-1" });
     harness.pushEvent(stamped("x", "00000000-0000-0000-0000-000000000000"));
@@ -1904,7 +1902,7 @@ describe("LiveSession usage ledger rows", () => {
     result: Record<string, unknown>,
     replyContext?: Record<string, unknown>,
   ) {
-    const p = session.send(`turn ${n}`, undefined, undefined, undefined, undefined, undefined, undefined, replyContext as never);
+    const p = session.send({ text: `turn ${n}`, replyContext: replyContext as never });
     await waitFor(() => harness.inputs.length === n);
     harness.pushEvent({ ...resultEvent(), ...result });
     return p;
@@ -1949,7 +1947,7 @@ describe("LiveSession usage ledger rows", () => {
   it("counts the main loop's tool calls since the previous result, and starts again at zero", async () => {
     const rows: UsageLedgerRow[] = [];
     const { session, harness } = makeSession({ recordUsage: into(rows) });
-    const p = session.send("turn 1");
+    const p = session.send({ text: "turn 1" });
     await waitFor(() => harness.inputs.length === 1);
     harness.pushEvent(assistantToolEvent("Bash", "tu-1"));
     harness.pushEvent(toolResultEvent("tu-1"));
@@ -2089,7 +2087,7 @@ describe("LiveSession usage ledger rows", () => {
 
   it("a recorder that throws costs a warn, never the turn", async () => {
     const { session, harness } = makeSession({ recordUsage: () => { throw new Error("disk full"); } });
-    const p = session.send("hi");
+    const p = session.send({ text: "hi" });
     await waitFor(() => harness.inputs.length === 1);
     harness.pushEvent(assistantEvent("fine"));
     harness.pushEvent({ ...resultEvent(), total_cost_usd: 0.4 });
@@ -2107,7 +2105,7 @@ describe("LiveSession system/informational", () => {
   it("logs a warning line as warn with tag, text and session, and hands it to the callback", async () => {
     const seen: unknown[] = [];
     const { session, harness } = makeSession({ onInformational: (m) => seen.push(m) });
-    const p = session.send("hi");
+    const p = session.send({ text: "hi" });
     await waitFor(() => harness.inputs.length === 1);
     harness.pushEvent(informational({ tag: "hook_callback_failed" }));
     harness.pushEvent(assistantEvent("fine"));
@@ -2122,7 +2120,7 @@ describe("LiveSession system/informational", () => {
 
   it("logs an unknown tag at its level and does not end the turn", async () => {
     const { session, harness } = makeSession();
-    const p = session.send("hi");
+    const p = session.send({ text: "hi" });
     await waitFor(() => harness.inputs.length === 1);
     harness.pushEvent(informational({ tag: "something_new", level: "notice", content: "fyi" }));
     harness.pushEvent(assistantEvent("fine"));
@@ -2139,14 +2137,14 @@ describe("LiveSession system/informational", () => {
 describe("LiveSession compactedSinceLastResult (spawn gate)", () => {
   it("an SDK compact_boundary marks the last reading stale; the next turn's result clears it", async () => {
     const { session, harness } = makeSession();
-    const p1 = session.send("hi");
+    const p1 = session.send({ text: "hi" });
     await waitFor(() => harness.inputs.length === 1);
     harness.pushEvent(assistantEvent("one"));
     harness.pushEvent(resultEvent());
     await expect(p1).resolves.toBe("one");
     expect(session.compactedSinceLastResult).toBe(false);
 
-    const p2 = session.send("again");
+    const p2 = session.send({ text: "again" });
     await waitFor(() => harness.inputs.length === 2);
     const { watchBus } = await import("../src/watch/bus.js");
     const compacts: unknown[] = [];

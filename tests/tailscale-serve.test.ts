@@ -57,10 +57,13 @@ describe("reading Tailscale", () => {
   });
   it("serve status: background and foreground configs, Funnel, and an empty answer", () => {
     const web = { [`${HOST}:443`]: { Handlers: { "/": { Proxy: "http://127.0.0.1:9465" } } } };
-    expect(serveRouteFor(JSON.stringify({ Web: web }), HOST)).toEqual({ proxy: "http://127.0.0.1:9465", funnel: false });
-    expect(serveRouteFor(JSON.stringify({ Foreground: { abc: { Web: web, AllowFunnel: { [`${HOST}:443`]: true } } } }), HOST)).toEqual({ proxy: "http://127.0.0.1:9465", funnel: true });
-    expect(serveRouteFor("{}", HOST)).toEqual({ proxy: null, funnel: false });
-    expect(serveRouteFor("No serve config\n", HOST)).toEqual({ proxy: null, funnel: false });
+    expect(serveRouteFor(JSON.stringify({ Web: web }), HOST)).toEqual({ proxy: "http://127.0.0.1:9465", funnel: false, foregroundOnly: false });
+    expect(serveRouteFor(JSON.stringify({ Foreground: { abc: { Web: web, AllowFunnel: { [`${HOST}:443`]: true } } } }), HOST)).toEqual({ proxy: "http://127.0.0.1:9465", funnel: true, foregroundOnly: true });
+    expect(serveRouteFor("{}", HOST)).toEqual({ proxy: null, funnel: false, foregroundOnly: false });
+    expect(serveRouteFor("No serve config\n", HOST)).toEqual({ proxy: null, funnel: false, foregroundOnly: false });
+    // Files or text at "/" are taken too: never read as free.
+    expect(serveRouteFor(JSON.stringify({ Web: { [`${HOST}:443`]: { Handlers: { "/": { Path: "/srv/site" } } } } }), HOST).proxy).toBe("the files at /srv/site");
+    expect(serveRouteFor(JSON.stringify({ Web: { [`${HOST}:443`]: { Handlers: { "/": { Text: "hi" } } } } }), HOST).proxy).toBe("a fixed text reply");
   });
   it("which proxy targets are Tomo's port", () => {
     for (const p of ["http://127.0.0.1:9465", "http://localhost:9465", "127.0.0.1:9465", "9465", "http://127.0.0.1:9465/"]) expect(proxyIsPort(p, 9465)).toBe(true);
@@ -113,6 +116,8 @@ describe("tomo web --tailscale", () => {
     ["no .ts.net name", { dns: "" }, "MagicDNS"],
     ["Serve sends the address elsewhere", { serve: { Web: { [`${HOST}:443`]: { Handlers: { "/": { Proxy: "http://127.0.0.1:3000" } } } } } }, "already sends https://test-node.test-tailnet.ts.net to http://127.0.0.1:3000"],
     ["Funnel on", { serve: { AllowFunnel: { [`${HOST}:443`]: true } } }, "Funnel is on"],
+    ["files served at the address", { serve: { Web: { [`${HOST}:443`]: { Handlers: { "/": { Path: "/srv/site" } } } } } }, "already sends https://test-node.test-tailnet.ts.net to the files at /srv/site"],
+    ["only a foreground serve sends it to Tomo", { serve: { Foreground: { s1: { Web: { [`${HOST}:443`]: { Handlers: { "/": { Proxy: "http://127.0.0.1:9465" } } } } } } } }, "only until it stops"],
     ["serve fails (HTTPS off for the tailnet)", { serveExit: 1 }, "wasn't set up"],
   ] as const)("%s: one plain sentence, nothing saved", async (_name, state, says) => {
     const ts = fakeTailscale(state);
@@ -132,7 +137,7 @@ describe("tomo web --tailscale", () => {
 });
 
 describe("tomo doctor: Tailscale Serve vs web.externalOrigin", () => {
-  const route = (proxy: string | null, funnel = false) => ({ kind: "ok" as const, host: HOST, route: { proxy, funnel } });
+  const route = (proxy: string | null, funnel = false) => ({ kind: "ok" as const, host: HOST, route: { proxy, funnel, foregroundOnly: false } });
   const web = (externalOrigin: string | null) => ({ enabled: true, port: 9465, externalOrigin });
 
   it("Serve sends the address to Tomo but externalOrigin isn't set: says both iOS paths mislead", () => {
@@ -163,4 +168,21 @@ describe("tomo doctor: Tailscale Serve vs web.externalOrigin", () => {
     const results = await runDoctorChecks(env);
     expect(results.find((r) => r.name === "Tailscale Serve")).toMatchObject({ status: "warn", fix: "Run `tomo web --tailscale`" });
   });
+});
+
+describe("runTailscaleQuietly", () => {
+  it("gives up on its own clock when the CLI ignores SIGTERM", async () => {
+    const { mkdtempSync, writeFileSync, chmodSync, rmSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const { tmpdir } = await import("node:os");
+    const { runTailscaleQuietly } = await import("../src/cli/tailscale-serve.js");
+    const dir = mkdtempSync(join(tmpdir(), "tomo-ts-hang-"));
+    const fake = join(dir, "tailscale");
+    writeFileSync(fake, "#!/bin/bash\ntrap '' TERM\nwhile true; do sleep 1; done\n");
+    chmodSync(fake, 0o755);
+    const started = Date.now();
+    await expect(runTailscaleQuietly(fake, ["status", "--json"])).rejects.toThrow();
+    expect(Date.now() - started).toBeLessThan(9_000);
+    rmSync(dir, { recursive: true, force: true });
+  }, 15_000);
 });

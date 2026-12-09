@@ -23,10 +23,19 @@ function cliEnv(): NodeJS.ProcessEnv {
   return { ...process.env, SHLVL: process.env.SHLVL || "1" };
 }
 
+const QUIET_TIMEOUT_MS = 5_000;
+
+/** Bounded on its own clock: a CLI that ignores SIGTERM can't stall doctor (execFile's timeout waits for the exit). */
 export const runTailscaleQuietly: TailscaleRunner = (command, args) => new Promise((resolve, reject) => {
-  execFile(command, args, { timeout: 5_000, maxBuffer: 8 * 1024 * 1024, env: cliEnv() }, (error, stdout) => {
-    if (error) reject(error); else resolve(String(stdout));
+  const child = execFile(command, args, { timeout: QUIET_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024, env: cliEnv() }, (error, stdout) => {
+    clearTimeout(deadline);
+    if (error) reject(Object.assign(error, { stdout: String(stdout ?? "") })); else resolve(String(stdout));
   });
+  const deadline = setTimeout(() => {
+    child.kill("SIGKILL");
+    reject(new Error(`${command} ${args.join(" ")} did not answer`));
+  }, QUIET_TIMEOUT_MS + 1_000);
+  deadline.unref();
 });
 
 /** Run with the terminal attached (Serve may print a link to enable HTTPS and wait). Resolves to the exit code. */
@@ -86,28 +95,37 @@ export function parseTailscaleStatus(json: string): TailscaleState {
 }
 
 export interface ServeRoute {
-  /** Where `https://<host>/` is sent, if anywhere. */
+  /** Where `https://<host>/` is sent, if anywhere: a proxy target, or a description of another handler (files, text). */
   proxy: string | null;
+  /** Only by a foreground `tailscale serve` (gone when that command stops). */
+  foregroundOnly: boolean;
   /** Funnel (the public internet) is on for `<host>:443`. */
   funnel: boolean;
 }
 
 /** What `tailscale serve status --json` says about `https://<host>/`. */
 export function serveRouteFor(json: string, host: string): ServeRoute {
-  type Cfg = { Web?: Record<string, { Handlers?: Record<string, { Proxy?: unknown }> }>; AllowFunnel?: Record<string, unknown>; Foreground?: Record<string, Cfg> };
+  type Handler = { Proxy?: unknown; Path?: unknown; Text?: unknown };
+  type Cfg = { Web?: Record<string, { Handlers?: Record<string, Handler> }>; AllowFunnel?: Record<string, unknown>; Foreground?: Record<string, Cfg> };
+  const describe = (h: Handler | undefined): string | null => {
+    if (!h) return null;
+    if (typeof h.Proxy === "string") return h.Proxy;
+    if (typeof h.Path === "string") return `the files at ${h.Path}`;
+    if (h.Text !== undefined) return "a fixed text reply";
+    return "another handler";
+  };
   // Nothing configured: `{}`, or (some versions) a line of text instead of JSON.
   const text = json.trim();
   const root = (text.startsWith("{") ? JSON.parse(text) : {}) as Cfg;
-  const configs = [root, ...Object.values(root.Foreground ?? {})];
   const key = `${host}:443`;
-  let proxy: string | null = null;
-  let funnel = false;
-  for (const cfg of configs) {
-    const p = cfg.Web?.[key]?.Handlers?.["/"]?.Proxy;
-    if (proxy === null && typeof p === "string") proxy = p;
+  const background = describe(root.Web?.[key]?.Handlers?.["/"]);
+  let foreground: string | null = null;
+  let funnel = root.AllowFunnel?.[key] === true;
+  for (const cfg of Object.values(root.Foreground ?? {})) {
+    foreground ??= describe(cfg.Web?.[key]?.Handlers?.["/"]);
     if (cfg.AllowFunnel?.[key] === true) funnel = true;
   }
-  return { proxy, funnel };
+  return { proxy: background ?? foreground, foregroundOnly: background === null && foreground !== null, funnel };
 }
 
 /** Does a Serve proxy target mean this machine's loopback port `port`? */
@@ -193,6 +211,10 @@ export async function runTailscaleSetup(d: TailscaleSetupDeps): Promise<number> 
     d.err(`Tailscale Funnel is on for ${origin}: that puts it on the public internet, which Tomo doesn't support. Turn it off (\`tailscale funnel --https=443 off\`), then run this again.`);
     return 1;
   }
+  if (route.foregroundOnly && proxyIsPort(route.proxy, d.port)) {
+    d.err(`A \`tailscale serve\` running in a terminal sends ${origin} to Tomo, but only until it stops. Stop it (Ctrl-C in its terminal), then run this again to set it up for good.`);
+    return 1;
+  }
   const serving = proxyIsPort(route.proxy, d.port);
   if (!serving && route.proxy) {
     d.err(`Tailscale Serve already sends ${origin} to ${route.proxy}, not to Tomo (${target}). Tomo won't replace it. If you don't need that any more, remove it with \`tailscale serve --https=443 off\`, then run this again.`);
@@ -211,7 +233,7 @@ export async function runTailscaleSetup(d: TailscaleSetupDeps): Promise<number> 
     const code = await d.runInteractive(cli.command, ["serve", "--bg", target]);
     let after: ServeRoute | null = null;
     try { after = await readServeRoute(cli.command, state.host, d.run); } catch { /* reported below */ }
-    if (code !== 0 || !after || !proxyIsPort(after.proxy, d.port)) {
+    if (code !== 0 || !after || !proxyIsPort(after.proxy, d.port) || after.foregroundOnly) {
       d.err(`Tailscale Serve wasn't set up${code !== 0 ? ` (tailscale exited with ${code})` : ""}. If it printed a link to turn on HTTPS for your tailnet, open it, then run this again.`);
       return 1;
     }

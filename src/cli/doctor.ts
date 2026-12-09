@@ -12,11 +12,13 @@ import { Command } from "commander";
 import type { ChannelHealth, StartupReport } from "../startup-report.js";
 import type { StartupProblem } from "../startup-errors.js";
 import type { ImessageChecks } from "../channels/imsg-self-echo.js";
+import { IMESSAGE_SETUP_URL } from "../docs-links.js";
 import type { OwnerConfig } from "../owner.js";
 import type { TelegramTokenCheck } from "./setup-probes.js";
 import { matchesChannelBinding } from "../sessions/keys.js";
 
-export type CheckStatus = "ok" | "warn" | "fail";
+/** `info`: something doctor cannot check by itself; not counted as a problem. */
+export type CheckStatus = "ok" | "info" | "warn" | "fail";
 
 export interface CheckResult {
   name: string;
@@ -163,12 +165,18 @@ export async function runDoctorChecks(env: DoctorEnv): Promise<CheckResult[]> {
       } else {
         add({ name: "Messages database", status: "ok", detail: "readable from this terminal" });
       }
+      // Asking macOS whether a program may control Messages either needs the
+      // privacy database (more permissions, and the answer is keyed to a
+      // program we would have to guess) or shows the very prompt we'd check
+      // for. So: say where to look.
+      add({ name: "Automation", status: "info", detail: "can't be checked without a macOS prompt; check it by hand",
+        fix: "System Settings → Privacy & Security → Automation → your terminal app (or node, if Tomo starts at login) → Messages on. Not listed yet: macOS asks the first time Tomo sends." });
       // Only what the running Tomo saw: the file starts clean at each start.
       const checks = env.daemonPid !== null ? env.imessageChecks : null;
       const sighting = checks?.ownerAddressOnThisMac;
       // Still one of the owner's addresses (they may have changed it since).
       if (sighting && env.now - sighting.lastSeenAt < 24 * 3_600_000 && imessageOwner.some((bound) => matchesChannelBinding("imessage", sighting.address, bound))) {
-        add({ name: "iMessage account", status: "fail", detail: `this Mac receives messages at your own address ${sighting.address}, so Tomo can't see what you send from it`, fix: "Give Tomo its own Apple ID, or remove your addresses on this Mac: docs/imessage-setup.md" });
+        add({ name: "iMessage account", status: "fail", detail: `this Mac receives messages at your own address ${sighting.address}, so Tomo can't see what you send from it`, fix: `Give Tomo its own Apple ID, or remove your addresses on this Mac: ${IMESSAGE_SETUP_URL}` });
       }
     }
   }
@@ -180,7 +188,14 @@ export async function runDoctorChecks(env: DoctorEnv): Promise<CheckResult[]> {
     add({ name: "Tomo", status: "ok", detail: `running (PID ${env.daemonPid})` });
     for (const [name, health] of Object.entries(live?.channels ?? {})) {
       if (name === "web") continue;
-      if (health.state === "down") add(fromProblem(`${label(name)} (running Tomo)`, health.problem));
+      if (health.state !== "down") continue;
+      // The same failure the check above already reported (a rejected bot
+      // token): one line, not two, keeping the running Tomo's fix (it says
+      // to restart, which the channel needs to come back). A different
+      // failure keeps its own line.
+      const same = results.findIndex((r) => r.name === label(name) && r.status === "fail" && sameReason(r.detail, health.problem.reason));
+      if (same >= 0) results[same] = fromProblem(label(name), health.problem);
+      else add(fromProblem(`${label(name)} (running Tomo)`, health.problem));
     }
     if (env.webEnabled && env.webState && (env.webState.state === "failed" || env.webState.state === "backoff")) {
       add({ name: "Web UI", status: "fail", detail: `not serving${env.webState.lastError ? ` (${env.webState.lastError})` : ""}`, fix: "See `tomo status`; if another program holds the port, change web.port in config.json and `tomo restart`" });
@@ -206,11 +221,16 @@ export async function runDoctorChecks(env: DoctorEnv): Promise<CheckResult[]> {
   return results;
 }
 
+function sameReason(a: string, b: string): boolean {
+  const norm = (text: string) => text.trim().replace(/\.$/, "").toLowerCase();
+  return norm(a) === norm(b);
+}
+
 function label(channel: string): string {
   return channel === "telegram" ? "Telegram" : channel === "imessage" ? "iMessage" : channel;
 }
 
-const MARK: Record<CheckStatus, string> = { ok: "✓", warn: "!", fail: "✗" };
+const MARK: Record<CheckStatus, string> = { ok: "✓", info: "?", warn: "!", fail: "✗" };
 
 export function renderDoctor(results: readonly CheckResult[]): string[] {
   const width = Math.max(...results.map((r) => r.name.length));

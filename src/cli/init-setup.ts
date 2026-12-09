@@ -1,3 +1,4 @@
+import { IMESSAGE_SETUP_URL } from "../docs-links.js";
 import { randomInt } from "node:crypto";
 import { execFile, spawnSync } from "node:child_process";
 import { resolveClaudeExecutable, verifyClaudeLogin } from "../agent/claude-login.js";
@@ -187,7 +188,7 @@ export async function runChannelSetup(
       "     or node when Tomo starts at login), then allow it to control",
       "     Messages when macOS asks.",
       "",
-      "Step by step: https://github.com/shuaiyuan17/tomo/blob/main/docs/imessage-setup.md",
+      `Step by step: ${IMESSAGE_SETUP_URL}`,
     ].join("\n"), "iMessage");
     if (!(await opts.probeImsg())) {
       prompts.log.warn("imsg was not found. Install it (brew install steipete/tap/imsg) before `tomo start`, or set its path with `tomo config` → Channels → iMessage.");

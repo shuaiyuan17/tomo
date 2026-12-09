@@ -73,7 +73,7 @@ Typing indicators, read receipts, tapbacks Tomo sends, threaded replies, editing
 
 ## Group chats
 
-Add Tomo's address to a group, then send the group secret from `tomo init` (also in `tomo config` → Groups) in that group. Tomo then reads along and answers when it is useful. With your own Apple ID, see the limits in step 1.
+Add Tomo's address to a group, then send the group secret from `tomo init` (also in `tomo config` → Group chats) in that group. Tomo then reads along and answers when it is useful. With your own Apple ID, see the limits in step 1.
 
 ## When something is wrong
 

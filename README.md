@@ -42,7 +42,7 @@ tomo init       # Pick Telegram, iMessage, or just the web UI; set yourself as t
 ```
 
 ```bash
-tomo start      # Runs in the background
+tomo start      # Runs in the background; skip it if you turned on "start at login" in tomo init (Tomo is already running)
 ```
 
 That's it — message Tomo on the channel you picked, or open the web link `tomo start` prints. `tomo init` creates your owner session up front, so a channel you connect later (`tomo config` → Owner / Channels) joins the same conversation.

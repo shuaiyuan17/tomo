@@ -820,6 +820,22 @@ export class ImsgRpcClient {
   }
 
   /**
+   * For an action that only exists through the bridge: is the bridge up right
+   * now? A cached false is not trusted on its own (a startup probe that failed,
+   * or a bridge injected after the last probe): unless a probe ANSWERED within
+   * the re-probe interval, run one now and wait for it. A probe that throws
+   * keeps the cached answer. Returns the verdict, plus whether it rests on a
+   * probe that answered (false = capabilities unknown).
+   */
+  async confirmBridge(): Promise<{ available: boolean; known: boolean }> {
+    if (this.capabilities.advancedFeatures) return { available: true, known: true };
+    const answeredRecently = this.lastCapabilityProbeError == null
+      && Date.now() - this.lastCapabilityProbeAt < this.capabilityReprobeMinIntervalMs;
+    if (!this.stopping && !answeredRecently) await this.reprobeCapabilities("bridge action");
+    return { available: this.capabilities.advancedFeatures, known: this.lastCapabilityProbeError == null };
+  }
+
+  /**
    * Re-run the capability probe and swap in the fresh snapshot. Single-flight:
    * concurrent callers coalesce into one subprocess. A probe FAILURE keeps the
    * cached snapshot — callers only re-probe while degraded, so there is

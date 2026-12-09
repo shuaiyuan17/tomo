@@ -9,13 +9,17 @@ describe("the welcome for a new install", () => {
   const argv = (...args: string[]) => ["node", "tomo", ...args];
 
   it("says to run tomo init when there is no config yet", () => {
-    expect(welcomeText(argv("status"), false)).toContain("run `tomo init` first");
-    expect(welcomeText(argv(), false)).toContain("run `tomo init` first");
+    expect(welcomeText(argv("status"), false, true)).toContain("run `tomo init` first");
+    expect(welcomeText(argv(), false, true)).toContain("run `tomo init` first");
   });
 
   it("stays quiet once set up, for init itself, for start (it says so), and for help/version", () => {
-    expect(welcomeText(argv("status"), true)).toBeNull();
-    for (const c of ["init", "start", "--help", "-V"]) expect(welcomeText(argv(c), false)).toBeNull();
+    expect(welcomeText(argv("status"), true, true)).toBeNull();
+    for (const c of ["init", "start", "--help", "-V"]) expect(welcomeText(argv(c), false, true)).toBeNull();
+  });
+
+  it("stays quiet when stderr is not a terminal (scripts and agents parse it)", () => {
+    expect(welcomeText(argv("status"), false, false)).toBeNull();
   });
 
   it("no longer relies on a postinstall script", () => {

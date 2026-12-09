@@ -56,7 +56,7 @@ program.addCommand(todoCommand);
 program.addCommand(dbCommand);
 program.addCommand(autostartCommand);
 
-const welcome = welcomeText(process.argv, existsSync(defaultRuntimePaths.configPath));
+const welcome = welcomeText(process.argv, existsSync(defaultRuntimePaths.configPath), process.stderr.isTTY === true);
 if (welcome) process.stderr.write(welcome);
 
 program.parse();

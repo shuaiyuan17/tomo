@@ -6,8 +6,10 @@
  */
 const QUIET = new Set(["init", "start", "help", "-h", "--help", "-V", "--version"]);
 
-export function welcomeText(argv: readonly string[], configExists: boolean): string | null {
-  if (configExists) return null;
+export function welcomeText(argv: readonly string[], configExists: boolean, toTerminal: boolean): string | null {
+  // Only for a person at a terminal: scripts, agents and the daemon parse
+  // stderr (some commands write JSON errors there).
+  if (configExists || !toTerminal) return null;
   const command = argv[2];
   // `init` is the answer; `start` says "run tomo init first" itself; help and version are asked-for output.
   if (command !== undefined && QUIET.has(command)) return null;

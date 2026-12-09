@@ -6,7 +6,7 @@ import { RESTART_REASON_FILE } from "../config.js";
 import { TOMO_DAEMON_PID_ENV, TOMO_SESSION_KEY_ENV, resolveRestartInitiator, writeRestartReasonFile } from "../restart-reason.js";
 import { createRestartRequest, formatRestartRequestResult } from "../restart-request.js";
 import { spawn } from "node:child_process";
-import { isAutostartEnabled, restartAutostart, stopLaunchdJob } from "./service.js";
+import { isAutostartEnabled, restartAutostart, startAutostartJob, stopLaunchdJob } from "./service.js";
 import { defaultRuntimePaths } from "../runtime-paths.js";
 import {
   isPidAlive,
@@ -205,7 +205,8 @@ export function recordRestartReason(
 export async function startThroughLaunchAgent(verb: "Started" | "Restarted"): Promise<boolean> {
   const askedAt = Date.now();
   try {
-    await restartAutostart();
+    if (verb === "Started") await startAutostartJob();
+    else await restartAutostart();
   } catch (err) {
     console.error(`Failed to ${verb === "Started" ? "start" : "restart"} the LaunchAgent: ${(err as Error).message}`);
     // A daemon that came up and died between polls still left its reason.

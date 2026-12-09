@@ -1101,11 +1101,30 @@ function parseContinuityScriptConfig(raw: unknown): ContinuityScriptConfig | nul
   };
 }
 
+let configReadError = false;
+
+/**
+ * The config file could not be read at all (a disk error, a link onto a disk
+ * that is not mounted, a permission), as opposed to bad JSON or bad values:
+ * worth a retry rather than waiting for the person.
+ */
+export function configFileUnreadable(): boolean {
+  return configReadError || configFileInaccessible() !== null;
+}
+
 function loadConfigFile(): Record<string, unknown> {
   if (!existsSync(CONFIG_PATH)) return {};
+  let text: string;
+  try {
+    text = readFileSync(CONFIG_PATH, "utf-8");
+  } catch (err) {
+    configReadError = true;
+    issues.push(`${CONFIG_PATH} could not be read: ${errorMessage(err)} (ignoring the file)`);
+    return {};
+  }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(readFileSync(CONFIG_PATH, "utf-8"));
+    parsed = JSON.parse(text);
   } catch (err) {
     issues.push(`${CONFIG_PATH} is not valid JSON: ${errorMessage(err)} (ignoring the file)`);
     return {};

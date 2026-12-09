@@ -122,10 +122,14 @@ export async function awaitLaunchedDaemon(opts: {
       });
       return { pid, outcome };
     }
+    // It may have started and died already (a setup failure takes a second):
+    // the report says why, so don't wait out the timeout for it.
+    const report = readStartupReport(opts.reportPath);
+    const recent = report && report.startedAt >= opts.since - 1_000 ? report : null;
+    if (recent && (recent.state === "failed" || recent.state === "crashed")) {
+      return { pid: null, outcome: { kind: "exited", code: null, report: recent } };
+    }
     if (Date.now() - started >= appearTimeoutMs) {
-      // It may have started and died already: the last report says why.
-      const report = readStartupReport(opts.reportPath);
-      const recent = report && report.startedAt >= opts.since - 1_000 ? report : null;
       return { pid: null, outcome: recent && recent.state !== "running" && recent.state !== "starting"
         ? { kind: "exited", code: null, report: recent }
         : { kind: "timeout", report: null } };

@@ -12,8 +12,8 @@ import { ownerSessionKey } from "../owner.js";
 import type { HomeSubsession } from "../home/status-reducer.js";
 import type { WebChannelOptions } from "../channels/web.js";
 import type { WebSupervisorOptions } from "../web/supervisor.js";
-import { StartupReporter, startupReportPath } from "../startup-report.js";
-import { explainStartupFailure, RELAUNCH_EXIT_CODE, RELAUNCH_ON_EXIT_ENV, startupFailureExit } from "../startup-errors.js";
+import { readStartupReport, setupProblemKey, StartupReporter, startupReportPath, type StartupReport } from "../startup-report.js";
+import { explainStartupFailure, RELAUNCH_EXIT_CODE, RELAUNCH_ON_EXIT_ENV, runningUnderLaunchAgent, startupFailureExit, type StartupProblem } from "../startup-errors.js";
 
 const TOMO_HOME = defaultRuntimePaths.tomoHome;
 const PID_FILE = defaultRuntimePaths.pidFile;
@@ -23,6 +23,31 @@ const MAINTENANCE_LOCK_WAIT_MS = 5_000;
 let daemonMaintenanceLock: MaintenanceLock | null = null;
 /** This daemon's startup report (startup-report.ts), once its pid file is claimed. */
 let startupReporter: StartupReporter | null = null;
+/** The report the previous start left, read before this one replaces it. */
+let previousStartupReport: StartupReport | null = null;
+
+/**
+ * Record a failed start and decide its exit code (startupFailureExit): under
+ * the LaunchAgent, the same setup problem a few starts in a row stops the
+ * retries. The streak is carried in the report from start to start.
+ */
+async function endFailedStart(problem: StartupProblem): Promise<{ code: number; waitingForFix: boolean }> {
+  const channels = startupReporter?.current().channels ?? {};
+  const key = setupProblemKey(problem, channels);
+  const prev = previousStartupReport;
+  const count = problem.setup && prev?.state === "failed" && prev.setupStreak?.key === key ? prev.setupStreak.count + 1 : 1;
+  let plistRestartsOnlyFailures = false;
+  if (problem.setup && runningUnderLaunchAgent()) {
+    const { installedPlistRestartsOnlyFailures } = await import("./service.js");
+    plistRestartsOnlyFailures = installedPlistRestartsOnlyFailures();
+  }
+  const result = startupFailureExit(problem, { plistRestartsOnlyFailures, streak: count });
+  startupReporter?.ended("failed", problem, {
+    waitingForFix: result.waitingForFix,
+    ...(problem.setup ? { setupStreak: { key, count } } : {}),
+  });
+  return result;
+}
 
 export const startCommand = new Command("start")
   .description("Start Tomo")
@@ -38,8 +63,7 @@ export const startCommand = new Command("start")
       else await startDaemon();
     } catch (err) {
       const problem = explainStartupFailure(err);
-      const { code, waitingForFix } = startupFailureExit(problem);
-      startupReporter?.ended("failed", problem, { waitingForFix });
+      const { code, waitingForFix } = await endFailedStart(problem);
       if (waitingForFix) {
         // A setup problem under the LaunchAgent: exit 0 so launchd does not
         // relaunch it every 30 seconds (see startupFailureExit). The report
@@ -81,7 +105,9 @@ async function startForeground(): Promise<void> {
   // disk would make the next `tomo start` print a stale-takeover line for a
   // daemon that never started.
   process.on("exit", () => releasePidFile(PID_FILE));
-  // What `tomo start` / `tomo status` read to say how this start went.
+  // What `tomo start` / `tomo status` read to say how this start went. The
+  // previous report first: how many starts in a row failed the same way.
+  previousStartupReport = readStartupReport(startupReportPath(TOMO_HOME));
   startupReporter = new StartupReporter(startupReportPath(TOMO_HOME));
   startupReporter.write();
 
@@ -112,7 +138,7 @@ async function startForeground(): Promise<void> {
   // Validate config before loading the heavy daemon modules so a fresh
   // install fails with a clear message instead of a module-load crash.
   const {
-    config, assertConfigValid, assertAuthConfigured, assertChannelsConfigured, assertSetUp,
+    config, assertConfigValid, assertAuthConfigured, assertChannelsConfigured, assertSetUp, configFileUnreadable,
     ignoredEnvOverrideNames, ignoredEnvOverridesNotice, retiredConfigKeys, retiredConfigNotice,
   } = await import("../config.js");
   // An env override that is set but blank is ignored in favour of the config
@@ -130,10 +156,13 @@ async function startForeground(): Promise<void> {
   } catch (err) {
     console.error((err as Error).message);
     if (envNotice) console.error(envNotice);
-    // A config the person has to fix: under the LaunchAgent, don't get relaunched for it.
-    const problem = { setup: true, reason: (err as Error).message };
-    const { code, waitingForFix } = startupFailureExit(problem);
-    startupReporter?.ended("failed", problem, { waitingForFix });
+    // A config the person has to fix. Not when the file could not be read at
+    // all (a disk error), nor when there is no config under the LaunchAgent
+    // (only `tomo init` installs it, so the file is there; a home volume that
+    // is not mounted yet is the likelier story): those may pass, so retry.
+    const notSetUp = err instanceof Error && err.message.includes("Run `tomo init` first");
+    const problem = { setup: !configFileUnreadable() && !notSetUp, reason: (err as Error).message };
+    const { code } = await endFailedStart(problem);
     const { exitProcess } = await import("../process-handlers.js");
     exitProcess(code);
   }

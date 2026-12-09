@@ -31,16 +31,28 @@ export function runningUnderLaunchAgent(env: NodeJS.ProcessEnv = process.env): b
 export const RELAUNCH_ON_EXIT_ENV = "TOMO_RELAUNCH_ON_EXIT";
 export const RELAUNCH_EXIT_CODE = 75;
 
+/** A LaunchAgent start stops retrying after this many identical setup failures in a row. */
+export const SETUP_FAILURES_BEFORE_GIVING_UP = 3;
+
 /**
- * How a start that failed on `problem` ends. Under the LaunchAgent a setup
- * problem (a bad token, a missing permission or program, a broken config)
- * exits 0: the plist restarts only on a non-zero exit, and retrying every
- * 30 seconds cannot fix what only the person can. Anything else exits 1, so
- * launchd tries again (a network blip, a crash). Outside launchd a failure is
- * always 1.
+ * How a start that failed on `problem` ends. Under a LaunchAgent whose plist
+ * restarts only failed exits, the same setup problem (a bad token, a missing
+ * permission or program, a broken config) seen `SETUP_FAILURES_BEFORE_GIVING_UP`
+ * starts in a row exits 0: retrying every 30 seconds cannot fix what only the
+ * person can, and launchd then leaves it until `tomo restart`. Before that,
+ * and for anything else, it exits 1 so launchd tries again (a passing
+ * failure, a network blip, a crash). Outside launchd a failure is always 1,
+ * and so it is under an older plist that restarts on any exit (there, exit 0
+ * would change nothing but what status says).
  */
-export function startupFailureExit(problem: StartupProblem, env: NodeJS.ProcessEnv = process.env): { code: number; waitingForFix: boolean } {
-  const waitingForFix = problem.setup === true && runningUnderLaunchAgent(env);
+export function startupFailureExit(
+  problem: StartupProblem,
+  opts: { env?: NodeJS.ProcessEnv; plistRestartsOnlyFailures: boolean; streak: number },
+): { code: number; waitingForFix: boolean } {
+  const waitingForFix = problem.setup === true
+    && runningUnderLaunchAgent(opts.env ?? process.env)
+    && opts.plistRestartsOnlyFailures
+    && opts.streak >= SETUP_FAILURES_BEFORE_GIVING_UP;
   return { code: waitingForFix ? 0 : 1, waitingForFix };
 }
 

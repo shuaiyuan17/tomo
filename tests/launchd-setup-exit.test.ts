@@ -4,20 +4,34 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { explainStartupFailure, startupFailureExit } from "../src/startup-errors.js";
+import { explainStartupFailure, SETUP_FAILURES_BEFORE_GIVING_UP, startupFailureExit } from "../src/startup-errors.js";
+import { buildPlist, installedPlistRestartsOnlyFailures } from "../src/cli/service.js";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
-// Under the LaunchAgent (KeepAlive restarts only a failed exit), a start that
-// fails on something only the person can fix used to exit 1 and be relaunched
-// every 30 seconds, forever. It now exits 0 and says so in the report.
+// Under the LaunchAgent, a start that failed on something only the person can
+// fix used to exit 1 and be relaunched every 30 seconds, forever. Now the same
+// setup failure a few starts in a row exits 0, which the new plist's KeepAlive
+// does not restart, and the report says so.
 describe("how a failed start ends", () => {
-  it("exits 0 under the LaunchAgent only for a setup problem", () => {
-    const launchd = { XPC_SERVICE_NAME: "ai.tomo" };
-    expect(startupFailureExit({ setup: true, reason: "x" }, launchd)).toEqual({ code: 0, waitingForFix: true });
-    expect(startupFailureExit({ reason: "network" }, launchd)).toEqual({ code: 1, waitingForFix: false });
-    expect(startupFailureExit({ setup: true, reason: "x" }, {})).toEqual({ code: 1, waitingForFix: false });
-    expect(startupFailureExit({ setup: true, reason: "x" }, { XPC_SERVICE_NAME: "com.apple.Terminal" })).toEqual({ code: 1, waitingForFix: false });
+  const launchd = { XPC_SERVICE_NAME: "ai.tomo" };
+  const setup = { setup: true, reason: "x" };
+  const N = SETUP_FAILURES_BEFORE_GIVING_UP;
+
+  it("gives up only on a repeated setup problem, under a LaunchAgent that restarts only failures", () => {
+    expect(startupFailureExit(setup, { env: launchd, plistRestartsOnlyFailures: true, streak: N })).toEqual({ code: 0, waitingForFix: true });
+    expect(startupFailureExit(setup, { env: launchd, plistRestartsOnlyFailures: true, streak: N - 1 })).toEqual({ code: 1, waitingForFix: false });
+    expect(startupFailureExit({ reason: "network" }, { env: launchd, plistRestartsOnlyFailures: true, streak: N })).toEqual({ code: 1, waitingForFix: false });
+    // An old plist restarts on any exit: exit 0 would only make status lie.
+    expect(startupFailureExit(setup, { env: launchd, plistRestartsOnlyFailures: false, streak: N })).toEqual({ code: 1, waitingForFix: false });
+    expect(startupFailureExit(setup, { env: {}, plistRestartsOnlyFailures: true, streak: N })).toEqual({ code: 1, waitingForFix: false });
+  });
+
+  it("reads which kind of plist is installed", () => {
+    expect(installedPlistRestartsOnlyFailures(() => buildPlist({ nodePath: "/n", cliPath: "/c", home: "/h" }))).toBe(true);
+    expect(installedPlistRestartsOnlyFailures(() => buildPlist({ nodePath: "/n", cliPath: "/c", home: "/h" })
+      .replace(/<key>KeepAlive<\/key>\s*<dict>[\s\S]*?<\/dict>/, "<key>KeepAlive</key><true/>"))).toBe(false);
+    expect(installedPlistRestartsOnlyFailures(() => { throw new Error("ENOENT"); })).toBe(false);
   });
 
   it("treats 'no channel could start' as a setup problem (only setup failures get that far)", () => {
@@ -40,32 +54,50 @@ describe("tomo start --foreground in a real process", () => {
       }, (err, stdout, stderr) => resolve({ code: err ? (typeof err.code === "number" ? err.code : 1) : 0, output: stdout + stderr }));
     });
   }
-  const report = () => JSON.parse(readFileSync(join(home!, ".tomo", "data", "startup.json"), "utf8")) as { state: string; waitingForFix?: boolean };
-
-  it("before tomo init: exit 0 under the LaunchAgent, waiting for a fix; exit 1 from a terminal", async () => {
-    home = mkdtempSync(join(tmpdir(), "tomo-launchd-exit-"));
-    const underLaunchd = await start({ XPC_SERVICE_NAME: "ai.tomo" });
-    expect(underLaunchd.output).toContain("Run `tomo init` first.");
-    expect(underLaunchd.code).toBe(0);
-    expect(report()).toMatchObject({ state: "failed", waitingForFix: true });
-
-    const fromTerminal = await start({});
-    expect(fromTerminal.code).toBe(1);
-    expect(report().waitingForFix).toBeUndefined();
-  }, 120_000);
-
-  it("every channel failing on setup (imsg missing, web off): exit 0 under the LaunchAgent", async () => {
+  const report = () => JSON.parse(readFileSync(join(home!, ".tomo", "data", "startup.json"), "utf8")) as { state: string; waitingForFix?: boolean; setupStreak?: { count: number } };
+  function setUp(config: object, plist: boolean): void {
     home = mkdtempSync(join(tmpdir(), "tomo-launchd-exit-"));
     mkdirSync(join(home, ".tomo"), { recursive: true });
-    writeFileSync(join(home, ".tomo", "config.json"), JSON.stringify({
+    writeFileSync(join(home, ".tomo", "config.json"), JSON.stringify(config));
+    if (plist) {
+      mkdirSync(join(home, "Library", "LaunchAgents"), { recursive: true });
+      writeFileSync(join(home, "Library", "LaunchAgents", "ai.tomo.plist"), buildPlist({ nodePath: process.execPath, cliPath: "/x/cli.js", home }));
+    }
+  }
+  const launchd = { XPC_SERVICE_NAME: "ai.tomo" };
+  const N = SETUP_FAILURES_BEFORE_GIVING_UP;
+
+  it("every channel failing on setup (imsg missing, web off): retried, then given up under the LaunchAgent", async () => {
+    setUp({
       owner: { name: "sam", imessage: ["sam@example.com"] },
-      channels: { imessage: { provider: "imsg", cliPath: join(home, "no-imsg"), dbPath: join(home, "chat.db") } },
+      channels: { imessage: { provider: "imsg", cliPath: "/nonexistent/imsg", dbPath: "/nonexistent/chat.db" } },
       web: { enabled: false, port: 19498 },
       metrics: { enabled: false },
-    }));
-    const { code, output } = await start({ XPC_SERVICE_NAME: "ai.tomo" });
-    expect(output).toContain("It will not retry on its own");
-    expect(code).toBe(0);
-    expect(report()).toMatchObject({ state: "failed", waitingForFix: true });
-  }, 120_000);
+    }, true);
+    for (let i = 1; i < N; i++) {
+      expect((await start(launchd)).code).toBe(1);
+      expect(report()).toMatchObject({ state: "failed", setupStreak: { count: i } });
+      expect(report().waitingForFix).toBeUndefined();
+    }
+    const last = await start(launchd);
+    expect(last.output).toContain("It will not retry on its own");
+    expect(last.code).toBe(0);
+    expect(report()).toMatchObject({ state: "failed", waitingForFix: true, setupStreak: { count: N } });
+  }, 240_000);
+
+  it("a config that fails validation: given up under a new plist; always retried under an old one or from a terminal", async () => {
+    setUp({ owner: { name: "sam" }, web: { port: "not a port" } }, true);
+    for (let i = 1; i < N; i++) expect((await start(launchd)).code).toBe(1);
+    expect((await start(launchd)).code).toBe(0);
+    expect(report().waitingForFix).toBe(true);
+    // From a terminal it is an ordinary failure.
+    expect((await start({})).code).toBe(1);
+    expect(report().waitingForFix).toBeUndefined();
+  }, 240_000);
+
+  it("no config at all under the LaunchAgent: keeps retrying (init installs the plist, so a missing file may be a disk not mounted yet)", async () => {
+    home = mkdtempSync(join(tmpdir(), "tomo-launchd-exit-"));
+    for (let i = 0; i < N; i++) expect((await start(launchd)).code).toBe(1);
+    expect(report().waitingForFix).toBeUndefined();
+  }, 240_000);
 });

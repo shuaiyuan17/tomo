@@ -88,6 +88,14 @@ export type CarryOutcome =
   /** An ownership source became unreadable; nothing was moved, retry later. */
   | { kind: "deferred" };
 
+/** Emit `body` the first time `token` is seen — one line per collision per
+ *  process, not one per inbound message. */
+export function warnOnce(seen: Set<string>, token: string, body: () => void): void {
+  if (seen.has(token)) return;
+  seen.add(token);
+  body();
+}
+
 /** The routing metadata a metadata-only stub carries into an adopted entry. */
 export function stubMetadata(stub: SessionEntry): Partial<SessionEntry> {
   return {

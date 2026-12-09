@@ -99,6 +99,19 @@ describe("tomo web --tailscale", () => {
     expect(tagged.text()).not.toContain("tagged-devices");
   });
 
+  it("offers the restart again when the address is saved but the running Tomo doesn't use it yet", async () => {
+    const serving = { serve: { Web: { [`${HOST}:443`]: { Handlers: { "/": { Proxy: "http://127.0.0.1:9465" } } } } } };
+    const confirm = vi.fn(async () => true);
+    const restart = vi.fn(async () => true);
+    const stale = setup(fakeTailscale(serving), { externalOrigin: ORIGIN, confirm, restart, accessLinks: () => ["http://127.0.0.1:9465/?t=tomo_web_x"] });
+    expect(await runTailscaleSetup(stale.deps)).toBe(0);
+    expect(restart).toHaveBeenCalledTimes(1);
+    // Already in use: nothing to restart.
+    const inUse = setup(fakeTailscale(serving), { externalOrigin: ORIGIN, confirm, restart });
+    expect(await runTailscaleSetup(inUse.deps)).toBe(0);
+    expect(restart).toHaveBeenCalledTimes(1);
+  });
+
   it("changes nothing when the answer is no, or nobody can answer (no terminal) without --yes", async () => {
     for (const answer of [false, null]) {
       const ts = fakeTailscale();

@@ -253,12 +253,16 @@ export async function runTailscaleSetup(d: TailscaleSetupDeps): Promise<number> 
       ? `web.externalOrigin: ${d.externalOrigin} → ${origin}`
       : `web.externalOrigin set to ${origin}`);
   }
-  let live = !changed;
-  if (changed && d.daemonRunning()) {
+  // The running daemon uses the address once its web-access.log lists a link
+  // for it (it writes the log at web startup): not when the config was saved
+  // earlier and the restart declined.
+  const running = d.daemonRunning();
+  let live = running && !changed && d.accessLinks().some((l) => l.startsWith(`${origin}/`));
+  if (running && !live) {
     const restart = await d.confirm("Restart Tomo now so it accepts that address?");
     if (restart === true) live = await d.restart();
     if (!live) d.out("Run `tomo restart` so Tomo accepts the new address.");
-  } else if (!d.daemonRunning()) {
+  } else if (!running) {
     d.out("Tomo isn't running: `tomo start` starts it with this address.");
   }
 

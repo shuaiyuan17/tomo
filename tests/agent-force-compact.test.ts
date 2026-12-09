@@ -9,6 +9,7 @@ vi.mock("../src/lcm/force-compact.js", async (original) => ({
   forceCompactSession: vi.fn(async () => { throw new Error("stubbed compaction"); }),
 }));
 
+import { LiveSessionManager } from "../src/agent/live-session-manager.js";
 import { forceCompactSession } from "../src/lcm/force-compact.js";
 import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, resetConfig, waitFor } from "./helpers/agent-harness.js";
 
@@ -18,20 +19,25 @@ installAgentTestHooks();
 // turn's context reading to it.
 it("a turn that ends past lcm.forceCompactAtPct starts the forced compaction of its session", async () => {
   resetConfig({ lcm: { ...mockConfig.lcm, forceCompactAtPct: 90 } as typeof mockConfig.lcm });
+  const hold = vi.spyOn(LiveSessionManager.prototype, "holdForForceCompact");
   const agent = new Agent();
   const channel = new MockChannel("telegram");
   agent.addChannel(channel);
   await agent.start();
   try {
-    await channel.simulateMessage(makeMsg());
+    await channel.simulateMessage(makeMsg({ chatId: "other" }));
+    await channel.simulateMessage(makeMsg({ chatId: "full" }));
     await drainQueue(agent);
     expect(forceCompactSession).not.toHaveBeenCalled();
 
     mockSdk.contextUsage = { totalTokens: 190_000, maxTokens: 200_000 };
-    await channel.simulateMessage(makeMsg());
+    await channel.simulateMessage(makeMsg({ chatId: "full" }));
     await waitFor(() => expect(forceCompactSession).toHaveBeenCalledOnce());
     expect(forceCompactSession).toHaveBeenCalledWith(expect.objectContaining({ contextMax: 200_000 }));
+    // The mock SDK gives every session one id, so the session is checked by its key.
+    expect(hold.mock.calls).toEqual([["telegram:full"]]);
   } finally {
     await agent.stop();
+    hold.mockRestore();
   }
 });

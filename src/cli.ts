@@ -1,58 +1,13 @@
 #!/usr/bin/env node
-import { Command } from "commander";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { dirname, join } from "node:path";
-import { cronCommand } from "./cli/cron.js";
-import { startCommand } from "./cli/start.js";
-import { initCommand } from "./cli/init.js";
-import { stopCommand, restartCommand, logsCommand, continuityCommand } from "./cli/daemon.js";
-import { statusCommand } from "./cli/status.js";
-import { sessionsCommand } from "./cli/sessions.js";
-import { lcmCommand } from "./cli/lcm.js";
-import { configCommand } from "./cli/config/index.js";
-import { uninstallCommand } from "./cli/uninstall.js";
-import { backupCommand } from "./cli/backup.js";
-import { updateCommand } from "./cli/update.js";
-import { watchCommand } from "./cli/watch.js";
-import { todoCommand } from "./cli/todo.js";
-import { dbCommand } from "./cli/db.js";
-import { autostartCommand } from "./cli/autostart.js";
-import { webCommand } from "./cli/web.js";
-import { loginCommand } from "./cli/login.js";
-import { doctorCommand } from "./cli/doctor.js";
+// The entry point. It checks the Node version BEFORE loading the rest: a
+// static import of the CLI would load `node:sqlite` (and other modules an old
+// Node lacks) before any line here runs. Keep this file's own imports to
+// node-version.js, and its syntax plain.
+import { nodeVersionProblem } from "./node-version.js";
 
-// Read version at runtime from package.json (works in dev via tsx and after
-// build under dist/) so it can't drift from package.json on release bumps.
-const pkg = JSON.parse(
-  readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "package.json"), "utf-8"),
-) as { version: string };
-
-const program = new Command()
-  .name("tomo")
-  .description("Tomo — personal assistant powered by Claude")
-  .version(pkg.version);
-
-program.addCommand(initCommand);
-program.addCommand(loginCommand);
-program.addCommand(configCommand);
-program.addCommand(startCommand);
-program.addCommand(stopCommand);
-program.addCommand(restartCommand);
-program.addCommand(statusCommand);
-program.addCommand(doctorCommand);
-program.addCommand(watchCommand);
-program.addCommand(webCommand);
-program.addCommand(logsCommand);
-program.addCommand(cronCommand);
-program.addCommand(continuityCommand);
-program.addCommand(sessionsCommand);
-program.addCommand(lcmCommand);
-program.addCommand(uninstallCommand);
-program.addCommand(backupCommand);
-program.addCommand(updateCommand);
-program.addCommand(todoCommand);
-program.addCommand(dbCommand);
-program.addCommand(autostartCommand);
-
-program.parse();
+const problem = nodeVersionProblem(process.versions.node);
+if (problem) {
+  process.stderr.write(`${problem}\n`);
+  process.exit(1);
+}
+await import("./cli-main.js");

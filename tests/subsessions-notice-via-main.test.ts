@@ -133,15 +133,6 @@ describe("via-main (default): a task's harness notices go to the owning session,
       expect(dm(h)).toEqual([]);
       h.service.stop();
     });
-
-    it(`${k.name}: "direct" sends it to the chat as before, with no note to hand on`, async () => {
-      const h = harness({ ...k.cfg, ownerMessages: "direct" });
-      if (!k.atStart) h.service.start();
-      await k.run(h);
-      expect(chat(h).filter((c) => c.to === "dm:owner" && c.text.includes(k.says))).toHaveLength(1);
-      expect(allNoticeKeys(h)).toEqual([]);
-      h.service.stop();
-    });
   }
 });
 
@@ -292,16 +283,6 @@ describe("notices about the sub-session list itself", () => {
     h.service.stop();
   });
 
-  it("an unreadable list: direct sends it to the owner's DM", async () => {
-    writeTableFile(join(dir, "subsessions.json"), { version: 1, nextId: 2, tasks: [{ id: "s1", status: "bogus" }] });
-    const h = harness({ ownerMessages: "direct" });
-    h.service.start();
-    await flush();
-    expect(dm(h).filter((t) => t.includes("could not read its sub-session list"))).toHaveLength(1);
-    expect(allNoticeKeys(h)).toEqual([]);
-    h.service.stop();
-  });
-
   it("an unreadable session registry stays a direct DM: the main session could not load its own conversation either", async () => {
     const h = harness();
     seedActive(h);
@@ -309,6 +290,33 @@ describe("notices about the sub-session list itself", () => {
     h.service.start();
     await flush();
     expect(dm(h).filter((t) => t.includes("can't read its session list"))).toHaveLength(1);
+    expect(allNoticeKeys(h)).toEqual([]);
+    h.service.stop();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// ownerMessages "direct" (legacy): the notices go to the chat, as before.
+// Deleting "direct" deletes this block.
+// ---------------------------------------------------------------------------
+describe("direct mode (legacy)", () => {
+  for (const k of KINDS) {
+    it(`${k.name}: "direct" sends it to the chat as before, with no note to hand on`, async () => {
+      const h = harness({ ...k.cfg, ownerMessages: "direct" });
+      if (!k.atStart) h.service.start();
+      await k.run(h);
+      expect(chat(h).filter((c) => c.to === "dm:owner" && c.text.includes(k.says))).toHaveLength(1);
+      expect(allNoticeKeys(h)).toEqual([]);
+      h.service.stop();
+    });
+  }
+
+  it("an unreadable list: direct sends it to the owner's DM", async () => {
+    writeTableFile(join(dir, "subsessions.json"), { version: 1, nextId: 2, tasks: [{ id: "s1", status: "bogus" }] });
+    const h = harness({ ownerMessages: "direct" });
+    h.service.start();
+    await flush();
+    expect(dm(h).filter((t) => t.includes("could not read its sub-session list"))).toHaveLength(1);
     expect(allNoticeKeys(h)).toEqual([]);
     h.service.stop();
   });

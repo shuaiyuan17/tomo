@@ -21,7 +21,7 @@ type H = SubsessionHarness;
 function harness(cfg: Partial<SubsessionConfig> = {}, opts: { registry?: Set<string>; unlinked?: string[]; clock?: number } = {}): H {
   return subsessionHarness({
     path: join(dir, "t.json"),
-    cfg: { ownerMessages: "direct", ...cfg },
+    cfg,
     clock: opts.clock ?? 1_000_000,
     registry: opts.registry,
     unlinked: opts.unlinked,
@@ -232,7 +232,10 @@ describe("active time (the maxActiveHours cap counts it)", () => {
     const after = second.service.get(task.id)!;
     expect(after.activeMs).toBeLessThan(60 * 60 * 1000);
     expect(after.activeMs).toBeGreaterThanOrEqual(10 * 60 * 1000);
+    // No cap pause: no notice to the chat, and none handed to the owning session.
     expect(second.notices.some((n) => n.text.includes("working on its own"))).toBe(false);
+    expect((second.notes.get("dm:owner") ?? []).some((n) => n.includes("working on its own"))).toBe(false);
+    expect(after.pausedBy?.kind).not.toBe("active_hours_cap");
     second.service.stop();
   });
 
@@ -476,16 +479,18 @@ describe("the mirror", () => {
     const h = harness();
     const task = await talk(h);
     expect(task.conversation.map((e) => `${e.from}:${e.kind}`)).toEqual(["task:ask", "owner:message", "task:reply"]);
+    // The task's own words went to the owning session as notes; the mirror does not show them twice.
+    expect(task.conversation.filter((e) => e.from === "task").every((e) => e.noted)).toBe(true);
     expect(h.mirrorWakes.length).toBeGreaterThanOrEqual(1);
     expect(new Set(h.mirrorWakes)).toEqual(new Set(["dm:owner"]));
 
     const note = h.service.mirrorNote("dm:owner")!;
-    expect(note.upTo).toEqual({ [task.id]: 3 });
+    // Up to the owner's message: the task's reply after it is in its own note.
+    expect(note.upTo).toEqual({ [task.id]: 2 });
     expect(note.text).toContain('type="subsession-activity"');
-    expect(note.text).toContain(`- ${task.id} (ask): Which branch?`);
     expect(note.text).toContain("- owner: use main [1 file attached]");
-    expect(note.text).toContain(`- ${task.id} (reply): On it, using main. [attachment]`);
-    expect(note.text).not.toContain("memory/private");
+    expect(note.text).not.toContain("Which branch?");
+    expect(note.text).not.toContain("On it, using main.");
     expect(note.text).not.toContain("/tmp/a.txt");
     expect(h.service.mirrorNote("dm:other")).toBeUndefined();
 
@@ -529,16 +534,19 @@ describe("the mirror", () => {
     h.service.start();
     const task = spawn(h);
     await flush();
-    // The task's own question: the owner has read it; no silent turn for it.
+    // The task's own question went to the owning session as a note: no silent turn for it, nothing left to mirror.
     expect(h.mirrorWakes).toEqual([]);
-    h.service.markMirrorSeen(h.service.mirrorNote("dm:owner")!.upTo);
+    expect(h.service.mirrorNote("dm:owner")).toBeUndefined();
     // A background subagent's report: the task speaks in a turn no driver ran.
     await h.service.notify(task.sessionKey, "The build finished.");
     h.service.onBackgroundReport(task.sessionKey);
     await h.service.reply(task.sessionKey, "Use main, then.");
     h.service.onBackgroundReport(task.sessionKey);
     expect(h.mirrorWakes).toEqual([]);
-    expect(h.service.hasUnseenMirror("dm:owner")).toBe(true);
+    expect(h.service.get(task.id)!.conversation.filter((e) => e.from === "task").map((e) => e.text)).toEqual(["Which branch?", "The build finished.", "Use main, then."]);
+    // Its words are in notes already: nothing unseen for the mirror to show.
+    expect(h.service.hasUnseenMirror("dm:owner")).toBe(false);
+    expect(notesOf(h).filter((n) => n.includes("subsession-message") && (n.includes("The build finished.") || n.includes("Use main, then.")))).toHaveLength(2);
     // Something the owner wrote to it, still unseen: that wakes it, even with the task waiting.
     h.store.update(task.id, (r) => {
       const seq = (r.conversation.at(-1)?.seq ?? 0) + 1;
@@ -567,25 +575,9 @@ describe("the mirror", () => {
     await flush();
     expect(h.service.get(task.id)!.conversation.map((e) => e.kind)).toContain("reply");
     expect(h.mirrorWakes).toEqual([]);
-    // Still shown, with the session's next turn.
-    expect(h.service.mirrorNote("dm:owner")?.text).toContain("On it.");
-    h.service.stop();
-  });
-
-  it("a message the task sent but could not record still reaches the owning session, as a note", async () => {
-    const notes: string[] = [];
-    const h = harness();
-    (h.service as unknown as { deps: { queuePendingNote(k: string, n: string): boolean } }).deps.queuePendingNote = (_k, n) => { notes.push(n); return true; };
-    h.onTurn = () => new Promise(() => {});
-    h.service.start();
-    const task = spawn(h);
-    await flush();
-    const store = h.store as unknown as { update: (...a: unknown[]) => unknown };
-    const real = store.update.bind(h.store);
-    store.update = () => { throw new Error("disk full"); };
-    expect((await h.service.notify(task.sessionKey, "Build is green.")).ok).toBe(true);
-    store.update = real;
-    expect(notes.some((n) => n.includes("Build is green."))).toBe(true);
+    // Still shown, with the session's next turn: the owner's message in the mirror, the answer in its note.
+    expect(h.service.mirrorNote("dm:owner")?.text).toContain("- owner: go on");
+    expect((h.notes.get("dm:owner") ?? []).some((n) => n.includes("subsession-message") && n.includes("On it."))).toBe(true);
     h.service.stop();
   });
 
@@ -614,5 +606,119 @@ describe("the mirror", () => {
     const record = { id: "s1", title: "T", status: "active" } as SubsessionRecord;
     const text = formatMirrorNote([{ record, entries: [{ seq: 1, at: 0, from: "task", kind: "notify", text: "hi" }] }]);
     expect(text).not.toMatch(/is sent|not sent|NO_REPLY/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// ownerMessages "direct" (legacy): the task's own words reach the owner's
+// chat, not the owning session, so the mirror is what shows them there. Only
+// what that mode alone does is here. Deleting "direct" deletes this block.
+// ---------------------------------------------------------------------------
+describe("direct mode (legacy)", () => {
+  const direct = (cfg: Partial<SubsessionConfig> = {}): H => harness({ ownerMessages: "direct", ...cfg });
+
+  async function talk(h: H): Promise<SubsessionRecord> {
+    h.onTurn = async ({ prompt, key }) => {
+      if (prompt.includes("subsession-start")) await h.service.ask(key, "Which branch?");
+      else if (prompt.includes("subsession-owner-message")) await h.service.reply(key, "On it, using main. MEDIA:/home/x/memory/private/a.png");
+      return { ok: true };
+    };
+    h.service.start();
+    const task = spawn(h);
+    await flush();
+    h.service.ownerMessage("dm:owner", task.id, "use main", { files: ["/tmp/a.txt"] });
+    await flush();
+    return h.service.get(task.id)!;
+  }
+
+  it("shows the task's own words in the mirror too, files as [attachment], private paths never", async () => {
+    const h = direct();
+    const task = await talk(h);
+    expect(task.conversation.map((e) => `${e.from}:${e.kind}`)).toEqual(["task:ask", "owner:message", "task:reply"]);
+    expect(h.mirrorWakes.length).toBeGreaterThanOrEqual(1);
+    expect(new Set(h.mirrorWakes)).toEqual(new Set(["dm:owner"]));
+
+    const note = h.service.mirrorNote("dm:owner")!;
+    expect(note.upTo).toEqual({ [task.id]: 3 });
+    expect(note.text).toContain('type="subsession-activity"');
+    expect(note.text).toContain(`- ${task.id} (ask): Which branch?`);
+    expect(note.text).toContain("- owner: use main [1 file attached]");
+    expect(note.text).toContain(`- ${task.id} (reply): On it, using main. [attachment]`);
+    expect(note.text).not.toContain("memory/private");
+    expect(note.text).not.toContain("/tmp/a.txt");
+    expect(h.service.mirrorNote("dm:other")).toBeUndefined();
+
+    h.service.markMirrorSeen(note.upTo);
+    expect(h.service.hasUnseenMirror("dm:owner")).toBe(false);
+    expect(h.service.mirrorNote("dm:owner")).toBeUndefined();
+    h.service.stop();
+  });
+
+  it("a message the task sent but could not record still reaches the owning session, as a note", async () => {
+    const notes: string[] = [];
+    const h = direct();
+    (h.service as unknown as { deps: { queuePendingNote(k: string, n: string): boolean } }).deps.queuePendingNote = (_k, n) => { notes.push(n); return true; };
+    h.onTurn = () => new Promise(() => {});
+    h.service.start();
+    const task = spawn(h);
+    await flush();
+    const store = h.store as unknown as { update: (...a: unknown[]) => unknown };
+    const real = store.update.bind(h.store);
+    store.update = () => { throw new Error("disk full"); };
+    expect((await h.service.notify(task.sessionKey, "Build is green.")).ok).toBe(true);
+    store.update = real;
+    expect(notes.some((n) => n.includes("Build is green."))).toBe(true);
+    h.service.stop();
+  });
+  it("a background turn wakes the owning session only when words the owner wrote to the task are unseen, not for the task's own unseen words", async () => {
+    const h = direct();
+    h.onTurn = async ({ prompt, key }) => {
+      if (prompt.includes("subsession-start")) await h.service.ask(key, "Which branch?");
+      return { ok: true };
+    };
+    h.service.start();
+    const task = spawn(h);
+    await flush();
+    // The task's own question: the owner has read it; no silent turn for it.
+    expect(h.mirrorWakes).toEqual([]);
+    h.service.markMirrorSeen(h.service.mirrorNote("dm:owner")!.upTo);
+    // A background subagent's report: the task speaks in a turn no driver ran.
+    await h.service.notify(task.sessionKey, "The build finished.");
+    h.service.onBackgroundReport(task.sessionKey);
+    await h.service.reply(task.sessionKey, "Use main, then.");
+    h.service.onBackgroundReport(task.sessionKey);
+    expect(h.mirrorWakes).toEqual([]);
+    expect(h.service.hasUnseenMirror("dm:owner")).toBe(true);
+    // Something the owner wrote to it, still unseen: that wakes it, even with the task waiting.
+    h.store.update(task.id, (r) => {
+      const seq = (r.conversation.at(-1)?.seq ?? 0) + 1;
+      r.conversation.push({ seq, at: h.clock, from: "owner", kind: "message", text: "use main" });
+    });
+    h.service.onBackgroundReport(task.sessionKey);
+    expect(h.mirrorWakes).toEqual(["dm:owner"]);
+    expect(h.service.get(task.id)).toMatchObject({ status: "waiting", waitingOn: "owner" });
+    h.service.onBackgroundTurnFailed(task.sessionKey);
+    expect(h.mirrorWakes).toEqual(["dm:owner", "dm:owner"]);
+    h.service.stop();
+  });
+
+  it("keeps the task's answer in the mirror, with no silent turn, while the 5-hour window is at the quota pause", async () => {
+    const h = direct();
+    h.quota = 85;
+    h.onTurn = async ({ prompt, key }) => {
+      if (prompt.includes("subsession-owner-message")) await h.service.reply(key, "On it.");
+      return { ok: true };
+    };
+    h.service.start();
+    const task = spawn(h);
+    await flush();
+    // Its own turns are paused by the gate; the owner's message runs anyway.
+    expect(h.service.ownerMessage("dm:owner", task.id, "go on").ok).toBe(true);
+    await flush();
+    expect(h.service.get(task.id)!.conversation.map((e) => e.kind)).toContain("reply");
+    expect(h.mirrorWakes).toEqual([]);
+    // Still shown, with the session's next turn.
+    expect(h.service.mirrorNote("dm:owner")?.text).toContain("On it.");
+    h.service.stop();
   });
 });

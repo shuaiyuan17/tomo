@@ -194,27 +194,6 @@ describe("via-main (default): a task's words go to the owning session first", ()
     const reread = new SubsessionStore(join(dir, "subsessions.json")).get(t.id)!;
     expect(reread.pendingInput.at(-1)).toMatchObject({ from: "owner", source: "panel" });
   });
-
-  it("direct: news and answers go straight to the owner's chat with the prefix, and no note", async () => {
-    let n = 0;
-    const h = harness({ ownerMessages: "direct" }, async (key, prompt, hh) => {
-      n += 1;
-      if (n === 1) await hh.service.notify(key, "direct news");
-      if (prompt.includes("from the panel")) await hh.service.reply(key, "direct answer");
-      if (n === 2) await hh.service.ask(key, "ok?");
-      return { ok: true };
-    });
-    h.service.start();
-    const t = spawn(h);
-    await flush();
-    expect(h.sent.map((s) => s.text)).toEqual([`[${t.id} · Fix CI] direct news`, `[${t.id} · Fix CI] ok?`]);
-    h.service.ownerMessage("dm:owner", t.id, "from the panel", { source: "panel" });
-    await flush();
-    expect(h.sent.at(-1)!.text).toBe(`[${t.id} · Fix CI] direct answer`);
-    expect(messageNotes(h, "dm:owner")).toEqual([]);
-    expect(h.messageWakes).toEqual([]);
-    expect(h.store.get(t.id)!.askViaMain).toBeUndefined();
-  });
 });
 
 describe("via-main: task_ask round trip", () => {
@@ -1161,5 +1140,31 @@ describe("via-main: a task's unprompted messages wake the main session at most o
     expect(held.isError).toBeFalsy();
     expect(held.content[0].text).toContain("it is not woken for it");
     expect(held.content[0].text).toContain("progress goes in task_plan and task_update");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// ownerMessages "direct" (legacy). Deleting "direct" deletes this block.
+// ---------------------------------------------------------------------------
+describe("direct mode (legacy)", () => {
+  it("news and answers go straight to the owner's chat with the prefix, and no note", async () => {
+    let n = 0;
+    const h = harness({ ownerMessages: "direct" }, async (key, prompt, hh) => {
+      n += 1;
+      if (n === 1) await hh.service.notify(key, "direct news");
+      if (prompt.includes("from the panel")) await hh.service.reply(key, "direct answer");
+      if (n === 2) await hh.service.ask(key, "ok?");
+      return { ok: true };
+    });
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    expect(h.sent.map((s) => s.text)).toEqual([`[${t.id} · Fix CI] direct news`, `[${t.id} · Fix CI] ok?`]);
+    h.service.ownerMessage("dm:owner", t.id, "from the panel", { source: "panel" });
+    await flush();
+    expect(h.sent.at(-1)!.text).toBe(`[${t.id} · Fix CI] direct answer`);
+    expect(messageNotes(h, "dm:owner")).toEqual([]);
+    expect(h.messageWakes).toEqual([]);
+    expect(h.store.get(t.id)!.askViaMain).toBeUndefined();
   });
 });

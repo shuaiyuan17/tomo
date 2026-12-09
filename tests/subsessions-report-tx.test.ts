@@ -26,7 +26,7 @@ function world() {
   const h = subsessionHarness({
     path: join(dir, "subsessions.json"),
     store,
-    cfg: { ownerMessages: "direct" },
+    cfg: {},
     onTurn: ({ key }, hh) => {
       hh.service.noteToolUse(key);
       hh.service.finish(key, "the report");

@@ -17,11 +17,20 @@ export const REPORT_RETRY_MAX = 5;
 
 /** What report delivery needs from the service. All read at call time. */
 export interface ReportDeliveryHost {
-  deps(): Pick<SubsessionServiceDeps, "store" | "queuePendingNote" | "queuePendingNoteWith" | "persistPendingNotes" | "hasPendingNote" | "wakeScope">;
+  deps(): Pick<SubsessionServiceDeps, "store" | "queuePendingNote" | "queuePendingNoteWith" | "persistPendingNotes" | "hasPendingNote" | "wakeScope" | "messageWake">;
   /** Run an outward effect now, or once the service is live (SubsessionService.outward). */
   outward(effect: () => void): void;
   /** A task's record, undefined when it has none or the table cannot be read. */
   safeGet(id: string): SubsessionRecord | undefined;
+}
+
+/**
+ * What the session does with a report, in the report's own note: it holds
+ * for whichever turn reads the note (the report's wake, a turn the owner is
+ * in, a group's turn for a group's task), and is said once per report.
+ */
+export function reportCheck(id: string): string {
+  return `Before you pass it on, check it: compare the report and what the task produced with what was asked (task_status ${id} shows its brief and the full report). If it falls short, send it back with task_message ${id} saying what is missing, and tell the owner only once it is done. Otherwise tell the owner (for a group's task, that group) the result in a few lines, in your own words: in your reply if you are answering them now, else with send_message. Decide what, if anything, belongs in memory.`;
 }
 
 export class ReportDelivery {
@@ -91,6 +100,8 @@ export class ReportDelivery {
       needsOwner(record)
         ? `It needs the owner to: ${needsOwner(record)!.replace(/[.。]+$/, "")}. Tell them. The task shows as "Needs you" until they do it: once they say it is done (or no longer needed), call task_done("${record.id}", ${reportNumber(record)}).`
         : "It needs nothing from the owner.",
+      "",
+      reportCheck(record.id),
     ].join("\n"), { name: reportNoteName(record) });
     // ONE TRANSACTION: the note and the delivered mark commit together, or
     // neither does (then nothing is held in memory, and the whole delivery is
@@ -189,10 +200,18 @@ export class ReportDelivery {
     return this.deps.hasPendingNote(parentKey, (n) => n.includes(marker));
   }
 
+  /**
+   * The report note is for the message wake: one merged wake per session,
+   * retried with its backoff until a turn reads the note (SubsessionWakes).
+   * What to do with the report is in the note itself (reportCheck), so it
+   * holds whichever turn reads it. Without a message wake (tests), a plain
+   * turn on the session.
+   */
   wakeForReport(record: SubsessionRecord): void {
-    this.outward(() => this.deps.wakeScope(record.parentKey, formatTomoEvent("subsession-report",
-      "A sub-session finished; its report is in a note above. First check the report and what it produced against what you asked for (task_status shows its brief and full report): if it falls short, send it back with task_message saying what is missing, and tell the owner only once it is done. Otherwise tell the owner the result in a few lines, in your own words. Decide what, if anything, belongs in memory.",
-      { name: "check" }), record.id));
+    const wake = this.deps.messageWake;
+    this.outward(() => wake
+      ? wake(record.parentKey)
+      : this.deps.wakeScope(record.parentKey, formatTomoEvent("subsession-report", "A sub-session's report is in a note above: act on it as the note says.", { name: "check" }), record.id));
   }
 
   /** The report note could not be written: try again in-process, a few times, then on the next start. */

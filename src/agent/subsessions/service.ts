@@ -27,7 +27,7 @@ import {
 } from "./prompt.js";
 import type { OwnerTurnMessage } from "../audience.js";
 import { classifyFailure, failureDetail } from "./failure.js";
-import { INPUT_FULL_CAUSE, MESSAGE_NOTE_MARKER, NO_SESSION_CAUSE, askNoteName, formatMessageNote, parseIdleNoteName, formatNoticeNote, messageNoteName, messageNoteNameOf, noticeNoteName, parseMessageNoteName, type NoticeCause, type SpeakKind } from "./notes.js";
+import { INPUT_FULL_CAUSE, MESSAGE_NOTE_MARKER, NO_SESSION_CAUSE, REPORT_NOTE_MARKER, askNoteName, formatMessageNote, parseIdleNoteName, formatNoticeNote, messageNoteName, messageNoteNameOf, noticeNoteName, parseMessageNoteName, type NoticeCause, type SpeakKind } from "./notes.js";
 import { COMPACTIONS_KEEP, type SubsessionCompaction, MAIN_RELEASABLE_PAUSES, type PauseKind, OPEN_STATUSES, OWNER_ACTION_MAX, PENDING_INPUT_MAX, PENDING_INPUT_OWNER_RESERVE, needsOwner, reportNumber, CHECKPOINT_MAX, PLAN_MAX_STEPS, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, STEP_RESULT_MAX, TERMINAL_STATUSES, joinedLine, oneLine, type SubsessionPlanStep, activeTotalMs, appendInput, HARNESS, type InputOrigin, lastInputSeq, type SubsessionConversationEntry, type SubsessionInput, type SubsessionRecord, type SubsessionTable } from "./types.js";
 
 /** A cloud-hosted task's backend while none is set up. */
@@ -1193,13 +1193,15 @@ export class SubsessionService {
   }
 
   /**
-   * Is a `subsession-message` note still unread (queued or in flight) on the
-   * session? One whose wake is held does not count: it waits for the next
+   * Is a note the message wake is for still unread (queued or in flight) on
+   * the session: a `subsession-message` note, or a `subsession-report` note?
+   * A message note whose wake is held does not count: it waits for the next
    * turn, or its own wake at the end of the window, and does not bring a
    * message wake (or its retry) forward.
    */
-  hasMessageNote(parentKey: string): boolean {
-    return this.deps.hasPendingNote(parentKey, (n) => messageNoteNameOf(n) !== undefined && !this.isHeldNote(n));
+  hasWakeNote(parentKey: string): boolean {
+    return this.deps.hasPendingNote(parentKey, (n) => n.includes(REPORT_NOTE_MARKER)
+      || (messageNoteNameOf(n) !== undefined && !this.isHeldNote(n)));
   }
 
   /** Track a message that did or did not reach its destination (see sendOut). */
@@ -1861,9 +1863,9 @@ export class SubsessionService {
         this.noticeOwner(registryReadable ? say("tableLost", { count: orphans.length }) : say("tableLostUnknown"), told);
       }
     }
-    // Messages a task handed to its owning session whose note is still
-    // unread: the wake queued for them lived in memory; the note is on disk,
-    // so the wake is owed again.
+    // Messages and reports a task handed to its owning session whose note is
+    // still unread: the wake queued for them lived in memory; the note is on
+    // disk, so the wake is owed again.
     // A question's note stands only while its task waits on it: one left on
     // disk by a withdrawal that could not be written (the wait ended, or
     // never began) is taken back now.
@@ -1877,7 +1879,7 @@ export class SubsessionService {
       }, "take back stale question notes");
       // An idle reminder whose cache has expired since (or whose task ran) is not woken for again.
       this.safely(() => this.idleReminder.withdrawStale(parentKey), "take back stale idle reminders");
-      this.safely(() => { if (this.hasMessageNote(parentKey)) this.wakeForMessages(parentKey); }, "wake for unread task messages");
+      this.safely(() => { if (this.hasWakeNote(parentKey)) this.wakeForMessages(parentKey); }, "wake for unread task notes");
     }
     const current = this.store.read();
     for (const task of current.tasks) {
@@ -1885,13 +1887,8 @@ export class SubsessionService {
         // Unknown (cron unreadable) is tried too; removing throws then, and is logged.
         if (this.deps.cronJobCount(task.sessionKey) !== 0) this.safely(() => this.deps.removeCronJobs(task.sessionKey), "remove cron jobs");
       }
+      // Delivered, with its note still unread: woken above, like a message.
       if (task.status === "finished" && !task.reportDelivered) this.reports.deliverReport(task);
-      else if (task.status === "finished" && this.reports.reportNotePending(task)) {
-        // Delivered, and its note still unread: the wake that was queued for
-        // it lived in memory and may have died with the process. The note is
-        // on disk, so the wake is owed again.
-        this.reports.wakeForReport(task);
-      }
       if (registryReadable && OPEN_STATUSES.has(task.status) && !this.backendFor(task).hasSession(task)) {
         if (task.startDelivered) {
           // A turn completed, so it did things, and the registry came back

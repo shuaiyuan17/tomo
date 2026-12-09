@@ -45,6 +45,8 @@ export function messageNoteNameOf(note: string): string | undefined {
 
 /** Every `subsession-message` note starts its opening tag with this. */
 export const MESSAGE_NOTE_MARKER = '<tomo-event type="subsession-message"';
+/** Every `subsession-report` note starts its opening tag with this. */
+export const REPORT_NOTE_MARKER = '<tomo-event type="subsession-report"';
 
 /**
  * A task's task_reply / task_ask (or the fallback answer) for

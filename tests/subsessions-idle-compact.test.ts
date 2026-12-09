@@ -245,7 +245,8 @@ describe("idle reminder (subsessions.idleCompact)", () => {
     expect(idleNotes(again)).toHaveLength(0);
     // Never handed over at all (not just taken back): no mark, no wake.
     expect(again.store.get(t.id)?.idleNotifiedFor).toBeUndefined();
-    expect(again.messageWakes.filter((k) => k === "dm:owner")).toHaveLength(0);
+    // A wake at start is for the unread report only.
+    expect((again.notes.get("dm:owner") ?? []).every((n) => n.includes('<tomo-event type="subsession-report"'))).toBe(true);
     expect(again.service.nextIdleCheckAt).toBeUndefined();
   });
 

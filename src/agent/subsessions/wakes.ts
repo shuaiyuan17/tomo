@@ -39,7 +39,7 @@ export interface SubsessionWakesDeps {
 /**
  * The owning session's side of sub-session notes: the mirror note a turn
  * carries, and the silent turns that wake a session for a mirror round or
- * for the messages its tasks handed it (with their retry backoff).
+ * for the messages and reports its tasks handed it (with their retry backoff).
  */
 export class SubsessionWakes {
   /** Sessions with a sub-session mirror note in flight: one at a time (see takeMirrorNote). */
@@ -98,8 +98,10 @@ export class SubsessionWakes {
   }
 
   /**
-   * A silent turn on the owning session for the messages its tasks handed it
-   * (`subsession-message` notes: task_reply / task_ask). The notes ride in as the turn's pending-notes
+   * A silent turn on the owning session for the messages and reports its
+   * tasks handed it (`subsession-message` notes: task_reply / task_ask and
+   * harness notices; `subsession-report` notes: task_finish, which say
+   * themselves how to check the report). The notes ride in as the turn's pending-notes
    * prefix; the turn decides whether and how the owner hears them. One
    * queued at a time per session, and it does not run when another turn has
    * already read them all. Unlike the mirror wake, not held back at the quota
@@ -108,13 +110,13 @@ export class SubsessionWakes {
   message(parentKey: string): void {
     if (this.messageWakes.isQueued(parentKey)) return;
     const prompt = appendToTomoEventBody(formatTomoEvent("subsession-message",
-      "A sub-session (or the harness, about one) handed you something for the owner; it is in a note above. Pass it on as that note says (send_message), hold it for a better moment, or fold it into other news. A question waits for the owner's answer: put it to them, and pass their answer back with task_message and attach_owner_message, in the turn of their answer. A task the harness paused at a limit goes on with a task_message of your own once the owner says so (the note says which kind it is). A note that a sub-session is idle is for you alone: decide whether to compact it (task_compact). If nothing needs doing, end with NO_REPLY.",
+      "A sub-session (or the harness, about one) handed you something; it is in a note above. Act on it as that note says. A message for the owner: pass it on (send_message), hold it for a better moment, or fold it into other news. A question waits for the owner's answer: put it to them, and pass their answer back with task_message and attach_owner_message, in the turn of their answer. A task the harness paused at a limit goes on with a task_message of your own once the owner says so (the note says which kind it is). A note that a sub-session is idle is for you alone: decide whether to compact it (task_compact). If nothing needs doing, end with NO_REPLY.",
       { name: "check" }), CONTINUITY_DELIVERY_NOTE);
     let ran = false;
     this.messageWakes.schedule(parentKey, async () => {
       ran = true;
       if (this.deps.isStopping()) return;
-      if (!this.subsessions?.hasMessageNote(parentKey)) {
+      if (!this.subsessions?.hasWakeNote(parentKey)) {
         // Another turn read it: the next failure starts from the base again.
         this.retry.reset(parentKey);
         return;
@@ -132,8 +134,8 @@ export class SubsessionWakes {
   }
 
   /**
-   * At start: notes a task (or the harness, about one) handed a session and
-   * no turn read yet. The service wakes the scopes its table names, but a
+   * At start: notes (messages, reports) a task or the harness handed a
+   * session and no turn read yet. The service wakes the scopes its table names, but a
    * table that can't be read names none, so every session with one is woken
    * here too (merged with a wake already queued; a no-op once read).
    */
@@ -141,7 +143,7 @@ export class SubsessionWakes {
     if (!this.subsessions) return;
     try {
       for (const entry of this.deps.listActiveEntries()) {
-        if (!isTaskSessionKey(entry.channelKey) && this.subsessions.hasMessageNote(entry.channelKey)) this.message(entry.channelKey);
+        if (!isTaskSessionKey(entry.channelKey) && this.subsessions.hasWakeNote(entry.channelKey)) this.message(entry.channelKey);
       }
     } catch (err) {
       log.warn({ err }, "Could not wake sessions for unread sub-session notes");
@@ -168,7 +170,7 @@ export class SubsessionWakes {
    * from the base again. stop() drops the pending timers.
    */
   private retryMessage(parentKey: string): void {
-    if (!this.subsessions?.hasMessageNote(parentKey)) {
+    if (!this.subsessions?.hasWakeNote(parentKey)) {
       this.retry.reset(parentKey);
       return;
     }

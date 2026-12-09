@@ -56,7 +56,7 @@ describe("SubsessionService", () => {
     expect(done).toMatchObject({ status: "finished", report: "Done: PR #1", reportDelivered: true, startDelivered: true });
     const note = h.notes.get("dm:owner")!.find((n) => n.includes('type="subsession-report" name="s1#1"'));
     expect(note).toContain("Done: PR #1");
-    expect(h.wakes).toEqual(["dm:owner"]);
+    expect(h.messageWakes).toEqual(["dm:owner"]);
   });
 
   it("counts a turn's tool calls with one read of the task table, and none for an unknown task", async () => {
@@ -899,9 +899,10 @@ describe("SubsessionService: inputs are never lost", () => {
       expect(h2.store.get(t.id)).toMatchObject({ status: "finished", reportDelivered: false });
       vi.advanceTimersByTime(REPORT_RETRY_MS);
       expect(h2.store.get(t.id)?.reportDelivered).toBe(true);
-      // The note found was not written again; the mark alone was tried again: one note, one wake.
+      // The note found was not written again; the mark alone was tried again: one note, and
+      // wakes only for its session (start's unread-note wake and delivery's merge into one turn).
       expect(reportNotes(h2)).toHaveLength(1);
-      expect(h2.wakes).toEqual(["dm:owner"]);
+      expect(new Set(h2.messageWakes)).toEqual(new Set(["dm:owner"]));
       h2.service.stop();
       vi.restoreAllMocks();
       // The owning session read the note; a restart has nothing to deliver again.
@@ -909,7 +910,7 @@ describe("SubsessionService: inputs are never lost", () => {
       h3.service.start();
       await flush();
       expect(h3.notes.get("dm:owner") ?? []).toEqual([]);
-      expect(h3.wakes).toEqual([]);
+      expect(h3.messageWakes).toEqual([]);
       h3.service.stop();
     } finally {
       vi.useRealTimers();
@@ -991,7 +992,7 @@ describe("SubsessionService: inputs are never lost", () => {
       // Every retry left runs out with nothing more to write.
       vi.advanceTimersByTime(REPORT_RETRY_MS * (REPORT_RETRY_MAX + 1));
       expect(names(h)).toEqual([`${t.id}#1`, `${t.id}#2`]);
-      expect(h.wakes).toEqual(["dm:owner"]);
+      expect(h.messageWakes).toEqual(["dm:owner"]);
       h.service.stop();
       // A restart delivers neither again.
       const h2 = subsessionHarness({ path, disk: h.disk });
@@ -1406,7 +1407,7 @@ describe("SubsessionService start: restart recovery and reconcile", () => {
     seed(h, "finished", (s, i) => s.update(i, (r) => { r.reportDelivered = true; }));
     h.notes.set("dm:owner", ['<tomo-event type="subsession-report" name="s1#1" ts="x">R</tomo-event>']);
     h.service.start();
-    expect(h.wakes).toEqual(["dm:owner"]);
+    expect(h.messageWakes).toEqual(["dm:owner"]);
     expect(h.notes.get("dm:owner")).toHaveLength(1);
   });
 
@@ -1414,7 +1415,7 @@ describe("SubsessionService start: restart recovery and reconcile", () => {
     const h = harness();
     seed(h, "finished", (s, i) => s.update(i, (r) => { r.reportDelivered = true; }));
     h.service.start();
-    expect(h.wakes).toEqual([]);
+    expect(h.messageWakes).toEqual([]);
   });
 
   it("never unlinks orphans of a table recovered from an older backup, on this start or the next", async () => {
@@ -1773,9 +1774,9 @@ describe("SubsessionService: append-only inputs and one recovery phase", () => {
     h.registry.add("task:s1"); h.sdk.add("task:s1");
     h.service.recoverAtStartup();
     expect(h.notes.get("dm:owner")?.some((n) => n.includes('type="subsession-report"'))).toBe(true);
-    expect(h.wakes).toEqual([]);
+    expect(h.messageWakes).toEqual([]);
     h.service.start();
-    expect(h.wakes).toEqual(["dm:owner"]);
+    expect(h.messageWakes).toEqual(["dm:owner"]);
   });
 
   it("does no destructive cleanup of a task restored from a backup, on this start or the next", () => {
@@ -2363,7 +2364,7 @@ describe("SubsessionService: report notes are matched by report, and an unread o
     expect(reports[0]).toContain("report 1");
     expect(reports[1]).toContain('name="s1#2"');
     expect(reports[1]).toContain("report 2");
-    expect(h.wakes).toEqual(["dm:owner", "dm:owner"]);
+    expect(h.messageWakes).toEqual(["dm:owner", "dm:owner"]);
   });
 });
 

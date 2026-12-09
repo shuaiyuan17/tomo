@@ -98,7 +98,10 @@ function observe(agent: AgentInstance): Observed[] {
   const begin = registry.begin.bind(registry);
   let lastBegin: Observed["registered"] | undefined;
   vi.spyOn(registry, "begin").mockImplementation((...args: unknown[]) => {
-    lastBegin = { audiences: args[1], origins: args[2], ownerMessages: args[3] };
+    // begin() keeps owner messages only when there are some, so an empty
+    // list and none register the same turn.
+    const ownerMessages = args[3] as unknown[] | undefined;
+    lastBegin = { audiences: args[1], origins: args[2], ownerMessages: ownerMessages?.length ? ownerMessages : undefined };
     return begin(...args);
   });
   const runner = internals(agent).turnRunner;
@@ -1031,7 +1034,7 @@ describe("coalesced batch", () => {
                 "chatId": "-100270",
               },
             ],
-            "ownerMessages": [],
+            "ownerMessages": undefined,
           },
           "reply": {
             "channel": "telegram",

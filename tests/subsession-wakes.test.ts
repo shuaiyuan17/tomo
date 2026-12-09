@@ -328,6 +328,15 @@ describe("SubsessionWakes: report wakes", () => {
     expect(w.turns.map((t) => t.outcome)).toEqual(["throw", "throw", "read"]);
     expect(w.timers.map((t) => t.ms)).toEqual([MESSAGE_WAKE_RETRY_BASE_MS, 2 * MESSAGE_WAKE_RETRY_BASE_MS]);
 
+    // wakeUnread alone (the table names nothing) owes the report its turn, even if another turn takes the note first.
+    const taken = world();
+    taken.activeKeys = ["dm:owner"];
+    taken.reports.set("dm:owner", ["s9"]);
+    taken.wakes.wakeUnread();
+    taken.reports.delete("dm:owner");
+    await taken.drain();
+    expect(taken.turns.map((t) => t.taskId)).toEqual(["s9"]);
+
     // wakeUnread alone (the table names nothing) still wakes for it.
     const alone = world();
     alone.activeKeys = ["dm:owner"];

@@ -226,7 +226,13 @@ export class SubsessionWakes {
     if (!this.subsessions) return;
     try {
       for (const entry of this.deps.listActiveEntries()) {
-        if (!isTaskSessionKey(entry.channelKey) && this.hasUnreadNote(entry.channelKey)) this.notes(entry.channelKey);
+        const key = entry.channelKey;
+        if (isTaskSessionKey(key)) continue;
+        // A report found here is owed its turn like one the task table names
+        // (another turn may take the note before the wake runs).
+        const reports = this.subsessions.unreadReportTasks(key);
+        for (const id of reports) this.report(key, id);
+        if (reports.length === 0 && this.subsessions.hasMessageNote(key)) this.notes(key);
       }
     } catch (err) {
       log.warn({ err }, "Could not wake sessions for unread sub-session notes");

@@ -54,6 +54,8 @@ interface Spec {
   prompt: string;
   usage?: unknown;
   stampChannelName?: string;
+  stampSenderTimeZone?: string;
+  requestId?: string;
   typing?: { channel: { name: string }; chatId: string; passiveListen?: boolean };
   delivery: {
     channel: { name: string };
@@ -73,11 +75,13 @@ interface Observed {
   prompt: string;
   usage: unknown;
   stampChannel: string | undefined;
+  senderTimeZone: string | undefined;
+  requestId: string | undefined;
   typing: unknown;
   reply: { channel: string; chatId: string; replyToMessageId: string | undefined };
   steer: boolean | undefined;
   steerAudience: string[] | undefined;
-  attachments: { images: number | undefined; documents: number | undefined };
+  attachments: { images: unknown; documents: unknown };
   errors: { thrown: string; logMessage: string | undefined; ownerNotice: boolean };
   registered: { audiences: unknown; origins: unknown; ownerMessages: unknown };
   inFlight: {
@@ -115,11 +119,13 @@ function observe(agent: AgentInstance): Observed[] {
         prompt: spec.prompt.replace(/ ts="[^"]*"/g, " ts=\"<ts>\""),
         usage: spec.usage,
         stampChannel: spec.stampChannelName,
+        senderTimeZone: spec.stampSenderTimeZone,
+        requestId: spec.requestId,
         typing: spec.typing && { channel: spec.typing.channel.name, chatId: spec.typing.chatId, passiveListen: spec.typing.passiveListen },
         reply: { channel: spec.delivery.channel.name, chatId: spec.delivery.chatId, replyToMessageId: spec.delivery.replyToMessageId },
         steer: spec.delivery.steer,
         steerAudience: spec.delivery.steerAudience,
-        attachments: { images: spec.delivery.images?.length, documents: spec.delivery.documents?.length },
+        attachments: { images: spec.delivery.images, documents: spec.delivery.documents },
         errors: { thrown: spec.errors.thrown, logMessage: spec.errors.thrownLogMessage, ownerNotice: spec.errors.ownerNotice !== undefined },
         registered: lastBegin ?? { audiences: "NOT REGISTERED", origins: undefined, ownerMessages: undefined },
         inFlight: {
@@ -261,6 +267,8 @@ describe("single message", () => {
             "chatId": "12345",
             "replyToMessageId": undefined,
           },
+          "requestId": undefined,
+          "senderTimeZone": undefined,
           "stampChannel": "telegram",
           "steer": false,
           "steerAudience": [
@@ -328,6 +336,8 @@ describe("single message", () => {
             "chatId": "99999",
             "replyToMessageId": undefined,
           },
+          "requestId": undefined,
+          "senderTimeZone": undefined,
           "stampChannel": "telegram",
           "steer": false,
           "steerAudience": [
@@ -394,6 +404,8 @@ describe("single message", () => {
             "chatId": "-100270",
             "replyToMessageId": "m1",
           },
+          "requestId": undefined,
+          "senderTimeZone": undefined,
           "stampChannel": "telegram",
           "steer": false,
           "steerAudience": [
@@ -463,6 +475,8 @@ describe("single message", () => {
             "chatId": "-100270",
             "replyToMessageId": "m1",
           },
+          "requestId": undefined,
+          "senderTimeZone": undefined,
           "stampChannel": "telegram",
           "steer": false,
           "steerAudience": [
@@ -539,6 +553,8 @@ describe("single message", () => {
             "chatId": "12345",
             "replyToMessageId": undefined,
           },
+          "requestId": undefined,
+          "senderTimeZone": undefined,
           "stampChannel": "telegram",
           "steer": false,
           "steerAudience": [
@@ -616,6 +632,8 @@ describe("single message", () => {
             "chatId": "12345",
             "replyToMessageId": undefined,
           },
+          "requestId": undefined,
+          "senderTimeZone": undefined,
           "stampChannel": "telegram",
           "steer": false,
           "steerAudience": [
@@ -698,6 +716,8 @@ describe("single message", () => {
             "chatId": "12345",
             "replyToMessageId": undefined,
           },
+          "requestId": undefined,
+          "senderTimeZone": undefined,
           "stampChannel": "telegram",
           "steer": false,
           "steerAudience": [
@@ -716,7 +736,48 @@ describe("single message", () => {
   });
 });
 
+describe("single message: attachments and web", () => {
+  it("the owner's DM with an image and a document", async () => {
+    const { agent, tg, seen } = setup();
+    await tg.simulateMessage(msg({
+      chatId: OWNER_CHAT, senderId: OWNER_CHAT, senderName: "Owner", text: "WITH-FILES",
+      images: [{ data: "aW1n", mediaType: "image/png" }],
+      documents: [{ data: "ZG9j", mediaType: "application/pdf", filename: "a.pdf" }],
+    }));
+    await drainQueue(agent);
+    expect(seen.map((s) => s.attachments)).toEqual([{
+      images: [{ data: "aW1n", mediaType: "image/png" }],
+      documents: [{ data: "ZG9j", mediaType: "application/pdf", filename: "a.pdf" }],
+    }]);
+    await agent.stop();
+  });
+
+  it("the owner's web message carries its request id", async () => {
+    const { agent, seen } = setup();
+    const web = new MockChannel("web");
+    agent.addChannel(web);
+    await web.simulateMessage(msg({ id: "web-req-1", chatId: "owner", senderName: "Owner", text: "FROM-WEB" }));
+    await drainQueue(agent);
+    expect(seen.map((s) => ({ key: s.key, requestId: s.requestId, reply: s.reply, audiences: s.registered.audiences, steerAudience: s.steerAudience })))
+      .toEqual([{ key: OWNER_KEY, requestId: "web-req-1", reply: { channel: "web", chatId: "web-req-1", replyToMessageId: undefined }, audiences: ["dm"], steerAudience: [OWNER_KEY] }]);
+    await agent.stop();
+  });
+});
+
 describe("coalesced batch", () => {
+  it("attachments from every message, in order", async () => {
+    const { agent, tg, seen } = setup({ steering: false });
+    await batch(agent, tg, seen, [
+      msg({ chatId: OWNER_CHAT, senderId: OWNER_CHAT, text: "B-IMG-1", images: [{ data: "MQ==", mediaType: "image/png" }] }),
+      msg({ chatId: OWNER_CHAT, senderId: OWNER_CHAT, text: "B-IMG-2", images: [{ data: "Mg==", mediaType: "image/jpeg" }], documents: [] }),
+    ]);
+    expect(seen.map((s) => s.attachments)).toEqual([{
+      images: [{ data: "MQ==", mediaType: "image/png" }, { data: "Mg==", mediaType: "image/jpeg" }],
+      documents: undefined,
+    }]);
+    await agent.stop();
+  });
+
   it("private DMs from the owner", async () => {
     const { agent, tg, seen } = setup({ steering: false });
     await batch(agent, tg, seen, [ownerDm("B-OWNER-1"), ownerDm("B-OWNER-2")]);
@@ -794,6 +855,8 @@ describe("coalesced batch", () => {
             "chatId": "12345",
             "replyToMessageId": undefined,
           },
+          "requestId": undefined,
+          "senderTimeZone": undefined,
           "stampChannel": "telegram",
           "steer": false,
           "steerAudience": [
@@ -876,6 +939,8 @@ describe("coalesced batch", () => {
             "chatId": "99999",
             "replyToMessageId": undefined,
           },
+          "requestId": undefined,
+          "senderTimeZone": undefined,
           "stampChannel": "telegram",
           "steer": false,
           "steerAudience": [
@@ -958,6 +1023,8 @@ describe("coalesced batch", () => {
             "chatId": "-100270",
             "replyToMessageId": "m3",
           },
+          "requestId": undefined,
+          "senderTimeZone": undefined,
           "stampChannel": "telegram",
           "steer": false,
           "steerAudience": [
@@ -1041,6 +1108,8 @@ describe("coalesced batch", () => {
             "chatId": "12345",
             "replyToMessageId": undefined,
           },
+          "requestId": undefined,
+          "senderTimeZone": undefined,
           "stampChannel": "telegram",
           "steer": false,
           "steerAudience": [
@@ -1127,6 +1196,8 @@ describe("coalesced batch", () => {
             "chatId": "12345",
             "replyToMessageId": undefined,
           },
+          "requestId": undefined,
+          "senderTimeZone": undefined,
           "stampChannel": "telegram",
           "steer": false,
           "steerAudience": [
@@ -1224,6 +1295,8 @@ describe("steered message", () => {
             "chatId": "12345",
             "replyToMessageId": undefined,
           },
+          "requestId": undefined,
+          "senderTimeZone": undefined,
           "stampChannel": "telegram",
           "steer": true,
           "steerAudience": [

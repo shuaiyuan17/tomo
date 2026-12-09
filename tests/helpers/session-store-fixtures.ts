@@ -25,7 +25,7 @@ export function makeSessionStore(
 /**
  * The active transcript path for `key` under `dir`. Always through
  * `transcriptFileStem`: a path built by hand reads the wrong file for any key
- * outside `[a-z0-9:-]` (see CLAUDE.md, "Transcript filenames").
+ * outside `[a-z0-9:-]` (see src/sessions/CLAUDE.md).
  */
 export function transcriptPath(dir: string, key: string): string {
   return join(dir, `${transcriptFileStem(key)}.jsonl`);

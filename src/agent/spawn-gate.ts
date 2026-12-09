@@ -66,9 +66,9 @@ export function spawnGateEnabled(pct: number): boolean {
 }
 
 /**
- * The refusal the model reads. English, like every tool result (CLAUDE.md,
- * i18n: text for the model is not translated); the model relays it in the
- * conversation's language.
+ * The refusal the model reads. English, like every tool result
+ * (src/i18n/CLAUDE.md: text for the model is not translated); the model relays
+ * it in the conversation's language.
  */
 export function spawnGateMessage(pct: number, lcmManaged = true): string {
   const first = lcmManaged

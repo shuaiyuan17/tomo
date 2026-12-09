@@ -1,0 +1,11 @@
+# src/web, src/channels/web.ts
+
+The web UI's server: a supervised child process (HTTP/SSE, bounded RPC to the daemon). Limits and routes: `docs/web-ui.md`. Browser code: `web/CLAUDE.md`.
+
+- **The child never owns an Agent or writes transcripts.** Owner input goes through `Agent.addChannel` like any channel. Reply outlets are bound to request ids, and web and provider turns cannot steer into each other's destination. Keep the persistent notification target and the transcript policy as they are.
+- **Every private API, reads and SSE included, needs a signed origin-bound session cookie.** Bootstrap grants one only with the persistent private `web-token`, which a device gets by typing it or from tailnet pairing. CSRF expires on its own and is renewed without a new login. Token file I/O and locking happen in the child.
+- **The listener is loopback-only.** `web.externalOrigin` permits one exact HTTPS Tailscale Serve origin, never a wildcard. Never Funnel.
+- **Never infer authentication from a forwarded identity header, with ONE exception**: `POST /api/v1/pair` (`tailnet-pairing.ts`, `web.tailnetPairing`) trusts `Tailscale-User-Login`, only on the configured Serve origin and only when it names the owner's own login. Another process on this Mac could forge it over loopback; that trade-off is accepted and documented there. No other route may read that header.
+- **Evict only settled receipts.** A failed delivery can still have an active turn and keeps its outlet until settlement.
+- **The Tasks feed** (`tasks.ts`, gated by `WebChannel.taskRouter`) shows a session's subagents and commands only where the browser may already read that session: any group, the owner's DM key the catalog picks, and a `task:<id>` only when that owner conversation started it (`WebSubsessionAccess.owns`, cached per key). A sub-session's tasks go out under a browser session id of their own (`webSessionId(key)`, in no catalog) with `WebTask.subsessionId`, so the task routes read them like any other. They are read-only (`taskAction` is the owner conversation's alone), and `mayShowTask` stays false for them: the home shows a sub-session by its title only.
+- The Study reads the todo files itself (`todos-view.ts`) and never writes them.

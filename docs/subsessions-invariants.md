@@ -17,7 +17,7 @@ Three places, with one source of truth:
 | Dimension | Persisted (on the record) | In memory only |
 |---|---|---|
 | **Lifecycle** | `status` (`queued`, `active`, `waiting`, `finished`, `cancelled`, `failed`, `archived`), `waitingOn` (`owner` / `external`), `waitingReason`, `endedAt`, `transitions` (the newest 50) | none |
-| **Execution** (is a turn running, what does the next one carry) | `startDelivered`, `resumeNeeded`, `compactPending`, `postCompactReminder`, `restartRequested`, `lastTurnAt`, `lastContextTokens`, `lastContextMax`, `idleNotifiedFor`, `compactions` | `driving`, `inflight` (the turn in flight: its `serial`, `through`, `retry`, `interruptible`, `interrupted`), `continueOwed`, `lastTurnFailed`, `tally` (since the turn began: `tools`, `progressChanged`, `spoke`), `ownerStarted`, `compactRequested`, `idleTimer` |
+| **Execution** (is a turn running, what does the next one carry) | `startDelivered`, `resumeNeeded`, `compactPending`, `postCompactReminder`, `restartRequested`, `lastTurnAt`, `lastContextTokens`, `lastContextMax`, `idleNotifiedFor`, `compactions` | `driving`, `inflight` (the turn in flight: its `serial`, `through`, `retry`, `interruptible`, `interrupted`), `continueOwed`, `lastTurnFailed`, `tally` (since the turn began: `tools`, `progressChanged`, `spoke`), `ownerStarted`, `compactRequested`; the idle reminder's timer is in `idle-reminder.ts` |
 | **Blocking** (why it is not running) | `waitingOn`, `askViaMain` (a question), `pausedBy` (a harness pause and its kind), `quotaPass`, `heldThrough` | `registryHeld`, `settleTimers`, `startsOwed`, `open` (dispatch) |
 | **Input** (what the task is owed) | `pendingInput`, `nextInputSeq`, `seenThrough`, `heldThrough`, `ownerMessageIds` | `inflight` (`through`), `unsavedSeen`, `finishRefusals` |
 | **Delivery** (what the task said, and its report) | `report`, `reportSeq`, `reportDelivered`, `earlierReports`, `ownerAction`, `handedBack`, `sent`, `replyMap`, `conversation`, `conversationSeq`, `mirrorSeenSeq`; the notes themselves live in the owning session's pending-notes queue | `tally` (`undelivered`), `answerLost`, `inflight` (`notesUsed`, `panelRepeatsUsed`), `reportTimers`, `reportAttempts`, `unpersistedReports`, `inFlightSends`, `deferred` (notices held until `start()`) |
@@ -111,6 +111,68 @@ No task turn has a tool-round cap (no SDK `maxTurns`, no "turn budget" reminders
 
 That is 44 invariants. 43 have at least one unit test. 28 are checked by the model test (some only in part, as said in their rows); two of those, S3 and S8, had no test before it, and L3 was tested only in part. 16 are unit only: L5, S4, S6, I6, I7, G2, G3, D3, D6, D9, D10, R1, R3, R4, R5, R6.
 
+## Behaviour the tables do not carry
+
+Rules that cross several invariants, or that only the code showed before. Same standing as the tables.
+
+**Scheduling and waits**
+
+- `task_message` with `interrupt` soft-stops the turn in flight (the one captured by serial before the input lands, never a compact turn). That turn is kept like a failed one, but counts no failure and makes no pause.
+- A main-session note queues a `waiting(external)` task. To a `waiting(owner)` task it either lifts a harness pause (L4) or is held, reported as `held: "answer"` (a recorded question) or `"paused"`; a wait that recorded nothing fails closed. The record says who lifted a pause, the input stays `from: "main"`, and a cap pause counts again from the release.
+- A check-back that fires on a `waiting(owner)` task is a legal no-op that keeps the check-back as held input, one per job: never a failed fire.
+- A task whose turn ends with nothing pending and no check-back while its own background work runs waits on that work (`BACKGROUND_WAIT_REASON`) instead of getting "continue" turns. It is woken by the report, with "no longer running" if the work is gone without one, or with "still running" after `BACKGROUND_WAIT_MAX_MS` (a server never ends).
+- A check-back counts as missing when no ENABLED job is left (a one-shot disabled after an interrupt, a job held disabled or removed). An unreadable cron store is "unknown", never zero jobs: no check-back is called lost, and the task is parked rather than continued.
+- `/s start` passes the cap and the quota gate for its first turn, also when the registry hold made it owed and through a `/compact` ahead of it.
+
+**The quota gate**
+
+- It reads the fuller of the 5-hour and weekly (all models) windows. An account with no 5-hour window is gated on the week; a window with no percentage leaves the older reading standing.
+- A reading over 30 minutes old is refreshed first, waiting at most `QUOTA_REFRESH_WAIT_MS`, at most once per 30 minutes whether it worked or not; one unsettled after `QUOTA_REFRESH_TIMEOUT_MS` has failed. Samples older than `QUOTA_GATE_SAMPLE_MAX_AGE_MS` do not count. With nothing readable the turn runs, logged. The refresh is wired by `cli/start.ts`, never in tests.
+- `quotaPass` lasts until the window that paused the task resets (`QUOTA_PASS_FALLBACK_MS` when that time is unknown). Without it the first "continue" after a go-ahead paused again at once.
+- With the reset time known, a timer releases the pause a minute after it, through the scheduler and with no `quotaPass`. It acts only on that same pause.
+- A pause that cannot be written runs no turn and waits for the settle retry.
+
+**Origin of input**
+
+- In a relay the owner's lines start with `> ` and the main session's note with `| `, so a note cannot pass for the owner's words. The owner's messages are copied by the harness from their own live turn: none on a group or summoned turn.
+- An input read without an origin is `harness`. One stored `from: "owner"` without `checked` predates origins, when every relay was stored as the owner's, and is read as `main`, unless it is in the owner-message envelope only the harness writes.
+
+**Words to the owner**
+
+- A message note is named `id:kind:<highest input seq answered>:sha256(words)`. Names are read from the outer envelope only, never from a body that quotes a tag. A note from a retried turn says it may repeat what was read: the session that tells the owner is the dedup point.
+- A failed note write is withdrawn from memory and counts as a failed send. Only a later send of the SAME text clears a failed one; the next turn is shown the lost text. A turn that carried no input keeps nothing.
+- The message wake is merged per session, runs only while such a note is unread, is not held at the quota pause, and retries with backoff (`MESSAGE_WAKE_RETRY_BASE_MS` to `MESSAGE_WAKE_RETRY_CAP_MS`) with no attempt limit. The backoff is in memory; at start `SubsessionWakes.wakeUnread` wakes every session with an unread note.
+- `task_ask` writes its note and its wait in one transaction; a refused wait leaves no note. A relay to a task holding `askViaMain` is the answer, quoting the question, and takes back an unread copy. Any other end of the wait retracts it: withdrawn if unread, else followed by a "no longer waits" note. In `direct` mode the wait is stored too, so a main-session note alone is held there as well.
+- A reply in a turn whose owner messages ALL came from the web panel stays in the panel, unless it carries a `MEDIA:` line (the panel shows text only). Mixed with a phone message or a relay of the owner's words, it goes via main. A panel answer repeated by a retried turn is not shown twice (`sent.answers`), while the same words answering a newer message are.
+- An owner-message turn that said nothing sends its suppressed text as the answer; with no text at all it keeps the message for the next turn. A finished task gives up after two failed turns and hands the messages to the owning session (`subsession-unanswered`), keeping them for the owner's next message.
+
+**Owner addressing** (`/s`, replies, reactions; the owner's own DM only)
+
+- Commands are exact (`stop`, `start`, `done`, `model <alias>`) and cost no model call; anything else is a message. A task that is unknown, ended or unreadable sends the message to the owner session with a note. Telegram lets `/s` past its slash-command filter (`looksLikeTaskAddress`).
+- A reply to a task message STILL BEING SENT cannot be matched yet. It goes into the inbox first and is matched again after up to `TASK_SEND_SETTLE_MS`; inbox replay matches it the same way. Still unmatched, it stays with the owner session, which is asked to resend it with `/s <id>`: the ids of the tasks that were sending ride on the message (`IncomingMessage.taskSendsInFlight`).
+- A message to a task is exempt from the inbox replay window: it waits in the task's own queue. Only one whose channel is gone is recorded as not processed, with a pinned note to the owner's session, and its inbox row is closed once that note is on disk. One the task already has is closed quietly.
+- A model-written `[s3 · ` line is a fabricated marker; the harness's own prefix is skipped (`harnessPrefix`).
+
+**Following along**
+
+- Nothing about the mirror is durable: it is a ticket on the owning session's turn, only an own-audience one, one in flight. Mode `turn` adds one merged silent wake after a round with unseen words the OWNER wrote, and none while the quota gate is at its pause (asked when queued and again when it runs).
+- "Needs you" is `needsOwner(record)`: finished AND an `ownerAction`. The sweep never archives it, and stop and cancel refuse it. `done` clears only the ask of the report it names (a bare `/s <id> done` is report 1), so an answer to an old report never clears a newer one. A reopen hides it without clearing it.
+- **Old todos.** Tasks once made a todo each. Those are dropped at start, from the table as read and before recovery or the sweep can forget a task (`legacy-todos.ts`): only the item the record names (else its exact title), and only if it is still word for word as the link left it. One the owner snoozed or handed off stays. A finished task's open item moves onto the record as its `ownerAction` first. Until that pass is complete the sweep archives and forgets nothing.
+
+**Idle reminder and `task_compact`**
+
+- The prompt cache lasts an hour (`PROMPT_CACHE_TTL_MS`). One note per idle stretch, to the owning session in either `ownerMessages` mode, only for a local idle task with a real (not estimated) context reading of at least `minTokens`, and only while the hour lasts, so a restart sends nothing for old stretches. `idleNotifiedFor` is written in the note's own transaction.
+- A due task that is busy, or whose note could not be saved, is looked at again every `IDLE_RECHECK_MS`. An unread note is withdrawn when the task runs, is compacted, or its cache expires; withdrawn only for being busy in the same warm stretch, the task can be told again.
+- **The SDK's own auto-compactions never count as "compacted since its last turn"** (`compactedSince`): they are part of the turn. They are recorded as `by: "auto"`; a `/compact` turn's boundary is `manual` and is not recorded twice.
+- `task_compact` runs with nothing owed and leaves the status alone, also for a waiting task. The request is dropped if the task got busy first, but a failed result write keeps it.
+
+**Restarts and trust**
+
+- A first turn cut short gets the start event AND the resume warning. A task that restarted Tomo itself waits for the owner; the mark is withdrawn if the restart was not launched.
+- `restored` (a record read from `.bak`) is cleared by a live `task_finish` or a cancel and is never set on an ended record. The owner is told once, counted only when the notice went out. Only `/s trust` drops the marks; it is refused while the registry is unreadable, and unlinks the registry's unknown task entries while their ids stay reserved.
+- A table found missing while the registry holds task sessions is marked lost the same way. A missing table next to an unreadable `.bak` is unreadable, not empty. Since the move to `tomo.db` the `.bak` is read only at the one-time import.
+- An unreadable registry holds tasks (`registryHeld`, looked at again every `REGISTRY_RECHECK_MS`, the owner told once): a fresh process's last good state is empty, so a turn would start a new conversation without its history. A key with a live session may run. An open task with no SDK session fails only if a turn of it ever completed; otherwise it starts over.
+
 ## The model test
 
 `tests/subsessions-model.test.ts` runs random sequences of events against the real `SubsessionService` and the real `SubsessionStore` (a table on disk in a temp directory), with every collaborator faked: the turn runner, sends, notices, the pending-notes queue, cron, the registry and the quota reading.
@@ -187,4 +249,3 @@ Each line is a change made to `service.ts`, `store.ts` or `state-machine.ts` by 
 - **Report delivery is at-least-once across a crash, on the older path only.** A new report's note and its mark commit in one transaction, so no crash falls between them. When a note for the report was already queued (or the dependency is absent, as in some tests), the older path still writes them apart: if the process dies between the note's write and the mark, and the note is read before the next start, the report is delivered again. The same happens when the mark fails more than `REPORT_RETRY_MAX` times. Closing it needs the reader's side to remember which report notes it has shown (by their name, `s3#2`), not another retry here.
 - **The wake side lives in `Agent`**, not here (`CoalescedWake`, the message-wake backoff). The model treats a wake as a call that happened. That a wake is eventually followed by a turn that reads the note is not checked by anything end to end.
 - **Counts are reached, not asserted** for G2 and G3 in the model; the unit tests assert them.
-- **`service.ts` is about 3,400 lines** and holds the scheduler, the driver, the task's tools, the reports, recovery and the notices. The dimensions above are a natural seam: reports and notices (D1–D7) and recovery (R1–R7) touch the rest only through `transition`, `safely` and the deps, and could move to their own files without changing behaviour. The model test is what would make that move safe to review.

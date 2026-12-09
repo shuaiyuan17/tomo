@@ -48,5 +48,5 @@ pure refactor but not for a behavior change.
 - [ ] `npm run lint && npm run build && npm test` pass locally
 - [ ] Tests added or updated for behavior changes (required for bug fixes)
 - [ ] Docs (`docs/configuration.md`, `docs/commands.md`, README if user-facing headline) updated for any new or changed config key, CLI flag, or chat command, or N/A
-- [ ] `CLAUDE.md` updated if an architectural invariant changed, or N/A
+- [ ] A changed rule is updated where it is written: the `CLAUDE.md` nearest the code or the module's header (the root `CLAUDE.md` only for rules that hold everywhere), or N/A
 - [ ] Nothing in the diff or this description contains a token, key, phone number, or chat ID

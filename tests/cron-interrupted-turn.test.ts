@@ -351,7 +351,7 @@ describe("a cron run the owner stopped is not recorded as finished", () => {
     const { agent, path, store, addDue } = await setup();
     const job = addDue("tidy", "once", "compact and tidy up");
     const runs = hangingRuns();
-    const closeLiveSession = vi.spyOn((agent as unknown as { liveSessionManager: { closeLiveSession(key: string): void } }).liveSessionManager, "closeLiveSession");
+    const closeToResume = vi.spyOn((agent as unknown as { liveSessionManager: { closeToResume(key: string): void } }).liveSessionManager, "closeToResume");
     const scheduler = new CronScheduler(agent, store);
     scheduler.start();
     try {
@@ -363,13 +363,13 @@ describe("a cron run the owner stopped is not recorded as finished", () => {
       const trigger = getCompactTriggerPath("mock-sdk-session-123", mockConfig.sdkSessionsDir);
       writeFileSync(trigger, "");
       const key = runningKey();
-      closeLiveSession.mockClear();
+      closeToResume.mockClear();
       await agent.stopTurn(key);
       runs.release("too late");
       await interruptedOnDisk(path, job.id);
       // The race really happened: the trigger was consumed and the instance closed.
       expect(existsSync(trigger)).toBe(false);
-      expect(closeLiveSession).toHaveBeenCalledWith(key);
+      expect(closeToResume).toHaveBeenCalled();
       const kept = new CronStore(path).get(job.id)!;
       expect(kept.enabled).toBe(false);
       expect(kept.nextRunAt).toBeNull();

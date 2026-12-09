@@ -11,6 +11,7 @@ import { withArchiveLockSync } from "../sessions/archive-lock.js";
 import { isRawJsonlLine, parseJsonl, reportRawJsonlLines, serializeJsonlRecord } from "../jsonl.js";
 import { errorMessage } from "../error-text.js";
 import { removedLoaderIds } from "./loader-ids.js";
+import { compactedTailOf } from "./relink.js";
 import {
   drainOldInodeAfterRename, readSinceOffsetFromFd, readWholeFileFromFd, sleepMs,
   sweepStaleStagingFiles, type SdkEntry, type SdkEvent,
@@ -22,6 +23,14 @@ export {
   drainOldInodeAfterRename, readSinceOffset, readSinceOffsetFromFd, readWholeFile,
   readWholeFileFromFd, sleepMs, sweepStaleStagingFiles, type SdkEntry,
 } from "./transcript-io.js";
+
+/**
+ * How many of the last removed uuids a summary remembers (`compactedTail`).
+ * What a CLI with the session open can still name as a parent is its current
+ * leaf or, with tool calls in flight, a record of its last assistant message:
+ * a few dozen records at most, attachments included.
+ */
+const COMPACTED_TAIL_UUIDS = 64;
 
 /** How a compact's line in the trigger file starts. */
 const COMPACT_TRIGGER_MARK = "compact ";
@@ -173,6 +182,8 @@ export interface StagedRewrite {
    * show. Not the same as the file uuids used for parentUuid re-pointing.
    */
   removedLoaderIds: ReadonlySet<string>;
+  /** Kept events whose parent the rewrite removed (see `danglingParents`); anything but 0 is a broken rewrite. */
+  danglingParents: number;
 }
 
 /**
@@ -198,6 +209,7 @@ export async function compactSessionGated(
       output: prepared.newEvents.map(serializeJsonlRecord).join("\n") + "\n",
       summaryUuid: prepared.summaryUuid,
       removedLoaderIds: removedIds,
+      danglingParents: danglingParents(prepared.newEvents, prepared.removedUuids),
     });
     const refused = (error: string): CompactResult =>
       ({ success: false, eventsRemoved: 0, eventsAfter: prepared.allEvents.length, error });
@@ -214,6 +226,7 @@ export async function compactSessionGated(
         output: prepared.newEvents.map(serializeJsonlRecord).join("\n") + "\n",
         summaryUuid: prepared.summaryUuid,
         removedLoaderIds: removedIds,
+        danglingParents: danglingParents(prepared.newEvents, prepared.removedUuids),
       });
       if (second !== undefined) return refused(second);
     }
@@ -479,8 +492,12 @@ function prepareRewrite(req: CompactRequest, sourceFd: number): PreparedRewrite 
   for (const idx of removeSet) {
     const entry = allEvents[idx];
     if (isRawJsonlLine(entry)) continue; // removeSet already excludes these
+    // What a removed summary had replaced is now replaced by this one.
+    for (const uuid of compactedTailOf(entry)) removedUuids.add(uuid);
     if (entry.uuid) removedUuids.add(entry.uuid);
   }
+  // For records a CLI with the session open writes after this (relink.ts).
+  summaryEvent.compactedTail = [...removedUuids].slice(-COMPACTED_TAIL_UUIDS);
 
   const newEvents: SdkEntry[] = [];
 
@@ -513,6 +530,19 @@ function prepareRewrite(req: CompactRequest, sourceFd: number): PreparedRewrite 
 
   req.corruptRewriteForTest?.(newEvents);
   return { allEvents, removeSet, removedUuids, summaryUuid, newEvents, bytesAtRead };
+}
+
+/**
+ * Kept events whose parent this rewrite removed. The loader check
+ * (chain-check.ts) only sees the active chain; this covers every record.
+ * Events with no parent (several roots are legal) and events whose parent was
+ * already missing before the rewrite are not counted.
+ */
+function danglingParents(newEvents: readonly SdkEntry[], removedUuids: ReadonlySet<string>): number {
+  const present = new Set<string>();
+  for (const e of newEvents) if (!isRawJsonlLine(e) && e.uuid) present.add(e.uuid);
+  return newEvents.filter((e) =>
+    !isRawJsonlLine(e) && e.parentUuid && removedUuids.has(e.parentUuid) && !present.has(e.parentUuid)).length;
 }
 
 function publishRewrite(req: CompactRequest, path: string, sourceFd: number, prepared: PreparedRewrite): CompactResult {

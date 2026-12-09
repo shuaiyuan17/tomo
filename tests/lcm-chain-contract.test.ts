@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { getSessionMessages } from "@anthropic-ai/claude-agent-sdk";
 import { checkRewrittenChain, compactSessionChecked } from "../src/lcm/chain-check.js";
 import { compactSession, getCompactTriggerPath, pendingTriggerIsCompact, type CompactRequest } from "../src/lcm/compact.js";
+import { relinkCompactOrphans } from "../src/lcm/relink.js";
 import { loaderVisibleIds, removedLoaderIds } from "../src/lcm/loader-ids.js";
 import { getSdkSessionPath } from "../src/sessions/index.js";
 import { isRawJsonlLine } from "../src/jsonl.js";
@@ -275,6 +276,86 @@ describe("LCM rewrite, checked by the SDK's own loader before it is published", 
     expect(result.error).toMatch(/summary block is not on the loaded chain/);
     expect(result.error).toMatch(/before the summary dropped/);
     expectUntouched(f, path);
+  });
+
+  it("refuses a rewrite that leaves a kept event OFF the active chain pointing at a removed parent; other roots are fine", async () => {
+    const f = buildFixture();
+    const record = (uuid: string, parentUuid: string | null) => JSON.stringify({
+      parentUuid, type: "user", uuid, isSidechain: false, sessionId: f.sessionId,
+      timestamp: new Date(2026, 10, 17).toISOString(), message: { role: "user", content: "Off the chain." },
+    }) + "\n";
+    // A second root, and a record whose parent was missing all along: legal, published.
+    const odd = { ...f, text: record(randomUUID(), null) + record(randomUUID(), randomUUID()) + f.text, fromIdx: f.fromIdx + 2, toIdx: f.toIdx + 2 };
+    writeFixture(odd);
+    expect(await compactSessionChecked(request(odd), { workspaceDir: workspace })).toMatchObject({ success: true });
+    rmSync(getCompactTriggerPath(f.sessionId, sdkSessionsDir));
+    rmSync(join(sessionsDir, `_archive_${f.sessionId}.jsonl`));
+
+    // Written before the range, parented inside it: the loader's chain never shows it.
+    const broken = { ...f, text: record(randomUUID(), f.lastUuid) + f.text, fromIdx: f.fromIdx + 1, toIdx: f.toIdx + 1 };
+    const path = writeFixture(broken);
+    const result = await compactSessionChecked(request(broken), { workspaceDir: workspace });
+    expect(result.error).toMatch(/1 kept event\(s\) point at a removed parent/);
+    expectUntouched(broken, path);
+  });
+
+  describe("records the open CLI writes after a compact that reached the end of the file (#665)", () => {
+    /** Compact from day 1 through the leaf, then append `parents.length` turns' records as a CLI with the old context would. */
+    async function compactToLeaf(f: Fixture) {
+      const path = writeFixture(f);
+      const leaf = f.tailUuids[f.tailUuids.length - 1];
+      const result = await compactSessionChecked(
+        request(f, { toIdx: f.toIdx + f.tailUuids.length, expectedLastUuid: leaf }), { workspaceDir: workspace });
+      expect(result).toMatchObject({ success: true });
+      return { path, leaf, summaryUuid: summaryUuidIn(path) };
+    }
+    function append(f: Fixture, path: string, parentUuid: string, minute = 0): string {
+      const uuid = randomUUID();
+      appendFileSync(path, JSON.stringify({
+        parentUuid, type: "user", uuid, isSidechain: false, sessionId: f.sessionId,
+        timestamp: new Date(2026, 10, 21, 10, minute).toISOString(), message: { role: "user", content: "Still there?" },
+      }) + "\n");
+      return uuid;
+    }
+
+    it("loses the summaries without the re-link, and has them back with it", async () => {
+      const f = buildFixture();
+      const { path, leaf, summaryUuid } = await compactToLeaf(f);
+      const late = append(f, path, leaf);
+      const next = append(f, path, late, 1);
+      expect(await chain(f.sessionId)).toEqual([late, next]);
+
+      expect(relinkCompactOrphans(f.sessionId, sdkSessionsDir)).toBe(1);
+      expect(await chain(f.sessionId)).toEqual([f.oldBlockUuid, summaryUuid, late, next]);
+      expect(relinkCompactOrphans(f.sessionId, sdkSessionsDir)).toBe(0);
+      expectNoLeftovers();
+    });
+
+    it("follows a summary that was itself replaced before the session was resumed", async () => {
+      const f = buildFixture();
+      const { path, leaf } = await compactToLeaf(f);
+      const first = summaryUuidIn(path);
+      const again = compactSession(request(f, { fromIdx: 1, toIdx: 1, expectedFirstUuid: first, expectedLastUuid: first }));
+      expect(again.success).toBe(true);
+      const late = append(f, path, leaf);
+      expect(relinkCompactOrphans(f.sessionId, sdkSessionsDir)).toBe(1);
+      expect(await chain(f.sessionId)).toEqual([f.oldBlockUuid, summaryUuidIn(path), late]);
+    });
+
+    it("touches nothing else: a second root, an unknown parent, an unparseable line, a write in flight", async () => {
+      const f = buildFixture();
+      const { path, leaf } = await compactToLeaf(f);
+      append(f, path, randomUUID());
+      appendFileSync(path, `{"parentUuid":"${leaf}", broken\n` + JSON.stringify({ type: "user", uuid: randomUUID(), parentUuid: null, note: { parentUuid: leaf } }) + "\n");
+      const before = readFileSync(path, "utf8");
+      expect(relinkCompactOrphans(f.sessionId, sdkSessionsDir)).toBe(0);
+      expect(readFileSync(path, "utf8")).toBe(before);
+
+      append(f, path, leaf);
+      appendFileSync(path, '{"type":"user"');
+      expect(relinkCompactOrphans(f.sessionId, sdkSessionsDir)).toBe(0);
+      expect(readFileSync(path, "utf8").endsWith('{"type":"user"')).toBe(true);
+    });
   });
 
   it("splices lines the SDK appends while the check runs, like any other late append", async () => {

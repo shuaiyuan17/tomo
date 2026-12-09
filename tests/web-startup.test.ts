@@ -31,7 +31,7 @@ vi.mock("../src/config.js", () => ({
     metrics: { enabled: false }, continuity: true,
     logs: { maxSizeMB: 50, keep: 5 }, diskGuard: { enabled: false, lowFreeGB: 8, criticalFreeGB: 3, checkMinutes: 5, path: null },
   },
-  assertConfigValid: () => {}, assertAuthConfigured: () => {}, assertChannelsConfigured: assertChannels,
+  assertSetUp: () => {}, assertConfigValid: () => {}, assertAuthConfigured: () => {}, assertChannelsConfigured: assertChannels,
   ignoredEnvOverrideNames: [], ignoredEnvOverridesNotice: () => "",
   retiredConfigKeys: [], retiredConfigNotice: () => undefined,
 }));

@@ -138,6 +138,17 @@ describe("store-owned web history reads", () => {
     await readHistoryPage(dirs, key);
     expect(state()).toEqual(before);
   });
+  it("says why the owner's chat is unavailable: no owner, or several older conversations", () => {
+    const empty = { sessionsDir: join(root, "none"), sdkSessionsDir: dirs.sdkSessionsDir };
+    expect(new WebData({ ...empty, owner: undefined }).catalog().setupRequired).toBe("owner");
+    expect(new WebData({ ...empty, owner }).catalog().setupRequired).toBe(false);
+    const two = { sessionsDir: join(root, "two"), sdkSessionsDir: dirs.sdkSessionsDir };
+    const store = new SessionStore(two.sessionsDir, 20, two.sdkSessionsDir);
+    const both = { ...owner, imessage: ["owner@example.com"] };
+    store.setSdkSessionId("telegram:test-owner", "test-sdk-a");
+    store.setSdkSessionId("imessage:any;-;owner@example.com", "test-sdk-b");
+    expect(new WebData({ ...two, owner: both }).catalog().setupRequired).toBe("ambiguous");
+  });
   it("retains a stable owner selection across legacy-to-DM migration", async () => {
     const legacy = "telegram:test-owner";
     const other = { sessionsDir: join(root, "legacy"), sdkSessionsDir: dirs.sdkSessionsDir };

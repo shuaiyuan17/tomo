@@ -334,7 +334,7 @@ export class WebData {
       sessions.unshift({ id, title: ownerTitle, kind: "dm", writable: true,
         lastActiveAt: null, stats: { contextUsed: 0, contextMax: 0 } });
     }
-    return { sessions, keys, ownerId: ownerKey ? stableOwnerId : null, setupRequired: !ownerKey };
+    return { sessions, keys, ownerId: ownerKey ? stableOwnerId : null, setupRequired: ownerKey ? false : owner ? "ambiguous" : "owner" };
   }
 
   /**

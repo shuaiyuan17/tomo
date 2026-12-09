@@ -203,7 +203,7 @@ describe("renderStatusReport: iMessage account checks", () => {
     };
     const out = renderStatusReport(r, NOW);
     expect(out).toContain("this Mac received a message at your own address +15550001111");
-    expect(out).toContain("docs/imessage-setup.md");
+    expect(out).toContain("https://github.com/shuaiyuan17/tomo/blob/main/docs/imessage-setup.md");
     expect(out).toContain("ignored 2 messages sent to your own address on this Mac");
   });
 

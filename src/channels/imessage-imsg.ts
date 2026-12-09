@@ -1,3 +1,4 @@
+import { IMESSAGE_SETUP_URL } from "../docs-links.js";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename } from "node:path";
@@ -1080,7 +1081,7 @@ export class ImsgChannel implements Channel {
     if (now - this.fromOtherDevice.loggedAt < 60 * 60_000) return;
     log.info({ skipped: this.fromOtherDevice.count },
       "iMessage: skipped messages sent from this Mac's own Messages account on another device. "
-      + "If that was you texting Tomo, it can't answer: Tomo needs its own address (docs/imessage-setup.md)");
+      + `If that was you texting Tomo, it can't answer: Tomo needs its own address (${IMESSAGE_SETUP_URL})`);
     this.fromOtherDevice = { count: 0, loggedAt: now };
   }
 

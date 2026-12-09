@@ -27,7 +27,7 @@ function healthy(o: Partial<DoctorEnv> = {}): DoctorEnv {
   };
 }
 
-const failures = async (env: DoctorEnv) => (await runDoctorChecks(env)).filter((r) => r.status !== "ok");
+const failures = async (env: DoctorEnv) => (await runDoctorChecks(env)).filter((r) => r.status === "warn" || r.status === "fail");
 
 describe("tomo doctor", () => {
   it("passes a healthy setup", async () => {
@@ -72,6 +72,20 @@ describe("tomo doctor", () => {
     const env = healthy({ startupReport: { pid: 42, startedAt: 1, updatedAt: 2, state: "running",
       channels: { telegram: { state: "down", since: 1, problem: { reason: "Telegram doesn't accept the bot token.", fix: "Copy it again." } } } } });
     expect((await failures(env)).find((r) => r.name === "Telegram (running Tomo)")?.fix).toBe("Copy it again.");
+  });
+
+  it("reports a rejected bot token once, not again as the running Tomo's channel failure", async () => {
+    const env = healthy({ telegramGetMe: async () => ({ kind: "rejected" }), startupReport: { pid: 42, startedAt: 1, updatedAt: 2, state: "running",
+      channels: { telegram: { state: "down", since: 1, problem: { reason: "Telegram doesn't accept the bot token.", fix: "Copy it again." } } } } });
+    const found = await failures(env);
+    expect(found.filter((r) => r.name.startsWith("Telegram"))).toEqual([expect.objectContaining({ name: "Telegram", status: "fail" })]);
+  });
+
+  it("says where to check Automation by hand, without counting it as a problem", async () => {
+    const results = await runDoctorChecks(healthy());
+    expect(results.find((r) => r.name === "Automation")).toMatchObject({ status: "info", fix: expect.stringContaining("Privacy & Security → Automation") });
+    expect(renderDoctor(results).at(-1)).toBe("Everything looks right.");
+    expect((await runDoctorChecks(healthy({ imessageEnabled: false }))).find((r) => r.name === "Automation")).toBeUndefined();
   });
 
   it("reports a web UI the running Tomo could not serve", async () => {

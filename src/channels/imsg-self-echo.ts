@@ -1,3 +1,4 @@
+import { IMESSAGE_SETUP_URL } from "../docs-links.js";
 /**
  * When this Mac's Messages account also holds the owner's own address.
  *
@@ -142,7 +143,7 @@ export class SelfEchoGuard {
     this.lastWarnAt = now;
     log.warn({ reason },
       "iMessage: ignored a message sent to your own address (Tomo only answers messages sent to its own address): "
-      + "this Mac's Messages account also uses your address. Give Tomo its own Apple ID, or remove your addresses on this Mac: see docs/imessage-setup.md");
+      + `this Mac's Messages account also uses your address. Give Tomo its own Apple ID, or remove your addresses on this Mac: see ${IMESSAGE_SETUP_URL}`);
   }
 }
 
@@ -233,7 +234,7 @@ export class OwnAddressWatch {
       this.warnedAt.set(address, this.now());
       log.warn({ address },
         "iMessage: this Mac received a message at your own address, so its Messages account uses it, and Tomo skips what you send from it. "
-        + "Give Tomo its own Apple ID, or remove your own numbers and email on this Mac: see docs/imessage-setup.md");
+        + `Give Tomo its own Apple ID, or remove your own numbers and email on this Mac: see ${IMESSAGE_SETUP_URL}`);
     }
   }
 

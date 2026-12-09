@@ -1,3 +1,4 @@
+import { IMESSAGE_SETUP_URL } from "../docs-links.js";
 import { Command } from "commander";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -244,7 +245,7 @@ export function renderImessageChecks(checks: ImessageChecks | undefined, now: nu
   const own = checks.ownerAddressOnThisMac;
   if (own) {
     lines.push(`  ⚠ iMessage: this Mac received a message at your own address ${own.address} (${formatRelative(own.lastSeenAt, now)}).`);
-    lines.push("    Tomo can't see what you send from that address. Give Tomo its own Apple ID, or remove your addresses on this Mac: docs/imessage-setup.md");
+    lines.push(`    Tomo can't see what you send from that address. Give Tomo its own Apple ID, or remove your addresses on this Mac: ${IMESSAGE_SETUP_URL}`);
   }
   const echoes = checks.echoesIgnored;
   if (echoes) {

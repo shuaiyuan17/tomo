@@ -150,6 +150,7 @@ export function makeChannel(options: {
     // lookup so satellite detection is off unless a test injects its own.
     serviceLookup: NULL_SERVICE_LOOKUP,
     attachmentLookup: NULL_ATTACHMENT_LOOKUP,
+    openChatDb: () => { throw new Error("tests never open the real chat.db"); },
     ...options.config,
   });
   // A test that fails mid-way never reaches its own `await channel.stop()`,

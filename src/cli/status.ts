@@ -17,6 +17,7 @@ import { diskLevel, formatGiB, freeBytesAt, type DiskLevel } from "../disk-guard
 import { readStartupReport, startupReportPath, type ChannelHealth } from "../startup-report.js";
 import type { StartupProblem } from "../startup-errors.js";
 import { renderChannelHealth } from "./startup-view.js";
+import { imessageChecksPath, readImessageChecks, type ImessageChecks } from "../channels/imsg-self-echo.js";
 
 export interface StatusReport {
   version: string;
@@ -27,6 +28,8 @@ export interface StatusReport {
   channels: Array<{ name: string; configured: boolean; health?: ChannelHealth }>;
   /** Why the last run ended, when it did not stop cleanly and nothing is running now. */
   lastExit?: { state: "failed" | "crashed"; at: number; problem?: StartupProblem; channels: Record<string, ChannelHealth> };
+  /** What the running iMessage channel noticed about this Mac's account (imsg-self-echo.ts). */
+  imessageChecks?: ImessageChecks;
   /**
    * The web UI. `listening` is a live TCP probe of the port, so it is right
    * even when the supervisor's record is missing or stale; `record` is that
@@ -112,6 +115,7 @@ export async function gatherStatus(): Promise<StatusReport> {
     const h = live?.channels[name];
     return h ? { health: h } : {};
   };
+  const checks = daemon.pid !== null && imessageConfigured(config) ? readImessageChecks(imessageChecksPath(config.tomoHome)) : null;
 
   let autostartDrift: AutostartDrift | null = null;
   try { autostartDrift = checkAutostartDrift(); } catch { /* reported nowhere else either */ }
@@ -126,6 +130,7 @@ export async function gatherStatus(): Promise<StatusReport> {
       { name: "imessage", configured: imessageConfigured(config), ...health("imessage") },
     ],
     ...(web ? { web } : {}),
+    ...(checks && (checks.ownerAddressOnThisMac || checks.echoesIgnored) ? { imessageChecks: checks } : {}),
     sessions,
     ...(disk ? { disk } : {}),
     cron: {
@@ -187,6 +192,7 @@ export function renderStatusReport(r: StatusReport, now = Date.now()): string {
   }
 
   if (r.web) lines.push(`  ${"web".padEnd(10)} ${renderWeb(r.web, now)}`);
+  lines.push(...renderImessageChecks(r.imessageChecks, now));
 
   if (r.disk) {
     lines.push("");
@@ -229,6 +235,22 @@ export function renderStatusReport(r: StatusReport, now = Date.now()): string {
   }
 
   return lines.join("\n");
+}
+
+/** Warnings about the Mac's Messages account; nothing when all is well. */
+export function renderImessageChecks(checks: ImessageChecks | undefined, now: number): string[] {
+  if (!checks) return [];
+  const lines: string[] = [];
+  const own = checks.ownerAddressOnThisMac;
+  if (own) {
+    lines.push(`  ⚠ iMessage: this Mac received a message at your own address ${own.address} (${formatRelative(own.lastSeenAt, now)}).`);
+    lines.push("    Tomo can't see what you send from that address. Give Tomo its own Apple ID, or remove your addresses on this Mac: docs/imessage-setup.md");
+  }
+  const echoes = checks.echoesIgnored;
+  if (echoes) {
+    lines.push(`  ⚠ iMessage: ignored ${echoes.count} message${echoes.count === 1 ? "" : "s"} sent to your own address on this Mac (Tomo answers only its own address) (last ${formatRelative(echoes.lastAt, now)}).`);
+  }
+  return lines;
 }
 
 /** Can something on this machine accept a TCP connection on the port? */

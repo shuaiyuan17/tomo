@@ -248,6 +248,7 @@ async function startForeground(): Promise<void> {
 
   if (config.imessageProvider === "imsg") {
     const { ImsgChannel } = await import("../channels/index.js");
+    const { imessageChecksPath } = await import("../channels/imsg-self-echo.js");
     agent.addChannel(new ImsgChannel({
       cliPath: config.imsgCliPath,
       dbPath: config.imsgDbPath ?? undefined,
@@ -259,6 +260,9 @@ async function startForeground(): Promise<void> {
       // Do not rename it — old installs still have GUIDs in this file.
       dedupeStorePath: join(config.tomoHome, "data", "imessage", "seen-message-guids.json"),
       cursorStorePath: join(config.tomoHome, "data", "imessage", "imsg-watch-cursor.json"),
+      // Read at each use: `tomo config` may change the owner's handles.
+      ownerHandles: () => config.owner?.imessage ?? [],
+      checksStatePath: imessageChecksPath(config.tomoHome),
     }));
   }
 

@@ -192,3 +192,22 @@ describe("renderStatusReport: channel health", () => {
     expect(out).toContain("Fix: Copy it again.");
   });
 });
+
+describe("renderStatusReport: iMessage account checks", () => {
+  it("warns when this Mac receives at the owner's own address, and counts ignored echoes", () => {
+    const r = baseReport();
+    r.imessageChecks = {
+      ownerAddressOnThisMac: { address: "+15550001111", lastSeenAt: NOW - 3_600_000 },
+      echoesIgnored: { count: 2, lastAt: NOW - 60_000 },
+      updatedAt: NOW,
+    };
+    const out = renderStatusReport(r, NOW);
+    expect(out).toContain("this Mac received a message at your own address +15550001111");
+    expect(out).toContain("docs/imessage-setup.md");
+    expect(out).toContain("ignored 2 messages sent to your own address on this Mac");
+  });
+
+  it("says nothing when all is well", () => {
+    expect(renderStatusReport(baseReport(), NOW)).not.toContain("iMessage:");
+  });
+});

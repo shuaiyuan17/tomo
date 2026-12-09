@@ -23,6 +23,23 @@ export interface ImsgChannelConfig {
   dedupeStorePath?: string | null;
   /** Persistent watch cursor (last seen chat.db rowid). Null/undefined keeps it in memory only. */
   cursorStorePath?: string | null;
+  /**
+   * The owner's iMessage handles, read at each use. Lets the channel notice
+   * that this Mac's account holds one of them, and drop Tomo's own words
+   * coming back as messages (imsg-self-echo.ts). Unset: no owner checks.
+   */
+  ownerHandles?: () => readonly string[];
+  /** Where those checks are written for `tomo status`. Null/undefined: not written. */
+  checksStatePath?: string | null;
+  /** Test seam: opens chat.db read-only for the startup address check. Defaults to node:sqlite. */
+  openChatDb?: (path: string) => {
+    prepare(sql: string): {
+      all(...params: unknown[]): Array<Record<string, unknown>>;
+      get(...params: unknown[]): Record<string, unknown> | undefined;
+      setReadBigInts?(on: boolean): void;
+    };
+    close(): void;
+  };
   /** Test seam: replacement for child_process.spawn. */
   spawnFn?: typeof nodeSpawn;
   /** Test seam: replacement for the `imsg status --json` capability probe. */

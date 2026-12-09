@@ -15,6 +15,7 @@ import { McpHealthMonitor, MCP_PRE_TURN_WAIT_MS } from "./mcp-health.js";
 import { InformationalNotices } from "./sdk-informational.js";
 import { checkAndClearCompactTrigger } from "../lcm/index.js";
 import { getCompactTriggerPath, pendingTriggerIsCompact } from "../lcm/compact.js";
+import { relinkCompactOrphans } from "../lcm/relink.js";
 import { existsSync } from "node:fs";
 import { CompactReservations, type BackgroundState, type ReserveResult } from "./compact-reservations.js";
 import { TOMO_INTERNAL_MCP_NAME } from "../mcp/internal-server.js";
@@ -704,6 +705,13 @@ export class LiveSessionManager {
       this.sweepPromptChanges();
 
       const session = this.liveSessions.get(key);
+      if (session && this.reloadDueBeforeTurn(key, session)) {
+        this.consumeReloadTrigger(key, this.sdkIdOf(key, session));
+        this.closeToResume(key, session);
+        this.compactReservations.clear(key);
+        log.info({ key }, "Session file was rewritten while the session was idle; reloading it before this turn");
+        continue;
+      }
       if (session?.isAlive()) { session.noteActivity(); return session; }
 
       const created = await (this.liveSessionCreates.get(key) ?? this.startCreate(key));
@@ -1146,6 +1154,9 @@ export class LiveSessionManager {
     const sharedPrompt = this.deps.promptVariant?.(key).shared === true;
     const resumeId = this.deps.getSdkSessionId(key);
     if (resumeId) {
+      // This session reads the rewritten file: no reload is due any more.
+      this.consumeReloadTrigger(key, resumeId);
+      relinkCompactOrphans(resumeId, config.sdkSessionsDir);
       const repair = repairSdkSessionForResume(
         resumeId,
         this.deps.getSessionMessages(key),
@@ -1398,7 +1409,7 @@ export class LiveSessionManager {
     this.closeLiveSession(key);
   }
 
-  /** Close the key's session and drop it at once (/new, a stopped task, the reload after a compact). */
+  /** Close the key's session and drop it at once (/new, a stopped task). */
   closeLiveSession(key: string): void {
     const session = this.liveSessions.get(key);
     // Already closing (reaped): its own exit removes it, and until then it
@@ -1653,8 +1664,10 @@ export class LiveSessionManager {
         // A steer joins a turn already running; a fresh turn first settles MCP.
         if (!steer && session.isAlive() && !session.isBusy()) await this.preTurnMcp(key, session);
         if (token.interrupted) throw new TurnInterruptedError();
-        // Checked again with NO await before the prompt is handed over: a
-        // group's turn may have registered on the key during the waits above.
+        // Both checked again with NO await before the prompt is handed over: a
+        // compact may have rewritten the file, and a group's turn may have
+        // registered on the key, during the waits above.
+        if (this.reloadDueBeforeTurn(key, session)) continue; // getOrCreateLiveSession reloads it
         if (!this.lacksRequiredSharedPrompt(key, session)) break;
         if (steer) throw new SteerDeclinedError();
       }
@@ -1872,6 +1885,33 @@ export class LiveSessionManager {
     }
   }
 
+  private sdkIdOf(key: string, session: LiveSession): string | null {
+    return session.getSessionId() ?? this.deps.getSdkSessionId(key) ?? null;
+  }
+
+  /**
+   * Was the file of this IDLE session rewritten since it was loaded (a
+   * compact, rollup or prune run from another session or a terminal)? The
+   * reload otherwise waits for the end of a turn, and that turn would run on
+   * the pre-compact context: "Prompt is too long" again, and its records
+   * parented on uuids the compact removed (#665). A busy session is left to
+   * the end of its turn (recordTurnCompletion).
+   */
+  private reloadDueBeforeTurn(key: string, session: LiveSession): boolean {
+    if (this.stopping || this.liveSessions.get(key) !== session || !session.isAlive() || session.isBusy()) return false;
+    const sid = this.sdkIdOf(key, session);
+    return !!sid && existsSync(getCompactTriggerPath(sid, config.sdkSessionsDir));
+  }
+
+  /** Take the reload trigger a rewrite left for `sid`, with what a compact means for the key. True if there was one. */
+  private consumeReloadTrigger(key: string, sid: string | null): boolean {
+    if (!sid) return false;
+    if (pendingTriggerIsCompact(sid, config.sdkSessionsDir)) this.deps.onCompacted?.(key);
+    if (!checkAndClearCompactTrigger(sid, config.sdkSessionsDir)) return false;
+    this.fullPromptContext.delete(key);
+    return true;
+  }
+
   /** See `fullPromptContext`. A note in flight is dropped by the switch (promptForSession), so it counts as untold. */
   private keepFullPromptContext(key: string, session: LiveSession): void {
     const lines = this.promptContextUntold.get(session)?.before ?? this.promptContext.get(session);
@@ -2038,10 +2078,7 @@ export class LiveSessionManager {
     // turn. With steering, a promoted steered turn may already be running
     // on this session — closing now would kill it, so defer the reload
     // until the session is truly idle.
-    if (sid && pendingTriggerIsCompact(sid, config.sdkSessionsDir)) this.deps.onCompacted?.(key);
-    const compactedThisTurn = sid ? checkAndClearCompactTrigger(sid, config.sdkSessionsDir) : false;
-    if (compactedThisTurn) {
-      this.fullPromptContext.delete(key);
+    if (this.consumeReloadTrigger(key, sid ?? null)) {
       // The trigger is consumed now; keep background launches denied until
       // the close below has actually happened.
       this.compactReservations.holdForReload(key);
@@ -2057,13 +2094,15 @@ export class LiveSessionManager {
       if (session.isBusy()) {
         void session.waitForIdle().then(() => {
           if (this.liveSessions.get(key) === session) {
-            this.closeLiveSession(key);
+            this.closeToResume(key, session);
             log.info({ key }, "Session reloaded after compact (deferred past steered turn)");
           }
           this.compactReservations.clear(key);
         });
       } else {
-        this.closeLiveSession(key);
+        // Closed like any session that is resumed: the next one waits for
+        // this CLI to exit before it reads (and may re-link) the file.
+        this.closeToResume(key, session);
         this.compactReservations.clear(key);
         log.info({ key }, "Session reloaded after compact");
       }

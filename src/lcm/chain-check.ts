@@ -32,6 +32,9 @@ import { compactSessionGated, type CompactRequest, type CompactResult, type Stag
  *   - every event that was on the chain and was not removed still is, in the
  *     same order — the older blocks before the summary, the fresh tail after
  *     it (a missing one is an orphaned segment).
+ *   - no kept event, on the chain or off it, points at a parent the rewrite
+ *     removed (several roots, and parents that were already missing, are fine).
+ * Records the open CLI writes AFTER the publish are relink.ts's job.
  * Events the SDK appended between the first read and the snapshot are allowed.
  *
  * Fail closed: when either read throws or comes back empty, or the range is
@@ -192,7 +195,9 @@ async function checkStaged(
       return fail(`the SDK could not load the staged rewrite (${errorMessage(err)})`);
     }
     if (after.length === 0) return fail("the SDK loader sees no messages in the staged rewrite");
-    return checkRewrittenChain({ before, after, summaryUuid: staged.summaryUuid, removedIds: staged.removedLoaderIds });
+    const verdict = checkRewrittenChain({ before, after, summaryUuid: staged.summaryUuid, removedIds: staged.removedLoaderIds });
+    if (staged.danglingParents === 0) return verdict;
+    return { ...verdict, ok: false, problems: [...verdict.problems, `${staged.danglingParents} kept event(s) point at a removed parent`] };
   } catch (err) {
     return fail(`could not stage the rewrite for checking (${errorMessage(err)})`);
   } finally {

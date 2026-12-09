@@ -2418,6 +2418,56 @@ describe("LiveSessionManager.runWithRetry", () => {
     expect(manager.isAlive("telegram:1")).toBe(false);
   });
 
+  it("reloads an idle session whose file was rewritten from elsewhere BEFORE its next turn (#665)", async () => {
+    const onCompacted = vi.fn();
+    const manager = new LiveSessionManager(makeDeps({ getSdkSessionId: vi.fn(() => "sdk-1"), onCompacted }));
+    const ranOn: FakeSession[] = [];
+    mockState.sendImpl = async (_prompt, session) => { ranOn.push(session); return "done"; };
+    await manager.runWithRetry({ key: "telegram:1", prompt: "one" });
+    await manager.runWithRetry({ key: "telegram:1", prompt: "two" });
+    expect(mockState.instances).toHaveLength(1);
+
+    // Another session runs `tomo lcm compact` on this one while it is idle.
+    const { existsSync, rmSync, writeFileSync } = await import("node:fs");
+    const { getCompactTriggerPath } = await import("../src/lcm/compact.js");
+    const { checkAndClearCompactTrigger } = await import("../src/lcm/index.js");
+    const trigger = getCompactTriggerPath("sdk-1", mockConfig.sdkSessionsDir);
+    vi.mocked(checkAndClearCompactTrigger).mockImplementation(() => {
+      const had = existsSync(trigger);
+      rmSync(trigger, { force: true });
+      return had;
+    });
+    try {
+      writeFileSync(trigger, "compact now\n");
+      await manager.runWithRetry({ key: "telegram:1", prompt: "three" });
+    } finally {
+      rmSync(trigger, { force: true });
+      vi.mocked(checkAndClearCompactTrigger).mockImplementation(() => mockState.compactTriggered);
+    }
+
+    expect(mockState.instances).toHaveLength(2);
+    expect(ranOn).toEqual([mockState.instances[0], mockState.instances[0], mockState.instances[1]]);
+    expect(mockState.instances[0].closed).toBe(true);
+    // Reloaded once: the turn's end finds no trigger left.
+    expect(mockState.instances[1].closed).toBe(false);
+    expect(onCompacted).toHaveBeenCalledTimes(1);
+  });
+
+  it("re-links records orphaned by a compact before it resumes the session (#665)", async () => {
+    const { readFileSync, rmSync, writeFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const path = join(mockConfig.sdkSessionsDir, "sdk-1.jsonl");
+    const summary = { type: "user", uuid: "summary", parentUuid: null, isCompactSummary: true, compactedTail: ["gone"] };
+    writeFileSync(path, [summary, { type: "user", uuid: "late", parentUuid: "gone" }].map((e) => JSON.stringify(e) + "\n").join(""));
+    try {
+      const manager = new LiveSessionManager(makeDeps({ getSdkSessionId: vi.fn(() => "sdk-1") }));
+      await manager.runWithRetry({ key: "telegram:1", prompt: "hi" });
+      expect(JSON.parse(readFileSync(path, "utf8").split("\n")[1])).toMatchObject({ uuid: "late", parentUuid: "summary" });
+    } finally {
+      rmSync(path, { force: true });
+    }
+  });
+
   it("skips the context-pressure check on the turn that compacted", async () => {
     // The compact/prune rewrote the file mid-turn, but this turn's context
     // reading was measured against the old in-memory session — it's stale-high.

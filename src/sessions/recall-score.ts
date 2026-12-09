@@ -183,7 +183,7 @@ export function tokenizeRecallQuery(query: string): RecallToken[] {
  * have another word character next to it. Spaceless-script characters are not
  * word characters, so "offer" is found in "那个offer".
  */
-function findIn(haystack: string, needle: string, wholeWords: boolean): number {
+export function findIn(haystack: string, needle: string, wholeWords: boolean): number {
   let at = haystack.indexOf(needle);
   if (!wholeWords) return at;
   const guardStart = isWordChar(charAt(needle, 0));

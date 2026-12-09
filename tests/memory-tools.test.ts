@@ -409,6 +409,19 @@ describe("memory_search", () => {
     expect(lines).toContain("a.md:64: - window seat");
   });
 
+  it("puts a line with the query as its own word ahead of lines with it inside longer words, which still follow", async () => {
+    put("a.md", topic("a", Array.from({ length: 60 }, (_, i) => `- information, format ${i}`).join("\n")));
+    put("z.md", topic("z", "- an information desk at Forma\n- 约了Forma的课\n"));
+    const lines = (await tools().call("memory_search", { query: "forma" })).text.split("\n");
+    expect(lines.slice(0, 3)).toEqual(["z.md:4: - an information desk at Forma", "z.md:5: - 约了Forma的课", "a.md:4: - information, format 0"]);
+    expect(lines.filter((l) => /^[az]\.md:/.test(l))).toHaveLength(SEARCH_MAX_RESULTS);
+  });
+
+  it("excerpts a long line around the whole word, not an earlier longer one", async () => {
+    put("a.md", topic("a", `- information ${"x ".repeat(300)}Forma at noon\n`));
+    expect((await tools().call("memory_search", { query: "forma" })).text).toContain("Forma at noon");
+  });
+
   it(`stops at ${SEARCH_MAX_RESULTS} matches`, async () => {
     put("many.md", topic("m", Array.from({ length: 80 }, () => "- hit").join("\n")));
     const lines = (await tools().call("memory_search", { query: "hit" })).text.split("\n");

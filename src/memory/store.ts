@@ -28,7 +28,7 @@ import {
 } from "../workspace/memory-index.js";
 import { isPrivateIndexLine, PRIVATE_MEMORY_SUBDIR } from "../workspace/private-memory.js";
 import { keepOldVersion, MEMORY_HISTORY_DAYS } from "./history.js";
-import { RecallScorer } from "../sessions/recall-score.js";
+import { findIn, RecallScorer } from "../sessions/recall-score.js";
 
 /** A refusal the model should read: the message says what to do instead. */
 export class MemoryToolError extends Error {}
@@ -565,8 +565,10 @@ export class MemoryStore {
    * pieces for Han and kana). A line that holds the query as typed, inside a
    * longer word too, always matches and comes first: this is how every copy of
    * a value is found ("AA00" in "AA00123"). A query without a space is one such
-   * value: when lines hold it, only they are returned. At most
-   * `SEARCH_MAX_RESULTS`, each of the two groups in file order, cores first.
+   * value: when lines hold it, only they are returned. Among the lines that
+   * hold it, those where it stands as a word of its own come first ("Forma"
+   * before "format"), so a short name is not crowded out by longer words. At
+   * most `SEARCH_MAX_RESULTS`, each group in file order, cores first.
    * `journal/` folders are left out unless `opts.journal`.
    */
   search(access: MemoryAccess, query: string, opts: { journal?: boolean } = {}): { hits: Array<{ path: string; line: number; text: string }>; truncated: boolean } {
@@ -591,7 +593,8 @@ export class MemoryStore {
     const files = [...all.entries.filter((e) => isCoreMemoryPath(e.path)), ...all.entries.filter((e) => !isCoreMemoryPath(e.path))];
     const needle = phrase.toLocaleLowerCase();
     type Line = { order: number; path: string; line: number; text: string };
-    const literal: Array<Line & { at: number }> = [];
+    const whole: Array<Line & { at: number }> = [];
+    const inside: Array<Line & { at: number }> = [];
     const scorer = new RecallScorer<Line>([phrase]);
     let order = 0;
     // The budget bounds the reading (collectMemoryFiles); what was read is always searched.
@@ -602,12 +605,18 @@ export class MemoryStore {
         const line = lines[i];
         if (line.trim() === "" || (barredCore && isPrivateIndexLine(line))) continue;
         const item = { order: order++, path: file.path, line: i + 1, text: line };
-        const at = line.toLocaleLowerCase().indexOf(needle);
-        if (at >= 0) literal.push({ ...item, at });
+        const lower = line.toLocaleLowerCase();
+        const at = lower.indexOf(needle);
+        if (at >= 0) {
+          const word = findIn(lower, needle, true);
+          if (word >= 0) whole.push({ ...item, at: word });
+          else inside.push({ ...item, at });
+        }
         // Literal lines too: the words' weights are counted over every line.
         scorer.observe(item, line);
       }
     }
+    const literal = [...whole, ...inside];
     let rest: typeof literal = [];
     let matched = literal.length;
     if (!literal.length || /\s/.test(phrase)) {

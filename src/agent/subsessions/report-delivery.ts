@@ -15,9 +15,12 @@ export const REPORT_NOTE_EXCERPT = 600;
 export const REPORT_RETRY_MS = 60_000;
 export const REPORT_RETRY_MAX = 5;
 
+/** What the silent turn that reads a report note is asked to do (its first words are matched in old usage rows: see ledger-reader). */
+export const REPORT_WAKE_TEXT = "A sub-session finished; its report is in a note above. First check the report and what it produced against what you asked for (task_status shows its brief and full report): if it falls short, send it back with task_message saying what is missing, and tell the owner only once it is done. Otherwise tell the owner the result in a few lines, in your own words. Decide what, if anything, belongs in memory.";
+
 /** What report delivery needs from the service. All read at call time. */
 export interface ReportDeliveryHost {
-  deps(): Pick<SubsessionServiceDeps, "store" | "queuePendingNote" | "queuePendingNoteWith" | "persistPendingNotes" | "hasPendingNote" | "wakeScope">;
+  deps(): Pick<SubsessionServiceDeps, "store" | "queuePendingNote" | "queuePendingNoteWith" | "persistPendingNotes" | "hasPendingNote" | "wakeScope" | "reportWake">;
   /** Run an outward effect now, or once the service is live (SubsessionService.outward). */
   outward(effect: () => void): void;
   /** A task's record, undefined when it has none or the table cannot be read. */
@@ -189,10 +192,18 @@ export class ReportDelivery {
     return this.deps.hasPendingNote(parentKey, (n) => n.includes(marker));
   }
 
+  /**
+   * A silent turn on the owning session that reads the report's note. With
+   * `reportWake` (the Agent's), it is retried with backoff until a turn has
+   * read the note (see SubsessionWakes); without, one turn.
+   */
   wakeForReport(record: SubsessionRecord): void {
-    this.outward(() => this.deps.wakeScope(record.parentKey, formatTomoEvent("subsession-report",
-      "A sub-session finished; its report is in a note above. First check the report and what it produced against what you asked for (task_status shows its brief and full report): if it falls short, send it back with task_message saying what is missing, and tell the owner only once it is done. Otherwise tell the owner the result in a few lines, in your own words. Decide what, if anything, belongs in memory.",
-      { name: "check" }), record.id));
+    const reportWake = this.deps.reportWake;
+    if (reportWake) {
+      this.outward(() => reportWake(record.parentKey));
+      return;
+    }
+    this.outward(() => this.deps.wakeScope(record.parentKey, formatTomoEvent("subsession-report", REPORT_WAKE_TEXT, { name: "check" }), record.id));
   }
 
   /** The report note could not be written: try again in-process, a few times, then on the next start. */

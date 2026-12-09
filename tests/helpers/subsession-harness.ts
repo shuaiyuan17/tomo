@@ -194,6 +194,11 @@ export function subsessionHarness(opts: SubsessionHarnessOptions): SubsessionHar
       h.wakeSawDelivered.push(h.store.list().some((t) => t.parentKey === parentKey && t.reportDelivered));
     },
     messageWake: (key) => { h.messageWakes.push(key); },
+    // A report's wake: the Agent's retried one (SubsessionWakes.report), counted with the one-shot wakes.
+    reportWake: (parentKey) => {
+      h.wakes.push(parentKey);
+      h.wakeSawDelivered.push(h.store.list().some((t) => t.parentKey === parentKey && t.reportDelivered));
+    },
     mirrorWake: (key) => { h.mirrorWakes.push(key); },
     contextUsage: (key) => h.context.get(key),
     cronJobCount: (key) => { h.onCronCount?.(key); return h.cronUnknown ? undefined : h.cron.get(key) ?? 0; },

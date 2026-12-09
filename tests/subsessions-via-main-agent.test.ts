@@ -33,11 +33,14 @@ async function boot(): Promise<{ agent: Agent; channel: MockChannel }> {
 }
 
 const prompts = (key: string) => mockSdk.promptsBySession.filter((p) => p.sessionKey === key).map((p) => p.text);
+const reportNotes = (agent: Agent, key: string) => peekPendingNotes(agent, key).filter((n) => n.includes('<tomo-event type="subsession-report"'));
+/** How many times a note named `name` was shown to the session's turns, over all its prompts. */
+const timesShown = (key: string, name: string) => prompts(key).reduce((sum, p) => sum + p.split(`name="${name}"`).length - 1, 0);
 const messageNotes = (agent: Agent, key: string) => peekPendingNotes(agent, key).filter((n) => n.includes('<tomo-event type="subsession-message"'));
 
 type RetryInternals = {
   processContinuity: (...args: unknown[]) => Promise<unknown>;
-  subsessions: { deps: { queuePendingNote(k: string, n: string): boolean; messageWake(k: string): void } };
+  subsessions: { deps: { queuePendingNote(k: string, n: string): boolean; messageWake(k: string): void; reportWake(k: string): void } };
   wakes: { retry: { timerApi: BackoffTimers } };
 };
 const retryInternals = (agent: Agent) => agent as unknown as RetryInternals;
@@ -273,6 +276,124 @@ describe("via-main through the Agent", () => {
     internals.subsessions.deps.messageWake("dm:alex");
     await waitFor(() => expect(retries).toHaveLength(1));
     expect(retries[0].cleared).toBe(false);
+    await agent.stop();
+    expect(retries[0].cleared).toBe(true);
+  });
+
+  it("a report whose wake turn fails is woken again with the message-wake backoff until a turn reads it, and shown once", async () => {
+    const { agent } = await boot();
+    const internals = retryInternals(agent);
+    const retries = interceptRetryTimers(agent);
+    mockSdk.responseFn = (text) => {
+      if (text.includes("subsession-start")) agent.subsessions!.finish("task:s1", "REPORT-BODY");
+      return "NO_REPLY";
+    };
+    const turn = vi.spyOn(internals, "processContinuity");
+    turn.mockImplementationOnce(() => Promise.reject(new Error("API down"))).mockImplementationOnce(() => Promise.reject(new Error("API down")));
+    agent.subsessions!.spawn("dm:alex", { title: "Fix it", brief: "b" });
+    await waitFor(() => expect(retries).toHaveLength(1));
+    expect(retries[0].ms).toBe(MESSAGE_WAKE_RETRY_BASE_MS);
+    expect(reportNotes(agent, "dm:alex")).toHaveLength(1);
+    retries[0].fn();
+    await waitFor(() => expect(retries).toHaveLength(2));
+    expect(retries[1].ms).toBe(2 * MESSAGE_WAKE_RETRY_BASE_MS);
+    retries[1].fn();
+    await waitFor(() => expect(reportNotes(agent, "dm:alex")).toEqual([]));
+    // The report's own wake prompt, naming the task for the usage row.
+    const reportTurns = turn.mock.calls.filter((c) => String(c[0]).includes("A sub-session finished; its report is in a note above."));
+    expect(reportTurns).toHaveLength(3);
+    for (const c of reportTurns) expect(c[5]).toBe("s1");
+    expect(timesShown("dm:alex", "s1#1")).toBe(1);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(retries).toHaveLength(2);
+    await agent.stop();
+  });
+
+  it("the owner stopping a report's wake turn after it took the note: the note counts as read (Stop settles it), so no further wake", async () => {
+    // Decided by the note, not by how the turn ended: TurnRunner settles the
+    // notes of a turn the owner stopped (Stop says it needs no further
+    // answer). A stopped turn that left the note unread is retried: see
+    // subsession-wakes.test.ts.
+    const { agent } = await boot();
+    const retries = interceptRetryTimers(agent);
+    mockSdk.responseFn = (text) => {
+      if (text.includes("subsession-start")) {
+        agent.subsessions!.finish("task:s1", "STOPPED-REPORT");
+        return "NO_REPLY";
+      }
+      if (text.includes('type="subsession-report"')) return new Promise<string>(() => {});
+      return "NO_REPLY";
+    };
+    agent.subsessions!.spawn("dm:alex", { title: "Fix it", brief: "b" });
+    await waitFor(() => expect(prompts("dm:alex").some((p) => p.includes("STOPPED-REPORT"))).toBe(true));
+    await expect(agent.stopTurn("dm:alex")).resolves.toBe(true);
+    const queue = (agent as unknown as { pendingNotesQueue: { hasNote(k: string, p: (n: string) => boolean): boolean } }).pendingNotesQueue;
+    await waitFor(() => expect(queue.hasNote("dm:alex", (n) => n.includes('type="subsession-report"'))).toBe(false));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(retries).toHaveLength(0);
+    expect(timesShown("dm:alex", "s1#1")).toBe(1);
+    await agent.stop();
+  });
+
+  it("at start, a session holding an unread report note is woken, and a failure there backs off as usual", async () => {
+    const { agent } = await boot();
+    mockSdk.responseFn = () => "NO_REPLY";
+    const internals = retryInternals(agent);
+    const retries = interceptRetryTimers(agent);
+    (agent as unknown as { sessions: { ensureEntry(k: string): void } }).sessions.ensureEntry("telegram:-100556");
+    const turn = vi.spyOn(internals, "processContinuity").mockImplementationOnce(() => Promise.reject(new Error("API down")));
+    internals.subsessions.deps.queuePendingNote("telegram:-100556", formatTomoEvent("subsession-report", "ORPHAN-REPORT", { name: "s8#1" }));
+    (agent as unknown as { wakes: { wakeUnread(): void } }).wakes.wakeUnread();
+    await waitFor(() => expect(retries).toHaveLength(1));
+    expect(turn).toHaveBeenCalledTimes(1);
+    expect(retries[0].ms).toBe(MESSAGE_WAKE_RETRY_BASE_MS);
+    retries[0].fn();
+    await waitFor(() => expect(prompts("telegram:-100556").some((p) => p.includes("ORPHAN-REPORT"))).toBe(true));
+    await waitFor(() => expect(reportNotes(agent, "telegram:-100556")).toEqual([]));
+    expect(turn).toHaveBeenCalledTimes(2);
+    expect(timesShown("telegram:-100556", "s8#1")).toBe(1);
+    await agent.stop();
+  });
+
+  it("a report and a message pending on one session share one wake and one retry, each note shown once, and the wake stops once both are read", async () => {
+    const { agent } = await boot();
+    mockSdk.responseFn = () => "NO_REPLY";
+    const internals = retryInternals(agent);
+    const retries = interceptRetryTimers(agent);
+    const turn = vi.spyOn(internals, "processContinuity").mockImplementationOnce(() => Promise.reject(new Error("API down")));
+    internals.subsessions.deps.queuePendingNote("dm:alex", formatTomoEvent("subsession-report", "BOTH-REPORT", { name: "s2#1" }));
+    internals.subsessions.deps.queuePendingNote("dm:alex", formatTomoEvent("subsession-message", "BOTH-MESSAGE", { name: "s3:notify:1:abcdef" }));
+    internals.subsessions.deps.reportWake("dm:alex");
+    internals.subsessions.deps.messageWake("dm:alex");
+    internals.subsessions.deps.reportWake("dm:alex");
+    await waitFor(() => expect(retries).toHaveLength(1));
+    expect(turn).toHaveBeenCalledTimes(1);
+    internals.subsessions.deps.messageWake("dm:alex");
+    internals.subsessions.deps.reportWake("dm:alex");
+    retries[0].fn();
+    await waitFor(() => expect(reportNotes(agent, "dm:alex")).toEqual([]));
+    await waitFor(() => expect(messageNotes(agent, "dm:alex")).toEqual([]));
+    await new Promise((r) => setTimeout(r, 20));
+    // The failed wake, then one turn for both (the later wakes merged into it, or found nothing unread).
+    expect(turn).toHaveBeenCalledTimes(2);
+    const both = String(turn.mock.calls[1][0]);
+    expect(both).toContain("A sub-session finished; its report is in a note above.");
+    expect(both).toContain("handed you something for the owner");
+    expect(timesShown("dm:alex", "s2#1")).toBe(1);
+    expect(timesShown("dm:alex", "s3:notify:1:abcdef")).toBe(1);
+    expect(retries).toHaveLength(1);
+    await agent.stop();
+  });
+
+  it("stop() drops a pending report retry timer", async () => {
+    const { agent } = await boot();
+    mockSdk.responseFn = () => "NO_REPLY";
+    const internals = retryInternals(agent);
+    const retries = interceptRetryTimers(agent);
+    vi.spyOn(internals, "processContinuity").mockImplementationOnce(() => Promise.reject(new Error("API down")));
+    internals.subsessions.deps.queuePendingNote("dm:alex", formatTomoEvent("subsession-report", "STOP-REPORT", { name: "s4#1" }));
+    internals.subsessions.deps.reportWake("dm:alex");
+    await waitFor(() => expect(retries).toHaveLength(1));
     await agent.stop();
     expect(retries[0].cleared).toBe(true);
   });

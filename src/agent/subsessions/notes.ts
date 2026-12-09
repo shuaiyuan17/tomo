@@ -43,6 +43,22 @@ export function messageNoteNameOf(note: string): string | undefined {
   return /\bname="([^"]*)"/.exec(tag)?.[1] ?? "";
 }
 
+/**
+ * The task a `subsession-report` note is about (its name is `<task id>#<report seq>`,
+ * see reportNoteName), read from its OUTER envelope only, like
+ * messageNoteNameOf. Undefined for any other note.
+ */
+export function reportNoteTaskOf(note: string): string | undefined {
+  const head = note.startsWith(INTERRUPTED_NOTE_MARKER) ? note.slice(INTERRUPTED_NOTE_MARKER.length).replace(/^\n/, "") : note;
+  const tag = /^<tomo-event\b[^>]*>/.exec(head)?.[0];
+  if (!tag || !tag.startsWith(REPORT_NOTE_MARKER)) return undefined;
+  const name = /\bname="([^"]*)"/.exec(tag)?.[1] ?? "";
+  return name.split("#")[0];
+}
+
+/** Every `subsession-report` note starts its opening tag with this. */
+export const REPORT_NOTE_MARKER = '<tomo-event type="subsession-report"';
+
 /** Every `subsession-message` note starts its opening tag with this. */
 export const MESSAGE_NOTE_MARKER = '<tomo-event type="subsession-message"';
 

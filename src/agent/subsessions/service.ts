@@ -27,7 +27,7 @@ import {
 } from "./prompt.js";
 import type { OwnerTurnMessage } from "../audience.js";
 import { classifyFailure, failureDetail } from "./failure.js";
-import { INPUT_FULL_CAUSE, MESSAGE_NOTE_MARKER, NO_SESSION_CAUSE, askNoteName, formatMessageNote, parseIdleNoteName, formatNoticeNote, messageNoteName, messageNoteNameOf, noticeNoteName, parseMessageNoteName, type NoticeCause, type SpeakKind } from "./notes.js";
+import { INPUT_FULL_CAUSE, MESSAGE_NOTE_MARKER, NO_SESSION_CAUSE, askNoteName, formatMessageNote, parseIdleNoteName, formatNoticeNote, messageNoteName, messageNoteNameOf, noticeNoteName, parseMessageNoteName, reportNoteTaskOf, type NoticeCause, type SpeakKind } from "./notes.js";
 import { COMPACTIONS_KEEP, type SubsessionCompaction, MAIN_RELEASABLE_PAUSES, type PauseKind, OPEN_STATUSES, OWNER_ACTION_MAX, PENDING_INPUT_MAX, PENDING_INPUT_OWNER_RESERVE, needsOwner, reportNumber, CHECKPOINT_MAX, PLAN_MAX_STEPS, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, STEP_RESULT_MAX, TERMINAL_STATUSES, joinedLine, oneLine, type SubsessionPlanStep, activeTotalMs, appendInput, HARNESS, type InputOrigin, lastInputSeq, type SubsessionConversationEntry, type SubsessionInput, type SubsessionRecord, type SubsessionTable } from "./types.js";
 
 /** A cloud-hosted task's backend while none is set up. */
@@ -1200,6 +1200,18 @@ export class SubsessionService {
    */
   hasMessageNote(parentKey: string): boolean {
     return this.deps.hasPendingNote(parentKey, (n) => messageNoteNameOf(n) !== undefined && !this.isHeldNote(n));
+  }
+
+  /**
+   * The tasks with a `subsession-report` note still unread (queued or in
+   * flight) on the session, each once, in queue order. Empty when there is
+   * none. A report note is never held: it keeps its wake (and the wake's
+   * retry) alive until a turn of the session reads it.
+   */
+  unreadReportTasks(parentKey: string): string[] {
+    const ids = new Set<string>();
+    this.deps.hasPendingNote(parentKey, (n) => { const id = reportNoteTaskOf(n); if (id !== undefined) ids.add(id); return false; });
+    return [...ids];
   }
 
   /** Track a message that did or did not reach its destination (see sendOut). */

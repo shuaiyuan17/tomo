@@ -170,6 +170,13 @@ export interface SubsessionServiceDeps {
    */
   messageWake?(parentKey: string): void;
   /**
+   * A silent turn on the owning session for the `subsession-report` notes
+   * its tasks' reports left there, retried with the message wake's backoff
+   * until they are read (merged with a message wake for the same session).
+   * Without it, a report gets one wakeScope turn.
+   */
+  reportWake?(parentKey: string): void;
+  /**
    * The backend for cloud-hosted tasks (records with `backend: "managed"`),
    * or undefined while it is not set up (switch off, no key).
    */

@@ -27,6 +27,8 @@ interface World {
   wakes: SubsessionWakes;
   /** Unread message notes per session. */
   notes: Map<string, number>;
+  /** Unread report notes per session: the task each is about. */
+  reports: Map<string, string[]>;
   /** Owner words a mirror round has not shown yet, per session. */
   unseenOwnerWords: Set<string>;
   mirrorAllowed: boolean;
@@ -34,7 +36,7 @@ interface World {
   mirror: Map<string, { text: string; upTo: number }>;
   audienceOk: (key: string) => boolean;
   outcomes: Outcome[];
-  turns: Array<{ key: string; kind: string; outcome: Outcome; prompt: string }>;
+  turns: Array<{ key: string; kind: string; outcome: Outcome; prompt: string; taskId?: string }>;
   timers: Timer[];
   stopping: boolean;
   enabled: boolean;
@@ -48,6 +50,7 @@ function world(opts: { outcomes?: Outcome[] } = {}): World {
   let inFlight = 0;
   const w = {
     notes: new Map<string, number>(),
+    reports: new Map<string, string[]>(),
     unseenOwnerWords: new Set<string>(),
     mirrorAllowed: true,
     mirror: new Map<string, { text: string; upTo: number }>(),
@@ -61,6 +64,7 @@ function world(opts: { outcomes?: Outcome[] } = {}): World {
   } as unknown as World;
   const service = {
     hasMessageNote: (k: string) => (w.notes.get(k) ?? 0) > 0,
+    unreadReportTasks: (k: string) => [...new Set(w.reports.get(k) ?? [])],
     hasUnseenOwnerWords: (k: string) => w.unseenOwnerWords.has(k),
     mirrorTurnAllowed: () => w.mirrorAllowed,
     mirrorNote: (k: string) => w.mirror.get(k),
@@ -87,14 +91,15 @@ function world(opts: { outcomes?: Outcome[] } = {}): World {
     isStopping: () => w.stopping,
     isOwnAudienceTurn: (key) => w.audienceOk(key),
     listActiveEntries: () => w.activeKeys.map((channelKey) => ({ channelKey })),
-    runRelayTurn: async (prompt, key, turnKind) => {
+    runRelayTurn: async (prompt, key, turnKind, taskId) => {
       const outcome = next();
       const kind = String(turnKind);
-      w.turns.push({ key, kind, outcome, prompt });
+      w.turns.push({ key, kind, outcome, prompt, ...(taskId ? { taskId } : {}) });
       if (outcome === "throw") throw new Error("API down");
       if (outcome === "unread") return;
       // A turn reads every note pending for its session (they ride in as its prefix).
       w.notes.delete(key);
+      w.reports.delete(key);
       w.unseenOwnerWords.delete(key);
     },
   });
@@ -210,9 +215,9 @@ describe("SubsessionWakes: message wakes", () => {
     expect(w.timers).toHaveLength(0);
   });
 
-  it("property: whatever the turns do and whenever new notes come, every wake is followed by a turn that reads the note, with at most one retry timer per session", async () => {
+  it("property: whatever the turns do and whenever new notes (messages or reports) come, every wake is followed by a turn that reads the note, with at most one retry timer per session", async () => {
     const outcome = fc.constantFrom<Outcome>("read", "throw", "unread", "reject");
-    const step = fc.record({ key: fc.constantFrom("dm:owner", "telegram:-1001"), outcomes: fc.array(outcome, { maxLength: 3 }) });
+    const step = fc.record({ key: fc.constantFrom("dm:owner", "telegram:-1001"), kind: fc.constantFrom("message", "report"), outcomes: fc.array(outcome, { maxLength: 3 }) });
     await fc.assert(fc.asyncProperty(fc.array(step, { minLength: 1, maxLength: 6 }), async (steps) => {
       const w = world();
       let maxPending = 0;
@@ -224,17 +229,22 @@ describe("SubsessionWakes: message wakes", () => {
       };
       for (const s of steps) {
         w.outcomes.push(...s.outcomes);
-        // A task hands the session a note and asks for its wake, as the service does.
-        w.notes.set(s.key, (w.notes.get(s.key) ?? 0) + 1);
-        w.wakes.message(s.key);
+        // A task hands the session a note (a message or its report) and asks for its wake, as the service does.
+        if (s.kind === "message") {
+          w.notes.set(s.key, (w.notes.get(s.key) ?? 0) + 1);
+          w.wakes.message(s.key);
+        } else {
+          w.reports.set(s.key, [...(w.reports.get(s.key) ?? []), "s1"]);
+          w.wakes.report(s.key);
+        }
         await Promise.resolve();
       }
       await w.drain();
       // One retry timer per session at most: never more pending than sessions.
       expect(maxPending).toBeLessThanOrEqual(new Set(steps.map((s) => s.key)).size);
-      for (const s of steps) expect(w.notes.has(s.key)).toBe(false);
+      for (const s of steps) expect(w.notes.has(s.key) || w.reports.has(s.key)).toBe(false);
       for (const key of new Set(steps.map((s) => s.key))) {
-        const last = messageTurns(w, key).at(-1);
+        const last = w.turns.filter((t) => t.key === key && t.kind !== "rejected").at(-1);
         expect(last?.outcome).toBe("read");
       }
       expect(pendingTimers(w)).toHaveLength(0);
@@ -250,6 +260,174 @@ describe("SubsessionWakes: message wakes", () => {
     expect(w.notes.has("dm:owner")).toBe(false);
     expect(w.timers).toHaveLength(failures);
     expect(w.timers.at(-1)!.ms).toBe(MESSAGE_WAKE_RETRY_CAP_MS);
+  });
+});
+
+const reportTurns = (w: World, key: string) => w.turns.filter((t) => t.key === key && t.kind !== "rejected" && t.prompt.includes('type="subsession-report"'));
+
+describe("SubsessionWakes: report wakes", () => {
+  it("a report whose wake turn fails is retried with backoff until a turn reads the note; then retries stop", async () => {
+    const w = world({ outcomes: ["throw", "reject", "unread", "throw"] });
+    w.reports.set("dm:owner", ["s3"]);
+    w.wakes.report("dm:owner");
+    await w.drain();
+    expect(w.reports.has("dm:owner")).toBe(false);
+    expect(w.turns.map((t) => t.outcome)).toEqual(["throw", "reject", "unread", "throw", "read"]);
+    const base = MESSAGE_WAKE_RETRY_BASE_MS;
+    expect(w.timers.map((t) => t.ms)).toEqual([base, 2 * base, 4 * base, 8 * base]);
+    // The report's own prompt, with the task it is for.
+    const turns = reportTurns(w, "dm:owner");
+    expect(turns).toHaveLength(4);
+    for (const t of turns) {
+      expect(t.prompt).toContain("A sub-session finished; its report is in a note above.");
+      expect(t.prompt).not.toContain("handed you something for the owner");
+      expect(t.taskId).toBe("s3");
+    }
+    expect(pendingTimers(w)).toHaveLength(0);
+    // Read: a later wake runs no turn and arms no retry.
+    w.wakes.report("dm:owner");
+    await w.drain();
+    expect(w.turns).toHaveLength(5);
+    expect(w.timers).toHaveLength(4);
+  });
+
+  it("decided by the note, not the turn: a stopped turn that left the note unread is retried; one stopped after it read the note is not", async () => {
+    // A turn that ends without error but left the note unread (cut short before the model took it): woken again.
+    const stoppedEarly = world({ outcomes: ["unread"] });
+    stoppedEarly.reports.set("dm:owner", ["s3"]);
+    stoppedEarly.wakes.report("dm:owner");
+    await stoppedEarly.drain();
+    expect(stoppedEarly.turns.map((t) => t.outcome)).toEqual(["unread", "read"]);
+    expect(stoppedEarly.timers.map((t) => t.ms)).toEqual([MESSAGE_WAKE_RETRY_BASE_MS]);
+
+    // A stop after the turn read the note: the turn throws (cut short), and the note is consumed.
+    const stoppedLate = world();
+    stoppedLate.reports.set("dm:owner", ["s3"]);
+    (stoppedLate.wakes as unknown as { deps: { runRelayTurn: (p: string, k: string) => Promise<void> } }).deps.runRelayTurn = async (prompt, key) => {
+      stoppedLate.turns.push({ key, kind: "report", outcome: "throw", prompt });
+      stoppedLate.reports.delete(key);
+      throw new Error("stopped by the owner");
+    };
+    stoppedLate.wakes.report("dm:owner");
+    await stoppedLate.drain();
+    expect(stoppedLate.turns).toHaveLength(1);
+    expect(stoppedLate.timers).toHaveLength(0);
+  });
+
+  it("at start, an unread report note gets one wake, then the usual backoff", async () => {
+    const w = world({ outcomes: ["throw", "throw"] });
+    w.activeKeys = ["dm:owner", "task:s3"];
+    w.reports.set("dm:owner", ["s3"]);
+    // The service's reconcile asks for the report's wake, then the Agent's wakeUnread: one turn.
+    w.wakes.report("dm:owner");
+    w.wakes.wakeUnread();
+    await Promise.resolve();
+    expect(pendingTimers(w)).toHaveLength(0);
+    await w.drain();
+    expect(w.turns.map((t) => t.outcome)).toEqual(["throw", "throw", "read"]);
+    expect(w.timers.map((t) => t.ms)).toEqual([MESSAGE_WAKE_RETRY_BASE_MS, 2 * MESSAGE_WAKE_RETRY_BASE_MS]);
+
+    // wakeUnread alone (the table names nothing) still wakes for it.
+    const alone = world();
+    alone.activeKeys = ["dm:owner"];
+    alone.reports.set("dm:owner", ["s3"]);
+    alone.wakes.wakeUnread();
+    await alone.drain();
+    expect(reportTurns(alone, "dm:owner")).toHaveLength(1);
+    expect(alone.reports.has("dm:owner")).toBe(false);
+  });
+
+  it("a report and a message pending on one session: one merged wake at a time, one prompt for both, until both are read", async () => {
+    const w = world({ outcomes: ["throw", "unread"] });
+    w.reports.set("dm:owner", ["s3"]);
+    w.notes.set("dm:owner", 1);
+    let running = 0;
+    let maxRunning = 0;
+    const deps = (w.wakes as unknown as { deps: { runRelayTurn: (p: string, k: string, kind: unknown, id?: string) => Promise<void> } }).deps;
+    const inner = deps.runRelayTurn;
+    deps.runRelayTurn = async (...args) => {
+      running++; maxRunning = Math.max(maxRunning, running);
+      try { await inner(...args); } finally { running--; }
+    };
+    w.wakes.report("dm:owner");
+    w.wakes.message("dm:owner");
+    w.wakes.report("dm:owner");
+    w.wakes.message("dm:owner");
+    await w.drain();
+    expect(maxRunning).toBe(1);
+    expect(w.turns.map((t) => t.outcome)).toEqual(["throw", "unread", "read"]);
+    for (const t of w.turns) {
+      expect(t.prompt).toContain('type="subsession-report"');
+      expect(t.prompt).toContain("A sub-session finished; its report is in a note above.");
+      expect(t.prompt).toContain("handed you something for the owner");
+      // Two kinds of note: the turn is not one task's.
+      expect(t.taskId).toBeUndefined();
+    }
+    expect(w.notes.has("dm:owner")).toBe(false);
+    expect(w.reports.has("dm:owner")).toBe(false);
+    expect(pendingTimers(w)).toHaveLength(0);
+  });
+
+  it("the wake stops only once both are read: a message read while the report stays unread keeps the retry, with the report's prompt", async () => {
+    const w = world();
+    w.reports.set("dm:owner", ["s3"]);
+    w.notes.set("dm:owner", 1);
+    const deps = (w.wakes as unknown as { deps: { runRelayTurn: (p: string, k: string) => Promise<void> } }).deps;
+    let first = true;
+    deps.runRelayTurn = async (prompt, key) => {
+      w.turns.push({ key, kind: "notes", outcome: first ? "unread" : "read", prompt });
+      // The first turn takes the message only (another turn took it first, say); the report stays.
+      w.notes.delete(key);
+      if (!first) w.reports.delete(key);
+      first = false;
+    };
+    w.wakes.message("dm:owner");
+    await w.drain();
+    expect(w.turns).toHaveLength(2);
+    expect(w.turns[1].prompt).toContain("A sub-session finished; its report is in a note above.");
+    expect(w.turns[1].prompt).not.toContain("handed you something for the owner");
+    expect(w.reports.has("dm:owner")).toBe(false);
+    expect(pendingTimers(w)).toHaveLength(0);
+  });
+
+  it("two tasks' reports in one turn name no single task", async () => {
+    const w = world();
+    w.reports.set("dm:owner", ["s3", "s4"]);
+    w.wakes.report("dm:owner");
+    await w.drain();
+    expect(w.turns).toHaveLength(1);
+    expect(w.turns[0].taskId).toBeUndefined();
+  });
+
+  it("stop() clears a pending report retry, and a stopping agent runs no wake turn", async () => {
+    const w = world({ outcomes: ["throw"] });
+    w.reports.set("dm:owner", ["s3"]);
+    w.wakes.report("dm:owner");
+    for (let i = 0; i < 50; i++) await Promise.resolve();
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(pendingTimers(w)).toHaveLength(1);
+    w.stopping = true;
+    w.wakes.stop();
+    expect(w.timers[0].cleared).toBe(true);
+    w.wakes.report("dm:owner");
+    await w.drain();
+    expect(w.turns).toHaveLength(1);
+    expect(w.timers).toHaveLength(1);
+    expect(w.reports.get("dm:owner")).toEqual(["s3"]);
+  });
+
+  it("the mirror wake stays its own: held back at the quota pause while the report wake runs", async () => {
+    const w = world();
+    w.reports.set("dm:owner", ["s3"]);
+    w.unseenOwnerWords.add("dm:owner");
+    w.mirrorAllowed = false;
+    w.wakes.mirror("dm:owner");
+    w.wakes.report("dm:owner");
+    await w.drain();
+    expect(w.turns).toHaveLength(1);
+    expect(w.turns[0].prompt).toContain('type="subsession-report"');
+    expect(w.turns[0].prompt).not.toContain("subsession-activity");
   });
 });
 

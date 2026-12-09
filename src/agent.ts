@@ -241,7 +241,7 @@ export class Agent {
     isStopping: () => this.stopping,
     isOwnAudienceTurn: (key) => this.isOwnAudienceTurn(key),
     listActiveEntries: () => this.sessions.listActiveEntries(),
-    runRelayTurn: (prompt, key, turnKind) => this.processContinuity(prompt, key, undefined, turnKind, "task-relay"),
+    runRelayTurn: (prompt, key, turnKind, taskId) => this.processContinuity(prompt, key, undefined, turnKind, "task-relay", taskId),
   });
   private readonly ownerNotices: OwnerNotices;
   private readonly mcpAuthPrompts: McpAuthPrompts;
@@ -722,6 +722,7 @@ export class Agent {
       freshenQuota: () => this.quotaGate.ensureFresh(),
       mirrorWake: (parentKey) => this.wakes.mirror(parentKey),
       messageWake: (parentKey) => this.wakes.message(parentKey),
+      reportWake: (parentKey) => this.wakes.report(parentKey),
     } satisfies AllDeps<SubsessionServiceDeps, "now">);
   }
 

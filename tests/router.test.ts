@@ -490,6 +490,20 @@ describe("OwnerRouter", () => {
       expect(sessions.getSdkSessionId("imessage:any;+;groupguid")).toBe("session-group");
     });
 
+    it("follows the conversation to its current GUID when it moved after migration (SMS → iMessage)", () => {
+      sessions.setSdkSessionId("imessage:SMS;-;+15551234567", "session-sms");
+      const identity = { name: "Ivy", channels: { imessage: "+15551234567" }, replyPolicy: "last-active" };
+      const router = routerOf([identity], sessions, {});
+      router.resolve("imessage", "SMS;-;+15551234567", false);
+      // The contact turned on iMessage; the same handle now arrives under a
+      // different chat GUID and the router keeps the reply target current.
+      router.resolve("imessage", "iMessage;-;+15551234567", false);
+
+      const entry = sessions.getEntry("dm:ivy");
+      expect(entry?.migratedFrom).toBe("imessage:SMS;-;+15551234567");
+      expect(entry?.replyTarget).toEqual({ channelName: "imessage", chatId: "iMessage;-;+15551234567" });
+    });
+
     it("routes to the legacy key, without throwing, while the registry cannot be read — then migrates", () => {
       // The migration is a link change and refuses while the registry file is
       // unreadable. That refusal used to escape resolve() on the inbound path

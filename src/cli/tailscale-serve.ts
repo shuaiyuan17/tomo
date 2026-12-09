@@ -82,11 +82,13 @@ export interface TailscaleState {
 export function parseTailscaleStatus(json: string): TailscaleState {
   const s = JSON.parse(json) as {
     BackendState?: unknown;
-    Self?: { DNSName?: unknown; UserID?: unknown };
+    Self?: { DNSName?: unknown; UserID?: unknown; Tags?: unknown };
     User?: Record<string, { LoginName?: unknown }>;
   };
   const dns = typeof s.Self?.DNSName === "string" ? s.Self.DNSName.replace(/\.$/, "") : "";
-  const user = s.Self?.UserID !== undefined ? s.User?.[String(s.Self.UserID)] : undefined;
+  // A tagged node has no owning user (its UserID is the tagged-devices placeholder).
+  const tagged = Array.isArray(s.Self?.Tags) && s.Self.Tags.length > 0;
+  const user = !tagged && s.Self?.UserID !== undefined ? s.User?.[String(s.Self.UserID)] : undefined;
   return {
     backendState: typeof s.BackendState === "string" ? s.BackendState : "Unknown",
     host: dns.endsWith(".ts.net") ? dns : null,
@@ -154,6 +156,8 @@ export interface TailscaleSetupDeps {
   webEnabled: boolean;
   externalOrigin: string | null;
   tailnetPairing: boolean;
+  /** web.tailnetOwner: who pairing trusts instead of the login that owns this Mac's node. */
+  tailnetOwner: string | null;
   run: TailscaleRunner;
   runInteractive: (command: string, args: string[]) => Promise<number>;
   commands: readonly string[];
@@ -260,8 +264,12 @@ export async function runTailscaleSetup(d: TailscaleSetupDeps): Promise<number> 
 
   d.out("");
   d.out(`Address for Tomo for iOS: ${origin}`);
-  if (d.tailnetPairing) {
-    d.out(`Pairing: on your iPhone, sign in to Tailscale${state.login ? ` as ${state.login}` : " with the account this Mac uses"}; Tomo for iOS then finds this Mac and pairs by itself.`);
+  // The same owner the daemon's pairing trusts (src/web/tailnet-pairing.ts).
+  const owner = d.tailnetOwner ?? state.login;
+  if (d.tailnetPairing && owner) {
+    d.out(`Pairing: on your iPhone, sign in to Tailscale as ${owner}; Tomo for iOS then finds this Mac and pairs by itself.`);
+  } else if (d.tailnetPairing) {
+    d.out("Pairing by Tailscale login needs to know who you are: this Mac is a tagged node with no owner. Set web.tailnetOwner to your Tailscale login, or pair by hand.");
   } else {
     d.out("Pairing by Tailscale login is off (web.tailnetPairing is false): enter the address and the access link by hand.");
   }

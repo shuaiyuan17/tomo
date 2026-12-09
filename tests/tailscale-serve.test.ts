@@ -37,7 +37,7 @@ function setup(ts: ReturnType<typeof fakeTailscale>, o: Partial<TailscaleSetupDe
   const out: string[] = [];
   const saved: string[] = [];
   const deps: TailscaleSetupDeps = {
-    port: 9465, webEnabled: true, externalOrigin: null, tailnetPairing: true,
+    port: 9465, webEnabled: true, externalOrigin: null, tailnetPairing: true, tailnetOwner: null,
     run: ts.run, runInteractive: ts.runInteractive, commands: ["/fake/tailscale"],
     confirm: async () => true, assumeYes: false,
     saveExternalOrigin: (origin) => { saved.push(origin); },
@@ -83,6 +83,20 @@ describe("tomo web --tailscale", () => {
     expect(s.text()).toContain(`Address for Tomo for iOS: ${ORIGIN}`);
     expect(s.text()).toContain("sign in to Tailscale as sam@example.com");
     expect(s.text()).toContain(`${ORIGIN}/?t=tomo_web_x`);
+  });
+
+  it("names the login pairing trusts: web.tailnetOwner, else the node's owner; a tagged node without it can't pair by login", async () => {
+    const own = setup(fakeTailscale(), { tailnetOwner: "owner@example.com" });
+    await runTailscaleSetup(own.deps);
+    expect(own.text()).toContain("sign in to Tailscale as owner@example.com");
+    const ts = fakeTailscale();
+    ts.run.mockImplementation(async (_c: string, args: string[]) => args[0] === "status"
+      ? JSON.stringify({ BackendState: "Running", Self: { DNSName: `${HOST}.`, UserID: 9, Tags: ["tag:server"] }, User: { 9: { LoginName: "tagged-devices" } } })
+      : JSON.stringify({ Web: { [`${HOST}:443`]: { Handlers: { "/": { Proxy: "http://127.0.0.1:9465" } } } } }));
+    const tagged = setup(ts);
+    await runTailscaleSetup(tagged.deps);
+    expect(tagged.text()).toContain("Set web.tailnetOwner");
+    expect(tagged.text()).not.toContain("tagged-devices");
   });
 
   it("changes nothing when the answer is no, or nobody can answer (no terminal) without --yes", async () => {

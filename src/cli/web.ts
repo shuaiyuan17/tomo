@@ -25,6 +25,7 @@ async function runTailscaleCommand(assumeYes: boolean): Promise<number> {
     webEnabled: Boolean(config.web.enabled),
     externalOrigin: config.web.externalOrigin ?? null,
     tailnetPairing: config.web.tailnetPairing !== false,
+    tailnetOwner: config.web.tailnetOwner ?? null,
     run: ts.runTailscaleQuietly,
     runInteractive: ts.runTailscaleInteractive,
     commands: ts.tailscaleCommands(),

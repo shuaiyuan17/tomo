@@ -703,6 +703,9 @@ export class LiveSessionManager {
       // only ever reused would otherwise never notice a workspace change and
       // serve a stale prompt indefinitely.
       this.sweepPromptChanges();
+      // The sweep retired this key's own idle session: it is closing now,
+      // so wait for its CLI to exit like any other closing entry.
+      if (this.closingWait(key)) continue;
 
       const session = this.liveSessions.get(key);
       if (session && this.reloadDueBeforeTurn(key, session)) {
@@ -807,11 +810,7 @@ export class LiveSessionManager {
         const busy = session.isAlive() && session.isBusy();
         stoppedTurn ||= busy;
         droppedMessages = busy ? session.steeredRequestCount() : 0;
-        this.promptStale.delete(session);
-        this.liveSessions.delete(key);
-        this.externalMcpServersBySession.delete(key);
-        this.mcpServerConfigsBySession.delete(key);
-        this.mcpHealth.sessionClosed(key);
+        this.dropSession(key, session);
         session.interrupt(new TurnInterruptedError());
         if (!await withTimeout(session.whenEventLoopDone(), Math.max(0, deadline - Date.now()))) {
           log.warn({ key, timeoutMs }, "Rewind: the stopped session's event loop did not end in time; continuing");
@@ -894,16 +893,9 @@ export class LiveSessionManager {
     const stillBusy = !!session?.isAlive() && session.isBusy() && !await withTimeout(session.waitForIdle(), idleTimeoutMs);
     // The compacted file must be the one the next session resumes: an SDK id
     // the registry has not stored yet is stored now, or nothing is rewritten.
-    const liveId = session?.getSessionId();
-    if (liveId && (this.unpersistedLinks.has(key) || this.deps.getSdkSessionId(key) !== liveId)) {
-      try {
-        this.setLink(key, session!, liveId);
-        this.unpersistedLinks.delete(key);
-      } catch (err) {
-        log.error({ err, key }, "Forced compaction: the session's SDK id is not stored in the registry; not compacting");
-        return null;
-      }
-    }
+    if (session && this.storeLink(key, session, "differs", (err) => {
+      log.error({ err, key }, "Forced compaction: the session's SDK id is not stored in the registry; not compacting");
+    }) === "failed") return null;
     // Recorded while the session (and so its task set) is still intact:
     // interrupting or closing it empties the set the ledger mirrors.
     if (!beforeClose()) return null;
@@ -914,11 +906,8 @@ export class LiveSessionManager {
     const sdkSessionId = session?.getSessionId() ?? this.deps.getSdkSessionId(key) ?? null;
     this.fullPromptContext.delete(key);
     if (session) {
-      this.promptStale.delete(session);
-      this.liveSessions.delete(key);
-      this.externalMcpServersBySession.delete(key);
-      this.mcpServerConfigsBySession.delete(key);
-      this.mcpHealth.sessionClosed(key);
+      // Dropped now: the hold, not a closing entry, keeps the key until the CLI has exited.
+      this.dropSession(key, session);
       if (session.isAlive()) session.close();
       if (!await withTimeout(session.whenClosed(), IDLE_REAP_CLOSE_WAIT_MS)) {
         // A CLI that is still alive can append after the rewrite's drain
@@ -1086,6 +1075,13 @@ export class LiveSessionManager {
    * session instead would reject its in-flight turn, and runWithRetry's
    * reset-and-retry branch would re-run the whole turn, repeating side effects
    * its first half already performed — so the close waits for true idleness.
+   *
+   * Closed like any session whose conversation goes on (closeToResume): an
+   * SDK id the registry has not stored yet is stored first (a refused write
+   * is logged, and the session closes anyway), and the entry stays, closing,
+   * until the CLI child has exited. Retiring used to drop the entry at once
+   * and skip the store, so the next session could resume another
+   * conversation than this one, next to a child still writing.
    */
   private async retireWhenIdle(key: string, session: LiveSession): Promise<void> {
     // waitForIdle resolves when no turn is in flight, but a queued send()
@@ -1135,11 +1131,7 @@ export class LiveSessionManager {
     // Replaced or closed by another path (error reset, compact reload,
     // shutdown) while we waited — nothing left to retire.
     if (this.liveSessions.get(key) !== session) return;
-    this.liveSessions.delete(key);
-    this.externalMcpServersBySession.delete(key);
-    this.mcpServerConfigsBySession.delete(key);
-    this.mcpHealth.sessionClosed(key);
-    session.close();
+    this.closeToResume(key, session);
     log.info({ key }, "Prompt-stale session retired at idle boundary");
   }
 
@@ -1321,16 +1313,14 @@ export class LiveSessionManager {
       // unbounded check would keep such a session alive forever.
       // unpersistedLinks: the registry refused this session's id, so the live
       // session holds the only usable one until a later turn stores it.
-      if (this.hasTurnInFlight(key) || this.mcpReservations.has(key) || this.unpersistedLinks.has(key)
-        || session.hasAnyLiveTasks()
-        || session.isAwaitingTaskReportWithin(PROMPT_RETIRE_REPORT_WAIT_MS)
-        || (this.backgroundingInFlight.get(key) ?? 0) > 0 || this.isCompactPending(key)) {
+      // Not variantSwitchBlocker: see there for how the two differ.
+      if (this.hasTurnInFlight(key) || this.unpersistedLinks.has(key) || this.workBlocker(key, session)) {
         session.noteActivity();
         continue;
       }
       const idleMs = now - session.lastActivityAt();
       if (idleMs < timeoutMs) continue;
-      this.closeReaped(key, session);
+      this.closeUntilExit(key, session);
       reaped.push(key);
       log.info({ key, idleMinutes: Math.round(idleMs / 60_000) }, "Closed idle live session; the next message resumes it");
     }
@@ -1356,28 +1346,52 @@ export class LiveSessionManager {
   private closeTimedOut(key: string, session: LiveSession | undefined): void {
     if (!session) return;
     // The live session may hold the only usable id (a link the registry
-    // refused after an earlier turn). Persist it before the session goes.
-    const sid = session.getSessionId();
-    if (sid && this.linkOwed(key, session, sid)) {
-      try {
-        this.setLink(key, session, sid);
-        this.unpersistedLinks.delete(key);
-      } catch (err) {
-        log.error({ err, sessionId: sid, key }, "Could not persist the SDK session link of a session being closed");
-      }
-    }
+    // refused after an earlier turn). Persist it before the session goes;
+    // a refused write is logged and the session closes anyway.
+    this.storeLink(key, session, "owed", (err) => {
+      log.error({ err, sessionId: session.getSessionId(), key }, "Could not persist the SDK session link of a session being closed");
+    });
     // Only the key's current entry: a session already replaced is not closed
     // through the key (that would close its successor).
-    if (this.liveSessions.get(key) === session && !this.closingWait(key)) this.closeReaped(key, session);
+    if (this.liveSessions.get(key) === session && !this.closingWait(key)) this.closeUntilExit(key, session);
   }
 
-  /** Close a reaped (or timed-out) session, keeping its entry (closing) until its CLI has exited. */
-  private closeReaped(key: string, session: LiveSession): void {
+  /**
+   * The manager's per-session state a closed session leaves behind: its
+   * prompt-stale mark, its MCP server lists, its MCP health. Every close
+   * path clears it here, through one of the two strategies below (stop()
+   * drops every session).
+   */
+  private forgetSessionState(key: string, session: LiveSession): void {
     this.promptStale.delete(session);
-    session.close();
     this.externalMcpServersBySession.delete(key);
     this.mcpServerConfigsBySession.delete(key);
     this.mcpHealth.sessionClosed(key);
+  }
+
+  /**
+   * Close strategy DROP NOW: the entry leaves the map at once, so the key's
+   * next session can start before this one's CLI child has exited. For a
+   * path that holds the key itself (rewind, forced compaction), one that
+   * ends the conversation (/new, a lost conversation), and shutdown. The
+   * caller ends the session (close() or interrupt()).
+   */
+  private dropSession(key: string, session: LiveSession): void {
+    this.liveSessions.delete(key);
+    this.forgetSessionState(key, session);
+  }
+
+  /**
+   * Close strategy KEEP UNTIL EXIT: close the session but keep its entry,
+   * marked closing, until its CLI child has exited (bounded by
+   * IDLE_REAP_CLOSE_WAIT_MS), so the session that resumes the conversation
+   * does not start a second child on a transcript the first may still be
+   * writing (#591). The idle reaper, a timeout, closeToResume and the
+   * prompt-variant switch.
+   */
+  private closeUntilExit(key: string, session: LiveSession): void {
+    session.close();
+    this.forgetSessionState(key, session);
     const gone: Promise<void> = withTimeout(session.whenClosed(), IDLE_REAP_CLOSE_WAIT_MS).then((exited) => {
       if (!exited) log.warn({ key, timeoutMs: IDLE_REAP_CLOSE_WAIT_MS }, "Reaped session's CLI did not exit in time; resuming anyway");
       this.closing.delete(session);
@@ -1416,12 +1430,8 @@ export class LiveSessionManager {
     // must stay where the key's next session will look for it.
     if (session && this.closingWait(key)) return;
     if (session) {
-      this.promptStale.delete(session);
       session.close();
-      this.liveSessions.delete(key);
-      this.externalMcpServersBySession.delete(key);
-      this.mcpServerConfigsBySession.delete(key);
-      this.mcpHealth.sessionClosed(key);
+      this.dropSession(key, session);
     }
   }
 
@@ -1464,7 +1474,9 @@ export class LiveSessionManager {
         // reconnect — no remove-then-add, and therefore no window in which an
         // active turn's tool call finds the server missing.
         const result = await this.pushMcpServers(key, session, { ...current, [serverName]: server });
-        if (result === "replaced") continue;
+        // Re-checked after the await: the session can be replaced or closed
+        // between pushMcpServers' bookkeeping and this continuation.
+        if (result === "replaced" || this.liveSessions.get(key) !== session || !session.isAlive()) continue;
         if (result === "unsupported") {
           unsupported++;
           continue;
@@ -1504,7 +1516,9 @@ export class LiveSessionManager {
    * Push a COMPLETE MCP map to one live session and reconcile the mounted-name
    * bookkeeping from what the runtime reports. `"unsupported"` means the SDK
    * has no live-update capability; `"replaced"` means the session was swapped
-   * out while the call was in flight, so its result must be discarded.
+   * out or closed while the call was in flight, so its result must be
+   * discarded. Closed counts too: a closing entry stays in the map until its
+   * CLI has exited, and its state was already cleared.
    */
   private async pushMcpServers(
     key: string,
@@ -1512,7 +1526,7 @@ export class LiveSessionManager {
     desired: Record<string, McpServerConfig>,
   ): Promise<McpSetServersResult | "unsupported" | "replaced"> {
     const result = await session.setMcpServers(desired);
-    if (this.liveSessions.get(key) !== session) return "replaced";
+    if (this.liveSessions.get(key) !== session || !session.isAlive()) return "replaced";
     if (!result) return "unsupported";
 
     this.mcpServerConfigsBySession.set(key, desired);
@@ -1866,7 +1880,7 @@ export class LiveSessionManager {
       if (!blocker) {
         log.info({ key, to: need.shared ? "shared" : "full" }, "Reloading the live session with the other prompt variant for this turn");
         if (need.shared) this.keepFullPromptContext(key, session);
-        this.closeReaped(key, session);
+        this.closeUntilExit(key, session);
         continue;
       }
       if (!mustSwitch) {
@@ -1923,6 +1937,14 @@ export class LiveSessionManager {
    * Why the key's live session cannot be closed and resumed right now, or
    * undefined when it can. The idle reaper's conditions (reapIdleSessions),
    * minus idleness itself and counting every dispatch but the asking one.
+   *
+   * NOT the reaper's check, though they share `workBlocker`. The reaper
+   * counts every dispatch and session build (`hasTurnInFlight`), this one
+   * every dispatch but its own turn's; this one names a rewind or compaction
+   * hold, which the reaper sees through `hasTurnInFlight`; and on an id the
+   * registry lacks the reaper waits (`unpersistedLinks` only), while this
+   * one stores it now (also when the registry holds another id) and is
+   * blocked only if that write fails.
    */
   private variantSwitchBlocker(key: string, session: LiveSession, own: { interrupted: boolean }): string | undefined {
     if (session.isBusy()) return "a turn is running";
@@ -1930,23 +1952,29 @@ export class LiveSessionManager {
     if (this.promptStale.has(session)) return "it is retiring for a prompt change";
     for (const other of this.dispatches.get(key) ?? []) if (other !== own) return "another turn is starting";
     if (this.sessionHolds.has(key)) return "a rewind or compaction holds the session";
+    const work = this.workBlocker(key, session);
+    if (work) return work;
+    // The next session resumes from the registry's id: it must be this one's.
+    if (this.storeLink(key, session, "differs", (err) => {
+      this.unpersistedLinks.add(key);
+      log.error({ err, key }, "The session's SDK id is not stored in the registry; not reloading it for a prompt variant");
+    }) === "failed") return "its SDK session id is not stored yet";
+    return undefined;
+  }
+
+  /**
+   * Work on the key's session that closing it would cut, the part the idle
+   * reaper and the prompt-variant switch both check: an explicit MCP
+   * reconnect, a live task (ambient watchers included), a task report still
+   * due (bounded: a result folded into a running turn never clears the
+   * flag), a task moving to the background, a compact waiting on its reload.
+   */
+  private workBlocker(key: string, session: LiveSession): string | undefined {
     if (this.mcpReservations.has(key)) return "an MCP reconnect is running";
     if (session.hasAnyLiveTasks()) return "background tasks are running";
     if (session.isAwaitingTaskReportWithin(PROMPT_RETIRE_REPORT_WAIT_MS)) return "a background task's report is due";
     if ((this.backgroundingInFlight.get(key) ?? 0) > 0) return "a task is moving to the background";
     if (this.isCompactPending(key)) return "a compact is waiting on its reload";
-    // The next session resumes from the registry's id: it must be this one's.
-    const liveId = session.getSessionId();
-    if (liveId && (this.unpersistedLinks.has(key) || this.deps.getSdkSessionId(key) !== liveId)) {
-      try {
-        this.setLink(key, session, liveId);
-        this.unpersistedLinks.delete(key);
-      } catch (err) {
-        this.unpersistedLinks.add(key);
-        log.error({ err, key }, "The session's SDK id is not stored in the registry; not reloading it for a prompt variant");
-        return "its SDK session id is not stored yet";
-      }
-    }
     return undefined;
   }
 
@@ -2043,6 +2071,40 @@ export class LiveSessionManager {
   }
 
   /**
+   * Store the session's SDK id in the registry when `due` says it still
+   * lacks it. The one place the link is written for a session about to be
+   * closed or after a turn; WHAT A REFUSED WRITE MEANS IS THE CALLER'S, in
+   * `onFailure`: forced compaction and the prompt-variant switch refuse to
+   * go on, a close to resume logs and closes anyway, a turn's completion
+   * remembers it for the next one. Success takes the key out of
+   * `unpersistedLinks`; a failure leaves the set to `onFailure`.
+   *
+   * `due`:
+   * - "owed" (`linkOwed`): the registry has no id, an earlier write failed,
+   *   or it holds the id the conversation was planned with and the SDK ran
+   *   it under another. A different id the registry holds is left alone.
+   * - "differs": an earlier write failed, or the registry holds anything but
+   *   this id. For a path whose next step reads the registry's id (the
+   *   compaction's file, the session that resumes the other prompt variant).
+   */
+  private storeLink(key: string, session: LiveSession, due: "owed" | "differs", onFailure: (err: unknown) => void): "not-due" | "stored" | "failed" {
+    const sid = session.getSessionId();
+    if (!sid) return "not-due";
+    const owed = due === "owed"
+      ? this.linkOwed(key, session, sid)
+      : this.unpersistedLinks.has(key) || this.deps.getSdkSessionId(key) !== sid;
+    if (!owed) return "not-due";
+    try {
+      this.setLink(key, session, sid);
+    } catch (err) {
+      onFailure(err);
+      return "failed";
+    }
+    this.unpersistedLinks.delete(key);
+    return "stored";
+  }
+
+  /**
    * Post-turn bookkeeping shared by runWithRetry's first attempt and its
    * session-error retry: capture a new SDK session id, persist stats,
    * reload after an external compact, and run the context-pressure check.
@@ -2055,19 +2117,12 @@ export class LiveSessionManager {
     // and try again after the next turn; until then the live session keeps
     // working and only the durable link is missing.
     const sid = session.getSessionId();
-    if (sid && this.linkOwed(key, session, sid)) {
-      try {
-        this.setLink(key, session, sid);
-        if (this.unpersistedLinks.delete(key)) {
-          log.info({ sessionId: sid, key }, "Session ID persisted on retry");
-        } else {
-          log.info({ sessionId: sid, key }, "Session ID captured");
-        }
-      } catch (err) {
-        this.unpersistedLinks.add(key);
-        log.error({ err, sessionId: sid, key }, "Could not persist the SDK session link; will retry after the next turn");
-      }
-    }
+    const retry = this.unpersistedLinks.has(key);
+    const link = this.storeLink(key, session, "owed", (err) => {
+      this.unpersistedLinks.add(key);
+      log.error({ err, sessionId: sid, key }, "Could not persist the SDK session link; will retry after the next turn");
+    });
+    if (link === "stored") log.info({ sessionId: sid, key }, retry ? "Session ID persisted on retry" : "Session ID captured");
 
     // Save stats
     if (session.lastResult) {
@@ -2164,12 +2219,11 @@ export class LiveSessionManager {
 
     // Prompt-stale sessions stay in the map until their idle-boundary
     // retirement, so this loop covers them too.
-    for (const [, s] of this.liveSessions) s.close();
-    const keys = [...this.liveSessions.keys()];
-    this.liveSessions.clear();
-    this.externalMcpServersBySession.clear();
-    this.mcpServerConfigsBySession.clear();
-    for (const key of keys) this.mcpHealth.sessionClosed(key);
+    for (const [key, s] of [...this.liveSessions]) {
+      s.close();
+      this.dropSession(key, s);
+    }
+    // Also a mark a waiting retirement still holds on a session no longer mapped.
     this.promptStale.clear();
     await this.awaitInFlightFlush();
   }

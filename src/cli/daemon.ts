@@ -224,11 +224,22 @@ export const restartCommand = new Command("restart")
     if (isAutostartEnabled()) {
       try {
         await restartAutostart();
-        console.log("Restarted Tomo (via LaunchAgent).");
       } catch (err) {
         console.error(`Failed to restart LaunchAgent: ${(err as Error).message}`);
         process.exit(1);
       }
+      // Same as `tomo start`: say how the channels came up, not just that a process exists.
+      const { awaitLaunchedDaemon, renderStartOutcome } = await import("./startup-view.js");
+      const { startupReportPath } = await import("../startup-report.js");
+      const { pid, outcome } = await awaitLaunchedDaemon({
+        reportPath: startupReportPath(defaultRuntimePaths.tomoHome),
+        readPid: () => getRunningPidRecord()?.pid ?? null,
+        isAlive: (candidate) => isPidAlive(candidate),
+      });
+      const view = renderStartOutcome(outcome, pid ?? 0);
+      console.log("Restarted Tomo (via LaunchAgent).");
+      for (const line of view.lines) (view.ok ? console.log : console.error)(line);
+      if (!view.ok) process.exit(1);
       return;
     }
 

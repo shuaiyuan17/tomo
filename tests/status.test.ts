@@ -165,3 +165,31 @@ describe("renderStatusReport: disk", () => {
     expect(renderStatusReport(r, NOW)).toContain("Disk: CRITICAL — 1.0 GB free (below 3 GB)");
   });
 });
+
+describe("renderStatusReport: channel health", () => {
+  it("shows a channel that is down, why, and how to fix it", () => {
+    const r = baseReport();
+    r.channels = [
+      { name: "telegram", configured: true, health: { state: "up", since: NOW - 1000 } },
+      { name: "imessage", configured: true, health: { state: "down", since: NOW - 1000, problem: { reason: "Full Disk Access is missing.", fix: "Turn it on for Terminal." }, retryAt: NOW + 30_000 } },
+    ];
+    const out = renderStatusReport(r, NOW);
+    expect(out).toMatch(/telegram\s+connected/);
+    expect(out).toMatch(/imessage\s+DOWN — Full Disk Access is missing\. \(retrying in 30s/);
+    expect(out).toContain("Fix: Turn it on for Terminal.");
+  });
+
+  it("says why the last run ended when nothing is running", () => {
+    const r = baseReport();
+    r.daemon = { pid: null, uptimeMs: null, autostart: true };
+    r.lastExit = {
+      state: "failed", at: NOW - 60_000, problem: { reason: "None of the channels could start (see each channel below)." },
+      channels: { telegram: { state: "down", since: NOW - 60_000, problem: { reason: "Telegram doesn't accept the bot token.", fix: "Copy it again." }, retryAt: NOW + 1 } },
+    };
+    const out = renderStatusReport(r, NOW);
+    expect(out).toMatch(/Last start failed .*: None of the channels could start/);
+    expect(out).toContain("✗ telegram — Telegram doesn't accept the bot token.");
+    expect(out).toContain("Fix: Copy it again.");
+    expect(out).not.toMatch(/try again/);
+  });
+});

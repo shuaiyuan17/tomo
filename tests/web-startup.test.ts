@@ -39,6 +39,7 @@ vi.mock("../src/logger.js", () => ({ log: { info: (message: string) => fixture.m
 vi.mock("../src/process-handlers.js", () => ({ installBootstrapErrorHandlers: () => {}, installProcessErrorHandlers: () => {}, raiseFatal: (err: unknown) => { throw err; } }));
 vi.mock("../src/agent.js", () => ({ Agent: class {
   prepareOwner() {}
+  setChannelHealthListener() {}
   webSubsessions() { return undefined; }
   onSubsessionsChanged() { return () => {}; }
   setQuotaRefresh() { fixture.lifecycle.push("quota refresh set"); }

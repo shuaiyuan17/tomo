@@ -6,6 +6,9 @@ import * as p from "@clack/prompts";
 import { printBanner } from "./banner.js";
 import { writeMemoryCores } from "./memory-skeleton.js";
 import { enableAutostart, isAutostartEnabled, isMacOS } from "./service.js";
+import { awaitLaunchedDaemon, renderStartOutcome } from "./startup-view.js";
+import { startupReportPath } from "../startup-report.js";
+import { getRunningPid, isPidAlive } from "./status-info.js";
 import { writeJsonAtomicSync } from "../fs-utils.js";
 import { backupConfigIfParseableSync, loadConfig, saveConfig } from "./config/shared.js";
 import { currentOwner, deriveOwnerName } from "./config/owner-setup.js";
@@ -369,6 +372,7 @@ export const initCommand = new Command("init")
     }
 
     // 4b. Autostart (first-time only, macOS only)
+    let autostartedNow = false;
     if (!isReinit && isMacOS()) {
       const autostart = await p.confirm({
         message: "Start Tomo automatically when you log in?",
@@ -380,6 +384,7 @@ export const initCommand = new Command("init")
         try {
           await enableAutostart();
           s.stop("Autostart enabled");
+          autostartedNow = true;
         } catch (err) {
           s.stop("Could not enable autostart");
           p.log.warn((err as Error).message);
@@ -403,8 +408,20 @@ export const initCommand = new Command("init")
     );
 
     const where = channelsPicked.length === 0 ? "" : ` on ${channelsPicked.map((c) => (c === "telegram" ? "Telegram" : "iMessage")).join(" or ")}`;
-    if (isAutostartEnabled()) {
+    // Say "running" only once the daemon has actually come up: the plist
+    // existing proves nothing (a missing permission makes launchd restart a
+    // dying process every 30 seconds).
+    const running = autostartedNow ? await waitForAutostartedDaemon() : isAutostartEnabled() && getRunningPid() !== null;
+    if (running === "up") {
       p.outro(`${agentLabel} is running — say hi${where}!`);
+    } else if (running === "starting") {
+      p.outro(`${agentLabel} is still starting. \`tomo status\` shows when it is ready.`);
+    } else if (running === "partial") {
+      p.outro(`${agentLabel} is running. Fix the channel above, then run \`tomo restart\`.`);
+    } else if (running === true) {
+      p.outro(`${agentLabel} is running — say hi${where}!`);
+    } else if (autostartedNow) {
+      p.outro(`${agentLabel} did not start. Fix the problem above, then run \`tomo restart\`. \`tomo status\` shows where things stand.`);
     } else {
       p.outro(`Run \`tomo start\` to meet ${agentLabel}!`);
     }
@@ -423,6 +440,34 @@ export function writeInitConfig(configPath: string, backupPath: string, config: 
   mkdirSync(dirname(configPath), { recursive: true });
   backupConfigIfParseableSync(configPath, backupPath);
   writeJsonAtomicSync(configPath, config, { mode: 0o600 });
+}
+
+/**
+ * After enabling autostart: wait for launchd's daemon to start, and print how
+ * each channel did. "up": every channel is up; "partial": running, but a chat
+ * channel is down; "down": not running.
+ */
+async function waitForAutostartedDaemon(): Promise<"up" | "partial" | "starting" | "down"> {
+  const s = p.spinner();
+  s.start("Waiting for Tomo to start");
+  const { pid, outcome } = await awaitLaunchedDaemon({
+    reportPath: startupReportPath(defaultRuntimePaths.tomoHome),
+    readPid: () => getRunningPid(),
+    isAlive: (candidate) => isPidAlive(candidate),
+  });
+  const view = renderStartOutcome(outcome, pid ?? 0);
+  const [head, ...rest] = view.lines;
+  if (pid === null && outcome.kind === "timeout") {
+    s.stop("Tomo has not started yet");
+    p.log.warn("Nothing started within 15 seconds. `tomo status` shows whether it is running; `tomo logs` shows why not.");
+    return "down";
+  }
+  s.stop(head ?? "Tomo started");
+  if (rest.length > 0) (view.ok ? p.log.info : p.log.error)(rest.join("\n"));
+  if (!view.ok) return "down";
+  if (outcome.kind === "timeout") return "starting";
+  const down = outcome.report ? Object.values(outcome.report.channels).some((h) => h.state === "down") : false;
+  return down ? "partial" : "up";
 }
 
 async function askPersonality(): Promise<Personality | null> {

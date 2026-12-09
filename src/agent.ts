@@ -65,6 +65,8 @@ import { createTomoInternalMcpServer } from "./mcp/internal-server.js";
 import { McpOAuthManager, TOKEN_REFRESH_SWEEP_INTERVAL_MS } from "./mcp/oauth.js";
 import { log } from "./logger.js";
 import { shortErrorMessage } from "./error-text.js";
+import { ChannelStarter } from "./agent/channel-starter.js";
+import type { ChannelHealth } from "./startup-report.js";
 import { SteerDeclinedError, TurnInterruptedError, type QueryResult, type ReplyContext, type TurnRequest } from "./agent/live-session.js";
 import { isSilentReply } from "./agent/text-utils.js";
 import { audienceOf, audienceSwitchNote, TurnAudienceRegistry, type OwnerTurnMessage, type TurnOrigin } from "./agent/audience.js";
@@ -160,6 +162,9 @@ export { MESSAGE_WAKE_RETRY_BASE_MS, MESSAGE_WAKE_RETRY_CAP_MS } from "./agent/s
 
 export class Agent {
   private channels: Channel[] = [];
+  private channelHealthListener: ((channel: string, health: ChannelHealth) => void) | undefined;
+  /** Starts the channels; one that fails is reported and retried, not fatal (unless none comes up). */
+  private readonly channelStarter = new ChannelStarter({ onHealth: (name, health) => this.channelHealthListener?.(name, health) });
   /** Null unless `credentialBroker.enabled`. Read by the internal MCP server. */
   readonly credentialBroker: CredentialBroker | null;
   /** `request_permission`: a sandboxed group asks the owner for a path. Read by the internal MCP server. */
@@ -1045,6 +1050,11 @@ export class Agent {
   /** Give /tasks the web Tasks panel's board, so the chat list and the panel share one state. */
   setTaskSource(source: Pick<TaskBoard, "listFor">): void {
     this.taskSource = source;
+  }
+
+  /** Hear each channel's start result (up, down and why). Set before start(). */
+  setChannelHealthListener(listener: (channel: string, health: ChannelHealth) => void): void {
+    this.channelHealthListener = listener;
   }
 
   addChannel(channel: Channel): void {
@@ -3463,7 +3473,7 @@ export class Agent {
     } catch (err) {
       log.error({ err }, "Sub-session recovery failed");
     }
-    await Promise.all(this.channels.map((ch) => ch.start()));
+    await this.channelStarter.startAll(this.channels);
     // A file moved aside before now (this start, or a run that went away before telling the owner).
     this.pendingNotesNotice.start();
     this.tellDatabaseDamaged();
@@ -3658,6 +3668,8 @@ export class Agent {
     }
     this.pendingNotesNotice.stop();
     this.commands.stop();
+    // No more start retries, and none still running under the teardown below.
+    await this.boundedShutdownStep("channel start retries", CHANNEL_QUIESCE_TIMEOUT_MS, () => this.channelStarter.stop());
 
     for (const ch of this.channels) {
       try {

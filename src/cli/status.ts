@@ -14,6 +14,9 @@ import { formatDuration, formatRelative } from "../cron/format.js";
 import { connect } from "node:net";
 import { readWebStatus, type WebStatusRecord } from "../web/status-file.js";
 import { diskLevel, formatGiB, freeBytesAt, type DiskLevel } from "../disk-guard.js";
+import { readStartupReport, startupReportPath, type ChannelHealth } from "../startup-report.js";
+import type { StartupProblem } from "../startup-errors.js";
+import { formatRetryIn, renderChannelHealth } from "./startup-view.js";
 
 export interface StatusReport {
   version: string;
@@ -21,7 +24,9 @@ export interface StatusReport {
   /** Set when the installed LaunchAgent differs from what this build would install. */
   autostartDrift?: AutostartDrift;
   configIssues: readonly string[];
-  channels: Array<{ name: string; configured: boolean }>;
+  channels: Array<{ name: string; configured: boolean; health?: ChannelHealth }>;
+  /** Why the last run ended, when it did not stop cleanly and nothing is running now. */
+  lastExit?: { state: "failed" | "crashed"; at: number; problem?: StartupProblem; channels: Record<string, ChannelHealth> };
   /**
    * The web UI. `listening` is a live TCP probe of the port, so it is right
    * even when the supervisor's record is missing or stale; `record` is that
@@ -97,6 +102,17 @@ export async function gatherStatus(): Promise<StatusReport> {
 
   // Status is what gets run when something is broken; a failed comparison
   // must not take the rest of the report down with it.
+  // The running daemon's own account of its channels, or why the last one died.
+  const startup = readStartupReport(startupReportPath(config.tomoHome));
+  const live = startup && daemon.pid !== null && startup.pid === daemon.pid ? startup : null;
+  const lastExit: StatusReport["lastExit"] = daemon.pid === null && startup && (startup.state === "failed" || startup.state === "crashed")
+    ? { state: startup.state, at: startup.updatedAt, ...(startup.problem ? { problem: startup.problem } : {}), channels: startup.channels }
+    : undefined;
+  const health = (name: string): { health?: ChannelHealth } => {
+    const h = live?.channels[name];
+    return h ? { health: h } : {};
+  };
+
   let autostartDrift: AutostartDrift | null = null;
   try { autostartDrift = checkAutostartDrift(); } catch { /* reported nowhere else either */ }
   return {
@@ -104,9 +120,10 @@ export async function gatherStatus(): Promise<StatusReport> {
     daemon: { ...daemon, autostart: isAutostartEnabled() },
     ...(autostartDrift ? { autostartDrift } : {}),
     configIssues,
+    ...(lastExit ? { lastExit } : {}),
     channels: [
-      { name: "telegram", configured: Boolean(config.telegramToken) },
-      { name: "imessage", configured: imessageConfigured(config) },
+      { name: "telegram", configured: Boolean(config.telegramToken), ...health("telegram") },
+      { name: "imessage", configured: imessageConfigured(config), ...health("imessage") },
     ],
     ...(web ? { web } : {}),
     sessions,
@@ -131,6 +148,15 @@ export function renderStatusReport(r: StatusReport, now = Date.now()): string {
   } else {
     const note = r.daemon.autostart ? " — autostart is enabled, it will start at next login" : "";
     lines.push(`Tomo v${r.version} — not running${note}`);
+    if (r.lastExit) {
+      const what = r.lastExit.state === "failed" ? "Last start failed" : "Last run crashed";
+      lines.push(`${what} ${formatRelative(r.lastExit.at, now)}${r.lastExit.problem ? `: ${r.lastExit.problem.reason}` : ""}`);
+      if (r.lastExit.problem?.fix) lines.push(`  Fix: ${r.lastExit.problem.fix}`);
+      // Only the channels that went wrong; a retry time means nothing once the process is gone.
+      const down: Record<string, ChannelHealth> = {};
+      for (const [name, h] of Object.entries(r.lastExit.channels)) if (h.state === "down") down[name] = { ...h, retryAt: null };
+      lines.push(...renderChannelHealth(down, now));
+    }
   }
 
   if (r.autostartDrift) {
@@ -147,7 +173,18 @@ export function renderStatusReport(r: StatusReport, now = Date.now()): string {
   lines.push("");
   lines.push("Channels:");
   for (const c of r.channels) {
-    lines.push(`  ${c.name.padEnd(10)} ${c.configured ? "configured" : "not configured"}`);
+    const h = c.health;
+    if (!c.configured || !h) {
+      lines.push(`  ${c.name.padEnd(10)} ${c.configured ? "configured" : "not configured"}`);
+    } else if (h.state === "up") {
+      lines.push(`  ${c.name.padEnd(10)} connected`);
+    } else if (h.state === "starting") {
+      lines.push(`  ${c.name.padEnd(10)} starting`);
+    } else {
+      const retry = h.retryAt !== null && h.retryAt > now ? ` (retrying ${formatRetryIn(h.retryAt, now)})` : "";
+      lines.push(`  ${c.name.padEnd(10)} DOWN — ${h.problem.reason}${retry}`);
+      if (h.problem.fix) lines.push(`  ${"".padEnd(10)} Fix: ${h.problem.fix}`);
+    }
   }
 
   if (r.web) lines.push(`  ${"web".padEnd(10)} ${renderWeb(r.web, now)}`);

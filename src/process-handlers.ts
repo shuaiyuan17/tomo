@@ -34,7 +34,7 @@ export interface ProcessErrorHandlerOptions {
    * Last-ditch salvage before an uncaught exception exits. MUST be
    * synchronous, bounded and local — see the note on the exception path below.
    */
-  beforeExit?: () => void;
+  beforeExit?: (err: Error) => void;
   /** Injected for tests. Defaults to `process.exit`. */
   exit?: (code: number) => void;
   /** Injected for tests. Defaults to `process.stderr.write`. */
@@ -242,7 +242,7 @@ export function installProcessErrorHandlers(options: ProcessErrorHandlerOptions 
     if (options.beforeExit) {
       const startedAt = now();
       try {
-        options.beforeExit();
+        options.beforeExit(error);
       } catch (salvageErr) {
         try {
           writeStderr(`${UNCAUGHT_EXCEPTION_MARKER} salvage failed: ${describeReason(salvageErr)}\n`);

@@ -1,0 +1,89 @@
+/**
+ * The daemon's own account of how its start went, for `tomo start`,
+ * `tomo status` and `tomo init` to read: which channels came up, which did
+ * not and why, and why the last run ended if it did not end cleanly.
+ *
+ * One small JSON file under `<tomoHome>/data`, rewritten whole (atomic rename)
+ * by the daemon only. Readers treat anything unreadable as "no report": it is
+ * a convenience for the CLI, never something the daemon depends on.
+ */
+import { mkdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { writeJsonAtomicSync } from "./fs-utils.js";
+import type { StartupProblem } from "./startup-errors.js";
+
+export type ChannelHealth =
+  | { state: "starting" }
+  | { state: "up"; since: number }
+  | { state: "down"; since: number; problem: StartupProblem; retryAt: number | null };
+
+export interface StartupReport {
+  pid: number;
+  startedAt: number;
+  updatedAt: number;
+  /** `starting` until every channel has settled; `failed`/`crashed` are written on the way out. */
+  state: "starting" | "running" | "failed" | "crashed" | "stopped";
+  channels: Record<string, ChannelHealth>;
+  /** Why the process ended, for `failed` and `crashed`. */
+  problem?: StartupProblem;
+}
+
+export function startupReportPath(tomoHome: string): string {
+  return join(tomoHome, "data", "startup.json");
+}
+
+/** Never throws: a report that cannot be written only costs the CLI its explanation. */
+export function writeStartupReport(path: string, report: StartupReport): boolean {
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+    writeJsonAtomicSync(path, report, { mode: 0o600 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function readStartupReport(path: string): StartupReport | null {
+  try {
+    const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<StartupReport> | null;
+    if (!parsed || typeof parsed.pid !== "number" || typeof parsed.state !== "string"
+      || !parsed.channels || typeof parsed.channels !== "object") return null;
+    return parsed as StartupReport;
+  } catch {
+    return null;
+  }
+}
+
+/** Holds the current report in memory and writes every change through. */
+export class StartupReporter {
+  private report: StartupReport;
+
+  constructor(private readonly path: string, pid = process.pid, private readonly now: () => number = Date.now) {
+    const t = now();
+    this.report = { pid, startedAt: t, updatedAt: t, state: "starting", channels: {} };
+  }
+
+  current(): StartupReport { return this.report; }
+
+  channel(name: string, health: ChannelHealth): void {
+    this.update({ channels: { ...this.report.channels, [name]: health } });
+  }
+
+  running(): void { this.update({ state: "running" }); }
+  stopped(): void { this.update({ state: "stopped" }); }
+
+  /** The process is about to exit because of `problem`. Synchronous, for the crash path. */
+  ended(state: "failed" | "crashed", problem: StartupProblem): void {
+    // The first cause wins: a crash after a clean stop is the stop's tail, and
+    // a failed start goes on to exit through the crash path too.
+    if (this.report.state !== "starting" && this.report.state !== "running") return;
+    this.update({ state, problem });
+  }
+
+  write(): void { writeStartupReport(this.path, this.report); }
+
+  private update(change: Partial<StartupReport>): void {
+    this.report = { ...this.report, ...change, updatedAt: this.now() };
+    this.write();
+  }
+}

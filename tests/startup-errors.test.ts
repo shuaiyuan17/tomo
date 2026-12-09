@@ -1,0 +1,71 @@
+import { describe, expect, it } from "vitest";
+import { explainChannelStartError, explainStartupFailure, fullDiskAccessHolder } from "../src/startup-errors.js";
+import { ImsgRpcResponseError } from "../src/channels/imsg-rpc-connection.js";
+
+function rpcError(detail: string) {
+  return new ImsgRpcResponseError("imsg rpc watch.subscribe failed (-32002) Database unavailable", {
+    code: -32002, data: { path: "/x/chat.db", detail, retryable: true }, publicMessage: "imsg rpc watch.subscribe failed (-32002) Database unavailable",
+  });
+}
+
+describe("explainChannelStartError", () => {
+  it("names Full Disk Access, and who needs it, when imsg cannot open chat.db", () => {
+    const err = rpcError("The configured Messages database could not be opened read-only. Verify the path and grant Full Disk Access to the supervising process, then retry.");
+    const fromTerminal = explainChannelStartError("imessage", err, { TERM_PROGRAM: "iTerm.app" }, "/opt/homebrew/bin/node");
+    expect(fromTerminal.reason).toMatch(/Full Disk Access is missing/);
+    expect(fromTerminal.fix).toMatch(/iTerm/);
+    const underLaunchd = explainChannelStartError("imessage", err, { XPC_SERVICE_NAME: "ai.tomo" }, "/opt/homebrew/opt/node@22/bin/node");
+    expect(underLaunchd.fix).toMatch(/\/opt\/homebrew\/opt\/node@22\/bin\/node/);
+  });
+
+  it("tells a missing Messages database apart from a missing permission", () => {
+    const err = rpcError("The configured Messages database does not exist. Create or copy chat.db at this path, then retry.");
+    const problem = explainChannelStartError("imessage", err, {});
+    expect(problem.reason).toMatch(/no Messages database/);
+    expect(problem.fix).toMatch(/Open Messages/);
+  });
+
+  it("says how to install imsg when it is not found", () => {
+    const err = Object.assign(new Error("spawn imsg ENOENT"), { code: "ENOENT", syscall: "spawn imsg" });
+    expect(explainChannelStartError("imessage", err, {})).toMatchObject({
+      reason: expect.stringMatching(/isn't installed/), fix: expect.stringMatching(/brew install steipete\/tap\/imsg/),
+    });
+  });
+
+  it("says the Telegram token is wrong on 401 and 404", () => {
+    for (const code of [401, 404]) {
+      const err = Object.assign(new Error(`Call to 'getMe' failed! (${code}: Unauthorized)`), { name: "GrammyError", error_code: code });
+      expect(explainChannelStartError("telegram", err).reason).toMatch(/doesn't accept the bot token/);
+    }
+  });
+
+  it("never shows a Telegram token from an unknown error", () => {
+    const err = new Error("request to https://api.telegram.org/bot123456:ABC-def_ghi/getMe failed");
+    expect(explainChannelStartError("telegram", err).reason).not.toMatch(/ABC-def/);
+  });
+
+  it("falls back to the first line, clipped", () => {
+    expect(explainChannelStartError("web", new Error("first\nsecond")).reason).toBe("first");
+    expect(explainChannelStartError("web", new Error("x".repeat(500))).reason.length).toBeLessThanOrEqual(240);
+  });
+});
+
+describe("fullDiskAccessHolder", () => {
+  it("falls back to a plain description for an unknown terminal", () => {
+    expect(fullDiskAccessHolder({}, "/usr/bin/node")).toBe("the terminal app you started Tomo from");
+  });
+});
+
+describe("explainStartupFailure", () => {
+  it("points at the channels when none started", () => {
+    const err = Object.assign(new Error("x"), { name: "NoChannelStartedError" });
+    expect(explainStartupFailure(err).reason).toMatch(/None of the channels/);
+  });
+});
+
+describe("explainChannelStartError: imsg spawn failure folded into the subscribe error", () => {
+  it("still says imsg is missing", () => {
+    const err = new ImsgRpcResponseError("imsg rpc watch.subscribe not sent: the imsg rpc child never started (spawn error: spawn /nonexistent/imsg ENOENT)");
+    expect(explainChannelStartError("imessage", err, {}).reason).toMatch(/isn't installed/);
+  });
+});

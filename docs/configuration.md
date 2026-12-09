@@ -438,6 +438,7 @@ If LiteLLM returns `System messages are not allowed`, use a LiteLLM build that i
     permissions/              # Group permission request log
     pet.json                  # Virtual pet state
     summons.json              # Active group summons
+    startup.json              # How the last start went: each channel up or down and why (read by `tomo start` / `tomo status`)
     usage/YYYY-MM.ndjson      # Usage ledger: estimated cost and tokens per turn, per model
     usage/backfill.ndjson     # History from before the ledger started (written by 0.17 and older)
   logs/

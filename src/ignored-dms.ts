@@ -25,10 +25,10 @@ export function ignoredDmsPath(tomoHome: string): string {
 /** Throws on unreadable or malformed text. */
 function parseIgnoredDms(text: string): IgnoredDms {
   const parsed = JSON.parse(text) as Partial<IgnoredDms> | null;
-  const list = Array.isArray(parsed?.telegram) ? parsed.telegram : [];
-  return {
-    telegram: list.filter((e): e is IgnoredDm => typeof e?.id === "string" && typeof e.lastSeenAt === "number").slice(0, KEEP),
-  };
+  const list = parsed?.telegram;
+  const valid = (e: unknown): e is IgnoredDm => typeof (e as IgnoredDm)?.id === "string" && typeof (e as IgnoredDm).lastSeenAt === "number";
+  if (!Array.isArray(list) || !list.every(valid)) throw new Error("ignored-dms.json is not in the expected shape");
+  return { telegram: list.slice(0, KEEP) };
 }
 
 export function readIgnoredDms(path: string): IgnoredDms {
@@ -74,6 +74,14 @@ export class IgnoredDmRecorder {
     if (this.timer) return;
     this.timer = setTimeout(() => { this.timer = null; this.flush(); }, wait);
     this.timer.unref?.();
+  }
+
+  /** Write what the trailing timer still holds (daemon shutdown). */
+  flushPending(): void {
+    if (!this.timer) return;
+    clearTimeout(this.timer);
+    this.timer = null;
+    this.flush();
   }
 
   /** Write now (tests; the trailing timer). */

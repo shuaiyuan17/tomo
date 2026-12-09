@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { mkdirSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { describeIgnoredTelegramDms, IgnoredDmRecorder, readIgnoredDms, recentIgnoredTelegramDms } from "../src/ignored-dms.js";
 import { renderIgnoredTelegramDms } from "../src/cli/status.js";
 
@@ -42,15 +42,21 @@ describe("ignored Telegram DMs, for tomo status / doctor", () => {
       now += 60_000;
       vi.advanceTimersByTime(60_000);
       expect(readIgnoredDms(path).telegram.map((e) => e.id)).toEqual(["49", "48", "47"]);
+      // A shutdown inside the interval still writes what is pending.
+      rec.record("telegram", "77", now);
+      rec.flushPending();
+      expect(readIgnoredDms(path).telegram.map((e) => e.id)).toEqual(["77", "49", "48"]);
     } finally { vi.useRealTimers(); }
   });
 
   it("leaves a file it cannot read alone", () => {
     const path = join(ROOT, "bad", "ignored-dms.json");
     mkdirSync(join(ROOT, "bad"), { recursive: true });
-    writeFileSync(path, "not json");
-    new IgnoredDmRecorder(path, () => 0, 0).record("telegram", "111", 1);
-    expect(readIgnoredDms(path).telegram).toEqual([]);
+    for (const bad of ["not json", "null", "{}", '{"telegram":"damaged"}', '{"telegram":[{"id":1}]}']) {
+      writeFileSync(path, bad);
+      new IgnoredDmRecorder(path, () => 0, 0).record("telegram", "111", 1);
+      expect(readFileSync(path, "utf8")).toBe(bad);
+    }
   });
 
   it("records only Telegram private chats (a user ID)", () => {

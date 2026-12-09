@@ -3642,6 +3642,7 @@ export class Agent {
    * bounded, because `start.ts` cannot exit until this resolves.
    */
   async stop(): Promise<void> {
+    this.ignoredDms?.flushPending();
     log.info("Shutting down");
     // Set BEFORE anything awaits: turns are still draining, and each one that
     // ends runs the deferred-restart check. From here on a restart request is

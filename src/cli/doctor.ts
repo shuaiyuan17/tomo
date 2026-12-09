@@ -61,6 +61,9 @@ export interface DoctorEnv {
   daemonPid: number | null;
   startupReport: StartupReport | null;
   imessageChecks: ImessageChecks | null;
+  /** The running daemon's web UI state (web-status.json), when it wrote one. */
+  webState: { state: string; lastError: string | null } | null;
+  now: number;
   autostart: { supported: boolean; enabled: boolean; drift: string[] | null; reinstallCommand: string };
 }
 
@@ -94,14 +97,18 @@ export async function runDoctorChecks(env: DoctorEnv): Promise<CheckResult[]> {
   if (env.authError) {
     add({ name: "Claude", status: "fail", detail: env.authError, fix: "Fix it in `tomo config` → Anthropic authentication" });
   } else if (env.authMethod === "api-key") {
-    add({ name: "Claude", status: "ok", detail: "using an Anthropic API key" });
+    // No login needed, but turns still run on Tomo's Claude Code program.
+    const auth = await env.claudeAuth();
+    add(auth.kind === "missing"
+      ? { name: "Claude", status: "fail", detail: `Tomo's Claude Code program did not run (${auth.detail})`, fix: "Reinstall Tomo: npm install -g tomo-ai" }
+      : { name: "Claude", status: "ok", detail: "using an Anthropic API key" });
   } else {
     const auth = await env.claudeAuth();
     if (auth.kind === "logged-in") add({ name: "Claude", status: "ok", detail: "a stored login was found (not checked with Anthropic)" });
     else if (auth.kind === "logged-out") {
       add(env.liteLlmConfigured
         ? { name: "Claude", status: "warn", detail: "not signed in; fine only if every model goes through LiteLLM", fix: "Run `tomo login` if Tomo should also use Claude" }
-        : { name: "Claude", status: "fail", detail: "not signed in, so Tomo can't answer", fix: "Run `tomo login`" });
+        : { name: "Claude", status: "fail", detail: "no stored Claude login found, so Tomo can't answer", fix: "Run `tomo login`" });
     } else if (auth.kind === "missing") {
       add({ name: "Claude", status: "fail", detail: `Tomo's Claude Code program did not run (${auth.detail})`, fix: "Reinstall Tomo: npm install -g tomo-ai" });
     } else {
@@ -160,7 +167,7 @@ export async function runDoctorChecks(env: DoctorEnv): Promise<CheckResult[]> {
       const checks = env.daemonPid !== null ? env.imessageChecks : null;
       const sighting = checks?.ownerAddressOnThisMac;
       // Still one of the owner's addresses (they may have changed it since).
-      if (sighting && imessageOwner.some((bound) => matchesChannelBinding("imessage", sighting.address, bound))) {
+      if (sighting && env.now - sighting.lastSeenAt < 24 * 3_600_000 && imessageOwner.some((bound) => matchesChannelBinding("imessage", sighting.address, bound))) {
         add({ name: "iMessage account", status: "fail", detail: `this Mac receives messages at your own address ${sighting.address}, so Tomo can't see what you send from it`, fix: "Give Tomo its own Apple ID, or remove your addresses on this Mac: docs/imessage-setup.md" });
       }
     }
@@ -174,6 +181,9 @@ export async function runDoctorChecks(env: DoctorEnv): Promise<CheckResult[]> {
     for (const [name, health] of Object.entries(live?.channels ?? {})) {
       if (name === "web") continue;
       if (health.state === "down") add(fromProblem(`${label(name)} (running Tomo)`, health.problem));
+    }
+    if (env.webEnabled && env.webState && (env.webState.state === "failed" || env.webState.state === "backoff")) {
+      add({ name: "Web UI", status: "fail", detail: `not serving${env.webState.lastError ? ` (${env.webState.lastError})` : ""}`, fix: "See `tomo status`; if another program holds the port, change web.port in config.json and `tomo restart`" });
     }
   } else if (report && (report.state === "failed" || report.state === "crashed")) {
     const down = Object.entries(report.channels).filter((e): e is [string, Extract<ChannelHealth, { state: "down" }>] => e[1].state === "down");
@@ -249,6 +259,10 @@ async function realDoctorEnv(): Promise<DoctorEnv> {
   const { checkAutostartDrift, isAutostartEnabled, isMacOS } = await import("./service.js");
   const { terminalAppName } = await import("../startup-errors.js");
   const { checkTelegramToken, chatDbReadError, imsgVersion } = await import("./setup-probes.js");
+  const { readWebStatus } = await import("../web/status-file.js");
+  // Read the pid file without the lock or stale-file cleanup `tomo status` does: doctor writes nothing.
+  const pidRecord = readPidFileRecord();
+  const daemonPid = pidRecord && isRecordedProcessLive(pidRecord) ? pidRecord.pid : null;
   let drift: ReturnType<typeof checkAutostartDrift> = null;
   try { drift = isMacOS() && isAutostartEnabled() ? checkAutostartDrift() : null; } catch { /* reported as up to date */ }
   return {
@@ -272,10 +286,11 @@ async function realDoctorEnv(): Promise<DoctorEnv> {
     imsgVersion,
     chatDbReadError: () => chatDbReadError(config.imsgDbPath ?? undefined),
     terminalApp: terminalAppName() ?? "your terminal app",
-    // Read the pid file without the lock or stale-file cleanup `tomo status` does: doctor writes nothing.
-    daemonPid: (() => { const r = readPidFileRecord(); return r && isRecordedProcessLive(r) ? r.pid : null; })(),
+    daemonPid,
     startupReport: readStartupReport(startupReportPath(config.tomoHome)),
     imessageChecks: readImessageChecks(imessageChecksPath(config.tomoHome)),
+    webState: (() => { const r = readWebStatus(config.tomoHome); return r && daemonPid !== null && r.daemonPid === daemonPid ? r : null; })(),
+    now: Date.now(),
     autostart: {
       supported: isMacOS(),
       enabled: isMacOS() && isAutostartEnabled(),

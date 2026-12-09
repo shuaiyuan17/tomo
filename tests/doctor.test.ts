@@ -20,6 +20,8 @@ function healthy(o: Partial<DoctorEnv> = {}): DoctorEnv {
     daemonPid: 42,
     startupReport: { pid: 42, startedAt: 1, updatedAt: 2, state: "running", channels: { telegram: { state: "up", since: 1 }, imessage: { state: "up", since: 1 } } },
     imessageChecks: null,
+    webState: null,
+    now: 1_000,
     autostart: { supported: true, enabled: true, drift: null, reinstallCommand: "tomo autostart reinstall" },
     ...o,
   };
@@ -70,6 +72,10 @@ describe("tomo doctor", () => {
     const env = healthy({ startupReport: { pid: 42, startedAt: 1, updatedAt: 2, state: "running",
       channels: { telegram: { state: "down", since: 1, problem: { reason: "Telegram doesn't accept the bot token.", fix: "Copy it again." } } } } });
     expect((await failures(env)).find((r) => r.name === "Telegram (running Tomo)")?.fix).toBe("Copy it again.");
+  });
+
+  it("reports a web UI the running Tomo could not serve", async () => {
+    expect((await failures(healthy({ webState: { state: "backoff", lastError: "port in use" } })))[0]).toMatchObject({ name: "Web UI", status: "fail" });
   });
 
   it("warns about autostart that is off or out of date", async () => {

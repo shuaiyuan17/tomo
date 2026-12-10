@@ -144,10 +144,14 @@ function expectTurnsBack(frames: Sample[]): void {
   const shown = present(frames);
   expect(shown.length).toBe(frames.length);
   expect(new Set(shown.map((s) => s.node)).size, fmt(frames)).toBe(1);
-  const lowest = Math.min(...shown.map((s) => s.opacity));
-  expect(lowest, fmt(frames)).toBeGreaterThan(0.05);
+  const opacity = shown.map((s) => s.opacity), lowest = Math.min(...opacity), turn = opacity.indexOf(lowest);
+  expect(lowest, fmt(frames)).toBeGreaterThan(0);
   expect(lowest, fmt(frames)).toBeLessThan(0.99);
-  for (let i = 1; i < shown.length; i++) expect(Math.abs(shown[i]!.opacity - shown[i - 1]!.opacity), fmt(frames)).toBeLessThan(0.5);
+  // Down to where it was caught, then straight back up: it never starts over from nothing.
+  for (let i = 1; i < shown.length; i++) {
+    if (i <= turn) expect(opacity[i]!, fmt(frames)).toBeLessThanOrEqual(opacity[i - 1]! + 0.001);
+    else expect(opacity[i]!, fmt(frames)).toBeGreaterThanOrEqual(opacity[i - 1]! - 0.001);
+  }
   expect(shown.at(-1)!.opacity, fmt(frames)).toBeGreaterThan(0.99);
   expect(shown.at(-1)!.scale, fmt(frames)).toBeCloseTo(1, 2);
   expect(shown.at(-1)!.exiting).toBe(false);
@@ -163,7 +167,7 @@ it("⌘K springs open, eases out (mounted until it has), and turns back when reo
   expectSpringOpen(await watch(page, card, () => page.keyboard.press("ControlOrMeta+k"), settledOpen));
   expectTurnsBack(await watch(page, card, async () => {
     await page.keyboard.press("Escape");
-    await page.waitForTimeout(60);
+    await page.waitForTimeout(20);
     await page.keyboard.press("ControlOrMeta+k");
   }, settledOpen));
   await browserExpect(page.getByRole("combobox")).toBeFocused();
@@ -258,6 +262,19 @@ async function drag(page: Page, dx: number, steps: number, hold = 0, release = t
   if (release) await page.mouse.up();
 }
 const picture = "[data-lightbox] img";
+/**
+ * A quick drag played in the page (pointer events 16 ms apart, from the shown picture's centre): the
+ * speed it is let go with is the drag's own, not the test runner's latency between steps.
+ */
+async function flick(page: Page, dx: number, steps: number): Promise<void> {
+  await page.locator(`${picture}[data-current]`).evaluate(async (el, { dx, steps }) => {
+    const r = el.getBoundingClientRect(), y = r.top + r.height / 2, x0 = r.left + r.width / 2;
+    const fire = (type: string, x: number) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 7, pointerType: "mouse", isPrimary: true, button: 0, buttons: type === "pointerup" ? 0 : 1, clientX: x, clientY: y }));
+    fire("pointerdown", x0);
+    for (let i = 1; i <= steps; i++) { await new Promise((done) => setTimeout(done, 16)); fire("pointermove", x0 + (dx * i) / steps); }
+    fire("pointerup", x0 + dx);
+  }, { dx, steps });
+}
 
 it("the image viewer: a picture follows the drag; let go fast, it carries on out and the next springs in; let go slowly, it springs back", async () => {
   const page = await open();
@@ -270,7 +287,7 @@ it("the image viewer: a picture follows the drag; let go fast, it carries on out
 
   // A quick flick, short of the swipe distance: it turns the page, the leaving picture carrying on the way it went.
   const leaving = await watch(page, `${picture}[aria-hidden=true]`, async () => {
-    await drag(page, -40, 3);
+    await flick(page, -40, 3);
     await page.locator(`${picture}[aria-hidden=true]`).last().waitFor({ state: "attached" });
   }, gone);
   await browserExpect(page.locator("[data-lightbox-position]")).toHaveText("3 / 3");

@@ -106,6 +106,8 @@ export interface RecordedMessageProps {
   reactions: readonly ShownReaction[];
   /** The message before it is a tapback (Tomo's silence after one is the expected answer). */
   afterTapback: boolean;
+  /** Its meta line shows the time / the channel outright (message-meta.ts metaShown); otherwise on hover or focus only. */
+  showTime: boolean; showChannel: boolean;
   /** Highlighted: its quote was just clicked. */ flash: boolean;
   /** Its interrupted request's Dismiss is being confirmed. */ confirming: boolean;
   /** The owner conversation: the owner's bubbles carry a read receipt. */ receipts: boolean;
@@ -114,7 +116,7 @@ export interface RecordedMessageProps {
 
 /** A recorded message: a tapback line, "No reply", or a message with its header, actions and reactions. */
 export const RecordedMessage = memo(function RecordedMessage(props: RecordedMessageProps) {
-  const { message, parsed, quotedId, request, reactions, afterTapback, flash, confirming, receipts, agent, group, writable, live, sessionId, actions } = props;
+  const { message, parsed, quotedId, request, reactions, afterTapback, showTime, showChannel, flash, confirming, receipts, agent, group, writable, live, sessionId, actions } = props;
   // Memoized: subscribe, so a language switch re-renders the row.
   useTranslation();
   const { sent, reply, body, tapback } = parsed;
@@ -122,7 +124,14 @@ export const RecordedMessage = memo(function RecordedMessage(props: RecordedMess
   const onQuote = quotedId ? () => actions.showMessage(quotedId) : undefined;
   const articleClass = (gap: string) => cn(`message ${message.role} group/message mx-auto ${gap} max-w-[740px] rounded-2xl`,
     flash && "flash-message");
-  const when = <><time dateTime={new Date(message.timestamp).toISOString()} title={messageDateTime(message.timestamp)} className="tabular-nums">{messageTime(message.timestamp)}</time><span>{channelLabel(message.channel)}</span></>;
+  // Repeated meta (the same minute, the same channel as just before) is invisible until a hover or focus.
+  // It keeps its room (nothing in the row changes size when the page above loads), and a quiet time goes
+  // after a shown channel, so no gap opens between the name and the channel.
+  const quiet = "opacity-0 transition-opacity group-hover/message:opacity-100 group-focus-within/message:opacity-100";
+  const time = <time key="time" dateTime={new Date(message.timestamp).toISOString()} title={messageDateTime(message.timestamp)} data-quiet={showTime ? undefined : ""}
+    className={cn("tabular-nums", !showTime && quiet)}>{messageTime(message.timestamp)}</time>;
+  const channel = <span key="channel" data-quiet={showChannel ? undefined : ""} className={cn(!showChannel && quiet)}>{channelLabel(message.channel)}</span>;
+  const when = <>{!showTime && showChannel ? [channel, time] : [time, channel]}</>;
   const interruptedActions = <InterruptedActions request={interrupted} agent={agent} writable={writable} confirming={confirming} actions={actions} />;
   if (tapback) return <article id={`msg-${message.id}`} className={articleClass("mb-5")}>
     <TapbackLine who={group ? i18n.t("chat:reaction.who.participant") : i18n.t("chat:reaction.who.you")} reaction={tapback.reaction} quote={tapback.reply?.excerpt}

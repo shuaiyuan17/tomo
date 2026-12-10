@@ -11,7 +11,8 @@ import { Composer, type ComposerHandle } from "./composer.js";
 import { DayDivider, HistorySkeleton, LiveReply, parseHistory, PendingMessage, RecordedMessage, ThinkingDots, type RowActions, type SentAttachments } from "./conversation-rows.js";
 import { blockKey, interleave, messageKey, pendingKey, type ToolBlock } from "./inline-tools.js";
 import { trapTab } from "./layers.js";
-import { dayDividers } from "./message-meta.js";
+import { dayDividers, metaShown, type MetaStamp } from "./message-meta.js";
+
 import { resumeDelay, useAppeared } from "./motion.js";
 import { pendingUserMessages, recordedReplyIds } from "./pending.js";
 import { collectReactions, type ShownReaction } from "./reactions.js";
@@ -25,6 +26,12 @@ import { i18n, Trans, useTranslation } from "./i18n/index.js";
 
 const NO_REACTIONS: readonly ShownReaction[] = [];
 const notice = "rounded-xl border bg-muted/60 px-4 py-3 text-[13px] [&_code]:whitespace-nowrap";
+
+/** A recorded row's meta props: two booleans, so the memoized row re-renders only when one flips. */
+function metaProps(previous: MetaStamp | undefined, current: MetaStamp): { showTime: boolean; showChannel: boolean } {
+  const shown = metaShown(previous, current);
+  return { showTime: shown.time, showChannel: shown.channel };
+}
 
 function revokeSentImages(entry?: SentAttachments) {
   if (!entry?.images) return;
@@ -302,6 +309,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
             const request = message.requestId ? requestById.get(message.requestId) : undefined;
             return <RecordedMessage message={message} parsed={parsed[index].parsed} quotedId={parsed[index].quotedId} request={request}
               reactions={reactions.get(message.id) ?? NO_REACTIONS} afterTapback={!!parsed[index - 1]?.parsed.tapback}
+              {...metaProps(history.messages[index - 1], message)}
               flash={flashId === message.id}
               confirming={!!message.requestId && confirmDismiss === message.requestId} {...rowProps} />;
           })()}</div>}

@@ -1886,7 +1886,8 @@ it("the page comes in on a cold start — frame, then names, then the conversati
     const flags = { attrAtStart: false };
     (window as unknown as { __intro: unknown }).__intro = { seen, flags };
     const layer = (el: Element) => el.matches('[data-testid="app-header"]') ? "shell" : el.matches('[data-testid="header-title"]') ? "title"
-      : el.matches('[data-slot="message-scroller-content"]') ? "content" : el.matches("#sidebar nav") ? "nav" : el.closest("#sidebar") ? "sidebar" : "other";
+      : el.matches('[data-intro="shell"]') ? "frame" : el.matches('[data-slot="message-scroller"]') ? "content"
+      : el.matches("#sidebar nav") ? "nav" : el.closest("#sidebar") ? "sidebar" : "other";
     const look = () => {
       if (document.documentElement.hasAttribute("data-intro")) flags.attrAtStart = true;
       for (const animation of document.getAnimations()) {
@@ -1905,9 +1906,13 @@ it("the page comes in on a cold start — frame, then names, then the conversati
   await page.waitForTimeout(1_000);
   const { seen, flags } = await page.evaluate(() => (window as unknown as { __intro: { seen: Record<string, { delay: number; end: number }>; flags: { attrAtStart: boolean } } }).__intro);
   expect(flags.attrAtStart).toBe(true);
-  expect(Object.keys(seen).sort()).toEqual(expect.arrayContaining(["content", "nav", "shell", "sidebar", "title"]));
+  // The frame and the names always play; what was loaded plays when its data is there in the first moment
+  // (a slow start lets it just appear), so it is checked when it played.
+  expect(Object.keys(seen)).toEqual(expect.arrayContaining(["frame", "nav", "shell", "title"]));
+  expect(Object.keys(seen).filter((layer) => !["content", "frame", "nav", "shell", "sidebar", "title"].includes(layer))).toEqual([]);
   // Frame first, names a moment later, what was loaded last; a short whole.
   expect(seen.shell!.delay).toBe(0);
+  expect(seen.frame!.delay).toBe(0);
   expect(seen.title!.delay).toBeGreaterThan(0);
   expect(seen.nav!.delay).toBe(seen.title!.delay);
   for (const entry of Object.values(seen)) expect(entry.end).toBeLessThanOrEqual(600);

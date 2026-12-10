@@ -85,6 +85,18 @@ describe("the entrance on a cold start", () => {
     }
   });
 
+  it("content mid-rise drops its class when the first input ends the entrance (a remount then cannot replay it)", async () => {
+    reduced(false);
+    const { startIntro, useIntro } = await load();
+    startIntro();
+    function Piece() { return createElement("div", { id: "rising", ...useIntro(true) }); }
+    root = createRoot(host);
+    act(() => root!.render(createElement(Piece)));
+    expect(host.querySelector("#rising")!.className).toBe("intro-rise");
+    act(() => { window.dispatchEvent(new Event("pointerdown")); });
+    expect(host.querySelector("#rising")!.className).toBe("");
+  });
+
   it("does not play under reduced motion, nor in a tab opened in the background", async () => {
     reduced(true);
     expect((await load()).startIntro()).toBe(false);

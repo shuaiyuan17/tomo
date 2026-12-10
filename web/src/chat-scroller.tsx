@@ -49,7 +49,7 @@ const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(pre
  * `top`: what sits above the transcript (Load earlier, notes); not rows.
  */
 export function ChatScroller(props: { keys: readonly string[]; lastRowId?: string; busy: boolean; top: ReactNode; handle: Ref<ChatScrollerHandle>; children: ReactNode;
-  /** The rows' part in the page's entrance (intro.ts). */ intro?: { className?: string; style?: CSSProperties } }) {
+  /** The history's part in the page's entrance (intro.ts): the rows, what is above them (the empty conversation's welcome) and its edges, as one. */ intro?: { className?: string; style?: CSSProperties } }) {
   return <MessageScrollerProvider autoScroll defaultScrollPosition="last-anchor"><Frame {...props} /></MessageScrollerProvider>;
 }
 
@@ -96,7 +96,7 @@ function Frame({ keys, lastRowId, busy, top, handle, children, intro }: Paramete
   const refollow = (el: HTMLElement) => { if (el.scrollHeight - el.scrollTop - el.clientHeight <= 2) scrollToEnd({ behavior: "auto" }); };
   const touchY = useRef<number | null>(null);
   const count = unseen.size;
-  return <MessageScroller className="-mr-4 min-h-0 w-auto flex-1 self-stretch max-phone:-mr-2">
+  return <MessageScroller style={intro?.style} className={cn("-mr-4 min-h-0 w-auto flex-1 self-stretch max-phone:-mr-2", intro?.className)}>
     <MessageScrollerViewport ref={viewport} aria-label={i18n.t("chat:scroll.history")} className="pt-6 pr-4 pb-6 max-phone:pt-4 max-phone:pr-2"
       onPointerDown={(e) => {
         release.current();
@@ -115,7 +115,7 @@ function Frame({ keys, lastRowId, busy, top, handle, children, intro }: Paramete
       onTouchMove={(e) => { const y = e.touches[0]?.clientY; if (touchY.current !== null && y !== undefined && y < touchY.current) refollow(e.currentTarget); }}
       onScroll={(e) => { if (dragging.current) { dragging.current = false; e.currentTarget.dispatchEvent(new WheelEvent("wheel", { bubbles: true })); } }}>
       {top}
-      <MessageScrollerContent aria-busy={busy} style={intro?.style} className={cn("min-h-0 gap-0", intro?.className)}><Anchors.Provider value={opening.current ?? NONE}>{children}</Anchors.Provider></MessageScrollerContent>
+      <MessageScrollerContent aria-busy={busy} className="min-h-0 gap-0"><Anchors.Provider value={opening.current ?? NONE}>{children}</Anchors.Provider></MessageScrollerContent>
     </MessageScrollerViewport>
     {/* The history softens into the composer: an overlay beside the viewport, never a mask on it (an
         ancestor's mask clips fixed descendants such as the image Lightbox). It leaves the scrollbar gutter alone. */}

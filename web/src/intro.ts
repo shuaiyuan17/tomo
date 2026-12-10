@@ -28,6 +28,8 @@ export const INTRO_MS = INTRO_WINDOW_MS + INTRO_RISE_MS;
 
 let startedAt: number | null = null;
 let over = false;
+/** Pieces of content still in the entrance, told when it ends early. */
+const onEnd = new Set<() => void>();
 
 /**
  * Starts the entrance, once, just before the first render. False when it does not play.
@@ -48,6 +50,7 @@ export function startIntro(win: Window = window): boolean {
     for (const input of inputs) win.removeEventListener(input, end, true);
     delete doc.documentElement.dataset.intro;
     for (const animation of doc.getAnimations?.() ?? []) if ((animation as CSSAnimation).animationName?.startsWith("intro-")) animation.finish();
+    for (const done of [...onEnd]) done();
   };
   for (const input of inputs) win.addEventListener(input, end, { capture: true, passive: true });
   win.setTimeout(end, INTRO_MS + 100);
@@ -78,6 +81,14 @@ export function useIntro(ready: boolean, at = INTRO_CONTENT_AT): { className?: s
   const [state, setState] = useState<IntroPhase>(() => introPhase(elapsedNow(), ready, at));
   // Ready while waiting: rising from this render on, before it is painted.
   useLayoutEffect(() => { if (state.phase === "wait" && ready) setState(introPhase(elapsedNow(), true, at)); }, [state.phase, ready, at]);
+  // The entrance ended early (the owner's first input): done now, so no class is left to replay on a remount.
+  useEffect(() => {
+    if (state.phase === "done") return;
+    const done = () => setState({ phase: "done" });
+    if (over) { done(); return; }
+    onEnd.add(done);
+    return () => { onEnd.delete(done); };
+  }, [state.phase]);
   useEffect(() => {
     if (state.phase === "done") return;
     const left = state.phase === "wait" ? INTRO_WINDOW_MS - (elapsedNow() ?? INTRO_WINDOW_MS) : state.delay + INTRO_RISE_MS + 50;

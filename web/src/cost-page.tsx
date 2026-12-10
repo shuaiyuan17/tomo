@@ -88,14 +88,18 @@ function CostSkeleton() {
   </div>;
 }
 
-/** The plan's 5-hour and 7-day quota from the newest sample in limits.ndjson; nothing without one. */
+/**
+ * The plan's 5-hour and 7-day quota from the newest sample in limits.ndjson; nothing without one.
+ * Shown on a phone only: wider, the sidebar's Plan usage is on the same screen, live and refreshable,
+ * and a second, older reading beside it only disagreed with it.
+ */
 export const QuotaBar = memo(function QuotaBar({ limits }: { limits: WebCostLimits }) {
   const { t } = useTranslation(["cost", "common"]);
   const windows = quotaWindows(limits.windows);
   if (!windows.length) return null;
   const now = Date.now();
   const sampled = Date.parse(limits.sampledAt);
-  return <section aria-label={t("common:usage.heading")} className={cn(card, "flex flex-wrap items-center gap-x-8 gap-y-3 px-6 py-3.5 max-phone:px-4")}>
+  return <section aria-label={t("common:usage.heading")} className={cn(card, "flex flex-wrap items-center gap-x-8 gap-y-3 px-6 py-3.5 max-phone:px-4 min-phone:hidden")}>
     <p className="eyebrow shrink-0 max-[1100px]:w-full" title={Number.isFinite(sampled) ? t("quota.sampled", { when: formatDate(sampled, { dateStyle: "medium", timeStyle: "medium" }) }) : undefined}>{t("common:usage.heading")}
       {Number.isFinite(sampled) && <span className="normal-case tracking-normal">{t("quota.asOf", { when: formatDate(sampled, now - sampled > 86_400_000 ? { hour: "numeric", minute: "2-digit", month: "short", day: "numeric" } : { hour: "numeric", minute: "2-digit" }) })}</span>}</p>
     <div className="grid min-w-0 flex-1 grid-cols-2 gap-x-8 gap-y-2.5 max-[1100px]:grid-cols-1">{windows.map(({ title, window }) => {

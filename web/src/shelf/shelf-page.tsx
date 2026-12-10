@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ComponentType } from "react";
+import { useCallback, useEffect, useRef, useState, type ComponentType, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { AlertCircle, AppWindow, ArrowLeft, Download, File as FileIcon, FileSpreadsheet, FileText, Image as ImageIcon, Library, Maximize2, Minimize2, Presentation, RefreshCw, ScrollText } from "lucide-react";
 import type { ShelfKind } from "../../../src/shelf/files.js";
@@ -21,8 +21,9 @@ import { onResume } from "../resume.js";
 import { useResource } from "../study-data.js";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia } from "@/components/ui/empty";
 import { useNow } from "../use-now.js";
+import { trapTab } from "../layers.js";
 import { shelfHash } from "./route.js";
-import { shelfChips, shelfFiltered, shelfWeeks, type ShelfCategory } from "./groups.js";
+import { shelfCategory, shelfChips, shelfFiltered, shelfWeeks, type ShelfCategory } from "./groups.js";
 
 registerNamespace("shelf", enShelf, zhShelf);
 
@@ -88,6 +89,9 @@ export function ShelfPage({ name, inert }: { name: string | null; inert: boolean
   const [measure, wide] = useWiderThan(SHELF_SPLIT_PX);
   const items = resource.state === "ready" ? resource.value.items : undefined;
   const item = name && items ? items.find((i) => i.name === name) : undefined;
+  // The item the address names is never filtered out of sight (a link, Back): the chips go back to All.
+  const hidden = item && chip !== "all" && shelfCategory(item.kind) !== chip;
+  useEffect(() => { if (hidden) setChip("all"); }, [hidden]);
   const header = <div className="flex items-center gap-2 border-b pb-1">
     <h1 className="m-0 min-w-0 flex-1 truncate px-0.5 text-[13px] font-medium text-muted-foreground">
       {items ? t("count", { count: items.length }) : t("label")}</h1>
@@ -227,9 +231,15 @@ function ShelfCard({ item, autoOpen, selected, select }: { item: WebShelfItem; a
   const open = () => {
     if (select) { replaceShelfHash(item.name); return; }
     if (item.kind === "page") { window.location.hash = shelfHash(item.name); return; }
-    if (item.kind === "image") { void openPicture(); return; }
+    // A note, text or picture opens through its address too, so the address always says what is open
+    // (and a window widened past the split shows the same item in the pane).
+    if (item.kind === "image" || file.kind === "markdown" || file.kind === "text") { replaceShelfHash(item.name); return; }
     void file.open();
   };
+  // A picture read or shown when the card goes (a filter, the split, leaving the Shelf) is let go.
+  const pictureShown = useRef<string | undefined>(undefined);
+  pictureShown.current = picture;
+  useEffect(() => () => { pictureOpening.current++; if (pictureShown.current) URL.revokeObjectURL(pictureShown.current); }, []);
   // Opened once by its address; a PDF or a download needs a click (a browser refuses them unasked).
   const opened = useRef(false);
   useEffect(() => {
@@ -319,18 +329,24 @@ function PageView({ item, inert }: { item: WebShelfItem; inert: boolean }) {
 function ShelfPane({ item }: { item: WebShelfItem | undefined }) {
   const { t } = useTranslation("shelf");
   const [expanded, setExpanded] = useState(false);
+  const pane = useRef<HTMLElement>(null);
+  // Full screen is modal: Tab stays inside, Escape leaves (from the page around the frame; inside the
+  // sandboxed frame its own keys are its own, and the button is there).
   useEffect(() => {
     if (!expanded) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); setExpanded(false); } };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { e.preventDefault(); setExpanded(false); return; }
+      if (e.key === "Tab" && pane.current) trapTab(pane.current, e);
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [expanded]);
   if (!item) return <section data-testid="shelf-pane" className="grid min-w-0 flex-1 place-items-center p-6">
     <p className="m-0 text-[13px] text-muted-foreground">{t("pane.pick")}</p></section>;
-  return <PaneContent item={item} expanded={expanded} onExpanded={setExpanded} />;
+  return <PaneContent ref={pane} item={item} expanded={expanded} onExpanded={setExpanded} />;
 }
 
-function PaneContent({ item, expanded, onExpanded }: { item: WebShelfItem; expanded: boolean; onExpanded: (expanded: boolean) => void }) {
+function PaneContent({ ref, item, expanded, onExpanded }: { ref: Ref<HTMLElement>; item: WebShelfItem; expanded: boolean; onExpanded: (expanded: boolean) => void }) {
   const { t } = useTranslation("shelf");
   const url = shelfFileUrl(item.name);
   const file = useFileOpener(item.name, url);
@@ -338,6 +354,8 @@ function PaneContent({ item, expanded, onExpanded }: { item: WebShelfItem; expan
   const reads = item.kind === "markdown" || item.kind === "text" || item.kind === "image";
   const read = useShelfRead(item, reads);
   const iconLabel = expanded ? t("pane.collapse") : t("pane.expand");
+  const toggle = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (expanded) toggle.current?.focus(); }, [expanded]);
   let content;
   if (item.kind === "page") {
     content = <iframe key={`${item.name}:${item.updatedAt}`} src={url} title={item.title} sandbox={SHELF_FRAME_SANDBOX} referrerPolicy="no-referrer" data-testid="shelf-frame"
@@ -362,7 +380,8 @@ function PaneContent({ item, expanded, onExpanded }: { item: WebShelfItem; expan
         : <Button variant="outline" size="sm" onClick={() => void file.download()}><Download strokeWidth={1.75} />{t("download", { name: item.name })}</Button>}
     </div>;
   }
-  return <section data-testid="shelf-pane" data-expanded={expanded || undefined} aria-label={item.title}
+  return <section ref={ref} data-testid="shelf-pane" data-expanded={expanded || undefined} aria-label={item.title}
+    role={expanded ? "dialog" : undefined} aria-modal={expanded || undefined}
     className={cn("flex min-h-0 min-w-0 flex-col gap-2", expanded ? "fixed inset-0 z-50 bg-background p-4" : "flex-1 px-6 pt-3 pb-4")}>
     <div className="flex min-w-0 items-center gap-2">
       <div className="flex min-w-0 flex-1 flex-col leading-tight">
@@ -370,7 +389,7 @@ function PaneContent({ item, expanded, onExpanded }: { item: WebShelfItem; expan
         <span className="truncate text-[11.5px] text-muted-foreground">{file.failed ? <span className="text-destructive">{t("failed")}</span>
           : item.kind === "page" ? t("sandboxed", { time: updated }) : t("meta", { kind: t(`kind.${item.kind}`), time: updated })}</span>
       </div>
-      <Button variant="outline" size="sm" aria-pressed={expanded} onClick={() => onExpanded(!expanded)}>
+      <Button ref={toggle} variant="outline" size="sm" aria-pressed={expanded} onClick={() => onExpanded(!expanded)}>
         {expanded ? <Minimize2 strokeWidth={1.75} /> : <Maximize2 strokeWidth={1.75} />}{iconLabel}</Button>
       <Button variant="outline" size="sm" aria-label={t("download", { name: item.name })} onClick={() => void file.download()}>
         <Download strokeWidth={1.75} />{t("pane.download")}</Button>

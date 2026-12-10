@@ -12,6 +12,7 @@ import { Agent, MockChannel, installAgentTestHooks, mockConfig } from "../helper
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
 import { watchBus } from "../../src/watch/bus.js";
+import { weekStart } from "../../web/src/shelf/groups.js";
 
 /**
  * The Shelf page end to end: the real page against the real web process
@@ -142,9 +143,12 @@ it("a page opens full size in the Shelf's sandboxed iframe, and reaches nothing 
 
 
 it("filters by kind and puts this week's things apart from earlier ones", async () => {
-  put("tool.html", "<title>Pour-over calculator</title><p>hi</p>", 10);
-  put("weekly-notes.md", "# Week of December 7\n", 20);
-  put("old-list.pdf", "%PDF-1.4\n", 30 * 86_400);
+  // Dated from this week's Monday (a minute or two after it: at worst just ahead of the clock, which
+  // counts as this week), so the test holds at any hour, Monday midnight too.
+  const sinceMonday = (Date.now() - weekStart(Date.now())) / 1000;
+  put("tool.html", "<title>Pour-over calculator</title><p>hi</p>", sinceMonday - 120);
+  put("weekly-notes.md", "# Week of December 7\n", sinceMonday - 60);
+  put("old-list.pdf", "%PDF-1.4\n", sinceMonday + 30 * 86_400);
   await goShelf();
   const sections = page.locator("[data-shelf-section]");
   await browserExpect(sections).toHaveCount(2);
@@ -162,7 +166,11 @@ it("filters by kind and puts this week's things apart from earlier ones", async 
   await page.getByRole("button", { name: "Apps", exact: true }).click();
   await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(1);
   await browserExpect(sections).toHaveCount(1);
-  await page.getByRole("button", { name: "All", exact: true }).click();
+  // An address naming an item the chip hides (a link, Back) brings everything back, and opens it.
+  await goShelf("#shelf/weekly-notes.md");
+  await browserExpect(page.locator("[data-file-preview] [data-preview-markdown] h1")).toHaveText("Week of December 7");
+  await browserExpect(page.getByRole("button", { name: "All", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
   await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(3);
 });
 
@@ -193,9 +201,23 @@ it("on a wide screen shows the list and the chosen item side by side", async () 
   await browserExpect(page).toHaveURL(/#shelf\/weekly-notes\.md$/);
   await browserExpect(pane.locator("[data-preview-markdown] strong")).toHaveText("Done:");
   await browserExpect(page.locator("[data-file-preview]")).toHaveCount(0);
+  // Full screen keeps Tab inside it.
+  await pane.getByRole("button", { name: "Full screen" }).click();
+  await browserExpect(pane.getByRole("button", { name: "Exit full screen" })).toBeFocused();
+  for (let i = 0; i < 3; i++) await page.keyboard.press("Tab");
+  expect(await page.evaluate(() => !!document.activeElement?.closest('[data-testid="shelf-pane"]'))).toBe(true);
+  await page.keyboard.press("Escape");
   // Narrower, the same address is the list with the note opened over it, and a page fills the view.
   await page.setViewportSize({ width: 900, height: 900 });
   await browserExpect(shelfView).toHaveAttribute("data-layout", "list");
+  await browserExpect(page.locator("[data-file-preview] [data-preview-markdown] strong")).toHaveText("Done:");
+  await page.keyboard.press("Escape");
+  // A note opened from the narrow list is in the address too, so widening shows it in the pane.
+  await page.getByRole("button", { name: "Open Week of December 7" }).click();
+  await browserExpect(page).toHaveURL(/#shelf\/weekly-notes\.md$/);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await browserExpect(pane.locator("[data-preview-markdown] strong")).toHaveText("Done:");
+  await page.setViewportSize({ width: 900, height: 900 });
   await goShelf("#shelf/tool.html");
   await browserExpect(page.getByTestId("shelf-page")).toBeVisible();
   await browserExpect(page.getByTestId("shelf-pane")).toHaveCount(0);

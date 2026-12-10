@@ -188,9 +188,11 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   const parsed = useMemo(() => parseHistory(history.messages), [history.messages]);
   const messageIndex = useMemo(() => new Map(history.messages.map((m, i) => [m.id, i])), [history.messages]);
   // Who reacted to what: recorded tapbacks, this page's pending ones, and Tomo's (kept by the daemon).
-  const pilled = useMemo(() => pilledTapbacks(history.messages, pendingWithoutSent), [history.messages, pendingWithoutSent]);
-  const reactions = useMemo(() => collectReactions(history.messages, pendingWithoutSent, webReactions, group),
-    [history.messages, pendingWithoutSent, webReactions, group]);
+  // Short quotes are matched for sure only once the whole history is loaded (an older "OK" may be the one).
+  const complete = !history.nextCursor;
+  const pilled = useMemo(() => pilledTapbacks(history.messages, pendingWithoutSent, complete), [history.messages, pendingWithoutSent, complete]);
+  const reactions = useMemo(() => collectReactions(history.messages, pendingWithoutSent, webReactions, group, complete),
+    [history.messages, pendingWithoutSent, webReactions, group, complete]);
   // What a row's meta line is compared with: the last row above it that shows (not a hidden tapback or silence).
   const shownBefore = useMemo(() => previousShown(history.messages, (i) => {
     const message = history.messages[i];

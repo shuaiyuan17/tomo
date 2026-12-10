@@ -5,6 +5,8 @@
  * or its request waits on the owner's Resend / Dismiss).
  */
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { HistoryMessage, WebRequest } from "../src/web/protocol.js";
@@ -83,7 +85,8 @@ describe("a pill says its tapback's time and channel", () => {
     expect(pill).toMatchObject({ at: 4000, channel: "imessage" });
   });
   it("in its label, and as a quiet word shown on hover, focus or a tap on the message", () => {
-    const at = new Date(2026, 10, 15, 21, 54).getTime();
+    const today = new Date(); today.setHours(21, 54, 0, 0);
+    const at = today.getTime();
     const html = renderToStaticMarkup(createElement(ReactionPills, { reactions: [{ from: "you", reaction: REACTIONS[0], at, channel: "imessage" }], agent: "Tomo" }));
     const host = document.createElement("div");
     host.innerHTML = html;
@@ -93,8 +96,47 @@ describe("a pill says its tapback's time and channel", () => {
     expect(when.textContent).toMatch(/9:54\s?PM · iMessage/);
     expect(when.className).toMatch(/\bhidden\b/);
     expect(when.className).toMatch(/group-focus-within\/message:inline/);
+    // Another day: the label names it, so a screen reader gets the date too.
+    const earlier = new Date(today); earlier.setDate(earlier.getDate() - 1);
+    const older = renderToStaticMarkup(createElement(ReactionPills, { reactions: [{ from: "you", reaction: REACTIONS[0], at: earlier.getTime(), channel: "imessage" }], agent: "Tomo" }));
+    expect(older).toMatch(/aria-label="You loved this · Yesterday · 9:54\s?PM · iMessage"/);
     // Tomo's reactions carry no time: nothing added.
     const agentPill = renderToStaticMarkup(createElement(ReactionPills, { reactions: [{ from: "agent", reaction: REACTIONS[0] }], agent: "Tomo" }));
     expect(agentPill).not.toContain("reaction-when");
+  });
+});
+
+describe("with older history still to load", () => {
+  const loaded = [
+    msg("1", "assistant", "OK"),
+    msg("2", "assistant", "The migration renames files and never rewrites them."),
+    msg("3", "user", formatReactionMarker("like", "OK")),
+    msg("4", "user", formatReactionMarker("love", "The migration renames files and never rewrites them.")),
+  ];
+  it("a short quote is not sure (an older \"OK\" may be the one): no pill, its line stays", () => {
+    expect([...pilledTapbacks(loaded, [], false)]).toEqual(["4"]);
+    expect(collectReactions(loaded, [], {}, false, false).get("1")).toBeUndefined();
+    // Once everything is loaded, the only "OK" is the one.
+    expect([...pilledTapbacks(loaded, [], true)].sort()).toEqual(["3", "4"]);
+  });
+  it("the conversation says whether older history is left to load", () => {
+    const source = readFileSync(resolve(import.meta.dirname, "../web/src/conversation.tsx"), "utf8");
+    expect(source).toMatch(/const complete = !history\.nextCursor;/);
+    expect(source).toMatch(/pilledTapbacks\(history\.messages, pendingWithoutSent, complete\)/);
+    expect(source).toMatch(/collectReactions\(history\.messages, pendingWithoutSent, webReactions, group, complete\)/);
+  });
+  it("a long quote names its message anyway", () => {
+    expect(collectReactions(loaded, [], {}, false, false).get("2")?.[0].reaction.kind).toBe("love");
+  });
+});
+
+describe("a cut quote", () => {
+  it("counts every message that starts with it, not only the one it equals", () => {
+    const long = "Picked up the stale pull request and split it into three smaller ones, then merged the first";
+    const cut = `${[...long].slice(0, 60).join("").trimEnd()}…`;
+    // One message that is the cut text itself, one the quote may have been cut from.
+    const list = [msg("1", "assistant", long), msg("2", "assistant", cut), msg("3", "user", formatReactionMarker("like", long))];
+    expect(parseHistory(list)[2].parsed.tapback?.reply?.truncated).toBe(true);
+    expect([...pilledTapbacks(list)]).toEqual([]);
   });
 });

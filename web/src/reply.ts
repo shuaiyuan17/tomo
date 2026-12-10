@@ -81,9 +81,8 @@ export function findQuoted<T extends { id: string; content: string; timestamp: n
 }
 
 /**
- * Every message the quote could be (by findQuoted's rule), nearest first: the exact matches, or, only
- * when there are none and the excerpt may be a cut, the ones that start with it. More than one means
- * findQuoted's pick is a guess.
+ * Every message the quote could be, nearest first: the exact matches, then, when the excerpt may be a
+ * cut, the others that start with it (findQuoted takes the first). More than one means its pick is a guess.
  */
 export function quotedMatches<T extends { id: string; content: string; timestamp: number; role?: string }>(messages: T[], replyIndex: number, reply: ReplyContext): T[] {
   if (!reply.excerpt) return [];
@@ -95,7 +94,8 @@ export function quotedMatches<T extends { id: string; content: string; timestamp
   // Each message's text as the transcript has it, and as a quote of it reads (quotableText).
   const forms = (m: T) => [normalize(m.content), quotableText(m.role ?? "user", m.content)];
   const same = earlier.filter((m) => forms(m).includes(exact));
-  if (same.length || !reply.truncated) return same;
+  if (!reply.truncated) return same;
+  // A cut excerpt fits every message that starts with it too: those count, after the exact ones.
   const prefix = exact.replace(/…$/, "").trimEnd();
-  return prefix ? earlier.filter((m) => forms(m).some((form) => form.startsWith(prefix))) : [];
+  return prefix ? [...same, ...earlier.filter((m) => !same.includes(m) && forms(m).some((form) => form.startsWith(prefix)))] : same;
 }

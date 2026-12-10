@@ -65,10 +65,19 @@ function pendingQuote(request: WebRequest): ReplyContext | undefined {
   return text ? { verb: "reacting", excerpt: text, truncated: text.endsWith("…") } : undefined;
 }
 
-/** The one message a quote can only mean; none when nothing matches or several could (a pill there would be a guess). */
-function onlyMatch(list: HistoryMessage[], index: number, quote: ReplyContext): HistoryMessage | undefined {
+/** A quote this long names its message even with older history not loaded yet (a short "OK" does not). */
+export const DISTINCTIVE_QUOTE = 24;
+
+/**
+ * The one message a quote can only mean: the only loaded match, and either nothing older is left to load
+ * or the quote is long enough to be distinctive. None when nothing matches or it could be another (a pill
+ * there would be a guess, and "Load earlier" could move it).
+ */
+function onlyMatch(list: HistoryMessage[], index: number, quote: ReplyContext, complete: boolean): HistoryMessage | undefined {
   const matches = quotedMatches(list, index, quote);
-  return matches.length === 1 ? matches[0] : undefined;
+  if (matches.length !== 1) return undefined;
+  const text = (quote.excerpt ?? "").replace(/\s+/g, " ").replace(/…$/, "").trim();
+  return complete || [...text].length >= DISTINCTIVE_QUOTE ? matches[0] : undefined;
 }
 
 /**
@@ -76,25 +85,25 @@ function onlyMatch(list: HistoryMessage[], index: number, quote: ReplyContext): 
  * on it (its reaction, its own message id, time and channel). A tapback whose quote fits several
  * messages ("OK") gets no pill and keeps its line.
  */
-function recordedTapbacks(messages: readonly HistoryMessage[]): Map<string, { reaction: ReactionKind; tapbackId: string; at: number; channel?: string }> {
+function recordedTapbacks(messages: readonly HistoryMessage[], complete: boolean): Map<string, { reaction: ReactionKind; tapbackId: string; at: number; channel?: string }> {
   const out = new Map<string, { reaction: ReactionKind; tapbackId: string; at: number; channel?: string }>();
   const list = messages as HistoryMessage[];
   list.forEach((message, index) => {
     if (message.role !== "user") return;
     const tapback = parseTapback(message.content);
-    const target = tapback?.reply && onlyMatch(list, index, tapback.reply);
+    const target = tapback?.reply && onlyMatch(list, index, tapback.reply, complete);
     if (target) out.set(target.id, { reaction: tapback.reaction, tapbackId: message.id, at: message.timestamp, channel: message.channel });
   });
   return out;
 }
 
 /** This page's pending tapbacks whose message was found: target id → the pending reaction (it replaces a recorded one's pill). */
-function pendingTapbacks(messages: readonly HistoryMessage[], pending: readonly WebRequest[]): Map<string, ShownReaction> {
+function pendingTapbacks(messages: readonly HistoryMessage[], pending: readonly WebRequest[], complete: boolean): Map<string, ShownReaction> {
   const out = new Map<string, ShownReaction>();
   const list = messages as HistoryMessage[];
   for (const request of pending) {
     const quote = request.reply?.reaction ? pendingQuote(request) : undefined;
-    const target = quote && onlyMatch(list, list.length, quote);
+    const target = quote && onlyMatch(list, list.length, quote, complete);
     if (target) out.set(target.id, { from: "you", reaction: reactionKind(request.reply!.reaction!), pending: true });
   }
   return out;
@@ -103,12 +112,13 @@ function pendingTapbacks(messages: readonly HistoryMessage[], pending: readonly 
 /**
  * The recorded tapbacks the chat shows as a pill on the message they reacted to (the latest per
  * message, unless a pending one of this page's has taken its pill): their own line would say the same
- * thing again. A tapback whose message is not loaded, one a later tapback replaced, or one whose pill a
- * pending tapback is showing instead keeps its line.
+ * thing again. A tapback whose message is not loaded or not certain (onlyMatch; `complete`: no older
+ * history left to load), one a later tapback replaced, or one whose pill a pending tapback is showing
+ * instead keeps its line.
  */
-export function pilledTapbacks(messages: readonly HistoryMessage[], pending: readonly WebRequest[] = []): Set<string> {
-  const replaced = pendingTapbacks(messages, pending);
-  return new Set([...recordedTapbacks(messages)].filter(([targetId]) => !replaced.has(targetId)).map(([, t]) => t.tapbackId));
+export function pilledTapbacks(messages: readonly HistoryMessage[], pending: readonly WebRequest[] = [], complete = true): Set<string> {
+  const replaced = pendingTapbacks(messages, pending, complete);
+  return new Set([...recordedTapbacks(messages, complete)].filter(([targetId]) => !replaced.has(targetId)).map(([, t]) => t.tapbackId));
 }
 
 /**
@@ -118,10 +128,10 @@ export function pilledTapbacks(messages: readonly HistoryMessage[], pending: rea
  * pending ones), then Tomo's.
  */
 export function collectReactions(messages: readonly HistoryMessage[], pending: readonly WebRequest[],
-  agentReactions: Readonly<Record<string, WebReaction>>, group: boolean): Map<string, ShownReaction[]> {
+  agentReactions: Readonly<Record<string, WebReaction>>, group: boolean, complete = true): Map<string, ShownReaction[]> {
   const owner = new Map<string, ShownReaction>();
-  for (const [targetId, { reaction, at, channel }] of recordedTapbacks(messages)) owner.set(targetId, { from: group ? "participant" : "you", reaction, at, channel });
-  for (const [targetId, reaction] of pendingTapbacks(messages, pending)) owner.set(targetId, reaction);
+  for (const [targetId, { reaction, at, channel }] of recordedTapbacks(messages, complete)) owner.set(targetId, { from: group ? "participant" : "you", reaction, at, channel });
+  for (const [targetId, reaction] of pendingTapbacks(messages, pending, complete)) owner.set(targetId, reaction);
   const out = new Map<string, ShownReaction[]>();
   for (const [id, reaction] of owner) out.set(id, [reaction]);
   const byRequest = new Map(messages.filter((m) => m.role === "user" && m.requestId).map((m) => [m.requestId!, m.id]));

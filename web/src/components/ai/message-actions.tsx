@@ -18,7 +18,7 @@ import type { WebReaction } from "../../../../src/web/protocol.js";
 import { REACTIONS, type ShownReaction } from "../../reactions.js";
 import { Trans, useTranslation } from "../../i18n/index.js";
 import { useAppeared } from "../../motion.js";
-import { channelLabel, messageDateTime, messageTime } from "../../message-meta.js";
+import { channelLabel, dayLabel, differentDay, messageDateTime, messageTime } from "../../message-meta.js";
 
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: chat:reaction.who.*
@@ -108,7 +108,9 @@ export function ReactionPills({ reactions, agent, className }: { reactions: read
       const sentence = t("reaction.sentence", { who, verb: shown.reaction.verb, target: t("reaction.this") }).replace(/<\/?who>/g, "");
       // A recorded tapback's own time and channel: its line is not shown, so the pill says them (in its label,
       // and as a quiet word beside the emoji on hover, on focus, or when the message is tapped on a touch screen).
-      const when = shown.at === undefined ? undefined : [messageTime(shown.at), channelLabel(shown.channel)].filter(Boolean).join(" · ");
+      // The day too when it is not today ("Yesterday", "Sat, Nov 8"): the label is all a screen reader gets.
+      const when = shown.at === undefined ? undefined
+        : [differentDay(shown.at, Date.now()) ? dayLabel(shown.at) : "", messageTime(shown.at), channelLabel(shown.channel)].filter(Boolean).join(" · ");
       const said = when ? t("reaction.stamped", { sentence, when }) : sentence;
       const label = shown.pending ? t("reaction.sending", { sentence: said }) : said;
       const reactionKey = `${shown.from}:${shown.reaction.kind}`;

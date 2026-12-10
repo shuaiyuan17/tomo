@@ -40,9 +40,14 @@ const pending = (req: Partial<WebRequest> = {}) => {
   return host;
 };
 /** The order of the row's parts: the column, the bubble, the pills, the meta line. */
+/** Text a sighted reader sees (not the screen-reader-only sender). */
+const visibleText = (host: HTMLElement) => { const copy = host.cloneNode(true) as HTMLElement; copy.querySelectorAll(".sr-only").forEach((el) => el.remove()); return copy.textContent; };
 const parts = (host: HTMLElement) => {
   const column = host.querySelector('[data-slot="owner-column"]');
-  return column && [...column.children].map((el) => el.matches(".own-bubble") ? "bubble" : el.getAttribute("data-slot"));
+  // The bubble and its pills share a box (as wide as the bubble); a screen-reader-only "You" names the sender.
+  const flat = (el: Element): Array<string | null> => el.matches('[data-slot="owner-bubble"]') ? [...el.children].flatMap(flat)
+    : [el.matches(".own-bubble") ? "bubble" : el.matches(".sr-only") ? "sender" : el.getAttribute("data-slot")];
+  return column && [...column.children].flatMap(flat);
 };
 
 describe("the owner's own message", () => {
@@ -52,8 +57,9 @@ describe("the owner's own message", () => {
     expect(column.className).toMatch(/\bml-auto\b/);
     expect(column.className).toMatch(/\bitems-end\b/);
     expect(column.className).toMatch(/\bmax-w-\[70%\]/);
-    expect(parts(host)).toEqual(["bubble", "reactions", "owner-meta"]);
-    expect(host.textContent).not.toContain("You");
+    expect(parts(host)).toEqual(["sender", "bubble", "reactions", "owner-meta"]);
+    expect(visibleText(host)).not.toContain("You");
+    expect(host.querySelector(".sr-only")!.textContent).toBe("You");
     const meta = host.querySelector('[data-slot="owner-meta"]')!;
     expect(meta.querySelector("time")).not.toBeNull();
     expect(meta.textContent).toContain("Web");
@@ -67,10 +73,10 @@ describe("the owner's own message", () => {
 
   it("is pending in the same right-hand column, with the same parts in the same order", () => {
     const host = pending();
-    expect(parts(host)).toEqual(["bubble", "owner-meta"]);
+    expect(parts(host)).toEqual(["sender", "bubble", "owner-meta"]);
     expect(host.querySelector('[data-slot="owner-column"]')!.className).toBe(recorded(1, false).querySelector('[data-slot="owner-column"]')!.className);
     expect(host.querySelector(".own-bubble")!.className).toBe(recorded(1, false).querySelector(".own-bubble")!.className);
-    expect(host.textContent).not.toContain("You");
+    expect(visibleText(host)).not.toContain("You");
     expect(host.querySelector('[data-slot="owner-meta"]')!.textContent).toContain("Web");
     expect(pending({ reply: { text: "Here is the plan.", reaction: "like" }, text: "" }).querySelector('[data-slot="owner-column"]')).not.toBeNull();
   });

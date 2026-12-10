@@ -118,8 +118,13 @@ const ownerBubble = cn(bubblePadding, "rounded-br-md");
  */
 function OwnerColumn({ bubble, pills, meta, after }: { bubble: ReactNode; pills: ReactNode; meta: ReactNode; after?: ReactNode }) {
   return <div data-slot="owner-column" className="ml-auto flex w-fit min-w-0 max-w-[70%] flex-col items-end max-phone:max-w-[85%]">
-    {bubble}
-    {pills}
+    {/* No header on the owner's side: the sender is still said to a screen reader. */}
+    <span className="sr-only">{i18n.t("chat:reaction.who.you")}</span>
+    {/* The bubble and its pills share a box as wide as the bubble, so a pill stays on its lower edge
+        however wide the meta line under it is. */}
+    <div data-slot="owner-bubble" className="flex min-w-0 max-w-full flex-col items-end">
+      {bubble}
+      {pills}</div>
     <div data-slot="owner-meta" className="mt-1 flex min-h-4 items-center justify-end gap-2 tracking-[0.02em] text-[11px] text-muted-foreground">{meta}</div>
     {after}</div>;
 }
@@ -247,7 +252,7 @@ export const PendingMessage = memo(function PendingMessage({ request, sent, reac
     {!sent?.images && request.images?.length ? <MessageBody sessionId={sessionId}
       body={`[Sent ${request.images.length === 1 ? "an image" : `${request.images.length} images`}, saved to: ${request.images.join(", ")}]`} /> : null}
     {sent?.images && <div className="my-1.5 flex flex-wrap gap-2">{sent.images.map((src, i) =>
-      <span key={i} className="overflow-hidden rounded-xl border bg-muted/40"><img src={src} alt={i18n.t("chat:image.alt")} className="block max-h-[280px] max-w-[280px] object-contain" /></span>)}</div>}
+      <span key={i} className="max-w-full overflow-hidden rounded-xl border bg-muted/40"><img src={src} alt={i18n.t("chat:image.alt")} className="block max-h-[280px] max-w-[min(280px,100%)] object-contain" /></span>)}</div>}
     {files.length > 0 && <div className="my-1.5 flex flex-wrap gap-2">
       {files.map((file, i) => <FileCard key={i} name={file.name} size={file.size === undefined ? undefined : formatSize(file.size)} />)}</div>}
   </>;

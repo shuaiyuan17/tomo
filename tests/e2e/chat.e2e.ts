@@ -1813,7 +1813,8 @@ it("own bubbles sit on the right, fit their content (70% cap, 85% on a phone), c
     return { column: c.width, bubble: b.width,
       // On the right of the column, no header above it, its meta line under it and flush right with it.
       right: Math.abs(c.right - b.right) < 1 && b.left > c.left + 1 && Math.abs(b.top - c.top) < 1
-        && m.top >= b.bottom - 1 && Math.abs(m.right - b.right) < 1 && !el.textContent!.includes("You"),
+        && m.top >= b.bottom - 1 && Math.abs(m.right - b.right) < 1
+        && ![...el.querySelectorAll("span")].some((s) => s.textContent === "You" && !s.classList.contains("sr-only")),
       // The tick sits inside the bubble, in its bottom-right corner.
       inCorner: t.right <= b.right && t.right > b.right - 24 && t.bottom <= b.bottom && t.bottom > b.bottom - 16 };
   });
@@ -1830,6 +1831,40 @@ it("own bubbles sit on the right, fit their content (70% cap, 85% on a phone), c
   await page.setViewportSize({ width: 390, height: 844 });
   try {
     await browserExpect.poll(async () => { const m = await measure(longOwn); return m.bubble <= m.column * 0.85 + 1 && m.bubble > m.column * 0.8 && m.right; }).toBe(true);
+  } finally { await page.setViewportSize({ width: 1440, height: 900 }); }
+});
+
+it("an owner bubble on a narrow phone holds its picture, keeps its pill on its own lower edge, and still says who sent it", async () => {
+  const dir = resolve(mockConfig.workspaceDir, "memory", "incoming-images", "2026-12-09");
+  mkdirSync(dir, { recursive: true });
+  const wide = resolve(dir, "205418_web_owner_cccc3333.png");
+  writeFileSync(wide, solidPng(800, 500));
+  const store = new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });
+  const t = Date.now();
+  store.append("dm:owner", { role: "user", channel: "telegram", timestamp: t, content: `[Sent an image, saved to: ${wide}] a wide one` });
+  store.append("dm:owner", { role: "user", channel: "telegram", timestamp: t + 120_000, content: "ok" });
+  store.append("dm:owner", { role: "user", channel: "telegram", timestamp: t + 180_000, content: '[reacting to: "ok"] [tapback: love]' });
+  await page.setViewportSize({ width: 320, height: 700 });
+  try {
+    await page.reload();
+    const picture = page.locator("article.message.user").filter({ hasText: "a wide one" });
+    await browserExpect(picture.getByRole("button", { name: "Open image" })).toHaveAttribute("data-loaded", "true");
+    // The picture stays inside its bubble (85% of a 320px screen leaves less than 280px inside it).
+    await browserExpect.poll(() => picture.evaluate((el) => {
+      const b = el.querySelector(".own-bubble")!.getBoundingClientRect(); const i = el.querySelector("img")!.getBoundingClientRect();
+      return i.width > 100 && i.left >= b.left - 0.5 && i.right <= b.right + 0.5;
+    })).toBe(true);
+    // A short bubble under a wider meta line: its pill still sits on the bubble's own lower edge.
+    const short = page.locator("article.message.user").filter({ has: page.locator(".own-bubble", { hasText: /^ok$/ }) });
+    await browserExpect(short.locator('[data-slot="reactions"]')).toBeVisible();
+    const placed = await short.evaluate((el) => {
+      const b = el.querySelector(".own-bubble")!.getBoundingClientRect(); const p = el.querySelector('[data-slot="reactions"]')!.getBoundingClientRect();
+      const m = el.querySelector('[data-slot="owner-meta"]')!.getBoundingClientRect();
+      return { wider: m.width > b.width, onEdge: p.left >= b.left && p.left < b.right && p.top < b.bottom && p.bottom > b.bottom };
+    });
+    expect(placed).toEqual({ wider: true, onEdge: true });
+    // No header, but a screen reader still hears who sent it.
+    await browserExpect(short.getByText("You", { exact: true })).toHaveClass(/sr-only/);
   } finally { await page.setViewportSize({ width: 1440, height: 900 }); }
 });
 

@@ -221,11 +221,11 @@ function Thumbnail({ src, sticker, onOpen }: { src: string; sticker: boolean; on
   if (failed) return <Placeholder />;
   return <button type="button" onClick={onOpen} aria-label={sticker ? i18n.t("chat:image.openSticker") : i18n.t("chat:image.open")}
     data-loaded={loaded || undefined}
-    className={cn("overflow-hidden rounded-xl border bg-muted/40 p-0 transition-opacity hover:opacity-90",
+    className={cn("max-w-full overflow-hidden rounded-xl border bg-muted/40 p-0 transition-opacity hover:opacity-90",
       !loaded && (sticker ? "min-h-20 min-w-20" : "min-h-32 min-w-32"))}>
     <img ref={seen} src={src} alt={sticker ? i18n.t("chat:image.sticker") : i18n.t("chat:image.alt")} loading="lazy"
       onLoad={() => setLoaded(true)} onError={() => setFailed(true)}
-      className={cn("block max-h-[280px] max-w-[280px] object-contain transition-opacity duration-[var(--motion-enter)] ease-out",
+      className={cn("block max-h-[280px] max-w-[min(280px,100%)] object-contain transition-opacity duration-[var(--motion-enter)] ease-out",
         !loaded && "opacity-0", sticker && "max-h-[140px] max-w-[140px]")} /></button>;
 }
 

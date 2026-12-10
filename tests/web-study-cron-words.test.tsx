@@ -22,13 +22,15 @@ const { i18n } = await import("../web/src/i18n/index.js");
 let root: Root;
 let host: HTMLElement;
 beforeEach(async () => {
+  // A fixed morning: "in 2h" must not cross midnight into "Tomorrow" when the suite runs late in the day.
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 10, 20, 9, 0) });
   await i18n.changeLanguage("en");
   answers.clear();
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
 });
-afterEach(() => { act(() => root.unmount()); host.remove(); });
+afterEach(() => { act(() => root.unmount()); host.remove(); vi.useRealTimers(); });
 
 const job = (extra: Partial<WebCronJob> = {}): WebCronJob => ({
   revision: "0".repeat(64), id: "j1", name: "Morning brief", enabled: true, schedule: { kind: "cron", expr: "30 8 * * *" }, scheduleLabel: "30 8 * * *",

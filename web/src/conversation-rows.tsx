@@ -144,7 +144,8 @@ export const RecordedMessage = memo(function RecordedMessage(props: RecordedMess
       : <MessageBody body={body} reply={reply} sessionId={sessionId} onQuote={onQuote} thinking={message.role === "assistant" ? "joined" : undefined} />}</div>;
   return <article id={`msg-${message.id}`} className={articleClass("mb-7")}>
     <div className="mb-2 flex items-baseline gap-3 tracking-[0.02em] text-[11px] text-muted-foreground"><span className="font-sans text-[13px] font-semibold text-foreground">{message.role === "assistant" ? agent : user ? (group ? i18n.t("chat:message.participant") : i18n.t("chat:reaction.who.you")) : i18n.t("chat:message.system")}</span>{when}
-      {sent && <Badge variant="outline" className={metaBadge}>{sendMarkerLabel(sent)}</Badge>}
+      {/* A message Tomo sent on its own needs no label (it reads like any other); one relayed from another conversation says where from. */}
+      {sent?.kind === "summoned" && <Badge variant="outline" className={metaBadge}>{sendMarkerLabel(sent)}</Badge>}
       {badge && <Badge variant="outline" className={metaBadge}>{badge}</Badge>}
       {actionable && <MessageActions aria-label={i18n.t("chat:message.actions")} className="-my-1.5 ml-auto self-center">
         {writable && live && <>

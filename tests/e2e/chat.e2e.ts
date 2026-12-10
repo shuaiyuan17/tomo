@@ -60,6 +60,18 @@ it("keeps private history locked without the access link", async () => {
   await anonymous.close();
 });
 
+it("the history softens at both edges: a fade under the header and a taller one into the composer, neither over the scrollbar", async () => {
+  await browserExpect(page.getByLabel("Conversation history")).toBeVisible();
+  const fades = await page.evaluate(() => ["chat-fade-top", "chat-fade"].map((slot) => {
+    const el = document.querySelector<HTMLElement>(`[data-slot="${slot}"]`);
+    const view = document.querySelector<HTMLElement>('[aria-label="Conversation history"]')!.getBoundingClientRect();
+    if (!el) return null;
+    const box = el.getBoundingClientRect();
+    return { height: Math.round(box.height), top: Math.round(box.top - view.top), bottom: Math.round(view.bottom - box.bottom), image: getComputedStyle(el).backgroundImage.startsWith("linear-gradient") };
+  }));
+  expect(fades).toEqual([{ height: 20, top: 0, bottom: expect.any(Number), image: true }, { height: 32, top: expect.any(Number), bottom: 0, image: true }]);
+});
+
 it("round-trips 16,000 three-byte characters through the chat and transcript", async () => {
   const text = "€".repeat(16_000);
   mockSdk.responseFn = () => text;

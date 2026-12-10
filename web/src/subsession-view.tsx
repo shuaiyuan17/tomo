@@ -127,7 +127,7 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
     <div className="mb-2.5 px-2.5">
       <h2 id="subsession-heading" className="m-0 text-[15px] leading-snug font-semibold [overflow-wrap:anywhere]"><IdPill id={id} className="mr-1.5 align-[1.5px]" />{shown.title}<ModelBadge model={shown.model} className="align-[1.5px]"
         {...(shown.backend === "managed" ? { cloud: { ...(shown.spentUsd !== undefined ? { spentUsd: shown.spentUsd } : {}), ...(shown.budgetUsd !== undefined ? { budgetUsd: shown.budgetUsd } : {}) } } : {})} /></h2>
-      <p className="m-0 mt-0.5 tracking-[0.02em] text-[10px] text-muted-foreground [overflow-wrap:anywhere]" data-testid="subsession-state">
+      <p className="m-0 mt-0.5 tracking-[0.02em] text-[11px] text-muted-foreground [overflow-wrap:anywhere]" data-testid="subsession-state">
         {isWorkingState(state) ? <span className="shimmer">{subsessionStateLabel(shown)}</span> : <span className={cn(asksOwner(state) && "font-medium text-foreground/80")}>{subsessionStateLabel(shown)}</span>}
         {asksOwner(state) && ownerAsk(shown) ? <> · {ownerAsk(shown)}</> : null}</p>
       <ContextLine context={shownContext(detail, current)} compactions={detail?.compactions} />
@@ -171,7 +171,7 @@ export function ContextLine({ context, compactions }: { context: WebSubsession["
     </> : null}
     {compacted ? <p className="m-0 flex flex-wrap items-baseline justify-between gap-x-2" data-testid="subsession-compacted">
       <span className="tabular-nums">{compactedText}</span>
-      {showableTime(compacted.at) ? <time dateTime={new Date(compacted.at).toISOString()} title={messageDateTime(compacted.at)} className="text-[10px] tabular-nums">{formatWhen(compacted.at)}</time> : null}</p> : null}
+      {showableTime(compacted.at) ? <time dateTime={new Date(compacted.at).toISOString()} title={messageDateTime(compacted.at)} className="text-[11px] tabular-nums">{formatWhen(compacted.at)}</time> : null}</p> : null}
   </div>;
 }
 
@@ -186,7 +186,7 @@ const foldButton = "rounded px-0 text-[11px] text-muted-foreground transition-co
 /** Older than today: the date says when, as the time alone would not. */
 function When({ at }: { at: number }) {
   if (!showableTime(at)) return null;
-  return <time dateTime={new Date(at).toISOString()} title={messageDateTime(at)} className="shrink-0 text-[10px] tabular-nums text-muted-foreground">
+  return <time dateTime={new Date(at).toISOString()} title={messageDateTime(at)} className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
     {differentDay(at, Date.now()) ? messageDateTime(at) : messageTime(at)}</time>;
 }
 

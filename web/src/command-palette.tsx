@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { BookOpen, Check, House, ListChecks, MessageCircle, Moon, Pin, Search, Sun, SunMoon, X } from "lucide-react";
+import { BookOpen, Brain, Check, Clock, Coins, Cpu, Gauge, House, ListChecks, ListTodo, MessageCircle, Moon, Pin, Plug, Search, Settings2, Sun, SunMoon, X, type LucideIcon } from "lucide-react";
 import type { WebSession } from "../../src/web/protocol.js";
 import { Badge } from "@/components/ui/badge";
 import { Kbd } from "@/components/ui/kbd";
@@ -13,6 +13,9 @@ import { pinOwnerFirst } from "./session-order.js";
 import { STUDY_PAGES, studyLabel, type StudyPage } from "./study-data.js";
 import type { Theme } from "./theme.js";
 import { useTranslation } from "./i18n/index.js";
+
+/** Each Study page its own mark, so the eight rows are told apart at a glance. */
+const STUDY_ICONS: Record<StudyPage, LucideIcon> = { todos: ListTodo, memory: Brain, context: Gauge, model: Cpu, cost: Coins, cron: Clock, mcp: Plug, config: Settings2 };
 
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: common:nav.*
@@ -113,7 +116,7 @@ function CommandPaletteDialog({
       group: "study",
       label: studyLabel(page),
       keywords: `${t("nav.study")} ${page}`,
-      icon: <BookOpen className="size-3.5" strokeWidth={1.75} />,
+      icon: (() => { const Icon = STUDY_ICONS[page]; return <Icon className="size-4" strokeWidth={1.75} />; })(),
       active: view === "study" && study === page,
       onSelect: run(() => onStudyPage(page)),
     }));
@@ -122,7 +125,7 @@ function CommandPaletteDialog({
       group: "conversations",
       label: s.title,
       keywords: s.kind === "group" ? t("sidebar.readOnlyTag") : t("sidebar.mainTag"),
-      icon: s.id === ownerId ? <Pin className="size-3.5 text-primary" strokeWidth={1.75} /> : <MessageCircle className="size-3.5" strokeWidth={1.75} />,
+      icon: s.id === ownerId ? <Pin className="size-4 text-primary" strokeWidth={1.75} /> : <MessageCircle className="size-4" strokeWidth={1.75} />,
       active: view === "conversation" && selectedSessionId === s.id,
       badge: s.id === ownerId ? t("sidebar.mainTag") : s.kind === "group" ? t("sidebar.readOnlyTag") : undefined,
       onSelect: run(() => { onSelectSession(s.id); onNavigate("conversation"); }),
@@ -214,7 +217,7 @@ function CommandPaletteDialog({
                     selected ? "bg-accent text-accent-foreground" : "text-foreground/85 hover:bg-accent/60")}>
                   <span className="flex size-5 shrink-0 items-center justify-center text-muted-foreground" aria-hidden="true">{item.icon}</span>
                   <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                  {item.badge && <Badge variant="outline" className="rounded-md text-[10px] font-normal text-muted-foreground">{item.badge}</Badge>}
+                  {item.badge && <Badge variant="outline" className="rounded-md text-[11px] font-normal text-muted-foreground">{item.badge}</Badge>}
                   {item.active && <Check className="size-3.5 shrink-0 text-primary" strokeWidth={2} aria-hidden="true" />}
                 </button>;
               })}
@@ -222,8 +225,11 @@ function CommandPaletteDialog({
           ))}
         </div>
         <div aria-hidden="true" className="flex items-center justify-between border-t bg-muted/35 px-3.5 py-2 text-[11px] text-muted-foreground">
-          <span className="inline-flex items-center gap-1"><Kbd>↑</Kbd><Kbd>↓</Kbd></span>
-          <span className="inline-flex items-center gap-1.5"><Kbd>↵</Kbd><Kbd>ESC</Kbd></span>
+          <span className="inline-flex items-center gap-1"><Kbd>↑</Kbd><Kbd>↓</Kbd><span className="ml-1">{t("command.hintMove")}</span></span>
+          <span className="inline-flex items-center gap-3">
+            <span className="inline-flex items-center gap-1"><Kbd>↵</Kbd><span className="ml-1">{t("command.hintOpen")}</span></span>
+            <span className="inline-flex items-center gap-1"><Kbd>ESC</Kbd><span className="ml-1">{t("command.hintClose")}</span></span>
+          </span>
         </div>
       </div>
     </div>,

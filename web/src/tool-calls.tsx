@@ -82,7 +82,7 @@ export const ToolCall = memo(function ToolCall({ row, running }: { row: ToolRow;
       {row.input && <ToolSection label={t("trace.input")} text={row.input} truncated={row.inputTruncated} />}
       {result && (result.output || !result.images) && <ToolSection label={label} text={result.output} truncated={result.truncated} error={result.isError} />}
       {result?.images ? <div className="space-y-1">
-        {!result.output && <p className="m-0 font-mono text-[10px] tracking-[0.12em] text-muted-foreground uppercase">{label}</p>}
+        {!result.output && <p className="m-0 font-mono text-[11px] tracking-[0.12em] text-muted-foreground uppercase">{label}</p>}
         <ImageOutput count={result.images} /></div> : null}
     </TraceCollapsibleContent>
   </TraceCollapsible>;

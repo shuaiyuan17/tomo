@@ -70,7 +70,7 @@ export const DayDivider = memo(function DayDivider({ label }: { label: string })
     <span aria-hidden="true" className="h-px flex-1 bg-border" /><span aria-hidden="true">{label}</span><span aria-hidden="true" className="h-px flex-1 bg-border" /></div>;
 });
 
-const metaBadge = "self-center rounded-md tracking-[0.02em] text-[10px] font-normal text-muted-foreground";
+const metaBadge = "self-center rounded-md tracking-[0.02em] text-[11px] font-normal text-muted-foreground";
 const smallButton = "h-7 rounded-lg text-xs";
 
 /** Resend / Dismiss for an interrupted request awaiting the owner, on its bubble (history or pending). */

@@ -293,11 +293,11 @@ function Mcp({ reload, mutator, ownerId }: { reload: number; mutator: Mutator; o
         return <li key={name} className={cn(card, "px-5 py-4", !enabled && "opacity-75")}>
           <div className="flex flex-wrap items-center gap-2"><h2 className="m-0 font-mono text-[14px] font-medium">{name}</h2>
             {server ? <>
-              <Badge variant="outline" className="rounded-md text-[10px] font-normal tracking-[0.02em]">{server.type}</Badge>
-              <Badge variant={server.enabled ? "secondary" : "outline"} className="rounded-md text-[10px] font-normal tracking-[0.02em]">{server.enabled ? t("mcp.enabled") : t("mcp.disabled")}</Badge>
-              {server.oauth && <Badge variant="outline" className="rounded-md text-[10px] font-normal tracking-[0.02em]">OAuth</Badge>}
-              {server.alwaysLoad && <Badge variant="outline" className="rounded-md text-[10px] font-normal tracking-[0.02em]">{t("mcp.alwaysLoaded")}</Badge>}
-            </> : <Badge variant="outline" className="rounded-md text-[10px] font-normal tracking-[0.02em]">{t("mcp.sessionProvided")}</Badge>}
+              <Badge variant="outline" className="rounded-md text-[11px] font-normal tracking-[0.02em]">{server.type}</Badge>
+              <Badge variant={server.enabled ? "secondary" : "outline"} className="rounded-md text-[11px] font-normal tracking-[0.02em]">{server.enabled ? t("mcp.enabled") : t("mcp.disabled")}</Badge>
+              {server.oauth && <Badge variant="outline" className="rounded-md text-[11px] font-normal tracking-[0.02em]">OAuth</Badge>}
+              {server.alwaysLoad && <Badge variant="outline" className="rounded-md text-[11px] font-normal tracking-[0.02em]">{t("mcp.alwaysLoaded")}</Badge>}
+            </> : <Badge variant="outline" className="rounded-md text-[11px] font-normal tracking-[0.02em]">{t("mcp.sessionProvided")}</Badge>}
             {ownerLive && ownerReports && <span className="ml-auto"><McpReconnect server={name} mutator={mutator} onDone={refetch} /></span>}</div>
           {server && <p className={cn(meta, "mt-1.5 mb-0 flex flex-wrap items-center gap-x-1.5")}>
             {server.configured.length ? <><Lock className="size-3" />{t("mcp.configured", { names: server.configured.join(" · ") })}</> : t("mcp.noSettings")}

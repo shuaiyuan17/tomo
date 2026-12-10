@@ -10,19 +10,20 @@ const css = readFileSync(resolve(import.meta.dirname, "../web/src/styles.css"), 
 const varValue = (name: string) => new RegExp(`${name}:\\s*([^;]+);`).exec(css)?.[1] ?? "";
 
 describe("web fonts", () => {
-  it("self-hosts Source Serif 4 400/600, Latin only, with its OFL licence", () => {
+  it("self-hosts Source Serif 4 400/600, upright and italic, Latin only, with its OFL licence", () => {
     const faces = css.match(/@font-face\s*{[^}]+}/g) ?? [];
-    expect(faces).toHaveLength(2);
-    for (const weight of ["400", "600"]) {
-      const face = faces.find((f) => f.includes(`font-weight: ${weight}`))!;
-      expect(face).toContain(`./fonts/source-serif-4-latin-${weight}-normal.woff2`);
+    // Upright and true italic (an emphasis in a reply is drawn, not slanted by the browser).
+    expect(faces).toHaveLength(4);
+    for (const [weight, style] of [["400", "normal"], ["600", "normal"], ["400", "italic"], ["600", "italic"]]) {
+      const face = faces.find((f) => f.includes(`font-weight: ${weight}`) && f.includes(`font-style: ${style}`))!;
+      expect(face).toContain(`./fonts/source-serif-4-latin-${weight}-${style}.woff2`);
       // CJK never reaches the serif: no range covers U+4E00–9FFF or U+3000–303F / U+FF00–FFEF punctuation.
       const range = /unicode-range:([^;]+);/.exec(face)![1];
       for (const part of range.split(",").map((p) => p.trim())) {
         const [lo, hi = lo] = part.replace("U+", "").split("-").map((h) => parseInt(h, 16));
         for (const cjk of [0x4e00, 0x9fff, 0x3001, 0xff0c]) expect(cjk >= lo && cjk <= hi).toBe(false);
       }
-      const file = resolve(import.meta.dirname, `../web/src/fonts/source-serif-4-latin-${weight}-normal.woff2`);
+      const file = resolve(import.meta.dirname, `../web/src/fonts/source-serif-4-latin-${weight}-${style}.woff2`);
       expect(statSync(file).size).toBeLessThan(32 * 1024);
     }
     expect(readFileSync(resolve(import.meta.dirname, "../web/src/fonts/OFL.txt"), "utf8")).toContain("SIL Open Font License");

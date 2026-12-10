@@ -62,6 +62,8 @@ it("sits between Model and Cron, opens on today, and a picked day survives a rel
   const panel = page.getByRole("region", { name: longDay(day(0)) });
   await browserExpect(panel.getByText("Today so far")).toBeVisible();
   await browserExpect(panel.getByTestId("day-cost")).toHaveText(/^\$[\d,.]+est\.$/i);
+  // The day's total is the page's headline: set in the reading serif, large.
+  expect(await panel.getByTestId("day-cost").evaluate((el) => [getComputedStyle(el).fontFamily.startsWith('"Source Serif 4"'), getComputedStyle(el).fontSize])).toEqual([true, "52px"]);
   await browserExpect(panel.getByRole("list", { name: "Costliest turns" }).getByRole("listitem").first()).toBeVisible();
   // The quota bar reads the newest sample: plan-wide windows only.
   const quota = page.locator("#study").getByRole("region", { name: "Plan usage" });

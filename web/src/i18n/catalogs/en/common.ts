@@ -64,6 +64,7 @@ export const common = {
     },
   },
   command: {
+    hintMove: "Move", hintOpen: "Open", hintClose: "Close",
     trigger: "Quick jump",
     placeholder: "Jump to a conversation, Study page, or action…",
     empty: "No matching commands.",

@@ -55,7 +55,7 @@ export const Sidebar = memo(function Sidebar({ sidebarRef, view, onNavigate, dra
     <div className="mb-2 flex items-center justify-between gap-2 px-0.5">
       <p className="eyebrow">{t("sidebar.conversations")}</p>
       <span id="session-label" className="sr-only">{t("sidebar.session")}</span>
-      {session?.kind === "group" && <Badge variant="outline" className="rounded-md tracking-[0.02em] text-[10px] font-normal text-muted-foreground">{t("sidebar.readOnly")}</Badge>}
+      {session?.kind === "group" && <Badge variant="outline" className="rounded-md tracking-[0.02em] text-[11px] font-normal text-muted-foreground">{t("sidebar.readOnly")}</Badge>}
     </div>
     <SessionPicker sessions={sessions} ownerId={ownerId} session={session} onSelect={onSelect} drawer={drawer} closeDrawer={closeDrawer} />
     {session?.kind === "group" && <p className="mt-3 text-[13px] leading-relaxed text-muted-foreground">{t("sidebar.groupNote")}</p>}
@@ -79,7 +79,7 @@ export const Sidebar = memo(function Sidebar({ sidebarRef, view, onNavigate, dra
   </aside>;
 });
 
-const mainTag = "ml-auto flex shrink-0 items-center gap-1 pl-3 tracking-[0.02em] text-[10px] whitespace-nowrap text-muted-foreground";
+const mainTag = "ml-auto flex shrink-0 items-center gap-1 pl-3 tracking-[0.02em] text-[11px] whitespace-nowrap text-muted-foreground";
 
 /** The conversation picker: the main (owner) session first, set apart; the rest keep the catalog's order. */
 function SessionPicker({ sessions, ownerId, session, onSelect, drawer, closeDrawer }: {

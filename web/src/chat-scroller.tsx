@@ -95,7 +95,7 @@ function Frame({ keys, lastRowId, busy, top, handle, children }: Parameters<type
   const touchY = useRef<number | null>(null);
   const count = unseen.size;
   return <MessageScroller className="-mr-4 min-h-0 w-auto flex-1 self-stretch max-phone:-mr-2">
-    <MessageScrollerViewport ref={viewport} aria-label={i18n.t("chat:scroll.history")} className="pt-2 pr-4 pb-6 max-phone:pr-2"
+    <MessageScrollerViewport ref={viewport} aria-label={i18n.t("chat:scroll.history")} className="pt-6 pr-4 pb-6 max-phone:pt-4 max-phone:pr-2"
       onPointerDown={(e) => {
         release.current();
         dragging.current = e.target === e.currentTarget;
@@ -117,7 +117,8 @@ function Frame({ keys, lastRowId, busy, top, handle, children }: Parameters<type
     </MessageScrollerViewport>
     {/* The history softens into the composer: an overlay beside the viewport, never a mask on it (an
         ancestor's mask clips fixed descendants such as the image Lightbox). It leaves the scrollbar gutter alone. */}
-    <div aria-hidden="true" data-slot="chat-fade" className="pointer-events-none absolute right-4 bottom-0 left-0 h-5 bg-linear-to-b from-transparent to-background max-phone:right-2" />
+    <div aria-hidden="true" data-slot="chat-fade-top" className="pointer-events-none absolute top-0 right-4 left-0 h-5 bg-linear-to-t from-transparent to-background max-phone:right-2" />
+    <div aria-hidden="true" data-slot="chat-fade" className="pointer-events-none absolute right-4 bottom-0 left-0 h-8 bg-linear-to-b from-transparent to-background max-phone:right-2" />
     <JumpToLatest visible={jumpVisible({ canScrollEnd: end, lastRowVisible: !lastRowId || visibleMessageIds.includes(lastRowId), unseen: count })} unseen={count} onJump={jump} />
   </MessageScroller>;
 }

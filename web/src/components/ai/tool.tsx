@@ -25,13 +25,13 @@ export function ToolSection({ label, text, truncated, error }:
   const pre = useRef<HTMLPreElement>(null);
   return <div className="space-y-1">
     <div className="flex items-center justify-between gap-2">
-      <p className="m-0 font-mono text-[10px] tracking-[0.12em] text-muted-foreground uppercase">{label}</p>
+      <p className="m-0 font-mono text-[11px] tracking-[0.12em] text-muted-foreground uppercase">{label}</p>
       {text && <CopyButton value={text} fallback={() => { setExpanded(true); requestAnimationFrame(() => selectContents(pre.current)); }}
         label={t("trace.copySection", { label })} />}
     </div>
     <pre ref={pre} className={cn("m-0 max-h-72 overflow-auto rounded-lg px-3 py-2 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]",
       error ? "bg-destructive/10 text-destructive" : "bg-muted/70 text-foreground")}>{shown || t("trace.empty")}</pre>
-    {(long || truncated) && <p className="m-0 flex items-center gap-2 font-mono text-[10px] text-muted-foreground">
+    {(long || truncated) && <p className="m-0 flex items-center gap-2 font-mono text-[11px] text-muted-foreground">
       {long && <button type="button" className="rounded px-1 underline-offset-2 hover:text-foreground hover:underline" onClick={() => setExpanded((v) => !v)}>{expanded ? t("tasks:brief.less") : t("tasks:brief.more")}</button>}
       {truncated && (expanded || !long) && <span>{t("trace.truncated")}</span>}
     </p>}

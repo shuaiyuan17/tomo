@@ -96,16 +96,43 @@ function InterruptedActions({ request, agent, writable, confirming, actions }: {
 }
 
 /**
- * The owner's own bubble: as wide as its content (up to 85% of the column),
- * left-aligned with its header, and — in the owner conversation — the read
- * receipt under its right edge.
+ * The owner's own bubble: as wide as its content (up to 85% of the column, or all of its right-hand
+ * column), and — in the owner conversation — the read receipt in its bottom-right corner.
  */
-function OwnBubble({ receipts, receipt, agent, children }: { receipts: boolean; receipt?: ReadReceipt; agent: string; children?: ReactNode }) {
-  return <div className="own-bubble group relative flex w-fit min-w-0 max-w-[85%] flex-col">{children}
+function OwnBubble({ receipts, receipt, agent, className, children }: { receipts: boolean; receipt?: ReadReceipt; agent: string; className?: string; children?: ReactNode }) {
+  return <div className={cn("own-bubble group relative flex w-fit min-w-0 max-w-[85%] flex-col", className)}>{children}
     {receipts && <ReadReceiptMark receipt={receipt} agent={agent} />}</div>;
 }
 
-const userBubble = "min-w-0 rounded-2xl rounded-tl-md bg-secondary py-3.5 pr-7 pl-5 max-phone:py-3 max-phone:pr-6 max-phone:pl-4";
+const bubblePadding = "min-w-0 rounded-2xl bg-secondary py-3.5 pr-7 pl-5 max-phone:py-3 max-phone:pr-6 max-phone:pl-4";
+/** A participant's bubble in a group: under its header, on the left. */
+const userBubble = cn(bubblePadding, "rounded-tl-md");
+/** The owner's bubble on the right, its small corner at the bottom right (toward the meta line under it). */
+const ownerBubble = cn(bubblePadding, "rounded-br-md");
+
+/**
+ * The owner's message in their own conversation, on the right like a message app's: no header, a
+ * right-hand column as wide as the content (up to 70% of the column; 85% on a phone), the bubble, its
+ * reaction pills, then its meta as a small line under it. A pending bubble and its recorded copy both use
+ * it, so the bubble does not move when one replaces the other.
+ */
+function OwnerColumn({ bubble, pills, meta, after }: { bubble: ReactNode; pills: ReactNode; meta: ReactNode; after?: ReactNode }) {
+  return <div data-slot="owner-column" className="ml-auto flex w-fit min-w-0 max-w-[70%] flex-col items-end max-phone:max-w-[85%]">
+    {/* No header on the owner's side: the sender is still said to a screen reader. */}
+    <span className="sr-only">{i18n.t("chat:reaction.who.you")}</span>
+    {/* The bubble and its pills share a box as wide as the bubble, so a pill stays on its lower edge
+        however wide the meta line under it is. */}
+    <div data-slot="owner-bubble" className="flex min-w-0 max-w-full flex-col items-end">
+      {bubble}
+      {pills}</div>
+    <div data-slot="owner-meta" className="mt-1 flex min-h-4 items-center justify-end gap-2 tracking-[0.02em] text-[11px] text-muted-foreground">{meta}</div>
+    {after}</div>;
+}
+
+/** The owner's tapback line in their own conversation: on the right, with their bubbles. */
+function OwnerTapback({ children }: { children: ReactNode }) {
+  return <div data-slot="owner-column" className="flex justify-end">{children}</div>;
+}
 
 export interface RecordedMessageProps {
   message: HistoryMessage; parsed: ParsedMessage; quotedId?: string;
@@ -147,10 +174,13 @@ export const RecordedMessage = memo(function RecordedMessage(props: RecordedMess
   const interruptedActions = <InterruptedActions request={interrupted} agent={agent} writable={writable} confirming={confirming} actions={actions} />;
   // Said once: the pill on the message already shows it (unless its request waits on the owner's Resend / Dismiss).
   if (rowHidden(message.role, parsed, afterTapback, pilled, !!interrupted)) return null;
-  if (tapback) return <article id={`msg-${message.id}`} tabIndex={-1} className={articleClass("mb-5")}>
-    <TapbackLine who={group ? i18n.t("chat:reaction.who.participant") : i18n.t("chat:reaction.who.you")} reaction={tapback.reaction} quote={tapback.reply?.excerpt}
-      meta={<span className="flex shrink-0 items-baseline gap-3 text-[11px] tracking-[0.02em]">{when}</span>} onQuote={onQuote} />
-    {interruptedActions}</article>;
+  if (tapback) {
+    const line = <TapbackLine who={group ? i18n.t("chat:reaction.who.participant") : i18n.t("chat:reaction.who.you")} reaction={tapback.reaction} quote={tapback.reply?.excerpt}
+      meta={<span className="flex shrink-0 items-baseline gap-3 text-[11px] tracking-[0.02em]">{when}</span>} onQuote={onQuote} />;
+    return <article id={`msg-${message.id}`} tabIndex={-1} className={articleClass("mb-5")}>
+      {message.role === "user" && !group ? <OwnerTapback>{line}</OwnerTapback> : line}
+      {interruptedActions}</article>;
+  }
   const silent = message.role === "assistant" && body.trim() === "NO_REPLY";
   const user = message.role === "user";
   const mine = reactions.find((r) => r.from !== "agent")?.reaction.kind;
@@ -158,22 +188,33 @@ export const RecordedMessage = memo(function RecordedMessage(props: RecordedMess
   // The request alone decides the badge and receipt (helpers take the request list).
   const own = request ? [request] : [];
   const badge = user ? historyBadge(message.requestId, own) : undefined;
-  const content = <div className={cn("markdown", user && userBubble, message.role === "assistant" && "reading")}>
+  // The owner's own message in their conversation sits on the right; a group's participants (the owner
+  // among them, but not told apart) stay on the left under their header.
+  // Its meta line is right-aligned, so a quiet part goes first (to the left), keeping what shows flush right.
+  const ownerSide = user && !group;
+  const content = <div className={cn("markdown", user && (ownerSide ? ownerBubble : userBubble), message.role === "assistant" && "reading")}>
     {silent
       // A turn that ended without a reply (silent by choice, or stopped): said plainly, not as the agent's words.
       ? <p className="m-0 font-sans text-[12.5px] text-muted-foreground">{i18n.t("chat:message.noReply")}</p>
       : <MessageBody body={body} reply={reply} sessionId={sessionId} onQuote={onQuote} thinking={message.role === "assistant" ? "joined" : undefined} />}</div>;
+  const badges = <>
+    {/* A message Tomo sent on its own needs no label (it reads like any other); one relayed from another conversation says where from. */}
+    {sent?.kind === "summoned" && <Badge variant="outline" className={metaBadge}>{sendMarkerLabel(sent)}</Badge>}
+    {badge && <Badge variant="outline" className={metaBadge}>{badge}</Badge>}</>;
+  const messageActions = actionable && <MessageActions aria-label={i18n.t("chat:message.actions")} className={ownerSide ? "-my-1.5" : "-my-1.5 ml-auto self-center"}>
+    {writable && live && <>
+      <ReplyAction onReply={() => actions.startReply(message)} />
+      <ReactAction current={mine} onReact={(kind) => actions.react(quoteFor(message), kind)} /></>}
+    <CopyAction text={messageText(message.role, message.content)} /></MessageActions>;
+  const bubble = user && <OwnBubble receipts={receipts} receipt={readReceipt(message.requestId, own)} agent={agent} className={ownerSide ? "max-w-full" : undefined}>{content}</OwnBubble>;
+  if (ownerSide) return <article id={`msg-${message.id}`} tabIndex={-1} className={articleClass("mb-4")}>
+    <OwnerColumn bubble={bubble} pills={<ReactionPills reactions={reactions} agent={agent} className="relative z-[1] -mt-2.5 ml-3 self-start" />}
+      meta={<>{messageActions}{badges}{!showChannel ? [channel, time] : [time, channel]}</>} after={interruptedActions} /></article>;
   return <article id={`msg-${message.id}`} tabIndex={-1} className={articleClass("mb-7")}>
-    <div className="mb-2 flex items-baseline gap-3 tracking-[0.02em] text-[11px] text-muted-foreground"><span className="font-sans text-[13px] font-semibold text-foreground">{message.role === "assistant" ? agent : user ? (group ? i18n.t("chat:message.participant") : i18n.t("chat:reaction.who.you")) : i18n.t("chat:message.system")}</span>{when}
-      {/* A message Tomo sent on its own needs no label (it reads like any other); one relayed from another conversation says where from. */}
-      {sent?.kind === "summoned" && <Badge variant="outline" className={metaBadge}>{sendMarkerLabel(sent)}</Badge>}
-      {badge && <Badge variant="outline" className={metaBadge}>{badge}</Badge>}
-      {actionable && <MessageActions aria-label={i18n.t("chat:message.actions")} className="-my-1.5 ml-auto self-center">
-        {writable && live && <>
-          <ReplyAction onReply={() => actions.startReply(message)} />
-          <ReactAction current={mine} onReact={(kind) => actions.react(quoteFor(message), kind)} /></>}
-        <CopyAction text={messageText(message.role, message.content)} /></MessageActions>}</div>
-    {user ? <OwnBubble receipts={receipts} receipt={readReceipt(message.requestId, own)} agent={agent}>{content}</OwnBubble> : content}
+    <div className="mb-2 flex items-baseline gap-3 tracking-[0.02em] text-[11px] text-muted-foreground"><span className="font-sans text-[13px] font-semibold text-foreground">{message.role === "assistant" ? agent : user ? i18n.t("chat:message.participant") : i18n.t("chat:message.system")}</span>{when}
+      {badges}
+      {messageActions}</div>
+    {user ? bubble : content}
     <ReactionPills reactions={reactions} agent={agent} className={user ? "relative z-[1] -mt-2.5 ml-3" : "mt-1"} />
     {user && interruptedActions}</article>;
 }, (before, after) => {
@@ -200,8 +241,8 @@ export const PendingMessage = memo(function PendingMessage({ request, sent, reac
   const interruptedActions = <InterruptedActions request={awaitingOwner(request) ? request : undefined} agent={agent} writable={writable} confirming={confirming} actions={actions} />;
   const quote = request.reply?.text.replace(/\s+/g, " ").trim() || null;
   if (request.reply?.reaction) return <article className="message user tapback mx-auto mb-5 max-w-[740px]" data-request-id={request.requestId}>
-    <TapbackLine who={i18n.t("chat:reaction.who.you")} reaction={reactionKind(request.reply.reaction)} quote={quote}
-      meta={<Badge variant="outline" className={cn(metaBadge, "shrink-0")}>{pendingLabel(request)}</Badge>} />
+    <OwnerTapback><TapbackLine who={i18n.t("chat:reaction.who.you")} reaction={reactionKind(request.reply.reaction)} quote={quote}
+      meta={<Badge variant="outline" className={cn(metaBadge, "shrink-0")}>{pendingLabel(request)}</Badge>} /></OwnerTapback>
     {interruptedActions}</article>;
   const files = sent?.files ?? (request.files ?? []).map((file): { name: string; size?: number } => ({ name: file.name, size: file.size }));
   // Laid out as the recorded message will be (MessageBody in the bubble: the quote, the pictures, the
@@ -211,20 +252,20 @@ export const PendingMessage = memo(function PendingMessage({ request, sent, reac
     {!sent?.images && request.images?.length ? <MessageBody sessionId={sessionId}
       body={`[Sent ${request.images.length === 1 ? "an image" : `${request.images.length} images`}, saved to: ${request.images.join(", ")}]`} /> : null}
     {sent?.images && <div className="my-1.5 flex flex-wrap gap-2">{sent.images.map((src, i) =>
-      <span key={i} className="overflow-hidden rounded-xl border bg-muted/40"><img src={src} alt={i18n.t("chat:image.alt")} className="block max-h-[280px] max-w-[280px] object-contain" /></span>)}</div>}
+      <span key={i} className="max-w-full overflow-hidden rounded-xl border bg-muted/40"><img src={src} alt={i18n.t("chat:image.alt")} className="block max-h-[280px] max-w-[min(280px,100%)] object-contain" /></span>)}</div>}
     {files.length > 0 && <div className="my-1.5 flex flex-wrap gap-2">
       {files.map((file, i) => <FileCard key={i} name={file.name} size={file.size === undefined ? undefined : formatSize(file.size)} />)}</div>}
   </>;
   const hasMedia = !!(sent?.images?.length || request.images?.length || files.length);
-  return <article className="message user mx-auto mb-7 max-w-[740px]" data-request-id={request.requestId}>
-    <div className="mb-2 flex items-baseline gap-3 tracking-[0.02em] text-[11px] text-muted-foreground"><span className="font-sans text-[13px] font-semibold text-foreground">{i18n.t("chat:reaction.who.you")}</span><span>{channelLabel("web")}</span>
-      <Badge variant="outline" className={metaBadge}>{pendingLabel(request)}</Badge></div>
-    <OwnBubble receipts={receipts} receipt={readReceipt(request.requestId, [request])} agent={agent}>{request.text || hasMedia ? <div className={cn("markdown opacity-80", userBubble)}>
+  // This tab's sends are the owner's, in their own conversation (groups are read-only): on the right.
+  return <article className="message user mx-auto mb-4 max-w-[740px]" data-request-id={request.requestId}>
+    <OwnerColumn bubble={<OwnBubble receipts={receipts} receipt={readReceipt(request.requestId, [request])} agent={agent} className="max-w-full">{request.text || hasMedia ? <div className={cn("markdown opacity-80", ownerBubble)}>
       {request.reply && <ReplyQuote reply={{ verb: "replying", excerpt: quote, truncated: false }} />}
       {media}
-      {request.text && <Text breaks>{request.text}</Text>}</div> : null}</OwnBubble>
-    <ReactionPills reactions={reactions} agent={agent} className="relative z-[1] -mt-2.5 ml-3" />
-    {interruptedActions}</article>;
+      {request.text && <Text breaks>{request.text}</Text>}</div> : null}</OwnBubble>}
+      pills={<ReactionPills reactions={reactions} agent={agent} className="relative z-[1] -mt-2.5 ml-3 self-start" />}
+      meta={<><Badge variant="outline" className={metaBadge}>{pendingLabel(request)}</Badge><span>{channelLabel("web")}</span></>}
+      after={interruptedActions} /></article>;
 });
 
 /** A block of the reply streaming in, until the transcript records the turn. */
@@ -265,7 +306,7 @@ export function HistorySkeleton({ label }: { label: string }) {
     <span className="sr-only">{label}</span>
     <div aria-hidden="true" className="animate-pulse">
       {lines(["w-[92%]", "w-[84%]", "w-[58%]"])}
-      <div className="mb-8"><div className={cn(bar, "mb-4 w-10")} /><div className="h-12 w-[46%] rounded-2xl rounded-tl-md bg-foreground/[0.07]" /></div>
+      <div className="mb-8"><div className="ml-auto h-12 w-[46%] rounded-2xl rounded-br-md bg-foreground/[0.07]" /></div>
       {lines(["w-[88%]", "w-[66%]"])}
     </div></div>;
 }

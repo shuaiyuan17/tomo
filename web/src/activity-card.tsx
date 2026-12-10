@@ -10,7 +10,7 @@ import { ModelBadge } from "./model-badge.js";
 import { RunningMark } from "./running-mark.js";
 import { activityIcon, knownActivity } from "./activity.js";
 import { useActivityEnv, useSubsessionById } from "./activity-env.js";
-import { asksOwner, isOpenSubsession, isWorkingState, subsessionState, subsessionStateLabel } from "./subsessions.js";
+import { isOpenSubsession, isWorkingState, stateLabel, subsessionState, type SubsessionShownState } from "./subsessions.js";
 import { callDuration, elapsedSince, type ToolRow } from "./subagent.js";
 import { useNow } from "./use-now.js";
 import { i18n, Trans, useTranslation } from "./i18n/index.js";
@@ -193,19 +193,27 @@ function Warn({ children }: { children: ReactNode }) {
   return <p className="m-0 mt-2 text-[12.5px] text-warn [overflow-wrap:anywhere]">{children}</p>;
 }
 
+/** A state that asks the owner something, said as what the task is doing: waiting, or done. */
+function quietState(state: SubsessionShownState): Exclude<SubsessionShownState, "waitingOwner" | "needsYou"> {
+  return state === "waitingOwner" ? "waiting" : state === "needsYou" ? "finished" : state;
+}
+
 /** The footer of a task's card: what it is doing NOW (not when it was started), and the way to it. */
 function TaskFooter({ task }: { task: WebSubsession | null | undefined }) {
   const { t } = useTranslation("activity");
   const { openTask } = useActivityEnv();
   if (task === undefined) return null;
   if (task === null) return <span>{t("card.taskGone")}</span>;
-  const state = subsessionState(task);
-  const say = subsessionStateLabel(task);
-  const extra = state === "needsYou" ? task.ownerAction : isOpenSubsession(task) ? task.step : undefined;
+  // What a task asks of the owner (its question, its report's "needs you") reaches them through the main
+  // session already: the card in the chat says it plainly (Waiting / Done), not as a second alert. The
+  // Tasks panel and the task's own page keep the Needs you mark.
+  const state = quietState(subsessionState(task));
+  const say = stateLabel(state);
+  const extra = state !== "finished" && isOpenSubsession(task) ? task.step : undefined;
   return <>
-    <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", isWorkingState(state) ? "bg-primary" : asksOwner(state) ? "bg-warn" : "bg-muted-foreground/50")} />
+    <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", isWorkingState(state) ? "bg-primary" : "bg-muted-foreground/50")} />
     <span className="min-w-0 flex-1 truncate">
-      {isWorkingState(state) ? <span className="shimmer">{say}</span> : <span className={cn(asksOwner(state) && "font-medium text-foreground/80")}>{say}</span>}
+      {isWorkingState(state) ? <span className="shimmer">{say}</span> : <span>{say}</span>}
       {extra && <> · {extra}</>}
     </span>
     {openTask && <button type="button" onClick={() => openTask(task.id)}

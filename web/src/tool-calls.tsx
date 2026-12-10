@@ -78,7 +78,8 @@ export const ToolCall = memo(function ToolCall({ row, running }: { row: ToolRow;
         <TraceTitle className={line || row.prose || PROSE_TITLES.has(row.name) ? undefined : "font-mono text-[11.5px]"} title={line || row.prose ? undefined : title.full}>
           {line?.title ?? (row.prose || !row.summary ? row.summary || row.name : "verb" in title
             ? <>{`${title.verb} `}<span data-path-dir className="opacity-65">{title.dir}</span>{title.base}</> : title.text)}</TraceTitle>
-        {detail && <TraceDescription className={line?.held ? "text-warn" : undefined}>{detail}</TraceDescription>}
+        {/* A detail is free text (an error's reason can be a sentence): it gives way, cut short, so the line never runs past the column. */}
+        {detail && <TraceDescription title={detail} className={cn("min-w-0 shrink truncate", line?.held && "text-warn")}>{detail}</TraceDescription>}
         {duration && <TraceDescription>{duration}</TraceDescription>}
         <StateText status={status} />
       </TraceLine>
@@ -217,7 +218,7 @@ export const Sources = memo(function Sources({ sources, open, onOpenChange }: { 
             className="flex w-fit max-w-full min-w-0 rounded-lg px-1.5 py-0.5 no-underline! outline-none hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring/30">
             <TraceLine>
               <TraceTitle className="text-foreground/85">{source.title ?? shortUrl(source.url)}<span className="sr-only">{t("trace.newTab")}</span></TraceTitle>
-              {source.title && <TraceDescription>{host}</TraceDescription>}
+              {source.title && <TraceDescription className="min-w-0 shrink truncate">{host}</TraceDescription>}
               <TraceIcon><ArrowUpRightIcon /></TraceIcon>
             </TraceLine>
           </a>;

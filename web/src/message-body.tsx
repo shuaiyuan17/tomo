@@ -84,11 +84,11 @@ export function FileCard({ name, size, url }: { name: string; size?: string; url
     {file.failed ? <span className="font-sans text-[11px] text-destructive">{i18n.t("chat:file.failed")}</span>
       : size && <span className="font-sans text-[11px] text-muted-foreground tabular-nums">{size}</span>}</span>;
   if (!url) return <span role="group" aria-label={label} data-file-card=""
-    className="inline-flex max-w-[280px] items-center gap-2.5 rounded-xl border bg-card/70 px-3 py-2">{icon}{caption}</span>;
+    className="inline-flex min-w-0 max-w-[min(280px,100%)] items-center gap-2.5 rounded-xl border bg-card/70 px-3 py-2">{icon}{caption}</span>;
   const { kind } = file;
   const iconButton = "grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground";
   return <span role="group" aria-label={label} data-file-card="" data-openable=""
-    className="inline-flex max-w-[320px] items-center gap-1 rounded-xl border bg-card/70 py-1 pr-1.5 pl-1">
+    className="inline-flex min-w-0 max-w-[min(320px,100%)] items-center gap-1 rounded-xl border bg-card/70 py-1 pr-1.5 pl-1">
     <button type="button" onClick={() => void file.open()} aria-label={kind ? i18n.t("chat:file.preview", { name }) : i18n.t("chat:file.download", { name })}
       title={kind ? i18n.t("chat:file.previewTitle") : i18n.t("chat:file.download", { name })}
       className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1 text-left hover:bg-foreground/[0.04]">{icon}{caption}</button>

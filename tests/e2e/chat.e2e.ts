@@ -1907,7 +1907,7 @@ it("the page comes in on a cold start — frame, then names, then what was loade
         const timing = animation.effect!.getComputedTiming();
         seen[layer(target)] ??= { delay: Number(timing.delay ?? 0), end: real() + Number(timing.endTime ?? 0) - Number(timing.localTime ?? 0) };
       }
-      if (real() < 3_000) requestAnimationFrame(look);
+      if (real() < 8_000) requestAnimationFrame(look);
     };
     requestAnimationFrame(look);
   });

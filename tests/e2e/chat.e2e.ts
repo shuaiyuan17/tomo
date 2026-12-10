@@ -1783,7 +1783,7 @@ it("a turn's trace: the todo list open while it runs and folded after, its Sourc
   await browserExpect(todos).toHaveAttribute("aria-expanded", "true");
 });
 
-it("own bubbles fit their content (85% cap) and show ✓ sent, then ✓✓ read by the agent", async () => {
+it("own bubbles sit on the right, fit their content (70% cap, 85% on a phone), carry their time under them and show ✓ sent, then ✓✓ read by the agent", async () => {
   mockSdk.stampUserUuids = true;
   let release!: () => void;
   const gate = new Promise<void>((r) => { release = r; });
@@ -1809,12 +1809,15 @@ it("own bubbles fit their content (85% cap) and show ✓ sent, then ✓✓ read 
   // A row can be re-rendered (pending → history) between reads: measure in one evaluate, retried.
   const measure = (row: typeof own) => row.evaluate((el) => {
     const r = (sel: string) => el.querySelector(sel)!.getBoundingClientRect();
-    const b = r(".own-bubble"); const t = r(".read-receipt");
-    return { column: el.getBoundingClientRect().width, bubble: b.width,
+    const b = r(".own-bubble"); const t = r(".read-receipt"); const m = r('[data-slot="owner-meta"]'); const c = el.getBoundingClientRect();
+    return { column: c.width, bubble: b.width,
+      // On the right of the column, no header above it, its meta line under it and flush right with it.
+      right: Math.abs(c.right - b.right) < 1 && b.left > c.left + 1 && Math.abs(b.top - c.top) < 1
+        && m.top >= b.bottom - 1 && Math.abs(m.right - b.right) < 1 && !el.textContent!.includes("You"),
       // The tick sits inside the bubble, in its bottom-right corner.
       inCorner: t.right <= b.right && t.right > b.right - 24 && t.bottom <= b.bottom && t.bottom > b.bottom - 16 };
   });
-  await browserExpect.poll(async () => { const m = await measure(own); return m.bubble < m.column * 0.4 && m.inCorner; }).toBe(true);
+  await browserExpect.poll(async () => { const m = await measure(own); return m.bubble < m.column * 0.4 && m.inCorner && m.right; }).toBe(true);
 
   mockSdk.responseFn = () => "ok";
   const long = "long words ".repeat(120).trim();
@@ -1822,7 +1825,12 @@ it("own bubbles fit their content (85% cap) and show ✓ sent, then ✓✓ read 
   await page.getByRole("button", { name: "Send", exact: true }).click();
   const longOwn = page.locator("article.message.user").filter({ hasText: "long words long words" }).last();
   await browserExpect(longOwn.locator(".read-receipt")).toHaveAttribute("data-receipt", "read");
-  await browserExpect.poll(async () => { const m = await measure(longOwn); return m.bubble <= m.column * 0.85 + 1 && m.bubble > m.column * 0.8; }).toBe(true);
+  await browserExpect.poll(async () => { const m = await measure(longOwn); return m.bubble <= m.column * 0.7 + 1 && m.bubble > m.column * 0.65 && m.right; }).toBe(true);
+  // A phone gives the bubble more of its narrow column, still on the right.
+  await page.setViewportSize({ width: 390, height: 844 });
+  try {
+    await browserExpect.poll(async () => { const m = await measure(longOwn); return m.bubble <= m.column * 0.85 + 1 && m.bubble > m.column * 0.8 && m.right; }).toBe(true);
+  } finally { await page.setViewportSize({ width: 1440, height: 900 }); }
 });
 
 it("the top bar is 45px on every screen and holds only the wordmark and where you are; the dot alone while connected, the words too when not", async () => {

@@ -100,13 +100,18 @@ describe("the image viewer pages through a message's pictures", () => {
   it("a drag that starts on a button is that button's, not a swipe", async () => {
     await render(FOUR);
     await act(async () => thumbnails()[1].click());
-    const next = button("Next image")!;
-    await act(async () => {
-      next.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 300, pointerType: "touch" }));
-      next.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: 100, clientY: 300, pointerType: "touch" }));
-      next.click();
-    });
+    const drag = async (el: Element, before: string) => {
+      await act(async () => {
+        el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 300, pointerType: "touch" }));
+        el.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: 100, clientY: 300, pointerType: "touch" }));
+      });
+      expect(shown()).toBe(before);
+      await act(async () => (el as HTMLElement).click());
+    };
+    await drag(button("Next image")!, sent(2));
     expect(shown()).toBe(sent(3));
+    await drag(button("Close image")!, sent(3));
+    expect(box()?.dataset.state).toBe("closed");
   });
 
   it("reaching the last with the Next button keeps focus in the viewer", async () => {

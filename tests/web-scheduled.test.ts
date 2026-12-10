@@ -28,9 +28,9 @@ describe("relative time", () => {
   it.each([
     [now + 20_000, "due now"],
     [now - 5 * 60_000, "overdue"],
-    [now + 12 * 60_000, "in 12 min"],
-    [now + 59 * 60_000, "in 59 min"],
-    [now + 3 * 3_600_000 + 60_000, "in 3 h"],
+    [now + 12 * 60_000, "in 12m"],
+    [now + 59 * 60_000, "in 59m"],
+    [now + 3 * 3_600_000 + 60_000, "in 3h"],
     [at(0, 21, 30), "Today 9:30 PM"],
     [at(1, 8), "Tomorrow 8:00 AM"],
     [at(3, 8), "Tue 8:00 AM"],

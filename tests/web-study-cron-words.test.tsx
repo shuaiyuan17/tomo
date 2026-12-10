@@ -69,7 +69,7 @@ describe("a Cron card", () => {
     expect(host.querySelector("[data-cron-schedule] [title='30 8 * * *']")).not.toBeNull();
     expect(host.querySelector("[data-cron-target]")!.textContent).toBe("Book club");
     expect(host.querySelector("[data-cron-target]")!.getAttribute("title")).toBe("telegram:-2");
-    expect(text).toContain("in 2 h");
+    expect(text).toContain("in 2h");
     expect(text).not.toContain("Enabled");
     expect(text).not.toContain("—");
     expect(text).not.toContain("Last run");

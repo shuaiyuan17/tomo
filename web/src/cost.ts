@@ -117,7 +117,8 @@ export function busiestHour(hours: readonly WebCostHour[]): number | undefined {
   for (const h of hours) if (h.costUsd > 0 && (!best || h.costUsd > best.costUsd)) best = h;
   return best?.hour;
 }
-export const hourLabel = (hour: number) => `${hour}:00`;
+/** The start of an hour of the day ("8:00 AM", "20:00" where the locale counts to 24), in the locale's hour cycle. `locale` is for tests. */
+export const hourLabel = (hour: number, locale?: string) => formatDate(new Date(2026, 0, 1, hour), { hour: "numeric", minute: "2-digit" }, locale);
 
 /** What a turn was about: its trigger, else what started it. */
 export function turnTitle(turn: WebCostTurn): string {

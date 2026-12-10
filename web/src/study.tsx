@@ -45,9 +45,13 @@ export function Study({ page, onPage, session, reload, inert, mutator, focus, cr
   // Before the new page paints: it opens at its top, never for a frame at the old page's scroll.
   useLayoutEffect(() => { if (panelRef.current) panelRef.current.scrollTop = 0; }, [page]);
   // The icon turns once and stops where it started (at the end of a turn, not halfway: plan-usage.tsx does the same).
+  // A click during a turn asks for one more.
+  const spinAgain = useRef(false);
   const triggerRefresh = () => {
     setLocal((v) => v + 1);
-    if (!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) setRefreshing(true);
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    if (refreshing) spinAgain.current = true;
+    setRefreshing(true);
   };
   const agent = useAgentName();
   const { t, i18n: language } = useTranslation(["study", "common"]);
@@ -110,7 +114,7 @@ export function Study({ page, onPage, session, reload, inert, mutator, focus, cr
           style={{ width: 1, transform: `translateX(${indicator.left}px) scaleX(${indicator.width})` }} />}
       </TabsList>
       <Tip label={t("refresh")} side="bottom">
-        <Button variant="ghost" size="icon" className="mb-1 size-8 shrink-0 rounded-lg text-muted-foreground max-phone:size-9 pointer-coarse:size-9 hover:bg-foreground/[0.07] hover:text-foreground [&_svg:not([class*='size-'])]:size-4" aria-label={t("refresh")} onClick={triggerRefresh}><RefreshCw strokeWidth={1.75} className={cn(refreshing && "animate-spin")} onAnimationIteration={() => setRefreshing(false)} /></Button>
+        <Button variant="ghost" size="icon" className="mb-1 size-8 shrink-0 rounded-lg text-muted-foreground max-phone:size-9 pointer-coarse:size-9 hover:bg-foreground/[0.07] hover:text-foreground [&_svg:not([class*='size-'])]:size-4" aria-label={t("refresh")} onClick={triggerRefresh}><RefreshCw strokeWidth={1.75} className={cn(refreshing && "animate-spin")} onAnimationIteration={() => { if (spinAgain.current) spinAgain.current = false; else setRefreshing(false); }} /></Button>
       </Tip>
       </div>
       <div ref={panelRef} className="min-h-0 flex-1 overflow-y-auto pt-5 pb-10 [scrollbar-color:var(--border)_transparent] [scrollbar-width:thin]" role="tabpanel" aria-label={studyLabel(page)}>

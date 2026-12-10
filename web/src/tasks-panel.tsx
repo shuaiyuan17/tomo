@@ -193,13 +193,13 @@ function RowText({ mark, progress, title, dim, meta, detail }: { mark: MarkStatu
           box, which clips: the first part of every line (the first of all, and one that wrapped) has its
           separator cut off, so a line never ends on a "·" and never starts with one. */}
       <span data-row-meta className="mt-px block min-w-0 overflow-hidden text-[11px] leading-normal text-muted-foreground tabular-nums">
-        <span className="-ml-[1.2em] flex min-w-0 flex-wrap">
+        <span className="-ml-[1em] flex min-w-0 flex-wrap">
           {parts.map((part, i) => <span key={i} data-row-part className={META_PART}>{part}</span>)}</span></span>
       {detail ? <span data-row-detail className="line-clamp-2 text-[11px] leading-normal text-muted-foreground [overflow-wrap:anywhere]">{detail}</span> : null}
     </span></>;
 }
 /** A part of a row's small line, after its separator (a fixed-width "·", see RowText). */
-const META_PART = "flex max-w-full min-w-0 whitespace-pre before:w-[1.2em] before:shrink-0 before:text-center before:content-['·']";
+const META_PART = "flex max-w-full min-w-0 whitespace-pre before:w-[1em] before:shrink-0 before:text-center before:content-['·']";
 const NAME = "max-w-[10em] truncate";
 const MODEL_NAME = "max-w-[6em] truncate";
 

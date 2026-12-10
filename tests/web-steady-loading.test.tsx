@@ -49,7 +49,7 @@ describe("a sub-session's composer", () => {
       observe(element: Element) { watched.push({ element, callback: this.callback }); }
       disconnect() {}
     });
-    await act(async () => root.render(createElement(SubsessionView, { revision: 1, onBack: () => {}, send: () => new Promise(() => {}),
+    await act(async () => root.render(createElement(SubsessionView, { revision: 1, onBack: () => {}, send: () => new Promise<never>(() => {}),
       summary: { id: "s3", title: "Read a README", status: "active", working: false, model: "m", createdAt: 1, lastActivityAt: 1, activeMs: 0, revision: 1, writable: true } })));
     const field = host.querySelector("textarea")!;
     const changed = watched.find((w) => w.element === field)?.callback;

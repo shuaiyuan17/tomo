@@ -81,6 +81,32 @@ describe("the image viewer pages through a message's pictures", () => {
     expect(box()?.dataset.state).toBe("closed");
   });
 
+  it("a swipe that ends in no click does not swallow the next tap", async () => {
+    await render(FOUR);
+    await act(async () => thumbnails()[1].click());
+    await act(async () => {
+      box()!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 300, pointerType: "touch" }));
+      box()!.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: 100, clientY: 300, pointerType: "touch" }));
+    });
+    expect(shown()).toBe(sent(3));
+    await act(async () => {
+      box()!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: 200, clientY: 300, pointerType: "touch" }));
+      box()!.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: 200, clientY: 300, pointerType: "touch" }));
+      box()!.click();
+    });
+    expect(box()?.dataset.state).toBe("closed");
+  });
+
+  it("reaching the last with the Next button keeps focus in the viewer", async () => {
+    await render(FOUR);
+    await act(async () => thumbnails()[2].click());
+    const next = button("Next image")!;
+    next.focus();
+    await act(async () => next.click());
+    expect(button("Next image")).toBeNull();
+    expect(box()!.contains(document.activeElement)).toBe(true);
+  });
+
   it("one picture alone looks as it always did: no position, no buttons, the keys do nothing", async () => {
     await render(`One:\nMEDIA:web:${id(5)}`);
     await act(async () => thumbnails()[0].click());

@@ -225,7 +225,10 @@ function Placeholder({ label }: { label?: string }) {
     <ImageIcon className="size-4" aria-hidden="true" />{label ?? i18n.t("chat:image.alt")}</span>;
 }
 
-/** A message's pictures as the viewer pages through them: thumbnails' sources, in order, gone ones left out. */
+/**
+ * A message's pictures as the viewer pages through them: thumbnails' sources, in order, gone ones
+ * left out. The same picture twice is one page: the viewer knows a picture by its source.
+ */
 export function messagePictures(segments: ReadonlyArray<{ kind: string; text: string }>, sessionId: string): string[] {
   const out: string[] = [];
   for (const segment of segments) {
@@ -273,14 +276,19 @@ function Lightbox({ src, pictures, onShow, onClose }: { src?: string; pictures: 
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [open, paged]);
-  // A swipe: where the finger (or pen) went down, and whether it moved enough to be one.
+  // A side button that paging to an end removes had focus: keep focus in the dialog.
+  useEffect(() => {
+    if (open && dialog.current && !dialog.current.contains(document.activeElement)) close.current?.focus();
+  }, [at]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A swipe: where the finger (or pen) went down, and whether it moved enough to be one (the click
+  // it ends in is not a tap to close). Every new press starts afresh.
   const down = useRef<{ x: number; y: number } | null>(null);
   const swiped = useRef(false);
   if (!motion.mounted || !shown) return null;
   const sideButton = "absolute top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-full bg-black/40 text-white transition-colors hover:bg-black/60 max-phone:size-9";
   return <div ref={dialog} role="dialog" aria-modal="true" aria-label={i18n.t("chat:image.alt")} data-lightbox=""
     onClick={() => { if (swiped.current) { swiped.current = false; return; } onClose(); }}
-    onPointerDown={(e) => { if (paged && e.pointerType !== "mouse") down.current = { x: e.clientX, y: e.clientY }; }}
+    onPointerDown={(e) => { swiped.current = false; down.current = paged && e.pointerType !== "mouse" ? { x: e.clientX, y: e.clientY } : null; }}
     onPointerUp={(e) => {
       const from = down.current;
       down.current = null;

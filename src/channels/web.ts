@@ -1185,9 +1185,16 @@ export class WebChannel implements Channel {
     } else if (event.type === "turn.end" && event.requestId) {
       // Handed to the SDK and then cut short: it may have run. Say so rather
       // than "failed", which invites a resend that could run it twice.
-      if (event.uncertain) this.state(event.requestId, "unknown");
-      else if (this.request(event.requestId).state !== "failed") this.state(event.requestId, event.ok ? "completed" : "failed");
+      // Except a turn shutdown cut short (`ok` with `uncertain`) after the
+      // model TOOK the message in: the CLI echoed it into the running turn
+      // (joined) or a frame consumed it (read). That message was received; a
+      // restart afterwards ends it like any web turn shutdown cuts short,
+      // never as "may have run" (an owner steering into a turn that then
+      // ran `tomo restart` saw "Outcome unknown" on a message it answered).
       const receipt = this.receipts.get(event.requestId);
+      const taken = receipt?.request.joined === true || receipt?.request.read === true;
+      if (event.uncertain && !(event.ok && taken)) this.state(event.requestId, "unknown");
+      else if (this.request(event.requestId).state !== "failed") this.state(event.requestId, event.ok ? "completed" : "failed");
       if (receipt) { receipt.settled = true; this.clearRequestText(receipt); }
       this.blocks = this.blocks.filter((block) => block.requestId !== event.requestId);
       this.blockBytes = this.blocks.reduce((sum, block) => sum + Buffer.byteLength(JSON.stringify(block)), 0);

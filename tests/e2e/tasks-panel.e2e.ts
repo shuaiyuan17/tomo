@@ -217,12 +217,15 @@ it("text with its own colour inside a shimmering line shimmers with it, not as a
   const colours = await page.evaluate(() => {
     const line = document.createElement("span");
     line.className = "shimmer";
-    line.innerHTML = 'Reading <b class="text-foreground">notes.md</b> now';
+    line.innerHTML = 'Reading <b class="text-foreground">notes.md</b> for <span class="inline-block text-muted-foreground"><i>s3</i></span>';
     document.body.append(line);
-    const out = { line: getComputedStyle(line).color, child: getComputedStyle(line.querySelector("b")!).color };
+    const out = { line: getComputedStyle(line).color, child: getComputedStyle(line.querySelector("b")!).color,
+      // A pill is a box of its own the sweep does not paint through: it keeps its colour, or it would vanish.
+      pill: getComputedStyle(line.querySelector("i")!).color };
     line.remove();
     return out;
   });
   expect(colours.line).toBe("rgba(0, 0, 0, 0)");
   expect(colours.child).toBe(colours.line);
+  expect(colours.pill).not.toBe("rgba(0, 0, 0, 0)");
 });

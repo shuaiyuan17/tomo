@@ -296,10 +296,13 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   .markdown a { @apply underline decoration-primary/40 decoration-1 underline-offset-[3px] transition-colors hover:decoration-primary; }
 }
 
-/* Text inside a shimmering line that brings its own colour (a name in bold, a code chip) would sit
-   on the sweep as a solid island. It takes the line's colour instead: clear while the glint sweeps,
-   the plain dim tone under reduced motion. Unlayered, so it outranks the children's colour utilities. */
-.shimmer *, [data-slot="trace-line"][data-status="running"] > [data-slot="trace-title"] * { color: inherit; }
+/* Text inside a shimmering line that brings its own colour (a name in bold, a word in another tone)
+   would sit on the sweep as a solid island. It takes the line's colour instead: clear while the glint
+   sweeps, the plain dim tone under reduced motion. A box of its own in the line (an id pill: inline-block
+   or inline-flex) is not painted through by the sweep, so it and what is in it keep their colour.
+   Unlayered, so it outranks the children's colour utilities. */
+:is(.shimmer, [data-slot="trace-line"][data-status="running"] > [data-slot="trace-title"])
+  *:not(.inline-block, .inline-flex, .inline-grid, .inline-block *, .inline-flex *, .inline-grid *) { color: inherit; }
 
 @layer components {
   /* A new bubble or block rises slightly into place. */

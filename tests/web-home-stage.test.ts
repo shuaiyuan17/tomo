@@ -443,3 +443,18 @@ describe("the view's glide after a drag", () => {
     made.dispose();
   });
 });
+
+describe("a resize", () => {
+  it("draws the room at once (setSize clears the canvas; waiting for the next frame painted it black), not while paused", async () => {
+    const { made } = await stage();
+    const renderer = (made as unknown as { renderer: { setSize: () => void; render: () => void } }).renderer;
+    const order: string[] = [];
+    renderer.setSize = () => { order.push("size"); };
+    renderer.render = () => { order.push("draw"); };
+    made.resize(800, 600);
+    expect(order).toEqual(["size", "draw"]);
+    made.pause(); order.length = 0;
+    made.resize(700, 600);
+    expect(order).toEqual(["size"]);
+  });
+});

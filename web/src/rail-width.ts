@@ -149,6 +149,9 @@ export function useRailWidth(options: { enabled: boolean; sidebarRef?: RefObject
   const moved = useRef(false);
   const onPointerDown = (event: PointerEvent<HTMLElement>) => {
     if (!bounds || event.button !== 0) return;
+    // Not while the rail slides in or out: the handle is not yet where the width puts it, and a width
+    // read off the pointer from there would jump. (The grab comes a moment later, once it is in place.)
+    if (Math.abs(event.currentTarget.getBoundingClientRect().left - (viewport - current)) > 2) return;
     // No preventDefault: it would cancel the compatibility mouse events and
     // with them the double-click that resets the width. Text selection is
     // held off by the body class instead.

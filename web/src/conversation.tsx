@@ -42,7 +42,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   history: ReturnType<typeof useHistory>;
   hidden: boolean;
   /** Another modal layer (Tasks overlay, phone drawer) is over it. */ inert: boolean;
-  panel?: { open: boolean; modal: boolean; shown: boolean; onClose: () => void };
+  panel?: { open: boolean; modal: boolean; shown: boolean; /** Opened or closed since the page loaded: it slides in when shown. */ slide?: boolean; onClose: () => void };
 }) {
   const { i18n: activeI18n } = useTranslation(["chat", "common", "home"]);
   const bootstrap = useWebSelector(store, (s) => s.bootstrap);
@@ -259,12 +259,13 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   const onDismiss = useCallback(() => setConfirmDismiss(null), []);
 
   return <main ref={main} id="conversation" hidden={hidden} {...dragProps} tabIndex={-1} inert={inert}
-    data-state={panel ? (panel.shown ? "open" : "closed") : undefined}
+    data-state={panel ? (panel.shown ? "open" : "closed") : undefined} data-slide={panel?.slide || undefined}
     {...(panel ? { "aria-label": i18n.t("common:nav.conversation"), ...(panel.modal ? { role: "dialog", "aria-modal": true } : {}) } : {})}
-    // Beside the room: a column on the right (the canvas re-fits to what is left, by its own ResizeObserver);
+    // Beside the room: a column on the right that slides in and out at its full width (a negative margin), the
+    // canvas re-fitting to what is left each frame by its own ResizeObserver;
     // narrow, a sheet over the room from the right, and on a phone a drawer up from the bottom.
     className={panel
-      ? "relative flex min-h-0 w-[400px] shrink-0 flex-col overscroll-contain border-l px-4 pt-2 pb-4 min-overlay:transition-[opacity,translate] min-overlay:duration-[220ms] min-overlay:data-[state=closed]:translate-x-4 min-overlay:data-[state=closed]:opacity-0 max-overlay:fixed max-overlay:top-(--app-header) max-overlay:right-0 max-overlay:bottom-0 max-overlay:z-30 max-overlay:w-[min(440px,92vw)] max-overlay:bg-background max-overlay:shadow-2xl max-overlay:transition-transform max-overlay:duration-[220ms] max-overlay:data-[state=closed]:translate-x-full max-phone:top-auto max-phone:left-0 max-phone:h-[min(85dvh,calc(var(--app-height,100dvh)-3rem-env(safe-area-inset-top)-1rem))] max-phone:w-full max-phone:rounded-t-2xl max-phone:border-t max-phone:border-l-0 max-phone:px-3.5 max-phone:pb-[max(0.625rem,env(safe-area-inset-bottom))] max-phone:data-[state=closed]:translate-x-0 max-phone:data-[state=closed]:translate-y-full"
+      ? "relative flex min-h-0 w-[400px] shrink-0 flex-col overscroll-contain border-l px-4 pt-2 pb-4 min-overlay:transition-[margin-right] min-overlay:duration-(--motion-move) min-overlay:ease-(--ease-soft) min-overlay:data-[slide]:starting:-mr-[400px] min-overlay:data-[state=closed]:-mr-[400px] max-overlay:fixed max-overlay:top-(--app-header) max-overlay:right-0 max-overlay:bottom-0 max-overlay:z-30 max-overlay:w-[min(440px,92vw)] max-overlay:bg-background max-overlay:shadow-2xl max-overlay:transition-transform max-overlay:duration-[220ms] max-overlay:data-[state=closed]:translate-x-full max-phone:top-auto max-phone:left-0 max-phone:h-[min(85dvh,calc(var(--app-height,100dvh)-3rem-env(safe-area-inset-top)-1rem))] max-phone:w-full max-phone:rounded-t-2xl max-phone:border-t max-phone:border-l-0 max-phone:px-3.5 max-phone:pb-[max(0.625rem,env(safe-area-inset-bottom))] max-phone:data-[state=closed]:translate-x-0 max-phone:data-[state=closed]:translate-y-full"
       : "relative mx-auto flex min-w-0 max-w-[980px] flex-1 flex-col px-10 pt-4 pb-4 max-overlay:px-6 max-[800px]:px-5 max-phone:min-h-0 max-phone:w-full max-phone:px-3.5 max-phone:pt-2 max-phone:pb-[max(0.625rem,env(safe-area-inset-bottom))]"}>
     {panel && <div className="flex shrink-0 items-center justify-between pb-2">
       <h2 className="m-0 text-[13px] font-medium text-muted-foreground">{group ? session!.title : i18n.t("common:nav.conversation")}</h2>

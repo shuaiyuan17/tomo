@@ -500,6 +500,10 @@ export class HomeStage {
     this.camera.aspect = this.width / this.height;
     this.camera.updateProjectionMatrix();
     this.fit();
+    // Draw now, not on the next frame: setSize clears the canvas, and the observer that calls this runs
+    // after this frame's animation callbacks but before its paint. Waiting would paint the room black for
+    // a frame on every resize, and for the whole of a side panel's slide (which resizes it each frame).
+    if (this.home && !this.paused && !this.disposed) this.renderer.render(this.scene, this.camera);
     this.invalidate();
   }
 

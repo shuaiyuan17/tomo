@@ -4,7 +4,7 @@ import { Tooltip as TooltipPrimitive } from "radix-ui"
 
 import { cn } from "@/lib/utils"
 import { isKeyboardFocus } from "@/input-modality"
-import { popMotion } from "../../motion.js"
+import { tipMotion } from "../../motion.js"
 import { MotionSurface, useOpenState } from "./motion-surface.js"
 
 /** Whether the tooltip is open: its content stays mounted while it animates out. */
@@ -72,8 +72,11 @@ function TooltipTrigger({
 }
 
 /**
- * Springs open from its trigger and eases out, kept mounted until then (see
+ * Fades in while easing a few px away from its trigger (no spring: a tooltip
+ * does not bounce), and fades out quicker, kept mounted until then (see
  * PopoverContent); on its way out it is no longer a tooltip to a screen reader.
+ * The shift is `--tip-shift` (Motion animates it), read by the translate of
+ * the side Radix placed it on (after any flip).
  */
 function TooltipContent({
   className,
@@ -94,10 +97,10 @@ function TooltipContent({
             {...props}
           >
             <MotionSurface
-              {...popMotion(0.94)}
+              {...tipMotion()}
               hideOnExit
               className={cn(
-                "z-50 w-fit max-w-64 origin-(--radix-tooltip-content-transform-origin) rounded-lg bg-foreground px-2.5 py-1.5 text-[11.5px] leading-snug text-balance text-background shadow-md data-exiting:pointer-events-none [@media(hover:none)]:hidden",
+                "z-50 w-fit max-w-64 rounded-lg data-[side=top]:translate-y-(--tip-shift) data-[side=bottom]:-translate-y-(--tip-shift) data-[side=left]:translate-x-(--tip-shift) data-[side=right]:-translate-x-(--tip-shift) bg-foreground px-2.5 py-1.5 text-[11.5px] leading-snug text-balance text-background shadow-md data-exiting:pointer-events-none [@media(hover:none)]:hidden",
                 className
               )}
             >

@@ -72,6 +72,7 @@ async function open(hash = "", options: BrowserContextOptions = {}): Promise<Pag
 /** One frame of an element: whether it is there (which node), how it looks, and what animates it. */
 interface Sample {
   node: number | null; opacity: number; scale: number; x: number; left: number; width: number;
+  /** The CSS `translate` (a tooltip's shift), its largest component in px (signed); and when (ms). */ shift: number; t: number;
   /** CSS animations or transitions running on it. */ css: number;
   /** Motion's: a Web Animation of its own, or a transform it writes inline. */ motion: boolean;
   exiting: boolean; hidden: boolean;
@@ -97,6 +98,7 @@ async function watch(page: Page, selector: string, act: () => Promise<void>, don
         state.out.push({
           node: ids.get(el), opacity: Number(cs.opacity), scale: Math.round(m.a * 10_000) / 10_000, x: Math.round(m.e * 10) / 10,
           left: Math.round(r.left * 10) / 10, width: Math.round(r.width * 10) / 10,
+          shift: (cs.translate === "none" ? [0] : cs.translate.split(" ").map((v) => parseFloat(v) || 0)).reduce((a, b) => Math.abs(b) > Math.abs(a) ? b : a, 0), t: performance.now(),
           css: animations.filter((a) => a instanceof CSSAnimation || a instanceof CSSTransition).length,
           motion: animations.some((a) => !(a instanceof CSSAnimation || a instanceof CSSTransition)) || !!el.style.transform && el.style.transform !== "none",
           exiting: el.hasAttribute("data-exiting") || el.dataset.state === "closed", hidden: el.closest("[aria-hidden=true]") !== null,
@@ -191,10 +193,27 @@ it("a dropdown menu and a popover spring open from their trigger and ease out; a
   }, settledOpen));
 });
 
-it("a tooltip springs in and eases out, and on its way out it is no longer a tooltip to assistive technology", async () => {
+it("a tooltip fades in while easing a few px away from its trigger (no spring, no scale, 150 ms), eases out, and on its way out it is no longer a tooltip to assistive technology", async () => {
   const page = await open("study/todos");
   const tip = '[data-slot="tooltip-content"]';
-  expectSpringOpen(await watch(page, tip, () => page.getByRole("tab", { name: "Memory" }).hover(), settledOpen));
+  const tab = page.getByRole("tab", { name: "Memory" });
+  const opening = await watch(page, tip, () => tab.hover(), (s) => settledOpen(s) && s.shift === 0);
+  const shown = present(opening);
+  expect(between(shown.map((s) => s.opacity), 0.02, 0.98), fmt(opening)).toBe(true);
+  expect(shown.every((s) => s.css === 0), fmt(opening)).toBe(true);
+  // It never scales; it moves away from the trigger, from nearer it to its place, never past it.
+  expect(shown.every((s) => s.scale === 1), fmt(opening)).toBe(true);
+  const side = await page.locator(tip).getAttribute("data-side");
+  const box = (await page.locator(tip).boundingBox())!, trigger = (await tab.boundingBox())!;
+  if (side === "bottom") expect(box.y).toBeGreaterThanOrEqual(trigger.y + trigger.height);
+  else { expect(side).toBe("top"); expect(box.y + box.height).toBeLessThanOrEqual(trigger.y); }
+  const away = shown.map((s) => (side === "bottom" ? -1 : 1) * s.shift); // > 0: toward the trigger
+  expect(between(away, 0.2, 3.9), fmt(opening)).toBe(true);
+  expect(away.every((d) => d >= -0.001 && d <= 3.01), fmt(opening)).toBe(true);
+  for (let i = 1; i < away.length; i++) expect(away[i]!, fmt(opening)).toBeLessThanOrEqual(away[i - 1]! + 0.001);
+  // Short: from its first frame to settled within 150 ms (plus a frame or two of sampling).
+  const start = shown[0]!.t, end = shown.find((s) => s.opacity === 1 && s.shift === 0)!.t;
+  expect(end - start, fmt(opening)).toBeLessThanOrEqual(150 + 50);
   await browserExpect(page.getByRole("tooltip")).toHaveCount(1);
   const out = await watch(page, tip, () => page.mouse.move(640, 700, { steps: 4 }), gone);
   expectEaseOut(out);

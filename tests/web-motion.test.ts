@@ -4,7 +4,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { awaitingOutput } from "../web/src/chat-rows.js";
 import { HistorySkeleton, ThinkingDots } from "../web/src/conversation-rows.js";
-import { APPEARED_HOLD_MS, appendedIds, EASE_ENTER, EASE_SOFT, ENTER_MS, FADE, heldIds, measureExit, MOTION_MS, pointerVelocity, popMotion, resumeDelay, SPRING, THROW } from "../web/src/motion.js";
+import { APPEARED_HOLD_MS, appendedIds, EASE_ENTER, EASE_SOFT, ENTER_MS, FADE, heldIds, TIP, tipMotion, measureExit, MOTION_MS, pointerVelocity, popMotion, resumeDelay, SPRING, THROW } from "../web/src/motion.js";
 
 describe("motion: what counts as appearing", () => {
   it("only ids appended after the known ones animate; older pages loaded above do not", () => {
@@ -139,6 +139,27 @@ describe("motion: Motion presets come from the shared tokens", () => {
     expect(FADE.out).toEqual({ type: "tween", duration: MOTION_MS.quick / 1000, ease: EASE_SOFT });
     expect(THROW.type).toBe("inertia");
     expect(THROW.timeConstant).toBe(MOTION_MS.rise);
+  });
+
+  it("overlays are restrained: the opening spring barely overshoots", () => {
+    expect(SPRING.pop.bounce).toBeLessThanOrEqual(0.04);
+  });
+
+  it("a tooltip has no spring: a tween of 150 ms or less, a 2-4 px shift away from its trigger, out no slower than in", () => {
+    for (const leg of [TIP.in, TIP.out]) {
+      expect(leg.type).toBe("tween");
+      expect(leg.duration).toBeLessThanOrEqual(0.15);
+      expect(leg.ease).toEqual(EASE_SOFT);
+    }
+    expect(TIP.out.duration).toBeLessThanOrEqual(TIP.in.duration);
+    expect(TIP.shift).toBeGreaterThanOrEqual(2);
+    expect(TIP.shift).toBeLessThanOrEqual(4);
+    const tip = tipMotion();
+    expect(tip.initial).toEqual({ opacity: 0, "--tip-shift": `${TIP.shift}px` });
+    expect(tip.animate).toEqual({ opacity: 1, "--tip-shift": "0px", transition: TIP.in });
+    expect(tip.exit).toEqual({ opacity: 0, "--tip-shift": `${TIP.shift}px`, transition: TIP.out });
+    // Nothing in it scales or springs.
+    expect(JSON.stringify(tip)).not.toMatch(/spring|scale|bounce/);
   });
 
   it("an overlay springs in (scale on the spring, opacity on a fade) and eases out to where it came from", () => {

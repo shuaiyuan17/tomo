@@ -26,8 +26,8 @@ const s = (ms: number) => ms / 1000;
  * CSS motion beside it.
  */
 export const SPRING = {
-  /** An overlay opening: a popover, a menu, a tooltip, the palette, a dialog. */
-  pop: { type: "spring", visualDuration: s(MOTION_MS.enter), bounce: 0.16 },
+  /** An overlay opening: a popover, a menu, the palette, a dialog. Restrained: next to no overshoot. */
+  pop: { type: "spring", visualDuration: s(MOTION_MS.enter), bounce: 0.03 },
   /** Something sliding to a new place: the tab underline. */
   glide: { type: "spring", visualDuration: s(MOTION_MS.move), bounce: 0.14 },
   /** A picture let go mid-swipe, settling or turning the page at the finger's speed. */
@@ -48,6 +48,23 @@ export function popMotion(scale = 0.96, y = 0) {
     initial: { opacity: 0, scale, y },
     animate: { opacity: 1, scale: 1, y: 0, transition: { default: SPRING.pop, opacity: FADE.in } },
     exit: { opacity: 0, scale, y, transition: { default: FADE.out, opacity: FADE.out } },
+  } as const;
+}
+/**
+ * A tooltip's motion: no spring (nothing to overshoot), only a short ease. It
+ * fades in while moving `shift` px away from its trigger (the side it is on:
+ * the `--tip-shift` the tooltip's translate reads), and fades out quicker.
+ */
+export const TIP = {
+  shift: 3,
+  in: { type: "tween", duration: s(MOTION_MS.quick), ease: EASE_SOFT },
+  out: { type: "tween", duration: 0.1, ease: EASE_SOFT },
+} as const satisfies { shift: number; in: Transition; out: Transition };
+export function tipMotion() {
+  return {
+    initial: { opacity: 0, "--tip-shift": `${TIP.shift}px` },
+    animate: { opacity: 1, "--tip-shift": "0px", transition: TIP.in },
+    exit: { opacity: 0, "--tip-shift": `${TIP.shift}px`, transition: TIP.out },
   } as const;
 }
 /** A thrown window gliding on and slowing to a stop (bouncing off the edges it would pass). */

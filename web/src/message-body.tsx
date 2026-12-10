@@ -1,5 +1,5 @@
-import { memo, useEffect, useRef, useState } from "react";
-import { Download, FileIcon, ImageIcon, X } from "lucide-react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight, Download, FileIcon, ImageIcon, X } from "lucide-react";
 import { Text } from "./markdown.js";
 import { PREVIEW_LIMIT, previewKind, previewText, splitMessage, type SentFile } from "./attachments.js";
 import { formatSize } from "./uploads.js";
@@ -29,12 +29,14 @@ export const MessageBody = memo(function MessageBody({ body, reply, sessionId, o
   useTranslation();
   const [viewing, setViewing] = useState<string>();
   const segments = thinking ? splitThinking(body, thinking) : [{ kind: "reply" as const, text: body }];
+  // Every picture of the message, in order: the viewer pages through them.
+  const pictures = useMemo(() => messagePictures(segments, sessionId), [body, thinking, sessionId]); // eslint-disable-line react-hooks/exhaustive-deps
   return <>
     {reply && <ReplyQuote reply={reply} onClick={onQuote} />}
     {segments.map((segment, at) => segment.kind === "thinking"
       ? <Thinking key={`t${at}`} text={segment.text} className="my-1" />
       : <ReplyParts key={`r${at}`} body={segment.text} sessionId={sessionId} onView={setViewing} />)}
-    <Lightbox src={viewing} onClose={() => setViewing(undefined)} />
+    <Lightbox src={viewing} pictures={pictures} onShow={setViewing} onClose={() => setViewing(undefined)} />
   </>;
 });
 
@@ -223,24 +225,84 @@ function Placeholder({ label }: { label?: string }) {
     <ImageIcon className="size-4" aria-hidden="true" />{label ?? i18n.t("chat:image.alt")}</span>;
 }
 
+/** A message's pictures as the viewer pages through them: thumbnails' sources, in order, gone ones left out. */
+export function messagePictures(segments: ReadonlyArray<{ kind: string; text: string }>, sessionId: string): string[] {
+  const out: string[] = [];
+  for (const segment of segments) {
+    if (segment.kind === "thinking") continue;
+    for (const part of splitMessage(segment.text)) {
+      if (part.kind === "sent") for (const id of part.ids) { if (id) out.push(sentUrl(sessionId, id)); }
+      else if (part.kind === "images") for (const path of part.paths) out.push(mediaUrl(sessionId, path));
+    }
+  }
+  return [...new Set(out)];
+}
+
+/** How far a swipe must travel sideways, in CSS pixels, to turn the page. */
+const SWIPE_PX = 50;
+
 /**
  * Full-size view. A hand-rolled overlay, not shadcn's Dialog: a modal Radix
  * dialog injects an inline <style> (scroll lock) that the CSP refuses.
+ *
+ * With more than one picture in the message, it pages through them: the
+ * arrow keys, a swipe sideways, or the buttons at either side, and says
+ * where it is ("2 / 4"). The first and the last are ends, not a loop. One
+ * picture alone looks as it always did.
  */
-function Lightbox({ src, onClose }: { src?: string; onClose: () => void }) {
+function Lightbox({ src, pictures, onShow, onClose }: { src?: string; pictures: readonly string[]; onShow: (src: string) => void; onClose: () => void }) {
   const open = !!src;
   const motion = useMountedFor(open, 180);
   const last = useRef<string | undefined>(undefined);
   if (src) last.current = src;
   const { dialog, close } = useOverlayFocus(open, motion.mounted, onClose);
-  if (!motion.mounted || !(src ?? last.current)) return null;
-  return <div ref={dialog} role="dialog" aria-modal="true" aria-label={i18n.t("chat:image.alt")} onClick={onClose}
+  const shown = src ?? last.current;
+  const at = shown ? pictures.indexOf(shown) : -1;
+  const paged = at >= 0 && pictures.length > 1;
+  const go = (step: number) => {
+    const next = at + step;
+    if (paged && next >= 0 && next < pictures.length) onShow(pictures[next]);
+  };
+  const goRef = useRef(go);
+  goRef.current = go;
+  useEffect(() => {
+    if (!open || !paged) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); goRef.current(e.key === "ArrowLeft" ? -1 : 1); }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open, paged]);
+  // A swipe: where the finger (or pen) went down, and whether it moved enough to be one.
+  const down = useRef<{ x: number; y: number } | null>(null);
+  const swiped = useRef(false);
+  if (!motion.mounted || !shown) return null;
+  const sideButton = "absolute top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-full bg-black/40 text-white transition-colors hover:bg-black/60 max-phone:size-9";
+  return <div ref={dialog} role="dialog" aria-modal="true" aria-label={i18n.t("chat:image.alt")} data-lightbox=""
+    onClick={() => { if (swiped.current) { swiped.current = false; return; } onClose(); }}
+    onPointerDown={(e) => { if (paged && e.pointerType !== "mouse") down.current = { x: e.clientX, y: e.clientY }; }}
+    onPointerUp={(e) => {
+      const from = down.current;
+      down.current = null;
+      if (!from) return;
+      const dx = e.clientX - from.x, dy = e.clientY - from.y;
+      if (Math.abs(dx) >= SWIPE_PX && Math.abs(dx) > Math.abs(dy)) { swiped.current = true; go(dx < 0 ? 1 : -1); }
+    }}
+    onPointerCancel={() => { down.current = null; }}
     data-state={motion.shown ? "open" : "closed"}
-    className="group/dialog fixed inset-0 z-50 flex items-center justify-center overscroll-contain bg-black/70 p-6 transition-opacity duration-[180ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0">
+    className="group/dialog fixed inset-0 z-50 flex touch-pan-y items-center justify-center overscroll-contain bg-black/70 p-6 transition-opacity duration-[180ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0">
     <button ref={close} type="button" aria-label={i18n.t("chat:image.close")} onClick={onClose}
-      className="absolute top-4 right-4 grid size-10 place-items-center rounded-xl bg-black/40 text-white transition-colors hover:bg-black/60"><X className="size-5" /></button>
-    <img src={src ?? last.current} alt={i18n.t("chat:image.alt")} onClick={(e) => e.stopPropagation()}
-      className="max-h-[90vh] max-w-[92vw] rounded-lg object-contain shadow-2xl transition-[opacity,scale] duration-[180ms] group-data-[state=closed]/dialog:scale-95 group-data-[state=closed]/dialog:opacity-0" />
+      className="absolute top-4 right-4 z-10 grid size-10 place-items-center rounded-xl bg-black/40 text-white transition-colors hover:bg-black/60"><X className="size-5" /></button>
+    {paged && <span aria-live="polite" aria-label={i18n.t("chat:image.position", { index: at + 1, count: pictures.length })} data-lightbox-position=""
+      className="absolute top-5 left-1/2 z-10 -translate-x-1/2 rounded-full bg-black/40 px-3 py-1 font-sans text-[13px] text-white tabular-nums">
+      {at + 1} / {pictures.length}</span>}
+    {paged && at > 0 && <button type="button" aria-label={i18n.t("chat:image.previous")} onClick={(e) => { e.stopPropagation(); go(-1); }}
+      className={cn(sideButton, "left-4 z-10 max-phone:left-2")}><ChevronLeft className="size-6" /></button>}
+    {paged && at < pictures.length - 1 && <button type="button" aria-label={i18n.t("chat:image.next")} onClick={(e) => { e.stopPropagation(); go(1); }}
+      className={cn(sideButton, "right-4 z-10 max-phone:right-2")}><ChevronRight className="size-6" /></button>}
+    <img key={shown} src={shown} alt={paged ? i18n.t("chat:image.position", { index: at + 1, count: pictures.length }) : i18n.t("chat:image.alt")}
+      onClick={(e) => { e.stopPropagation(); swiped.current = false; }} draggable={false}
+      className="max-h-[90vh] max-w-[92vw] rounded-lg object-contain shadow-2xl transition-[opacity,scale] duration-[180ms] select-none group-data-[state=closed]/dialog:scale-95 group-data-[state=closed]/dialog:opacity-0 motion-safe:animate-in motion-safe:fade-in-0" />
   </div>;
 }
 

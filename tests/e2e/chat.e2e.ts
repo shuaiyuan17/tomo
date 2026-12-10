@@ -1014,6 +1014,25 @@ it("Tomo's own tools read as cards with raw data; a long pane's copy button with
   await browserExpect.poll(() => page.evaluate(() => window.getSelection()?.toString() ?? "")).toContain("line 59 of a long file");
 });
 
+it("a message's quiet time and channel show on a touch screen when the message is tapped", async () => {
+  const store = new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });
+  const t = Date.now() - 60_000;
+  store.append("dm:owner", { role: "user", channel: "web", content: "Is the gate code still 4321?", timestamp: t });
+  store.append("dm:owner", { role: "assistant", channel: "web", content: "Yes, unchanged since spring.", timestamp: t + 5_000 });
+  const touch = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  await touch.goto(`${url}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
+  const reply = touch.locator("article.message.assistant").filter({ hasText: "Yes, unchanged since spring." });
+  const quietTime = reply.locator("time[data-quiet]");
+  const opacity = () => quietTime.evaluate((el) => getComputedStyle(el).opacity);
+  await browserExpect.poll(opacity).toBe("0");
+  await reply.getByText("Yes, unchanged since spring.").tap();
+  await browserExpect.poll(opacity).toBe("1");
+  // Tapping elsewhere puts it away again.
+  await touch.locator("article.message.user").filter({ hasText: "gate code" }).getByText("Is the gate code").tap();
+  await browserExpect.poll(opacity).toBe("0");
+  await touch.close();
+});
+
 it("shows a turn's tool calls inline, folded, between the messages; INPUT/OUTPUT open on demand", async () => {
   const store = new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });
   store.setSdkSessionId("dm:owner", "sdk-inline");

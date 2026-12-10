@@ -133,9 +133,10 @@ export const RecordedMessage = memo(function RecordedMessage(props: RecordedMess
   const { sent, reply, body, tapback } = parsed;
   const interrupted = request && awaitingOwner(request) ? request : undefined;
   const onQuote = quotedId ? () => actions.showMessage(quotedId) : undefined;
-  const articleClass = (gap: string) => cn(`message ${message.role} group/message mx-auto ${gap} max-w-[740px] rounded-2xl`,
+  const articleClass = (gap: string) => cn(`message ${message.role} group/message mx-auto ${gap} max-w-[740px] rounded-2xl outline-none`,
     flash && "flash-message");
   // Repeated meta (the same minute, the same channel as just before) is invisible until a hover or focus.
+  // A touch screen has no hover: a tap on the message focuses it (tabIndex -1: not a Tab stop), which shows it.
   // It keeps its room (nothing in the row changes size when the page above loads), and a quiet time goes
   // after a shown channel, so no gap opens between the name and the channel.
   const quiet = "opacity-0 transition-opacity group-hover/message:opacity-100 group-focus-within/message:opacity-100";
@@ -146,7 +147,7 @@ export const RecordedMessage = memo(function RecordedMessage(props: RecordedMess
   const interruptedActions = <InterruptedActions request={interrupted} agent={agent} writable={writable} confirming={confirming} actions={actions} />;
   // Said once: the pill on the message already shows it (unless its request waits on the owner's Resend / Dismiss).
   if (rowHidden(message.role, parsed, afterTapback, pilled, !!interrupted)) return null;
-  if (tapback) return <article id={`msg-${message.id}`} className={articleClass("mb-5")}>
+  if (tapback) return <article id={`msg-${message.id}`} tabIndex={-1} className={articleClass("mb-5")}>
     <TapbackLine who={group ? i18n.t("chat:reaction.who.participant") : i18n.t("chat:reaction.who.you")} reaction={tapback.reaction} quote={tapback.reply?.excerpt}
       meta={<span className="flex shrink-0 items-baseline gap-3 text-[11px] tracking-[0.02em]">{when}</span>} onQuote={onQuote} />
     {interruptedActions}</article>;
@@ -162,7 +163,7 @@ export const RecordedMessage = memo(function RecordedMessage(props: RecordedMess
       // A turn that ended without a reply (silent by choice, or stopped): said plainly, not as the agent's words.
       ? <p className="m-0 font-sans text-[12.5px] text-muted-foreground">{i18n.t("chat:message.noReply")}</p>
       : <MessageBody body={body} reply={reply} sessionId={sessionId} onQuote={onQuote} thinking={message.role === "assistant" ? "joined" : undefined} />}</div>;
-  return <article id={`msg-${message.id}`} className={articleClass("mb-7")}>
+  return <article id={`msg-${message.id}`} tabIndex={-1} className={articleClass("mb-7")}>
     <div className="mb-2 flex items-baseline gap-3 tracking-[0.02em] text-[11px] text-muted-foreground"><span className="font-sans text-[13px] font-semibold text-foreground">{message.role === "assistant" ? agent : user ? (group ? i18n.t("chat:message.participant") : i18n.t("chat:reaction.who.you")) : i18n.t("chat:message.system")}</span>{when}
       {/* A message Tomo sent on its own needs no label (it reads like any other); one relayed from another conversation says where from. */}
       {sent?.kind === "summoned" && <Badge variant="outline" className={metaBadge}>{sendMarkerLabel(sent)}</Badge>}

@@ -39,5 +39,5 @@ export function AttachmentTray({ items, filesOn, onRetry, onRemove }: { items: r
 function UploadProgress({ progress, className }: { progress: number; className: string }) {
   const percent = Math.round(progress * 100);
   return <span className={cn("absolute bottom-1.5 h-1 overflow-hidden rounded-full bg-background/70", className)} role="progressbar" aria-label={i18n.t("chat:attach.progress")}
-    aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}><span className="block h-full bg-primary transition-[width] duration-150" style={{ width: `${percent}%` }} /></span>;
+    aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}><span className="block h-full origin-left bg-primary transition-transform duration-150" style={{ transform: `scaleX(${percent / 100})` }} /></span>;
 }

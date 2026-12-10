@@ -189,3 +189,43 @@ it("a long kind and a long model, nested as deep as rows go in the narrowest rai
   });
   expect(seen).toEqual({ state: true, time: true, timeText: "1h 05m", background: true, kindCut: true, modelCut: true, step: true, inRow: true });
 });
+
+it("the small watchers switch sits its thumb the same 1px in from either end, on and off", async () => {
+  watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: [task("w1", "monitor", "Watch the CI run", { ambient: true })] });
+  await page.getByRole("button", { name: /^Tasks/ }).click();
+  const toggle = rail().getByRole("switch");
+  await browserExpect(toggle).toBeVisible();
+  // Thumb travel is a transition: read the gaps once it has stopped.
+  const gaps = async () => {
+    await page.waitForTimeout(300);
+    return toggle.evaluate((track) => {
+      const outer = track.getBoundingClientRect(), thumb = track.querySelector("[data-slot=switch-thumb]")!.getBoundingClientRect();
+      const border = parseFloat(getComputedStyle(track).borderLeftWidth);
+      return { left: Math.round((thumb.left - outer.left - border) * 2) / 2, right: Math.round((outer.right - border - thumb.right) * 2) / 2 };
+    });
+  };
+  const off = await gaps();
+  expect(off.left).toBe(1);
+  await toggle.click();
+  await browserExpect(toggle).toHaveAttribute("data-state", "checked");
+  const on = await gaps();
+  expect(on.right).toBe(1);
+  expect(on.left).toBe(off.right);
+});
+
+it("text with its own colour inside a shimmering line shimmers with it, not as a solid island", async () => {
+  const colours = await page.evaluate(() => {
+    const line = document.createElement("span");
+    line.className = "shimmer";
+    line.innerHTML = 'Reading <b class="text-foreground">notes.md</b> for <span class="inline-block text-muted-foreground"><i>s3</i></span>';
+    document.body.append(line);
+    const out = { line: getComputedStyle(line).color, child: getComputedStyle(line.querySelector("b")!).color,
+      // A pill is a box of its own the sweep does not paint through: it keeps its colour, or it would vanish.
+      pill: getComputedStyle(line.querySelector("i")!).color };
+    line.remove();
+    return out;
+  });
+  expect(colours.line).toBe("rgba(0, 0, 0, 0)");
+  expect(colours.child).toBe(colours.line);
+  expect(colours.pill).not.toBe("rgba(0, 0, 0, 0)");
+});

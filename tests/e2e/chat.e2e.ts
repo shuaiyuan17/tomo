@@ -1913,10 +1913,12 @@ it("the page comes in on a cold start — frame, then names, then what was loade
   });
   type Intro = { seen: Record<string, { delay: number; end: number }>; flags: { attrAt?: number } };
   const intro = () => page.evaluate(() => (window as unknown as { __intro: Intro }).__intro);
+  // A fresh load, read once what it loads is on screen (and its rise has had time to start).
   const coldStart = async (hash = "") => {
     await page.goto(`${url}/${hash}`);
     await page.reload();
     await browserExpect(page.locator('[data-connection="live"]')).toBeAttached();
+    await browserExpect(hash ? page.getByRole("tabpanel") : page.getByLabel("Conversation history")).toContainText(hash ? /\S/ : "Intro reply");
     await page.waitForTimeout(1_000);
     return intro();
   };
@@ -1950,7 +1952,7 @@ it("the page comes in on a cold start — frame, then names, then what was loade
 
   // What was loaded rises after the names, wherever the page opens: the conversation and the sidebar's list,
   // and the Study's tabs (with the names) and page.
-  await page.evaluate(() => sessionStorage.setItem("intro-slow", "10"));
+  await page.evaluate(() => sessionStorage.setItem("intro-slow", "30"));
   const slowed = await coldStart();
   expect(Object.keys(slowed.seen)).toEqual(expect.arrayContaining(["content", "sidebar"]));
   expect(slowed.seen.content!.delay).toBeGreaterThan(slowed.seen.title!.delay);

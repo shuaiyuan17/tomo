@@ -1,11 +1,25 @@
 import * as React from "react"
+import { AnimatePresence } from "motion/react"
 import { cn } from "@/lib/utils"
 import { Popover as PopoverPrimitive } from "radix-ui"
+import { popMotion } from "../../motion.js"
+import { MotionSurface, useOpenState } from "./motion-surface.js"
+
+/** Whether the popover is open: its content stays mounted while it animates out. */
+const PopoverOpen = React.createContext(false)
 
 function Popover({
+  open,
+  defaultOpen,
+  onOpenChange,
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Root>) {
-  return <PopoverPrimitive.Root data-slot="popover" {...props} />
+  const [isOpen, setOpen] = useOpenState(open, defaultOpen, onOpenChange)
+  return (
+    <PopoverOpen.Provider value={isOpen}>
+      <PopoverPrimitive.Root data-slot="popover" open={isOpen} onOpenChange={setOpen} {...props} />
+    </PopoverOpen.Provider>
+  )
 }
 
 function PopoverTrigger({
@@ -14,25 +28,44 @@ function PopoverTrigger({
   return <PopoverPrimitive.Trigger data-slot="popover-trigger" {...props} />
 }
 
+/**
+ * Springs open from its trigger (the transform origin) and eases out; kept
+ * mounted (`forceMount`) until its exit has played. Motion is its only
+ * animation: no `animate-in`/`data-state` classes to fight it.
+ */
 function PopoverContent({
   className,
   align = "center",
   sideOffset = 4,
+  children,
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Content>) {
+  const open = React.useContext(PopoverOpen)
   return (
-    <PopoverPrimitive.Portal>
-      <PopoverPrimitive.Content
-        data-slot="popover-content"
-        align={align}
-        sideOffset={sideOffset}
-        className={cn(
-          "z-50 w-72 origin-(--radix-popover-content-transform-origin) rounded-md border bg-popover p-4 text-popover-foreground shadow-md outline-hidden data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95",
-          className
-        )}
-        {...props}
-      />
-    </PopoverPrimitive.Portal>
+    <AnimatePresence>
+      {open && (
+        <PopoverPrimitive.Portal forceMount key="popover">
+          <PopoverPrimitive.Content
+            data-slot="popover-content"
+            align={align}
+            sideOffset={sideOffset}
+            forceMount
+            asChild
+            {...props}
+          >
+            <MotionSurface
+              {...popMotion()}
+              className={cn(
+                "z-50 w-72 origin-(--radix-popover-content-transform-origin) rounded-md border bg-popover p-4 text-popover-foreground shadow-md outline-hidden data-exiting:pointer-events-none",
+                className
+              )}
+            >
+              {children}
+            </MotionSurface>
+          </PopoverPrimitive.Content>
+        </PopoverPrimitive.Portal>
+      )}
+    </AnimatePresence>
   )
 }
 

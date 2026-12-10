@@ -1,22 +1,23 @@
 import * as React from "react"
 import { createPortal } from "react-dom"
+import { AnimatePresence, m, useIsPresent } from "motion/react"
 
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { trapTab } from "../../layers.js"
-import { useMountedFor } from "../../motion.js"
+import { FADE, popMotion } from "../../motion.js"
 
 /**
- * CSP-safe AlertDialog built on Tomo's portal + `useMountedFor` + `#root` inert +
- * `trapTab` pattern. Replaces Radix's modal AlertDialog whose `react-remove-scroll`
+ * CSP-safe AlertDialog built on Tomo's portal + `#root` inert + `trapTab`
+ * pattern. Replaces Radix's modal AlertDialog whose `react-remove-scroll`
  * dependency injects an inline `<style>` blocked by `style-src 'self'`.
+ * Opens with a spring and closes with an ease (Motion, AnimatePresence):
+ * the page is usable again at once, the card fades out on top of it.
  */
 
 interface AlertDialogContextValue {
   open: boolean
   busy: boolean
-  mounted: boolean
-  shown: boolean
   titleId: string
   descId: string
   dialogRef: React.RefObject<HTMLDivElement | null>
@@ -48,7 +49,6 @@ function AlertDialog({
   busy?: boolean
   children: React.ReactNode
 }) {
-  const motion = useMountedFor(open, 180)
   const dialogRef = React.useRef<HTMLDivElement>(null)
   const cancelRef = React.useRef<HTMLButtonElement>(null)
   const titleId = React.useId()
@@ -60,7 +60,7 @@ function AlertDialog({
   const closeRef = React.useRef(close)
   closeRef.current = close
 
-  const active = open && motion.mounted
+  const active = open
   React.useEffect(() => {
     if (!active) return
     const previous = document.activeElement as HTMLElement | null
@@ -92,15 +92,13 @@ function AlertDialog({
     () => ({
       open,
       busy,
-      mounted: motion.mounted,
-      shown: motion.shown,
       titleId,
       descId,
       dialogRef,
       cancelRef,
       close,
     }),
-    [open, busy, motion.mounted, motion.shown, titleId, descId, close]
+    [open, busy, titleId, descId, close]
   )
 
   return (
@@ -110,22 +108,36 @@ function AlertDialog({
   )
 }
 
-function AlertDialogContent({
+function AlertDialogContent(props: React.ComponentProps<"div">) {
+  const { open } = useAlertDialogContext()
+  if (typeof document === "undefined") return null
+  return createPortal(
+    <AnimatePresence>{open && <AlertDialogLayer key="dialog" {...props} />}</AnimatePresence>,
+    document.body
+  )
+}
+
+const DIALOG_MOTION = popMotion(0.95, 6)
+
+function AlertDialogLayer({
   className,
   children,
   ...props
 }: React.ComponentProps<"div">) {
-  const { mounted, shown, titleId, descId, dialogRef, close } =
-    useAlertDialogContext()
-  if (!mounted || typeof document === "undefined") return null
-  return createPortal(
-    <div
+  const { titleId, descId, dialogRef, close } = useAlertDialogContext()
+  // Closing: it plays its exit with clicks passing through to the page under it.
+  const state = useIsPresent() ? "open" : "closed"
+  return (
+    <m.div
       data-slot="alert-dialog-overlay"
-      data-state={shown ? "open" : "closed"}
+      data-state={state}
       onClick={close}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 transition-opacity duration-[180ms] ease-[var(--ease-soft)] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1, transition: FADE.in }}
+      exit={{ opacity: 0, transition: FADE.out }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 data-[state=closed]:pointer-events-none"
     >
-      <div
+      <m.div
         ref={dialogRef}
         tabIndex={-1}
         role="alertdialog"
@@ -133,18 +145,18 @@ function AlertDialogContent({
         aria-labelledby={titleId}
         aria-describedby={descId}
         data-slot="alert-dialog-content"
-        data-state={shown ? "open" : "closed"}
+        data-state={state}
         onClick={(event) => event.stopPropagation()}
+        {...DIALOG_MOTION}
         className={cn(
-          "grid w-full max-w-[calc(100%-2rem)] gap-4 rounded-2xl border bg-card p-6 shadow-lg outline-none transition-[opacity,scale] duration-[180ms] ease-[var(--ease-soft)] data-[state=closed]:scale-95 data-[state=closed]:opacity-0 sm:max-w-md",
+          "grid w-full max-w-[calc(100%-2rem)] gap-4 rounded-2xl border bg-card p-6 shadow-lg outline-none sm:max-w-md",
           className
         )}
-        {...props}
+        {...(props as React.ComponentProps<typeof m.div>)}
       >
         {children}
-      </div>
-    </div>,
-    document.body
+      </m.div>
+    </m.div>
   )
 }
 

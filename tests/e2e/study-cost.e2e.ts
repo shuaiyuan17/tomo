@@ -170,7 +170,8 @@ it("the tab underline is drawn at its own width (not a 1px bar stretched), and a
   await page.getByRole("tab", { name: "Cost" }).click();
   const underline = page.locator("[data-slot=tabs-indicator]");
   await browserExpect(page.getByRole("tab", { name: "Cost" })).toHaveAttribute("data-state", "active");
-  await page.waitForTimeout(300); // the glide
+  // The glide (a spring) has settled: no transform left on it.
+  await browserExpect.poll(() => underline.evaluate((bar) => getComputedStyle(bar).transform), { timeout: 5_000 }).toBe("none");
   const drawn = await underline.evaluate((bar) => {
     const tab = document.querySelector<HTMLElement>('[role="tab"][data-state="active"]')!.getBoundingClientRect();
     const box = bar.getBoundingClientRect();

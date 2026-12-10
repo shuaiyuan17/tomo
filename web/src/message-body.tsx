@@ -1,11 +1,12 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { AnimatePresence, m, useIsPresent, useMotionValue, type MotionValue } from "motion/react";
 import { ChevronLeft, ChevronRight, Download, FileIcon, ImageIcon, X } from "lucide-react";
 import { Text } from "./markdown.js";
 import { PREVIEW_LIMIT, previewKind, previewText, splitMessage, type SentFile } from "./attachments.js";
 import { formatSize } from "./uploads.js";
 import { trapTab } from "./layers.js";
-import { useMountedFor } from "./motion.js";
+import { FADE, pointerVelocity, SPRING, useMountedFor } from "./motion.js";
 import type { ReplyContext } from "./reply.js";
 import { splitThinking } from "./thinking.js";
 import { Thinking } from "./tool-calls.js";
@@ -250,17 +251,57 @@ export function messagePictures(segments: ReadonlyArray<{ kind: string; text: st
   return [...new Set(out)];
 }
 
-/** How far a swipe must travel sideways, in CSS pixels, to turn the page. */
+/** How far a swipe must travel sideways, in CSS pixels, to turn the page (a flick, less: FLICK_PX_S). */
 const SWIPE_PX = 50;
+/** A flick at least this fast (px/s) when let go turns the page after a short travel (FLICK_MIN_PX). */
+const FLICK_PX_S = 500;
+const FLICK_MIN_PX = 12;
+/** A press becomes a drag once it has moved this far sideways (less is a tap). */
+const DRAG_START_PX = 6;
+/** Past the first or the last picture, the picture follows the finger only this much: an end gives, then springs back. */
+const EDGE_GIVE = 0.3;
+
+/** Whether a swipe let go `dx` px sideways (`dy` down), at `velocity` px/s, turns the page. */
+export function swipeTurns(dx: number, dy: number, velocity: number): boolean {
+  if (Math.abs(dx) <= Math.abs(dy)) return false;
+  if (Math.abs(dx) >= SWIPE_PX) return true;
+  return Math.abs(dx) >= FLICK_MIN_PX && Math.abs(velocity) >= FLICK_PX_S && Math.sign(velocity) === Math.sign(dx);
+}
+
+const loadAnimate = () => import("./motion-animate.js");
+
+/** How far a picture travels as it leaves or arrives (it also fades): enough to read as a page turn. */
+const pageTravel = () => Math.round(Math.min(typeof window === "undefined" ? 800 : window.innerWidth, 900) * 0.45);
+/** `custom`: the direction of the turn (1 = to the next picture, -1 = back) and the speed (px/s) it was let go with, which the leaving picture's spring takes over. */
+type Turn = { direction: number; velocity: number };
+const SLIDE = {
+  enter: ({ direction }: Turn) => ({ x: direction * pageTravel(), opacity: 0 }),
+  center: { x: 0, opacity: 1, transition: { x: SPRING.page, opacity: FADE.in } },
+  exit: ({ direction, velocity }: Turn) => ({ x: -direction * pageTravel(), opacity: 0, transition: { x: { ...SPRING.page, velocity }, opacity: FADE.out } }),
+};
+
+/** One picture in the viewer. Present, it is the one shown, and hands its x to the viewer to follow the finger. */
+function Slide({ src, alt, turn, onCurrent, onTap }: { src: string; alt: string; turn: Turn; onCurrent: (x: MotionValue<number>) => void; onTap: () => void }) {
+  const x = useMotionValue(0);
+  const present = useIsPresent();
+  useLayoutEffect(() => { if (present) onCurrent(x); }, [present, x, onCurrent]);
+  return <m.img src={src} alt={alt} draggable={false} data-current={present || undefined} aria-hidden={present ? undefined : true}
+    variants={SLIDE} custom={turn} initial="enter" animate="center" exit="exit" style={{ x }}
+    onClick={(e) => { e.stopPropagation(); onTap(); }}
+    className="[grid-area:1/1] max-h-[90vh] max-w-[92vw] rounded-lg object-contain shadow-2xl select-none" />;
+}
 
 /**
  * Full-size view. A hand-rolled overlay, not shadcn's Dialog: a modal Radix
  * dialog injects an inline <style> (scroll lock) that the CSP refuses.
  *
  * With more than one picture in the message, it pages through them: the
- * arrow keys, a swipe sideways, or the buttons at either side, and says
- * where it is ("2 / 4"). The first and the last are ends, not a loop. One
- * picture alone looks as it always did.
+ * arrow keys, the buttons at either side, or a drag sideways (a finger, a
+ * pen or the mouse): the picture follows it, and let go far enough or fast
+ * enough it carries on out at that speed while the next one springs in;
+ * otherwise it springs back. The first and the last are ends, not a loop
+ * (they give a little, then spring back). It says where it is ("2 / 4").
+ * One picture alone looks as it always did.
  */
 function Lightbox({ src, pictures, onShow, onClose }: { src?: string; pictures: readonly string[]; onShow: (src: string) => void; onClose: () => void }) {
   const open = !!src;
@@ -271,9 +312,12 @@ function Lightbox({ src, pictures, onShow, onClose }: { src?: string; pictures: 
   const shown = src ?? last.current;
   const at = shown ? pictures.indexOf(shown) : -1;
   const paged = at >= 0 && pictures.length > 1;
-  const go = (step: number) => {
+  // Which way the last turn went: the leaving picture goes out that way, the new one comes in from the other side.
+  const [turn, setTurn] = useState<Turn>({ direction: 0, velocity: 0 });
+  const go = (step: number, velocity = 0) => {
     const next = at + step;
-    if (paged && next >= 0 && next < pictures.length) onShow(pictures[next]);
+    if (paged && next >= 0 && next < pictures.length) { setTurn({ direction: step, velocity }); onShow(pictures[next]); return true; }
+    return false;
   };
   const goRef = useRef(go);
   goRef.current = go;
@@ -289,28 +333,66 @@ function Lightbox({ src, pictures, onShow, onClose }: { src?: string; pictures: 
   useEffect(() => {
     if (open && dialog.current && !dialog.current.contains(document.activeElement)) close.current?.focus();
   }, [at]); // eslint-disable-line react-hooks/exhaustive-deps
-  // A swipe: where the finger (or pen) went down, and whether it moved enough to be one (the click
-  // it ends in is not a tap to close). Every new press starts afresh.
-  const down = useRef<{ x: number; y: number } | null>(null);
+  // A drag: where the press went down and whether it has moved enough to be one (the click it ends in
+  // is then not a tap to close). Every new press starts afresh. `slide` is the shown picture's x.
+  const down = useRef<{ id: number; x: number; y: number; moved: boolean; base: number; speed: ReturnType<typeof pointerVelocity> } | null>(null);
   const swiped = useRef(false);
+  const slide = useRef<MotionValue<number> | null>(null);
+  const onCurrent = useCallback((x: MotionValue<number>) => { slide.current = x; }, []);
+  const onTap = useCallback(() => { swiped.current = false; }, []);
+  const settle = (velocity = 0) => {
+    const x = slide.current;
+    if (x && x.get() !== 0) void loadAnimate().then(({ animate }) => animate(x, 0, { ...SPRING.page, velocity }), () => x.set(0));
+  };
+  // The spring back, fetched with the viewer (not with the chat's first paint).
+  useEffect(() => { if (open) void loadAnimate().catch(() => {}); }, [open]);
   if (!motion.mounted || !shown) return null;
   const sideButton = "absolute top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-full bg-black/40 text-white transition-colors hover:bg-black/60 max-phone:size-9";
   // On <body>, not in the message: an overlay inside `.markdown` would be its last child, and the
   // text above it would get back the bottom margin `:last-child` takes away (the bubble grew while
   // the picture was open). The message's own styles do not reach it there either.
+  const alt = paged ? i18n.t("chat:image.position", { index: at + 1, count: pictures.length }) : i18n.t("chat:image.alt");
   return createPortal(<div ref={dialog} role="dialog" aria-modal="true" aria-label={i18n.t("chat:image.alt")} data-lightbox=""
     onClick={() => { if (swiped.current) { swiped.current = false; return; } onClose(); }}
-    onPointerDown={(e) => { swiped.current = false; down.current = paged && e.pointerType !== "mouse" && !(e.target as Element).closest("button") ? { x: e.clientX, y: e.clientY } : null; }}
+    onPointerDown={(e) => {
+      swiped.current = false;
+      down.current = paged && e.button === 0 && !(e.target as Element).closest("button") ? { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false, base: 0, speed: pointerVelocity() } : null;
+      // Caught while it springs back or in: it stops there, and the drag carries on from where it is.
+      // Read where it is drawn: a transform Motion plays as a Web Animation is not in the value until the next sync.
+      if (down.current && slide.current) {
+        const shownAt = dialog.current?.querySelector("img[data-current]");
+        const drawn = shownAt ? new DOMMatrix(getComputedStyle(shownAt).transform).e : slide.current.get();
+        slide.current.stop(); slide.current.set(drawn); down.current.base = drawn;
+      }
+      down.current?.speed.add(e.clientX, e.clientY, e.timeStamp);
+    }}
+    onPointerMove={(e) => {
+      const from = down.current;
+      if (!from || from.id !== e.pointerId) return;
+      const dx = e.clientX - from.x, dy = e.clientY - from.y;
+      from.speed.add(e.clientX, e.clientY, e.timeStamp);
+      if (!from.moved) {
+        if (Math.abs(dx) < DRAG_START_PX || Math.abs(dx) <= Math.abs(dy)) return;
+        from.moved = true;
+        // Held from here on, so the drag goes on outside the window (only once moving: a tap on the picture stays the picture's).
+        try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* Not every pointer can be captured. */ }
+      }
+      const end = (dx > 0 && at === 0) || (dx < 0 && at === pictures.length - 1);
+      slide.current?.set(from.base + (end ? dx * EDGE_GIVE : dx));
+    }}
     onPointerUp={(e) => {
       const from = down.current;
       down.current = null;
       if (!from) return;
       const dx = e.clientX - from.x, dy = e.clientY - from.y;
-      if (Math.abs(dx) >= SWIPE_PX && Math.abs(dx) > Math.abs(dy)) { swiped.current = true; go(dx < 0 ? 1 : -1); }
+      const velocity = from.moved ? from.speed.at(e.timeStamp).x : 0;
+      const turned = swipeTurns(dx, dy, velocity) && go(dx < 0 ? 1 : -1, velocity);
+      if (turned || from.moved) swiped.current = true;
+      if (!turned) settle(velocity);
     }}
-    onPointerCancel={() => { down.current = null; }}
+    onPointerCancel={() => { down.current = null; settle(); }}
     data-state={motion.shown ? "open" : "closed"}
-    className="group/dialog fixed inset-0 z-50 flex touch-pan-y items-center justify-center overscroll-contain bg-black/70 p-6 transition-opacity duration-[180ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0">
+    className="group/dialog fixed inset-0 z-50 flex touch-pan-y items-center justify-center overscroll-contain bg-black/70 p-6 select-none transition-opacity duration-[180ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0">
     <button ref={close} type="button" aria-label={i18n.t("chat:image.close")} onClick={onClose}
       className="absolute top-[max(1rem,env(safe-area-inset-top))] right-[max(1rem,env(safe-area-inset-right))] z-10 grid size-10 place-items-center rounded-xl bg-black/40 text-white transition-colors hover:bg-black/60"><X className="size-5" /></button>
     {paged && <span aria-live="polite" aria-label={i18n.t("chat:image.position", { index: at + 1, count: pictures.length })} data-lightbox-position=""
@@ -320,9 +402,12 @@ function Lightbox({ src, pictures, onShow, onClose }: { src?: string; pictures: 
       className={cn(sideButton, "left-[max(1rem,env(safe-area-inset-left))] z-10 max-phone:left-[max(0.5rem,env(safe-area-inset-left))]")}><ChevronLeft className="size-6" /></button>}
     {paged && at < pictures.length - 1 && <button type="button" aria-label={i18n.t("chat:image.next")} onClick={(e) => { e.stopPropagation(); go(1); }}
       className={cn(sideButton, "right-[max(1rem,env(safe-area-inset-right))] z-10 max-phone:right-[max(0.5rem,env(safe-area-inset-right))]")}><ChevronRight className="size-6" /></button>}
-    <img key={shown} src={shown} alt={paged ? i18n.t("chat:image.position", { index: at + 1, count: pictures.length }) : i18n.t("chat:image.alt")}
-      onClick={(e) => { e.stopPropagation(); swiped.current = false; }} draggable={false}
-      className="max-h-[90vh] max-w-[92vw] rounded-lg object-contain shadow-2xl transition-[opacity,scale] duration-[180ms] select-none group-data-[state=closed]/dialog:scale-95 group-data-[state=closed]/dialog:opacity-0 motion-safe:animate-in motion-safe:fade-in-0" />
+    {/* The pictures share one grid cell: the leaving one and the arriving one cross there. Opening and closing scale this (CSS). */}
+    <div className="grid place-items-center transition-[opacity,scale] duration-[180ms] group-data-[state=closed]/dialog:scale-95 group-data-[state=closed]/dialog:opacity-0">
+      <AnimatePresence initial={false} custom={turn}>
+        <Slide key={shown} src={shown} alt={alt} turn={turn} onCurrent={onCurrent} onTap={onTap} />
+      </AnimatePresence>
+    </div>
   </div>, document.body);
 }
 

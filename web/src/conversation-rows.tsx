@@ -106,6 +106,8 @@ export interface RecordedMessageProps {
   reactions: readonly ShownReaction[];
   /** The message before it is a tapback (Tomo's silence after one is the expected answer). */
   afterTapback: boolean;
+  /** A tapback whose reaction shows as a pill on the message it reacted to (reactions.ts pilledTapbacks): no line of its own. */
+  pilled: boolean;
   /** Its meta line shows the time / the channel outright (message-meta.ts metaShown); otherwise on hover or focus only. */
   showTime: boolean; showChannel: boolean;
   /** Highlighted: its quote was just clicked. */ flash: boolean;
@@ -116,7 +118,7 @@ export interface RecordedMessageProps {
 
 /** A recorded message: a tapback line, "No reply", or a message with its header, actions and reactions. */
 export const RecordedMessage = memo(function RecordedMessage(props: RecordedMessageProps) {
-  const { message, parsed, quotedId, request, reactions, afterTapback, showTime, showChannel, flash, confirming, receipts, agent, group, writable, live, sessionId, actions } = props;
+  const { message, parsed, quotedId, request, reactions, afterTapback, pilled, showTime, showChannel, flash, confirming, receipts, agent, group, writable, live, sessionId, actions } = props;
   // Memoized: subscribe, so a language switch re-renders the row.
   useTranslation();
   const { sent, reply, body, tapback } = parsed;
@@ -133,6 +135,8 @@ export const RecordedMessage = memo(function RecordedMessage(props: RecordedMess
   const channel = <span key="channel" data-quiet={showChannel ? undefined : ""} className={cn(!showChannel && quiet)}>{channelLabel(message.channel)}</span>;
   const when = <>{!showTime && showChannel ? [channel, time] : [time, channel]}</>;
   const interruptedActions = <InterruptedActions request={interrupted} agent={agent} writable={writable} confirming={confirming} actions={actions} />;
+  // Said once: the pill on the message already shows it (unless its request waits on the owner's Resend / Dismiss).
+  if (tapback && pilled && !interrupted) return null;
   if (tapback) return <article id={`msg-${message.id}`} className={articleClass("mb-5")}>
     <TapbackLine who={group ? i18n.t("chat:reaction.who.participant") : i18n.t("chat:reaction.who.you")} reaction={tapback.reaction} quote={tapback.reply?.excerpt}
       meta={<span className="flex shrink-0 items-baseline gap-3 text-[11px] tracking-[0.02em]">{when}</span>} onQuote={onQuote} />

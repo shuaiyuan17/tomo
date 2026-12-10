@@ -61,6 +61,28 @@ function pendingQuote(request: WebRequest): ReplyContext | undefined {
   return text ? { verb: "reacting", excerpt: text, truncated: text.endsWith("…") } : undefined;
 }
 
+/** The recorded tapbacks whose message was found: target id → the latest tapback on it (its reaction and its own message id). */
+function recordedTapbacks(messages: readonly HistoryMessage[]): Map<string, { reaction: ReactionKind; tapbackId: string }> {
+  const out = new Map<string, { reaction: ReactionKind; tapbackId: string }>();
+  const list = messages as HistoryMessage[];
+  list.forEach((message, index) => {
+    if (message.role !== "user") return;
+    const tapback = parseTapback(message.content);
+    const target = tapback?.reply && findQuoted(list, index, tapback.reply);
+    if (target) out.set(target.id, { reaction: tapback.reaction, tapbackId: message.id });
+  });
+  return out;
+}
+
+/**
+ * The recorded tapbacks the chat shows as a pill on the message they reacted to (the latest per
+ * message): their own line would say the same thing again. A tapback whose message is not loaded,
+ * or one a later tapback replaced, keeps its line.
+ */
+export function pilledTapbacks(messages: readonly HistoryMessage[]): Set<string> {
+  return new Set([...recordedTapbacks(messages).values()].map((t) => t.tapbackId));
+}
+
 /**
  * Who reacted to each message, by message id (history messages) or request
  * id (pending web messages). One reaction per sender per message, the latest
@@ -71,12 +93,7 @@ export function collectReactions(messages: readonly HistoryMessage[], pending: r
   agentReactions: Readonly<Record<string, WebReaction>>, group: boolean): Map<string, ShownReaction[]> {
   const owner = new Map<string, ShownReaction>();
   const list = messages as HistoryMessage[];
-  list.forEach((message, index) => {
-    if (message.role !== "user") return;
-    const tapback = parseTapback(message.content);
-    const target = tapback?.reply && findQuoted(list, index, tapback.reply);
-    if (target) owner.set(target.id, { from: group ? "participant" : "you", reaction: tapback.reaction });
-  });
+  for (const [targetId, { reaction }] of recordedTapbacks(messages)) owner.set(targetId, { from: group ? "participant" : "you", reaction });
   for (const request of pending) {
     const quote = request.reply?.reaction ? pendingQuote(request) : undefined;
     const target = quote && findQuoted(list, list.length, quote);

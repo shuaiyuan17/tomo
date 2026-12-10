@@ -15,7 +15,7 @@ import { dayDividers, metaShown, type MetaStamp } from "./message-meta.js";
 
 import { resumeDelay, useAppeared } from "./motion.js";
 import { pendingUserMessages, recordedReplyIds } from "./pending.js";
-import { collectReactions, type ShownReaction } from "./reactions.js";
+import { collectReactions, pilledTapbacks, type ShownReaction } from "./reactions.js";
 import { ToolsUnreadableNote, TurnBlock } from "./tool-calls.js";
 import { dragHasFiles, imageFiles } from "./uploads.js";
 import type { useHistory } from "./use-history.js";
@@ -187,6 +187,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   const parsed = useMemo(() => parseHistory(history.messages), [history.messages]);
   const messageIndex = useMemo(() => new Map(history.messages.map((m, i) => [m.id, i])), [history.messages]);
   // Who reacted to what: recorded tapbacks, this page's pending ones, and Tomo's (kept by the daemon).
+  const pilled = useMemo(() => pilledTapbacks(history.messages), [history.messages]);
   const reactions = useMemo(() => collectReactions(history.messages, pendingWithoutSent, webReactions, group),
     [history.messages, pendingWithoutSent, webReactions, group]);
   // Rows of the scroller (see chat-rows.ts); the running turn's calls and reply ride in the last one.
@@ -261,8 +262,9 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
     if (row.kind !== "message") return false;
     const index = messageIndex.get(row.message.id)!;
     const { parsed: own } = parsed[index] ?? {};
-    if (own?.tapback) return true;
-    return row.message.role === "assistant" && own?.body.trim() === "NO_REPLY" && !!parsed[index - 1]?.parsed.tapback;
+    // A tapback said by its pill has no line: the gap is the row's before it.
+    if (own?.tapback) return !pilled.has(row.message.id);
+    return row.message.role === "assistant" && own?.body.trim() === "NO_REPLY" && !!parsed[index - 1]?.parsed.tapback && !pilled.has(history.messages[index - 1].id);
   };
   const claim = useCallback((key: string) => scroller.current?.claim(key), []);
   const onSent = useCallback((requestId: string, value: SentAttachments) => setSent((old) => ({ ...old, [requestId]: value })), []);
@@ -308,7 +310,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
             const index = messageIndex.get(message.id)!;
             const request = message.requestId ? requestById.get(message.requestId) : undefined;
             return <RecordedMessage message={message} parsed={parsed[index].parsed} quotedId={parsed[index].quotedId} request={request}
-              reactions={reactions.get(message.id) ?? NO_REACTIONS} afterTapback={!!parsed[index - 1]?.parsed.tapback}
+              reactions={reactions.get(message.id) ?? NO_REACTIONS} afterTapback={!!parsed[index - 1]?.parsed.tapback} pilled={pilled.has(message.id)}
               {...metaProps(history.messages[index - 1], message)}
               flash={flashId === message.id}
               confirming={!!message.requestId && confirmDismiss === message.requestId} {...rowProps} />;

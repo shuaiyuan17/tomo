@@ -173,7 +173,10 @@ export function App() {
   // open one, and then nothing would move. Only once it has been toggled: open on page load, it is just there.
   // Kept away, it stays mounted (hidden): an open sub-session and its unsent draft are still there when it returns.
   const railMounted = railMotion.mounted;
-  const railSize = useRailWidth({ enabled: !overlay && railMounted && !railAway, sidebarRef: sidebar });
+  // Going away and coming back (a crowded Home's conversation takes its place) it slides too, while the
+  // conversation slides the other way: hidden only once it is out.
+  const railBack = useMountedFor(!railAway);
+  const railSize = useRailWidth({ enabled: !overlay && railMounted && railBack.mounted, sidebarRef: sidebar });
   const railWidth = railSize.width ?? 300;
   const tasksModal = railOpen && overlay && railMounted;
   const closeTasks = useCallback(() => { setTasksOpen(false); tasksButton.current?.focus(); }, [setTasksOpen]);
@@ -335,7 +338,7 @@ export function App() {
           the closing transition. */}
       {railMotion.mounted && overlay && <div aria-hidden="true" onClick={closeTasks} data-state={railMotion.shown ? "open" : "closed"}
         className={`${scrim} transition-opacity duration-[220ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0`} />}
-      {railMounted && <aside ref={rail} id="tasks-rail" aria-label={t("header.tasks")} data-state={railMotion.shown ? "open" : "closed"} data-slide={railMotion.toggled || undefined} inert={!railOpen || undefined} hidden={railAway || undefined} {...(tasksModal ? { role: "dialog", "aria-modal": true, tabIndex: -1 } : {})}
+      {railMounted && <aside ref={rail} id="tasks-rail" aria-label={t("header.tasks")} data-state={railMotion.shown && railBack.shown ? "open" : "closed"} data-slide={railMotion.toggled || railBack.toggled || undefined} inert={!railOpen || undefined} hidden={!railBack.mounted || undefined} {...(tasksModal ? { role: "dialog", "aria-modal": true, tabIndex: -1 } : {})}
         style={overlay ? undefined : { width: railWidth, "--rail-w": `${railWidth}px` } as CSSProperties}
         className="group/rail relative outline-none flex min-h-0 w-[300px] shrink-0 flex-col overflow-hidden border-l px-3.5 pt-3 pb-4 min-overlay:transition-[margin-right] min-overlay:duration-(--motion-move) min-overlay:ease-(--ease-soft) min-overlay:data-[slide]:starting:-mr-(--rail-w) min-overlay:data-[state=closed]:-mr-(--rail-w) max-overlay:fixed max-overlay:top-(--app-header) max-overlay:right-0 max-overlay:bottom-0 max-overlay:z-30 max-overlay:w-[min(340px,88vw)] max-overlay:bg-background max-overlay:px-3 max-overlay:pt-3 max-overlay:shadow-2xl max-overlay:transition-transform max-overlay:duration-[220ms] max-overlay:data-[state=closed]:translate-x-full max-phone:pb-[max(1rem,env(safe-area-inset-bottom))]">
         <div className="flex min-h-0 min-w-[246px] flex-1 flex-col">

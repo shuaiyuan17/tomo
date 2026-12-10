@@ -461,7 +461,11 @@ it("below 1440px the room is never squeezed between both side columns: the one o
     await browserExpect.poll(() => widths(page)).toEqual({ roomy: true, chat: false, rail: true, sideways: false });
     await browserExpect(tasks).toHaveAttribute("aria-pressed", "true");
     // The conversation again: the rail waits, still open (mounted, so an unsent draft in it survives), and is back once the conversation closes.
-    await chat.click();
+    // It slides out as the conversation slides in (not gone at once, which made the room jump wider first).
+    await browserExpect.poll(() => page.locator("#tasks-rail").evaluate((el) => getComputedStyle(el).marginRight)).toBe("0px");
+    const railFull = (await page.locator("#tasks-rail").boundingBox())!.width;
+    const swap = await slideFrames(page, '[data-testid="home-room"]', "#tasks-rail", () => chat.click());
+    expect(swap.filter((frame) => frame.shown > 2 && frame.shown < railFull - 2).length, swap.map((frame) => frame.shown).join(",")).toBeGreaterThan(0);
     await browserExpect.poll(() => widths(page)).toEqual({ roomy: true, chat: true, rail: false, sideways: false });
     await browserExpect(page.locator("#tasks-rail")).toBeAttached();
     if (width === 1280) {

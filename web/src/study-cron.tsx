@@ -12,6 +12,7 @@ import { ApiError, mutate } from "./api.js";
 import { formatWhen, useResource } from "./study-data.js";
 import { describeSchedule } from "./cron-schedule.js";
 import { formatUntil } from "./scheduled.js";
+import { useNow } from "./use-now.js";
 import { card, Empty, meta, Status, type Mutator } from "./study-ui.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 import "./i18n/ns-cron.js";
@@ -29,6 +30,11 @@ export function cronStatus(job: WebCronJob): { label: string; tone: "ok" | "warn
 export function CronJobRow({ job, actions, highlighted, sessions }: { job: WebCronJob; actions?: ReactNode; highlighted?: boolean; sessions?: readonly WebSession[] }) {
   const { t } = useTranslation("cron");
   const status = cronStatus(job);
+  const showsNext = job.enabled && !!job.nextRunAt;
+  // The shared clock, so "in 12m" counts down while the page stays open (it ticks only while a next run is shown).
+  const now = useNow(showsNext);
+  // A one-shot not counting down to a next run (paused, which clears it) still says when it was set for.
+  const at = job.schedule.kind === "at" && !showsNext ? job.nextRunAt ?? (Date.parse(job.schedule.at) || null) : null;
   const schedule = describeSchedule(job.schedule);
   const oneShot = job.schedule.kind === "at" || job.deleteAfterRun;
   const Icon = oneShot ? CalendarClock : Repeat;
@@ -36,7 +42,7 @@ export function CronJobRow({ job, actions, highlighted, sessions }: { job: WebCr
   const target = sessions?.find((session) => session.id === job.sessionId)?.title;
   // Only what is known: no "—" for a run that has not happened, nor a next run of a paused job.
   const cells = [
-    job.enabled && job.nextRunAt ? { label: t("nextRun"), value: formatUntil(job.nextRunAt, Date.now()), title: formatWhen(job.nextRunAt) } : null,
+    showsNext ? { label: t("nextRun"), value: formatUntil(job.nextRunAt!, now), title: formatWhen(job.nextRunAt) } : null,
     job.lastRunAt ? { label: t("lastRun"), value: formatWhen(job.lastRunAt) } : null,
     job.lastStatus || job.interruptedAt ? { label: t("statusLabel"), value: status.label, warn: status.tone === "warn" } : null,
   ].filter((cell) => cell !== null);
@@ -54,7 +60,7 @@ export function CronJobRow({ job, actions, highlighted, sessions }: { job: WebCr
           <p data-cron-schedule className={cn(meta, "mt-1 mb-0 flex flex-wrap items-center gap-x-1.5")}>
             <Icon className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
             <span title={schedule.title} className={cn(schedule.raw && "font-mono")}>{schedule.text}</span>
-            {!job.enabled && job.schedule.kind === "at" && job.nextRunAt ? <span>· {formatWhen(job.nextRunAt)}</span> : null}
+            {at ? <span data-cron-at>· {formatWhen(at)}</span> : null}
             <span aria-hidden="true">·</span>
             {target ? <span data-cron-target title={job.sessionKey}>{target}</span> : <span data-cron-target className="font-mono">{job.sessionKey}</span>}
           </p>

@@ -56,6 +56,9 @@ describe("a schedule in words", () => {
   it("an expression it cannot say stays itself, in mono", () => {
     expect(describeSchedule({ kind: "cron", expr: "0 9 1 * *" }, "en-US")).toEqual({ text: "0 9 1 * *", title: "0 9 1 * *", raw: true });
   });
+  it.each(["*/40 * * * *", "0 */5 * * *", "*/7 * * * *"])("a step that does not divide its field's cycle is not an even interval: %s stays itself", (expr) => {
+    expect(describeSchedule({ kind: "cron", expr }, "en-US")).toEqual({ text: expr, title: expr, raw: true });
+  });
   it("names the job's zone when it is not the reader's", () => {
     expect(describeSchedule({ kind: "cron", expr: "30 8 * * *", tz: "Antarctica/Troll" }, "en-US").text).toBe("Every day at 8:30 AM (Antarctica/Troll)");
   });
@@ -80,6 +83,23 @@ describe("a Cron card", () => {
     expect(host.textContent).not.toContain("Next run");
     expect(host.textContent).toContain("Last run ok");
     expect(host.querySelector("[data-cron-target]")!.textContent).toBe("telegram:-2");
+  });
+});
+
+describe("a Cron card over time", () => {
+  afterEach(() => { vi.useRealTimers(); });
+  it("a paused one-shot (its next run cleared) still says when it was set for", async () => {
+    const at = new Date(2026, 10, 14, 12, 30);
+    await act(async () => root.render(createElement(CronJobRow, { job: job({ enabled: false, nextRunAt: null, schedule: { kind: "at", at: at.toISOString() }, deleteAfterRun: true }), sessions })));
+    expect(host.querySelector("[data-cron-at]")!.textContent).toContain("Nov 14");
+    expect(host.querySelector("[data-cron-at]")!.textContent).toContain("12:30 PM");
+  });
+  it("counts the next run down while the page stays open", async () => {
+    vi.useFakeTimers({ now: new Date(2026, 10, 14, 9, 0) });
+    await act(async () => root.render(createElement(CronJobRow, { job: job({ nextRunAt: Date.now() + 12 * 60_000 }), sessions })));
+    expect(host.textContent).toContain("in 12m");
+    await act(async () => { vi.advanceTimersByTime(5 * 60_000); });
+    expect(host.textContent).toContain("in 7m");
   });
 });
 

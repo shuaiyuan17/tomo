@@ -37,7 +37,16 @@ function localZone(): string | undefined {
 }
 
 const int = (field: string, max: number): number | undefined => /^\d{1,2}$/.test(field) && Number(field) <= max ? Number(field) : undefined;
-const step = (field: string): number | undefined => { const m = /^\*\/(\d{1,2})$/.exec(field); return m && Number(m[1]) > 0 ? Number(m[1]) : undefined; };
+/**
+ * `*∕N` in a field that counts to `cycle` (60 minutes, 24 hours). A step restarts at the
+ * field's boundary (`*∕40` runs at :00 and :40), so it is an even "every N" only when N
+ * divides the cycle; otherwise undefined (the expression is shown as itself).
+ */
+const step = (field: string, cycle: number): number | undefined => {
+  const m = /^\*\/(\d{1,2})$/.exec(field);
+  const n = m ? Number(m[1]) : 0;
+  return n > 0 && cycle % n === 0 ? n : undefined;
+};
 
 /**
  * The common five-field shapes, said in words; undefined for any other.
@@ -50,14 +59,14 @@ function cronText(expr: string, locale?: string): string | undefined {
   const [minute, hour, dom, month, dow] = fields;
   if (dom !== "*" || month !== "*") return undefined;
   if (dow === "*" && hour === "*") {
-    const every = step(minute);
+    const every = step(minute, 60);
     if (every) return i18n.t("cron:scheduleWords.everyMinutes", { count: every });
     const at = int(minute, 59);
     if (at === 0) return i18n.t("cron:scheduleWords.everyHours", { count: 1 });
     if (at !== undefined) return i18n.t("cron:scheduleWords.hourlyAt", { minute: String(at).padStart(2, "0") });
     return undefined;
   }
-  if (dow === "*" && int(minute, 59) === 0 && step(hour)) return i18n.t("cron:scheduleWords.everyHours", { count: step(hour)! });
+  if (dow === "*" && int(minute, 59) === 0 && step(hour, 24)) return i18n.t("cron:scheduleWords.everyHours", { count: step(hour, 24)! });
   const h = int(hour, 23), m = int(minute, 59);
   if (h === undefined || m === undefined) return undefined;
   const time = formatDate(new Date(2026, 0, 1, h, m), { hour: "numeric", minute: "2-digit" }, locale);

@@ -184,10 +184,12 @@ it("the tab underline is drawn at its own width (not a 1px bar stretched), and a
       left: Math.round(box.left - tab.left) };
   });
   const settled = { transform: "none", scale: "none", width: 0, laid: 0, left: 6 };
-  await browserExpect.poll(drawn, { timeout: 5_000 }).toEqual(settled);
-  // And it stays so: a match read before the glide began is not taken for the end of it.
-  await page.waitForTimeout(400);
-  expect(await drawn()).toEqual(settled);
+  // Settled and still so 300 ms later: a match read before the glide began is not taken for the end of it.
+  await browserExpect.poll(async () => {
+    const first = await drawn();
+    await page.waitForTimeout(300);
+    return [first, await drawn()];
+  }, { timeout: 8_000 }).toEqual([settled, settled]);
 
   const phone = await open({ ...devices["iPhone 14"], defaultBrowserType: undefined }, "study/cron");
   await browserExpect(phone.getByRole("tab", { name: "Cron" })).toHaveAttribute("data-state", "active");

@@ -288,7 +288,7 @@ function Lightbox({ src, pictures, onShow, onClose }: { src?: string; pictures: 
   const sideButton = "absolute top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-full bg-black/40 text-white transition-colors hover:bg-black/60 max-phone:size-9";
   return <div ref={dialog} role="dialog" aria-modal="true" aria-label={i18n.t("chat:image.alt")} data-lightbox=""
     onClick={() => { if (swiped.current) { swiped.current = false; return; } onClose(); }}
-    onPointerDown={(e) => { swiped.current = false; down.current = paged && e.pointerType !== "mouse" ? { x: e.clientX, y: e.clientY } : null; }}
+    onPointerDown={(e) => { swiped.current = false; down.current = paged && e.pointerType !== "mouse" && !(e.target as Element).closest("button") ? { x: e.clientX, y: e.clientY } : null; }}
     onPointerUp={(e) => {
       const from = down.current;
       down.current = null;

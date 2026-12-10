@@ -97,6 +97,18 @@ describe("the image viewer pages through a message's pictures", () => {
     expect(box()?.dataset.state).toBe("closed");
   });
 
+  it("a drag that starts on a button is that button's, not a swipe", async () => {
+    await render(FOUR);
+    await act(async () => thumbnails()[1].click());
+    const next = button("Next image")!;
+    await act(async () => {
+      next.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 300, pointerType: "touch" }));
+      next.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: 100, clientY: 300, pointerType: "touch" }));
+      next.click();
+    });
+    expect(shown()).toBe(sent(3));
+  });
+
   it("reaching the last with the Next button keeps focus in the viewer", async () => {
     await render(FOUR);
     await act(async () => thumbnails()[2].click());

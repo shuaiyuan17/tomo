@@ -15,6 +15,8 @@ import type { Theme } from "./theme.js";
 import { useWebSelector, type useWeb, type WebStore } from "./use-web.js";
 import { useTranslation } from "./i18n/index.js";
 import { formatNumber } from "./i18n/format.js";
+import { useIntro } from "./intro.js";
+import { cn } from "@/lib/utils";
 
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: common:nav.*
@@ -43,38 +45,42 @@ export const Sidebar = memo(function Sidebar({ sidebarRef, view, onNavigate, dra
   store?: WebStore;
 }) {
   const { t } = useTranslation();
-  return <aside ref={sidebarRef} id="sidebar" data-state={(drawerShown ?? drawer) ? "open" : "closed"} {...(drawer ? { role: "dialog", "aria-modal": true } : {})}
+  const intro = useIntro(sessions.length > 0, 160);
+  return <aside ref={sidebarRef} id="sidebar" data-intro="shell" data-state={(drawerShown ?? drawer) ? "open" : "closed"} {...(drawer ? { role: "dialog", "aria-modal": true } : {})}
     className={`flex w-[272px] shrink-0 flex-col gap-1 overflow-y-auto bg-(--sidebar-surface) px-4 pt-4 pb-4 [scrollbar-color:var(--scrollbar)_transparent] [scrollbar-width:thin] max-overlay:w-[232px] max-overlay:px-3.5 max-[800px]:w-[204px] max-[800px]:px-3 max-phone:fixed max-phone:top-(--app-header) max-phone:bottom-0 max-phone:left-0 max-phone:z-30 max-phone:w-[min(320px,86vw)] max-phone:bg-background max-phone:px-4 max-phone:pt-4 max-phone:pb-[max(1.25rem,env(safe-area-inset-bottom))] max-phone:shadow-2xl max-phone:data-[state=closed]:-translate-x-full max-phone:data-[state=closed]:shadow-none${drawerMounted ? " max-phone:transition-[translate,box-shadow] max-phone:duration-[220ms]" : ""}`}
     aria-label={t("sidebar.label")} inert={inert || (phone && !drawer)} aria-hidden={phone && !drawer ? true : undefined}>
-    <nav aria-label={t("sidebar.workspace")} className="mb-6 flex flex-col gap-0.5">
+    <nav aria-label={t("sidebar.workspace")} data-intro="title" className="mb-6 flex flex-col gap-0.5">
       {NAVIGATION.map(([target, label, Icon]) =>
         <Button key={label} variant="ghost" aria-current={view === target ? "page" : undefined} onClick={() => { onNavigate(target); if (drawer) closeDrawer(false); }}
           className="h-8 justify-start gap-2.5 rounded-lg px-2.5 text-[13px] font-normal text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground aria-[current=page]:bg-foreground/[0.08] aria-[current=page]:font-medium aria-[current=page]:text-foreground max-phone:h-10 max-phone:text-[14px]">
           <Icon strokeWidth={1.75} /><span>{t(label)}</span></Button>)}
     </nav>
-    <div className="mb-2 flex items-center justify-between gap-2 px-0.5">
-      <p className="eyebrow">{t("sidebar.conversations")}</p>
-      <span id="session-label" className="sr-only">{t("sidebar.session")}</span>
-      {session?.kind === "group" && <Badge variant="outline" className="rounded-md tracking-[0.02em] text-[11px] font-normal text-muted-foreground">{t("sidebar.readOnly")}</Badge>}
-    </div>
-    <SessionPicker sessions={sessions} ownerId={ownerId} session={session} onSelect={onSelect} drawer={drawer} closeDrawer={closeDrawer} />
-    {session?.kind === "group" && <p className="mt-3 text-[13px] leading-relaxed text-muted-foreground">{t("sidebar.groupNote")}</p>}
-    {store ? <ConnectedContextWindow session={session} store={store} /> : web ? <ContextWindow session={session} web={web} /> : null}
-    {store ? <ConnectedPlanUsage store={store} /> : web ? <PlanUsage ready={!!web.bootstrap} locked={web.connection === "locked"} live={web.rateLimit} /> : null}
-    {/* Theme: pinned to the bottom of the sidebar (and of the phone drawer). */}
-    <div className="mt-auto flex items-center justify-between gap-3 px-0.5 pt-6 max-phone:mt-6">
-      <span className="eyebrow">{t("theme.heading")}</span>
-      <ToggleGroup type="single" aria-label={t("theme.label")} value={theme} onValueChange={(value) => { if (value) onTheme(value as Theme); }}
-        className="rounded-xl bg-foreground/[0.05] p-0.5 max-phone:rounded-[13px]">
-        {THEMES.map(([value, label, Icon]) =>
-          <Tip key={value} label={t(label)} side="top">
-            <span className="inline-flex">
-              <ToggleGroupItem value={value} aria-label={t(label)}
-                className="size-7 rounded-[9px]! px-0 text-muted-foreground max-phone:size-10 max-phone:rounded-[11px]! hover:bg-transparent hover:text-foreground data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-sm dark:data-[state=on]:bg-foreground/[0.13] [&_svg:not([class*='size-'])]:size-3.5 max-phone:[&_svg:not([class*='size-'])]:size-[18px]">
-                <Icon strokeWidth={1.75} /></ToggleGroupItem>
-            </span>
-          </Tip>)}
-      </ToggleGroup>
+    {/* What was loaded (the conversations, the context window, plan usage): the entrance's last layer. */}
+    <div {...intro} className={cn("flex grow flex-col gap-1", intro.className)}>
+      <div className="mb-2 flex items-center justify-between gap-2 px-0.5">
+        <p className="eyebrow">{t("sidebar.conversations")}</p>
+        <span id="session-label" className="sr-only">{t("sidebar.session")}</span>
+        {session?.kind === "group" && <Badge variant="outline" className="rounded-md tracking-[0.02em] text-[11px] font-normal text-muted-foreground">{t("sidebar.readOnly")}</Badge>}
+      </div>
+      <SessionPicker sessions={sessions} ownerId={ownerId} session={session} onSelect={onSelect} drawer={drawer} closeDrawer={closeDrawer} />
+      {session?.kind === "group" && <p className="mt-3 text-[13px] leading-relaxed text-muted-foreground">{t("sidebar.groupNote")}</p>}
+      {store ? <ConnectedContextWindow session={session} store={store} /> : web ? <ContextWindow session={session} web={web} /> : null}
+      {store ? <ConnectedPlanUsage store={store} /> : web ? <PlanUsage ready={!!web.bootstrap} locked={web.connection === "locked"} live={web.rateLimit} /> : null}
+      {/* Theme: pinned to the bottom of the sidebar (and of the phone drawer). */}
+      <div className="mt-auto flex items-center justify-between gap-3 px-0.5 pt-6 max-phone:mt-6">
+        <span className="eyebrow">{t("theme.heading")}</span>
+        <ToggleGroup type="single" aria-label={t("theme.label")} value={theme} onValueChange={(value) => { if (value) onTheme(value as Theme); }}
+          className="rounded-xl bg-foreground/[0.05] p-0.5 max-phone:rounded-[13px]">
+          {THEMES.map(([value, label, Icon]) =>
+            <Tip key={value} label={t(label)} side="top">
+              <span className="inline-flex">
+                <ToggleGroupItem value={value} aria-label={t(label)}
+                  className="size-7 rounded-[9px]! px-0 text-muted-foreground max-phone:size-10 max-phone:rounded-[11px]! hover:bg-transparent hover:text-foreground data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-sm dark:data-[state=on]:bg-foreground/[0.13] [&_svg:not([class*='size-'])]:size-3.5 max-phone:[&_svg:not([class*='size-'])]:size-[18px]">
+                  <Icon strokeWidth={1.75} /></ToggleGroupItem>
+              </span>
+            </Tip>)}
+        </ToggleGroup>
+      </div>
     </div>
   </aside>;
 });

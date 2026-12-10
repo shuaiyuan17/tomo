@@ -331,7 +331,7 @@ export const Composer = memo(function Composer({ handle, store, session, session
   const showStop = writable && turnActive && live && !canSendWith(draft, attachments.items) && !sending && !uncertain;
   // The SDK's predicted next message: offered only while the composer is empty and idle.
   const suggestion = writable && !turnActive && !draft && !attachments.items.length && !resending && !uncertain ? sessionSuggestion : undefined;
-  return <div className="mx-auto w-full max-w-[740px]">
+  return <div data-intro="shell" className="mx-auto w-full max-w-[740px]">
     <StatusLine store={store} sessionId={sessionId} note={note} latest={latest} agent={agent} turnActive={turnActive} checked={checked} />
     {suggestion && <button type="button" onClick={() => { setDraft(suggestion); input.current?.focus(); }} title={i18n.t("chat:composer.suggestion")}
       className="motion-enter mb-2 flex max-w-full items-center gap-1.5 rounded-full border bg-card px-3 py-1.5 text-left text-[12.5px] text-muted-foreground shadow-xs transition-colors hover:border-muted-foreground/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">

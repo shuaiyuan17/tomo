@@ -3,6 +3,7 @@ import { ImagePlus, X } from "lucide-react";
 import type { WebRequest, WebSession } from "../../src/web/protocol.js";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { useIntro } from "./intro.js";
 import { Mark } from "./app-header.js";
 import { ChatRow, ChatScroller, type ChatScrollerHandle } from "./chat-scroller.js";
 import { awaitingOutput, chatRows, rowId } from "./chat-rows.js";
@@ -54,6 +55,8 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   const revision = useWebSelector(store, (s) => s.revision);
 
   const { history, status: historyStatus, reload, loadOlder } = loaded;
+  // The rows rise in with the page's entrance when they are there in its first moment.
+  const intro = useIntro(!!sessionId && historyStatus !== "loading");
   const main = useRef<HTMLElement>(null);
   const scroller = useRef<ChatScrollerHandle>(null);
   const composer = useRef<ComposerHandle>(null);
@@ -278,7 +281,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
       : <Trans ns="chat" i18nKey="notice.setup" components={{ code: <code /> }} />}</div>}
     {connection === "locked" && <div className={cn(notice, "mx-auto mb-4 w-full max-w-[740px]")} role="alert"><Trans ns="chat" i18nKey="notice.locked" components={{ code: <code /> }} /></div>}
     {/* A conversation (and a rewritten history) opens afresh: at its last turn. */}
-    <ChatScroller key={scope} handle={scroller} busy={turnActive} lastRowId={rows.at(-1)?.id}
+    <ChatScroller key={scope} handle={scroller} busy={turnActive} lastRowId={rows.at(-1)?.id} intro={intro}
       keys={scrollerKeys} top={<>
       {history.nextCursor && <Button variant="outline" size="sm" className="mx-auto mb-6 flex rounded-full text-xs" onClick={() => void loadOlder()} disabled={historyStatus === "loading-older"}>{historyStatus === "loading-older" ? i18n.t("common:state.loading") : i18n.t("chat:history.earlier")}</Button>}
       {!tools.complete && <p className="mx-auto mb-4 max-w-[740px] text-center text-[11.5px] text-muted-foreground" role="note">{i18n.t("chat:history.olderTools")}</p>}

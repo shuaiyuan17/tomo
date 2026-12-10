@@ -11,6 +11,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { useIntro } from "./intro.js";
 import { useAgentName } from "./agent-name.js";
 import { Text } from "./markdown.js";
 import { ContextView } from "./context-page.js";
@@ -103,11 +104,13 @@ export function Study({ page, onPage, session, reload, inert, mutator, focus, cr
     ? "[mask-image:linear-gradient(to_right,transparent,black_2rem,black_calc(100%-2rem),transparent)]"
     : fade.right ? "[mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)]"
     : fade.left ? "[mask-image:linear-gradient(to_right,transparent,black_2rem)]" : undefined;
+  // The page rises in with the entrance when the Study is what the page opened on (its chunk there in the first moment).
+  const intro = useIntro(true);
   return <main id="study" tabIndex={-1} inert={inert} className="mx-auto flex min-h-0 w-full max-w-[1040px] min-w-0 flex-1 flex-col px-10 pt-2 max-overlay:px-6 max-[800px]:px-5 max-phone:px-4 max-phone:pt-1">
     {/* The top bar names the Study; the tabs name the page. No title block or description above them. */}
     <h1 className="sr-only">{studyLabel(page)}</h1>
     <Tabs value={page} onValueChange={(value) => onPage(value as StudyPage)} className="min-h-0 flex-1 gap-0">
-      <div className="flex items-center gap-2 border-b">
+      <div data-intro="title" className="flex items-center gap-2 border-b">
       <TabsList ref={listRef} variant="line" aria-label={t("sections")} onScroll={measureFade}
         className={cn("relative min-w-0 flex-1 justify-start overflow-x-auto overflow-y-hidden overscroll-x-contain touch-pan-x pb-1 [scrollbar-width:none]", fadeMask)}>
         {STUDY_PAGES.map((value) => <Tip key={value} label={t(INTRO[value], { agent })} side="bottom">
@@ -127,7 +130,7 @@ export function Study({ page, onPage, session, reload, inert, mutator, focus, cr
         <Button variant="ghost" size="icon" className="mb-1 size-8 shrink-0 rounded-lg text-muted-foreground max-phone:size-9 pointer-coarse:size-9 hover:bg-foreground/[0.07] hover:text-foreground [&_svg:not([class*='size-'])]:size-4" aria-label={t("refresh")} onClick={triggerRefresh}><RefreshCw strokeWidth={1.75} className={cn(refreshing && "animate-spin")} onAnimationIteration={() => { if (spinAgain.current) spinAgain.current = false; else setRefreshing(false); }} /></Button>
       </Tip>
       </div>
-      <div ref={panelRef} className="min-h-0 flex-1 overflow-y-auto pt-5 pb-10 [scrollbar-color:var(--scrollbar)_transparent] [scrollbar-width:thin]" role="tabpanel" aria-label={studyLabel(page)}>
+      <div ref={panelRef} {...intro} className={cn("min-h-0 flex-1 overflow-y-auto pt-5 pb-10 [scrollbar-color:var(--scrollbar)_transparent] [scrollbar-width:thin]", intro.className)} role="tabpanel" aria-label={studyLabel(page)}>
         {page === "todos" && <Todos reload={key} />}
         {page === "memory" && <Memory reload={key} focus={focus ?? null} />}
         {page === "context" && <Context session={session} reload={key} />}

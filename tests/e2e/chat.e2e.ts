@@ -1875,3 +1875,59 @@ it("the history softens at both edges: a fade under the header and a taller one 
     { height: 32, top: expect.any(Number), bottom: 0, image: true, clear: true, inert: true }]);
   await page.setViewportSize({ width: 1440, height: 900 });
 });
+
+it("the page comes in on a cold start — frame, then names, then the conversation, all within 600ms — and never on moving around in it, nor under reduced motion", async () => {
+  const store = new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });
+  store.append("dm:owner", { role: "user", channel: "web", content: "Intro hello", timestamp: Date.now() - 2_000 });
+  store.append("dm:owner", { role: "assistant", channel: "web", content: "Intro reply", timestamp: Date.now() - 1_000 });
+  // Every entrance animation the page runs, by layer, as it starts (polled each frame from the first script on).
+  await page.addInitScript(() => {
+    const seen: Record<string, { delay: number; end: number }> = {};
+    const flags = { attrAtStart: false };
+    (window as unknown as { __intro: unknown }).__intro = { seen, flags };
+    const layer = (el: Element) => el.matches('[data-testid="app-header"]') ? "shell" : el.matches('[data-testid="header-title"]') ? "title"
+      : el.matches('[data-slot="message-scroller-content"]') ? "content" : el.matches("#sidebar nav") ? "nav" : el.closest("#sidebar") ? "sidebar" : "other";
+    const look = () => {
+      if (document.documentElement.hasAttribute("data-intro")) flags.attrAtStart = true;
+      for (const animation of document.getAnimations()) {
+        const name = (animation as CSSAnimation).animationName ?? "";
+        const target = (animation.effect as KeyframeEffect | null)?.target;
+        if (!name.startsWith("intro-") || !target) continue;
+        const timing = animation.effect!.getComputedTiming();
+        seen[layer(target)] ??= { delay: Number(timing.delay ?? 0), end: Number(timing.endTime ?? 0) };
+      }
+      if (performance.now() < 3_000) requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+  await page.reload();
+  await browserExpect(page.getByLabel("Conversation history")).toContainText("Intro reply");
+  await page.waitForTimeout(1_000);
+  const { seen, flags } = await page.evaluate(() => (window as unknown as { __intro: { seen: Record<string, { delay: number; end: number }>; flags: { attrAtStart: boolean } } }).__intro);
+  expect(flags.attrAtStart).toBe(true);
+  expect(Object.keys(seen).sort()).toEqual(expect.arrayContaining(["content", "nav", "shell", "sidebar", "title"]));
+  // Frame first, names a moment later, what was loaded last; a short whole.
+  expect(seen.shell!.delay).toBe(0);
+  expect(seen.title!.delay).toBeGreaterThan(0);
+  expect(seen.nav!.delay).toBe(seen.title!.delay);
+  for (const entry of Object.values(seen)) expect(entry.end).toBeLessThanOrEqual(600);
+  // Over, and gone: nothing left to replay.
+  expect(await page.evaluate(() => ({ attr: document.documentElement.hasAttribute("data-intro"), classes: document.querySelectorAll(".intro-rise, .intro-wait").length })))
+    .toEqual({ attr: false, classes: 0 });
+
+  // Moving around: the Study, Home and back to the conversation come in as they always did.
+  const running = () => page.evaluate(() => document.getAnimations().filter((a) => ((a as CSSAnimation).animationName ?? "").startsWith("intro-")).length);
+  await page.locator("#sidebar nav button").nth(2).click();
+  await browserExpect(page.getByRole("tabpanel")).toBeVisible();
+  expect(await running()).toBe(0);
+  expect(await page.getByRole("tabpanel").evaluate((el) => el.className.includes("intro-"))).toBe(false);
+  await page.locator("#sidebar nav button").nth(0).click();
+  await browserExpect(page.getByLabel("Conversation history")).toBeVisible();
+  expect(await running()).toBe(0);
+
+  // Reduced motion: the page is simply there.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.reload();
+  await browserExpect(page.getByLabel("Conversation history")).toContainText("Intro reply");
+  expect(await page.evaluate(() => (window as unknown as { __intro: { flags: { attrAtStart: boolean }; seen: object } }).__intro)).toEqual({ flags: { attrAtStart: false }, seen: {} });
+});

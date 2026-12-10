@@ -4,6 +4,7 @@ import { useAgentName } from "../agent-name.js";
 import { Mark } from "../app-header.js";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { useIntro } from "../intro.js";
 import type { WebHome } from "../../../src/web/protocol.js";
 import type { HomeEvents } from "../use-web.js";
 import { cronFlashing, homeCaption, localizeHomeStatus, newerStatus, type LocalHomeStatus } from "./caption.js";
@@ -43,6 +44,8 @@ export function HomePage({ events, bootstrap, refresh, inert }: {
 }) {
   useTranslation("home");
   const agent = useAgentName();
+  // The room rises in with the page's entrance when Home is what the page opened on.
+  const intro = useIntro(true);
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
   const [fetched, setFetched] = useState<LocalHomeStatus>();
   const [local, setLocal] = useState(0);
@@ -112,7 +115,7 @@ export function HomePage({ events, bootstrap, refresh, inert }: {
     : failure === "webgl" ? i18n.t("home:failure.webgl")
     : failure === "lost" ? i18n.t("home:failure.lost") : null;
   const working = !!status && (status.working || status.compacting);
-  return <main id="home" tabIndex={-1} inert={inert} className="flex min-h-0 min-w-0 flex-1 flex-col px-8 pt-6 pb-4 max-overlay:px-6 max-[800px]:px-5 max-phone:px-0 max-phone:pt-0 max-phone:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+  return <main id="home" tabIndex={-1} inert={inert} {...intro} className={cn("flex min-h-0 min-w-0 flex-1 flex-col px-8 pt-6 pb-4 max-overlay:px-6 max-[800px]:px-5 max-phone:px-0 max-phone:pt-0 max-phone:pb-[max(0.75rem,env(safe-area-inset-bottom))]", intro.className)}>
     <h1 className="sr-only">{i18n.t("home:heading", { agent })}</h1>
     <div className={cn("relative min-h-0 flex-1 overflow-hidden rounded-2xl border max-phone:rounded-none max-phone:border-x-0 max-phone:border-t-0", (failureText || loaded.state === "error") && "bg-muted/40")}
       style={failureText || loaded.state === "error" ? undefined : { backgroundColor: backdrop }} data-testid="home-room">

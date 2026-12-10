@@ -1,4 +1,5 @@
-import { createContext, memo, useContext, useEffect, useImperativeHandle, useMemo, useRef, type ReactNode, type Ref } from "react";
+import { createContext, memo, useContext, useEffect, useImperativeHandle, useMemo, useRef, type CSSProperties, type ReactNode, type Ref } from "react";
+import { cn } from "@/lib/utils";
 import { ArrowDown } from "lucide-react";
 import {
   MessageScroller, MessageScrollerContent, MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport,
@@ -47,11 +48,12 @@ const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(pre
  * blockKey), so a streamed reply and its recorded copy count once.
  * `top`: what sits above the transcript (Load earlier, notes); not rows.
  */
-export function ChatScroller(props: { keys: readonly string[]; lastRowId?: string; busy: boolean; top: ReactNode; handle: Ref<ChatScrollerHandle>; children: ReactNode }) {
+export function ChatScroller(props: { keys: readonly string[]; lastRowId?: string; busy: boolean; top: ReactNode; handle: Ref<ChatScrollerHandle>; children: ReactNode;
+  /** The rows' part in the page's entrance (intro.ts). */ intro?: { className?: string; style?: CSSProperties } }) {
   return <MessageScrollerProvider autoScroll defaultScrollPosition="last-anchor"><Frame {...props} /></MessageScrollerProvider>;
 }
 
-function Frame({ keys, lastRowId, busy, top, handle, children }: Parameters<typeof ChatScroller>[0]) {
+function Frame({ keys, lastRowId, busy, top, handle, children, intro }: Parameters<typeof ChatScroller>[0]) {
   useTranslation("chat");
   const { end } = useMessageScrollerScrollable();
   const { visibleMessageIds } = useMessageScrollerVisibility();
@@ -113,7 +115,7 @@ function Frame({ keys, lastRowId, busy, top, handle, children }: Parameters<type
       onTouchMove={(e) => { const y = e.touches[0]?.clientY; if (touchY.current !== null && y !== undefined && y < touchY.current) refollow(e.currentTarget); }}
       onScroll={(e) => { if (dragging.current) { dragging.current = false; e.currentTarget.dispatchEvent(new WheelEvent("wheel", { bubbles: true })); } }}>
       {top}
-      <MessageScrollerContent aria-busy={busy} className="min-h-0 gap-0"><Anchors.Provider value={opening.current ?? NONE}>{children}</Anchors.Provider></MessageScrollerContent>
+      <MessageScrollerContent aria-busy={busy} style={intro?.style} className={cn("min-h-0 gap-0", intro?.className)}><Anchors.Provider value={opening.current ?? NONE}>{children}</Anchors.Provider></MessageScrollerContent>
     </MessageScrollerViewport>
     {/* The history softens into the composer: an overlay beside the viewport, never a mask on it (an
         ancestor's mask clips fixed descendants such as the image Lightbox). It leaves the scrollbar gutter alone. */}

@@ -44,7 +44,7 @@ export const Sidebar = memo(function Sidebar({ sidebarRef, view, onNavigate, dra
 }) {
   const { t } = useTranslation();
   return <aside ref={sidebarRef} id="sidebar" data-state={(drawerShown ?? drawer) ? "open" : "closed"} {...(drawer ? { role: "dialog", "aria-modal": true } : {})}
-    className={`flex w-[272px] shrink-0 flex-col gap-1 overflow-y-auto bg-(--sidebar-surface) px-4 pt-4 pb-4 [scrollbar-color:var(--border)_transparent] [scrollbar-width:thin] max-overlay:w-[232px] max-overlay:px-3.5 max-[800px]:w-[204px] max-[800px]:px-3 max-phone:fixed max-phone:top-(--app-header) max-phone:bottom-0 max-phone:left-0 max-phone:z-30 max-phone:w-[min(320px,86vw)] max-phone:bg-background max-phone:px-4 max-phone:pt-4 max-phone:pb-[max(1.25rem,env(safe-area-inset-bottom))] max-phone:shadow-2xl max-phone:data-[state=closed]:-translate-x-full max-phone:data-[state=closed]:shadow-none${drawerMounted ? " max-phone:transition-[translate,box-shadow] max-phone:duration-[220ms]" : ""}`}
+    className={`flex w-[272px] shrink-0 flex-col gap-1 overflow-y-auto bg-(--sidebar-surface) px-4 pt-4 pb-4 [scrollbar-color:var(--scrollbar)_transparent] [scrollbar-width:thin] max-overlay:w-[232px] max-overlay:px-3.5 max-[800px]:w-[204px] max-[800px]:px-3 max-phone:fixed max-phone:top-(--app-header) max-phone:bottom-0 max-phone:left-0 max-phone:z-30 max-phone:w-[min(320px,86vw)] max-phone:bg-background max-phone:px-4 max-phone:pt-4 max-phone:pb-[max(1.25rem,env(safe-area-inset-bottom))] max-phone:shadow-2xl max-phone:data-[state=closed]:-translate-x-full max-phone:data-[state=closed]:shadow-none${drawerMounted ? " max-phone:transition-[translate,box-shadow] max-phone:duration-[220ms]" : ""}`}
     aria-label={t("sidebar.label")} inert={inert || (phone && !drawer)} aria-hidden={phone && !drawer ? true : undefined}>
     <nav aria-label={t("sidebar.workspace")} className="mb-6 flex flex-col gap-0.5">
       {NAVIGATION.map(([target, label, Icon]) =>
@@ -55,7 +55,7 @@ export const Sidebar = memo(function Sidebar({ sidebarRef, view, onNavigate, dra
     <div className="mb-2 flex items-center justify-between gap-2 px-0.5">
       <p className="eyebrow">{t("sidebar.conversations")}</p>
       <span id="session-label" className="sr-only">{t("sidebar.session")}</span>
-      {session?.kind === "group" && <Badge variant="outline" className="rounded-md tracking-[0.02em] text-[10px] font-normal text-muted-foreground">{t("sidebar.readOnly")}</Badge>}
+      {session?.kind === "group" && <Badge variant="outline" className="rounded-md tracking-[0.02em] text-[11px] font-normal text-muted-foreground">{t("sidebar.readOnly")}</Badge>}
     </div>
     <SessionPicker sessions={sessions} ownerId={ownerId} session={session} onSelect={onSelect} drawer={drawer} closeDrawer={closeDrawer} />
     {session?.kind === "group" && <p className="mt-3 text-[13px] leading-relaxed text-muted-foreground">{t("sidebar.groupNote")}</p>}
@@ -79,7 +79,7 @@ export const Sidebar = memo(function Sidebar({ sidebarRef, view, onNavigate, dra
   </aside>;
 });
 
-const mainTag = "ml-auto flex shrink-0 items-center gap-1 pl-3 tracking-[0.02em] text-[10px] whitespace-nowrap text-muted-foreground";
+const mainTag = "ml-auto flex shrink-0 items-center gap-1 pl-3 tracking-[0.02em] text-[11px] whitespace-nowrap text-muted-foreground";
 
 /** The conversation picker: the main (owner) session first, set apart; the rest keep the catalog's order. */
 function SessionPicker({ sessions, ownerId, session, onSelect, drawer, closeDrawer }: {

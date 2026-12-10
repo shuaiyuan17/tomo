@@ -8,7 +8,7 @@ import { useCallback, useRef } from "react";
  * room (Linux, Windows, macOS with "always show"). The gutter is kept
  * (`scrollbar-gutter: stable`) so the width never moves as content grows.
  */
-export const RAIL_SCROLL = "[scrollbar-gutter:stable] [scrollbar-color:var(--border)_transparent] [scrollbar-width:thin]";
+export const RAIL_SCROLL = "[scrollbar-gutter:stable] [scrollbar-color:var(--scrollbar)_transparent] [scrollbar-width:thin]";
 export function useScrollbarInPadding<T extends HTMLElement>(): (el: T | null) => void {
   const observer = useRef<ResizeObserver | undefined>(undefined);
   return useCallback((el: T | null) => {

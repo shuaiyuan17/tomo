@@ -1837,3 +1837,32 @@ it("overlays rise in on their very first open too: the phone drawer, ⌘K and th
   expect(between(drawer, -width + 4, -4)).toBe(true);
 });
 
+it("the history softens at both edges: a fade under the header and a taller one into the composer, neither over the scrollbar", async () => {
+  // A history long enough to scroll, so there is a scrollbar to keep clear of.
+  const store = new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });
+  for (let i = 0; i < 40; i++) store.append("dm:owner", { role: i % 2 ? "assistant" : "user", channel: "web", content: `Edge ${i}\n\nwith a second paragraph`, timestamp: Date.now() - 60_000 + i * 1_000 });
+  await page.reload();
+  const history = page.getByLabel("Conversation history");
+  await browserExpect(history).toContainText("Edge 39");
+  expect(await history.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+  const read = () => page.evaluate(() => ["chat-fade-top", "chat-fade"].map((slot) => {
+    const el = document.querySelector<HTMLElement>(`[data-slot="${slot}"]`);
+    const view = document.querySelector<HTMLElement>('[aria-label="Conversation history"]')!.getBoundingClientRect();
+    if (!el) return null;
+    const box = el.getBoundingClientRect();
+    const scroller = document.querySelector<HTMLElement>('[aria-label="Conversation history"]')!;
+    // Clear of the scrollbar: it stops short of the viewport's right padding, the strip the (thin, often overlay)
+    // scrollbar is drawn in, whether or not it takes a gutter; and never in a click's way.
+    const gutter = scroller.offsetWidth - scroller.clientWidth;
+    const clear = box.right <= view.right - Math.max(gutter, parseFloat(getComputedStyle(scroller).paddingRight)) + 0.5;
+    return { height: Math.round(box.height), top: Math.round(box.top - view.top), bottom: Math.round(view.bottom - box.bottom),
+      image: getComputedStyle(el).backgroundImage.startsWith("linear-gradient"), clear, inert: getComputedStyle(el).pointerEvents === "none" };
+  }));
+  expect(await read()).toEqual([{ height: 20, top: 0, bottom: expect.any(Number), image: true, clear: true, inert: true },
+    { height: 32, top: expect.any(Number), bottom: 0, image: true, clear: true, inert: true }]);
+  // On a phone too (the inset there is smaller).
+  await page.setViewportSize({ width: 390, height: 844 });
+  await browserExpect.poll(read).toEqual([{ height: 20, top: 0, bottom: expect.any(Number), image: true, clear: true, inert: true },
+    { height: 32, top: expect.any(Number), bottom: 0, image: true, clear: true, inert: true }]);
+  await page.setViewportSize({ width: 1440, height: 900 });
+});

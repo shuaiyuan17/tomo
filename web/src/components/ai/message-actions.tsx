@@ -111,7 +111,7 @@ export function ReactionPills({ reactions, agent, className }: { reactions: read
         className={cn(fresh.has(reactionKey) && "motion-enter", "inline-flex h-6 min-w-6 items-center justify-center gap-1 rounded-full border bg-card px-1.5 text-[13px] leading-none shadow-xs",
           shown.from === "agent" && "border-primary/30 bg-primary/10", shown.pending && "opacity-60")}>
         <span aria-hidden="true">{shown.reaction.emoji}</span>
-        {shown.from === "agent" && <span aria-hidden="true" className="font-sans text-[10px] font-medium text-muted-foreground">{agent}</span>}
+        {shown.from === "agent" && <span aria-hidden="true" className="font-sans text-[11px] font-medium text-muted-foreground">{agent}</span>}
       </span>;
     })}
   </div>;

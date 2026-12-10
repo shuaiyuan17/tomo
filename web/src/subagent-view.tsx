@@ -78,7 +78,7 @@ export const SubagentView = memo(function SubagentView({ task, onBack, control }
     <div className="mb-3 px-2.5">
       <h2 id="subagent-heading" className="m-0 text-[15px] leading-snug font-semibold [overflow-wrap:anywhere]">{isShellTask(task.taskType) ? <ShellPill command={task.description} className="text-[12.5px]" />
         : <>{task.description || t("untitled")}<ModelBadge model={task.model} className="align-[2px]" /></>}</h2>
-      <p className="m-0 mt-0.5 tracking-[0.02em] text-[10px] text-muted-foreground">{taskKind(task)} · {running ? <><span className="shimmer">{t("working")}</span>{task.background && t("backgroundSuffix")}</> : stateLabel(task.state)}</p>
+      <p className="m-0 mt-0.5 tracking-[0.02em] text-[11px] text-muted-foreground">{taskKind(task)} · {running ? <><span className="shimmer">{t("working")}</span>{task.background && t("backgroundSuffix")}</> : stateLabel(task.state)}</p>
     </div>
     {running && control && task.sessionId === control.ownerId && <TaskControls task={task} control={control} />}
     {isShellTask(task.taskType) && <CommandBrief base={base} fallback={task.description} />}

@@ -91,15 +91,15 @@ function Summary({ summary, agent }: { summary: TodoSummary; agent: string }) {
   return <section aria-label={t("summary.label")} className={cn(card, "grid grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)] max-phone:grid-cols-2")}>
     <Stat label={t("summary.open")} className="border-r max-phone:col-span-2 max-phone:border-r-0 max-phone:border-b" note={summary.cap === "full" ? t("summary.full", { agent })
       : summary.cap === "near" ? t("summary.near", { count: left, agent }) : t("summary.left", { count: left })}>
-      <p className="m-0 text-2xl tabular-nums" data-testid="todo-open">{summary.open} <span className="text-sm text-muted-foreground">/ {summary.max}</span></p>
+      <p className="m-0 font-serif text-[28px] leading-tight tracking-[-0.5px] tabular-nums" data-testid="todo-open">{summary.open} <span className="text-sm text-muted-foreground">/ {summary.max}</span></p>
       <Progress value={summary.percent} aria-label={t("summary.progress", { open: summary.open, max: summary.max })}
         className={cn("mt-2.5 h-1.5", summary.cap !== "ok" && "bg-warn/20 [&>[data-slot=progress-indicator]]:bg-warn", summary.cap === "full" && "bg-destructive/20 [&>[data-slot=progress-indicator]]:bg-destructive")} />
     </Stat>
     <Stat label={t("summary.due")} className="border-r" note={summary.due ? t("summary.dueNote") : t("summary.dueNone")}>
-      <p className={cn("m-0 text-2xl tabular-nums", summary.due > 0 && "text-warn")} data-testid="todo-due">{summary.due}</p>
+      <p className={cn("m-0 font-serif text-[28px] leading-tight tracking-[-0.5px] tabular-nums", summary.due > 0 && "text-warn")} data-testid="todo-due">{summary.due}</p>
     </Stat>
     <Stat label={t("waiting.owner")} note={t("summary.waitingNote", { me: summary.waiting.me, agent, external: summary.waiting.external })}>
-      <p className="m-0 text-2xl tabular-nums">{summary.waiting.owner}</p>
+      <p className="m-0 font-serif text-[28px] leading-tight tracking-[-0.5px] tabular-nums">{summary.waiting.owner}</p>
     </Stat>
   </section>;
 }

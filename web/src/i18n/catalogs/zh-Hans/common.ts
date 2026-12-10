@@ -66,6 +66,7 @@ export const common = {
     },
   },
   command: {
+    hintMove: "选择", hintOpen: "打开", hintClose: "关闭",
     trigger: "快速跳转",
     placeholder: "跳转到对话、书房页面或操作…",
     empty: "没有找到匹配的命令。",

@@ -140,7 +140,7 @@ function Rollups({ value }: { value: WebContext }) {
             <CollapsibleTrigger className="group flex w-full flex-wrap items-center gap-x-2.5 gap-y-1 rounded-lg px-3 py-2 text-left text-[13px] hover:bg-foreground/[0.04]">
               <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
               <span className="min-w-0 truncate font-medium" title={block.tag}>{rollupTitle(block.tag)}</span>
-              <Badge variant="outline" className="rounded-md text-[10px] font-normal tracking-[0.02em] text-muted-foreground">{levelName(block.level)}</Badge>
+              <Badge variant="outline" className="rounded-md text-[11px] font-normal tracking-[0.02em] text-muted-foreground">{levelName(block.level)}</Badge>
               <span className="ml-auto flex items-baseline gap-3">
                 {block.eventsSummarized > 0 && <span className="text-[12px] tabular-nums"><Trans t={t} ns="context" i18nKey="rollups.events" count={block.eventsSummarized} values={{ events: formatNumber(block.eventsSummarized) }} components={{ unit: <span className="text-muted-foreground" /> }} /></span>}
                 {block.timestamp && <span className={meta}>{t("rollups.rolledUp", { when: formatWhen(Date.parse(block.timestamp)) })}</span>}</span>

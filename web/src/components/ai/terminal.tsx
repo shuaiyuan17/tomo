@@ -26,7 +26,7 @@ export const Terminal = memo(function Terminal({ output, size, className }: { ou
   const tailOnly = useMemo(() => size > encoder.encode(output).length, [output, size]);
   const clean = useMemo(() => stripAnsi(output), [output]);
   return <div className={cn("overflow-hidden rounded-xl border bg-card", className)}>
-    <div className="flex items-center gap-2 border-b px-3 py-1.5 font-mono text-[10px] text-muted-foreground">
+    <div className="flex items-center gap-2 border-b px-3 py-1.5 font-mono text-[11px] text-muted-foreground">
       <TerminalIcon className="size-3.5" />{tailOnly ? t("trace.outputTail") : t("trace.output")}</div>
     <pre ref={body} tabIndex={0} aria-label={t("trace.taskOutput")} onScroll={() => { const e = body.current!; pinned.current = e.scrollHeight - e.scrollTop - e.clientHeight < 24; }}
       className="m-0 max-h-[60vh] overflow-auto px-3 py-2 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{clean || t("trace.noOutput")}</pre>

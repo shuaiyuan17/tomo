@@ -156,7 +156,7 @@ function DayPanel({ resource, date, today, typical }: { resource: Resource<WebCo
   const comparison = versusTypical(value.totals.costUsd, typical);
   return header(<div key={date} className="motion-fade">
     <div className="mt-4 flex flex-wrap items-end gap-x-8 gap-y-3">
-      <p className="m-0 text-[48px] leading-none font-semibold tracking-[-0.03em] tabular-nums max-phone:text-[40px]" data-testid="day-cost">{usd(value.totals.costUsd)}<Est className="align-[12px]" /></p>
+      <p className="m-0 font-serif text-[52px] leading-none tracking-[-1.5px] tabular-nums max-phone:text-[44px]" data-testid="day-cost">{usd(value.totals.costUsd)}<Est className="align-[12px]" /></p>
       <p className="m-0 max-w-[360px] pb-1 text-[13px] leading-snug text-muted-foreground">
         {note ?? <>{comparison && <span className="font-medium text-foreground">{comparison} · </span>}
           {peak !== undefined ? t("dayPanel.turnsPeak", { count: turns, hour: hourLabel(peak) }) : t("dayPanel.turns", { count: turns })}</>}</p>

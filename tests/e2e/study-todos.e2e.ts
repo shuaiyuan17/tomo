@@ -52,6 +52,8 @@ it("the Study's Todos page shows the todo store: sections by who moves next, due
 
   // The cap: 4 open of the configured 5 is close to it.
   await browserExpect(study.getByTestId("todo-open")).toHaveText("4 / 5");
+  // The counts are figures to read at a glance: the reading serif, 28px.
+  expect(await study.getByTestId("todo-due").evaluate((el) => [getComputedStyle(el).fontFamily.startsWith('"Source Serif 4"'), getComputedStyle(el).fontSize])).toEqual([true, "28px"]);
   await browserExpect(study.getByText("1 left before", { exact: false })).toBeVisible();
   await browserExpect(study.getByTestId("todo-due")).toHaveText("2");
 

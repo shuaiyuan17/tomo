@@ -54,7 +54,7 @@ function MessageScrollerViewport({
     <MessageScrollerPrimitive.Viewport
       data-slot="message-scroller-viewport"
       className={cn(
-        "size-full min-h-0 min-w-0 overflow-y-auto overscroll-contain [scrollbar-color:var(--border)_transparent] [scrollbar-width:thin] data-autoscrolling:[scrollbar-width:none] data-pending-scroll:invisible",
+        "size-full min-h-0 min-w-0 overflow-y-auto overscroll-contain [scrollbar-color:var(--scrollbar)_transparent] [scrollbar-width:thin] data-autoscrolling:[scrollbar-width:none] data-pending-scroll:invisible",
         className
       )}
       {...props}

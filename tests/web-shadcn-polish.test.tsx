@@ -102,6 +102,13 @@ describe("shadcn UI upgrades", () => {
     expect(dialog).not.toBeNull();
     const input = dialog!.querySelector<HTMLInputElement>("input")!;
     expect(document.activeElement).toBe(input);
+    // Each Study page has its own icon (eight rows told apart at a glance), and the footer names its keys.
+    const studyIcons = Array.from(dialog!.querySelectorAll('[role="option"]'))
+      .filter((el) => ["Todos", "Memory", "Context", "Model", "Cost", "Cron"].some((name) => el.textContent?.includes(name)))
+      .map((el) => el.querySelector("svg")!.getAttribute("class")!.split(/\s+/).find((c) => c.startsWith("lucide-") && c !== "lucide-icon"));
+    expect(studyIcons.length).toBeGreaterThanOrEqual(6);
+    expect(new Set(studyIcons).size).toBe(studyIcons.length);
+    expect(dialog!.textContent).toMatch(/Move.*Open.*Close/);
 
     // The Enter that confirms an input method's candidate runs nothing.
     const enter = () => act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });

@@ -35,8 +35,8 @@ export function CronJobRow({ job, actions, highlighted }: { job: WebCronJob; act
       <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2"><h2 className="m-0 text-[15px] font-medium">{job.name}</h2>
-            <Badge variant={job.enabled ? "secondary" : "outline"} className="rounded-md text-[10px] font-normal tracking-[0.02em]">{job.enabled ? t("enabled") : t("paused")}</Badge>
-            {job.deleteAfterRun && <Badge variant="outline" className="rounded-md text-[10px] font-normal tracking-[0.02em]">{t("oneShot")}</Badge>}</div>
+            <Badge variant={job.enabled ? "secondary" : "outline"} className="rounded-md text-[11px] font-normal tracking-[0.02em]">{job.enabled ? t("enabled") : t("paused")}</Badge>
+            {job.deleteAfterRun && <Badge variant="outline" className="rounded-md text-[11px] font-normal tracking-[0.02em]">{t("oneShot")}</Badge>}</div>
           <p className={cn(meta, "mt-1 mb-0")}>{job.scheduleLabel} · {job.sessionKey}</p>
         </div>
         {actions}

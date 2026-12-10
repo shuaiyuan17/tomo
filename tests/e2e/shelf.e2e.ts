@@ -191,11 +191,21 @@ it("on a wide screen shows the list and the chosen item side by side", async () 
   await browserExpect(page.frameLocator('[data-testid="shelf-pane"] [data-testid="shelf-frame"]').locator("#out")).toHaveText("ran in null");
   await browserExpect(page.locator('[data-shelf-item="weekly-notes.md"]')).toBeVisible();
   await browserExpect(page.getByRole("button", { name: "Open Pour-over calculator" })).toHaveAttribute("aria-current", "true");
-  // Full screen covers the window (nothing transformed around it traps it); Escape leaves.
+  // Full screen covers the window (nothing transformed around it traps it), and Tab reaches the page's
+  // own frame; Escape leaves.
   await pane.getByRole("button", { name: "Full screen" }).click();
   expect(await pane.boundingBox()).toMatchObject({ x: 0, y: 0, width: 1600, height: 900 });
+  await page.keyboard.press("Shift+Tab");
+  expect(await page.evaluate(() => document.activeElement?.getAttribute("data-testid"))).toBe("shelf-frame");
+  await pane.getByRole("button", { name: "Exit full screen" }).focus();
   await page.keyboard.press("Escape");
   await browserExpect(pane).not.toHaveAttribute("data-expanded");
+  // A chip picked while an app is shown still filters; the preview stays.
+  await page.getByRole("button", { name: "Docs", exact: true }).click();
+  await browserExpect(page.getByRole("button", { name: "Docs", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await browserExpect(page.locator('[data-shelf-item="tool.html"]')).toHaveCount(0);
+  await browserExpect(frame).toBeVisible();
+  await page.getByRole("button", { name: "All", exact: true }).click();
   // A note reads in the pane, not in an overlay.
   await page.getByRole("button", { name: "Open Week of December 7" }).click();
   await browserExpect(page).toHaveURL(/#shelf\/weekly-notes\.md$/);

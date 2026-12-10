@@ -90,8 +90,11 @@ export function ShelfPage({ name, inert }: { name: string | null; inert: boolean
   const items = resource.state === "ready" ? resource.value.items : undefined;
   const item = name && items ? items.find((i) => i.name === name) : undefined;
   // The item the address names is never filtered out of sight (a link, Back): the chips go back to All.
-  const hidden = item && chip !== "all" && shelfCategory(item.kind) !== chip;
-  useEffect(() => { if (hidden) setChip("all"); }, [hidden]);
+  // Only when the address changes (or the list arrives): a chip picked afterwards still filters, the preview staying.
+  useEffect(() => {
+    if (item) setChip((current) => current !== "all" && shelfCategory(item.kind) !== current ? "all" : current);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- on the address and the item's arrival, not on each chip
+  }, [name, !!item]);
   const header = <div className="flex items-center gap-2 border-b pb-1">
     <h1 className="m-0 min-w-0 flex-1 truncate px-0.5 text-[13px] font-medium text-muted-foreground">
       {items ? t("count", { count: items.length }) : t("label")}</h1>
@@ -330,16 +333,21 @@ function ShelfPane({ item }: { item: WebShelfItem | undefined }) {
   const { t } = useTranslation("shelf");
   const [expanded, setExpanded] = useState(false);
   const pane = useRef<HTMLElement>(null);
-  // Full screen is modal: Tab stays inside, Escape leaves (from the page around the frame; inside the
-  // sandboxed frame its own keys are its own, and the button is there).
+  // Full screen is modal: focus stays inside (the page's frame included, so its controls can be reached),
+  // Escape leaves. Inside the sandboxed frame its keys are its own: Tab out of it lands outside the pane and
+  // is brought back by focusin; the Exit button is always there.
   useEffect(() => {
     if (!expanded) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") { e.preventDefault(); setExpanded(false); return; }
-      if (e.key === "Tab" && pane.current) trapTab(pane.current, e);
+      if (e.key === "Tab" && pane.current) trapTab(pane.current, e, "iframe");
+    };
+    const onFocus = (e: FocusEvent) => {
+      if (pane.current && e.target instanceof Node && !pane.current.contains(e.target)) pane.current.querySelector<HTMLElement>("button")?.focus();
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    document.addEventListener("focusin", onFocus);
+    return () => { window.removeEventListener("keydown", onKey); document.removeEventListener("focusin", onFocus); };
   }, [expanded]);
   if (!item) return <section data-testid="shelf-pane" className="grid min-w-0 flex-1 place-items-center p-6">
     <p className="m-0 text-[13px] text-muted-foreground">{t("pane.pick")}</p></section>;

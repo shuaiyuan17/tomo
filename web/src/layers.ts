@@ -43,9 +43,9 @@ export function useStoredFlag(key: string): [boolean, Dispatch<SetStateAction<bo
   return [value, setValue];
 }
 
-/** Keeps Tab / Shift+Tab inside `container`. */
-export function trapTab(container: HTMLElement, event: KeyboardEvent) {
-  const items = [...container.querySelectorAll<HTMLElement>("button, input, select, textarea, a[href], [tabindex]:not([tabindex='-1'])")]
+/** Keeps Tab / Shift+Tab inside `container`. `also`: more focusable selectors (an iframe, say). */
+export function trapTab(container: HTMLElement, event: KeyboardEvent, also?: string) {
+  const items = [...container.querySelectorAll<HTMLElement>(`button, input, select, textarea, a[href], [tabindex]:not([tabindex='-1'])${also ? `, ${also}` : ""}`)]
     .filter((element) => !element.hasAttribute("disabled"));
   if (!items.length) { event.preventDefault(); return; } // Still loading: nowhere to go inside.
   const first = items[0], last = items[items.length - 1];

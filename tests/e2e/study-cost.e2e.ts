@@ -170,16 +170,17 @@ it("the tab underline is drawn at its own width (not a 1px bar stretched), and a
   await page.getByRole("tab", { name: "Cost" }).click();
   const underline = page.locator("[data-slot=tabs-indicator]");
   await browserExpect(page.getByRole("tab", { name: "Cost" })).toHaveAttribute("data-state", "active");
-  // The glide (a spring) has settled: no transform left on it.
-  await browserExpect.poll(() => underline.evaluate((bar) => getComputedStyle(bar).transform), { timeout: 5_000 }).toBe("none");
-  const drawn = await underline.evaluate((bar) => {
+  // Once the glide (a spring) has settled, no transform is left on the bar and it is the tab's width.
+  // Polled as a whole: the layout animation can start a frame after the tab turns active, so a single
+  // "no transform" reading may come before it, and a read just after can catch its last frames.
+  // A scaled 1px bar stretches its rounded ends into a long smear; this bar is its real width, so it settles.
+  const drawn = () => underline.evaluate((bar) => {
     const tab = document.querySelector<HTMLElement>('[role="tab"][data-state="active"]')!.getBoundingClientRect();
     const box = bar.getBoundingClientRect();
-    return { scale: new DOMMatrix(getComputedStyle(bar).transform).a, width: Math.round(box.width), tab: Math.round(tab.width) - 12,
-      left: Math.round(box.left - tab.left) };
+    const transform = getComputedStyle(bar).transform;
+    return { transform, width: Math.round(box.width) - (Math.round(tab.width) - 12), left: Math.round(box.left - tab.left) };
   });
-  // A scaled 1px bar stretches its rounded ends into a long smear; the bar is its real width.
-  expect(drawn).toEqual({ scale: 1, width: drawn.tab, tab: drawn.tab, left: 6 });
+  await browserExpect.poll(drawn, { timeout: 5_000 }).toEqual({ transform: "none", width: 0, left: 6 });
 
   const phone = await open({ ...devices["iPhone 14"], defaultBrowserType: undefined }, "study/cron");
   await browserExpect(phone.getByRole("tab", { name: "Cron" })).toHaveAttribute("data-state", "active");

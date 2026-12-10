@@ -21,7 +21,7 @@ import { AppHeader, type View } from "./app-header.js";
 import { Sidebar } from "./sidebar.js";
 import { Conversation } from "./conversation.js";
 import { useHistory } from "./use-history.js";
-import { OVERLAY_QUERY, PHONE_QUERY, useMediaQuery, useModalLayer, useStoredFlag } from "./layers.js";
+import { BESIDE_ROOM_QUERY, OVERLAY_QUERY, PHONE_QUERY, useMediaQuery, useModalLayer, useStoredFlag } from "./layers.js";
 import { useTheme } from "./theme.js";
 
 // Secondary views and overlays stay off the chat's first paint: their own chunks, fetched when opened.
@@ -150,12 +150,27 @@ export function App() {
   // The Tasks rail: pinned on wide screens (drag-to-resize), a modal layer
   // sliding over the chat on narrow ones. It stays mounted through its closing transition (see motion.ts).
   const [tasksOpen, setTasksOpen] = useStoredFlag("tomo-tasks-open");
+  // On Home, pinned beside the room with too little width for both columns (BESIDE_ROOM_QUERY): the
+  // conversation, when open, keeps the rail away. The rail stays open (remembered), shown again when
+  // the conversation closes, the page widens, or the owner leaves Home.
+  const [homeChatOpen, setHomeChatOpen] = useStoredFlag("tomo-home-chat-open");
+  const besideRoom = useMediaQuery(BESIDE_ROOM_QUERY);
+  const crowded = home && !overlay && !besideRoom;
+  const railAway = crowded && homeChatOpen;
+  const railOpen = tasksOpen && !railAway;
+  const crowdedNow = useRef(crowded); crowdedNow.current = crowded;
+  const railAwayNow = useRef(railAway); railAwayNow.current = railAway;
+  const tasksOpenNow = useRef(tasksOpen); tasksOpenNow.current = tasksOpen;
+  const homeChatOpenNow = useRef(homeChatOpen); homeChatOpenNow.current = homeChatOpen;
+  // Follows the open flag, not what is on screen: kept away, the rail is still open and mounted, so
+  // narrowing into the overlay layout (where nothing keeps it away) never remounts it.
   const railMotion = useMountedFor(tasksOpen);
   // Wide, the rail is a column: it goes at once on closing, so the chat takes the room back in one reflow,
   // as it gave it up on opening (kept through a fade, it left an empty column, then the chat jumped).
+  // Kept away, it stays mounted (hidden): an open sub-session and its unsent draft are still there when it returns.
   const railMounted = overlay ? railMotion.mounted : tasksOpen;
-  const railSize = useRailWidth({ enabled: !overlay && railMounted, sidebarRef: sidebar });
-  const tasksModal = tasksOpen && overlay && railMounted;
+  const railSize = useRailWidth({ enabled: !overlay && railOpen, sidebarRef: sidebar });
+  const tasksModal = railOpen && overlay && railMounted;
   const closeTasks = useCallback(() => { setTasksOpen(false); tasksButton.current?.focus(); }, [setTasksOpen]);
   useModalLayer(tasksModal, rail, "[data-tasks-close]", closeTasks);
   // The modal layer moves focus in as it opens: to the rail itself when its chunk is not there yet, then to the button here.
@@ -173,7 +188,10 @@ export function App() {
   const [openSubRequest, setOpenSubRequest] = useState(0);
   const ownerConversation = !!selectedId && selectedId === ownerId;
   const activityEnv = useMemo(() => ({ sessions, sessionId: selectedId, ownerConversation,
-    openTask: (id: string) => { setOpenedSub(id); setOpenSubRequest((n) => n + 1); setMenuOpen(false); setTasksOpen(true); } }), [sessions, selectedId, ownerConversation, setTasksOpen]);
+    openTask: (id: string) => { setOpenedSub(id); setOpenSubRequest((n) => n + 1); setMenuOpen(false); setTasksOpen(true);
+      // Crowded on Home, the conversation the press came from goes away: focus lands on the Tasks button, not the document.
+      if (crowdedNow.current && homeChatOpenNow.current) { setHomeChatOpen(false); requestAnimationFrame(() => tasksButton.current?.focus()); } } }),
+    [sessions, selectedId, ownerConversation, setTasksOpen, setHomeChatOpen]);
   // A sub-session running now counts on the Tasks button like a running subagent.
   const running = runningTasks + activeSubsessions(subsessionList.tasks);
   // The owner writes to one of their sub-sessions from its chat in the rail, and marks what its report asked done (same gate as a message).
@@ -194,7 +212,6 @@ export function App() {
   // On Home the conversation (the same component, its stream and state) can open beside the room:
   // a pinned column on wide screens, a modal layer over the room on narrow ones.
   // Stays mounted through its closing transition while on Home (like the Tasks rail).
-  const [homeChatOpen, setHomeChatOpen] = useStoredFlag("tomo-home-chat-open");
   const chatPanel = home && homeChatOpen;
   const chatMotion = useMountedFor(chatPanel);
   // Wide, a column beside the room: gone at once on closing, like the Tasks rail.
@@ -269,12 +286,20 @@ export function App() {
 
   const toggleMenu = useCallback(() => { setTasksOpen(false); setHomeChatOpen(false); setMenuOpen((open) => !open); }, [setTasksOpen, setHomeChatOpen]);
   const toggleChat = useCallback(() => { setMenuOpen(false); if (overlayNow.current) setTasksOpen(false); setHomeChatOpen((open) => !open); }, [setTasksOpen, setHomeChatOpen]);
-  const toggleTasks = useCallback(() => { setMenuOpen(false); if (overlayNow.current) setHomeChatOpen(false); setTasksOpen((open) => !open); }, [setHomeChatOpen, setTasksOpen]);
+  // Crowded on Home, the rail shown is the one opened last: opening it puts the conversation away, and
+  // pressing it while the conversation keeps it away brings it back rather than closing it unseen.
+  const toggleTasks = useCallback(() => {
+    setMenuOpen(false);
+    if (overlayNow.current) setHomeChatOpen(false);
+    // Crowded and not on screen (closed, or open but kept away): show it, putting the conversation away.
+    if (crowdedNow.current && (!tasksOpenNow.current || railAwayNow.current)) { setHomeChatOpen(false); setTasksOpen(true); return; }
+    setTasksOpen((open) => !open);
+  }, [setHomeChatOpen, setTasksOpen]);
   const toggleScreen = useCallback(() => { if (screen) closeScreen(); else setScreenOpen(true); }, [screen, closeScreen]);
 
   const menuToggle = useMemo(() => ({ ref: menuButton, pressed: drawer, onToggle: toggleMenu }), [drawer, toggleMenu]);
   const chatToggle = useMemo(() => home ? { ref: chatButton, pressed: chatPanel, unread: chatUnread, onToggle: toggleChat } : undefined, [home, chatPanel, chatUnread, toggleChat]);
-  const tasksToggle = useMemo(() => ({ ref: tasksButton, pressed: tasksOpen, running, onToggle: toggleTasks }), [tasksOpen, running, toggleTasks]);
+  const tasksToggle = useMemo(() => ({ ref: tasksButton, pressed: railOpen, running, onToggle: toggleTasks }), [railOpen, running, toggleTasks]);
   const screenToggle = useMemo(() => screenAllowed ? { ref: screenButton, pressed: screen, onToggle: toggleScreen } : undefined, [screenAllowed, screen, toggleScreen]);
   const chatPanelProp = useMemo(() => chatPanelMounted ? { open: chatPanel, modal: chatModal, shown: chatMotion.shown, onClose: closeChat } : undefined, [chatPanelMounted, chatPanel, chatModal, chatMotion.shown, closeChat]);
 
@@ -305,7 +330,7 @@ export function App() {
           the closing transition. */}
       {railMotion.mounted && overlay && <div aria-hidden="true" onClick={closeTasks} data-state={railMotion.shown ? "open" : "closed"}
         className={`${scrim} transition-opacity duration-[220ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0`} />}
-      {railMounted && <aside ref={rail} id="tasks-rail" aria-label={t("header.tasks")} data-state={railMotion.shown ? "open" : "closed"} inert={!tasksOpen || undefined} {...(tasksModal ? { role: "dialog", "aria-modal": true, tabIndex: -1 } : {})}
+      {railMounted && <aside ref={rail} id="tasks-rail" aria-label={t("header.tasks")} data-state={railMotion.shown ? "open" : "closed"} inert={!railOpen || undefined} hidden={railAway || undefined} {...(tasksModal ? { role: "dialog", "aria-modal": true, tabIndex: -1 } : {})}
         style={railSize.width !== null ? { width: railSize.width } : undefined}
         className="group/rail relative outline-none flex min-h-0 w-[300px] shrink-0 flex-col overflow-hidden border-l px-3.5 pt-3 pb-4 max-overlay:fixed max-overlay:top-(--app-header) max-overlay:right-0 max-overlay:bottom-0 max-overlay:z-30 max-overlay:w-[min(340px,88vw)] max-overlay:bg-background max-overlay:px-3 max-overlay:pt-3 max-overlay:shadow-2xl max-overlay:transition-transform max-overlay:duration-[220ms] max-overlay:data-[state=closed]:translate-x-full max-phone:pb-[max(1rem,env(safe-area-inset-bottom))]">
         <div className="flex min-h-0 min-w-[246px] flex-1 flex-col transition-[opacity,translate] duration-[220ms] min-overlay:group-data-[state=closed]/rail:translate-x-4 min-overlay:group-data-[state=closed]/rail:opacity-0">

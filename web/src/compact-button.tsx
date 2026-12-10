@@ -72,7 +72,7 @@ export function CompactButton({ bootstrap, refresh, ownerSession, running, reque
     </Popover>
     {button.state === "requested" && <span className="absolute top-1/2 right-full mr-1 -translate-y-1/2 text-[11px] whitespace-nowrap"><span className="shimmer">{t("compact.requested")}</span></span>}
     {button.state === "done" && <span role="status" className="absolute top-1/2 right-full mr-1 -translate-y-1/2 text-[11px] whitespace-nowrap text-muted-foreground">{t("compact.done")}</span>}
-    {button.state === "ready" && button.note && error === null && <span role="status" className="absolute top-7 right-0 z-10 w-52 rounded-lg border bg-popover px-2 py-1.5 text-[11.5px] text-muted-foreground shadow-sm">{button.note}</span>}
-    {error !== null && <span role="status" className="absolute top-7 right-0 z-10 w-52 rounded-lg border bg-popover px-2 py-1.5 text-[11.5px] text-muted-foreground shadow-sm">{compactError(error)}</span>}
+    {button.state === "ready" && button.note && error === null && <span role="status" className="absolute top-7 right-0 z-10 w-52 rounded-lg max-[800px]:w-44 border bg-popover px-2 py-1.5 text-[11.5px] text-muted-foreground shadow-sm">{button.note}</span>}
+    {error !== null && <span role="status" className="absolute top-7 right-0 z-10 w-52 rounded-lg max-[800px]:w-44 border bg-popover px-2 py-1.5 text-[11.5px] text-muted-foreground shadow-sm">{compactError(error)}</span>}
   </span>;
 }

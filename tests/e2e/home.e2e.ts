@@ -438,3 +438,55 @@ it("the conversation opens beside the room: same stream as the Conversation page
   await narrow.page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
   await browserExpect(sheet).toBeHidden();
 }, ROOM_TEST_TIMEOUT_MS);
+
+it("below 1440px the room is never squeezed between both side columns: the one opened last is shown", async () => {
+  const widths = (page: Page) => page.evaluate(() => ({
+    roomy: document.querySelector('[data-testid="home-room"]')!.getBoundingClientRect().width >= 280,
+    chat: !!document.querySelector("main#conversation:not([hidden])"), rail: !!document.querySelector("#tasks-rail:not([inert]):not([hidden])"),
+    sideways: document.documentElement.scrollWidth > innerWidth }));
+  for (const width of [1024, 1280]) {
+    const { page } = await open({ viewport: { width, height: 760 } }, homeOf());
+    // Both remembered open from an earlier visit.
+    await page.evaluate(() => { localStorage.setItem("tomo-home-chat-open", "1"); localStorage.setItem("tomo-tasks-open", "1"); window.location.hash = "home"; });
+    await page.reload();
+    await browserExpect(page.getByTestId("home-room")).toBeVisible();
+    const tasks = page.locator('button[aria-controls="tasks-rail"]');
+    const chat = page.getByRole("button", { name: /^Conversation beside the room/ });
+    expect(await widths(page)).toEqual({ roomy: true, chat: true, rail: false, sideways: false });
+    await browserExpect(tasks).toHaveAttribute("aria-pressed", "false");
+    // Tasks pressed: the rail comes back, the conversation goes.
+    await tasks.click();
+    await browserExpect.poll(() => widths(page)).toEqual({ roomy: true, chat: false, rail: true, sideways: false });
+    await browserExpect(tasks).toHaveAttribute("aria-pressed", "true");
+    // The conversation again: the rail waits, still open (mounted, so an unsent draft in it survives), and is back once the conversation closes.
+    await chat.click();
+    await browserExpect.poll(() => widths(page)).toEqual({ roomy: true, chat: true, rail: false, sideways: false });
+    await browserExpect(page.locator("#tasks-rail")).toBeAttached();
+    if (width === 1280) {
+      // Narrowed into the overlay layout after the close transition's time, the rail (and what is typed in it) is the same one, never remounted.
+      await page.locator("#tasks-rail").evaluate((el) => { (el as unknown as { kept: boolean }).kept = true; });
+      await page.waitForTimeout(400);
+      await page.setViewportSize({ width: 900, height: 760 });
+      await page.waitForTimeout(100);
+      expect(await page.locator("#tasks-rail").evaluate((el) => (el as unknown as { kept?: boolean }).kept)).toBe(true);
+      await page.setViewportSize({ width, height: 760 });
+      await page.waitForTimeout(100);
+    }
+    await chat.click();
+    await browserExpect.poll(() => widths(page)).toEqual({ roomy: true, chat: false, rail: true, sideways: false });
+    // From the conversation alone (Tasks closed), one press of Tasks shows the rail.
+    await tasks.click();
+    await browserExpect.poll(() => widths(page)).toEqual({ roomy: true, chat: false, rail: false, sideways: false });
+    await chat.click();
+    await browserExpect.poll(() => widths(page)).toEqual({ roomy: true, chat: true, rail: false, sideways: false });
+    await tasks.click();
+    await browserExpect.poll(() => widths(page)).toEqual({ roomy: true, chat: false, rail: true, sideways: false });
+    await page.close();
+  }
+  // Wide enough, both stay pinned beside the room.
+  const { page } = await open({ viewport: { width: 1440, height: 900 } }, homeOf());
+  await page.evaluate(() => { localStorage.setItem("tomo-home-chat-open", "1"); localStorage.setItem("tomo-tasks-open", "1"); window.location.hash = "home"; });
+  await page.reload();
+  await browserExpect(page.getByTestId("home-room")).toBeVisible();
+  expect(await widths(page)).toEqual({ roomy: true, chat: true, rail: true, sideways: false });
+}, 90_000);

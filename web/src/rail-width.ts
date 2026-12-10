@@ -114,6 +114,14 @@ export function useRailWidth(options: { enabled: boolean; sidebarRef?: RefObject
       window.removeEventListener("resize", onResize);
       if (resizeFrame) cancelAnimationFrame(resizeFrame);
       observer?.disconnect();
+      // The rail went (closed mid-drag, from the keyboard): its handle took its pointer capture with it,
+      // so no pointerup will end the drag. End it here, or the page keeps the resize cursor.
+      if (dragging.current) {
+        dragging.current = false;
+        cancelAnimationFrame(frame.current);
+        document.body.classList.remove("rail-resizing");
+        if (guide.current) guide.current.hidden = true;
+      }
     };
   }, [options.enabled, options.sidebarRef]);
   useEffect(() => () => {

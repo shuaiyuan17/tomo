@@ -63,20 +63,23 @@ describe("WebChannel", () => {
   it("a handed-off request a restart cut short: received once the model took it in, unknown until then", async () => {
     const { channel, bus } = setup();
     const cut = (requestId: string, ok = true) => bus.publish({ type: "turn.end", sessionKey: "dm:owner", requestId, source: "user", ok, uncertain: true, durationMs: 1 });
-    const [read, joined, unconfirmed, failed] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
-    for (const requestId of [read, joined, unconfirmed, failed]) {
+    const [read, joined, assumed, unconfirmed, failed] = [randomUUID(), randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+    for (const requestId of [read, joined, assumed, unconfirmed, failed]) {
       await channel.receive({ requestId, text: "steered" });
       bus.publish({ type: "turn.handoff", sessionKey: "dm:owner", requestId });
     }
     // Read: a frame of the turn it ran as consumed it. Joined: the CLI echoed it into the running turn.
     bus.publish({ type: "read", sessionKey: "dm:owner", uuids: ["u1"], requestIds: [read] });
-    bus.publish({ type: "turn.join", sessionKey: "dm:owner", requestId: joined, turnId: "parent" });
-    bus.publish({ type: "turn.join", sessionKey: "dm:owner", requestId: failed, turnId: "parent" });
-    cut(read); cut(joined); cut(unconfirmed);
+    bus.publish({ type: "turn.join", sessionKey: "dm:owner", requestId: joined, turnId: "parent", echoed: true });
+    bus.publish({ type: "turn.join", sessionKey: "dm:owner", requestId: failed, turnId: "parent", echoed: true });
+    // Assumed batched behind a promoted steer, its own text never echoed: no proof the model has it.
+    bus.publish({ type: "turn.join", sessionKey: "dm:owner", requestId: assumed, turnId: "parent" });
+    cut(read); cut(joined); cut(assumed); cut(unconfirmed);
     // A turn that FAILED after taking it keeps its old answer: may have run.
     cut(failed, false);
     expect(channel.request(read).state).toBe("completed");
     expect(channel.request(joined).state).toBe("completed");
+    expect(channel.request(assumed).state).toBe("unknown");
     expect(channel.request(unconfirmed).state).toBe("unknown");
     expect(channel.request(failed).state).toBe("unknown");
   });

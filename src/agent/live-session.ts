@@ -142,8 +142,10 @@ export interface SteerOptions extends TurnInputOptions {
 }
 export interface TurnRequest {
   replyContext?: ReplyContext;
-  /** True opts this joined request into the existing block-delivery pipeline. */
-  onJoined?: (parent: ReplyContext | undefined) => boolean;
+  /** True opts this joined request into the existing block-delivery pipeline.
+   *  `echoed`: the CLI echoed THIS message's own text into the turn (proof the
+   *  model has it); false when it was assumed batched behind a promoted steer. */
+  onJoined?: (parent: ReplyContext | undefined, echoed: boolean) => boolean;
   mirrorJoined?: boolean;
   resolve: (response: string) => void | Promise<void>;
   reject: (err: Error) => void | Promise<void>;
@@ -1543,8 +1545,8 @@ export class LiveSession {
    *   - The promoted steer's own text echoed at its turn's start → the CLI
    *     batched the remaining queued steers into that promoted turn.
    */
-  private joinRequest(req: MessageRequest): void {
-    req.mirrorJoined = req.onJoined?.(this.currentRequest?.replyContext) ?? false;
+  private joinRequest(req: MessageRequest, echoed: boolean): void {
+    req.mirrorJoined = req.onJoined?.(this.currentRequest?.replyContext, echoed) ?? false;
     if (req.onJoined && this.currentRequest?.replyContext) this.currentRequest.replyContext.webJoined = true;
     this.mergedRequests.push(req);
   }
@@ -1566,14 +1568,16 @@ export class LiveSession {
           { session: this.sessionKey, count: this.pendingSteers.length },
           "Queued steered messages batched into the promoted turn",
         );
-        for (const entry of this.pendingSteers) this.joinRequest(entry.req);
+        // Assumed, not seen: a steer pushed after the promoted turn started
+        // is still in this list, though the CLI may not have taken it.
+        for (const entry of this.pendingSteers) this.joinRequest(entry.req, false);
         this.pendingSteers = [];
         return;
       }
       const idx = this.pendingSteers.findIndex((e) => e.text === text);
       if (idx !== -1) {
         const [entry] = this.pendingSteers.splice(idx, 1);
-        this.joinRequest(entry.req);
+        this.joinRequest(entry.req, true);
         log.info({ session: this.sessionKey }, "Steered message joined the in-flight turn");
       }
     }

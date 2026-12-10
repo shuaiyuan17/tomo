@@ -10,6 +10,7 @@ import { clampGeometry, keptAboveKeyboard, pictureAge, readGeometry, readScreen,
 import { i18n, useTranslation } from "./i18n/index.js";
 import "./i18n/ns-cron.js";
 import { useNow } from "./use-now.js";
+import { useMountedFor } from "./motion.js";
 
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: screen:notice.*
@@ -54,6 +55,9 @@ export function ScreenWindow({ bootstrap, refresh, live, compact, shown = true, 
   const [image, setImage] = useState<{ src: string; capturedAt: number }>();
   const [error, setError] = useState<StreamError>("");
   const [geometry, setGeometry] = useState<ScreenGeometry>(() => readGeometry(safeStorage(), viewport()));
+  // `shown` is the shell's, and turns true while this chunk is still loading on the first open: the window
+  // keeps its own, so it rises in when it does mount.
+  const appear = useMountedFor(shown, 180, { enter: true });
   const visible = usePageVisible();
   const now = useNow(visible);
   const root = useRef<HTMLDivElement>(null);
@@ -127,7 +131,7 @@ export function ScreenWindow({ bootstrap, refresh, live, compact, shown = true, 
     : error === "unavailable" ? i18n.t("screen:status.unavailable") : errorText || (frame?.status === "live" ? updatedAgo(frame.capturedAt, now) : frame ? i18n.t("screen:status.notLive") : i18n.t("common:connection.connecting"));
   const iconButton = "size-7 rounded-lg text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground [&_svg:not([class*='size-'])]:size-4";
   return <div ref={root} id="screen-window" role="dialog" aria-label={i18n.t("screen:label")} tabIndex={-1}
-    data-state={shown ? "open" : "closed"}
+    data-state={shown && appear.shown ? "open" : "closed"}
     onKeyDown={(event) => { if (event.key === "Escape" && !document.fullscreenElement) { event.stopPropagation(); onClose(); } }}
     style={compact ? undefined : { left: geometry.x, width: geometry.width, ...keptAboveKeyboard(geometry.y, windowHeight(geometry.width)) }}
     className={cn("fixed z-40 flex flex-col overflow-hidden border bg-card shadow-2xl outline-none data-[state=closed]:pointer-events-none",

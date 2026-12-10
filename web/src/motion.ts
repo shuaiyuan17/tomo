@@ -117,10 +117,17 @@ export function useExiting<T>(items: readonly T[], key: (item: T) => string, ms 
   return out;
 }
 
-/** Mounted while open plus `ms` after closing, so a panel can animate out. */
-export function useMountedFor(open: boolean, ms = 220): { mounted: boolean; shown: boolean } {
+/**
+ * Mounted while open plus `ms` after closing, so a panel can animate out.
+ *
+ * Something already open when it first renders is simply shown (a rail the
+ * page reopens with: no page-entrance animation). `enter`: it is mounted BY
+ * being opened (a lazy chunk that arrives with `open` already true, the
+ * command palette's first ⌘K), so it starts closed and plays its entrance.
+ */
+export function useMountedFor(open: boolean, ms = 220, { enter = false }: { enter?: boolean } = {}): { mounted: boolean; shown: boolean } {
   const [mounted, setMounted] = useState(open);
-  const [shown, setShown] = useState(open);
+  const [shown, setShown] = useState(open && !enter);
   useEffect(() => {
     if (open) {
       setMounted(true);

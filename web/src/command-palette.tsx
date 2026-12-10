@@ -66,7 +66,8 @@ export interface CommandPaletteProps {
  * adding visual chrome (or memo/JSX work) when closed.
  */
 export function CommandPalette(props: CommandPaletteProps) {
-  const motion = useMountedFor(props.open, 160);
+  // Its chunk loads on the first ⌘K, so it first mounts already open: it still rises in.
+  const motion = useMountedFor(props.open, 160, { enter: true });
   if (!motion.mounted || typeof document === "undefined") return null;
   return <CommandPaletteDialog {...props} shown={motion.shown} />;
 }

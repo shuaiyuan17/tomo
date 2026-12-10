@@ -689,8 +689,9 @@ it("motion: only what is new rises in (never the history, on load or reload); do
   const rail = await page.locator("#tasks-rail").evaluate((el) => [getComputedStyle(el).transitionProperty, getComputedStyle(el.firstElementChild!).transitionProperty]);
   expect(rail[0]).not.toMatch(/width|padding/);
   expect(rail[1]).toMatch(/opacity/);
+  // Closing gives the chat its width back at once (one reflow, as on opening), not after an empty column has faded.
   await page.getByRole("button", { name: "Close tasks" }).click();
-  await browserExpect(page.locator("#tasks-rail")).toHaveCount(0);
+  expect(await page.evaluate(() => new Promise<boolean>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(!document.getElementById("tasks-rail"))))))).toBe(true);
 
   // Reduced motion: no animation or transition runs; a new bubble is simply there, and the dots are still.
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -1759,4 +1760,53 @@ it("the top bar is 45px on every screen and holds only the wordmark and where yo
   expect(fits.buttons.length).toBeGreaterThanOrEqual(3);
   for (const [left, right, width] of fits.buttons) { expect(left).toBeGreaterThanOrEqual(0); expect(right).toBeLessThanOrEqual(320); expect(width).toBeGreaterThanOrEqual(36); }
   await narrow.close();
+});
+
+/**
+ * Samples `read` (run in the page against `selector`) on every frame from just
+ * before `act` until `ms` after it: what the eye saw, frame by frame.
+ */
+async function frames(target: Page, selector: string, read: string, act: () => Promise<void>, ms = 400): Promise<Array<number | null>> {
+  await target.evaluate(({ selector, read, ms }) => {
+    const out: Array<number | null> = [];
+    (window as unknown as { frames$: typeof out }).frames$ = out;
+    const pick = new Function("el", `return (${read})(el)`) as (el: Element) => number;
+    const start = performance.now();
+    const tick = () => { const el = document.querySelector(selector); out.push(el ? pick(el) : null); if (performance.now() - start < ms + 400) requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+  }, { selector, read, ms });
+  await act();
+  await target.waitForTimeout(ms + 500);
+  return target.evaluate(() => (window as unknown as { frames$: Array<number | null> }).frames$);
+}
+const between = (values: Array<number | null>, low: number, high: number) => values.some((v) => v !== null && v > low && v < high);
+
+it("overlays rise in on their very first open too: the phone drawer, ⌘K and the screen window", async () => {
+  // The screen window is offered only where the daemon can capture; offer it here.
+  await page.route("**/api/v1/bootstrap", async (route) => {
+    const response = await route.fetch({ headers: { ...await route.request().allHeaders(), "sec-fetch-site": "same-origin" } });
+    const json = await response.json() as { capabilities?: Record<string, unknown> };
+    await route.fulfill({ response, body: JSON.stringify({ ...json, capabilities: { ...json.capabilities, screen: true } }) });
+  });
+  await page.reload();
+  await browserExpect(page.getByText("Connected", { exact: true })).toBeVisible();
+  const opacity = "(el) => Number(getComputedStyle(el).opacity)";
+  // ⌘K: its chunk mounts already open, and it still fades in (it was simply there).
+  const palette = await frames(page, '[data-slot="command-dialog"]', opacity, () => page.keyboard.press("ControlOrMeta+k"));
+  expect(palette.at(-1)).toBe(1);
+  expect(between(palette, 0, 0.95)).toBe(true);
+  await page.keyboard.press("Escape");
+  // The screen window: its chunk arrives after the shell has already shown it.
+  const screen = await frames(page, "#screen-window", opacity, () => page.getByRole("button", { name: /^Screen/ }).click());
+  expect(screen.at(-1)).toBe(1);
+  expect(between(screen, 0, 0.95)).toBe(true);
+  await page.keyboard.press("Escape");
+
+  // A phone: the drawer slides in from the left (it used to be in place on the first frame).
+  await page.setViewportSize({ width: 390, height: 844 });
+  await browserExpect(page.locator("#sidebar")).toHaveAttribute("aria-hidden", "true");
+  const width = await page.locator("#sidebar").evaluate((el) => el.getBoundingClientRect().width);
+  const drawer = await frames(page, "#sidebar", "(el) => el.getBoundingClientRect().x", () => page.getByRole("button", { name: /^Menu/ }).click());
+  expect(drawer.at(-1)).toBe(0);
+  expect(between(drawer, -width + 4, -4)).toBe(true);
 });

@@ -390,7 +390,12 @@ it("the conversation opens beside the room: same stream as the Conversation page
   expect(box.width).toBeGreaterThanOrEqual(380); expect(box.width).toBeLessThanOrEqual(440);
   await browserExpect.poll(() => canvas.evaluate((c: HTMLCanvasElement) => Math.abs(c.width / c.clientWidth - c.height / c.clientHeight))).toBeLessThan(0.02);
   expect(await page.evaluate(() => localStorage.getItem("tomo-home-chat-open"))).toBe("1");
+  // Closing gives the room its width back at once (one reflow), not after an empty column has faded.
+  const goneAfterTwoFrames = page.evaluate(() => new Promise<boolean>((resolve) => {
+    document.addEventListener("keydown", () => requestAnimationFrame(() => requestAnimationFrame(() => resolve(!document.querySelector("main#conversation:not([hidden])")))), { once: true });
+  }));
   await page.keyboard.press("Escape");
+  expect(await goneAfterTwoFrames).toBe(true);
   await browserExpect(panel).toBeHidden();
   await browserExpect(toggle).toBeFocused();
   // The Conversation page is the same conversation: the message once, the reply once.

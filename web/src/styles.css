@@ -371,6 +371,23 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .viz [data-col]:hover .bar, .viz [data-col]:focus-visible .bar { filter: brightness(1.12); }
 .viz .vgrow { transform-origin: bottom; animation: viz-grow var(--motion-grow) var(--ease-soft) both; }
 .viz .growx { transform-origin: left; animation: viz-growx var(--motion-grow) var(--ease-soft) both; }
+/* Wide content in a reply (a long code line, a wide table) scrolls sideways: its right edge fades out while
+   there is more to the right, and comes back sharp at the end of the scroll. CSS only: a scroll-driven
+   animation moves the fade's alpha (1 = no fade) with the element's own horizontal scroll; an element that
+   does not scroll has an inactive timeline and keeps the initial value, no fade. Where scroll timelines are
+   not supported nothing changes. A mask, not an overlay: text under it can still be selected. */
+@property --md-edge { syntax: "<number>"; inherits: false; initial-value: 1; }
+@keyframes md-edge { from { --md-edge: 0; } to { --md-edge: 1; } }
+@supports (animation-timeline: scroll()) {
+  .markdown pre, .markdown table { animation: md-edge linear both; animation-timeline: scroll(self inline); animation-range: calc(100% - 2.5rem) 100%; }
+  .markdown pre { mask-image: linear-gradient(to left, rgb(0 0 0 / var(--md-edge)), #000 2.5rem); }
+  /* The table's frame (#873) stays whole: the fade is drawn inside its border, the border ring kept opaque. */
+  .markdown table {
+    mask-image: linear-gradient(to left, rgb(0 0 0 / var(--md-edge)), #000 2.5rem), linear-gradient(#000 0 0), linear-gradient(#000 0 0);
+    mask-clip: padding-box, padding-box, border-box; mask-origin: padding-box, padding-box, border-box; mask-composite: add, exclude, add;
+  }
+}
+
 @keyframes viz-grow { from { transform: scaleY(0); } }
 @keyframes viz-growx { from { transform: scaleX(0); } }
 @keyframes motion-enter { from { opacity: 0; transform: translateY(12px); } }
@@ -416,6 +433,12 @@ html[data-intro] .intro-wait { opacity: 0; }
   /* The highlight still shows, without the fade. */
   .flash-message { background-color: color-mix(in srgb, var(--primary) 10%, transparent); outline: 8px solid color-mix(in srgb, var(--primary) 10%, transparent); }
   .flash-card { background-color: color-mix(in srgb, var(--accent) 60%, var(--card)); }
+}
+/* The wide-content fade follows the reader's own scroll, not a clock: it stays under reduced motion. */
+@media (prefers-reduced-motion: reduce) {
+  @supports (animation-timeline: scroll()) {
+    .markdown pre, .markdown table { animation: md-edge linear both !important; animation-timeline: scroll(self inline) !important; animation-range: calc(100% - 2.5rem) 100% !important; }
+  }
 }
 
 /* Everything clickable says so (Tailwind v4 buttons default to the arrow). */

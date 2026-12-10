@@ -1,0 +1,64 @@
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { chromium, devices, expect as browserExpect, type Browser, type BrowserContextOptions, type Page } from "@playwright/test";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+vi.mock("../../src/config.js", async () => (await import("../helpers/agent-mocks.js")).configModuleMock());
+vi.mock("../../src/workspace/index.js", async () => (await import("../helpers/agent-mocks.js")).workspaceModuleMock());
+vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/agent-mocks.js")).sdkModuleMock());
+vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
+
+import { Agent, MockChannel, SessionStore, installAgentTestHooks, mockConfig } from "../helpers/agent-harness.js";
+import { WebChannel } from "../../src/channels/web.js";
+import { WebSupervisor } from "../../src/web/supervisor.js";
+import { watchBus } from "../../src/watch/bus.js";
+
+/** Reading a reply: wide content says it scrolls, and the jump-to-latest pill stays off the reading line. */
+
+installAgentTestHooks();
+let agent: Agent;
+let supervisor: WebSupervisor;
+let browser: Browser;
+let store: SessionStore;
+beforeAll(async () => { browser = await chromium.launch(); });
+afterAll(async () => { await browser?.close(); });
+beforeEach(async () => {
+  watchBus.reset();
+  mockConfig.identities = [{ name: "owner", channels: { telegram: "test-owner" }, replyPolicy: "last-active" }];
+  store = new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });
+  agent = new Agent();
+  const channel = new WebChannel(mockConfig.owner, undefined, { stop: (key) => agent.stopTurn(key) });
+  supervisor = new WebSupervisor(channel, { ...mockConfig, owner: mockConfig.owner, port: 0 });
+  channel.attach(supervisor); agent.addChannel(channel); agent.addChannel(new MockChannel("telegram"));
+  await channel.start();
+});
+afterEach(async () => { await Promise.all(browser?.contexts().map((context) => context.close()) ?? []); await agent.stop(); });
+
+async function open(options: BrowserContextOptions = { viewport: { width: 1440, height: 900 } }): Promise<Page> {
+  const page = await browser.newPage(options);
+  await page.goto(`http://127.0.0.1:${supervisor.status().port}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
+  await browserExpect(page.getByText("Connected", { exact: true })).toBeVisible();
+  return page;
+}
+
+it("a wide table or a long code line fades at its right edge while there is more to the right, and not at the end", async () => {
+  const wide = `| ${Array.from({ length: 14 }, (_, i) => `Column ${i}`).join(" | ")} |\n|${" --- |".repeat(14)}\n| ${Array.from({ length: 14 }, (_, i) => `value-${i}-long`).join(" | ")} |`;
+  const code = `\`\`\`\n${"const x = 1; ".repeat(40)}\n\`\`\``;
+  store.append("dm:owner", { role: "assistant", channel: "web", content: `${wide}\n\n${code}\n\n| A | B |\n| --- | --- |\n| 1 | 2 |`, timestamp: Date.now() - 1000 });
+  const page = await open();
+  const reply = page.locator(".message.assistant .markdown").last();
+  await browserExpect(reply.locator("table")).toHaveCount(2);
+  const edge = (selector: string) => reply.locator(selector).evaluate((el) => Number(getComputedStyle(el).getPropertyValue("--md-edge")));
+  // At the start of the scroll: faded (alpha 0 at the very edge).
+  expect(await edge("table >> nth=0")).toBeLessThan(0.05);
+  expect(await edge("pre")).toBeLessThan(0.05);
+  // A table that fits has nothing to the right: no fade.
+  expect(await edge("table >> nth=1")).toBe(1);
+  // Scrolled to the end: sharp again.
+  for (const selector of ["table >> nth=0", "pre"]) {
+    await reply.locator(selector).evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+    await browserExpect.poll(() => edge(selector)).toBeGreaterThan(0.95);
+  }
+  // The table keeps its whole frame: its right border is not masked away.
+  expect(await reply.locator("table").first().evaluate((el) => getComputedStyle(el).maskClip)).toContain("border-box");
+});

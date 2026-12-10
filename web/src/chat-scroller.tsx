@@ -38,6 +38,8 @@ const NONE: ReadonlySet<string> = new Set();
 const Anchors = createContext<ReadonlySet<string>>(NONE);
 /** Keys that scroll a viewport down. */
 const DOWN_KEYS: ReadonlySet<string> = new Set(["End", "PageDown", "ArrowDown", " "]);
+/** What ends a press, wherever the pointer is by then. */
+const RELEASE = ["pointerup", "pointercancel", "blur"] as const;
 const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /**
@@ -82,6 +84,9 @@ function Frame({ keys, lastRowId, busy, top, handle, children }: Parameters<type
   // would snap back to it at the next layout change. A synthetic wheel event
   // reaches its handler (and scrolls nothing).
   const dragging = useRef(false);
+  /** Removes the window listeners waiting for a press on the background to end (also on unmount). */
+  const release = useRef<() => void>(() => {});
+  useEffect(() => () => release.current(), []);
   // The scroller lets go of the end on any wheel, touch or scroll key, and
   // only takes it back on a scroll that lands there. At the end already, a
   // move further down scrolls nothing, so the view would stop following the
@@ -91,7 +96,17 @@ function Frame({ keys, lastRowId, busy, top, handle, children }: Parameters<type
   const count = unseen.size;
   return <MessageScroller className="-mr-4 min-h-0 w-auto flex-1 self-stretch max-phone:-mr-2">
     <MessageScrollerViewport ref={viewport} aria-label={i18n.t("chat:scroll.history")} className="pt-2 pr-4 pb-6 max-phone:pr-2"
-      onPointerDown={(e) => { dragging.current = e.target === e.currentTarget; }} onPointerUp={() => { dragging.current = false; }}
+      onPointerDown={(e) => {
+        release.current();
+        dragging.current = e.target === e.currentTarget;
+        // Let go wherever the pointer is (outside the chat, outside the window): a flag left set would
+        // take the next scroll the view makes itself, following a reply, for the reader's own.
+        if (dragging.current) {
+          const done = () => { dragging.current = false; release.current(); };
+          for (const type of RELEASE) window.addEventListener(type, done, true);
+          release.current = () => { for (const type of RELEASE) window.removeEventListener(type, done, true); release.current = () => {}; };
+        }
+      }}
       onWheel={(e) => { if (e.deltaY > 0) refollow(e.currentTarget); }}
       onKeyDown={(e) => { if (DOWN_KEYS.has(e.key) && !(e.key === " " && e.shiftKey)) refollow(e.currentTarget); }}
       onTouchStart={(e) => { touchY.current = e.touches[0]?.clientY ?? null; }}
@@ -117,9 +132,18 @@ export const ChatRow = memo(function ChatRow({ row, children }: { row: Row; chil
 function JumpToLatest({ visible, unseen, onJump }: { visible: boolean; unseen: number; onJump: () => void }) {
   useTranslation("chat");
   const motion = useMountedFor(visible, 180);
-  if (!motion.mounted) return null;
-  const label = jumpLabel(unseen);
-  return <button type="button" onClick={onJump} data-state={motion.shown ? "open" : "closed"} tabIndex={visible ? 0 : -1}
+  // The count clears the moment the view heads for the end (a jump, or the reader scrolling there),
+  // while the pill is still on screen and then fading: it keeps the words it had until it is gone,
+  // rather than shrinking to its arrow.
+  const kept = useRef("");
+  const wasVisible = useRef(false);
+  const counted = jumpLabel(unseen);
+  // Shown again (even mid-fade): it says what is new now.
+  if (counted || (visible && !wasVisible.current)) kept.current = counted;
+  wasVisible.current = visible;
+  if (!motion.mounted) { kept.current = ""; return null; }
+  const label = kept.current;
+  return <button type="button" data-slot="jump-to-latest" onClick={onJump} data-state={motion.shown ? "open" : "closed"} tabIndex={visible ? 0 : -1}
     aria-label={label ? i18n.t("chat:scroll.jumpWith", { label }) : i18n.t("chat:scroll.jump")}
     className="absolute bottom-3 left-[calc(50%-0.5rem)] z-10 max-phone:left-[calc(50%-0.25rem)] flex h-8 -translate-x-1/2 items-center gap-1.5 rounded-full border bg-card px-3 text-[12px] text-foreground shadow-md transition-[opacity,translate] duration-[180ms] ease-[var(--ease-soft)] hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none data-[state=closed]:pointer-events-none data-[state=closed]:translate-y-1 data-[state=closed]:opacity-0">
     {label && <span aria-hidden="true">{label}</span>}<ArrowDown className="size-3.5" strokeWidth={2} aria-hidden="true" /></button>;

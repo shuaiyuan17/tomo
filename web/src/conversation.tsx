@@ -195,6 +195,9 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   const blockIds = useMemo(() => blocks.map((block) => block.id), [blocks]);
   const appearedRows = useAppeared(rowIds, scope, settled);
   const appearedBlocks = useAppeared(blockIds, scope, settled);
+  // The running turn's steps rise in as they come too (the first often takes over from the dots).
+  const trailingIds = useMemo(() => timeline.trailing.map((block) => block.key), [timeline.trailing]);
+  const appearedSteps = useAppeared(trailingIds, scope, settled);
   // A reply that was shown streaming in does not rise a second time when it is recorded: the recorded
   // message carries on the entrance its first block began (often still under way: a short reply is
   // recorded a moment after its block shows), or is simply there once that is over. One recorded
@@ -233,12 +236,24 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
   const onChoice = useCallback((key: string, value: boolean) => setOpenGroups((old) => old[key] === value ? old : { ...old, [key]: value }), []);
   // A turn's step rows (calls, its todo list, its sources) sit close together; the last one keeps the gap before the next message.
-  const toolBlock = (block: ToolBlock, running: boolean) => <div key={block.key} data-slot="turn-block" className="mx-auto mb-4 max-w-[740px] has-[+[data-slot=turn-block]]:mb-0.5">
+  const toolBlock = (block: ToolBlock, running: boolean, enter = false) => <div key={block.key} data-slot="turn-block" className={cn("mx-auto mb-4 max-w-[740px] has-[+[data-slot=turn-block]]:mb-0.5", enter && "motion-enter")}>
     <TurnBlock block={block} running={running} choices={openGroups} onChoice={onChoice} /></div>;
   const rowProps = useMemo(() => ({ agent, group, writable, live, sessionId, actions, receipts: ownerConversation }), [agent, group, writable, live, sessionId, actions, ownerConversation]);
   const pending = (request: WebRequest) => <PendingMessage key={request.requestId} request={request} sent={sent[request.requestId]} reactions={reactions.get(request.requestId) ?? NO_REACTIONS}
     confirming={confirmDismiss === request.requestId} {...rowProps} />;
 
+  /**
+   * The dots sit in the gap under the last row, which is a tapback line's (narrower) for a tapback, or
+   * for Tomo's silence after one (shown as nothing: the tapback line is the last thing on screen).
+   */
+  const lastIsTapback = (row: (typeof rows)[number]) => {
+    if (row.kind === "pending") return !!row.request.reply?.reaction;
+    if (row.kind !== "message") return false;
+    const index = messageIndex.get(row.message.id)!;
+    const { parsed: own } = parsed[index] ?? {};
+    if (own?.tapback) return true;
+    return row.message.role === "assistant" && own?.body.trim() === "NO_REPLY" && !!parsed[index - 1]?.parsed.tapback;
+  };
   const claim = useCallback((key: string) => scroller.current?.claim(key), []);
   const onSent = useCallback((requestId: string, value: SentAttachments) => setSent((old) => ({ ...old, [requestId]: value })), []);
   const onDismiss = useCallback(() => setConfirmDismiss(null), []);
@@ -287,9 +302,10 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
               confirming={!!message.requestId && confirmDismiss === message.requestId} {...rowProps} />;
           })()}</div>}
         {rowIndex === rows.length - 1 && <>
-          {timeline.trailing.map((block) => toolBlock(block, turnActive))}
-          {blocks.map((block) => <LiveReply key={block.id} block={block} enter={appearedBlocks.has(block.id)} agent={agent} sessionId={sessionId} />)}
-          {thinking && <ThinkingDots />}
+          {timeline.trailing.map((block) => toolBlock(block, turnActive, appearedSteps.has(block.key)))}
+          {blocks.map((block, i) => <LiveReply key={block.id} block={block} enter={appearedBlocks.has(block.id)} agent={agent} sessionId={sessionId}
+            continued={i > 0 && blockKey(blocks[i - 1]) === blockKey(block)} />)}
+          {thinking && <ThinkingDots afterTapback={lastIsTapback(row)} />}
         </>}
         {/* A change of day: at the END of the earlier row, so no row ever changes at its top. */}
         {dividers.after[rowIndex] && <DayDivider label={dividers.after[rowIndex]!} />}</ChatRow>; })}

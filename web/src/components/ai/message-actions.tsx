@@ -8,7 +8,7 @@
  * the reaction pills are tomo's own (iMessage-style tapbacks); paper-palette
  * styling.
  */
-import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
 import { CheckIcon, CopyIcon, Reply, SmilePlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -17,6 +17,7 @@ import { cn } from "@/lib/utils";
 import type { WebReaction } from "../../../../src/web/protocol.js";
 import { REACTIONS, type ShownReaction } from "../../reactions.js";
 import { Trans, useTranslation } from "../../i18n/index.js";
+import { useAppeared } from "../../motion.js";
 
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: chat:reaction.who.*
@@ -95,9 +96,9 @@ const WHO = { you: "reaction.who.you", agent: null, participant: "reaction.who.p
 /** Tapbacks on a message, as small pills tucked under its corner. */
 export function ReactionPills({ reactions, agent, className }: { reactions: readonly ShownReaction[]; agent: string; className?: string }) {
   const { t } = useTranslation("chat");
-  // Only animate reactions that appear after the message is already on screen (no initial-load pop).
-  const initialKeys = useRef<Set<string> | null>(null);
-  if (initialKeys.current === null) initialKeys.current = new Set(reactions.map((r) => `${r.from}:${r.reaction.kind}`));
+  // Only a reaction added while the message is on screen pops in (none on load), and only for as long as
+  // the pop lasts: a page shown again later (back from the Study) does not replay it.
+  const fresh = useAppeared(reactions.map((r) => `${r.from}:${r.reaction.kind}`), "reactions", true, { anywhere: true });
   if (!reactions.length) return null;
   return <div data-slot="reactions" className={cn("flex flex-wrap gap-1", className)}>
     {reactions.map((shown, index) => {
@@ -106,9 +107,8 @@ export function ReactionPills({ reactions, agent, className }: { reactions: read
       const sentence = t("reaction.sentence", { who, verb: shown.reaction.verb, target: t("reaction.this") }).replace(/<\/?who>/g, "");
       const label = shown.pending ? t("reaction.sending", { sentence }) : sentence;
       const reactionKey = `${shown.from}:${shown.reaction.kind}`;
-      const fresh = !initialKeys.current!.has(reactionKey);
       return <span key={`${shown.from}:${index}`} role="img" aria-label={label} title={label}
-        className={cn(fresh && "motion-enter", "inline-flex h-6 min-w-6 items-center justify-center gap-1 rounded-full border bg-card px-1.5 text-[13px] leading-none shadow-xs",
+        className={cn(fresh.has(reactionKey) && "motion-enter", "inline-flex h-6 min-w-6 items-center justify-center gap-1 rounded-full border bg-card px-1.5 text-[13px] leading-none shadow-xs",
           shown.from === "agent" && "border-primary/30 bg-primary/10", shown.pending && "opacity-60")}>
         <span aria-hidden="true">{shown.reaction.emoji}</span>
         {shown.from === "agent" && <span aria-hidden="true" className="font-sans text-[10px] font-medium text-muted-foreground">{agent}</span>}

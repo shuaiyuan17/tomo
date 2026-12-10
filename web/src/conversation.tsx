@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ImagePlus, X } from "lucide-react";
+import { ImagePlus, KeyRound, X } from "lucide-react";
 import type { WebRequest, WebSession } from "../../src/web/protocol.js";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -8,13 +8,14 @@ import { Mark } from "./app-header.js";
 import { ChatRow, ChatScroller, type ChatScrollerHandle } from "./chat-scroller.js";
 import { awaitingOutput, chatRows, rowId } from "./chat-rows.js";
 import { Composer, type ComposerHandle } from "./composer.js";
-import { DayDivider, HistorySkeleton, LiveReply, parseHistory, PendingMessage, RecordedMessage, ThinkingDots, type RowActions, type SentAttachments } from "./conversation-rows.js";
+import { DayDivider, HistorySkeleton, LiveReply, parseHistory, PendingMessage, RecordedMessage, rowHidden, ThinkingDots, type RowActions, type SentAttachments } from "./conversation-rows.js";
 import { blockKey, interleave, messageKey, pendingKey, type ToolBlock } from "./inline-tools.js";
 import { trapTab } from "./layers.js";
-import { dayDividers } from "./message-meta.js";
+import { dayDividers, metaShown, previousShown, type MetaStamp } from "./message-meta.js";
+
 import { resumeDelay, useAppeared } from "./motion.js";
-import { pendingUserMessages, recordedReplyIds } from "./pending.js";
-import { collectReactions, type ShownReaction } from "./reactions.js";
+import { awaitingOwner, pendingUserMessages, recordedReplyIds } from "./pending.js";
+import { collectReactions, pilledTapbacks, type ShownReaction } from "./reactions.js";
 import { ToolsUnreadableNote, TurnBlock } from "./tool-calls.js";
 import { dragHasFiles, imageFiles } from "./uploads.js";
 import type { useHistory } from "./use-history.js";
@@ -25,6 +26,12 @@ import { i18n, Trans, useTranslation } from "./i18n/index.js";
 
 const NO_REACTIONS: readonly ShownReaction[] = [];
 const notice = "rounded-xl border bg-muted/60 px-4 py-3 text-[13px] [&_code]:whitespace-nowrap";
+
+/** A recorded row's meta props: two booleans, so the memoized row re-renders only when one flips. */
+function metaProps(previous: MetaStamp | undefined, current: MetaStamp): { showTime: boolean; showChannel: boolean } {
+  const shown = metaShown(previous, current);
+  return { showTime: shown.time, showChannel: shown.channel };
+}
 
 function revokeSentImages(entry?: SentAttachments) {
   if (!entry?.images) return;
@@ -63,6 +70,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   const group = session?.kind === "group";
   const writable = !!session?.writable;
   const live = connection === "live";
+  const locked = connection === "locked";
   const uploadsOn = bootstrap?.capabilities?.uploads !== false; // Off with saveInboundImages: no durable copy to keep with the message.
   const filesOn = bootstrap?.capabilities?.files === true; // Any other file: on with saveInboundFiles (filed by path, as iMessage's are).
   const canAttach = writable && live && (uploadsOn || filesOn);
@@ -180,8 +188,17 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   const parsed = useMemo(() => parseHistory(history.messages), [history.messages]);
   const messageIndex = useMemo(() => new Map(history.messages.map((m, i) => [m.id, i])), [history.messages]);
   // Who reacted to what: recorded tapbacks, this page's pending ones, and Tomo's (kept by the daemon).
-  const reactions = useMemo(() => collectReactions(history.messages, pendingWithoutSent, webReactions, group),
-    [history.messages, pendingWithoutSent, webReactions, group]);
+  // Short quotes are matched for sure only once the whole history is loaded (an older "OK" may be the one).
+  const complete = !history.nextCursor;
+  const pilled = useMemo(() => pilledTapbacks(history.messages, pendingWithoutSent, complete), [history.messages, pendingWithoutSent, complete]);
+  const reactions = useMemo(() => collectReactions(history.messages, pendingWithoutSent, webReactions, group, complete),
+    [history.messages, pendingWithoutSent, webReactions, group, complete]);
+  // What a row's meta line is compared with: the last row above it that shows (not a hidden tapback or silence).
+  const shownBefore = useMemo(() => previousShown(history.messages, (i) => {
+    const message = history.messages[i];
+    const request = message.requestId ? requestById.get(message.requestId) : undefined;
+    return rowHidden(message.role, parsed[i].parsed, !!parsed[i - 1]?.parsed.tapback, pilled.has(message.id), !!request && awaitingOwner(request));
+  }), [history.messages, parsed, pilled, requestById]);
   // Rows of the scroller (see chat-rows.ts); the running turn's calls and reply ride in the last one.
   const hasLiveTail = timeline.trailing.length > 0 || blocks.length > 0;
   const rows = useMemo(() => chatRows(timeline.entries, pendingUsers, hasLiveTail), [timeline.entries, pendingUsers, hasLiveTail]);
@@ -254,8 +271,9 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
     if (row.kind !== "message") return false;
     const index = messageIndex.get(row.message.id)!;
     const { parsed: own } = parsed[index] ?? {};
-    if (own?.tapback) return true;
-    return row.message.role === "assistant" && own?.body.trim() === "NO_REPLY" && !!parsed[index - 1]?.parsed.tapback;
+    // A tapback said by its pill has no line: the gap is the row's before it.
+    if (own?.tapback) return !pilled.has(row.message.id);
+    return row.message.role === "assistant" && own?.body.trim() === "NO_REPLY" && !!parsed[index - 1]?.parsed.tapback && !pilled.has(history.messages[index - 1].id);
   };
   const claim = useCallback((key: string) => scroller.current?.claim(key), []);
   const onSent = useCallback((requestId: string, value: SentAttachments) => setSent((old) => ({ ...old, [requestId]: value })), []);
@@ -279,7 +297,6 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
     {bootstrap?.setupRequired && <div className={cn(notice, "mx-auto mb-4 w-full max-w-[740px]")} role="alert">{bootstrap.setupRequired === "ambiguous"
       ? <Trans ns="chat" i18nKey="notice.ambiguous" components={{ code: <code /> }} />
       : <Trans ns="chat" i18nKey="notice.setup" components={{ code: <code /> }} />}</div>}
-    {connection === "locked" && <div className={cn(notice, "mx-auto mb-4 w-full max-w-[740px]")} role="alert"><Trans ns="chat" i18nKey="notice.locked" components={{ code: <code /> }} /></div>}
     {/* A conversation (and a rewritten history) opens afresh: at its last turn. */}
     <ChatScroller key={scope} handle={scroller} busy={turnActive} lastRowId={rows.at(-1)?.id} intro={intro}
       keys={scrollerKeys} top={<>
@@ -288,7 +305,12 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
       {tools.unreadable && <ToolsUnreadableNote />}
       {historyStatus === "error" && <div className={cn(notice, "mx-auto mb-4 flex max-w-[740px] items-center gap-3")} role="alert">{i18n.t("chat:history.unavailable")} <Button variant="outline" size="sm" className="rounded-lg" onClick={reload}>{i18n.t("home:retry")}</Button></div>}
       {historyStatus === "loading" && sessionId && <HistorySkeleton label={i18n.t("chat:history.opening")} />}
-      {historyStatus === "ready" && history.messages.length === 0 && blocks.length === 0 && pendingUsers.length === 0 && <div className="m-auto flex h-full min-h-56 max-w-md flex-col items-center justify-center pb-12 text-center"><Mark className="mb-4 size-16 stroke-[1.3]" /><h2 className="mt-2 mb-3 font-serif text-[28px] font-normal">{i18n.t("chat:empty.heading")}</h2><p className="m-0 max-w-80 text-sm text-muted-foreground">{group ? i18n.t("chat:empty.group") : i18n.t("chat:empty.body")}</p></div>}
+      {/* Without the access link nothing here can work: a page of its own, at the level of the empty chat, and no composer. */}
+      {locked && <div data-testid="locked-state" role="alert" className="m-auto flex h-full min-h-56 max-w-md flex-col items-center justify-center pb-12 text-center">
+        <KeyRound aria-hidden="true" className="mb-4 size-12 text-muted-foreground" strokeWidth={1.25} />
+        <h2 className="mt-2 mb-3 font-serif text-[28px] font-normal">{i18n.t("common:connection.locked")}</h2>
+        <p className="m-0 text-sm leading-relaxed text-muted-foreground [&_code]:font-mono [&_code]:text-[0.92em] [&_code]:whitespace-nowrap [&_code]:text-foreground"><Trans ns="chat" i18nKey="notice.locked" components={{ code: <code /> }} /></p></div>}
+      {!locked && historyStatus === "ready" && history.messages.length === 0 && blocks.length === 0 && pendingUsers.length === 0 && <div className="m-auto flex h-full min-h-56 max-w-md flex-col items-center justify-center pb-12 text-center"><Mark className="mb-4 size-16 stroke-[1.3]" /><h2 className="mt-2 mb-3 font-serif text-[28px] font-normal">{i18n.t("chat:empty.heading")}</h2><p className="m-0 max-w-80 text-sm text-muted-foreground">{group ? i18n.t("chat:empty.group") : i18n.t("chat:empty.body")}</p></div>}
       {/* The first shown row's day, outside the rows: on "Load earlier" only its text changes. */}
       {dividers.first && <DayDivider label={dividers.first} />}
       </>}>
@@ -301,7 +323,8 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
             const index = messageIndex.get(message.id)!;
             const request = message.requestId ? requestById.get(message.requestId) : undefined;
             return <RecordedMessage message={message} parsed={parsed[index].parsed} quotedId={parsed[index].quotedId} request={request}
-              reactions={reactions.get(message.id) ?? NO_REACTIONS} afterTapback={!!parsed[index - 1]?.parsed.tapback}
+              reactions={reactions.get(message.id) ?? NO_REACTIONS} afterTapback={!!parsed[index - 1]?.parsed.tapback} pilled={pilled.has(message.id)}
+              {...metaProps(shownBefore[index], message)}
               flash={flashId === message.id}
               confirming={!!message.requestId && confirmDismiss === message.requestId} {...rowProps} />;
           })()}</div>}
@@ -316,6 +339,6 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
     </ChatScroller>
     <Composer handle={composer} store={store} session={session} sessionId={sessionId} agent={agent} latest={latest} turnActive={turnActive}
       canAttach={canAttach} uploadsOn={uploadsOn} filesOn={filesOn} claim={claim} onAccepted={reload}
-      onSent={onSent} onDismiss={onDismiss} />
+      onSent={onSent} onDismiss={onDismiss} hidden={locked} />
   </main>;
 });

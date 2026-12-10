@@ -279,6 +279,9 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   .markdown { @apply text-[15px] leading-[1.75]; overflow-wrap: anywhere; }
   /* Tomo's replies read in the serif, like claude.ai; code stays mono. */
   .reading { @apply font-serif text-[16px] leading-[1.72]; }
+  /* Prose keeps a comfortable measure (about 70 characters a line) inside the 740px column; tables,
+     code and pictures may still use the column's whole width. */
+  .reading > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) { max-width: 68ch; }
   .markdown > :first-child { @apply mt-0; }
   .markdown > :last-child { @apply mb-0; }
   .markdown p, .markdown ul, .markdown ol { @apply my-3; }
@@ -455,3 +458,7 @@ body:not(.rail-resizing) [role="tab"]:not([disabled]) { cursor: pointer; }
 
 /* Dragging the Tasks rail's edge: one cursor everywhere, no text selection. */
 body.rail-resizing, body.rail-resizing * { cursor: col-resize !important; user-select: none; }
+
+/* Home in the light theme (home-page.tsx): the room sits in a warm dusk that fades into the paper,
+   not on a dark slab; the canvas is clear over it. The room's own light and night are unchanged. */
+.home-backdrop-light { background: radial-gradient(ellipse 70% 62% at 50% 54%, #d9c8ad 0%, #e6d9c4 48%, var(--background) 100%); }

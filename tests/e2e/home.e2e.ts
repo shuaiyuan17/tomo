@@ -172,6 +172,19 @@ it("answers a home-look with a PNG inside the limit, re-reads on a home event, a
   expect(served.snapshots).toHaveLength(1);
 }, ROOM_TEST_TIMEOUT_MS);
 
+it("the room sits on the theme: a warm dusk fading into the paper in the light theme, the scene's backdrop in the dark", async () => {
+  for (const colorScheme of ["light", "dark"] as const) {
+    const { page } = await open({ viewport: { width: 1280, height: 800 }, colorScheme }, homeOf());
+    await page.evaluate(() => { window.location.hash = "home"; });
+    await drawn(page);
+    const room = page.getByTestId("home-room");
+    const look = await room.evaluate((el) => ({ image: getComputedStyle(el).backgroundImage, color: getComputedStyle(el).backgroundColor, backdrop: el.dataset.backdrop }));
+    if (colorScheme === "light") expect(look).toMatchObject({ backdrop: "light", image: expect.stringContaining("radial-gradient") });
+    else expect(look).toMatchObject({ backdrop: "scene", image: "none", color: "rgb(27, 26, 25)" });
+    await page.close();
+  }
+}, ROOM_TEST_TIMEOUT_MS);
+
 it("on a phone: the room fills the width under the header, and its view is the owner's to move", async () => {
   const { page, violations } = await open({ ...devices["iPhone 14"], defaultBrowserType: undefined }, homeOf());
   await page.getByRole("button", { name: /^Menu/ }).click();

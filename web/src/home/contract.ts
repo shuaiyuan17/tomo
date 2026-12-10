@@ -13,3 +13,5 @@ export const REACTION_DEFAULTS = { bob: { amount: 0.06, max: 1, speed: 1.2 }, sp
 export const WALK_SPEED_DEFAULT = 1;
 export const WALK_RULE_FACTOR = 1.5;
 export const WANDER_EVERY_DEFAULT: readonly [number, number] = [30, 90];
+/** The scene's backdrop when it names none (the dark theme's; the light theme draws its own behind a clear canvas). */
+export const DEFAULT_BACKDROP = "#1b1a19";

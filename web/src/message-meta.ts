@@ -52,6 +52,30 @@ export function messageDateTime(timestamp: number, locale?: string): string {
   return formatter("dateTime", locale).format(timestamp);
 }
 
+/** A message's time shows again once this long has passed since the message before it. */
+export const META_TIME_GAP_MS = 5 * 60_000;
+export interface MetaStamp { timestamp: number; channel?: string }
+/**
+ * What a message's meta line shows outright: its time after a pause (or a new day, or as the first
+ * message), its channel when it differs from the message before. What is left out still shows on
+ * hover or focus, and the full date stays in the time's tooltip.
+ */
+export function metaShown(previous: MetaStamp | undefined, current: MetaStamp): { time: boolean; channel: boolean } {
+  if (!previous) return { time: true, channel: true };
+  const gap = current.timestamp - previous.timestamp;
+  return { time: gap >= META_TIME_GAP_MS || gap < 0 || differentDay(previous.timestamp, current.timestamp),
+    channel: channelLabel(previous.channel) !== channelLabel(current.channel) };
+}
+
+/**
+ * For each message, the last one before it that is shown (a tapback said by its pill, or Tomo's
+ * silence after one, shows nothing): a meta line repeats or not against what the reader sees above it.
+ */
+export function previousShown<T>(messages: readonly T[], hidden: (index: number) => boolean): Array<T | undefined> {
+  let last: T | undefined;
+  return messages.map((message, index) => { const before = last; if (!hidden(index)) last = message; return before; });
+}
+
 function dayStart(timestamp: number): number {
   const d = new Date(timestamp); d.setHours(0, 0, 0, 0); return d.getTime();
 }

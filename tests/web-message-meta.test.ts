@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { channelLabel, dayDividers, dayLabel, messageDateTime, messageTime } from "../web/src/message-meta.js";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { channelLabel, dayDividers, dayLabel, messageDateTime, messageTime, metaShown, previousShown } from "../web/src/message-meta.js";
+import { parseHistory, rowHidden } from "../web/src/conversation-rows.js";
+import { pilledTapbacks } from "../web/src/reactions.js";
+import { formatReactionMarker } from "../src/channels/text-utils.js";
+import type { HistoryMessage } from "../src/web/protocol.js";
 
 const at = (y: number, m: number, d: number, h = 12, min = 0) => new Date(y, m - 1, d, h, min).getTime();
 const now = at(2026, 11, 15, 10);
@@ -78,5 +84,66 @@ describe("day dividers", () => {
     // A late row on a later day still gets its divider; a history row is never moved.
     expect(dayDividers([{ at: at(2026, 11, 14, 8) }, { at: at(2026, 11, 15, 8), late: true }], now, "en-US").after).toEqual(["Today", null]);
     expect(dayDividers([{ at: at(2026, 11, 15, 8) }, { at: monday }], now, "en-US").after).toEqual(["Monday", null]);
+  });
+});
+
+describe("repeated meta stays quiet", () => {
+  const msg = (timestamp: number, channel = "web") => ({ timestamp, channel });
+  it("a run of messages in the same minutes on the same channel shows its time and channel once", () => {
+    const first = msg(at(2026, 11, 15, 9, 54));
+    expect(metaShown(undefined, first)).toEqual({ time: true, channel: true });
+    expect(metaShown(first, msg(at(2026, 11, 15, 9, 54)))).toEqual({ time: false, channel: false });
+    expect(metaShown(first, msg(at(2026, 11, 15, 9, 58)))).toEqual({ time: false, channel: false });
+  });
+  it("the time shows again after a pause of five minutes or a new day; the channel when it changes", () => {
+    const first = msg(at(2026, 11, 15, 9, 54));
+    expect(metaShown(first, msg(at(2026, 11, 15, 9, 59)))).toEqual({ time: true, channel: false });
+    expect(metaShown(msg(at(2026, 11, 14, 23, 59)), msg(at(2026, 11, 15, 0, 1)))).toEqual({ time: true, channel: false });
+    expect(metaShown(first, msg(at(2026, 11, 15, 9, 55), "telegram"))).toEqual({ time: false, channel: true });
+    expect(metaShown(msg(at(2026, 11, 15, 9, 55), "imessage"), msg(at(2026, 11, 15, 9, 55), "iMessage"))).toEqual({ time: false, channel: false });
+  });
+  it("the conversation hands each row what to show, and what it leaves out still shows on hover with the full date in the tooltip", () => {
+    const web = resolve(import.meta.dirname, "../web/src");
+    expect(readFileSync(resolve(web, "conversation.tsx"), "utf8")).toMatch(/metaProps\(shownBefore\[index\], message\)/);
+    const rows = readFileSync(resolve(web, "conversation-rows.tsx"), "utf8");
+    expect(rows).toMatch(/title=\{messageDateTime\(message\.timestamp\)\}/);
+    expect(rows).toMatch(/!showTime && quiet/);
+    expect(rows).toMatch(/!showChannel && quiet/);
+    expect(rows).toMatch(/const quiet = "opacity-0 [^"]*group-hover\/message:opacity-100 group-focus-within\/message:opacity-100"/);
+    // A quiet time after a shown channel: no gap between the name and the channel.
+    expect(rows).toMatch(/!showTime && showChannel \? \[channel, time\] : \[time, channel\]/);
+  });
+});
+
+describe("meta compares with the row above that shows", () => {
+  const m = (id: string, role: HistoryMessage["role"], content: string, minute: number, channel: string): HistoryMessage =>
+    ({ id, role, content, channel, timestamp: at(2026, 11, 15, 9, minute) });
+  /** What each message's meta line shows outright, with the conversation's own hidden rows left out. */
+  const shown = (messages: HistoryMessage[]) => {
+    const parsed = parseHistory(messages);
+    const pilled = pilledTapbacks(messages);
+    const before = previousShown(messages, (i) => rowHidden(messages[i].role, parsed[i].parsed, !!parsed[i - 1]?.parsed.tapback, pilled.has(messages[i].id), false));
+    return messages.map((message, i) => metaShown(before[i], message));
+  };
+  it("a tapback said by its pill does not count: the next message on its channel still names it", () => {
+    const list = [
+      m("1", "assistant", "Booked for Friday.", 0, "telegram"),
+      m("2", "user", formatReactionMarker("like", "Booked for Friday."), 1, "imessage"),
+      m("3", "user", "and the hotel?", 2, "imessage"),
+    ];
+    expect(shown(list)[2]).toEqual({ time: false, channel: true });
+  });
+  it("nor does Tomo's silence after one: a time gap is measured from what shows", () => {
+    const list = [
+      m("1", "assistant", "Booked for Friday.", 0, "web"),
+      m("2", "user", formatReactionMarker("like", "Booked for Friday."), 6, "web"),
+      m("3", "assistant", "NO_REPLY", 6, "web"),
+      m("4", "user", "and the hotel?", 7, "web"),
+    ];
+    expect(shown(list)[3]).toEqual({ time: true, channel: false });
+  });
+  it("a tapback that shows (its message not loaded) still counts", () => {
+    const list = [m("1", "user", formatReactionMarker("like", "Something long ago"), 0, "imessage"), m("2", "user", "and the hotel?", 1, "imessage")];
+    expect(shown(list)[1]).toEqual({ time: false, channel: false });
   });
 });

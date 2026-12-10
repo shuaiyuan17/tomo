@@ -43,8 +43,8 @@ describe("web fonts", () => {
     const actions = { startReply: noop, react: noop, resend: noop, dismiss: noop, confirmDismiss: noop, showMessage: noop };
     const row = (role: "user" | "assistant") => {
       const message: HistoryMessage = { id: role, role, content: "hello", channel: "web", timestamp: 0 };
-      const html = renderToStaticMarkup(createElement(RecordedMessage, { message, parsed: { body: "hello" }, reactions: [], afterTapback: false,
-        flash: false, confirming: false, receipts: false, agent: "Tomo", group: false, writable: true, live: false, sessionId: "s", actions }));
+      const html = renderToStaticMarkup(createElement(RecordedMessage, { message, parsed: { body: "hello" }, reactions: [], afterTapback: false, showTime: true, showChannel: true,
+        pilled: false, flash: false, confirming: false, receipts: false, agent: "Tomo", group: false, writable: true, live: false, sessionId: "s", actions }));
       return /<div class="([^"]*\bmarkdown\b[^"]*)"/.exec(html)?.[1].split(/\s+/) ?? [];
     };
     expect(row("assistant")).toContain("reading");

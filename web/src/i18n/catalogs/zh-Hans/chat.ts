@@ -29,7 +29,7 @@ export const chat = {
     label: { love: "爱心", like: "赞", dislike: "踩", laugh: "哈哈", emphasize: "强调", question: "疑问" },
     verb: { love: "点了爱心", like: "点了赞", dislike: "点了踩", laugh: "笑了", emphasize: "强调了", question: "打了问号", other: "回应了" },
     who: { you: "你", participant: "有人" },
-    sentence: "<who>{{who}}</who> 对{{target}}{{verb}}", this: "这条消息", sending: "{{sentence}}（发送中）",
+    sentence: "<who>{{who}}</who> 对{{target}}{{verb}}", this: "这条消息", sending: "{{sentence}}（发送中）", stamped: "{{sentence}} · {{when}}",
     quote: "“{{quote}}”", earlier: "之前的一条消息", showOriginal: "查看原消息",
   },
   interrupted: {

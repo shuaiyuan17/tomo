@@ -64,6 +64,15 @@ export function parseHistory(messages: readonly HistoryMessage[]): Array<{ parse
   });
 }
 
+/**
+ * A recorded message that shows nothing: a tapback its pill already says (unless its request waits
+ * on the owner's Resend / Dismiss), or Tomo's silence after a tapback (the expected answer to one).
+ */
+export function rowHidden(role: HistoryMessage["role"], parsed: ParsedMessage, afterTapback: boolean, pilled: boolean, interrupted: boolean): boolean {
+  if (parsed.tapback) return pilled && !interrupted;
+  return role === "assistant" && parsed.body.trim() === "NO_REPLY" && afterTapback;
+}
+
 /** A centred day label at the top of the first row of a day ("Yesterday", "Sat, Nov 8"). */
 export const DayDivider = memo(function DayDivider({ label }: { label: string }) {
   return <div role="separator" aria-label={label} className="mx-auto mb-6 flex max-w-[740px] items-center gap-3 text-[11px] font-medium tracking-[0.02em] text-muted-foreground">
@@ -106,6 +115,10 @@ export interface RecordedMessageProps {
   reactions: readonly ShownReaction[];
   /** The message before it is a tapback (Tomo's silence after one is the expected answer). */
   afterTapback: boolean;
+  /** A tapback whose reaction shows as a pill on the message it reacted to (reactions.ts pilledTapbacks): no line of its own. */
+  pilled: boolean;
+  /** Its meta line shows the time / the channel outright (message-meta.ts metaShown); otherwise on hover or focus only. */
+  showTime: boolean; showChannel: boolean;
   /** Highlighted: its quote was just clicked. */ flash: boolean;
   /** Its interrupted request's Dismiss is being confirmed. */ confirming: boolean;
   /** The owner conversation: the owner's bubbles carry a read receipt. */ receipts: boolean;
@@ -114,23 +127,31 @@ export interface RecordedMessageProps {
 
 /** A recorded message: a tapback line, "No reply", or a message with its header, actions and reactions. */
 export const RecordedMessage = memo(function RecordedMessage(props: RecordedMessageProps) {
-  const { message, parsed, quotedId, request, reactions, afterTapback, flash, confirming, receipts, agent, group, writable, live, sessionId, actions } = props;
+  const { message, parsed, quotedId, request, reactions, afterTapback, pilled, showTime, showChannel, flash, confirming, receipts, agent, group, writable, live, sessionId, actions } = props;
   // Memoized: subscribe, so a language switch re-renders the row.
   useTranslation();
   const { sent, reply, body, tapback } = parsed;
   const interrupted = request && awaitingOwner(request) ? request : undefined;
   const onQuote = quotedId ? () => actions.showMessage(quotedId) : undefined;
-  const articleClass = (gap: string) => cn(`message ${message.role} group/message mx-auto ${gap} max-w-[740px] rounded-2xl`,
+  const articleClass = (gap: string) => cn(`message ${message.role} group/message mx-auto ${gap} max-w-[740px] rounded-2xl outline-none`,
     flash && "flash-message");
-  const when = <><time dateTime={new Date(message.timestamp).toISOString()} title={messageDateTime(message.timestamp)} className="tabular-nums">{messageTime(message.timestamp)}</time><span>{channelLabel(message.channel)}</span></>;
+  // Repeated meta (the same minute, the same channel as just before) is invisible until a hover or focus.
+  // A touch screen has no hover: a tap on the message focuses it (tabIndex -1: not a Tab stop), which shows it.
+  // It keeps its room (nothing in the row changes size when the page above loads), and a quiet time goes
+  // after a shown channel, so no gap opens between the name and the channel.
+  const quiet = "opacity-0 transition-opacity group-hover/message:opacity-100 group-focus-within/message:opacity-100";
+  const time = <time key="time" dateTime={new Date(message.timestamp).toISOString()} title={messageDateTime(message.timestamp)} data-quiet={showTime ? undefined : ""}
+    className={cn("tabular-nums", !showTime && quiet)}>{messageTime(message.timestamp)}</time>;
+  const channel = <span key="channel" data-quiet={showChannel ? undefined : ""} className={cn(!showChannel && quiet)}>{channelLabel(message.channel)}</span>;
+  const when = <>{!showTime && showChannel ? [channel, time] : [time, channel]}</>;
   const interruptedActions = <InterruptedActions request={interrupted} agent={agent} writable={writable} confirming={confirming} actions={actions} />;
-  if (tapback) return <article id={`msg-${message.id}`} className={articleClass("mb-5")}>
+  // Said once: the pill on the message already shows it (unless its request waits on the owner's Resend / Dismiss).
+  if (rowHidden(message.role, parsed, afterTapback, pilled, !!interrupted)) return null;
+  if (tapback) return <article id={`msg-${message.id}`} tabIndex={-1} className={articleClass("mb-5")}>
     <TapbackLine who={group ? i18n.t("chat:reaction.who.participant") : i18n.t("chat:reaction.who.you")} reaction={tapback.reaction} quote={tapback.reply?.excerpt}
       meta={<span className="flex shrink-0 items-baseline gap-3 text-[11px] tracking-[0.02em]">{when}</span>} onQuote={onQuote} />
     {interruptedActions}</article>;
   const silent = message.role === "assistant" && body.trim() === "NO_REPLY";
-  // Tomo's silence after a tapback is the expected answer to one: nothing to show.
-  if (silent && afterTapback) return null;
   const user = message.role === "user";
   const mine = reactions.find((r) => r.from !== "agent")?.reaction.kind;
   const actionable = !silent && message.role !== "tool_summary";
@@ -142,7 +163,7 @@ export const RecordedMessage = memo(function RecordedMessage(props: RecordedMess
       // A turn that ended without a reply (silent by choice, or stopped): said plainly, not as the agent's words.
       ? <p className="m-0 font-sans text-[12.5px] text-muted-foreground">{i18n.t("chat:message.noReply")}</p>
       : <MessageBody body={body} reply={reply} sessionId={sessionId} onQuote={onQuote} thinking={message.role === "assistant" ? "joined" : undefined} />}</div>;
-  return <article id={`msg-${message.id}`} className={articleClass("mb-7")}>
+  return <article id={`msg-${message.id}`} tabIndex={-1} className={articleClass("mb-7")}>
     <div className="mb-2 flex items-baseline gap-3 tracking-[0.02em] text-[11px] text-muted-foreground"><span className="font-sans text-[13px] font-semibold text-foreground">{message.role === "assistant" ? agent : user ? (group ? i18n.t("chat:message.participant") : i18n.t("chat:reaction.who.you")) : i18n.t("chat:message.system")}</span>{when}
       {/* A message Tomo sent on its own needs no label (it reads like any other); one relayed from another conversation says where from. */}
       {sent?.kind === "summoned" && <Badge variant="outline" className={metaBadge}>{sendMarkerLabel(sent)}</Badge>}
@@ -164,7 +185,7 @@ export const RecordedMessage = memo(function RecordedMessage(props: RecordedMess
 });
 
 function sameReactions(a: readonly ShownReaction[], b: readonly ShownReaction[]): boolean {
-  return a === b || (a.length === b.length && a.every((r, i) => r.from === b[i].from && r.pending === b[i].pending && r.reaction.emoji === b[i].reaction.emoji && r.reaction.kind === b[i].reaction.kind));
+  return a === b || (a.length === b.length && a.every((r, i) => r.from === b[i].from && r.pending === b[i].pending && r.reaction.emoji === b[i].reaction.emoji && r.reaction.kind === b[i].reaction.kind && r.at === b[i].at && r.channel === b[i].channel));
 }
 
 /** Previews this tab kept of what it sent with a request (its pending bubble shows them until the transcript has the message). */

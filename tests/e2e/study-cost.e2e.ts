@@ -65,10 +65,15 @@ it("sits between Model and Cron, opens on today, and a picked day survives a rel
   // The day's total is the page's headline: set in the reading serif, large.
   expect(await panel.getByTestId("day-cost").evaluate((el) => [getComputedStyle(el).fontFamily.startsWith('"Source Serif 4"'), getComputedStyle(el).fontSize])).toEqual([true, "52px"]);
   await browserExpect(panel.getByRole("list", { name: "Costliest turns" }).getByRole("listitem").first()).toBeVisible();
-  // The quota bar reads the newest sample: plan-wide windows only.
-  const quota = page.locator("#study").getByRole("region", { name: "Plan usage" });
+  // Plan usage shows once on the screen: the sidebar's (live), not again in the page.
+  await browserExpect(page.locator("#sidebar").getByText("Plan usage", { exact: false }).first()).toBeVisible();
+  await browserExpect(page.locator("#study").getByRole("region", { name: "Plan usage" })).toBeHidden();
+  // On a phone the sidebar is a drawer: there the page's quota bar shows, from the newest sample, plan-wide windows only.
+  const phone = await open({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  const quota = phone.locator("#study").getByRole("region", { name: "Plan usage" });
   await browserExpect(quota.getByText("61%")).toBeVisible();
   await browserExpect(quota.getByText("72%")).toHaveCount(0);
+  await phone.close();
   // Over-counted days are drawn and labelled, and never the busiest.
   await browserExpect(page.getByText("over-counted (before #389)")).toBeVisible();
 

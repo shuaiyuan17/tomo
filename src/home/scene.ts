@@ -276,7 +276,7 @@ export const homeSceneSchema = z.object({
     size: z.tuple([z.number().min(ROOM_MIN).max(ROOM_MAX), z.number().min(ROOM_MIN).max(8), z.number().min(ROOM_MIN).max(ROOM_MAX)]),
     floor: color,
     walls: color,
-    /** What is behind the room. Default: a dark neutral. */
+    /** What is behind the room in the web UI's dark theme (the light theme sits it in a warm dusk of its own). Default: a dark neutral. */
     backdrop: color.optional(),
   }).strict(),
   light: z.object({

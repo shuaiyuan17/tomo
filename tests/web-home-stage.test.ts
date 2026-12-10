@@ -458,3 +458,51 @@ describe("a resize", () => {
     expect(order).toEqual(["size"]);
   });
 });
+
+describe("what the room sits on", () => {
+  it("the scene's backdrop, or a clear canvas the light theme's own backdrop shows through", async () => {
+    const { made } = await stage();
+    const scene = () => (made as unknown as { scene: { background: { getHexString(): string } | null } }).scene;
+    expect(scene().background?.getHexString()).toBe("1b1a19");
+    made.setBackdrop("clear");
+    expect(scene().background).toBeNull();
+    made.setBackdrop("scene");
+    expect(scene().background?.getHexString()).toBe("1b1a19");
+    // A new scene keeps the theme's choice.
+    made.setBackdrop("clear");
+    made.setScene({ ...structuredClone(SCENE), room: { ...SCENE.room, backdrop: "#203040" } }, "r2");
+    expect(scene().background).toBeNull();
+    made.setBackdrop("scene");
+    expect(scene().background?.getHexString()).toBe("203040");
+    made.dispose();
+  });
+
+  it("a picture of a clear canvas is drawn on the light dusk, and the page's canvas is clear again after", async () => {
+    const { made } = await stage();
+    const internals = made as unknown as { scene: { background: { getHexString(): string } | null }; renderer: { render: () => void } };
+    const drawnOn: (string | null)[] = [];
+    internals.renderer.render = () => { drawnOn.push(internals.scene.background?.getHexString() ?? null); };
+    made.setBackdrop("clear");
+    made.capture(1_000_000);
+    expect(drawnOn).toEqual(["e4d6bf"]);
+    expect(internals.scene.background).toBeNull();
+    made.dispose();
+  });
+
+  it("on a tall view (a phone in portrait) the room keeps clear of the side edges", async () => {
+    const { Vector3 } = await import("three");
+    const { made } = await stage();
+    made.resize(390, 700);
+    const camera = (made as unknown as { camera: import("three").PerspectiveCamera }).camera;
+    camera.updateMatrixWorld();
+    const [w, h, d] = SCENE.room.size;
+    let widest = 0;
+    for (let i = 0; i < 8; i++) {
+      const p = new Vector3(i & 1 ? w / 2 + 0.1 : -w / 2 - 0.2, i & 2 ? h : -0.2, i & 4 ? d / 2 + 0.1 : -d / 2 - 0.2).project(camera);
+      widest = Math.max(widest, Math.abs(p.x));
+    }
+    expect(widest).toBeLessThan(0.91);
+    expect(widest).toBeGreaterThan(0.8);
+    made.dispose();
+  });
+});

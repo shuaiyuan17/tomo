@@ -16,6 +16,7 @@ import { runningCount } from "./tasks.js";
 import { studyLabel, useStudyRoute, type StudyPage } from "./study-data.js";
 import { applyConfiguredLocale, configuredLocaleUpdate, useTranslation } from "./i18n/index.js";
 import { useHomeRoute } from "./home/route.js";
+import { useShelfRoute } from "./shelf/route.js";
 import "./styles.css";
 import { useRailWidth } from "./rail-width.js";
 import { AgentNameContext, agentNameOf } from "./agent-name.js";
@@ -29,6 +30,7 @@ import { useTheme } from "./theme.js";
 
 // Secondary views and overlays stay off the chat's first paint: their own chunks, fetched when opened.
 const Study = lazy(() => import("./study.js").then((m) => ({ default: m.Study })));
+const ShelfPage = lazy(() => import("./shelf/shelf-page.js").then((m) => ({ default: m.ShelfPage })));
 const ScreenWindow = lazy(() => import("./screen.js").then((m) => ({ default: m.ScreenWindow })));
 const loadHome = () => import("./home/home-page.js");
 const loadTasks = () => Promise.all([import("./tasks-panel.js"), import("./scheduled-section.js")]);
@@ -122,7 +124,9 @@ export function App() {
   const agent = agentNameOf(bootstrap?.agentName);
   const [study, setStudy, studyFocus] = useStudyRoute();
   const home = useHomeRoute() && !study;
-  const view: View = study ? "study" : home ? "home" : "conversation";
+  const shelfRoute = useShelfRoute();
+  const shelf = !study && !home ? shelfRoute : null;
+  const view: View = study ? "study" : home ? "home" : shelf ? "shelf" : "conversation";
   const sessions = useMemo(() => bootstrap?.sessions ?? [], [bootstrap?.sessions]);
   const ownerId = bootstrap?.ownerId ?? null;
   const [selected, setSelected] = useState("");
@@ -235,7 +239,7 @@ export function App() {
   // A dot on the button while the conversation is out of sight on Home and a reply has come since it was last on screen.
   const lastMessage = history.history.messages.at(-1);
   const [seenMessage, setSeenMessage] = useState<string>();
-  const chatInSight = (!study && !home) || chatPanel;
+  const chatInSight = (!study && !home && !shelf) || chatPanel;
   useEffect(() => { if (chatInSight || seenMessage === undefined) setSeenMessage(lastMessage?.id ?? ""); }, [chatInSight, lastMessage?.id, seenMessage]);
   const chatUnread = home && !chatPanel && !!lastMessage && seenMessage !== undefined && lastMessage.id !== seenMessage && lastMessage.role === "assistant";
 
@@ -262,8 +266,8 @@ export function App() {
   useEffect(() => trackKeyboardViewport(), []);
   // The tab says where you are: a Study page or a group being read.
   useEffect(() => {
-    document.title = study ? t("title.study", { page: studyLabel(study) }) : home ? t("title.home") : session?.kind === "group" ? t("title.group", { title: session.title }) : t("title.app");
-  }, [study, home, session?.kind, session?.title, t, i18n.language]);
+    document.title = study ? t("title.study", { page: studyLabel(study) }) : home ? t("title.home") : shelf ? (shelf.name ? t("title.shelfItem", { title: shelf.name }) : t("title.shelf")) : session?.kind === "group" ? t("title.group", { title: session.title }) : t("title.app");
+  }, [study, home, shelf?.name, shelf, session?.kind, session?.title, t, i18n.language]);
 
   // Quick-jump command palette (`⌘K` / `Ctrl+K`), CSP-safe portal over the app (chunk loaded on first open).
   const [commandOpen, setCommandOpen] = useState(false);
@@ -291,6 +295,7 @@ export function App() {
   const studyNow = useRef(study); studyNow.current = study;
   const navigate = useCallback((target: View) => {
     if (target === "home") window.location.hash = "home";
+    else if (target === "shelf") window.location.hash = "shelf";
     else setStudy(target === "conversation" ? null : studyNow.current ?? "todos");
   }, [setStudy]);
   const onStudyPage = useCallback((page: StudyPage) => setStudy(page), [setStudy]);
@@ -315,11 +320,11 @@ export function App() {
   const screenToggle = useMemo(() => screenAllowed ? { ref: screenButton, pressed: screen, onToggle: toggleScreen } : undefined, [screenAllowed, screen, toggleScreen]);
   const chatPanelProp = useMemo(() => chatPanelMounted ? { open: chatPanel, modal: chatModal, shown: chatMotion.shown, slide: chatMotion.toggled, onClose: closeChat } : undefined, [chatPanelMounted, chatPanel, chatModal, chatMotion.shown, chatMotion.toggled, closeChat]);
 
-  const skipTarget = study ? "study" : home ? "home" : "conversation";
+  const skipTarget = study ? "study" : home ? "home" : shelf ? "shelf" : "conversation";
   return <TooltipProvider delayDuration={350} skipDelayDuration={200}><AgentNameContext.Provider value={agent}><div data-app-shell className="flex h-[var(--app-height,100dvh)] [transform:var(--app-shift,none)] flex-col">
-    <a className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-card focus:p-3" href={`#${skipTarget}`} onClick={(e) => { e.preventDefault(); document.getElementById(skipTarget)?.focus(); }}>{study ? t("skip.to", { target: studyLabel(study) }) : home ? t("skip.home") : t("skip.conversation")}</a>
+    <a className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-card focus:p-3" href={`#${skipTarget}`} onClick={(e) => { e.preventDefault(); document.getElementById(skipTarget)?.focus(); }}>{study ? t("skip.to", { target: studyLabel(study) }) : home ? t("skip.home") : shelf ? t("skip.shelf") : t("skip.conversation")}</a>
     <AppHeader headerRef={header} connection={connection}
-      title={study ? t("nav.study") : home ? t("nav.home") : session?.kind === "group" ? session.title : t("nav.conversation")}
+      title={study ? t("nav.study") : home ? t("nav.home") : shelf ? t("nav.shelf") : session?.kind === "group" ? session.title : t("nav.conversation")}
       menu={menuToggle} chat={chatToggle} tasks={tasksToggle} screen={screenToggle} onCommand={openCommand} />
     <div className="flex min-h-0 flex-1 min-overlay:overflow-hidden">
       {phone && drawerMotion.mounted && <div aria-hidden="true" onClick={() => closeMenu()} data-state={drawerMotion.shown ? "open" : "closed"}
@@ -328,11 +333,12 @@ export function App() {
         sessions={sessions} ownerId={ownerId} session={session} onSelect={setSelected} closeDrawer={closeMenu} theme={theme} onTheme={setTheme} store={store} />
       {study && <ConnectedStudy store={store} page={study} onPage={onStudyPage} session={session} reload={revision} inert={modal} focus={studyFocus} bootstrap={bootstrap} live={connection === "live"} />}
       {home && <ConnectedHome store={store} bootstrap={bootstrap} inert={modal} />}
+      {shelf && <ChunkBoundary what={t("nav.shelf")} className="min-h-0 min-w-0 flex-1"><ShelfPage name={shelf.name} inert={modal} /></ChunkBoundary>}
       {home && overlay && chatMotion.mounted && <div aria-hidden="true" data-testid="chat-scrim" onClick={closeChat} data-state={chatMotion.shown ? "open" : "closed"}
         className={`${scrim} transition-opacity duration-[220ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0`} />}
       <ActivityEnvProvider value={activityEnv}>
       <Conversation store={store} agent={agent} session={session} sessionId={selectedId} ownerConversation={ownerConversation}
-        history={history} hidden={!!study || (home && !chatPanelMounted)} inert={tasksModal || drawer || (chatPanelMounted && !chatPanel)}
+        history={history} hidden={!!study || !!shelf || (home && !chatPanelMounted)} inert={tasksModal || drawer || (chatPanelMounted && !chatPanel)}
         panel={chatPanelProp} />
       </ActivityEnvProvider>
       {/* Wide screens: the rail takes its full width at once (the chat reflows

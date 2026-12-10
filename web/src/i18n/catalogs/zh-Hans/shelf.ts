@@ -1,0 +1,18 @@
+import type { Translation } from "../../../../../src/i18n/catalog.js";
+import type { shelf as en } from "../en/shelf.js";
+
+export const shelf = {
+  label: "书架",
+  count_other: "{{count}} 件",
+  refresh: "刷新",
+  empty: "这里还空着。让{{agent}}做份报告、一套幻灯片或者一个小工具，做好就会放到书架上。",
+  error: { unreadable: "书架文件夹读不了，去 Mac 上看看 ~/.tomo/workspace/shelf。", other: "书架没加载出来，稍后再试。" },
+  missing: "书架上已经没有「{{name}}」了。",
+  kind: { page: "网页", markdown: "笔记", text: "文本", pdf: "PDF", image: "图片", slides: "幻灯片", document: "文档", spreadsheet: "表格", file: "文件" },
+  meta: "{{kind}} · {{time}}",
+  open: "打开{{title}}",
+  download: "下载 {{name}}",
+  failed: "没打开，再试一次。",
+  back: "回到书架",
+  sandboxed: "{{time}}更新 · 在沙箱里离线运行",
+} satisfies Translation<typeof en>;

@@ -1,5 +1,5 @@
 import { Fragment, memo, useMemo, useRef, type Ref } from "react";
-import { BookOpen, ChevronsUpDown, House, MessageCircle, Moon, Pin, Sun, SunMoon } from "lucide-react";
+import { BookOpen, ChevronsUpDown, House, Library, MessageCircle, Moon, Pin, Sun, SunMoon } from "lucide-react";
 import type { WebSession } from "../../src/web/protocol.js";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -25,10 +25,10 @@ import { cn } from "@/lib/utils";
 type Web = ReturnType<typeof useWeb>;
 
 const THEMES = [["system", "theme.system", SunMoon], ["light", "theme.light", Sun], ["dark", "theme.dark", Moon]] as const;
-const NAVIGATION = [["conversation", "nav.conversation", MessageCircle], ["home", "nav.home", House], ["study", "nav.study", BookOpen]] as const;
+const NAVIGATION = [["conversation", "nav.conversation", MessageCircle], ["home", "nav.home", House], ["shelf", "nav.shelf", Library], ["study", "nav.study", BookOpen]] as const;
 
 /**
- * The sidebar: where to go (conversation, Home, the Study), which
+ * The sidebar: where to go (conversation, Home, the Shelf, the Study), which
  * conversation, its context window, plan usage and the theme. At phone width
  * it is a drawer (a modal layer) behind the top bar's menu button.
  */

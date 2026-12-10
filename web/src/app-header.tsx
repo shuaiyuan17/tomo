@@ -11,7 +11,7 @@ import { useTranslation } from "./i18n/index.js";
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: common:connection.*
 
-export type View = "conversation" | "home" | "study";
+export type View = "conversation" | "home" | "shelf" | "study";
 
 /** Tomo's mark: one open stroke. */
 export function Mark({ className }: { className?: string }) {

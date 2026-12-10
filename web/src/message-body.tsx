@@ -76,30 +76,51 @@ function ReplyParts({ body, sessionId, onView }: { body: string; sessionId: stri
  * page until the owner asks, and are handed over as a blob.
  */
 export function FileCard({ name, size, url }: { name: string; size?: string; url?: string }) {
-  const [preview, setPreview] = useState<FilePreviewState | null>(null);
-  const [failed, setFailed] = useState(false);
-  // Which opening a read belongs to: one that answers after its preview was closed does not open it again.
-  const opening = useRef(0);
+  const file = useFileOpener(name, url);
   const label = size ? i18n.t("chat:file.labelSize", { name, size }) : i18n.t("chat:file.label", { name });
   const icon = <FileIcon className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />;
   const caption = <span className="flex min-w-0 flex-1 flex-col leading-tight">
     <span className="truncate font-sans text-[13px] text-foreground">{name}</span>
-    {failed ? <span className="font-sans text-[11px] text-destructive">{i18n.t("chat:file.failed")}</span>
+    {file.failed ? <span className="font-sans text-[11px] text-destructive">{i18n.t("chat:file.failed")}</span>
       : size && <span className="font-sans text-[11px] text-muted-foreground tabular-nums">{size}</span>}</span>;
   if (!url) return <span role="group" aria-label={label} data-file-card=""
     className="inline-flex max-w-[280px] items-center gap-2.5 rounded-xl border bg-card/70 px-3 py-2">{icon}{caption}</span>;
+  const { kind } = file;
+  const iconButton = "grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground";
+  return <span role="group" aria-label={label} data-file-card="" data-openable=""
+    className="inline-flex max-w-[320px] items-center gap-1 rounded-xl border bg-card/70 py-1 pr-1.5 pl-1">
+    <button type="button" onClick={() => void file.open()} aria-label={kind ? i18n.t("chat:file.preview", { name }) : i18n.t("chat:file.download", { name })}
+      title={kind ? i18n.t("chat:file.previewTitle") : i18n.t("chat:file.download", { name })}
+      className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1 text-left hover:bg-foreground/[0.04]">{icon}{caption}</button>
+    <button type="button" onClick={() => void file.download()} aria-label={i18n.t("chat:file.download", { name })} title={i18n.t("chat:file.download", { name })}
+      className={iconButton}><Download className="size-4" strokeWidth={1.75} /></button>
+    {file.overlay}
+  </span>;
+}
+
+/**
+ * Opening a file the server holds (a chat attachment, a Shelf item) by its
+ * route: Markdown and other text in an overlay like the Lightbox, a PDF in
+ * the browser's own viewer (a new tab), anything else as a download. The
+ * bytes are read with fetch (same origin, the session's cookie and the API
+ * header), never by navigating to the route: they stay opaque to the page
+ * until the owner asks, and are handed over as a blob. `overlay` is the
+ * preview; render it where the opener lives.
+ */
+export function useFileOpener(name: string, url: string | undefined, onPreviewClosed?: () => void) {
+  const [preview, setPreview] = useState<FilePreviewState | null>(null);
+  const [failed, setFailed] = useState(false);
+  // Which opening a read belongs to: one that answers after its preview was closed does not open it again.
+  const opening = useRef(0);
   const read = async () => {
+    if (!url) throw new Error("no url");
     const response = await fetch(url, { credentials: "same-origin", headers: { "x-tomo-request": "1" } });
     if (!response.ok) throw new Error(String(response.status));
     return response.blob();
   };
   const download = async (blob?: Blob) => {
     try {
-      const href = URL.createObjectURL(blob ?? await read());
-      const link = document.createElement("a");
-      link.href = href; link.download = name; link.rel = "noopener";
-      document.body.append(link); link.click(); link.remove();
-      setTimeout(() => URL.revokeObjectURL(href), 60_000);
+      saveBlob(blob ?? await read(), name);
       setFailed(false);
     } catch { setFailed(true); }
   };
@@ -128,17 +149,20 @@ export function FileCard({ name, size, url }: { name: string; size?: string; url
     } catch { next = { kind, failed: true }; }
     if (opening.current === mine) setPreview(next);
   };
-  const closePreview = () => { opening.current++; setPreview(null); };
-  const iconButton = "grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground";
-  return <span role="group" aria-label={label} data-file-card="" data-openable=""
-    className="inline-flex max-w-[320px] items-center gap-1 rounded-xl border bg-card/70 py-1 pr-1.5 pl-1">
-    <button type="button" onClick={() => void open()} aria-label={kind ? i18n.t("chat:file.preview", { name }) : i18n.t("chat:file.download", { name })}
-      title={kind ? i18n.t("chat:file.previewTitle") : i18n.t("chat:file.download", { name })}
-      className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1 text-left hover:bg-foreground/[0.04]">{icon}{caption}</button>
-    <button type="button" onClick={() => void download()} aria-label={i18n.t("chat:file.download", { name })} title={i18n.t("chat:file.download", { name })}
-      className={iconButton}><Download className="size-4" strokeWidth={1.75} /></button>
-    <FilePreview name={name} preview={preview} onClose={closePreview} onDownload={(blob) => void download(blob)} />
-  </span>;
+  const closePreview = () => { opening.current++; setPreview(null); onPreviewClosed?.(); };
+  const overlay = <FilePreview name={name} preview={preview} onClose={closePreview} onDownload={(blob) => void download(blob)} />;
+  /** Closes the preview without telling `onPreviewClosed` (the address already moved on). */
+  const dismiss = () => { opening.current++; setPreview(null); };
+  return { kind, failed, setFailed, open, download, overlay, read, dismiss };
+}
+
+/** Hands a blob to the browser as a download named `name`. */
+export function saveBlob(blob: Blob, name: string): void {
+  const href = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = href; link.download = name; link.rel = "noopener";
+  document.body.append(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(href), 60_000);
 }
 
 /** A file the agent sent, by its outgoing-store id. */
@@ -303,7 +327,7 @@ function Slide({ src, alt, turn, onCurrent, onTap }: { src: string; alt: string;
  * (they give a little, then spring back). It says where it is ("2 / 4").
  * One picture alone looks as it always did.
  */
-function Lightbox({ src, pictures, onShow, onClose }: { src?: string; pictures: readonly string[]; onShow: (src: string) => void; onClose: () => void }) {
+export function Lightbox({ src, pictures, onShow, onClose }: { src?: string; pictures: readonly string[]; onShow: (src: string) => void; onClose: () => void }) {
   const open = !!src;
   const motion = useMountedFor(open, 180);
   const last = useRef<string | undefined>(undefined);

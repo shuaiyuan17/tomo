@@ -10,3 +10,4 @@ export { chat } from "./chat.js";
 export { home } from "./home.js";
 export { screen } from "./screen.js";
 export { activity } from "./activity.js";
+export { shelf } from "./shelf.js";

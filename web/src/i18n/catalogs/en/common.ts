@@ -1,8 +1,8 @@
 /** The app shell: header, sidebar, navigation, plan usage, compact, language and theme. */
 export const common = {
-  title: { app: "Tomo", home: "Home · Tomo", study: "{{page}} · The Study · Tomo", group: "{{title}} · Tomo" },
-  skip: { to: "Skip to {{target}}", home: "Skip to Home", conversation: "Skip to conversation" },
-  nav: { conversation: "Conversation", home: "Home", study: "The Study" },
+  title: { app: "Tomo", shelf: "Shelf · Tomo", shelfItem: "{{title}} · Shelf · Tomo", home: "Home · Tomo", study: "{{page}} · The Study · Tomo", group: "{{title}} · Tomo" },
+  skip: { shelf: "Skip to the Shelf", to: "Skip to {{target}}", home: "Skip to Home", conversation: "Skip to conversation" },
+  nav: { conversation: "Conversation", home: "Home", shelf: "Shelf", study: "The Study" },
   action: { cancel: "Cancel", reload: "Reload" },
   state: { loading: "Loading…" },
   format: { unitPair: "{{first}} {{second}}", separator: " · ", range: "{{from}} – {{to}}", listSeparator: ", " },

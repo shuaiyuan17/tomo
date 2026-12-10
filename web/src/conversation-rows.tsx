@@ -79,14 +79,15 @@ export const DayDivider = memo(function DayDivider({ label }: { label: string })
     <span aria-hidden="true" className="h-px flex-1 bg-border" /><span aria-hidden="true">{label}</span><span aria-hidden="true" className="h-px flex-1 bg-border" /></div>;
 });
 
-const metaBadge = "self-center rounded-md tracking-[0.02em] text-[11px] font-normal text-muted-foreground";
+/** A header's badge: it gives way (cut short) rather than widen the row, since a summoned message's names a whole session key. */
+const metaBadge = "min-w-0 shrink self-center rounded-md tracking-[0.02em] text-[11px] font-normal text-muted-foreground";
 const smallButton = "h-7 rounded-lg text-xs";
 
 /** Resend / Dismiss for an interrupted request awaiting the owner, on its bubble (history or pending). */
 function InterruptedActions({ request, agent, writable, confirming, actions }: { request?: WebRequest; agent: string; writable: boolean; confirming: boolean; actions: RowActions }) {
   if (!request) return null;
   return <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-    <span>{i18n.t("chat:interrupted.note", { agent })}</span>
+    <span className="min-w-0 wrap-anywhere">{i18n.t("chat:interrupted.note", { agent })}</span>
     <Button variant="outline" size="sm" className={smallButton} onClick={() => actions.resend(request)} disabled={!writable}>{i18n.t("chat:interrupted.resend")}</Button>
     {confirming
       ? <><Button variant="outline" size="sm" className={smallButton} onClick={() => actions.dismiss(request.requestId)}>{i18n.t("chat:interrupted.dismissConfirm")}</Button>
@@ -199,7 +200,7 @@ export const RecordedMessage = memo(function RecordedMessage(props: RecordedMess
       : <MessageBody body={body} reply={reply} sessionId={sessionId} onQuote={onQuote} thinking={message.role === "assistant" ? "joined" : undefined} />}</div>;
   const badges = <>
     {/* A message Tomo sent on its own needs no label (it reads like any other); one relayed from another conversation says where from. */}
-    {sent?.kind === "summoned" && <Badge variant="outline" className={metaBadge}>{sendMarkerLabel(sent)}</Badge>}
+    {sent?.kind === "summoned" && <Badge variant="outline" className={metaBadge} title={sendMarkerLabel(sent)}><span className="truncate">{sendMarkerLabel(sent)}</span></Badge>}
     {badge && <Badge variant="outline" className={metaBadge}>{badge}</Badge>}</>;
   const messageActions = actionable && <MessageActions aria-label={i18n.t("chat:message.actions")} className={ownerSide ? "-my-1.5" : "-my-1.5 ml-auto self-center"}>
     {writable && live && <>
@@ -208,10 +209,10 @@ export const RecordedMessage = memo(function RecordedMessage(props: RecordedMess
     <CopyAction text={messageText(message.role, message.content)} /></MessageActions>;
   const bubble = user && <OwnBubble receipts={receipts} receipt={readReceipt(message.requestId, own)} agent={agent} className={ownerSide ? "max-w-full" : undefined}>{content}</OwnBubble>;
   if (ownerSide) return <article id={`msg-${message.id}`} tabIndex={-1} className={articleClass("mb-4")}>
-    <OwnerColumn bubble={bubble} pills={<ReactionPills reactions={reactions} agent={agent} className="relative z-[1] -mt-2.5 ml-3 self-start" />}
+    <OwnerColumn bubble={bubble} pills={<ReactionPills reactions={reactions} agent={agent} className="relative z-[1] -mt-2.5 ml-3 max-w-[calc(100%-0.75rem)] self-start" />}
       meta={<>{messageActions}{badges}{!showChannel ? [channel, time] : [time, channel]}</>} after={interruptedActions} /></article>;
   return <article id={`msg-${message.id}`} tabIndex={-1} className={articleClass("mb-7")}>
-    <div className="mb-2 flex items-baseline gap-3 tracking-[0.02em] text-[11px] text-muted-foreground"><span className="font-sans text-[13px] font-semibold text-foreground">{message.role === "assistant" ? agent : user ? i18n.t("chat:message.participant") : i18n.t("chat:message.system")}</span>{when}
+    <div className="mb-2 flex items-baseline gap-3 tracking-[0.02em] text-[11px] text-muted-foreground"><span className="min-w-0 truncate font-sans text-[13px] font-semibold text-foreground">{message.role === "assistant" ? agent : user ? i18n.t("chat:message.participant") : i18n.t("chat:message.system")}</span>{when}
       {badges}
       {messageActions}</div>
     {user ? bubble : content}
@@ -263,7 +264,7 @@ export const PendingMessage = memo(function PendingMessage({ request, sent, reac
       {request.reply && <ReplyQuote reply={{ verb: "replying", excerpt: quote, truncated: false }} />}
       {media}
       {request.text && <Text breaks>{request.text}</Text>}</div> : null}</OwnBubble>}
-      pills={<ReactionPills reactions={reactions} agent={agent} className="relative z-[1] -mt-2.5 ml-3 self-start" />}
+      pills={<ReactionPills reactions={reactions} agent={agent} className="relative z-[1] -mt-2.5 ml-3 max-w-[calc(100%-0.75rem)] self-start" />}
       meta={<><Badge variant="outline" className={metaBadge}>{pendingLabel(request)}</Badge><span>{channelLabel("web")}</span></>}
       after={interruptedActions} /></article>;
 });
@@ -276,7 +277,7 @@ export const LiveReply = memo(function LiveReply({ block, enter, continued = fal
 }) {
   const { t } = useTranslation("chat");
   return <article className={cn("message assistant mx-auto mb-7 max-w-[740px]", continued && "-mt-7", enter && "motion-enter")}>
-    {!continued && <div className="mb-2 flex items-baseline gap-3 tracking-[0.02em] text-[11px] text-muted-foreground"><span className="font-sans text-[13px] font-semibold text-foreground">{agent}</span><span>{t("message.inProgress")}</span></div>}
+    {!continued && <div className="mb-2 flex items-baseline gap-3 tracking-[0.02em] text-[11px] text-muted-foreground"><span className="min-w-0 truncate font-sans text-[13px] font-semibold text-foreground">{agent}</span><span>{t("message.inProgress")}</span></div>}
     <div className="markdown reading"><MessageBody body={[block.text, ...(block.images ?? []).map((id) => `MEDIA:web:${id}`),
       ...(block.files ?? []).map((file) => `MEDIA:web:file:${file.id}:${file.size}:${file.name}`)].filter(Boolean).join("\n")} sessionId={sessionId} thinking="block" /></div></article>;
 });

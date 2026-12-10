@@ -17,7 +17,7 @@
  */
 import { afterAll, afterEach, it, vi } from "vitest";
 import { chromium, expect as browserExpect, type Browser, type Page } from "@playwright/test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 vi.mock("../../src/config.js", async () => (await import("../helpers/agent-mocks.js")).configModuleMock());
@@ -972,6 +972,65 @@ async function chromeSteps(page: Page, vp: Viewport, theme: Theme): Promise<void
   }
 }
 
+/** The Shelf's samples (tests/fixtures/shelf), a few hours to days old at BASE, plus a picture and two downloads-only files. */
+function seedShelf(): void {
+  const dir = join(mockConfig.workspaceDir, "shelf");
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  const fixtures = resolve("tests/fixtures/shelf");
+  for (const name of readdirSync(fixtures)) copyFileSync(join(fixtures, name), join(dir, name));
+  writeFileSync(join(dir, "sunset-palette.png"), solidPng(64, 40, [199, 105, 79]));
+  writeFileSync(join(dir, "Q4 budget.xlsx"), "PK");
+  writeFileSync(join(dir, "kyoto-trip.pptx"), "PK");
+  const ages: Record<string, number> = { "pour-over-calculator.html": 0.4, "weekly-notes.md": 3, "how-the-shelf-works.html": 20, "winter-reading-list.pdf": 30, "sunset-palette.png": 50, "kyoto-trip.pptx": 80, "Q4 budget.xlsx": 200 };
+  for (const [name, hours] of Object.entries(ages)) { const at = (BASE - hours * 3_600_000) / 1000; utimesSync(join(dir, name), at, at); }
+}
+
+async function shelfSteps(page: Page, vp: Viewport, theme: Theme): Promise<void> {
+  const s = (surface: string, state: string, act: (snap: Snap) => Promise<void>) => step(page, vp, theme, surface, state, act);
+  seedShelf();
+  await s("shelf", "list", async (snap) => {
+    await reset(page, "#shelf");
+    await page.locator("[data-shelf-item]").first().waitFor();
+    await snap();
+  });
+  await s("shelf", "page", async (snap) => {
+    await reset(page, "#shelf/pour-over-calculator.html");
+    await page.frameLocator('[data-testid="shelf-frame"]').getByText("Pour-over calculator").waitFor();
+    await snap();
+  });
+  await s("shelf", "deck", async (snap) => {
+    await reset(page, "#shelf/how-the-shelf-works.html");
+    const frame = page.frameLocator('[data-testid="shelf-frame"]');
+    await frame.getByText("How the Shelf works").first().waitFor();
+    await page.getByTestId("shelf-frame").click();
+    await snap();
+  });
+  await s("shelf", "note", async (snap) => {
+    await reset(page, "#shelf/weekly-notes.md");
+    await page.locator("[data-preview-markdown] h1").waitFor();
+    await snap();
+  });
+  await s("shelf", "empty", async (snap) => {
+    rmSync(join(mockConfig.workspaceDir, "shelf"), { recursive: true, force: true });
+    try {
+      await reset(page, "#shelf");
+      // A hash-only goto does not reload the page; the list is read on load.
+      await page.reload();
+      await page.getByText("Nothing here yet", { exact: false }).first().waitFor();
+      await snap();
+    } finally { seedShelf(); }
+  });
+  if (vp === "phone") {
+    await s("shelf", "drawer", async (snap) => {
+      await reset(page, "#shelf");
+      await page.locator('button[aria-controls="sidebar"]').click();
+      await snap();
+      await page.keyboard.press("Escape");
+    });
+  }
+}
+
 for (const vp of Object.keys(VIEWPORTS) as Viewport[]) for (const theme of THEMES) {
   it(`${vp} ${theme}`, async () => {
     await boot({ conversation: true });
@@ -982,6 +1041,7 @@ for (const vp of Object.keys(VIEWPORTS) as Viewport[]) for (const theme of THEME
     await messageActionSteps(page, vp, theme);
     await permissionSteps(page, vp, theme);
     await chromeSteps(page, vp, theme);
+    await shelfSteps(page, vp, theme);
     await composerSteps(page, vp, theme);
     // Last: its ended tasks stay on the board for a minute, and no later step of this page opens the rail.
     await step(page, vp, theme, "tasks", "full", async (snap) => {

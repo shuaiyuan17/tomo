@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, m, useIsPresent } from "motion/react";
-import { BookOpen, Brain, Check, Clock, Coins, Cpu, Gauge, House, ListChecks, ListTodo, MessageCircle, Moon, Pin, Plug, Search, Settings2, Sun, SunMoon, X, type LucideIcon } from "lucide-react";
+import { BookOpen, Brain, Check, Clock, Coins, Cpu, Gauge, House, Library, ListChecks, ListTodo, MessageCircle, Moon, Pin, Plug, Search, Settings2, Sun, SunMoon, X, type LucideIcon } from "lucide-react";
 import type { WebSession } from "../../src/web/protocol.js";
 import { Badge } from "@/components/ui/badge";
 import { Kbd } from "@/components/ui/kbd";
@@ -114,6 +114,7 @@ function CommandPaletteDialog({
     const navItems: CommandItem[] = [
       { id: "nav-conversation", group: "navigation", label: t("nav.conversation"), keywords: "chat dm", icon: <MessageCircle className="size-4" strokeWidth={1.75} />, active: view === "conversation", onSelect: run(() => onNavigate("conversation")) },
       { id: "nav-home", group: "navigation", label: t("nav.home"), keywords: "room 3d", icon: <House className="size-4" strokeWidth={1.75} />, active: view === "home", onSelect: run(() => onNavigate("home")) },
+      { id: "nav-shelf", group: "navigation", label: t("nav.shelf"), keywords: "artifacts made documents pages 书架", icon: <Library className="size-4" strokeWidth={1.75} />, active: view === "shelf", onSelect: run(() => onNavigate("shelf")) },
       { id: "nav-study", group: "navigation", label: t("nav.study"), keywords: "workspace settings", icon: <BookOpen className="size-4" strokeWidth={1.75} />, active: view === "study", onSelect: run(() => onNavigate("study")) },
     ];
     const studyItems: CommandItem[] = STUDY_PAGES.map((page) => ({

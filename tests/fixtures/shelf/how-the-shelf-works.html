@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How the Shelf works</title>
+<style>
+  :root { --bg: #fbf8f1; --ink: #2a2622; --soft: #7a6f64; --accent: #526346; color-scheme: light dark; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #1e1c1b; --ink: #e8e2d6; --soft: #a89c8d; --accent: #c9a97a; } }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; overflow: hidden; }
+  section { position: absolute; inset: 0; display: none; flex-direction: column; justify-content: center; padding: 6vh 9vw; }
+  section.on { display: flex; }
+  h1 { font-size: clamp(28px, 6vw, 64px); margin: 0 0 0.3em; letter-spacing: -0.02em; }
+  h2 { font-size: clamp(22px, 4.4vw, 44px); margin: 0 0 0.6em; letter-spacing: -0.01em; }
+  p, li { font-size: clamp(15px, 2.4vw, 24px); line-height: 1.5; color: var(--soft); margin: 0.2em 0; }
+  li b { color: var(--ink); }
+  .kicker { color: var(--accent); text-transform: uppercase; letter-spacing: 0.12em; font-size: clamp(11px, 1.6vw, 14px); font-weight: 600; margin-bottom: 1em; }
+  nav { position: fixed; bottom: 18px; left: 0; right: 0; display: flex; justify-content: center; gap: 8px; }
+  nav button { width: 8px; height: 8px; border-radius: 4px; border: 0; padding: 0; background: var(--soft); opacity: 0.35; cursor: pointer; }
+  nav button.on { opacity: 1; width: 22px; background: var(--accent); }
+  .hint { position: fixed; bottom: 14px; right: 18px; font-size: 12px; color: var(--soft); }
+</style>
+</head>
+<body>
+<section class="on"><div class="kicker">Tomo · Shelf</div><h1>How the Shelf works</h1><p>Five slides. Use ← → or click.</p></section>
+<section><h2>One file, one thing</h2><ul><li><b>A folder:</b> ~/.tomo/workspace/shelf/</li><li><b>No manifest:</b> the file is the thing</li><li><b>Same name again</b> updates it in place</li></ul></section>
+<section><h2>Opens the way it should</h2><ul><li><b>Notes</b> read as notes</li><li><b>PDFs and pictures</b> in their viewers</li><li><b>Pages and small apps</b> run right here</li></ul></section>
+<section><h2>Sandboxed</h2><ul><li>No network, no storage</li><li>No cookie, no access to the rest of Tomo</li><li>Everything it needs is inside the file</li></ul></section>
+<section><h2>Ask for anything</h2><p>"Make me a deck about…", "a calculator for…", "a one-page report on…" — it lands here.</p></section>
+<nav></nav><div class="hint">← →</div>
+<script>
+  const slides = [...document.querySelectorAll("section")], nav = document.querySelector("nav");
+  let at = 0;
+  slides.forEach((_, i) => { const b = document.createElement("button"); b.setAttribute("aria-label", "Slide " + (i + 1)); b.onclick = () => go(i); nav.append(b); });
+  function go(i) { at = Math.max(0, Math.min(slides.length - 1, i)); slides.forEach((s, j) => s.classList.toggle("on", j === at)); [...nav.children].forEach((b, j) => b.classList.toggle("on", j === at)); }
+  addEventListener("keydown", (e) => { if (["ArrowRight", "PageDown", " "].includes(e.key)) go(at + 1); if (["ArrowLeft", "PageUp"].includes(e.key)) go(at - 1); });
+  addEventListener("click", (e) => { if (e.target.closest("nav")) return; go(e.clientX > innerWidth / 2 ? at + 1 : at - 1); });
+  go(0);
+</script>
+</body>
+</html>

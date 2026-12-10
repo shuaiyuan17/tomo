@@ -2100,7 +2100,7 @@ it("the page comes in on a cold start — frame, then names, then what was loade
 
   // Moving around: the Study, Home and back to the conversation come in as they always did.
   const running = () => page.evaluate(() => document.getAnimations().filter((a) => ((a as CSSAnimation).animationName ?? "").startsWith("intro-")).length);
-  await page.locator("#sidebar nav button").nth(2).click();
+  await page.locator("#sidebar nav").getByRole("button", { name: "The Study" }).click();
   await browserExpect(page.getByRole("tabpanel")).toBeVisible();
   expect(await running()).toBe(0);
   expect(await page.locator("#study").evaluate((el) => el.outerHTML.includes("intro-"))).toBe(false);

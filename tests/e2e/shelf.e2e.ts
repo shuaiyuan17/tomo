@@ -1,0 +1,142 @@
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { chromium, expect as browserExpect, type Browser, type Page } from "@playwright/test";
+import { mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+
+vi.mock("../../src/config.js", async () => (await import("../helpers/agent-mocks.js")).configModuleMock());
+vi.mock("../../src/workspace/index.js", async () => (await import("../helpers/agent-mocks.js")).workspaceModuleMock());
+vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/agent-mocks.js")).sdkModuleMock());
+vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
+
+import { Agent, MockChannel, installAgentTestHooks, mockConfig } from "../helpers/agent-harness.js";
+import { WebChannel } from "../../src/channels/web.js";
+import { WebSupervisor } from "../../src/web/supervisor.js";
+import { watchBus } from "../../src/watch/bus.js";
+
+/**
+ * The Shelf page end to end: the real page against the real web process
+ * reading `<workspace>/shelf/`. The sandbox itself (the response's CSP, on
+ * its own) is shelf-sandbox.e2e.ts; here a page runs in the Shelf's own
+ * iframe, whose sandbox attribute is the second layer.
+ */
+installAgentTestHooks();
+let agent: Agent;
+let browser: Browser;
+let page: Page;
+let base: string;
+let shelf: string;
+beforeAll(async () => { browser = await chromium.launch(); });
+afterAll(async () => { await browser?.close(); });
+beforeEach(async () => {
+  watchBus.reset();
+  mockConfig.identities = [{ name: "owner", channels: { telegram: "test-owner" }, replyPolicy: "last-active" }];
+  shelf = join(mockConfig.workspaceDir, "shelf");
+  rmSync(shelf, { recursive: true, force: true });
+  agent = new Agent();
+  const channel = new WebChannel(mockConfig.owner);
+  const supervisor = new WebSupervisor(channel, { ...mockConfig, owner: mockConfig.owner, port: 0 });
+  channel.attach(supervisor); agent.addChannel(channel); agent.addChannel(new MockChannel("telegram"));
+  await channel.start();
+  base = `http://127.0.0.1:${supervisor.status().port}`;
+  page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
+  // Logged in once; every test then navigates to its hash.
+  await page.goto(`${base}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
+  await browserExpect(page.getByRole("textbox", { name: "Message Tomo" })).toBeEnabled();
+});
+afterEach(async () => { await Promise.all(browser?.contexts().map((context) => context.close()) ?? []); await agent.stop(); rmSync(shelf, { recursive: true, force: true }); });
+
+function put(name: string, body: string, ageS = 0) {
+  mkdirSync(shelf, { recursive: true });
+  const path = join(shelf, name);
+  writeFileSync(path, body);
+  const at = Date.now() / 1000 - ageS;
+  utimesSync(path, at, at);
+}
+const goShelf = async (hash = "#shelf") => { await page.evaluate((h) => { window.location.hash = h; }, hash); };
+
+it("lists the shelf from the sidebar and opens a note in place", async () => {
+  put("weekly-notes.md", "# Week of December 7\n\n- **Done:** the reading list\n", 60);
+  put("tool.html", "<title>Pour-over calculator</title><p>hi</p>", 10);
+  await page.getByRole("button", { name: "Shelf", exact: true }).click();
+  await browserExpect(page).toHaveURL(/#shelf$/);
+  const cards = page.locator("[data-shelf-item]");
+  await browserExpect(cards).toHaveCount(2);
+  // Newest first, by title.
+  await browserExpect(cards.nth(0)).toContainText("Pour-over calculator");
+  await browserExpect(cards.nth(1)).toContainText("Week of December 7");
+  await page.getByRole("button", { name: "Open Week of December 7" }).click();
+  const preview = page.locator("[data-file-preview]");
+  await browserExpect(preview.locator("[data-preview-markdown] h1")).toHaveText("Week of December 7");
+  await browserExpect(preview.locator("[data-preview-markdown] strong")).toHaveText("Done:");
+  // Over the whole page, not trapped inside the (moving, so transformed) card.
+  expect(await preview.boundingBox()).toMatchObject({ x: 0, y: 0, width: 1280, height: 820 });
+  await page.keyboard.press("Escape");
+  await browserExpect(preview).toHaveCount(0);
+  // By its address too, again after closing it.
+  for (let i = 0; i < 2; i++) {
+    await goShelf("#shelf/weekly-notes.md");
+    await browserExpect(preview.locator("[data-preview-markdown] h1")).toHaveText("Week of December 7");
+    await page.keyboard.press("Escape");
+    await browserExpect(preview).toHaveCount(0);
+    await browserExpect(page).toHaveURL(/#shelf$/);
+  }
+  // Back from an item's address closes what it opened.
+  await goShelf("#shelf/weekly-notes.md");
+  await browserExpect(preview.locator("[data-preview-markdown] h1")).toBeVisible();
+  await page.goBack();
+  await browserExpect(page).toHaveURL(/#shelf$/);
+  await browserExpect(preview).toHaveCount(0);
+});
+
+it("says so when the shelf folder cannot be read, rather than showing it empty", async () => {
+  mkdirSync(join(mockConfig.workspaceDir), { recursive: true });
+  writeFileSync(shelf, "not a folder");
+  await goShelf();
+  await browserExpect(page.getByText("The shelf folder can't be read.", { exact: false })).toBeVisible();
+  await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(0);
+});
+
+it("a page opens full size in the Shelf's sandboxed iframe, and reaches nothing from there", async () => {
+  put("probe.html", `<!doctype html><title>Probe</title><body>running<script>
+    const out = { violations: [] };
+    document.addEventListener("securitypolicyviolation", (e) => out.violations.push(e.effectiveDirective));
+    out.origin = self.origin;
+    try { out.cookie = document.cookie; } catch { out.cookie = "threw"; }
+    try { localStorage.setItem("k", "v"); out.storage = "ok"; } catch { out.storage = "threw"; }
+    try { out.parent = String(parent.document.title); } catch { out.parent = "threw"; }
+    Promise.allSettled([
+      fetch("/api/v1/sessions", { headers: { "x-tomo-request": "1" } }),
+      fetch("/api/v1/sessions", { credentials: "include", headers: { "x-tomo-request": "1" } }),
+      fetch("https://example.com/"),
+    ]).then((results) => setTimeout(() => {
+      out.fetch = results.map((r) => r.status === "rejected" ? "blocked" : "answered " + r.value.status);
+      document.body.textContent = JSON.stringify(out); document.body.dataset.done = "1";
+    }, 200));
+  </script></body>`);
+  const served = page.waitForResponse((r) => r.url().includes("/api/v1/shelf/file?name=probe.html"));
+  await goShelf("#shelf/probe.html");
+  const response = await served;
+  const csp = (await response.allHeaders())["content-security-policy"] ?? "";
+  expect(csp).toMatch(/^sandbox allow-scripts allow-forms allow-modals;/);
+  expect(csp).not.toContain("allow-same-origin");
+  expect(csp).not.toContain("allow-popups");
+  const frameElement = page.getByTestId("shelf-frame");
+  await browserExpect(frameElement).toHaveAttribute("sandbox", "allow-scripts allow-forms allow-modals");
+  const probe = async (selector: string) => {
+    const frame = page.frameLocator(selector);
+    await browserExpect(frame.locator("body[data-done]")).toBeAttached({ timeout: 10_000 });
+    const result = JSON.parse(await frame.locator("body").textContent() ?? "{}") as { origin: string; cookie: string; storage: string; parent: string; fetch: string[]; violations: string[] };
+    expect(result.origin).toBe("null");
+    expect(["", "threw"]).toContain(result.cookie);
+    expect(result.storage).toBe("threw");
+    expect(result.parent).toBe("threw");
+    expect(result.fetch).toEqual(["blocked", "blocked", "blocked"]);
+    // Blocked by the page's own CSP, before anything left the frame.
+    expect(result.violations.filter((d) => d === "connect-src")).toHaveLength(3);
+  };
+  await probe('[data-testid="shelf-frame"]');
+  // The app around it is untouched and still signed in.
+  await page.getByRole("button", { name: "Back to the shelf" }).click();
+  await browserExpect(page.locator('[data-shelf-item="probe.html"]')).toBeVisible();
+});
+

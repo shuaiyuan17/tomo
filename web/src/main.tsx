@@ -164,8 +164,9 @@ export function App() {
   const railMotion = useMountedFor(railOpen);
   // Wide, the rail is a column: it goes at once on closing, so the chat takes the room back in one reflow,
   // as it gave it up on opening (kept through a fade, it left an empty column, then the chat jumped).
-  const railMounted = overlay ? railMotion.mounted : railOpen;
-  const railSize = useRailWidth({ enabled: !overlay && railMounted, sidebarRef: sidebar });
+  // Kept away, it stays mounted (hidden): an open sub-session and its unsent draft are still there when it returns.
+  const railMounted = overlay ? railMotion.mounted : tasksOpen;
+  const railSize = useRailWidth({ enabled: !overlay && railOpen, sidebarRef: sidebar });
   const tasksModal = railOpen && overlay && railMounted;
   const closeTasks = useCallback(() => { setTasksOpen(false); tasksButton.current?.focus(); }, [setTasksOpen]);
   useModalLayer(tasksModal, rail, "[data-tasks-close]", closeTasks);
@@ -324,7 +325,7 @@ export function App() {
           the closing transition. */}
       {railMotion.mounted && overlay && <div aria-hidden="true" onClick={closeTasks} data-state={railMotion.shown ? "open" : "closed"}
         className={`${scrim} transition-opacity duration-[220ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0`} />}
-      {railMounted && <aside ref={rail} id="tasks-rail" aria-label={t("header.tasks")} data-state={railMotion.shown ? "open" : "closed"} inert={!railOpen || undefined} {...(tasksModal ? { role: "dialog", "aria-modal": true, tabIndex: -1 } : {})}
+      {railMounted && <aside ref={rail} id="tasks-rail" aria-label={t("header.tasks")} data-state={railMotion.shown ? "open" : "closed"} inert={!railOpen || undefined} hidden={railAway || undefined} {...(tasksModal ? { role: "dialog", "aria-modal": true, tabIndex: -1 } : {})}
         style={railSize.width !== null ? { width: railSize.width } : undefined}
         className="group/rail relative outline-none flex min-h-0 w-[300px] shrink-0 flex-col overflow-hidden border-l px-3.5 pt-3 pb-4 max-overlay:fixed max-overlay:top-(--app-header) max-overlay:right-0 max-overlay:bottom-0 max-overlay:z-30 max-overlay:w-[min(340px,88vw)] max-overlay:bg-background max-overlay:px-3 max-overlay:pt-3 max-overlay:shadow-2xl max-overlay:transition-transform max-overlay:duration-[220ms] max-overlay:data-[state=closed]:translate-x-full max-phone:pb-[max(1rem,env(safe-area-inset-bottom))]">
         <div className="flex min-h-0 min-w-[246px] flex-1 flex-col transition-[opacity,translate] duration-[220ms] min-overlay:group-data-[state=closed]/rail:translate-x-4 min-overlay:group-data-[state=closed]/rail:opacity-0">

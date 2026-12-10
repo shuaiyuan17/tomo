@@ -442,7 +442,7 @@ it("the conversation opens beside the room: same stream as the Conversation page
 it("below 1440px the room is never squeezed between both side columns: the one opened last is shown", async () => {
   const widths = (page: Page) => page.evaluate(() => ({
     roomy: document.querySelector('[data-testid="home-room"]')!.getBoundingClientRect().width >= 280,
-    chat: !!document.querySelector("main#conversation:not([hidden])"), rail: !!document.querySelector("#tasks-rail:not([inert])"),
+    chat: !!document.querySelector("main#conversation:not([hidden])"), rail: !!document.querySelector("#tasks-rail:not([inert]):not([hidden])"),
     sideways: document.documentElement.scrollWidth > innerWidth }));
   for (const width of [1024, 1280]) {
     const { page } = await open({ viewport: { width, height: 760 } }, homeOf());
@@ -458,9 +458,10 @@ it("below 1440px the room is never squeezed between both side columns: the one o
     await tasks.click();
     await browserExpect.poll(() => widths(page)).toEqual({ roomy: true, chat: false, rail: true, sideways: false });
     await browserExpect(tasks).toHaveAttribute("aria-pressed", "true");
-    // The conversation again: the rail waits, still open, and is back once the conversation closes.
+    // The conversation again: the rail waits, still open (mounted, so an unsent draft in it survives), and is back once the conversation closes.
     await chat.click();
     await browserExpect.poll(() => widths(page)).toEqual({ roomy: true, chat: true, rail: false, sideways: false });
+    await browserExpect(page.locator("#tasks-rail")).toBeAttached();
     await chat.click();
     await browserExpect.poll(() => widths(page)).toEqual({ roomy: true, chat: false, rail: true, sideways: false });
     // From the conversation alone (Tasks closed), one press of Tasks shows the rail.

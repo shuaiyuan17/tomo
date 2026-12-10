@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { defaultRuntimePaths } from "../src/runtime-paths.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   isGroupSessionKey,
@@ -22,7 +23,7 @@ import { subsessionHarness } from "./helpers/subsession-harness.js";
 import { buildTaskOwnerTools, buildTaskSelfTools, SUBSESSION_SELF_TOOL_NAMES, SUBSESSION_TASK_TOOL_NAMES } from "../src/mcp/subsession-tools.js";
 import { PROGRESS_TEXT_MAX } from "../src/agent/subsessions/types.js";
 import { formatTomoEvent, isOwnerAudienceNote, markOwnerAudience } from "../src/tomo-event.js";
-import { buildIdentityPrompt, buildSystemPrompt, DELEGATION_NOTE } from "../src/workspace/index.js";
+import { buildIdentityPrompt, buildSystemPrompt, DELEGATION_NOTE, SHELF_NOTE } from "../src/workspace/index.js";
 
 describe("task: session keys", () => {
   it("are their own kind: not a DM, not a group, not a raw channel key", () => {
@@ -287,6 +288,19 @@ describe("sub-session tools", () => {
     expect(buildSystemPrompt({ subsessions: false })).not.toContain("task_spawn");
     expect(buildSystemPrompt({ isGroup: true, subsessions: true })).not.toContain("task_spawn");
     expect(buildIdentityPrompt({ subsessions: false })).not.toContain("task_spawn");
+  });
+
+  it("the Shelf note is in the owner's DM prompt, never a group's (a group can neither read nor write shelf/)", () => {
+    // The configured workspace's shelf/, where the web process looks (not a fixed ~/.tomo path).
+    const shelfDir = `${join(defaultRuntimePaths.workspaceDir, "shelf")}/`;
+    expect(SHELF_NOTE).toContain(shelfDir);
+    expect(SHELF_NOTE).toMatch(/self-contained \.html file/);
+    expect(buildSystemPrompt({ subsessions: true })).toContain(SHELF_NOTE);
+    expect(buildSystemPrompt({ subsessions: false })).toContain(SHELF_NOTE);
+    expect(buildIdentityPrompt({ subsessions: false })).toContain(SHELF_NOTE);
+    expect(buildSystemPrompt({ isGroup: true, subsessions: true })).not.toContain("## Shelf");
+    expect(buildSystemPrompt({ isGroup: true, subsessions: true })).not.toContain("workspace/shelf/");
+    expect(buildSubsessionPrompt({ agentName: "Tomo", ownerName: "Shuai" })).toContain(`${shelfDir} as one file`);
   });
 
   it("task_spawn's description says how to use it; when to use it is the owner prompt's DELEGATION_NOTE, said once", () => {

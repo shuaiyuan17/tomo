@@ -3,6 +3,7 @@ import type { ContextCategory, SessionMessage, SessionStats } from "../sessions/
 import type { CronRunStatus, CronSchedule } from "../cron/types.js";
 import type { HomeScene } from "../home/scene.js";
 import type { HomeStatus } from "../home/status.js";
+import type { ShelfKind } from "../shelf/files.js";
 import type { Locale } from "../i18n/locales.js";
 import type { ContextSection } from "../lcm/stats.js";
 import type { SummaryBlock } from "../lcm/summary-reader.js";
@@ -591,6 +592,11 @@ export interface WebRateLimit {
  * file Tomo last wrote is not valid, and `scene` is then the last good one
  * (or the starter). `revision` changes whenever `scene` or an asset does.
  */
+/** One thing on the Shelf (src/shelf/files.ts): a file directly in `<workspace>/shelf/`. `updatedAt`: epoch ms. */
+export interface WebShelfItem { name: string; kind: ShelfKind; title: string; size: number; updatedAt: number }
+/** GET /api/v1/shelf: newest first, at most 500. */
+export interface WebShelf { items: WebShelfItem[] }
+
 export interface WebHome { scene: HomeScene; revision: string; starter: boolean; problems?: string[]; status: HomeStatus }
 /** A picture of the room as a browser drew it, for Tomo to look at: a PNG as base64, at most HOME_SNAPSHOT_MAX_BYTES decoded. */
 export const HOME_SNAPSHOT_MAX_BYTES = 1024 * 1024;

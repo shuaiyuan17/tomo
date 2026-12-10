@@ -1,6 +1,12 @@
+import { join } from "node:path";
 import { formatTomoEvent } from "../../tomo-event.js";
+import { defaultRuntimePaths } from "../../runtime-paths.js";
+import { SHELF_DIR } from "../../shelf/files.js";
 import type { OwnerTurnMessage } from "../audience.js";
 import type { ManagedRepoState, SubsessionConversationEntry, SubsessionRecord } from "./types.js";
+
+/** Where the owner's Shelf is (src/shelf/files.ts): the configured workspace's shelf/. */
+const SHELF_PATH = join(defaultRuntimePaths.workspaceDir, SHELF_DIR);
 
 /**
  * A sub-session's system prompt. Not buildSystemPrompt(): no SOUL, AGENT or
@@ -38,7 +44,7 @@ Silent; the owner sees these when they look.
 - Waiting on your own background work (a background subagent or command): just end the turn. You are woken when it reports back (or after an hour if it is still running); don't poll it, sleep, or schedule a check-back for it. Stop a background command that never ends by itself (a server, a watcher) once you no longer need it.
 - A turn that ends with no task_finish, no check-back scheduled and no background work running is followed by a "continue" turn.
 - Subagents you start (Agent tool) can't use the task_* tools. What they find comes back to you; you decide what to report.
-- Temporary files go in ~/.tomo/workspace/tmp/.
+- Temporary files go in ~/.tomo/workspace/tmp/. Something you make for the owner to keep (a document, a deck, a report, a small web app) goes in ${SHELF_PATH}/ as one file (a page or app: one self-contained .html, no network, no storage); the owner sees it in the Shelf tab. Say its name in your report.
 
 ## Limits
 - Anything that sends, posts, pays, deletes or can't be undone needs the owner's yes first, unless the brief says they already asked for it. Ask with task_ask.

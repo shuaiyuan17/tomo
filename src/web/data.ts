@@ -12,7 +12,7 @@ import { MAX_FILE_BYTES } from "../channels/fileStore.js";
 import { sniffImageType } from "./image-type.js";
 import { OutgoingMediaStore, outgoingImagesDir } from "./outgoing-media.js";
 export { sniffImageType };
-import { WebError, type SessionTools, type SubagentBrief, type SubagentPage, type WebCatalog, type WebContext, type WebTodos } from "./protocol.js";
+import { WebError, type SessionTools, type WebShelf, type SubagentBrief, type SubagentPage, type WebCatalog, type WebContext, type WebTodos } from "./protocol.js";
 import { readWebTodos } from "./todos-view.js";
 import { todosDirIn } from "../todos/store.js";
 import type { TodoConfig } from "../todos/limits.js";
@@ -23,6 +23,7 @@ import { AgentNameReader } from "../workspace/agent-name.js";
 import { readSubagentBrief, readSubagentModel, readSubagentPage, SubagentReadError } from "./subagent-reader.js";
 import { readSessionTools, SessionToolsError } from "./session-tools.js";
 import { readHomeAsset } from "../home/files.js";
+import { listShelf, openShelfFile, readShelfFile, ShelfUnreadableError } from "../shelf/files.js";
 import { LedgerReader } from "../usage/ledger-reader.js";
 import { buildCostReport, DEFAULT_RANGE_DAYS, MAX_RANGE_DAYS, type SessionLabel } from "../usage/cost-report.js";
 import { addDays, daysBetween, isCalendarDate, localParts, systemTimeZone } from "../usage/local-time.js";
@@ -452,6 +453,35 @@ export class WebData {
     const file = this.options.workspaceDir ? readHomeAsset(this.options.workspaceDir, decoded) : undefined;
     if (!file) throw new WebError(404, "asset_not_found");
     return file;
+  }
+
+  /**
+   * What is on the Shelf (src/shelf/files.ts), newest first. A shelf folder
+   * that is there but cannot be read is an error (503 shelf_unreadable),
+   * never an empty shelf.
+   */
+  shelf(): WebShelf {
+    if (!this.options.workspaceDir) throw new WebError(503, "shelf_unreadable");
+    try { return { items: listShelf(this.options.workspaceDir) }; }
+    catch (error) {
+      if (error instanceof ShelfUnreadableError) throw new WebError(503, "shelf_unreadable");
+      throw error;
+    }
+  }
+
+  /**
+   * One shelf file's bytes, by name: the checks of src/shelf/files.ts (closed
+   * name pattern, the real `shelf` directory exactly there, an ordinary
+   * single-link file opened without following links and re-checked after
+   * the open, at most 50 MB). Every refusal is the same 404.
+   */
+  shelfFile(name: string): { bytes: Buffer; name: string } {
+    const refuse = () => new WebError(404, "shelf_file_not_found");
+    const file = this.options.workspaceDir ? openShelfFile(this.options.workspaceDir, name) : undefined;
+    if (!file) throw refuse();
+    const bytes = readShelfFile(file);
+    if (!bytes) throw refuse();
+    return { bytes, name: file.name };
   }
 
   /**

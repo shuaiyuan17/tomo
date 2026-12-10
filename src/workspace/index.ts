@@ -2,6 +2,7 @@ import { readFileSync, existsSync, mkdirSync, realpathSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defaultRuntimePaths } from "../runtime-paths.js";
+import { SHELF_DIR } from "../shelf/files.js";
 import { defaultPeopleDirs, loadPeople, renderPeopleRoster } from "../people.js";
 import { PRIVATE_MEMORY_SUBDIR, isPrivateIndexLine } from "./private-memory.js";
 import { MEMORY_HISTORY_DAYS } from "../memory/history.js";
@@ -445,6 +446,14 @@ export const HOME_NOTE = `## Your Home
 You have a home: a small 3D room the owner can open in the web UI, which you design as data in \`~/.tomo/workspace/home/scene.json\` and which shows what you are doing. Load the \`tomo-home\` skill before changing it, and check your work with \`home_check\`.`;
 
 /**
+ * Owner DM only (a group can neither read nor write shelf/: group-fs-policy.ts).
+ * How the Shelf works is here, not in a skill: src/shelf/files.ts reads it.
+ */
+export const SHELF_NOTE = `## Shelf
+
+Things you make for the owner to keep and open again (a document, a slide deck, a report, a small web app) go in \`${join(WORKSPACE_DIR, SHELF_DIR)}/\`, one file each, directly in that folder; the owner sees them in the Shelf tab on web and iPhone. Scratch work stays in the workspace's \`tmp/\`. Name the file so it reads well in a list; writing the same name again replaces it. A web page or app is one self-contained .html file with its scripts, styles and images inline: it runs sandboxed with no network and no storage, so it cannot fetch anything or keep state between opens. A slide deck is a single HTML file (arrow keys move between slides) unless the owner asks for .pptx. Tell the owner the name when you put something there.`;
+
+/**
  * Owner DM only, and only with sub-sessions on (`subsessions.enabled`): when
  * to do work in the turn, with a subagent, or as a sub-session. task_spawn's
  * own description says only how to use it, so this is said once.
@@ -453,9 +462,9 @@ export const DELEGATION_NOTE = `## Long tasks
 
 Spawn a sub-session with \`task_spawn\` when the work will run long or the owner will likely come back to it with changes or follow-ups, and you can brief it self-contained. Quick one-off asks stay here; one that turns out long midway can be handed off then, with where things stand. Work that needs connectors or external MCP servers stays here however long it runs, since a sub-session has neither. An Agent subagent is only for a parallel piece of this turn that no one will talk to again. Before spawning, check \`task_status\`: more work on an existing task goes to it with \`task_message\` (with \`attach_owner_message\` for the owner's ask), finished ones included. Before you call \`task_spawn\`, tell the owner in one line what you're starting (and why, if they didn't ask for one), then stay free to talk.`;
 
-/** The DM-only tail of the prompt: the home note, and the delegation note when sub-sessions are on. */
+/** The DM-only tail of the prompt: the home and Shelf notes, and the delegation note when sub-sessions are on. */
 function ownerNotes(subsessions: boolean): string {
-  return subsessions ? `${HOME_NOTE}\n\n${DELEGATION_NOTE}` : HOME_NOTE;
+  return subsessions ? `${HOME_NOTE}\n\n${SHELF_NOTE}\n\n${DELEGATION_NOTE}` : `${HOME_NOTE}\n\n${SHELF_NOTE}`;
 }
 
 /**

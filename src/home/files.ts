@@ -75,7 +75,7 @@ function readOpened(fd: number, limit: number): { text?: Buffer; stat: Stats; er
  * opened: a directory above it swapped for a link between the containment
  * check and the open is refused (as "linked"), not read.
  */
-function openNoFollow(path: string): number {
+export function openNoFollow(path: string): number {
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const opened = fstatSync(fd);

@@ -102,12 +102,17 @@ export function useResource<T>(path: string | null, reload = 0): [Resource<T>, (
   return [entry.path === path ? entry.resource : LOADING, useCallback(() => setLocal((value) => value + 1), [])];
 }
 
-export function formatWhen(ms: number | null | undefined, now = Date.now()): string {
+/**
+ * A time in the Study: "8:36 PM" today, else "Dec 9, 8:36 PM" (the year when
+ * it is not this one). The hour is `numeric`, like every other time in the
+ * app (never "08:36 PM"), in the locale's own hour cycle. `locale` is for tests.
+ */
+export function formatWhen(ms: number | null | undefined, now = Date.now(), locale?: string): string {
   if (!ms) return "—";
   const date = new Date(ms);
   const sameDay = new Date(now).toDateString() === date.toDateString();
-  return sameDay ? formatDate(date, { hour: "2-digit", minute: "2-digit" })
-    : formatDate(date, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", ...(date.getFullYear() !== new Date(now).getFullYear() ? { year: "numeric" } : {}) });
+  return sameDay ? formatDate(date, { hour: "numeric", minute: "2-digit" }, locale)
+    : formatDate(date, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", ...(date.getFullYear() !== new Date(now).getFullYear() ? { year: "numeric" } : {}) }, locale);
 }
 
 export function formatTokens(value: number): string {

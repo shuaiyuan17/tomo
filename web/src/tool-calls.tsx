@@ -15,6 +15,7 @@ import { activityIcon, activityLine } from "./activity.js";
 import { RunningMark } from "./running-mark.js";
 import { useNow } from "./use-now.js";
 import { ActivityCard } from "./activity-card.js";
+import { toolInputView, toolTitleView } from "./tool-input.js";
 
 /**
  * What the agent does in a turn, as the task view and the main chat both
@@ -68,18 +69,22 @@ export const ToolCall = memo(function ToolCall({ row, running }: { row: ToolRow;
   const line = activityLine(row);
   const Icon = status === "running" ? RunningMark : activityIcon(row) ?? toolIcon(row.name);
   const detail = line && (result?.isError ? result.reason : line.detail);
+  const title = useMemo(() => toolTitleView(row.name, row.summary), [row.name, row.summary]);
+  const input = useMemo(() => row.input ? toolInputView(row.name, row.input, row.inputTruncated) : null, [row.name, row.input, row.inputTruncated]);
   return <TraceCollapsible data-kind="tool" data-activity={line ? row.activity?.kind : undefined}>
     <TraceCollapsibleTrigger>
       <TraceLine status={status}>
         <TraceIcon><Icon /></TraceIcon>
-        <TraceTitle className={line || row.prose || PROSE_TITLES.has(row.name) ? undefined : "font-mono text-[11.5px]"}>{line?.title ?? (row.summary || row.name)}</TraceTitle>
+        <TraceTitle className={line || row.prose || PROSE_TITLES.has(row.name) ? undefined : "font-mono text-[11.5px]"} title={line || row.prose ? undefined : title.full}>
+          {line?.title ?? (row.prose || !row.summary ? row.summary || row.name : "verb" in title
+            ? <>{`${title.verb} `}<span data-path-dir className="opacity-65">{title.dir}</span>{title.base}</> : title.text)}</TraceTitle>
         {detail && <TraceDescription className={line?.held ? "text-warn" : undefined}>{detail}</TraceDescription>}
         {duration && <TraceDescription>{duration}</TraceDescription>}
         <StateText status={status} />
       </TraceLine>
     </TraceCollapsibleTrigger>
     <TraceCollapsibleContent className="space-y-2.5 pt-1 pb-1.5">
-      {row.input && <ToolSection label={t("trace.input")} text={row.input} truncated={row.inputTruncated} />}
+      {input && <ToolSection label={t("trace.input")} text={input.text} copy={input.copy} truncated={row.inputTruncated} />}
       {result && (result.output || !result.images) && <ToolSection label={label} text={result.output} truncated={result.truncated} error={result.isError} />}
       {result?.images ? <div className="space-y-1">
         {!result.output && <p className="m-0 font-mono text-[11px] tracking-[0.12em] text-muted-foreground uppercase">{label}</p>}

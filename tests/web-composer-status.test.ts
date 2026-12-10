@@ -133,7 +133,7 @@ describe("composer status: what the SDK says about the turn", () => {
     expect(rateLimitNotice({ status: "allowed", at: now }, now)).toBe("");
     expect(rateLimitNotice({ status: "allowed_warning", limit: "five_hour", utilization: 91, resetsAt: now + 125 * 60_000, at: now }, now))
       .toBe("5-hour limit almost reached · 91% · resets in 2h 05m");
-    expect(rateLimitNotice({ status: "rejected", limit: "seven_day_opus", resetsAt: now + 30 * 60_000, at: now }, now)).toBe("Weekly Opus limit reached · resets in 30 min");
+    expect(rateLimitNotice({ status: "rejected", limit: "seven_day_opus", resetsAt: now + 30 * 60_000, at: now }, now)).toBe("Weekly Opus limit reached · resets in 30m");
     expect(rateLimitNotice({ status: "rejected", at: now }, now)).toBe("Usage limit reached");
   });
 });

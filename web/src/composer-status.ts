@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { WebRateLimit, WebRequest, WebTurnStatus } from "../../src/web/protocol.js";
 import { formatElapsed, modelLabel } from "./tasks.js";
+import { formatUnit } from "./i18n/format.js";
 import { i18n } from "./i18n/index.js";
 import { deferred, say, type Message } from "./i18n/message.js";
 
@@ -105,11 +106,11 @@ export function turnOutcome(turn: TurnStatus | undefined): string {
 /** A rate-limit window's name as the Plan usage card words it. */
 const LIMIT_NAMES: Record<string, `chat:limit.${string}`> = { five_hour: "chat:limit.fiveHour", seven_day: "chat:limit.weekly", seven_day_opus: "chat:limit.weeklyOpus",
   seven_day_sonnet: "chat:limit.weeklySonnet", seven_day_overage_included: "chat:limit.weekly", overage: "chat:limit.overage" };
-/** "in 2h 05m" / "in 12 min" / "" when unknown or past. */
+/** "in 2h 05m" / "in 12m" / "" when unknown or past. */
 export function resetsIn(resetsAt: number | undefined, now: number): string {
   if (!resetsAt || resetsAt <= now) return "";
   const minutes = Math.ceil((resetsAt - now) / 60_000);
-  if (minutes < 60) return i18n.t("tasks:scheduled.inMinutes", { count: minutes });
+  if (minutes < 60) return i18n.t("chat:limit.inSpan", { span: formatUnit(minutes, "minute") });
   if (minutes < 48 * 60) return i18n.t("chat:limit.inSpan", { span: formatElapsed(minutes * 60_000) });
   return i18n.t("chat:limit.inDays", { count: Math.round(minutes / 1440) });
 }

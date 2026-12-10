@@ -39,7 +39,7 @@ export const study = {
     empty: "No MCP servers in config.json or reported by a live session.",
     liveUnavailable: "Live connection status is unavailable right now.",
     noLiveSession: "No live session: connection state appears once a conversation is running.",
-    enabled: "Enabled", disabled: "Disabled", alwaysLoaded: "Always loaded", sessionProvided: "Session-provided",
+    disabled: "Disabled", alwaysLoaded: "Always loaded", sessionProvided: "Session-provided",
     configured: "{{names}} set", noSettings: "No connection settings", timeout: " · timeout {{seconds}}s",
     notLoadedDisabled: "Not loaded while disabled.", statusUnknown: "Status unknown.", notLoaded: "Not loaded in any live session.",
     noSession: "No live session.", yourConversation: "your conversation",

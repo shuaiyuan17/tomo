@@ -13,8 +13,8 @@ export const tasks = {
   state: { running: "运行中", completed: "已完成", failed: "失败", stopped: "已停止", ended: "已结束" },
   scheduled: {
     heading: "定时任务", once: "一次", repeats: "重复", viewAll: "查看全部",
-    overdue: "已过期", dueNow: "马上", inMinutes_other: "{{count}} 分钟后",
-    inHours_other: "{{count}} 小时后", today: "今天 {{time}}", tomorrow: "明天 {{time}}",
+    overdue: "已过期", dueNow: "马上", inSpan: "{{span}}后",
+    today: "今天 {{time}}", tomorrow: "明天 {{time}}",
   },
   control: {
     background: "转到后台", backgroundTitle: "Tomo 不再等它；它会继续运行，完成后汇报", stop: "停止任务",

@@ -730,6 +730,8 @@ export interface WebCronJob {
   /** Hash of the job's intent; a confirmed change must name the revision it reviewed. */
   revision: string;
   id: string; name: string; enabled: boolean; schedule: CronSchedule; scheduleLabel: string; message: string; sessionKey: string;
+  /** The web id of the job's session (as the catalog names it), so the page can say which conversation by its title; absent on older daemons. */
+  sessionId?: string;
   deleteAfterRun: boolean; createdAt: number; nextRunAt: number | null; lastRunAt: number | null; lastStatus: CronRunStatus | null; interruptedAt: number | null;
 }
 export interface WebCompaction { timestamp: number; preTokens?: number; postTokens?: number }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { AlertCircle, ChevronRight, Clock, Pause, Play, Trash2 } from "lucide-react";
-import type { WebCronJob } from "../../src/web/protocol.js";
+import { AlertCircle, CalendarClock, ChevronRight, Clock, Pause, Play, Repeat, Trash2 } from "lucide-react";
+import type { WebCronJob, WebSession } from "../../src/web/protocol.js";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
@@ -10,6 +10,9 @@ import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { ApiError, mutate } from "./api.js";
 import { formatWhen, useResource } from "./study-data.js";
+import { describeSchedule } from "./cron-schedule.js";
+import { formatUntil } from "./scheduled.js";
+import { useNow } from "./use-now.js";
 import { card, Empty, meta, Status, type Mutator } from "./study-ui.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 import "./i18n/ns-cron.js";
@@ -24,9 +27,31 @@ export function cronStatus(job: WebCronJob): { label: string; tone: "ok" | "warn
   return { label: i18n.t("cron:status.never"), tone: "muted" };
 }
 
-export function CronJobRow({ job, actions, highlighted }: { job: WebCronJob; actions?: ReactNode; highlighted?: boolean }) {
+export function CronJobRow({ job, actions, highlighted, sessions }: { job: WebCronJob; actions?: ReactNode; highlighted?: boolean; sessions?: readonly WebSession[] }) {
   const { t } = useTranslation("cron");
   const status = cronStatus(job);
+  const showsNext = job.enabled && !!job.nextRunAt;
+  // The shared clock, so "in 12m" counts down while the page stays open (it ticks only while a next run is shown).
+  const now = useNow(showsNext);
+  // A one-shot not counting down to a next run (paused, which clears it) still says when it was set for.
+  // A time with Z or an offset, or a date alone (which the scheduler, like any JS Date, reads as midnight UTC), is an
+  // instant: shown in the reader's zone, with its time. A date-time with no offset is read by the scheduler in the
+  // daemon's zone, not the browser's: it is shown as written, never shifted. A relative one ("1h", counted from when
+  // it was set) says nothing about when: none is shown.
+  const at = job.schedule.kind !== "at" || showsNext ? null : job.nextRunAt ? formatWhen(job.nextRunAt)
+    : /(?:Z|[+-]\d{2}:?\d{2})$|^\d{4}-\d{2}-\d{2}$/i.test(job.schedule.at) && !Number.isNaN(Date.parse(job.schedule.at)) ? formatWhen(Date.parse(job.schedule.at))
+    : /^\d{4}-\d{2}-\d{2}/.test(job.schedule.at) ? job.schedule.at.replace("T", " ") : null;
+  const schedule = describeSchedule(job.schedule);
+  const oneShot = job.schedule.kind === "at" || job.deleteAfterRun;
+  const Icon = oneShot ? CalendarClock : Repeat;
+  // The conversation by the name the rest of the app gives it; the raw key only when the catalog does not list it.
+  const target = sessions?.find((session) => session.id === job.sessionId)?.title;
+  // Only what is known: no "—" for a run that has not happened, nor a next run of a paused job.
+  const cells = [
+    showsNext ? { label: t("nextRun"), value: formatUntil(job.nextRunAt!, now), title: formatWhen(job.nextRunAt) } : null,
+    job.lastRunAt ? { label: t("lastRun"), value: formatWhen(job.lastRunAt) } : null,
+    job.lastStatus || job.interruptedAt ? { label: t("statusLabel"), value: status.label, warn: status.tone === "warn" } : null,
+  ].filter((cell) => cell !== null);
   return <li id={cronRowId(job.id)} tabIndex={-1} aria-current={highlighted ? "true" : undefined}
     className={cn(card, "scroll-mt-4 px-5 py-4", !job.enabled && "opacity-75",
       // Inset: the Study panel scrolls (overflow), which clips a ring drawn outside the card.
@@ -35,17 +60,23 @@ export function CronJobRow({ job, actions, highlighted }: { job: WebCronJob; act
       <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2"><h2 className="m-0 text-[15px] font-medium">{job.name}</h2>
-            <Badge variant={job.enabled ? "secondary" : "outline"} className="rounded-md text-[11px] font-normal tracking-[0.02em]">{job.enabled ? t("enabled") : t("paused")}</Badge>
-            {job.deleteAfterRun && <Badge variant="outline" className="rounded-md text-[11px] font-normal tracking-[0.02em]">{t("oneShot")}</Badge>}</div>
-          <p className={cn(meta, "mt-1 mb-0")}>{job.scheduleLabel} · {job.sessionKey}</p>
+            {/* Running on schedule is the default: only a paused job (or a recurring one that stops after its next run) says so. */}
+            {!job.enabled && <Badge variant="outline" className="rounded-md text-[11px] font-normal tracking-[0.02em]">{t("paused")}</Badge>}
+            {job.deleteAfterRun && job.schedule.kind !== "at" && <Badge variant="outline" className="rounded-md text-[11px] font-normal tracking-[0.02em]">{t("oneShot")}</Badge>}</div>
+          <p data-cron-schedule className={cn(meta, "mt-1 mb-0 flex flex-wrap items-center gap-x-1.5")}>
+            <Icon className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            <span title={schedule.title} className={cn(schedule.raw && "font-mono")}>{schedule.text}</span>
+            {at ? <span data-cron-at>· {at}</span> : null}
+            <span aria-hidden="true">·</span>
+            {target ? <span data-cron-target title={job.sessionKey}>{target}</span> : <span data-cron-target className="font-mono">{job.sessionKey}</span>}
+          </p>
         </div>
         {actions}
       </div>
-      <dl className="mt-3 mb-0 grid grid-cols-3 gap-3 text-[13px] max-phone:grid-cols-1">
-        <div><dt className={meta}>{t("nextRun")}</dt><dd className="m-0">{job.enabled ? formatWhen(job.nextRunAt) : "—"}</dd></div>
-        <div><dt className={meta}>{t("lastRun")}</dt><dd className="m-0">{formatWhen(job.lastRunAt)}</dd></div>
-        <div><dt className={meta}>{t("statusLabel")}</dt><dd className={cn("m-0", status.tone === "warn" && "text-destructive")}>{status.label}</dd></div>
-      </dl>
+      {cells.length > 0 && <dl className="mt-3 mb-0 flex flex-wrap gap-x-10 gap-y-2 text-[13px]">
+        {cells.map((cell) => <div key={cell.label}><dt className={meta}>{cell.label}</dt>
+          <dd className={cn("m-0", "warn" in cell && cell.warn && "text-destructive")} title={"title" in cell ? cell.title : undefined}>{cell.value}</dd></div>)}
+      </dl>}
       <CollapsibleTrigger className="group mt-3 flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
         <ChevronRight className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />{t("message")}</CollapsibleTrigger>
       <CollapsibleContent><p className="mt-2 mb-0 rounded-lg bg-muted px-4 py-3 text-[13px] whitespace-pre-wrap [overflow-wrap:anywhere]">{job.message}</p></CollapsibleContent>
@@ -59,7 +90,7 @@ export function cronRowId(id: string): string { return `cron-job-${id}`; }
 /** How long a linked job stays highlighted. */
 const HIGHLIGHT_MS = 2500;
 
-export function CronList({ jobs, actions, focus = null }: { jobs: WebCronJob[]; actions?: (job: WebCronJob) => ReactNode; focus?: string | null }) {
+export function CronList({ jobs, actions, focus = null, sessions }: { jobs: WebCronJob[]; actions?: (job: WebCronJob) => ReactNode; focus?: string | null; sessions?: readonly WebSession[] }) {
   const { t } = useTranslation("cron");
   const sorted = useMemo(() => [...jobs].sort((a, b) => Number(b.enabled) - Number(a.enabled) || (a.nextRunAt ?? Infinity) - (b.nextRunAt ?? Infinity)), [jobs]);
   const [highlighted, setHighlighted] = useState<string | null>(null);
@@ -78,7 +109,7 @@ export function CronList({ jobs, actions, focus = null }: { jobs: WebCronJob[]; 
   if (!jobs.length) return <Empty icon={<Clock strokeWidth={1.75} />}>{t("empty")}</Empty>;
   return <>
     {focus && !present && <p className={cn(meta, "mt-0 mb-3")} role="status">{t("gone")}</p>}
-    <ul className="m-0 list-none space-y-3 p-0">{sorted.map((job) => <CronJobRow key={job.id} job={job} actions={actions?.(job)} highlighted={highlighted === job.id} />)}</ul>
+    <ul className="m-0 list-none space-y-3 p-0">{sorted.map((job) => <CronJobRow key={job.id} job={job} actions={actions?.(job)} highlighted={highlighted === job.id} sessions={sessions} />)}</ul>
   </>;
 }
 
@@ -165,6 +196,6 @@ export function Cron({ reload, mutator, focus }: { reload: number; mutator: Muta
   const [resource, refetch] = useResource<{ jobs: WebCronJob[] }>("/cron", reload);
   return <Status resource={resource}>{resource.state === "ready" && <>
     {!mutator.live && <p className={cn(meta, "mt-0 mb-3")}>{t("offline")}</p>}
-    <CronList jobs={resource.value.jobs} focus={focus} actions={(job) => <CronActions job={job} mutator={mutator} onDone={refetch} />} />
+    <CronList jobs={resource.value.jobs} focus={focus} sessions={mutator.bootstrap?.sessions} actions={(job) => <CronActions job={job} mutator={mutator} onDone={refetch} />} />
   </>}</Status>;
 }

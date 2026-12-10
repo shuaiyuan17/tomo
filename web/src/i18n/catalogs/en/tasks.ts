@@ -11,8 +11,7 @@ export const tasks = {
   state: { running: "Running", completed: "Done", failed: "Failed", stopped: "Stopped", ended: "Ended" },
   scheduled: {
     heading: "Scheduled", once: "Once", repeats: "Repeats", viewAll: "View all",
-    overdue: "overdue", dueNow: "due now", inMinutes_one: "in {{count}} min", inMinutes_other: "in {{count}} min",
-    inHours_one: "in {{count}} h", inHours_other: "in {{count}} h", today: "Today {{time}}", tomorrow: "Tomorrow {{time}}",
+    overdue: "overdue", dueNow: "due now", inSpan: "in {{span}}", today: "Today {{time}}", tomorrow: "Tomorrow {{time}}",
   },
   control: {
     background: "Move to background", backgroundTitle: "Tomo stops waiting for it; it keeps running and reports back when it is done", stop: "Stop task",

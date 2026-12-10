@@ -188,13 +188,15 @@ function Memory({ reload, focus }: { reload: number; focus: string | null }) {
         </InputGroup>
       </form>
       <div className={cn(card, "min-h-0 overflow-hidden")}>
-        <ScrollArea className="h-[min(560px,calc(100dvh-340px))] max-[900px]:h-64">
+        {/* Radix lays its content out as a table that grows to the longest name; held to the card's width, a row
+            (and its highlight) stays inside and a long name ends in an ellipsis. */}
+        <ScrollArea data-memory-tree className="h-[min(560px,calc(100dvh-340px))] max-[900px]:h-64 [&_[data-slot=scroll-area-viewport]>div]:block!">
           <div className="p-2">
             {query ? <Status resource={search} empty={search.state === "ready" && !search.value.results.length ? <p className="m-2 text-[13px] text-muted-foreground">{t("memory.noMatches")}</p> : undefined}>
               <ul className="m-0 list-none space-y-0.5 p-0">{search.state === "ready" && search.value.results.map((hit, i) =>
                 <li key={`${hit.path}:${hit.line}:${i}`}><button type="button" onClick={() => setSelected(hit.path)}
                   className={cn("block w-full rounded-lg px-2.5 py-2 text-left hover:bg-foreground/[0.06]", selected === hit.path && "bg-foreground/[0.06]")}>
-                  <span className={cn(meta, "block")}>{hit.path}:{hit.line}</span>
+                  <span className={cn(meta, "block truncate")} title={hit.path}>{hit.path}:{hit.line}</span>
                   <span className="block truncate text-[13px]">{hit.text}</span></button></li>)}</ul>
               {search.state === "ready" && search.value.truncated && <p className={cn(meta, "m-2")}>{t("memory.searchTruncated")}</p>}
             </Status>
@@ -208,7 +210,7 @@ function Memory({ reload, focus }: { reload: number; focus: string | null }) {
                   className={cn("flex w-full items-center gap-1.5 rounded-lg py-1.5 pr-2 text-left text-[13px] hover:bg-foreground/[0.06]", selected === entry.path && "bg-foreground/[0.08] font-medium")}>
                   {entry.kind === "directory" ? <><ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", isOpen && "rotate-90")} /><Folder className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} /></>
                     : <FileText className="ml-5 size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />}
-                  <span className="truncate">{name}</span></button></li>;
+                  <span className="min-w-0 truncate" title={name}>{name}</span></button></li>;
               })}</ul>
               {tree.state === "ready" && tree.value.truncated && <p className={cn(meta, "m-2")}>{t("memory.treeTruncated")}</p>}</Status>}
           </div>
@@ -298,7 +300,7 @@ function Mcp({ reload, mutator, ownerId }: { reload: number; mutator: Mutator; o
           <div className="flex flex-wrap items-center gap-2"><h2 className="m-0 font-mono text-[14px] font-medium">{name}</h2>
             {server ? <>
               <Badge variant="outline" className="rounded-md text-[11px] font-normal tracking-[0.02em]">{server.type}</Badge>
-              <Badge variant={server.enabled ? "secondary" : "outline"} className="rounded-md text-[11px] font-normal tracking-[0.02em]">{server.enabled ? t("mcp.enabled") : t("mcp.disabled")}</Badge>
+              {!server.enabled && <Badge variant="outline" className="rounded-md text-[11px] font-normal tracking-[0.02em]">{t("mcp.disabled")}</Badge>}
               {server.oauth && <Badge variant="outline" className="rounded-md text-[11px] font-normal tracking-[0.02em]">OAuth</Badge>}
               {server.alwaysLoad && <Badge variant="outline" className="rounded-md text-[11px] font-normal tracking-[0.02em]">{t("mcp.alwaysLoaded")}</Badge>}
             </> : <Badge variant="outline" className="rounded-md text-[11px] font-normal tracking-[0.02em]">{t("mcp.sessionProvided")}</Badge>}

@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { CronStore } from "../src/cron/store.js";
 import { WebCron } from "../src/web/inspection.js";
+import { webSessionId } from "../src/web/owner.js";
 import { breakStore, repairStore } from "./helpers/cron.js";
 import { WebData } from "../src/web/data.js";
 import { WebChannel } from "../src/channels/web.js";
@@ -29,6 +30,10 @@ describe("WebCron.list", () => {
     const job = store.add({ name: "Example task", schedule: { kind: "every", everyMs: 60_000 }, message: "Review the test note", sessionKey: "dm:owner" });
     expect((await web.list()).jobs).toEqual([expect.objectContaining({ id: job.id, name: "Example task", message: "Review the test note",
       sessionKey: "dm:owner", scheduleLabel: "every 1m", enabled: true, lastStatus: null })]);
+  });
+  it("names the job's session by its web id, so the page can show the conversation's title", async () => {
+    store.add({ name: "Group job", schedule: { kind: "every", everyMs: 60_000 }, message: "m", sessionKey: "telegram:-2" });
+    expect((await web.list()).jobs[0].sessionId).toBe(webSessionId("telegram:-2"));
   });
   it("reports an unreadable store as unavailable, not as no jobs", async () => {
     breakStore(path);

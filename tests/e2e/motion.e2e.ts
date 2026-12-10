@@ -58,14 +58,20 @@ afterEach(async () => { await Promise.all(browser?.contexts().map((context) => c
 
 async function open(hash = "", options: BrowserContextOptions = {}): Promise<Page> {
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 }, ...options });
-  // The screen window is offered only where the daemon can capture; offer it here.
-  await page.route("**/api/v1/bootstrap", async (route) => {
+  // The screen window is offered only where the daemon can capture (macOS); offer it on every
+  // platform, by path: the first bootstrap carries the entry token in its query. Its stream is
+  // the one a daemon that cannot capture gives (unavailable), so no real screen is read here.
+  let offered = 0;
+  await page.route((at) => at.pathname === "/api/v1/bootstrap", async (route) => {
     const response = await route.fetch({ headers: { ...await route.request().allHeaders(), "sec-fetch-site": "same-origin" } });
     const json = await response.json() as { capabilities?: Record<string, unknown> };
+    offered++;
     await route.fulfill({ response, body: JSON.stringify({ ...json, capabilities: { ...json.capabilities, screen: true } }) });
   });
+  await page.route((at) => at.pathname === "/api/v1/screen", (route) => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "screen_unavailable" }) }));
   await page.goto(`${url}/?t=${token}${hash ? `#${hash}` : ""}`);
   await browserExpect(page.getByText("Connected", { exact: true })).toBeVisible();
+  expect(offered).toBeGreaterThan(0);
   return page;
 }
 

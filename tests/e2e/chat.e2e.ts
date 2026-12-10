@@ -54,9 +54,17 @@ afterEach(async () => { await Promise.all(browser?.contexts().map((context) => c
 it("keeps private history locked without the access link", async () => {
   const anonymous = await browser.newPage();
   await anonymous.goto(url);
-  await browserExpect(anonymous.getByText("Access link required", { exact: true })).toBeVisible();
-  await browserExpect(anonymous.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
-  await browserExpect(anonymous.getByRole("alert")).toContainText("tomo web");
+  await browserExpect(anonymous.locator("header [role=status]")).toContainText("Access link required");
+  // A page of its own, centred like the empty chat: what is missing and how to get it. No composer to type into.
+  const state = anonymous.getByTestId("locked-state");
+  await browserExpect(state.getByRole("heading", { name: "Access link required" })).toBeVisible();
+  await browserExpect(state).toContainText("tomo web");
+  const box = (await state.boundingBox())!;
+  const middle = box.y + box.height / 2, height = anonymous.viewportSize()!.height;
+  expect(middle).toBeGreaterThan(height * 0.3);
+  expect(middle).toBeLessThan(height * 0.7);
+  await browserExpect(anonymous.getByRole("textbox", { name: "Message Tomo" })).toBeHidden();
+  await browserExpect(anonymous.getByRole("button", { name: "Send", exact: true })).toBeHidden();
   await anonymous.close();
 });
 

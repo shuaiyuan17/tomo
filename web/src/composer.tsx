@@ -109,7 +109,7 @@ function fitComposer(element: HTMLTextAreaElement | null) {
 
 const IMAGE_ACCEPT = "image/png,image/jpeg,image/gif,image/webp,image/heic,image/heif,.heic,.heif";
 
-export const Composer = memo(function Composer({ handle, store, session, sessionId, agent, latest, turnActive, canAttach, uploadsOn, filesOn, claim, onAccepted, onSent, onDismiss }: {
+export const Composer = memo(function Composer({ handle, store, session, sessionId, agent, latest, turnActive, canAttach, uploadsOn, filesOn, claim, onAccepted, onSent, onDismiss, hidden }: {
   handle: Ref<ComposerHandle>;
   store: WebStore; session?: WebSession; sessionId: string; agent: string;
   /** The conversation's latest request, and whether a turn is running in it. */
@@ -118,6 +118,7 @@ export const Composer = memo(function Composer({ handle, store, session, session
   /** A send is going out: the chat takes the reader to its bubble. */ claim: (key: string) => void;
   /** A request was accepted: the history is read again. */ onAccepted: () => void;
   /** Previews of what a send carried, for its pending bubble. */ onSent: (requestId: string, sent: SentAttachments) => void;
+  /** Not shown (the page is locked); kept mounted, so a draft survives. */ hidden?: boolean;
   /** A dismissal starts (any confirmation on a bubble closes). */ onDismiss: () => void;
 }) {
   useTranslation("chat");
@@ -331,7 +332,7 @@ export const Composer = memo(function Composer({ handle, store, session, session
   const showStop = writable && turnActive && live && !canSendWith(draft, attachments.items) && !sending && !uncertain;
   // The SDK's predicted next message: offered only while the composer is empty and idle.
   const suggestion = writable && !turnActive && !draft && !attachments.items.length && !resending && !uncertain ? sessionSuggestion : undefined;
-  return <div data-intro="shell" className="mx-auto w-full max-w-[740px]">
+  return <div data-intro="shell" className="mx-auto w-full max-w-[740px]" hidden={hidden}>
     <StatusLine store={store} sessionId={sessionId} note={note} latest={latest} agent={agent} turnActive={turnActive} checked={checked} />
     {suggestion && <button type="button" onClick={() => { setDraft(suggestion); input.current?.focus(); }} title={i18n.t("chat:composer.suggestion")}
       className="motion-enter mb-2 flex max-w-full items-center gap-1.5 rounded-full border bg-card px-3 py-1.5 text-left text-[12.5px] text-muted-foreground shadow-xs transition-colors hover:border-muted-foreground/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">

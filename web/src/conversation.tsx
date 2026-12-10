@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ImagePlus, X } from "lucide-react";
+import { ImagePlus, KeyRound, X } from "lucide-react";
 import type { WebRequest, WebSession } from "../../src/web/protocol.js";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -70,6 +70,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   const group = session?.kind === "group";
   const writable = !!session?.writable;
   const live = connection === "live";
+  const locked = connection === "locked";
   const uploadsOn = bootstrap?.capabilities?.uploads !== false; // Off with saveInboundImages: no durable copy to keep with the message.
   const filesOn = bootstrap?.capabilities?.files === true; // Any other file: on with saveInboundFiles (filed by path, as iMessage's are).
   const canAttach = writable && live && (uploadsOn || filesOn);
@@ -288,7 +289,6 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
     {bootstrap?.setupRequired && <div className={cn(notice, "mx-auto mb-4 w-full max-w-[740px]")} role="alert">{bootstrap.setupRequired === "ambiguous"
       ? <Trans ns="chat" i18nKey="notice.ambiguous" components={{ code: <code /> }} />
       : <Trans ns="chat" i18nKey="notice.setup" components={{ code: <code /> }} />}</div>}
-    {connection === "locked" && <div className={cn(notice, "mx-auto mb-4 w-full max-w-[740px]")} role="alert"><Trans ns="chat" i18nKey="notice.locked" components={{ code: <code /> }} /></div>}
     {/* A conversation (and a rewritten history) opens afresh: at its last turn. */}
     <ChatScroller key={scope} handle={scroller} busy={turnActive} lastRowId={rows.at(-1)?.id} intro={intro}
       keys={scrollerKeys} top={<>
@@ -297,7 +297,12 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
       {tools.unreadable && <ToolsUnreadableNote />}
       {historyStatus === "error" && <div className={cn(notice, "mx-auto mb-4 flex max-w-[740px] items-center gap-3")} role="alert">{i18n.t("chat:history.unavailable")} <Button variant="outline" size="sm" className="rounded-lg" onClick={reload}>{i18n.t("home:retry")}</Button></div>}
       {historyStatus === "loading" && sessionId && <HistorySkeleton label={i18n.t("chat:history.opening")} />}
-      {historyStatus === "ready" && history.messages.length === 0 && blocks.length === 0 && pendingUsers.length === 0 && <div className="m-auto flex h-full min-h-56 max-w-md flex-col items-center justify-center pb-12 text-center"><Mark className="mb-4 size-16 stroke-[1.3]" /><h2 className="mt-2 mb-3 font-serif text-[28px] font-normal">{i18n.t("chat:empty.heading")}</h2><p className="m-0 max-w-80 text-sm text-muted-foreground">{group ? i18n.t("chat:empty.group") : i18n.t("chat:empty.body")}</p></div>}
+      {/* Without the access link nothing here can work: a page of its own, at the level of the empty chat, and no composer. */}
+      {locked && <div data-testid="locked-state" role="alert" className="m-auto flex h-full min-h-56 max-w-md flex-col items-center justify-center pb-12 text-center">
+        <KeyRound aria-hidden="true" className="mb-4 size-12 text-muted-foreground" strokeWidth={1.25} />
+        <h2 className="mt-2 mb-3 font-serif text-[28px] font-normal">{i18n.t("common:connection.locked")}</h2>
+        <p className="m-0 text-sm leading-relaxed text-muted-foreground [&_code]:font-mono [&_code]:text-[0.92em] [&_code]:whitespace-nowrap [&_code]:text-foreground"><Trans ns="chat" i18nKey="notice.locked" components={{ code: <code /> }} /></p></div>}
+      {!locked && historyStatus === "ready" && history.messages.length === 0 && blocks.length === 0 && pendingUsers.length === 0 && <div className="m-auto flex h-full min-h-56 max-w-md flex-col items-center justify-center pb-12 text-center"><Mark className="mb-4 size-16 stroke-[1.3]" /><h2 className="mt-2 mb-3 font-serif text-[28px] font-normal">{i18n.t("chat:empty.heading")}</h2><p className="m-0 max-w-80 text-sm text-muted-foreground">{group ? i18n.t("chat:empty.group") : i18n.t("chat:empty.body")}</p></div>}
       {/* The first shown row's day, outside the rows: on "Load earlier" only its text changes. */}
       {dividers.first && <DayDivider label={dividers.first} />}
       </>}>
@@ -326,6 +331,6 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
     </ChatScroller>
     <Composer handle={composer} store={store} session={session} sessionId={sessionId} agent={agent} latest={latest} turnActive={turnActive}
       canAttach={canAttach} uploadsOn={uploadsOn} filesOn={filesOn} claim={claim} onAccepted={reload}
-      onSent={onSent} onDismiss={onDismiss} />
+      onSent={onSent} onDismiss={onDismiss} hidden={locked} />
   </main>;
 });

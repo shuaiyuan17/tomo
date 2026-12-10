@@ -1875,3 +1875,94 @@ it("the history softens at both edges: a fade under the header and a taller one 
     { height: 32, top: expect.any(Number), bottom: 0, image: true, clear: true, inert: true }]);
   await page.setViewportSize({ width: 1440, height: 900 });
 });
+
+it("the page comes in on a cold start — frame, then names, then what was loaded, all within 600ms — and never on moving around in it, nor under reduced motion", async () => {
+  const store = new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });
+  store.append("dm:owner", { role: "user", channel: "web", content: "Intro hello", timestamp: Date.now() - 2_000 });
+  store.append("dm:owner", { role: "assistant", channel: "web", content: "Intro reply", timestamp: Date.now() - 1_000 });
+  // Every entrance animation the page runs, by layer, as it starts (polled each frame from the first script on),
+  // with when it ends on the page's clock. `intro-slow` in sessionStorage slows the clock and the timers the page's
+  // code reads (not the animations'), so what was loaded is always "there in the first moment" and its wiring is checked.
+  await page.addInitScript(() => {
+    const real = performance.now.bind(performance);
+    const slow = Number(sessionStorage.getItem("intro-slow") || 1);
+    if (slow > 1) {
+      const t0 = real(); performance.now = () => t0 + (real() - t0) / slow;
+      const timeout = window.setTimeout.bind(window);
+      window.setTimeout = ((fn: TimerHandler, ms?: number, ...rest: unknown[]) => timeout(fn, (ms ?? 0) * slow, ...rest)) as typeof window.setTimeout;
+    }
+    const seen: Record<string, { delay: number; end: number }> = {};
+    const flags: { attrAt?: number } = {};
+    (window as unknown as { __intro: unknown }).__intro = { seen, flags };
+    const layer = (el: Element) => el.matches('[data-testid="app-header"]') ? "shell" : el.matches('[data-testid="header-title"]') ? "title"
+      : el.matches('[data-intro="shell"]') ? "frame" : el.matches('[data-slot="message-scroller"]') ? "content"
+      : el.matches("#sidebar nav") ? "nav" : el.closest("#sidebar") ? "sidebar"
+      : el.matches('[role="tabpanel"]') ? "page" : el.closest("#study") ? "tabs" : "other";
+    const look = () => {
+      if (flags.attrAt === undefined && document.documentElement.hasAttribute("data-intro")) flags.attrAt = real();
+      for (const animation of document.getAnimations()) {
+        const name = (animation as CSSAnimation).animationName ?? "";
+        const target = (animation.effect as KeyframeEffect | null)?.target;
+        if (!name.startsWith("intro-") || !target) continue;
+        const timing = animation.effect!.getComputedTiming();
+        seen[layer(target)] ??= { delay: Number(timing.delay ?? 0), end: real() + Number(timing.endTime ?? 0) - Number(timing.localTime ?? 0) };
+      }
+      if (real() < 8_000) requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+  type Intro = { seen: Record<string, { delay: number; end: number }>; flags: { attrAt?: number } };
+  const intro = () => page.evaluate(() => (window as unknown as { __intro: Intro }).__intro);
+  // A fresh load, read once what it loads is on screen (and its rise has had time to start).
+  const coldStart = async (hash = "") => {
+    await page.goto(`${url}/${hash}`);
+    await page.reload();
+    await browserExpect(page.locator('[data-connection="live"]')).toBeAttached();
+    await browserExpect(hash ? page.getByRole("tabpanel") : page.getByLabel("Conversation history")).toContainText(hash ? /\S/ : "Intro reply");
+    await page.waitForTimeout(1_000);
+    return intro();
+  };
+
+  const { seen, flags } = await coldStart();
+  await browserExpect(page.getByLabel("Conversation history")).toContainText("Intro reply");
+  expect(flags.attrAt).toBeTypeOf("number");
+  // The frame and the names always play; what was loaded plays when its data is there in the first moment
+  // (a slow start lets it just appear: checked below with the page's clock slowed).
+  expect(Object.keys(seen)).toEqual(expect.arrayContaining(["frame", "nav", "shell", "title"]));
+  expect(Object.keys(seen).filter((layer) => !["content", "frame", "nav", "shell", "sidebar", "title"].includes(layer))).toEqual([]);
+  // Frame first, names a moment later, what was loaded last; all of it over within 600ms (a frame's slack).
+  expect(seen.shell!.delay).toBe(0);
+  expect(seen.frame!.delay).toBe(0);
+  expect(seen.title!.delay).toBeGreaterThan(0);
+  expect(seen.nav!.delay).toBe(seen.title!.delay);
+  for (const entry of Object.values(seen)) expect(entry.end - flags.attrAt!).toBeLessThanOrEqual(600 + 20);
+  // Over, and gone: nothing left to replay.
+  expect(await page.evaluate(() => ({ attr: document.documentElement.hasAttribute("data-intro"), classes: document.querySelectorAll(".intro-rise, .intro-title, .intro-wait").length })))
+    .toEqual({ attr: false, classes: 0 });
+
+  // Moving around: the Study, Home and back to the conversation come in as they always did.
+  const running = () => page.evaluate(() => document.getAnimations().filter((a) => ((a as CSSAnimation).animationName ?? "").startsWith("intro-")).length);
+  await page.locator("#sidebar nav button").nth(2).click();
+  await browserExpect(page.getByRole("tabpanel")).toBeVisible();
+  expect(await running()).toBe(0);
+  expect(await page.locator("#study").evaluate((el) => el.outerHTML.includes("intro-"))).toBe(false);
+  await page.locator("#sidebar nav button").nth(0).click();
+  await browserExpect(page.getByLabel("Conversation history")).toBeVisible();
+  expect(await running()).toBe(0);
+
+  // What was loaded rises after the names, wherever the page opens: the conversation and the sidebar's list,
+  // and the Study's tabs (with the names) and page.
+  await page.evaluate(() => sessionStorage.setItem("intro-slow", "30"));
+  const slowed = await coldStart();
+  expect(Object.keys(slowed.seen)).toEqual(expect.arrayContaining(["content", "sidebar"]));
+  expect(slowed.seen.content!.delay).toBeGreaterThan(slowed.seen.title!.delay);
+  const study = await coldStart("#study/todos");
+  expect(Object.keys(study.seen)).toEqual(expect.arrayContaining(["page", "tabs"]));
+  await page.evaluate(() => sessionStorage.removeItem("intro-slow"));
+
+  // Reduced motion: the page is simply there.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const reduced = await coldStart();
+  await browserExpect(page.getByLabel("Conversation history")).toContainText("Intro reply");
+  expect(reduced).toEqual({ flags: {}, seen: {} });
+});

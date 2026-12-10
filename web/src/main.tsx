@@ -9,6 +9,7 @@ import { onResume, repaint } from "./resume.js";
 import { trackKeyboardViewport } from "./keyboard-viewport.js";
 import { ActivityEnvProvider, publishSubsessions } from "./activity-env.js";
 import { useMountedFor } from "./motion.js";
+import { startIntro } from "./intro.js";
 import { runningCount } from "./tasks.js";
 import { studyLabel, useStudyRoute, type StudyPage } from "./study-data.js";
 import { applyConfiguredLocale, configuredLocaleUpdate, useTranslation } from "./i18n/index.js";
@@ -360,4 +361,6 @@ export function App() {
   </div></AgentNameContext.Provider></TooltipProvider>;
 }
 
+// The entrance plays from the first render (intro.ts).
+startIntro();
 createRoot(document.getElementById("root")!).render(<App />);

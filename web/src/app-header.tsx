@@ -56,7 +56,7 @@ export const AppHeader = memo(function AppHeader({ headerRef, title, menu, chat,
   connection: ReturnType<typeof useWeb>["connection"];
 }) {
   const { t } = useTranslation();
-  return <header ref={headerRef} data-testid="app-header" className="relative z-10 flex h-(--app-header) shrink-0 items-center gap-3 border-b px-5 pt-[env(safe-area-inset-top)] max-overlay:px-4 max-phone:gap-2 max-phone:px-2.5">
+  return <header ref={headerRef} data-testid="app-header" data-intro="shell" className="relative z-10 flex h-(--app-header) shrink-0 items-center gap-3 border-b px-5 pt-[env(safe-area-inset-top)] max-overlay:px-4 max-phone:gap-2 max-phone:px-2.5">
     <Tip label={t("header.menu")} side="bottom">
       <Button ref={menu.ref} variant="ghost" size="icon" aria-expanded={menu.pressed} aria-controls="sidebar" aria-label={t("header.menuLabel")}
         onClick={menu.onToggle}
@@ -65,7 +65,7 @@ export const AppHeader = memo(function AppHeader({ headerRef, title, menu, chat,
     <a className="flex shrink-0 items-center gap-1.5 font-serif text-[21px] leading-none tracking-[-0.8px] text-foreground no-underline" href="/" aria-label={t("header.homeLink")}>
       <Mark className="size-6" /><span className="max-[360px]:sr-only">tomo<span className="text-primary">.</span></span></a>
     <Separator orientation="vertical" className="h-4" />
-    <span data-testid="header-title" className="min-w-0 truncate text-[13px] text-muted-foreground" title={title}>{title}</span>
+    <span data-testid="header-title" data-intro="title" className="min-w-0 truncate text-[13px] text-muted-foreground" title={title}>{title}</span>
     <div className="ml-auto flex shrink-0 items-center gap-0.5 max-phone:gap-2 pointer-coarse:gap-2">
       {onCommand && <Tip label={<span className="inline-flex items-center gap-1.5">{t("command.trigger")}<Kbd className="h-4 border-background/25 bg-background/15 px-1 text-[10px] text-background">{COMMAND_SHORTCUT}</Kbd></span>} side="bottom">
         <Button type="button" variant="ghost" size="sm" aria-label={t("command.trigger")} onClick={onCommand}

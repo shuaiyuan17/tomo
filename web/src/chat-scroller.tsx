@@ -1,4 +1,5 @@
-import { createContext, memo, useContext, useEffect, useImperativeHandle, useMemo, useRef, type ReactNode, type Ref } from "react";
+import { createContext, memo, useContext, useEffect, useImperativeHandle, useMemo, useRef, type CSSProperties, type ReactNode, type Ref } from "react";
+import { cn } from "@/lib/utils";
 import { ArrowDown } from "lucide-react";
 import {
   MessageScroller, MessageScrollerContent, MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport,
@@ -47,11 +48,12 @@ const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(pre
  * blockKey), so a streamed reply and its recorded copy count once.
  * `top`: what sits above the transcript (Load earlier, notes); not rows.
  */
-export function ChatScroller(props: { keys: readonly string[]; lastRowId?: string; busy: boolean; top: ReactNode; handle: Ref<ChatScrollerHandle>; children: ReactNode }) {
+export function ChatScroller(props: { keys: readonly string[]; lastRowId?: string; busy: boolean; top: ReactNode; handle: Ref<ChatScrollerHandle>; children: ReactNode;
+  /** The history's part in the page's entrance (intro.ts): the rows, what is above them (the empty conversation's welcome) and its edges, as one. */ intro?: { className?: string; style?: CSSProperties } }) {
   return <MessageScrollerProvider autoScroll defaultScrollPosition="last-anchor"><Frame {...props} /></MessageScrollerProvider>;
 }
 
-function Frame({ keys, lastRowId, busy, top, handle, children }: Parameters<typeof ChatScroller>[0]) {
+function Frame({ keys, lastRowId, busy, top, handle, children, intro }: Parameters<typeof ChatScroller>[0]) {
   useTranslation("chat");
   const { end } = useMessageScrollerScrollable();
   const { visibleMessageIds } = useMessageScrollerVisibility();
@@ -94,7 +96,7 @@ function Frame({ keys, lastRowId, busy, top, handle, children }: Parameters<type
   const refollow = (el: HTMLElement) => { if (el.scrollHeight - el.scrollTop - el.clientHeight <= 2) scrollToEnd({ behavior: "auto" }); };
   const touchY = useRef<number | null>(null);
   const count = unseen.size;
-  return <MessageScroller className="-mr-4 min-h-0 w-auto flex-1 self-stretch max-phone:-mr-2">
+  return <MessageScroller style={intro?.style} className={cn("-mr-4 min-h-0 w-auto flex-1 self-stretch max-phone:-mr-2", intro?.className)}>
     <MessageScrollerViewport ref={viewport} aria-label={i18n.t("chat:scroll.history")} className="pt-6 pr-4 pb-6 max-phone:pt-4 max-phone:pr-2"
       onPointerDown={(e) => {
         release.current();

@@ -14,9 +14,9 @@
  * transform (`--app-shift`): it follows the pan, and it becomes the containing
  * block of the fixed layers inside it (the Tasks overlay, the Home chat panel,
  * scrims, the Screen window), so they end at the keyboard too. Only then: a
- * transformed ancestor clips fixed layers under an overflow, such as the
- * image lightbox in the chat; opening it moves focus off the field, which
- * puts the keyboard, and so the transform, away.
+ * transformed ancestor clips fixed layers under an overflow, such as a file
+ * preview in the chat (the image lightbox is on <body>); opening one moves
+ * focus off the field, which puts the keyboard, and so the transform, away.
  *
  * Nothing here touches focus. While an IME is composing (Chinese, Japanese)
  * the scroll reset waits for `compositionend`, so the candidate window is not

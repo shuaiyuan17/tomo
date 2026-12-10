@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { ChevronLeft, ChevronRight, Download, FileIcon, ImageIcon, X } from "lucide-react";
 import { Text } from "./markdown.js";
 import { PREVIEW_LIMIT, previewKind, previewText, splitMessage, type SentFile } from "./attachments.js";
@@ -294,7 +295,10 @@ function Lightbox({ src, pictures, onShow, onClose }: { src?: string; pictures: 
   const swiped = useRef(false);
   if (!motion.mounted || !shown) return null;
   const sideButton = "absolute top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-full bg-black/40 text-white transition-colors hover:bg-black/60 max-phone:size-9";
-  return <div ref={dialog} role="dialog" aria-modal="true" aria-label={i18n.t("chat:image.alt")} data-lightbox=""
+  // On <body>, not in the message: an overlay inside `.markdown` would be its last child, and the
+  // text above it would get back the bottom margin `:last-child` takes away (the bubble grew while
+  // the picture was open). The message's own styles do not reach it there either.
+  return createPortal(<div ref={dialog} role="dialog" aria-modal="true" aria-label={i18n.t("chat:image.alt")} data-lightbox=""
     onClick={() => { if (swiped.current) { swiped.current = false; return; } onClose(); }}
     onPointerDown={(e) => { swiped.current = false; down.current = paged && e.pointerType !== "mouse" && !(e.target as Element).closest("button") ? { x: e.clientX, y: e.clientY } : null; }}
     onPointerUp={(e) => {
@@ -319,7 +323,7 @@ function Lightbox({ src, pictures, onShow, onClose }: { src?: string; pictures: 
     <img key={shown} src={shown} alt={paged ? i18n.t("chat:image.position", { index: at + 1, count: pictures.length }) : i18n.t("chat:image.alt")}
       onClick={(e) => { e.stopPropagation(); swiped.current = false; }} draggable={false}
       className="max-h-[90vh] max-w-[92vw] rounded-lg object-contain shadow-2xl transition-[opacity,scale] duration-[180ms] select-none group-data-[state=closed]/dialog:scale-95 group-data-[state=closed]/dialog:opacity-0 motion-safe:animate-in motion-safe:fade-in-0" />
-  </div>;
+  </div>, document.body);
 }
 
 /** The message a reply quotes: one or two muted lines; clickable when the original is in view. */

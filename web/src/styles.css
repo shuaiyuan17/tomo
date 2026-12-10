@@ -28,6 +28,10 @@
 }
 
 @custom-variant dark (&:where(.dark, .dark *));
+/* Focus rings are for the keyboard: after a click or a tap (`data-input="pointer"` on <html>,
+   input-modality.ts) a control that gets focus back from a closing overlay shows none, in every
+   browser. Text fields keep theirs: you type there. An outline or a ring (box-shadow) takes no room. */
+@custom-variant focus-visible (&:focus-visible:not(:where([data-input="pointer"] :not(input, textarea, select, [contenteditable]))));
 
 /* The paper palette, expressed as shadcn tokens. Light and dark keep the
    values the UI has always used. */
@@ -222,6 +226,8 @@
   html, body { @apply h-full; }
   body { @apply bg-background text-foreground font-sans antialiased; font-size: 16px; line-height: 1.6; }
   :focus-visible { @apply outline-2 outline-offset-2 outline-ring; }
+  /* Not the browser's own ring either (see the focus-visible variant above). */
+  [data-input="pointer"] :focus-visible:not(input, textarea, select, [contenteditable]) { outline-style: none; }
   a { @apply text-primary underline-offset-4; }
   /* Selected text in the palette's green (light) / sand (dark), not the browser's blue. */
   ::selection { background-color: color-mix(in srgb, var(--primary) 24%, transparent); }

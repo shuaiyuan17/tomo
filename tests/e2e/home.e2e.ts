@@ -463,6 +463,13 @@ it("below 1440px the room is never squeezed between both side columns: the one o
     await browserExpect.poll(() => widths(page)).toEqual({ roomy: true, chat: true, rail: false, sideways: false });
     await chat.click();
     await browserExpect.poll(() => widths(page)).toEqual({ roomy: true, chat: false, rail: true, sideways: false });
+    // From the conversation alone (Tasks closed), one press of Tasks shows the rail.
+    await tasks.click();
+    await browserExpect.poll(() => widths(page)).toEqual({ roomy: true, chat: false, rail: false, sideways: false });
+    await chat.click();
+    await browserExpect.poll(() => widths(page)).toEqual({ roomy: true, chat: true, rail: false, sideways: false });
+    await tasks.click();
+    await browserExpect.poll(() => widths(page)).toEqual({ roomy: true, chat: false, rail: true, sideways: false });
     await page.close();
   }
   // Wide enough, both stay pinned beside the room.

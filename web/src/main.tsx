@@ -285,8 +285,8 @@ export function App() {
   const toggleTasks = useCallback(() => {
     setMenuOpen(false);
     if (overlayNow.current) setHomeChatOpen(false);
-    if (railAwayNow.current) { setHomeChatOpen(false); return; }
-    if (crowdedNow.current && !tasksOpenNow.current) setHomeChatOpen(false);
+    // Crowded and not on screen (closed, or open but kept away): show it, putting the conversation away.
+    if (crowdedNow.current && (!tasksOpenNow.current || railAwayNow.current)) { setHomeChatOpen(false); setTasksOpen(true); return; }
     setTasksOpen((open) => !open);
   }, [setHomeChatOpen, setTasksOpen]);
   const toggleScreen = useCallback(() => { if (screen) closeScreen(); else setScreenOpen(true); }, [screen, closeScreen]);

@@ -434,6 +434,20 @@ function SubsessionComposer({ id, writable, ended, onSend }: { id: string; writa
   const ime = useRef(createCompositionGuard());
   const input = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => { fitSubsessionComposer(input.current); }, [draft]);
+  // A width change (the rail dragged, the view hidden under a task and shown again) re-wraps the
+  // text: measure again, as the chat's composer does. Our own height change is not one.
+  useEffect(() => {
+    const element = input.current;
+    if (!element || typeof ResizeObserver === "undefined") return;
+    let width = element.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (element.clientWidth === width) return;
+      width = element.clientWidth;
+      fitSubsessionComposer(element);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
   const canSend = writable && draft.trim().length > 0;
   const submit = (e: FormEvent) => {
     e.preventDefault();

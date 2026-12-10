@@ -423,3 +423,19 @@ describe("camera glide", () => {
     reduced.made.dispose();
   });
 });
+
+describe("the view's glide after a drag", () => {
+  it("lasts as long at 120 Hz as at 60 Hz: the damping each update takes scales with the frame's length", async () => {
+    const { made } = await stage();
+    const internals = made as unknown as { tick: (t: number) => void; fastUntil: number; controls: { dampingFactor: number } };
+    internals.fastUntil = Infinity; // drawing at full rate, as while the view glides
+    const step = (seconds: number) => { clock += seconds; internals.tick(clock * 1000); return internals.controls.dampingFactor; };
+    step(1 / 60);
+    const at60 = step(1 / 60);
+    expect(at60).toBeCloseTo(0.12, 3);
+    const at120 = step(1 / 120);
+    // Two 120 Hz frames leave as much glide as one 60 Hz frame.
+    expect((1 - at120) ** 2).toBeCloseTo(1 - at60, 4);
+    made.dispose();
+  });
+});

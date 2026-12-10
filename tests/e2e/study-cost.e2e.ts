@@ -156,3 +156,30 @@ it("Refresh turns its icon a whole turn (never snapping back from halfway); a pa
   const tops = await frames(page, "#study [role=tabpanel]", "(el) => el.getAttribute('aria-label') === 'Cost' ? -1 : el.scrollTop", () => page.evaluate(() => { window.location.hash = "study/config"; }), 0);
   expect(tops.every((v) => v === null || v <= 0)).toBe(true);
 });
+
+it("the tab underline is drawn at its own width (not a 1px bar stretched), and a page opened on a phone brings its tab into view", async () => {
+  await boot({});
+  const page = await open({ viewport: { width: 1280, height: 900 } }, "study/todos");
+  await page.getByRole("tab", { name: "Cost" }).click();
+  const underline = page.locator("[data-slot=tabs-indicator]");
+  await browserExpect(page.getByRole("tab", { name: "Cost" })).toHaveAttribute("data-state", "active");
+  await page.waitForTimeout(300); // the glide
+  const drawn = await underline.evaluate((bar) => {
+    const tab = document.querySelector<HTMLElement>('[role="tab"][data-state="active"]')!.getBoundingClientRect();
+    const box = bar.getBoundingClientRect();
+    return { scale: new DOMMatrix(getComputedStyle(bar).transform).a, width: Math.round(box.width), tab: Math.round(tab.width) - 12,
+      left: Math.round(box.left - tab.left) };
+  });
+  // A scaled 1px bar stretches its rounded ends into a long smear; the bar is its real width.
+  expect(drawn).toEqual({ scale: 1, width: drawn.tab, tab: drawn.tab, left: 6 });
+
+  const phone = await open({ ...devices["iPhone 14"], defaultBrowserType: undefined }, "study/cron");
+  await browserExpect(phone.getByRole("tab", { name: "Cron" })).toHaveAttribute("data-state", "active");
+  const seen = await phone.getByRole("tab", { name: "Cron" }).evaluate((tab) => {
+    const strip = tab.closest('[role="tablist"]')!.getBoundingClientRect(), box = tab.getBoundingClientRect();
+    return box.left >= strip.left && box.right <= strip.right;
+  });
+  expect(seen).toBe(true);
+  // Only sideways: the page itself did not move.
+  expect(await phone.evaluate(() => document.scrollingElement!.scrollTop)).toBe(0);
+});

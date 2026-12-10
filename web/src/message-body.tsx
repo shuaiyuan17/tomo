@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Download, FileIcon, ImageIcon, X } from "lucide-react";
 import { Text } from "./markdown.js";
 import { PREVIEW_LIMIT, previewKind, previewText, splitMessage, type SentFile } from "./attachments.js";
@@ -213,11 +213,19 @@ const mediaUrl = (sessionId: string, path: string) => `/api/v1/sessions/${sessio
 
 function Thumbnail({ src, sticker, onOpen }: { src: string; sticker: boolean; onOpen: () => void }) {
   const [failed, setFailed] = useState(false);
+  // Until the picture arrives the button holds a box of its own (not a zero-size sliver that jumps
+  // open), and the picture fades in over it instead of popping in line by line.
+  const [loaded, setLoaded] = useState(false);
+  const seen = useCallback((img: HTMLImageElement | null) => { if (img?.complete && img.naturalWidth > 0) setLoaded(true); }, []);
   if (failed) return <Placeholder />;
   return <button type="button" onClick={onOpen} aria-label={sticker ? i18n.t("chat:image.openSticker") : i18n.t("chat:image.open")}
-    className="overflow-hidden rounded-xl border bg-muted/40 p-0 transition-opacity hover:opacity-90">
-    <img src={src} alt={sticker ? i18n.t("chat:image.sticker") : i18n.t("chat:image.alt")} loading="lazy" onError={() => setFailed(true)}
-      className={cn("block max-h-[280px] max-w-[280px] object-contain", sticker && "max-h-[140px] max-w-[140px]")} /></button>;
+    data-loaded={loaded || undefined}
+    className={cn("overflow-hidden rounded-xl border bg-muted/40 p-0 transition-opacity hover:opacity-90",
+      !loaded && (sticker ? "min-h-20 min-w-20" : "min-h-32 min-w-32"))}>
+    <img ref={seen} src={src} alt={sticker ? i18n.t("chat:image.sticker") : i18n.t("chat:image.alt")} loading="lazy"
+      onLoad={() => setLoaded(true)} onError={() => setFailed(true)}
+      className={cn("block max-h-[280px] max-w-[280px] object-contain transition-opacity duration-[var(--motion-enter)] ease-out",
+        !loaded && "opacity-0", sticker && "max-h-[140px] max-w-[140px]")} /></button>;
 }
 
 function Placeholder({ label }: { label?: string }) {

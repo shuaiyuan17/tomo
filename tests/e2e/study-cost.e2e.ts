@@ -177,10 +177,17 @@ it("the tab underline is drawn at its own width (not a 1px bar stretched), and a
   const drawn = () => underline.evaluate((bar) => {
     const tab = document.querySelector<HTMLElement>('[role="tab"][data-state="active"]')!.getBoundingClientRect();
     const box = bar.getBoundingClientRect();
-    const transform = getComputedStyle(bar).transform;
-    return { transform, width: Math.round(box.width) - (Math.round(tab.width) - 12), left: Math.round(box.left - tab.left) };
+    const style = getComputedStyle(bar);
+    const want = Math.round(tab.width) - 12;
+    // Its own layout width too (a bar stretched by the separate `scale` property keeps `transform: none`).
+    return { transform: style.transform, scale: style.scale, width: Math.round(box.width) - want, laid: bar.offsetWidth - want,
+      left: Math.round(box.left - tab.left) };
   });
-  await browserExpect.poll(drawn, { timeout: 5_000 }).toEqual({ transform: "none", width: 0, left: 6 });
+  const settled = { transform: "none", scale: "none", width: 0, laid: 0, left: 6 };
+  await browserExpect.poll(drawn, { timeout: 5_000 }).toEqual(settled);
+  // And it stays so: a match read before the glide began is not taken for the end of it.
+  await page.waitForTimeout(400);
+  expect(await drawn()).toEqual(settled);
 
   const phone = await open({ ...devices["iPhone 14"], defaultBrowserType: undefined }, "study/cron");
   await browserExpect(phone.getByRole("tab", { name: "Cron" })).toHaveAttribute("data-state", "active");

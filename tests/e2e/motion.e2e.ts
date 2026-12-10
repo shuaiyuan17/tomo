@@ -393,10 +393,15 @@ it("with reduced motion all of it is instant: overlays appear and go at once, a 
 
   await page.getByRole("button", { name: /^Screen/ }).click();
   const win = page.locator("#screen-window");
+  // Opened and placed (reduced motion still fades it in): measured and grabbed only then, as the other
+  // window tests do. On a loaded machine the grab could land while it was still being shown, and not take.
+  await browserExpect.poll(() => win.evaluate((el) => ({ opacity: Number(getComputedStyle(el).opacity), transform: getComputedStyle(el).transform })))
+    .toEqual({ opacity: 1, transform: "none" });
+  const left = await win.evaluate((el) => parseFloat(el.style.left));
   const box = (await win.boundingBox())!;
   await page.mouse.move(box.x + 60, box.y + 18);
   await page.mouse.down();
   for (let i = 1; i <= 5; i++) { await page.mouse.move(box.x + 60 - i * 40, box.y + 18); await page.waitForTimeout(16); }
   await page.mouse.up();
-  await browserExpect.poll(() => win.evaluate((el) => parseFloat(el.style.left))).toBeCloseTo(box.x - 200, 0);
+  await browserExpect.poll(() => win.evaluate((el) => parseFloat(el.style.left))).toBeCloseTo(left - 200, 0);
 });

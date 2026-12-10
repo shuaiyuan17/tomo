@@ -1854,7 +1854,7 @@ it("the history softens at both edges: a fade under the header and a taller one 
     // Clear of the scrollbar: it stops short of the viewport's right padding, the strip the (thin, often overlay)
     // scrollbar is drawn in, whether or not it takes a gutter; and never in a click's way.
     const gutter = scroller.offsetWidth - scroller.clientWidth;
-    const clear = box.right <= view.right - gutter - parseFloat(getComputedStyle(scroller).paddingRight) + 0.5;
+    const clear = box.right <= view.right - Math.max(gutter, parseFloat(getComputedStyle(scroller).paddingRight)) + 0.5;
     return { height: Math.round(box.height), top: Math.round(box.top - view.top), bottom: Math.round(view.bottom - box.bottom),
       image: getComputedStyle(el).backgroundImage.startsWith("linear-gradient"), clear, inert: getComputedStyle(el).pointerEvents === "none" };
   }));

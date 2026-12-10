@@ -62,3 +62,25 @@ it("a wide table or a long code line fades at its right edge while there is more
   // The table keeps its whole frame: its right border is not masked away.
   expect(await reply.locator("table").first().evaluate((el) => getComputedStyle(el).maskClip)).toContain("border-box");
 });
+
+it("the jump-to-latest pill sits at the right edge of the reading column, in line with the composer, not over the middle of a line; on a phone too", async () => {
+  const t = Date.now() - 600_000;
+  for (let i = 0; i < 40; i++) store.append("dm:owner", { role: i % 2 ? "assistant" : "user", channel: "web", content: `Line ${i}\n\nmore text to make it tall`, timestamp: t + i * 1_000 });
+  for (const options of [{ viewport: { width: 1440, height: 900 } }, { ...devices["iPhone 14"], defaultBrowserType: undefined }]) {
+    const page = await open(options);
+    const history = page.getByLabel("Conversation history");
+    await browserExpect(history).toContainText("Line 39");
+    await history.hover();
+    await page.mouse.wheel(0, -100_000);
+    if ("isMobile" in options) await history.evaluate((el) => { el.scrollTop = 0; el.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -100 })); });
+    const pill = page.locator("[data-slot=jump-to-latest]");
+    await browserExpect(pill).toBeVisible();
+    await page.waitForTimeout(250); // its entrance
+    const box = (await pill.boundingBox())!;
+    const composer = (await page.locator("form.composer").boundingBox())!;
+    // Its right edge is the composer's (the send button's side), within a pixel or two…
+    expect(Math.abs(box.x + box.width - (composer.x + composer.width))).toBeLessThanOrEqual(2);
+    // …so it is nowhere near the middle of the column, where it covered the line being read.
+    expect(box.x).toBeGreaterThan(composer.x + composer.width / 2);
+  }
+});

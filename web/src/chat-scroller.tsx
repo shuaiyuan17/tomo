@@ -131,7 +131,11 @@ export const ChatRow = memo(function ChatRow({ row, children }: { row: Row; chil
   return <MessageScrollerItem messageId={row.id} scrollAnchor={row.anchor && anchors.has(row.key)}>{children}</MessageScrollerItem>;
 });
 
-/** Floats above the composer when the reader is up in the history; fades out at the end. */
+/**
+ * Floats above the composer when the reader is up in the history; fades out at the end. It sits at the
+ * right edge of the reading column (in line with the composer's send button), not in its middle, where it
+ * covered the line being read.
+ */
 function JumpToLatest({ visible, unseen, onJump }: { visible: boolean; unseen: number; onJump: () => void }) {
   useTranslation("chat");
   const motion = useMountedFor(visible, 180);
@@ -148,6 +152,6 @@ function JumpToLatest({ visible, unseen, onJump }: { visible: boolean; unseen: n
   const label = kept.current;
   return <button type="button" data-slot="jump-to-latest" onClick={onJump} data-state={motion.shown ? "open" : "closed"} tabIndex={visible ? 0 : -1}
     aria-label={label ? i18n.t("chat:scroll.jumpWith", { label }) : i18n.t("chat:scroll.jump")}
-    className="absolute bottom-3 left-[calc(50%-0.5rem)] z-10 max-phone:left-[calc(50%-0.25rem)] flex h-8 -translate-x-1/2 items-center gap-1.5 rounded-full border bg-card px-3 text-[12px] text-foreground shadow-md transition-[opacity,translate] duration-[180ms] ease-[var(--ease-soft)] hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none data-[state=closed]:pointer-events-none data-[state=closed]:translate-y-1 data-[state=closed]:opacity-0">
+    className="absolute right-[max(1rem,calc((100%-1rem-740px)/2+1rem))] bottom-3 z-10 max-phone:right-2 flex h-8 items-center gap-1.5 rounded-full border bg-card px-3 text-[12px] text-foreground shadow-md transition-[opacity,translate] duration-[180ms] ease-[var(--ease-soft)] hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none data-[state=closed]:pointer-events-none data-[state=closed]:translate-y-1 data-[state=closed]:opacity-0">
     {label && <span aria-hidden="true">{label}</span>}<ArrowDown className="size-3.5" strokeWidth={2} aria-hidden="true" /></button>;
 }

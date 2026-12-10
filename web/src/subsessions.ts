@@ -74,7 +74,12 @@ export function showableTime(at: number): boolean {
 }
 
 export function subsessionStateLabel(task: ShownTask): string {
-  return i18n.t(STATE_LABELS[subsessionState(task)]);
+  return stateLabel(subsessionState(task));
+}
+/** A shown state, said. */
+export type SubsessionShownState = ReturnType<typeof subsessionState>;
+export function stateLabel(state: SubsessionShownState): string {
+  return i18n.t(STATE_LABELS[state]);
 }
 
 /**

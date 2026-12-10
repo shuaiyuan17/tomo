@@ -43,10 +43,22 @@ describe("task_spawn card", () => {
     expect(shown).toContain("Started a task");
     expect(shown).toContain("Activity cards");
     expect(shown).toContain("Build the cards");
-    expect(shown).toContain("Waiting for you");
+    // Waiting on the owner is said plainly here: the main session already brings the question to them.
+    expect(shown).toContain(">Waiting<");
+    expect(shown).not.toContain("Waiting for you");
+    expect(shown).not.toContain("bg-warn");
     expect(shown).not.toContain("Queued");
     expect(shown).toContain("Open task");
     expect(shown).not.toContain("mcp__tomo-internal__");
+  });
+  it("a finished task whose report needs the owner reads Done in the chat, without the Needs you alert or its ask", () => {
+    publishSubsessions([task({ status: "finished", working: false, ownerAction: "Merge PR #3", reportSeq: 2 })]);
+    const shown = card(row(call(spawn, { outcome: { id: "s12", status: "active" } })), { env: { sessions: [], openTask: () => undefined } });
+    expect(shown).toContain(">Done<");
+    expect(shown).not.toContain("Needs you");
+    expect(shown).not.toContain("Merge PR #3");
+    expect(shown).not.toContain("bg-warn");
+    expect(shown).toContain("Open task");
   });
   it("a task no longer listed says so; before the list loads it says nothing", () => {
     publishSubsessions([]);

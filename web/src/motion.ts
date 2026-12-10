@@ -1,9 +1,59 @@
 import { useEffect, useRef, useState } from "react";
+import type { InertiaOptions, Transition } from "motion/react";
 
 /**
  * Small helpers so things animate when they APPEAR, not when a page first
- * renders or reloads (no page-entrance animation).
+ * renders or reloads (no page-entrance animation), and the presets every
+ * Motion animation takes its timing from.
  */
+
+/**
+ * The shared durations, in ms: the `--motion-*` tokens in styles.css, which
+ * stay the one source (tests/web-motion.test.ts holds the two equal). CSS
+ * animations read the tokens; Motion springs and tweens read these.
+ */
+export const MOTION_MS = { quick: 150, enter: 180, rise: 260, move: 200, grow: 240 } as const;
+/** `--ease-soft` and `--ease-enter` as Motion cubic-bezier points. */
+export const EASE_SOFT = [0.2, 0.8, 0.2, 1] as const;
+export const EASE_ENTER = [0.33, 1, 0.68, 1] as const;
+
+const s = (ms: number) => ms / 1000;
+/**
+ * Motion presets. Interactive motion (overlays opening and closing, the
+ * Study tab underline, paging and throwing) is a spring: interrupted
+ * midway, it turns back from where it is, at the speed it had. A spring's
+ * `visualDuration` is one of the duration tokens, so it reads as long as the
+ * CSS motion beside it.
+ */
+export const SPRING = {
+  /** An overlay opening: a popover, a menu, a tooltip, the palette, a dialog. */
+  pop: { type: "spring", visualDuration: s(MOTION_MS.enter), bounce: 0.16 },
+  /** Something sliding to a new place: the tab underline. */
+  glide: { type: "spring", visualDuration: s(MOTION_MS.move), bounce: 0.14 },
+  /** A picture let go mid-swipe, settling or turning the page at the finger's speed. */
+  page: { type: "spring", visualDuration: s(MOTION_MS.rise), bounce: 0.06 },
+} as const satisfies Record<string, Transition>;
+/** Fades: opacity eases (a spring would overshoot it), closing quicker than opening. */
+export const FADE = {
+  in: { type: "tween", duration: s(MOTION_MS.enter), ease: EASE_SOFT },
+  out: { type: "tween", duration: s(MOTION_MS.quick), ease: EASE_SOFT },
+} as const satisfies Record<string, Transition>;
+/**
+ * An overlay's motion: it scales up from `scale` (from its trigger: the
+ * transform origin) and fades in on opening; on closing it eases back,
+ * quicker. Reopened while closing, it springs back from where it is.
+ */
+export function popMotion(scale = 0.96, y = 0) {
+  return {
+    initial: { opacity: 0, scale, y },
+    animate: { opacity: 1, scale: 1, y: 0, transition: { default: SPRING.pop, opacity: FADE.in } },
+    exit: { opacity: 0, scale, y, transition: { default: FADE.out, opacity: FADE.out } },
+  } as const;
+}
+/** A thrown window gliding on and slowing to a stop (bouncing off the edges it would pass). */
+export const THROW = {
+  type: "inertia", power: 0.25, timeConstant: MOTION_MS.rise, bounceStiffness: 420, bounceDamping: 38, restDelta: 0.5,
+} as const satisfies InertiaOptions & { type: "inertia" };
 
 /** Ids that are new and come after every id already known (appended, not paged in above). */
 export function appendedIds(known: ReadonlySet<string>, ids: readonly string[]): Set<string> {
@@ -12,8 +62,8 @@ export function appendedIds(known: ReadonlySet<string>, ids: readonly string[]):
   return new Set(ids.filter((id, index) => index > lastKnown && !known.has(id)));
 }
 
-/** The entrance's length: `--motion-enter` in styles.css (a test keeps the two equal). */
-export const ENTER_MS = 260;
+/** A new bubble's rise: `--motion-rise` in styles.css (a test keeps the two equal). */
+export const ENTER_MS = MOTION_MS.rise;
 
 /**
  * For an element that takes over from one already rising in (a streamed reply
@@ -160,4 +210,29 @@ export function useMountedFor(open: boolean, ms = 220, { enter = false }: { ente
  */
 export function measureExit(el: HTMLElement | null): void {
   if (el) el.style.setProperty("--motion-exit-from", `${el.offsetHeight}px`);
+}
+
+/** How far back a release looks for the pointer's speed; a pointer still for longer than `REST_MS` was let go at rest. */
+const VELOCITY_WINDOW_MS = 100;
+const REST_MS = 60;
+/**
+ * The speed (px/s) a dragged thing is let go with, from the pointer's own
+ * moves: Motion's value velocity is sampled per frame and reads zero when the
+ * last move came a little before the release, so a throw is measured here.
+ */
+export function pointerVelocity() {
+  const samples: Array<{ x: number; y: number; t: number }> = [];
+  return {
+    add(x: number, y: number, t: number): void {
+      samples.push({ x, y, t });
+      while (samples.length > 2 && t - samples[0]!.t > VELOCITY_WINDOW_MS) samples.shift();
+    },
+    /** At `now` (the release): px/s on each axis; zero when it had come to rest. */
+    at(now: number): { x: number; y: number } {
+      const last = samples.at(-1), first = samples[0];
+      if (!last || !first || last === first || now - last.t > REST_MS) return { x: 0, y: 0 };
+      const dt = (last.t - first.t) / 1000;
+      return dt > 0 ? { x: (last.x - first.x) / dt, y: (last.y - first.y) / dt } : { x: 0, y: 0 };
+    },
+  };
 }

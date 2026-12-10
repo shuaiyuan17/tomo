@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { flushSync } from "react-dom";
+import { m, useMotionValue, type AnimationPlaybackControls } from "motion/react";
 import { Maximize2, Pause, Play, X } from "lucide-react";
 import type { WebScreenFrame } from "../../src/web/protocol.js";
 import { ApiError, type WebBootstrap } from "./api.js";
@@ -10,7 +12,8 @@ import { clampGeometry, keptAboveKeyboard, pictureAge, readGeometry, readScreen,
 import { i18n, useTranslation } from "./i18n/index.js";
 import "./i18n/ns-cron.js";
 import { useNow } from "./use-now.js";
-import { useMountedFor } from "./motion.js";
+import { pointerVelocity, THROW, useMountedFor } from "./motion.js";
+import { animate } from "./motion-animate.js";
 
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: screen:notice.*
@@ -61,6 +64,12 @@ export function ScreenWindow({ bootstrap, refresh, live, compact, shown = true, 
   const visible = usePageVisible();
   const now = useNow(visible);
   const root = useRef<HTMLDivElement>(null);
+  // Dragging moves the window by these (a GPU transform, no re-render or layout per pixel); let go, it glides on
+  // and slows to a stop (THROW), and only then is the place committed to its geometry and saved.
+  const offsetX = useMotionValue(0), offsetY = useMotionValue(0);
+  const glide = useRef<{ run: number; animations: AnimationPlaybackControls[] }>({ run: 0, animations: [] });
+  const stopGlide = () => { glide.current.run++; for (const a of glide.current.animations) a.stop(); glide.current.animations = []; };
+  useEffect(() => () => stopGlide(), []);
   const picture = useRef<HTMLDivElement>(null);
   const epoch = bootstrap?.epoch;
   const streaming = streamWanted({ open: true, live, visible, paused, epoch });
@@ -94,32 +103,60 @@ export function ScreenWindow({ bootstrap, refresh, live, compact, shown = true, 
     return () => { controller.abort(); clearTimeout(retry); };
   }, [streaming, epoch, rate, refresh]);
 
-  /** Drag (title bar) or resize (corner) with pointer capture; saved when released. */
+  /** Where the window is now: its geometry moved by the drag or glide offset. */
+  const placed = (): ScreenGeometry => ({ ...geometry, x: geometry.x + offsetX.get(), y: geometry.y + offsetY.get() });
+  /** The glide is over: the offset becomes the geometry, in the same frame (no jump), and is saved. */
+  const settle = (next: ScreenGeometry) => {
+    flushSync(() => setGeometry(next));
+    offsetX.jump(0); offsetY.jump(0);
+    if (root.current) root.current.style.transform = "none";
+    writeGeometry(safeStorage(), next);
+  };
+  /** Drag (title bar) or resize (corner) with pointer capture; saved when released (a drag, once its glide stops). */
   const track = (mode: "move" | "resize") => (event: ReactPointerEvent<HTMLElement>) => {
     if (compact || event.button !== 0 || (mode === "move" && (event.target as HTMLElement).closest("button, [role=radio], [role=group]"))) return;
     event.preventDefault();
-    const start = { px: event.clientX, py: event.clientY, ...geometry };
+    // Caught mid-glide: it stops where it is and the drag goes on from there.
+    const caught = glide.current.animations.length > 0;
+    stopGlide();
+    const from = caught ? clampGeometry(placed(), viewport()) : geometry;
+    if (caught && mode === "resize") settle(from);
+    const start = { px: event.clientX, py: event.clientY, ...from };
+    const speed = pointerVelocity();
+    speed.add(event.clientX, event.clientY, event.timeStamp);
     const target = event.currentTarget;
     target.setPointerCapture(event.pointerId);
-    let latest = geometry;
+    let latest = from;
     const move = (e: PointerEvent) => {
+      speed.add(e.clientX, e.clientY, e.timeStamp);
       latest = clampGeometry(mode === "move"
         ? { ...start, x: start.x + e.clientX - start.px, y: start.y + e.clientY - start.py }
         : { ...start, width: start.width + e.clientX - start.px }, viewport());
-      // Move with a GPU transform during drag (no React re-render or layout every pixel); commit on release.
-      if (mode === "move" && root.current) {
-        root.current.style.transform = `translate3d(${latest.x - start.x}px, ${latest.y - start.y}px, 0)`;
-      } else {
-        setGeometry(latest);
-      }
+      if (mode === "move") { offsetX.set(latest.x - geometry.x); offsetY.set(latest.y - geometry.y); }
+      else setGeometry(latest);
     };
-    const up = () => {
+    const up = (e: PointerEvent) => {
       target.removeEventListener("pointermove", move); target.removeEventListener("pointerup", up); target.removeEventListener("pointercancel", up);
-      if (mode === "move" && root.current) {
-        root.current.style.transform = "";
-        setGeometry(latest);
-      }
-      writeGeometry(safeStorage(), latest);
+      if (mode === "resize") { writeGeometry(safeStorage(), latest); return; }
+      if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) { settle(latest); return; }
+      // Thrown: glide on at the speed it was let go with, inside the bounds the window may be in (bouncing off an edge).
+      const lowest = clampGeometry({ ...latest, x: -1e6, y: -1e6 }, viewport()), highest = clampGeometry({ ...latest, x: 1e6, y: 1e6 }, viewport());
+      const run = ++glide.current.run;
+      const velocity = speed.at(e.timeStamp);
+      let left = 2;
+      const done = () => {
+        if (--left > 0 || glide.current.run !== run) return;
+        glide.current.animations = [];
+        settle(clampGeometry(placed(), viewport()));
+      };
+      // Inertia starts where the value is and picks its own end; Motion still wants two different keyframes
+      // to animate at all (it skips "from x to x" for inertia), so the second is a hair away and ignored.
+      const glideOn = (value: typeof offsetX, v: number, min: number, max: number) =>
+        animate(value.get(), value.get() + 0.01, { ...THROW, velocity: v, min, max, onUpdate: (at: number) => value.set(at), onComplete: done });
+      glide.current.animations = [
+        glideOn(offsetX, velocity.x, lowest.x - geometry.x, highest.x - geometry.x),
+        glideOn(offsetY, velocity.y, lowest.y - geometry.y, highest.y - geometry.y),
+      ];
     };
     target.addEventListener("pointermove", move); target.addEventListener("pointerup", up); target.addEventListener("pointercancel", up);
   };
@@ -130,10 +167,10 @@ export function ScreenWindow({ bootstrap, refresh, live, compact, shown = true, 
   const status = !live ? i18n.t("screen:status.disconnected") : paused ? i18n.t("screen:status.paused") : !visible ? i18n.t("screen:status.hidden")
     : error === "unavailable" ? i18n.t("screen:status.unavailable") : errorText || (frame?.status === "live" ? updatedAgo(frame.capturedAt, now) : frame ? i18n.t("screen:status.notLive") : i18n.t("common:connection.connecting"));
   const iconButton = "size-7 rounded-lg text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground [&_svg:not([class*='size-'])]:size-4";
-  return <div ref={root} id="screen-window" role="dialog" aria-label={i18n.t("screen:label")} tabIndex={-1}
+  return <m.div ref={root} id="screen-window" role="dialog" aria-label={i18n.t("screen:label")} tabIndex={-1}
     data-state={shown && appear.shown ? "open" : "closed"}
     onKeyDown={(event) => { if (event.key === "Escape" && !document.fullscreenElement) { event.stopPropagation(); onClose(); } }}
-    style={compact ? undefined : { left: geometry.x, width: geometry.width, ...keptAboveKeyboard(geometry.y, windowHeight(geometry.width)) }}
+    style={compact ? undefined : { left: geometry.x, width: geometry.width, ...keptAboveKeyboard(geometry.y, windowHeight(geometry.width)), x: offsetX, y: offsetY }}
     className={cn("fixed z-40 flex flex-col overflow-hidden border bg-card shadow-2xl outline-none data-[state=closed]:pointer-events-none",
       compact
         ? "inset-x-0 bottom-0 max-h-[calc(var(--app-height,100dvh)*0.7)] rounded-t-2xl border-b-0 pb-[env(safe-area-inset-bottom)] transition-transform duration-[180ms] data-[state=closed]:translate-y-full"
@@ -164,5 +201,5 @@ export function ScreenWindow({ bootstrap, refresh, live, compact, shown = true, 
       {!compact && <span onPointerDown={track("resize")} aria-hidden="true" title={i18n.t("screen:resize")}
         className="absolute right-0.5 bottom-0.5 size-4 cursor-nwse-resize bg-[linear-gradient(135deg,transparent_42%,var(--muted-foreground)_42%,var(--muted-foreground)_50%,transparent_50%,transparent_67%,var(--muted-foreground)_67%,var(--muted-foreground)_75%,transparent_75%)] opacity-50 transition-opacity hover:opacity-90" />}
     </div>
-  </div>;
+  </m.div>;
 }

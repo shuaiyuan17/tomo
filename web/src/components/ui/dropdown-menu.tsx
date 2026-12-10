@@ -1,12 +1,26 @@
 import * as React from "react"
+import { AnimatePresence } from "motion/react"
 import { cn } from "@/lib/utils"
 import { CheckIcon, ChevronRightIcon, CircleIcon } from "lucide-react"
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui"
+import { popMotion } from "../../motion.js"
+import { MotionSurface, useOpenState } from "./motion-surface.js"
+
+/** Whether the menu (or a submenu) is open: its content stays mounted while it animates out. */
+const MenuOpen = React.createContext(false)
 
 function DropdownMenu({
+  open,
+  defaultOpen,
+  onOpenChange,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
-  return <DropdownMenuPrimitive.Root data-slot="dropdown-menu" {...props} />
+  const [isOpen, setOpen] = useOpenState(open, defaultOpen, onOpenChange)
+  return (
+    <MenuOpen.Provider value={isOpen}>
+      <DropdownMenuPrimitive.Root data-slot="dropdown-menu" open={isOpen} onOpenChange={setOpen} {...props} />
+    </MenuOpen.Provider>
+  )
 }
 
 function DropdownMenuPortal({
@@ -28,23 +42,38 @@ function DropdownMenuTrigger({
   )
 }
 
+/** Springs open from its trigger and eases out, kept mounted until then (see PopoverContent). */
 function DropdownMenuContent({
   className,
   sideOffset = 4,
+  children,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) {
+  const open = React.useContext(MenuOpen)
   return (
-    <DropdownMenuPrimitive.Portal>
-      <DropdownMenuPrimitive.Content
-        data-slot="dropdown-menu-content"
-        sideOffset={sideOffset}
-        className={cn(
-          "z-50 max-h-(--radix-dropdown-menu-content-available-height) min-w-[8rem] origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95",
-          className
-        )}
-        {...props}
-      />
-    </DropdownMenuPrimitive.Portal>
+    <AnimatePresence>
+      {open && (
+        <DropdownMenuPrimitive.Portal forceMount key="menu">
+          <DropdownMenuPrimitive.Content
+            data-slot="dropdown-menu-content"
+            sideOffset={sideOffset}
+            forceMount
+            asChild
+            {...props}
+          >
+            <MotionSurface
+              {...popMotion()}
+              className={cn(
+                "z-50 max-h-(--radix-dropdown-menu-content-available-height) min-w-[8rem] origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md data-exiting:pointer-events-none",
+                className
+              )}
+            >
+              {children}
+            </MotionSurface>
+          </DropdownMenuPrimitive.Content>
+        </DropdownMenuPrimitive.Portal>
+      )}
+    </AnimatePresence>
   )
 }
 
@@ -190,9 +219,17 @@ function DropdownMenuShortcut({
 }
 
 function DropdownMenuSub({
+  open,
+  defaultOpen,
+  onOpenChange,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Sub>) {
-  return <DropdownMenuPrimitive.Sub data-slot="dropdown-menu-sub" {...props} />
+  const [isOpen, setOpen] = useOpenState(open, defaultOpen, onOpenChange)
+  return (
+    <MenuOpen.Provider value={isOpen}>
+      <DropdownMenuPrimitive.Sub data-slot="dropdown-menu-sub" open={isOpen} onOpenChange={setOpen} {...props} />
+    </MenuOpen.Provider>
+  )
 }
 
 function DropdownMenuSubTrigger({
@@ -221,17 +258,32 @@ function DropdownMenuSubTrigger({
 
 function DropdownMenuSubContent({
   className,
+  children,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.SubContent>) {
+  const open = React.useContext(MenuOpen)
   return (
-    <DropdownMenuPrimitive.SubContent
-      data-slot="dropdown-menu-sub-content"
-      className={cn(
-        "z-50 min-w-[8rem] origin-(--radix-dropdown-menu-content-transform-origin) overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-lg data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95",
-        className
+    <AnimatePresence>
+      {open && (
+        <DropdownMenuPrimitive.SubContent
+          key="submenu"
+          data-slot="dropdown-menu-sub-content"
+          forceMount
+          asChild
+          {...props}
+        >
+          <MotionSurface
+            {...popMotion()}
+            className={cn(
+              "z-50 min-w-[8rem] origin-(--radix-dropdown-menu-content-transform-origin) overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-lg data-exiting:pointer-events-none",
+              className
+            )}
+          >
+            {children}
+          </MotionSurface>
+        </DropdownMenuPrimitive.SubContent>
       )}
-      {...props}
-    />
+    </AnimatePresence>
   )
 }
 

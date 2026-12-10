@@ -1,5 +1,4 @@
 @import "tailwindcss";
-@import "tw-animate-css";
 
 /* `dark:` follows the resolved theme: App sets `.dark` on <html> for an
    explicit dark choice, or for "system" while the OS is dark. */

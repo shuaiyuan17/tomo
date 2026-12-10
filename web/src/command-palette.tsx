@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { AnimatePresence, m, useIsPresent } from "motion/react";
 import { BookOpen, Brain, Check, Clock, Coins, Cpu, Gauge, House, ListChecks, ListTodo, MessageCircle, Moon, Pin, Plug, Search, Settings2, Sun, SunMoon, X, type LucideIcon } from "lucide-react";
 import type { WebSession } from "../../src/web/protocol.js";
 import { Badge } from "@/components/ui/badge";
@@ -8,7 +9,7 @@ import { cn } from "@/lib/utils";
 import type { View } from "./app-header.js";
 import { createCompositionGuard } from "./compose-keys.js";
 import { trapTab } from "./layers.js";
-import { useMountedFor } from "./motion.js";
+import { FADE, popMotion } from "./motion.js";
 import { pinOwnerFirst } from "./session-order.js";
 import { STUDY_PAGES, studyLabel, type StudyPage } from "./study-data.js";
 import type { Theme } from "./theme.js";
@@ -69,15 +70,17 @@ export interface CommandPaletteProps {
  * adding visual chrome (or memo/JSX work) when closed.
  */
 export function CommandPalette(props: CommandPaletteProps) {
-  // Its chunk loads on the first ⌘K, so it first mounts already open: it still rises in.
-  const motion = useMountedFor(props.open, 160, { enter: true });
-  if (!motion.mounted || typeof document === "undefined") return null;
-  return <CommandPaletteDialog {...props} shown={motion.shown} />;
+  if (typeof document === "undefined") return null;
+  // Its chunk loads on the first ⌘K, so it first mounts already open: it still rises in (AnimatePresence's
+  // `initial` plays on that first mount). Closing, it stays mounted until its exit has played; reopened
+  // meanwhile, it springs back from where it is.
+  return createPortal(<AnimatePresence>{props.open && <CommandPaletteDialog key="palette" {...props} />}</AnimatePresence>, document.body);
 }
 
+/** The palette's card: drops in a few pixels as it grows. */
+const CARD_MOTION = popMotion(0.97, -8);
+
 function CommandPaletteDialog({
-  open,
-  shown,
   onOpenChange,
   view,
   study,
@@ -90,7 +93,9 @@ function CommandPaletteDialog({
   onSelectSession,
   onTheme,
   onToggleTasks,
-}: CommandPaletteProps & { shown: boolean }) {
+}: CommandPaletteProps) {
+  // Open while present: once closed it only plays its exit (focus, inert and the keys are let go at once).
+  const open = useIsPresent();
   const { t } = useTranslation(["common", "study"]);
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -178,13 +183,14 @@ function CommandPaletteDialog({
   const clampedIndex = filtered.length ? Math.min(selectedIndex, filtered.length - 1) : -1;
   const activeOptionId = clampedIndex >= 0 ? `${listId}-opt-${filtered[clampedIndex]!.id}` : undefined;
 
-  return createPortal(
-    <div data-slot="command-overlay" data-state={shown ? "open" : "closed"} onClick={close}
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/45 px-4 pt-[min(16vh,120px)] pb-6 transition-opacity duration-[160ms] ease-[var(--ease-soft)] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0">
-      <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={t("command.trigger")}
-        data-slot="command-dialog" data-state={shown ? "open" : "closed"}
-        onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[min(480px,72dvh)] w-full max-w-[520px] flex-col overflow-hidden rounded-2xl border bg-popover text-popover-foreground shadow-2xl transition-[opacity,scale] duration-[160ms] ease-[var(--ease-soft)] data-[state=closed]:scale-[0.97] data-[state=closed]:opacity-0">
+  return (
+    <m.div data-slot="command-overlay" data-state={open ? "open" : "closed"} onClick={close}
+      initial={{ opacity: 0 }} animate={{ opacity: 1, transition: FADE.in }} exit={{ opacity: 0, transition: FADE.out }}
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/45 px-4 pt-[min(16vh,120px)] pb-6 data-[state=closed]:pointer-events-none">
+      <m.div ref={dialogRef} role="dialog" aria-modal="true" aria-label={t("command.trigger")}
+        data-slot="command-dialog" data-state={open ? "open" : "closed"}
+        onClick={(e) => e.stopPropagation()} {...CARD_MOTION}
+        className="flex max-h-[min(480px,72dvh)] w-full max-w-[520px] flex-col overflow-hidden rounded-2xl border bg-popover text-popover-foreground shadow-2xl">
         <div className="flex items-center gap-2.5 border-b px-3.5 py-2.5">
           <Search className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
           <input ref={inputRef} type="text" role="combobox" aria-expanded="true" aria-controls={listId} aria-activedescendant={activeOptionId}
@@ -231,8 +237,7 @@ function CommandPaletteDialog({
             <span className="inline-flex items-center gap-1"><Kbd>ESC</Kbd><span className="ml-1">{t("command.hintClose")}</span></span>
           </span>
         </div>
-      </div>
-    </div>,
-    document.body
+      </m.div>
+    </m.div>
   );
 }

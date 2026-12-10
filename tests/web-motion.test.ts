@@ -4,7 +4,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { awaitingOutput } from "../web/src/chat-rows.js";
 import { HistorySkeleton, ThinkingDots } from "../web/src/conversation-rows.js";
-import { APPEARED_HOLD_MS, appendedIds, ENTER_MS, heldIds, measureExit, resumeDelay } from "../web/src/motion.js";
+import { APPEARED_HOLD_MS, appendedIds, EASE_ENTER, EASE_SOFT, ENTER_MS, FADE, heldIds, measureExit, MOTION_MS, pointerVelocity, popMotion, resumeDelay, SPRING, THROW } from "../web/src/motion.js";
 
 describe("motion: what counts as appearing", () => {
   it("only ids appended after the known ones animate; older pages loaded above do not", () => {
@@ -90,8 +90,10 @@ describe("motion: the CSS contract", () => {
     expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{\s*\*, \*::before, \*::after \{[^}]*transition: none !important;[^}]*animation: none !important;/);
   });
 
-  it("no animation library", () => {
-    expect(pkg).not.toMatch(/"(framer-motion|motion)"\s*:/);
+  it("Motion is the one animation library: no tw-animate, no framer-motion of its own, no animate-ui (its licence is not MIT)", () => {
+    expect(pkg).toMatch(/"motion"\s*:/);
+    expect(pkg).not.toMatch(/"(framer-motion|tw-animate-css|animate-ui|@animate-ui\/[\w-]+)"\s*:/);
+    expect(css).not.toContain("tw-animate");
   });
 
   it("Tailwind v4 translate-* / scale-* utilities are not paired with arbitrary transition-[...,transform]", async () => {
@@ -111,6 +113,60 @@ describe("motion: the CSS contract", () => {
       });
     }
     expect(offenders).toEqual([]);
+  });
+});
+
+describe("motion: Motion presets come from the shared tokens", () => {
+  const css = readFileSync(new URL("../web/src/styles.css", import.meta.url), "utf8");
+  const bezier = (name: string) => /cubic-bezier\(([^)]+)\)/.exec(new RegExp(`--${name}:\\s*([^;]+);`).exec(css)?.[1] ?? "")?.[1]?.split(",").map(Number);
+
+  it("the durations and curves in motion.ts are the --motion-* and --ease-* tokens", () => {
+    const tokens = Object.fromEntries([...css.matchAll(/--motion-(quick|enter|rise|move|grow):\s*(\d+)ms;/g)].map(([, name, ms]) => [name, Number(ms)]));
+    expect(MOTION_MS).toEqual(tokens);
+    expect([...EASE_SOFT]).toEqual(bezier("ease-soft"));
+    expect([...EASE_ENTER]).toEqual(bezier("ease-enter"));
+  });
+
+  it("springs last as long as a token reads, with little bounce; fades ease (no overshoot); closing is quicker", () => {
+    const tokens = new Set(Object.values(MOTION_MS).map((ms) => ms / 1000));
+    for (const spring of Object.values(SPRING)) {
+      expect(spring.type).toBe("spring");
+      expect(tokens.has(spring.visualDuration)).toBe(true);
+      expect(spring.bounce).toBeGreaterThanOrEqual(0);
+      expect(spring.bounce).toBeLessThanOrEqual(0.2);
+    }
+    expect(FADE.in).toEqual({ type: "tween", duration: MOTION_MS.enter / 1000, ease: EASE_SOFT });
+    expect(FADE.out).toEqual({ type: "tween", duration: MOTION_MS.quick / 1000, ease: EASE_SOFT });
+    expect(THROW.type).toBe("inertia");
+    expect(THROW.timeConstant).toBe(MOTION_MS.rise);
+  });
+
+  it("an overlay springs in (scale on the spring, opacity on a fade) and eases out to where it came from", () => {
+    const pop = popMotion(0.95, 6);
+    expect(pop.initial).toEqual({ opacity: 0, scale: 0.95, y: 6 });
+    expect(pop.animate).toMatchObject({ opacity: 1, scale: 1, y: 0, transition: { default: SPRING.pop, opacity: FADE.in } });
+    expect(pop.exit).toMatchObject({ opacity: 0, scale: 0.95, y: 6, transition: { default: FADE.out, opacity: FADE.out } });
+  });
+});
+
+describe("motion: the speed a drag is let go with", () => {
+  it("is the pointer's over its last moves, in px/s", () => {
+    const v = pointerVelocity();
+    v.add(0, 0, 1_000); v.add(10, 0, 1_016); v.add(20, 5, 1_032); v.add(40, 10, 1_048);
+    expect(v.at(1_050)).toEqual({ x: 40 / 0.048, y: 10 / 0.048 });
+  });
+  it("only the last 100 ms count: a drag that sped up is thrown at its new speed", () => {
+    const v = pointerVelocity();
+    v.add(0, 0, 0); v.add(1, 0, 500); v.add(2, 0, 1_000); v.add(50, 0, 1_050); v.add(100, 0, 1_100);
+    expect(v.at(1_100).x).toBeCloseTo(98 / 0.1, 5);
+  });
+  it("is zero when the pointer came to rest before it let go, or barely moved", () => {
+    const v = pointerVelocity();
+    v.add(0, 0, 1_000); v.add(40, 0, 1_016);
+    expect(v.at(1_100)).toEqual({ x: 0, y: 0 });
+    const still = pointerVelocity();
+    still.add(5, 5, 1_000);
+    expect(still.at(1_001)).toEqual({ x: 0, y: 0 });
   });
 });
 

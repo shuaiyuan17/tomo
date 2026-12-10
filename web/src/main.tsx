@@ -11,6 +11,7 @@ import { trackInputModality } from "./input-modality.js";
 import { ActivityEnvProvider, publishSubsessions } from "./activity-env.js";
 import { useMountedFor } from "./motion.js";
 import { startIntro } from "./intro.js";
+import { MotionProvider } from "./motion-provider.js";
 import { runningCount } from "./tasks.js";
 import { studyLabel, useStudyRoute, type StudyPage } from "./study-data.js";
 import { applyConfiguredLocale, configuredLocaleUpdate, useTranslation } from "./i18n/index.js";
@@ -366,4 +367,4 @@ export function App() {
 startIntro();
 // Focus rings and focus-opened tooltips follow the keyboard, not a click or a tap (input-modality.ts).
 trackInputModality();
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(<MotionProvider><App /></MotionProvider>);

@@ -9,6 +9,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { m } from "motion/react";
 import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { INTRO_TITLE_AT, useIntro } from "./intro.js";
@@ -25,6 +26,8 @@ import { deferred, say, type Message } from "./i18n/message.js";
 
 import { card, Empty, meta, Status, type Mutator } from "./study-ui.js";
 import { LanguageSetting } from "./language-setting.js";
+import { LayoutMotion } from "./motion-provider.js";
+import { SPRING } from "./motion.js";
 
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: study:intro.*
@@ -57,9 +60,8 @@ export function Study({ page, onPage, session, reload, inert, mutator, focus, cr
   const agent = useAgentName();
   const { t, i18n: language } = useTranslation(["study", "common"]);
   const key = reload + local;
-  // Gliding underline indicator + dynamic horizontal scroll-edge fades for the tab strip.
+  // Dynamic horizontal scroll-edge fades for the tab strip (the underline is the active tab's own: see TabUnderline).
   const listRef = useRef<HTMLDivElement>(null);
-  const [indicator, setIndicator] = useState<{ left: number; width: number; ready: boolean }>({ left: 0, width: 0, ready: false });
   const [fade, setFade] = useState<{ left: boolean; right: boolean }>({ left: false, right: false });
   const measureFade = useCallback(() => {
     const list = listRef.current;
@@ -69,27 +71,14 @@ export function Study({ page, onPage, session, reload, inert, mutator, focus, cr
     const right = maxScroll > 2 && list.scrollLeft < maxScroll - 2;
     setFade((old) => (old.left === left && old.right === right ? old : { left, right }));
   }, []);
-  const measureTabs = useCallback((animate = true) => {
-    const list = listRef.current;
-    if (!list) return;
-    const active = list.querySelector<HTMLElement>('[role="tab"][data-state="active"]');
-    if (active) {
-      setIndicator((old) => {
-        const next = { left: active.offsetLeft + 6, width: Math.max(0, active.offsetWidth - 12), ready: animate ? old.ready : false };
-        return old.left === next.left && old.width === next.width && old.ready === (animate || old.ready)
-          ? old : { ...next, ready: animate && old.width > 0 };
-      });
-    }
-    measureFade();
-  }, [measureFade]);
   useLayoutEffect(() => {
-    measureTabs(true);
+    measureFade();
     const list = listRef.current;
     if (!list || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => measureTabs(false));
+    const observer = new ResizeObserver(measureFade);
     observer.observe(list);
     return () => observer.disconnect();
-  }, [page, language.language, measureTabs]);
+  }, [page, language.language, measureFade]);
   // A page opened from elsewhere (a link, the palette) may sit past the strip's edge on a phone:
   // bring its tab in, sideways only, so the page itself never moves.
   useLayoutEffect(() => {
@@ -107,7 +96,7 @@ export function Study({ page, onPage, session, reload, inert, mutator, focus, cr
   // The page rises in with the entrance when the Study is what the page opened on (its chunk there in the first moment).
   const intro = useIntro(true);
   const tabsIntro = useIntro(true, INTRO_TITLE_AT, "title");
-  return <main id="study" tabIndex={-1} inert={inert} className="mx-auto flex min-h-0 w-full max-w-[1040px] min-w-0 flex-1 flex-col px-10 pt-2 max-overlay:px-6 max-[800px]:px-5 max-phone:px-4 max-phone:pt-1">
+  return <LayoutMotion><main id="study" tabIndex={-1} inert={inert} className="mx-auto flex min-h-0 w-full max-w-[1040px] min-w-0 flex-1 flex-col px-10 pt-2 max-overlay:px-6 max-[800px]:px-5 max-phone:px-4 max-phone:pt-1">
     {/* The top bar names the Study; the tabs name the page. No title block or description above them. */}
     <h1 className="sr-only">{studyLabel(page)}</h1>
     <Tabs value={page} onValueChange={(value) => onPage(value as StudyPage)} className="min-h-0 flex-1 gap-0">
@@ -117,15 +106,10 @@ export function Study({ page, onPage, session, reload, inert, mutator, focus, cr
         {STUDY_PAGES.map((value) => <Tip key={value} label={t(INTRO[value], { agent })} side="bottom">
           <span className="inline-flex">
             <TabsTrigger value={value}
-              className={cn("h-8 rounded-md px-2.5 text-[13px] font-medium hover:bg-foreground/[0.06] data-[state=active]:text-foreground",
-                indicator.width === 0 && "after:pointer-events-none after:absolute after:inset-x-1.5 after:-bottom-1 after:h-[2px] after:rounded-full after:bg-transparent data-[state=active]:after:bg-primary")}>
-              {studyLabel(value)}</TabsTrigger>
+              className="h-8 rounded-md px-2.5 text-[13px] font-medium hover:bg-foreground/[0.06] data-[state=active]:text-foreground">
+              {studyLabel(value)}{value === page && <TabUnderline />}</TabsTrigger>
           </span>
         </Tip>)}
-        {indicator.width > 0 && <span aria-hidden="true" data-slot="tabs-indicator"
-          className={cn("pointer-events-none absolute bottom-0 left-0 h-[2px] origin-left rounded-full bg-primary",
-            indicator.ready && "transition-[transform,width] duration-[200ms] ease-[var(--ease-soft)]")}
-          style={{ width: indicator.width, transform: `translateX(${indicator.left}px)` }} />}
       </TabsList>
       <Tip label={t("refresh")} side="bottom">
         <Button variant="ghost" size="icon" className="mb-1 size-8 shrink-0 rounded-lg text-muted-foreground max-phone:size-9 pointer-coarse:size-9 hover:bg-foreground/[0.07] hover:text-foreground [&_svg:not([class*='size-'])]:size-4" aria-label={t("refresh")} onClick={triggerRefresh}><RefreshCw strokeWidth={1.75} className={cn(refreshing && "animate-spin")} onAnimationIteration={() => { if (spinAgain.current) spinAgain.current = false; else setRefreshing(false); }} /></Button>
@@ -142,7 +126,18 @@ export function Study({ page, onPage, session, reload, inert, mutator, focus, cr
         {page === "config" && <Config reload={key} />}
       </div>
     </Tabs>
-  </main>;
+  </main></LayoutMotion>;
+}
+
+/**
+ * The active tab's underline. One shared element (`layoutId`): on a change of
+ * tab it springs from the old tab to the new one, across the strip, and a
+ * click mid-way turns it from where it is. Its border radius is in `style`, so
+ * Motion keeps the rounded ends round while the glide scales it.
+ */
+function TabUnderline() {
+  return <m.span layoutId="study-tab-underline" aria-hidden="true" data-slot="tabs-indicator" transition={SPRING.glide} style={{ borderRadius: 2 }}
+    className="pointer-events-none absolute inset-x-1.5 -bottom-1 h-[2px] bg-primary" />;
 }
 
 /** `focus`: a file a link opened (`#study/memory/<path>`, from an activity card). */

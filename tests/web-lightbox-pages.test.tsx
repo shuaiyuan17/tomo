@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MessageBody, messagePictures } from "../web/src/message-body.js";
+import { MessageBody, messagePictures, swipeTurns } from "../web/src/message-body.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -23,7 +23,8 @@ const sent = (n: number) => `/api/v1/sessions/s1/outgoing/${id(n)}`;
 const render = (body: string) => act(async () => root.render(createElement(MessageBody, { body, sessionId: "s1" })));
 const thumbnails = () => [...host.querySelectorAll<HTMLButtonElement>("button[aria-label='Open image']")];
 const box = () => document.querySelector<HTMLElement>("[data-lightbox]");
-const shown = () => box()?.querySelector("img")?.getAttribute("src");
+// The picture shown: a leaving one (on its way out) is aria-hidden.
+const shown = () => box()?.querySelector("img[data-current]")?.getAttribute("src");
 const position = () => box()?.querySelector("[data-lightbox-position]")?.textContent;
 const key = (k: string) => act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: k, cancelable: true })); });
 const button = (label: string) => box()?.querySelector<HTMLButtonElement>(`button[aria-label='${label}']`) ?? null;
@@ -79,6 +80,33 @@ describe("the image viewer pages through a message's pictures", () => {
     expect(box()?.dataset.state).toBe("open");
     await act(async () => box()!.click());
     expect(box()?.dataset.state).toBe("closed");
+  });
+
+  it("a mouse drag pages too (not only a finger), and a drag that springs back is not a tap to close", async () => {
+    await render(FOUR);
+    await act(async () => thumbnails()[1].click());
+    // At `t` ms: a real pointer's moves come a frame or more apart.
+    const press = (type: string, x: number, t: number) => {
+      const event = new PointerEvent(type, { bubbles: true, clientX: x, clientY: 300, pointerType: "mouse", button: 0, pointerId: 1 });
+      Object.defineProperty(event, "timeStamp", { value: t });
+      box()!.dispatchEvent(event);
+    };
+    await act(async () => { press("pointerdown", 400, 0); press("pointermove", 300, 16); press("pointermove", 200, 32); press("pointerup", 200, 40); box()!.click(); });
+    expect(shown()).toBe(sent(3));
+    expect(box()?.dataset.state).toBe("open");
+    // Short of a page turn and slow: it springs back, and the click it ends in does not close the viewer.
+    await act(async () => { press("pointerdown", 400, 1_000); press("pointermove", 390, 1_100); press("pointermove", 380, 1_200); press("pointerup", 380, 1_210); box()!.click(); });
+    expect(shown()).toBe(sent(3));
+    expect(box()?.dataset.state).toBe("open");
+  });
+
+  it("a swipe turns the page when it went far enough sideways, or was flicked fast the same way", () => {
+    expect(swipeTurns(-60, 5, 0)).toBe(true);
+    expect(swipeTurns(-30, 5, 0)).toBe(false);
+    expect(swipeTurns(-30, 5, -900)).toBe(true);
+    expect(swipeTurns(-30, 5, 900)).toBe(false);
+    expect(swipeTurns(-8, 0, -2000)).toBe(false);
+    expect(swipeTurns(-60, 80, -900)).toBe(false);
   });
 
   it("a swipe that ends in no click does not swallow the next tap", async () => {

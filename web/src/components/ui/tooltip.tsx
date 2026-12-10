@@ -1,8 +1,14 @@
 import * as React from "react"
+import { AnimatePresence } from "motion/react"
 import { Tooltip as TooltipPrimitive } from "radix-ui"
 
 import { cn } from "@/lib/utils"
 import { isKeyboardFocus } from "@/input-modality"
+import { popMotion } from "../../motion.js"
+import { MotionSurface, useOpenState } from "./motion-surface.js"
+
+/** Whether the tooltip is open: its content stays mounted while it animates out. */
+const TooltipOpen = React.createContext(false)
 
 const TooltipProviderPresent = React.createContext(false)
 
@@ -24,10 +30,18 @@ function TooltipProvider({
 }
 
 function Tooltip({
+  open,
+  defaultOpen,
+  onOpenChange,
   ...props
 }: React.ComponentProps<typeof TooltipPrimitive.Root>) {
   const hasProvider = React.useContext(TooltipProviderPresent)
-  const root = <TooltipPrimitive.Root data-slot="tooltip" {...props} />
+  const [isOpen, setOpen] = useOpenState(open, defaultOpen, onOpenChange)
+  const root = (
+    <TooltipOpen.Provider value={isOpen}>
+      <TooltipPrimitive.Root data-slot="tooltip" open={isOpen} onOpenChange={setOpen} {...props} />
+    </TooltipOpen.Provider>
+  )
   if (hasProvider) return root
   return (
     <TooltipPrimitive.Provider delayDuration={350} skipDelayDuration={200}>
@@ -57,26 +71,42 @@ function TooltipTrigger({
   )
 }
 
+/**
+ * Springs open from its trigger and eases out, kept mounted until then (see
+ * PopoverContent); on its way out it is no longer a tooltip to a screen reader.
+ */
 function TooltipContent({
   className,
   sideOffset = 6,
   children,
   ...props
 }: React.ComponentProps<typeof TooltipPrimitive.Content>) {
+  const open = React.useContext(TooltipOpen)
   return (
-    <TooltipPrimitive.Portal>
-      <TooltipPrimitive.Content
-        data-slot="tooltip-content"
-        sideOffset={sideOffset}
-        className={cn(
-          "z-50 w-fit max-w-64 origin-(--radix-tooltip-content-transform-origin) rounded-lg bg-foreground px-2.5 py-1.5 text-[11.5px] leading-snug text-balance text-background shadow-md animate-in fade-in-0 zoom-in-95 data-[side=bottom]:slide-in-from-top-1 data-[side=left]:slide-in-from-right-1 data-[side=right]:slide-in-from-left-1 data-[side=top]:slide-in-from-bottom-1 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 [@media(hover:none)]:hidden",
-          className
-        )}
-        {...props}
-      >
-        {children}
-      </TooltipPrimitive.Content>
-    </TooltipPrimitive.Portal>
+    <AnimatePresence>
+      {open && (
+        <TooltipPrimitive.Portal forceMount key="tooltip">
+          <TooltipPrimitive.Content
+            data-slot="tooltip-content"
+            sideOffset={sideOffset}
+            forceMount
+            asChild
+            {...props}
+          >
+            <MotionSurface
+              {...popMotion(0.94)}
+              hideOnExit
+              className={cn(
+                "z-50 w-fit max-w-64 origin-(--radix-tooltip-content-transform-origin) rounded-lg bg-foreground px-2.5 py-1.5 text-[11.5px] leading-snug text-balance text-background shadow-md data-exiting:pointer-events-none [@media(hover:none)]:hidden",
+                className
+              )}
+            >
+              {children}
+            </MotionSurface>
+          </TooltipPrimitive.Content>
+        </TooltipPrimitive.Portal>
+      )}
+    </AnimatePresence>
   )
 }
 

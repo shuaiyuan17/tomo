@@ -78,7 +78,7 @@ export function Columns({ columns, colors, names, height = 150, format = usd, la
           </div>;
         })}
       </div>
-      {active && hover != null && <div role="tooltip" className="pointer-events-none absolute z-10 max-w-[calc(100%-0.5rem)] min-w-[150px] rounded-lg border bg-popover px-3 py-2 shadow-md animate-in fade-in-0 duration-150"
+      {active && hover != null && <div role="tooltip" className="pointer-events-none absolute z-10 max-w-[calc(100%-0.5rem)] min-w-[150px] rounded-lg border bg-popover px-3 py-2 shadow-md motion-fade"
         style={{ bottom: `min(${(activeTotal / scale) * 100}% + 8px, 100% - 60px)`, ...(hover / columns.length > 0.5 ? { right: `min(${(1 - hover / columns.length) * 100}%, calc(100% - 150px))` } : { left: `min(${((hover + 1) / columns.length) * 100}%, calc(100% - 150px))` }) }}>
         <p className="m-0 text-[11px] text-muted-foreground">{active.title}</p>
         <p className="m-0 text-[15px] font-semibold tabular-nums">{format(activeTotal)}</p>

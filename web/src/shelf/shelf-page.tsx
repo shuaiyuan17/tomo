@@ -90,11 +90,12 @@ export function ShelfPage({ name, inert }: { name: string | null; inert: boolean
   const items = resource.state === "ready" ? resource.value.items : undefined;
   const item = name && items ? items.find((i) => i.name === name) : undefined;
   // The item the address names is never filtered out of sight (a link, Back): the chips go back to All.
-  // Only when the address changes (or the list arrives): a chip picked afterwards still filters, the preview staying.
+  // When the address changes, the list arrives, or the split goes (the narrow list is then all there is to
+  // show it): a chip picked beside a preview still filters, the preview staying.
   useEffect(() => {
     if (item) setChip((current) => current !== "all" && shelfCategory(item.kind) !== current ? "all" : current);
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- on the address and the item's arrival, not on each chip
-  }, [name, !!item]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- not on each chip
+  }, [name, !!item, wide]);
   const header = <div className="flex items-center gap-2 border-b pb-1">
     <h1 className="m-0 min-w-0 flex-1 truncate px-0.5 text-[13px] font-medium text-muted-foreground">
       {items ? t("count", { count: items.length }) : t("label")}</h1>

@@ -222,6 +222,16 @@ it("on a wide screen shows the list and the chosen item side by side", async () 
   await browserExpect(shelfView).toHaveAttribute("data-layout", "list");
   await browserExpect(page.locator("[data-file-preview] [data-preview-markdown] strong")).toHaveText("Done:");
   await page.keyboard.press("Escape");
+  // Filtered beside a preview, then narrowed: the chips go back to All, so the named note is open.
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.getByRole("button", { name: "Open Week of December 7" }).click();
+  await page.getByRole("button", { name: "Apps", exact: true }).click();
+  await browserExpect(pane.locator("[data-preview-markdown] strong")).toHaveText("Done:");
+  await browserExpect(page.locator('[data-shelf-item="weekly-notes.md"]')).toHaveCount(0);
+  await page.setViewportSize({ width: 900, height: 900 });
+  await browserExpect(page.locator("[data-file-preview] [data-preview-markdown] strong")).toHaveText("Done:");
+  await browserExpect(page.getByRole("button", { name: "All", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
   // A note opened from the narrow list is in the address too, so widening shows it in the pane.
   await page.getByRole("button", { name: "Open Week of December 7" }).click();
   await browserExpect(page).toHaveURL(/#shelf\/weekly-notes\.md$/);

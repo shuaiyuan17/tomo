@@ -62,6 +62,8 @@ const GLOW_LIGHTS = 2;
 const RAD = Math.PI / 180;
 const RESET_GLIDE_S = 0.32;
 const STEP_GLIDE_S = 0.16;
+/** The share of the view's remaining glide spent per 1/60 s frame after a drag lets go. */
+const DAMPING_PER_60HZ_FRAME = 0.12;
 
 interface CameraGlide {
   fromTarget: Vec3; toTarget: Vec3;
@@ -162,7 +164,7 @@ export class HomeStage {
     // right or Shift drag). The canvas gets touch-action: none, so a gesture on
     // the room never scrolls the page.
     this.controls = new OrbitControls(this.camera, canvas);
-    Object.assign(this.controls, { enableDamping: true, dampingFactor: 0.12, zoomSpeed: 0.8, rotateSpeed: 0.8,
+    Object.assign(this.controls, { enableDamping: true, dampingFactor: DAMPING_PER_60HZ_FRAME, zoomSpeed: 0.8, rotateSpeed: 0.8,
       minPolarAngle: Math.PI / 2 - ELEVATION_MAX, maxPolarAngle: Math.PI / 2 - ELEVATION_MIN });
     this.controls.addEventListener("start", () => { this.held = true; this.cameraGlide = null; });
     this.controls.addEventListener("end", () => { this.held = false; });
@@ -665,8 +667,13 @@ export class HomeStage {
     this.fast = moving || cameraMoving;
     if (this.drawWindows(now)) busy = true;
     this.placeGlowLights();
-    // Gliding to a stop after the owner lets go (damping).
+    // Gliding to a stop after the owner lets go (damping). The controls take a fixed share of the
+    // motion per update; scaled to this frame's length, the glide lasts as long at 120 Hz as at 60.
+    // Only this update: the controls' own updates on each pointer move keep the base share, so a drag
+    // answers the hand the same at any refresh rate.
+    this.controls.dampingFactor = 1 - (1 - DAMPING_PER_60HZ_FRAME) ** (dt * 60);
     const gliding = !this.cameraGlide && this.controls.enableDamping && this.controls.update();
+    this.controls.dampingFactor = DAMPING_PER_60HZ_FRAME;
     this.renderer.render(this.scene, this.camera);
     if (gliding) this.fastUntil = now + 0.1;
     if (busy || moving || cameraMoving || gliding) this.invalidate(); else this.lastTime = 0;

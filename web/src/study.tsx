@@ -89,6 +89,16 @@ export function Study({ page, onPage, session, reload, inert, mutator, focus, cr
     observer.observe(list);
     return () => observer.disconnect();
   }, [page, language.language, measureTabs]);
+  // A page opened from elsewhere (a link, the palette) may sit past the strip's edge on a phone:
+  // bring its tab in, sideways only, so the page itself never moves.
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const active = list?.querySelector<HTMLElement>('[role="tab"][data-state="active"]');
+    if (!list || !active) return;
+    const start = active.offsetLeft - 32, end = active.offsetLeft + active.offsetWidth + 32;
+    if (start < list.scrollLeft) list.scrollLeft = Math.max(0, start);
+    else if (end > list.scrollLeft + list.clientWidth) list.scrollLeft = end - list.clientWidth;
+  }, [page]);
   const fadeMask = fade.left && fade.right
     ? "[mask-image:linear-gradient(to_right,transparent,black_2rem,black_calc(100%-2rem),transparent)]"
     : fade.right ? "[mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)]"
@@ -110,8 +120,8 @@ export function Study({ page, onPage, session, reload, inert, mutator, focus, cr
         </Tip>)}
         {indicator.width > 0 && <span aria-hidden="true" data-slot="tabs-indicator"
           className={cn("pointer-events-none absolute bottom-0 left-0 h-[2px] origin-left rounded-full bg-primary",
-            indicator.ready && "transition-[transform] duration-[200ms] ease-[var(--ease-soft)]")}
-          style={{ width: 1, transform: `translateX(${indicator.left}px) scaleX(${indicator.width})` }} />}
+            indicator.ready && "transition-[transform,width] duration-[200ms] ease-[var(--ease-soft)]")}
+          style={{ width: indicator.width, transform: `translateX(${indicator.left}px)` }} />}
       </TabsList>
       <Tip label={t("refresh")} side="bottom">
         <Button variant="ghost" size="icon" className="mb-1 size-8 shrink-0 rounded-lg text-muted-foreground max-phone:size-9 pointer-coarse:size-9 hover:bg-foreground/[0.07] hover:text-foreground [&_svg:not([class*='size-'])]:size-4" aria-label={t("refresh")} onClick={triggerRefresh}><RefreshCw strokeWidth={1.75} className={cn(refreshing && "animate-spin")} onAnimationIteration={() => { if (spinAgain.current) spinAgain.current = false; else setRefreshing(false); }} /></Button>
@@ -141,6 +151,11 @@ function Memory({ reload, focus }: { reload: number; focus: string | null }) {
   const [draft, setDraft] = useState("");
   const [query, setQuery] = useState("");
   const [file] = useResource<WebMemoryFile>(selected ? `/memory/file?path=${encodeURIComponent(selected)}` : null, reload);
+  // The last file read stays on screen, dimmed, while the next one loads, so a click in the tree
+  // doesn't drop the page to a short skeleton and back.
+  const [lastFile, setLastFile] = useState<WebMemoryFile | null>(null);
+  if (file.state === "ready" && lastFile !== file.value) setLastFile(file.value);
+  const shownFile = file.state === "ready" ? file.value : file.state === "loading" ? lastFile : null;
   const [search] = useResource<WebMemorySearch>(query ? `/memory/search?q=${encodeURIComponent(query)}` : null, reload);
   const entries = useMemo(() => tree.state === "ready" ? tree.value.entries : [], [tree]);
   useEffect(() => {
@@ -197,13 +212,14 @@ function Memory({ reload, focus }: { reload: number; focus: string | null }) {
       </div>
     </div>
     <div className="min-w-0">
-      {!selected ? <Empty icon={<FileText strokeWidth={1.75} />}>{t("memory.choose")}</Empty> : <Status resource={file}>
-        {file.state === "ready" && <article className={cn(card, "px-7 py-6 max-phone:px-5")} aria-label={file.value.path}>
+      {!selected ? <Empty icon={<FileText strokeWidth={1.75} />}>{t("memory.choose")}</Empty> : <Status resource={shownFile ? { state: "ready", value: shownFile } : file}>
+        {shownFile && <article className={cn(card, "px-7 py-6 transition-opacity duration-150 max-phone:px-5", file.state === "loading" && "opacity-60")}
+          aria-label={shownFile.path} aria-busy={file.state === "loading" || undefined}>
           <div className="mb-4 flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b pb-3">
-            <h2 className="m-0 font-mono text-[13px] font-medium [overflow-wrap:anywhere]">{file.value.path}</h2>
-            <span className={cn(meta, "ml-auto")}>{t("memory.updated", { when: formatWhen(file.value.modifiedAt) })}</span></div>
-          {file.value.hiddenLines > 0 && <p className={cn(meta, "mt-0 mb-3 flex items-center gap-1.5")}><Lock className="size-3" />{t("memory.hiddenLines", { count: file.value.hiddenLines })}</p>}
-          <div className="markdown"><Text>{file.value.content}</Text></div>
+            <h2 className="m-0 font-mono text-[13px] font-medium [overflow-wrap:anywhere]">{shownFile.path}</h2>
+            <span className={cn(meta, "ml-auto")}>{t("memory.updated", { when: formatWhen(shownFile.modifiedAt) })}</span></div>
+          {shownFile.hiddenLines > 0 && <p className={cn(meta, "mt-0 mb-3 flex items-center gap-1.5")}><Lock className="size-3" />{t("memory.hiddenLines", { count: shownFile.hiddenLines })}</p>}
+          <div className="markdown"><Text>{shownFile.content}</Text></div>
         </article>}
       </Status>}
     </div>

@@ -140,3 +140,63 @@ it("a page opens full size in the Shelf's sandboxed iframe, and reaches nothing 
   await browserExpect(page.locator('[data-shelf-item="probe.html"]')).toBeVisible();
 });
 
+
+it("filters by kind and puts this week's things apart from earlier ones", async () => {
+  put("tool.html", "<title>Pour-over calculator</title><p>hi</p>", 10);
+  put("weekly-notes.md", "# Week of December 7\n", 20);
+  put("old-list.pdf", "%PDF-1.4\n", 30 * 86_400);
+  await goShelf();
+  const sections = page.locator("[data-shelf-section]");
+  await browserExpect(sections).toHaveCount(2);
+  await browserExpect(sections.nth(0).getByRole("heading")).toHaveText("This week");
+  await browserExpect(sections.nth(0).locator("[data-shelf-item]")).toHaveCount(2);
+  await browserExpect(sections.nth(1).getByRole("heading")).toHaveText("Earlier");
+  await browserExpect(sections.nth(1).locator('[data-shelf-item="old-list.pdf"]')).toBeVisible();
+  // A chip per kind present (no Slides, no Other), All first.
+  const chips = page.getByRole("group", { name: "Show" }).getByRole("button");
+  await browserExpect(chips).toHaveText(["All", "Apps", "Docs"]);
+  await page.getByRole("button", { name: "Docs", exact: true }).click();
+  await browserExpect(page.getByRole("button", { name: "Docs", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(2);
+  await browserExpect(page.locator('[data-shelf-item="tool.html"]')).toHaveCount(0);
+  await page.getByRole("button", { name: "Apps", exact: true }).click();
+  await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(1);
+  await browserExpect(sections).toHaveCount(1);
+  await page.getByRole("button", { name: "All", exact: true }).click();
+  await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(3);
+});
+
+it("on a wide screen shows the list and the chosen item side by side", async () => {
+  put("tool.html", "<title>Pour-over calculator</title><body><p id=out>running</p><script>document.getElementById('out').textContent = 'ran in ' + self.origin</script></body>", 10);
+  put("weekly-notes.md", "# Week of December 7\n\n- **Done:** the reading list\n", 20);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await goShelf();
+  const shelfView = page.getByTestId("shelf");
+  await browserExpect(shelfView).toHaveAttribute("data-layout", "split");
+  const pane = page.getByTestId("shelf-pane");
+  await browserExpect(pane).toContainText("Pick something on the left");
+  await page.getByRole("button", { name: "Open Pour-over calculator" }).click();
+  await browserExpect(page).toHaveURL(/#shelf\/tool\.html$/);
+  // In the same doubly sandboxed frame as the full page, beside a list that stays.
+  const frame = pane.getByTestId("shelf-frame");
+  await browserExpect(frame).toHaveAttribute("sandbox", "allow-scripts allow-forms allow-modals");
+  await browserExpect(page.frameLocator('[data-testid="shelf-pane"] [data-testid="shelf-frame"]').locator("#out")).toHaveText("ran in null");
+  await browserExpect(page.locator('[data-shelf-item="weekly-notes.md"]')).toBeVisible();
+  await browserExpect(page.getByRole("button", { name: "Open Pour-over calculator" })).toHaveAttribute("aria-current", "true");
+  // Full screen covers the window (nothing transformed around it traps it); Escape leaves.
+  await pane.getByRole("button", { name: "Full screen" }).click();
+  expect(await pane.boundingBox()).toMatchObject({ x: 0, y: 0, width: 1600, height: 900 });
+  await page.keyboard.press("Escape");
+  await browserExpect(pane).not.toHaveAttribute("data-expanded");
+  // A note reads in the pane, not in an overlay.
+  await page.getByRole("button", { name: "Open Week of December 7" }).click();
+  await browserExpect(page).toHaveURL(/#shelf\/weekly-notes\.md$/);
+  await browserExpect(pane.locator("[data-preview-markdown] strong")).toHaveText("Done:");
+  await browserExpect(page.locator("[data-file-preview]")).toHaveCount(0);
+  // Narrower, the same address is the list with the note opened over it, and a page fills the view.
+  await page.setViewportSize({ width: 900, height: 900 });
+  await browserExpect(shelfView).toHaveAttribute("data-layout", "list");
+  await goShelf("#shelf/tool.html");
+  await browserExpect(page.getByTestId("shelf-page")).toBeVisible();
+  await browserExpect(page.getByTestId("shelf-pane")).toHaveCount(0);
+});

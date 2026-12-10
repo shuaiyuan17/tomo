@@ -994,6 +994,13 @@ async function shelfSteps(page: Page, vp: Viewport, theme: Theme): Promise<void>
     await page.locator("[data-shelf-item]").first().waitFor();
     await snap();
   });
+  await s("shelf", "filtered", async (snap) => {
+    await reset(page, "#shelf");
+    await page.locator("[data-shelf-chip=docs]").click();
+    await page.locator('[data-shelf-chip=docs][aria-pressed="true"]').waitFor();
+    await snap();
+    await page.locator("[data-shelf-chip=all]").click();
+  });
   await s("shelf", "page", async (snap) => {
     await reset(page, "#shelf/pour-over-calculator.html");
     await page.frameLocator('[data-testid="shelf-frame"]').getByText("Pour-over calculator").waitFor();

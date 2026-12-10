@@ -15,4 +15,15 @@ export const shelf = {
   failed: "没打开，再试一次。",
   back: "回到书架",
   sandboxed: "{{time}}更新 · 在沙箱里离线运行",
+  filter: { label: "显示", all: "全部", apps: "应用", docs: "文档", slides: "幻灯片", other: "其他" },
+  week: { thisWeek: "本周", earlier: "更早" },
+  pane: {
+    pick: "在左边选一项，在这里预览。",
+    expand: "全屏", collapse: "退出全屏",
+    noPreview: "这种文件没法预览。",
+    openPdf: "打开 PDF",
+    download: "下载",
+    loading: "加载中…",
+    truncated: "只显示了前 {{shown}}。",
+  },
 } satisfies Translation<typeof en>;

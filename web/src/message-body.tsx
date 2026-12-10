@@ -335,7 +335,7 @@ function Lightbox({ src, pictures, onShow, onClose }: { src?: string; pictures: 
   }, [at]); // eslint-disable-line react-hooks/exhaustive-deps
   // A drag: where the press went down and whether it has moved enough to be one (the click it ends in
   // is then not a tap to close). Every new press starts afresh. `slide` is the shown picture's x.
-  const down = useRef<{ id: number; x: number; y: number; moved: boolean; speed: ReturnType<typeof pointerVelocity> } | null>(null);
+  const down = useRef<{ id: number; x: number; y: number; moved: boolean; base: number; speed: ReturnType<typeof pointerVelocity> } | null>(null);
   const swiped = useRef(false);
   const slide = useRef<MotionValue<number> | null>(null);
   const onCurrent = useCallback((x: MotionValue<number>) => { slide.current = x; }, []);
@@ -356,7 +356,14 @@ function Lightbox({ src, pictures, onShow, onClose }: { src?: string; pictures: 
     onClick={() => { if (swiped.current) { swiped.current = false; return; } onClose(); }}
     onPointerDown={(e) => {
       swiped.current = false;
-      down.current = paged && e.button === 0 && !(e.target as Element).closest("button") ? { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false, speed: pointerVelocity() } : null;
+      down.current = paged && e.button === 0 && !(e.target as Element).closest("button") ? { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false, base: 0, speed: pointerVelocity() } : null;
+      // Caught while it springs back or in: it stops there, and the drag carries on from where it is.
+      // Read where it is drawn: a transform Motion plays as a Web Animation is not in the value until the next sync.
+      if (down.current && slide.current) {
+        const shownAt = dialog.current?.querySelector("img[data-current]");
+        const drawn = shownAt ? new DOMMatrix(getComputedStyle(shownAt).transform).e : slide.current.get();
+        slide.current.stop(); slide.current.set(drawn); down.current.base = drawn;
+      }
       down.current?.speed.add(e.clientX, e.clientY, e.timeStamp);
     }}
     onPointerMove={(e) => {
@@ -371,7 +378,7 @@ function Lightbox({ src, pictures, onShow, onClose }: { src?: string; pictures: 
         try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* Not every pointer can be captured. */ }
       }
       const end = (dx > 0 && at === 0) || (dx < 0 && at === pictures.length - 1);
-      slide.current?.set(end ? dx * EDGE_GIVE : dx);
+      slide.current?.set(from.base + (end ? dx * EDGE_GIVE : dx));
     }}
     onPointerUp={(e) => {
       const from = down.current;

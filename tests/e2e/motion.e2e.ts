@@ -301,6 +301,46 @@ it("the screen window, thrown by its title bar, glides on after the pointer lets
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem("tomo-screen-window")!).x)).toBe(placed.left);
 });
 
+it("caught mid-motion, a picture stops where it is and a thrown window closed mid-glide is saved where it got to", async () => {
+  const page = await open();
+  await viewer(page);
+  // Let go short of a turn, then pressed again at once: it stops there (no spring pulling it from the
+  // pointer) and stays. The press can come too late on a loaded machine (the spring is over), so it tries again.
+  const drawnX = () => page.locator(picture).evaluate((el) => new DOMMatrix(getComputedStyle(el).transform).e);
+  let caught = 0;
+  for (let attempt = 0; attempt < 4 && caught > -2; attempt++) {
+    if (attempt) { await page.mouse.up(); await page.waitForTimeout(400); }
+    await drag(page, -45, 3, 250);
+    await page.mouse.down();
+    await page.waitForTimeout(400);
+    caught = await drawnX();
+  }
+  expect(caught).toBeLessThan(-2);
+  await page.waitForTimeout(200);
+  expect(await drawnX()).toBeCloseTo(caught, 0);
+  // The drag carries on from there (the press is where the last drag let go; leftwards is not an end).
+  await page.mouse.move(640 - 45 - 30, 432, { steps: 3 });
+  expect(await drawnX()).toBeCloseTo(caught - 30, 0);
+  await page.mouse.up();
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("button", { name: /^Screen/ }).click();
+  const win = page.locator("#screen-window");
+  await browserExpect.poll(() => win.evaluate((el) => Number(getComputedStyle(el).opacity))).toBe(1);
+  const box = (await win.boundingBox())!;
+  await page.mouse.move(box.x + 60, box.y + 18);
+  await page.mouse.down();
+  for (let i = 1; i <= 5; i++) { await page.mouse.move(box.x + 60 - i * 40, box.y + 18); await page.waitForTimeout(16); }
+  await page.mouse.up();
+  await page.waitForTimeout(60);
+  const at = await win.evaluate((el) => el.getBoundingClientRect().left);
+  expect(at).toBeLessThan(box.x - 200);
+  await page.getByRole("button", { name: /^Screen/ }).click();
+  await browserExpect(win).toHaveCount(0);
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("tomo-screen-window")!).x as number);
+  expect(saved).toBeLessThanOrEqual(Math.round(at) + 1);
+});
+
 it("with reduced motion all of it is instant: overlays appear and go at once, a thrown window stops where it is let go", async () => {
   const page = await open("", { reducedMotion: "reduce" });
   const card = '[data-slot="command-dialog"]';

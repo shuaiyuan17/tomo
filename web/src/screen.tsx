@@ -69,7 +69,12 @@ export function ScreenWindow({ bootstrap, refresh, live, compact, shown = true, 
   const offsetX = useMotionValue(0), offsetY = useMotionValue(0);
   const glide = useRef<{ run: number; animations: AnimationPlaybackControls[] }>({ run: 0, animations: [] });
   const stopGlide = () => { glide.current.run++; for (const a of glide.current.animations) a.stop(); glide.current.animations = []; };
-  useEffect(() => () => stopGlide(), []);
+  // Closed mid-glide: it is saved where it had got to (reopened, it is there).
+  const placedNow = useRef<() => ScreenGeometry>(() => geometry);
+  useEffect(() => () => {
+    if (glide.current.animations.length) writeGeometry(safeStorage(), clampGeometry(placedNow.current(), viewport()));
+    stopGlide();
+  }, []);
   const picture = useRef<HTMLDivElement>(null);
   const epoch = bootstrap?.epoch;
   const streaming = streamWanted({ open: true, live, visible, paused, epoch });
@@ -105,6 +110,7 @@ export function ScreenWindow({ bootstrap, refresh, live, compact, shown = true, 
 
   /** Where the window is now: its geometry moved by the drag or glide offset. */
   const placed = (): ScreenGeometry => ({ ...geometry, x: geometry.x + offsetX.get(), y: geometry.y + offsetY.get() });
+  placedNow.current = placed;
   /** The glide is over: the offset becomes the geometry, in the same frame (no jump), and is saved. */
   const settle = (next: ScreenGeometry) => {
     flushSync(() => setGeometry(next));

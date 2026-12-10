@@ -161,6 +161,7 @@ export function App() {
   const crowdedNow = useRef(crowded); crowdedNow.current = crowded;
   const railAwayNow = useRef(railAway); railAwayNow.current = railAway;
   const tasksOpenNow = useRef(tasksOpen); tasksOpenNow.current = tasksOpen;
+  const homeChatOpenNow = useRef(homeChatOpen); homeChatOpenNow.current = homeChatOpen;
   // Follows the open flag, not what is on screen: kept away, the rail is still open and mounted, so
   // narrowing into the overlay layout (where nothing keeps it away) never remounts it.
   const railMotion = useMountedFor(tasksOpen);
@@ -187,7 +188,9 @@ export function App() {
   const [openSubRequest, setOpenSubRequest] = useState(0);
   const ownerConversation = !!selectedId && selectedId === ownerId;
   const activityEnv = useMemo(() => ({ sessions, sessionId: selectedId, ownerConversation,
-    openTask: (id: string) => { setOpenedSub(id); setOpenSubRequest((n) => n + 1); setMenuOpen(false); setTasksOpen(true); if (crowdedNow.current) setHomeChatOpen(false); } }),
+    openTask: (id: string) => { setOpenedSub(id); setOpenSubRequest((n) => n + 1); setMenuOpen(false); setTasksOpen(true);
+      // Crowded on Home, the conversation the press came from goes away: focus lands on the Tasks button, not the document.
+      if (crowdedNow.current && homeChatOpenNow.current) { setHomeChatOpen(false); requestAnimationFrame(() => tasksButton.current?.focus()); } } }),
     [sessions, selectedId, ownerConversation, setTasksOpen, setHomeChatOpen]);
   // A sub-session running now counts on the Tasks button like a running subagent.
   const running = runningTasks + activeSubsessions(subsessionList.tasks);

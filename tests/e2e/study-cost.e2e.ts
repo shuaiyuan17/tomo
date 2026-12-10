@@ -13,6 +13,7 @@ import { seedCostLedger, type CostFixtureOptions } from "../helpers/cost-fixture
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
 import { watchBus } from "../../src/watch/bus.js";
+import { frames } from "../helpers/motion-frames.js";
 
 installAgentTestHooks();
 let agent: Agent;
@@ -135,4 +136,23 @@ it("Tasks is its own category, and Sub-sessions shows every task's own turns plu
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.close();
   }
+});
+
+it("Refresh turns its icon a whole turn (never snapping back from halfway); a page switched to opens at its top on its first frame", async () => {
+  await boot({});
+  const page = await open({ viewport: { width: 1280, height: 600 } });
+  await browserExpect(page.getByRole("heading", { level: 1, name: "Cost" })).toBeAttached();
+  const angle = "(el) => { const m = getComputedStyle(el).transform; if (!m || m === 'none') return 0; const [a, b] = m.slice(7, -1).split(',').map(Number); return Math.round(((Math.atan2(b, a) * 180 / Math.PI) + 360) % 360); }";
+  const turns = await frames(page, "#study [aria-label='Refresh'] svg", angle, async () => { await page.getByRole("button", { name: "Refresh", exact: true }).click(); await page.waitForTimeout(1_300); }, 0);
+  // From one frame to the next the icon moves on a little (or wraps from 359 to 0): it never jumps back from halfway round.
+  const steps = turns.slice(1).map((v, i) => { const d = Math.abs((v ?? 0) - (turns[i] ?? 0)); return Math.min(d, 360 - d); });
+  expect(Math.max(...turns.map((v) => v ?? 0))).toBeGreaterThan(200);
+  expect(Math.max(...steps)).toBeLessThan(90);
+
+  // Read far down the Cost page, then switch page by the address (not a click): the new page's first frame is at its top.
+  const panel = page.getByRole("tabpanel");
+  await panel.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  expect(await panel.evaluate((el) => el.scrollTop)).toBeGreaterThan(100);
+  const tops = await frames(page, "#study [role=tabpanel]", "(el) => el.getAttribute('aria-label') === 'Cost' ? -1 : el.scrollTop", () => page.evaluate(() => { window.location.hash = "study/config"; }), 0);
+  expect(tops.every((v) => v === null || v <= 0)).toBe(true);
 });

@@ -104,6 +104,15 @@ describe("Cost charts", () => {
     expect(bars[1]).toContain("margin-bottom:2px");
   });
 
+  it("grows each column as one piece from the axis (its parts do not grow each on their own, floating free)", () => {
+    const host = renderToStaticMarkup(createElement(Columns, { columns: [{ key: "9", label: "9", title: "9:00–10:00", parts: [4, 1, 2] }, { key: "10", label: "10", title: "10:00–11:00", parts: [3, 0, 0] }],
+      colors: ["red", "green", "blue"], names: ["You", "Background", "Scheduled"] }));
+    expect(host.match(/data-slot="column-stack" class="vgrow /g)).toHaveLength(2);
+    expect(host.match(/\bvgrow\b/g)).toHaveLength(2);
+    // The parts sit inside the growing stack.
+    expect(host).toMatch(/data-slot="column-stack"[^>]*>(<span class="bar [^>]*><\/span>){3}<\/span>/);
+  });
+
   it("ranks rows against the largest", () => {
     const html = renderToStaticMarkup(createElement(Ranked, { rows: [{ name: "Morning brief", value: 40, note: "30 runs" }, { name: "Water", value: 10 }] }));
     expect(html).toMatch(/Morning brief<span[^>]*>30 runs<\/span>/);

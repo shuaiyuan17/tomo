@@ -67,12 +67,14 @@ export function Columns({ columns, colors, names, height = 150, format = usd, la
             onPointerEnter={() => setHover(index)} onFocus={() => setHover(index)} onBlur={() => setHover(null)}
             className="relative flex h-full min-w-0 flex-1 flex-col-reverse items-center rounded-sm outline-offset-1">
             {hover === index && <span className="absolute inset-x-[-1px] inset-y-0 rounded-sm bg-foreground/[0.05]" />}
+            {/* The column grows as one piece from the axis: grown part by part, the upper parts floated free. */}
+            <span data-slot="column-stack" className="vgrow relative flex h-full w-full flex-col-reverse items-center" style={{ animationDelay: `${index * 8}ms` }}>
             {column.parts.map((part, i) => {
               if (part <= 0) return null;
               const gap = i > bottom ? 2 : 0;
-              return <span key={i} className={cn("bar vgrow relative w-full max-w-[24px] shrink-0", i === top && "rounded-t-[4px]")}
-                style={{ height: `calc(${(part / scale) * 100}% - ${gap}px)`, marginBottom: gap, minHeight: 1, animationDelay: `${index * 8}ms`, background: colors[i] }} />;
-            })}
+              return <span key={i} className={cn("bar relative w-full max-w-[24px] shrink-0", i === top && "rounded-t-[4px]")}
+                style={{ height: `calc(${(part / scale) * 100}% - ${gap}px)`, marginBottom: gap, minHeight: 1, background: colors[i] }} />;
+            })}</span>
           </div>;
         })}
       </div>

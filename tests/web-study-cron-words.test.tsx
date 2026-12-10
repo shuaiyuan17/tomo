@@ -12,6 +12,7 @@ vi.mock("../web/src/api.js", async (importOriginal) => ({
 }));
 const { CronJobRow } = await import("../web/src/study-cron.js");
 const { describeSchedule } = await import("../web/src/cron-schedule.js");
+const { formatWhen } = await import("../web/src/study-data.js");
 const { Study } = await import("../web/src/study.js");
 const { i18n } = await import("../web/src/i18n/index.js");
 
@@ -97,6 +98,10 @@ describe("a Cron card over time", () => {
   it("a one-shot time without an offset is the daemon's wall clock: shown as written, never shifted into the browser's zone", async () => {
     await act(async () => root.render(createElement(CronJobRow, { job: job({ enabled: false, nextRunAt: null, schedule: { kind: "at", at: "2026-12-10T09:00" }, deleteAfterRun: true }), sessions })));
     expect(host.querySelector("[data-cron-at]")!.textContent).toBe("· 2026-12-10 09:00");
+    // A date alone is midnight UTC to the scheduler: an instant, shown in the reader's zone with its time.
+    await act(async () => root.render(createElement(CronJobRow, { job: job({ enabled: false, nextRunAt: null, schedule: { kind: "at", at: "2026-12-10" }, deleteAfterRun: true }), sessions })));
+    expect(host.querySelector("[data-cron-at]")!.textContent).toBe(`· ${formatWhen(Date.UTC(2026, 11, 10))}`);
+    expect(host.querySelector("[data-cron-at]")!.textContent).toMatch(/\d:\d\d/);
     await act(async () => root.render(createElement(CronJobRow, { job: job({ enabled: false, nextRunAt: null, schedule: { kind: "at", at: "1h" }, deleteAfterRun: true }), sessions })));
     expect(host.querySelector("[data-cron-at]")).toBeNull();
   });

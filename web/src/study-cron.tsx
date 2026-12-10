@@ -34,10 +34,12 @@ export function CronJobRow({ job, actions, highlighted, sessions }: { job: WebCr
   // The shared clock, so "in 12m" counts down while the page stays open (it ticks only while a next run is shown).
   const now = useNow(showsNext);
   // A one-shot not counting down to a next run (paused, which clears it) still says when it was set for.
-  // A time with no offset is read by the scheduler in the daemon's zone, not the browser's: it is shown as written, never
-  // shifted. A relative one ("1h", counted from when it was set) says nothing about when: none is shown.
+  // A time with Z or an offset, or a date alone (which the scheduler, like any JS Date, reads as midnight UTC), is an
+  // instant: shown in the reader's zone, with its time. A date-time with no offset is read by the scheduler in the
+  // daemon's zone, not the browser's: it is shown as written, never shifted. A relative one ("1h", counted from when
+  // it was set) says nothing about when: none is shown.
   const at = job.schedule.kind !== "at" || showsNext ? null : job.nextRunAt ? formatWhen(job.nextRunAt)
-    : /(?:Z|[+-]\d{2}:?\d{2})$/i.test(job.schedule.at) && !Number.isNaN(Date.parse(job.schedule.at)) ? formatWhen(Date.parse(job.schedule.at))
+    : /(?:Z|[+-]\d{2}:?\d{2})$|^\d{4}-\d{2}-\d{2}$/i.test(job.schedule.at) && !Number.isNaN(Date.parse(job.schedule.at)) ? formatWhen(Date.parse(job.schedule.at))
     : /^\d{4}-\d{2}-\d{2}/.test(job.schedule.at) ? job.schedule.at.replace("T", " ") : null;
   const schedule = describeSchedule(job.schedule);
   const oneShot = job.schedule.kind === "at" || job.deleteAfterRun;

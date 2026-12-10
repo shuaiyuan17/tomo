@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import type { ToolRow } from "../web/src/subagent.js";
 import { shortenHome, toolInputView, toolTitleView } from "../web/src/tool-input.js";
 import { ToolCall } from "../web/src/tool-calls.js";
+import { ToolSection } from "../web/src/components/ai/tool.js";
 
 /** An opened tool call reads like the activity cards: a command line, not JSON; ~/ for a home folder; the file name over its folder. */
 
@@ -68,5 +69,20 @@ describe("an opened tool call", () => {
   it("keeps the raw JSON for a tool it does not special-case", async () => {
     await open(row("WebSearch", "WebSearch: kyoto", { query: "kyoto" }));
     expect(host.querySelector("pre")!.textContent).toBe(JSON.stringify({ query: "kyoto" }, null, 2));
+  });
+});
+
+describe("Copy without the async clipboard", () => {
+  it("selects the real value, never the shortened text on screen", async () => {
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+    try {
+      await act(async () => root.render(createElement(ToolSection, { label: "Input", text: "cat '~'/a", copy: "cat '/Users/alice'/a" })));
+      await act(async () => host.querySelector<HTMLButtonElement>("[data-slot=code-block-copy-button]")!.click());
+      await act(async () => { await new Promise((resolve) => requestAnimationFrame(() => resolve(null))); });
+      expect(window.getSelection()!.toString()).toBe("cat '/Users/alice'/a");
+    } finally {
+      if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard); else delete (navigator as { clipboard?: unknown }).clipboard;
+    }
   });
 });

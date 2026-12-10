@@ -46,6 +46,8 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
   const [openFolds, setOpenFolds] = useState<Record<string, boolean>>({});
   const [opened, setOpened] = useState<{ sessionId: string; taskId: string }>();
   const [cameBack, setCameBack] = useState(false);
+  /** Back from one of a sub-session's own tasks to the sub-session: its view (kept, hidden) slides back in. */
+  const [backToSub, setBackToSub] = useState(false);
   const [ownOpenedSub, setOwnOpenedSub] = useState<string>();
   const openedSub = onOpenSub ? openedFromOutside : ownOpenedSub;
   const setOpenedSub = onOpenSub ?? setOwnOpenedSub;
@@ -70,8 +72,9 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
   const ambient = useMemo(() => tasks.some((task) => task.ambient), [tasks]);
   const subs = useMemo(() => todaysSubsessions(subsessions?.tasks ?? [], today), [subsessions?.tasks, today]);
   const sections = useMemo(() => railSections(view.groups, !!subsessions?.tasks.length), [view.groups, subsessions?.tasks.length]);
-  const handleBackFromTask = useCallback(() => { setCameBack(true); setOpened(undefined); }, []);
-  const handleBackFromSub = useCallback(() => { setCameBack(true); setOpenedSub(undefined); }, [setOpenedSub]);
+  const overNow = useRef(false);
+  const handleBackFromTask = useCallback(() => { setCameBack(true); setBackToSub(overNow.current); setOpened(undefined); }, []);
+  const handleBackFromSub = useCallback(() => { setCameBack(true); setBackToSub(false); setOpenedSub(undefined); }, [setOpenedSub]);
   const handleOpenTask = useCallback((task: WebTask) => setOpened({ sessionId: task.sessionId, taskId: task.taskId }), []);
   const close = onClose && <Tip label={t("closeTitle")} side="bottom"><Button data-tasks-close variant="ghost" size="icon" aria-label={t("close")} onClick={onClose}
     className="size-8 rounded-lg max-phone:size-10 hover:bg-foreground/[0.07] active:bg-foreground/[0.11] [&_svg:not([class*='size-'])]:size-5"><X strokeWidth={1.75} /></Button></Tip>;
@@ -87,9 +90,10 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
   const work = useMemo(() => (openSubId ? subsessionWork(tasks, openSubId) : undefined), [tasks, openSubId]);
   // Under one of its own tasks the sub-session's view stays mounted, hidden: what is being written to it is still there on Back.
   const over = !!openTask && openTask.subsessionId !== undefined && openTask.subsessionId === openSub?.id;
+  overNow.current = over;
   if (openSub && subsessions && (!openTask || over)) return <>
     {over && taskView}
-    <div className={cn("relative flex min-h-0 flex-1 flex-col", over && "hidden")}>
+    <div className={cn("relative flex min-h-0 flex-1 flex-col", over ? "hidden" : backToSub && "motion-from-left")}>
       <div className="absolute top-0 right-1 z-10">{close}</div>
       <SubsessionView key={openSub.id} summary={openSub} revision={subsessions.revision} send={subsessions.send} done={subsessions.done}
         work={work && work.rows.length > 0 ? <SubsessionWork id={openSub.id} rows={work.rows} running={work.running} openFolds={openFolds} setOpenFolds={setOpenFolds}

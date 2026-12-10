@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { TasksPanel } from "../web/src/tasks-panel.js";
@@ -38,6 +38,27 @@ describe("opening a sub-session again while one of its own tasks is in front", (
     expect(work()).toBeNull();
     await act(async () => root.render(panel(2)));
     expect(work()).not.toBeNull();
+  });
+
+  it("Back from one of its tasks slides the sub-session's view back in (not merely shown again)", async () => {
+    // The task's view reads its transcript: no server here, so the read just waits.
+    vi.stubGlobal("fetch", () => new Promise(() => {}));
+    onTestFinished(() => { vi.unstubAllGlobals(); });
+    await act(async () => root.render(panel(1)));
+    const view = () => host.querySelector('[data-testid="subsession-work"]')!.closest<HTMLElement>(".relative.flex.min-h-0.flex-1.flex-col:not(.hidden)");
+    expect(view()?.classList.contains("motion-from-left")).toBe(false);
+    const row = [...host.querySelectorAll<HTMLElement>('[data-testid="subsession-work"] button')].find((button) => button.textContent?.includes("Read the changelog"));
+    await act(async () => row!.click());
+    // The task's view (a lazy chunk) comes in; its Back returns to the sub-session.
+    let back: HTMLElement | undefined;
+    for (let i = 0; i < 20 && !back; i++) {
+      await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+      back = [...host.querySelectorAll<HTMLElement>("button")].find((button) => button.getAttribute("aria-label") === "Back to tasks");
+    }
+    expect(back).toBeDefined();
+    await act(async () => back!.click());
+    expect(work()).not.toBeNull();
+    expect(view()?.classList.contains("motion-from-left")).toBe(true);
   });
 
   it("keeps what was being written to the sub-session while one of its tasks is looked at", async () => {

@@ -103,6 +103,7 @@ export function useRailWidth(options: { enabled: boolean; sidebarRef?: RefObject
       resizeFrame = requestAnimationFrame(() => { resizeFrame = 0; sync(); });
     };
     sync();
+    const line = guide.current;
     window.addEventListener("resize", onResize);
     let observer: ResizeObserver | undefined;
     const el = options.sidebarRef?.current;
@@ -120,7 +121,7 @@ export function useRailWidth(options: { enabled: boolean; sidebarRef?: RefObject
         dragging.current = false;
         cancelAnimationFrame(frame.current);
         document.body.classList.remove("rail-resizing");
-        if (guide.current) guide.current.hidden = true;
+        if (line) line.hidden = true;
       }
     };
   }, [options.enabled, options.sidebarRef]);

@@ -17,6 +17,7 @@ import { transcriptFileStem } from "../../src/sessions/store.js";
 import { OutgoingMediaStore, outgoingImagesDir } from "../../src/web/outgoing-media.js";
 import { uploadsDir } from "../../src/web/uploads.js";
 import { solidPng } from "../helpers/png.js";
+import { frames, removedWithin } from "../helpers/motion-frames.js";
 
 installAgentTestHooks();
 let agent: Agent;
@@ -690,8 +691,7 @@ it("motion: only what is new rises in (never the history, on load or reload); do
   expect(rail[0]).not.toMatch(/width|padding/);
   expect(rail[1]).toMatch(/opacity/);
   // Closing gives the chat its width back at once (one reflow, as on opening), not after an empty column has faded.
-  await page.getByRole("button", { name: "Close tasks" }).click();
-  expect(await page.evaluate(() => new Promise<boolean>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(!document.getElementById("tasks-rail"))))))).toBe(true);
+  expect(await removedWithin(page, "#tasks-rail", () => page.getByRole("button", { name: "Close tasks" }).click())).toBeLessThan(150);
 
   // Reduced motion: no animation or transition runs; a new bubble is simply there, and the dots are still.
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -1762,23 +1762,6 @@ it("the top bar is 45px on every screen and holds only the wordmark and where yo
   await narrow.close();
 });
 
-/**
- * Samples `read` (run in the page against `selector`) on every frame from
- * just before `act` until `ms` after `act` has returned: what the eye saw,
- * frame by frame.
- */
-async function frames(target: Page, selector: string, read: string, act: () => Promise<void>, ms = 600): Promise<Array<number | null>> {
-  await target.evaluate(({ selector, read }) => {
-    const state = { out: [] as Array<number | null>, stop: false };
-    (window as unknown as { frames$: typeof state }).frames$ = state;
-    const pick = new Function("el", `return (${read})(el)`) as (el: Element) => number;
-    const tick = () => { const el = document.querySelector(selector); state.out.push(el ? pick(el) : null); if (!state.stop) requestAnimationFrame(tick); };
-    requestAnimationFrame(tick);
-  }, { selector, read });
-  await act();
-  await target.waitForTimeout(ms);
-  return target.evaluate(() => { const state = (window as unknown as { frames$: { out: Array<number | null>; stop: boolean } }).frames$; state.stop = true; return state.out; });
-}
 const between = (values: Array<number | null>, low: number, high: number) => values.some((v) => v !== null && v > low && v < high);
 
 it("overlays rise in on their very first open too: the phone drawer, ⌘K and the screen window", async () => {
@@ -1792,14 +1775,12 @@ it("overlays rise in on their very first open too: the phone drawer, ⌘K and th
   await browserExpect(page.getByText("Connected", { exact: true })).toBeVisible();
   const opacity = "(el) => Number(getComputedStyle(el).opacity)";
   // ⌘K: its chunk mounts already open, and it still fades in (it was simply there).
-  const palette = await frames(page, '[data-slot="command-dialog"]', opacity, () => page.keyboard.press("ControlOrMeta+k"));
-  expect(palette.at(-1)).toBe(1);
+  const palette = await frames(page, '[data-slot="command-dialog"]', opacity, () => page.keyboard.press("ControlOrMeta+k"), 1);
   expect(between(palette, 0, 0.95)).toBe(true);
   await page.keyboard.press("Escape");
   // The screen window: its chunk arrives after the shell has already shown it (held back here, so it surely does).
   await page.route(/\/assets\/screen-[\w-]+\.js$/, async (route) => { await new Promise((r) => setTimeout(r, 300)); await route.continue(); });
-  const screen = await frames(page, "#screen-window", opacity, () => page.getByRole("button", { name: /^Screen/ }).click());
-  expect(screen.at(-1)).toBe(1);
+  const screen = await frames(page, "#screen-window", opacity, () => page.getByRole("button", { name: /^Screen/ }).click(), 1);
   expect(between(screen, 0, 0.95)).toBe(true);
   await page.keyboard.press("Escape");
 
@@ -1807,7 +1788,7 @@ it("overlays rise in on their very first open too: the phone drawer, ⌘K and th
   await page.setViewportSize({ width: 390, height: 844 });
   await browserExpect(page.locator("#sidebar")).toHaveAttribute("aria-hidden", "true");
   const width = await page.locator("#sidebar").evaluate((el) => el.getBoundingClientRect().width);
-  const drawer = await frames(page, "#sidebar", "(el) => el.getBoundingClientRect().x", () => page.getByRole("button", { name: /^Menu/ }).click());
-  expect(drawer.at(-1)).toBe(0);
+  const drawer = await frames(page, "#sidebar", "(el) => el.getBoundingClientRect().x", () => page.getByRole("button", { name: /^Menu/ }).click(), 0);
   expect(between(drawer, -width + 4, -4)).toBe(true);
 });
+

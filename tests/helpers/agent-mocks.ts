@@ -251,6 +251,7 @@ function createMockQuery(prompt: AsyncGenerator, sessionKey = "", systemPrompt =
               ?.message?.content ?? [];
             mockSdk.userContents.push(extraContent);
             eventQueue.push({ type: "user", isReplay: true, message: { content: extraContent } });
+            wakeConsumer(); // The echo is seen as it happens, before the extra message's answer.
             let extraText = "";
             for (const b of extraContent) {
               if (b.type === "text") extraText += b.text ?? "";

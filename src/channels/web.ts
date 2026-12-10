@@ -121,7 +121,8 @@ const MODEL_REFUSAL_STATUS: Record<ModelSwitchRefusal, number> = {
   unknown_model: 422, gateway_required: 422, gateway_unroutable: 422,
   model_changed: 409, turn_in_flight: 409, persist_failed: 503,
 };
-interface Receipt { digest: string; request: WebRequest; settled: boolean }
+/** `taken`: the model is known to have this message (its own echo into a running turn). */
+interface Receipt { digest: string; request: WebRequest; settled: boolean; taken?: boolean }
 /** Snapshot bytes a request holds while its text is kept: the text and what it replied to. */
 const heldBytes = (request: { text?: string; reply?: WebReply }) =>
   (request.text !== undefined ? Buffer.byteLength(JSON.stringify(request.text)) : 0)
@@ -1160,7 +1161,11 @@ export class WebChannel implements Channel {
     if (!sessionId) return;
     if (event.type === "turn.join") {
       const receipt = this.receipts.get(event.requestId);
-      if (receipt) { receipt.request.responseTurnId = event.turnId; receipt.request.joined = true; this.state(event.requestId, "running"); }
+      if (receipt) {
+        receipt.request.responseTurnId = event.turnId; receipt.request.joined = true;
+        if (event.echoed) receipt.taken = true;
+        this.state(event.requestId, "running");
+      }
     } else if (event.type === "turn.handoff") {
       const receipt = this.receipts.get(event.requestId);
       if (receipt && !receipt.settled) { receipt.request.handedOff = true; this.state(event.requestId, "running"); }
@@ -1185,9 +1190,17 @@ export class WebChannel implements Channel {
     } else if (event.type === "turn.end" && event.requestId) {
       // Handed to the SDK and then cut short: it may have run. Say so rather
       // than "failed", which invites a resend that could run it twice.
-      if (event.uncertain) this.state(event.requestId, "unknown");
-      else if (this.request(event.requestId).state !== "failed") this.state(event.requestId, event.ok ? "completed" : "failed");
+      // Except a turn shutdown cut short (`ok` with `uncertain`) after the
+      // model TOOK the message in: the CLI echoed its own text into the
+      // running turn, or a frame consumed it (read). A join only assumed
+      // (batched behind a promoted steer) is not proof. That message was
+      // received; a restart afterwards ends it like any web turn shutdown
+      // cuts short, never as "may have run" (an owner steering into a turn
+      // that then ran `tomo restart` saw "Outcome unknown" on a message it answered).
       const receipt = this.receipts.get(event.requestId);
+      const taken = receipt?.taken === true || receipt?.request.read === true;
+      if (event.uncertain && !(event.ok && taken)) this.state(event.requestId, "unknown");
+      else if (this.request(event.requestId).state !== "failed") this.state(event.requestId, event.ok ? "completed" : "failed");
       if (receipt) { receipt.settled = true; this.clearRequestText(receipt); }
       this.blocks = this.blocks.filter((block) => block.requestId !== event.requestId);
       this.blockBytes = this.blocks.reduce((sum, block) => sum + Buffer.byteLength(JSON.stringify(block)), 0);

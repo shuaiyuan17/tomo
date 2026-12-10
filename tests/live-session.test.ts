@@ -859,6 +859,33 @@ describe("LiveSession steering", () => {
     expect(session.isBusy()).toBe(false);
   });
 
+  it("tells a steer joined by its own echo from one only assumed batched behind a promoted steer", async () => {
+    const { session, harness } = makeSession();
+    const joins: Array<[string, boolean]> = [];
+    const join = (name: string) => ({ join: { onJoined: (_parent: unknown, echoed: boolean) => { joins.push([name, echoed]); return false; } } });
+
+    const p1 = session.send({ text: "first" });
+    await waitFor(() => harness.inputs.length === 1);
+    const p2 = session.steer({ text: "second", ...join("second") });
+    await waitFor(() => harness.inputs.length === 2);
+    // Its own text echoed mid-turn: seen.
+    harness.pushEvent(userEcho("second"));
+    const p3 = session.steer({ text: "third", ...join("third") });
+    const p4 = session.steer({ text: "fourth", ...join("fourth") });
+    await waitFor(() => harness.inputs.length === 4);
+    harness.pushEvent(assistantEvent("reply one"));
+    harness.pushEvent(resultEvent());
+    await expect(p1).resolves.toBe("reply one");
+    await expect(p2).resolves.toBe(STEER_MERGED);
+    // "third" is promoted; its echo folds "fourth" in by assumption only.
+    harness.pushEvent(userEcho("third"));
+    harness.pushEvent(assistantEvent("reply three+four"));
+    harness.pushEvent(resultEvent());
+    await expect(p3).resolves.toBe("reply three+four");
+    await expect(p4).resolves.toBe(STEER_MERGED);
+    expect(joins).toEqual([["second", true], ["fourth", false]]);
+  });
+
   it("runs a steered message as its own follow-up turn when it misses the in-flight turn", async () => {
     const { session, harness } = makeSession();
 

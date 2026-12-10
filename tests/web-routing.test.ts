@@ -182,6 +182,40 @@ describe("web routing through the real Agent", () => {
     expect(assistant.filter((m) => m.content.includes("Partial shared reply"))).toHaveLength(1);
     expect(assistant.filter((m) => m.content.includes("the turn stopped early"))).toHaveLength(1);
   });
+  it("keeps a web message that joined the running turn received when a restart cuts that turn short", async () => {
+    // The owner's browser message steers into a provider turn, the SDK echoes
+    // it (the model has it), and the turn is still running when Tomo
+    // restarts. It was received: never "Outcome unknown".
+    mockSdk.steerEcho = true;
+    let releaseRoot!: () => void; const rootGate = new Promise<void>((resolve) => { releaseRoot = resolve; });
+    let release!: () => void; const gate = new Promise<void>((resolve) => { release = resolve; });
+    // The turn takes the correction in at a tool boundary and keeps working on it.
+    mockSdk.responseFn = async (text) => { if (text.includes("ROOT")) await rootGate; else await gate; return "Reply"; };
+    await sendProvider("ROOT");
+    await waitFor(() => expect(mockSdk.promptsBySession).toHaveLength(1));
+    const requestId = randomUUID(); await web.receive({ requestId, text: "Correction mid-turn" });
+    await waitFor(() => expect(web.request(requestId).handedOff).toBe(true));
+    releaseRoot();
+    await waitFor(() => expect(web.request(requestId).joined).toBe(true));
+    // Restart while that turn is still running.
+    const stopped = agent.stop();
+    release(); await stopped;
+    expect(web.request(requestId).state).toBe("completed");
+    expect(statesOf(requestId)).not.toContain("unknown");
+    expect(mockSdk.promptsBySession.filter((p) => p.text.includes("Correction mid-turn"))).toHaveLength(0);
+  });
+  it("still reports a steer cut short by a restart before the SDK echoed it as outcome unknown", async () => {
+    mockSdk.steerEcho = false;
+    let release!: () => void; const gate = new Promise<void>((resolve) => { release = resolve; });
+    mockSdk.responseFn = async (text) => { if (text.includes("ROOT")) await gate; return "Root reply"; };
+    await sendProvider("ROOT");
+    await waitFor(() => expect(mockSdk.promptsBySession).toHaveLength(1));
+    const requestId = randomUUID(); await web.receive({ requestId, text: "Unconfirmed correction" });
+    await waitFor(() => expect(web.request(requestId)).toMatchObject({ state: "running", handedOff: true }));
+    const stopped = agent.stop();
+    release(); await stopped;
+    expect(web.request(requestId).state).toBe("unknown");
+  });
   it("never re-runs a steer the SDK already took when the session dies before its echo", async () => {
     // No echo: the correction sits in the SDK input queue, unconfirmed.
     mockSdk.steerEcho = false;

@@ -672,9 +672,10 @@ export class TurnRunner {
         // re-send) input the SDK may already be acting on.
         hasShipped: () => spec.joined === true || spec.handedOff === true || sink.hasShipped(),
         replyContext: spec.replyContext,
-        ...(spec.requestId && reply?.steer ? { onJoined: (parent: ReplyContext | undefined) => {
+        ...(spec.requestId && reply?.steer ? { onJoined: (parent: ReplyContext | undefined, echoed: boolean) => {
           spec.joined = true;
-          watchBus.publish({ type: "turn.join", sessionKey: spec.key, requestId: spec.requestId!, turnId: parent?.turnId ?? spec.replyContext!.turnId });
+          watchBus.publish({ type: "turn.join", sessionKey: spec.key, requestId: spec.requestId!, turnId: parent?.turnId ?? spec.replyContext!.turnId,
+            ...(echoed ? { echoed: true } : {}) });
           return parent?.channel !== "web";
         }, onHandedOff: () => {
           spec.handedOff = true;

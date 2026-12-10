@@ -25,10 +25,12 @@ export const INTRO_TITLE_AT = 80;
 export const INTRO_RISE_MS = 360;
 /** A name's rise (ms): `--intro-title` in styles.css. */
 export const INTRO_TITLE_MS = 320;
+/** Content ready after its beat still follows the names by this much (a view whose chunk brings both). */
+export const INTRO_CONTENT_GAP = 60;
 /** Content ready later than this after the first render just appears: its rise would end past INTRO_MS. */
-export const INTRO_WINDOW_MS = 240;
+export const INTRO_WINDOW_MS = 180;
 /** The whole entrance, every layer included. */
-export const INTRO_MS = INTRO_WINDOW_MS + INTRO_RISE_MS;
+export const INTRO_MS = INTRO_WINDOW_MS + INTRO_CONTENT_GAP + INTRO_RISE_MS;
 
 let startedAt: number | null = null;
 let over = false;
@@ -67,12 +69,13 @@ export type IntroPhase = { phase: "wait" } | { phase: "rise"; delay: number } | 
 /**
  * A piece of content's part in the entrance, `elapsed` ms after it started (null: no entrance):
  * hidden while it waits for its data in the first moment, rising in once ready (on the beat `at`,
- * or at once when that beat has passed), or simply there.
+ * or, when that beat has passed, at once for a name and a moment later for content, so content
+ * that comes with its names still follows them), or simply there.
  */
-export function introPhase(elapsed: number | null, ready: boolean, at = INTRO_CONTENT_AT): IntroPhase {
+export function introPhase(elapsed: number | null, ready: boolean, at = INTRO_CONTENT_AT, layer: "content" | "title" = "content"): IntroPhase {
   if (elapsed === null || elapsed > INTRO_WINDOW_MS) return { phase: "done" };
   if (!ready) return { phase: "wait" };
-  return { phase: "rise", delay: Math.max(0, Math.round(at - elapsed)) };
+  return { phase: "rise", delay: Math.max(layer === "content" ? INTRO_CONTENT_GAP : 0, Math.round(at - elapsed)) };
 }
 
 const elapsedNow = () => startedAt === null || over ? null : performance.now() - startedAt;
@@ -83,9 +86,9 @@ const elapsedNow = () => startedAt === null || over ? null : performance.now() -
  * view coming back from `hidden`) never replays it.
  */
 export function useIntro(ready: boolean, at = INTRO_CONTENT_AT, layer: "content" | "title" = "content"): { className?: string; style?: CSSProperties } {
-  const [state, setState] = useState<IntroPhase>(() => introPhase(elapsedNow(), ready, at));
+  const [state, setState] = useState<IntroPhase>(() => introPhase(elapsedNow(), ready, at, layer));
   // Ready while waiting: rising from this render on, before it is painted.
-  useLayoutEffect(() => { if (state.phase === "wait" && ready) setState(introPhase(elapsedNow(), true, at)); }, [state.phase, ready, at]);
+  useLayoutEffect(() => { if (state.phase === "wait" && ready) setState(introPhase(elapsedNow(), true, at, layer)); }, [state.phase, ready, at, layer]);
   // The entrance ended early (the owner's first input): done now, so no class is left to replay on a remount.
   useEffect(() => {
     if (state.phase === "done") return;

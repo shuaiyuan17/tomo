@@ -32,14 +32,14 @@ describe("the entrance on a cold start", () => {
   const css = readFileSync(resolve(__dirname, "../web/src/styles.css"), "utf8");
 
   it("is short: every layer is over within 600ms, the content last", async () => {
-    const { INTRO_MS, INTRO_RISE_MS, INTRO_CONTENT_AT, INTRO_WINDOW_MS, INTRO_TITLE_MS, INTRO_TITLE_AT } = await load();
+    const { INTRO_MS, INTRO_RISE_MS, INTRO_CONTENT_AT, INTRO_WINDOW_MS, INTRO_TITLE_MS, INTRO_TITLE_AT, INTRO_CONTENT_GAP } = await load();
     const ms = (name: string) => Number(new RegExp(`--intro-${name}: (\\d+)ms;`).exec(css)?.[1]);
     expect(ms("rise")).toBe(INTRO_RISE_MS);
     expect(ms("title")).toBe(INTRO_TITLE_MS);
     expect(ms("title-at")).toBe(INTRO_TITLE_AT);
     expect(INTRO_WINDOW_MS + INTRO_TITLE_MS).toBeLessThanOrEqual(INTRO_MS);
     expect(INTRO_MS).toBeLessThanOrEqual(600);
-    expect(INTRO_WINDOW_MS + INTRO_RISE_MS).toBeLessThanOrEqual(INTRO_MS);
+    expect(INTRO_WINDOW_MS + INTRO_CONTENT_GAP + INTRO_RISE_MS).toBeLessThanOrEqual(INTRO_MS);
     // Shell, then names, then content.
     expect(ms("shell")).toBeLessThanOrEqual(INTRO_MS);
     expect(ms("title-at")).toBeGreaterThan(0);
@@ -51,10 +51,12 @@ describe("the entrance on a cold start", () => {
     expect(rise).toBeLessThanOrEqual(8);
   });
 
-  it("content rises on its beat when ready in the first moment, at once when the beat has passed, and later just appears", async () => {
-    const { introPhase, INTRO_CONTENT_AT, INTRO_WINDOW_MS } = await load();
+  it("content rises on its beat when ready in the first moment, still after the names when close to it, and later just appears", async () => {
+    const { introPhase, INTRO_CONTENT_AT, INTRO_WINDOW_MS, INTRO_CONTENT_GAP, INTRO_TITLE_AT } = await load();
     expect(introPhase(0, true)).toEqual({ phase: "rise", delay: INTRO_CONTENT_AT });
-    expect(introPhase(INTRO_CONTENT_AT + 20, true)).toEqual({ phase: "rise", delay: 0 });
+    // Close to its beat (or a view's chunk bringing names and content late): the names at once, the content still after them.
+    expect(introPhase(INTRO_WINDOW_MS, true)).toEqual({ phase: "rise", delay: INTRO_CONTENT_GAP });
+    expect(introPhase(INTRO_WINDOW_MS, true, INTRO_TITLE_AT, "title")).toEqual({ phase: "rise", delay: 0 });
     expect(introPhase(50, false)).toEqual({ phase: "wait" });
     expect(introPhase(INTRO_WINDOW_MS + 1, true)).toEqual({ phase: "done" });
     expect(introPhase(INTRO_WINDOW_MS + 1, false)).toEqual({ phase: "done" });

@@ -1881,12 +1881,16 @@ it("the page comes in on a cold start — frame, then names, then what was loade
   store.append("dm:owner", { role: "user", channel: "web", content: "Intro hello", timestamp: Date.now() - 2_000 });
   store.append("dm:owner", { role: "assistant", channel: "web", content: "Intro reply", timestamp: Date.now() - 1_000 });
   // Every entrance animation the page runs, by layer, as it starts (polled each frame from the first script on),
-  // with when it ends on the page's clock. `intro-slow` in sessionStorage slows the clock the page's code reads
-  // (not the animations'), so what was loaded is always "there in the first moment" and its wiring is checked.
+  // with when it ends on the page's clock. `intro-slow` in sessionStorage slows the clock and the timers the page's
+  // code reads (not the animations'), so what was loaded is always "there in the first moment" and its wiring is checked.
   await page.addInitScript(() => {
     const real = performance.now.bind(performance);
     const slow = Number(sessionStorage.getItem("intro-slow") || 1);
-    if (slow > 1) { const t0 = real(); performance.now = () => t0 + (real() - t0) / slow; }
+    if (slow > 1) {
+      const t0 = real(); performance.now = () => t0 + (real() - t0) / slow;
+      const timeout = window.setTimeout.bind(window);
+      window.setTimeout = ((fn: TimerHandler, ms?: number, ...rest: unknown[]) => timeout(fn, (ms ?? 0) * slow, ...rest)) as typeof window.setTimeout;
+    }
     const seen: Record<string, { delay: number; end: number }> = {};
     const flags: { attrAt?: number } = {};
     (window as unknown as { __intro: unknown }).__intro = { seen, flags };
@@ -1946,7 +1950,7 @@ it("the page comes in on a cold start — frame, then names, then what was loade
 
   // What was loaded rises after the names, wherever the page opens: the conversation and the sidebar's list,
   // and the Study's tabs (with the names) and page.
-  await page.evaluate(() => sessionStorage.setItem("intro-slow", "20"));
+  await page.evaluate(() => sessionStorage.setItem("intro-slow", "10"));
   const slowed = await coldStart();
   expect(Object.keys(slowed.seen)).toEqual(expect.arrayContaining(["content", "sidebar"]));
   expect(slowed.seen.content!.delay).toBeGreaterThan(slowed.seen.title!.delay);

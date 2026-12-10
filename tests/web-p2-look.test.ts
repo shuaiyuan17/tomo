@@ -17,6 +17,12 @@ describe("dark surfaces", () => {
     expect(css).not.toMatch(/--(?:border|input): #4e463c/);
   });
 
+  it("scrollbars keep their own, brighter colour in the dark: thin thumbs stay findable now that hairlines recede", () => {
+    expect(css.split("--scrollbar: #4e463c;").length - 1).toBe(2);
+    const sources = [css, ...allTsx(web).map((file) => readFileSync(file, "utf8")), source("rail-scroll.ts")];
+    expect(sources.filter((text) => /scrollbar-color:\s?var\(--border\)/.test(text))).toEqual([]);
+  });
+
   it("menus and popovers cast a warm shadow on paper and lift with a top highlight in the dark", () => {
     expect(css).toMatch(/\[data-slot="popover-content"\], \[data-slot="dropdown-menu-content"\][^{]*{\s*box-shadow: 0 10px 28px -8px rgb\(74 52 28/);
     expect(css).toMatch(/\.dark :is\(\[data-slot="popover-content"\][^{]*{\s*box-shadow: inset 0 1px 0 rgb\(255 248 235/);

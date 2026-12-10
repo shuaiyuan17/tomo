@@ -127,7 +127,7 @@ export function Study({ page, onPage, session, reload, inert, mutator, focus, cr
         <Button variant="ghost" size="icon" className="mb-1 size-8 shrink-0 rounded-lg text-muted-foreground max-phone:size-9 pointer-coarse:size-9 hover:bg-foreground/[0.07] hover:text-foreground [&_svg:not([class*='size-'])]:size-4" aria-label={t("refresh")} onClick={triggerRefresh}><RefreshCw strokeWidth={1.75} className={cn(refreshing && "animate-spin")} onAnimationIteration={() => { if (spinAgain.current) spinAgain.current = false; else setRefreshing(false); }} /></Button>
       </Tip>
       </div>
-      <div ref={panelRef} className="min-h-0 flex-1 overflow-y-auto pt-5 pb-10 [scrollbar-color:var(--border)_transparent] [scrollbar-width:thin]" role="tabpanel" aria-label={studyLabel(page)}>
+      <div ref={panelRef} className="min-h-0 flex-1 overflow-y-auto pt-5 pb-10 [scrollbar-color:var(--scrollbar)_transparent] [scrollbar-width:thin]" role="tabpanel" aria-label={studyLabel(page)}>
         {page === "todos" && <Todos reload={key} />}
         {page === "memory" && <Memory reload={key} focus={focus ?? null} />}
         {page === "context" && <Context session={session} reload={key} />}

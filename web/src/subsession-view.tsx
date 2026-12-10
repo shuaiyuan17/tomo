@@ -304,7 +304,7 @@ export function ProgressFold({ summary, open, onOpenChange, children }: { summar
       <ChevronDown aria-hidden="true" className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform duration-200 group-hover:text-foreground", open && "rotate-180")} />
     </CollapsibleTrigger>
     <CollapsibleContent>
-      <div className="flex max-h-[min(42vh,340px)] flex-col gap-3 overflow-y-auto border-t px-2.5 pt-2 pb-2.5 [scrollbar-color:var(--border)_transparent] [scrollbar-width:thin]">{children}</div>
+      <div className="flex max-h-[min(42vh,340px)] flex-col gap-3 overflow-y-auto border-t px-2.5 pt-2 pb-2.5 [scrollbar-color:var(--scrollbar)_transparent] [scrollbar-width:thin]">{children}</div>
     </CollapsibleContent>
   </Collapsible>;
 }

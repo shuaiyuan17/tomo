@@ -67,9 +67,14 @@ it("the history softens at both edges: a fade under the header and a taller one 
     const view = document.querySelector<HTMLElement>('[aria-label="Conversation history"]')!.getBoundingClientRect();
     if (!el) return null;
     const box = el.getBoundingClientRect();
-    return { height: Math.round(box.height), top: Math.round(box.top - view.top), bottom: Math.round(view.bottom - box.bottom), image: getComputedStyle(el).backgroundImage.startsWith("linear-gradient") };
+    const scroller = document.querySelector<HTMLElement>('[aria-label="Conversation history"]')!;
+    // Clear of the scrollbar (the viewport's content box ends where its gutter starts), and never in a click's way.
+    const clear = box.right <= view.left + scroller.clientLeft + scroller.clientWidth + 0.5;
+    return { height: Math.round(box.height), top: Math.round(box.top - view.top), bottom: Math.round(view.bottom - box.bottom),
+      image: getComputedStyle(el).backgroundImage.startsWith("linear-gradient"), clear, inert: getComputedStyle(el).pointerEvents === "none" };
   }));
-  expect(fades).toEqual([{ height: 20, top: 0, bottom: expect.any(Number), image: true }, { height: 32, top: expect.any(Number), bottom: 0, image: true }]);
+  expect(fades).toEqual([{ height: 20, top: 0, bottom: expect.any(Number), image: true, clear: true, inert: true },
+    { height: 32, top: expect.any(Number), bottom: 0, image: true, clear: true, inert: true }]);
 });
 
 it("round-trips 16,000 three-byte characters through the chat and transcript", async () => {

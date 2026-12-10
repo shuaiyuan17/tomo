@@ -54,6 +54,8 @@
   --destructive: #a4483a;
   --border: #dbd1bd;
   --input: #dbd1bd;
+  /* Scrollbar thumbs: the border's colour on paper; in the dark a step brighter than the (receding) hairlines, so a thin bar stays findable. */
+  --scrollbar: #dbd1bd;
   --ring: #526346;
   --shimmer-base: #70665d;
   --shimmer-glint: #c3cfaf;
@@ -94,6 +96,7 @@
   --destructive: #d9826f;
   --border: #342f2a;
   --input: #494138;
+  --scrollbar: #4e463c;
   --ring: #c9a97a;
   --shimmer-base: #6f675c;
   --shimmer-glint: #fbf6ec;
@@ -131,6 +134,7 @@
     --destructive: #d9826f;
     --border: #342f2a;
     --input: #494138;
+    --scrollbar: #4e463c;
     --ring: #c9a97a;
     --shimmer-base: #6f675c;
     --shimmer-glint: #fbf6ec;
@@ -276,7 +280,7 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   .markdown ol { @apply list-decimal pl-6; }
   .markdown ul:has(> li > input) { @apply list-none pl-1; }
   /* Long code lines scroll, never wrap (the block is on the card colour, see code-block.tsx). */
-  .markdown pre { @apply my-3 max-w-full overflow-auto rounded-lg bg-muted px-4 py-3 text-[13.5px] leading-[1.6]; overflow-wrap: normal; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+  .markdown pre { @apply my-3 max-w-full overflow-auto rounded-lg bg-muted px-4 py-3 text-[13.5px] leading-[1.6]; overflow-wrap: normal; scrollbar-width: thin; scrollbar-color: var(--scrollbar) transparent; }
   .markdown pre code { @apply text-[1em]; }
   .tok-kw { color: var(--tok-kw); }
   .tok-str { color: var(--tok-str); }
@@ -294,7 +298,7 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   /* Tables: hairline grid, left-aligned header on a tint; a cell never breaks a
      word mid-way (the table scrolls sideways instead). */
   /* A table sits in a rounded frame (lines inside it only), like a card, not a grid of hard boxes. */
-  .markdown table { @apply my-4 block w-fit max-w-full overflow-x-auto rounded-xl border border-separate border-spacing-0 bg-card/50 text-[0.9em] leading-normal; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+  .markdown table { @apply my-4 block w-fit max-w-full overflow-x-auto rounded-xl border border-separate border-spacing-0 bg-card/50 text-[0.9em] leading-normal; scrollbar-width: thin; scrollbar-color: var(--scrollbar) transparent; }
   .markdown td, .markdown th { @apply border-0 border-r border-b px-3 py-1.5 text-left align-top; overflow-wrap: normal; }
   .markdown tr > :last-child { @apply border-r-0; }
   .markdown tbody tr:last-child > td { @apply border-b-0; }

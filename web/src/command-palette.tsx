@@ -202,7 +202,7 @@ function CommandPaletteDialog({
             className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground">
             <X className="size-3.5" strokeWidth={1.75} /></button>}
         </div>
-        <div ref={listRef} id={listId} role="listbox" className="min-h-0 flex-1 overflow-y-auto p-1.5 pb-2.5 [scrollbar-color:var(--border)_transparent] [scrollbar-width:thin]">
+        <div ref={listRef} id={listId} role="listbox" className="min-h-0 flex-1 overflow-y-auto p-1.5 pb-2.5 [scrollbar-color:var(--scrollbar)_transparent] [scrollbar-width:thin]">
           {grouped.length === 0 ? (
             <p className="py-8 text-center text-[13px] text-muted-foreground">{t("command.empty")}</p>
           ) : grouped.map(({ key, entries }, groupIdx) => (

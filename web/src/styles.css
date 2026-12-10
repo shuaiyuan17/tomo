@@ -273,6 +273,9 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   .markdown { @apply text-[15px] leading-[1.75]; overflow-wrap: anywhere; }
   /* Tomo's replies read in the serif, like claude.ai; code stays mono. */
   .reading { @apply font-serif text-[16px] leading-[1.72]; }
+  /* Prose keeps a comfortable measure (about 70 characters a line) inside the 740px column; tables,
+     code and pictures may still use the column's whole width. */
+  .reading > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) { max-width: 68ch; }
   .markdown > :first-child { @apply mt-0; }
   .markdown > :last-child { @apply mb-0; }
   .markdown p, .markdown ul, .markdown ol { @apply my-3; }

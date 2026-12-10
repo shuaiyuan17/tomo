@@ -8,10 +8,11 @@ import { useIntro } from "../intro.js";
 import type { WebHome } from "../../../src/web/protocol.js";
 import type { HomeEvents } from "../use-web.js";
 import { cronFlashing, homeCaption, localizeHomeStatus, newerStatus, type LocalHomeStatus } from "./caption.js";
-import { HOME_SNAPSHOT_MAX_BYTES } from "./contract.js";
+import { DEFAULT_BACKDROP, HOME_SNAPSHOT_MAX_BYTES } from "./contract.js";
 import { snapshotBody } from "./snapshot.js";
 import type { RoomFailure, RoomHandle } from "./room-view.js";
 import { i18n, useTranslation } from "../i18n/index.js";
+import { useDarkTheme } from "../theme.js";
 export { isHomeHash, useHomeRoute } from "./route.js";
 
 /**
@@ -110,22 +111,28 @@ export function HomePage({ events, bootstrap, refresh, inert }: {
   }, [pending, drawn, loaded, bootstrap, refresh]);
 
   const home = loaded.state === "ready" ? loaded.home : undefined;
-  const backdrop = home?.scene.room.backdrop ?? "#1b1a19";
   const failureText = failure === "chunk" ? i18n.t("home:failure.chunk")
     : failure === "webgl" ? i18n.t("home:failure.webgl")
     : failure === "lost" ? i18n.t("home:failure.lost") : null;
+  // The dark theme shows the scene's own backdrop; the light theme sits the room in a warm dusk that
+  // fades into the paper (styles.css .home-backdrop-light), the canvas left clear. The room's light,
+  // lamps and night are the scene's in both.
+  const dark = useDarkTheme();
+  const backdrop = home?.scene.room.backdrop ?? DEFAULT_BACKDROP;
+  const failed = !!failureText || loaded.state === "error";
   const working = !!status && (status.working || status.compacting);
   return <main id="home" tabIndex={-1} inert={inert} {...intro} className={cn("flex min-h-0 min-w-0 flex-1 flex-col px-8 pt-6 pb-4 max-overlay:px-6 max-[800px]:px-5 max-phone:px-0 max-phone:pt-0 max-phone:pb-[max(0.75rem,env(safe-area-inset-bottom))]", intro.className)}>
     <h1 className="sr-only">{i18n.t("home:heading", { agent })}</h1>
-    <div className={cn("relative min-h-0 flex-1 overflow-hidden rounded-2xl border max-phone:rounded-none max-phone:border-x-0 max-phone:border-t-0", (failureText || loaded.state === "error") && "bg-muted/40")}
-      style={failureText || loaded.state === "error" ? undefined : { backgroundColor: backdrop }} data-testid="home-room">
+    <div className={cn("relative min-h-0 flex-1 overflow-hidden rounded-2xl border max-phone:rounded-none max-phone:border-x-0 max-phone:border-t-0",
+      failed ? "bg-muted/40" : !dark && "home-backdrop-light border-transparent")}
+      style={failed || !dark ? undefined : { backgroundColor: backdrop }} data-testid="home-room" data-backdrop={failed ? undefined : dark ? "scene" : "light"}>
       {failureText ? <div className="flex size-full flex-col items-center justify-center gap-3 p-6 text-center text-[13px] text-muted-foreground" role="note">
           <p className="m-0 max-w-80">{i18n.t("home:failure.note", { failure: failureText, agent })}</p>
           {failure !== "webgl" && <Button variant="outline" size="sm" className="rounded-lg text-xs" onClick={() => { if (failure === "chunk") window.location.reload(); else { setFailure(null); setRoom(null); setAttempt((n) => n + 1); } }}>{i18n.t("home:retry")}</Button>}</div>
         : loaded.state === "error" ? <div className="flex size-full flex-col items-center justify-center gap-3 p-6 text-center text-[13px] text-muted-foreground" role="note">
           <p className="m-0 max-w-80">{loaded.code === "not_found" ? i18n.t("home:notFound", { agent }) : i18n.t("home:unreadable", { agent })}</p>
           <Button variant="outline" size="sm" className="rounded-lg text-xs" onClick={() => setLocal((n) => n + 1)}>{i18n.t("home:retry")}</Button></div>
-        : home && room && status ? <room.RoomView key={attempt} scene={home.scene} revision={home.revision} status={status} now={now}
+        : home && room && status ? <room.RoomView key={attempt} backdrop={dark ? "scene" : "clear"} scene={home.scene} revision={home.revision} status={status} now={now}
           label={i18n.t("home:roomLabel", { agent, name: home.scene.name ?? i18n.t("home:smallRoom"), caption })} handle={handle} onFailure={setFailure} onReady={() => setDrawn(true)} />
         : <div className="motion-wait flex size-full items-center justify-center" role="status">
             <Mark className="size-10 animate-pulse stroke-[1.5] opacity-40" />

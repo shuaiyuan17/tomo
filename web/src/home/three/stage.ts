@@ -14,7 +14,7 @@ import { movingAt, planMove, poseAt, smooth, type WalkPlan, type WalkPose } from
 import { placeScene, type Placement } from "../../../../src/home/geometry.js";
 import { buildNavGrid, findRoute, type NavGrid, type WalkerSize } from "../../../../src/home/nav.js";
 import { moversOf, walkerOf, type Mover } from "../../../../src/home/reach.js";
-import { WALK_RULE_FACTOR, WALK_SPEED_DEFAULT } from "../contract.js";
+import { DEFAULT_BACKDROP, WALK_RULE_FACTOR, WALK_SPEED_DEFAULT } from "../contract.js";
 import { placeCharacter, wanders, type Placing, type Random, type WanderState } from "../wander.js";
 
 /**
@@ -57,6 +57,16 @@ export function elevationFor(aspect: number): number {
   const t = Math.min(1, Math.max(0, (1.1 - aspect) / 0.45));
   return 0.5 + t * 0.55;
 }
+/**
+ * How close to the view's edges the room may come at the default framing (normalised device
+ * coordinates, 1 = the edge): a little air at the sides on a wide view, more on a tall one
+ * (a phone in portrait), so a wall never touches the screen's edge.
+ */
+export function frameMargins(aspect: number): { x: number; y: number } {
+  return { x: aspect < 0.8 ? 0.9 : 0.97, y: 0.94 };
+}
+/** What a picture of the room is drawn on when the canvas is clear (Tomo's own look at its room): the light theme's dusk. */
+export const CAPTURE_BACKDROP_LIGHT = "#e4d6bf";
 const FOV = 36;
 const GLOW_LIGHTS = 2;
 const RAD = Math.PI / 180;
@@ -119,6 +129,7 @@ export class HomeStage {
   private state: StageState | null = null;
   private light = { hemi: 2, sun: 2, color: new Color("#fff6ea") };
   private skyDrawnAt = -1;
+  private backdrop: "scene" | "clear" = "scene";
   private frame = 0;
   private lastTime = 0;
   /** Draw every frame (something walks) / until then (the owner is turning the view). */
@@ -156,7 +167,8 @@ export class HomeStage {
 
   constructor(canvas: HTMLCanvasElement, private readonly assetUrl: (name: string) => string) {
     // Throws without WebGL: the caller says so in words.
-    this.renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: "low-power" });
+    // alpha: the light theme shows the page's own backdrop through a clear canvas (setBackdrop).
+    this.renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: "low-power", alpha: true });
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = PCFSoftShadowMap;
@@ -194,7 +206,7 @@ export class HomeStage {
     this.built = buildNodes(layout.roots, this.resources, this.signScale);
     this.world.add(this.built.root);
     this.scene.add(this.world);
-    this.scene.background = new Color(home.room.backdrop ?? "#1b1a19");
+    this.applyBackdrop();
     const light = home.light ?? {};
     const level = light.level ?? 0.6;
     // The scene's own light; the sky outside then dims and tints it a little (applySky).
@@ -211,6 +223,21 @@ export class HomeStage {
     this.fit();
     if (this.state) this.setState(this.state, true);
     this.invalidate();
+  }
+
+  /**
+   * The theme's say on what the room sits on: "scene" draws the scene's own backdrop (the dark
+   * theme), "clear" leaves the canvas clear so the page's light backdrop shows through. The room's
+   * light, lamps and night are the scene's and the sky's either way.
+   */
+  setBackdrop(mode: "scene" | "clear"): void {
+    if (mode === this.backdrop) return;
+    this.backdrop = mode;
+    this.applyBackdrop();
+    this.invalidate();
+  }
+  private applyBackdrop(): void {
+    this.scene.background = this.backdrop === "clear" ? null : new Color(this.home?.room.backdrop ?? DEFAULT_BACKDROP);
   }
 
   private roomShell(w: number, h: number, d: number): Object3D {
@@ -516,6 +543,7 @@ export class HomeStage {
     if (!this.home) return;
     const [w, h, d] = this.size;
     this.elevation = elevationFor(this.width / this.height);
+    const margin = frameMargins(this.width / this.height);
     const kept = { position: this.camera.position.clone(), target: this.controls.target.clone() };
     const corners: Vector3[] = [];
     for (let i = 0; i < 8; i++) corners.push(new Vector3(i & 1 ? w / 2 + 0.1 : -w / 2 - 0.2, i & 2 ? h : -0.2, i & 4 ? d / 2 + 0.1 : -d / 2 - 0.2));
@@ -525,7 +553,7 @@ export class HomeStage {
       for (let i = 0; i < 24; i++) {
         const mid = (low + high) / 2;
         this.place(this.center, azimuth, this.elevation, mid);
-        const fits = corners.every((corner) => { const p = corner.clone().project(this.camera); return Math.abs(p.x) < 0.97 && Math.abs(p.y) < 0.94 && p.z < 1; });
+        const fits = corners.every((corner) => { const p = corner.clone().project(this.camera); return Math.abs(p.x) < margin.x && Math.abs(p.y) < margin.y && p.z < 1; });
         if (fits) high = mid; else low = mid;
       }
       distance = Math.max(distance, high);
@@ -698,7 +726,12 @@ export class HomeStage {
    */
   capture(maxBytes: number, longest = 1600): string | null {
     if (!this.home || this.disposed) return null;
+    // A clear canvas would make a picture with no backdrop at all: draw this one on the light theme's dusk.
+    const clear = this.scene.background === null;
+    if (clear) this.scene.background = new Color(CAPTURE_BACKDROP_LIGHT);
     this.renderer.render(this.scene, this.camera);
+    // The page's canvas is drawn clear again on the next frame.
+    if (clear) { this.scene.background = null; this.invalidate(); }
     const source = this.renderer.domElement;
     const copy = document.createElement("canvas");
     copy.width = source.width; copy.height = source.height;

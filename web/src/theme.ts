@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { useMediaQuery } from "./layers.js";
 
 export type Theme = "system" | "light" | "dark";
@@ -25,4 +25,18 @@ export function useTheme(): [Theme, (theme: Theme) => void] {
     try { localStorage.setItem("tomo-theme", theme); } catch { /* Storage can be unavailable. */ }
   }, [theme, systemDark]);
   return [theme, setTheme];
+}
+
+/** Whether the page is in the dark theme now (the `dark` class useTheme sets), following every change. */
+export function useDarkTheme(): boolean {
+  const [dark, setDark] = useState(() => document.documentElement.classList.contains("dark"));
+  useEffect(() => {
+    const root = document.documentElement;
+    const update = () => setDark(root.classList.contains("dark"));
+    const observer = new MutationObserver(update);
+    observer.observe(root, { attributes: true, attributeFilter: ["class"] });
+    update();
+    return () => observer.disconnect();
+  }, []);
+  return dark;
 }

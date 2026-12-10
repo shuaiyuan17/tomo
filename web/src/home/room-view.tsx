@@ -30,8 +30,10 @@ function usePrefersReducedMotion(): boolean {
   return reduced;
 }
 
-export function RoomView({ scene, revision, status, now, label, handle, onFailure, onReady }: {
+export function RoomView({ scene, revision, status, now, label, handle, onFailure, onReady, backdrop = "scene" }: {
   scene: HomeScene; revision: string; status: HomeStatus; now: number; label: string;
+  /** "clear": the canvas stays clear so the page's own (light theme) backdrop shows; "scene": the scene's backdrop. */
+  backdrop?: "scene" | "clear";
   handle: MutableRefObject<RoomHandle | null>; onFailure: (failure: RoomFailure) => void; onReady?: () => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
@@ -81,6 +83,7 @@ export function RoomView({ scene, revision, status, now, label, handle, onFailur
   }, [handle]);
 
   useEffect(() => { if (stage.current) stage.current.reducedMotion = reduced; stage.current?.invalidate(); }, [reduced, ready]);
+  useEffect(() => { stage.current?.setBackdrop(backdrop); }, [backdrop, ready]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- a new onReady from the parent is no reason to rebuild the scene
   useEffect(() => { if (ready) { stage.current?.setScene(scene, revision); onReady?.(); } }, [scene, revision, ready]);
 

@@ -64,6 +64,15 @@ export function parseHistory(messages: readonly HistoryMessage[]): Array<{ parse
   });
 }
 
+/**
+ * A recorded message that shows nothing: a tapback its pill already says (unless its request waits
+ * on the owner's Resend / Dismiss), or Tomo's silence after a tapback (the expected answer to one).
+ */
+export function rowHidden(role: HistoryMessage["role"], parsed: ParsedMessage, afterTapback: boolean, pilled: boolean, interrupted: boolean): boolean {
+  if (parsed.tapback) return pilled && !interrupted;
+  return role === "assistant" && parsed.body.trim() === "NO_REPLY" && afterTapback;
+}
+
 /** A centred day label at the top of the first row of a day ("Yesterday", "Sat, Nov 8"). */
 export const DayDivider = memo(function DayDivider({ label }: { label: string }) {
   return <div role="separator" aria-label={label} className="mx-auto mb-6 flex max-w-[740px] items-center gap-3 text-[11px] font-medium tracking-[0.02em] text-muted-foreground">
@@ -136,14 +145,12 @@ export const RecordedMessage = memo(function RecordedMessage(props: RecordedMess
   const when = <>{!showTime && showChannel ? [channel, time] : [time, channel]}</>;
   const interruptedActions = <InterruptedActions request={interrupted} agent={agent} writable={writable} confirming={confirming} actions={actions} />;
   // Said once: the pill on the message already shows it (unless its request waits on the owner's Resend / Dismiss).
-  if (tapback && pilled && !interrupted) return null;
+  if (rowHidden(message.role, parsed, afterTapback, pilled, !!interrupted)) return null;
   if (tapback) return <article id={`msg-${message.id}`} className={articleClass("mb-5")}>
     <TapbackLine who={group ? i18n.t("chat:reaction.who.participant") : i18n.t("chat:reaction.who.you")} reaction={tapback.reaction} quote={tapback.reply?.excerpt}
       meta={<span className="flex shrink-0 items-baseline gap-3 text-[11px] tracking-[0.02em]">{when}</span>} onQuote={onQuote} />
     {interruptedActions}</article>;
   const silent = message.role === "assistant" && body.trim() === "NO_REPLY";
-  // Tomo's silence after a tapback is the expected answer to one: nothing to show.
-  if (silent && afterTapback) return null;
   const user = message.role === "user";
   const mine = reactions.find((r) => r.from !== "agent")?.reaction.kind;
   const actionable = !silent && message.role !== "tool_summary";

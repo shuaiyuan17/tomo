@@ -8,13 +8,13 @@ import { Mark } from "./app-header.js";
 import { ChatRow, ChatScroller, type ChatScrollerHandle } from "./chat-scroller.js";
 import { awaitingOutput, chatRows, rowId } from "./chat-rows.js";
 import { Composer, type ComposerHandle } from "./composer.js";
-import { DayDivider, HistorySkeleton, LiveReply, parseHistory, PendingMessage, RecordedMessage, ThinkingDots, type RowActions, type SentAttachments } from "./conversation-rows.js";
+import { DayDivider, HistorySkeleton, LiveReply, parseHistory, PendingMessage, RecordedMessage, rowHidden, ThinkingDots, type RowActions, type SentAttachments } from "./conversation-rows.js";
 import { blockKey, interleave, messageKey, pendingKey, type ToolBlock } from "./inline-tools.js";
 import { trapTab } from "./layers.js";
-import { dayDividers, metaShown, type MetaStamp } from "./message-meta.js";
+import { dayDividers, metaShown, previousShown, type MetaStamp } from "./message-meta.js";
 
 import { resumeDelay, useAppeared } from "./motion.js";
-import { pendingUserMessages, recordedReplyIds } from "./pending.js";
+import { awaitingOwner, pendingUserMessages, recordedReplyIds } from "./pending.js";
 import { collectReactions, pilledTapbacks, type ShownReaction } from "./reactions.js";
 import { ToolsUnreadableNote, TurnBlock } from "./tool-calls.js";
 import { dragHasFiles, imageFiles } from "./uploads.js";
@@ -191,6 +191,12 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   const pilled = useMemo(() => pilledTapbacks(history.messages, pendingWithoutSent), [history.messages, pendingWithoutSent]);
   const reactions = useMemo(() => collectReactions(history.messages, pendingWithoutSent, webReactions, group),
     [history.messages, pendingWithoutSent, webReactions, group]);
+  // What a row's meta line is compared with: the last row above it that shows (not a hidden tapback or silence).
+  const shownBefore = useMemo(() => previousShown(history.messages, (i) => {
+    const message = history.messages[i];
+    const request = message.requestId ? requestById.get(message.requestId) : undefined;
+    return rowHidden(message.role, parsed[i].parsed, !!parsed[i - 1]?.parsed.tapback, pilled.has(message.id), !!request && awaitingOwner(request));
+  }), [history.messages, parsed, pilled, requestById]);
   // Rows of the scroller (see chat-rows.ts); the running turn's calls and reply ride in the last one.
   const hasLiveTail = timeline.trailing.length > 0 || blocks.length > 0;
   const rows = useMemo(() => chatRows(timeline.entries, pendingUsers, hasLiveTail), [timeline.entries, pendingUsers, hasLiveTail]);
@@ -316,7 +322,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
             const request = message.requestId ? requestById.get(message.requestId) : undefined;
             return <RecordedMessage message={message} parsed={parsed[index].parsed} quotedId={parsed[index].quotedId} request={request}
               reactions={reactions.get(message.id) ?? NO_REACTIONS} afterTapback={!!parsed[index - 1]?.parsed.tapback} pilled={pilled.has(message.id)}
-              {...metaProps(history.messages[index - 1], message)}
+              {...metaProps(shownBefore[index], message)}
               flash={flashId === message.id}
               confirming={!!message.requestId && confirmDismiss === message.requestId} {...rowProps} />;
           })()}</div>}

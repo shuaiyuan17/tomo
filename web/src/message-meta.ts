@@ -67,6 +67,15 @@ export function metaShown(previous: MetaStamp | undefined, current: MetaStamp): 
     channel: channelLabel(previous.channel) !== channelLabel(current.channel) };
 }
 
+/**
+ * For each message, the last one before it that is shown (a tapback said by its pill, or Tomo's
+ * silence after one, shows nothing): a meta line repeats or not against what the reader sees above it.
+ */
+export function previousShown<T>(messages: readonly T[], hidden: (index: number) => boolean): Array<T | undefined> {
+  let last: T | undefined;
+  return messages.map((message, index) => { const before = last; if (!hidden(index)) last = message; return before; });
+}
+
 function dayStart(timestamp: number): number {
   const d = new Date(timestamp); d.setHours(0, 0, 0, 0); return d.getTime();
 }

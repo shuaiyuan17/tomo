@@ -94,6 +94,12 @@ describe("a Cron card over time", () => {
     expect(host.querySelector("[data-cron-at]")!.textContent).toContain("Nov 14");
     expect(host.querySelector("[data-cron-at]")!.textContent).toContain("12:30 PM");
   });
+  it("a one-shot time without an offset is the daemon's wall clock: shown as written, never shifted into the browser's zone", async () => {
+    await act(async () => root.render(createElement(CronJobRow, { job: job({ enabled: false, nextRunAt: null, schedule: { kind: "at", at: "2026-12-10T09:00" }, deleteAfterRun: true }), sessions })));
+    expect(host.querySelector("[data-cron-at]")!.textContent).toBe("· 2026-12-10 09:00");
+    await act(async () => root.render(createElement(CronJobRow, { job: job({ enabled: false, nextRunAt: null, schedule: { kind: "at", at: "1h" }, deleteAfterRun: true }), sessions })));
+    expect(host.querySelector("[data-cron-at]")).toBeNull();
+  });
   it("counts the next run down while the page stays open", async () => {
     vi.useFakeTimers({ now: new Date(2026, 10, 14, 9, 0) });
     await act(async () => root.render(createElement(CronJobRow, { job: job({ nextRunAt: Date.now() + 12 * 60_000 }), sessions })));

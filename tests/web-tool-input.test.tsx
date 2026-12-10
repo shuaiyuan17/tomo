@@ -13,6 +13,16 @@ describe("tool input in words", () => {
     expect(shortenHome("cd /Users/owner/code/tomo && ls /home/dev/x \"/Users/owner\"")).toBe("cd ~/code/tomo && ls ~/x \"~\"");
     expect(shortenHome("/Users/Shared/file /usr/bin/Users/x a/Users/b/c")).toBe("/Users/Shared/file /usr/bin/Users/x a/Users/b/c");
   });
+  it.each([
+    ["cd /Users/alice;rm -rf target", "cd ~;rm -rf target"],
+    ["cd /Users/alice&&ls", "cd ~&&ls"],
+    ["cd /Users/alice && ls /home/bob.smith/x", "cd ~ && ls ~/x"],
+    ["cat '/Users/alice'/a \"/home/bob\"", "cat '~'/a \"~\""],
+    ["ls /Users/alice|wc", "ls ~|wc"],
+    ["echo /Users/a$b/x", "echo /Users/a$b/x"],
+  ])("the user name is only a user name's characters, and what follows it is kept: %s", (raw, shown) => {
+    expect(shortenHome(raw)).toBe(shown);
+  });
   it("a Bash call's input is its command; what Copy takes is the real one", () => {
     expect(toolInputView("Bash", JSON.stringify({ command: "cd /Users/owner/code && npm test", description: "Run the tests" }, null, 2), false))
       .toEqual({ text: "cd ~/code && npm test", copy: "cd /Users/owner/code && npm test" });

@@ -11,7 +11,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { useIntro } from "./intro.js";
+import { INTRO_TITLE_AT, useIntro } from "./intro.js";
 import { useAgentName } from "./agent-name.js";
 import { Text } from "./markdown.js";
 import { ContextView } from "./context-page.js";
@@ -106,11 +106,12 @@ export function Study({ page, onPage, session, reload, inert, mutator, focus, cr
     : fade.left ? "[mask-image:linear-gradient(to_right,transparent,black_2rem)]" : undefined;
   // The page rises in with the entrance when the Study is what the page opened on (its chunk there in the first moment).
   const intro = useIntro(true);
+  const tabsIntro = useIntro(true, INTRO_TITLE_AT, "title");
   return <main id="study" tabIndex={-1} inert={inert} className="mx-auto flex min-h-0 w-full max-w-[1040px] min-w-0 flex-1 flex-col px-10 pt-2 max-overlay:px-6 max-[800px]:px-5 max-phone:px-4 max-phone:pt-1">
     {/* The top bar names the Study; the tabs name the page. No title block or description above them. */}
     <h1 className="sr-only">{studyLabel(page)}</h1>
     <Tabs value={page} onValueChange={(value) => onPage(value as StudyPage)} className="min-h-0 flex-1 gap-0">
-      <div data-intro="title" className="flex items-center gap-2 border-b">
+      <div {...tabsIntro} className={cn("flex items-center gap-2 border-b", tabsIntro.className)}>
       <TabsList ref={listRef} variant="line" aria-label={t("sections")} onScroll={measureFade}
         className={cn("relative min-w-0 flex-1 justify-start overflow-x-auto overflow-y-hidden overscroll-x-contain touch-pan-x pb-1 [scrollbar-width:none]", fadeMask)}>
         {STUDY_PAGES.map((value) => <Tip key={value} label={t(INTRO[value], { agent })} side="bottom">

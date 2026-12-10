@@ -19,8 +19,12 @@ import { useEffect, useLayoutEffect, useState, type CSSProperties } from "react"
 
 /** When content starts rising, after the first render (ms). */
 export const INTRO_CONTENT_AT = 200;
+/** When names start rising (`--intro-title-at` in styles.css), for a name mounted with its view's chunk (the Study's tabs). */
+export const INTRO_TITLE_AT = 80;
 /** The content's rise (ms): `--intro-rise` in styles.css (a test keeps the two equal). */
 export const INTRO_RISE_MS = 360;
+/** A name's rise (ms): `--intro-title` in styles.css. */
+export const INTRO_TITLE_MS = 320;
 /** Content ready later than this after the first render just appears: its rise would end past INTRO_MS. */
 export const INTRO_WINDOW_MS = 240;
 /** The whole entrance, every layer included. */
@@ -35,7 +39,8 @@ const onEnd = new Set<() => void>();
  * Starts the entrance, once, just before the first render. False when it does not play.
  * The owner's first touch, click, key or scroll ends it at once: what they reach for is where it
  * belongs, and nothing is left moving (or, mid-rise, offset: a transform would also hold a full-window
- * layer opened inside it, like the image view, to its box).
+ * layer opened inside it, like the image view, to its box). So does a move to another view by the
+ * browser's Back or Forward (a hidden view shown again must not start a rise).
  */
 export function startIntro(win: Window = window): boolean {
   if (startedAt !== null) return false;
@@ -43,7 +48,7 @@ export function startIntro(win: Window = window): boolean {
   if (doc.visibilityState !== "visible" || win.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return false;
   startedAt = win.performance.now();
   doc.documentElement.dataset.intro = "";
-  const inputs = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
+  const inputs = ["pointerdown", "keydown", "wheel", "touchstart", "hashchange", "popstate"] as const;
   const end = () => {
     if (over) return;
     over = true;
@@ -77,7 +82,7 @@ const elapsedNow = () => startedAt === null || over ? null : performance.now() -
  * first moment. The class is dropped once the rise is over, so showing the element again later (a
  * view coming back from `hidden`) never replays it.
  */
-export function useIntro(ready: boolean, at = INTRO_CONTENT_AT): { className?: string; style?: CSSProperties } {
+export function useIntro(ready: boolean, at = INTRO_CONTENT_AT, layer: "content" | "title" = "content"): { className?: string; style?: CSSProperties } {
   const [state, setState] = useState<IntroPhase>(() => introPhase(elapsedNow(), ready, at));
   // Ready while waiting: rising from this render on, before it is painted.
   useLayoutEffect(() => { if (state.phase === "wait" && ready) setState(introPhase(elapsedNow(), true, at)); }, [state.phase, ready, at]);
@@ -91,11 +96,11 @@ export function useIntro(ready: boolean, at = INTRO_CONTENT_AT): { className?: s
   }, [state.phase]);
   useEffect(() => {
     if (state.phase === "done") return;
-    const left = state.phase === "wait" ? INTRO_WINDOW_MS - (elapsedNow() ?? INTRO_WINDOW_MS) : state.delay + INTRO_RISE_MS + 50;
+    const left = state.phase === "wait" ? INTRO_WINDOW_MS - (elapsedNow() ?? INTRO_WINDOW_MS) : state.delay + Math.max(INTRO_RISE_MS, INTRO_TITLE_MS) + 50;
     const timer = setTimeout(() => setState({ phase: "done" }), Math.max(0, left));
     return () => clearTimeout(timer);
   }, [state]);
   if (state.phase === "wait") return { className: "intro-wait" };
-  if (state.phase === "rise") return { className: "intro-rise", style: { "--intro-delay": `${state.delay}ms` } as CSSProperties };
+  if (state.phase === "rise") return { className: layer === "title" ? "intro-title" : "intro-rise", style: { "--intro-delay": `${state.delay}ms` } as CSSProperties };
   return {};
 }

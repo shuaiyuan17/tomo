@@ -408,6 +408,8 @@ html[data-intro] [data-intro="title"] { --intro-y: 4px; animation: intro-rise va
    A touch, click, key or scroll ends the entrance (intro.ts): `data-intro` goes, and the rises are finished. */
 html[data-intro] .intro-wait { opacity: 0; }
 .intro-rise { animation: intro-rise var(--intro-rise) var(--ease-enter) var(--intro-delay, 0ms) backwards; }
+/* A name that comes with its view's chunk (the Study's tabs): a name's rise, on the same terms as content. */
+.intro-title { --intro-y: 4px; animation: intro-rise var(--intro-title) var(--ease-enter) var(--intro-delay, 0ms) backwards; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }

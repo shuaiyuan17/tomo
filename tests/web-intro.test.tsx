@@ -32,9 +32,12 @@ describe("the entrance on a cold start", () => {
   const css = readFileSync(resolve(__dirname, "../web/src/styles.css"), "utf8");
 
   it("is short: every layer is over within 600ms, the content last", async () => {
-    const { INTRO_MS, INTRO_RISE_MS, INTRO_CONTENT_AT, INTRO_WINDOW_MS } = await load();
+    const { INTRO_MS, INTRO_RISE_MS, INTRO_CONTENT_AT, INTRO_WINDOW_MS, INTRO_TITLE_MS, INTRO_TITLE_AT } = await load();
     const ms = (name: string) => Number(new RegExp(`--intro-${name}: (\\d+)ms;`).exec(css)?.[1]);
     expect(ms("rise")).toBe(INTRO_RISE_MS);
+    expect(ms("title")).toBe(INTRO_TITLE_MS);
+    expect(ms("title-at")).toBe(INTRO_TITLE_AT);
+    expect(INTRO_WINDOW_MS + INTRO_TITLE_MS).toBeLessThanOrEqual(INTRO_MS);
     expect(INTRO_MS).toBeLessThanOrEqual(600);
     expect(INTRO_WINDOW_MS + INTRO_RISE_MS).toBeLessThanOrEqual(INTRO_MS);
     // Shell, then names, then content.
@@ -68,9 +71,19 @@ describe("the entrance on a cold start", () => {
     expect(document.documentElement.dataset.intro).toBeUndefined();
   });
 
-  it("the owner's first touch, click, key or scroll ends it at once, and content ready after that just appears", async () => {
+  it("a name mounted with its view's chunk rises as a name, on the names' beat", async () => {
     reduced(false);
-    for (const input of ["pointerdown", "keydown", "wheel", "touchstart"]) {
+    const { startIntro, useIntro, INTRO_TITLE_AT } = await load();
+    startIntro();
+    function Tabs() { return createElement("div", { id: "tabs", ...useIntro(true, INTRO_TITLE_AT, "title") }); }
+    root = createRoot(host);
+    act(() => root!.render(createElement(Tabs)));
+    expect(host.querySelector("#tabs")!.className).toBe("intro-title");
+  });
+
+  it("the owner's first touch, click, key or scroll (or Back / Forward) ends it at once, and content ready after that just appears", async () => {
+    reduced(false);
+    for (const input of ["pointerdown", "keydown", "wheel", "touchstart", "hashchange", "popstate"]) {
       const { startIntro, introPhase, useIntro } = await load();
       expect(startIntro()).toBe(true);
       expect(introPhase(0, true).phase).toBe("rise");

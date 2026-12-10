@@ -24,6 +24,21 @@ const CREDENTIAL_PATH = /^\/api\/v1\/credentials\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a
 export const HOME_SNAPSHOT_BODY_BYTES = Math.ceil(HOME_SNAPSHOT_MAX_BYTES * 4 / 3) + 4 + 1024;
 /** A home picture is served with a CSP of its own: an SVG opened directly can run, fetch and embed nothing. */
 export const HOME_ASSET_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+/**
+ * A Shelf page (an .html file from `<workspace>/shelf/`) shown in the page's
+ * iframe. Sandboxed without allow-same-origin, so it runs in an opaque
+ * origin: no cookie, no way past the API's checks, nothing of the app's to
+ * read; with no network (`connect-src 'none'`, inline scripts, styles and
+ * data: pictures only) and no pop-ups (a new window could carry data out in
+ * its URL). The iframe carries the same sandbox attribute. Framed only by
+ * the app's own origin, named exactly (`origin`: the checked request origin).
+ */
+export function shelfPageCsp(origin: string): string {
+  return "sandbox allow-scripts allow-forms allow-modals; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+    + `img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors ${origin}`;
+}
+/** A shelf file fetched as bytes is only ever a download. */
+const DOWNLOAD_CSP = "sandbox; default-src 'none'";
 
 /**
  * App icons and the web manifest, served like the bundle: public, no cookie.
@@ -148,7 +163,17 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
     const mediaRequest = req.method === "GET" && (/^\/api\/v1\/sessions\/[A-Za-z0-9_-]{43}\/(?:media(?:\?|$)|outgoing\/[a-f0-9]{32}$)/.test(req.url ?? "")
       // The page adds `?r=<revision>` so a replaced picture is fetched again; the query is otherwise ignored.
       || /^\/api\/v1\/home\/assets\/[^/?#]+(?:\?[^#]*)?$/.test(req.url ?? ""));
-    const origin = checkRequest(req, boundPort, api && !mediaRequest, externalOrigin);
+    // A Shelf page loads in the page's iframe, a navigation that cannot carry
+    // our header either: allowed only as a same-origin iframe navigation of
+    // the shelf file route (a sandboxed page navigating itself is cross-site),
+    // and served only for an .html name, with shelfPageCsp. A browser that sends
+    // no Sec-Fetch-Dest (none current: Safari has it since 16.4) is not exempt:
+    // its iframe request is an ordinary API read without the header, refused.
+    const shelfFrame = req.method === "GET" && req.headers["sec-fetch-dest"] === "iframe" && /^\/api\/v1\/shelf\/file\?[^#]*$/.test(req.url ?? "");
+    const origin = checkRequest(req, boundPort, api && !mediaRequest && !shelfFrame, externalOrigin);
+    if (shelfFrame && (req.headers["sec-fetch-site"] !== "same-origin" || req.headers["sec-fetch-mode"] !== "navigate")) {
+      throw new WebError(403, "same_origin_required");
+    }
     if (mediaRequest && (req.headers["sec-fetch-site"] !== "same-origin" || !["image", "empty"].includes(String(req.headers["sec-fetch-dest"] ?? "")))) {
       throw new WebError(403, "same_origin_required");
     }
@@ -343,6 +368,21 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         }
         const subsession = SUBSESSION_PATH.exec(url.pathname);
         if (subsession) { json(res, 200, await rpc({ method: "subsession", id: subsession[1] })); return; }
+        if (url.pathname === "/api/v1/shelf") { json(res, 200, deps.data.shelf()); return; }
+        if (url.pathname === "/api/v1/shelf/file") {
+          const name = url.searchParams.get("name") ?? "";
+          if (shelfFrame && !/\.html?$/i.test(name)) throw new WebError(404, "shelf_file_not_found");
+          const file = deps.data.shelfFile(name);
+          if (shelfFrame) {
+            res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-length": file.bytes.length, "cache-control": "no-store", "x-content-type-options": "nosniff",
+              "content-security-policy": shelfPageCsp(origin) });
+          } else {
+            res.writeHead(200, { "content-type": "application/octet-stream", "content-length": file.bytes.length, "cache-control": "no-store", "x-content-type-options": "nosniff",
+              "content-disposition": contentDisposition(file.name), "content-security-policy": DOWNLOAD_CSP });
+          }
+          res.end(file.bytes);
+          return;
+        }
         const homeAsset = /^\/api\/v1\/home\/assets\/([^/]+)$/.exec(url.pathname);
         if (homeAsset) {
           const file = deps.data.homeAsset(homeAsset[1]);
@@ -734,6 +774,17 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   } };
+}
+
+/**
+ * `attachment` with the name as given (RFC 6266 / 5987: a UTF-8 `filename*`)
+ * and an ASCII stand-in for old clients. A shelf name has no quote, slash or
+ * control character (SHELF_NAME), but the stand-in is built to be safe anyway.
+ */
+export function contentDisposition(name: string): string {
+  const ascii = name.replace(/[^A-Za-z0-9 ._()+,@!~#&-]/g, "_");
+  const encoded = encodeURIComponent(name).replace(/['()*!]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
 }
 
 function json(res: ServerResponse, status: number, value: unknown): void {

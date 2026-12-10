@@ -5,6 +5,7 @@ import { expandTilde } from "./bash-write-targets.js";
 import { abs, foldPath, isInside, isInsideExact, realResolve } from "./permission-paths.js";
 import { attachmentPathsIn, barredSearch, effectiveSearchRoot, SEARCH_TOOLS, SEND_MESSAGE_TOOL } from "./private-memory-access.js";
 import { isEnoent } from "../fs-utils.js";
+import { SHELF_DIR } from "../shelf/files.js";
 
 /**
  * The ONE path policy for a group turn, shared by the Bash sandbox profile
@@ -244,6 +245,9 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
     denyDirs: [
       input.privateDir,
       join(input.workspaceDir, "secrets"),
+      // The Shelf (src/shelf/files.ts): what Tomo made for the owner. A group
+      // may neither read it nor put a page there for the owner's viewer.
+      join(input.workspaceDir, SHELF_DIR),
       ...input.dataDirs,
       ...(input.tomoHome ? [join(input.tomoHome, "logs"), join(input.tomoHome, "data")] : []),
       join(home, "Library", "Keychains"),

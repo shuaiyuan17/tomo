@@ -1,0 +1,223 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { chmodSync, linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { listShelf, MAX_SHELF_FILE_BYTES, shelfKind, ShelfUnreadableError, titleOf } from "../src/shelf/files.js";
+import { contentDisposition } from "../src/web/http.js";
+import { securityHeaders } from "../src/web/security.js";
+import { WebData } from "../src/web/data.js";
+import { WebChannel } from "../src/channels/web.js";
+import { channelRpc, startWebService, type WebService } from "./helpers/web-http.js";
+import type { WebShelf } from "../src/web/protocol.js";
+
+let root: string;
+let workspace: string;
+let shelf: string;
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "tomo-shelf-"));
+  workspace = join(root, "workspace");
+  shelf = join(workspace, "shelf");
+  mkdirSync(join(workspace, "memory", "private"), { recursive: true });
+  writeFileSync(join(workspace, "memory", "private", "secret.md"), "PRIVATE-SECRET");
+});
+afterEach(() => { try { chmodSync(shelf, 0o755); } catch { /* not there */ } rmSync(root, { recursive: true, force: true }); });
+
+/** Writes `shelf/<name>` with an mtime `ageS` seconds ago. */
+function put(name: string, body: string | Buffer, ageS = 0) {
+  mkdirSync(shelf, { recursive: true });
+  const path = join(shelf, name);
+  writeFileSync(path, body);
+  const at = Date.now() / 1000 - ageS;
+  utimesSync(path, at, at);
+  return path;
+}
+
+describe("listShelf", () => {
+  it("is empty when nothing was made yet (no shelf folder)", () => {
+    expect(listShelf(workspace)).toEqual([]);
+  });
+
+  it("lists files newest first with kind, title, size and time", () => {
+    put("notes.md", "---\ntitle: x\n---\n\nIntro\n# Weekly report\n\ntext", 30);
+    put("tool.html", "<!doctype html><html><head><title> Tip &amp; split\n calculator </title></head></html>", 10);
+    put("plain.txt", "hello", 20);
+    put("deck.pptx", "PK", 40);
+    put("data.bin", "x", 50);
+    const items = listShelf(workspace);
+    expect(items.map((i) => i.name)).toEqual(["tool.html", "plain.txt", "notes.md", "deck.pptx", "data.bin"]);
+    expect(items[0]).toMatchObject({ kind: "page", title: "Tip & split calculator", size: expect.any(Number) });
+    expect(items[2]).toMatchObject({ kind: "markdown", title: "Weekly report" });
+    expect(items[1]).toMatchObject({ kind: "text", title: "plain.txt", size: 5 });
+    expect(items[3]).toMatchObject({ kind: "slides", title: "deck.pptx" });
+    expect(items[4]).toMatchObject({ kind: "file" });
+    expect(Math.abs(items[0].updatedAt - (Date.now() - 10_000))).toBeLessThan(2_000);
+  });
+
+  it("falls back to the file name without a title", () => {
+    put("a.html", "<p>no title</p>");
+    put("b.md", "no heading\n## only h2");
+    expect(listShelf(workspace).map((i) => i.title).sort()).toEqual(["a.html", "b.md"]);
+  });
+
+  it("leaves out dot files, subfolders, links, hard links and names outside the pattern", () => {
+    put("kept.md", "# Kept");
+    put(".hidden.md", "# Hidden");
+    mkdirSync(join(shelf, "folder"));
+    writeFileSync(join(shelf, "folder", "inner.md"), "# Inner");
+    symlinkSync(join(workspace, "memory", "private", "secret.md"), join(shelf, "link.md"));
+    linkSync(join(workspace, "memory", "private", "secret.md"), join(shelf, "hard.md"));
+    put(" leading-space.md", "# Space");
+    put("evil\u202egpj.md", "# Bidi");
+    expect(listShelf(workspace).map((i) => i.name)).toEqual(["kept.md"]);
+  });
+
+  it("leaves out a file too large to serve", () => {
+    put("small.md", "# Small");
+    truncateSync(put("huge.pdf", ""), MAX_SHELF_FILE_BYTES + 1);
+    expect(listShelf(workspace).map((i) => i.name)).toEqual(["small.md"]);
+  });
+
+  it("takes the names people write: other scripts, dashes, quotes, emoji", () => {
+    put("周报 12月.md", "# 十二月周报", 30);
+    put("Quarterly report — December.pdf", "%PDF", 20);
+    put("Mom's \"plan\" 🎉.html", "<title>Plan</title>", 10);
+    expect(listShelf(workspace).map((i) => i.name)).toEqual(["Mom's \"plan\" 🎉.html", "Quarterly report — December.pdf", "周报 12月.md"]);
+    expect(listShelf(workspace)[2]).toMatchObject({ title: "十二月周报" });
+  });
+
+  it("refuses (never shows empty) a shelf that is there but cannot be read", () => {
+    mkdirSync(join(root, "elsewhere"));
+    symlinkSync(join(root, "elsewhere"), shelf);
+    expect(() => listShelf(workspace)).toThrow(ShelfUnreadableError);
+    rmSync(shelf);
+    writeFileSync(shelf, "a file");
+    expect(() => listShelf(workspace)).toThrow(ShelfUnreadableError);
+    rmSync(shelf);
+    if (process.getuid?.() !== 0) {
+      put("x.md", "# x");
+      chmodSync(shelf, 0o000);
+      expect(() => listShelf(workspace)).toThrow(ShelfUnreadableError);
+    }
+  });
+
+  it("knows kinds by extension, case-insensitively", () => {
+    expect(["a.HTML", "a.htm", "a.md", "a.pdf", "a.PNG", "a.key", "a.docx", "a.csv", "a.zip", "README"].map(shelfKind))
+      .toEqual(["page", "page", "markdown", "pdf", "image", "slides", "document", "spreadsheet", "file", "file"]);
+  });
+
+  it("decodes entities in titles and ignores headings deeper than #", () => {
+    expect(titleOf("<title>&lt;b&gt; &#x4e2d;&#25991;</title>", "page")).toBe("<b> 中文");
+    expect(titleOf("## Two\n# One ##", "markdown")).toBe("One");
+    expect(titleOf("<title>   </title>", "page")).toBeUndefined();
+  });
+});
+
+describe("the Shelf routes", () => {
+  let web: WebService;
+  let channel: WebChannel;
+  beforeEach(async () => {
+    const assetsDir = join(root, "web-assets");
+    mkdirSync(assetsDir);
+    writeFileSync(join(assetsDir, "index.html"), "<!doctype html>");
+    const owner = { name: "owner", telegram: ["1"], imessage: [] as string[] };
+    channel = new WebChannel(owner); channel.onMessage(async () => true);
+    web = await startWebService({ assetsDir, data: new WebData({ sessionsDir: join(root, "sessions"), sdkSessionsDir: join(root, "sdk"), owner, workspaceDir: workspace }),
+      subscribe: (fn) => channel.events.subscribe(fn), rpc: channelRpc(channel) });
+  });
+  afterEach(async () => { await web?.close(); await channel?.stop(); });
+
+  const file = (name: string, headers: Record<string, string | undefined> = {}) => web.get(`/api/v1/shelf/file?name=${encodeURIComponent(name)}`, headers);
+  /** What a browser sends for the page's own <iframe src>: a same-origin navigation, no API header. */
+  const IFRAME = { "x-tomo-request": undefined, "sec-fetch-site": "same-origin", "sec-fetch-dest": "iframe", "sec-fetch-mode": "navigate" };
+
+  it("lists the shelf, and needs the login and API headers", async () => {
+    put("one.md", "# One");
+    const ok = await web.get("/api/v1/shelf");
+    expect(ok.status).toBe(200);
+    expect(ok.json<WebShelf>().items).toMatchObject([{ name: "one.md", kind: "markdown", title: "One", size: 5 }]);
+    expect((await web.get("/api/v1/shelf", { cookie: undefined })).status).toBe(401);
+    expect((await web.get("/api/v1/shelf", { "x-tomo-request": undefined })).status).toBe(403);
+  });
+
+  it("answers an unreadable shelf with an error, not an empty list", async () => {
+    writeFileSync(shelf, "not a folder");
+    const response = await web.get("/api/v1/shelf");
+    expect(response.status).toBe(503);
+    expect(response.json()).toEqual({ error: "shelf_unreadable" });
+  });
+
+  it("serves a file to a fetch as a sandboxed download, Unicode name included", async () => {
+    put("周报.md", "# 周报\nbody");
+    const response = await file("周报.md");
+    expect(response.status).toBe(200);
+    expect(response.text).toBe("# 周报\nbody");
+    expect(response.headers["content-type"]).toBe("application/octet-stream");
+    expect(response.headers["content-security-policy"]).toBe("sandbox; default-src 'none'");
+    expect(response.headers["content-disposition"]).toBe(contentDisposition("周报.md"));
+    expect(contentDisposition("周报 (v2).md")).toBe("attachment; filename=\"__ (v2).md\"; filename*=UTF-8''%E5%91%A8%E6%8A%A5%20%28v2%29.md");
+  });
+
+  it("serves an .html file to the page's iframe as a sandboxed page with no network", async () => {
+    put("tool.html", "<title>T</title><script>1</script>");
+    const response = await file("tool.html", IFRAME);
+    expect(response.status).toBe(200);
+    expect(response.text).toContain("<script>1</script>");
+    expect(response.headers["content-type"]).toBe("text/html; charset=utf-8");
+    expect(response.headers["content-disposition"]).toBeUndefined();
+    // Word for word: a change to it is a change to the page's sandbox, and should be seen.
+    expect(response.headers["content-security-policy"]).toBe("sandbox allow-scripts allow-forms allow-modals; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+      + `img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors ${web.base}`);
+    const csp = String(response.headers["content-security-policy"]);
+    for (const absent of ["allow-same-origin", "allow-popups", "allow-top-navigation", "'self'", "unsafe-eval"]) expect(csp).not.toContain(absent);
+  });
+
+  it("serves the page's iframe only same-origin, as a navigation, and only for .html", async () => {
+    put("tool.html", "<title>T</title>");
+    put("notes.md", "# Notes");
+    // A sandboxed page navigating itself (opaque origin) is cross-site; a hostile site is too.
+    expect((await file("tool.html", { ...IFRAME, "sec-fetch-site": "cross-site" })).status).toBe(403);
+    expect((await file("tool.html", { ...IFRAME, "sec-fetch-site": undefined })).status).toBe(403);
+    expect((await file("tool.html", { ...IFRAME, "sec-fetch-mode": "no-cors" })).status).toBe(403);
+    expect((await file("tool.html", { ...IFRAME, cookie: undefined })).status).toBe(401);
+    // Anything but .html is never rendered.
+    expect((await file("notes.md", IFRAME)).status).toBe(404);
+    // Without the iframe exemption the API header is required as everywhere.
+    expect((await file("tool.html", { "x-tomo-request": undefined, "sec-fetch-dest": "document" })).status).toBe(403);
+    expect((await file("tool.html", { "x-tomo-request": undefined })).status).toBe(403);
+  });
+
+  it("the app's own CSP may frame same-origin pages and is never framed itself", () => {
+    const csp = securityHeaders["content-security-policy"];
+    expect(csp).toContain("frame-src 'self'");
+    expect(csp).toContain("frame-ancestors 'none'");
+  });
+
+  it("refuses traversal, links, hard links, folders, dot files and oversized files with one 404", async () => {
+    put("ok.md", "# ok");
+    const secret = join(workspace, "memory", "private", "secret.md");
+    symlinkSync(secret, join(shelf, "link.md"));
+    linkSync(secret, join(shelf, "hard.md"));
+    mkdirSync(join(shelf, "folder"));
+    writeFileSync(join(shelf, "folder", "inner.md"), "INNER");
+    put(".hidden.md", "HIDDEN");
+    const big = put("big.bin", "");
+    truncateSync(big, MAX_SHELF_FILE_BYTES + 1);
+    const names = ["../memory/private/secret.md", "..", "folder/inner.md", "folder", "link.md", "hard.md", ".hidden.md", "big.bin", "missing.md", "", "ok.md\u0000", "/etc/passwd", "a\\b.md"];
+    for (const name of names) {
+      const response = await file(name);
+      expect({ name, status: response.status, text: response.text }).toEqual({ name, status: 404, text: JSON.stringify({ error: "shelf_file_not_found" }) });
+    }
+    for (const name of ["link.md", "hard.md", "../memory/private/secret.md"]) {
+      expect((await file(name, IFRAME)).status).toBe(404);
+    }
+    expect((await file("ok.md")).status).toBe(200);
+  });
+
+  it("refuses a shelf folder that is a link to somewhere else", async () => {
+    mkdirSync(join(root, "elsewhere"));
+    writeFileSync(join(root, "elsewhere", "x.md"), "ELSEWHERE");
+    symlinkSync(join(root, "elsewhere"), shelf);
+    expect((await file("x.md")).status).toBe(404);
+    expect((await web.get("/api/v1/shelf")).status).toBe(503);
+  });
+});

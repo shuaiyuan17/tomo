@@ -426,6 +426,7 @@ If LiteLLM returns `System messages are not allowed`, use a LiteLLM build that i
       people/                 # People registry (private records under memory/private/people/)
       private/                # DM-only memory, never visible to groups
     home/                     # Tomo's 3D home scene (drawn by the web UI)
+    shelf/                    # The Shelf: what Tomo made for you, one file each (web and iOS Shelf tab; groups can't read or write it)
     secrets/                  # Harness-managed credentials (e.g. MCP OAuth tokens, mode 0600)
     .claude/skills/           # Agent skills
   data/

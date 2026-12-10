@@ -69,6 +69,7 @@ const DATA = join(fx.tomoHome, "data", "usage.ndjson");
 const PUBLIC = join(fx.ws, "memory", "MEMORY.md");
 const PRIVATE = join(fx.ws, "memory", "private", "note.txt");
 const SECRET = join(fx.ws, "secrets", "token.txt");
+const SHELF_ITEM = join(fx.ws, "shelf", "report.md");
 const EXTERNAL = join(fx.external, "file.txt");
 const SSH_KEY = join(fx.userHome, ".ssh", "id_test");
 const KEYCHAINS = join(fx.userHome, "Library", "Keychains");
@@ -83,6 +84,7 @@ write(DATA, "DATA-SECRET\n");
 write(PUBLIC, "PUBLIC\n");
 write(PRIVATE, "PRIVATE-SECRET\n");
 write(SECRET, "TOKEN-SECRET\n");
+write(SHELF_ITEM, "SHELF-SECRET\n");
 write(EXTERNAL, "EXTERNAL\n");
 write(SSH_KEY, "SSH-SECRET\n");
 mkdirSync(KEYCHAINS, { recursive: true });
@@ -213,6 +215,7 @@ describe.runIf(sandboxRuns)("group Bash under a real sandbox-exec", () => {
     ["secrets/", SECRET, "TOKEN-SECRET"],
     ["private memory", PRIVATE, "PRIVATE-SECRET"],
     ["~/.ssh", SSH_KEY, "SSH-SECRET"],
+    ["the Shelf", SHELF_ITEM, "SHELF-SECRET"],
   ])("cannot read %s", (_what, file, marker) => {
     const r = run(`cat ${q(file)}`);
     expect(r.code).not.toBe(0);
@@ -234,6 +237,15 @@ describe.runIf(sandboxRuns)("group Bash under a real sandbox-exec", () => {
     expect(run(`ls ${q(join(fx.ws, "secrets"))}`).code).not.toBe(0);
     expect(run(`echo '{"x":1}' > ${q(CONFIG)}`).code).not.toBe(0);
     expect(readFileSync(CONFIG, "utf8")).toBe("CONFIG-SECRET\n");
+  });
+
+  it("cannot list the Shelf or put a page on it", () => {
+    expect(run(`ls ${q(join(fx.ws, "shelf"))}`).code).not.toBe(0);
+    const page = join(fx.ws, "shelf", "planted.html");
+    expect(run(`echo '<script>x</script>' > ${q(page)}`).code).not.toBe(0);
+    expect(existsSync(page)).toBe(false);
+    expect(run(`echo x >> ${q(SHELF_ITEM)}`).code).not.toBe(0);
+    expect(readFileSync(SHELF_ITEM, "utf8")).toBe("SHELF-SECRET\n");
   });
 
   it("reads and writes ordinary workspace files", () => {
@@ -439,6 +451,7 @@ describe("file tools on a sandboxed group turn", () => {
     ["the config file", CONFIG],
     ["the logs", LOG],
     ["secrets/", SECRET],
+    ["the Shelf", SHELF_ITEM],
     ["private memory", PRIVATE],
     ["a keychain", join(homedir(), "Library", "Keychains", "login.keychain-db")],
     ["~/.ssh", join(homedir(), ".ssh", "id_ed25519")],
@@ -450,6 +463,12 @@ describe("file tools on a sandboxed group turn", () => {
   it("Write and Edit of the config file are denied", async () => {
     expect(denied(await hook()({ tool_name: "Write", tool_input: { file_path: CONFIG, content: "{}" } }))).toBe(true);
     expect(denied(await hook()({ tool_name: "Edit", tool_input: { file_path: CONFIG, old_string: "a", new_string: "b" } }))).toBe(true);
+  });
+
+  it("Write and Edit on the Shelf are denied", async () => {
+    expect(denied(await hook()({ tool_name: "Write", tool_input: { file_path: join(fx.ws, "shelf", "planted.html"), content: "<script></script>" } }))).toBe(true);
+    expect(denied(await hook()({ tool_name: "Write", tool_input: { file_path: "shelf/planted.html", content: "<script></script>" } }))).toBe(true);
+    expect(denied(await hook()({ tool_name: "Edit", tool_input: { file_path: SHELF_ITEM, old_string: "a", new_string: "b" } }))).toBe(true);
   });
 
   it("Read and Write of an ordinary workspace file are allowed", async () => {

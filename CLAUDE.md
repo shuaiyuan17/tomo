@@ -45,6 +45,7 @@ Open the file yourself: it may not load on its own (editing only a test, reading
 - `src/sessions/`: registry, transcripts, pending notes, summons. `src/lcm/`: context management. `src/memory/`: the memory tools' store.
 - `src/db/`: SQLite (`data/tomo.db`). `src/cron/`, `src/todos/`, `src/usage/` (cost history), `src/credentials/` (credential broker), `src/permissions/` (`request_permission`).
 - `src/mcp/`: the `tomo-internal` MCP server and its tools. `src/workspace/`: the system prompt.
+- `src/shelf/`: the Shelf (`<workspace>/shelf/`, what Tomo made for the owner; `docs/web-ui.md`).
 - `src/watch/`: event bus and `tomo watch`. `src/metrics/`: Prometheus and activity log (Grafana stack in `contrib/observability/`).
 
 ## Session keys and the owner

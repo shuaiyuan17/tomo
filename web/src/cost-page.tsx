@@ -81,7 +81,8 @@ export function CostPage({ reload, focus }: { reload: number; focus: string | nu
 }
 
 function CostSkeleton() {
-  return <div className="grid grid-cols-[minmax(0,340px)_minmax(0,1fr)] items-start gap-4 max-[900px]:grid-cols-1" role="status" aria-label={i18n.t("cost:loading")}>
+  // Held back a moment (motion-wait), like every other wait: a read that comes back at once shows no placeholder.
+  return <div className="motion-wait grid grid-cols-[minmax(0,340px)_minmax(0,1fr)] items-start gap-4 max-[900px]:grid-cols-1" role="status" aria-label={i18n.t("cost:loading")}>
     <div className={cn(card, "px-6 py-5")}><Skeleton className="mb-5 h-3 w-24" /><Skeleton className="aspect-[10/7] w-full" /></div>
     <div className={cn(card, "px-6 py-6")}><Skeleton className="h-3 w-28" /><Skeleton className="mt-3 h-7 w-64" /><Skeleton className="mt-5 h-12 w-40" /><Skeleton className="mt-8 h-[150px] w-full" /></div>
   </div>;
@@ -138,7 +139,7 @@ function DayPanel({ resource, date, today, typical }: { resource: Resource<WebCo
     {body}
   </section>;
   if (resource.state === "error") return header(<div className="mt-4"><Failed resource={resource} /></div>);
-  if (!value) return header(<div className="mt-5 space-y-5" role="status">
+  if (!value) return header(<div className="motion-wait mt-5 space-y-5" role="status">
     <span className="sr-only">{t("common:state.loading")}</span>
     <Skeleton className="h-12 w-36" />
     <Skeleton className="h-[140px] w-full" />

@@ -198,7 +198,6 @@
   /* The logo ring drawing itself, then running out the other end: "working". The path has pathLength 100. */
   --animate-mark: mark-draw 1.9s cubic-bezier(0.45, 0.05, 0.3, 0.95) infinite;
   @keyframes mark-draw { 0% { stroke-dashoffset: 100; } 55% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: -100; } }
-  @keyframes rail-in { from { transform: translateX(100%); } }
   /* A running row's mark (status-mark.tsx): its halo swells and fades, a loop like the shimmer. */
   --animate-breathe: status-breathe 2s ease-in-out infinite;
   @keyframes status-breathe { 0%, 100% { transform: scale(1); opacity: 0.3; } 50% { transform: scale(1.35); opacity: 0.12; } }
@@ -296,6 +295,11 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   .markdown input[type="checkbox"]:checked::after { content: ""; @apply absolute top-[1.5px] left-[4.5px] h-[8px] w-[4px] rotate-45 border-r-[1.75px] border-b-[1.75px] border-primary-foreground; }
   .markdown a { @apply underline decoration-primary/40 decoration-1 underline-offset-[3px] transition-colors hover:decoration-primary; }
 }
+
+/* Text inside a shimmering line that brings its own colour (a name in bold, a code chip) would sit
+   on the sweep as a solid island. It takes the line's colour instead: clear while the glint sweeps,
+   the plain dim tone under reduced motion. Unlayered, so it outranks the children's colour utilities. */
+.shimmer *, [data-slot="trace-line"][data-status="running"] > [data-slot="trace-title"] * { color: inherit; }
 
 @layer components {
   /* A new bubble or block rises slightly into place. */

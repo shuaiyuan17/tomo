@@ -128,10 +128,17 @@ export function useExiting<T>(items: readonly T[], key: (item: T) => string, ms 
  * page reopens with: no page-entrance animation). `enter`: it is mounted BY
  * being opened (a lazy chunk that arrives with `open` already true, the
  * command palette's first ⌘K), so it starts closed and plays its entrance.
+ * `toggled` says it has been opened or closed since: an entrance from
+ * @starting-style (which a slow first render cannot skip) is gated on it, so
+ * what the page loads with open still just shows.
  */
-export function useMountedFor(open: boolean, ms = 220, { enter = false }: { enter?: boolean } = {}): { mounted: boolean; shown: boolean } {
+export function useMountedFor(open: boolean, ms = 220, { enter = false }: { enter?: boolean } = {}): { mounted: boolean; shown: boolean; toggled: boolean } {
   const [mounted, setMounted] = useState(open);
   const [shown, setShown] = useState(open && !enter);
+  // `toggled`: opened or closed at least once since the first render (so not just what the page loaded with).
+  const [first] = useState(open);
+  const [toggled, setToggled] = useState(false);
+  if (!toggled && open !== first) setToggled(true);
   useEffect(() => {
     if (open) {
       setMounted(true);
@@ -144,7 +151,7 @@ export function useMountedFor(open: boolean, ms = 220, { enter = false }: { ente
     const timer = setTimeout(() => setMounted(false), ms);
     return () => clearTimeout(timer);
   }, [open, ms]);
-  return { mounted, shown };
+  return { mounted, shown, toggled };
 }
 
 /**

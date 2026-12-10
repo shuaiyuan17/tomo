@@ -112,9 +112,29 @@ it("the Tasks rail resizes from its edge: keyboard, drag (one resize on release)
   await browserExpect(handle).toHaveAttribute("aria-valuenow", "500");
   expect(await width()).toBe(500);
 
-  // The rail's open state is remembered too: after a reload it is already open (a click here would close it).
+  // Grabbed while it slides (slowed here to a crawl), the handle is not where the width puts it: the grab is
+  // ignored rather than read as a jump in width.
+  await page.getByRole("button", { name: "Close tasks" }).click();
+  await browserExpect(rail).toHaveCount(0);
+  await page.evaluate(() => document.documentElement.style.setProperty("--motion-move", "60s"));
+  await page.getByRole("button", { name: /^Tasks/ }).click();
+  await browserExpect.poll(async () => (await handle.boundingBox())?.x ?? 1440, { timeout: 10_000 }).toBeLessThan(1440 - 60);
+  const moving = (await handle.boundingBox())!;
+  expect(moving.x).toBeGreaterThan(1440 - 500 + 40);
+  await page.mouse.move(moving.x + 3, moving.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(moving.x - 20, moving.y + 200, { steps: 3 });
+  await page.mouse.up();
+  await rail.evaluate((el) => { el.style.transition = "none"; document.documentElement.style.removeProperty("--motion-move"); });
+  await browserExpect(handle).toHaveAttribute("aria-valuenow", "500");
+  expect(await width()).toBe(500);
+  await rail.evaluate((el) => { el.style.transition = ""; });
+
+  // The rail's open state is remembered too: after a reload it is already open (a click here would close it),
+  // and just there: it does not slide in with the page.
   await page.reload();
   await browserExpect(rail).toHaveAttribute("data-state", "open");
+  await browserExpect(rail).not.toHaveAttribute("data-slide");
   await browserExpect(page.getByRole("separator", { name: "Resize the Tasks panel" })).toHaveAttribute("aria-valuenow", "500");
   expect(await width()).toBe(500);
 

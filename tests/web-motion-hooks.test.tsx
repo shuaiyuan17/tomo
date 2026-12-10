@@ -68,6 +68,22 @@ describe("useMountedFor", () => {
     expect(seen.enter.at(-1)).toBe(true);
   });
 
+  it("`toggled` only once it has been opened or closed: what the page loaded with does not slide in", () => {
+    vi.stubGlobal("requestAnimationFrame", () => 1);
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+    function Panel({ open }: { open: boolean }) {
+      const { toggled } = useMountedFor(open, 220);
+      return createElement("div", { "data-toggled": toggled ? "1" : "0" });
+    }
+    const toggled = () => host.firstElementChild?.getAttribute("data-toggled");
+    render(createElement(Panel, { open: true }));
+    expect(toggled()).toBe("0");
+    render(createElement(Panel, { open: false }));
+    expect(toggled()).toBe("1");
+    render(createElement(Panel, { open: true }));
+    expect(toggled()).toBe("1");
+  });
+
   it("cancels the inner requestAnimationFrame when closed between frame 1 and frame 2", () => {
     let nextId = 1;
     const queued = new Map<number, FrameRequestCallback>();

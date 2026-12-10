@@ -46,7 +46,7 @@ export function heldIds(appearedAt: ReadonlyMap<string, number>, now: number, ho
  * coming back) does not play it a second time.
  */
 export function useAppeared(ids: readonly string[], scope: string, ready = true, { anywhere = false }: {
-  /** Any new id counts, wherever it is in the list (a set of tapbacks), not only those appended at its end. */ anywhere?: boolean } = {}): Set<string> {
+  /** Any id not there before counts, wherever it is in the list (a set of tapbacks), not only those appended at its end. */ anywhere?: boolean } = {}): Set<string> {
   const known = useRef<{ scope: string; ids: Set<string>; appearedAt: Map<string, number> } | null>(null);
   const [, rerender] = useState(0);
   const sameScope = ready && known.current?.scope === scope ? known.current : null;
@@ -61,6 +61,8 @@ export function useAppeared(ids: readonly string[], scope: string, ready = true,
     const now = performance.now();
     for (const [id, at] of appearedAt) if (now - at >= APPEARED_HOLD_MS) appearedAt.delete(id);
     const appeared = added(seen);
+    // `anywhere`: what is there now (one that went and came back is new again); else all ever seen.
+    if (anywhere) seen.clear();
     for (const id of ids) seen.add(id);
     if (!appeared.size) return;
     for (const id of appeared) appearedAt.set(id, now);

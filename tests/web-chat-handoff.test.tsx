@@ -104,6 +104,11 @@ describe("ReactionPills", () => {
       act(() => root.render(createElement(ReactionPills, { reactions: [laugh, tomo], agent: "Tomo" })));
       expect([...host.querySelectorAll("[data-slot=reactions] > span")].map((el) => el.classList.contains("motion-enter"))).toEqual([true, false]);
       act(() => { vi.advanceTimersByTime(1_000); });
+      // One that went and came back pops again.
+      act(() => root.render(createElement(ReactionPills, { reactions: [tomo], agent: "Tomo" })));
+      act(() => root.render(createElement(ReactionPills, { reactions: [laugh, tomo], agent: "Tomo" })));
+      expect(host.querySelectorAll(".motion-enter")).toHaveLength(1);
+      act(() => { vi.advanceTimersByTime(1_000); });
       // One there from the start never pops.
       act(() => root.unmount());
       const again = createRoot(host);

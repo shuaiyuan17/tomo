@@ -259,6 +259,13 @@ function seedConversation(store: SessionStore): void {
   add("user", formatReactionMarker("love", "Sure — give me a minute to read through it."), "telegram", day1 + 90_000);
   add("assistant", "NO_REPLY", "telegram", day1 + 91_000);
   add("user", `[Sent an image, saved to: ${image}] this is what I see in Finder`, "telegram", day1 + 120_000);
+  // Three pictures in one message: the full-size view pages through them (image-view steps).
+  const pictures = ([[640, 400, [0xd9, 0x77, 0x57]], [480, 480, [0x5b, 0x8d, 0xd9]], [400, 560, [0x6a, 0xb0, 0x7a]]] as const).map(([w, h, rgb], i) => {
+    const path = resolve(dir, `123534_telegram_test-owner_page${i}.png`);
+    writeFileSync(path, solidPng(w, h, rgb));
+    return path;
+  });
+  add("user", `[Sent 3 images, saved to: ${pictures.join(", ")}] three angles`, "telegram", day1 + 125_000);
   // Files from Telegram: a Markdown plan and a long log, each opened in place (file-preview steps).
   const saveFile = (filename: string, text: string) => {
     const path = buildFilePath(mockConfig.workspaceDir, "text/plain", { sessionKey: "telegram_test-owner", filename, timestamp: new Date(day1) }).fullPath;
@@ -727,6 +734,21 @@ async function filePreviewSteps(page: Page, vp: Viewport, theme: Theme): Promise
   }
 }
 
+/** Several pictures in one message, the second opened full size: the position and both side buttons. */
+async function imageViewSteps(page: Page, vp: Viewport, theme: Theme): Promise<void> {
+  await step(page, vp, theme, "image-view", "pages", async (snap) => {
+    await reset(page);
+    const second = history(page).getByRole("button", { name: "Open image" }).nth(2);
+    await second.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await second.click({ timeout: 3000 });
+    await page.locator("[data-lightbox-position]").waitFor();
+    await page.waitForTimeout(300);
+    await snap();
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(250);
+  });
+}
+
 /** A message's actions (reply, react, copy): the reaction picker open, and the composer replying. */
 async function messageActionSteps(page: Page, vp: Viewport, theme: Theme): Promise<void> {
   const s = (surface: string, state: string, act: (snap: Snap) => Promise<void>) => step(page, vp, theme, surface, state, act);
@@ -956,6 +978,7 @@ for (const vp of Object.keys(VIEWPORTS) as Viewport[]) for (const theme of THEME
     const page = await open(vp, theme);
     await conversationSteps(page, vp, theme);
     await filePreviewSteps(page, vp, theme);
+    await imageViewSteps(page, vp, theme);
     await messageActionSteps(page, vp, theme);
     await permissionSteps(page, vp, theme);
     await chromeSteps(page, vp, theme);

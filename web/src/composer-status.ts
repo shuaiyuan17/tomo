@@ -215,17 +215,21 @@ export function composerStatusIsProblem(input: ComposerStatusInput): boolean {
 
 /**
  * When the latest request completes: "fading" after COMPLETED_VISIBLE_MS,
- * then its id as `settled` (the line clears) once the fade is over.
+ * then its id as `settled` (the line clears) once the fade is over. A check
+ * on that request (`checked` naming it) starts the window again, so the
+ * answer the owner asked for is shown however long after the end they ask.
  */
-export function useCompletedSettle(latest: WebRequest | undefined): { settled: string | null; fading: boolean } {
+export function useCompletedSettle(latest: WebRequest | undefined, checked: string | null = null): { settled: string | null; fading: boolean } {
   const [settled, setSettled] = useState<string | null>(null);
   const [fading, setFading] = useState<string | null>(null);
   const id = latest?.state === "completed" ? latest.requestId : null;
+  const rechecked = !!id && checked === id;
   useEffect(() => {
     if (!id) return;
+    if (rechecked) { setSettled(null); setFading(null); }
     const fade = setTimeout(() => setFading(id), COMPLETED_VISIBLE_MS);
     const clear = setTimeout(() => setSettled(id), COMPLETED_VISIBLE_MS + COMPLETED_FADE_MS);
     return () => { clearTimeout(fade); clearTimeout(clear); };
-  }, [id]);
+  }, [id, rechecked]);
   return { settled, fading: !!id && fading === id && settled !== id };
 }

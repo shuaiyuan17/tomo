@@ -400,7 +400,7 @@ const StatusLine = memo(function StatusLine({ store, sessionId, note, latest, ag
   useTranslation("chat");
   const activity = useWebSelector(store, (s) => s.activity[sessionId]);
   const turn = useWebSelector(store, (s) => s.turns[sessionId]);
-  const settle = useCompletedSettle(latest);
+  const settle = useCompletedSettle(latest, checked);
   const ticking = turnActive && turn?.status.kind === "tool";
   const now = useNow(ticking);
   const input = { activity, note, latest, settled: settle.settled, agent, turn, now, checked };

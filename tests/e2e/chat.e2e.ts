@@ -341,6 +341,9 @@ it("preserves a draft after an oversized or an uncertain response and does not a
   await browserExpect(page.getByRole("button", { name: "Check message status" })).toBeVisible();
   expect(interceptedStatus).toBe(202);
   await browserExpect(page.getByRole("textbox", { name: "Message Tomo" })).toHaveValue("A single submission");
+  // Asked a while after the end: the answer is still shown (its window starts at the check).
+  await browserExpect(page.getByText("The accepted reply.", { exact: true })).toBeVisible();
+  await page.waitForTimeout(2_600);
   await page.getByRole("button", { name: "Check message status" }).click();
   await browserExpect(page.getByRole("textbox", { name: "Message Tomo" })).toHaveValue("");
   expect(mockSdk.promptsBySession).toHaveLength(1);

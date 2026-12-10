@@ -19,6 +19,10 @@ describe("composer status: one line, one source", () => {
     expect(at(req("completed"))).toBe("");
     expect(at(req("completed"), { settled: "r1" })).toBe("");
     expect(at(req("completed", "r2"), { settled: "r1" })).toBe("");
+    // Unless the owner asked ("Check message status"): then it answers, and still settles.
+    expect(at(req("completed"), { checked: "r1" })).toBe("Completed");
+    expect(at(req("completed"), { checked: "r1", settled: "r1" })).toBe("");
+    expect(at(req("completed"), { checked: "r1", turn: { status: { kind: "stopped" }, at: 0 } })).toBe("Stopped");
   });
 
   it("states that need the owner's attention never clear on their own", () => {

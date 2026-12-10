@@ -345,6 +345,9 @@ it("preserves a draft after an oversized or an uncertain response and does not a
   await browserExpect(page.getByRole("textbox", { name: "Message Tomo" })).toHaveValue("");
   expect(mockSdk.promptsBySession).toHaveLength(1);
   await browserExpect(page.getByText("The accepted reply.", { exact: true })).toBeVisible();
+  // The owner asked, so the line answers (a plain finish is otherwise quiet), then settles.
+  await browserExpect(page.locator(".feedback")).toHaveText("Completed");
+  await browserExpect(page.locator(".feedback")).toHaveText("", { timeout: 5_000 });
 });
 
 it("keeps messaging operational when the optional web process dies", async () => {

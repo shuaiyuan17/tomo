@@ -156,8 +156,9 @@ export function composerStatus(input: ComposerStatusInput): string {
   if (!latest) return "";
   if (latest.state === "running") return detail;
   // A turn that simply finished says nothing: the reply is the news. Only an
-  // outcome worth knowing (stopped, an error, a decline) is shown, above.
-  if (latest.state === "completed") return "";
+  // outcome worth knowing (stopped, an error, a decline) is shown, above, and
+  // "Completed" only as the answer to a check the owner asked for.
+  if (latest.state === "completed") return input.checked === latest.requestId ? labels.completed : "";
   return labels[latest.state];
 }
 
@@ -175,7 +176,7 @@ export function composerStatusSpoken(input: ComposerStatusInput): string {
   if (running) return requestLabels(input.agent).running;
   // A plain finish shows nothing, but a screen reader still hears that the
   // turn ended (until it settles), as it heard that it was working.
-  if (quiet && latest?.state === "completed" && input.settled !== latest.requestId && !turnOutcome(input.turn)) return requestLabels(input.agent).completed;
+  if (quiet && latest?.state === "completed" && input.settled !== latest.requestId && input.checked !== latest.requestId && !turnOutcome(input.turn)) return requestLabels(input.agent).completed;
   return "";
 }
 
@@ -189,6 +190,8 @@ export interface ComposerStatusInput {
   /** What the SDK last reported about this conversation's turn. */
   turn?: TurnStatus;
   now?: number;
+  /** The request the owner just checked on ("Check message status"): its plain completion is said, as the answer they asked for. */
+  checked?: string | null;
 }
 
 /** Request states the status line shows as a problem. */

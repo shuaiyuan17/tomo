@@ -129,9 +129,10 @@ export function rateLimitNotice(limit: WebRateLimit | undefined, now: number): s
  * The composer's ONE status line. Live tool/typing activity first; then a
  * note the page produced, but only while the latest request is still where
  * it was when the note was written (any change of request or state retires
- * it, so a note can never hold back "Queued" or "Completed"); then the
- * latest web request's state, read live from the request stream. A
- * completed request shows "Completed" until `settled` names it.
+ * it, so a note can never hold back "Queued" or a request's end); then the
+ * latest web request's state, read live from the request stream. A request
+ * that completed plainly shows nothing; one that ended otherwise (stopped,
+ * an error, a decline) shows how until `settled` names it.
  *
  * A running turn shows only what it has to add (a retry, a long tool, a
  * model that declined): that it is working at all is the chat's to show
@@ -154,6 +155,9 @@ export function composerStatus(input: ComposerStatusInput): string {
   if (outcome) return outcome;
   if (!latest) return "";
   if (latest.state === "running") return detail;
+  // A turn that simply finished says nothing: the reply is the news. Only an
+  // outcome worth knowing (stopped, an error, a decline) is shown, above.
+  if (latest.state === "completed") return "";
   return labels[latest.state];
 }
 

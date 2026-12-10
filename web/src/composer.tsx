@@ -293,7 +293,12 @@ export const Composer = memo(function Composer({ handle, store, session, session
       const request = await api<WebRequest>(`/messages/${uncertain}`);
       // The answer goes into the request stream, so the status line shows it
       // live (and follows it to Completed) instead of a frozen copy.
-      if (request.sessionId) { store.acceptRequest(request); setFeedback(null); }
+      // A plain completion shows nothing on its own (composerStatus), so an
+      // answer the owner asked for is said here, tied to that request.
+      if (request.sessionId) {
+        store.acceptRequest(request);
+        setNote(request.state === "completed" ? { text: requestMessage("completed", agent), at: requestStamp(request) } : { text: null, at: stamp.current });
+      }
       else setFeedback(requestMessage(request.state, agent), request.state !== "completed" && request.state !== "running" && request.state !== "queued");
       // Unknown stays unresolved; refused and interrupted were not answered, so the draft is kept.
       if (request.state !== "unknown") { remember(null); if (request.state !== "refused" && request.state !== "interrupted") setDraft(""); }

@@ -164,14 +164,19 @@ export function composerStatus(input: ComposerStatusInput): string {
 /**
  * What a screen reader hears ahead of the line composerStatus shows for the
  * same input: "… is working…" whenever that line is a running turn's (its
- * detail, or nothing), so the turn is announced though the words are not
- * shown; "" when the line is anything else (it speaks for itself).
+ * detail, or nothing), and "Completed" for a plain finish (shown as
+ * nothing), so both are announced though the words are not shown; "" when
+ * the line is anything else (it speaks for itself).
  */
 export function composerStatusSpoken(input: ComposerStatusInput): string {
   const { latest } = input;
-  const running = input.activity === TYPING_ACTIVITY
-    || (!input.activity && !(input.note.text && input.note.at === requestStamp(latest)) && latest?.state === "running");
-  return running ? requestLabels(input.agent).running : "";
+  const quiet = !input.activity && !(input.note.text && input.note.at === requestStamp(latest));
+  const running = input.activity === TYPING_ACTIVITY || (quiet && latest?.state === "running");
+  if (running) return requestLabels(input.agent).running;
+  // A plain finish shows nothing, but a screen reader still hears that the
+  // turn ended (until it settles), as it heard that it was working.
+  if (quiet && latest?.state === "completed" && input.settled !== latest.requestId && !turnOutcome(input.turn)) return requestLabels(input.agent).completed;
+  return "";
 }
 
 export interface ComposerStatusInput {

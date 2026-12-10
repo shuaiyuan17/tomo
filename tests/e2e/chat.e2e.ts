@@ -79,12 +79,12 @@ it("one composer status follows a request, and a plain finish leaves it quiet", 
   await browserExpect(page.locator("article.message.assistant").filter({ hasText: "Done." }).first()).toBeVisible();
   const status = page.locator(".feedback");
   await browserExpect(status).toHaveCount(1);
-  // A turn that simply finished leaves the line quiet: no "Completed" flash.
-  await browserExpect(page.getByRole("button", { name: "Stop Tomo" })).toHaveCount(0);
+  // A turn that simply finished leaves the line quiet: no "Completed" shown, only said to a screen reader, then that clears too.
+  const shown = () => status.evaluate((el) => { const copy = el.cloneNode(true) as Element; copy.querySelectorAll(".sr-only").forEach((n) => n.remove()); return copy.textContent?.trim() ?? ""; });
+  await browserExpect(status.locator(".sr-only")).toHaveText(/Completed/);
+  expect(await shown()).toBe("");
   await browserExpect(page.getByText("Tomo is working…")).toHaveCount(0);
-  await browserExpect(status).toHaveText("");
-  await page.waitForTimeout(300);
-  await browserExpect(status).toHaveText("");
+  await browserExpect(status).toHaveText("", { timeout: 5_000 });
 });
 
 it("the Tasks rail resizes from its edge: keyboard, drag (one resize on release), persisted, double-click resets", async () => {
@@ -648,7 +648,7 @@ it("motion: only what is new rises in (never the history, on load or reload); do
   mockSdk.responseFn = () => "An old reply.";
   await input.fill("an old question"); await input.press("Enter");
   await browserExpect(page.locator("article.message.assistant").filter({ hasText: "An old reply." }).first()).toBeVisible();
-  await browserExpect(page.getByRole("button", { name: "Stop Tomo" })).toHaveCount(0);
+  await browserExpect(page.locator(".feedback .sr-only")).toHaveText(/Completed/);
 
   // Reloaded: the same two messages are history now, and nothing animates in. A slow read shows the skeleton meanwhile.
   let release!: () => void; const held = new Promise<void>((done) => { release = done; });
@@ -696,7 +696,7 @@ it("motion: only what is new rises in (never the history, on load or reload); do
   answer("A new reply.");
   await browserExpect(page.locator("article.message.assistant").filter({ hasText: "A new reply." }).first()).toBeVisible();
   await browserExpect(dots).toHaveCount(0);
-  await browserExpect(page.getByRole("button", { name: "Stop Tomo" })).toHaveCount(0);
+  await browserExpect(page.locator(".feedback .sr-only")).toHaveText(/Completed/);
   // Each rose once and to the end: the bubble is recorded (pending → history) mid-rise, and that must not restart or cut it.
   // (The reply's may be carried from its streamed block on to the recorded message: one rise, on two elements.)
   await browserExpect.poll(async () => (await entrances()).filter((text) => text.includes("A new reply.")).length).toBeGreaterThanOrEqual(1);

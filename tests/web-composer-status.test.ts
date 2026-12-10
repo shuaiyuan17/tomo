@@ -76,7 +76,11 @@ describe("composer status: what the SDK says about the turn", () => {
     // With a detail shown, it is said ahead of it.
     expect(spoken(req("running"), { turn: { status: { kind: "retry", attempt: 2, max: 10, delayMs: 4000, error: "overloaded" }, at: 9_000 } })).toBe("Tomo is working…");
     // Any other line speaks for itself.
-    for (const state of ["queued", "completed", "failed", "refused", "unknown", "interrupted"] as const) expect(spoken(req(state))).toBe("");
+    for (const state of ["queued", "failed", "refused", "unknown", "interrupted"] as const) expect(spoken(req(state))).toBe("");
+    // A plain finish shows nothing, so it is said instead, until settled; a stopped one shows "Stopped" and speaks for itself.
+    expect(spoken(req("completed"))).toBe("Completed");
+    expect(spoken(req("completed"), { settled: "r1" })).toBe("");
+    expect(spoken(req("completed"), { turn: { status: { kind: "stopped" }, at: 0 } })).toBe("");
     expect(spoken(undefined)).toBe("");
     expect(spoken(req("running"), { activity: "Bash · running" })).toBe("");
     const running = req("running");

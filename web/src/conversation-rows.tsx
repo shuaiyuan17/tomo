@@ -79,14 +79,15 @@ export const DayDivider = memo(function DayDivider({ label }: { label: string })
     <span aria-hidden="true" className="h-px flex-1 bg-border" /><span aria-hidden="true">{label}</span><span aria-hidden="true" className="h-px flex-1 bg-border" /></div>;
 });
 
-const metaBadge = "self-center rounded-md tracking-[0.02em] text-[11px] font-normal text-muted-foreground";
+/** A header's badge: it gives way (cut short) rather than widen the row, since a summoned message's names a whole session key. */
+const metaBadge = "min-w-0 shrink self-center rounded-md tracking-[0.02em] text-[11px] font-normal text-muted-foreground";
 const smallButton = "h-7 rounded-lg text-xs";
 
 /** Resend / Dismiss for an interrupted request awaiting the owner, on its bubble (history or pending). */
 function InterruptedActions({ request, agent, writable, confirming, actions }: { request?: WebRequest; agent: string; writable: boolean; confirming: boolean; actions: RowActions }) {
   if (!request) return null;
   return <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-    <span>{i18n.t("chat:interrupted.note", { agent })}</span>
+    <span className="min-w-0 wrap-anywhere">{i18n.t("chat:interrupted.note", { agent })}</span>
     <Button variant="outline" size="sm" className={smallButton} onClick={() => actions.resend(request)} disabled={!writable}>{i18n.t("chat:interrupted.resend")}</Button>
     {confirming
       ? <><Button variant="outline" size="sm" className={smallButton} onClick={() => actions.dismiss(request.requestId)}>{i18n.t("chat:interrupted.dismissConfirm")}</Button>
@@ -199,7 +200,7 @@ export const RecordedMessage = memo(function RecordedMessage(props: RecordedMess
       : <MessageBody body={body} reply={reply} sessionId={sessionId} onQuote={onQuote} thinking={message.role === "assistant" ? "joined" : undefined} />}</div>;
   const badges = <>
     {/* A message Tomo sent on its own needs no label (it reads like any other); one relayed from another conversation says where from. */}
-    {sent?.kind === "summoned" && <Badge variant="outline" className={metaBadge}>{sendMarkerLabel(sent)}</Badge>}
+    {sent?.kind === "summoned" && <Badge variant="outline" className={metaBadge} title={sendMarkerLabel(sent)}><span className="truncate">{sendMarkerLabel(sent)}</span></Badge>}
     {badge && <Badge variant="outline" className={metaBadge}>{badge}</Badge>}</>;
   const messageActions = actionable && <MessageActions aria-label={i18n.t("chat:message.actions")} className={ownerSide ? "-my-1.5" : "-my-1.5 ml-auto self-center"}>
     {writable && live && <>

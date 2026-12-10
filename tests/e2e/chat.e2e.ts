@@ -1928,6 +1928,19 @@ it("a phone's chat never scrolls sideways: a document in an owner bubble, a fail
     const reason = history.locator('[data-slot="trace-description"]', { hasText: /nothing to mark done/ });
     await browserExpect.poll(() => reason.evaluate((el) => el.clientWidth > 450)).toBe(true);
   } finally { rmSync(resolve(mockConfig.workspaceDir, "IDENTITY.md"), { force: true }); }
+  // A group: a message sent while summoned names the owner's whole session key, which can be any length.
+  const key = `dm:${"averylongownername".repeat(4)}`;
+  store.append("telegram:-1", { role: "assistant", channel: "telegram", timestamp: Date.now(), content: `[via ${key} (summoned)] On it.` });
+  await page.reload();
+  await page.getByRole("button", { name: /^Session/ }).click();
+  await page.getByRole("menuitemradio", { name: /Test group/ }).click();
+  const group = page.getByLabel("Conversation history");
+  await browserExpect(group.getByText("On it.", { exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 320, height: 700 });
+  try {
+    await browserExpect.poll(() => group.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    await browserExpect(group.getByTitle(new RegExp(key))).toBeVisible();
+  } finally { await page.setViewportSize({ width: 1440, height: 900 }); }
 });
 
 it("the top bar is 45px on every screen and holds only the wordmark and where you are; the dot alone while connected, the words too when not", async () => {

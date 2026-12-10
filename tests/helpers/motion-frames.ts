@@ -6,7 +6,7 @@ import { expect as browserExpect, type Page } from "@playwright/test";
  * just before `act` until `ms` after `act` has returned: what the eye saw,
  * frame by frame.
  */
-export async function frames(target: Page, selector: string, read: string, act: () => Promise<void>, settled: number): Promise<Array<number | null>> {
+export async function frames(target: Page, selector: string, read: string, act: () => Promise<void>, settled: number | null): Promise<Array<number | null>> {
   await target.evaluate(({ selector, read }) => {
     const state = { out: [] as Array<number | null>, stop: false };
     (window as unknown as { frames$: typeof state }).frames$ = state;

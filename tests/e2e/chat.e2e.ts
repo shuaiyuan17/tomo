@@ -1050,10 +1050,32 @@ it("a jump-to-latest pill: shown a screen up, counts new messages without pullin
   await page.waitForTimeout(300);
   expect(await history.evaluate((el) => el.scrollTop)).toBe(top);
   await page.getByRole("button", { name: "2 new messages, jump to latest" }).focus();
-  await page.keyboard.press("Enter");
+  // Its words stay until it is gone (the count clears as soon as the view heads for the end): it never shrinks to its arrow.
+  const wide = await page.locator("[data-slot=jump-to-latest]").evaluate((el) => Math.round(el.getBoundingClientRect().width));
+  const widths = await frames(page, "[data-slot=jump-to-latest]", "(el) => Math.round(el.getBoundingClientRect().width)", () => page.keyboard.press("Enter"), null);
+  const shown = widths.filter((w): w is number => w !== null);
+  expect(shown.length).toBeGreaterThan(1);
+  expect(Math.min(...shown)).toBe(wide);
   await browserExpect.poll(() => history.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(80);
   await browserExpect(page.getByRole("button", { name: /jump to latest/i })).toHaveCount(0);
   expect(await page.evaluate(() => document.activeElement?.getAttribute("aria-label"))).toBe("Conversation history");
+  // A press on the chat's own background, let go elsewhere (outside the chat, as when the pointer leaves the
+  // window): no pointerup reaches the chat. That press must not make the next scroll the view makes itself
+  // (following the reply) count as the reader's own.
+  // (The chat reads a scroll right after a press on its background as a scrollbar drag, and tells the
+  // scroller with a wheel event: here a scroll the view makes must send none.)
+  const wheels = await history.evaluate(async (el) => {
+    el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 7 }));
+    document.body.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0, pointerId: 7 }));
+    let count = 0;
+    el.addEventListener("wheel", () => { count++; });
+    el.scrollTop -= 40;
+    await new Promise((r) => setTimeout(r, 100));
+    el.scrollTop += 40;
+    await new Promise((r) => setTimeout(r, 100));
+    return count;
+  });
+  expect(wheels).toBe(0);
   // Back at the end, the view follows what arrives.
   store.append("dm:owner", { role: "assistant", channel: "telegram", content: `Followed.\n\n${"A tall reply line.\n\n".repeat(30)}`, timestamp: Date.now() + 2 });
   watchBus.publish({ type: "transcript", ts: Date.now(), sessionKey: "dm:owner", role: "assistant", channel: "telegram", text: "x" });

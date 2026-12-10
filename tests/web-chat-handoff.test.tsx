@@ -1,0 +1,107 @@
+// @vitest-environment happy-dom
+/**
+ * The chat's handoffs: what a pending bubble, a streamed reply and the dots
+ * look like must match what takes over from them, so nothing jumps when the
+ * transcript records the turn.
+ */
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { WebRequest } from "../src/web/protocol.js";
+import { LiveReply, PendingMessage, ThinkingDots, type RowActions } from "../web/src/conversation-rows.js";
+import { Thinking } from "../web/src/tool-calls.js";
+import { ReactionPills } from "../web/src/components/ai/message-actions.js";
+import { REACTIONS } from "../web/src/reactions.js";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const actions: RowActions = { startReply() {}, react() {}, resend() {}, dismiss() {}, confirmDismiss() {}, showMessage() {} };
+const request = (extra: Partial<WebRequest> = {}): WebRequest => ({ requestId: "r1", state: "queued", sessionId: "dm:owner", text: "Look at this", timestamp: 1, ...extra });
+const pending = (req: WebRequest, sent?: { images?: string[]; files?: Array<{ name: string; size: number }> }) => {
+  const host = document.createElement("div");
+  host.innerHTML = renderToStaticMarkup(createElement(PendingMessage, { request: req, sent, reactions: [], receipts: true, confirming: false, agent: "Tomo", writable: true, sessionId: "dm:owner", actions }));
+  return host;
+};
+
+describe("a pending bubble is laid out as its recorded message will be", () => {
+  it("its pictures and files are inside the bubble, before the text", () => {
+    const host = pending(request(), { images: ["blob:a"], files: [{ name: "notes.md", size: 120 }] });
+    const bubble = host.querySelector(".own-bubble .markdown")!;
+    expect(bubble).not.toBeNull();
+    expect(bubble.querySelector("img")?.getAttribute("src")).toBe("blob:a");
+    expect(bubble.querySelector("[data-file-card]")).not.toBeNull();
+    expect(bubble.textContent!.indexOf("notes.md")).toBeLessThan(bubble.textContent!.indexOf("Look at this"));
+    // Nothing of it outside the bubble.
+    expect(host.querySelectorAll("img")).toHaveLength(1);
+  });
+
+  it("a picture alone still has its bubble", () => {
+    const host = pending(request({ text: "" }), { images: ["blob:a"] });
+    expect(host.querySelector(".own-bubble img")).not.toBeNull();
+  });
+});
+
+describe("a streamed reply", () => {
+  it("a later block of the same reply has no header of its own and closes the gap above it", () => {
+    const block = { id: "b2", requestId: "r1", sessionId: "dm:owner", text: "More." } as Parameters<typeof LiveReply>[0]["block"];
+    const first = renderToStaticMarkup(createElement(LiveReply, { block, enter: false, agent: "Tomo", sessionId: "dm:owner" }));
+    const later = renderToStaticMarkup(createElement(LiveReply, { block, enter: false, continued: true, agent: "Tomo", sessionId: "dm:owner" }));
+    expect(first).toContain("Tomo");
+    expect(later).not.toContain(">Tomo<");
+    expect(later).toMatch(/class="[^"]*-mt-7/);
+  });
+});
+
+describe("the dots", () => {
+  it("sit in the narrower gap under a tapback line without reaching into it", () => {
+    expect(renderToStaticMarkup(createElement(ThinkingDots))).toMatch(/-mt-6 mb-1/);
+    expect(renderToStaticMarkup(createElement(ThinkingDots, { afterTapback: true }))).toMatch(/-mt-5 mb-0/);
+  });
+});
+
+describe("Thinking", () => {
+  let root: Root | undefined;
+  afterEach(() => { act(() => root?.unmount()); root = undefined; document.body.innerHTML = ""; });
+
+  it("stays open for the reader when the recorded message replaces the streamed one", () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    act(() => root!.render(createElement(Thinking, { key: "live", text: "Weighing the two options." })));
+    const trigger = () => host.querySelector<HTMLElement>("[data-kind=thinking] button, [data-kind=thinking] [aria-expanded]")!;
+    expect(trigger().getAttribute("aria-expanded")).toBe("false");
+    act(() => trigger().click());
+    expect(trigger().getAttribute("aria-expanded")).toBe("true");
+    // A new element (another key) with the same thinking: open.
+    act(() => root!.render(createElement(Thinking, { key: "recorded", text: "Weighing the two options." })));
+    expect(trigger().getAttribute("aria-expanded")).toBe("true");
+    // Other thinking is not.
+    act(() => root!.render(createElement(Thinking, { key: "other", text: "Something else." })));
+    expect(trigger().getAttribute("aria-expanded")).toBe("false");
+  });
+});
+
+describe("ReactionPills", () => {
+  it("a reaction added on screen pops in once: the class goes once the pop is over, so a page shown again does not replay it", () => {
+    vi.useFakeTimers();
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      const love = { from: "you" as const, reaction: REACTIONS[0]! };
+      act(() => root.render(createElement(ReactionPills, { reactions: [], agent: "Tomo" })));
+      act(() => root.render(createElement(ReactionPills, { reactions: [love], agent: "Tomo" })));
+      expect(host.querySelectorAll(".motion-enter")).toHaveLength(1);
+      act(() => { vi.advanceTimersByTime(1_000); });
+      expect(host.querySelector("[data-slot=reactions] span")).not.toBeNull();
+      expect(host.querySelectorAll(".motion-enter")).toHaveLength(0);
+      // One there from the start never pops.
+      act(() => root.unmount());
+      const again = createRoot(host);
+      act(() => again.render(createElement(ReactionPills, { reactions: [love], agent: "Tomo" })));
+      expect(host.querySelectorAll(".motion-enter")).toHaveLength(0);
+      act(() => again.unmount());
+    } finally { vi.useRealTimers(); host.remove(); }
+  });
+});

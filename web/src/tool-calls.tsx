@@ -1,4 +1,4 @@
-import { memo, useMemo } from "react";
+import { memo, useMemo, useState } from "react";
 import { ArrowUpRightIcon, BotIcon, BrainIcon, CircleCheckIcon, CircleDotIcon, CircleIcon, FilePenLineIcon, FileTextIcon, GlobeIcon, ImageIcon,
   LayersIcon, ListTodoIcon, MessageSquareTextIcon, SearchIcon, TerminalIcon, WrenchIcon, type LucideIcon } from "lucide-react";
 import type { TodoEntry, WebSource } from "../../src/web/protocol.js";
@@ -96,9 +96,23 @@ function ImageOutput({ count }: { count: number }) {
 }
 
 /** A thinking block: one folded, muted line (sans, never the reply serif), opening in place to the text. */
+/**
+ * Thinking rows the reader has open, by their text. A reply's thinking shows
+ * first in its streamed block, then in the recorded message that replaces
+ * it: a new element, which would come up closed under someone reading it.
+ */
+const openThinking = new Set<string>();
+const OPEN_THINKING_KEPT = 50;
+
 export const Thinking = memo(function Thinking({ text, truncated = false, className }: { text: string; truncated?: boolean; className?: string }) {
   const { t } = useTranslation("chat");
-  return <TraceCollapsible data-kind="thinking" className={cn("font-sans", className)}>
+  const [open, setOpen] = useState(() => openThinking.has(text));
+  const onOpenChange = (next: boolean) => {
+    setOpen(next);
+    openThinking.delete(text);
+    if (next) { openThinking.add(text); if (openThinking.size > OPEN_THINKING_KEPT) openThinking.delete(openThinking.values().next().value!); }
+  };
+  return <TraceCollapsible data-kind="thinking" open={open} onOpenChange={onOpenChange} className={cn("font-sans", className)}>
     <TraceCollapsibleTrigger>
       <TraceLine><TraceIcon><BrainIcon /></TraceIcon><TraceTitle>{t("trace.thinking")}</TraceTitle></TraceLine>
     </TraceCollapsibleTrigger>

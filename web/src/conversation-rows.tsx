@@ -182,30 +182,38 @@ export const PendingMessage = memo(function PendingMessage({ request, sent, reac
       meta={<Badge variant="outline" className={cn(metaBadge, "shrink-0")}>{pendingLabel(request)}</Badge>} />
     {interruptedActions}</article>;
   const files = sent?.files ?? (request.files ?? []).map((file): { name: string; size?: number } => ({ name: file.name, size: file.size }));
+  // Laid out as the recorded message will be (MessageBody in the bubble: the quote, the pictures, the
+  // files, then the text), so nothing moves when the transcript takes over.
+  const media = <>
+    {/* Another tab's send (or a reload): the images by where they were filed. */}
+    {!sent?.images && request.images?.length ? <MessageBody sessionId={sessionId}
+      body={`[Sent ${request.images.length === 1 ? "an image" : `${request.images.length} images`}, saved to: ${request.images.join(", ")}]`} /> : null}
+    {sent?.images && <div className="my-1.5 flex flex-wrap gap-2">{sent.images.map((src, i) =>
+      <span key={i} className="overflow-hidden rounded-xl border bg-muted/40"><img src={src} alt={i18n.t("chat:image.alt")} className="block max-h-[280px] max-w-[280px] object-contain" /></span>)}</div>}
+    {files.length > 0 && <div className="my-1.5 flex flex-wrap gap-2">
+      {files.map((file, i) => <FileCard key={i} name={file.name} size={file.size === undefined ? undefined : formatSize(file.size)} />)}</div>}
+  </>;
+  const hasMedia = !!(sent?.images?.length || request.images?.length || files.length);
   return <article className="message user mx-auto mb-7 max-w-[740px]" data-request-id={request.requestId}>
     <div className="mb-2 flex items-baseline gap-3 tracking-[0.02em] text-[11px] text-muted-foreground"><span className="font-sans text-[13px] font-semibold text-foreground">{i18n.t("chat:reaction.who.you")}</span><span>{channelLabel("web")}</span>
       <Badge variant="outline" className={metaBadge}>{pendingLabel(request)}</Badge></div>
-    {/* Another tab's send (or a reload): the images by where they were filed. */}
-    {!sent?.images && request.images?.length ? <div className="mb-2 opacity-80"><MessageBody sessionId={sessionId}
-      body={`[Sent ${request.images.length === 1 ? "an image" : `${request.images.length} images`}, saved to: ${request.images.join(", ")}]`} /></div> : null}
-    {sent?.images && <div className="mb-2 flex flex-wrap gap-2 opacity-80">{sent.images.map((src, i) =>
-      <img key={i} src={src} alt={i18n.t("chat:image.alt")} className="block max-h-[280px] max-w-[280px] rounded-xl border object-contain" />)}</div>}
-    {files.length > 0 && <div className="mb-2 flex flex-wrap gap-2 opacity-80">
-      {files.map((file, i) => <FileCard key={i} name={file.name} size={file.size === undefined ? undefined : formatSize(file.size)} />)}</div>}
-    <OwnBubble receipts={receipts} receipt={readReceipt(request.requestId, [request])} agent={agent}>{request.text ? <div className={cn("markdown opacity-80", userBubble)}>
+    <OwnBubble receipts={receipts} receipt={readReceipt(request.requestId, [request])} agent={agent}>{request.text || hasMedia ? <div className={cn("markdown opacity-80", userBubble)}>
       {request.reply && <ReplyQuote reply={{ verb: "replying", excerpt: quote, truncated: false }} />}
-      <Text breaks>{request.text}</Text></div> : null}</OwnBubble>
+      {media}
+      {request.text && <Text breaks>{request.text}</Text>}</div> : null}</OwnBubble>
     <ReactionPills reactions={reactions} agent={agent} className="relative z-[1] -mt-2.5 ml-3" />
     {interruptedActions}</article>;
 });
 
 /** A block of the reply streaming in, until the transcript records the turn. */
-export const LiveReply = memo(function LiveReply({ block, enter, agent, sessionId }: {
-  block: WebSnapshot["blocks"][number]; /** Rises in: it came while the page was open (not with a reload mid-reply). */ enter: boolean; agent: string; sessionId: string;
+export const LiveReply = memo(function LiveReply({ block, enter, continued = false, agent, sessionId }: {
+  block: WebSnapshot["blocks"][number]; /** Rises in: it came while the page was open (not with a reload mid-reply). */ enter: boolean;
+  /** A later block of the same reply: no header of its own and no gap above, as the recorded message joins them. */ continued?: boolean;
+  agent: string; sessionId: string;
 }) {
   const { t } = useTranslation("chat");
-  return <article className={cn("message assistant mx-auto mb-7 max-w-[740px]", enter && "motion-enter")}>
-    <div className="mb-2 flex items-baseline gap-3 tracking-[0.02em] text-[11px] text-muted-foreground"><span className="font-sans text-[13px] font-semibold text-foreground">{agent}</span><span>{t("message.inProgress")}</span></div>
+  return <article className={cn("message assistant mx-auto mb-7 max-w-[740px]", continued && "-mt-7", enter && "motion-enter")}>
+    {!continued && <div className="mb-2 flex items-baseline gap-3 tracking-[0.02em] text-[11px] text-muted-foreground"><span className="font-sans text-[13px] font-semibold text-foreground">{agent}</span><span>{t("message.inProgress")}</span></div>}
     <div className="markdown reading"><MessageBody body={[block.text, ...(block.images ?? []).map((id) => `MEDIA:web:${id}`),
       ...(block.files ?? []).map((file) => `MEDIA:web:file:${file.id}:${file.size}:${file.name}`)].filter(Boolean).join("\n")} sessionId={sessionId} thinking="block" /></div></article>;
 });
@@ -213,13 +221,13 @@ export const LiveReply = memo(function LiveReply({ block, enter, agent, sessionI
 /**
  * Under the last message while a turn has shown nothing yet: three dots,
  * where the reply will start. They sit IN the gap a message leaves under
- * itself (-24 + 20 + 4 px: no height of their own), so the transcript is
- * exactly as tall with them as without and nothing moves when they come or
- * go. For the eye only: the composer's status line is what says "working"
- * to a screen reader.
+ * itself (-24 + 20 + 4 px under a message's 28; -20 + 20 under a tapback
+ * line's 20: no height of their own), so the transcript is exactly as tall
+ * with them as without and nothing moves when they come or go. For the eye
+ * only: the composer's status line is what says "working" to a screen reader.
  */
-export function ThinkingDots() {
-  return <div aria-hidden="true" data-slot="thinking-dots" className="motion-wait mx-auto -mt-6 mb-1 max-w-[740px]"><div className="thinking-dots"><i /><i /><i /></div></div>;
+export function ThinkingDots({ afterTapback = false }: { afterTapback?: boolean }) {
+  return <div aria-hidden="true" data-slot="thinking-dots" className={cn("motion-wait mx-auto max-w-[740px]", afterTapback ? "-mt-5 mb-0" : "-mt-6 mb-1")}><div className="thinking-dots"><i /><i /><i /></div></div>;
 }
 
 /**

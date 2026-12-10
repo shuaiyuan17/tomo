@@ -669,8 +669,11 @@ export class HomeStage {
     this.placeGlowLights();
     // Gliding to a stop after the owner lets go (damping). The controls take a fixed share of the
     // motion per update; scaled to this frame's length, the glide lasts as long at 120 Hz as at 60.
+    // Only this update: the controls' own updates on each pointer move keep the base share, so a drag
+    // answers the hand the same at any refresh rate.
     this.controls.dampingFactor = 1 - (1 - DAMPING_PER_60HZ_FRAME) ** (dt * 60);
     const gliding = !this.cameraGlide && this.controls.enableDamping && this.controls.update();
+    this.controls.dampingFactor = DAMPING_PER_60HZ_FRAME;
     this.renderer.render(this.scene, this.camera);
     if (gliding) this.fastUntil = now + 0.1;
     if (busy || moving || cameraMoving || gliding) this.invalidate(); else this.lastTime = 0;

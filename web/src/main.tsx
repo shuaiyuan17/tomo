@@ -1,4 +1,4 @@
-import { lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createRoot } from "react-dom/client";
 import type { WebSession } from "../../src/web/protocol.js";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -165,11 +165,16 @@ export function App() {
   // Follows the open flag, not what is on screen: kept away, the rail is still open and mounted, so
   // narrowing into the overlay layout (where nothing keeps it away) never remounts it.
   const railMotion = useMountedFor(tasksOpen);
-  // Wide, the rail is a column: it goes at once on closing, so the chat takes the room back in one reflow,
-  // as it gave it up on opening (kept through a fade, it left an empty column, then the chat jumped).
+  // Wide, the rail is a column that slides in from the window's edge and back out at its full width (a
+  // negative right margin eased to 0 and back). The chat beside it gives up and takes back exactly what is on
+  // screen each frame: never an empty column, no jump at the end (a fade in place left both), and the rail's
+  // own text never re-wraps on the way. Instant under reduced motion (transitions are off). The way in starts
+  // from @starting-style, not from a first closed render: a slow first render can merge that render with the
+  // open one, and then nothing would move.
   // Kept away, it stays mounted (hidden): an open sub-session and its unsent draft are still there when it returns.
-  const railMounted = overlay ? railMotion.mounted : tasksOpen;
-  const railSize = useRailWidth({ enabled: !overlay && railOpen, sidebarRef: sidebar });
+  const railMounted = railMotion.mounted;
+  const railSize = useRailWidth({ enabled: !overlay && railMounted && !railAway, sidebarRef: sidebar });
+  const railWidth = railSize.width ?? 300;
   const tasksModal = railOpen && overlay && railMounted;
   const closeTasks = useCallback(() => { setTasksOpen(false); tasksButton.current?.focus(); }, [setTasksOpen]);
   useModalLayer(tasksModal, rail, "[data-tasks-close]", closeTasks);
@@ -214,8 +219,8 @@ export function App() {
   // Stays mounted through its closing transition while on Home (like the Tasks rail).
   const chatPanel = home && homeChatOpen;
   const chatMotion = useMountedFor(chatPanel);
-  // Wide, a column beside the room: gone at once on closing, like the Tasks rail.
-  const chatPanelMounted = home && (overlay ? chatMotion.mounted : chatPanel);
+  // Wide, a column beside the room that slides in and out like the Tasks rail (the room re-fits each frame).
+  const chatPanelMounted = home && chatMotion.mounted;
   const chatModal = chatPanel && overlay;
   const closeChat = useCallback(() => { setHomeChatOpen(false); chatButton.current?.focus(); }, [setHomeChatOpen]);
   const modal = tasksModal || drawer || chatModal;
@@ -309,7 +314,7 @@ export function App() {
     <AppHeader headerRef={header} connection={connection}
       title={study ? t("nav.study") : home ? t("nav.home") : session?.kind === "group" ? session.title : t("nav.conversation")}
       menu={menuToggle} chat={chatToggle} tasks={tasksToggle} screen={screenToggle} onCommand={openCommand} />
-    <div className="flex min-h-0 flex-1">
+    <div className="flex min-h-0 flex-1 min-overlay:overflow-hidden">
       {phone && drawerMotion.mounted && <div aria-hidden="true" onClick={() => closeMenu()} data-state={drawerMotion.shown ? "open" : "closed"}
         className="fixed inset-0 top-(--app-header) z-20 bg-black/20 transition-opacity dark:bg-black/45 duration-[220ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0" />}
       <Sidebar sidebarRef={sidebar} view={view} onNavigate={navigate} drawer={drawer} drawerShown={drawer && drawerMotion.shown} drawerMounted={drawerMotion.mounted} phone={phone} inert={tasksModal || chatModal}
@@ -331,9 +336,9 @@ export function App() {
       {railMotion.mounted && overlay && <div aria-hidden="true" onClick={closeTasks} data-state={railMotion.shown ? "open" : "closed"}
         className={`${scrim} transition-opacity duration-[220ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0`} />}
       {railMounted && <aside ref={rail} id="tasks-rail" aria-label={t("header.tasks")} data-state={railMotion.shown ? "open" : "closed"} inert={!railOpen || undefined} hidden={railAway || undefined} {...(tasksModal ? { role: "dialog", "aria-modal": true, tabIndex: -1 } : {})}
-        style={railSize.width !== null ? { width: railSize.width } : undefined}
-        className="group/rail relative outline-none flex min-h-0 w-[300px] shrink-0 flex-col overflow-hidden border-l px-3.5 pt-3 pb-4 max-overlay:fixed max-overlay:top-(--app-header) max-overlay:right-0 max-overlay:bottom-0 max-overlay:z-30 max-overlay:w-[min(340px,88vw)] max-overlay:bg-background max-overlay:px-3 max-overlay:pt-3 max-overlay:shadow-2xl max-overlay:transition-transform max-overlay:duration-[220ms] max-overlay:data-[state=closed]:translate-x-full max-phone:pb-[max(1rem,env(safe-area-inset-bottom))]">
-        <div className="flex min-h-0 min-w-[246px] flex-1 flex-col transition-[opacity,translate] duration-[220ms] min-overlay:group-data-[state=closed]/rail:translate-x-4 min-overlay:group-data-[state=closed]/rail:opacity-0">
+        style={overlay ? undefined : { width: railWidth, "--rail-w": `${railWidth}px` } as CSSProperties}
+        className="group/rail relative outline-none flex min-h-0 w-[300px] shrink-0 flex-col overflow-hidden border-l px-3.5 pt-3 pb-4 min-overlay:transition-[margin-right] min-overlay:duration-(--motion-move) min-overlay:ease-(--ease-soft) min-overlay:starting:-mr-(--rail-w) min-overlay:data-[state=closed]:-mr-(--rail-w) max-overlay:fixed max-overlay:top-(--app-header) max-overlay:right-0 max-overlay:bottom-0 max-overlay:z-30 max-overlay:w-[min(340px,88vw)] max-overlay:bg-background max-overlay:px-3 max-overlay:pt-3 max-overlay:shadow-2xl max-overlay:transition-transform max-overlay:duration-[220ms] max-overlay:data-[state=closed]:translate-x-full max-phone:pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <div className="flex min-h-0 min-w-[246px] flex-1 flex-col">
           <ConnectedTasksRail store={store} sessions={sessions} onClose={closeTasks} control={taskControl} subsessions={railSubsessions}
             openedSub={openedSub} openSubRequest={openSubRequest} onOpenSub={setOpenedSub} onScheduledNavigate={onScheduledNavigate} onReady={onRailReady} />
         </div>

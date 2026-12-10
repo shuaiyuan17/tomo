@@ -17,7 +17,7 @@ import { transcriptFileStem } from "../../src/sessions/store.js";
 import { OutgoingMediaStore, outgoingImagesDir } from "../../src/web/outgoing-media.js";
 import { uploadsDir } from "../../src/web/uploads.js";
 import { solidPng } from "../helpers/png.js";
-import { frames, removedWithin } from "../helpers/motion-frames.js";
+import { expectSlide, frames, slideFrames } from "../helpers/motion-frames.js";
 
 installAgentTestHooks();
 let agent: Agent;
@@ -88,6 +88,8 @@ it("the Tasks rail resizes from its edge: keyboard, drag (one resize on release)
   await page.getByRole("button", { name: /^Tasks/ }).click();
   const rail = page.locator("#tasks-rail");
   await browserExpect(rail).toHaveAttribute("data-state", "open");
+  // In place (it slides in): the drag below aims at the handle's box.
+  await browserExpect.poll(() => rail.evaluate((el) => getComputedStyle(el).marginRight)).toBe("0px");
   const handle = page.getByRole("separator", { name: "Resize the Tasks panel" });
   await browserExpect(handle).toHaveAttribute("aria-valuenow", "300");
   await browserExpect(handle).toHaveAttribute("aria-valuemin", "280");
@@ -683,15 +685,16 @@ it("motion: only what is new rises in (never the history, on load or reload); do
   // The entrance class is gone once it has played, so showing the page again cannot replay it.
   await browserExpect(page.locator("#conversation .motion-enter")).toHaveCount(0);
 
-  // The rail opens with a transition and is gone after closing.
-  await page.getByRole("button", { name: /^Tasks/ }).click();
+  // Wide screens: the rail slides in and out at its full width beside the chat, and the chat gives up and takes
+  // back exactly what is on screen: never an empty column, and no jump at the end.
+  const tasks = page.getByRole("button", { name: /^Tasks/ });
+  const opening = await slideFrames(page, "main#conversation", "#tasks-rail", () => tasks.click());
   await browserExpect(page.locator("#tasks-rail")).toHaveAttribute("data-state", "open");
-  // Wide screens: the rail's own box never animates (the chat would reflow every frame); its content slides.
-  const rail = await page.locator("#tasks-rail").evaluate((el) => [getComputedStyle(el).transitionProperty, getComputedStyle(el.firstElementChild!).transitionProperty]);
-  expect(rail[0]).not.toMatch(/width|padding/);
-  expect(rail[1]).toMatch(/opacity/);
-  // Closing gives the chat its width back at once (one reflow, as on opening), not after an empty column has faded.
-  expect(await removedWithin(page, "#tasks-rail", () => page.getByRole("button", { name: "Close tasks" }).click())).toBeLessThan(150);
+  const full = (await page.locator("#tasks-rail").boundingBox())!.width;
+  expectSlide(opening, full, "in");
+  const closing = await slideFrames(page, "main#conversation", "#tasks-rail", () => page.getByRole("button", { name: "Close tasks" }).click());
+  expectSlide(closing, full, "out");
+  await browserExpect(page.locator("#tasks-rail")).toHaveCount(0);
 
   // Reduced motion: no animation or transition runs; a new bubble is simply there, and the dots are still.
   await page.emulateMedia({ reducedMotion: "reduce" });

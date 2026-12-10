@@ -53,7 +53,8 @@ describe("opening a sub-session again while one of its own tasks is in front", (
     let back: HTMLElement | undefined;
     for (let i = 0; i < 20 && !back; i++) {
       await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
-      back = [...host.querySelectorAll<HTMLElement>("button")].find((button) => button.getAttribute("aria-label") === "Back to tasks");
+      // The sub-session's own Back (to the list) stays in the page, hidden, under the task's view.
+      back = [...host.querySelectorAll<HTMLElement>("button")].find((button) => button.getAttribute("aria-label") === "Back to tasks" && !button.closest(".hidden"));
     }
     expect(back).toBeDefined();
     await act(async () => back!.click());

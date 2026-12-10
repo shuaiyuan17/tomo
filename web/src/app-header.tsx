@@ -62,8 +62,9 @@ export const AppHeader = memo(function AppHeader({ headerRef, title, menu, chat,
         onClick={menu.onToggle}
         className={cn(touchTarget, "relative hidden size-9 shrink-0 rounded-lg text-foreground hover:bg-foreground/[0.07] aria-expanded:bg-foreground/[0.11] max-phone:inline-flex [&_svg:not([class*='size-'])]:size-[18px]")}><PanelLeft strokeWidth={1.75} /></Button>
     </Tip>
+    {/* On a phone the mark alone stands for the wordmark: the bar has no room for both it and the page's name. */}
     <a className="flex shrink-0 items-center gap-1.5 font-serif text-[21px] leading-none tracking-[-0.8px] text-foreground no-underline" href="/" aria-label={t("header.homeLink")}>
-      <Mark className="size-6" /><span className="max-[360px]:sr-only">tomo<span className="text-primary">.</span></span></a>
+      <Mark className="size-6" /><span className="max-phone:sr-only">tomo<span className="text-primary">.</span></span></a>
     <Separator orientation="vertical" className="h-4" />
     <span data-testid="header-title" data-intro="title" className="min-w-0 truncate text-[13px] text-muted-foreground" title={title}>{title}</span>
     <div className="ml-auto flex shrink-0 items-center gap-0.5 max-phone:gap-2 pointer-coarse:gap-2">

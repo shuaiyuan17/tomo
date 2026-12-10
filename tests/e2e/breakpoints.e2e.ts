@@ -84,3 +84,25 @@ it.each([
   await at(width, 800);
   expect(await shell()).toMatchObject(expected);
 });
+
+it("on a phone the page's name fits whole in the top bar, beside every toggle (the mark stands in for the wordmark)", async () => {
+  // Every toggle the bar can hold: the screen window too, as where the daemon can capture one.
+  await page.route("**/api/v1/bootstrap", async (route) => {
+    // As the browser sends it (route.fetch drops the fetch-metadata header the server checks).
+    const response = await route.fetch({ headers: { ...await route.request().allHeaders(), "sec-fetch-site": "same-origin" } });
+    const json = await response.json() as { capabilities?: Record<string, unknown> };
+    await route.fulfill({ response, body: JSON.stringify({ ...json, capabilities: { ...json.capabilities, screen: true } }) });
+  });
+  await at(390, 844);
+  const title = page.getByTestId("header-title");
+  for (const [hash, name] of [["", "Conversation"], ["#home", "Home"], ["#study", "The Study"]]) {
+    await page.evaluate((h) => { window.location.hash = h; }, hash);
+    await browserExpect(title).toHaveText(name);
+    expect(await title.evaluate((el) => el.scrollWidth - el.clientWidth), name).toBeLessThanOrEqual(0);
+  }
+  await browserExpect(page.getByRole("button", { name: /screen/i })).toBeVisible();
+  // The word is still there for screen readers, and shown on a wider screen.
+  await browserExpect(page.getByRole("link", { name: /tomo/i })).toBeVisible();
+  await at(800, 800);
+  expect(await page.locator("header a[href='/'] > span").evaluate((el) => el.getBoundingClientRect().width)).toBeGreaterThan(20);
+});

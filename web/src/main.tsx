@@ -151,8 +151,11 @@ export function App() {
   // sliding over the chat on narrow ones. It stays mounted through its closing transition (see motion.ts).
   const [tasksOpen, setTasksOpen] = useStoredFlag("tomo-tasks-open");
   const railMotion = useMountedFor(tasksOpen);
-  const railSize = useRailWidth({ enabled: !overlay && railMotion.mounted, sidebarRef: sidebar });
-  const tasksModal = tasksOpen && overlay && railMotion.mounted;
+  // Wide, the rail is a column: it goes at once on closing, so the chat takes the room back in one reflow,
+  // as it gave it up on opening (kept through a fade, it left an empty column, then the chat jumped).
+  const railMounted = overlay ? railMotion.mounted : tasksOpen;
+  const railSize = useRailWidth({ enabled: !overlay && railMounted, sidebarRef: sidebar });
+  const tasksModal = tasksOpen && overlay && railMounted;
   const closeTasks = useCallback(() => { setTasksOpen(false); tasksButton.current?.focus(); }, [setTasksOpen]);
   useModalLayer(tasksModal, rail, "[data-tasks-close]", closeTasks);
   // The modal layer moves focus in as it opens: to the rail itself when its chunk is not there yet, then to the button here.
@@ -194,7 +197,8 @@ export function App() {
   const [homeChatOpen, setHomeChatOpen] = useStoredFlag("tomo-home-chat-open");
   const chatPanel = home && homeChatOpen;
   const chatMotion = useMountedFor(chatPanel);
-  const chatPanelMounted = home && chatMotion.mounted;
+  // Wide, a column beside the room: gone at once on closing, like the Tasks rail.
+  const chatPanelMounted = home && (overlay ? chatMotion.mounted : chatPanel);
   const chatModal = chatPanel && overlay;
   const closeChat = useCallback(() => { setHomeChatOpen(false); chatButton.current?.focus(); }, [setHomeChatOpen]);
   const modal = tasksModal || drawer || chatModal;
@@ -283,7 +287,7 @@ export function App() {
     <div className="flex min-h-0 flex-1">
       {phone && drawerMotion.mounted && <div aria-hidden="true" onClick={() => closeMenu()} data-state={drawerMotion.shown ? "open" : "closed"}
         className="fixed inset-0 top-(--app-header) z-20 bg-black/20 transition-opacity dark:bg-black/45 duration-[220ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0" />}
-      <Sidebar sidebarRef={sidebar} view={view} onNavigate={navigate} drawer={drawer} drawerMounted={drawerMotion.mounted} phone={phone} inert={tasksModal || chatModal}
+      <Sidebar sidebarRef={sidebar} view={view} onNavigate={navigate} drawer={drawer} drawerShown={drawer && drawerMotion.shown} drawerMounted={drawerMotion.mounted} phone={phone} inert={tasksModal || chatModal}
         sessions={sessions} ownerId={ownerId} session={session} onSelect={setSelected} closeDrawer={closeMenu} theme={theme} onTheme={setTheme} store={store} />
       {study && <ConnectedStudy store={store} page={study} onPage={onStudyPage} session={session} reload={revision} inert={modal} focus={studyFocus} bootstrap={bootstrap} live={connection === "live"} />}
       {home && <ConnectedHome store={store} bootstrap={bootstrap} inert={modal} />}
@@ -295,12 +299,13 @@ export function App() {
         panel={chatPanelProp} />
       </ActivityEnvProvider>
       {/* Wide screens: the rail takes its full width at once (the chat reflows
-          once, not every frame) and only its content slides and fades. Narrow
-          ones: it slides over the chat, with a dimmed backdrop. It stays
-          mounted for the closing transition. */}
+          once, not every frame) and only its content slides and fades in; on
+          closing it goes at once, for the same one reflow. Narrow ones: it
+          slides over the chat, with a dimmed backdrop, and stays mounted for
+          the closing transition. */}
       {railMotion.mounted && overlay && <div aria-hidden="true" onClick={closeTasks} data-state={railMotion.shown ? "open" : "closed"}
         className={`${scrim} transition-opacity duration-[220ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0`} />}
-      {railMotion.mounted && <aside ref={rail} id="tasks-rail" aria-label={t("header.tasks")} data-state={railMotion.shown ? "open" : "closed"} {...(tasksModal ? { role: "dialog", "aria-modal": true, tabIndex: -1 } : {})}
+      {railMounted && <aside ref={rail} id="tasks-rail" aria-label={t("header.tasks")} data-state={railMotion.shown ? "open" : "closed"} inert={!tasksOpen || undefined} {...(tasksModal ? { role: "dialog", "aria-modal": true, tabIndex: -1 } : {})}
         style={railSize.width !== null ? { width: railSize.width } : undefined}
         className="group/rail relative outline-none flex min-h-0 w-[300px] shrink-0 flex-col overflow-hidden border-l px-3.5 pt-3 pb-4 max-overlay:fixed max-overlay:top-(--app-header) max-overlay:right-0 max-overlay:bottom-0 max-overlay:z-30 max-overlay:w-[min(340px,88vw)] max-overlay:bg-background max-overlay:px-3 max-overlay:pt-3 max-overlay:shadow-2xl max-overlay:transition-transform max-overlay:duration-[220ms] max-overlay:data-[state=closed]:translate-x-full max-phone:pb-[max(1rem,env(safe-area-inset-bottom))]">
         <div className="flex min-h-0 min-w-[246px] flex-1 flex-col transition-[opacity,translate] duration-[220ms] min-overlay:group-data-[state=closed]/rail:translate-x-4 min-overlay:group-data-[state=closed]/rail:opacity-0">

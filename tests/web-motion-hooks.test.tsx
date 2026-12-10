@@ -51,6 +51,23 @@ describe("useExiting", () => {
 });
 
 describe("useMountedFor", () => {
+  it("open on its first render: shown at once, unless it was mounted by opening (`enter`), which starts closed and rises in", () => {
+    const queued: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => queued.push(cb));
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+    const seen: Record<string, boolean[]> = { plain: [], enter: [] };
+    function Panel({ name, enter }: { name: string; enter: boolean }) {
+      const { shown } = useMountedFor(true, 220, { enter });
+      seen[name].push(shown);
+      return null;
+    }
+    render(createElement("div", null, createElement(Panel, { name: "plain", enter: false }), createElement(Panel, { name: "enter", enter: true })));
+    expect(seen.plain[0]).toBe(true);
+    expect(seen.enter[0]).toBe(false);
+    for (let i = 0; i < 4 && queued.length; i++) { const cbs = queued.splice(0); act(() => { for (const cb of cbs) cb(16); }); }
+    expect(seen.enter.at(-1)).toBe(true);
+  });
+
   it("cancels the inner requestAnimationFrame when closed between frame 1 and frame 2", () => {
     let nextId = 1;
     const queued = new Map<number, FrameRequestCallback>();

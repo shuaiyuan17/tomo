@@ -10,6 +10,7 @@ vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks
 
 import { Agent, MockChannel, installAgentTestHooks, mockConfig, mockSdk } from "../helpers/agent-harness.js";
 import { WebChannel } from "../../src/channels/web.js";
+import { removedWithin } from "../helpers/motion-frames.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
 import { watchBus } from "../../src/watch/bus.js";
 import { STARTER_SCENE } from "../../src/home/starter.js";
@@ -390,7 +391,8 @@ it("the conversation opens beside the room: same stream as the Conversation page
   expect(box.width).toBeGreaterThanOrEqual(380); expect(box.width).toBeLessThanOrEqual(440);
   await browserExpect.poll(() => canvas.evaluate((c: HTMLCanvasElement) => Math.abs(c.width / c.clientWidth - c.height / c.clientHeight))).toBeLessThan(0.02);
   expect(await page.evaluate(() => localStorage.getItem("tomo-home-chat-open"))).toBe("1");
-  await page.keyboard.press("Escape");
+  // Closing gives the room its width back at once (one reflow), not after an empty column has faded.
+  expect(await removedWithin(page, "main#conversation:not([hidden])", () => page.keyboard.press("Escape"))).toBeLessThan(150);
   await browserExpect(panel).toBeHidden();
   await browserExpect(toggle).toBeFocused();
   // The Conversation page is the same conversation: the message once, the reply once.

@@ -17,6 +17,7 @@ import { transcriptFileStem } from "../../src/sessions/store.js";
 import { OutgoingMediaStore, outgoingImagesDir } from "../../src/web/outgoing-media.js";
 import { uploadsDir } from "../../src/web/uploads.js";
 import { solidPng } from "../helpers/png.js";
+import { frames, removedWithin } from "../helpers/motion-frames.js";
 
 installAgentTestHooks();
 let agent: Agent;
@@ -689,8 +690,8 @@ it("motion: only what is new rises in (never the history, on load or reload); do
   const rail = await page.locator("#tasks-rail").evaluate((el) => [getComputedStyle(el).transitionProperty, getComputedStyle(el.firstElementChild!).transitionProperty]);
   expect(rail[0]).not.toMatch(/width|padding/);
   expect(rail[1]).toMatch(/opacity/);
-  await page.getByRole("button", { name: "Close tasks" }).click();
-  await browserExpect(page.locator("#tasks-rail")).toHaveCount(0);
+  // Closing gives the chat its width back at once (one reflow, as on opening), not after an empty column has faded.
+  expect(await removedWithin(page, "#tasks-rail", () => page.getByRole("button", { name: "Close tasks" }).click())).toBeLessThan(150);
 
   // Reduced motion: no animation or transition runs; a new bubble is simply there, and the dots are still.
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -1760,3 +1761,34 @@ it("the top bar is 45px on every screen and holds only the wordmark and where yo
   for (const [left, right, width] of fits.buttons) { expect(left).toBeGreaterThanOrEqual(0); expect(right).toBeLessThanOrEqual(320); expect(width).toBeGreaterThanOrEqual(36); }
   await narrow.close();
 });
+
+const between = (values: Array<number | null>, low: number, high: number) => values.some((v) => v !== null && v > low && v < high);
+
+it("overlays rise in on their very first open too: the phone drawer, ⌘K and the screen window", async () => {
+  // The screen window is offered only where the daemon can capture; offer it here.
+  await page.route("**/api/v1/bootstrap", async (route) => {
+    const response = await route.fetch({ headers: { ...await route.request().allHeaders(), "sec-fetch-site": "same-origin" } });
+    const json = await response.json() as { capabilities?: Record<string, unknown> };
+    await route.fulfill({ response, body: JSON.stringify({ ...json, capabilities: { ...json.capabilities, screen: true } }) });
+  });
+  await page.reload();
+  await browserExpect(page.getByText("Connected", { exact: true })).toBeVisible();
+  const opacity = "(el) => Number(getComputedStyle(el).opacity)";
+  // ⌘K: its chunk mounts already open, and it still fades in (it was simply there).
+  const palette = await frames(page, '[data-slot="command-dialog"]', opacity, () => page.keyboard.press("ControlOrMeta+k"), 1);
+  expect(between(palette, 0, 0.95)).toBe(true);
+  await page.keyboard.press("Escape");
+  // The screen window: its chunk arrives after the shell has already shown it (held back here, so it surely does).
+  await page.route(/\/assets\/screen-[\w-]+\.js$/, async (route) => { await new Promise((r) => setTimeout(r, 300)); await route.continue(); });
+  const screen = await frames(page, "#screen-window", opacity, () => page.getByRole("button", { name: /^Screen/ }).click(), 1);
+  expect(between(screen, 0, 0.95)).toBe(true);
+  await page.keyboard.press("Escape");
+
+  // A phone: the drawer slides in from the left (it used to be in place on the first frame).
+  await page.setViewportSize({ width: 390, height: 844 });
+  await browserExpect(page.locator("#sidebar")).toHaveAttribute("aria-hidden", "true");
+  const width = await page.locator("#sidebar").evaluate((el) => el.getBoundingClientRect().width);
+  const drawer = await frames(page, "#sidebar", "(el) => el.getBoundingClientRect().x", () => page.getByRole("button", { name: /^Menu/ }).click(), 0);
+  expect(between(drawer, -width + 4, -4)).toBe(true);
+});
+

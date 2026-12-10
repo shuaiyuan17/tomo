@@ -208,10 +208,10 @@ export const RecordedMessage = memo(function RecordedMessage(props: RecordedMess
     <CopyAction text={messageText(message.role, message.content)} /></MessageActions>;
   const bubble = user && <OwnBubble receipts={receipts} receipt={readReceipt(message.requestId, own)} agent={agent} className={ownerSide ? "max-w-full" : undefined}>{content}</OwnBubble>;
   if (ownerSide) return <article id={`msg-${message.id}`} tabIndex={-1} className={articleClass("mb-4")}>
-    <OwnerColumn bubble={bubble} pills={<ReactionPills reactions={reactions} agent={agent} className="relative z-[1] -mt-2.5 ml-3 self-start" />}
+    <OwnerColumn bubble={bubble} pills={<ReactionPills reactions={reactions} agent={agent} className="relative z-[1] -mt-2.5 ml-3 max-w-[calc(100%-0.75rem)] self-start" />}
       meta={<>{messageActions}{badges}{!showChannel ? [channel, time] : [time, channel]}</>} after={interruptedActions} /></article>;
   return <article id={`msg-${message.id}`} tabIndex={-1} className={articleClass("mb-7")}>
-    <div className="mb-2 flex items-baseline gap-3 tracking-[0.02em] text-[11px] text-muted-foreground"><span className="font-sans text-[13px] font-semibold text-foreground">{message.role === "assistant" ? agent : user ? i18n.t("chat:message.participant") : i18n.t("chat:message.system")}</span>{when}
+    <div className="mb-2 flex items-baseline gap-3 tracking-[0.02em] text-[11px] text-muted-foreground"><span className="min-w-0 truncate font-sans text-[13px] font-semibold text-foreground">{message.role === "assistant" ? agent : user ? i18n.t("chat:message.participant") : i18n.t("chat:message.system")}</span>{when}
       {badges}
       {messageActions}</div>
     {user ? bubble : content}
@@ -263,7 +263,7 @@ export const PendingMessage = memo(function PendingMessage({ request, sent, reac
       {request.reply && <ReplyQuote reply={{ verb: "replying", excerpt: quote, truncated: false }} />}
       {media}
       {request.text && <Text breaks>{request.text}</Text>}</div> : null}</OwnBubble>}
-      pills={<ReactionPills reactions={reactions} agent={agent} className="relative z-[1] -mt-2.5 ml-3 self-start" />}
+      pills={<ReactionPills reactions={reactions} agent={agent} className="relative z-[1] -mt-2.5 ml-3 max-w-[calc(100%-0.75rem)] self-start" />}
       meta={<><Badge variant="outline" className={metaBadge}>{pendingLabel(request)}</Badge><span>{channelLabel("web")}</span></>}
       after={interruptedActions} /></article>;
 });
@@ -276,7 +276,7 @@ export const LiveReply = memo(function LiveReply({ block, enter, continued = fal
 }) {
   const { t } = useTranslation("chat");
   return <article className={cn("message assistant mx-auto mb-7 max-w-[740px]", continued && "-mt-7", enter && "motion-enter")}>
-    {!continued && <div className="mb-2 flex items-baseline gap-3 tracking-[0.02em] text-[11px] text-muted-foreground"><span className="font-sans text-[13px] font-semibold text-foreground">{agent}</span><span>{t("message.inProgress")}</span></div>}
+    {!continued && <div className="mb-2 flex items-baseline gap-3 tracking-[0.02em] text-[11px] text-muted-foreground"><span className="min-w-0 truncate font-sans text-[13px] font-semibold text-foreground">{agent}</span><span>{t("message.inProgress")}</span></div>}
     <div className="markdown reading"><MessageBody body={[block.text, ...(block.images ?? []).map((id) => `MEDIA:web:${id}`),
       ...(block.files ?? []).map((file) => `MEDIA:web:file:${file.id}:${file.size}:${file.name}`)].filter(Boolean).join("\n")} sessionId={sessionId} thinking="block" /></div></article>;
 });

@@ -58,6 +58,13 @@ function StateText({ status }: { status?: TraceStatus }) {
     : status === "error" ? <span className="sr-only">{t("trace.failed")}</span> : null;
 }
 
+/**
+ * A line's free-text description: it takes only the room the title leaves (down to a few characters), cut short.
+ * Its shrink factor dwarfs the title's, so the title gives up nothing (not even a fraction of a pixel, which would
+ * already show an ellipsis) until the description is down to its minimum; then the title gives way too.
+ */
+const YIELDS = "min-w-12 shrink-[10000] truncate";
+
 export const ToolCall = memo(function ToolCall({ row, running }: { row: ToolRow; running: boolean }) {
   const result = row.result;
   const { t } = useTranslation("chat");
@@ -78,8 +85,9 @@ export const ToolCall = memo(function ToolCall({ row, running }: { row: ToolRow;
         <TraceTitle className={line || row.prose || PROSE_TITLES.has(row.name) ? undefined : "font-mono text-[11.5px]"} title={line || row.prose ? undefined : title.full}>
           {line?.title ?? (row.prose || !row.summary ? row.summary || row.name : "verb" in title
             ? <>{`${title.verb} `}<span data-path-dir className="opacity-65">{title.dir}</span>{title.base}</> : title.text)}</TraceTitle>
-        {/* A detail is free text (an error's reason can be a sentence): it gives way, cut short, so the line never runs past the column. */}
-        {detail && <TraceDescription title={detail} className={cn("min-w-0 shrink truncate", line?.held && "text-warn")}>{detail}</TraceDescription>}
+        {/* A detail is free text (an error's reason can be a sentence): it gives way first, cut short, so the line never runs
+            past the column and the title (which tool, which task) stays readable. */}
+        {detail && <TraceDescription title={detail} className={cn(YIELDS, line?.held && "text-warn")}>{detail}</TraceDescription>}
         {duration && <TraceDescription>{duration}</TraceDescription>}
         <StateText status={status} />
       </TraceLine>
@@ -218,7 +226,7 @@ export const Sources = memo(function Sources({ sources, open, onOpenChange }: { 
             className="flex w-fit max-w-full min-w-0 rounded-lg px-1.5 py-0.5 no-underline! outline-none hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring/30">
             <TraceLine>
               <TraceTitle className="text-foreground/85">{source.title ?? shortUrl(source.url)}<span className="sr-only">{t("trace.newTab")}</span></TraceTitle>
-              {source.title && <TraceDescription className="min-w-0 shrink truncate">{host}</TraceDescription>}
+              {source.title && <TraceDescription className={YIELDS}>{host}</TraceDescription>}
               <TraceIcon><ArrowUpRightIcon /></TraceIcon>
             </TraceLine>
           </a>;

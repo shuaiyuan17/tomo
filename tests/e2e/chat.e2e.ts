@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { chromium, expect as browserExpect, type Browser, type Page } from "@playwright/test";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 vi.mock("../../src/config.js", async () => (await import("../helpers/agent-mocks.js")).configModuleMock());
@@ -1868,7 +1868,7 @@ it("an owner bubble on a narrow phone holds its picture, keeps its pill on its o
   } finally { await page.setViewportSize({ width: 1440, height: 900 }); }
 });
 
-it("a phone's chat never scrolls sideways: a document in an owner bubble, a failed tool's long reason, a long path, long words and emoji all stay inside the column", async () => {
+it("a phone's chat never scrolls sideways: a document in an owner bubble, a failed tool's long reason, an agent's long-named tapback, a long path, long words and emoji all stay inside the column", async () => {
   const docs = resolve(mockConfig.workspaceDir, "memory", "incoming-documents", "2026-12-10");
   mkdirSync(docs, { recursive: true });
   const doc = resolve(docs, "120116_imessage_any_-__15550100000___Library_a-design-review-with-a-long-name.pdf");
@@ -1887,20 +1887,47 @@ it("a phone's chat never scrolls sideways: a document in an owner bubble, a fail
     line("user", t + 1_100, [{ type: "tool_result", tool_use_id: "n1", is_error: true,
       content: "task_done failed: s130 is finished and asks nothing of the owner; there is nothing to mark done, so nothing changed." }]));
   const token = readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim();
-  const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-  await phone.goto(`${url}/?t=${token}`);
-  const history = phone.getByLabel("Conversation history");
-  await browserExpect(history.getByRole("group", { name: /a-design-review-with-a-long-name/ })).toBeVisible();
-  await browserExpect(history.getByText(/nothing to mark done/)).toBeVisible();
-  // Nothing in the history is wider than it: the page and the history both fit the screen, so a sideways swipe does nothing.
-  const widths = () => history.evaluate((el) => ({ history: el.scrollWidth - el.clientWidth,
-    page: document.documentElement.scrollWidth - document.documentElement.clientWidth }));
-  expect(await widths()).toEqual({ history: 0, page: 0 });
-  // The document's card fits its bubble, and the failed tool's reason is cut short on its line (all of it on hover).
-  const card = history.locator("article.message.user [data-file-card]");
-  const fits = await card.evaluate((el) => { const c = el.getBoundingClientRect(), b = el.closest(".own-bubble")!.getBoundingClientRect(); return c.left >= b.left - 0.5 && c.right <= b.right + 0.5; });
-  expect(fits).toBe(true);
-  await browserExpect(history.locator('[data-slot="trace-description"]', { hasText: /nothing to mark done/ })).toHaveAttribute("title", /nothing to mark done/);
+  // An agent whose name is one 64-character word (the longest IDENTITY.md allows) reacts to a message the owner sends from the phone.
+  const name = "Supercalifragilisticexpialidocious".repeat(2).slice(0, 64);
+  writeFileSync(resolve(mockConfig.workspaceDir, "IDENTITY.md"), `- **Name:** ${name}\n`);
+  try {
+    const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    await phone.goto(`${url}/?t=${token}`);
+    const history = phone.getByLabel("Conversation history");
+    mockSdk.responseFn = () => "Noted.";
+    await phone.getByRole("textbox", { name: `Message ${name}` }).fill("ok");
+    await phone.getByRole("button", { name: "Send", exact: true }).click();
+    await browserExpect(history.getByText("Noted.", { exact: true })).toBeVisible();
+    const sent = [...(channel as unknown as { receipts: Map<string, unknown> }).receipts.keys()].at(-1)!;
+    await channel.reactToMessage("owner", sent, "love");
+    const pill = history.locator('[data-slot="reactions"] [role="img"]', { hasText: name });
+    await browserExpect(pill).toBeVisible();
+    await browserExpect(history.getByRole("group", { name: /a-design-review-with-a-long-name/ })).toBeVisible();
+    await browserExpect(history.getByText(/nothing to mark done/)).toBeVisible();
+    // On a 390px phone and on a 320px one: nothing in the history is wider than it, so the page and the history
+    // both fit the screen and a sideways swipe does nothing.
+    for (const width of [390, 320]) {
+      await phone.setViewportSize({ width, height: 700 });
+      await browserExpect.poll(() => history.evaluate((el) => ({ history: el.scrollWidth - el.clientWidth,
+        page: document.documentElement.scrollWidth - document.documentElement.clientWidth })), { timeout: 2_000 }).toEqual({ history: 0, page: 0 });
+      // The document's card fits its bubble; the agent's pill stays in the column, its name cut short.
+      const card = history.locator("article.message.user [data-file-card]");
+      expect(await card.evaluate((el) => { const c = el.getBoundingClientRect(), b = el.closest(".own-bubble")!.getBoundingClientRect(); return c.left >= b.left - 0.5 && c.right <= b.right + 0.5; })).toBe(true);
+      expect(await pill.evaluate((el) => { const r = el.getBoundingClientRect(), h = el.closest('[aria-label="Conversation history"]')!.getBoundingClientRect(); return r.right <= h.right + 0.5 && r.left >= h.left - 0.5; })).toBe(true);
+      // The failed tool's reason gives way first, cut short (all of it on hover); the line's title, which says what failed, is whole.
+      const reason = history.locator('[data-slot="trace-description"]', { hasText: /nothing to mark done/ });
+      await browserExpect(reason).toHaveAttribute("title", /nothing to mark done/);
+      const cut = await reason.evaluate((el) => {
+        const title = el.parentElement!.querySelector<HTMLElement>('[data-slot="trace-title"]')!;
+        return { reason: el.scrollWidth > el.clientWidth, title: title.scrollWidth > title.clientWidth };
+      });
+      expect(cut).toEqual({ reason: true, title: false });
+    }
+    // Where there is room, the reason takes it (most of its 550-odd pixels on a 740px column).
+    await phone.setViewportSize({ width: 1280, height: 800 });
+    const reason = history.locator('[data-slot="trace-description"]', { hasText: /nothing to mark done/ });
+    await browserExpect.poll(() => reason.evaluate((el) => el.clientWidth > 450)).toBe(true);
+  } finally { rmSync(resolve(mockConfig.workspaceDir, "IDENTITY.md"), { force: true }); }
 });
 
 it("the top bar is 45px on every screen and holds only the wordmark and where you are; the dot alone while connected, the words too when not", async () => {

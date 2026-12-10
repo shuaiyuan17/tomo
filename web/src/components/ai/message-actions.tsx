@@ -18,6 +18,7 @@ import type { WebReaction } from "../../../../src/web/protocol.js";
 import { REACTIONS, type ShownReaction } from "../../reactions.js";
 import { Trans, useTranslation } from "../../i18n/index.js";
 import { useAppeared } from "../../motion.js";
+import { channelLabel, messageDateTime, messageTime } from "../../message-meta.js";
 
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: chat:reaction.who.*
@@ -105,13 +106,19 @@ export function ReactionPills({ reactions, agent, className }: { reactions: read
       const key = WHO[shown.from];
       const who = key ? t(key) : agent;
       const sentence = t("reaction.sentence", { who, verb: shown.reaction.verb, target: t("reaction.this") }).replace(/<\/?who>/g, "");
-      const label = shown.pending ? t("reaction.sending", { sentence }) : sentence;
+      // A recorded tapback's own time and channel: its line is not shown, so the pill says them (in its label,
+      // and as a quiet word beside the emoji on hover, on focus, or when the message is tapped on a touch screen).
+      const when = shown.at === undefined ? undefined : [messageTime(shown.at), channelLabel(shown.channel)].filter(Boolean).join(" · ");
+      const said = when ? t("reaction.stamped", { sentence, when }) : sentence;
+      const label = shown.pending ? t("reaction.sending", { sentence: said }) : said;
       const reactionKey = `${shown.from}:${shown.reaction.kind}`;
       return <span key={`${shown.from}:${index}`} role="img" aria-label={label} title={label}
         className={cn(fresh.has(reactionKey) && "motion-enter", "inline-flex h-6 min-w-6 items-center justify-center gap-1 rounded-full border bg-card px-1.5 text-[13px] leading-none shadow-xs",
           shown.from === "agent" && "border-primary/30 bg-primary/10", shown.pending && "opacity-60")}>
         <span aria-hidden="true">{shown.reaction.emoji}</span>
         {shown.from === "agent" && <span aria-hidden="true" className="font-sans text-[11px] font-medium text-muted-foreground">{agent}</span>}
+        {when && <time aria-hidden="true" data-slot="reaction-when" dateTime={new Date(shown.at!).toISOString()} title={messageDateTime(shown.at!)}
+          className="hidden font-sans text-[11px] text-muted-foreground tabular-nums group-hover/message:inline group-focus-within/message:inline">{when}</time>}
       </span>;
     })}
   </div>;

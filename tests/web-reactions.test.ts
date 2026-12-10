@@ -18,7 +18,7 @@ describe("collectReactions", () => {
   ];
   it("one reaction per sender per message, the latest winning; Tomo's come from the daemon by request id", () => {
     const shown = collectReactions(history, [], { r1: "laugh", gone: "love" }, false);
-    expect(shown.get("2")).toEqual([{ from: "you", reaction: expect.objectContaining({ kind: "love" }) }]);
+    expect(shown.get("2")).toEqual([{ from: "you", reaction: expect.objectContaining({ kind: "love" }), at: 5, channel: "web" }]);
     expect(shown.get("1")).toEqual([{ from: "agent", reaction: expect.objectContaining({ kind: "laugh" }) }]);
     expect([...shown.keys()].sort()).toEqual(["1", "2"]);
   });

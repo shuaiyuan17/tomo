@@ -27,7 +27,7 @@ export const chat = {
     label: { love: "Love", like: "Like", dislike: "Dislike", laugh: "Ha ha", emphasize: "Emphasize", question: "Question" },
     verb: { love: "loved", like: "liked", dislike: "disliked", laugh: "laughed at", emphasize: "emphasized", question: "questioned", other: "reacted to" },
     who: { you: "You", participant: "Someone" },
-    sentence: "<who>{{who}}</who> {{verb}} {{target}}", this: "this", sending: "{{sentence}} (sending)",
+    sentence: "<who>{{who}}</who> {{verb}} {{target}}", this: "this", sending: "{{sentence}} (sending)", stamped: "{{sentence}} · {{when}}",
     quote: "“{{quote}}”", earlier: "an earlier message", showOriginal: "Show the original message",
   },
   interrupted: {

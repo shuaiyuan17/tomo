@@ -77,16 +77,25 @@ export function messageText(role: string, content: string): string {
  * marker does. Undefined when the excerpt is missing or nothing matches.
  */
 export function findQuoted<T extends { id: string; content: string; timestamp: number; role?: string }>(messages: T[], replyIndex: number, reply: ReplyContext): T | undefined {
-  if (!reply.excerpt) return undefined;
+  return quotedMatches(messages, replyIndex, reply)[0];
+}
+
+/**
+ * Every message the quote could be (by findQuoted's rule), nearest first: the exact matches, or, only
+ * when there are none and the excerpt may be a cut, the ones that start with it. More than one means
+ * findQuoted's pick is a guess.
+ */
+export function quotedMatches<T extends { id: string; content: string; timestamp: number; role?: string }>(messages: T[], replyIndex: number, reply: ReplyContext): T[] {
+  if (!reply.excerpt) return [];
   const exact = reply.excerpt.replace(/\s+/g, " ").trim();
-  if (!exact) return undefined;
+  if (!exact) return [];
   const replyAt = messages[replyIndex]?.timestamp ?? Infinity;
   const earlier: T[] = [];
   for (let i = Math.min(replyIndex, messages.length) - 1; i >= 0; i--) if (messages[i].timestamp <= replyAt) earlier.push(messages[i]);
   // Each message's text as the transcript has it, and as a quote of it reads (quotableText).
   const forms = (m: T) => [normalize(m.content), quotableText(m.role ?? "user", m.content)];
-  const same = earlier.find((m) => forms(m).includes(exact));
-  if (same || !reply.truncated) return same;
+  const same = earlier.filter((m) => forms(m).includes(exact));
+  if (same.length || !reply.truncated) return same;
   const prefix = exact.replace(/…$/, "").trimEnd();
-  return prefix ? earlier.find((m) => forms(m).some((form) => form.startsWith(prefix))) : undefined;
+  return prefix ? earlier.filter((m) => forms(m).some((form) => form.startsWith(prefix))) : [];
 }

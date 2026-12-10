@@ -10,7 +10,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { HistoryMessage, WebRequest } from "../src/web/protocol.js";
 import { formatReactionMarker } from "../src/channels/text-utils.js";
 import { parseHistory, RecordedMessage, type RowActions } from "../web/src/conversation-rows.js";
-import { collectReactions, pilledTapbacks } from "../web/src/reactions.js";
+import { collectReactions, pilledTapbacks, REACTIONS } from "../web/src/reactions.js";
+import { ReactionPills } from "../web/src/components/ai/message-actions.js";
 
 const msg = (id: string, role: HistoryMessage["role"], content: string): HistoryMessage => ({ id, role, content, timestamp: Number(id) * 1000, channel: "imessage" });
 const history = [
@@ -50,5 +51,50 @@ describe("a recorded tapback", () => {
   it("keeps its line where no pill says it", () => {
     expect(render(4, false)).toContain("laughed at");
     expect(render(1, false)).toContain("liked");
+  });
+});
+
+describe("a pill only where the tapback's message is certain", () => {
+  const twoOks = [
+    msg("1", "assistant", "OK"),
+    msg("2", "user", "Can you book the table?"),
+    msg("3", "assistant", "OK"),
+    msg("4", "user", formatReactionMarker("like", "OK")),
+    msg("5", "user", formatReactionMarker("love", "Can you book the table?")),
+  ];
+  it("a quote that fits two messages gets no pill, and its line stays", () => {
+    expect([...pilledTapbacks(twoOks)]).toEqual(["5"]);
+    const reactions = collectReactions(twoOks, [], {}, false);
+    expect(reactions.get("1")).toBeUndefined();
+    expect(reactions.get("3")).toBeUndefined();
+    expect(reactions.get("2")?.[0].reaction.kind).toBe("love");
+  });
+  it("nor does a pending one", () => {
+    const pending: WebRequest = { requestId: "r9", state: "queued", sessionId: "dm:owner", text: "", timestamp: 6000, reply: { text: "OK", reaction: "laugh" } };
+    const reactions = collectReactions(twoOks, [pending], {}, false);
+    expect(reactions.get("1")).toBeUndefined();
+    expect(reactions.get("3")).toBeUndefined();
+  });
+});
+
+describe("a pill says its tapback's time and channel", () => {
+  it("carries them from the recorded tapback", () => {
+    const [pill] = collectReactions(history, [], {}, false).get("1")!;
+    expect(pill).toMatchObject({ at: 4000, channel: "imessage" });
+  });
+  it("in its label, and as a quiet word shown on hover, focus or a tap on the message", () => {
+    const at = new Date(2026, 10, 15, 21, 54).getTime();
+    const html = renderToStaticMarkup(createElement(ReactionPills, { reactions: [{ from: "you", reaction: REACTIONS[0], at, channel: "imessage" }], agent: "Tomo" }));
+    const host = document.createElement("div");
+    host.innerHTML = html;
+    const pill = host.querySelector('[role="img"]')!;
+    expect(pill.getAttribute("aria-label")).toMatch(/^You loved this · 9:54\s?PM · iMessage$/);
+    const when = pill.querySelector('[data-slot="reaction-when"]')!;
+    expect(when.textContent).toMatch(/9:54\s?PM · iMessage/);
+    expect(when.className).toMatch(/\bhidden\b/);
+    expect(when.className).toMatch(/group-focus-within\/message:inline/);
+    // Tomo's reactions carry no time: nothing added.
+    const agentPill = renderToStaticMarkup(createElement(ReactionPills, { reactions: [{ from: "agent", reaction: REACTIONS[0] }], agent: "Tomo" }));
+    expect(agentPill).not.toContain("reaction-when");
   });
 });

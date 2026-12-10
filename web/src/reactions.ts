@@ -1,7 +1,7 @@
 import type { HistoryMessage, WebReaction, WebRequest } from "../../src/web/protocol.js";
 // Not from protocol.ts: a value import from there would bring zod (and its eval probe) into the page.
 import { WEB_REPLY_TEXT_LIMIT } from "../../src/web/reply-limits.js";
-import { findQuoted, parseReply, quotableText, type ReplyContext } from "./reply.js";
+import { parseReply, quotableText, quotedMatches, type ReplyContext } from "./reply.js";
 import { i18n } from "./i18n/index.js";
 
 /**
@@ -53,7 +53,11 @@ export function parseTapback(content: string): { reaction: ReactionKind; reply?:
 }
 
 export type ReactionFrom = "you" | "agent" | "participant";
-export interface ShownReaction { from: ReactionFrom; reaction: ReactionKind; pending?: boolean }
+export interface ShownReaction {
+  from: ReactionFrom; reaction: ReactionKind; pending?: boolean;
+  /** A recorded tapback's own time and channel (its pill says them: the line that would is not shown). */
+  at?: number; channel?: string;
+}
 
 /** A pending reaction's quote, read as a reply marker reads its excerpt. */
 function pendingQuote(request: WebRequest): ReplyContext | undefined {
@@ -61,15 +65,25 @@ function pendingQuote(request: WebRequest): ReplyContext | undefined {
   return text ? { verb: "reacting", excerpt: text, truncated: text.endsWith("…") } : undefined;
 }
 
-/** The recorded tapbacks whose message was found: target id → the latest tapback on it (its reaction and its own message id). */
-function recordedTapbacks(messages: readonly HistoryMessage[]): Map<string, { reaction: ReactionKind; tapbackId: string }> {
-  const out = new Map<string, { reaction: ReactionKind; tapbackId: string }>();
+/** The one message a quote can only mean; none when nothing matches or several could (a pill there would be a guess). */
+function onlyMatch(list: HistoryMessage[], index: number, quote: ReplyContext): HistoryMessage | undefined {
+  const matches = quotedMatches(list, index, quote);
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+/**
+ * The recorded tapbacks whose message was found, and found for sure: target id → the latest tapback
+ * on it (its reaction, its own message id, time and channel). A tapback whose quote fits several
+ * messages ("OK") gets no pill and keeps its line.
+ */
+function recordedTapbacks(messages: readonly HistoryMessage[]): Map<string, { reaction: ReactionKind; tapbackId: string; at: number; channel?: string }> {
+  const out = new Map<string, { reaction: ReactionKind; tapbackId: string; at: number; channel?: string }>();
   const list = messages as HistoryMessage[];
   list.forEach((message, index) => {
     if (message.role !== "user") return;
     const tapback = parseTapback(message.content);
-    const target = tapback?.reply && findQuoted(list, index, tapback.reply);
-    if (target) out.set(target.id, { reaction: tapback.reaction, tapbackId: message.id });
+    const target = tapback?.reply && onlyMatch(list, index, tapback.reply);
+    if (target) out.set(target.id, { reaction: tapback.reaction, tapbackId: message.id, at: message.timestamp, channel: message.channel });
   });
   return out;
 }
@@ -80,7 +94,7 @@ function pendingTapbacks(messages: readonly HistoryMessage[], pending: readonly 
   const list = messages as HistoryMessage[];
   for (const request of pending) {
     const quote = request.reply?.reaction ? pendingQuote(request) : undefined;
-    const target = quote && findQuoted(list, list.length, quote);
+    const target = quote && onlyMatch(list, list.length, quote);
     if (target) out.set(target.id, { from: "you", reaction: reactionKind(request.reply!.reaction!), pending: true });
   }
   return out;
@@ -106,7 +120,7 @@ export function pilledTapbacks(messages: readonly HistoryMessage[], pending: rea
 export function collectReactions(messages: readonly HistoryMessage[], pending: readonly WebRequest[],
   agentReactions: Readonly<Record<string, WebReaction>>, group: boolean): Map<string, ShownReaction[]> {
   const owner = new Map<string, ShownReaction>();
-  for (const [targetId, { reaction }] of recordedTapbacks(messages)) owner.set(targetId, { from: group ? "participant" : "you", reaction });
+  for (const [targetId, { reaction, at, channel }] of recordedTapbacks(messages)) owner.set(targetId, { from: group ? "participant" : "you", reaction, at, channel });
   for (const [targetId, reaction] of pendingTapbacks(messages, pending)) owner.set(targetId, reaction);
   const out = new Map<string, ShownReaction[]>();
   for (const [id, reaction] of owner) out.set(id, [reaction]);

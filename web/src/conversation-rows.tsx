@@ -185,7 +185,7 @@ export const RecordedMessage = memo(function RecordedMessage(props: RecordedMess
 });
 
 function sameReactions(a: readonly ShownReaction[], b: readonly ShownReaction[]): boolean {
-  return a === b || (a.length === b.length && a.every((r, i) => r.from === b[i].from && r.pending === b[i].pending && r.reaction.emoji === b[i].reaction.emoji && r.reaction.kind === b[i].reaction.kind));
+  return a === b || (a.length === b.length && a.every((r, i) => r.from === b[i].from && r.pending === b[i].pending && r.reaction.emoji === b[i].reaction.emoji && r.reaction.kind === b[i].reaction.kind && r.at === b[i].at && r.channel === b[i].channel));
 }
 
 /** Previews this tab kept of what it sent with a request (its pending bubble shows them until the transcript has the message). */

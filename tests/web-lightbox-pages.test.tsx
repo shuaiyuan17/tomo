@@ -135,3 +135,15 @@ describe("the image viewer pages through a message's pictures", () => {
     expect(shown()).toBe(sent(5));
   });
 });
+
+describe("the image viewer on a phone with a notch or rounded corners", () => {
+  it("keeps its controls inside the safe area (the app draws under the status bar: viewport-fit=cover)", async () => {
+    await render(`MEDIA:web:${id(1)}\nMEDIA:web:${id(2)}`);
+    await act(async () => thumbnails()[1]!.click());
+    const classes = (label: string) => button(label)!.className;
+    expect(classes("Close image")).toMatch(/top-\[max\([^\]]*env\(safe-area-inset-top\)\)\]/);
+    expect(classes("Close image")).toMatch(/right-\[max\([^\]]*env\(safe-area-inset-right\)\)\]/);
+    expect(classes("Previous image")).toMatch(/left-\[max\([^\]]*env\(safe-area-inset-left\)\)\]/);
+    expect(box()!.querySelector("[data-lightbox-position]")!.className).toContain("env(safe-area-inset-top)");
+  });
+});

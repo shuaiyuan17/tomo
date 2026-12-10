@@ -229,3 +229,15 @@ it("text with its own colour inside a shimmering line shimmers with it, not as a
   expect(colours.child).toBe(colours.line);
   expect(colours.pill).not.toBe("rgba(0, 0, 0, 0)");
 });
+
+it("a compaction's notice fits the narrow sidebar (≤800px) instead of starting off the screen's left edge", async () => {
+  await page.setViewportSize({ width: 720, height: 800 });
+  channel.events.publish({ type: "compact", request: { requestId: "r1", state: "declined", at: Date.now() } });
+  const notice = page.locator("#sidebar [role=status]").filter({ hasText: "Tasks were running" });
+  await browserExpect(notice).toBeVisible();
+  const fit = await notice.evaluate((note) => {
+    const side = note.closest("#sidebar")!.getBoundingClientRect(), box = note.getBoundingClientRect();
+    return { inside: box.left >= side.left && box.right <= side.right, sidebar: Math.round(side.width) };
+  });
+  expect(fit).toEqual({ inside: true, sidebar: 204 });
+});

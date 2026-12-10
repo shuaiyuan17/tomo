@@ -300,14 +300,14 @@ function Lightbox({ src, pictures, onShow, onClose }: { src?: string; pictures: 
     data-state={motion.shown ? "open" : "closed"}
     className="group/dialog fixed inset-0 z-50 flex touch-pan-y items-center justify-center overscroll-contain bg-black/70 p-6 transition-opacity duration-[180ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0">
     <button ref={close} type="button" aria-label={i18n.t("chat:image.close")} onClick={onClose}
-      className="absolute top-4 right-4 z-10 grid size-10 place-items-center rounded-xl bg-black/40 text-white transition-colors hover:bg-black/60"><X className="size-5" /></button>
+      className="absolute top-[max(1rem,env(safe-area-inset-top))] right-[max(1rem,env(safe-area-inset-right))] z-10 grid size-10 place-items-center rounded-xl bg-black/40 text-white transition-colors hover:bg-black/60"><X className="size-5" /></button>
     {paged && <span aria-live="polite" aria-label={i18n.t("chat:image.position", { index: at + 1, count: pictures.length })} data-lightbox-position=""
-      className="absolute top-5 left-1/2 z-10 -translate-x-1/2 rounded-full bg-black/40 px-3 py-1 font-sans text-[13px] text-white tabular-nums">
+      className="absolute top-[max(1.25rem,calc(env(safe-area-inset-top)+0.25rem))] left-1/2 z-10 -translate-x-1/2 rounded-full bg-black/40 px-3 py-1 font-sans text-[13px] text-white tabular-nums">
       {at + 1} / {pictures.length}</span>}
     {paged && at > 0 && <button type="button" aria-label={i18n.t("chat:image.previous")} onClick={(e) => { e.stopPropagation(); go(-1); }}
-      className={cn(sideButton, "left-4 z-10 max-phone:left-2")}><ChevronLeft className="size-6" /></button>}
+      className={cn(sideButton, "left-[max(1rem,env(safe-area-inset-left))] z-10 max-phone:left-[max(0.5rem,env(safe-area-inset-left))]")}><ChevronLeft className="size-6" /></button>}
     {paged && at < pictures.length - 1 && <button type="button" aria-label={i18n.t("chat:image.next")} onClick={(e) => { e.stopPropagation(); go(1); }}
-      className={cn(sideButton, "right-4 z-10 max-phone:right-2")}><ChevronRight className="size-6" /></button>}
+      className={cn(sideButton, "right-[max(1rem,env(safe-area-inset-right))] z-10 max-phone:right-[max(0.5rem,env(safe-area-inset-right))]")}><ChevronRight className="size-6" /></button>}
     <img key={shown} src={shown} alt={paged ? i18n.t("chat:image.position", { index: at + 1, count: pictures.length }) : i18n.t("chat:image.alt")}
       onClick={(e) => { e.stopPropagation(); swiped.current = false; }} draggable={false}
       className="max-h-[90vh] max-w-[92vw] rounded-lg object-contain shadow-2xl transition-[opacity,scale] duration-[180ms] select-none group-data-[state=closed]/dialog:scale-95 group-data-[state=closed]/dialog:opacity-0 motion-safe:animate-in motion-safe:fade-in-0" />

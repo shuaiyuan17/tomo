@@ -11,6 +11,12 @@ import { useEffect, useRef, useState, type Dispatch, type RefObject, type SetSta
 // tests/web-breakpoints.test.ts holds the two together.
 /** Below 1024 px the Tasks rail and the Home conversation slide over the page: pinned beside a 232 px sidebar they would leave under ~500 px. */
 export const OVERLAY_QUERY = "not all and (min-width: 1024px)";
+/**
+ * From 1440 px the Home conversation and the Tasks rail can both be pinned beside the room. Below it
+ * (272 + 400 + 300 px of columns) they would squeeze the room to a sliver, a few pixels at 1024: there
+ * the one opened last is shown, and the other waits (still open) until it closes or the page widens.
+ */
+export const BESIDE_ROOM_QUERY = "(min-width: 1440px)";
 /** Below 600 px (phone width) the sidebar becomes a drawer behind the menu button. */
 export const PHONE_QUERY = "not all and (min-width: 600px)";
 

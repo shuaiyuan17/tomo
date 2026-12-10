@@ -178,7 +178,7 @@ function ShelfList({ items, chip, onChip, name, select }: { items: readonly WebS
 
 const WEEKS = ["thisWeek", "earlier"] as const;
 
-/** Points the address at an item (or the list), replacing the entry: picking in the split view leaves no trail for Back. */
+/** Points the address at an item (or the list), replacing the entry (no step for Back). */
 function replaceShelfHash(name: string | null) {
   const hash = shelfHash(name);
   if (window.location.hash === hash) return;
@@ -214,7 +214,14 @@ function ShelfCard({ item, autoOpen, selected, select }: { item: WebShelfItem; a
   const url = shelfFileUrl(item.name);
   // Closing a preview opened by its address puts the list's address back (replacing it: Back then leaves the Shelf),
   // and says so, as replaceState alone does not: the route follows, and the same link opens it again.
-  const backToList = useCallback(() => replaceShelfHash(null), []);
+  // Opened by a click here, the item's address was pushed over the list's: closing goes back to that entry, so
+  // Back afterwards leaves the Shelf as it would have, and Back while open closes it.
+  const pushed = useRef(false);
+  const backToList = useCallback(() => {
+    if (pushed.current && window.location.hash === shelfHash(item.name)) { pushed.current = false; history.back(); return; }
+    pushed.current = false;
+    replaceShelfHash(null);
+  }, [item.name]);
   const file = useFileOpener(item.name, url, backToList);
   const [picture, setPicture] = useState<string | undefined>();
   const Icon = ICONS[item.kind];
@@ -233,11 +240,12 @@ function ShelfCard({ item, autoOpen, selected, select }: { item: WebShelfItem; a
   };
   const closePicture = () => { pictureOpening.current++; if (picture) URL.revokeObjectURL(picture); setPicture(undefined); backToList(); };
   const open = () => {
-    if (select) { replaceShelfHash(item.name); return; }
+    // Beside the list: the first pick is a step (Back returns to the list), a change of pick is not.
+    if (select) { if (window.location.hash === shelfHash()) window.location.hash = shelfHash(item.name); else replaceShelfHash(item.name); return; }
     if (item.kind === "page") { window.location.hash = shelfHash(item.name); return; }
     // A note, text or picture opens through its address too, so the address always says what is open
     // (and a window widened past the split shows the same item in the pane).
-    if (item.kind === "image" || file.kind === "markdown" || file.kind === "text") { replaceShelfHash(item.name); return; }
+    if (item.kind === "image" || file.kind === "markdown" || file.kind === "text") { pushed.current = true; window.location.hash = shelfHash(item.name); return; }
     void file.open();
   };
   // A picture read or shown when the card goes (a filter, the split, leaving the Shelf) is let go.
@@ -251,6 +259,7 @@ function ShelfCard({ item, autoOpen, selected, select }: { item: WebShelfItem; a
     if (!autoOpen) {
       if (opened.current) { file.dismiss(); pictureOpening.current++; setPicture((src) => { if (src) URL.revokeObjectURL(src); return undefined; }); }
       opened.current = false;
+      pushed.current = false;
       return;
     }
     if (opened.current) return;

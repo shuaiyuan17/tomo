@@ -73,6 +73,15 @@ it("lists the shelf from the sidebar and opens a note in place", async () => {
   expect(await preview.boundingBox()).toMatchObject({ x: 0, y: 0, width: 1280, height: 820 });
   await page.keyboard.press("Escape");
   await browserExpect(preview).toHaveCount(0);
+  await browserExpect(page).toHaveURL(/#shelf$/);
+  // Back while it is open closes it and stays on the Shelf, as closing does.
+  await page.getByRole("button", { name: "Open Week of December 7" }).click();
+  await browserExpect(page).toHaveURL(/#shelf\/weekly-notes\.md$/);
+  await browserExpect(preview.locator("[data-preview-markdown] h1")).toBeVisible();
+  await page.goBack();
+  await browserExpect(page).toHaveURL(/#shelf$/);
+  await browserExpect(preview).toHaveCount(0);
+  await browserExpect(page.getByTestId("shelf")).toBeVisible();
   // By its address too, again after closing it.
   for (let i = 0; i < 2; i++) {
     await goShelf("#shelf/weekly-notes.md");
@@ -209,6 +218,11 @@ it("on a wide screen shows the list and the chosen item side by side", async () 
   // A note reads in the pane, not in an overlay.
   await page.getByRole("button", { name: "Open Week of December 7" }).click();
   await browserExpect(page).toHaveURL(/#shelf\/weekly-notes\.md$/);
+  // Back from a pick (however many picks) is the list, still on the Shelf.
+  await page.goBack();
+  await browserExpect(page).toHaveURL(/#shelf$/);
+  await browserExpect(pane).toContainText("Pick something on the left");
+  await page.getByRole("button", { name: "Open Week of December 7" }).click();
   await browserExpect(pane.locator("[data-preview-markdown] strong")).toHaveText("Done:");
   await browserExpect(page.locator("[data-file-preview]")).toHaveCount(0);
   // Full screen keeps Tab inside it.

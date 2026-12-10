@@ -72,14 +72,17 @@ it("round-trips 16,000 three-byte characters through the chat and transcript", a
   expect(mockSdk.promptsBySession).toHaveLength(1);
 });
 
-it("one composer status follows a request to the end, then clears", async () => {
+it("one composer status follows a request, and a plain finish leaves it quiet", async () => {
   mockSdk.responseFn = () => "Done.";
   await page.getByRole("textbox", { name: "Message Tomo" }).fill("status check");
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await browserExpect(page.locator("article.message.assistant").filter({ hasText: "Done." }).first()).toBeVisible();
   const status = page.locator(".feedback");
   await browserExpect(status).toHaveCount(1);
-  await browserExpect(status).toHaveText("Completed");
+  // A turn that simply finished leaves the line quiet: no "Completed" shown, only said to a screen reader, then that clears too.
+  const shown = () => status.evaluate((el) => { const copy = el.cloneNode(true) as Element; copy.querySelectorAll(".sr-only").forEach((n) => n.remove()); return copy.textContent?.trim() ?? ""; });
+  await browserExpect(status.locator(".sr-only")).toHaveText(/Completed/);
+  expect(await shown()).toBe("");
   await browserExpect(page.getByText("Tomo is working…")).toHaveCount(0);
   await browserExpect(status).toHaveText("", { timeout: 5_000 });
 });
@@ -338,10 +341,16 @@ it("preserves a draft after an oversized or an uncertain response and does not a
   await browserExpect(page.getByRole("button", { name: "Check message status" })).toBeVisible();
   expect(interceptedStatus).toBe(202);
   await browserExpect(page.getByRole("textbox", { name: "Message Tomo" })).toHaveValue("A single submission");
+  // Asked a while after the end: the answer is still shown (its window starts at the check).
+  await browserExpect(page.getByText("The accepted reply.", { exact: true })).toBeVisible();
+  await page.waitForTimeout(2_600);
   await page.getByRole("button", { name: "Check message status" }).click();
   await browserExpect(page.getByRole("textbox", { name: "Message Tomo" })).toHaveValue("");
   expect(mockSdk.promptsBySession).toHaveLength(1);
   await browserExpect(page.getByText("The accepted reply.", { exact: true })).toBeVisible();
+  // The owner asked, so the line answers (a plain finish is otherwise quiet), then settles.
+  await browserExpect(page.locator(".feedback")).toHaveText("Completed");
+  await browserExpect(page.locator(".feedback")).toHaveText("", { timeout: 5_000 });
 });
 
 it("keeps messaging operational when the optional web process dies", async () => {
@@ -506,14 +515,14 @@ it("a shell task: its Output card lines up with the Command card above it", asyn
   await browserExpect.poll(() => offset(output, command)).toEqual([0, 0]);
 });
 
-it("a message Tomo sent on its own carries a label, and no [proactive] marker in its text", async () => {
+it("a message Tomo sent on its own carries no label, and no [proactive] marker in its text", async () => {
   const store = new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });
   store.append("dm:owner", { role: "assistant", channel: "imessage", content: "[proactive] Restarted, you can carry on.", timestamp: Date.now() - 1_000 });
   await page.reload();
   const sent = page.locator("article.message.assistant").filter({ hasText: "Restarted" });
   await browserExpect(sent).toBeVisible();
   await browserExpect(sent.locator(".markdown")).toHaveText("Restarted, you can carry on.");
-  await browserExpect(sent).toContainText("Sent proactively");
+  await browserExpect(sent).not.toContainText("Sent proactively");
   await browserExpect(page.locator("main")).not.toContainText("[proactive]");
 });
 
@@ -645,7 +654,7 @@ it("motion: only what is new rises in (never the history, on load or reload); do
   mockSdk.responseFn = () => "An old reply.";
   await input.fill("an old question"); await input.press("Enter");
   await browserExpect(page.locator("article.message.assistant").filter({ hasText: "An old reply." }).first()).toBeVisible();
-  await browserExpect(page.locator(".feedback")).toHaveText("Completed");
+  await browserExpect(page.locator(".feedback .sr-only")).toHaveText(/Completed/);
 
   // Reloaded: the same two messages are history now, and nothing animates in. A slow read shows the skeleton meanwhile.
   let release!: () => void; const held = new Promise<void>((done) => { release = done; });
@@ -693,7 +702,7 @@ it("motion: only what is new rises in (never the history, on load or reload); do
   answer("A new reply.");
   await browserExpect(page.locator("article.message.assistant").filter({ hasText: "A new reply." }).first()).toBeVisible();
   await browserExpect(dots).toHaveCount(0);
-  await browserExpect(page.locator(".feedback")).toHaveText("Completed");
+  await browserExpect(page.locator(".feedback .sr-only")).toHaveText(/Completed/);
   // Each rose once and to the end: the bubble is recorded (pending → history) mid-rise, and that must not restart or cut it.
   // (The reply's may be carried from its streamed block on to the recorded message: one rise, on two elements.)
   await browserExpect.poll(async () => (await entrances()).filter((text) => text.includes("A new reply.")).length).toBeGreaterThanOrEqual(1);

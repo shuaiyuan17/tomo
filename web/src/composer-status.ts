@@ -129,9 +129,10 @@ export function rateLimitNotice(limit: WebRateLimit | undefined, now: number): s
  * The composer's ONE status line. Live tool/typing activity first; then a
  * note the page produced, but only while the latest request is still where
  * it was when the note was written (any change of request or state retires
- * it, so a note can never hold back "Queued" or "Completed"); then the
- * latest web request's state, read live from the request stream. A
- * completed request shows "Completed" until `settled` names it.
+ * it, so a note can never hold back "Queued" or a request's end); then the
+ * latest web request's state, read live from the request stream. A request
+ * that completed plainly shows nothing; one that ended otherwise (stopped,
+ * an error, a decline) shows how until `settled` names it.
  *
  * A running turn shows only what it has to add (a retry, a long tool, a
  * model that declined): that it is working at all is the chat's to show
@@ -154,20 +155,29 @@ export function composerStatus(input: ComposerStatusInput): string {
   if (outcome) return outcome;
   if (!latest) return "";
   if (latest.state === "running") return detail;
+  // A turn that simply finished says nothing: the reply is the news. Only an
+  // outcome worth knowing (stopped, an error, a decline) is shown, above, and
+  // "Completed" only as the answer to a check the owner asked for.
+  if (latest.state === "completed") return input.checked === latest.requestId ? labels.completed : "";
   return labels[latest.state];
 }
 
 /**
  * What a screen reader hears ahead of the line composerStatus shows for the
  * same input: "… is working…" whenever that line is a running turn's (its
- * detail, or nothing), so the turn is announced though the words are not
- * shown; "" when the line is anything else (it speaks for itself).
+ * detail, or nothing), and "Completed" for a plain finish (shown as
+ * nothing), so both are announced though the words are not shown; "" when
+ * the line is anything else (it speaks for itself).
  */
 export function composerStatusSpoken(input: ComposerStatusInput): string {
   const { latest } = input;
-  const running = input.activity === TYPING_ACTIVITY
-    || (!input.activity && !(input.note.text && input.note.at === requestStamp(latest)) && latest?.state === "running");
-  return running ? requestLabels(input.agent).running : "";
+  const quiet = !input.activity && !(input.note.text && input.note.at === requestStamp(latest));
+  const running = input.activity === TYPING_ACTIVITY || (quiet && latest?.state === "running");
+  if (running) return requestLabels(input.agent).running;
+  // A plain finish shows nothing, but a screen reader still hears that the
+  // turn ended (until it settles), as it heard that it was working.
+  if (quiet && latest?.state === "completed" && input.settled !== latest.requestId && input.checked !== latest.requestId && !turnOutcome(input.turn)) return requestLabels(input.agent).completed;
+  return "";
 }
 
 export interface ComposerStatusInput {
@@ -180,6 +190,8 @@ export interface ComposerStatusInput {
   /** What the SDK last reported about this conversation's turn. */
   turn?: TurnStatus;
   now?: number;
+  /** The request the owner just checked on ("Check message status"): its plain completion is said, as the answer they asked for. */
+  checked?: string | null;
 }
 
 /** Request states the status line shows as a problem. */
@@ -203,17 +215,21 @@ export function composerStatusIsProblem(input: ComposerStatusInput): boolean {
 
 /**
  * When the latest request completes: "fading" after COMPLETED_VISIBLE_MS,
- * then its id as `settled` (the line clears) once the fade is over.
+ * then its id as `settled` (the line clears) once the fade is over. A check
+ * on that request (`checked` naming it) starts the window again, so the
+ * answer the owner asked for is shown however long after the end they ask.
  */
-export function useCompletedSettle(latest: WebRequest | undefined): { settled: string | null; fading: boolean } {
+export function useCompletedSettle(latest: WebRequest | undefined, checked: string | null = null): { settled: string | null; fading: boolean } {
   const [settled, setSettled] = useState<string | null>(null);
   const [fading, setFading] = useState<string | null>(null);
   const id = latest?.state === "completed" ? latest.requestId : null;
+  const rechecked = !!id && checked === id;
   useEffect(() => {
     if (!id) return;
+    if (rechecked) { setSettled(null); setFading(null); }
     const fade = setTimeout(() => setFading(id), COMPLETED_VISIBLE_MS);
     const clear = setTimeout(() => setSettled(id), COMPLETED_VISIBLE_MS + COMPLETED_FADE_MS);
     return () => { clearTimeout(fade); clearTimeout(clear); };
-  }, [id]);
+  }, [id, rechecked]);
   return { settled, fading: !!id && fading === id && settled !== id };
 }

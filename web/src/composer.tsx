@@ -152,6 +152,8 @@ export const Composer = memo(function Composer({ handle, store, session, session
   const stamp = useRef("");
   useEffect(() => { stamp.current = requestStamp(latest); });
   const setFeedback = (text: Message | null, warn = false) => setNote({ text, at: stamp.current, warn });
+  /** The request last checked on with "Check message status". */
+  const [checked, setChecked] = useState<string | null>(null);
   // Another conversation: the reply and a one-off note belonged to the last one.
   useEffect(() => { setReplyingTo(null); setNote({ text: null, at: "" }); }, [sessionId]);
   /** Interrupted request being resent from the composer (dismissed once the resend is accepted). */
@@ -293,7 +295,10 @@ export const Composer = memo(function Composer({ handle, store, session, session
       const request = await api<WebRequest>(`/messages/${uncertain}`);
       // The answer goes into the request stream, so the status line shows it
       // live (and follows it to Completed) instead of a frozen copy.
-      if (request.sessionId) { store.acceptRequest(request); setFeedback(null); }
+      // A plain completion shows nothing on its own; marking it checked makes
+      // the line answer "Completed" (an outcome like Stopped still wins, and
+      // it settles like any other end).
+      if (request.sessionId) { setChecked(request.requestId); store.acceptRequest(request); setFeedback(null); }
       else setFeedback(requestMessage(request.state, agent), request.state !== "completed" && request.state !== "running" && request.state !== "queued");
       // Unknown stays unresolved; refused and interrupted were not answered, so the draft is kept.
       if (request.state !== "unknown") { remember(null); if (request.state !== "refused" && request.state !== "interrupted") setDraft(""); }
@@ -327,7 +332,7 @@ export const Composer = memo(function Composer({ handle, store, session, session
   // The SDK's predicted next message: offered only while the composer is empty and idle.
   const suggestion = writable && !turnActive && !draft && !attachments.items.length && !resending && !uncertain ? sessionSuggestion : undefined;
   return <div className="mx-auto w-full max-w-[740px]">
-    <StatusLine store={store} sessionId={sessionId} note={note} latest={latest} agent={agent} turnActive={turnActive} />
+    <StatusLine store={store} sessionId={sessionId} note={note} latest={latest} agent={agent} turnActive={turnActive} checked={checked} />
     {suggestion && <button type="button" onClick={() => { setDraft(suggestion); input.current?.focus(); }} title={i18n.t("chat:composer.suggestion")}
       className="motion-enter mb-2 flex max-w-full items-center gap-1.5 rounded-full border bg-card px-3 py-1.5 text-left text-[12.5px] text-muted-foreground shadow-xs transition-colors hover:border-muted-foreground/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
       <Sparkles className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" /><span className="truncate">{suggestion}</span></button>}
@@ -389,16 +394,16 @@ export const Composer = memo(function Composer({ handle, store, session, session
  * directly and uses the shared 1s clock while a tool runs, so progress updates
  * and ticks re-render only this line, not the composer or conversation.
  */
-const StatusLine = memo(function StatusLine({ store, sessionId, note, latest, agent, turnActive }: {
-  store: WebStore; sessionId: string; note: ComposerNote; latest?: WebRequest; agent: string; turnActive: boolean;
+const StatusLine = memo(function StatusLine({ store, sessionId, note, latest, agent, turnActive, checked }: {
+  store: WebStore; sessionId: string; note: ComposerNote; latest?: WebRequest; agent: string; turnActive: boolean; checked: string | null;
 }) {
   useTranslation("chat");
   const activity = useWebSelector(store, (s) => s.activity[sessionId]);
   const turn = useWebSelector(store, (s) => s.turns[sessionId]);
-  const settle = useCompletedSettle(latest);
+  const settle = useCompletedSettle(latest, checked);
   const ticking = turnActive && turn?.status.kind === "tool";
   const now = useNow(ticking);
-  const input = { activity, note, latest, settled: settle.settled, agent, turn, now };
+  const input = { activity, note, latest, settled: settle.settled, agent, turn, now, checked };
   const spoken = composerStatusSpoken(input);
   return <div className="flex min-h-7 items-baseline gap-3 pb-2">
     <div className={cn("feedback min-w-0 flex-1 tracking-[0.02em] text-xs leading-normal text-muted-foreground tabular-nums transition-opacity duration-200 [overflow-wrap:anywhere]", settle.fading && "opacity-0", composerStatusIsProblem(input) && "text-destructive")} role="status" aria-live="polite">{spoken && <span className="sr-only">{spoken} </span>}{composerStatus(input)}</div>

@@ -15,10 +15,14 @@ describe("composer status: one line, one source", () => {
     // Running with nothing to add: no words (the chat shows the turn working).
     expect(at(req("running"))).toBe("");
     expect(at(req("running"), { activity: "Bash · running" })).toBe("Bash · running");
-    expect(at(req("completed"))).toBe("Completed");
+    // A turn that simply finished says nothing, settled or not: the reply is the news.
+    expect(at(req("completed"))).toBe("");
     expect(at(req("completed"), { settled: "r1" })).toBe("");
-    // Settling an older request does not hide a newer completion.
-    expect(at(req("completed", "r2"), { settled: "r1" })).toBe("Completed");
+    expect(at(req("completed", "r2"), { settled: "r1" })).toBe("");
+    // Unless the owner asked ("Check message status"): then it answers, and still settles.
+    expect(at(req("completed"), { checked: "r1" })).toBe("Completed");
+    expect(at(req("completed"), { checked: "r1", settled: "r1" })).toBe("");
+    expect(at(req("completed"), { checked: "r1", turn: { status: { kind: "stopped" }, at: 0 } })).toBe("Stopped");
   });
 
   it("states that need the owner's attention never clear on their own", () => {
@@ -33,7 +37,7 @@ describe("composer status: one line, one source", () => {
     expect(composerStatus({ activity: undefined, note, latest, settled: null })).toBe("Message is too large. Shorten it and send again; your draft is kept.");
   });
 
-  it("a note never holds back the request: Queued → Running → Completed each show, then it clears", () => {
+  it("a note never holds back the request: Queued shows, then the line goes quiet through the run and the end", () => {
     // The note was written while the request was queued (e.g. a check that came back "Queued").
     const queued = req("queued");
     const note: ComposerNote = { text: deferred.t("chat:request.queued"), at: requestStamp(queued) };
@@ -41,7 +45,7 @@ describe("composer status: one line, one source", () => {
     expect(line(queued)).toBe("Queued");
     // Running: the note has lapsed, and the line has nothing of its own to say.
     expect(line(req("running"))).toBe("");
-    expect(line(req("completed"))).toBe("Completed");
+    expect(line(req("completed"))).toBe("");
     expect(line(req("completed"), "r1")).toBe("");
     // A note written before the request was accepted lapses once it is.
     expect(composerStatus({ activity: undefined, note: { text: deferred.t("chat:composer.sending"), at: "" }, latest: queued, settled: null })).toBe("Queued");
@@ -76,7 +80,11 @@ describe("composer status: what the SDK says about the turn", () => {
     // With a detail shown, it is said ahead of it.
     expect(spoken(req("running"), { turn: { status: { kind: "retry", attempt: 2, max: 10, delayMs: 4000, error: "overloaded" }, at: 9_000 } })).toBe("Tomo is working…");
     // Any other line speaks for itself.
-    for (const state of ["queued", "completed", "failed", "refused", "unknown", "interrupted"] as const) expect(spoken(req(state))).toBe("");
+    for (const state of ["queued", "failed", "refused", "unknown", "interrupted"] as const) expect(spoken(req(state))).toBe("");
+    // A plain finish shows nothing, so it is said instead, until settled; a stopped one shows "Stopped" and speaks for itself.
+    expect(spoken(req("completed"))).toBe("Completed");
+    expect(spoken(req("completed"), { settled: "r1" })).toBe("");
+    expect(spoken(req("completed"), { turn: { status: { kind: "stopped" }, at: 0 } })).toBe("");
     expect(spoken(undefined)).toBe("");
     expect(spoken(req("running"), { activity: "Bash · running" })).toBe("");
     const running = req("running");
@@ -88,7 +96,7 @@ describe("composer status: what the SDK says about the turn", () => {
     const retry: TurnStatus = { status: { kind: "retry", attempt: 2, max: 10, delayMs: 4000, error: "overloaded" }, at: 9_000 };
     expect(line(req("running"), retry)).toBe("Retrying 2/10 · claude is overloaded");
     expect(line(undefined, retry, { activity: TYPING_ACTIVITY })).toBe("Retrying 2/10 · claude is overloaded");
-    expect(line(req("completed"), retry)).toBe("Completed");
+    expect(line(req("completed"), retry)).toBe("");
   });
 
   it("a tool's progress is shown only once it has run a while, counting on between reports", () => {

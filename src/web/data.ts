@@ -1,5 +1,5 @@
 import { constants, statSync } from "node:fs";
-import { open, realpath, type FileHandle } from "node:fs/promises";
+import { lstat, open, realpath, type FileHandle } from "node:fs/promises";
 import { basename, extname, join, sep } from "node:path";
 import { ownerBindings, ownerDisplayName, ownerSessionKey, OWNER_CHANNELS, type OwnerConfig } from "../owner.js";
 import { SessionStore } from "../sessions/store.js";
@@ -7,7 +7,8 @@ import { readHistoryPage, HistoryReadError } from "../sessions/history-reader.js
 import { isGroupSessionKey, legacySessionKeysForBinding, normalizeImessageHandle, parseRawSessionKey, taskIdFromSessionKey } from "../sessions/keys.js";
 import { readSubsessionTitles } from "../agent/subsessions/store.js";
 import { webSessionId } from "./owner.js";
-import { isImageFiledFor } from "../channels/imageStore.js";
+import { imageSessionSegment, isImageFiledFor } from "../channels/imageStore.js";
+import { MAX_FILE_BYTES } from "../channels/fileStore.js";
 import { sniffImageType } from "./image-type.js";
 import { OutgoingMediaStore, outgoingImagesDir } from "./outgoing-media.js";
 export { sniffImageType };
@@ -176,6 +177,48 @@ export function imagePaths(content: string): string[] {
     for (const path of match[1].split(/,\s+/)) if (path.trim().startsWith("/") && out.length < MAX_MESSAGE_IMAGES) out.push(path.trim());
   }
   return out;
+}
+
+/** Most files taken from one message's markers: past any channel's own per-message count, so every card a message shows opens. */
+export const MAX_MESSAGE_FILES = 100;
+/** Inbound files the web may hand out: the channels' own file cap. */
+export const MAX_ATTACHMENT_BYTES = MAX_FILE_BYTES;
+/** Where the channels file inbound files and documents (channels/fileStore.ts, documentStore.ts). */
+const ATTACHMENT_ROOTS = ["incoming-files", "incoming-documents"];
+
+/**
+ * Paths named by the file and document markers at the START of a message
+ * (see channels/fileStore.ts `formatFileMarker`, documentStore.ts
+ * `formatDocumentMarker`), capped at MAX_MESSAGE_FILES. A file notice reads
+ * `<name> (<type>, <size>) saved to <path>`, notices joined by "; " and the
+ * marker closed by ". Contents not attached…"; a document marker lists its
+ * paths like an image marker.
+ */
+export function attachmentPaths(content: string): string[] {
+  const out: string[] = [];
+  const lead = /^(?:\s*\[[^\]]*\])*/.exec(content)?.[0] ?? "";
+  const push = (path: string) => { if (path.startsWith("/") && out.length < MAX_MESSAGE_FILES) out.push(path); };
+  for (const match of lead.matchAll(/\[Sent (?:a file|\d+ files): ([^\]]*)\]/g)) {
+    for (const file of match[1].matchAll(/\) saved to (\/.+?)(?=; |\. Contents |\. Nothing |\.?$)/g)) push(file[1]);
+  }
+  for (const match of lead.matchAll(/\[Sent (?:a document|\d+ documents), saved to:? ([^;\]]+)/g)) {
+    for (const path of match[1].split(/,\s+/)) push(path.trim());
+  }
+  return out;
+}
+
+/**
+ * Whether an inbound file's or document's name was filed for one of
+ * `sessionKeys`: `HHMMSS_<session>_<rest>` (buildFilePath, buildDocumentPath),
+ * the session part whole, compared case-insensitively.
+ */
+export function isAttachmentFiledFor(filename: string, sessionKeys: readonly string[]): boolean {
+  const match = /^\d{6}_(.+)$/.exec(filename.toLowerCase());
+  if (!match) return false;
+  return sessionKeys.some((key) => {
+    const segment = `${imageSessionSegment(key).toLowerCase()}_`;
+    return match[1].startsWith(segment) && /^[a-z0-9._-]+$/.test(match[1].slice(segment.length));
+  });
 }
 
 /** Runs in the web process. Never imports the live Agent or starts services. */
@@ -359,6 +402,8 @@ export class WebData {
    * marker in a history page this process served for that session.
    */
   private media = new Map<string, Set<string>>();
+  /** The same for inbound files and documents (attachmentFile). */
+  private files = new Map<string, Set<string>>();
 
   /**
    * An inbound image for display, by the absolute path its marker names.
@@ -407,6 +452,40 @@ export class WebData {
     const file = this.options.workspaceDir ? readHomeAsset(this.options.workspaceDir, decoded) : undefined;
     if (!file) throw new WebError(404, "asset_not_found");
     return file;
+  }
+
+  /**
+   * An inbound file or document (not a picture), by the absolute path its
+   * marker names, as a download: the same gates as mediaFile, under
+   * memory/incoming-files or memory/incoming-documents, at most
+   * MAX_ATTACHMENT_BYTES, any type (the browser never renders it as served).
+   */
+  async attachmentFile(id: string, path: string): Promise<{ bytes: Buffer; name: string }> {
+    const refuse = () => new WebError(404, "file_not_found");
+    if (!this.catalog().keys.has(id) || !this.files.get(id)?.has(path) || !this.options.workspaceDir) throw refuse();
+    let file: FileHandle | undefined;
+    try {
+      const memory = await realpath(join(this.options.workspaceDir, "memory"));
+      const real = await realpath(path);
+      // A root only where it is, never a link elsewhere; and never memory/private, wherever that really is.
+      const roots = await Promise.all(ATTACHMENT_ROOTS.map(async (name) => {
+        const root = join(memory, name);
+        return await realpath(root).catch(() => undefined) === root ? root : undefined;
+      }));
+      const privateRoots = [join(memory, "private"), await realpath(join(memory, "private")).catch(() => undefined)];
+      if (!roots.some((root) => root && real.startsWith(root + sep)) || privateRoots.some((root) => root && real.startsWith(root + sep))) throw refuse();
+      file = await open(real, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      const stat = await file.stat();
+      // The stores never hard-link; a second link could alias a file elsewhere.
+      if (!stat.isFile() || stat.nlink > 1 || stat.size > MAX_ATTACHMENT_BYTES) throw refuse();
+      // What was opened is still the file checked: a directory on the way swapped for a link
+      // between the check and the open resolves elsewhere now.
+      const again = await realpath(real);
+      const there = await lstat(again);
+      if (again !== real || there.ino !== stat.ino || there.dev !== stat.dev) throw refuse();
+      return { bytes: await file.readFile(), name: basename(real).replace(/[^A-Za-z0-9._-]/g, "_") };
+    } catch (error) { throw error instanceof WebError ? error : refuse(); }
+    finally { await file?.close(); }
   }
 
   /** A picture or file the agent sent in a session the catalog shows, by its store id. */
@@ -458,6 +537,7 @@ export class WebData {
       // message from a messaging channel count, and only files filed under
       // this session's own channel chats (the image store's own naming).
       const allowed = this.media.get(id) ?? new Set<string>();
+      const files = this.files.get(id) ?? new Set<string>();
       const filedAs = imageSessionKeys(key, this.options.owner, owner);
       // A picture the agent sent: its MEDIA:/STICKER: tag becomes the id it
       // was filed under at delivery, or "gone" — the path never goes out.
@@ -469,9 +549,12 @@ export class WebData {
         // web message may name one; a web message names nothing else.
         const filed = message.channel === "web" ? (owner ? [WEB_IMAGE_KEY] : []) : filedAs;
         for (const path of imagePaths(message.content)) if (isImageFiledFor(basename(path), filed)) allowed.add(path);
+        for (const path of attachmentPaths(message.content)) if (isAttachmentFiledFor(basename(path), filed)) files.add(path);
       }
       if (allowed.size > 4096) allowed.clear();
+      if (files.size > 4096) files.clear();
       this.media.set(id, allowed);
+      this.files.set(id, files);
       return page;
     }
     catch (error) {

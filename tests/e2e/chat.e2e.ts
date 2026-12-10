@@ -754,7 +754,7 @@ it("a picture the agent sends (MEDIA:<path>) shows as a thumbnail by id, never a
   expect(await page.content()).not.toContain("long-gone");
 });
 
-it("a non-image file the agent sends (MEDIA:<path>.md) is a card with name and size: Download hands over its bytes, Preview shows its text; kept on reload", async () => {
+it("a non-image file the agent sends (MEDIA:<path>.md) is a card with name and size: Download hands over its bytes, Preview renders its Markdown; kept on reload", async () => {
   const { mkdtempSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const dir = mkdtempSync(resolve(tmpdir(), "tomo-e2e-file-"));
@@ -772,8 +772,9 @@ it("a non-image file the agent sends (MEDIA:<path>.md) is a card with name and s
   expect(readFileSync((await download.path())!, "utf8")).toBe(text);
   await card.getByRole("button", { name: "Preview pr636-review.md" }).click();
   const preview = page.getByRole("dialog", { name: "Preview pr636-review.md" });
-  // Plain text, never markup.
-  await browserExpect(preview.locator("pre")).toHaveText(text.trimEnd());
+  // Markdown rendered as a chat message is: no raw HTML.
+  await browserExpect(preview.locator("h1")).toHaveText("Review");
+  await browserExpect(preview.locator("li")).toContainText("P2: timestamps");
   await browserExpect(preview.locator("b")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await browserExpect(preview).toHaveCount(0);
@@ -783,6 +784,40 @@ it("a non-image file the agent sends (MEDIA:<path>.md) is a card with name and s
   await browserExpect(page.locator("article.message.assistant").filter({ hasText: "The review:" }).getByRole("group", { name: /^File pr636-review\.md/ })).toBeVisible();
   await browserExpect(page.locator("main")).not.toContainText("MEDIA:");
   expect(await page.content()).not.toContain(dir);
+});
+
+it("a file the owner sent from Telegram opens in place: Markdown rendered, a log as plain text; another path is refused", async () => {
+  const { buildFilePath, formatFileMarker } = await import("../../src/channels/fileStore.js");
+  const save = (filename: string, text: string) => {
+    const path = buildFilePath(mockConfig.workspaceDir, "text/plain", { sessionKey: "telegram_test-owner", filename }).fullPath;
+    mkdirSync(resolve(path, ".."), { recursive: true });
+    writeFileSync(path, text);
+    return { filename, mimeType: "text/plain", byteSize: Buffer.byteLength(text), status: "saved" as const, savedPath: path };
+  };
+  const md = save("trip-plan.md", "# Trip\n\n| Day | Where |\n|---|---|\n| 1 | Kyoto |\n");
+  const log = save("build.log", "line 1 <i>x</i>\nline 2\n");
+  new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath }).append("dm:owner",
+    { role: "user", channel: "telegram", timestamp: Date.now() - 1_000, content: `${formatFileMarker([md, log])} two files` });
+  await page.reload();
+  const message = page.locator("article.message").filter({ hasText: "two files" });
+  await message.getByRole("button", { name: "Preview trip-plan.md" }).click();
+  const preview = page.getByRole("dialog", { name: "Preview trip-plan.md" });
+  await browserExpect(preview.locator("h1")).toHaveText("Trip");
+  await browserExpect(preview.locator("td").last()).toHaveText("Kyoto");
+  await page.keyboard.press("Escape");
+  await browserExpect(preview).toHaveCount(0);
+  await message.getByRole("button", { name: "Preview build.log" }).click();
+  const text = page.getByRole("dialog", { name: "Preview build.log" });
+  await browserExpect(text.locator("pre")).toHaveText("line 1 <i>x</i>\nline 2");
+  await browserExpect(text.locator("i")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  // The route serves only what a history page named, and never to a page without the API header.
+  const answer = await page.evaluate(async ({ owner, path }) => {
+    const url = (p: string) => `/api/v1/sessions/${owner}/file?path=${encodeURIComponent(p)}`;
+    return [(await fetch(url(path), { headers: { "x-tomo-request": "1" } })).status, (await fetch(url("/etc/hosts"), { headers: { "x-tomo-request": "1" } })).status, (await fetch(url(path))).status];
+  }, { owner: webSessionId("dm:owner"), path: md.savedPath });
+  expect(answer).toEqual([200, 404, 403]);
+  await browserExpect(page.locator("main")).not.toContainText("incoming-files");
 });
 
 it("a picture the owner's conversation sent on another channel (a Telegram reply) shows on the web too, not as \"no longer available\"", async () => {

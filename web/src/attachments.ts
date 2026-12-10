@@ -15,13 +15,18 @@ import { i18n } from "./i18n/index.js";
 export type MessagePart =
   | { kind: "text"; text: string }
   | { kind: "images"; paths: string[]; sticker: boolean; missing: number; more: number }
-  /** `files`: each file's name and size, where the marker gives them (shown as a card each). */
-  | { kind: "attachment"; label: string; names: string[]; files?: Array<{ name: string; size?: string }> }
+  /**
+   * `files`: each file's name and size, where the marker gives them (shown as
+   * a card each), and where it was filed (`path`: the page opens it by that,
+   * through the session's file route; the path itself is never shown).
+   */
+  | { kind: "attachment"; label: string; names: string[]; files?: InboundFile[] }
   /** Pictures the agent sent, by outgoing-store id; null: no longer available. */
   | { kind: "sent"; ids: (string | null)[] }
   /** Files (not pictures) the agent sent, by outgoing-store id: a download card each. */
   | { kind: "sentFiles"; files: SentFile[] };
 export interface SentFile { id: string; name: string; size: number }
+export interface InboundFile { name: string; size?: string; path?: string }
 
 /** Thumbnails shown per message; the rest are counted as "+N more". */
 export const MAX_IMAGES = 20;
@@ -33,6 +38,15 @@ function savedPaths(rest: string): string[] {
   const match = /saved to:? ([^;]+?)(?:;|$|\s—|\. )/.exec(rest);
   if (!match) return [];
   return match[1].split(/,\s+/).map((p) => p.trim()).filter((p) => p.startsWith("/") || p.startsWith("~"));
+}
+
+/**
+ * A Telegram document's name as sent, from the name it was stored under
+ * (`HHMMSS_telegram_<chat>_<guid8>_<name>.<ext>`, documentStore.ts); any
+ * other name as it is.
+ */
+export function documentName(stored: string): string {
+  return /^\d{6}_telegram_-?[A-Za-z0-9-]+_[A-Za-z0-9]{1,8}_(.+\.[A-Za-z0-9]+)$/.exec(stored)?.[1] ?? stored;
 }
 
 /** Split a message into text and attachment parts (text keeps its own line breaks). */
@@ -53,10 +67,13 @@ export function splitAttachments(content: string): MessagePart[] {
       shown += missing;
       parts.push({ kind: "images", paths, sticker: noun.includes("sticker"), missing, more: Math.max(0, count(noun) - paths.length - missing) });
     } else if (/document/.test(noun)) {
-      parts.push({ kind: "attachment", label: i18n.t("chat:file.documents", { count: count(noun) }), names: savedPaths(rest).map(fileName) });
+      const paths = savedPaths(rest);
+      parts.push({ kind: "attachment", label: i18n.t("chat:file.documents", { count: count(noun) }), names: paths.map((path) => documentName(fileName(path))),
+        ...(paths.length ? { files: paths.map((path) => ({ name: documentName(fileName(path)), path })) } : {}) });
     } else {
       // fileStore's notice: "<name> (<type>, <size>) saved to …" — the name is sanitised to [A-Za-z0-9._-].
-      const files = [...rest.matchAll(/(?:^:\s*|;\s*)([A-Za-z0-9._-]+) \((?:[^()]*), ([^(),]+)\)/g)].map((m) => ({ name: m[1], size: m[2].trim() }));
+      const files = [...rest.matchAll(/(?:^:\s*|;\s*)([A-Za-z0-9._-]+) \((?:[^()]*), ([^(),]+)\)(?: saved to (\/.+?)(?=; |\. Contents |\. Nothing |\.?$))?/g)]
+        .map((m) => ({ name: m[1], size: m[2].trim(), ...(m[3] ? { path: m[3] } : {}) }));
       const names = files.length ? files.map((file) => file.name)
         : [...rest.matchAll(/(?:^:\s*|;\s*)([^;—]+?)\s+—/g)].map((m) => m[1].trim()).filter(Boolean);
       parts.push({ kind: "attachment", label: i18n.t("chat:file.files", { count: count(noun) }), names, ...(files.length ? { files } : {}) });
@@ -104,9 +121,34 @@ export function splitMessage(content: string): MessagePart[] {
   return parts;
 }
 
-/** Shown in place when the file's text is small enough: by its name (the store keeps no type). */
+/**
+ * How much of a text file a preview shows; past it, the preview says so and
+ * offers the download.
+ */
 export const PREVIEW_LIMIT = 512 * 1024;
-const TEXT_NAME = /\.(?:md|markdown|txt|text|log|csv|tsv|json|jsonl|ya?ml|toml|ini|xml|html?|css|s?js|mjs|cjs|tsx?|jsx|py|rb|go|rs|swift|kt|java|c|h|cc|cpp|hpp|m|sh|zsh|bash|sql|diff|patch|env\.example|conf)$/i;
-export function isPreviewable(file: { name: string; size: number }): boolean {
-  return file.size <= PREVIEW_LIMIT && TEXT_NAME.test(file.name);
+const MARKDOWN_NAME = /\.(?:md|markdown|mdown|mkd)$/i;
+const TEXT_NAME = /\.(?:txt|text|log|csv|tsv|json|jsonl|ndjson|ya?ml|toml|ini|cfg|conf|xml|html?|css|scss|s?js|mjs|cjs|tsx?|jsx|py|rb|go|rs|swift|kt|kts|java|c|h|cc|cpp|hpp|m|mm|cs|php|pl|lua|r|sh|zsh|bash|fish|sql|diff|patch|env|example|gitignore|srt|vtt)$/i;
+/** Text files known by their whole name. */
+const TEXT_FILE = /^(?:Dockerfile|Makefile|Procfile|Gemfile|README|LICENSE|CHANGELOG)$/i;
+export type PreviewKind = "markdown" | "text" | "pdf";
+/**
+ * How a file opens in the page, by its name (the stores keep no type):
+ * Markdown rendered, other text as plain monospaced text, a PDF in the
+ * browser's own viewer. Anything else (undefined) is downloaded.
+ */
+export function previewKind(name: string): PreviewKind | undefined {
+  if (MARKDOWN_NAME.test(name)) return "markdown";
+  if (TEXT_NAME.test(name) || TEXT_FILE.test(name)) return "text";
+  if (/\.pdf$/i.test(name)) return "pdf";
+  return undefined;
+}
+
+/**
+ * A text file's beginning for a preview: at most PREVIEW_LIMIT bytes, decoded
+ * as UTF-8 (a character cut at the limit is dropped).
+ */
+export function previewText(bytes: Uint8Array): { text: string; truncated: boolean } {
+  const truncated = bytes.length > PREVIEW_LIMIT;
+  const text = new TextDecoder().decode(truncated ? bytes.subarray(0, PREVIEW_LIMIT) : bytes);
+  return { text: truncated ? text.replace(/\uFFFD+$/, "") : text, truncated };
 }

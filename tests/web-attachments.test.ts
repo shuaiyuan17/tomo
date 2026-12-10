@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { splitAttachments } from "../web/src/attachments.js";
+import { documentName, PREVIEW_LIMIT, previewKind, previewText, splitAttachments } from "../web/src/attachments.js";
 
 const IMG = "/Users/x/.tomo/workspace/memory/incoming-images/2026-11-14/123533_imessage_any_-__abc12345.png";
 
@@ -17,9 +17,27 @@ describe("attachment markers", () => {
   it("stickers, documents and files", () => {
     expect(splitAttachments(`[Sent a sticker, saved to: /s/x.png; resend with STICKER:<saved path>]`)[0]).toMatchObject({ kind: "images", sticker: true, paths: ["/s/x.png"] });
     expect(splitAttachments(`see [Sent a document, saved to: /d/2026/report.pdf]`)).toEqual([
-      { kind: "text", text: "see " }, { kind: "attachment", label: "Document", names: ["report.pdf"] }]);
+      { kind: "text", text: "see " }, { kind: "attachment", label: "Document", names: ["report.pdf"], files: [{ name: "report.pdf", path: "/d/2026/report.pdf" }] }]);
     expect(splitAttachments(`[Sent a file: notes.zip — saved to /f/notes.zip. Contents not attached to this message — open the path if you need them.]`)[0])
       .toMatchObject({ kind: "attachment", label: "File", names: ["notes.zip"] });
+  });
+  it("how a file opens, by its name: Markdown rendered, text as text, a PDF in the browser, the rest downloaded", () => {
+    expect(["notes.md", "README.MARKDOWN"].map(previewKind)).toEqual(["markdown", "markdown"]);
+    expect(["a.txt", "run.log", "data.csv", "x.json", "main.swift", "page.html", "Dockerfile", "Makefile", ".env.example"].map(previewKind)).toEqual(Array(9).fill("text"));
+    expect(previewKind("report.PDF")).toBe("pdf");
+    expect(["a.zip", "photo.heic", "notes", "md"].map(previewKind)).toEqual([undefined, undefined, undefined, undefined]);
+  });
+  it("a long text file shows its first PREVIEW_LIMIT bytes, a cut character dropped, and says it was cut", () => {
+    expect(previewText(new TextEncoder().encode("# hi"))).toEqual({ text: "# hi", truncated: false });
+    const long = new TextEncoder().encode("a".repeat(PREVIEW_LIMIT - 1) + "é" + "tail");
+    const cut = previewText(long);
+    expect(cut.truncated).toBe(true);
+    expect(cut.text).toBe("a".repeat(PREVIEW_LIMIT - 1));
+  });
+  it("a Telegram document is named as it was sent, not as it was stored", () => {
+    expect(documentName("083000_telegram_-100123_pdf00001_q3_report.pdf")).toBe("q3_report.pdf");
+    expect(documentName("083000_telegram_42_abcd1234.pdf")).toBe("083000_telegram_42_abcd1234.pdf");
+    expect(documentName("report.pdf")).toBe("report.pdf");
   });
   it("plain text is untouched (including line breaks)", () => {
     expect(splitAttachments("• one\n• two")).toEqual([{ kind: "text", text: "• one\n• two" }]);

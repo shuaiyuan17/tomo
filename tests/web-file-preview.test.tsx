@@ -1,0 +1,114 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { MessageBody, SentFileCard } from "../web/src/message-body.js";
+import { PREVIEW_LIMIT } from "../web/src/attachments.js";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let root: Root;
+let host: HTMLElement;
+let fetched: Array<{ url: string; headers: Record<string, string> }>;
+const serve = (body: BodyInit) => vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+  fetched.push({ url, headers: (init?.headers ?? {}) as Record<string, string> });
+  return new Response(body);
+});
+beforeEach(() => {
+  fetched = [];
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  vi.unstubAllGlobals();
+});
+const render = (element: ReturnType<typeof createElement>) => act(async () => root.render(element));
+const openFirst = () => act(async () => { host.querySelector<HTMLButtonElement>("[data-file-card] button")!.click(); await new Promise((r) => setTimeout(r, 20)); });
+const dialog = () => document.querySelector<HTMLElement>("[data-file-preview]");
+
+const MARKDOWN = "# Plan\n\n- **one**\n- two\n\n<script>window.hit = 1</script><img src=\"https://example.com/x.png\">\n\n![remote](https://example.com/y.png)\n\n[link](javascript:alert(1))";
+
+describe("a file in a message opens in the page", () => {
+  it("Markdown is rendered (headings, lists) with no raw HTML, scripts, remote images or unsafe links", async () => {
+    serve(MARKDOWN);
+    await render(createElement(SentFileCard, { file: { id: "a".repeat(32), name: "plan.md", size: MARKDOWN.length }, sessionId: "s1" }));
+    await openFirst();
+    const shown = dialog()!.querySelector("[data-preview-markdown]")!;
+    expect(shown.querySelector("h1")?.textContent).toBe("Plan");
+    expect(shown.querySelectorAll("li")).toHaveLength(2);
+    expect(shown.querySelector("strong")?.textContent).toBe("one");
+    expect(shown.querySelector("script, img, iframe")).toBeNull();
+    expect(shown.querySelector("a[href^='javascript']")).toBeNull();
+    expect((window as { hit?: number }).hit).toBeUndefined();
+    expect(fetched[0].url).toBe(`/api/v1/sessions/s1/outgoing/${"a".repeat(32)}`);
+    expect(fetched[0].headers["x-tomo-request"]).toBe("1");
+  });
+  it("other text is plain monospaced text, never markup", async () => {
+    serve("{\"a\": \"<b>x</b>\"}");
+    await render(createElement(SentFileCard, { file: { id: "b".repeat(32), name: "data.json", size: 18 }, sessionId: "s1" }));
+    await openFirst();
+    const pre = dialog()!.querySelector("pre[data-preview-text]")!;
+    expect(pre.textContent).toBe("{\"a\": \"<b>x</b>\"}");
+    expect(pre.querySelector("b")).toBeNull();
+  });
+  it("a long file shows its beginning and says it was cut", async () => {
+    serve("x".repeat(PREVIEW_LIMIT + 10));
+    await render(createElement(SentFileCard, { file: { id: "c".repeat(32), name: "big.log", size: PREVIEW_LIMIT + 10 }, sessionId: "s1" }));
+    await openFirst();
+    expect(dialog()!.querySelector("pre")!.textContent).toHaveLength(PREVIEW_LIMIT);
+    expect(dialog()!.querySelector("[data-preview-truncated]")).not.toBeNull();
+  });
+  it("a file the owner sent opens by its marker's path through the session's file route", async () => {
+    serve("# Notes");
+    const path = "/w/memory/incoming-files/2026-11-15/101010_telegram_1_notes.md";
+    await render(createElement(MessageBody, { body: `[Sent a file: notes.md (text/markdown, 7 B) saved to ${path}. Contents not attached to this message — open the path if you need them.] hi`, sessionId: "s1" }));
+    await openFirst();
+    expect(fetched[0].url).toBe(`/api/v1/sessions/s1/file?path=${encodeURIComponent(path)}`);
+    expect(dialog()!.querySelector("h1")?.textContent).toBe("Notes");
+  });
+  it("a marker that names no path is a card that opens nothing", async () => {
+    await render(createElement(MessageBody, { body: "[Sent a file: big.zip (application/zip, 40 MB) NOT saved — over the 32 MB limit. Nothing was stored, so there is no path to open.]", sessionId: "s1" }));
+    expect(host.querySelector("[data-file-card]")).not.toBeNull();
+    expect(host.querySelector("[data-file-card] button")).toBeNull();
+  });
+  it("a PDF opens in a new tab, in the browser's own viewer, as a PDF blob", async () => {
+    serve("%PDF-1.4");
+    const tab = { opener: {} as unknown, location: { href: "" }, close: vi.fn() };
+    const opened = vi.fn(() => tab);
+    vi.stubGlobal("open", opened);
+    const blobs: Blob[] = [];
+    vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => { blobs.push(blob as Blob); return "blob:pdf"; });
+    await render(createElement(SentFileCard, { file: { id: "d".repeat(32), name: "report.pdf", size: 8 }, sessionId: "s1" }));
+    await openFirst();
+    expect(opened).toHaveBeenCalledWith("", "_blank");
+    expect(tab.location.href).toBe("blob:pdf");
+    expect(tab.opener).toBeNull();
+    expect(blobs[0].type).toBe("application/pdf");
+    expect(dialog()).toBeNull();
+  });
+  it("a PDF whose tab a pop-up blocker refused is downloaded, never opened over the chat", async () => {
+    serve("%PDF-1.4");
+    vi.stubGlobal("open", vi.fn(() => null));
+    const assign = vi.spyOn(window.location, "assign").mockImplementation(() => undefined);
+    const clicks: string[] = [];
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:pdf");
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { clicks.push(this.download); });
+    await render(createElement(SentFileCard, { file: { id: "f".repeat(32), name: "report.pdf", size: 8 }, sessionId: "s1" }));
+    await openFirst();
+    expect(clicks).toEqual(["report.pdf"]);
+    expect(assign).not.toHaveBeenCalled();
+  });
+  it("any other file is downloaded", async () => {
+    serve("PK");
+    const clicks: string[] = [];
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:zip");
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { clicks.push(this.download); });
+    await render(createElement(SentFileCard, { file: { id: "e".repeat(32), name: "bundle.zip", size: 2 }, sessionId: "s1" }));
+    await openFirst();
+    expect(clicks).toEqual(["bundle.zip"]);
+    expect(dialog()).toBeNull();
+  });
+});

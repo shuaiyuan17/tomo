@@ -178,7 +178,8 @@ export function App() {
   const railBack = useMountedFor(!railAway);
   const railSize = useRailWidth({ enabled: !overlay && railMounted && railBack.mounted, sidebarRef: sidebar });
   const railWidth = railSize.width ?? 300;
-  const tasksModal = railOpen && overlay && railMounted;
+  // Modal only once it is on screen (back from being away, it is unhidden a render later): its focus goes in then.
+  const tasksModal = railOpen && overlay && railMounted && railBack.mounted;
   const closeTasks = useCallback(() => { setTasksOpen(false); tasksButton.current?.focus(); }, [setTasksOpen]);
   useModalLayer(tasksModal, rail, "[data-tasks-close]", closeTasks);
   // The modal layer moves focus in as it opens: to the rail itself when its chunk is not there yet, then to the button here.

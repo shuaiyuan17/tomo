@@ -475,6 +475,8 @@ it("below 1440px the room is never squeezed between both side columns: the one o
       await page.setViewportSize({ width: 900, height: 760 });
       await page.waitForTimeout(100);
       expect(await page.locator("#tasks-rail").evaluate((el) => (el as unknown as { kept?: boolean }).kept)).toBe(true);
+      // Now a dialog over the room, it takes focus in (once it is back on screen, a render after it was hidden).
+      await browserExpect.poll(() => page.evaluate(() => !!document.activeElement?.closest("#tasks-rail"))).toBe(true);
       await page.setViewportSize({ width, height: 760 });
       await page.waitForTimeout(100);
     }

@@ -188,7 +188,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   const parsed = useMemo(() => parseHistory(history.messages), [history.messages]);
   const messageIndex = useMemo(() => new Map(history.messages.map((m, i) => [m.id, i])), [history.messages]);
   // Who reacted to what: recorded tapbacks, this page's pending ones, and Tomo's (kept by the daemon).
-  const pilled = useMemo(() => pilledTapbacks(history.messages), [history.messages]);
+  const pilled = useMemo(() => pilledTapbacks(history.messages, pendingWithoutSent), [history.messages, pendingWithoutSent]);
   const reactions = useMemo(() => collectReactions(history.messages, pendingWithoutSent, webReactions, group),
     [history.messages, pendingWithoutSent, webReactions, group]);
   // Rows of the scroller (see chat-rows.ts); the running turn's calls and reply ride in the last one.

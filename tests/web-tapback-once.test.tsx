@@ -7,10 +7,10 @@
 import { describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { HistoryMessage } from "../src/web/protocol.js";
+import type { HistoryMessage, WebRequest } from "../src/web/protocol.js";
 import { formatReactionMarker } from "../src/channels/text-utils.js";
 import { parseHistory, RecordedMessage, type RowActions } from "../web/src/conversation-rows.js";
-import { pilledTapbacks } from "../web/src/reactions.js";
+import { collectReactions, pilledTapbacks } from "../web/src/reactions.js";
 
 const msg = (id: string, role: HistoryMessage["role"], content: string): HistoryMessage => ({ id, role, content, timestamp: Number(id) * 1000, channel: "imessage" });
 const history = [
@@ -25,6 +25,15 @@ describe("pilledTapbacks", () => {
   it("is the latest tapback on each loaded message; a replaced one or one on a message not loaded is not", () => {
     expect([...pilledTapbacks(history)]).toEqual(["4"]);
     expect(pilledTapbacks([])).toEqual(new Set());
+  });
+
+  it("is not one whose pill a pending tapback of this page's has taken: that one keeps its line until it is recorded", () => {
+    const pending: WebRequest = { requestId: "r9", state: "queued", sessionId: "dm:owner", text: "", timestamp: 6000, reply: { text: "Sure, give me a minute.", reaction: "laugh" } };
+    expect([...pilledTapbacks(history, [pending])]).toEqual([]);
+    // The pill shows the pending one, so the recorded one is said by its line.
+    expect(collectReactions(history, [pending], {}, false).get("1")).toEqual([{ from: "you", reaction: expect.objectContaining({ kind: "laugh" }), pending: true }]);
+    // A pending tapback on another message leaves this pill alone.
+    expect([...pilledTapbacks(history, [{ ...pending, reply: { text: "A message from long ago that is not loaded", reaction: "laugh" } }])]).toEqual(["4"]);
   });
 });
 

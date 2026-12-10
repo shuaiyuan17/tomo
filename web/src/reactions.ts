@@ -74,13 +74,27 @@ function recordedTapbacks(messages: readonly HistoryMessage[]): Map<string, { re
   return out;
 }
 
+/** This page's pending tapbacks whose message was found: target id → the pending reaction (it replaces a recorded one's pill). */
+function pendingTapbacks(messages: readonly HistoryMessage[], pending: readonly WebRequest[]): Map<string, ShownReaction> {
+  const out = new Map<string, ShownReaction>();
+  const list = messages as HistoryMessage[];
+  for (const request of pending) {
+    const quote = request.reply?.reaction ? pendingQuote(request) : undefined;
+    const target = quote && findQuoted(list, list.length, quote);
+    if (target) out.set(target.id, { from: "you", reaction: reactionKind(request.reply!.reaction!), pending: true });
+  }
+  return out;
+}
+
 /**
  * The recorded tapbacks the chat shows as a pill on the message they reacted to (the latest per
- * message): their own line would say the same thing again. A tapback whose message is not loaded,
- * or one a later tapback replaced, keeps its line.
+ * message, unless a pending one of this page's has taken its pill): their own line would say the same
+ * thing again. A tapback whose message is not loaded, one a later tapback replaced, or one whose pill a
+ * pending tapback is showing instead keeps its line.
  */
-export function pilledTapbacks(messages: readonly HistoryMessage[]): Set<string> {
-  return new Set([...recordedTapbacks(messages).values()].map((t) => t.tapbackId));
+export function pilledTapbacks(messages: readonly HistoryMessage[], pending: readonly WebRequest[] = []): Set<string> {
+  const replaced = pendingTapbacks(messages, pending);
+  return new Set([...recordedTapbacks(messages)].filter(([targetId]) => !replaced.has(targetId)).map(([, t]) => t.tapbackId));
 }
 
 /**
@@ -92,13 +106,8 @@ export function pilledTapbacks(messages: readonly HistoryMessage[]): Set<string>
 export function collectReactions(messages: readonly HistoryMessage[], pending: readonly WebRequest[],
   agentReactions: Readonly<Record<string, WebReaction>>, group: boolean): Map<string, ShownReaction[]> {
   const owner = new Map<string, ShownReaction>();
-  const list = messages as HistoryMessage[];
   for (const [targetId, { reaction }] of recordedTapbacks(messages)) owner.set(targetId, { from: group ? "participant" : "you", reaction });
-  for (const request of pending) {
-    const quote = request.reply?.reaction ? pendingQuote(request) : undefined;
-    const target = quote && findQuoted(list, list.length, quote);
-    if (target) owner.set(target.id, { from: "you", reaction: reactionKind(request.reply!.reaction!), pending: true });
-  }
+  for (const [targetId, reaction] of pendingTapbacks(messages, pending)) owner.set(targetId, reaction);
   const out = new Map<string, ShownReaction[]>();
   for (const [id, reaction] of owner) out.set(id, [reaction]);
   const byRequest = new Map(messages.filter((m) => m.role === "user" && m.requestId).map((m) => [m.requestId!, m.id]));

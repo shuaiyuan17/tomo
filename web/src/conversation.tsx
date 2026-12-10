@@ -242,9 +242,18 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   const pending = (request: WebRequest) => <PendingMessage key={request.requestId} request={request} sent={sent[request.requestId]} reactions={reactions.get(request.requestId) ?? NO_REACTIONS}
     confirming={confirmDismiss === request.requestId} {...rowProps} />;
 
-  /** The dots sit in the gap under the last row, which is a tapback line's (narrower) for a tapback. */
-  const lastIsTapback = (row: (typeof rows)[number]) => row.kind === "pending" ? !!row.request.reply?.reaction
-    : row.kind === "message" ? !!parsed[messageIndex.get(row.message.id)!]?.parsed.tapback : false;
+  /**
+   * The dots sit in the gap under the last row, which is a tapback line's (narrower) for a tapback, or
+   * for Tomo's silence after one (shown as nothing: the tapback line is the last thing on screen).
+   */
+  const lastIsTapback = (row: (typeof rows)[number]) => {
+    if (row.kind === "pending") return !!row.request.reply?.reaction;
+    if (row.kind !== "message") return false;
+    const index = messageIndex.get(row.message.id)!;
+    const { parsed: own } = parsed[index] ?? {};
+    if (own?.tapback) return true;
+    return row.message.role === "assistant" && own?.body.trim() === "NO_REPLY" && !!parsed[index - 1]?.parsed.tapback;
+  };
   const claim = useCallback((key: string) => scroller.current?.claim(key), []);
   const onSent = useCallback((requestId: string, value: SentAttachments) => setSent((old) => ({ ...old, [requestId]: value })), []);
   const onDismiss = useCallback(() => setConfirmDismiss(null), []);

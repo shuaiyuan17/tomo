@@ -45,11 +45,13 @@ export function heldIds(appearedAt: ReadonlyMap<string, number>, now: number, ho
  * leaves (one re-render), so an element shown again later (a hidden page
  * coming back) does not play it a second time.
  */
-export function useAppeared(ids: readonly string[], scope: string, ready = true): Set<string> {
+export function useAppeared(ids: readonly string[], scope: string, ready = true, { anywhere = false }: {
+  /** Any new id counts, wherever it is in the list (a set of tapbacks), not only those appended at its end. */ anywhere?: boolean } = {}): Set<string> {
   const known = useRef<{ scope: string; ids: Set<string>; appearedAt: Map<string, number> } | null>(null);
   const [, rerender] = useState(0);
   const sameScope = ready && known.current?.scope === scope ? known.current : null;
-  const fresh = sameScope ? appendedIds(sameScope.ids, ids) : new Set<string>();
+  const added = (seen: ReadonlySet<string>) => anywhere ? new Set(ids.filter((id) => !seen.has(id))) : appendedIds(seen, ids);
+  const fresh = sameScope ? added(sameScope.ids) : new Set<string>();
   if (sameScope) for (const id of heldIds(sameScope.appearedAt, performance.now())) fresh.add(id);
   const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
   useEffect(() => {
@@ -58,10 +60,10 @@ export function useAppeared(ids: readonly string[], scope: string, ready = true)
     const { ids: seen, appearedAt } = known.current;
     const now = performance.now();
     for (const [id, at] of appearedAt) if (now - at >= APPEARED_HOLD_MS) appearedAt.delete(id);
-    const added = appendedIds(seen, ids);
+    const appeared = added(seen);
     for (const id of ids) seen.add(id);
-    if (!added.size) return;
-    for (const id of added) appearedAt.set(id, now);
+    if (!appeared.size) return;
+    for (const id of appeared) appearedAt.set(id, now);
     const timer = setTimeout(() => { timers.current.delete(timer); rerender((n) => n + 1); }, APPEARED_HOLD_MS + 20);
     timers.current.add(timer);
   });

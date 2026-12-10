@@ -98,7 +98,7 @@ export function ReactionPills({ reactions, agent, className }: { reactions: read
   const { t } = useTranslation("chat");
   // Only a reaction added while the message is on screen pops in (none on load), and only for as long as
   // the pop lasts: a page shown again later (back from the Study) does not replay it.
-  const fresh = useAppeared(reactions.map((r) => `${r.from}:${r.reaction.kind}`), "reactions");
+  const fresh = useAppeared(reactions.map((r) => `${r.from}:${r.reaction.kind}`), "reactions", true, { anywhere: true });
   if (!reactions.length) return null;
   return <div data-slot="reactions" className={cn("flex flex-wrap gap-1", className)}>
     {reactions.map((shown, index) => {

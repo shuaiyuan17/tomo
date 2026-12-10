@@ -132,7 +132,8 @@ it("a title has a line of its own, two at most; the time and the background tag 
   expect(box.metaTop).toBeGreaterThanOrEqual(box.titleBottom);
   expect(box.metaSize).toBeLessThan(box.titleSize);
   // The small line is one line: what the task is, its state and time. The step it is on has the next.
-  await browserExpect(button.locator("[data-row-meta]")).toHaveText(/^Explore · Working · \d+s · background$/);
+  // (Its "·" separators are drawn before each part: see the test of a wrapped small line.)
+  expect(await button.locator("[data-row-part]").allTextContents()).toEqual(["Explore", "Working", expect.stringMatching(/^\d+s$/), "background"]);
   await browserExpect(button.locator("[data-row-detail]")).toHaveText("Reading src/sessions/store.ts");
   expect(await button.evaluate((el) => { const meta = el.querySelector("[data-row-meta]")!.getBoundingClientRect(), detail = el.querySelector("[data-row-detail]")!.getBoundingClientRect();
     return meta.height < 20 && detail.top >= meta.bottom; })).toBe(true);
@@ -144,6 +145,46 @@ it("a title has a line of its own, two at most; the time and the background tag 
   await browserExpect(label).toHaveText("Test group · group");
   expect(await label.evaluate((el) => { const name = el.firstElementChild as HTMLElement; const style = getComputedStyle(name);
     return [style.whiteSpace, style.textOverflow, getComputedStyle(el.lastElementChild!).flexShrink, getComputedStyle(el).textTransform]; })).toEqual(["nowrap", "ellipsis", "0", "uppercase"]);
+});
+
+it("a small line that wraps never leaves a \"·\" at a line's end or start; an opened task's model badge never takes the title's last word to its line", async () => {
+  taskModel = "claude-sonnet-5";
+  watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: ["t0", "t1", "t2", "t3", "t4"].map((id, i) =>
+    task(id, "local_agent", i === 4 ? "Draft the release notes" : `Level ${i}`, { subagentType: "Explore", startedAt: Date.now() - 3_900_000, ...(i ? { parentTaskId: `t${i - 1}` } : {}) })) });
+  await page.getByRole("button", { name: /^Tasks/ }).click();
+  await page.locator("#tasks-rail").evaluate((el) => { (el as HTMLElement).style.width = "280px"; });
+  const deepest = row(/Draft the release notes/);
+  await browserExpect(deepest.locator("[data-row-model]")).toBeVisible();
+  const lines = await deepest.evaluate((li) => {
+    const meta = li.querySelector<HTMLElement>("[data-row-meta]")!;
+    const clip = meta.getBoundingClientRect();
+    const parts = [...meta.querySelectorAll<HTMLElement>("[data-row-part]")];
+    return parts.map((part, i) => {
+      const box = part.getBoundingClientRect(), sep = parseFloat(getComputedStyle(part, "::before").width) || 0;
+      const first = i === 0 || box.top > parts[i - 1].getBoundingClientRect().top + 1;
+      // A separator shows only where it is inside the clip: it must not at a line's start, and must between parts.
+      return { first, separatorShown: box.left + sep > clip.left + 1, trailingDot: part.textContent!.trim().endsWith("·") };
+    });
+  });
+  expect(lines.some((line, i) => i > 0 && line.first)).toBe(true); // it does wrap at this width
+  for (const line of lines) expect(line).toEqual({ first: line.first, separatorShown: !line.first, trailingDot: false });
+
+  await deepest.getByRole("button").click();
+  const heading = page.locator("#subagent-heading");
+  await browserExpect(heading).toContainText("Draft the release notes");
+  const wrap = await heading.evaluate((h2) => {
+    const text = [...h2.childNodes].find((node) => node.nodeType === Node.TEXT_NODE && node.textContent!.includes("Draft"))!;
+    const range = document.createRange(); range.selectNodeContents(text);
+    h2.style.width = "max-content";
+    const words = range.getBoundingClientRect();
+    // Wide enough for the title and half its badge, as the rail is when the badge just does not fit.
+    const badgeWidth = h2.querySelector("[data-slot=badge]")!.getBoundingClientRect().width;
+    h2.style.width = `${Math.ceil(words.width + badgeWidth / 2)}px`;
+    const rects = [...range.getClientRects()];
+    const badge = h2.querySelector("[data-slot=badge]")!.getBoundingClientRect();
+    return { titleLines: new Set(rects.map((r) => Math.round(r.top))).size, badgeBelow: badge.top >= rects[0].bottom - 1 };
+  });
+  expect(wrap).toEqual({ titleLines: 1, badgeBelow: true });
 });
 
 // (Each state's own shape, and the running mark's motion, are pinned in tests/web-status-mark.test.tsx.)

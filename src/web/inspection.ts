@@ -10,6 +10,7 @@ import { summaryBlocksFromEvents, type SummaryBlock } from "../lcm/summary-reade
 import type { SessionEntry } from "../sessions/types.js";
 import { WebError, type WebContext, type WebCronJob } from "./protocol.js";
 import { isEnoent } from "../fs-utils.js";
+import { webSessionId } from "./owner.js";
 
 /**
  * Optimistic concurrency over what the owner reviewed — the job's intent —
@@ -25,7 +26,7 @@ export function cronRevision(job: CronJob): string {
 /** What the Study shows of a job: its intent and run state, never internal bookkeeping. */
 export function webCronJob(job: CronJob): WebCronJob {
   return { revision: cronRevision(job), id: job.id, name: job.name, enabled: job.enabled, schedule: job.schedule, scheduleLabel: formatSchedule(job.schedule),
-    message: job.message, sessionKey: job.sessionKey, deleteAfterRun: job.deleteAfterRun, createdAt: job.createdAt,
+    message: job.message, sessionKey: job.sessionKey, sessionId: webSessionId(job.sessionKey), deleteAfterRun: job.deleteAfterRun, createdAt: job.createdAt,
     nextRunAt: job.nextRunAt, lastRunAt: job.lastRunAt, lastStatus: job.lastStatus, interruptedAt: job.interruptedAt ?? null };
 }
 

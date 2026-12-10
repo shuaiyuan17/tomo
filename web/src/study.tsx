@@ -298,7 +298,7 @@ function Mcp({ reload, mutator, ownerId }: { reload: number; mutator: Mutator; o
           <div className="flex flex-wrap items-center gap-2"><h2 className="m-0 font-mono text-[14px] font-medium">{name}</h2>
             {server ? <>
               <Badge variant="outline" className="rounded-md text-[11px] font-normal tracking-[0.02em]">{server.type}</Badge>
-              <Badge variant={server.enabled ? "secondary" : "outline"} className="rounded-md text-[11px] font-normal tracking-[0.02em]">{server.enabled ? t("mcp.enabled") : t("mcp.disabled")}</Badge>
+              {!server.enabled && <Badge variant="outline" className="rounded-md text-[11px] font-normal tracking-[0.02em]">{t("mcp.disabled")}</Badge>}
               {server.oauth && <Badge variant="outline" className="rounded-md text-[11px] font-normal tracking-[0.02em]">OAuth</Badge>}
               {server.alwaysLoad && <Badge variant="outline" className="rounded-md text-[11px] font-normal tracking-[0.02em]">{t("mcp.alwaysLoaded")}</Badge>}
             </> : <Badge variant="outline" className="rounded-md text-[11px] font-normal tracking-[0.02em]">{t("mcp.sessionProvided")}</Badge>}

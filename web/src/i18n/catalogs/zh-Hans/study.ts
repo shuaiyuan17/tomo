@@ -41,7 +41,7 @@ export const study = {
     empty: "config.json 里没有 MCP 服务器，运行中的 session 也没有报告。",
     liveUnavailable: "暂时拿不到实时连接状态。",
     noLiveSession: "没有运行中的 session：有 session 运行后才会显示连接状态。",
-    enabled: "已启用", disabled: "已停用", alwaysLoaded: "始终加载", sessionProvided: "由 session 提供",
+    disabled: "已停用", alwaysLoaded: "始终加载", sessionProvided: "由 session 提供",
     configured: "已设置 {{names}}", noSettings: "没有连接设置", timeout: " · 超时 {{seconds}} 秒",
     notLoadedDisabled: "已停用，不加载。", statusUnknown: "状态未知。", notLoaded: "没有在任何运行中的 session 里加载。",
     noSession: "没有运行中的 session。", yourConversation: "你的对话",

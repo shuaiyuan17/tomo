@@ -2,6 +2,7 @@ import * as React from "react"
 import { Tooltip as TooltipPrimitive } from "radix-ui"
 
 import { cn } from "@/lib/utils"
+import { isKeyboardFocus } from "@/input-modality"
 
 const TooltipProviderPresent = React.createContext(false)
 
@@ -35,10 +36,25 @@ function Tooltip({
   )
 }
 
+/**
+ * Opens on hover, and on focus only when it is keyboard focus (input-modality.ts): focus a script
+ * hands back after a click or a tap (an overlay, a rail or a menu closing onto its trigger) leaves
+ * the tooltip shut. Radix opens on any focus and skips a handler's default-prevented event.
+ */
 function TooltipTrigger({
+  onFocus,
   ...props
 }: React.ComponentProps<typeof TooltipPrimitive.Trigger>) {
-  return <TooltipPrimitive.Trigger data-slot="tooltip-trigger" {...props} />
+  return (
+    <TooltipPrimitive.Trigger
+      data-slot="tooltip-trigger"
+      onFocus={(event) => {
+        onFocus?.(event)
+        if (!isKeyboardFocus(event.currentTarget)) event.preventDefault()
+      }}
+      {...props}
+    />
+  )
 }
 
 function TooltipContent({

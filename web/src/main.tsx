@@ -7,6 +7,7 @@ import { activeSubsessions, useSubsessions } from "./subsessions.js";
 import { useWebSelector, useWebStore, type WebState, type WebStore } from "./use-web.js";
 import { onResume, repaint } from "./resume.js";
 import { trackKeyboardViewport } from "./keyboard-viewport.js";
+import { trackInputModality } from "./input-modality.js";
 import { ActivityEnvProvider, publishSubsessions } from "./activity-env.js";
 import { useMountedFor } from "./motion.js";
 import { startIntro } from "./intro.js";
@@ -363,4 +364,6 @@ export function App() {
 
 // The entrance plays from the first render (intro.ts).
 startIntro();
+// Focus rings and focus-opened tooltips follow the keyboard, not a click or a tap (input-modality.ts).
+trackInputModality();
 createRoot(document.getElementById("root")!).render(<App />);

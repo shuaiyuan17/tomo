@@ -227,6 +227,8 @@ The chat's scrolling is shadcn's Message Scroller: the behaviour from `@shadcn/r
 
 Type: Tomo's replies and the brand use Source Serif 4 (400/600, self-hosted Latin subset in `web/src/fonts`, SIL OFL; the licence ships in `dist/web-assets/THIRD_PARTY_LICENSES.txt`); everything else — your messages, the UI, small labels and timestamps — uses the system sans. Chinese is always PingFang SC (the serif's `unicode-range` is Latin-only and both stacks name PingFang before any generic). Monospace is kept for code, file paths, config keys, tool calls and their input/output.
 
+Focus: an overlay, rail or menu that closes hands focus back to what opened it, but a focus ring and a tooltip that opens on focus show only for keyboard focus: `:focus-visible`, with no click or tap since the last key (`web/src/input-modality.ts` keeps `data-input` on `<html>`; the `focus-visible` variant and `TooltipTrigger` read it). Text fields keep their ring. Hover tooltips are unaffected. Overlays that cover the window (the full-size image view) render on `<body>`, not inside the message that opened them.
+
 ```sh
 npm ci
 npm run lint

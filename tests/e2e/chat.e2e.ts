@@ -594,6 +594,94 @@ it("renders channel images as thumbnails (never the path), keeps line breaks, an
   await browserExpect(page.getByRole("dialog", { name: "Image" })).toHaveCount(0);
 });
 
+it("viewing a message's pictures full size leaves its bubble as it was: the same height open, paged and closed, desktop and phone, light and dark; no ring after a click", async () => {
+  const dir = resolve(mockConfig.workspaceDir, "memory", "incoming-images", "2026-12-09");
+  mkdirSync(dir, { recursive: true });
+  const one = resolve(dir, "205416_web_owner_aaaa1111.png");
+  const two = resolve(dir, "205417_web_owner_bbbb2222.png");
+  writeFileSync(one, solidPng(800, 500));
+  writeFileSync(two, solidPng(400, 900));
+  const store = new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });
+  const t = Date.now();
+  store.append("dm:owner", { role: "user", channel: "web", timestamp: t, content: `[Sent an image, saved to: ${one}] one line of text` });
+  store.append("dm:owner", { role: "user", channel: "web", timestamp: t + 1, content: `[Sent 2 images, saved to: ${one}, ${two}] two pictures` });
+  const viewer = page.getByRole("dialog", { name: "Image" });
+  for (const [width, height, scheme] of [[1440, 900, "dark"], [390, 844, "light"]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.reload();
+    for (const [at, paged] of [[0, false], [1, true]] as const) {
+      const message = page.locator("article.message.user").nth(at);
+      await message.scrollIntoViewIfNeeded();
+      const thumbnail = message.getByRole("button", { name: "Open image" }).first();
+      await browserExpect.poll(() => message.getByRole("img", { name: "Image" }).evaluateAll((imgs: HTMLImageElement[]) => imgs.every((img) => img.complete && img.naturalWidth > 0))).toBe(true);
+      await browserExpect(thumbnail).toHaveAttribute("data-loaded", "true");
+      const tall = () => message.evaluate((el) => el.getBoundingClientRect().height);
+      const before = await tall();
+      await thumbnail.click();
+      await browserExpect(viewer).toBeVisible();
+      expect(await tall()).toBe(before);
+      // Not inside the message: as the last child of its `.markdown` it gave the text back a bottom margin.
+      await browserExpect(message.locator("[data-lightbox]")).toHaveCount(0);
+      if (paged) {
+        await page.getByRole("button", { name: "Next image" }).click();
+        await browserExpect(viewer.getByRole("img", { name: "Image 2 of 2" })).toBeVisible();
+        expect(await tall()).toBe(before);
+      }
+      await page.getByRole("button", { name: "Close image" }).click();
+      await browserExpect(viewer).toHaveCount(0);
+      expect(await tall()).toBe(before);
+      // Focus is back on the picture, without a ring: it came back after a click.
+      await browserExpect(thumbnail).toBeFocused();
+      expect(await thumbnail.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe("none");
+    }
+  }
+  // A ring on keyboard focus, and it takes no room. Safari can match :focus-visible on focus a script
+  // gives back after a click (Chromium does not), so a press is dispatched without moving focus, as
+  // such a click leaves it: the ring goes, until the keyboard is used again.
+  const message = page.locator("article.message.user").first();
+  const thumbnail = message.getByRole("button", { name: "Open image" });
+  const before = await message.evaluate((el) => el.getBoundingClientRect().height);
+  await thumbnail.focus();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  await browserExpect(thumbnail).toBeFocused();
+  const outline = () => thumbnail.evaluate((el) => getComputedStyle(el).outlineStyle);
+  expect(await outline()).toBe("solid");
+  expect(await message.evaluate((el) => el.getBoundingClientRect().height)).toBe(before);
+  await page.evaluate(() => document.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })));
+  expect(await thumbnail.evaluate((el) => el.matches(":focus-visible"))).toBe(true);
+  expect(await outline()).toBe("none");
+  await page.keyboard.press("Shift");
+  expect(await outline()).toBe("none");
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  expect(await outline()).toBe("solid");
+});
+
+it("a tooltip opens on keyboard focus and on hover, never on focus handed back after a click (closing the Tasks rail)", async () => {
+  const tasks = page.getByRole("button", { name: /^Tasks/ });
+  const tooltip = page.getByRole("tooltip", { name: "Tasks" });
+  await tasks.click();
+  await browserExpect(page.locator("#tasks-rail")).toHaveAttribute("data-state", "open");
+  await page.getByRole("button", { name: "Close tasks" }).click();
+  await browserExpect(page.locator("#tasks-rail")).toHaveCount(0);
+  // Focus goes back to the button that opened the rail (for the keyboard), with no tooltip on it.
+  await browserExpect(tasks).toBeFocused();
+  await page.waitForTimeout(800);
+  await browserExpect(page.getByRole("tooltip")).toHaveCount(0);
+  // Focus from the keyboard shows it.
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  await browserExpect(tasks).toBeFocused();
+  await browserExpect(tooltip).toBeVisible();
+  // A click elsewhere puts it away; hovering shows it again.
+  await page.mouse.click(700, 450);
+  await browserExpect(tooltip).toHaveCount(0);
+  await tasks.hover();
+  await browserExpect(tooltip).toBeVisible();
+});
+
 it("shows the Plan usage card with a named state and a refresh button", async () => {
   const card = page.getByRole("region", { name: /Plan usage/ });
   await browserExpect(card).toContainText("Usage isn't available here.");

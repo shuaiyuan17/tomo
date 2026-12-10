@@ -161,7 +161,9 @@ export function App() {
   const crowdedNow = useRef(crowded); crowdedNow.current = crowded;
   const railAwayNow = useRef(railAway); railAwayNow.current = railAway;
   const tasksOpenNow = useRef(tasksOpen); tasksOpenNow.current = tasksOpen;
-  const railMotion = useMountedFor(railOpen);
+  // Follows the open flag, not what is on screen: kept away, the rail is still open and mounted, so
+  // narrowing into the overlay layout (where nothing keeps it away) never remounts it.
+  const railMotion = useMountedFor(tasksOpen);
   // Wide, the rail is a column: it goes at once on closing, so the chat takes the room back in one reflow,
   // as it gave it up on opening (kept through a fade, it left an empty column, then the chat jumped).
   // Kept away, it stays mounted (hidden): an open sub-session and its unsent draft are still there when it returns.

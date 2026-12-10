@@ -462,6 +462,16 @@ it("below 1440px the room is never squeezed between both side columns: the one o
     await chat.click();
     await browserExpect.poll(() => widths(page)).toEqual({ roomy: true, chat: true, rail: false, sideways: false });
     await browserExpect(page.locator("#tasks-rail")).toBeAttached();
+    if (width === 1280) {
+      // Narrowed into the overlay layout after the close transition's time, the rail (and what is typed in it) is the same one, never remounted.
+      await page.locator("#tasks-rail").evaluate((el) => { (el as unknown as { kept: boolean }).kept = true; });
+      await page.waitForTimeout(400);
+      await page.setViewportSize({ width: 900, height: 760 });
+      await page.waitForTimeout(100);
+      expect(await page.locator("#tasks-rail").evaluate((el) => (el as unknown as { kept?: boolean }).kept)).toBe(true);
+      await page.setViewportSize({ width, height: 760 });
+      await page.waitForTimeout(100);
+    }
     await chat.click();
     await browserExpect.poll(() => widths(page)).toEqual({ roomy: true, chat: false, rail: true, sideways: false });
     // From the conversation alone (Tasks closed), one press of Tasks shows the rail.

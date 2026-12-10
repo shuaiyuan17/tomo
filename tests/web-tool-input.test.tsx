@@ -85,4 +85,26 @@ describe("Copy without the async clipboard", () => {
       if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard); else delete (navigator as { clipboard?: unknown }).clipboard;
     }
   });
+  it("where copying fails too, shows the real value in place and selects it there; the button never says Copied", async () => {
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+    const exec = Object.getOwnPropertyDescriptor(document, "execCommand");
+    Object.defineProperty(document, "execCommand", { configurable: true, value: () => false });
+    try {
+      await act(async () => root.render(createElement(ToolSection, { label: "Input", text: "cat '~'/a", copy: "cat '/Users/alice'/a" })));
+      const button = host.querySelector<HTMLButtonElement>("[data-slot=code-block-copy-button]")!;
+      await act(async () => button.click());
+      await act(async () => { await new Promise((resolve) => requestAnimationFrame(() => resolve(null))); });
+      const shown = host.querySelector("pre:not([data-copy-source])")!;
+      expect(shown.textContent).toBe("cat '/Users/alice'/a");
+      expect(host.querySelector("[data-copy-source]")).toBeNull();
+      const selection = window.getSelection()!;
+      expect(selection.toString()).toBe("cat '/Users/alice'/a");
+      expect(shown.contains(selection.anchorNode)).toBe(true);
+      expect(button.getAttribute("aria-label")).not.toMatch(/copied/i);
+    } finally {
+      if (exec) Object.defineProperty(document, "execCommand", exec); else delete (document as { execCommand?: unknown }).execCommand;
+      if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard); else delete (navigator as { clipboard?: unknown }).clipboard;
+    }
+  });
 });

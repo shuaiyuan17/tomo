@@ -64,6 +64,7 @@ import { SummonStore } from "./sessions/summon-store.js";
 import { PauseStore } from "./sessions/pause-store.js";
 import { createTomoInternalMcpServer } from "./mcp/internal-server.js";
 import { McpOAuthManager, TOKEN_REFRESH_SWEEP_INTERVAL_MS } from "./mcp/oauth.js";
+import { mcpConnectionStatusPath, writeMcpConnectionStatus } from "./mcp/connection-status-file.js";
 import { log } from "./logger.js";
 import { shortErrorMessage } from "./error-text.js";
 import { startChannels } from "./agent/channel-starter.js";
@@ -576,6 +577,8 @@ export class Agent {
           return "failed" as const;
         }),
       notifyOwner: (text) => this.notifyOwner(text),
+      recordMcpServerStates: (servers) =>
+        writeMcpConnectionStatus(mcpConnectionStatusPath(config.tomoHome), { pid: process.pid, updatedAt: Date.now(), servers }),
     } satisfies AllDeps<LiveSessionManagerDeps, "resumeGate">);
     this.forceCompactor = new ForceCompactor({
       hold: (key) => this.liveSessionManager.holdForForceCompact(key),

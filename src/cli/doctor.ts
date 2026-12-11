@@ -19,6 +19,10 @@ import { isOwnerHandle, type OwnerConfig } from "../owner.js";
 import type { TelegramTokenCheck } from "./setup-probes.js";
 import { matchesChannelBinding } from "../sessions/keys.js";
 import { nodeSupported } from "../node-version.js";
+import type { McpConnectionStatusRecord } from "../mcp/connection-status-file.js";
+import type { OAuthTokenStoreSummary } from "../mcp/oauth-token-summary.js";
+import type { PluginResolution } from "../agent/plugins.js";
+import type { CustomSkillsCheck } from "../workspace/skill-check.js";
 
 /** `info`: something doctor cannot check by itself; not counted as a problem. */
 export type CheckStatus = "ok" | "info" | "warn" | "fail";
@@ -30,6 +34,13 @@ export interface CheckResult {
   detail: string;
   /** One line: what to do about it. Only on warn/fail. */
   fix?: string;
+  /** One line per item the check looked at (a server, a plugin), each with its own mark. */
+  items?: CheckItem[];
+}
+
+export interface CheckItem {
+  status: "ok" | "info" | "warn";
+  text: string;
 }
 
 
@@ -76,6 +87,16 @@ export interface DoctorEnv {
   web?: { port: number; externalOrigin: string | null };
   /** Tailscale's view of this machine and its Serve settings (read-only). */
   tailscaleServe?: () => Promise<ServeObservation>;
+  /** The servers config.mcpServers kept, with the token store key of those that sign in with OAuth. */
+  mcpServers?: Record<string, { oauthKey?: string }>;
+  /** The last MCP state per server a daemon saw (data/mcp-status.json); used only when its pid is `daemonPid`. */
+  mcpStatus?: McpConnectionStatusRecord | null;
+  /** What the MCP OAuth token store holds, per key, without the tokens. */
+  oauthTokens?: () => OAuthTokenStoreSummary;
+  /** Where each config.plugins entry resolves to, or why not (the session start's own resolution). */
+  plugins?: () => PluginResolution[];
+  /** The owner's own skills in <workspace>/.claude/skills/. */
+  customSkills?: () => CustomSkillsCheck;
 }
 
 
@@ -227,10 +248,175 @@ export async function runDoctorChecks(env: DoctorEnv): Promise<CheckResult[]> {
     if (finding) add({ name: "Tailscale Serve", ...finding });
   }
 
+  const mcp = mcpCheck(env);
+  if (mcp) add(mcp);
+  const plugins = pluginsCheck(env);
+  if (plugins) add(plugins);
+  const skills = skillsCheck(env);
+  if (skills) add(skills);
+
   if (!env.telegramToken && !env.imessageEnabled && !env.webEnabled) {
     add({ name: "Channels", status: "fail", detail: "no channel, and the web UI is off", fix: "Run `tomo init`, or turn a channel on in `tomo config` → Channels" });
   }
   return results;
+}
+
+/** An expired OAuth token the running Tomo has had this long to renew counts as not renewing. */
+const OAUTH_RENEW_GRACE_MS = 10 * 60_000;
+const MCP_ENV_FIX = "Write the values into ~/.tomo/config.json (autostart does not see your shell's variables), then `tomo restart`";
+
+/**
+ * MCP servers: each kept server's last connection state (only what the
+ * running Tomo saw), its unset variables (the running Tomo's startup report),
+ * and for OAuth servers the stored sign-in. Entries config dropped are
+ * named and left to the Config line. Null with nothing configured.
+ */
+export function mcpCheck(env: DoctorEnv): CheckResult | null {
+  const servers = Object.entries(env.mcpServers ?? {});
+  const dropped = droppedMcpEntries(env.configIssues);
+  if (servers.length === 0 && dropped === 0) return null;
+  const running = env.daemonPid !== null;
+  const live = running && env.startupReport?.pid === env.daemonPid ? env.startupReport : null;
+  // The running daemon's own record: its pid, and (a reused pid) not older than its start, when its report says when that was.
+  const seen = running && env.mcpStatus?.pid === env.daemonPid && (!live || env.mcpStatus.updatedAt >= live.startedAt) ? env.mcpStatus.servers : null;
+  const tokens = servers.some(([, s]) => s.oauthKey !== undefined) ? env.oauthTokens?.() : undefined;
+  const items: CheckItem[] = [];
+  const fixes = new Set<string>();
+  const needs = { login: [] as string[], reconnect: [] as string[] };
+
+  for (const [name, server] of servers) {
+    const parts: string[] = [];
+    let status: CheckItem["status"] = "ok";
+    const warn = (text: string) => { parts.push(text); status = "warn"; };
+
+    if (running) {
+      const state = seen && Object.hasOwn(seen, name) ? seen[name] : undefined;
+      if (!seen) parts.push("connection not known (this Tomo has not recorded one yet)");
+      else if (!state) parts.push("not reported by a live session yet");
+      // Its sessions have closed (idle): the next one starts the server afresh, so an old failure is not a problem now.
+      else if (!state.live) { parts.push(`no live session now; last seen ${describeSeen(state.state)} ${roughAgo(env.now - (state.until ?? state.since))}`); if (state.state !== "connected") status = "info"; }
+      else if (state.state === "connected") parts.push(`connected ${lasting(env.now - state.since)}`);
+      else if (state.state === "pending") parts.push(`connecting ${lasting(env.now - state.since)}`);
+      else if (state.state === "disabled") { parts.push("turned off in the running Tomo"); status = "info"; }
+      else if (state.state === "needs-auth") { warn(`waiting for sign-in ${lasting(env.now - state.since)}`); needs.login.push(name); }
+      else { warn(`failing to connect ${lasting(env.now - state.since)}`); needs.reconnect.push(name); }
+    }
+
+    const missingEnv = live?.mcpMissingEnv;
+    const unset = missingEnv && Object.hasOwn(missingEnv, name) && Array.isArray(missingEnv[name]) ? missingEnv[name] : [];
+    if (unset.length > 0) { warn(`unset variables: ${unset.join(", ")}`); fixes.add(MCP_ENV_FIX); }
+
+    if (server.oauthKey !== undefined) {
+      if (!tokens) parts.push("OAuth sign-in not checked");
+      else if (tokens.kind === "unreadable") {
+        warn(`the OAuth token store could not be read (${tokens.detail})`);
+        fixes.add("Check workspace/secrets/mcp-oauth.json under ~/.tomo (doctor does not repair it)");
+      } else {
+        const token = Object.hasOwn(tokens.tokens, server.oauthKey) ? tokens.tokens[server.oauthKey] : undefined;
+        const expired = token?.expiresAt !== undefined && token.expiresAt <= env.now;
+        if (!token) { warn("not signed in (no stored OAuth token)"); needs.login.push(name); }
+        else if (token.clientRejected) { warn("the issuer rejected the stored OAuth client; sign in again"); needs.login.push(name); }
+        else if (expired && !token.hasRefreshToken) { warn("OAuth sign-in expired, and there is no refresh token"); needs.login.push(name); }
+        // Measured from when this Tomo could first have renewed it: the later of the expiry and its start.
+        else if (expired && live && env.now - Math.max(token.expiresAt!, live.startedAt) > OAUTH_RENEW_GRACE_MS) {
+          warn("OAuth token expired and the running Tomo has not renewed it"); needs.login.push(name);
+        } else if (expired) parts.push("OAuth token expired; Tomo renews it with the refresh token when it next uses it");
+        else if (token.hasRefreshToken || token.expiresAt === undefined) parts.push("signed in (OAuth)");
+        else parts.push(`signed in (OAuth, expires ${inTime(token.expiresAt - env.now)}, and has no refresh token)`);
+      }
+    }
+    items.push({ status, text: `${name}: ${parts.length > 0 ? parts.join("; ") : "configured"}` });
+  }
+  // Named neither here nor in the item: an invalid key may be a pasted secret. `tomo status` lists every issue.
+  if (dropped > 0) items.push({ status: "info", text: `${dropped === 1 ? "1 entry" : `${dropped} entries`} not loaded: invalid as written (see Config, or \`tomo status\` for all)` });
+
+  const login = [...new Set(needs.login)];
+  if (login.length > 0) fixes.add(`Send Tomo \`/mcp login ${login.length === 1 ? login[0] : "<server>"}\` in a private chat`);
+  if (needs.reconnect.length > 0) {
+    fixes.add(`Check the server's entry in ~/.tomo/config.json and \`tomo logs\`, then send Tomo \`/mcp reconnect ${needs.reconnect.length === 1 ? needs.reconnect[0] : "<server>"}\``);
+  }
+  const warned = items.filter((i) => i.status === "warn").length;
+  const detail = `${servers.length} configured${dropped > 0 ? `, ${dropped} not loaded` : ""}`
+    + (warned > 0 ? `; ${warned} need${warned === 1 ? "s" : ""} attention` : "")
+    + (running ? "" : " (Tomo is not running: connections not known)");
+  return { name: "MCP servers", status: warned > 0 ? "warn" : "ok", detail, ...(fixes.size > 0 ? { fix: [...fixes].join("; ") } : {}), items };
+}
+
+/** How many mcpServers entries config dropped (each is a configIssues line). */
+function droppedMcpEntries(issues: readonly string[]): number {
+  return issues.filter((issue) => /^mcpServers[[:]/.test(issue)).length;
+}
+
+/** Plugins: where each config.plugins entry resolves to, or why it does not. Null with none configured. */
+export function pluginsCheck(env: DoctorEnv): CheckResult | null {
+  const results = env.plugins?.() ?? [];
+  if (results.length === 0) return null;
+  const items: CheckItem[] = results.map((r): CheckItem => {
+    switch (r.status) {
+      case "resolved":
+        return r.noComponents
+          ? { status: "warn", text: `${r.ref} → ${r.plugin.path}, but nothing there Claude Code can load (no skills, commands, agents, hooks or plugin.json)` }
+          : { status: "ok", text: `${r.ref} → ${r.plugin.path}` };
+      case "not-a-directory": return { status: "warn", text: `${r.ref}: ${r.path} is not a directory` };
+      case "not-installed": return { status: "warn", text: `${r.ref}: not installed with \`claude plugin install\`${r.installedError !== undefined ? " (installed_plugins.json could not be read)" : ""}` };
+      case "ambiguous": return { status: "warn", text: `${r.ref}: more than one marketplace has it (${r.matches.join(", ")}); write it as name@marketplace` };
+      case "install-missing": return { status: "warn", text: `${r.ref}: installed as ${r.key}, but its folder is missing${r.path ? ` (${r.path})` : ""}` };
+      case "error": return { status: "warn", text: `${r.ref}: could not be resolved (${r.error})` };
+    }
+  });
+  const skipped = results.filter((r) => r.status !== "resolved").length;
+  const warned = items.filter((i) => i.status === "warn").length;
+  const loaded = results.length - skipped;
+  const detail = `${loaded} of ${results.length} found${skipped > 0 ? `; ${skipped} skipped when a session starts` : ""}`;
+  return warned > 0
+    ? { name: "Plugins", status: "warn", detail, fix: "Fix the entry in `plugins` in ~/.tomo/config.json (install a missing one with `claude plugin install <name>`), then `tomo restart`", items }
+    : { name: "Plugins", status: "ok", detail, items };
+}
+
+/** Skills: how many of the owner's own there are, and which ones Claude Code will not read as written. */
+export function skillsCheck(env: DoctorEnv): CheckResult | null {
+  const found = env.customSkills?.();
+  if (!found) return null;
+  if (found.kind === "unreadable") {
+    return { name: "Skills", status: "warn", detail: `the skills folder could not be read (${found.detail})`, fix: "Check the permissions of .claude/skills in Tomo's workspace" };
+  }
+  const more = found.truncated ? " (only the first entries were checked)" : "";
+  if (found.problems.length === 0) {
+    return { name: "Skills", status: "ok", detail: found.count === 0 ? `none of your own${more}` : `${found.count} of your own${more}` };
+  }
+  return {
+    name: "Skills", status: "warn",
+    detail: `${found.count} of your own; ${found.problems.length} may not load as meant${more}`,
+    fix: "Start each SKILL.md with a --- block holding name: and description:, closed by ---",
+    items: found.problems.map((p) => ({ status: "warn", text: `${p.name}: ${p.problem}` })),
+  };
+}
+
+function describeSeen(state: string): string {
+  return state === "failed" ? "failing to connect" : state === "needs-auth" ? "waiting for sign-in" : state === "pending" ? "connecting" : state === "disabled" ? "turned off" : "connected";
+}
+
+/** "5 min ago" / "just now". */
+function roughAgo(ms: number): string {
+  const amount = roughDuration(ms);
+  return amount === null ? "just now" : `${amount} ago`;
+}
+
+/** "for 5 min" / "for under a minute". */
+function lasting(ms: number): string {
+  const amount = roughDuration(ms);
+  return amount === null ? "for under a minute" : `for ${amount}`;
+}
+
+/** "in 2 h" / "in under a minute". */
+function inTime(ms: number): string {
+  const amount = roughDuration(ms);
+  return amount === null ? "in under a minute" : `in ${amount}`;
+}
+
+function roughDuration(ms: number): string | null {
+  const abs = Math.max(0, ms);
+  return abs < 60_000 ? null : abs < 3_600_000 ? `${Math.round(abs / 60_000)} min` : abs < 48 * 3_600_000 ? `${Math.round(abs / 3_600_000)} h` : `${Math.round(abs / 86_400_000)} d`;
 }
 
 function sameReason(a: string, b: string): boolean {
@@ -250,12 +436,14 @@ function label(channel: string): string {
 }
 
 const MARK: Record<CheckStatus, string> = { ok: "✓", info: "?", warn: "!", fail: "✗" };
+const ITEM_MARK: Record<CheckItem["status"], string> = { ok: "✓", info: "·", warn: "!" };
 
 export function renderDoctor(results: readonly CheckResult[]): string[] {
   const width = Math.max(...results.map((r) => r.name.length));
   const lines: string[] = [];
   for (const r of results) {
     lines.push(`${MARK[r.status]} ${r.name.padEnd(width)}  ${r.detail}`);
+    for (const item of r.items ?? []) lines.push(`  ${"".padEnd(width)}  ${ITEM_MARK[item.status]} ${item.text}`);
     if (r.fix && r.status !== "ok") lines.push(`  ${"".padEnd(width)}  Fix: ${r.fix}`);
   }
   const fails = results.filter((r) => r.status === "fail").length;
@@ -299,6 +487,12 @@ async function realDoctorEnv(): Promise<DoctorEnv> {
   const { terminalAppName } = await import("../startup-errors.js");
   const { checkTelegramToken, chatDbReadError, imsgVersion } = await import("./setup-probes.js");
   const { readWebStatus } = await import("../web/status-file.js");
+  const { join } = await import("node:path");
+  const { mcpConnectionStatusPath, readMcpConnectionStatus } = await import("../mcp/connection-status-file.js");
+  const { readOAuthTokenSummaries } = await import("../mcp/oauth-token-summary.js");
+  const { mcpOAuthTokenStorePath } = await import("../mcp/oauth.js");
+  const { inspectPlugins } = await import("../agent/plugins.js");
+  const { inspectCustomSkills } = await import("../workspace/skill-check.js");
   // Read the pid file without the lock or stale-file cleanup `tomo status` does: doctor writes nothing.
   const pidRecord = readPidFileRecord();
   const daemonPid = pidRecord && isRecordedProcessLive(pidRecord) ? pidRecord.pid : null;
@@ -339,6 +533,13 @@ async function realDoctorEnv(): Promise<DoctorEnv> {
       drift: drift ? drift.differences : null,
       reinstallCommand: drift?.reinstallCommand ?? "tomo autostart reinstall",
     },
+    mcpServers: Object.fromEntries(Object.entries(config.mcpServers ?? {})
+      .map(([name, entry]) => [name, entry.oauth ? { oauthKey: entry.oauth.tokenStoreKey } : {}])),
+    mcpStatus: readMcpConnectionStatus(mcpConnectionStatusPath(config.tomoHome)),
+    oauthTokens: () => readOAuthTokenSummaries(mcpOAuthTokenStorePath(config.workspaceDir)),
+    // The same arguments as the session start (sdk-options.ts), so doctor shows what a session would load.
+    plugins: () => inspectPlugins(config.plugins ?? [], undefined, config.tomoHome || undefined),
+    customSkills: () => inspectCustomSkills(join(config.workspaceDir, ".claude", "skills")),
   };
 }
 

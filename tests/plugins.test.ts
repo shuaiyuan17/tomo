@@ -2,7 +2,7 @@ import { describe, expect, it, beforeEach, afterEach } from "vitest";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resolvePlugins, type PluginSpec } from "../src/agent/plugins.js";
+import { inspectPlugins, resolvePlugins, type PluginSpec } from "../src/agent/plugins.js";
 
 let tmp: string;
 let claudePluginsDir: string;
@@ -156,5 +156,61 @@ describe("resolvePlugins", () => {
       { type: "local", path: dir },
       { type: "local", path: dir },
     ]);
+  });
+});
+
+describe("inspectPlugins", () => {
+  it("says where each ref resolves to, or why it does not", () => {
+    const local = makePluginDir("local-plugin");
+    const empty = makePluginDir("empty-plugin", false);
+    const tool = makePluginDir("cache/mkt/tool/1.0.0");
+    const a = makePluginDir("cache/a/dup/1.0.0");
+    const b = makePluginDir("cache/b/dup/1.0.0");
+    const file = join(tmp, "a-file");
+    writeFileSync(file, "x");
+    writeInstalled({
+      "tool@mkt": [{ scope: "user", installPath: tool }],
+      "dup@a": [{ installPath: a }],
+      "dup@b": [{ installPath: b }],
+      "gone@mkt": [{ installPath: join(tmp, "cache/mkt/gone/0.1.0") }],
+      "nopath@mkt": [{ scope: "user" }],
+    });
+    const specs: PluginSpec[] = [
+      { ref: local }, { ref: empty }, { ref: "tool" }, { ref: "tool@mkt", skipMcpDiscovery: true }, { ref: "dup" },
+      { ref: "gone@mkt" }, { ref: "nopath" }, { ref: "ghost" }, { ref: file }, { ref: "./missing" },
+    ];
+    const out = inspectPlugins(specs, claudePluginsDir, tmp);
+    expect(out).toEqual([
+      { ref: local, status: "resolved", plugin: { type: "local", path: local }, noComponents: false },
+      { ref: empty, status: "resolved", plugin: { type: "local", path: empty }, noComponents: true },
+      { ref: "tool", status: "resolved", plugin: { type: "local", path: tool }, key: "tool@mkt", noComponents: false },
+      { ref: "tool@mkt", status: "resolved", plugin: { type: "local", path: tool, skipMcpDiscovery: true }, key: "tool@mkt", noComponents: false },
+      { ref: "dup", status: "ambiguous", matches: ["dup@a", "dup@b"] },
+      { ref: "gone@mkt", status: "install-missing", key: "gone@mkt", path: join(tmp, "cache/mkt/gone/0.1.0") },
+      { ref: "nopath", status: "install-missing", key: "nopath@mkt" },
+      { ref: "ghost", status: "not-installed" },
+      { ref: file, status: "not-a-directory", path: file },
+      { ref: "./missing", status: "not-a-directory", path: join(tmp, "missing") },
+    ]);
+    // The session start loads exactly the resolved ones, in order.
+    expect(resolvePlugins(specs, claudePluginsDir, tmp)).toEqual([
+      { type: "local", path: local },
+      { type: "local", path: empty },
+      { type: "local", path: tool },
+      { type: "local", path: tool, skipMcpDiscovery: true },
+    ]);
+  });
+
+  it("tells a damaged installed_plugins.json from a missing one, once", () => {
+    mkdirSync(claudePluginsDir, { recursive: true });
+    expect(inspectPlugins([{ ref: "tool" }], claudePluginsDir)).toEqual([{ ref: "tool", status: "not-installed" }]);
+    writeFileSync(join(claudePluginsDir, "installed_plugins.json"), "{ not json");
+    const told: string[] = [];
+    const out = inspectPlugins([{ ref: "tool" }, { ref: "other" }], claudePluginsDir, undefined, (file) => told.push(file));
+    expect(out).toEqual([
+      { ref: "tool", status: "not-installed", installedError: expect.stringContaining("JSON") },
+      { ref: "other", status: "not-installed", installedError: expect.stringContaining("JSON") },
+    ]);
+    expect(told).toEqual([join(claudePluginsDir, "installed_plugins.json")]);
   });
 });

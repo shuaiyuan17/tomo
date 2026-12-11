@@ -51,6 +51,11 @@ const MCP_INITIALIZE_PROBE = {
   },
 };
 
+/** Where the MCP OAuth tokens are stored (`McpOAuthManager`'s default). */
+export function mcpOAuthTokenStorePath(workspaceDir: string): string {
+  return join(workspaceDir, "secrets", "mcp-oauth.json");
+}
+
 export interface OAuthTokenRecord {
   /**
    * Monotonic write counter for this store key, bumped on EVERY write. The
@@ -254,7 +259,7 @@ export class McpOAuthManager {
   constructor(options: McpOAuthManagerOptions) {
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.now = options.now ?? Date.now;
-    this.tokenStorePath = options.tokenStorePath ?? join(options.workspaceDir, "secrets", "mcp-oauth.json");
+    this.tokenStorePath = options.tokenStorePath ?? mcpOAuthTokenStorePath(options.workspaceDir);
     this.onServerAuthError = options.onServerAuthError;
     this.onServerAuthReady = options.onServerAuthReady;
   }

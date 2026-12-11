@@ -66,6 +66,8 @@ export function ScreenWindow({ bootstrap, refresh, live, compact, shown = true, 
   // Dragging moves the window by these (a GPU transform, no re-render or layout per pixel); let go, it stays
   // exactly where it is (no glide on), and the place is committed to its geometry and saved.
   const offsetX = useMotionValue(0), offsetY = useMotionValue(0);
+  /** While a drag or resize is held: re-clamps it to a changed viewport. */
+  const dragging = useRef<(() => void) | null>(null);
   const picture = useRef<HTMLDivElement>(null);
   const epoch = bootstrap?.epoch;
   const streaming = streamWanted({ open: true, live, visible, paused, epoch });
@@ -74,7 +76,8 @@ export function ScreenWindow({ bootstrap, refresh, live, compact, shown = true, 
   useEffect(() => { root.current?.focus(); }, []);
   // Keep the window inside the viewport when the browser window shrinks.
   useEffect(() => {
-    const onResize = () => setGeometry((old) => clampGeometry(old, viewport()));
+    // Mid-drag, the drag re-clamps its own place (so what is shown and what is let go stay the same).
+    const onResize = () => { if (dragging.current) dragging.current(); else setGeometry((old) => clampGeometry(old, viewport())); };
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
@@ -114,18 +117,22 @@ export function ScreenWindow({ bootstrap, refresh, live, compact, shown = true, 
     const target = event.currentTarget;
     target.setPointerCapture(event.pointerId);
     let latest = geometry;
+    const show = () => {
+      if (mode === "move") { offsetX.set(latest.x - geometry.x); offsetY.set(latest.y - geometry.y); }
+      else setGeometry(latest);
+    };
     const move = (e: PointerEvent) => {
       latest = clampGeometry(mode === "move"
         ? { ...start, x: start.x + e.clientX - start.px, y: start.y + e.clientY - start.py }
         : { ...start, width: start.width + e.clientX - start.px }, viewport());
-      if (mode === "move") { offsetX.set(latest.x - geometry.x); offsetY.set(latest.y - geometry.y); }
-      else setGeometry(latest);
+      show();
     };
+    dragging.current = () => { latest = clampGeometry(latest, viewport()); show(); };
     const up = () => {
       target.removeEventListener("pointermove", move); target.removeEventListener("pointerup", up); target.removeEventListener("pointercancel", up);
-      // Clamped again: the viewport may have shrunk since the last move.
-      if (mode === "resize") writeGeometry(safeStorage(), clampGeometry(latest, viewport()));
-      else settle(clampGeometry(latest, viewport()));
+      dragging.current = null;
+      if (mode === "resize") writeGeometry(safeStorage(), latest);
+      else settle(latest);
     };
     target.addEventListener("pointermove", move); target.addEventListener("pointerup", up); target.addEventListener("pointercancel", up);
   };

@@ -330,9 +330,9 @@ it("the screen window, flung by its title bar, stops exactly where the pointer l
     await page.mouse.move(box.x + 60 - i * 40, box.y + 18 - i * 16);
     // The last move goes straight into the release (still moving: a glide, if there were one, would start).
     if (i === 5) break;
-    const during = await at();
-    expect(during.x).toBeCloseTo(box.x - i * 40, 0);
-    expect(during.y).toBeCloseTo(box.y - i * 16, 0);
+    // Drawn on Motion's next frame: waited for, not read at once.
+    await browserExpect.poll(async () => { const p = await at(); return [Math.round(p.x), Math.round(p.y)]; }, { timeout: 2000 })
+      .toEqual([Math.round(box.x - i * 40), Math.round(box.y - i * 16)]);
   }
   await page.mouse.up();
   const released = await at();
@@ -358,6 +358,26 @@ it("the screen window, flung by its title bar, stops exactly where the pointer l
   expect(placed.transform).toBe("none");
   expect(placed.x).toBeCloseTo(placed.left, 0);
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem("tomo-screen-window")!).x)).toBe(placed.left);
+});
+
+it("the browser window narrowing mid-drag pulls the screen window in, and it is let go (and saved) where it is shown", async () => {
+  const page = await open();
+  await page.getByRole("button", { name: /^Screen/ }).click();
+  const win = page.locator("#screen-window");
+  await browserExpect.poll(() => win.evaluate((el) => Number(getComputedStyle(el).opacity))).toBe(1);
+  const box = (await win.boundingBox())!;
+  await page.mouse.move(box.x + 60, box.y + 18);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 50, box.y + 18);
+  await page.setViewportSize({ width: 1000, height: 860 });
+  // Pulled in at once, still held: its right edge inside the narrower page.
+  await browserExpect.poll(() => win.evaluate((el) => Math.round(el.getBoundingClientRect().right)), { timeout: 2000 }).toBeLessThanOrEqual(1000);
+  const shown = await win.evaluate((el) => Math.round(el.getBoundingClientRect().left));
+  await page.mouse.up();
+  const after = await win.evaluate((el) => ({ x: Math.round(el.getBoundingClientRect().left), left: parseFloat(el.style.left) }));
+  expect(after.x).toBe(shown);
+  expect(after.left).toBe(shown);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("tomo-screen-window")!).x)).toBe(shown);
 });
 
 it("caught mid-motion, a picture stops where it is", async () => {

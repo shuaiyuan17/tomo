@@ -3372,7 +3372,7 @@ export class Agent {
    * Refused while the owner's conversation has a turn running (it would be
    * cut off); the reason goes back to that conversation after the restart.
    */
-  restartFromWeb(): "restarting" | "busy" | "already-restarting" | "stopping" {
+  restartFromWeb(): "restarting" | "busy" | "already-restarting" | "stopping" | "failed" {
     const key = this.router.ownerSessionKey();
     if (key && this.liveSessionManager.hasTurnInFlight(key)) return "busy";
     return this.restarts.requestRestart(key ?? "", "The owner restarted Tomo from the web page so MCP server changes in config.json take effect.");

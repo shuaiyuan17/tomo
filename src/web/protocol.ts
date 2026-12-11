@@ -786,7 +786,12 @@ export interface WebMcpLive {
   missingEnv?: Record<string, string[]>;
 }
 /** `removed`: entries the running daemon has that the file no longer does (gone after a restart). */
-export interface WebMcpView { missing: boolean; servers: WebMcpServer[]; removed?: string[]; live: { available: boolean } & Omit<WebMcpLive, "loaded" | "missingEnv"> }
+export interface WebMcpView {
+  missing: boolean; servers: WebMcpServer[]; removed?: string[];
+  /** Some entry differs from what the daemon loaded, including any past the listed ones. */
+  restartNeeded?: boolean;
+  live: { available: boolean } & Omit<WebMcpLive, "loaded" | "missingEnv">;
+}
 /** The owner pressed Reconnect on one server (POST /api/v1/mcp/reconnect). */
 export const mcpReconnectSchema = z.object({ server: z.string().regex(MCP_LIVE_NAME_RE) }).strict();
 /** The owner pressed Restart (POST /api/v1/restart), and confirmed it. */

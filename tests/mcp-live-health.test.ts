@@ -74,15 +74,28 @@ describe("what a status read keeps", () => {
   it("keeps a failed server's reason as one scrubbed line, never the config", () => {
     const [row] = sanitizeMcpConnections([{ name: "docs", status: "failed", config: { headers: { Authorization: "Bearer xyz" } },
       error: "Error POSTing to https://user:pw@api.example.com/mcp?key=sk-ant-api03-abcdefghijklmnop12345 (HTTP 401):\n  Authorization: Bearer abcd1234efgh5678" }])!;
-    expect(row.error).toContain("https://api.example.com/mcp");
+    expect(row.error).toContain("https://api.example.com/…");
     expect(row.error).not.toMatch(/user:pw|key=|sk-ant|abcd1234efgh5678|\n/);
     expect(JSON.stringify(row)).not.toContain("xyz");
+  });
+
+  it("keeps only a URL's host: a path segment can be the token", () => {
+    const [row] = sanitizeMcpConnections([{ name: "docs", status: "failed", error: "GET https://mcp.example.com/v1/pathtoken0123456789/sse failed (HTTP 500)" }])!;
+    expect(row.error).toBe("GET https://mcp.example.com/… failed (HTTP 500)");
+  });
+
+  it("scrubs configured arguments and URL segments, even past the first cut", () => {
+    const literals = mcpSecretLiterals({ local: { server: { command: "node", args: ["--api-key", "argsecretvalue"] } },
+      remote: { server: { type: "http", url: "https://h.example/mcp/segsecretvalue?k=querysecretvalue" } } });
+    expect(scrubMcpError("bad key argsecretvalue at segsecretvalue querysecretvalue", literals)).toBe("bad key *** at *** ***");
+    const [row] = sanitizeMcpConnections([{ name: "local", status: "failed", error: `${"x ".repeat(600)}argsecretvalue` }])!;
+    expect(scrubMcpError(row.error!, literals)).not.toContain("argsecret");
   });
 
   it("drops the reason of a server that is not failed, and bounds it", () => {
     expect(sanitizeMcpConnections([{ name: "a", status: "connected", error: "old" }])).toEqual([{ name: "a", status: "connected" }]);
     const long = sanitizeMcpConnections([{ name: "a", status: "failed", error: "x ".repeat(5000) }])![0].error!;
-    expect(long.length).toBeLessThanOrEqual(1000);
+    expect(long.length).toBeLessThanOrEqual(4000);
     expect(scrubMcpError(long).length).toBeLessThanOrEqual(240);
   });
 

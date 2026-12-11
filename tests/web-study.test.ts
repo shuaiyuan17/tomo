@@ -141,6 +141,7 @@ describe("Study HTTP", () => {
     expect(byName.notes).toMatchObject({ pending: "changed", target: "notes-mcp" });
     expect(byName.typo).toMatchObject({ pending: "added", problem: 'needs a "command" (a program to run) or a "url" (a remote server)' });
     expect(value.removed).toEqual(["old"]);
+    expect(value.restartNeeded).toBe(true);
     const text = JSON.stringify(value);
     expect(text).not.toContain("loaded");
     expect(text).not.toContain("0".repeat(32));
@@ -153,6 +154,17 @@ describe("Study HTTP", () => {
     const { value } = await call("/mcp");
     expect((value.servers as WebMcpServer[])[0]).toMatchObject({ name: "docs", type: "http", pending: null });
     expect(value.removed).toEqual([]);
+    expect(value.restartNeeded).toBe(false);
+  });
+
+  it("needs a restart for a change past the listed entries too", async () => {
+    const servers = Object.fromEntries(Array.from({ length: 140 }, (_, i) => [`s${i}`, { command: `c${i}` }]));
+    writeFileSync(join(root, "config.json"), JSON.stringify({ mcpServers: servers }));
+    mcpExtra = { loaded: { ...mcpEntryFingerprints(servers), s139: "0".repeat(32) } };
+    const { value } = await call("/mcp");
+    expect((value.servers as WebMcpServer[]).length).toBe(128);
+    expect((value.servers as WebMcpServer[]).some((server) => server.pending)).toBe(false);
+    expect(value.restartNeeded).toBe(true);
   });
 
   it("serves real workspace data and never private memory or secrets", async () => {

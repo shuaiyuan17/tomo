@@ -150,7 +150,7 @@ export function Mcp({ reload, mutator, ownerId }: { reload: number; mutator: Mut
     return [...value.servers.map((server) => ({ name: server.name, server })), ...removed.map((name) => ({ name, removed: true })), ...extra.map((name) => ({ name }))];
   }, [value]);
   const ownerLive = !!value?.live.sessions.some((s) => s.sessionId === ownerId);
-  const restartNeeded = !!value && (value.servers.some((server) => server.pending) || (value.removed?.length ?? 0) > 0);
+  const restartNeeded = !!value && (value.restartNeeded ?? (value.servers.some((server) => server.pending) || (value.removed?.length ?? 0) > 0));
   const tools = useMemo(() => new Map((value?.live.tools ?? []).map((entry) => [entry.server, entry.tools])), [value]);
   return <Status resource={resource} empty={value && !rows.length ? <Empty icon={<Plug strokeWidth={1.75} />}>{value.live.available && !value.live.sessions.length
     ? t("mcp.emptyNoSession")

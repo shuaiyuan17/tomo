@@ -59,7 +59,7 @@ export const study = {
       action: "重启 Tomo", running: "正在重启…",
       started: "正在重启 Tomo。页面会自己重新连上，稍等几秒。",
       confirmTitle: "现在重启 Tomo？",
-      confirmBody: "所有对话会按 config.json 重新连接 MCP 服务器。Tomo 会离开几秒，不会丢东西。",
+      confirmBody: "所有对话会按 config.json 重新连接 MCP 服务器。Tomo 会离开几秒；这期间开始的回复，重启后会接着处理。",
       busy: "正在回复中，等结束后再重启。",
       alreadyRestarted: "页面加载后 Tomo 已经重启过，刷新一下页面。",
       unavailable: "现在无法重启。",

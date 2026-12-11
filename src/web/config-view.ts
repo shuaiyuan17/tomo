@@ -233,6 +233,9 @@ export function mcpView(
     const missing = missingEnv?.[server.name];
     return { ...server, pending, ...(missing?.length && !pending ? { missingEnv: missing.slice(0, 16) } : {}) };
   });
-  const removed = loaded ? Object.keys(loaded).filter((name) => !(name in saved.fingerprints)).slice(0, 128) : [];
-  return { missing: saved.missing, servers, removed, live: shown };
+  const removedAll = loaded ? Object.keys(loaded).filter((name) => !(name in saved.fingerprints)) : [];
+  // Over every entry, not only the listed ones.
+  const restartNeeded = !!loaded && (removedAll.length > 0
+    || Object.entries(saved.fingerprints).some(([name, digest]) => loaded[name] !== digest));
+  return { missing: saved.missing, servers, removed: removedAll.slice(0, 128), restartNeeded, live: shown };
 }

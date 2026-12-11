@@ -435,6 +435,17 @@ describe("a restart the owner asks for on the web page", () => {
     expect(coordinator.requestRestart("dm:shuai", "retry")).toBe("restarting");
   });
 
+  it("says so when no helper could start, and lets the next try run", () => {
+    vi.stubEnv("TOMO_RESTART_HELPER", "off");
+    try {
+      const coordinator = new RestartCoordinator({ isStopping: () => false, queuePendingErrorNote: () => {} });
+      expect(coordinator.requestRestart("dm:shuai", "x")).toBe("failed");
+      expect(coordinator.requestRestart("dm:shuai", "x")).toBe("failed");
+    } finally {
+      vi.stubEnv("TOMO_RESTART_HELPER", undefined);
+    }
+  });
+
   it("never restarts a daemon that is stopping", () => {
     const before = hoisted.spawnCalls.length;
     const coordinator = new RestartCoordinator({ isStopping: () => true, queuePendingErrorNote: () => {} });

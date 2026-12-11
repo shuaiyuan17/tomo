@@ -32,7 +32,7 @@ export interface WebSupervisorOptions extends WebDataOptions {
   /** The `mcpServers` the daemon started with: entry digests and unset variables (config.ts). */
   mcpLoaded?: () => { fingerprints: Record<string, string>; missingEnv: Record<string, string[]> };
   /** Restart Tomo for the owner (Agent.restartFromWeb). */
-  restart?: () => "restarting" | "busy" | "already-restarting" | "stopping";
+  restart?: () => "restarting" | "busy" | "already-restarting" | "stopping" | "failed";
   /** Tomo's own OAuth state of the configured external servers (no secrets). */
   mcpOAuth?: () => WebMcpLive["oauth"];
   /** Reconnect one MCP server on the owner conversation's live session. */
@@ -476,7 +476,7 @@ export class WebSupervisor implements WebLifecycle {
             if (!this.options.restart) throw new WebError(503, "service_unavailable");
             const outcome = this.options.restart();
             if (outcome === "busy") throw new WebError(409, "session_busy");
-            if (outcome === "stopping") throw new WebError(503, "service_unavailable");
+            if (outcome === "stopping" || outcome === "failed") throw new WebError(503, "service_unavailable");
             const result: WebRestartResult = { outcome };
             return result;
           }

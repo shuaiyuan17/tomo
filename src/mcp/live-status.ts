@@ -25,7 +25,7 @@ export const MAX_MCP_ERROR_CHARS = 240;
  * (Agent.readMcpStatuses). Longer, so no configured value is cut in half
  * before that scrub could recognise it.
  */
-const MAX_MCP_RAW_ERROR_CHARS = 1000;
+const MAX_MCP_RAW_ERROR_CHARS = 4000;
 export const MAX_MCP_TOOLS = 100;
 export const MAX_MCP_TOOL_DESCRIPTION_CHARS = 200;
 
@@ -45,8 +45,8 @@ export function scrubMcpError(text: string, literals: readonly string[] = [], ma
   for (const literal of literals) {
     if (literal.length >= 4) out = out.split(literal).join("***");
   }
-  out = out.replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]*@/gi, "$1")
-    .replace(/(\b[a-z][a-z0-9+.-]*:\/\/[^\s?#"']*)[?#][^\s"']*/gi, "$1");
+  // A URL keeps only its scheme and host: a path, query or userinfo can carry a token.
+  out = out.replace(/\b([a-z][a-z0-9+.-]*:\/\/)(?:[^\s/@"'<>]*@)?([^\s/?#"'<>]+)[^\s"'<>]*/gi, (_m, scheme: string, host: string) => `${scheme}${host}/…`);
   return oneLine(scrubSecretValues(out), max);
 }
 

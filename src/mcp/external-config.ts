@@ -175,7 +175,11 @@ export function mcpEntryFingerprints(raw: unknown): Record<string, string> {
 export function mcpSecretLiterals(servers: Readonly<Record<string, ExternalMcpServerConfig>>): string[] {
   const out = new Set<string>();
   for (const { server } of Object.values(servers)) {
-    const record = server as { headers?: Record<string, string>; env?: Record<string, string> };
+    const record = server as { headers?: Record<string, string>; env?: Record<string, string>; args?: string[]; url?: string };
+    // An argument or a URL path segment can be a key too (`--api-key …`, `/mcp/<token>/sse`); long ones only, so a flag stays readable.
+    for (const value of [...(record.args ?? []), ...urlSegments(record.url)]) {
+      if (value.trim().length >= 8) out.add(value.trim());
+    }
     for (const value of [...Object.values(record.headers ?? {}), ...Object.values(record.env ?? {})]) {
       const trimmed = value.trim();
       if (trimmed.length >= 4) out.add(trimmed);
@@ -185,6 +189,15 @@ export function mcpSecretLiterals(servers: Readonly<Record<string, ExternalMcpSe
   }
   // Longest first, so a value is replaced whole before a part of it.
   return [...out].sort((a, b) => b.length - a.length);
+}
+
+/** A URL's path segments and query values, for `mcpSecretLiterals`. */
+function urlSegments(url: string | undefined): string[] {
+  if (!url) return [];
+  try {
+    const parsed = new URL(url);
+    return [...parsed.pathname.split("/"), ...parsed.searchParams.values(), parsed.username, parsed.password].filter(Boolean);
+  } catch { return []; }
 }
 
 /** A value's kind for a problem line. Never the value itself: it may be a secret. */

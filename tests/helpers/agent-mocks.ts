@@ -90,6 +90,11 @@ export const mockSdk = {
   mcpReconnectFails: false,
   /** Runs (and is awaited) inside each `reconnectMcpServer` call, before it settles. */
   onMcpReconnect: undefined as undefined | ((name: string) => Promise<void> | void),
+  /** What `supportedCommands()` answers; undefined: the method is absent. */
+  commands: undefined as unknown[] | undefined,
+  /** Each `reloadSkills()` call, with how many prompts had reached the SDK by then; `reloadSkillsSupported: false` removes the method. */
+  skillReloads: [] as Array<{ promptsBefore: number }>,
+  reloadSkillsSupported: true,
   /** Every prompt the mock received, tagged with the session it ran on
    *  (from options.env.TOMO_SESSION_KEY). Lets a test assert WHICH session a
    *  turn ran on without depending on that turn delivering anything — which
@@ -121,6 +126,9 @@ export function resetMockSdk(): void {
   mockSdk.mcpReconnects = [];
   mockSdk.mcpReconnectFails = false;
   mockSdk.onMcpReconnect = undefined;
+  mockSdk.commands = undefined;
+  mockSdk.skillReloads = [];
+  mockSdk.reloadSkillsSupported = true;
   mockSdk.promptsBySession = [];
   mockSdk.optionsBySession = [];
 }
@@ -329,6 +337,15 @@ function createMockQuery(prompt: AsyncGenerator, sessionKey = "", systemPrompt =
     },
     get mcpServerStatus() {
       return mockSdk.mcpStatus ? async () => mockSdk.mcpStatus!.map((row) => ({ ...row })) : undefined;
+    },
+    get supportedCommands() {
+      return mockSdk.commands ? async () => mockSdk.commands!.map((row) => (row && typeof row === "object" ? { ...row } : row)) : undefined;
+    },
+    get reloadSkills() {
+      return mockSdk.reloadSkillsSupported ? async () => {
+        mockSdk.skillReloads.push({ promptsBefore: mockSdk.promptsBySession.length });
+        return { skills: [] };
+      } : undefined;
     },
     async reconnectMcpServer(name: string) {
       mockSdk.mcpReconnects.push(name);

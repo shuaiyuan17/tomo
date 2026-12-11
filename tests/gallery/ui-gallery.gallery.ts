@@ -509,7 +509,14 @@ async function boot(options: { conversation: boolean }): Promise<void> {
     mcpReconnect: async () => "reconnected",
     mcpLogin: { start: async () => ({ url: "about:blank#authorize", reused: false }), complete: async () => ({ status: "completed", server: "calendar" }) },
     // Writes nothing: the gallery's config.json stays as seeded.
-    mcpEdit: (edit) => edit.op === "add" ? { ok: true, names: Object.keys(edit.servers) } : { ok: true, names: [edit.name] } });
+    mcpEdit: (edit) => edit.op === "add" ? { ok: true, names: Object.keys(edit.servers) } : { ok: true, names: [edit.name] },
+
+    // The owner's live session's skills: one of the owner's own, the bundled ones, one from a plugin.
+    skills: async () => ({ truncated: false, skills: [
+      { name: "weekly-review", description: "Walk through the week's calendar, todos and notes, and draft a short review.", plugin: null },
+      { name: "tomo-system", description: "Check system status, debug issues, view session stats, manage sessions and cron jobs.", plugin: null },
+      { name: "tomo-lcm", description: "Context management: prune tool results, roll up history, search past conversations.", plugin: null },
+      { name: "demo-plugin:plug-skill", description: "A skill a plugin brought in.", plugin: "demo-plugin" }] }) });
   channel.attach(supervisor); theAgent.addChannel(channel); theAgent.addChannel(new MockChannel("telegram"));
   theAgent.onSubsessionsChanged(() => channel.publishSubsessionsChanged());
   theHome.attachWeb({ publish: (event) => channel.events.publish(event), available: () => supervisor.status().state === "running", mayShowTask: (key) => channel.mayShowTask(key) });
@@ -947,7 +954,7 @@ async function chromeSteps(page: Page, vp: Viewport, theme: Theme): Promise<void
       await snap({ target: group });
     } finally { await group.close(); }
   });
-  for (const tab of ["todos", "memory", "context", "model", "cost", "cron", "mcp", "config"]) {
+  for (const tab of ["todos", "memory", "context", "model", "cost", "cron", "mcp", "skills", "config"]) {
     await s("study", tab, async (snap) => {
       await page.goto(`${url}/#study/${tab}`);
       await page.waitForTimeout(900);

@@ -149,3 +149,21 @@ it("a restart while the owner's turn runs is a 409; otherwise the daemon restart
   expect(await post()).toEqual({ status: 200, body: JSON.stringify({ outcome: "restarting" }) });
   expect(asked).toBe(2);
 }, 12_000);
+
+it("the Skills page reads the owner's live session through the daemon, and the workspace folder without one", async () => {
+  const workspaceDir = join(root, "workspace");
+  mkdirSync(join(workspaceDir, ".claude", "skills", "from-disk"), { recursive: true });
+  writeFileSync(join(workspaceDir, ".claude", "skills", "from-disk", "SKILL.md"), "---\nname: from-disk\ndescription: On disk.\n---\n");
+  let live: Awaited<ReturnType<NonNullable<Parameters<typeof startWebProcess>[1]["skills"]>>> = {
+    truncated: false, skills: [{ name: "demo-plugin:plug-skill", description: "From a plugin.", plugin: "demo-plugin" }] };
+  const child = await startWebProcess(channel, { ...options(), workspaceDir, skills: async () => live });
+  supervisor = child.supervisor;
+  await child.bootstrap();
+  const read = async () => (await fetch(`${child.base}/api/v1/skills`, { headers: child.headers() })).json();
+  const folder = join(workspaceDir, ".claude", "skills") + "/";
+  expect(await read()).toEqual({ source: "live", noLive: null, truncated: false, folder, skills: [{ name: "demo-plugin:plug-skill", description: "From a plugin.", plugin: "demo-plugin" }] });
+  for (const [none, noLive] of [[undefined, "no-session"], [null, "no-answer"]] as const) {
+    live = none;
+    expect(await read()).toEqual({ source: "disk", noLive, truncated: false, folder, skills: [{ name: "from-disk", description: "On disk.", plugin: null }] });
+  }
+}, 12_000);

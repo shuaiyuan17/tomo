@@ -341,7 +341,7 @@ describe("local HTTP boundary", () => {
       `/api/v1/uploads/${"a".repeat(32)}`,
       // The Study reads: their feature tests only check the routes behind this gate.
       "/api/v1/todos", "/api/v1/memory/tree", "/api/v1/memory/file?path=TODO.md", "/api/v1/memory/search?q=test", "/api/v1/cron",
-      "/api/v1/config", "/api/v1/mcp", `/api/v1/sessions/${bootstrap.ownerId}/context`];
+      "/api/v1/config", "/api/v1/mcp", "/api/v1/skills", `/api/v1/sessions/${bootstrap.ownerId}/context`];
     for (const path of paths) {
       const result = await call(path, { headers: { cookie: undefined } });
       expect(result.status, path).toBe(401); expect(result.text, path).toBe('{"error":"authentication_required"}');

@@ -8,7 +8,7 @@ import type { WebChannel, WebLifecycle } from "../channels/web.js";
 import type { WebDataOptions } from "./data.js";
 import type { McpConnection, McpTool } from "../mcp/live-status.js";
 import type { McpConfigEdit } from "../mcp/config-edit.js";
-import { MAX_BUFFER_BYTES, rpcSchema, WebError, type WebMcpLive, type WebMcpEditResult, type WebMcpLoginCompleteResult, type WebMcpLoginResult, type WebMcpReconnectResult, type WebRestartResult } from "./protocol.js";
+import { MAX_BUFFER_BYTES, rpcSchema, WebError, type WebMcpLive, type WebMcpEditResult, type WebMcpLoginCompleteResult, type WebMcpLoginResult, type WebMcpReconnectResult, type WebRestartResult, type WebSkillsLive } from "./protocol.js";
 import { validAccessToken } from "./access.js";
 import { describeUnreadable } from "./sdk-transcript.js";
 import { describePairRefusal } from "./tailnet-pairing.js";
@@ -40,6 +40,8 @@ export interface WebSupervisorOptions extends WebDataOptions {
   restart?: () => "restarting" | "busy" | "already-restarting" | "stopping" | "failed";
   /** Tomo's own OAuth state of the configured external servers (no secrets). */
   mcpOAuth?: () => WebMcpLive["oauth"];
+  /** The skills the owner conversation's live session has loaded (undefined: none live; null: no answer). */
+  skills?: () => Promise<WebSkillsLive | undefined>;
   /** Reconnect one MCP server on the owner conversation's live session. */
   mcpReconnect?: (server: string) => Promise<WebMcpReconnectResult["outcome"] | "busy">;
   diagnostic?: (message: string, level?: DiagnosticLevel) => void;
@@ -463,6 +465,11 @@ export class WebSupervisor implements WebLifecycle {
               tools: [...tools].map(([server, list]) => ({ server, tools: list })),
               ...(loaded ? { loaded: loaded.fingerprints, missingEnv: loaded.missingEnv } : {}),
             };
+            return result;
+          }
+          if (input.method === "skills") {
+            const live = await this.options.skills?.();
+            const result: WebSkillsLive = live === undefined ? "none" : live;
             return result;
           }
           if (input.method === "mcp-reconnect") {

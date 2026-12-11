@@ -20,6 +20,7 @@ import { Todos } from "./study-todos.js";
 import { Cron } from "./study-cron.js";
 import { ModelPage } from "./study-model.js";
 import { Mcp } from "./study-mcp.js";
+import { Skills } from "./study-skills.js";
 import { formatWhen, memoryPathFromFocus, studyLabel, STUDY_PAGES, useResource, type StudyPage } from "./study-data.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 
@@ -34,7 +35,7 @@ import { SPRING } from "./motion.js";
 
 const INTRO = {
   todos: "intro.todos", memory: "intro.memory", context: "intro.context", model: "intro.model",
-  cost: "intro.cost", cron: "intro.cron", mcp: "intro.mcp", config: "intro.config",
+  cost: "intro.cost", cron: "intro.cron", mcp: "intro.mcp", skills: "intro.skills", config: "intro.config",
 } as const satisfies Record<StudyPage, string>;
 
 export function Study({ page, onPage, session, reload, inert, mutator, focus, cronRevision = 0 }: { page: StudyPage; onPage: (page: StudyPage) => void; session?: WebSession; reload: number; inert?: boolean; mutator: Mutator;
@@ -119,6 +120,7 @@ export function Study({ page, onPage, session, reload, inert, mutator, focus, cr
         {page === "cost" && <CostPage reload={key} focus={focus ?? null} />}
         {page === "cron" && <Cron reload={key + cronRevision} mutator={mutator} focus={focus ?? null} />}
         {page === "mcp" && <Mcp reload={key} mutator={mutator} ownerId={mutator.bootstrap?.ownerId} />}
+        {page === "skills" && <Skills reload={key} />}
         {page === "config" && <Config reload={key} />}
       </div>
     </Tabs>

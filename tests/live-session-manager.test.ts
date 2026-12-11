@@ -1,4 +1,6 @@
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
 
 // ---------------------------------------------------------------------------
 // Module mocks — a controllable LiveSession double so the manager's lifecycle
@@ -65,6 +67,10 @@ const { mockState } = vi.hoisted(() => ({
     reconnectGate: null as null | Promise<void>,
     /** lcm.groupCompactStyle as the mocked usesLcmCompact reads it ("sdk": groups compact in-process). */
     groupCompactStyle: "lcm" as "lcm" | "sdk",
+    /** Each reloadSkills() call: the session, and whether it was busy then. */
+    skillReloads: [] as Array<{ session: FakeSession; busy: boolean }>,
+    /** When set, reloadSkills() runs this (a failure, a hang). */
+    reloadSkillsImpl: null as null | (() => Promise<boolean>),
   },
 }));
 
@@ -116,6 +122,11 @@ vi.mock("../src/agent/live-session.js", () => {
     whenEventLoopDone() { return Promise.resolve(); }
     whenClosed() { return mockState.closeGate ?? Promise.resolve(); }
     async reconnectMcpServer(_name: string) { await mockState.reconnectGate; }
+    async readMcpStatus() { return null; }
+    async reloadSkills() {
+      mockState.skillReloads.push({ session: this, busy: this.busy });
+      return mockState.reloadSkillsImpl ? mockState.reloadSkillsImpl() : true;
+    }
     steeredRequestCount() { return 0; }
     waitForIdle() { return new Promise<void>((r) => this.idleResolvers.push(r)); }
     getSessionId() { return this.sessionId; }
@@ -199,12 +210,12 @@ vi.mock("../src/logger.js", () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
-const { config: mockConfig } = await import("../src/config.js") as unknown as { config: { liveSessionIdleTimeoutMs: number; sdkSessionsDir: string } };
+const { config: mockConfig } = await import("../src/config.js") as unknown as { config: { liveSessionIdleTimeoutMs: number; sdkSessionsDir: string; workspaceDir?: string } };
 afterAll(async () => {
   const { rmSync } = await import("node:fs");
   rmSync(mockConfig.sdkSessionsDir, { recursive: true, force: true });
 });
-const { LiveSessionManager, PROMPT_VARIANT_SWITCH_WAIT_MS, PROMPT_VARIANT_SWITCH_POLL_MS, IDLE_REAP_SWEEP_MS, IDLE_REAP_CLOSE_WAIT_MS, SDK_CLI_KILL_MS, SHUTDOWN_FLUSH_TIMEOUT_MS, SHUTDOWN_NOT_PROCESSED, PROMPT_RETIRE_BACKGROUND_WAIT_MS, PROMPT_RETIRE_REPORT_WAIT_MS } = await import("../src/agent/live-session-manager.js");
+const { LiveSessionManager, SKILLS_RELOAD_WAIT_MS, PROMPT_VARIANT_SWITCH_WAIT_MS, PROMPT_VARIANT_SWITCH_POLL_MS, IDLE_REAP_SWEEP_MS, IDLE_REAP_CLOSE_WAIT_MS, SDK_CLI_KILL_MS, SHUTDOWN_FLUSH_TIMEOUT_MS, SHUTDOWN_NOT_PROCESSED, PROMPT_RETIRE_BACKGROUND_WAIT_MS, PROMPT_RETIRE_REPORT_WAIT_MS } = await import("../src/agent/live-session-manager.js");
 const { log } = await import("../src/logger.js");
 const { SdkResultError } = await import("../src/agent/live-session.js");
 const { SharedPromptUnavailableError, SteerDeclinedError } = await import("../src/agent/sdk-result.js");
@@ -258,6 +269,9 @@ beforeEach(() => {
   mockState.reconnectGate = null;
   mockState.resumes = [];
   mockState.groupCompactStyle = "lcm";
+  mockState.skillReloads = [];
+  mockState.reloadSkillsImpl = null;
+  delete mockConfig.workspaceDir;
   mockConfig.liveSessionIdleTimeoutMs = 60 * 60 * 1000;
 });
 
@@ -3077,5 +3091,109 @@ describe("LiveSessionManager prompt variants (the dm: session's full and shared 
     want(OWNER_WANTS_SHARED);
     await manager.runWithRetry({ key: "dm:owner", prompt: `${ticket.prefix}owner 2`, contextNote: ticket });
     expect(sent.at(-1)).toMatchObject({ prompt: "owner 2", session: mockState.instances[1] });
+  });
+});
+
+describe("skills reload between turns", () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync, chmodSync, utimesSync } = require("node:fs") as typeof import("node:fs");
+  const { join } = require("node:path") as typeof import("node:path");
+  const { tmpdir } = require("node:os") as typeof import("node:os");
+  let workspace: string;
+  let skills: string;
+  beforeEach(() => {
+    workspace = mkdtempSync(join(tmpdir(), "tomo-lsm-skills-"));
+    skills = join(workspace, ".claude", "skills");
+    mkdirSync(join(skills, "tomo-system"), { recursive: true });
+    writeFileSync(join(skills, "tomo-system", "SKILL.md"), "---\nname: tomo-system\n---\n");
+    mockConfig.workspaceDir = workspace;
+  });
+  afterEach(() => { chmodSync(skills, 0o755); rmSync(workspace, { recursive: true, force: true }); });
+  const addSkill = (name: string) => {
+    mkdirSync(join(skills, name), { recursive: true });
+    writeFileSync(join(skills, name, "SKILL.md"), `---\nname: ${name}\ndescription: test\n---\n`);
+  };
+  /** A session that has finished its first turn (lastResult set), as after any real turn. */
+  async function warmSession(key = "telegram:1") {
+    const manager = new LiveSessionManager(makeDeps());
+    await manager.runWithRetry({ key, prompt: "first" });
+    const session = mockState.instances.at(-1)!;
+    session.lastResult = { ok: true };
+    return { manager, session, key };
+  }
+
+  it("reloads once before the next turn when a skill is added, and not again while nothing changes", async () => {
+    const { manager, session, key } = await warmSession();
+    await manager.runWithRetry({ key, prompt: "nothing changed" });
+    expect(mockState.skillReloads).toEqual([]);
+    addSkill("weekly-review");
+    await manager.runWithRetry({ key, prompt: "new skill" });
+    expect(mockState.skillReloads).toEqual([{ session, busy: false }]);
+    await manager.runWithRetry({ key, prompt: "again" });
+    expect(mockState.skillReloads).toHaveLength(1);
+  });
+
+  it("reloads when a SKILL.md is edited, for sub-sessions and groups too", async () => {
+    for (const [i, key] of ["task:abc", "telegram:-100"].entries()) {
+      mockState.skillReloads = [];
+      const { manager } = await warmSession(key);
+      const later = new Date(Date.now() + (i + 1) * 60_000);
+      writeFileSync(join(skills, "tomo-system", "SKILL.md"), "---\nname: tomo-system\ndescription: edited\n---\n");
+      utimesSync(join(skills, "tomo-system", "SKILL.md"), later, later);
+      await manager.runWithRetry({ key, prompt: "edited" });
+      expect(mockState.skillReloads, key).toHaveLength(1);
+    }
+  });
+
+  it("never reloads on a session's first turn, nor for a steer into a running turn", async () => {
+    const manager = new LiveSessionManager(makeDeps());
+    await manager.getOrCreateLiveSession("telegram:1");
+    addSkill("weekly-review");
+    await manager.runWithRetry({ key: "telegram:1", prompt: "first" });
+    expect(mockState.skillReloads).toEqual([]);
+    const session = mockState.instances.at(-1)!;
+    session.lastResult = { ok: true };
+    session.busy = true;
+    await manager.runWithRetry({ key: "telegram:1", prompt: "steer", steer: true });
+    expect(mockState.skillReloads).toEqual([]);
+    session.busy = false;
+    await manager.runWithRetry({ key: "telegram:1", prompt: "next" });
+    expect(mockState.skillReloads).toHaveLength(1);
+  });
+
+  it("does not reload when the folder cannot be read (unreadable is not empty)", async () => {
+    if (process.getuid?.() === 0) return; // root reads anything
+    const { manager, key } = await warmSession();
+    addSkill("weekly-review");
+    chmodSync(skills, 0o000);
+    await manager.runWithRetry({ key, prompt: "unreadable" });
+    expect(mockState.skillReloads).toEqual([]);
+  });
+
+  it("a failed reload only logs and is tried again before the next turn; a hung one lets the turn go ahead, and no second one starts", async () => {
+    const { manager, key, session } = await warmSession();
+    mockState.reloadSkillsImpl = () => Promise.reject(new Error("boom"));
+    addSkill("a-skill");
+    await expect(manager.runWithRetry({ key, prompt: "failing" })).resolves.toBe("ok");
+    expect(vi.mocked(log.warn)).toHaveBeenCalledWith(expect.objectContaining({ key }),
+      "Reloading skills failed; the session keeps the skills it had, and it is tried again before the next turn");
+    mockState.reloadSkillsImpl = null;
+    await manager.runWithRetry({ key, prompt: "retried" });
+    expect(mockState.skillReloads).toHaveLength(2);
+    await manager.runWithRetry({ key, prompt: "settled" });
+    expect(mockState.skillReloads).toHaveLength(2);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      mockState.reloadSkillsImpl = () => new Promise<boolean>(() => {});
+      addSkill("b-skill");
+      const turn = manager.runWithRetry({ key, prompt: "hung" });
+      while (mockState.skillReloads.length < 3) await new Promise((resolve) => setImmediate(resolve));
+      await vi.advanceTimersByTimeAsync(SKILLS_RELOAD_WAIT_MS);
+      await expect(turn).resolves.toBe("ok");
+      // Still out: the next turn does not start another one, even after another change.
+      addSkill("c-skill");
+      await manager.runWithRetry({ key, prompt: "while hung" });
+    } finally { vi.useRealTimers(); }
+    expect(session.sendArgs.map((a: { text: string }) => a.text)).toEqual(["first", "failing", "retried", "settled", "hung", "while hung"]);
+    expect(mockState.skillReloads).toHaveLength(3);
   });
 });

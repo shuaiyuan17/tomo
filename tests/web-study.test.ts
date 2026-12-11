@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { readSessionContext } from "../src/web/inspection.js";
 import { computeContextStats } from "../src/lcm/stats.js";
 import { readSummaryBlocks } from "../src/lcm/summary-reader.js";
@@ -63,6 +63,15 @@ describe("context", () => {
   });
 });
 
+describe("skills view", () => {
+  it("names the skills folder with the home folder as ~, and passes a live list through", async () => {
+    const data = new WebData({ workspaceDir: join(homedir(), "custom-ws"), sessionsDir: root, sdkSessionsDir: root });
+    expect(await data.skills({ skills: [{ name: "a", description: "b", plugin: null }], truncated: false }))
+      .toEqual({ source: "live", skills: [{ name: "a", description: "b", plugin: null }], truncated: false, folder: "~/custom-ws/.claude/skills/", noLive: null });
+    expect(await new WebData({ sessionsDir: root, sdkSessionsDir: root }).skills(null)).toEqual({ source: "unavailable", skills: [], truncated: false, folder: null, noLive: "no-answer" });
+  });
+});
+
 describe("Study HTTP", () => {
   let web: WebService;
   let channel: WebChannel;
@@ -116,7 +125,7 @@ describe("Study HTTP", () => {
   // header, Origin, CSRF, JSON, epoch) are tested once for every route in
   // web-http.test.ts; these tests check the routes themselves.
   it("answers every Study read to the owner", async () => {
-    for (const path of ["/todos", "/memory/tree", "/memory/file?path=TODO.md", "/memory/search?q=test", "/cron", "/config", "/mcp", `/sessions/${boot.ownerId}/context`]) {
+    for (const path of ["/todos", "/memory/tree", "/memory/file?path=TODO.md", "/memory/search?q=test", "/cron", "/config", "/mcp", "/skills", `/sessions/${boot.ownerId}/context`]) {
       expect((await call(path)).status, path).toBe(200);
     }
   });

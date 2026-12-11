@@ -1,6 +1,7 @@
 import { constants, statSync } from "node:fs";
 import { lstat, open, realpath, type FileHandle } from "node:fs/promises";
 import { basename, extname, join, sep } from "node:path";
+import { homedir } from "node:os";
 import { ownerBindings, ownerDisplayName, ownerSessionKey, OWNER_CHANNELS, type OwnerConfig } from "../owner.js";
 import { SessionStore } from "../sessions/store.js";
 import { readHistoryPage, HistoryReadError } from "../sessions/history-reader.js";
@@ -30,7 +31,14 @@ import { addDays, daysBetween, isCalendarDate, localParts, systemTimeZone } from
 import { usageDataDir } from "../usage/dir.js";
 import { readLatestLimitSample } from "../usage/limits-log.js";
 import { findPersonByName, loadPeople, personTimeZone } from "../people.js";
-import type { WebCost } from "./protocol.js";
+import type { WebCost, WebSkillsLive, WebSkillsView } from "./protocol.js";
+import { readSkillsFromDisk, workspaceSkillsDir } from "../workspace/skills-dir.js";
+
+/** `path` with the home folder shown as `~`. */
+function tildePath(path: string): string {
+  const home = homedir();
+  return home && (path === home || path.startsWith(home + sep)) ? "~" + path.slice(home.length) : path;
+}
 import type { Locale } from "../i18n/locales.js";
 
 export interface WebDataOptions {
@@ -453,6 +461,21 @@ export class WebData {
     const file = this.options.workspaceDir ? readHomeAsset(this.options.workspaceDir, decoded) : undefined;
     if (!file) throw new WebError(404, "asset_not_found");
     return file;
+  }
+
+  /**
+   * The workspace skills folder's skills, from their SKILL.md front matter
+   * (src/workspace/skills-dir.ts: bounded, never through a link), for when no
+   * live session can say what it loaded. Unreadable is "unavailable", never
+   * an empty list.
+   */
+  async skills(live: WebSkillsLive): Promise<WebSkillsView> {
+    const { workspaceDir } = this.options;
+    const folder = workspaceDir ? tildePath(workspaceSkillsDir(workspaceDir)) + "/" : null;
+    if (live && live !== "none") return { source: "live", ...live, folder, noLive: null };
+    const noLive = live === "none" ? "no-session" : "no-answer";
+    const list = workspaceDir ? await readSkillsFromDisk(workspaceDir) : null;
+    return list ? { source: "disk", ...list, folder, noLive } : { source: "unavailable", skills: [], truncated: false, folder, noLive };
   }
 
   /**

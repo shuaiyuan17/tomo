@@ -24,6 +24,7 @@ import { repairSdkSessionForResume } from "../sessions/repair.js";
 import { getSdkSessionPath } from "../sessions/store.js";
 import type { SessionMessage, UsageBaseline } from "../sessions/types.js";
 import { isDmSessionKey, isTaskSessionKey } from "../sessions/keys.js";
+import { skillsDirSignature, workspaceSkillsDir, type SkillList } from "../workspace/skills-dir.js";
 import type { UsageLedgerRow } from "../usage/ledger.js";
 import { SHUTDOWN_NOT_PROCESSED } from "./block-transcript.js";
 import { DELIVERY_TIMEOUT_MS, LiveSession, QUERY_TIMEOUT_ERROR_PREFIX, STEER_MERGED, SdkResultError, TurnInterruptedError, type McpAuthRefreshOutcome, type QueryResult, type ReplyContext, type TurnRequest } from "./live-session.js";
@@ -105,6 +106,12 @@ export interface PromptVariantNeed {
    */
   required: boolean;
 }
+
+/**
+ * How long a turn waits for the SDK to reload changed skills before it goes
+ * ahead anyway (the reload is then left to finish on its own).
+ */
+export const SKILLS_RELOAD_WAIT_MS = 5_000;
 
 /** Upper bound on how long /rewind waits for a stopped session to wind down. */
 export const REWIND_SUSPEND_TIMEOUT_MS = 10_000;
@@ -413,6 +420,10 @@ export class LiveSessionManager {
   /** Owner notices for SDK informational warnings, deduped per tag and session. */
   private readonly informationalNotices: InformationalNotices;
   /** Keys held by an explicit MCP reconnect: a turn waits (bounded) for it to finish. */
+  /** The skills-folder fingerprint each live session last loaded (preTurnSkills). */
+  private readonly skillsLoaded = new WeakMap<LiveSession, string | null>();
+  /** A reload still out (it outlived SKILLS_RELOAD_WAIT_MS): no second one meanwhile. */
+  private readonly skillsReloading = new WeakMap<LiveSession, Promise<void>>();
   private mcpReservations = new Map<string, Promise<unknown>>();
 
   constructor(private readonly deps: LiveSessionManagerDeps) {
@@ -648,6 +659,56 @@ export class LiveSessionManager {
     } catch (err) {
       log.warn({ key, err }, "Pre-turn MCP check failed; starting the turn anyway");
     }
+  }
+
+  /** The workspace skills folder every session loads from (undefined without a workspace). */
+  private skillsDir(): string | undefined {
+    const dir = (config as { workspaceDir?: unknown }).workspaceDir;
+    return typeof dir === "string" && dir ? workspaceSkillsDir(dir) : undefined;
+  }
+
+  /**
+   * Before a turn, holding the session (never during one): when the skills
+   * folder changed since this session last loaded it, ask the SDK to reload
+   * its skills, so a skill added or edited is there from the next message
+   * without a new session. Skipped on a session's first turn (its CLI may
+   * still be starting; the change is caught on the next one). An unreadable
+   * folder is no reason to reload. The new state counts as loaded only once
+   * the SDK confirms it (or cannot reload at all): a reload that failed is
+   * tried again before the next turn, never in a loop. A reload that does not
+   * answer within SKILLS_RELOAD_WAIT_MS is left to finish and the turn goes
+   * ahead (a hung SDK call must not hold the conversation); no second one
+   * starts while it is out. Never throws.
+   */
+  private async preTurnSkills(key: string, session: LiveSession): Promise<void> {
+    try {
+      const dir = this.skillsDir();
+      if (!dir || session.lastResult === null || !this.skillsLoaded.has(session) || this.skillsReloading.has(session)) return;
+      const current = skillsDirSignature(dir);
+      if (current === null || current === this.skillsLoaded.get(session)) return;
+      if (this.liveSessions.get(key) !== session || !session.isAlive() || session.isBusy()) return;
+      const reload = session.reloadSkills().then((done) => {
+        this.skillsLoaded.set(session, current);
+        if (done) log.info({ key }, "Skills folder changed; reloaded the session's skills");
+      }, (err: unknown) => {
+        log.warn({ key, err }, "Reloading skills failed; the session keeps the skills it had, and it is tried again before the next turn");
+      }).finally(() => { this.skillsReloading.delete(session); });
+      this.skillsReloading.set(session, reload);
+      if (!await withTimeout(reload, SKILLS_RELOAD_WAIT_MS)) log.warn({ key }, "Reloading skills is taking long; starting the turn anyway");
+    } catch (err) {
+      log.warn({ key, err }, "Pre-turn skills check failed; starting the turn anyway");
+    }
+  }
+
+  /**
+   * The skills the key's live session has loaded (web Study): `undefined`
+   * when it has no live session (never creates one), null when it did not
+   * answer.
+   */
+  async readSkills(key: string): Promise<SkillList | null | undefined> {
+    const session = this.liveSessions.get(key);
+    if (!session?.isAlive()) return undefined;
+    return session.readSkills();
   }
 
   isInteractiveTurn(key: string): boolean {
@@ -1188,6 +1249,10 @@ export class LiveSessionManager {
     // (linkAtInit).
     const plannedId = resumeId ? undefined : randomUUID();
     const model = this.deps.getModelOverride(key);
+    // What the CLI about to start will find in the skills folder; a later
+    // change is reloaded between turns (preTurnSkills).
+    const skillsDir = this.skillsDir();
+    const skillsAtStart = skillsDir ? skillsDirSignature(skillsDir) : null;
     const externalMcpServers = await this.deps.buildExternalMcpServers(key);
     const resumeBaseline = resumeId ? await this.deps.getUsageBaseline(key, resumeId) : undefined;
     // Per-session server instance: binds the caller's session key so tool
@@ -1238,6 +1303,7 @@ export class LiveSessionManager {
         ? { recordUsage: (build: () => UsageLedgerRow | undefined, onWritten: () => void) => this.deps.recordUsage?.(key, build, onWritten) }
         : {}),
     });
+    if (skillsDir) this.skillsLoaded.set(session, skillsAtStart);
     // RE-CHECKED AFTER THE AWAIT, NOT ONLY BEFORE IT. `buildExternalMcpServers`
     // yields — it can spend real time on OAuth — and stop() may have run its
     // one-time sweep of `liveSessions` while we were in there. Publishing now
@@ -1701,7 +1767,10 @@ export class LiveSessionManager {
           return this.refuseForShutdown(req, "session built after stop() began");
         }
         // A steer joins a turn already running; a fresh turn first settles MCP.
-        if (!steer && session.isAlive() && !session.isBusy()) await this.preTurnMcp(key, session);
+        if (!steer && session.isAlive() && !session.isBusy()) {
+          await this.preTurnMcp(key, session);
+          await this.preTurnSkills(key, session);
+        }
         if (token.interrupted) throw new TurnInterruptedError();
         // Both checked again with NO await before the prompt is handed over: a
         // compact may have rewritten the file, and a group's turn may have

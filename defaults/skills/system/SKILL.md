@@ -123,10 +123,10 @@ OAuth/token handling is harness-managed. Never ask the user for bearer tokens, O
 ### Built-in skills (`tomo-*`)
 Skills prefixed with `tomo-` are bundled with Tomo and automatically updated on every `tomo start`. Do not edit these — your changes will be overwritten on next restart.
 
-Current built-in skills: `tomo-system`, `tomo-lcm`, `tomo-browse`.
+Every `tomo-` folder in the skills directory is one of them.
 
 ### Custom / third-party skills
-Place skill directories under `~/.tomo/workspace/.claude/skills/`. Each skill needs a `SKILL.md` with YAML frontmatter (`name` and `description`). The harness picks them up automatically — restart Tomo to load new skills.
+Place skill directories under `.claude/skills/` in your workspace (your working directory: `~/.tomo/workspace/` unless `TOMO_WORKSPACE` moved it). Each skill needs a `SKILL.md` with YAML frontmatter (`name` and `description`). The harness picks them up automatically: before each message it checks the skills folder and reloads skills when something changed, so a skill you add or edit can be used from the next message on, with no restart and no new session. Skills in `~/.claude/skills/` (Claude Code's own folder) are not loaded.
 
 ```
 ~/.tomo/workspace/.claude/skills/

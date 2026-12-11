@@ -3426,6 +3426,15 @@ export class Agent {
     return this.restarts.requestRestart(key ?? "", "The owner restarted Tomo from the web page so MCP server changes in config.json take effect.");
   }
 
+  /**
+   * Read-only: the skills the owner's live session has loaded (web Study).
+   * `undefined` without one (never starts one), null when it did not answer.
+   */
+  readOwnerSkills() {
+    const key = this.router.ownerSessionKey();
+    return key ? this.liveSessionManager.readSkills(key) : Promise.resolve(undefined);
+  }
+
   /** An explicit reconnect of one MCP server on the owner's live session (web Study). */
   reconnectOwnerMcpServer(serverName: string): Promise<"reconnected" | "failed" | "busy" | "no-live-session"> {
     const key = this.router.ownerSessionKey();

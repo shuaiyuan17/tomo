@@ -11,6 +11,7 @@ import {
 import { randomUUID } from "node:crypto";
 import { log } from "../logger.js";
 import { McpLiveStatus, sanitizeMcpConnections, type McpConnection } from "../mcp/live-status.js";
+import { sanitizeSkillList, type SkillList } from "../workspace/skills-dir.js";
 import { shortErrorMessage } from "../error-text.js";
 import { watchBus } from "../watch/bus.js";
 import { clip, TOOL_DETAIL_LIMIT } from "../watch/protocol.js";
@@ -1983,6 +1984,36 @@ export class LiveSession {
   readMcpStatus(): Promise<McpConnection[] | null> {
     if (!this.alive) return Promise.resolve(null);
     return (this.mcpLiveStatus ??= new McpLiveStatus(this.q as unknown as { mcpServerStatus?: () => Promise<unknown> }, () => this.alive)).read();
+  }
+
+  private skillsRead?: Promise<SkillList | null>;
+  /**
+   * The skills this session has loaded (the SDK's `supportedCommands()`,
+   * sanitized: Claude Code's own commands left out). Bounded like the MCP
+   * read: one request in flight, null when it does not answer in time, the
+   * session is closed, or this SDK cannot say.
+   */
+  async readSkills(timeoutMs = 1000): Promise<SkillList | null> {
+    const runtimeQuery = this.q as unknown as { supportedCommands?: () => Promise<unknown> };
+    if (!this.alive || typeof runtimeQuery.supportedCommands !== "function") return null;
+    this.skillsRead ??= Promise.resolve().then(() => this.alive ? runtimeQuery.supportedCommands!.call(this.q) : null).then(sanitizeSkillList)
+      .catch(() => null).finally(() => { this.skillsRead = undefined; });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try { return await Promise.race([this.skillsRead, new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), timeoutMs); })]); }
+    finally { clearTimeout(timer); }
+  }
+
+  /**
+   * Ask the CLI to read the skills folder again (the SDK's `reloadSkills()`).
+   * False when this SDK has no such call; rejects when the reload fails.
+   * Only between turns: the caller holds the session (live-session-manager).
+   */
+  async reloadSkills(): Promise<boolean> {
+    const runtimeQuery = this.q as unknown as { reloadSkills?: () => Promise<unknown> };
+    if (!this.alive) throw new Error("Session is closed");
+    if (typeof runtimeQuery.reloadSkills !== "function") return false;
+    await runtimeQuery.reloadSkills.call(this.q);
+    return true;
   }
 
   /**

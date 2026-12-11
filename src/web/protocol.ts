@@ -829,6 +829,16 @@ export const restartSchema = z.object({ confirm: z.literal(true) }).strict();
 export interface WebRestartResult { outcome: "restarting" | "already-restarting" }
 /** Its answer: what the owner's live session made of it. */
 export interface WebMcpReconnectResult { outcome: "reconnected" | "failed" | "no-live-session" }
+/** One skill in the Study's Skills page. `plugin`: the plugin it came from (`plugin:skill` names). */
+export interface WebSkill { name: string; description: string; plugin: string | null }
+/** Daemon answer to the `skills` RPC: the owner's live session's skills; "none" without one; null when it did not answer. */
+export type WebSkillsLive = { skills: WebSkill[]; truncated: boolean } | "none" | null;
+/** GET /api/v1/skills: what the owner's live session loaded, else what the workspace folder holds ("disk"), else unreadable. */
+export interface WebSkillsView { source: "live" | "disk" | "unavailable"; skills: WebSkill[]; truncated: boolean;
+  /** Why the list is not the live session's: there is none, or it did not answer in time (null: it is). */
+  noLive: "no-session" | "no-answer" | null;
+  /** Where skills are installed (the workspace's `.claude/skills/`, home shown as `~`); null without a workspace. */
+  folder: string | null }
 /** One model the Study's Model page offers: an alias target, with every alias naming it. */
 export interface WebModelOption { id: string; label: string; aliases: string[] }
 /** The model of one browser session, and what it can be switched to (GET /models?session=). */
@@ -887,6 +897,8 @@ export const rpcSchema = z.discriminatedUnion("method", [
   z.object({ method: z.literal("snapshot"), cursor: z.string().max(128).optional() }).strict(),
   /** SDK-reported MCP connection state of live sessions (bounded; never probes). */
   z.object({ method: z.literal("mcp-status") }).strict(),
+  /** The skills the owner conversation's live session has loaded (bounded; never starts a session). */
+  z.object({ method: z.literal("skills") }).strict(),
   /** Reconnect one MCP server on the owner conversation's live session. */
   z.object({ method: z.literal("mcp-reconnect"), epoch: z.uuid(), server: z.string().regex(MCP_LIVE_NAME_RE) }).strict(),
   z.object({ method: z.literal("restart"), epoch: z.uuid() }).strict(),

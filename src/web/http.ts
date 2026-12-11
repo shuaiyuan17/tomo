@@ -16,6 +16,7 @@ import type { McpConfigEdit } from "../mcp/config-edit.js";
 import { PAIR_PATH, TailnetPairing, type PairDecision, type TailnetPairingOptions } from "./tailnet-pairing.js";
 import { clipSearchQuery, credentialSubmitSchema, permissionDecisionSchema, permissionRevokeSchema, cronChangeSchema, HOME_SNAPSHOT_MAX_BYTES, homeSnapshotSchema, MAX_BODY_BYTES, MAX_BUFFER_BYTES, mcpAddSchema, mcpLoginCompleteSchema, mcpLoginSchema, mcpRemoveSchema, mcpToggleSchema, mcpReconnectSchema, messageInputSchema, restartSchema, modelChangeSchema, rpcTimeoutMs, WebError,
   type EventEnvelope, type Rpc, type TaskAction, type WebCompaction, type WebHome, type WebMcpEditResult, type WebMcpLive, type WebRequest, type WebSync, type WebTaskAccess, type WebUsage, SUBSESSION_ID, subsessionDoneSchema, subsessionMessageSchema } from "./protocol.js";
+import type { WebSkillsLive } from "./protocol.js";
 import { homeSceneSchema } from "../home/scene.js";
 import { decodeSnapshotPng } from "../home/snapshot.js";
 
@@ -244,6 +245,12 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
           const live = await rpc({ method: "mcp-status" }).then((value) => ({ available: true, ...value as WebMcpLive }),
             (): { available: false } & WebMcpLive => ({ available: false, sessions: [], oauth: [] }));
           json(res, 200, mcpView(saved, live, mcpRev));
+          return;
+        }
+        if (url.pathname === "/api/v1/skills") {
+          // The owner's live session says what it loaded; without one, the workspace folder (read here, never through a link).
+          const live = await rpc({ method: "skills" }).then((value) => value as WebSkillsLive, (): WebSkillsLive => null);
+          json(res, 200, await deps.data.skills(live));
           return;
         }
         const context = /^\/api\/v1\/sessions\/([A-Za-z0-9_-]{43})\/context$/.exec(url.pathname);

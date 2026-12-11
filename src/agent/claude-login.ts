@@ -13,8 +13,12 @@ const LOGIN_TIMEOUT_MS = 10 * 60 * 1000;
  * matched, and /login sat silent for minutes).
  */
 const LOGIN_URL_WAIT_MS = 60 * 1000;
-/** The full sign-in link (it carries the `state` the pasted code is checked against). */
-const LOGIN_URL_RE = /https:\/\/[\w.-]*claude\.(?:com|ai)\/[\w/-]*oauth\/authorize\?[^\s]+/;
+/**
+ * The sign-in link, once the CLI has finished printing it (whitespace after
+ * it): a link cut at a chunk boundary must not be taken, or a full link would
+ * lose its `state` and with it the check of the pasted code.
+ */
+const LOGIN_URL_RE = /https:\/\/[\w.-]*claude\.(?:com|ai)\/[\w/-]*oauth\/authorize\?[^\s]+(?=\s)/;
 /**
  * Newer CLIs print a shortened link (no `state`) unless this is set. The full
  * one keeps the state check in {@link ClaudeLoginManager.complete}.

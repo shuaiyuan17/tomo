@@ -145,6 +145,7 @@ export class ImsgChannel implements Channel {
     this.inboundWatchdog = new ImsgInboundWatchdog({
       isStopping: () => this.rpc.isStopping,
       committedRowId: () => this.rpc.committedRowId,
+      rowInHandling: () => this.rpc.rowInHandling,
       newestInboundRowAfter: (rowId) => this.withChatDb((db) => newestInboundRowAfter(db, rowId)),
       resubscribe: (reason) => this.rpc.resubscribe(reason),
     }, config.inboundWatchdogIntervalMs ?? DEFAULT_INBOUND_WATCHDOG_INTERVAL_MS);

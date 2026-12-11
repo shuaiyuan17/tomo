@@ -1,12 +1,26 @@
 import { log } from "../logger.js";
 
 /**
- * How long a channel waits on a chat command before taking its next message.
- * Most commands answer in well under a second. One that is still running past
- * this (`/login` waiting on the Claude CLI, a verification probe) goes on in the
- * background and the channel moves on.
+ * How long a channel waits on a detachable command (see
+ * {@link isDetachableCommand}) before taking its next message. One still
+ * running past this goes on in the background and the channel moves on.
  */
 export const COMMAND_HANDOFF_WAIT_MS = 15_000;
+
+/**
+ * The commands whose hold on the inbound queue is bounded: the ones that wait
+ * on something outside Tomo (`/login` on the Claude CLI and its verification
+ * probe). Every other command keeps the channel's order and replay guarantees
+ * as they were: a command detached from the queue is not replayed if Tomo
+ * stops before it is done, and a later command no longer waits for it (a `/new`
+ * must not overtake a `/rewind`). For `/login` both are fine: a lost one is
+ * simply sent again, and replaying one would start a second login.
+ */
+const DETACHABLE_COMMANDS = new Set(["login"]);
+
+export function isDetachableCommand(command: string): boolean {
+  return DETACHABLE_COMMANDS.has(command);
+}
 
 /**
  * Bound how long a chat command holds its channel's inbound queue.

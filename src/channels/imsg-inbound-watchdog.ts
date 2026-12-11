@@ -13,6 +13,8 @@ export interface ImsgInboundWatchdogDeps {
    * `rowId`: null when there is none, undefined when chat.db cannot be read.
    */
   newestInboundRowAfter(rowId: number): number | null | undefined;
+  /** The longest-running watch row handler now (`since` in epoch ms), or null. */
+  rowInHandling(): { rowId: number; since: number } | null;
   /** Tear the watch subscription down and resubscribe from the cursor. False when it could not (a restart already pending). */
   resubscribe(reason: string): boolean;
 }
@@ -29,6 +31,12 @@ export interface ImsgInboundWatchdogDeps {
  * waiting. The subscription is then rebuilt from the cursor, which replays
  * exactly the rows not handled yet: nothing older (the cursor bounds it) and
  * nothing twice (the GUID dedupe store drops a row already dispatched).
+ *
+ * Not while a row is being handled: then the stream is not dead, a handler
+ * is holding the queue, and a rebuild would replay that row under its own
+ * still-running handler (a command run twice, a message handed over twice).
+ * That is logged as an error once per row, naming it and how long it has
+ * run; what frees the queue is the handler's own bound (command-handoff.ts).
  *
  * One rebuild per stuck row: if the same row is still unhandled an interval
  * after its rebuild, that is logged once as an error and left (a row that
@@ -47,6 +55,8 @@ export class ImsgInboundWatchdog {
   private rebuiltFor: number | null = null;
   /** The row already reported as still stuck after its rebuild. */
   private reportedStuck: number | null = null;
+  /** The row already reported as holding the queue. */
+  private reportedHeld: number | null = null;
 
   constructor(private readonly deps: ImsgInboundWatchdogDeps, private readonly intervalMs = DEFAULT_INBOUND_WATCHDOG_INTERVAL_MS) {}
 
@@ -85,6 +95,17 @@ export class ImsgInboundWatchdog {
     // A row seen a whole interval ago and still past the cursor.
     if (waiting === null || waiting <= cursor) return;
 
+    const handling = this.deps.rowInHandling();
+    if (handling) {
+      if (this.reportedHeld !== handling.rowId) {
+        this.reportedHeld = handling.rowId;
+        log.error(
+          { cursor, waitingRowId: waiting, newestRowId: newest, rowId: handling.rowId, handlingForMs: Date.now() - handling.since },
+          "imsg inbound held up: one row's handler has not finished, and received messages wait behind it",
+        );
+      }
+      return;
+    }
     if (this.rebuiltFor === waiting) {
       if (this.reportedStuck !== waiting) {
         this.reportedStuck = waiting;

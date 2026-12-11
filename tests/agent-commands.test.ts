@@ -36,7 +36,7 @@ import {
   resetConfig,
 } from "./helpers/agent-harness.js";
 import { PetStore } from "../src/mcp/pet-store.js";
-import { COMMAND_HANDOFF_WAIT_MS } from "../src/agent/command-handoff.js";
+import { COMMAND_HANDOFF_WAIT_MS, isDetachableCommand } from "../src/agent/command-handoff.js";
 import { ledgerFileName } from "../src/usage/ledger.js";
 
 
@@ -107,6 +107,11 @@ describe("chat commands", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("only /login is let go of: other commands keep holding the queue until they finish", () => {
+    expect(isDetachableCommand("login")).toBe(true);
+    for (const cmd of ["rewind", "new", "restore", "model", "mcp", "tasks", "summon"]) expect(isDetachableCommand(cmd)).toBe(false);
   });
 
   it("/login distinguishes a saved login from a failed verification probe and still restarts", async () => {

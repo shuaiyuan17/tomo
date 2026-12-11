@@ -143,6 +143,18 @@ describe("ClaudeLoginManager and the CLI's sign-in link (2026-12-10)", () => {
     expect(submitted).toBe("one-time-code#some-state\n");
   });
 
+  it("waits for the end of a link split across output chunks, so its state is kept", async () => {
+    const fake = fakeLoginProcess();
+    const manager = new ClaudeLoginManager({ spawnLogin: () => fake.child, verifyLogin: async () => {}, timeoutMs: 1_000, urlWaitMs: 1_000 });
+    const started = manager.start("shuai");
+    fake.stdout.write("visit: https://claude.com/cai/oauth/authorize?code=true");
+    await new Promise((r) => setImmediate(r));
+    fake.stdout.write("&state=test-state\nPaste code here > ");
+    await expect(started).resolves.toEqual({ url: LOGIN_URL, reused: false });
+    expect(await failureOf(manager.complete("shuai", "one-time-code#other-state"))).toEqual({ kind: "state_mismatch" });
+    manager.stop();
+  });
+
   it("fails start() soon, with what the CLI said, when no link comes", async () => {
     const fake = fakeLoginProcess();
     const manager = new ClaudeLoginManager({ spawnLogin: () => fake.child, verifyLogin: async () => {}, timeoutMs: 60_000, urlWaitMs: 10 });

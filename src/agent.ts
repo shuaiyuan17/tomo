@@ -80,7 +80,7 @@ import { RunningAgentsLedger } from "./agent/running-agents-ledger.js";
 import { InterruptedAgentNotices } from "./agent/interrupted-agent-notices.js";
 import { DurableInbox, LEGACY_INBOX_FILENAME } from "./agent/durable-inbox.js";
 import { ChatCommandHandler, backupConfigFile } from "./agent/commands.js";
-import { boundCommandHandoff } from "./agent/command-handoff.js";
+import { boundCommandHandoff, isDetachableCommand } from "./agent/command-handoff.js";
 import type { TaskBoard } from "./web/tasks.js";
 import { describeSessionModel, switchSessionModel, type ModelSwitchOutcome } from "./agent/model-switch.js";
 import { prepareSettledSessionRewind } from "./agent/settled-rewind.js";
@@ -1084,11 +1084,12 @@ export class Agent {
       // No owner set up: there is nobody to tell, so nothing to wait for.
       return owner === undefined || this.queuePendingNote(owner, markOwnerAudience(formatTomoEvent("skipped-message", `The owner could not be reached with this; pass it on: ${text}`)));
     });
-    // Bounded: a command still running holds no channel's inbound queue for long.
-    channel.onCommand((cmd, chatId, senderName, args, senderId) => boundCommandHandoff(
-      this.commands.handle(channel, cmd, chatId, senderName, args, senderId),
-      { command: cmd, channel: channel.name },
-    ));
+    channel.onCommand((cmd, chatId, senderName, args, senderId) => {
+      const run = this.commands.handle(channel, cmd, chatId, senderName, args, senderId);
+      // A command waiting on something outside Tomo (/login) holds the
+      // channel's inbound queue for a bounded time only.
+      return isDetachableCommand(cmd) ? boundCommandHandoff(run, { command: cmd, channel: channel.name }) : run;
+    });
     this.channels.push(channel);
   }
 

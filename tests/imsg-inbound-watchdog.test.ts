@@ -126,11 +126,12 @@ describe("imsg inbound watchdog, through the channel", () => {
 
 describe("ImsgInboundWatchdog", () => {
   function setup(initial: { cursor: number; newest: number | null | undefined }) {
-    const state = { ...initial, stopping: false, rebuildOk: true };
+    const state = { ...initial, stopping: false, rebuildOk: true, handling: null as { rowId: number; since: number } | null };
     const resubscribe = vi.fn(() => state.rebuildOk);
     const dog = new ImsgInboundWatchdog({
       isStopping: () => state.stopping,
       committedRowId: () => state.cursor,
+      rowInHandling: () => state.handling,
       newestInboundRowAfter: () => state.newest,
       resubscribe,
     }, 0);
@@ -154,6 +155,21 @@ describe("ImsgInboundWatchdog", () => {
     dog.check(); // 11 is still waiting: already rebuilt for, so left
     dog.check(); // 12 seen twice
     expect(resubscribe).toHaveBeenCalledTimes(2);
+  });
+
+  it("never rebuilds under a row whose handler is still running: reports it once instead", () => {
+    const error = vi.spyOn(log, "error");
+    const { state, resubscribe, dog } = setup({ cursor: 10, newest: 12 });
+    state.handling = { rowId: 11, since: Date.now() - 300_000 };
+    dog.check();
+    dog.check();
+    dog.check();
+    expect(resubscribe).not.toHaveBeenCalled();
+    expect(error.mock.calls.filter(([, msg]) => typeof msg === "string" && msg.startsWith("imsg inbound held up"))).toHaveLength(1);
+    // The handler finishes but the stream still delivers nothing: now rebuild.
+    state.handling = null;
+    dog.check();
+    expect(resubscribe).toHaveBeenCalledTimes(1);
   });
 
   it("forgets a row once the cursor passes it", () => {
@@ -202,6 +218,7 @@ describe("ImsgInboundWatchdog", () => {
     const dog = new ImsgInboundWatchdog({
       isStopping: () => false,
       committedRowId: () => state.cursor,
+      rowInHandling: () => null,
       newestInboundRowAfter: () => 11,
       resubscribe,
     }, 1_000);
@@ -212,6 +229,39 @@ describe("ImsgInboundWatchdog", () => {
     state.cursor = 11;
     vi.advanceTimersByTime(10_000);
     expect(resubscribe).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("imsg inbound watchdog and a handler that hangs", () => {
+  it("does not replay a row under its own running handler (no second run of the command)", async () => {
+    await withTempDir("tomo-imsg-watchdog-held-", async (dir) => {
+      const chatDb = fakeChatDb([]);
+      const { channel, children } = makeChannel({
+        config: { cursorStorePath: join(dir, "cursor.json"), restartDelaysMs: [1], inboundWatchdogIntervalMs: 0, openChatDb: () => chatDb.open() },
+      });
+      await channel.start();
+      channel.onMessage(async () => true);
+      const runs: string[] = [];
+      channel.onCommand(async (command) => { runs.push(command); await new Promise(() => {}); });
+
+      chatDb.rows.push(100);
+      children[0].notifyMessage(inboundMessage({ id: 100, guid: "g-100", text: "hi" }));
+      await waitFor(() => expect(cursorOf(channel)).toBe(100));
+      chatDb.rows.push(101, 102);
+      children[0].notifyMessage(inboundMessage({ id: 101, guid: "g-101", text: "/login" }));
+      children[0].notifyMessage(inboundMessage({ id: 102, guid: "g-102", text: "yoo yoo" }));
+      await waitFor(() => expect(runs).toEqual(["login"]));
+      checkWatchdog(channel);
+      checkWatchdog(channel);
+      checkWatchdog(channel);
+      // Long enough for a (1 ms backoff) rebuild to have subscribed again.
+      await new Promise((r) => setTimeout(r, 30));
+      expect(subscribes(children)).toHaveLength(1);
+      expect(runs).toEqual(["login"]);
+      // Teardown would wait on the hung row forever; kill the children instead.
+      (channel as unknown as { rpc: { closeIngestion(): void; killChild(): void } }).rpc.closeIngestion();
+      (channel as unknown as { rpc: { killChild(): void } }).rpc.killChild();
+    });
   });
 });
 

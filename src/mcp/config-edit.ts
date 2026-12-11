@@ -17,8 +17,6 @@ import { backupFileIfExistsSync, isEnoent, writeJsonAtomicSync } from "../fs-uti
 import { isRecord } from "../is-record.js";
 import { inspectExternalMcpServers, mcpEntryFingerprints, SERVER_NAME_RE } from "./external-config.js";
 
-/** At most this many entries in one paste. */
-export const MAX_MCP_ADD = 16;
 /** The Study lists this many entries (config-view); no edit adds past it. */
 export const MAX_MCP_LISTED = 128;
 /** The largest config.json the Study reads (config-view); no edit writes past it. */

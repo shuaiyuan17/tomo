@@ -6,6 +6,7 @@ import { SHELF_DIR } from "../shelf/files.js";
 import { defaultPeopleDirs, loadPeople, renderPeopleRoster } from "../people.js";
 import { PRIVATE_MEMORY_SUBDIR, isPrivateIndexLine } from "./private-memory.js";
 import { MEMORY_HISTORY_DAYS } from "../memory/history.js";
+import { isEnoent } from "../fs-utils.js";
 import {
   collectMemoryFiles,
   MEMORY_FILES_HEADER,
@@ -277,7 +278,7 @@ function coreFileLines(path: string, strict: boolean): string[] | null {
     try {
       raw = readFileSync(path, "utf-8");
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+      if (isEnoent(err)) return null;
       throw err;
     }
   } else {
@@ -322,7 +323,7 @@ export function setMemoryGroupLabels(lookup: ((dir: string) => string | undefine
 function memoryFilesLines(withoutPrivate: boolean, strict = false): string[] {
   let root: string;
   try { root = realpathSync(MEMORY_DIR); } catch (err) {
-    if (strict && (err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    if (strict && !isEnoent(err)) throw err;
     return renderMemoryFilesList([], { audience: withoutPrivate ? "shared" : "full" });
   }
   // Only the top of each file: the list needs the frontmatter, and a huge file must not stall the daemon.

@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { mkdirSync, readFileSync, renameSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { writeFileAtomicSync } from "../fs-utils.js";
+import { isEnoent, writeFileAtomicSync } from "../fs-utils.js";
 import { log } from "../logger.js";
 import type { McpServerConfig } from "@anthropic-ai/claude-agent-sdk";
 import type { ExternalMcpServerConfig, McpOAuthConfig } from "./external-config.js";
@@ -1006,7 +1006,7 @@ export class McpOAuthManager {
     try {
       text = readFileSync(this.tokenStorePath, "utf-8");
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") return {};
+      if (isEnoent(err)) return {};
       throw err;
     }
     const store = JSON.parse(text) as unknown;

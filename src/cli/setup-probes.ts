@@ -5,6 +5,7 @@
 import { execFile } from "node:child_process";
 import { closeSync, openSync, readSync } from "node:fs";
 import { DEFAULT_CHAT_DB_PATH } from "../channels/imsg-rpc.js";
+import { isEnoent } from "../fs-utils.js";
 
 export type TelegramTokenCheck =
   | { kind: "ok"; username: string; id: number }
@@ -55,7 +56,7 @@ export function chatDbReadError(path = DEFAULT_CHAT_DB_PATH): "missing" | "no-ac
     readSync(fd, Buffer.alloc(16), 0, 16, 0);
     return null;
   } catch (err) {
-    return (err as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : "no-access";
+    return isEnoent(err) ? "missing" : "no-access";
   } finally {
     if (fd !== undefined) try { closeSync(fd); } catch { /* read-only */ }
   }

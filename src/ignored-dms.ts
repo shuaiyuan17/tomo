@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { writeJsonAtomicSync } from "./fs-utils.js";
+import { isEnoent, writeJsonAtomicSync } from "./fs-utils.js";
 import { log } from "./logger.js";
 
 /**
@@ -61,7 +61,7 @@ export class IgnoredDmRecorder {
     try {
       this.entries = parseIgnoredDms(readFileSync(path, "utf8")).telegram;
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "ENOENT") writable = false;
+      if (!isEnoent(err)) writable = false;
     }
     this.writable = writable;
   }

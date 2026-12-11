@@ -1,6 +1,7 @@
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { join } from "node:path";
+import { MAX_MCP_LISTED } from "../mcp/config-edit.js";
 import { isSecretFieldName, scrubSecretValues } from "../redact.js";
 import { WebError, type WebConfigField, type WebConfigView, type WebMcpLive, type WebMcpServer, type WebMcpView } from "./protocol.js";
 import { isEnoent } from "../fs-utils.js";
@@ -161,7 +162,7 @@ export function mcpServers(value: Record<string, unknown>): WebMcpServer[] {
   if (!isRecord(saved)) return [];
   // The daemon's own reading of each entry: why it was dropped, if it was.
   const { problemByServer } = inspectExternalMcpServers(saved, {});
-  return Object.entries(saved).slice(0, 128).map(([name, server]) => {
+  return Object.entries(saved).slice(0, MAX_MCP_LISTED).map(([name, server]) => {
     const entry = isRecord(server) ? server : {};
     const type = typeof entry.type === "string" && MCP_TYPES.has(entry.type) ? entry.type
       : typeof entry.url === "string" && typeof entry.command !== "string" ? "http" : "stdio";

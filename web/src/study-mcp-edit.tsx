@@ -19,6 +19,8 @@ import { card, meta, type Mutator } from "./study-ui.js";
 
 /** A name config.json takes for an MCP server (the daemon checks again). */
 const NAME_RE = /^[A-Za-z0-9._-]{1,128}$/;
+/** As the daemon's `editableName`: not "__proto__", ".", "..". */
+const editable = (name: string) => NAME_RE.test(name) && name !== "__proto__" && name !== "." && name !== "..";
 const MAX_ADD = 16;
 
 type Entry = Record<string, unknown>;
@@ -58,7 +60,7 @@ export function parseMcpPaste(text: string, name = ""): McpPaste {
   if (!entries.length) return { error: deferred.t("study:mcp.edit.paste.noServers") };
   if (entries.length > MAX_ADD) return { error: deferred.t("study:mcp.edit.paste.tooMany") };
   for (const [key, entry] of entries) {
-    if (!NAME_RE.test(key) || key === "__proto__") return { error: deferred.t("study:mcp.edit.paste.badName") };
+    if (!editable(key)) return { error: deferred.t("study:mcp.edit.paste.badName") };
     if (!isEntry(entry) || !looksLikeServer(entry)) return { error: deferred.t("study:mcp.edit.paste.noServers") };
   }
   return { servers: Object.fromEntries(entries) as Record<string, Entry> };
@@ -86,7 +88,7 @@ export function splitCommandLine(line: string): string[] {
 /** The form's three fields as one entry: a URL is a remote server, anything else a command to run. */
 export function formEntry(name: string, target: string, oauth: boolean): McpPaste {
   const key = name.trim();
-  if (!NAME_RE.test(key) || key === "__proto__") return { error: deferred.t("study:mcp.edit.form.badName") };
+  if (!editable(key)) return { error: deferred.t("study:mcp.edit.form.badName") };
   const line = target.trim();
   if (!line) return { error: deferred.t("study:mcp.edit.form.noTarget") };
   if (/^https?:\/\//i.test(line)) return { servers: { [key]: { type: "http", url: line, ...(oauth ? { oauth: {} } : {}) } } };
@@ -195,7 +197,7 @@ export function McpEntryControls({ server, mutator, onDone }: { server: WebMcpSe
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState<Message | null>(null);
   const path = `/mcp/servers/${encodeURIComponent(server.name)}`;
-  const writable = !!mutator.bootstrap && mutator.live && !!server.rev;
+  const writable = !!mutator.bootstrap && mutator.live && !!server.rev && editable(server.name);
   const toggle = async (enabled: boolean) => {
     setBusy(true); setNote(null);
     try { const problem = await send(path, "PATCH", { enabled, rev: server.rev }, mutator); setNote(problem); if (!problem) onDone(); }

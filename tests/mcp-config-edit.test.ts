@@ -86,6 +86,15 @@ describe("editMcpServers", () => {
     expect(read()).toEqual({ mcpServers: { notes: { command: "n" } } });
   });
 
+  it("refuses names the page could not edit, and a server past the 128 it lists", () => {
+    writeFileSync(file, JSON.stringify(JSON.parse('{"mcpServers": {"__proto__": {"enabled": false, "type": "http"}}}')));
+    expect(editMcpServers(file, backup, { op: "set-enabled", name: "__proto__", enabled: true, from: mcpEntryFingerprints(JSON.parse('{"__proto__": {"enabled": false, "type": "http"}}'))["__proto__"]! }))
+      .toMatchObject({ ok: false, error: "mcp_invalid", name: "__proto__" });
+    for (const name of [".", ".."]) expect(editMcpServers(file, backup, { op: "add", servers: { [name]: { command: "x" } } })).toMatchObject({ ok: false, error: "mcp_invalid", name });
+    writeFileSync(file, JSON.stringify({ mcpServers: Object.fromEntries(Array.from({ length: 128 }, (_, i) => [`s${i}`, { command: "c" }])) }));
+    expect(editMcpServers(file, backup, { op: "add", servers: { more: { command: "m" } } })).toMatchObject({ ok: false, error: "mcp_invalid", problem: "more than 128 servers" });
+  });
+
   it("takes names like constructor as ordinary entries, and refuses __proto__", () => {
     writeFileSync(file, JSON.stringify({ mcpServers: {} }));
     expect(editMcpServers(file, backup, { op: "add", servers: { constructor: { command: "c" } } })).toMatchObject({ ok: true });

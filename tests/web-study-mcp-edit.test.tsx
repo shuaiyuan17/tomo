@@ -47,6 +47,7 @@ describe("reading a pasted server", () => {
     expect(fails('{ "mcpServers": {} }')).toBe("study:mcp.edit.paste.noServers");
     expect(fails('{ "x": { "cmd": "a" } }')).toBe("study:mcp.edit.paste.noServers");
     expect(fails('{ "bad name": { "command": "a" } }')).toBe("study:mcp.edit.paste.badName");
+    expect(fails('{ "..": { "command": "a" } }')).toBe("study:mcp.edit.paste.badName");
     expect(fails(JSON.stringify(Object.fromEntries(Array.from({ length: 17 }, (_, i) => [`s${i}`, { command: "c" }]))))).toBe("study:mcp.edit.paste.tooMany");
   });
 });

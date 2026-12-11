@@ -19,6 +19,8 @@ import { inspectExternalMcpServers, mcpEntryFingerprints, SERVER_NAME_RE } from 
 
 /** At most this many entries in one paste. */
 export const MAX_MCP_ADD = 16;
+/** The Study lists this many entries (config-view); no edit adds past it. */
+export const MAX_MCP_LISTED = 128;
 
 export type McpConfigEdit =
   | { op: "add"; servers: Record<string, Record<string, unknown>> }
@@ -57,10 +59,11 @@ export function editMcpServers(configPath: string, backupPath: string, edit: Mcp
 
     if (edit.op === "add") {
       const names = Object.keys(edit.servers);
+      // The page lists the first MAX_MCP_LISTED; one past that it could not turn off or remove.
+      if (Object.keys(servers).length + names.length > MAX_MCP_LISTED) return { ok: false, error: "mcp_invalid", name: names[0], problem: `more than ${MAX_MCP_LISTED} servers` };
       for (const name of names) {
         if (Object.hasOwn(servers, name)) return { ok: false, error: "mcp_exists", name };
-        // "__proto__" passes the name pattern but is no name to keep in a plain object.
-        if (!SERVER_NAME_RE.test(name) || name === "__proto__") return { ok: false, error: "mcp_invalid", name, problem: "invalid name" };
+        if (!editableName(name)) return { ok: false, error: "mcp_invalid", name, problem: "invalid name" };
         // Checked as written (its enabled / disabled values), then as it would
         // load once enabled, so a disabled entry cannot hide a broken one.
         const problem = loadProblem(name, edit.servers[name]!) ?? loadProblem(name, withoutToggle(edit.servers[name]!));
@@ -75,6 +78,7 @@ export function editMcpServers(configPath: string, backupPath: string, edit: Mcp
       } else {
         const entry = servers[edit.name];
         if (!isRecord(entry)) return { ok: false, error: "mcp_invalid", name: edit.name, problem: "the entry is not an object" };
+        if (!editableName(edit.name)) return { ok: false, error: "mcp_invalid", name: edit.name, problem: "invalid name" };
         const rest = withoutToggle(entry);
         if (edit.enabled) {
           const problem = loadProblem(edit.name, rest);
@@ -91,6 +95,15 @@ export function editMcpServers(configPath: string, backupPath: string, edit: Mcp
     writeJsonAtomicSync(configPath, file, { mode: 0o600 });
     return { ok: true, names: edit.op === "add" ? Object.keys(edit.servers) : [edit.name] };
   });
+}
+
+/**
+ * A name the page can add and edit: the loader's pattern, but not
+ * "__proto__" (no name to keep in a plain object) nor "." / ".." (a browser
+ * rewrites them out of the URL that names the entry).
+ */
+export function editableName(name: string): boolean {
+  return SERVER_NAME_RE.test(name) && name !== "__proto__" && name !== "." && name !== "..";
 }
 
 /** Why the daemon would drop this entry, or undefined. */

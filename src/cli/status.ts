@@ -17,7 +17,7 @@ import { readWebStatus, type WebStatusRecord } from "../web/status-file.js";
 import { diskLevel, formatGiB, freeBytesAt, type DiskLevel } from "../disk-guard.js";
 import { readStartupReport, startupReportPath, type ChannelHealth } from "../startup-report.js";
 import type { StartupProblem } from "../startup-errors.js";
-import { renderChannelHealth } from "./startup-view.js";
+import { renderChannelHealth, renderMcpMissingEnv } from "./startup-view.js";
 import { imessageChecksPath, readImessageChecks, type ImessageChecks } from "../channels/imsg-self-echo.js";
 import { describeIgnoredTelegramDms, ignoredDmsPath, readIgnoredDms, recentIgnoredTelegramDms, type IgnoredDm } from "../ignored-dms.js";
 import { isOwnerHandle } from "../owner.js";
@@ -28,6 +28,8 @@ export interface StatusReport {
   /** Set when the installed LaunchAgent differs from what this build would install. */
   autostartDrift?: AutostartDrift;
   configIssues: readonly string[];
+  /** The running daemon's unset MCP variables (`StartupReport.mcpMissingEnv`). */
+  mcpMissingEnv?: Record<string, string[]>;
   channels: Array<{ name: string; configured: boolean; health?: ChannelHealth }>;
   /** Why the last run ended, when it did not stop cleanly and nothing is running now. */
   lastExit?: { state: "failed" | "crashed"; at: number; problem?: StartupProblem; channels: Record<string, ChannelHealth>; waitingForFix?: true };
@@ -132,6 +134,7 @@ export async function gatherStatus(): Promise<StatusReport> {
     daemon: { ...daemon, autostart: isAutostartEnabled() },
     ...(autostartDrift ? { autostartDrift } : {}),
     configIssues,
+    ...(live?.mcpMissingEnv ? { mcpMissingEnv: live.mcpMissingEnv } : {}),
     ...(lastExit ? { lastExit } : {}),
     channels: [
       { name: "telegram", configured: Boolean(config.telegramToken), ...health("telegram") },
@@ -184,6 +187,9 @@ export function renderStatusReport(r: StatusReport, now = Date.now()): string {
     lines.push(`Config: ${r.configIssues.length} issue${r.configIssues.length === 1 ? "" : "s"} (daemon will refuse to start)`);
     for (const issue of r.configIssues) lines.push(`  ✗ ${issue}`);
   }
+
+  const mcpEnv = renderMcpMissingEnv(r.mcpMissingEnv);
+  if (mcpEnv.length > 0) lines.push("", ...mcpEnv);
 
   lines.push("");
   lines.push("Channels:");

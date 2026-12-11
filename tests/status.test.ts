@@ -214,3 +214,11 @@ describe("renderStatusReport: iMessage account checks", () => {
     expect(renderStatusReport(baseReport(), NOW)).not.toContain("iMessage:");
   });
 });
+
+describe("tomo status: MCP variables the daemon did not have", () => {
+  it("lists them from the running daemon's report", () => {
+    const out = renderStatusReport({ ...baseReport(), mcpMissingEnv: { github: ["GITHUB_TOKEN"] } }, NOW);
+    expect(out).toContain("! github: GITHUB_TOKEN");
+    expect(renderStatusReport(baseReport(), NOW)).not.toContain("environment variables");
+  });
+});

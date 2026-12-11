@@ -94,7 +94,19 @@ export function renderStartOutcome(outcome: StartupWaitOutcome, pid: number): { 
   else if (anyMessagingChannelUp(channels)) lines.push(`Tomo is running (PID ${pid}), but ${down === 1 ? "one channel is" : `${down} channels are`} off until you fix ${down === 1 ? "it" : "them"}:`);
   else lines.push(`Tomo is running (PID ${pid}), but no chat channel could start:`);
   lines.push(...renderChannelHealth(channels));
+  lines.push(...renderMcpMissingEnv(outcome.report.mcpMissingEnv));
   return { lines, ok: true };
+}
+
+/** The daemon's unset MCP variables (`StartupReport.mcpMissingEnv`), as warning lines. */
+export function renderMcpMissingEnv(missing: Record<string, string[]> | undefined): string[] {
+  const entries = Object.entries(missing ?? {}).filter(([, vars]) => vars.length > 0);
+  if (entries.length === 0) return [];
+  return [
+    "MCP servers refer to environment variables Tomo does not have (they were left empty):",
+    ...entries.map(([server, vars]) => `  ! ${server}: ${vars.join(", ")}`),
+    "  Fix: write the values into ~/.tomo/config.json (autostart does not see your shell's variables), then `tomo restart`.",
+  ];
 }
 
 /**

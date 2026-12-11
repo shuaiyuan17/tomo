@@ -39,6 +39,12 @@ export interface StartupReport {
   setupStreak?: { key: string; count: number };
   /** Why the process ended, for `failed` and `crashed`. */
   problem?: StartupProblem;
+  /**
+   * Per MCP server, the environment variables its config refers to that were
+   * not set in the daemon (so they expanded to ""). Only the daemon's own
+   * environment says this: under launchd it differs from a terminal's.
+   */
+  mcpMissingEnv?: Record<string, string[]>;
 }
 
 export function startupReportPath(tomoHome: string): string {
@@ -91,6 +97,13 @@ export class StartupReporter {
   }
 
   running(): void { this.update({ state: "running" }); }
+
+  /** Record `StartupReport.mcpMissingEnv`; nothing when there are none. */
+  mcpMissingEnv(missing: Readonly<Record<string, readonly string[]>>): void {
+    const entries = Object.entries(missing).filter(([, vars]) => vars.length > 0);
+    if (entries.length === 0) return;
+    this.update({ mcpMissingEnv: Object.fromEntries(entries.map(([server, vars]) => [server, [...vars]])) });
+  }
   stopped(): void { this.update({ state: "stopped" }); }
 
   /** The process is about to exit because of `problem`. Synchronous, for the crash path. */

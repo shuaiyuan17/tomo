@@ -949,3 +949,22 @@ describe("logs and diskGuard", () => {
     expect(configIssues.join("\n")).toContain("criticalFreeGB");
   });
 });
+
+describe("mcpServers validation", () => {
+  it("turns a malformed mcpServers entry into a config issue, and an unset variable into a warning only", async () => {
+    const { config, configIssues, mcpMissingEnvVars, mcpMissingEnvNotice } = await load({
+      mcpServers: {
+        typo: { cmd: "npx" },
+        remote: { url: "https://example.com/mcp", headers: { Authorization: "Bearer ${TOMO_TEST_UNSET_TOKEN}" } },
+      },
+    });
+
+    expect(configIssues).toEqual([
+      'mcpServers["typo"]: needs a "command" (a program to run) or a "url" (a remote server) (dropping the entry)',
+    ]);
+    expect(Object.keys(config.mcpServers)).toEqual(["remote"]);
+    expect(config.mcpAllowedTools).toEqual(["mcp__remote__*"]);
+    expect(mcpMissingEnvVars).toEqual({ remote: ["TOMO_TEST_UNSET_TOKEN"] });
+    expect(mcpMissingEnvNotice()).toContain("remote (TOMO_TEST_UNSET_TOKEN)");
+  });
+});

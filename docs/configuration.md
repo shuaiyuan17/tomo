@@ -179,7 +179,9 @@ Add remote or local MCP servers under `mcpServers`. Tomo passes them through to 
 }
 ```
 
-Use `type: "http"` for streamable HTTP, `type: "sse"` for SSE, or omit `type` for stdio servers. Environment variables in `url`, `headers`, `env`, and `args` are expanded at runtime. To restrict auto-approval, set top-level `mcpAllowedTools`, for example `["mcp__github__list_issues"]`.
+Use `type: "http"` for streamable HTTP, `type: "sse"` for SSE, or omit `type` for stdio servers (an entry with a `url` and no `type` is read as `http`, as Claude Desktop, Cursor and Claude Code read it). Set `"enabled": false` to keep an entry without loading it. Environment variables in `url`, `headers`, `env`, and `args` are expanded at runtime. To restrict auto-approval, set top-level `mcpAllowedTools`, for example `["mcp__github__list_issues"]`.
+
+Changes take effect after `tomo restart`. An entry that cannot work as written (a name with characters other than letters, digits, `.`, `_` and `-`; no `command` or `url`; an unknown `type`; a field of the wrong kind, such as `"enabled": "false"`) is a config error: `tomo doctor` and `tomo status` name it, and the daemon refuses to start until it is fixed. A variable that is not set in Tomo's own environment expands to an empty string; Tomo logs a warning naming it at startup, and `tomo start` / `tomo status` list it. Under autostart (launchd) the variables of your shell are not set, so write the value into `config.json` (the file is `0600`) instead.
 
 **OAuth.** Remote HTTP/SSE servers can use harness-managed OAuth by adding an `oauth` block. Tomo discovers the authorization server from the MCP server's RFC 9728 `WWW-Authenticate` challenge unless `authorizationServer` is set explicitly, uses authorization-code + PKCE, registers a dynamic client when needed, stores tokens in `~/.tomo/workspace/secrets/mcp-oauth.json` with mode `0600`, silently refreshes near-expiry tokens, and injects `Authorization: Bearer <token>` into MCP headers. The agent never sees the tokens.
 

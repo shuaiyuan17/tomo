@@ -5,7 +5,7 @@ import { z } from "zod";
 import { repoCredentialName, repoKey, type ManagedRepoEntry } from "./agent/managed/repo-names.js";
 import { DEFAULT_TODOS, type TodoConfig } from "./todos/limits.js";
 export { DEFAULT_TODOS, type TodoConfig };
-import { type ExternalMcpServerConfig, parseExternalMcpServers } from "./mcp/external-config.js";
+import { type ExternalMcpServerConfig, inspectExternalMcpServers } from "./mcp/external-config.js";
 import type { PluginSpec } from "./agent/plugins.js";
 import { inferLiteLlmMode, type LiteLlmMode } from "./litellm.js";
 import {
@@ -633,6 +633,27 @@ export function retiredConfigNotice(): string | undefined {
     ...(maxTurns.length > 0 ? [`maxTurns is no longer used; turns are not capped (ignoring ${maxTurns.join(", ")})`] : []),
     ...(retiredKeys.includes(RETIRED_DIRECT) ? [`${RETIRED_DIRECT} "direct" is no longer supported; sub-session messages go through the main conversation ("via-main")`] : []),
   ].join("; ");
+}
+
+/**
+ * Per MCP server, the environment variables its `mcpServers` entry refers to
+ * (`${VAR}` / `$VAR`) that are not set in this process, so they expanded to
+ * "". Not a startup blocker: the server is still loaded (it may not need the
+ * value), and under launchd the shell's variables are routinely absent, so
+ * refusing to start would take all of Tomo down over one server. The daemon
+ * logs it at startup and writes it into the startup report; `tomo status` and
+ * `tomo doctor` read it from there, because only the daemon's own environment
+ * says what the server really got.
+ */
+const mcpMissingEnv: Record<string, string[]> = {};
+export const mcpMissingEnvVars: Readonly<Record<string, readonly string[]>> = mcpMissingEnv;
+
+/** One line naming each MCP server's unset variables, or undefined when there are none. */
+export function mcpMissingEnvNotice(missing: Readonly<Record<string, readonly string[]>> = mcpMissingEnv): string | undefined {
+  const entries = Object.entries(missing).filter(([, vars]) => vars.length > 0);
+  if (entries.length === 0) return undefined;
+  const parts = entries.map(([server, vars]) => `${server} (${vars.join(", ")})`);
+  return `MCP servers refer to environment variables that are not set, so they expanded to "": ${parts.join("; ")}. Set them for the Tomo process, or write the value into ~/.tomo/config.json`;
 }
 
 /**
@@ -1378,7 +1399,10 @@ function buildConfig(): TomoConfig {
   const interruptedAgentsBlock = file.interruptedAgents && typeof file.interruptedAgents === "object" && !Array.isArray(file.interruptedAgents)
     ? file.interruptedAgents as { enabled?: unknown; autoResume?: unknown }
     : undefined;
-  const mcpServers = parseExternalMcpServers(file.mcpServers ?? mcp.servers);
+  const mcpInspection = inspectExternalMcpServers(file.mcpServers ?? mcp.servers);
+  issues.push(...mcpInspection.problems);
+  Object.assign(mcpMissingEnv, mcpInspection.missingEnv);
+  const mcpServers = mcpInspection.servers;
   const mcpAllowedTools = validated(
     "mcpAllowedTools",
     z.array(z.string()),

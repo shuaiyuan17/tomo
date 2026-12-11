@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type ComponentType } from "react";
+import { useCallback, useEffect, useRef, useState, type ComponentType, type Ref } from "react";
 import { createPortal } from "react-dom";
-import { AlertCircle, AppWindow, ArrowLeft, Download, File as FileIcon, FileSpreadsheet, FileText, Image as ImageIcon, Library, Presentation, RefreshCw, ScrollText } from "lucide-react";
+import { AlertCircle, AppWindow, ArrowLeft, Download, File as FileIcon, FileSpreadsheet, FileText, Image as ImageIcon, Library, Maximize2, Minimize2, Presentation, RefreshCw, ScrollText } from "lucide-react";
 import type { ShelfKind } from "../../../src/shelf/files.js";
 import type { WebShelf, WebShelfItem } from "../../../src/web/protocol.js";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -14,11 +14,16 @@ import { shelf as zhShelf } from "../i18n/catalogs/zh-Hans/shelf.js";
 import { formatDate, formatRelative } from "../i18n/format.js";
 import { useAgentName } from "../agent-name.js";
 import { Lightbox, saveBlob, useFileOpener } from "../message-body.js";
+import { Text } from "../markdown.js";
+import { PREVIEW_LIMIT, previewText } from "../attachments.js";
+import { formatSize } from "../uploads.js";
 import { onResume } from "../resume.js";
 import { useResource } from "../study-data.js";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia } from "@/components/ui/empty";
 import { useNow } from "../use-now.js";
-import { shelfHash } from "./route.js";
+import { trapTab } from "../layers.js";
+import { shelfHash, shelfRouteOf } from "./route.js";
+import { shelfCategory, shelfChips, shelfFiltered, shelfWeeks, type ShelfCategory } from "./groups.js";
 
 registerNamespace("shelf", enShelf, zhShelf);
 
@@ -27,6 +32,8 @@ const card = "rounded-xl border bg-card shadow-xs";
 
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: shelf:kind.*
+// i18n-dynamic: shelf:filter.*
+// i18n-dynamic: shelf:week.*
 
 /** The route that serves a shelf file: bytes to a fetch, a sandboxed page to the iframe below. */
 export const shelfFileUrl = (name: string) => `/api/v1/shelf/file?name=${encodeURIComponent(name)}`;
@@ -56,15 +63,21 @@ const TINTS: Record<ShelfKind, string> = {
 };
 const IMAGE_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml", heic: "image/heic" };
 
+/** The content width from which the Shelf shows its list and a preview side by side. */
+export const SHELF_SPLIT_PX = 1100;
+
 /**
  * The Shelf: what Tomo made for the owner (`~/.tomo/workspace/shelf/`, one
- * file each), as a grid of cards, newest first. Read-only: removing or
- * renaming is asked of Tomo in the chat. The list is read again when the
- * page opens and when the tab comes back to the front; there is no live event.
+ * file each), newest first, in this week's and earlier ones, with a chip per
+ * kind of thing (groups.ts). Read-only: removing or renaming is asked of Tomo
+ * in the chat. The list is read again when the page opens and when the tab
+ * comes back to the front; there is no live event.
  *
- * Opening: a page (.html) fills the view in a sandboxed iframe (`#shelf/<name>`);
- * Markdown, text and PDF open as chat attachments do; a picture in the
- * Lightbox; anything else (Word, PowerPoint, Excel) is downloaded.
+ * Narrower than SHELF_SPLIT_PX, a grid of cards. A page (.html) fills the view
+ * in a sandboxed iframe (`#shelf/<name>`); Markdown, text and PDF open as chat
+ * attachments do; a picture in the Lightbox; anything else (Word, PowerPoint,
+ * Excel) is downloaded. Wider, the list on the left and the item the address
+ * names previewed on the right (ShelfPane).
  */
 export function ShelfPage({ name, inert }: { name: string | null; inert: boolean }) {
   const { t } = useTranslation("shelf");
@@ -72,32 +85,131 @@ export function ShelfPage({ name, inert }: { name: string | null; inert: boolean
   useEffect(() => onResume(() => setReload((n) => n + 1)), []);
   const [resource, refresh] = useResource<WebShelf>("/shelf", reload);
   const [spinning, setSpinning] = useState(false);
+  const [chip, setChip] = useState<ShelfCategory | "all">("all");
+  const [measure, wide] = useWiderThan(SHELF_SPLIT_PX);
   const items = resource.state === "ready" ? resource.value.items : undefined;
   const item = name && items ? items.find((i) => i.name === name) : undefined;
-  if (name && item?.kind === "page") return <PageView item={item} inert={inert} />;
-  return <main id="shelf" tabIndex={-1} inert={inert} data-testid="shelf"
-    className="mx-auto flex min-h-0 w-full max-w-[1040px] min-w-0 flex-1 flex-col px-10 pt-2 outline-none max-overlay:px-6 max-[800px]:px-5 max-phone:px-4 max-phone:pt-1">
-    <div className="flex items-center gap-2 border-b pb-1">
-      <h1 className="m-0 min-w-0 flex-1 truncate px-0.5 text-[13px] font-medium text-muted-foreground">
-        {items ? t("count", { count: items.length }) : t("label")}</h1>
-      <Tip label={t("refresh")} side="bottom">
-        <Button variant="ghost" size="icon" aria-label={t("refresh")} onClick={() => { setSpinning(true); refresh(); }}
-          className="size-8 shrink-0 rounded-lg text-muted-foreground max-phone:size-9 pointer-coarse:size-9 hover:bg-foreground/[0.07] hover:text-foreground [&_svg:not([class*='size-'])]:size-4">
-          <RefreshCw strokeWidth={1.75} className={cn(spinning && "animate-spin")} onAnimationIteration={() => setSpinning(false)} /></Button>
-      </Tip>
-    </div>
-    <div className="min-h-0 flex-1 overflow-y-auto pt-5 pb-10 [scrollbar-color:var(--scrollbar)_transparent] [scrollbar-width:thin]">
-      {resource.state === "loading" && <ShelfSkeleton />}
-      {resource.state === "error" && <Alert variant="destructive"><AlertCircle aria-hidden="true" />
-        <AlertDescription>{resource.code === "shelf_unreadable" ? t("error.unreadable") : t("error.other")}</AlertDescription></Alert>}
-      {items && name && !item && <p role="status" className="m-0 mb-4 rounded-lg border bg-muted/40 px-3 py-2 text-[13px] text-muted-foreground">{t("missing", { name })}</p>}
-      {items && !items.length && <Empty className={card}><EmptyHeader><EmptyMedia variant="icon"><Library strokeWidth={1.75} /></EmptyMedia><EmptyDescription><EmptyText /></EmptyDescription></EmptyHeader></Empty>}
-      {items && items.length > 0 && <ul aria-label={t("label")} className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(232px,1fr))] gap-3 p-0 max-phone:grid-cols-1 max-phone:gap-2">
-        {items.map((entry, index) => <li key={entry.name} className="motion-enter flex" style={{ animationDelay: `${Math.min(index, 12) * 24}ms` }}>
-          <ShelfCard item={entry} autoOpen={entry.name === name} /></li>)}
-      </ul>}
-    </div>
-  </main>;
+  // The item the address names is never filtered out of sight (a link, Back): the chips go back to All.
+  // When the address changes, the list arrives, or the split goes (the narrow list is then all there is to
+  // show it): a chip picked beside a preview still filters, the preview staying.
+  useEffect(() => {
+    if (item) setChip((current) => current !== "all" && shelfCategory(item.kind) !== current ? "all" : current);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- not on each chip
+  }, [name, !!item, wide]);
+  const header = <div className="flex items-center gap-2 border-b pb-1">
+    <h1 className="m-0 min-w-0 flex-1 truncate px-0.5 text-[13px] font-medium text-muted-foreground">
+      {items ? t("count", { count: items.length }) : t("label")}</h1>
+    <Tip label={t("refresh")} side="bottom">
+      <Button variant="ghost" size="icon" aria-label={t("refresh")} onClick={() => { setSpinning(true); refresh(); }}
+        className="size-8 shrink-0 rounded-lg text-muted-foreground max-phone:size-9 pointer-coarse:size-9 hover:bg-foreground/[0.07] hover:text-foreground [&_svg:not([class*='size-'])]:size-4">
+        <RefreshCw strokeWidth={1.75} className={cn(spinning && "animate-spin")} onAnimationIteration={() => setSpinning(false)} /></Button>
+    </Tip>
+  </div>;
+  const list = <div className="min-h-0 flex-1 overflow-y-auto pt-4 pb-10 [scrollbar-color:var(--scrollbar)_transparent] [scrollbar-width:thin]">
+    {resource.state === "loading" && <ShelfSkeleton />}
+    {resource.state === "error" && <Alert variant="destructive"><AlertCircle aria-hidden="true" />
+      <AlertDescription>{resource.code === "shelf_unreadable" ? t("error.unreadable") : t("error.other")}</AlertDescription></Alert>}
+    {!wide && items && name && !item && <Missing name={name} />}
+    {items && !items.length && <Empty className={card}><EmptyHeader><EmptyMedia variant="icon"><Library strokeWidth={1.75} /></EmptyMedia><EmptyDescription><EmptyText /></EmptyDescription></EmptyHeader></Empty>}
+    {items && items.length > 0 && <ShelfList items={items} chip={chip} onChip={setChip} name={name} select={wide} />}
+  </div>;
+  let body;
+  if (wide) {
+    body = <main id="shelf" tabIndex={-1} inert={inert} data-testid="shelf" data-layout="split" className="flex min-h-0 min-w-0 flex-1 outline-none">
+      <section aria-label={t("label")} className="flex min-h-0 w-[min(440px,40%)] shrink-0 flex-col border-r px-6 pt-2">{header}{list}</section>
+      {items && name && !item ? <div className="flex-1 p-6"><Missing name={name} /></div> : <ShelfPane key={item?.name ?? ""} item={item} />}
+    </main>;
+  } else if (name && item?.kind === "page") {
+    body = <PageView item={item} inert={inert} />;
+  } else {
+    body = <main id="shelf" tabIndex={-1} inert={inert} data-testid="shelf" data-layout="list"
+      className="mx-auto flex min-h-0 w-full max-w-[1040px] min-w-0 flex-1 flex-col px-10 pt-2 outline-none max-overlay:px-6 max-[800px]:px-5 max-phone:px-4 max-phone:pt-1">
+      {header}{list}
+    </main>;
+  }
+  return <div ref={measure} className="flex min-h-0 min-w-0 flex-1">{body}</div>;
+}
+
+/** Whether the element (given by the ref) is at least `px` wide, following it as it resizes; measured before the first paint. */
+function useWiderThan(px: number): [(node: HTMLElement | null) => void, boolean] {
+  const [wide, setWide] = useState(false);
+  const observer = useRef<ResizeObserver | null>(null);
+  const measure = useCallback((node: HTMLElement | null) => {
+    observer.current?.disconnect();
+    observer.current = null;
+    if (!node) return;
+    setWide(node.getBoundingClientRect().width >= px);
+    observer.current = new ResizeObserver(([entry]) => setWide(entry.contentRect.width >= px));
+    observer.current.observe(node);
+  }, [px]);
+  return [measure, wide];
+}
+
+function Missing({ name }: { name: string }) {
+  const { t } = useTranslation("shelf");
+  return <p role="status" className="m-0 mb-4 rounded-lg border bg-muted/40 px-3 py-2 text-[13px] text-muted-foreground">{t("missing", { name })}</p>;
+}
+
+/** The chips, then this week's and earlier items. `select`: a card selects its item for the preview beside the list instead of opening it. */
+function ShelfList({ items, chip, onChip, name, select }: { items: readonly WebShelfItem[]; chip: ShelfCategory | "all"; onChip: (chip: ShelfCategory | "all") => void; name: string | null; select: boolean }) {
+  const { t } = useTranslation("shelf");
+  const now = useNow(true);
+  const chips = shelfChips(items);
+  const current = chip !== "all" && chips.includes(chip) ? chip : "all";
+  const weeks = shelfWeeks(shelfFiltered(items, current), now);
+  let index = 0;
+  const section = (key: "thisWeek" | "earlier", entries: WebShelfItem[]) => entries.length > 0 && <section key={key} aria-labelledby={`shelf-${key}`} data-shelf-section={key} className="mb-6 last:mb-0">
+    <h2 id={`shelf-${key}`} className="m-0 mb-2 px-0.5 text-[12px] font-medium text-muted-foreground">{t(`week.${key}`)}</h2>
+    <ul aria-label={t(`week.${key}`)} className={cn("m-0 grid list-none gap-3 p-0", select ? "grid-cols-1 gap-2" : "grid-cols-[repeat(auto-fill,minmax(232px,1fr))] max-phone:grid-cols-1 max-phone:gap-2")}>
+      {entries.map((entry) => <li key={entry.name} className="motion-enter flex" style={{ animationDelay: `${Math.min(index++, 12) * 24}ms` }}>
+        <ShelfCard item={entry} autoOpen={!select && entry.name === name} selected={select && entry.name === name} select={select} /></li>)}
+    </ul>
+  </section>;
+  return <>
+    {chips.length > 0 && <div role="group" aria-label={t("filter.label")} className="mb-4 flex flex-wrap gap-1.5">
+      {(["all", ...chips] as const).map((value) => <button key={value} type="button" aria-pressed={current === value} data-shelf-chip={value} onClick={() => onChip(value)}
+        className={cn("h-7 rounded-full border px-3 text-[12.5px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:h-8",
+          current === value ? "border-foreground bg-foreground text-background" : "bg-card text-muted-foreground hover:border-foreground/25 hover:text-foreground")}>
+        {t(`filter.${value}`)}</button>)}
+    </div>}
+    {WEEKS.map((key) => section(key, weeks[key]))}
+  </>;
+}
+
+const WEEKS = ["thisWeek", "earlier"] as const;
+
+/**
+ * The Shelf's history: an item opened from the list is a step over the list's
+ * entry, marked in `history.state` (so it holds across a remount, a resize
+ * past the split), and closing it, Back, or the page's own back button all
+ * land on the list. Back never leaves the Shelf from an item opened here.
+ */
+const FROM_LIST = { shelfFromList: true } as const;
+const fromList = () => (history.state as { shelfFromList?: unknown } | null)?.shelfFromList === true;
+const onList = () => shelfRouteOf(window.location.hash)?.name == null;
+/** A history.back() asked for and not yet arrived: a second close in the meantime (a click that bubbles to two handlers) does nothing. */
+let backPending = false;
+window.addEventListener("popstate", () => { backPending = false; });
+
+function setShelfHash(name: string | null, how: "push" | "replace", state: typeof FROM_LIST | null) {
+  if (how === "push") history.pushState(state, "", shelfHash(name));
+  else history.replaceState(state, "", shelfHash(name));
+  window.dispatchEvent(new HashChangeEvent("hashchange"));
+}
+
+/** Opens an item over the list. From an item's own link (no list behind it), the list is put in its entry first. */
+function openShelfItem(name: string) {
+  if (shelfRouteOf(window.location.hash)?.name === name) return;
+  if (!onList() && fromList()) { setShelfHash(name, "replace", FROM_LIST); return; } // A change of pick: still one step.
+  if (!onList()) setShelfHash(null, "replace", null);
+  setShelfHash(name, "push", FROM_LIST);
+}
+
+/** Closes the open item onto the list. */
+function closeToList() {
+  if (backPending || onList()) return;
+  if (fromList()) { backPending = true; history.back(); return; }
+  setShelfHash(null, "replace", null);
 }
 
 function EmptyText() {
@@ -123,16 +235,12 @@ function useUpdated(at: number): string {
  * text, PDF and pictures open in place; the rest downloads. `autoOpen`: the
  * address named it (`#shelf/<name>`), so a preview opens as the list arrives.
  */
-function ShelfCard({ item, autoOpen }: { item: WebShelfItem; autoOpen: boolean }) {
+function ShelfCard({ item, autoOpen, selected, select }: { item: WebShelfItem; autoOpen: boolean; selected: boolean; select: boolean }) {
   const { t } = useTranslation("shelf");
   const url = shelfFileUrl(item.name);
   // Closing a preview opened by its address puts the list's address back (replacing it: Back then leaves the Shelf),
   // and says so, as replaceState alone does not: the route follows, and the same link opens it again.
-  const backToList = useCallback(() => {
-    if (window.location.hash === shelfHash()) return;
-    history.replaceState(null, "", shelfHash());
-    window.dispatchEvent(new HashChangeEvent("hashchange"));
-  }, []);
+  const backToList = closeToList;
   const file = useFileOpener(item.name, url, backToList);
   const [picture, setPicture] = useState<string | undefined>();
   const Icon = ICONS[item.kind];
@@ -151,10 +259,17 @@ function ShelfCard({ item, autoOpen }: { item: WebShelfItem; autoOpen: boolean }
   };
   const closePicture = () => { pictureOpening.current++; if (picture) URL.revokeObjectURL(picture); setPicture(undefined); backToList(); };
   const open = () => {
-    if (item.kind === "page") { window.location.hash = shelfHash(item.name); return; }
-    if (item.kind === "image") { void openPicture(); return; }
+    // Beside the list: the first pick is a step (Back returns to the list), a change of pick is not.
+    if (select || item.kind === "page") { openShelfItem(item.name); return; }
+    // A note, text or picture opens through its address too, so the address always says what is open
+    // (and a window widened past the split shows the same item in the pane).
+    if (item.kind === "image" || file.kind === "markdown" || file.kind === "text") { openShelfItem(item.name); return; }
     void file.open();
   };
+  // A picture read or shown when the card goes (a filter, the split, leaving the Shelf) is let go.
+  const pictureShown = useRef<string | undefined>(undefined);
+  pictureShown.current = picture;
+  useEffect(() => () => { pictureOpening.current++; if (pictureShown.current) URL.revokeObjectURL(pictureShown.current); }, []);
   // Opened once by its address; a PDF or a download needs a click (a browser refuses them unasked).
   const opened = useRef(false);
   useEffect(() => {
@@ -172,8 +287,8 @@ function ShelfCard({ item, autoOpen }: { item: WebShelfItem; autoOpen: boolean }
   }, [autoOpen]);
   const downloadLabel = t("download", { name: item.name });
   return <div data-shelf-item={item.name} data-kind={item.kind}
-    className={cn(card, "group relative flex min-w-0 flex-1 items-stretch transition-[translate,box-shadow,border-color] duration-(--motion-quick) ease-(--ease-soft) hover:-translate-y-px hover:border-foreground/20 hover:shadow-sm", autoOpen && "border-foreground/25")}>
-    <button type="button" onClick={open} aria-label={t("open", { title: item.title })}
+    className={cn(card, "group relative flex min-w-0 flex-1 items-stretch transition-[translate,box-shadow,border-color] duration-(--motion-quick) ease-(--ease-soft) hover:-translate-y-px hover:border-foreground/20 hover:shadow-sm", autoOpen && "border-foreground/25", selected && "border-foreground/30 bg-accent")}>
+    <button type="button" onClick={open} aria-label={t("open", { title: item.title })} aria-current={selected || undefined}
       className="flex min-w-0 flex-1 items-start gap-3 rounded-xl p-3.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/60">
       <span className={cn("grid size-10 shrink-0 place-items-center rounded-lg", TINTS[item.kind])} aria-hidden="true"><Icon className="size-5" strokeWidth={1.75} /></span>
       <span className="flex min-w-0 flex-1 flex-col gap-1 pr-6">
@@ -215,7 +330,7 @@ function PageView({ item, inert }: { item: WebShelfItem; inert: boolean }) {
     className="motion-fade flex min-h-0 w-full min-w-0 flex-1 flex-col gap-2 px-4 pt-2 pb-4 outline-none max-phone:px-2 max-phone:pb-2">
     <div className="flex min-w-0 items-center gap-1.5">
       <Tip label={t("back")} side="bottom">
-        <Button variant="ghost" size="icon" aria-label={t("back")} onClick={() => { window.location.hash = shelfHash(); }}
+        <Button variant="ghost" size="icon" aria-label={t("back")} onClick={closeToList}
           className="size-8 shrink-0 rounded-lg text-muted-foreground max-phone:size-9 hover:bg-foreground/[0.07] hover:text-foreground"><ArrowLeft strokeWidth={1.75} /></Button>
       </Tip>
       <div className="flex min-w-0 flex-1 flex-col leading-tight">
@@ -231,4 +346,121 @@ function PageView({ item, inert }: { item: WebShelfItem; inert: boolean }) {
     <iframe key={`${item.name}:${item.updatedAt}`} src={url} title={item.title} sandbox={SHELF_FRAME_SANDBOX} referrerPolicy="no-referrer" data-testid="shelf-frame"
       className="min-h-0 w-full flex-1 rounded-xl border bg-white shadow-xs" />
   </main>;
+}
+
+/**
+ * The item the address names, beside the list (wide screens): a page in the
+ * same doubly sandboxed iframe as PageView, Markdown and text read in place,
+ * a picture shown; a PDF opens in the browser's viewer on a click (a frame
+ * may not show it: the app's CSP lets frames load only this origin), and the
+ * rest offer their download. Full screen covers the window with it; Escape
+ * or the button leaves.
+ */
+function ShelfPane({ item }: { item: WebShelfItem | undefined }) {
+  const { t } = useTranslation("shelf");
+  const [expanded, setExpanded] = useState(false);
+  const pane = useRef<HTMLElement>(null);
+  // Full screen is modal: focus stays inside (the page's frame included, so its controls can be reached),
+  // Escape leaves. Inside the sandboxed frame its keys are its own: Tab out of it lands outside the pane and
+  // is brought back by focusin; the Exit button is always there.
+  useEffect(() => {
+    if (!expanded) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { e.preventDefault(); setExpanded(false); return; }
+      if (e.key === "Tab" && pane.current) trapTab(pane.current, e, "iframe");
+    };
+    const onFocus = (e: FocusEvent) => {
+      if (pane.current && e.target instanceof Node && !pane.current.contains(e.target)) pane.current.querySelector<HTMLElement>("button")?.focus();
+    };
+    window.addEventListener("keydown", onKey);
+    document.addEventListener("focusin", onFocus);
+    return () => { window.removeEventListener("keydown", onKey); document.removeEventListener("focusin", onFocus); };
+  }, [expanded]);
+  if (!item) return <section data-testid="shelf-pane" className="grid min-w-0 flex-1 place-items-center p-6">
+    <p className="m-0 text-[13px] text-muted-foreground">{t("pane.pick")}</p></section>;
+  return <PaneContent ref={pane} item={item} expanded={expanded} onExpanded={setExpanded} />;
+}
+
+function PaneContent({ ref, item, expanded, onExpanded }: { ref: Ref<HTMLElement>; item: WebShelfItem; expanded: boolean; onExpanded: (expanded: boolean) => void }) {
+  const { t } = useTranslation("shelf");
+  const url = shelfFileUrl(item.name);
+  const file = useFileOpener(item.name, url);
+  const updated = useUpdated(item.updatedAt);
+  const reads = item.kind === "markdown" || item.kind === "text" || item.kind === "image";
+  const read = useShelfRead(item, reads);
+  const iconLabel = expanded ? t("pane.collapse") : t("pane.expand");
+  const toggle = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (expanded) toggle.current?.focus(); }, [expanded]);
+  let content;
+  if (item.kind === "page") {
+    content = <iframe key={`${item.name}:${item.updatedAt}`} src={url} title={item.title} sandbox={SHELF_FRAME_SANDBOX} referrerPolicy="no-referrer" data-testid="shelf-frame"
+      className="size-full rounded-xl border bg-white shadow-xs" />;
+  } else if (reads && read.state !== "ready") {
+    content = <p className={cn("m-0 p-4 text-[13px]", read.state === "failed" ? "text-destructive" : "text-muted-foreground")}>{read.state === "failed" ? t("failed") : t("pane.loading")}</p>;
+  } else if (read.state === "ready" && read.picture) {
+    content = <div className="grid size-full place-items-center overflow-auto rounded-xl border bg-muted/30 p-4"><img src={read.picture} alt={item.title} className="max-h-full max-w-full object-contain" /></div>;
+  } else if (read.state === "ready") {
+    content = <div className={cn(card, "size-full overflow-auto")}>
+      {read.truncated && <p className="m-0 border-b bg-muted/40 px-4 py-1.5 text-[12px] text-muted-foreground">{t("pane.truncated", { shown: formatSize(PREVIEW_LIMIT) })}</p>}
+      {item.kind === "markdown" ? <div className="markdown px-6 py-5" data-preview-markdown=""><Text>{read.text ?? ""}</Text></div>
+        : <pre className="!m-0 !rounded-none !bg-transparent !p-4 font-mono !text-[12.5px] !leading-relaxed break-words whitespace-pre-wrap text-foreground" data-preview-text="">{read.text}</pre>}
+    </div>;
+  } else {
+    const Icon = ICONS[item.kind];
+    content = <div className={cn(card, "flex size-full flex-col items-center justify-center gap-3 p-6 text-center")}>
+      <span className={cn("grid size-12 place-items-center rounded-xl", TINTS[item.kind])} aria-hidden="true"><Icon className="size-6" strokeWidth={1.75} /></span>
+      <p className="m-0 text-[13px] text-muted-foreground">{item.kind === "pdf" ? item.name : t("pane.noPreview")}</p>
+      {item.kind === "pdf"
+        ? <Button variant="outline" size="sm" onClick={() => void file.open()}>{t("pane.openPdf")}</Button>
+        : <Button variant="outline" size="sm" onClick={() => void file.download()}><Download strokeWidth={1.75} />{t("download", { name: item.name })}</Button>}
+    </div>;
+  }
+  return <section ref={ref} data-testid="shelf-pane" data-expanded={expanded || undefined} aria-label={item.title}
+    role={expanded ? "dialog" : undefined} aria-modal={expanded || undefined}
+    className={cn("flex min-h-0 min-w-0 flex-col gap-2", expanded ? "fixed inset-0 z-50 bg-background p-4" : "flex-1 px-6 pt-3 pb-4")}>
+    <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 flex-1 flex-col leading-tight">
+        <h2 className="m-0 truncate text-[15px] font-medium">{item.title}</h2>
+        <span className="truncate text-[11.5px] text-muted-foreground">{file.failed ? <span className="text-destructive">{t("failed")}</span>
+          : item.kind === "page" ? t("sandboxed", { time: updated }) : t("meta", { kind: t(`kind.${item.kind}`), time: updated })}</span>
+      </div>
+      <Button ref={toggle} variant="outline" size="sm" aria-pressed={expanded} onClick={() => onExpanded(!expanded)}>
+        {expanded ? <Minimize2 strokeWidth={1.75} /> : <Maximize2 strokeWidth={1.75} />}{iconLabel}</Button>
+      <Button variant="outline" size="sm" aria-label={t("download", { name: item.name })} onClick={() => void file.download()}>
+        <Download strokeWidth={1.75} />{t("pane.download")}</Button>
+    </div>
+    <div className="min-h-0 flex-1">{content}</div>
+    {!expanded && <p className="m-0 truncate text-[11.5px] text-muted-foreground">shelf/{item.name} · {formatSize(item.size)}</p>}
+  </section>;
+}
+
+type ShelfRead = { state: "loading" | "failed" } | { state: "ready"; text?: string; truncated?: boolean; picture?: string };
+
+/** A Markdown or text file's beginning, or a picture as a blob URL (revoked when the item changes); nothing for other kinds. */
+function useShelfRead(item: WebShelfItem, wanted: boolean): ShelfRead {
+  const [read, setRead] = useState<ShelfRead>({ state: "loading" });
+  useEffect(() => {
+    if (!wanted) return;
+    let live = true;
+    let picture: string | undefined;
+    setRead({ state: "loading" });
+    void (async () => {
+      try {
+        const response = await fetch(shelfFileUrl(item.name), { credentials: "same-origin", headers: { "x-tomo-request": "1" } });
+        if (!response.ok) throw new Error(String(response.status));
+        const blob = await response.blob();
+        if (!live) return;
+        if (item.kind === "image") {
+          const ext = /\.([a-z0-9]+)$/i.exec(item.name)?.[1]?.toLowerCase() ?? "";
+          picture = URL.createObjectURL(new Blob([blob], { type: IMAGE_TYPES[ext] ?? "application/octet-stream" }));
+          setRead({ state: "ready", picture });
+        } else {
+          const text = previewText(new Uint8Array(await blob.arrayBuffer()));
+          if (live) setRead({ state: "ready", ...text });
+        }
+      } catch { if (live) setRead({ state: "failed" }); }
+    })();
+    return () => { live = false; if (picture) URL.revokeObjectURL(picture); };
+  }, [item.name, item.kind, item.updatedAt, wanted]);
+  return read;
 }

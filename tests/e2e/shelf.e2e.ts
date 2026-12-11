@@ -12,6 +12,7 @@ import { Agent, MockChannel, installAgentTestHooks, mockConfig } from "../helper
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
 import { watchBus } from "../../src/watch/bus.js";
+import { weekStart } from "../../web/src/shelf/groups.js";
 
 /**
  * The Shelf page end to end: the real page against the real web process
@@ -72,6 +73,15 @@ it("lists the shelf from the sidebar and opens a note in place", async () => {
   expect(await preview.boundingBox()).toMatchObject({ x: 0, y: 0, width: 1280, height: 820 });
   await page.keyboard.press("Escape");
   await browserExpect(preview).toHaveCount(0);
+  await browserExpect(page).toHaveURL(/#shelf$/);
+  // Back while it is open closes it and stays on the Shelf, as closing does.
+  await page.getByRole("button", { name: "Open Week of December 7" }).click();
+  await browserExpect(page).toHaveURL(/#shelf\/weekly-notes\.md$/);
+  await browserExpect(preview.locator("[data-preview-markdown] h1")).toBeVisible();
+  await page.goBack();
+  await browserExpect(page).toHaveURL(/#shelf$/);
+  await browserExpect(preview).toHaveCount(0);
+  await browserExpect(page.getByTestId("shelf")).toBeVisible();
   // By its address too, again after closing it.
   for (let i = 0; i < 2; i++) {
     await goShelf("#shelf/weekly-notes.md");
@@ -140,3 +150,140 @@ it("a page opens full size in the Shelf's sandboxed iframe, and reaches nothing 
   await browserExpect(page.locator('[data-shelf-item="probe.html"]')).toBeVisible();
 });
 
+
+it("filters by kind and puts this week's things apart from earlier ones", async () => {
+  // Dated from this week's Monday (a minute or two after it: at worst just ahead of the clock, which
+  // counts as this week), so the test holds at any hour, Monday midnight too.
+  const sinceMonday = (Date.now() - weekStart(Date.now())) / 1000;
+  put("tool.html", "<title>Pour-over calculator</title><p>hi</p>", sinceMonday - 120);
+  put("weekly-notes.md", "# Week of December 7\n", sinceMonday - 60);
+  put("old-list.pdf", "%PDF-1.4\n", sinceMonday + 30 * 86_400);
+  await goShelf();
+  const sections = page.locator("[data-shelf-section]");
+  await browserExpect(sections).toHaveCount(2);
+  await browserExpect(sections.nth(0).getByRole("heading")).toHaveText("This week");
+  await browserExpect(sections.nth(0).locator("[data-shelf-item]")).toHaveCount(2);
+  await browserExpect(sections.nth(1).getByRole("heading")).toHaveText("Earlier");
+  await browserExpect(sections.nth(1).locator('[data-shelf-item="old-list.pdf"]')).toBeVisible();
+  // A chip per kind present (no Slides, no Other), All first.
+  const chips = page.getByRole("group", { name: "Show" }).getByRole("button");
+  await browserExpect(chips).toHaveText(["All", "Apps", "Docs"]);
+  await page.getByRole("button", { name: "Docs", exact: true }).click();
+  await browserExpect(page.getByRole("button", { name: "Docs", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(2);
+  await browserExpect(page.locator('[data-shelf-item="tool.html"]')).toHaveCount(0);
+  await page.getByRole("button", { name: "Apps", exact: true }).click();
+  await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(1);
+  await browserExpect(sections).toHaveCount(1);
+  // An address naming an item the chip hides (a link, Back) brings everything back, and opens it.
+  await goShelf("#shelf/weekly-notes.md");
+  await browserExpect(page.locator("[data-file-preview] [data-preview-markdown] h1")).toHaveText("Week of December 7");
+  await browserExpect(page.getByRole("button", { name: "All", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
+  await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(3);
+});
+
+it("on a wide screen shows the list and the chosen item side by side", async () => {
+  put("tool.html", "<title>Pour-over calculator</title><body><p id=out>running</p><script>document.getElementById('out').textContent = 'ran in ' + self.origin</script></body>", 10);
+  put("weekly-notes.md", "# Week of December 7\n\n- **Done:** the reading list\n", 20);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await goShelf();
+  const shelfView = page.getByTestId("shelf");
+  await browserExpect(shelfView).toHaveAttribute("data-layout", "split");
+  const pane = page.getByTestId("shelf-pane");
+  await browserExpect(pane).toContainText("Pick something on the left");
+  await page.getByRole("button", { name: "Open Pour-over calculator" }).click();
+  await browserExpect(page).toHaveURL(/#shelf\/tool\.html$/);
+  // In the same doubly sandboxed frame as the full page, beside a list that stays.
+  const frame = pane.getByTestId("shelf-frame");
+  await browserExpect(frame).toHaveAttribute("sandbox", "allow-scripts allow-forms allow-modals");
+  await browserExpect(page.frameLocator('[data-testid="shelf-pane"] [data-testid="shelf-frame"]').locator("#out")).toHaveText("ran in null");
+  await browserExpect(page.locator('[data-shelf-item="weekly-notes.md"]')).toBeVisible();
+  await browserExpect(page.getByRole("button", { name: "Open Pour-over calculator" })).toHaveAttribute("aria-current", "true");
+  // Full screen covers the window (nothing transformed around it traps it), and Tab reaches the page's
+  // own frame; Escape leaves.
+  await pane.getByRole("button", { name: "Full screen" }).click();
+  expect(await pane.boundingBox()).toMatchObject({ x: 0, y: 0, width: 1600, height: 900 });
+  await page.keyboard.press("Shift+Tab");
+  expect(await page.evaluate(() => document.activeElement?.getAttribute("data-testid"))).toBe("shelf-frame");
+  await pane.getByRole("button", { name: "Exit full screen" }).focus();
+  await page.keyboard.press("Escape");
+  await browserExpect(pane).not.toHaveAttribute("data-expanded");
+  // A chip picked while an app is shown still filters; the preview stays.
+  await page.getByRole("button", { name: "Docs", exact: true }).click();
+  await browserExpect(page.getByRole("button", { name: "Docs", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await browserExpect(page.locator('[data-shelf-item="tool.html"]')).toHaveCount(0);
+  await browserExpect(frame).toBeVisible();
+  await page.getByRole("button", { name: "All", exact: true }).click();
+  // A note reads in the pane, not in an overlay.
+  await page.getByRole("button", { name: "Open Week of December 7" }).click();
+  await browserExpect(page).toHaveURL(/#shelf\/weekly-notes\.md$/);
+  // Back from a pick (however many picks) is the list, still on the Shelf.
+  await page.goBack();
+  await browserExpect(page).toHaveURL(/#shelf$/);
+  await browserExpect(pane).toContainText("Pick something on the left");
+  await page.getByRole("button", { name: "Open Week of December 7" }).click();
+  await browserExpect(pane.locator("[data-preview-markdown] strong")).toHaveText("Done:");
+  await browserExpect(page.locator("[data-file-preview]")).toHaveCount(0);
+  // Full screen keeps Tab inside it.
+  await pane.getByRole("button", { name: "Full screen" }).click();
+  await browserExpect(pane.getByRole("button", { name: "Exit full screen" })).toBeFocused();
+  for (let i = 0; i < 3; i++) await page.keyboard.press("Tab");
+  expect(await page.evaluate(() => !!document.activeElement?.closest('[data-testid="shelf-pane"]'))).toBe(true);
+  await page.keyboard.press("Escape");
+  // Narrower, the same address is the list with the note opened over it, and a page fills the view.
+  await page.setViewportSize({ width: 900, height: 900 });
+  await browserExpect(shelfView).toHaveAttribute("data-layout", "list");
+  await browserExpect(page.locator("[data-file-preview] [data-preview-markdown] strong")).toHaveText("Done:");
+  await page.keyboard.press("Escape");
+  // Filtered beside a preview, then narrowed: the chips go back to All, so the named note is open.
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.getByRole("button", { name: "Open Week of December 7" }).click();
+  await page.getByRole("button", { name: "Apps", exact: true }).click();
+  await browserExpect(pane.locator("[data-preview-markdown] strong")).toHaveText("Done:");
+  await browserExpect(page.locator('[data-shelf-item="weekly-notes.md"]')).toHaveCount(0);
+  await page.setViewportSize({ width: 900, height: 900 });
+  await browserExpect(page.locator("[data-file-preview] [data-preview-markdown] strong")).toHaveText("Done:");
+  await browserExpect(page.getByRole("button", { name: "All", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
+  // A note opened from the narrow list is in the address too, so widening shows it in the pane.
+  await page.getByRole("button", { name: "Open Week of December 7" }).click();
+  await browserExpect(page).toHaveURL(/#shelf\/weekly-notes\.md$/);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await browserExpect(pane.locator("[data-preview-markdown] strong")).toHaveText("Done:");
+  await page.setViewportSize({ width: 900, height: 900 });
+  await goShelf("#shelf/tool.html");
+  await browserExpect(page.getByTestId("shelf-page")).toBeVisible();
+  await browserExpect(page.getByTestId("shelf-pane")).toHaveCount(0);
+});
+
+it("Back from anything opened on the Shelf lands on the list, never out of the Shelf", async () => {
+  put("tool.html", "<title>Pour-over calculator</title><p>hi</p>", 10);
+  put("weekly-notes.md", "# Week of December 7\n", 20);
+  put("other.md", "# Other note\n", 30);
+  // Narrow: a page opened, left by its own back button; browser Back then does not reopen it.
+  await goShelf();
+  await page.getByRole("button", { name: "Open Pour-over calculator" }).click();
+  await browserExpect(page.getByTestId("shelf-page")).toBeVisible();
+  await page.getByRole("button", { name: "Back to the shelf" }).click();
+  await browserExpect(page).toHaveURL(/#shelf$/);
+  await page.goBack();
+  await browserExpect(page).not.toHaveURL(/#shelf\/tool\.html$/);
+  // Wide, from an item's own link (nothing of the Shelf behind it): picking another and going Back is the list.
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await goShelf("#shelf/weekly-notes.md");
+  await browserExpect(page.getByTestId("shelf-pane").locator("[data-preview-markdown] h1")).toHaveText("Week of December 7");
+  await page.getByRole("button", { name: "Open Other note" }).click();
+  await page.getByRole("button", { name: "Open Pour-over calculator" }).click();
+  await browserExpect(page).toHaveURL(/#shelf\/tool\.html$/);
+  await page.goBack();
+  await browserExpect(page).toHaveURL(/#shelf$/);
+  await browserExpect(page.getByTestId("shelf-pane")).toContainText("Pick something on the left");
+  // Picked wide, closed narrow: still one step, so closing then Back leaves the list rather than standing still.
+  await page.getByRole("button", { name: "Open Other note" }).click();
+  await page.setViewportSize({ width: 900, height: 900 });
+  await browserExpect(page.locator("[data-file-preview] [data-preview-markdown] h1")).toHaveText("Other note");
+  await page.keyboard.press("Escape");
+  await browserExpect(page).toHaveURL(/#shelf$/);
+  expect(await page.evaluate(() => (history.state as { shelfFromList?: boolean } | null)?.shelfFromList ?? false)).toBe(false);
+});

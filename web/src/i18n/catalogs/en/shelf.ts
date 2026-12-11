@@ -13,4 +13,15 @@ export const shelf = {
   failed: "Couldn't open it. Try again.",
   back: "Back to the shelf",
   sandboxed: "Updated {{time}} · runs sandboxed, offline",
+  filter: { label: "Show", all: "All", apps: "Apps", docs: "Docs", slides: "Slides", other: "Other" },
+  week: { thisWeek: "This week", earlier: "Earlier" },
+  pane: {
+    pick: "Pick something on the left to see it here.",
+    expand: "Full screen", collapse: "Exit full screen",
+    noPreview: "No preview for this kind of file.",
+    openPdf: "Open the PDF",
+    download: "Download",
+    loading: "Loading…",
+    truncated: "Showing the first {{shown}}.",
+  },
 } as const;

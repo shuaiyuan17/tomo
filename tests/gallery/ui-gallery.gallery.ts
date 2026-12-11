@@ -514,9 +514,15 @@ async function boot(options: { conversation: boolean }): Promise<void> {
     // The owner's live session's skills: one of the owner's own, the bundled ones, one from a plugin.
     skills: async () => ({ truncated: false, skills: [
       { name: "weekly-review", description: "Walk through the week's calendar, todos and notes, and draft a short review.", plugin: null },
+      { name: "grocery-run", description: "Build a shopping list from the meal plan and what is already in the pantry, grouped by aisle.", plugin: null },
+      { name: "trip-planner", description: "Plan a trip end to end: flights, a place to stay, a day-by-day outline, and what to book first. Checks the calendar for clashes, keeps a packing list in memory, and sets reminders for check-in and departure.", plugin: null },
+      { name: "receipt-filing", description: "File receipts from mail into the expenses folder.", plugin: null },
+      { name: "standup-notes", description: "Turn yesterday's commits and notes into a three-line standup.", plugin: null },
       { name: "tomo-system", description: "Check system status, debug issues, view session stats, manage sessions and cron jobs.", plugin: null },
       { name: "tomo-lcm", description: "Context management: prune tool results, roll up history, search past conversations.", plugin: null },
-      { name: "demo-plugin:plug-skill", description: "A skill a plugin brought in.", plugin: "demo-plugin" }] }) });
+      { name: "tomo-home", description: "Your home: a small low-poly room the owner opens in the web UI.", plugin: null },
+      { name: "demo-plugin:plug-skill", description: "A skill a plugin brought in.", plugin: "demo-plugin" },
+      { name: "demo-plugin:deploy-check", description: "Check the last deploy and roll back if the health check fails.", plugin: "demo-plugin" }] }) });
   channel.attach(supervisor); theAgent.addChannel(channel); theAgent.addChannel(new MockChannel("telegram"));
   theAgent.onSubsessionsChanged(() => channel.publishSubsessionsChanged());
   theHome.attachWeb({ publish: (event) => channel.events.publish(event), available: () => supervisor.status().state === "running", mayShowTask: (key) => channel.mayShowTask(key) });

@@ -32,8 +32,8 @@ const show = async (view: WebSkillsView) => {
   reload++;
   await act(async () => root.render(createElement(Study, { page: "skills", onPage: () => {}, reload, mutator: {} as never })));
 };
-const cards = () => [...host.querySelectorAll("li")].map((li) => ({
-  title: li.querySelector("h2")!.textContent, badges: [...li.querySelectorAll("[data-slot=badge]")].map((b) => b.textContent), text: li.querySelector("p")!.textContent }));
+const cards = () => [...host.querySelectorAll("[data-skills-group]")].flatMap((group) => [...group.querySelectorAll("li")].map((li) => ({
+  group: group.querySelector("h2")!.textContent, title: li.querySelector("h3")!.textContent, text: li.querySelector("p")!.textContent })));
 
 describe("the Skills page", () => {
   it("is a Study page with its own link", () => {
@@ -48,12 +48,29 @@ describe("the Skills page", () => {
       { name: "weekly-review", description: "", plugin: null },
     ] });
     expect(cards()).toEqual([
-      { title: "weekly-review", badges: [], text: "No description." },
-      { title: "tomo-system", badges: ["Built in"], text: "Check system status." },
-      { title: "plug-skill", badges: ["Plugin · demo-plugin"], text: "From a plugin." },
+      { group: "Yours1", title: "weekly-review", text: "No description." },
+      { group: "Built in1", title: "tomo-system", text: "Check system status." },
+      { group: "From plugin demo-plugin1", title: "plug-skill", text: "From a plugin." },
     ]);
     expect(host.querySelector("[data-skills-source]")!.textContent).toBe("The skills your conversation's live session has loaded.");
     expect(host.textContent).toContain("~/.tomo/workspace/.claude/skills/");
+  });
+
+  it("groups many skills by where they come from, and offers the rest of a long description", async () => {
+    const long = "Walk through the week. ".repeat(10).trim();
+    await show({ source: "live", noLive: null, truncated: false, folder: null, skills: [
+      { name: "zeta:b", description: "z", plugin: "zeta" }, { name: "alpha:a", description: "a", plugin: "alpha" }, { name: "zeta:a", description: "z", plugin: "zeta" },
+      { name: "notes", description: long, plugin: null }, { name: "budget", description: "b", plugin: null }, { name: "tomo-lcm", description: "l", plugin: null } ] });
+    expect([...host.querySelectorAll("[data-skills-group]")].map((g) => [g.getAttribute("data-skills-group"), g.querySelectorAll("li").length]))
+      .toEqual([["own", 2], ["built-in", 1], ["plugin:alpha", 1], ["plugin:zeta", 2]]);
+    expect(cards().map((c) => c.title)).toEqual(["budget", "notes", "tomo-lcm", "a", "a", "b"]);
+    const more = [...host.querySelectorAll("button")].find((b) => b.textContent === "More")!;
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    expect(more.previousElementSibling!.className).toContain("line-clamp-3");
+    await act(async () => more.click());
+    expect(more.textContent).toBe("Less");
+    expect(more.previousElementSibling!.className).not.toContain("line-clamp-3");
+    expect(host.querySelectorAll("[data-skills-group] button").length).toBe(1);
   });
 
   it("says when the list comes from the folder, and when the folder cannot be read", async () => {

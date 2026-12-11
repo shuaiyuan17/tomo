@@ -1,7 +1,6 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Sparkles } from "lucide-react";
 import type { WebSkill, WebSkillsView } from "../../src/web/protocol.js";
-import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { useAgentName } from "./agent-name.js";
 import { useResource } from "./study-data.js";
@@ -24,8 +23,41 @@ function sourceKey(value: WebSkillsView) {
 
 /** Bundled skills are copied in as `tomo-<name>` (src/workspace/bundled-skills.ts). */
 const isBuiltIn = (skill: WebSkill) => !skill.plugin && skill.name.startsWith("tomo-");
-/** Your own skills first, then the bundled ones, then each plugin's; by name within. */
-const rank = (skill: WebSkill) => skill.plugin ? 2 : isBuiltIn(skill) ? 1 : 0;
+
+/** One section of the page: your own skills, the bundled ones, or one plugin's. */
+interface Group { key: string; kind: "own" | "builtIn" | "plugin"; plugin?: string; skills: WebSkill[] }
+
+/** Your own skills first, then the bundled ones, then each plugin's (by plugin name); by name within. */
+export function groupSkills(skills: WebSkill[]): Group[] {
+  const own: WebSkill[] = []; const builtIn: WebSkill[] = []; const plugins = new Map<string, WebSkill[]>();
+  for (const skill of skills) {
+    if (skill.plugin) plugins.set(skill.plugin, [...plugins.get(skill.plugin) ?? [], skill]);
+    else (isBuiltIn(skill) ? builtIn : own).push(skill);
+  }
+  const byName = (list: WebSkill[]) => [...list].sort((a, b) => a.name.localeCompare(b.name));
+  return [
+    ...own.length ? [{ key: "own", kind: "own" as const, skills: byName(own) }] : [],
+    ...builtIn.length ? [{ key: "built-in", kind: "builtIn" as const, skills: byName(builtIn) }] : [],
+    ...[...plugins.keys()].sort((a, b) => a.localeCompare(b)).map((plugin) => ({ key: `plugin:${plugin}`, kind: "plugin" as const, plugin, skills: byName(plugins.get(plugin)!) })),
+  ];
+}
+
+/** A description this long may not fit in three lines: the card offers the rest. */
+const LONG_DESCRIPTION = 140;
+
+function SkillCard({ skill }: { skill: WebSkill }) {
+  const { t } = useTranslation("skills");
+  const [open, setOpen] = useState(false);
+  const title = skill.plugin ? skill.name.slice(skill.plugin.length + 1) : skill.name;
+  const long = skill.description.length > LONG_DESCRIPTION;
+  return <li className={cn(card, "flex min-w-0 flex-col px-4 py-3.5")}>
+    <h3 className="m-0 font-mono text-[13.5px] font-medium [overflow-wrap:anywhere]">{title}</h3>
+    <p className={cn("mt-1.5 mb-0 text-[13px] leading-relaxed text-muted-foreground [overflow-wrap:anywhere]", !open && "line-clamp-3")}
+      title={long && !open ? skill.description : undefined}>{skill.description || t("noDescription")}</p>
+    {long && <button type="button" className="mt-1 self-start text-[12px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+      aria-expanded={open} onClick={() => setOpen(!open)}>{open ? t("less") : t("more")}</button>}
+  </li>;
+}
 
 /** The Study's Skills page: what the owner's live session loaded, else the workspace folder. Read-only. */
 export function Skills({ reload }: { reload: number }) {
@@ -33,26 +65,24 @@ export function Skills({ reload }: { reload: number }) {
   const agent = useAgentName();
   const [resource] = useResource<WebSkillsView>("/skills", reload);
   const value = resource.state === "ready" ? resource.value : undefined;
-  const rows = useMemo(() => [...value?.skills ?? []].sort((a, b) => rank(a) - rank(b) || (a.plugin ?? "").localeCompare(b.plugin ?? "") || a.name.localeCompare(b.name)), [value]);
+  const groups = useMemo(() => groupSkills(value?.skills ?? []), [value]);
+  const count = value?.skills.length ?? 0;
   // The folder this Tomo loads skills from (a custom workspace too); the usual one when the server cannot say.
   const folder = value?.folder ?? "~/.tomo/workspace/.claude/skills/";
   const howToAdd = <Trans t={t} ns="skills" i18nKey="howToAdd" values={{ agent, folder }}
     components={{ file: <span className="font-mono" />, path: <span className="font-mono [overflow-wrap:anywhere]" /> }} />;
   return <Status resource={resource}>
     {value && <>
-      <p className={cn(meta, "mt-0 mb-3")} data-skills-source={value.source}>{t(sourceKey(value))}</p>
-      {!rows.length && value.source !== "unavailable" && <Empty icon={<Sparkles strokeWidth={1.75} />}><span className="block">{t("empty")}</span><span className="mt-1 block">{howToAdd}</span></Empty>}
-      {rows.length > 0 && <ul className="m-0 list-none space-y-3 p-0">{rows.map((skill) => {
-        const title = skill.plugin ? skill.name.slice(skill.plugin.length + 1) : skill.name;
-        return <li key={skill.name} className={cn(card, "px-5 py-4")}>
-          <div className="flex flex-wrap items-center gap-2"><h2 className="m-0 font-mono text-[14px] font-medium [overflow-wrap:anywhere]">{title}</h2>
-            {isBuiltIn(skill) && <Badge variant="outline" className="rounded-md text-[11px] font-normal tracking-[0.02em]">{t("builtIn")}</Badge>}
-            {skill.plugin && <Badge variant="outline" className="rounded-md text-[11px] font-normal tracking-[0.02em]">{t("plugin", { name: skill.plugin })}</Badge>}</div>
-          <p className="mt-1.5 mb-0 text-[13px] leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">{skill.description || t("noDescription")}</p>
-        </li>;
-      })}</ul>}
-      {value.truncated && <p className={cn(meta, "mt-3")}>{t("truncated", { shown: rows.length })}</p>}
-      {rows.length > 0 && <p className={cn(meta, "mt-4 mb-0")}>{howToAdd}</p>}
+      <p className={cn(meta, "mt-0 mb-4")} data-skills-source={value.source}>{t(sourceKey(value))}</p>
+      {!count && value.source !== "unavailable" && <Empty icon={<Sparkles strokeWidth={1.75} />}><span className="block">{t("empty")}</span><span className="mt-1 block">{howToAdd}</span></Empty>}
+      {groups.map((group) => <section key={group.key} className="mb-6" data-skills-group={group.key}>
+        <h2 className="m-0 mb-2.5 flex items-baseline gap-2 text-[13px] font-medium">
+          {group.kind === "own" ? t("group.own") : group.kind === "builtIn" ? t("group.builtIn") : <>{t("group.plugin")} <span className="font-mono">{group.plugin}</span></>}
+          <span className={meta}>{group.skills.length}</span></h2>
+        <ul className="m-0 grid list-none grid-cols-1 gap-3 p-0 sm:grid-cols-2 xl:grid-cols-3">{group.skills.map((skill) => <SkillCard key={skill.name} skill={skill} />)}</ul>
+      </section>)}
+      {value.truncated && <p className={cn(meta, "mt-0")}>{t("truncated", { shown: count })}</p>}
+      {count > 0 && <p className={cn(meta, "mt-2 mb-0")}>{howToAdd}</p>}
     </>}
   </Status>;
 }

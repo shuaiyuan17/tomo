@@ -79,6 +79,7 @@ const MUTATION_ROUTES: MutationRoute[] = [
   { name: "DELETE cron", method: "DELETE", path: () => "/api/v1/cron/job-1", epoch: "daemon" },
   { name: "POST models", method: "POST", path: () => "/api/v1/models", epoch: "daemon" },
   { name: "POST mcp/reconnect", method: "POST", path: () => "/api/v1/mcp/reconnect", epoch: "daemon" },
+  { name: "POST restart", method: "POST", path: () => "/api/v1/restart", epoch: "daemon" },
   { name: "POST home/snapshot", method: "POST", path: () => "/api/v1/home/snapshot", epoch: "daemon" },
   { name: "POST credentials/<id>", method: "POST", path: () => `/api/v1/credentials/${randomUUID()}`, epoch: "daemon" },
   { name: "POST permissions/revoke", method: "POST", path: () => "/api/v1/permissions/revoke", epoch: "daemon" },

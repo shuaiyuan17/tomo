@@ -20,6 +20,7 @@ import { CostPage } from "./cost-page.js";
 import { Todos } from "./study-todos.js";
 import { Cron } from "./study-cron.js";
 import { ModelPage } from "./study-model.js";
+import { Mcp } from "./study-mcp.js";
 import { formatWhen, memoryPathFromFocus, studyLabel, STUDY_PAGES, useResource, type StudyPage } from "./study-data.js";
 import { i18n, Trans, useTranslation } from "./i18n/index.js";
 import { deferred, say, type Message } from "./i18n/message.js";
@@ -31,9 +32,6 @@ import { SPRING } from "./motion.js";
 
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: study:intro.*
-// i18n-dynamic: study:mcp.status.*
-// i18n-dynamic: study:mcp.oauth.*
-// i18n-dynamic: study:mcp.reconnect.*
 
 
 const INTRO = {
@@ -232,86 +230,6 @@ function Context({ session, reload }: { session?: WebSession; reload: number }) 
   const [resource] = useResource<WebContext>(session ? `/sessions/${session.id}/context` : null, reload);
   if (!session) return <Empty icon={<MessageSquare strokeWidth={1.75} />}>{t("chooseConversation")}</Empty>;
   return <Status resource={resource}>{resource.state === "ready" && <ContextView value={resource.value} title={session.title} />}</Status>;
-}
-
-const MCP_TONE: Record<string, string> = { connected: "bg-primary", failed: "bg-destructive", "needs-auth": "bg-destructive/70", pending: "bg-muted-foreground", disabled: "bg-border" };
-const MCP_LABEL: Record<string, "mcp.status.connected" | "mcp.status.failed" | "mcp.status.needsAuth" | "mcp.status.pending" | "mcp.status.disabled"> = {
-  connected: "mcp.status.connected", failed: "mcp.status.failed", "needs-auth": "mcp.status.needsAuth", pending: "mcp.status.pending", disabled: "mcp.status.disabled" };
-const MCP_OAUTH = { ready: null, "login-required": "mcp.oauth.loginRequired", "auth-pending": "mcp.oauth.authPending", "auth-failed": "mcp.oauth.authFailed" } as const satisfies Record<WebMcpOAuthState, string | null>;
-const MCP_RECONNECT = {
-  reconnected: "study:mcp.reconnect.reconnected", failed: "study:mcp.reconnect.failed", "no-live-session": "study:mcp.reconnect.noLiveSession",
-} as const satisfies Record<WebMcpReconnectResult["outcome"], string>;
-
-/** One server's Reconnect button, on the owner conversation's live session. */
-function McpReconnect({ server, mutator, onDone }: { server: string; mutator: Mutator; onDone: () => void }) {
-  const { t } = useTranslation(["study", "common"]);
-  const [busy, setBusy] = useState(false);
-  /** How the reconnect went, worded at render. */
-  const [note, setNote] = useState<Message | null>(null);
-  const run = async () => {
-    if (!mutator.bootstrap) return;
-    setBusy(true); setNote(null);
-    try {
-      const value = await mutate<WebMcpReconnectResult>("/mcp/reconnect", "POST", { server }, mutator.bootstrap, mutator.refresh);
-      setNote(deferred.t(MCP_RECONNECT[value.outcome])); onDone();
-    } catch (err) {
-      const code = err instanceof ApiError ? err.code : "";
-      setNote(deferred.t(code === "session_busy" ? "study:mcp.reconnect.busy"
-        : code === "epoch_changed" ? "study:mcp.reconnect.restarted" : "study:mcp.reconnect.unavailable"));
-    } finally { setBusy(false); }
-  };
-  return <span className="inline-flex items-center gap-2">
-    <Button variant="outline" size="sm" className="h-7 rounded-lg px-2.5 text-[12px]" disabled={busy || !mutator.bootstrap || !mutator.live} onClick={() => void run()}>
-      <RefreshCw className={cn("size-3", busy && "animate-spin")} />{busy ? t("mcp.reconnect.running") : t("mcp.reconnect.action")}</Button>
-    {note && <span className={meta} role="status">{say(note)}</span>}</span>;
-}
-
-function Mcp({ reload, mutator, ownerId }: { reload: number; mutator: Mutator; ownerId?: string | null }) {
-  const { t } = useTranslation(["study", "common"]);
-  const [resource, refetch] = useResource<WebMcpView>("/mcp", reload);
-  const value = resource.state === "ready" ? resource.value : undefined;
-  // Configured servers, then those only a live session reports (tomo-internal, plugins).
-  const rows = useMemo(() => {
-    if (!value) return [];
-    const known = new Set(value.servers.map((server) => server.name));
-    const extra = [...new Set(value.live.sessions.flatMap((s) => (s.connections ?? []).map((c) => c.name)))].filter((name) => !known.has(name)).sort();
-    return [...value.servers.map((server) => ({ name: server.name, server })), ...extra.map((name) => ({ name, server: undefined }))];
-  }, [value]);
-  const ownerLive = !!value?.live.sessions.some((s) => s.sessionId === ownerId);
-  return <Status resource={resource} empty={value && !rows.length ? <Empty icon={<Plug strokeWidth={1.75} />}>{value.live.available && !value.live.sessions.length
-    ? t("mcp.emptyNoSession")
-    : t("mcp.empty")}</Empty> : undefined}>
-    {value && <>
-      {!value.live.available ? <p className={cn(meta, "mt-0 mb-3")}>{t("mcp.liveUnavailable")}</p>
-        : !value.live.sessions.length && <p className={cn(meta, "mt-0 mb-3")}>{t("mcp.noLiveSession")}</p>}
-      <ul className="m-0 list-none space-y-3 p-0">{rows.map(({ name, server }) => {
-        const live = value.live.sessions.flatMap((s) => s.connections === null ? [{ sessionId: s.sessionId, status: "unknown" }]
-          : s.connections.filter((c) => c.name === name).map((c) => ({ sessionId: s.sessionId, status: c.status as string })));
-        const oauth = value.live.oauth.find((entry) => entry.name === name)?.oauth;
-        const oauthKey = oauth ? MCP_OAUTH[oauth] : null;
-        const enabled = server?.enabled ?? true;
-        const ownerReports = live.some((item) => item.sessionId === ownerId && item.status !== "unknown" && item.status !== "disabled");
-        return <li key={name} className={cn(card, "px-5 py-4", !enabled && "opacity-75")}>
-          <div className="flex flex-wrap items-center gap-2"><h2 className="m-0 font-mono text-[14px] font-medium">{name}</h2>
-            {server ? <>
-              <Badge variant="outline" className="rounded-md text-[11px] font-normal tracking-[0.02em]">{server.type}</Badge>
-              {!server.enabled && <Badge variant="outline" className="rounded-md text-[11px] font-normal tracking-[0.02em]">{t("mcp.disabled")}</Badge>}
-              {server.oauth && <Badge variant="outline" className="rounded-md text-[11px] font-normal tracking-[0.02em]">OAuth</Badge>}
-              {server.alwaysLoad && <Badge variant="outline" className="rounded-md text-[11px] font-normal tracking-[0.02em]">{t("mcp.alwaysLoaded")}</Badge>}
-            </> : <Badge variant="outline" className="rounded-md text-[11px] font-normal tracking-[0.02em]">{t("mcp.sessionProvided")}</Badge>}
-            {ownerLive && ownerReports && <span className="ml-auto"><McpReconnect server={name} mutator={mutator} onDone={refetch} /></span>}</div>
-          {server && <p className={cn(meta, "mt-1.5 mb-0 flex flex-wrap items-center gap-x-1.5")}>
-            {server.configured.length ? <><Lock className="size-3" />{t("mcp.configured", { names: server.configured.join(" · ") })}</> : t("mcp.noSettings")}
-            {server.timeout !== null && <>{t("mcp.timeout", { seconds: server.timeout })}</>}</p>}
-          <div className="mt-3 text-[13px]">{!enabled ? <span className="text-muted-foreground">{t("mcp.notLoadedDisabled")}</span>
-            : !live.length ? <span className="text-muted-foreground">{!value.live.available ? t("mcp.statusUnknown") : value.live.sessions.length ? t("mcp.notLoaded") : t("mcp.noSession")}</span>
-            : <ul className="m-0 flex list-none flex-wrap gap-x-4 gap-y-1 p-0">{live.map((item) => <li key={item.sessionId} className="flex items-center gap-1.5">
-              <i className={cn("size-1.5 rounded-full", MCP_TONE[item.status] ?? "bg-border")} /><span>{MCP_LABEL[item.status] ? t(MCP_LABEL[item.status]) : t("mcp.status.noAnswer")}</span>
-              <span className={meta}>{item.sessionId === ownerId ? (live.length > 1 ? t("mcp.yourConversation") : "") : item.sessionId.slice(0, 6)}</span></li>)}</ul>}
-            {oauthKey && <p className={cn(meta, "mt-1.5 mb-0")}><Trans t={t} ns="study" i18nKey="mcp.oauth.hint" values={{ state: t(oauthKey), name }} components={{ cmd: <span className="font-mono" /> }} /></p>}</div>
-        </li>;
-      })}</ul></>}
-  </Status>;
 }
 
 function formatValue(field: WebConfigField): ReactNode {

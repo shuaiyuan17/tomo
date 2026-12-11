@@ -5,7 +5,7 @@ import { z } from "zod";
 import { repoCredentialName, repoKey, type ManagedRepoEntry } from "./agent/managed/repo-names.js";
 import { DEFAULT_TODOS, type TodoConfig } from "./todos/limits.js";
 export { DEFAULT_TODOS, type TodoConfig };
-import { type ExternalMcpServerConfig, inspectExternalMcpServers } from "./mcp/external-config.js";
+import { type ExternalMcpServerConfig, inspectExternalMcpServers, mcpEntryFingerprints } from "./mcp/external-config.js";
 import type { PluginSpec } from "./agent/plugins.js";
 import { inferLiteLlmMode, type LiteLlmMode } from "./litellm.js";
 import {
@@ -647,6 +647,10 @@ export function retiredConfigNotice(): string | undefined {
  */
 const mcpMissingEnv: Record<string, string[]> = {};
 export const mcpMissingEnvVars: Readonly<Record<string, readonly string[]>> = mcpMissingEnv;
+
+/** `mcpEntryFingerprints` of the config this process was built from. */
+const mcpFingerprints: Record<string, string> = {};
+export const mcpConfigFingerprints: Readonly<Record<string, string>> = mcpFingerprints;
 
 /** One line naming each MCP server's unset variables, or undefined when there are none. */
 export function mcpMissingEnvNotice(missing: Readonly<Record<string, readonly string[]>> = mcpMissingEnv): string | undefined {
@@ -1401,6 +1405,7 @@ function buildConfig(): TomoConfig {
     : undefined;
   const mcpInspection = inspectExternalMcpServers(file.mcpServers ?? mcp.servers);
   issues.push(...mcpInspection.problems);
+  Object.assign(mcpFingerprints, mcpEntryFingerprints(file.mcpServers ?? mcp.servers));
   Object.assign(mcpMissingEnv, mcpInspection.missingEnv);
   const mcpServers = mcpInspection.servers;
   const mcpAllowedTools = validated(

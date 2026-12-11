@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { log } from "../logger.js";
 import {
   consumeRestartRequestFromToolResult,
@@ -113,6 +114,20 @@ export class RestartCoordinator {
     }
     this.restartInFlight = true;
     this.launchAcknowledgedRestart(request, turn);
+  }
+
+  /**
+   * The owner pressed Restart on the web page (after an MCP change that takes
+   * effect only on a restart). Same helper as `tomo restart --reason`, with
+   * the reason attributed to `sessionKey` (the owner's conversation). The
+   * caller has checked that no turn runs there.
+   */
+  requestRestart(sessionKey: string, reason: string): "restarting" | "already-restarting" | "stopping" {
+    if (this.stopping) return "stopping";
+    if (this.restartInFlight) return "already-restarting";
+    this.restartInFlight = true;
+    this.launchAcknowledgedRestart({ id: randomUUID(), sessionKey, daemonPid: process.pid, reason, requestedAt: new Date().toISOString() });
+    return "restarting";
   }
 
   /**

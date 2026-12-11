@@ -119,8 +119,8 @@ describe("a Cron card over time", () => {
 describe("an MCP card", () => {
   it("badges a disabled server only", async () => {
     const view: WebMcpView = { missing: false, live: { available: true, sessions: [], oauth: [] }, servers: [
-      { name: "on-server", enabled: true, type: "stdio", oauth: false, timeout: null, alwaysLoad: false, configured: [] },
-      { name: "off-server", enabled: false, type: "stdio", oauth: false, timeout: null, alwaysLoad: false, configured: [] }] };
+      { name: "on-server", enabled: true, type: "stdio", oauth: false, timeout: null, alwaysLoad: false, configured: [], target: null, problem: null },
+      { name: "off-server", enabled: false, type: "stdio", oauth: false, timeout: null, alwaysLoad: false, configured: [], target: null, problem: null }] };
     answers.set("/mcp", view);
     await act(async () => root.render(createElement(Study, { page: "mcp", onPage: () => {}, reload: 0, mutator: {} as never })));
     const card = (name: string) => [...host.querySelectorAll("li")].find((li) => li.querySelector("h2")?.textContent === name)!;

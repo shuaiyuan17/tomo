@@ -9,6 +9,7 @@ import type { ContextSection } from "../lcm/stats.js";
 import type { SummaryBlock } from "../lcm/summary-reader.js";
 import type { MessageReaction } from "../channels/types.js";
 import { WEB_REPLY_TEXT_LIMIT } from "./reply-limits.js";
+import { MCP_LIVE_NAME_RE } from "../mcp/names.js";
 
 export const WEB_CHAT_ID = "owner";
 // JSON can escape one UTF-16 code unit as six bytes (e.g. a lone surrogate).
@@ -753,15 +754,45 @@ export interface WebContext {
 export interface WebConfigField { path: string[]; secret: boolean; set: boolean; /** Length of a masked string. */ length?: number; value?: string | number | boolean | null | Array<string | number | boolean | null> | Record<string, never> }
 export interface WebConfigView { missing: boolean; modifiedAt: number | null; fields: WebConfigField[]; truncated: boolean }
 export type McpConnectionState = "connected" | "failed" | "needs-auth" | "pending" | "disabled";
-export interface WebMcpServer { name: string; enabled: boolean; type: string; oauth: boolean; timeout: number | null; alwaysLoad: boolean; configured: string[] }
-export interface WebMcpLiveSession { sessionId: string; connections: Array<{ name: string; status: McpConnectionState }> | null }
+/**
+ * One `mcpServers` entry of the saved file. `target`: a stdio command or a
+ * remote host, when safe to show. `problem`: why the daemon drops the entry
+ * (a config error). `pending`: how the file differs from the config the
+ * running daemon started with, so the entry changes only after a restart.
+ */
+export interface WebMcpServer {
+  name: string; enabled: boolean; type: string; oauth: boolean; timeout: number | null; alwaysLoad: boolean; configured: string[];
+  target: string | null; problem: string | null;
+  pending?: "added" | "changed" | null;
+  /** `${VAR}` names this entry uses that the daemon does not have (they expanded to ""). */
+  missingEnv?: string[];
+}
+export interface WebMcpConnection { name: string; status: McpConnectionState; error?: string; source?: "plugin" | "sdk" | "config" }
+export interface WebMcpLiveSession { sessionId: string; connections: WebMcpConnection[] | null }
+export interface WebMcpTool { name: string; description?: string; readOnly?: boolean; destructive?: boolean }
 /** Tomo's own OAuth state of a configured server (no token, no error text). */
 export type WebMcpOAuthState = "ready" | "login-required" | "auth-pending" | "auth-failed";
-/** Daemon answer to the `mcp-status` RPC. */
-export interface WebMcpLive { sessions: WebMcpLiveSession[]; oauth: Array<{ name: string; oauth: WebMcpOAuthState }> }
-export interface WebMcpView { missing: boolean; servers: WebMcpServer[]; live: { available: boolean } & WebMcpLive }
+/**
+ * Daemon answer to the `mcp-status` RPC. `tools`: each server's tools, from
+ * the first live session that reports them. `loaded`: the entry digests of
+ * the config the daemon started with (`mcpEntryFingerprints`); the web
+ * process compares and drops them, they never reach the page.
+ */
+export interface WebMcpLive {
+  sessions: WebMcpLiveSession[];
+  oauth: Array<{ name: string; oauth: WebMcpOAuthState }>;
+  tools?: Array<{ server: string; tools: WebMcpTool[] }>;
+  loaded?: Record<string, string>;
+  missingEnv?: Record<string, string[]>;
+}
+/** `removed`: entries the running daemon has that the file no longer does (gone after a restart). */
+export interface WebMcpView { missing: boolean; servers: WebMcpServer[]; removed?: string[]; live: { available: boolean } & Omit<WebMcpLive, "loaded" | "missingEnv"> }
 /** The owner pressed Reconnect on one server (POST /api/v1/mcp/reconnect). */
-export const mcpReconnectSchema = z.object({ server: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/) }).strict();
+export const mcpReconnectSchema = z.object({ server: z.string().regex(MCP_LIVE_NAME_RE) }).strict();
+/** The owner pressed Restart (POST /api/v1/restart), and confirmed it. */
+export const restartSchema = z.object({ confirm: z.literal(true) }).strict();
+/** Its answer: the helper is on its way, or already was. */
+export interface WebRestartResult { outcome: "restarting" | "already-restarting" }
 /** Its answer: what the owner's live session made of it. */
 export interface WebMcpReconnectResult { outcome: "reconnected" | "failed" | "no-live-session" }
 /** One model the Study's Model page offers: an alias target, with every alias naming it. */
@@ -823,7 +854,8 @@ export const rpcSchema = z.discriminatedUnion("method", [
   /** SDK-reported MCP connection state of live sessions (bounded; never probes). */
   z.object({ method: z.literal("mcp-status") }).strict(),
   /** Reconnect one MCP server on the owner conversation's live session. */
-  z.object({ method: z.literal("mcp-reconnect"), epoch: z.uuid(), server: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/) }).strict(),
+  z.object({ method: z.literal("mcp-reconnect"), epoch: z.uuid(), server: z.string().regex(MCP_LIVE_NAME_RE) }).strict(),
+  z.object({ method: z.literal("restart"), epoch: z.uuid() }).strict(),
   /** Compactions of one browser session seen on the watch bus. */
   z.object({ method: z.literal("context-events"), sessionId: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }).strict(),
   z.object({ method: z.literal("usage"), refresh: z.boolean() }).strict(),

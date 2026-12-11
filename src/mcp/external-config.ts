@@ -1,4 +1,5 @@
 import type { McpServerConfig } from "@anthropic-ai/claude-agent-sdk";
+import { createHash } from "node:crypto";
 import { isRecord } from "../is-record.js";
 
 type Env = Record<string, string | undefined>;
@@ -47,6 +48,8 @@ export interface ExternalMcpInspection {
    * `configIssues`, like a bad `plugins` entry.
    */
   problems: string[];
+  /** The same problems by entry name, without the `mcpServers[...]` label (for the web page's cards). */
+  problemByServer: Record<string, string>;
   /**
    * Per kept server, the `${VAR}` / `$VAR` names that are not set in this
    * process's environment and so expanded to "". Not a startup blocker:
@@ -71,7 +74,11 @@ export function parseExternalMcpServers(
  * Desktop, Cursor and Claude Code read it.
  */
 export function inspectExternalMcpServers(raw: unknown, env: Env = process.env): ExternalMcpInspection {
-  const result: ExternalMcpInspection = { servers: {}, problems: [], missingEnv: {} };
+  const result: ExternalMcpInspection = { servers: {}, problems: [], problemByServer: {}, missingEnv: {} };
+  const drop = (name: string, detail: string) => {
+    result.problems.push(`mcpServers[${JSON.stringify(name)}]: ${detail} (dropping the entry)`);
+    result.problemByServer[name] = detail;
+  };
   if (raw === undefined || raw === null) return result;
   if (!isRecord(raw)) {
     result.problems.push(`mcpServers: expected an object of named servers (got ${describeKind(raw)}; ignoring)`);
@@ -81,30 +88,31 @@ export function inspectExternalMcpServers(raw: unknown, env: Env = process.env):
   for (const [name, value] of Object.entries(raw)) {
     const label = `mcpServers[${JSON.stringify(name)}]`;
     if (!SERVER_NAME_RE.test(name)) {
-      result.problems.push(`${label}: a server name may use only letters, digits, ".", "_" and "-" (dropping the entry)`);
+      drop(name, `a server name may use only letters, digits, ".", "_" and "-"`);
       continue;
     }
     if (!isRecord(value)) {
       result.problems.push(`${label}: expected an object (got ${describeKind(value)}; dropping the entry)`);
+      result.problemByServer[name] = `expected an object (got ${describeKind(value)})`;
       continue;
     }
     // The switches first: `enabled: "false"` must not load a server meant to be off.
     const toggle = toggleProblem(value);
     if (toggle) {
-      result.problems.push(`${label}: ${toggle} (dropping the entry)`);
+      drop(name, toggle);
       continue;
     }
     if (value.enabled === false || value.disabled === true) continue;
     const shape = shapeProblem(value);
     if (shape) {
-      result.problems.push(`${label}: ${shape} (dropping the entry)`);
+      drop(name, shape);
       continue;
     }
 
     const missing = new Set<string>();
     const parsed = parseServer(value, env, missing);
     if ("problem" in parsed) {
-      result.problems.push(`${label}: ${parsed.problem} (dropping the entry)`);
+      drop(name, parsed.problem);
       continue;
     }
     const oauth = parseOAuthConfig(value.oauth, name, env, missing);
@@ -133,6 +141,50 @@ function shapeProblem(value: RawMcpServer): string | null {
   }
   if (value.tools !== undefined && !Array.isArray(value.tools)) return `"tools" must be a list (got ${describeKind(value.tools)})`;
   return null;
+}
+
+/** JSON with object keys sorted, so two equal entries print the same. */
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (isRecord(value)) {
+    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+/**
+ * A digest of each `mcpServers` entry as written (valid or not, enabled or
+ * not), keyed by name. The daemon keeps the digests of the config it started
+ * with; the web page compares them with the file to say which entries change
+ * only after a restart. A digest, so the values themselves need not travel.
+ */
+export function mcpEntryFingerprints(raw: unknown): Record<string, string> {
+  if (!isRecord(raw)) return {};
+  const out: Record<string, string> = {};
+  for (const [name, value] of Object.entries(raw).slice(0, 256)) {
+    out[name] = createHash("sha256").update(canonicalJson(value)).digest("hex").slice(0, 32);
+  }
+  return out;
+}
+
+/**
+ * The values in the servers' `headers` and `env` (expanded), and the part of
+ * each after an auth scheme (`Bearer x` → `x`): what an error from a server
+ * must never show. For scrubbing text that leaves the daemon.
+ */
+export function mcpSecretLiterals(servers: Readonly<Record<string, ExternalMcpServerConfig>>): string[] {
+  const out = new Set<string>();
+  for (const { server } of Object.values(servers)) {
+    const record = server as { headers?: Record<string, string>; env?: Record<string, string> };
+    for (const value of [...Object.values(record.headers ?? {}), ...Object.values(record.env ?? {})]) {
+      const trimmed = value.trim();
+      if (trimmed.length >= 4) out.add(trimmed);
+      const credential = /^[A-Za-z][\w-]*\s+(\S{4,})$/.exec(trimmed)?.[1];
+      if (credential) out.add(credential);
+    }
+  }
+  // Longest first, so a value is replaced whole before a part of it.
+  return [...out].sort((a, b) => b.length - a.length);
 }
 
 /** A value's kind for a problem line. Never the value itself: it may be a secret. */

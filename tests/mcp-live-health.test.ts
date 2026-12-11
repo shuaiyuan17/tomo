@@ -9,7 +9,8 @@ import { Agent, MockChannel, drainQueue, expectNoChangeFor, installAgentTestHook
 import { log } from "../src/logger.js";
 import { McpHealthMonitor } from "../src/agent/mcp-health.js";
 import { mergeMcpStatus } from "../src/mcp/status-merge.js";
-import { McpLiveStatus, sanitizeMcpConnections } from "../src/mcp/live-status.js";
+import { McpLiveStatus, sanitizeMcpConnections, scrubMcpError } from "../src/mcp/live-status.js";
+import { mcpSecretLiterals } from "../src/mcp/external-config.js";
 import type { ExternalMcpServerStatus } from "../src/mcp/oauth.js";
 import { MCP_STATUS_MAX_SERVERS, mcpConnectionStatusPath, readMcpConnectionStatus } from "../src/mcp/connection-status-file.js";
 import { config } from "../src/config.js";
@@ -63,9 +64,41 @@ describe("mergeMcpStatus", () => {
   });
 
   it("init's mcp_servers is sanitized like the status call", () => {
-    expect(sanitizeMcpConnections([{ name: "a", status: "failed", error: "secret", config: { url: "x" } }, { name: "b c", status: "connected" }, { name: "c", status: "weird" }]))
-      .toEqual([{ name: "a", status: "failed" }]);
+    expect(sanitizeMcpConnections([{ name: "a", status: "failed", error: "boom", config: { url: "x" } }, { name: "../b", status: "connected" }, { name: "c", status: "weird" }]))
+      .toEqual([{ name: "a", status: "failed", error: "boom" }]);
     expect(sanitizeMcpConnections("nope")).toBeNull();
+  });
+});
+
+describe("what a status read keeps", () => {
+  it("keeps a failed server's reason as one scrubbed line, never the config", () => {
+    const [row] = sanitizeMcpConnections([{ name: "docs", status: "failed", config: { headers: { Authorization: "Bearer xyz" } },
+      error: "Error POSTing to https://user:pw@api.example.com/mcp?key=sk-ant-api03-abcdefghijklmnop12345 (HTTP 401):\n  Authorization: Bearer abcd1234efgh5678" }])!;
+    expect(row.error).toContain("https://api.example.com/mcp");
+    expect(row.error).not.toMatch(/user:pw|key=|sk-ant|abcd1234efgh5678|\n/);
+    expect(JSON.stringify(row)).not.toContain("xyz");
+  });
+
+  it("drops the reason of a server that is not failed, and bounds it", () => {
+    expect(sanitizeMcpConnections([{ name: "a", status: "connected", error: "old" }])).toEqual([{ name: "a", status: "connected" }]);
+    const long = sanitizeMcpConnections([{ name: "a", status: "failed", error: "x ".repeat(5000) }])![0].error!;
+    expect(long.length).toBeLessThanOrEqual(1000);
+    expect(scrubMcpError(long).length).toBeLessThanOrEqual(240);
+  });
+
+  it("scrubs the configured header and env values from a reason, whatever their shape", () => {
+    const literals = mcpSecretLiterals({ docs: { server: { type: "http", url: "https://x", headers: { Authorization: "Token plainword" } } },
+      local: { server: { command: "node", env: { PASSWORD: "hunter22" } } } });
+    expect(scrubMcpError("rejected Token plainword; env hunter22", literals)).toBe("rejected *** env ***".replace("*** env", "***; env"));
+  });
+
+  it("keeps a plugin's server, its source and its tools, bounded", () => {
+    const tools = Array.from({ length: 150 }, (_, i) => ({ name: `t${i}`, description: `does ${i}\nthing`, annotations: { readOnly: i === 0, destructive: i === 1 } }));
+    const [row] = sanitizeMcpConnections([{ name: "plugin:demo:dice", status: "connected", source: "plugin", tools: [...tools, { name: "bad name!" }] }])!;
+    expect(row).toMatchObject({ name: "plugin:demo:dice", source: "plugin" });
+    expect(row.tools).toHaveLength(100);
+    expect(row.tools![0]).toEqual({ name: "t0", description: "does 0 thing", readOnly: true });
+    expect(row.tools![1]).toEqual({ name: "t1", description: "does 1 thing", destructive: true });
   });
 });
 

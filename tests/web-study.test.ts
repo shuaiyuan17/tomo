@@ -10,7 +10,8 @@ import { WebChannel } from "../src/channels/web.js";
 import { SessionStore } from "../src/sessions/store.js";
 import { watchBus } from "../src/watch/bus.js";
 import type { SessionEntry } from "../src/sessions/types.js";
-import type { WebBootstrap } from "../src/web/protocol.js";
+import type { WebBootstrap, WebMcpServer } from "../src/web/protocol.js";
+import { mcpEntryFingerprints } from "../src/mcp/external-config.js";
 import { channelRpc, startWebService, type Headers, type WebService } from "./helpers/web-http.js";
 import { DAY, NOW, seedTodos } from "./helpers/web-todos-fixture.js";
 
@@ -67,6 +68,8 @@ describe("Study HTTP", () => {
   let channel: WebChannel;
   let boot: WebBootstrap;
   let reconnects: string[] = [];
+  let restarts = 0;
+  let mcpExtra: Record<string, unknown> = {};
   const reconnect = async (body: unknown, headers: Headers = {}) => {
     const response = await web.send("POST", "/api/v1/mcp/reconnect", body, headers);
     return { status: response.status, value: response.json() };
@@ -77,6 +80,8 @@ describe("Study HTTP", () => {
   };
   beforeEach(async () => {
     reconnects = [];
+    restarts = 0;
+    mcpExtra = {};
     writeFileSync(join(root, "memory", "TODO.md"), "- [ ] LEGACY-MARKDOWN task");
     seedTodos(join(root, "data", "todos"));
     mkdirSync(join(root, "memory", "private"));
@@ -91,7 +96,8 @@ describe("Study HTTP", () => {
     channel = new WebChannel(owner); channel.onMessage(async () => true);
     const data = new WebData({ workspaceDir: root, tomoHome: root, cronDbPath: join(root, "jobs.json"), sessionsDir, sdkSessionsDir, owner, todoLimits: { maxOpen: 12, maxSnoozes: 2 } });
     web = await startWebService({ assetsDir: root, data, subscribe: (fn) => channel.events.subscribe(fn), rpc: channelRpc(channel, {
-      "mcp-status": () => ({ sessions: [{ sessionId: boot.ownerId, connections: [{ name: "search", status: "connected" }] }], oauth: [{ name: "search", oauth: "login-required" }] }),
+      "mcp-status": () => ({ sessions: [{ sessionId: boot.ownerId, connections: [{ name: "search", status: "connected" }] }], oauth: [{ name: "search", oauth: "login-required" }], ...mcpExtra }),
+      "restart": () => { restarts += 1; return { outcome: "restarting" }; },
       "context-events": (rpc: { sessionId: string }) => channel.contextEvents(rpc.sessionId),
       "mcp-reconnect": (rpc: { server: string }) => { reconnects.push(rpc.server); return { outcome: "reconnected" }; },
     }) });
@@ -114,6 +120,39 @@ describe("Study HTTP", () => {
     expect(reconnects).toEqual([]);
     expect(await reconnect({ server: "search" })).toEqual({ status: 200, value: { outcome: "reconnected" } });
     expect(reconnects).toEqual(["search"]);
+  });
+
+  it("restarts only when confirmed", async () => {
+    const restart = async (body: unknown) => { const response = await web.send("POST", "/api/v1/restart", body); return { status: response.status, value: response.json() }; };
+    expect(await restart({})).toEqual({ status: 400, value: { error: "invalid_restart" } });
+    expect(await restart({ confirm: true, extra: 1 })).toEqual({ status: 400, value: { error: "invalid_restart" } });
+    expect(restarts).toBe(0);
+    expect(await restart({ confirm: true })).toEqual({ status: 200, value: { outcome: "restarting" } });
+    expect(restarts).toBe(1);
+  });
+
+  it("marks MCP entries the running daemon has not loaded yet, and keeps the digests to itself", async () => {
+    const docs = { type: "http", url: "https://docs.example/mcp/k3y-in-path?token=abc", headers: { Authorization: "Bearer sk-synthetic-secret-value-01" } };
+    writeFileSync(join(root, "config.json"), JSON.stringify({ mcpServers: { docs, notes: { command: "notes-mcp", args: ["--key", "sk-synthetic-secret-value-01"] }, typo: { cmd: "x" } } }));
+    mcpExtra = { loaded: { ...mcpEntryFingerprints({ docs }), notes: "0".repeat(32), old: "1".repeat(32) }, missingEnv: { docs: ["DOCS_TOKEN"] } };
+    const { value } = await call("/mcp");
+    const byName = Object.fromEntries((value.servers as WebMcpServer[]).map((server) => [server.name, server]));
+    expect(byName.docs).toMatchObject({ pending: null, missingEnv: ["DOCS_TOKEN"], target: "docs.example", problem: null });
+    expect(byName.notes).toMatchObject({ pending: "changed", target: "notes-mcp" });
+    expect(byName.typo).toMatchObject({ pending: "added", problem: 'needs a "command" (a program to run) or a "url" (a remote server)' });
+    expect(value.removed).toEqual(["old"]);
+    const text = JSON.stringify(value);
+    expect(text).not.toContain("loaded");
+    expect(text).not.toContain("0".repeat(32));
+    expect(text).not.toContain("k3y-in-path");
+    expect(text).not.toContain("sk-synthetic-secret-value-01");
+  });
+
+  it("marks nothing as pending when the daemon did not say what it loaded", async () => {
+    writeFileSync(join(root, "config.json"), JSON.stringify({ mcpServers: { docs: { url: "https://docs.example/mcp" } } }));
+    const { value } = await call("/mcp");
+    expect(value.servers[0]).toMatchObject({ name: "docs", type: "http", pending: null });
+    expect(value.removed).toEqual([]);
   });
 
   it("serves real workspace data and never private memory or secrets", async () => {

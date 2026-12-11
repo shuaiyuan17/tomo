@@ -249,7 +249,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         }
         if (url.pathname === "/api/v1/skills") {
           // The owner's live session says what it loaded; without one, the workspace folder (read here, never through a link).
-          const live = await rpc({ method: "skills" }).then((value) => value as WebSkillsLive, () => null);
+          const live = await rpc({ method: "skills" }).then((value) => value as WebSkillsLive, (): WebSkillsLive => null);
           json(res, 200, await deps.data.skills(live));
           return;
         }

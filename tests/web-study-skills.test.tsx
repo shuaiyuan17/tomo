@@ -42,7 +42,7 @@ describe("the Skills page", () => {
   });
 
   it("lists the live session's skills: yours, then built in, then each plugin's", async () => {
-    await show({ source: "live", truncated: false, folder: "~/.tomo/workspace/.claude/skills/", skills: [
+    await show({ source: "live", noLive: null, truncated: false, folder: "~/.tomo/workspace/.claude/skills/", skills: [
       { name: "demo-plugin:plug-skill", description: "From a plugin.", plugin: "demo-plugin" },
       { name: "tomo-system", description: "Check system status.", plugin: null },
       { name: "weekly-review", description: "", plugin: null },
@@ -57,24 +57,26 @@ describe("the Skills page", () => {
   });
 
   it("says when the list comes from the folder, and when the folder cannot be read", async () => {
-    await show({ source: "disk", truncated: false, folder: "~/.tomo/workspace/.claude/skills/", skills: [{ name: "tomo-system", description: "x", plugin: null }] });
+    await show({ source: "disk", noLive: "no-session", truncated: false, folder: "~/.tomo/workspace/.claude/skills/", skills: [{ name: "tomo-system", description: "x", plugin: null }] });
     expect(host.querySelector("[data-skills-source]")!.textContent).toContain("listed from the skills folder");
-    await show({ source: "unavailable", truncated: false, folder: "~/.tomo/workspace/.claude/skills/", skills: [] });
+    await show({ source: "unavailable", noLive: "no-session", truncated: false, folder: "~/.tomo/workspace/.claude/skills/", skills: [] });
     expect(host.querySelector("[data-skills-source]")!.textContent).toBe("The skills folder could not be read.");
     expect(host.textContent).not.toContain("No skills yet.");
+    await show({ source: "disk", noLive: "no-answer", truncated: false, folder: null, skills: [{ name: "tomo-system", description: "x", plugin: null }] });
+    expect(host.querySelector("[data-skills-source]")!.textContent).toContain("did not answer in time");
   });
 
   it("an empty list tells the owner how to add a skill, in Chinese too", async () => {
-    await show({ source: "disk", truncated: false, folder: "~/.tomo/workspace/.claude/skills/", skills: [] });
+    await show({ source: "disk", noLive: "no-session", truncated: false, folder: "~/.tomo/workspace/.claude/skills/", skills: [] });
     expect(host.textContent).toContain("No skills yet.");
     expect(host.querySelector("[data-skills-source]")!.textContent).toContain("listed from the skills folder");
     expect(host.textContent).toContain("put a folder with a SKILL.md in ~/.tomo/workspace/.claude/skills/, or just ask");
     await i18n.changeLanguage("zh-Hans");
-    await show({ source: "disk", truncated: false, folder: "~/.tomo/workspace/.claude/skills/", skills: [] });
+    await show({ source: "disk", noLive: "no-session", truncated: false, folder: "~/.tomo/workspace/.claude/skills/", skills: [] });
     expect(host.textContent).toContain("还没有 skill。");
     // A custom workspace: the page names the folder that is really loaded.
     await i18n.changeLanguage("en");
-    await show({ source: "live", truncated: false, folder: "/srv/tomo-ws/.claude/skills/", skills: [] });
+    await show({ source: "live", noLive: null, truncated: false, folder: "/srv/tomo-ws/.claude/skills/", skills: [] });
     expect(host.textContent).toContain("in /srv/tomo-ws/.claude/skills/, or just ask");
   });
 });

@@ -472,9 +472,10 @@ export class WebData {
   async skills(live: WebSkillsLive): Promise<WebSkillsView> {
     const { workspaceDir } = this.options;
     const folder = workspaceDir ? tildePath(workspaceSkillsDir(workspaceDir)) + "/" : null;
-    if (live) return { source: "live", ...live, folder };
+    if (live && live !== "none") return { source: "live", ...live, folder, noLive: null };
+    const noLive = live === "none" ? "no-session" : "no-answer";
     const list = workspaceDir ? await readSkillsFromDisk(workspaceDir) : null;
-    return list ? { source: "disk", ...list, folder } : { source: "unavailable", skills: [], truncated: false, folder };
+    return list ? { source: "disk", ...list, folder, noLive } : { source: "unavailable", skills: [], truncated: false, folder, noLive };
   }
 
   /**

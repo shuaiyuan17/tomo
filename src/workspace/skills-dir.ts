@@ -188,7 +188,10 @@ const SKIP = Symbol("skip");
  * such a file; throws when it cannot be read (unreadable is not missing).
  */
 async function readSkillHead(realSkillsDir: string, name: string): Promise<string | typeof SKIP> {
-  const path = join(realSkillsDir, name, "SKILL.md");
+  const folder = join(realSkillsDir, name);
+  const path = join(folder, "SKILL.md");
+  const folderBefore = await lstat(folder).catch(() => null);
+  if (!folderBefore?.isDirectory()) return SKIP;
   let file;
   try { file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); }
   catch (err) {
@@ -201,8 +204,11 @@ async function readSkillHead(realSkillsDir: string, name: string): Promise<strin
     if (!info.isFile() || info.nlink !== 1) return SKIP;
     // A folder above may have been swapped for a link between the listing and
     // the open: the path must still resolve to itself, to the very file opened.
+    // Checked on both sides of the open, as the memory reader does (Node has no openat).
     const now = await lstat(path);
-    if (await realpath(path) !== path || now.ino !== info.ino || now.dev !== info.dev) return SKIP;
+    const folderAfter = await lstat(folder);
+    if (await realpath(path) !== path || now.ino !== info.ino || now.dev !== info.dev
+      || !folderAfter.isDirectory() || folderAfter.ino !== folderBefore.ino || folderAfter.dev !== folderBefore.dev) return SKIP;
     const buffer = Buffer.alloc(Math.min(SKILL_FRONT_MATTER_MAX_BYTES, info.size));
     const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
     return buffer.subarray(0, bytesRead).toString("utf8");

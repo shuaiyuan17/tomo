@@ -3,6 +3,7 @@ export const skills = {
   source: {
     live: "The skills your conversation's live session has loaded.",
     disk: "No live session: listed from the skills folder. Plugin skills appear once a conversation is running.",
+    diskNoAnswer: "Your conversation's live session did not answer in time: listed from the skills folder, without plugin skills.",
     unavailable: "The skills folder could not be read.",
   },
   builtIn: "Built in", plugin: "Plugin · {{name}}", noDescription: "No description.",

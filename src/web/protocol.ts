@@ -831,10 +831,12 @@ export interface WebRestartResult { outcome: "restarting" | "already-restarting"
 export interface WebMcpReconnectResult { outcome: "reconnected" | "failed" | "no-live-session" }
 /** One skill in the Study's Skills page. `plugin`: the plugin it came from (`plugin:skill` names). */
 export interface WebSkill { name: string; description: string; plugin: string | null }
-/** Daemon answer to the `skills` RPC: the owner's live session's skills, or null (none live, or no answer). */
-export type WebSkillsLive = { skills: WebSkill[]; truncated: boolean } | null;
+/** Daemon answer to the `skills` RPC: the owner's live session's skills; "none" without one; null when it did not answer. */
+export type WebSkillsLive = { skills: WebSkill[]; truncated: boolean } | "none" | null;
 /** GET /api/v1/skills: what the owner's live session loaded, else what the workspace folder holds ("disk"), else unreadable. */
 export interface WebSkillsView { source: "live" | "disk" | "unavailable"; skills: WebSkill[]; truncated: boolean;
+  /** Why the list is not the live session's: there is none, or it did not answer in time (null: it is). */
+  noLive: "no-session" | "no-answer" | null;
   /** Where skills are installed (the workspace's `.claude/skills/`, home shown as `~`); null without a workspace. */
   folder: string | null }
 /** One model the Study's Model page offers: an alias target, with every alias naming it. */

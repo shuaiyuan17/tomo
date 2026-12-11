@@ -468,8 +468,9 @@ export class WebSupervisor implements WebLifecycle {
             return result;
           }
           if (input.method === "skills") {
-            const live: WebSkillsLive = await this.options.skills?.() ?? null;
-            return live;
+            const live = await this.options.skills?.();
+            const result: WebSkillsLive = live === undefined ? "none" : live;
+            return result;
           }
           if (input.method === "mcp-reconnect") {
             if (input.epoch !== this.channel.events.epoch) throw new WebError(409, "epoch_changed");

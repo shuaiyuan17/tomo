@@ -67,8 +67,8 @@ describe("skills view", () => {
   it("names the skills folder with the home folder as ~, and passes a live list through", async () => {
     const data = new WebData({ workspaceDir: join(homedir(), "custom-ws"), sessionsDir: root, sdkSessionsDir: root });
     expect(await data.skills({ skills: [{ name: "a", description: "b", plugin: null }], truncated: false }))
-      .toEqual({ source: "live", skills: [{ name: "a", description: "b", plugin: null }], truncated: false, folder: "~/custom-ws/.claude/skills/" });
-    expect(await new WebData({ sessionsDir: root, sdkSessionsDir: root }).skills(null)).toEqual({ source: "unavailable", skills: [], truncated: false, folder: null });
+      .toEqual({ source: "live", skills: [{ name: "a", description: "b", plugin: null }], truncated: false, folder: "~/custom-ws/.claude/skills/", noLive: null });
+    expect(await new WebData({ sessionsDir: root, sdkSessionsDir: root }).skills(null)).toEqual({ source: "unavailable", skills: [], truncated: false, folder: null, noLive: "no-answer" });
   });
 });
 

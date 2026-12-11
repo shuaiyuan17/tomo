@@ -5,6 +5,7 @@ export const skills = {
   source: {
     live: "你的对话当前运行的 session 已加载的 skill。",
     disk: "没有运行中的 session：以下列自 skills 文件夹。插件的 skill 要等对话运行后才会显示。",
+    diskNoAnswer: "你的对话运行中的 session 没有及时响应：以下列自 skills 文件夹，不含插件的 skill。",
     unavailable: "读不了 skills 文件夹。",
   },
   builtIn: "内置", plugin: "插件 · {{name}}", noDescription: "没有描述。",

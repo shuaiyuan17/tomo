@@ -15,7 +15,12 @@ registerNamespace("skills", enSkills, zhSkills);
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: skills:source.*
 
-const SOURCE = { live: "source.live", disk: "source.disk", unavailable: "source.unavailable" } as const satisfies Record<WebSkillsView["source"], string>;
+const SOURCE = { live: "source.live", disk: "source.disk", unavailable: "source.unavailable", diskNoAnswer: "source.diskNoAnswer" } as const;
+/** The folder listing says so apart when a live session exists but did not answer in time. */
+function sourceKey(value: WebSkillsView) {
+  if (value.source === "disk" && value.noLive === "no-answer") return SOURCE.diskNoAnswer;
+  return SOURCE[value.source];
+}
 
 /** Bundled skills are copied in as `tomo-<name>` (src/workspace/bundled-skills.ts). */
 const isBuiltIn = (skill: WebSkill) => !skill.plugin && skill.name.startsWith("tomo-");
@@ -35,7 +40,7 @@ export function Skills({ reload }: { reload: number }) {
     components={{ file: <span className="font-mono" />, path: <span className="font-mono [overflow-wrap:anywhere]" /> }} />;
   return <Status resource={resource}>
     {value && <>
-      <p className={cn(meta, "mt-0 mb-3")} data-skills-source={value.source}>{t(SOURCE[value.source])}</p>
+      <p className={cn(meta, "mt-0 mb-3")} data-skills-source={value.source}>{t(sourceKey(value))}</p>
       {!rows.length && value.source !== "unavailable" && <Empty icon={<Sparkles strokeWidth={1.75} />}><span className="block">{t("empty")}</span><span className="mt-1 block">{howToAdd}</span></Empty>}
       {rows.length > 0 && <ul className="m-0 list-none space-y-3 p-0">{rows.map((skill) => {
         const title = skill.plugin ? skill.name.slice(skill.plugin.length + 1) : skill.name;

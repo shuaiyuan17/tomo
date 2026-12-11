@@ -118,3 +118,18 @@ describe("awaitLaunchedDaemon", () => {
     expect(outcome).toEqual({ kind: "timeout", report: null });
   });
 });
+
+describe("MCP variables the daemon did not have", () => {
+  it("are recorded in the report and shown after a settled start", async () => {
+    const path = startupReportPath(home());
+    const reporter = new StartupReporter(path, 31);
+    reporter.mcpMissingEnv({ github: ["GITHUB_TOKEN"], quiet: [] });
+    reporter.channel("telegram", { state: "up", since: 1 });
+    reporter.running();
+    expect(readStartupReport(path)?.mcpMissingEnv).toEqual({ github: ["GITHUB_TOKEN"] });
+    const outcome = await awaitStartupSettled({ reportPath: path, pid: 31, isAlive: () => true, pollMs: 10 });
+    const text = renderStartOutcome(outcome, 31).lines.join("\n");
+    expect(text).toMatch(/! github: GITHUB_TOKEN/);
+    expect(text).not.toMatch(/quiet/);
+  });
+});

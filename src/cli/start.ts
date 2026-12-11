@@ -146,6 +146,7 @@ async function startForeground(): Promise<void> {
   const {
     config, assertConfigValid, assertAuthConfigured, assertChannelsConfigured, assertSetUp, configFileUnreadable,
     ignoredEnvOverrideNames, ignoredEnvOverridesNotice, retiredConfigKeys, retiredConfigNotice,
+    mcpMissingEnvNotice, mcpMissingEnvVars,
   } = await import("../config.js");
   // An env override that is set but blank is ignored in favour of the config
   // file (config.ts envVar). Say so once, whichever way startup goes: nothing
@@ -181,6 +182,9 @@ async function startForeground(): Promise<void> {
   if (envNotice) log.info({ vars: [...ignoredEnvOverrideNames] }, envNotice);
   const retiredNotice = retiredConfigNotice();
   if (retiredNotice) log.warn({ keys: [...retiredConfigKeys] }, retiredNotice);
+  const mcpEnvNotice = mcpMissingEnvNotice();
+  if (mcpEnvNotice) log.warn({ mcpMissingEnv: mcpMissingEnvVars }, mcpEnvNotice);
+  startupReporter?.mcpMissingEnv(mcpMissingEnvVars);
   await warnOnAutostartDrift(log);
 
   // Upgrade the bootstrap handlers to pino, and give the exception path its

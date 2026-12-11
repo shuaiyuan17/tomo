@@ -19,66 +19,129 @@ export interface ExternalMcpServerConfig {
   oauth?: McpOAuthConfig;
 }
 
-const SERVER_NAME_RE = /^[A-Za-z0-9._-]{1,128}$/;
+export const SERVER_NAME_RE = /^[A-Za-z0-9._-]{1,128}$/;
 const ENV_VAR_RE = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g;
 
-export function expandEnvVars(value: string, env: Env = process.env): string {
+export function expandEnvVars(value: string, env: Env = process.env, missing?: Set<string>): string {
   return value.replace(ENV_VAR_RE, (_match, braced: string | undefined, bare: string | undefined) => {
-    return env[braced ?? bare ?? ""] ?? "";
+    const name = braced ?? bare ?? "";
+    const found = env[name];
+    if (found === undefined) missing?.add(name);
+    return found ?? "";
   });
 }
 
+/** What `inspectExternalMcpServers` found besides the servers it kept. */
+export interface ExternalMcpInspection {
+  servers: Record<string, ExternalMcpServerConfig>;
+  /**
+   * Entries dropped because they cannot work as written, one line each that
+   * names the entry and what to change. Config builds these into
+   * `configIssues`, like a bad `plugins` entry.
+   */
+  problems: string[];
+  /**
+   * Per kept server, the `${VAR}` / `$VAR` names that are not set in this
+   * process's environment and so expanded to "". Not a startup blocker:
+   * under launchd the shell's variables are routinely absent, and refusing to
+   * start would take the whole of Tomo down over one server.
+   */
+  missingEnv: Record<string, string[]>;
+}
+
+/** Parse `mcpServers`, dropping what cannot work. See `inspectExternalMcpServers` for the reasons. */
 export function parseExternalMcpServers(
   raw: unknown,
   env: Env = process.env,
 ): Record<string, ExternalMcpServerConfig> {
-  if (!isRecord(raw)) return {};
-
-  const servers: Record<string, ExternalMcpServerConfig> = {};
-  for (const [name, value] of Object.entries(raw)) {
-    if (!SERVER_NAME_RE.test(name) || !isRecord(value)) continue;
-    if (value.enabled === false || value.disabled === true) continue;
-
-    const server = parseServer(value, env);
-    if (server) {
-      const oauth = parseOAuthConfig(value.oauth, name, env);
-      servers[name] = stripUndefined({ server, oauth }) as ExternalMcpServerConfig;
-    }
-  }
-  return servers;
+  return inspectExternalMcpServers(raw, env).servers;
 }
 
-function parseServer(raw: RawMcpServer, env: Env): McpServerConfig | null {
-  const type = raw.type === "streamable-http" ? "http" : raw.type;
+/**
+ * Parse `mcpServers` and say why each dropped entry was dropped. A disabled
+ * entry (`enabled: false` / `disabled: true`) is left out without a problem.
+ * An entry with a `url` and no `type` is a remote (http) server, as Claude
+ * Desktop, Cursor and Claude Code read it.
+ */
+export function inspectExternalMcpServers(raw: unknown, env: Env = process.env): ExternalMcpInspection {
+  const result: ExternalMcpInspection = { servers: {}, problems: [], missingEnv: {} };
+  if (raw === undefined || raw === null) return result;
+  if (!isRecord(raw)) {
+    result.problems.push(`mcpServers: expected an object of named servers (got ${describeKind(raw)}; ignoring)`);
+    return result;
+  }
+
+  for (const [name, value] of Object.entries(raw)) {
+    const label = `mcpServers[${JSON.stringify(name)}]`;
+    if (!SERVER_NAME_RE.test(name)) {
+      result.problems.push(`${label}: a server name may use only letters, digits, ".", "_" and "-" (dropping the entry)`);
+      continue;
+    }
+    if (!isRecord(value)) {
+      result.problems.push(`${label}: expected an object (got ${describeKind(value)}; dropping the entry)`);
+      continue;
+    }
+    if (value.enabled === false || value.disabled === true) continue;
+
+    const missing = new Set<string>();
+    const parsed = parseServer(value, env, missing);
+    if ("problem" in parsed) {
+      result.problems.push(`${label}: ${parsed.problem} (dropping the entry)`);
+      continue;
+    }
+    const oauth = parseOAuthConfig(value.oauth, name, env, missing);
+    result.servers[name] = stripUndefined({ server: parsed.server, oauth }) as ExternalMcpServerConfig;
+    if (missing.size > 0) result.missingEnv[name] = [...missing].sort();
+  }
+  return result;
+}
+
+/** A value's kind for a problem line. Never the value itself: it may be a secret. */
+function describeKind(value: unknown): string {
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "a list";
+  return typeof value === "string" ? "a string" : `a ${typeof value}`;
+}
+
+function parseServer(raw: RawMcpServer, env: Env, missing: Set<string>): { server: McpServerConfig } | { problem: string } {
+  const hasUrl = typeof raw.url === "string" && raw.url.trim() !== "";
+  const hasCommand = typeof raw.command === "string" && raw.command.trim() !== "";
+  const type = raw.type === "streamable-http" ? "http"
+    : raw.type === undefined && hasUrl && !hasCommand ? "http"
+      : raw.type;
 
   if (type === "http" || type === "sse") {
-    if (typeof raw.url !== "string" || raw.url.trim() === "") return null;
-    return stripUndefined({
+    if (!hasUrl) return { problem: `a "${type}" server needs a "url"` };
+    return { server: stripUndefined({
       type,
-      url: expandEnvVars(raw.url.trim(), env),
-      headers: parseStringRecord(raw.headers, env),
+      url: expandEnvVars((raw.url as string).trim(), env, missing),
+      headers: parseStringRecord(raw.headers, env, missing),
       tools: parseToolPolicies(raw.tools),
       timeout: parsePositiveNumber(raw.timeout),
       alwaysLoad: typeof raw.alwaysLoad === "boolean" ? raw.alwaysLoad : undefined,
-    }) as McpServerConfig;
+    }) as McpServerConfig };
   }
 
   if (type === undefined || type === "stdio") {
-    if (typeof raw.command !== "string" || raw.command.trim() === "") return null;
-    return stripUndefined({
+    if (!hasCommand) {
+      return { problem: type === "stdio"
+        ? `a "stdio" server needs a "command"`
+        : `needs a "command" (a program to run) or a "url" (a remote server)` };
+    }
+    return { server: stripUndefined({
       type: type === "stdio" ? "stdio" : undefined,
-      command: expandEnvVars(raw.command.trim(), env),
-      args: Array.isArray(raw.args) ? raw.args.map((arg) => expandEnvVars(String(arg), env)) : undefined,
-      env: parseStringRecord(raw.env, env),
+      command: expandEnvVars((raw.command as string).trim(), env, missing),
+      args: Array.isArray(raw.args) ? raw.args.map((arg) => expandEnvVars(String(arg), env, missing)) : undefined,
+      env: parseStringRecord(raw.env, env, missing),
       timeout: parsePositiveNumber(raw.timeout),
       alwaysLoad: typeof raw.alwaysLoad === "boolean" ? raw.alwaysLoad : undefined,
-    }) as McpServerConfig;
+    }) as McpServerConfig };
   }
 
-  return null;
+  return { problem: `unknown "type" ${typeof type === "string" ? JSON.stringify(type.slice(0, 40)) : `(${describeKind(type)})`}: use "stdio", "http" or "sse"` };
 }
 
-function parseOAuthConfig(raw: unknown, serverName: string, env: Env): McpOAuthConfig | undefined {
+function parseOAuthConfig(raw: unknown, serverName: string, env: Env, missing?: Set<string>): McpOAuthConfig | undefined {
   if (!isRecord(raw)) return undefined;
   const scopes = Array.isArray(raw.scopes)
     ? raw.scopes.map(String).map((s) => s.trim()).filter(Boolean)
@@ -92,15 +155,15 @@ function parseOAuthConfig(raw: unknown, serverName: string, env: Env): McpOAuthC
 
   return stripUndefined({
     authorizationServer: typeof raw.authorizationServer === "string" && raw.authorizationServer.trim()
-      ? expandEnvVars(raw.authorizationServer.trim(), env)
+      ? expandEnvVars(raw.authorizationServer.trim(), env, missing)
       : undefined,
     clientId: typeof raw.clientId === "string" && raw.clientId.trim()
-      ? expandEnvVars(raw.clientId.trim(), env)
+      ? expandEnvVars(raw.clientId.trim(), env, missing)
       : undefined,
     scopes,
     tokenStoreKey,
     redirectUri: typeof raw.redirectUri === "string" && raw.redirectUri.trim()
-      ? expandEnvVars(raw.redirectUri.trim(), env)
+      ? expandEnvVars(raw.redirectUri.trim(), env, missing)
       : undefined,
     clientName: typeof raw.clientName === "string" && raw.clientName.trim()
       ? raw.clientName.trim()
@@ -108,12 +171,12 @@ function parseOAuthConfig(raw: unknown, serverName: string, env: Env): McpOAuthC
   }) as McpOAuthConfig;
 }
 
-function parseStringRecord(raw: unknown, env: Env): Record<string, string> | undefined {
+function parseStringRecord(raw: unknown, env: Env, missing?: Set<string>): Record<string, string> | undefined {
   if (!isRecord(raw)) return undefined;
   const result: Record<string, string> = {};
   for (const [key, value] of Object.entries(raw)) {
     if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
-      result[key] = expandEnvVars(String(value), env);
+      result[key] = expandEnvVars(String(value), env, missing);
     }
   }
   return Object.keys(result).length > 0 ? result : undefined;

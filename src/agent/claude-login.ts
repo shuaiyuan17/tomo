@@ -5,7 +5,21 @@ import { dirname, join } from "node:path";
 import { errorMessage } from "../error-text.js";
 
 const LOGIN_TIMEOUT_MS = 10 * 60 * 1000;
-const LOGIN_URL_RE = /https:\/\/claude\.com\/cai\/oauth\/authorize\?[^\s]+/;
+/**
+ * How long `claude auth login` may take to print its sign-in link. It prints
+ * it within a second or two; past this the CLI is printing something we do not
+ * recognize, and /login says so instead of waiting out the whole flow
+ * (2026-12-10: the CLI started shortening the link, the old pattern never
+ * matched, and /login sat silent for minutes).
+ */
+const LOGIN_URL_WAIT_MS = 60 * 1000;
+/** The full sign-in link (it carries the `state` the pasted code is checked against). */
+const LOGIN_URL_RE = /https:\/\/[\w.-]*claude\.(?:com|ai)\/[\w/-]*oauth\/authorize\?[^\s]+/;
+/**
+ * Newer CLIs print a shortened link (no `state`) unless this is set. The full
+ * one keeps the state check in {@link ClaudeLoginManager.complete}.
+ */
+export const FULL_SIGN_IN_LINK_ENV = "CLAUDE_CODE_FULL_SIGN_IN_LINK";
 
 interface PendingLogin {
   owner: string;
@@ -62,6 +76,8 @@ export interface ClaudeLoginManagerOptions {
   spawnLogin?: () => ChildProcessWithoutNullStreams;
   verifyLogin?: () => Promise<void>;
   timeoutMs?: number;
+  /** How long to wait for the sign-in link (default {@link LOGIN_URL_WAIT_MS}). */
+  urlWaitMs?: number;
 }
 
 export interface ClaudeLoginStart {
@@ -86,13 +102,16 @@ export class ClaudeLoginManager {
   private readonly spawnLogin: () => ChildProcessWithoutNullStreams;
   private readonly verifyLogin: () => Promise<void>;
   private readonly timeoutMs: number;
+  private readonly urlWaitMs: number;
 
   constructor(options: ClaudeLoginManagerOptions = {}) {
     this.spawnLogin = options.spawnLogin ?? (() => spawn(resolveClaudeExecutable(), ["auth", "login"], {
       stdio: ["pipe", "pipe", "pipe"],
+      env: claudeLoginEnv(),
     }));
     this.verifyLogin = options.verifyLogin ?? verifyClaudeLogin;
     this.timeoutMs = options.timeoutMs ?? LOGIN_TIMEOUT_MS;
+    this.urlWaitMs = options.urlWaitMs ?? LOGIN_URL_WAIT_MS;
   }
 
   async start(owner: string): Promise<ClaudeLoginStart> {
@@ -178,7 +197,25 @@ export class ClaudeLoginManager {
       this.clearPending(pending);
     });
 
-    return { url: await urlPromise, reused: false };
+    // No link in time: the CLI printed something we do not recognize. Fail
+    // now, with what it did print, rather than wait out the whole flow.
+    const urlTimer = setTimeout(() => {
+      if (pending.url || this.pending !== pending) return;
+      const said = pending.output.replace(/\s+/g, " ").trim().slice(-200);
+      const err = new ClaudeLoginError({
+        kind: "start_failed",
+        detail: `no sign-in link from \`claude auth login\` after ${Math.round(this.urlWaitMs / 1000)}s${said ? ` (it said: ${said})` : ""}`,
+      });
+      pending.rejectUrl(err);
+      pending.rejectCompletion(err);
+      child.kill();
+      this.clearPending(pending);
+    }, this.urlWaitMs);
+    try {
+      return { url: await urlPromise, reused: false };
+    } finally {
+      clearTimeout(urlTimer);
+    }
   }
 
   async complete(owner: string, code: string): Promise<ClaudeLoginCompletion> {
@@ -194,9 +231,14 @@ export class ClaudeLoginManager {
     if (hash <= 0 || hash === trimmed.length - 1 || /\s/.test(trimmed)) {
       throw new ClaudeLoginError({ kind: "invalid_code" });
     }
-    const expectedState = pending.url ? new URL(pending.url).searchParams.get("state") : null;
+    // The full link carries the state to check the code against. A shortened
+    // link (a CLI that ignored FULL_SIGN_IN_LINK_ENV) does not; the CLI still
+    // checks the code against its own PKCE verifier, so it is let through.
+    const link = pending.url ? parseUrl(pending.url) : null;
+    if (!link) throw new ClaudeLoginError({ kind: "state_mismatch" });
+    const expectedState = link.searchParams.get("state");
     const receivedState = trimmed.slice(hash + 1);
-    if (!expectedState || receivedState !== expectedState) {
+    if (expectedState !== null && receivedState !== expectedState) {
       throw new ClaudeLoginError({ kind: "state_mismatch" });
     }
 
@@ -240,6 +282,19 @@ export class ClaudeLoginManager {
     clearTimeout(pending.timeout);
     if (this.pending === pending) this.pending = null;
   }
+}
+
+function parseUrl(text: string): URL | null {
+  try {
+    return new URL(text);
+  } catch {
+    return null;
+  }
+}
+
+/** The environment for `claude auth login`: ours, asking for the full sign-in link. */
+export function claudeLoginEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return { ...env, [FULL_SIGN_IN_LINK_ENV]: "1" };
 }
 
 export function verifyClaudeLogin(): Promise<void> {

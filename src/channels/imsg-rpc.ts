@@ -612,6 +612,26 @@ export class ImsgRpcClient {
     }
   }
 
+  /** The committed watch cursor: every row up to it has been handled (0 = none yet). */
+  get committedRowId(): number {
+    return this.lastRowId;
+  }
+
+  /**
+   * Rebuild the watch subscription: kill the watch child and resubscribe from
+   * the committed cursor (the usual backoff restart), abandoning the rows
+   * queued on the old one; they replay in order. False when there is nothing
+   * to rebuild now: stopping, torn down, or a restart already pending.
+   */
+  resubscribe(reason: string): boolean {
+    if (this.stopping || this.tornDown) return false;
+    const watch = this.watch;
+    if (!watch) return false;
+    watch.kill(reason);
+    this.handleChildDown(watch, reason);
+    return true;
+  }
+
   /** True (with a log) when a row's generation has been superseded by a replay. */
   isStaleGeneration(generation: number, rowId: number): boolean {
     if (generation === this.watchGeneration) return false;

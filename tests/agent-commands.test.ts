@@ -36,6 +36,7 @@ import {
   resetConfig,
 } from "./helpers/agent-harness.js";
 import { PetStore } from "../src/mcp/pet-store.js";
+import { COMMAND_HANDOFF_WAIT_MS } from "../src/agent/command-handoff.js";
 import { ledgerFileName } from "../src/usage/ledger.js";
 
 
@@ -84,6 +85,28 @@ describe("chat commands", () => {
     expect(readFileSync(agentEnv.restartReasonFilePath, "utf-8")).toContain("Claude login refreshed");
 
     await agent.stop();
+  });
+
+  it("a /login that never gets its link does not hold the channel's inbound queue (2026-12-10)", async () => {
+    resetConfig({
+      identities: [ownerIdentity("shuai", { telegram: "12345" })],
+    });
+    const agent = new Agent();
+    const tg = new MockChannel("telegram");
+    agent.addChannel(tg);
+    withFakeLogin(agent, { start: vi.fn(() => new Promise(() => {})) });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let released = false;
+      const handled = tg.simulateCommand("login", "12345", "Shuai", undefined, "12345").then(() => { released = true; });
+      await vi.advanceTimersByTimeAsync(COMMAND_HANDOFF_WAIT_MS - 1);
+      expect(released).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await handled;
+      expect(released).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("/login distinguishes a saved login from a failed verification probe and still restarts", async () => {

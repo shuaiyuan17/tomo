@@ -117,8 +117,10 @@ export function ScreenWindow({ bootstrap, refresh, live, compact, shown = true, 
     const target = event.currentTarget;
     target.setPointerCapture(event.pointerId);
     let latest = geometry;
+    // What the move offsets are from: the geometry at the press, or what a viewport change mid-drag committed.
+    let base = geometry;
     const show = () => {
-      if (mode === "move") { offsetX.set(latest.x - geometry.x); offsetY.set(latest.y - geometry.y); }
+      if (mode === "move") { offsetX.set(latest.x - base.x); offsetY.set(latest.y - base.y); }
       else setGeometry(latest);
     };
     const move = (e: PointerEvent) => {
@@ -127,7 +129,13 @@ export function ScreenWindow({ bootstrap, refresh, live, compact, shown = true, 
         : { ...start, width: start.width + e.clientX - start.px }, viewport());
       show();
     };
-    dragging.current = () => { latest = clampGeometry(latest, viewport()); show(); };
+    // The viewport changed while held: re-clamped (which can narrow it too) and shown at once, so what is shown
+    // is what is let go. A move commits it as the new base, so its width is drawn now, not on release.
+    dragging.current = () => {
+      latest = clampGeometry(latest, viewport());
+      if (mode === "move") { flushSync(() => setGeometry(latest)); base = latest; offsetX.jump(0); offsetY.jump(0); }
+      else setGeometry(latest);
+    };
     const up = () => {
       target.removeEventListener("pointermove", move); target.removeEventListener("pointerup", up); target.removeEventListener("pointercancel", up);
       dragging.current = null;

@@ -9,6 +9,8 @@ import { DeliveryPipeline, PartialDeliveryError, failedDeliveryEntry } from "../
 import { DELIVERY_FAILED_MARKER } from "../src/agent/block-transcript.js";
 import { multipartProvablyNotSent, type ImsgCapabilities } from "../src/channels/imessage-imsg.js";
 import { ImsgRpcResponseError } from "../src/channels/imsg-rpc.js";
+import { notSentError } from "../src/channels/imsg-rpc-connection.js";
+import { markNothingSent } from "../src/channels/types.js";
 import { CAPS_ATTACHMENT, CAPS_ALL, DM_GUID, defaultResponder, dyingOn, makeChannel, refusing, withTempDir, type Responder } from "./helpers/fake-imsg.js";
 
 afterEach(() => {
@@ -146,5 +148,8 @@ describe("multipartProvablyNotSent", () => {
     expect(multipartProvablyNotSent(rpcError(-32602))).toBe(true);
     expect(multipartProvablyNotSent(rpcError(-32001))).toBe(false);
     expect(multipartProvablyNotSent(new Error("imsg rpc send.multipart timed out"))).toBe(false);
+    // Never written to imsg at all: the channel stopped, or never started.
+    expect(multipartProvablyNotSent(notSentError("send.multipart", "the iMessage channel has stopped"))).toBe(true);
+    expect(multipartProvablyNotSent(markNothingSent(new Error("refused locally")))).toBe(true);
   });
 });

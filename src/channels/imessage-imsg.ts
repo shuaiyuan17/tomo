@@ -35,8 +35,13 @@ export {
 const TEXT_CHUNK_LIMIT = 4000;
 /** imsg `send.multipart` takes 1 to 20 parts. */
 export const MULTIPART_MAX_PARTS = 20;
-/** A grouped send with files waits for imsg to stage them and to see the sent row. */
-const MULTIPART_TIMEOUT_MS = 90_000;
+/**
+ * A grouped send with files waits for imsg to stage them and to see the sent
+ * row, so it gets longer than a plain request, but stays inside the block's
+ * delivery budget (DELIVERY_TIMEOUT_MS, 60s): past that the block is recorded
+ * as given up on, and a late answer must not still send its pieces.
+ */
+const MULTIPART_TIMEOUT_MS = 40_000;
 const RECENT_MESSAGES_PER_CHAT = 50;
 
 /**
@@ -1305,15 +1310,17 @@ export class ImsgChannel implements Channel {
     }
     // Tomo's own words coming back are told apart by what was being sent
     // (imsg-self-echo.ts), part by part as for separate sends.
+    const texts = parts.flatMap((part) => ("text" in part ? [part.text] : []));
     const notes = parts.map((part) => this.selfEcho.noteOutgoing("text" in part ? part.text : ATTACHMENT_SEND));
+    // The echo may come back as one row holding all the text.
+    if (texts.length > 1) notes.push(this.selfEcho.noteOutgoing(texts.join("\n")));
     let wentOut = true;
     try {
       const result = await this.rpc.request("send.multipart", {
         chat_guid: chatGuid!,
         parts: parts.map((part) => ("text" in part ? { text: part.text } : { file: part.file })),
       }, MULTIPART_TIMEOUT_MS);
-      const text = parts.flatMap((part) => ("text" in part ? [part.text] : [])).join("\n");
-      this.recordOwnSend(chatGuid!, result, text);
+      this.recordOwnSend(chatGuid!, result, texts.join("\n"));
     } catch (err) {
       if (multipartProvablyNotSent(err)) {
         wentOut = false;
@@ -1484,6 +1491,8 @@ function pushGuid(ids: string[], result: Record<string, unknown>): void {
  * A timeout or a dead child is not an error response, and proves nothing.
  */
 export function multipartProvablyNotSent(err: unknown): boolean {
+  // Refused before anything was written to imsg (channel stopped, never started).
+  if (isNothingSent(err)) return true;
   if (!(err instanceof ImsgRpcResponseError)) return false;
   const data = err.rpcData;
   if (data && typeof data === "object" && "retry_safe" in data) return (data as { retry_safe?: unknown }).retry_safe === true;

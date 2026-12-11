@@ -62,6 +62,12 @@ describe("audienceSwitchNote", () => {
     expect(note).toContain("group replies only via send_message, the private DM's in plain text");
   });
 
+  it("names plain text for the DM only when the batch holds a DM message", () => {
+    const note = audienceSwitchNote(undefined, ["telegram:-987", "telegram:-555"], label);
+    expect(note).toContain("Audience check");
+    expect(note).not.toContain("private DM");
+  });
+
   it("handles empty input", () => {
     expect(audienceSwitchNote("dm", [], label)).toBe("");
   });

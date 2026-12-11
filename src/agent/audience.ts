@@ -27,7 +27,7 @@ export function audienceSwitchNote(
   if (distinct.length > 1) {
     return formatTomoEvent(
       "audience",
-      `Audience check — the messages below span ${distinct.map(label).join(" and ")}. Mind each message's tag when replying; group replies only via send_message, the private DM's in plain text.`,
+      `Audience check — the messages below span ${distinct.map(label).join(" and ")}. Mind each message's tag when replying; group replies only via send_message${distinct.includes("dm") ? ", the private DM's in plain text" : ""}.`,
       { name: "check" },
     );
   }

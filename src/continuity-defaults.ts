@@ -53,7 +53,10 @@ export const CONTINUITY_DELIVERY_NOTE =
  */
 export function silentTurnSteerNote(audiences: string[]): string {
   const targets = [...new Set(audiences)];
-  const preamble = "your reply text will NOT be delivered.";
+  // "Whatever the notes above say": the message itself may carry a summon
+  // reminder or an audience note saying plain text reaches the owner's DM,
+  // which holds for an ordinary turn but not for this one.
+  const preamble = "your reply text will NOT be delivered, whatever the notes above say about plain text.";
   if (targets.length <= 1) {
     return `[harness: this message arrived during a silent turn — ${preamble} `
       + `Answer it with send_message (target: ${targets[0] ?? ""}, mode: direct).]`;

@@ -224,18 +224,19 @@ export class WebConfigReader {
 export function mcpView(
   saved: { missing: boolean; servers: WebMcpServer[]; fingerprints: Record<string, string> },
   live: { available: boolean } & WebMcpLive,
+  rev?: (name: string, digest: string) => string,
 ): WebMcpView {
   const { loaded, missingEnv, ...shown } = live;
   const servers = saved.servers.map((server): WebMcpServer => {
-    const before = loaded?.[server.name];
-    const now = saved.fingerprints[server.name];
+    const before = loaded && Object.hasOwn(loaded, server.name) ? loaded[server.name] : undefined;
+    const now = Object.hasOwn(saved.fingerprints, server.name) ? saved.fingerprints[server.name] : undefined;
     const pending = !loaded ? null : before === undefined ? "added" : before !== now ? "changed" : null;
-    const missing = missingEnv?.[server.name];
-    return { ...server, pending, ...(missing?.length && !pending ? { missingEnv: missing.slice(0, 16) } : {}) };
+    const missing = missingEnv && Object.hasOwn(missingEnv, server.name) ? missingEnv[server.name] : undefined;
+    return { ...server, ...(rev && now ? { rev: rev(server.name, now) } : {}), pending, ...(missing?.length && !pending ? { missingEnv: missing.slice(0, 16) } : {}) };
   });
-  const removedAll = loaded ? Object.keys(loaded).filter((name) => !(name in saved.fingerprints)) : [];
+  const removedAll = loaded ? Object.keys(loaded).filter((name) => !Object.hasOwn(saved.fingerprints, name)) : [];
   // Over every entry, not only the listed ones.
   const restartNeeded = !!loaded && (removedAll.length > 0
-    || Object.entries(saved.fingerprints).some(([name, digest]) => loaded[name] !== digest));
+    || Object.entries(saved.fingerprints).some(([name, digest]) => !Object.hasOwn(loaded, name) || loaded[name] !== digest));
   return { missing: saved.missing, servers, removed: removedAll.slice(0, 128), restartNeeded, live: shown };
 }

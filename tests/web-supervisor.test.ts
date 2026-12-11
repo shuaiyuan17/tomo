@@ -127,6 +127,16 @@ it("an MCP reconnect while the owner's turn runs is a 409, never a reconnect und
   expect(asked).toEqual(["docs", "docs"]);
 }, 12_000);
 
+it("hands an added MCP entry to the daemon, which writes config.json", async () => {
+  const edits: unknown[] = [];
+  const child = await startWebProcess(channel, { ...options(), mcpEdit: (edit) => { edits.push(edit); return { ok: true, names: ["notes"] }; } });
+  supervisor = child.supervisor;
+  await child.bootstrap();
+  expect(await child.post("/api/v1/mcp/servers", { servers: { notes: { command: "notes-mcp" } }, confirm: true }))
+    .toEqual({ status: 200, body: JSON.stringify({ ok: true, names: ["notes"] }) });
+  expect(edits).toEqual([{ op: "add", servers: { notes: { command: "notes-mcp" } } }]);
+}, 12_000);
+
 it("a restart while the owner's turn runs is a 409; otherwise the daemon restarts", async () => {
   let outcome: "busy" | "restarting" = "busy";
   let asked = 0;

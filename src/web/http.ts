@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { convertUpload, discardUpload, MAX_UPLOAD_BYTES, MAX_UPLOAD_FILE_BYTES, peekUpload, stageUpload, UploadError } from "./uploads.js";
 import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
@@ -11,9 +12,10 @@ import { CompressedAssets, compressDynamic, IMMUTABLE_CACHE, localizeIndexHtml, 
 import { WebAccess } from "./access.js";
 import { webConfigSchema } from "./config.js";
 import { mcpView } from "./config-view.js";
+import type { McpConfigEdit } from "../mcp/config-edit.js";
 import { PAIR_PATH, TailnetPairing, type PairDecision, type TailnetPairingOptions } from "./tailnet-pairing.js";
-import { clipSearchQuery, credentialSubmitSchema, permissionDecisionSchema, permissionRevokeSchema, cronChangeSchema, HOME_SNAPSHOT_MAX_BYTES, homeSnapshotSchema, MAX_BODY_BYTES, MAX_BUFFER_BYTES, mcpLoginCompleteSchema, mcpLoginSchema, mcpReconnectSchema, messageInputSchema, restartSchema, modelChangeSchema, rpcTimeoutMs, WebError,
-  type EventEnvelope, type Rpc, type TaskAction, type WebCompaction, type WebHome, type WebMcpLive, type WebRequest, type WebSync, type WebTaskAccess, type WebUsage, SUBSESSION_ID, subsessionDoneSchema, subsessionMessageSchema } from "./protocol.js";
+import { clipSearchQuery, credentialSubmitSchema, permissionDecisionSchema, permissionRevokeSchema, cronChangeSchema, HOME_SNAPSHOT_MAX_BYTES, homeSnapshotSchema, MAX_BODY_BYTES, MAX_BUFFER_BYTES, mcpAddSchema, mcpLoginCompleteSchema, mcpLoginSchema, mcpRemoveSchema, mcpToggleSchema, mcpReconnectSchema, messageInputSchema, restartSchema, modelChangeSchema, rpcTimeoutMs, WebError,
+  type EventEnvelope, type Rpc, type TaskAction, type WebCompaction, type WebHome, type WebMcpEditResult, type WebMcpLive, type WebRequest, type WebSync, type WebTaskAccess, type WebUsage, SUBSESSION_ID, subsessionDoneSchema, subsessionMessageSchema } from "./protocol.js";
 import { homeSceneSchema } from "../home/scene.js";
 import { decodeSnapshotPng } from "../home/snapshot.js";
 
@@ -104,6 +106,12 @@ const TASK_ACTION_PATH = /^\/api\/v1\/sessions\/([A-Za-z0-9_-]{43})\/tasks\/([A-
 
 export async function startWebHttp(port: number, deps: HttpDependencies) {
   const csrf = new CsrfTokens(deps.now);
+  // The `rev` of an mcpServers entry the page sees: keyed with a secret of
+  // this process, so it identifies a version without revealing anything
+  // about the entry (the plain digest stays here and in the daemon).
+  const mcpRevKey = randomBytes(32);
+  const mcpRev = (name: string, digest: string) => createHmac("sha256", mcpRevKey).update(`${name}\0${digest}`).digest("hex").slice(0, 32);
+  const sameRev = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
   const uploadKinds = deps.uploadKinds ?? { images: true, files: false };
   const access = new WebAccess(deps.accessToken, deps.now);
   const externalOrigin = webConfigSchema.shape.externalOrigin.parse(deps.externalOrigin);
@@ -235,7 +243,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
           // Live health is whatever the SDK reports; unreachable is "unknown", never healthy.
           const live = await rpc({ method: "mcp-status" }).then((value) => ({ available: true, ...value as WebMcpLive }),
             (): { available: false } & WebMcpLive => ({ available: false, sessions: [], oauth: [] }));
-          json(res, 200, mcpView(saved, live));
+          json(res, 200, mcpView(saved, live, mcpRev));
           return;
         }
         const context = /^\/api\/v1\/sessions\/([A-Za-z0-9_-]{43})\/context$/.exec(url.pathname);
@@ -455,6 +463,40 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
           if (!parsed.success) throw new WebError(400, "invalid_mcp_login");
           json(res, 200, await rpc({ method: "mcp-login-complete", epoch, redirect: parsed.data.redirect }));
         }
+        return;
+      } else if ((req.method === "POST" && url.pathname === "/api/v1/mcp/servers")
+        || ((req.method === "PATCH" || req.method === "DELETE") && /^\/api\/v1\/mcp\/servers\/[^/]+$/.test(url.pathname))) {
+        // Add, turn on or off, or remove an mcpServers entry: the daemon
+        // writes config.json (locked, backed up). The gate of every write:
+        // exact Origin, cookie, CSRF, the current daemon epoch, a configured
+        // owner, a JSON body with confirm: true.
+        csrf.verify(req, session!);
+        const epoch = req.headers["x-tomo-epoch"];
+        if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
+        const { ownerId } = deps.data.catalog();
+        if (!ownerId) throw new WebError(409, "owner_setup_required");
+        const raw = await body(req);
+        let edit: McpConfigEdit;
+        if (req.method === "POST") {
+          const parsed = mcpAddSchema.safeParse(raw);
+          if (!parsed.success) throw new WebError(400, "invalid_mcp_edit");
+          edit = { op: "add", servers: parsed.data.servers };
+        } else {
+          let name: string;
+          try { name = decodeURIComponent(url.pathname.split("/").at(-1)!); } catch { throw new WebError(400, "invalid_mcp_edit"); }
+          if (!/^[A-Za-z0-9._-]{1,128}$/.test(name)) throw new WebError(400, "invalid_mcp_edit");
+          const parsed = req.method === "PATCH" ? mcpToggleSchema.safeParse(raw) : mcpRemoveSchema.safeParse(raw);
+          if (!parsed.success) throw new WebError(400, "invalid_mcp_edit");
+          // The page names the version it saw by its keyed `rev`; the daemon
+          // gets the plain digest of that version, and refuses the edit if
+          // the entry changed again before its locked write.
+          const { fingerprints } = await required(deps.data.config).mcp();
+          const from = Object.hasOwn(fingerprints, name) ? fingerprints[name] : undefined;
+          if (from === undefined) { json(res, 200, { ok: false, error: "mcp_not_found", name } satisfies WebMcpEditResult); return; }
+          if (!sameRev(mcpRev(name, from), parsed.data.rev)) { json(res, 200, { ok: false, error: "mcp_changed", name } satisfies WebMcpEditResult); return; }
+          edit = "enabled" in parsed.data && typeof parsed.data.enabled === "boolean" ? { op: "set-enabled", name, enabled: parsed.data.enabled, from } : { op: "remove", name, from };
+        }
+        json(res, 200, await rpc({ method: "mcp-edit", epoch, edit }));
         return;
       } else if (req.method === "POST" && url.pathname === "/api/v1/restart") {
         // Restart Tomo (to apply mcpServers changes). The gate of every

@@ -70,6 +70,7 @@ describe("Study HTTP", () => {
   let reconnects: string[] = [];
   let restarts = 0;
   let logins: string[] = [];
+  let edits: unknown[] = [];
   let mcpExtra: Record<string, unknown> = {};
   const reconnect = async (body: unknown, headers: Headers = {}) => {
     const response = await web.send("POST", "/api/v1/mcp/reconnect", body, headers);
@@ -83,6 +84,7 @@ describe("Study HTTP", () => {
     reconnects = [];
     restarts = 0;
     logins = [];
+    edits = [];
     mcpExtra = {};
     writeFileSync(join(root, "memory", "TODO.md"), "- [ ] LEGACY-MARKDOWN task");
     seedTodos(join(root, "data", "todos"));
@@ -100,6 +102,7 @@ describe("Study HTTP", () => {
     web = await startWebService({ assetsDir: root, data, subscribe: (fn) => channel.events.subscribe(fn), rpc: channelRpc(channel, {
       "mcp-status": () => ({ sessions: [{ sessionId: boot.ownerId, connections: [{ name: "search", status: "connected" }] }], oauth: [{ name: "search", oauth: "login-required" }], ...mcpExtra }),
       "restart": () => { restarts += 1; return { outcome: "restarting" }; },
+      "mcp-edit": (rpc: { edit: unknown }) => { edits.push(rpc.edit); return { ok: true, names: ["x"] }; },
       "mcp-login": (rpc: { server: string }) => { logins.push(rpc.server); return { url: "https://auth.example/authorize?state=s1", reused: false }; },
       "mcp-login-complete": (rpc: { redirect: string }) => { logins.push(rpc.redirect); return { status: "completed", server: "search" }; },
       "context-events": (rpc: { sessionId: string }) => channel.contextEvents(rpc.sessionId),
@@ -159,8 +162,38 @@ describe("Study HTTP", () => {
     const text = JSON.stringify(value);
     expect(text).not.toContain("loaded");
     expect(text).not.toContain("0".repeat(32));
+    expect(text).not.toContain(mcpEntryFingerprints({ docs }).docs);
     expect(text).not.toContain("k3y-in-path");
     expect(text).not.toContain("sk-synthetic-secret-value-01");
+  });
+
+  it("adds, turns off and removes MCP entries only through the daemon, from the version the page saw", async () => {
+    const send = async (method: string, path: string, body: unknown) => { const response = await web.send(method, path, body); return { status: response.status, value: response.json() }; };
+    const docs = { url: "https://docs.example/mcp" };
+    writeFileSync(join(root, "config.json"), JSON.stringify({ mcpServers: { docs } }));
+    // Malformed: no confirm, a bad name, too many, an extra field.
+    for (const body of [{ servers: { a: { command: "a" } } }, { servers: { "a b": { command: "a" } }, confirm: true }, { servers: {}, confirm: true },
+      { servers: Object.fromEntries(Array.from({ length: 17 }, (_, i) => [`s${i}`, { command: "c" }])), confirm: true }, { servers: { a: { command: "a" } }, confirm: true, extra: 1 }]) {
+      expect(await send("POST", "/api/v1/mcp/servers", body), JSON.stringify(body).slice(0, 40)).toEqual({ status: 400, value: { error: "invalid_mcp_edit" } });
+    }
+    expect(await send("POST", "/api/v1/mcp/servers", { servers: { notes: { command: "notes-mcp" } }, confirm: true })).toEqual({ status: 200, value: { ok: true, names: ["x"] } });
+    expect(edits).toEqual([{ op: "add", servers: { notes: { command: "notes-mcp" } } }]);
+    edits = [];
+    const rev = ((await call("/mcp")).value.servers as WebMcpServer[])[0]!.rev!;
+    expect(rev).toMatch(/^[0-9a-f]{32}$/);
+    expect(rev).not.toBe(mcpEntryFingerprints({ docs }).docs);
+    expect(await send("PATCH", "/api/v1/mcp/servers/docs", { enabled: false, rev: "0".repeat(32), confirm: true })).toEqual({ status: 200, value: { ok: false, error: "mcp_changed", name: "docs" } });
+    expect(await send("DELETE", "/api/v1/mcp/servers/ghost", { rev, confirm: true })).toEqual({ status: 200, value: { ok: false, error: "mcp_not_found", name: "ghost" } });
+    expect(await send("DELETE", "/api/v1/mcp/servers/constructor", { rev, confirm: true })).toEqual({ status: 200, value: { ok: false, error: "mcp_not_found", name: "constructor" } });
+    expect(await send("PATCH", "/api/v1/mcp/servers/docs", { enabled: false, rev })).toEqual({ status: 400, value: { error: "invalid_mcp_edit" } });
+    expect(edits).toEqual([]);
+    expect(await send("PATCH", "/api/v1/mcp/servers/docs", { enabled: false, rev, confirm: true })).toMatchObject({ status: 200 });
+    expect(await send("DELETE", "/api/v1/mcp/servers/docs", { rev, confirm: true })).toMatchObject({ status: 200 });
+    const from = mcpEntryFingerprints({ docs }).docs;
+    expect(edits).toEqual([{ op: "set-enabled", name: "docs", enabled: false, from }, { op: "remove", name: "docs", from }]);
+    // Changed on disk since the page looked: the old rev no longer matches.
+    writeFileSync(join(root, "config.json"), JSON.stringify({ mcpServers: { docs: { ...docs, timeout: 5 } } }));
+    expect(await send("DELETE", "/api/v1/mcp/servers/docs", { rev, confirm: true })).toEqual({ status: 200, value: { ok: false, error: "mcp_changed", name: "docs" } });
   });
 
   it("marks nothing as pending when the daemon did not say what it loaded", async () => {

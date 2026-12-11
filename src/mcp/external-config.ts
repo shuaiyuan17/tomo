@@ -22,11 +22,18 @@ export interface ExternalMcpServerConfig {
 export const SERVER_NAME_RE = /^[A-Za-z0-9._-]{1,128}$/;
 const ENV_VAR_RE = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g;
 
+/**
+ * What `missing` collects for an unset bare `$NAME`. Its name is not reported:
+ * a bare `$` may sit inside a literal credential (`pa$sWord`), and naming
+ * the "variable" would print part of it. `${NAME}` is unambiguous and named.
+ */
+export const UNNAMED_BARE_VARIABLE = "$… (a bare $ reference; write it as ${NAME} to see its name here)";
+
 export function expandEnvVars(value: string, env: Env = process.env, missing?: Set<string>): string {
   return value.replace(ENV_VAR_RE, (_match, braced: string | undefined, bare: string | undefined) => {
     const name = braced ?? bare ?? "";
     const found = env[name];
-    if (found === undefined) missing?.add(name);
+    if (found === undefined) missing?.add(braced !== undefined ? braced : UNNAMED_BARE_VARIABLE);
     return found ?? "";
   });
 }

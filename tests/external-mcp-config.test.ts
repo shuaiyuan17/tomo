@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { expandEnvVars, inspectExternalMcpServers, parseExternalMcpServers } from "../src/mcp/external-config.js";
+import { expandEnvVars, inspectExternalMcpServers, parseExternalMcpServers, UNNAMED_BARE_VARIABLE } from "../src/mcp/external-config.js";
 
 describe("external MCP config", () => {
   it("parses stdio, http, and sse servers", () => {
@@ -122,7 +122,15 @@ describe("external MCP config problems", () => {
     }, { ROOT: "/r", SET: "secret-value" });
 
     expect(servers.remote.server).toMatchObject({ headers: { Authorization: "Bearer " } });
-    expect(missingEnv).toEqual({ remote: ["NOT_SET"], local: ["ALSO_MISSING"] });
+    expect(missingEnv).toEqual({ remote: ["NOT_SET"], local: [UNNAMED_BARE_VARIABLE] });
+  });
+
+  it("does not name a bare $ reference, which may be part of a literal secret", () => {
+    const { missingEnv } = inspectExternalMcpServers({
+      remote: { url: "https://example.com/mcp", headers: { Authorization: "Basic pa$SecretPart123" } },
+    }, {});
+    expect(JSON.stringify(missingEnv)).not.toContain("SecretPart");
+    expect(missingEnv.remote).toEqual([UNNAMED_BARE_VARIABLE]);
   });
 
   it("never echoes the value of a mistyped field", () => {

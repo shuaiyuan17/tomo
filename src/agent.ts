@@ -65,6 +65,8 @@ import { PauseStore } from "./sessions/pause-store.js";
 import { createTomoInternalMcpServer } from "./mcp/internal-server.js";
 import { McpOAuthManager, TOKEN_REFRESH_SWEEP_INTERVAL_MS } from "./mcp/oauth.js";
 import { mcpConnectionStatusPath, writeMcpConnectionStatus } from "./mcp/connection-status-file.js";
+import { mcpSecretLiterals } from "./mcp/external-config.js";
+import { MAX_MCP_TOOL_DESCRIPTION_CHARS, scrubMcpError, scrubMcpText, type McpConnection } from "./mcp/live-status.js";
 import { log } from "./logger.js";
 import { shortErrorMessage } from "./error-text.js";
 import { startChannels } from "./agent/channel-starter.js";
@@ -3344,8 +3346,20 @@ export class Agent {
   }
 
   /** Read-only: SDK-reported MCP connection state of live sessions (web Study). */
-  readMcpStatuses() {
-    return this.liveSessionManager.readMcpStatuses();
+  async readMcpStatuses(): Promise<Array<{ key: string; connections: McpConnection[] | null }>> {
+    const statuses = await this.liveSessionManager.readMcpStatuses();
+    // The SDK's error text was scrubbed of credential-shaped values; also of
+    // the configured header and env values, whatever their shape.
+    const literals = mcpSecretLiterals(config.mcpServers ?? {});
+    return statuses.map(({ key, connections }) => ({
+      key,
+      connections: connections?.map((c) => ({
+        ...c,
+        ...(c.error ? { error: scrubMcpError(c.error, literals) } : {}),
+        ...(c.tools ? { tools: c.tools.map((tool) => tool.description
+          ? { ...tool, description: scrubMcpText(tool.description, literals, MAX_MCP_TOOL_DESCRIPTION_CHARS) } : tool) } : {}),
+      })) ?? null,
+    }));
   }
 
   /**
@@ -3356,6 +3370,17 @@ export class Agent {
     return this.mcpOAuthManager.getServerStatuses(config.mcpServers ?? {}, new Set())
       .filter((status) => status.oauth)
       .map((status) => ({ name: status.name, oauth: oauthLabel(status) }));
+  }
+
+  /**
+   * Restart Tomo from the web page, so `mcpServers` changes take effect.
+   * Refused while the owner's conversation has a turn running (it would be
+   * cut off); the reason goes back to that conversation after the restart.
+   */
+  restartFromWeb(): "restarting" | "busy" | "already-restarting" | "stopping" | "failed" {
+    const key = this.router.ownerSessionKey();
+    if (key && this.liveSessionManager.hasTurnInFlight(key)) return "busy";
+    return this.restarts.requestRestart(key ?? "", "The owner restarted Tomo from the web page so MCP server changes in config.json take effect.");
   }
 
   /** An explicit reconnect of one MCP server on the owner's live session (web Study). */

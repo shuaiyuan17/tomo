@@ -418,3 +418,38 @@ describe("a marker whose request file is gone is logged, not dropped silently", 
     );
   });
 });
+
+describe("a restart the owner asks for on the web page", () => {
+  const lastChild = () => hoisted.children[hoisted.children.length - 1]!;
+  it("launches the same helper with the reason attributed to the owner's conversation, once", () => {
+    const before = hoisted.spawnCalls.length;
+    const notes: string[] = [];
+    const coordinator = new RestartCoordinator({ isStopping: () => false, queuePendingErrorNote: (_key, note) => notes.push(note) });
+    expect(coordinator.requestRestart("dm:shuai", "apply MCP changes")).toBe("restarting");
+    expect(coordinator.requestRestart("dm:shuai", "again")).toBe("already-restarting");
+    expect(hoisted.spawnCalls.length).toBe(before + 1);
+    expect(hoisted.spawnCalls.at(-1)).toEqual([process.argv[1], "restart", "--reason", "apply MCP changes", "--session", "dm:shuai"]);
+    // A helper that fails frees the next attempt and says why.
+    lastChild().emit("exit", 1, null);
+    expect(notes.length).toBe(1);
+    expect(coordinator.requestRestart("dm:shuai", "retry")).toBe("restarting");
+  });
+
+  it("says so when no helper could start, and lets the next try run", () => {
+    vi.stubEnv("TOMO_RESTART_HELPER", "off");
+    try {
+      const coordinator = new RestartCoordinator({ isStopping: () => false, queuePendingErrorNote: () => {} });
+      expect(coordinator.requestRestart("dm:shuai", "x")).toBe("failed");
+      expect(coordinator.requestRestart("dm:shuai", "x")).toBe("failed");
+    } finally {
+      vi.stubEnv("TOMO_RESTART_HELPER", undefined);
+    }
+  });
+
+  it("never restarts a daemon that is stopping", () => {
+    const before = hoisted.spawnCalls.length;
+    const coordinator = new RestartCoordinator({ isStopping: () => true, queuePendingErrorNote: () => {} });
+    expect(coordinator.requestRestart("dm:shuai", "x")).toBe("stopping");
+    expect(hoisted.spawnCalls.length).toBe(before);
+  });
+});

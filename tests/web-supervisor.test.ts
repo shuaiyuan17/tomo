@@ -126,3 +126,16 @@ it("an MCP reconnect while the owner's turn runs is a 409, never a reconnect und
   expect(await post()).toEqual({ status: 200, body: JSON.stringify({ outcome: "reconnected" }) });
   expect(asked).toEqual(["docs", "docs"]);
 }, 12_000);
+
+it("a restart while the owner's turn runs is a 409; otherwise the daemon restarts", async () => {
+  let outcome: "busy" | "restarting" = "busy";
+  let asked = 0;
+  const child = await startWebProcess(channel, { ...options(), restart: () => { asked += 1; return outcome; } });
+  supervisor = child.supervisor;
+  await child.bootstrap();
+  const post = () => child.post("/api/v1/restart", { confirm: true });
+  expect(await post()).toEqual({ status: 409, body: JSON.stringify({ error: "session_busy" }) });
+  outcome = "restarting";
+  expect(await post()).toEqual({ status: 200, body: JSON.stringify({ outcome: "restarting" }) });
+  expect(asked).toBe(2);
+}, 12_000);

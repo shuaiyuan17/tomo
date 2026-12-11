@@ -10,8 +10,9 @@ import { checkRequest, CsrfTokens, securityHeaders } from "./security.js";
 import { CompressedAssets, compressDynamic, IMMUTABLE_CACHE, localizeIndexHtml, MIN_COMPRESS_BYTES, pickEncoding, THEME_INIT_CACHE } from "./static-assets.js";
 import { WebAccess } from "./access.js";
 import { webConfigSchema } from "./config.js";
+import { mcpView } from "./config-view.js";
 import { PAIR_PATH, TailnetPairing, type PairDecision, type TailnetPairingOptions } from "./tailnet-pairing.js";
-import { clipSearchQuery, credentialSubmitSchema, permissionDecisionSchema, permissionRevokeSchema, cronChangeSchema, HOME_SNAPSHOT_MAX_BYTES, homeSnapshotSchema, MAX_BODY_BYTES, MAX_BUFFER_BYTES, mcpReconnectSchema, messageInputSchema, modelChangeSchema, rpcTimeoutMs, WebError,
+import { clipSearchQuery, credentialSubmitSchema, permissionDecisionSchema, permissionRevokeSchema, cronChangeSchema, HOME_SNAPSHOT_MAX_BYTES, homeSnapshotSchema, MAX_BODY_BYTES, MAX_BUFFER_BYTES, mcpReconnectSchema, messageInputSchema, restartSchema, modelChangeSchema, rpcTimeoutMs, WebError,
   type EventEnvelope, type Rpc, type TaskAction, type WebCompaction, type WebHome, type WebMcpLive, type WebRequest, type WebSync, type WebTaskAccess, type WebUsage, SUBSESSION_ID, subsessionDoneSchema, subsessionMessageSchema } from "./protocol.js";
 import { homeSceneSchema } from "../home/scene.js";
 import { decodeSnapshotPng } from "../home/snapshot.js";
@@ -233,8 +234,8 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
           const saved = await required(deps.data.config).mcp();
           // Live health is whatever the SDK reports; unreachable is "unknown", never healthy.
           const live = await rpc({ method: "mcp-status" }).then((value) => ({ available: true, ...value as WebMcpLive }),
-            () => ({ available: false, sessions: [], oauth: [] }));
-          json(res, 200, { ...saved, live });
+            (): { available: false } & WebMcpLive => ({ available: false, sessions: [], oauth: [] }));
+          json(res, 200, mcpView(saved, live));
           return;
         }
         const context = /^\/api\/v1\/sessions\/([A-Za-z0-9_-]{43})\/context$/.exec(url.pathname);
@@ -433,6 +434,18 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         const parsed = mcpReconnectSchema.safeParse(await body(req));
         if (!parsed.success) throw new WebError(400, "invalid_mcp_reconnect");
         json(res, 200, await rpc({ method: "mcp-reconnect", epoch, server: parsed.data.server }));
+        return;
+      } else if (req.method === "POST" && url.pathname === "/api/v1/restart") {
+        // Restart Tomo (to apply mcpServers changes). The gate of every
+        // write: exact Origin, cookie, CSRF, the current daemon epoch, a
+        // configured owner; refused while the owner's turn runs.
+        csrf.verify(req, session!);
+        const epoch = req.headers["x-tomo-epoch"];
+        if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
+        const { ownerId } = deps.data.catalog();
+        if (!ownerId) throw new WebError(409, "owner_setup_required");
+        if (!restartSchema.safeParse(await body(req)).success) throw new WebError(400, "invalid_restart");
+        json(res, 200, await rpc({ method: "restart", epoch }));
         return;
       } else if (req.method === "POST" && url.pathname === "/api/v1/home/snapshot") {
         // A picture of the room for Tomo: exact Origin, cookie, CSRF, the

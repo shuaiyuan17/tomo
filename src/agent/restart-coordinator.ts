@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { log } from "../logger.js";
 import {
   consumeRestartRequestFromToolResult,
@@ -116,6 +117,20 @@ export class RestartCoordinator {
   }
 
   /**
+   * The owner pressed Restart on the web page (after an MCP change that takes
+   * effect only on a restart). Same helper as `tomo restart --reason`, with
+   * the reason attributed to `sessionKey` (the owner's conversation). The
+   * caller has checked that no turn runs there.
+   */
+  requestRestart(sessionKey: string, reason: string): "restarting" | "already-restarting" | "stopping" | "failed" {
+    if (this.stopping) return "stopping";
+    if (this.restartInFlight) return "already-restarting";
+    this.restartInFlight = true;
+    return this.launchAcknowledgedRestart({ id: randomUUID(), sessionKey, daemonPid: process.pid, reason, requestedAt: new Date().toISOString() })
+      ? "restarting" : "failed";
+  }
+
+  /**
    * Throw away restart requests this daemon will not honour, and say so.
    *
    * `superseded`: a restart is not a queue — once one is in flight, every
@@ -196,7 +211,8 @@ export class RestartCoordinator {
     this.launchAcknowledgedRestart(request);
   }
 
-  private launchAcknowledgedRestart(request: RestartRequest, initiator?: RestartInitiator): void {
+  /** False when no helper could be started (already reported). */
+  private launchAcknowledgedRestart(request: RestartRequest, initiator?: RestartInitiator): boolean {
     if (request.sessionKey) {
       try {
         this.deps.onRestartClaimed?.(request.sessionKey);
@@ -206,12 +222,12 @@ export class RestartCoordinator {
     }
     if (restartHelperDisabled()) {
       this.reportScheduledRestartFailure(request.sessionKey, "the restart helper is disabled (TOMO_RESTART_HELPER=off)");
-      return;
+      return false;
     }
     const cliPath = process.argv[1];
     if (!cliPath) {
       this.reportScheduledRestartFailure(request.sessionKey, "CLI entry point is unavailable");
-      return;
+      return false;
     }
 
     const worker = restartWorkerInvocation(request, cliPath);
@@ -243,6 +259,7 @@ export class RestartCoordinator {
       reportFailure(detail);
     });
     child.unref();
+    return true;
   }
 
   private reportScheduledRestartFailure(sessionKey: string, detail: string): void {

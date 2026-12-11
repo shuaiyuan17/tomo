@@ -42,6 +42,7 @@ import { buildFilePath, formatFileMarker } from "../../src/channels/fileStore.js
 import { buildDocumentPath, formatDocumentMarker } from "../../src/channels/documentStore.js";
 import { uploadsDir } from "../../src/web/uploads.js";
 import type { WebPermissionRequest, WebSubsession } from "../../src/web/protocol.js";
+import { mcpEntryFingerprints } from "../../src/mcp/external-config.js";
 
 const OUT = resolve(process.env.GALLERY_DIR || "test-results/gallery");
 const ONLY = (process.env.GALLERY_ONLY ?? "").split(",").map((s) => s.trim()).filter(Boolean);
@@ -163,6 +164,8 @@ function seedWorkspace(store: SessionStore): string {
     docs: { type: "http", url: "https://docs.example/mcp", headers: { Authorization: "Bearer synthetic" } },
     calendar: { type: "http", url: "https://calendar.example/mcp", oauth: { clientId: "synthetic" } },
     notes: { command: "notes-mcp", args: ["--stdio"], timeout: 30 },
+    search: { url: "https://search.example/mcp" },
+    weather: { cmd: "weather-mcp" },
   } }));
 
   // The Study's Todos tab: one item per section, one due, one out of snoozes, one of a group, and a short done log.
@@ -489,8 +492,19 @@ async function boot(options: { conversation: boolean }): Promise<void> {
   });
   supervisor = new WebSupervisor(channel, { ...mockConfig, owner: mockConfig.owner, port: 0, cronDbPath,
     // What the owner's live session reports: one failed, one waiting on sign-in, the in-process server fine.
-    mcpStatus: async () => [{ key: "dm:owner", connections: [{ name: "docs", status: "failed" }, { name: "calendar", status: "needs-auth" },
-      { name: "notes", status: "connected" }, { name: "tomo-internal", status: "connected" }] }],
+    // Plus a plugin's server, and the config the daemon started with (before `search` and `weather` were added; `notes` changed since).
+    mcpStatus: async () => [{ key: "dm:owner", connections: [
+      { name: "docs", status: "failed", error: "Streamable HTTP error: Error POSTing to endpoint (HTTP 401): unauthorized" }, { name: "calendar", status: "needs-auth" },
+      { name: "notes", status: "connected", tools: [
+        { name: "search_notes", description: "Find notes by text or tag.", readOnly: true },
+        { name: "create_note", description: "Write a new note into the inbox folder." },
+        { name: "delete_note", description: "Delete a note by id.", destructive: true }] },
+      { name: "plugin:deploy-tools:status", status: "connected", source: "plugin", tools: [{ name: "deploy_status", description: "Show the last deploys.", readOnly: true }] },
+      { name: "tomo-internal", status: "connected" }] }],
+    mcpLoaded: () => ({ fingerprints: {
+      ...mcpEntryFingerprints({ docs: { type: "http", url: "https://docs.example/mcp", headers: { Authorization: "Bearer synthetic" } },
+        calendar: { type: "http", url: "https://calendar.example/mcp", oauth: { clientId: "synthetic" } } }),
+      notes: "0".repeat(32), archive: "1".repeat(32) }, missingEnv: {} }),
     mcpOAuth: () => [{ name: "calendar", oauth: "login-required" }],
     mcpReconnect: async () => "reconnected" });
   channel.attach(supervisor); theAgent.addChannel(channel); theAgent.addChannel(new MockChannel("telegram"));
@@ -939,6 +953,14 @@ async function chromeSteps(page: Page, vp: Viewport, theme: Theme): Promise<void
       await snap();
     });
   }
+  await s("study", "mcp-tools", async (snap) => {
+    await page.goto(`${url}/#study/mcp`);
+    await page.getByText("3 tools").filter({ visible: true }).first().click();
+    await page.waitForTimeout(400);
+    // The whole panel: the plugin's server and the broken entry sit below the fold.
+    await page.getByText("from plugin deploy-tools").filter({ visible: true }).first().scrollIntoViewIfNeeded();
+    await snap();
+  });
   await s("study", "cron-confirm", async (snap) => {
     await page.goto(`${url}/#study/cron`);
     // The jobs arrive after the page; wait for them rather than for a fixed time.

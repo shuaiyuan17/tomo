@@ -2,9 +2,10 @@ import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { isSecretFieldName, scrubSecretValues } from "../redact.js";
-import { WebError, type WebConfigField, type WebConfigView, type WebMcpServer } from "./protocol.js";
+import { WebError, type WebConfigField, type WebConfigView, type WebMcpLive, type WebMcpServer, type WebMcpView } from "./protocol.js";
 import { isEnoent } from "../fs-utils.js";
 import { isRecord } from "../is-record.js";
+import { inspectExternalMcpServers, mcpEntryFingerprints } from "../mcp/external-config.js";
 
 const MAX_CONFIG_BYTES = 1024 * 1024;
 const MAX_FIELDS = 500;
@@ -141,16 +142,39 @@ export function configFields(value: Record<string, unknown>): { fields: WebConfi
   return { fields, truncated };
 }
 
+/**
+ * What a card may say about where a server runs: a stdio command that does
+ * not look like a credential, or a remote server's host (never its path or
+ * query: tokens ride there). Null when neither is safe to show.
+ */
+function mcpTarget(entry: Record<string, unknown>, type: string): string | null {
+  if (type === "stdio") {
+    const command = typeof entry.command === "string" ? entry.command.trim() : "";
+    return command && command.length <= 120 && !/\s/.test(command) && !secretShaped(command) ? command : null;
+  }
+  if (typeof entry.url !== "string") return null;
+  try { return new URL(entry.url.trim()).host || null; } catch { return null; }
+}
+
 export function mcpServers(value: Record<string, unknown>): WebMcpServer[] {
-  const saved = value.mcpServers ?? (isRecord(value.mcp) ? value.mcp.servers : undefined);
+  const saved = savedMcpServers(value);
   if (!isRecord(saved)) return [];
+  // The daemon's own reading of each entry: why it was dropped, if it was.
+  const { problemByServer } = inspectExternalMcpServers(saved, {});
   return Object.entries(saved).slice(0, 128).map(([name, server]) => {
     const entry = isRecord(server) ? server : {};
-    const type = typeof entry.type === "string" && MCP_TYPES.has(entry.type) ? entry.type : entry.url !== undefined ? "http" : "stdio";
+    const type = typeof entry.type === "string" && MCP_TYPES.has(entry.type) ? entry.type
+      : typeof entry.url === "string" && typeof entry.command !== "string" ? "http" : "stdio";
     return { name: name.slice(0, 128), enabled: entry.enabled !== false && entry.disabled !== true, type,
       oauth: entry.oauth !== undefined, timeout: typeof entry.timeout === "number" ? entry.timeout : null,
-      alwaysLoad: entry.alwaysLoad === true, configured: Object.keys(entry).filter((key) => !SAFE_MCP_KEYS.has(key)).sort().slice(0, 32) };
+      alwaysLoad: entry.alwaysLoad === true, configured: Object.keys(entry).filter((key) => !SAFE_MCP_KEYS.has(key)).sort().slice(0, 32),
+      target: mcpTarget(entry, type), problem: problemByServer[name] ?? null };
   });
+}
+
+/** `mcpServers`, or the older `mcp.servers` (what config.ts reads). */
+export function savedMcpServers(value: Record<string, unknown>): unknown {
+  return value.mcpServers ?? (isRecord(value.mcp) ? value.mcp.servers : undefined);
 }
 
 /**
@@ -185,8 +209,33 @@ export class WebConfigReader {
     if (!value) return { missing: true, modifiedAt: null, fields: [], truncated: false };
     return { missing: false, modifiedAt, ...configFields(value) };
   }
-  async mcp(): Promise<{ missing: boolean; servers: WebMcpServer[] }> {
+  async mcp(): Promise<{ missing: boolean; servers: WebMcpServer[]; fingerprints: Record<string, string> }> {
     const { value } = await this.read();
-    return { missing: !value, servers: value ? mcpServers(value) : [] };
+    return { missing: !value, servers: value ? mcpServers(value) : [], fingerprints: value ? mcpEntryFingerprints(savedMcpServers(value)) : {} };
   }
+}
+
+/**
+ * The page's MCP view: the saved entries, each marked with how it differs
+ * from the config the running daemon started with (`live.loaded`; unknown
+ * when the daemon did not answer, so nothing is marked), and the daemon's
+ * unset variables per entry. The digests stay in the web process.
+ */
+export function mcpView(
+  saved: { missing: boolean; servers: WebMcpServer[]; fingerprints: Record<string, string> },
+  live: { available: boolean } & WebMcpLive,
+): WebMcpView {
+  const { loaded, missingEnv, ...shown } = live;
+  const servers = saved.servers.map((server): WebMcpServer => {
+    const before = loaded?.[server.name];
+    const now = saved.fingerprints[server.name];
+    const pending = !loaded ? null : before === undefined ? "added" : before !== now ? "changed" : null;
+    const missing = missingEnv?.[server.name];
+    return { ...server, pending, ...(missing?.length && !pending ? { missingEnv: missing.slice(0, 16) } : {}) };
+  });
+  const removedAll = loaded ? Object.keys(loaded).filter((name) => !(name in saved.fingerprints)) : [];
+  // Over every entry, not only the listed ones.
+  const restartNeeded = !!loaded && (removedAll.length > 0
+    || Object.entries(saved.fingerprints).some(([name, digest]) => loaded[name] !== digest));
+  return { missing: saved.missing, servers, removed: removedAll.slice(0, 128), restartNeeded, live: shown };
 }

@@ -117,8 +117,8 @@ describe("config view", () => {
   it("lists saved MCP servers, including disabled ones, without their values", () => {
     const servers = mcpServers(file);
     expect(servers).toEqual([
-      { name: "search", enabled: true, type: "stdio", oauth: false, timeout: 30, alwaysLoad: false, configured: ["args", "command", "env"] },
-      { name: "remote", enabled: false, type: "http", oauth: false, timeout: null, alwaysLoad: false, configured: ["headers", "url"] },
+      { name: "search", enabled: true, type: "stdio", oauth: false, timeout: 30, alwaysLoad: false, configured: ["args", "command", "env"], target: "npx", problem: null },
+      { name: "remote", enabled: false, type: "http", oauth: false, timeout: null, alwaysLoad: false, configured: ["headers", "url"], target: "mcp.example.test", problem: null },
     ]);
     for (const secret of secrets) expect(JSON.stringify(servers)).not.toContain(secret);
   });

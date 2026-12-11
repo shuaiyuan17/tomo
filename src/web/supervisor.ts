@@ -6,8 +6,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { WebChannel, WebLifecycle } from "../channels/web.js";
 import type { WebDataOptions } from "./data.js";
-import type { McpConnection } from "../mcp/live-status.js";
-import { MAX_BUFFER_BYTES, rpcSchema, WebError, type WebMcpLive, type WebMcpReconnectResult } from "./protocol.js";
+import type { McpConnection, McpTool } from "../mcp/live-status.js";
+import { MAX_BUFFER_BYTES, rpcSchema, WebError, type WebMcpLive, type WebMcpReconnectResult, type WebRestartResult } from "./protocol.js";
 import { validAccessToken } from "./access.js";
 import { describeUnreadable } from "./sdk-transcript.js";
 import { describePairRefusal } from "./tailnet-pairing.js";
@@ -29,6 +29,10 @@ export interface WebSupervisorOptions extends WebDataOptions {
   assetsDir?: string;
   /** SDK-reported MCP connection state of live sessions, per daemon key. */
   mcpStatus?: () => Promise<Array<{ key: string; connections: McpConnection[] | null }>>;
+  /** The `mcpServers` the daemon started with: entry digests and unset variables (config.ts). */
+  mcpLoaded?: () => { fingerprints: Record<string, string>; missingEnv: Record<string, string[]> };
+  /** Restart Tomo for the owner (Agent.restartFromWeb). */
+  restart?: () => "restarting" | "busy" | "already-restarting" | "stopping" | "failed";
   /** Tomo's own OAuth state of the configured external servers (no secrets). */
   mcpOAuth?: () => WebMcpLive["oauth"];
   /** Reconnect one MCP server on the owner conversation's live session. */
@@ -51,6 +55,9 @@ export interface SupervisorRuntime {
    *  than caps, so a child that ignored the deadline http.ts hands it would still show. */
   rpcDeadlineScale?: number;
 }
+
+/** Servers whose tools one `mcp-status` answer carries: bounds the answer with MAX_MCP_TOOLS per server. */
+const MAX_MCP_TOOL_SERVERS = 64;
 
 /** First retry delay; doubles per consecutive failure up to MAX_BACKOFF_MS. */
 export const BASE_BACKOFF_MS = 500;
@@ -433,12 +440,23 @@ export class WebSupervisor implements WebLifecycle {
           if (input.method === "context-events") return this.channel.contextEvents(input.sessionId);
           if (input.method === "mcp-status") {
             const live = await this.options.mcpStatus?.() ?? [];
+            // Each server's tools once (the first session that lists them), not per session.
+            const tools = new Map<string, McpTool[]>();
+            const sessions = live.flatMap((entry) => {
+              const sessionId = this.channel.sessionIdFor(entry.key);
+              if (!sessionId) return [];
+              const connections = entry.connections?.map(({ tools: list, ...connection }) => {
+                if (list?.length && !tools.has(connection.name) && tools.size < MAX_MCP_TOOL_SERVERS) tools.set(connection.name, list);
+                return connection;
+              }) ?? null;
+              return [{ sessionId, connections }];
+            });
+            const loaded = this.options.mcpLoaded?.();
             const result: WebMcpLive = {
-              sessions: live.flatMap((entry) => {
-                const sessionId = this.channel.sessionIdFor(entry.key);
-                return sessionId ? [{ sessionId, connections: entry.connections }] : [];
-              }),
+              sessions,
               oauth: this.options.mcpOAuth?.() ?? [],
+              tools: [...tools].map(([server, list]) => ({ server, tools: list })),
+              ...(loaded ? { loaded: loaded.fingerprints, missingEnv: loaded.missingEnv } : {}),
             };
             return result;
           }
@@ -450,6 +468,16 @@ export class WebSupervisor implements WebLifecycle {
             // Never under a running turn: the owner retries after the reply.
             if (outcome === "busy") throw new WebError(409, "session_busy");
             const result: WebMcpReconnectResult = { outcome };
+            return result;
+          }
+          if (input.method === "restart") {
+            if (input.epoch !== this.channel.events.epoch) throw new WebError(409, "epoch_changed");
+            if (!this.channel.ownerId) throw new WebError(409, "owner_setup_required");
+            if (!this.options.restart) throw new WebError(503, "service_unavailable");
+            const outcome = this.options.restart();
+            if (outcome === "busy") throw new WebError(409, "session_busy");
+            if (outcome === "stopping" || outcome === "failed") throw new WebError(503, "service_unavailable");
+            const result: WebRestartResult = { outcome };
             return result;
           }
           if (input.method === "usage") return this.channel.usage(input.refresh);

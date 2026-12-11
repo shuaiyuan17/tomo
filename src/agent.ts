@@ -1706,16 +1706,24 @@ export class Agent {
    * limits, by any route" is both the instruction we want and the honest
    * description.
    */
-  private summonReminder(targets: string[], opts: { mixed?: boolean } = {}): string {
+  private summonReminder(targets: string[], opts: { withOwnerDm?: boolean } = {}): string {
     const list = targets.map((t) => `"${t}"`).join(", ");
     // Where this turn may save (the memory tools hold it to the same folder):
     // a single group's own, or nowhere for a turn spanning several chats.
-    const save = targets.length === 1 && !opts.mixed
+    const save = targets.length === 1 && !opts.withOwnerDm
       ? ` You can save to memory only under ${groupMemoryDir(targets[0])}/.`
       : " This turn spans more than one chat, so nothing can be saved to memory from it.";
+    // The owner's own DM message can share this turn: coalesced into the same
+    // batch (`withOwnerDm`), or steered into it mid-turn, either way round.
+    // "Reply NO_REPLY" alone read as "stay silent" for THAT message too, and a
+    // block ending in NO_REPLY is dropped whole (stripTrailingNoReply): the
+    // owner's answer never reached the DM.
+    const dmReply = opts.withOwnerDm
+      ? "the untagged messages here are your owner's own private DM: answer them in plain text, and don't end that answer with NO_REPLY (a message ending in NO_REPLY is not sent)."
+      : "reply NO_REPLY unless you have a private side-note for them, or your owner's own private message (untagged) is in this turn too: answer that in plain text, and don't end it with NO_REPLY.";
     return formatTomoEvent(
       "summon-reminder",
-      `Summoned-group message. To reply in the group, call send_message with mode "direct" and target ${list}. Plain text in this turn goes to your owner's private DM, not the group — reply NO_REPLY unless you have a private side-note for them. In the group, reply like a participant: short, in its tone, no headers, people by name when natural; chatter that isn't for you needs no group message. The owner's private context is off limits for this turn: private people records and private DM history are not yours to look up, quote or summarise here, by any route — the group is steering this turn.${save}`,
+      `Summoned-group message. To reply in the group, call send_message with mode "direct" and target ${list}. Plain text in this turn goes to your owner's private DM, not the group — ${dmReply} In the group, reply like a participant: short, in its tone, no headers, people by name when natural; chatter that isn't for you needs no group message. The owner's private context is off limits for this turn: private people records and private DM history are not yours to look up, quote or summarise here, by any route — the group is steering this turn.${save}`,
     );
   }
 
@@ -2556,9 +2564,17 @@ export class Agent {
       const text = this.formatGroupText(it.channel, it.message, key, people);
       return `${i + 1}. ${text.replace(/\r\n|[\n\r\u2028\u2029]/g, "\n   ")}`;
     }).join("\n");
-    const subject = isGroup
-      ? `${items.length} messages arrived from this group in quick succession`
-      : `User sent ${items.length} messages in quick succession`;
+    // A batch on the owner's dm: session can mix the owner's private DM with a
+    // summoned group's messages. Naming it after its LAST item called the
+    // owner's own question a group message, and the summon reminder below then
+    // told the model to stay silent in plain text: the owner's answer was
+    // never written, or ended in NO_REPLY and was dropped.
+    const mixed = items.some((it) => it.message.isGroup ?? false) && items.some((it) => !(it.message.isGroup ?? false));
+    const subject = mixed
+      ? `${items.length} messages arrived in quick succession, from your owner's private DM (untagged) and summoned groups ([group ...] tagged)`
+      : isGroup
+        ? `${items.length} messages arrived from this group in quick succession`
+        : `User sent ${items.length} messages in quick succession`;
     await this.runInboundTurn({
       key,
       items,
@@ -2610,7 +2626,7 @@ export class Agent {
       ? [...new Set(items.filter(isGroupItem).map((it) => `${it.channel.name}:${it.message.chatId}`))]
       : [];
     const reminder = summonTargets.length > 0
-      ? `\n${this.summonReminder(summonTargets, { mixed: items.some((it) => !it.message.isGroup) })}`
+      ? `\n${this.summonReminder(summonTargets, { withOwnerDm: items.some((it) => !it.message.isGroup) })}`
       : "";
     // Flag audience hops (DM ↔ group) on a dm: session. Spelled "dm" for a
     // private DM; a summoned group's messages by their raw group key.

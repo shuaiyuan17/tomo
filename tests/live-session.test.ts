@@ -754,7 +754,7 @@ describe("LiveSession steering", () => {
 
     expect(harness.inputs[1]).toBe(
       "what's on my calendar?\n[harness: this message arrived during a silent turn — "
-      + "your reply text will NOT be delivered. Answer it with send_message "
+      + "your reply text will NOT be delivered, whatever the notes above say about plain text. Answer it with send_message "
       + "(target: test:session, mode: direct).]",
     );
 

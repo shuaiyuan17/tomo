@@ -381,6 +381,12 @@ describe("a mixed-audience batch steered into a silent turn", () => {
     const note = steered.slice(steered.indexOf("[harness:"));
     expect(note).toContain("message 1 → target: dm:shuai; message 2 → target: telegram:-100270");
     expect(note).toContain("Never answer one audience's message to another");
+    // The batch's own reminder says the owner's DM is answered in plain text,
+    // true for an ordinary turn. This turn is silent, and the note after it
+    // says it overrides that.
+    expect(steered.indexOf("answer them in plain text")).toBeGreaterThan(-1);
+    expect(steered.indexOf("answer them in plain text")).toBeLessThan(steered.indexOf("[harness:"));
+    expect(note).toContain("whatever the notes above say about plain text");
     expect(note).not.toContain("dinner");
     expect(note).not.toContain("bank balance");
     expect(note).not.toContain("tomo-event");
@@ -420,7 +426,7 @@ describe("silentTurnSteerNote rendering", () => {
   it("keeps the plain form when every message shares one audience", () => {
     const note = silentTurnSteerNote(["dm:shuai", "dm:shuai"]);
     expect(note).toBe(
-      "[harness: this message arrived during a silent turn — your reply text will NOT be delivered. "
+      "[harness: this message arrived during a silent turn — your reply text will NOT be delivered, whatever the notes above say about plain text. "
       + "Answer it with send_message (target: dm:shuai, mode: direct).]",
     );
   });

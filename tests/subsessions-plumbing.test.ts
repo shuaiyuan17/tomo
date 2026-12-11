@@ -369,6 +369,18 @@ describe("sub-session tools", () => {
     expect(reminder).toContain("Chose B");
   });
 
+  it("the post-compact reminder quotes each message the task sent cut at 300 characters", () => {
+    const svc = service();
+    const created = svc.spawn("dm:owner", { title: "Mine", brief: "b" });
+    if (!created.ok) throw new Error(created.error);
+    const long = `${"a".repeat(299)}bcd`;
+    const record = { ...created.record, sent: [{ at: 1, kind: "notify" as const, text: long, via: "main" as const }, { at: 2, kind: "notify" as const, text: "short" }] };
+    const reminder = formatPostCompactReminder(record);
+    expect(reminder).toContain(`(handed to the main session): ${"a".repeat(299)}…\n`);
+    expect(reminder).not.toContain("bcd");
+    expect(reminder).toContain("Z: short\n");
+  });
+
   it("task_plan sets the steps ahead, files finished ones with their results, and allows one step in progress", async () => {
     const svc = service();
     const created = svc.spawn("dm:owner", { title: "Mine", brief: "b" });

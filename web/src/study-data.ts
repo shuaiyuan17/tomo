@@ -79,7 +79,12 @@ const LOADING = { state: "loading" } as const;
  * lands, while a different path (another range, day or file) shows loading,
  * never the previous path's figures under the new one's label.
  */
-export function useResource<T>(path: string | null, reload = 0): [Resource<T>, () => void] {
+/**
+ * `keepLast`: a failed refetch keeps showing the last good answer instead of
+ * the error (a page that polls, where unmounting would lose what the owner
+ * was typing).
+ */
+export function useResource<T>(path: string | null, reload = 0, { keepLast = false }: { keepLast?: boolean } = {}): [Resource<T>, () => void] {
   const [entry, setEntry] = useState<{ path: string | null; resource: Resource<T> }>({ path, resource: LOADING });
   const [local, setLocal] = useState(0);
   useEffect(() => {
@@ -93,12 +98,13 @@ export function useResource<T>(path: string | null, reload = 0): [Resource<T>, (
       }, (error: unknown) => {
         if (controller.signal.aborted) return;
         if (error instanceof ApiError && error.code === "inspection_busy" && attempt < 5) { timer = setTimeout(() => run(attempt + 1), 300 * (attempt + 1)); return; }
-        setEntry({ path, resource: { state: "error", code: error instanceof ApiError ? error.code : "unavailable" } });
+        const failed: Resource<T> = { state: "error", code: error instanceof ApiError ? error.code : "unavailable" };
+        setEntry((old) => keepLast && old.path === path && old.resource.state === "ready" ? old : { path, resource: failed });
       });
     };
     run(0);
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [path, reload, local]);
+  }, [path, reload, local, keepLast]);
   return [entry.path === path ? entry.resource : LOADING, useCallback(() => setLocal((value) => value + 1), [])];
 }
 

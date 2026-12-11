@@ -11,7 +11,7 @@ const mutated: Array<[string, unknown]> = [];
 let mutateAnswer: unknown = {};
 vi.mock("../web/src/api.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../web/src/api.js")>()),
-  api: (path: string) => Promise.resolve(answers.get(path)),
+  api: (path: string) => { const answer = answers.get(path); return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer); },
   mutate: (path: string, _method: string, body: unknown) => { mutated.push([path, body]); return Promise.resolve(mutateAnswer); },
 }));
 const { Study } = await import("../web/src/study.js");
@@ -35,9 +35,9 @@ const server = (name: string, extra: Partial<WebMcpServer> = {}): WebMcpServer =
   name, enabled: true, type: "stdio", oauth: false, timeout: null, alwaysLoad: false, configured: [], target: null, problem: null, ...extra });
 const card = (name: string) => [...host.querySelectorAll("li")].find((li) => li.querySelector("h2")?.textContent === name)!;
 
-async function show(view: WebMcpView) {
+async function show(view: WebMcpView, reload = 0) {
   answers.set("/mcp", view);
-  await act(async () => root.render(createElement(Study, { page: "mcp", onPage: () => {}, reload: 0, mutator: { live: true, bootstrap: {}, refresh: async () => ({}) } as never })));
+  await act(async () => root.render(createElement(Study, { page: "mcp", onPage: () => {}, reload, mutator: { live: true, bootstrap: {}, refresh: async () => ({}) } as never })));
 }
 
 describe("an MCP card", () => {
@@ -101,6 +101,12 @@ describe("signing in from a card", () => {
     expect(tab.location.href).toBe("https://auth.example/authorize?state=s1");
     expect(tab.opener).toBeNull();
     expect(card("calendar").textContent).toContain("Finish signing in in the new tab");
+    // A failed look-again keeps the card, and the sign-in in progress, on screen.
+    const view = answers.get("/mcp") as WebMcpView;
+    answers.set("/mcp", new Error("offline"));
+    await act(async () => root.render(createElement(Study, { page: "mcp", onPage: () => {}, reload: 1, mutator: { live: true, bootstrap: {}, refresh: async () => ({}) } as never })));
+    expect(card("calendar").textContent).toContain("Finish signing in in the new tab");
+    answers.set("/mcp", view);
     open.mockRestore();
   });
 

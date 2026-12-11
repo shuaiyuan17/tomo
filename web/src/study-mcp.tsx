@@ -204,7 +204,7 @@ interface Row { name: string; server?: WebMcpServer; removed?: boolean }
 
 export function Mcp({ reload, mutator, ownerId }: { reload: number; mutator: Mutator; ownerId?: string | null }) {
   const { t } = useTranslation(["study", "common"]);
-  const [resource, refetch] = useResource<WebMcpView>("/mcp", reload);
+  const [resource, refetch] = useResource<WebMcpView>("/mcp", reload, { keepLast: true });
   const value = resource.state === "ready" ? resource.value : undefined;
   // After a restart from here: look again while Tomo comes back.
   const [restartedAt, setRestartedAt] = useState<number | null>(null);

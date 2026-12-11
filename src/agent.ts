@@ -3393,7 +3393,8 @@ export class Agent {
   /** The address a browser on another device ended on after signing in (see `startMcpLoginFromWeb`). */
   async completeMcpLoginFromWeb(redirect: string): Promise<{ status: "completed" | "already-completed" | "not-matched" | "unknown-state" | "ambiguous" | "failed"; server?: string }> {
     const result = await this.mcpOAuthManager.completeAuthorizationFromChat(redirect);
-    if (result.status === "failed") log.warn({ server: result.serverName, error: result.error }, "MCP sign-in pasted on the web failed");
+    // The provider's error text may echo the pasted code: log only that it failed.
+    if (result.status === "failed") log.warn({ server: result.serverName }, "MCP sign-in pasted on the web failed");
     return { status: result.status, ...("serverName" in result ? { server: result.serverName } : {}) };
   }
 

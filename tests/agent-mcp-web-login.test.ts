@@ -28,6 +28,7 @@ vi.mock("../src/mcp/oauth.js", () => {
 
 const { Agent, installAgentTestHooks } = await import("./helpers/agent-harness.js");
 const { McpLoginError } = await import("../src/mcp/oauth.js");
+const { log } = await import("../src/logger.js");
 
 installAgentTestHooks();
 
@@ -51,5 +52,6 @@ describe("MCP sign-in from the web page", () => {
     expect(await new Agent().completeMcpLoginFromWeb("http://127.0.0.1:1/cb?code=c&state=s")).toEqual({ status: "completed", server: "docs" });
     login.complete.mockResolvedValueOnce({ status: "failed", serverName: "docs", error: "invalid_grant: secret detail" });
     expect(await new Agent().completeMcpLoginFromWeb("http://127.0.0.1:1/cb?code=c&state=s")).toEqual({ status: "failed", server: "docs" });
+    expect(JSON.stringify(vi.mocked(log.warn).mock.calls)).not.toContain("secret detail");
   });
 });

@@ -66,7 +66,8 @@ export function scrubMcpText(text: string, literals: readonly string[] = [], max
     // The longest start of any configured value the text ends in goes.
     const tail = out.slice(0, -1);
     let longest = 0;
-    for (const literal of usable) {
+    // Each value as written and with its whitespace collapsed, as the tail now is.
+    for (const literal of usable.flatMap((l) => [l, l.replace(/\s+/g, " ").trim()])) {
       for (let k = Math.min(literal.length - 1, tail.length); k > Math.max(longest, 3); k--) {
         if (tail.endsWith(literal.slice(0, k))) { longest = k; break; }
       }

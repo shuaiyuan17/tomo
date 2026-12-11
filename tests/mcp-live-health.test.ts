@@ -101,6 +101,11 @@ describe("what a status read keeps", () => {
     expect(scrubMcpText(`error abcdefgh${"x".repeat(20)}…`, literals, 500)).toBe("error ***…");
   });
 
+  it("removes a cut start of a configured value that had its whitespace collapsed", () => {
+    const literal = `alpha  bravo ${"z".repeat(60)}`;
+    expect(scrubMcpText(`error alpha  bravo ${"z".repeat(20)}…`, [literal], 500)).toBe("error ***…");
+  });
+
   it("scrubs a configured value with whitespace in it, before the whitespace is collapsed", () => {
     const literals = mcpSecretLiterals({ local: { server: { command: "node", env: { PHRASE: "alpha  bravo\tcharlie" } } } });
     const [row] = sanitizeMcpConnections([{ name: "local", status: "failed", error: "bad phrase alpha  bravo\tcharlie here" }])!;

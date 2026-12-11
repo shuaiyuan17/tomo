@@ -182,9 +182,13 @@ describe("Study HTTP", () => {
     writeFileSync(join(root, "config.json"), JSON.stringify({ mcpServers: { docs } }));
     // Malformed: no confirm, a bad name, too many, an extra field.
     for (const body of [{ servers: { a: { command: "a" } } }, { servers: { "a b": { command: "a" } }, confirm: true }, { servers: {}, confirm: true },
-      { servers: Object.fromEntries(Array.from({ length: 17 }, (_, i) => [`s${i}`, { command: "c" }])), confirm: true }, { servers: { a: { command: "a" } }, confirm: true, extra: 1 }]) {
+      { servers: Object.fromEntries(Array.from({ length: 129 }, (_, i) => [`s${i}`, { command: "c" }])), confirm: true }, { servers: { a: { command: "a" } }, confirm: true, extra: 1 }]) {
       expect(await send("POST", "/api/v1/mcp/servers", body), JSON.stringify(body).slice(0, 40)).toEqual({ status: 400, value: { error: "invalid_mcp_edit" } });
     }
+    const forty = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`s${i}`, { command: "c" }]));
+    expect((await send("POST", "/api/v1/mcp/servers", { servers: forty, confirm: true })).status).toBe(200);
+    expect(edits).toEqual([{ op: "add", servers: forty }]);
+    edits = [];
     expect(await send("POST", "/api/v1/mcp/servers", { servers: { notes: { command: "notes-mcp" } }, confirm: true })).toEqual({ status: 200, value: { ok: true, names: ["x"] } });
     expect(edits).toEqual([{ op: "add", servers: { notes: { command: "notes-mcp" } } }]);
     edits = [];

@@ -809,10 +809,13 @@ export type WebMcpLoginResult = { url: string; reused: boolean } | { error: "unk
 export const mcpLoginCompleteSchema = z.object({ redirect: z.string().min(1).max(4096) }).strict();
 export interface WebMcpLoginCompleteResult { status: "completed" | "already-completed" | "not-matched" | "unknown-state" | "ambiguous" | "failed"; server?: string }
 const mcpConfigName = z.string().regex(/^[A-Za-z0-9._-]{1,128}$/);
-/** Add entries to `mcpServers` (POST /api/v1/mcp/servers): name → the entry as written in config.json. */
+/**
+ * Add entries to `mcpServers` (POST /api/v1/mcp/servers): name → the entry as written in config.json.
+ * No more in one request than the Study lists in all (MAX_MCP_LISTED, 128); the daemon checks the total with what is already there.
+ */
 export const mcpAddSchema = z.object({
   servers: z.record(mcpConfigName, z.record(z.string(), z.unknown()))
-    .refine((servers) => Object.keys(servers).length >= 1 && Object.keys(servers).length <= 16, { message: "1 to 16 servers" }),
+    .refine((servers) => Object.keys(servers).length >= 1 && Object.keys(servers).length <= 128, { message: "1 to 128 servers" }),
   confirm: z.literal(true),
 }).strict();
 /** Turn one entry on or off (PATCH /api/v1/mcp/servers/<name>); `rev` is the entry's `rev` the page saw. */

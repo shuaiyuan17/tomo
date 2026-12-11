@@ -4,7 +4,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { awaitingOutput } from "../web/src/chat-rows.js";
 import { HistorySkeleton, ThinkingDots } from "../web/src/conversation-rows.js";
-import { APPEARED_HOLD_MS, appendedIds, EASE_ENTER, EASE_SOFT, ENTER_MS, FADE, heldIds, TIP, tipMotion, measureExit, MOTION_MS, pointerVelocity, popMotion, resumeDelay, SPRING, THROW } from "../web/src/motion.js";
+import { APPEARED_HOLD_MS, appendedIds, EASE_ENTER, EASE_SOFT, ENTER_MS, FADE, heldIds, TIP, tipMotion, measureExit, MOTION_MS, pointerVelocity, popMotion, resumeDelay, SPRING } from "../web/src/motion.js";
 
 describe("motion: what counts as appearing", () => {
   it("only ids appended after the known ones animate; older pages loaded above do not", () => {
@@ -137,8 +137,6 @@ describe("motion: Motion presets come from the shared tokens", () => {
     }
     expect(FADE.in).toEqual({ type: "tween", duration: MOTION_MS.enter / 1000, ease: EASE_SOFT });
     expect(FADE.out).toEqual({ type: "tween", duration: MOTION_MS.quick / 1000, ease: EASE_SOFT });
-    expect(THROW.type).toBe("inertia");
-    expect(THROW.timeConstant).toBe(MOTION_MS.rise);
   });
 
   it("overlays are restrained: the opening spring barely overshoots", () => {

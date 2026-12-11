@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { flushSync } from "react-dom";
-import { m, useMotionValue, type AnimationPlaybackControls } from "motion/react";
+import { m, useMotionValue } from "motion/react";
 import { Maximize2, Pause, Play, X } from "lucide-react";
 import type { WebScreenFrame } from "../../src/web/protocol.js";
 import { ApiError, type WebBootstrap } from "./api.js";
@@ -12,8 +12,7 @@ import { clampGeometry, keptAboveKeyboard, pictureAge, readGeometry, readScreen,
 import { i18n, useTranslation } from "./i18n/index.js";
 import "./i18n/ns-cron.js";
 import { useNow } from "./use-now.js";
-import { pointerVelocity, THROW, useMountedFor } from "./motion.js";
-import { animate } from "./motion-animate.js";
+import { useMountedFor } from "./motion.js";
 
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: screen:notice.*
@@ -64,17 +63,11 @@ export function ScreenWindow({ bootstrap, refresh, live, compact, shown = true, 
   const visible = usePageVisible();
   const now = useNow(visible);
   const root = useRef<HTMLDivElement>(null);
-  // Dragging moves the window by these (a GPU transform, no re-render or layout per pixel); let go, it glides on
-  // and slows to a stop (THROW), and only then is the place committed to its geometry and saved.
+  // Dragging moves the window by these (a GPU transform, no re-render or layout per pixel); let go, it stays
+  // exactly where it is (no glide on), and the place is committed to its geometry and saved.
   const offsetX = useMotionValue(0), offsetY = useMotionValue(0);
-  const glide = useRef<{ run: number; animations: AnimationPlaybackControls[] }>({ run: 0, animations: [] });
-  const stopGlide = () => { glide.current.run++; for (const a of glide.current.animations) a.stop(); glide.current.animations = []; };
-  // Closed mid-glide: it is saved where it had got to (reopened, it is there).
-  const placedNow = useRef<() => ScreenGeometry>(() => geometry);
-  useEffect(() => () => {
-    if (glide.current.animations.length) writeGeometry(safeStorage(), clampGeometry(placedNow.current(), viewport()));
-    stopGlide();
-  }, []);
+  /** While a drag or resize is held: re-clamps it to a changed viewport. */
+  const dragging = useRef<(() => void) | null>(null);
   const picture = useRef<HTMLDivElement>(null);
   const epoch = bootstrap?.epoch;
   const streaming = streamWanted({ open: true, live, visible, paused, epoch });
@@ -83,7 +76,8 @@ export function ScreenWindow({ bootstrap, refresh, live, compact, shown = true, 
   useEffect(() => { root.current?.focus(); }, []);
   // Keep the window inside the viewport when the browser window shrinks.
   useEffect(() => {
-    const onResize = () => setGeometry((old) => clampGeometry(old, viewport()));
+    // Mid-drag, the drag re-clamps its own place (so what is shown and what is let go stay the same).
+    const onResize = () => { if (dragging.current) dragging.current(); else setGeometry((old) => clampGeometry(old, viewport())); };
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
@@ -108,61 +102,49 @@ export function ScreenWindow({ bootstrap, refresh, live, compact, shown = true, 
     return () => { controller.abort(); clearTimeout(retry); };
   }, [streaming, epoch, rate, refresh]);
 
-  /** Where the window is now: its geometry moved by the drag or glide offset. */
-  const placed = (): ScreenGeometry => ({ ...geometry, x: geometry.x + offsetX.get(), y: geometry.y + offsetY.get() });
-  placedNow.current = placed;
-  /** The glide is over: the offset becomes the geometry, in the same frame (no jump), and is saved. */
+  /** Let go: the offset becomes the geometry, in the same frame (no jump), and is saved. */
   const settle = (next: ScreenGeometry) => {
     flushSync(() => setGeometry(next));
     offsetX.jump(0); offsetY.jump(0);
     if (root.current) root.current.style.transform = "none";
     writeGeometry(safeStorage(), next);
   };
-  /** Drag (title bar) or resize (corner) with pointer capture; saved when released (a drag, once its glide stops). */
+  /** Drag (title bar) or resize (corner) with pointer capture; saved where it is let go (no inertia). */
   const track = (mode: "move" | "resize") => (event: ReactPointerEvent<HTMLElement>) => {
     if (compact || event.button !== 0 || (mode === "move" && (event.target as HTMLElement).closest("button, [role=radio], [role=group]"))) return;
     event.preventDefault();
-    // Caught mid-glide: it stops where it is and the drag goes on from there.
-    const caught = glide.current.animations.length > 0;
-    stopGlide();
-    const from = caught ? clampGeometry(placed(), viewport()) : geometry;
-    if (caught && mode === "resize") settle(from);
-    const start = { px: event.clientX, py: event.clientY, ...from };
-    const speed = pointerVelocity();
-    speed.add(event.clientX, event.clientY, event.timeStamp);
+    let start = { px: event.clientX, py: event.clientY, ...geometry };
+    let pointer = { x: event.clientX, y: event.clientY };
     const target = event.currentTarget;
     target.setPointerCapture(event.pointerId);
-    let latest = from;
+    let latest = geometry;
+    // What the move offsets are from: the geometry at the press, or what a viewport change mid-drag committed.
+    let base = geometry;
+    const show = () => {
+      if (mode === "move") { offsetX.set(latest.x - base.x); offsetY.set(latest.y - base.y); }
+      else setGeometry(latest);
+    };
     const move = (e: PointerEvent) => {
-      speed.add(e.clientX, e.clientY, e.timeStamp);
+      pointer = { x: e.clientX, y: e.clientY };
       latest = clampGeometry(mode === "move"
         ? { ...start, x: start.x + e.clientX - start.px, y: start.y + e.clientY - start.py }
         : { ...start, width: start.width + e.clientX - start.px }, viewport());
-      if (mode === "move") { offsetX.set(latest.x - geometry.x); offsetY.set(latest.y - geometry.y); }
+      show();
+    };
+    // The viewport changed while held: re-clamped (which can narrow it too) and shown at once, so what is shown
+    // is what is let go. The gesture goes on from there (from where the pointer is now), and a move commits it
+    // as the new base, so its width is drawn now, not on release.
+    dragging.current = () => {
+      latest = clampGeometry(latest, viewport());
+      start = { px: pointer.x, py: pointer.y, ...latest };
+      if (mode === "move") { flushSync(() => setGeometry(latest)); base = latest; offsetX.jump(0); offsetY.jump(0); }
       else setGeometry(latest);
     };
-    const up = (e: PointerEvent) => {
+    const up = () => {
       target.removeEventListener("pointermove", move); target.removeEventListener("pointerup", up); target.removeEventListener("pointercancel", up);
-      if (mode === "resize") { writeGeometry(safeStorage(), latest); return; }
-      if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) { settle(latest); return; }
-      // Thrown: glide on at the speed it was let go with, inside the bounds the window may be in (bouncing off an edge).
-      const lowest = clampGeometry({ ...latest, x: -1e6, y: -1e6 }, viewport()), highest = clampGeometry({ ...latest, x: 1e6, y: 1e6 }, viewport());
-      const run = ++glide.current.run;
-      const velocity = speed.at(e.timeStamp);
-      let left = 2;
-      const done = () => {
-        if (--left > 0 || glide.current.run !== run) return;
-        glide.current.animations = [];
-        settle(clampGeometry(placed(), viewport()));
-      };
-      // Inertia starts where the value is and picks its own end; Motion still wants two different keyframes
-      // to animate at all (it skips "from x to x" for inertia), so the second is a hair away and ignored.
-      const glideOn = (value: typeof offsetX, v: number, min: number, max: number) =>
-        animate(value.get(), value.get() + 0.01, { ...THROW, velocity: v, min, max, onUpdate: (at: number) => value.set(at), onComplete: done });
-      glide.current.animations = [
-        glideOn(offsetX, velocity.x, lowest.x - geometry.x, highest.x - geometry.x),
-        glideOn(offsetY, velocity.y, lowest.y - geometry.y, highest.y - geometry.y),
-      ];
+      dragging.current = null;
+      if (mode === "resize") writeGeometry(safeStorage(), latest);
+      else settle(latest);
     };
     target.addEventListener("pointermove", move); target.addEventListener("pointerup", up); target.addEventListener("pointercancel", up);
   };

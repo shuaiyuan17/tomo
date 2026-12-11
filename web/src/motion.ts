@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { InertiaOptions, Transition } from "motion/react";
+import type { Transition } from "motion/react";
 
 /**
  * Small helpers so things animate when they APPEAR, not when a page first
@@ -67,10 +67,6 @@ export function tipMotion() {
     exit: { opacity: 0, "--tip-shift": `${TIP.shift}px`, transition: TIP.out },
   } as const;
 }
-/** A thrown window gliding on and slowing to a stop (bouncing off the edges it would pass). */
-export const THROW = {
-  type: "inertia", power: 0.25, timeConstant: MOTION_MS.rise, bounceStiffness: 420, bounceDamping: 38, restDelta: 0.5,
-} as const satisfies InertiaOptions & { type: "inertia" };
 
 /** Ids that are new and come after every id already known (appended, not paged in above). */
 export function appendedIds(known: ReadonlySet<string>, ids: readonly string[]): Set<string> {

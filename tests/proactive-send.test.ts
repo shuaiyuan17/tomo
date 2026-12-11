@@ -802,6 +802,8 @@ describe("ProactiveSendService direct mode: text + pictures as one grouped messa
       expect(channel.groups[0].parts).toEqual([{ text: "Intro" }, { file: a }, { text: "after\n\n    indented code\n  more" }]);
       await h.service.sendToSession("imessage:+15551234567", `Intro\nMEDIA:${a}\n    indented code`);
       expect(channel.groups[1].parts).toEqual([{ text: "Intro" }, { file: a }, { text: "    indented code" }]);
+      await h.service.sendToSession("imessage:+15551234567", `Intro\nMEDIA:${a}\n    indented code\nSTICKER:${a}`);
+      expect(channel.groups[2].parts).toEqual([{ text: "Intro" }, { file: a }, { text: "    indented code" }]);
     });
   });
 

@@ -198,9 +198,7 @@ export function groupParts(
   let hasText = false;
   let from = 0;
   const addText = (slice: string) => {
-    // extractAttachments trims, which would take a first line's indentation:
-    // only a run that holds a sticker tag needs it.
-    const run = keepIndent(hasAttachmentTag(slice) ? extractAttachments(slice).cleanText : slice);
+    const run = keepIndent(withoutStickerTags(slice));
     if (run) { parts.push({ text: run }); hasText = true; }
   };
   let i = 0;
@@ -228,6 +226,16 @@ function keepIndent(run: string): string {
   const end = run.replace(/\s+$/, "");
   const blankLines = /^\s*\n/.exec(end);
   return blankLines ? end.slice(blankLines[0].length) : end.replace(/^[ \t]+/, "");
+}
+
+/** The run without its sticker tags (and lines that held only one), untrimmed. */
+function withoutStickerTags(run: string): string {
+  if (!hasAttachmentTag(run)) return run;
+  return run
+    .split("\n")
+    .filter((line) => !(line.replace(STICKER_RE, "") !== line && line.replace(STICKER_RE, "").trim() === ""))
+    .join("\n")
+    .replace(STICKER_RE, "");
 }
 
 /** {@link groupParts} over a block's planned media pieces. */

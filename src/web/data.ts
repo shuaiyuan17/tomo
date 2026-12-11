@@ -1,6 +1,7 @@
 import { constants, statSync } from "node:fs";
 import { lstat, open, realpath, type FileHandle } from "node:fs/promises";
 import { basename, extname, join, sep } from "node:path";
+import { homedir } from "node:os";
 import { ownerBindings, ownerDisplayName, ownerSessionKey, OWNER_CHANNELS, type OwnerConfig } from "../owner.js";
 import { SessionStore } from "../sessions/store.js";
 import { readHistoryPage, HistoryReadError } from "../sessions/history-reader.js";
@@ -30,8 +31,14 @@ import { addDays, daysBetween, isCalendarDate, localParts, systemTimeZone } from
 import { usageDataDir } from "../usage/dir.js";
 import { readLatestLimitSample } from "../usage/limits-log.js";
 import { findPersonByName, loadPeople, personTimeZone } from "../people.js";
-import type { WebCost, WebSkillsView } from "./protocol.js";
-import { readSkillsFromDisk } from "../workspace/skills-dir.js";
+import type { WebCost, WebSkillsLive, WebSkillsView } from "./protocol.js";
+import { readSkillsFromDisk, workspaceSkillsDir } from "../workspace/skills-dir.js";
+
+/** `path` with the home folder shown as `~`. */
+function tildePath(path: string): string {
+  const home = homedir();
+  return home && (path === home || path.startsWith(home + sep)) ? "~" + path.slice(home.length) : path;
+}
 import type { Locale } from "../i18n/locales.js";
 
 export interface WebDataOptions {
@@ -462,9 +469,12 @@ export class WebData {
    * live session can say what it loaded. Unreadable is "unavailable", never
    * an empty list.
    */
-  async skills(): Promise<WebSkillsView> {
-    const list = this.options.workspaceDir ? await readSkillsFromDisk(this.options.workspaceDir) : null;
-    return list ? { source: "disk", ...list } : { source: "unavailable", skills: [], truncated: false };
+  async skills(live: WebSkillsLive): Promise<WebSkillsView> {
+    const { workspaceDir } = this.options;
+    const folder = workspaceDir ? tildePath(workspaceSkillsDir(workspaceDir)) + "/" : null;
+    if (live) return { source: "live", ...live, folder };
+    const list = workspaceDir ? await readSkillsFromDisk(workspaceDir) : null;
+    return list ? { source: "disk", ...list, folder } : { source: "unavailable", skills: [], truncated: false, folder };
   }
 
   /**

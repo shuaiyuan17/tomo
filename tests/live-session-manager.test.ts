@@ -3169,22 +3169,31 @@ describe("skills reload between turns", () => {
     expect(mockState.skillReloads).toEqual([]);
   });
 
-  it("a failed or hung reload only logs, and the turn still runs", async () => {
+  it("a failed reload only logs and is tried again before the next turn; a hung one lets the turn go ahead, and no second one starts", async () => {
     const { manager, key, session } = await warmSession();
     mockState.reloadSkillsImpl = () => Promise.reject(new Error("boom"));
     addSkill("a-skill");
     await expect(manager.runWithRetry({ key, prompt: "failing" })).resolves.toBe("ok");
-    expect(vi.mocked(log.warn)).toHaveBeenCalledWith(expect.objectContaining({ key }), "Reloading skills failed; the session keeps the skills it had");
+    expect(vi.mocked(log.warn)).toHaveBeenCalledWith(expect.objectContaining({ key }),
+      "Reloading skills failed; the session keeps the skills it had, and it is tried again before the next turn");
+    mockState.reloadSkillsImpl = null;
+    await manager.runWithRetry({ key, prompt: "retried" });
+    expect(mockState.skillReloads).toHaveLength(2);
+    await manager.runWithRetry({ key, prompt: "settled" });
+    expect(mockState.skillReloads).toHaveLength(2);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       mockState.reloadSkillsImpl = () => new Promise<boolean>(() => {});
       addSkill("b-skill");
       const turn = manager.runWithRetry({ key, prompt: "hung" });
-      while (mockState.skillReloads.length < 2) await new Promise((resolve) => setImmediate(resolve));
+      while (mockState.skillReloads.length < 3) await new Promise((resolve) => setImmediate(resolve));
       await vi.advanceTimersByTimeAsync(SKILLS_RELOAD_WAIT_MS);
       await expect(turn).resolves.toBe("ok");
+      // Still out: the next turn does not start another one, even after another change.
+      addSkill("c-skill");
+      await manager.runWithRetry({ key, prompt: "while hung" });
     } finally { vi.useRealTimers(); }
-    expect(session.sendArgs.map((a: { text: string }) => a.text)).toEqual(["first", "failing", "hung"]);
-    expect(mockState.skillReloads).toHaveLength(2);
+    expect(session.sendArgs.map((a: { text: string }) => a.text)).toEqual(["first", "failing", "retried", "settled", "hung", "while hung"]);
+    expect(mockState.skillReloads).toHaveLength(3);
   });
 });

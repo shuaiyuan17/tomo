@@ -29,12 +29,14 @@ export function Skills({ reload }: { reload: number }) {
   const [resource] = useResource<WebSkillsView>("/skills", reload);
   const value = resource.state === "ready" ? resource.value : undefined;
   const rows = useMemo(() => [...value?.skills ?? []].sort((a, b) => rank(a) - rank(b) || (a.plugin ?? "").localeCompare(b.plugin ?? "") || a.name.localeCompare(b.name)), [value]);
-  const howToAdd = <Trans t={t} ns="skills" i18nKey="howToAdd" values={{ agent }}
+  // The folder this Tomo loads skills from (a custom workspace too); the usual one when the server cannot say.
+  const folder = value?.folder ?? "~/.tomo/workspace/.claude/skills/";
+  const howToAdd = <Trans t={t} ns="skills" i18nKey="howToAdd" values={{ agent, folder }}
     components={{ file: <span className="font-mono" />, path: <span className="font-mono [overflow-wrap:anywhere]" /> }} />;
-  return <Status resource={resource} empty={value && value.source !== "unavailable" && !rows.length
-    ? <Empty icon={<Sparkles strokeWidth={1.75} />}><span className="block">{t("empty")}</span><span className="mt-1 block">{howToAdd}</span></Empty> : undefined}>
+  return <Status resource={resource}>
     {value && <>
       <p className={cn(meta, "mt-0 mb-3")} data-skills-source={value.source}>{t(SOURCE[value.source])}</p>
+      {!rows.length && value.source !== "unavailable" && <Empty icon={<Sparkles strokeWidth={1.75} />}><span className="block">{t("empty")}</span><span className="mt-1 block">{howToAdd}</span></Empty>}
       {rows.length > 0 && <ul className="m-0 list-none space-y-3 p-0">{rows.map((skill) => {
         const title = skill.plugin ? skill.name.slice(skill.plugin.length + 1) : skill.name;
         return <li key={skill.name} className={cn(card, "px-5 py-4")}>

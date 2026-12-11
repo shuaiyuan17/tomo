@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { chmodSync, linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { parseSkillFrontMatter, readSkillsFromDisk, sanitizeSkillList, skillsDirSignature, SKILL_DESCRIPTION_MAX, SKILLS_LIST_MAX, workspaceSkillsDir } from "../src/workspace/skills-dir.js";
+import { parseSkillFrontMatter, readSkillsFromDisk, sanitizeSkillList, skillsDirSignature, SKILL_DESCRIPTION_MAX, SKILLS_DIR_MAX_ENTRIES, SKILLS_LIST_MAX, workspaceSkillsDir } from "../src/workspace/skills-dir.js";
 
 /** The workspace skills folder's two readers: the daemon's change fingerprint and the web process's list. */
 let workspace: string;
@@ -40,6 +40,16 @@ describe("skillsDirSignature", () => {
     expect(skillsDirSignature(skills)).not.toBe(edited);
     rmSync(join(skills, "beta"), { recursive: true });
     expect(skillsDirSignature(skills)).toBe(edited);
+  });
+
+  it("sees a skill added or removed past the folders it fingerprints in detail", () => {
+    mkdirSync(skills, { recursive: true });
+    for (let i = 0; i < SKILLS_DIR_MAX_ENTRIES; i++) mkdirSync(join(skills, `a${String(i).padStart(3, "0")}`));
+    skill("zz-last", "name: zz-last");
+    const before = skillsDirSignature(skills);
+    rmSync(join(skills, "zz-last"), { recursive: true });
+    skill("zz-other", "name: zz-other");
+    expect(skillsDirSignature(skills)).not.toBe(before);
   });
 
   it("is null when the folder cannot be read", async () => {
@@ -120,9 +130,12 @@ describe("readSkillsFromDisk", () => {
     expect(await readSkillsFromDisk(workspace)).toBeNull();
   });
 
-  it("is null, not empty, when the folder cannot be read", async () => {
+  it("is null, not empty, when the folder or a SKILL.md in it cannot be read", async () => {
     if (process.getuid?.() === 0) return;
     skill("real", "name: real");
+    chmodSync(join(skills, "real", "SKILL.md"), 0o000);
+    expect(await readSkillsFromDisk(workspace)).toBeNull();
+    chmodSync(join(skills, "real", "SKILL.md"), 0o644);
     chmodSync(skills, 0o000);
     expect(await readSkillsFromDisk(workspace)).toBeNull();
   });

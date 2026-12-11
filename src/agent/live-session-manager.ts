@@ -422,6 +422,8 @@ export class LiveSessionManager {
   /** Keys held by an explicit MCP reconnect: a turn waits (bounded) for it to finish. */
   /** The skills-folder fingerprint each live session last loaded (preTurnSkills). */
   private readonly skillsLoaded = new WeakMap<LiveSession, string | null>();
+  /** A reload still out (it outlived SKILLS_RELOAD_WAIT_MS): no second one meanwhile. */
+  private readonly skillsReloading = new WeakMap<LiveSession, Promise<void>>();
   private mcpReservations = new Map<string, Promise<unknown>>();
 
   constructor(private readonly deps: LiveSessionManagerDeps) {
@@ -671,22 +673,28 @@ export class LiveSessionManager {
    * its skills, so a skill added or edited is there from the next message
    * without a new session. Skipped on a session's first turn (its CLI may
    * still be starting; the change is caught on the next one). An unreadable
-   * folder is no reason to reload. A reload is tried once per change: one
-   * that fails or hangs is logged and the turn goes ahead. Never throws.
+   * folder is no reason to reload. The new state counts as loaded only once
+   * the SDK confirms it (or cannot reload at all): a reload that failed is
+   * tried again before the next turn, never in a loop. A reload that does not
+   * answer within SKILLS_RELOAD_WAIT_MS is left to finish and the turn goes
+   * ahead (a hung SDK call must not hold the conversation); no second one
+   * starts while it is out. Never throws.
    */
   private async preTurnSkills(key: string, session: LiveSession): Promise<void> {
     try {
       const dir = this.skillsDir();
-      if (!dir || session.lastResult === null || !this.skillsLoaded.has(session)) return;
+      if (!dir || session.lastResult === null || !this.skillsLoaded.has(session) || this.skillsReloading.has(session)) return;
       const current = skillsDirSignature(dir);
       if (current === null || current === this.skillsLoaded.get(session)) return;
       if (this.liveSessions.get(key) !== session || !session.isAlive() || session.isBusy()) return;
-      this.skillsLoaded.set(session, current);
-      const reload = session.reloadSkills();
-      const settled = await withTimeout(reload.catch((err: unknown) => { log.warn({ key, err }, "Reloading skills failed; the session keeps the skills it had"); return false; }),
-        SKILLS_RELOAD_WAIT_MS);
-      if (!settled) log.warn({ key }, "Reloading skills is taking long; starting the turn anyway");
-      else if (await reload.catch(() => false)) log.info({ key }, "Skills folder changed; reloaded the session's skills");
+      const reload = session.reloadSkills().then((done) => {
+        this.skillsLoaded.set(session, current);
+        if (done) log.info({ key }, "Skills folder changed; reloaded the session's skills");
+      }, (err: unknown) => {
+        log.warn({ key, err }, "Reloading skills failed; the session keeps the skills it had, and it is tried again before the next turn");
+      }).finally(() => { this.skillsReloading.delete(session); });
+      this.skillsReloading.set(session, reload);
+      if (!await withTimeout(reload, SKILLS_RELOAD_WAIT_MS)) log.warn({ key }, "Reloading skills is taking long; starting the turn anyway");
     } catch (err) {
       log.warn({ key, err }, "Pre-turn skills check failed; starting the turn anyway");
     }

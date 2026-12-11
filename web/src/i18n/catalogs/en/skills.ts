@@ -8,5 +8,5 @@ export const skills = {
   builtIn: "Built in", plugin: "Plugin · {{name}}", noDescription: "No description.",
   truncated: "Only the first {{shown}} skills are listed.",
   empty: "No skills yet.",
-  howToAdd: "To add a skill, put a folder with a <file>SKILL.md</file> in <path>~/.tomo/workspace/.claude/skills/</path>, or just ask {{agent}} to install it. Changes are picked up on the next message.",
+  howToAdd: "To add a skill, put a folder with a <file>SKILL.md</file> in <path>{{folder}}</path>, or just ask {{agent}} to install it. Changes are picked up on the next message.",
 } as const;

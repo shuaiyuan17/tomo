@@ -834,7 +834,9 @@ export interface WebSkill { name: string; description: string; plugin: string | 
 /** Daemon answer to the `skills` RPC: the owner's live session's skills, or null (none live, or no answer). */
 export type WebSkillsLive = { skills: WebSkill[]; truncated: boolean } | null;
 /** GET /api/v1/skills: what the owner's live session loaded, else what the workspace folder holds ("disk"), else unreadable. */
-export interface WebSkillsView { source: "live" | "disk" | "unavailable"; skills: WebSkill[]; truncated: boolean }
+export interface WebSkillsView { source: "live" | "disk" | "unavailable"; skills: WebSkill[]; truncated: boolean;
+  /** Where skills are installed (the workspace's `.claude/skills/`, home shown as `~`); null without a workspace. */
+  folder: string | null }
 /** One model the Study's Model page offers: an alias target, with every alias naming it. */
 export interface WebModelOption { id: string; label: string; aliases: string[] }
 /** The model of one browser session, and what it can be switched to (GET /models?session=). */

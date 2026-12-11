@@ -160,9 +160,10 @@ it("the Skills page reads the owner's live session through the daemon, and the w
   supervisor = child.supervisor;
   await child.bootstrap();
   const read = async () => (await fetch(`${child.base}/api/v1/skills`, { headers: child.headers() })).json();
-  expect(await read()).toEqual({ source: "live", truncated: false, skills: [{ name: "demo-plugin:plug-skill", description: "From a plugin.", plugin: "demo-plugin" }] });
+  const folder = join(workspaceDir, ".claude", "skills") + "/";
+  expect(await read()).toEqual({ source: "live", truncated: false, folder, skills: [{ name: "demo-plugin:plug-skill", description: "From a plugin.", plugin: "demo-plugin" }] });
   for (const none of [undefined, null]) {
     live = none;
-    expect(await read()).toEqual({ source: "disk", truncated: false, skills: [{ name: "from-disk", description: "On disk.", plugin: null }] });
+    expect(await read()).toEqual({ source: "disk", truncated: false, folder, skills: [{ name: "from-disk", description: "On disk.", plugin: null }] });
   }
 }, 12_000);

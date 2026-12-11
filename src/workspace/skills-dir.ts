@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { constants, readdirSync, statSync } from "node:fs";
-import { lstat, open, readdir, realpath } from "node:fs/promises";
+import { constants, opendirSync, statSync, type Dirent } from "node:fs";
+import { lstat, open, opendir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 
 /**
@@ -88,26 +88,54 @@ function isMissing(err: unknown): boolean {
   return code === "ENOENT" || code === "ENOTDIR";
 }
 
+/** How many entries of the skills folder are read at most (before sorting); more marks the listing incomplete. */
+export const SKILLS_DIR_SCAN_MAX = 4096;
+
+/** Up to SKILLS_DIR_SCAN_MAX entries, read one at a time (a huge folder is never read whole), and whether there were more. */
+function scanSync(dir: string): { entries: Dirent[]; more: boolean } {
+  const handle = opendirSync(dir);
+  try {
+    const entries: Dirent[] = [];
+    for (let entry = handle.readSync(); entry; entry = handle.readSync()) {
+      if (entries.length >= SKILLS_DIR_SCAN_MAX) return { entries, more: true };
+      entries.push(entry);
+    }
+    return { entries, more: false };
+  } finally { handle.closeSync(); }
+}
+async function scan(dir: string): Promise<{ entries: Dirent[]; more: boolean }> {
+  const handle = await opendir(dir);
+  try {
+    const entries: Dirent[] = [];
+    for (let entry = await handle.read(); entry; entry = await handle.read()) {
+      if (entries.length >= SKILLS_DIR_SCAN_MAX) return { entries, more: true };
+      entries.push(entry);
+    }
+    return { entries, more: false };
+  } finally { await handle.close().catch(() => {}); }
+}
+
 /**
- * A fingerprint of the skills folder: its first SKILLS_DIR_MAX_ENTRIES
- * entries (by name) and, for each folder among them, its SKILL.md's mtime and
- * size. A missing folder is the empty folder's fingerprint. Null when any of
- * it cannot be read: unreadable is not empty, and is no reason to reload.
- * Synchronous on purpose: one directory listing and at most
- * SKILLS_DIR_MAX_ENTRIES `stat`s, run before a turn, with no wait between
- * the read and the turn it decides about.
+ * A fingerprint of the skills folder: the names of its entries (up to
+ * SKILLS_DIR_SCAN_MAX) and, for the first SKILLS_DIR_MAX_ENTRIES folders by
+ * name, their SKILL.md's mtime and size. So adding or removing any skill is
+ * seen; an edit only within those first folders (the bound). A missing folder
+ * is the empty folder's fingerprint. Null when any of it cannot be read:
+ * unreadable is not empty, and is no reason to reload. Synchronous on
+ * purpose: a bounded listing and `stat`s, run right before a turn, with no
+ * wait between the read and the turn it decides about.
  */
 export function skillsDirSignature(dir: string): string | null {
   let names: string[];
+  let more = false;
   try {
-    names = readdirSync(dir, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
-      .map((entry) => entry.name).sort();
+    const listing = scanSync(dir);
+    more = listing.more;
+    names = listing.entries.filter((entry) => entry.isDirectory() || entry.isSymbolicLink()).map((entry) => entry.name).sort();
   } catch (err) {
     if (!isMissing(err)) return null;
     names = [];
   }
-  const total = names.length;
   const parts: string[] = [];
   for (const name of names.slice(0, SKILLS_DIR_MAX_ENTRIES)) {
     try {
@@ -118,7 +146,7 @@ export function skillsDirSignature(dir: string): string | null {
       parts.push(`${name}\u0000-`);
     }
   }
-  return createHash("sha256").update(`${total}\n${parts.join("\n")}`).digest("hex");
+  return createHash("sha256").update(`${more ? "+" : ""}${names.slice(SKILLS_DIR_MAX_ENTRIES).join("\u0000")}\n${parts.join("\n")}`).digest("hex");
 }
 
 /** The `name` and `description` of a SKILL.md's YAML front matter (scalars and `|` / `>` blocks only). */
@@ -151,21 +179,33 @@ async function isRealDir(path: string): Promise<boolean> {
   return info.isDirectory() && !info.isSymbolicLink();
 }
 
-/** The head of `<skillsDir>/<name>/SKILL.md`, if it is an ordinary single-link file reached through no link. */
-async function readSkillHead(realSkillsDir: string, name: string): Promise<string | null> {
+/** Its SKILL.md is missing, or a link (refused, never followed): not a skill to list. */
+const SKIP = Symbol("skip");
+
+/**
+ * The head of `<skillsDir>/<name>/SKILL.md`, if it is an ordinary
+ * single-link file reached through no link. SKIP when it is missing or not
+ * such a file; throws when it cannot be read (unreadable is not missing).
+ */
+async function readSkillHead(realSkillsDir: string, name: string): Promise<string | typeof SKIP> {
   const path = join(realSkillsDir, name, "SKILL.md");
   let file;
-  try { file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); } catch { return null; }
+  try { file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); }
+  catch (err) {
+    const code = (err as { code?: unknown }).code;
+    if (isMissing(err) || code === "ELOOP" || code === "EMLINK" || code === "EFTYPE") return SKIP;
+    throw err;
+  }
   try {
     const info = await file.stat();
-    if (!info.isFile() || info.nlink !== 1) return null;
-    // The folder above may have been swapped for a link between the listing and the open.
-    if (await realpath(path) !== path) return null;
+    if (!info.isFile() || info.nlink !== 1) return SKIP;
+    // A folder above may have been swapped for a link between the listing and
+    // the open: the path must still resolve to itself, to the very file opened.
+    const now = await lstat(path);
+    if (await realpath(path) !== path || now.ino !== info.ino || now.dev !== info.dev) return SKIP;
     const buffer = Buffer.alloc(Math.min(SKILL_FRONT_MATTER_MAX_BYTES, info.size));
     const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
     return buffer.subarray(0, bytesRead).toString("utf8");
-  } catch {
-    return null;
   } finally {
     await file.close().catch(() => {});
   }
@@ -173,33 +213,37 @@ async function readSkillHead(realSkillsDir: string, name: string): Promise<strin
 
 /**
  * The workspace's skills as their SKILL.md front matter names them: its
- * `name` (else the folder's) and its description. Only real
- * folders holding an ordinary SKILL.md count; links are never followed. A
- * missing folder is an empty list; null when the folder cannot be read.
+ * `name` (else the folder's) and its description. Only real folders holding
+ * an ordinary SKILL.md count; links are never followed. A missing folder is
+ * an empty list; null when the folder, or a SKILL.md in it, cannot be read.
  */
 export async function readSkillsFromDisk(workspaceDir: string): Promise<SkillList | null> {
   let realSkillsDir: string;
-  let entries;
+  let listing;
   try {
     const workspace = await realpath(workspaceDir);
     for (const part of [join(workspace, ".claude"), workspaceSkillsDir(workspace)]) {
       if (!await isRealDir(part)) return null;
     }
     realSkillsDir = workspaceSkillsDir(workspace);
-    entries = await readdir(realSkillsDir, { withFileTypes: true });
+    listing = await scan(realSkillsDir);
   } catch (err) {
     return isMissing(err) ? { skills: [], truncated: false } : null;
   }
-  const dirs = entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
+  const dirs = listing.entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
   const looked = dirs.slice(0, SKILLS_DIR_MAX_ENTRIES);
   const raw: Array<{ name: string; description: string }> = [];
-  for (const name of looked) {
-    const head = await readSkillHead(realSkillsDir, name);
-    if (head === null) continue;
-    const front = parseSkillFrontMatter(head);
-    // The SDK names a skill by its front matter's `name`, else by its folder.
-    raw.push({ name: front.name && NAME.test(front.name) ? front.name : name, description: front.description ?? "" });
+  try {
+    for (const name of looked) {
+      const head = await readSkillHead(realSkillsDir, name);
+      if (head === SKIP) continue;
+      const front = parseSkillFrontMatter(head);
+      // The SDK names a skill by its front matter's `name`, else by its folder.
+      raw.push({ name: front.name && NAME.test(front.name) ? front.name : name, description: front.description ?? "" });
+    }
+  } catch {
+    return null;
   }
   const list = sanitizeSkillList(raw)!;
-  return { skills: list.skills, truncated: list.truncated || dirs.length > looked.length };
+  return { skills: list.skills, truncated: list.truncated || listing.more || dirs.length > looked.length };
 }

@@ -3,6 +3,7 @@ import { formatTomoEvent } from "../../tomo-event.js";
 import { defaultRuntimePaths } from "../../runtime-paths.js";
 import { SHELF_DIR } from "../../shelf/files.js";
 import type { OwnerTurnMessage } from "../audience.js";
+import { truncate } from "./record-helpers.js";
 import type { ManagedRepoState, SubsessionConversationEntry, SubsessionRecord } from "./types.js";
 
 /** Where the owner's Shelf is (src/shelf/files.ts): the configured workspace's shelf/. */
@@ -285,10 +286,6 @@ function recordReminder(record: SubsessionRecord): string {
     for (const m of sent) lines.push(`- ${new Date(m.at).toISOString()}${m.via === "main" ? " (handed to the main session)" : m.via === "panel" ? " (in the web task panel)" : ""}: ${truncate(m.text, 300)}`);
   }
   return lines.join("\n");
-}
-
-function truncate(text: string, max: number): string {
-  return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
 }
 
 /** One mirrored line is cut at this length (task_status shows what the task sent in full). */

@@ -42,8 +42,6 @@ export interface LogRotationLimits {
   keep: number;
 }
 
-export const DEFAULT_LOG_MAX_BYTES = 50 * 1024 * 1024;
-export const DEFAULT_LOG_KEEP = 5;
 /** How often the path is stat'ed for size and identity. */
 export const LOG_CHECK_INTERVAL_MS = 30_000;
 /** A `.1` larger than this many limits is gzipped right away instead of kept plain. */

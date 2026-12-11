@@ -6,8 +6,6 @@ import { CONTENT_FILE_MAX_BYTES } from "../memory/content-file.js";
 export const MEMORY_READ_TOOL_NAMES = ["memory_list", "memory_read", "memory_search"] as const;
 export const MEMORY_WRITE_TOOL_NAMES = ["memory_write", "memory_str_replace", "memory_append", "memory_move", "memory_delete"] as const;
 export const MEMORY_TOOL_NAMES = [...MEMORY_READ_TOOL_NAMES, ...MEMORY_WRITE_TOOL_NAMES] as const;
-/** A sub-session's set: the reading tools, and writing whole files and appending, under projects/ only. */
-export const SUBSESSION_MEMORY_TOOL_NAMES = [...MEMORY_READ_TOOL_NAMES, "memory_write", "memory_append"] as const;
 
 /**
  * Every memory tool is loaded with the prompt, never deferred behind tool

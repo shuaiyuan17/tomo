@@ -12,6 +12,7 @@ describe("the system skill's Skills section", () => {
     expect(section).not.toMatch(/restart Tomo to load/i);
     expect(section).toMatch(/next message/);
     expect(section).toContain("~/.claude/skills/");
+    expect(section).toContain("TOMO_WORKSPACE");
   });
   it("names no bundled skill that does not exist, and claims no fixed list", () => {
     const bundled = new Set(readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => `tomo-${e.name}`));

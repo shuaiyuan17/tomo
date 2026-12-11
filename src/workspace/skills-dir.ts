@@ -190,8 +190,10 @@ const SKIP = Symbol("skip");
 async function readSkillHead(realSkillsDir: string, name: string): Promise<string | typeof SKIP> {
   const folder = join(realSkillsDir, name);
   const path = join(folder, "SKILL.md");
-  const folderBefore = await lstat(folder).catch(() => null);
-  if (!folderBefore?.isDirectory()) return SKIP;
+  let folderBefore;
+  try { folderBefore = await lstat(folder); }
+  catch (err) { if (isMissing(err)) return SKIP; throw err; }
+  if (!folderBefore.isDirectory()) return SKIP;
   let file;
   try { file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); }
   catch (err) {

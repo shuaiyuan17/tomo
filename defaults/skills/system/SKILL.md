@@ -126,7 +126,7 @@ Skills prefixed with `tomo-` are bundled with Tomo and automatically updated on 
 Every `tomo-` folder in the skills directory is one of them.
 
 ### Custom / third-party skills
-Place skill directories under `~/.tomo/workspace/.claude/skills/`. Each skill needs a `SKILL.md` with YAML frontmatter (`name` and `description`). The harness picks them up automatically: before each message it checks the skills folder and reloads skills when something changed, so a skill you add or edit can be used from the next message on, with no restart and no new session. Skills in `~/.claude/skills/` (Claude Code's own folder) are not loaded.
+Place skill directories under `.claude/skills/` in your workspace (your working directory: `~/.tomo/workspace/` unless `TOMO_WORKSPACE` moved it). Each skill needs a `SKILL.md` with YAML frontmatter (`name` and `description`). The harness picks them up automatically: before each message it checks the skills folder and reloads skills when something changed, so a skill you add or edit can be used from the next message on, with no restart and no new session. Skills in `~/.claude/skills/` (Claude Code's own folder) are not loaded.
 
 ```
 ~/.tomo/workspace/.claude/skills/

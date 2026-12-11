@@ -136,6 +136,8 @@ describe("readSkillsFromDisk", () => {
     chmodSync(join(skills, "real", "SKILL.md"), 0o000);
     expect(await readSkillsFromDisk(workspace)).toBeNull();
     chmodSync(join(skills, "real", "SKILL.md"), 0o644);
+    chmodSync(skills, 0o444); // listable, but nothing in it can be reached
+    expect(await readSkillsFromDisk(workspace)).toBeNull();
     chmodSync(skills, 0o000);
     expect(await readSkillsFromDisk(workspace)).toBeNull();
   });

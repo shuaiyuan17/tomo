@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError } from "./api.js";
 import { i18n } from "./i18n/index.js";
 import { formatCompact, formatDate, formatNumber } from "./i18n/format.js";
@@ -80,24 +80,29 @@ const LOADING = { state: "loading" } as const;
  * never the previous path's figures under the new one's label.
  */
 /**
- * `keepLast`: a failed refetch keeps showing the last good answer instead of
- * the error (a page that polls, where unmounting would lose what the owner
- * was typing).
+ * `keepLast`, for a page that polls: a failed refetch keeps showing the last
+ * good answer instead of the error (unmounting would lose what the owner was
+ * typing), and a refetch while one is still under way waits for it rather
+ * than cancelling it (a slow answer would otherwise never land).
  */
 export function useResource<T>(path: string | null, reload = 0, { keepLast = false }: { keepLast?: boolean } = {}): [Resource<T>, () => void] {
   const [entry, setEntry] = useState<{ path: string | null; resource: Resource<T> }>({ path, resource: LOADING });
   const [local, setLocal] = useState(0);
+  const inFlight = useRef(false);
   useEffect(() => {
     if (!path) return;
     const controller = new AbortController();
+    inFlight.current = true;
+    controller.signal.addEventListener("abort", () => { inFlight.current = false; });
     let timer: ReturnType<typeof setTimeout> | undefined;
     setEntry((old) => old.path === path && old.resource.state === "ready" ? old : { path, resource: LOADING });
     const run = (attempt: number) => {
       api<T>(path, { signal: controller.signal }).then((value) => {
-        if (!controller.signal.aborted) setEntry({ path, resource: { state: "ready", value } });
+        if (!controller.signal.aborted) { inFlight.current = false; setEntry({ path, resource: { state: "ready", value } }); }
       }, (error: unknown) => {
         if (controller.signal.aborted) return;
         if (error instanceof ApiError && error.code === "inspection_busy" && attempt < 5) { timer = setTimeout(() => run(attempt + 1), 300 * (attempt + 1)); return; }
+        inFlight.current = false;
         const failed: Resource<T> = { state: "error", code: error instanceof ApiError ? error.code : "unavailable" };
         setEntry((old) => keepLast && old.path === path && old.resource.state === "ready" ? old : { path, resource: failed });
       });
@@ -105,7 +110,8 @@ export function useResource<T>(path: string | null, reload = 0, { keepLast = fal
     run(0);
     return () => { controller.abort(); clearTimeout(timer); };
   }, [path, reload, local, keepLast]);
-  return [entry.path === path ? entry.resource : LOADING, useCallback(() => setLocal((value) => value + 1), [])];
+  const refetch = useCallback(() => { if (!(keepLast && inFlight.current)) setLocal((value) => value + 1); }, [keepLast]);
+  return [entry.path === path ? entry.resource : LOADING, refetch];
 }
 
 /**

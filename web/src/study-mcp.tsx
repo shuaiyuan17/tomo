@@ -286,7 +286,7 @@ export function Mcp({ reload, mutator, ownerId }: { reload: number; mutator: Mut
             {error && !server?.problem && <p className="mt-1.5 mb-0 text-[12px] text-destructive [overflow-wrap:anywhere]">
               {isCommandNotFound(error) ? server?.target ? t("mcp.error.commandNotFound", { command: server.target }) : t("mcp.error.commandNotFoundBare") : t("mcp.error.reason", { error })}</p>}
             {oauthKey && <p className={cn(meta, "mt-1.5 mb-0")}>{t(oauthKey)}</p>}
-            {oauthKey && server && !server.pending && <McpSignIn server={name} mutator={mutator} onStarted={() => setWatchingSince(Date.now())} />}
+            {(oauthKey || (server?.oauth && live.some((item) => item.status === "needs-auth"))) && server && !server.pending && <McpSignIn server={name} mutator={mutator} onStarted={() => setWatchingSince(Date.now())} />}
             {!server?.oauth && live.some((item) => item.status === "needs-auth") && server && <p className={cn(meta, "mt-1.5 mb-0")}>{t("mcp.login.needsOauthBlock")}</p>}
             {serverTools?.length ? <McpTools tools={serverTools} /> : null}</div>
         </li>;

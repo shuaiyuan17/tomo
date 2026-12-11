@@ -10,6 +10,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { useResource } from "./study-data.js";
+import { McpAdd, McpEntryControls } from "./study-mcp-edit.js";
 import { useTranslation } from "./i18n/index.js";
 import { deferred, say, type Message, type MessageKey } from "./i18n/message.js";
 import { card, Empty, meta, Status, type Mutator } from "./study-ui.js";
@@ -236,7 +237,7 @@ export function Mcp({ reload, mutator, ownerId }: { reload: number; mutator: Mut
   const ownerLive = !!value?.live.sessions.some((s) => s.sessionId === ownerId);
   const restartNeeded = !!value && (value.restartNeeded ?? (value.servers.some((server) => server.pending) || (value.removed?.length ?? 0) > 0));
   const tools = useMemo(() => new Map((value?.live.tools ?? []).map((entry) => [entry.server, entry.tools])), [value]);
-  return <Status resource={resource} empty={value && !rows.length ? <Empty icon={<Plug strokeWidth={1.75} />}>{value.live.available && !value.live.sessions.length
+  return <>{value && <McpAdd mutator={mutator} onAdded={refetch} />}<Status resource={resource} empty={value && !rows.length ? <Empty icon={<Plug strokeWidth={1.75} />}>{value.live.available && !value.live.sessions.length
     ? t("mcp.emptyNoSession")
     : t("mcp.empty")}</Empty> : undefined}>
     {value && <>
@@ -265,7 +266,9 @@ export function Mcp({ reload, mutator, ownerId }: { reload: number; mutator: Mut
             </> : removed ? <Badge variant="secondary" className={badge}>{t("mcp.pending.removed")}</Badge>
               : plugin ? <Badge variant="outline" className={badge}>{t("mcp.fromPlugin", { plugin: plugin.plugin })}</Badge>
                 : <Badge variant="outline" className={badge}>{t("mcp.sessionProvided")}</Badge>}
-            {ownerLive && ownerReports && <span className="ml-auto"><McpReconnect server={name} mutator={mutator} onDone={refetch} /></span>}</div>
+            <span className="ml-auto inline-flex flex-wrap items-center justify-end gap-2">
+              {ownerLive && ownerReports && <McpReconnect server={name} mutator={mutator} onDone={refetch} />}
+              {server && <McpEntryControls server={server} mutator={mutator} onDone={refetch} />}</span></div>
           {server && <p className={cn(meta, "mt-1.5 mb-0 flex flex-wrap items-center gap-x-1.5")}>
             {server.target && <span className="font-mono normal-case [overflow-wrap:anywhere]">{server.target}</span>}
             {server.target && <span aria-hidden="true">·</span>}
@@ -291,5 +294,5 @@ export function Mcp({ reload, mutator, ownerId }: { reload: number; mutator: Mut
             {serverTools?.length ? <McpTools tools={serverTools} /> : null}</div>
         </li>;
       })}</ul></>}
-  </Status>;
+  </Status></>;
 }

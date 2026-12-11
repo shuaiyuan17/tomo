@@ -73,7 +73,9 @@ export function editMcpServers(configPath: string, backupPath: string, edit: Mcp
       } else {
         const entry = servers[edit.name];
         if (!isRecord(entry)) return { ok: false, error: "mcp_invalid", name: edit.name, problem: "the entry is not an object" };
-        const { enabled: _enabled, disabled: _disabled, ...rest } = entry;
+        const rest = { ...entry };
+        delete rest.enabled;
+        delete rest.disabled;
         put(servers, edit.name, edit.enabled ? rest : { ...rest, enabled: false });
       }
     }

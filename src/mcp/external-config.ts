@@ -160,11 +160,8 @@ function canonicalJson(value: unknown): string {
  */
 export function mcpEntryFingerprints(raw: unknown): Record<string, string> {
   if (!isRecord(raw)) return {};
-  const out: Record<string, string> = {};
-  for (const [name, value] of Object.entries(raw)) {
-    out[name] = createHash("sha256").update(canonicalJson(value)).digest("hex").slice(0, 32);
-  }
-  return out;
+  // fromEntries: own properties for every name, "__proto__" included.
+  return Object.fromEntries(Object.entries(raw).map(([name, value]) => [name, createHash("sha256").update(canonicalJson(value)).digest("hex").slice(0, 32)]));
 }
 
 /**

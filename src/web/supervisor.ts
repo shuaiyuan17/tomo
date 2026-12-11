@@ -7,7 +7,8 @@ import { fileURLToPath } from "node:url";
 import type { WebChannel, WebLifecycle } from "../channels/web.js";
 import type { WebDataOptions } from "./data.js";
 import type { McpConnection, McpTool } from "../mcp/live-status.js";
-import { MAX_BUFFER_BYTES, rpcSchema, WebError, type WebMcpLive, type WebMcpLoginCompleteResult, type WebMcpLoginResult, type WebMcpReconnectResult, type WebRestartResult } from "./protocol.js";
+import type { McpConfigEdit } from "../mcp/config-edit.js";
+import { MAX_BUFFER_BYTES, rpcSchema, WebError, type WebMcpLive, type WebMcpEditResult, type WebMcpLoginCompleteResult, type WebMcpLoginResult, type WebMcpReconnectResult, type WebRestartResult } from "./protocol.js";
 import { validAccessToken } from "./access.js";
 import { describeUnreadable } from "./sdk-transcript.js";
 import { describePairRefusal } from "./tailnet-pairing.js";
@@ -33,6 +34,8 @@ export interface WebSupervisorOptions extends WebDataOptions {
   mcpLoaded?: () => { fingerprints: Record<string, string>; missingEnv: Record<string, string[]> };
   /** The owner's OAuth sign-in of one server (Agent.startMcpLoginFromWeb / completeMcpLoginFromWeb). */
   mcpLogin?: { start: (server: string) => Promise<WebMcpLoginResult>; complete: (redirect: string) => Promise<WebMcpLoginCompleteResult> };
+  /** Edit `mcpServers` in config.json for the owner (Agent.editMcpConfig). */
+  mcpEdit?: (edit: McpConfigEdit) => WebMcpEditResult;
   /** Restart Tomo for the owner (Agent.restartFromWeb). */
   restart?: () => "restarting" | "busy" | "already-restarting" | "stopping" | "failed";
   /** Tomo's own OAuth state of the configured external servers (no secrets). */
@@ -477,6 +480,12 @@ export class WebSupervisor implements WebLifecycle {
             if (!this.channel.ownerId) throw new WebError(409, "owner_setup_required");
             if (!this.options.mcpLogin) throw new WebError(503, "service_unavailable");
             return input.method === "mcp-login" ? this.options.mcpLogin.start(input.server) : this.options.mcpLogin.complete(input.redirect);
+          }
+          if (input.method === "mcp-edit") {
+            if (input.epoch !== this.channel.events.epoch) throw new WebError(409, "epoch_changed");
+            if (!this.channel.ownerId) throw new WebError(409, "owner_setup_required");
+            if (!this.options.mcpEdit) throw new WebError(503, "service_unavailable");
+            return this.options.mcpEdit(input.edit);
           }
           if (input.method === "restart") {
             if (input.epoch !== this.channel.events.epoch) throw new WebError(409, "epoch_changed");

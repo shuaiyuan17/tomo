@@ -763,6 +763,8 @@ export type McpConnectionState = "connected" | "failed" | "needs-auth" | "pendin
 export interface WebMcpServer {
   name: string; enabled: boolean; type: string; oauth: boolean; timeout: number | null; alwaysLoad: boolean; configured: string[];
   target: string | null; problem: string | null;
+  /** Which version of the entry the page saw, for turning it on or off or removing it (a keyed digest: says nothing about the entry). */
+  rev?: string;
   pending?: "added" | "changed" | null;
   /** `${VAR}` names this entry uses that the daemon does not have (they expanded to ""). */
   missingEnv?: string[];
@@ -806,6 +808,21 @@ export type WebMcpLoginResult = { url: string; reused: boolean } | { error: "unk
 /** The address a browser on another device ended on after signing in (POST /api/v1/mcp/login/complete). */
 export const mcpLoginCompleteSchema = z.object({ redirect: z.string().min(1).max(4096) }).strict();
 export interface WebMcpLoginCompleteResult { status: "completed" | "already-completed" | "not-matched" | "unknown-state" | "ambiguous" | "failed"; server?: string }
+const mcpConfigName = z.string().regex(/^[A-Za-z0-9._-]{1,128}$/);
+/** Add entries to `mcpServers` (POST /api/v1/mcp/servers): name → the entry as written in config.json. */
+export const mcpAddSchema = z.object({
+  servers: z.record(mcpConfigName, z.record(z.string(), z.unknown()))
+    .refine((servers) => Object.keys(servers).length >= 1 && Object.keys(servers).length <= 16, { message: "1 to 16 servers" }),
+  confirm: z.literal(true),
+}).strict();
+/** Turn one entry on or off (PATCH /api/v1/mcp/servers/<name>); `rev` is the entry's `rev` the page saw. */
+export const mcpToggleSchema = z.object({ enabled: z.boolean(), rev: z.string().regex(/^[0-9a-f]{32}$/), confirm: z.literal(true) }).strict();
+/** Remove one entry (DELETE /api/v1/mcp/servers/<name>). */
+export const mcpRemoveSchema = z.object({ rev: z.string().regex(/^[0-9a-f]{32}$/), confirm: z.literal(true) }).strict();
+/** What an edit came to: written (restart to apply), or why not. `problem`: why the daemon would not load the entry. */
+export type WebMcpEditResult =
+  | { ok: true; names: string[] }
+  | { ok: false; error: "config_unreadable" | "config_too_large" | "mcp_exists" | "mcp_changed" | "mcp_not_found" | "mcp_invalid" | "persist_failed"; name?: string; problem?: string };
 /** The owner pressed Restart (POST /api/v1/restart), and confirmed it. */
 export const restartSchema = z.object({ confirm: z.literal(true) }).strict();
 /** Its answer: the helper is on its way, or already was. */
@@ -873,6 +890,11 @@ export const rpcSchema = z.discriminatedUnion("method", [
   /** Reconnect one MCP server on the owner conversation's live session. */
   z.object({ method: z.literal("mcp-reconnect"), epoch: z.uuid(), server: z.string().regex(MCP_LIVE_NAME_RE) }).strict(),
   z.object({ method: z.literal("restart"), epoch: z.uuid() }).strict(),
+  z.object({ method: z.literal("mcp-edit"), epoch: z.uuid(), edit: z.discriminatedUnion("op", [
+    z.object({ op: z.literal("add"), servers: z.record(mcpConfigName, z.record(z.string(), z.unknown())) }).strict(),
+    z.object({ op: z.literal("set-enabled"), name: mcpConfigName, enabled: z.boolean(), from: z.string() }).strict(),
+    z.object({ op: z.literal("remove"), name: mcpConfigName, from: z.string() }).strict(),
+  ]) }).strict(),
   z.object({ method: z.literal("mcp-login"), epoch: z.uuid(), server: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/) }).strict(),
   z.object({ method: z.literal("mcp-login-complete"), epoch: z.uuid(), redirect: z.string().min(1).max(4096) }).strict(),
   /** Compactions of one browser session seen on the watch bus. */

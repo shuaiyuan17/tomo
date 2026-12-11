@@ -66,6 +66,7 @@ import { createTomoInternalMcpServer } from "./mcp/internal-server.js";
 import { McpLoginError, McpOAuthManager, TOKEN_REFRESH_SWEEP_INTERVAL_MS, type McpLoginFailure } from "./mcp/oauth.js";
 import { mcpConnectionStatusPath, writeMcpConnectionStatus } from "./mcp/connection-status-file.js";
 import { mcpSecretLiterals } from "./mcp/external-config.js";
+import { editMcpServers, type McpConfigEdit, type McpConfigEditResult } from "./mcp/config-edit.js";
 import { MAX_MCP_TOOL_DESCRIPTION_CHARS, scrubMcpError, scrubMcpText, type McpConnection } from "./mcp/live-status.js";
 import { log } from "./logger.js";
 import { shortErrorMessage } from "./error-text.js";
@@ -3396,6 +3397,22 @@ export class Agent {
     // The provider's error text may echo the pasted code: log only that it failed.
     if (result.status === "failed") log.warn({ server: result.serverName }, "MCP sign-in pasted on the web failed");
     return { status: result.status, ...("serverName" in result ? { server: result.serverName } : {}) };
+  }
+
+  /**
+   * Add, turn on or off, or remove a `mcpServers` entry in config.json for
+   * the web page (backed up to config.json.bak first). Takes effect after a
+   * restart, which the page offers.
+   */
+  editMcpConfig(edit: McpConfigEdit): McpConfigEditResult | { ok: false; error: "persist_failed" } {
+    try {
+      const result = editMcpServers(CONFIG_PATH, CONFIG_BACKUP_PATH, edit);
+      if (result.ok) log.info({ op: edit.op, servers: result.names }, "mcpServers changed from the web page; takes effect after a restart");
+      return result;
+    } catch (err) {
+      log.error({ err, op: edit.op }, "Could not write config.json for an MCP change from the web page");
+      return { ok: false, error: "persist_failed" };
+    }
   }
 
   /**

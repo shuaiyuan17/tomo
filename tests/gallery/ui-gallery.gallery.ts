@@ -507,7 +507,9 @@ async function boot(options: { conversation: boolean }): Promise<void> {
       notes: "0".repeat(32), archive: "1".repeat(32) }, missingEnv: {} }),
     mcpOAuth: () => [{ name: "calendar", oauth: "login-required" }],
     mcpReconnect: async () => "reconnected",
-    mcpLogin: { start: async () => ({ url: "about:blank#authorize", reused: false }), complete: async () => ({ status: "completed", server: "calendar" }) } });
+    mcpLogin: { start: async () => ({ url: "about:blank#authorize", reused: false }), complete: async () => ({ status: "completed", server: "calendar" }) },
+    // Writes nothing: the gallery's config.json stays as seeded.
+    mcpEdit: (edit) => edit.op === "add" ? { ok: true, names: Object.keys(edit.servers) } : { ok: true, names: [edit.name] } });
   channel.attach(supervisor); theAgent.addChannel(channel); theAgent.addChannel(new MockChannel("telegram"));
   theAgent.onSubsessionsChanged(() => channel.publishSubsessionsChanged());
   theHome.attachWeb({ publish: (event) => channel.events.publish(event), available: () => supervisor.status().state === "running", mayShowTask: (key) => channel.mayShowTask(key) });
@@ -972,6 +974,32 @@ async function chromeSteps(page: Page, vp: Viewport, theme: Theme): Promise<void
     await page.getByText("Finish signing in in the new tab", { exact: false }).filter({ visible: true }).first().scrollIntoViewIfNeeded();
     await page.waitForTimeout(300);
     await snap();
+  });
+  await s("study", "mcp-add", async (snap) => {
+    await page.goto(`${url}/#study/mcp`);
+    await page.getByRole("button", { name: "Add a server" }).filter({ visible: true }).first().click();
+    await page.locator("#mcp-paste").filter({ visible: true }).first().fill('{\n  "mcpServers": {\n    "memory": {\n      "command": "npx",\n      "args": ["-y", "@modelcontextprotocol/server-memory"]\n    }\n  }\n}');
+    await page.waitForTimeout(300);
+    await snap();
+    await page.getByRole("button", { name: "Cancel" }).filter({ visible: true }).first().click();
+  });
+  await s("study", "mcp-add-form", async (snap) => {
+    await page.goto(`${url}/#study/mcp`);
+    await page.getByRole("button", { name: "Add a server" }).filter({ visible: true }).first().click();
+    await page.getByRole("tab", { name: "Fill in" }).filter({ visible: true }).first().click();
+    await page.locator("#mcp-form-name").filter({ visible: true }).first().fill("calendar-2");
+    await page.locator("#mcp-form-target").filter({ visible: true }).first().fill("https://calendar.example/mcp");
+    await page.getByRole("switch").filter({ visible: true }).first().click();
+    await page.waitForTimeout(300);
+    await snap();
+    await page.getByRole("button", { name: "Cancel" }).filter({ visible: true }).first().click();
+  });
+  await s("study", "mcp-remove", async (snap) => {
+    await page.goto(`${url}/#study/mcp`);
+    await page.getByRole("button", { name: "Remove docs" }).filter({ visible: true }).first().click();
+    await page.waitForTimeout(400);
+    await snap();
+    await page.keyboard.press("Escape");
   });
   await s("study", "cron-confirm", async (snap) => {
     await page.goto(`${url}/#study/cron`);

@@ -1,13 +1,13 @@
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { join } from "node:path";
+import { MAX_CONFIG_BYTES, MAX_MCP_LISTED } from "../mcp/config-edit.js";
 import { isSecretFieldName, scrubSecretValues } from "../redact.js";
 import { WebError, type WebConfigField, type WebConfigView, type WebMcpLive, type WebMcpServer, type WebMcpView } from "./protocol.js";
 import { isEnoent } from "../fs-utils.js";
 import { isRecord } from "../is-record.js";
 import { inspectExternalMcpServers, mcpEntryFingerprints } from "../mcp/external-config.js";
 
-const MAX_CONFIG_BYTES = 1024 * 1024;
 const MAX_FIELDS = 500;
 const MAX_DEPTH = 8;
 /** MCP server keys whose values are shown. Everything else in a server entry
@@ -161,7 +161,7 @@ export function mcpServers(value: Record<string, unknown>): WebMcpServer[] {
   if (!isRecord(saved)) return [];
   // The daemon's own reading of each entry: why it was dropped, if it was.
   const { problemByServer } = inspectExternalMcpServers(saved, {});
-  return Object.entries(saved).slice(0, 128).map(([name, server]) => {
+  return Object.entries(saved).slice(0, MAX_MCP_LISTED).map(([name, server]) => {
     const entry = isRecord(server) ? server : {};
     const type = typeof entry.type === "string" && MCP_TYPES.has(entry.type) ? entry.type
       : typeof entry.url === "string" && typeof entry.command !== "string" ? "http" : "stdio";
@@ -224,18 +224,19 @@ export class WebConfigReader {
 export function mcpView(
   saved: { missing: boolean; servers: WebMcpServer[]; fingerprints: Record<string, string> },
   live: { available: boolean } & WebMcpLive,
+  rev?: (name: string, digest: string) => string,
 ): WebMcpView {
   const { loaded, missingEnv, ...shown } = live;
   const servers = saved.servers.map((server): WebMcpServer => {
-    const before = loaded?.[server.name];
-    const now = saved.fingerprints[server.name];
+    const before = loaded && Object.hasOwn(loaded, server.name) ? loaded[server.name] : undefined;
+    const now = Object.hasOwn(saved.fingerprints, server.name) ? saved.fingerprints[server.name] : undefined;
     const pending = !loaded ? null : before === undefined ? "added" : before !== now ? "changed" : null;
-    const missing = missingEnv?.[server.name];
-    return { ...server, pending, ...(missing?.length && !pending ? { missingEnv: missing.slice(0, 16) } : {}) };
+    const missing = missingEnv && Object.hasOwn(missingEnv, server.name) ? missingEnv[server.name] : undefined;
+    return { ...server, ...(rev && now ? { rev: rev(server.name, now) } : {}), pending, ...(missing?.length && !pending ? { missingEnv: missing.slice(0, 16) } : {}) };
   });
-  const removedAll = loaded ? Object.keys(loaded).filter((name) => !(name in saved.fingerprints)) : [];
+  const removedAll = loaded ? Object.keys(loaded).filter((name) => !Object.hasOwn(saved.fingerprints, name)) : [];
   // Over every entry, not only the listed ones.
   const restartNeeded = !!loaded && (removedAll.length > 0
-    || Object.entries(saved.fingerprints).some(([name, digest]) => loaded[name] !== digest));
+    || Object.entries(saved.fingerprints).some(([name, digest]) => !Object.hasOwn(loaded, name) || loaded[name] !== digest));
   return { missing: saved.missing, servers, removed: removedAll.slice(0, 128), restartNeeded, live: shown };
 }

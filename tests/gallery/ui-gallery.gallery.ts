@@ -506,7 +506,8 @@ async function boot(options: { conversation: boolean }): Promise<void> {
         calendar: { type: "http", url: "https://calendar.example/mcp", oauth: { clientId: "synthetic" } } }),
       notes: "0".repeat(32), archive: "1".repeat(32) }, missingEnv: {} }),
     mcpOAuth: () => [{ name: "calendar", oauth: "login-required" }],
-    mcpReconnect: async () => "reconnected" });
+    mcpReconnect: async () => "reconnected",
+    mcpLogin: { start: async () => ({ url: "about:blank#authorize", reused: false }), complete: async () => ({ status: "completed", server: "calendar" }) } });
   channel.attach(supervisor); theAgent.addChannel(channel); theAgent.addChannel(new MockChannel("telegram"));
   theAgent.onSubsessionsChanged(() => channel.publishSubsessionsChanged());
   theHome.attachWeb({ publish: (event) => channel.events.publish(event), available: () => supervisor.status().state === "running", mayShowTask: (key) => channel.mayShowTask(key) });
@@ -959,6 +960,17 @@ async function chromeSteps(page: Page, vp: Viewport, theme: Theme): Promise<void
     await page.waitForTimeout(400);
     // The whole panel: the plugin's server and the broken entry sit below the fold.
     await page.getByText("from plugin deploy-tools").filter({ visible: true }).first().scrollIntoViewIfNeeded();
+    await snap();
+  });
+  await s("study", "mcp-signin", async (snap) => {
+    await page.goto(`${url}/#study/mcp`);
+    const signIn = page.getByRole("button", { name: "Sign in" }).filter({ visible: true }).first();
+    await signIn.waitFor();
+    const popup = page.context().waitForEvent("page");
+    await signIn.click();
+    await (await popup).close();
+    await page.getByText("Finish signing in in the new tab", { exact: false }).filter({ visible: true }).first().scrollIntoViewIfNeeded();
+    await page.waitForTimeout(300);
     await snap();
   });
   await s("study", "cron-confirm", async (snap) => {

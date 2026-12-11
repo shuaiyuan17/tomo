@@ -1,16 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
-import { AlertCircle, ChevronRight, Lock, Plug, RefreshCw, RotateCw, TriangleAlert, Wrench } from "lucide-react";
+import { AlertCircle, ChevronRight, ExternalLink, LogIn, Lock, Plug, RefreshCw, RotateCw, TriangleAlert, Wrench } from "lucide-react";
 import { ApiError, mutate } from "./api.js";
-import type { WebMcpOAuthState, WebMcpReconnectResult, WebMcpServer, WebMcpTool, WebMcpView, WebRestartResult } from "../../src/web/protocol.js";
+import type { WebMcpLoginCompleteResult, WebMcpLoginResult, WebMcpOAuthState, WebMcpReconnectResult, WebMcpServer, WebMcpTool, WebMcpView, WebRestartResult } from "../../src/web/protocol.js";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { useResource } from "./study-data.js";
-import { Trans, useTranslation } from "./i18n/index.js";
-import { deferred, say, type Message } from "./i18n/message.js";
+import { useTranslation } from "./i18n/index.js";
+import { deferred, say, type Message, type MessageKey } from "./i18n/message.js";
 import { card, Empty, meta, Status, type Mutator } from "./study-ui.js";
 
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
@@ -18,6 +19,7 @@ import { card, Empty, meta, Status, type Mutator } from "./study-ui.js";
 // i18n-dynamic: study:mcp.oauth.*
 // i18n-dynamic: study:mcp.reconnect.*
 // i18n-dynamic: study:mcp.restart.*
+// i18n-dynamic: study:mcp.login.*
 
 const MCP_TONE: Record<string, string> = { connected: "bg-primary", failed: "bg-destructive", "needs-auth": "bg-destructive/70", pending: "bg-muted-foreground", disabled: "bg-border" };
 const MCP_LABEL: Record<string, "mcp.status.connected" | "mcp.status.failed" | "mcp.status.needsAuth" | "mcp.status.pending" | "mcp.status.disabled"> = {
@@ -107,6 +109,78 @@ export function McpRestartNotice({ mutator, started, onRestarted }: { mutator: M
   </Alert>;
 }
 
+const MCP_LOGIN_ERROR: Record<string, MessageKey> = {
+  no_oauth: "study:mcp.login.noOauth", unknown_server: "study:mcp.login.unknownServer", no_headers: "study:mcp.login.noHeaders",
+  not_interactive: "study:mcp.login.notInteractive", session_busy: "study:mcp.login.failed", epoch_changed: "study:mcp.reconnect.restarted",
+};
+const MCP_PASTE_RESULT: Record<WebMcpLoginCompleteResult["status"], MessageKey> = {
+  completed: "study:mcp.login.pasteCompleted", "already-completed": "study:mcp.login.pasteUsed", "not-matched": "study:mcp.login.pasteNotMatched",
+  "unknown-state": "study:mcp.login.pasteUnknown", ambiguous: "study:mcp.login.pasteAmbiguous", failed: "study:mcp.login.pasteFailed",
+};
+
+/**
+ * Sign in to one OAuth server: the authorize page opens in a new tab (opened
+ * on the click itself, so no popup blocker stops it; a plain link if it
+ * does). Signing in lands on Tomo's own listener on this Mac; a browser on
+ * another device pastes the address it ended on. `onStarted` lets the card
+ * look again until the server is signed in.
+ */
+export function McpSignIn({ server, mutator, onStarted }: { server: string; mutator: Mutator; onStarted: () => void }) {
+  const { t } = useTranslation(["study", "common"]);
+  const [busy, setBusy] = useState(false);
+  const [url, setUrl] = useState<string | null>(null);
+  const [note, setNote] = useState<Message | null>(null);
+  const [redirect, setRedirect] = useState("");
+  const start = async () => {
+    if (!mutator.bootstrap) return;
+    // Opened now, while the click still counts as the person's; pointed at the page once it is known.
+    const tab = window.open("", "_blank");
+    setBusy(true); setNote(null);
+    try {
+      const value = await mutate<WebMcpLoginResult>("/mcp/login", "POST", { server }, mutator.bootstrap, mutator.refresh);
+      if ("error" in value) {
+        tab?.close();
+        setNote(deferred.t(MCP_LOGIN_ERROR[value.error] ?? "study:mcp.login.failed"));
+        return;
+      }
+      setUrl(value.url);
+      if (tab) { tab.opener = null; tab.location.href = value.url; }
+      onStarted();
+    } catch (err) {
+      tab?.close();
+      setNote(deferred.t(MCP_LOGIN_ERROR[err instanceof ApiError ? err.code : ""] ?? "study:mcp.login.failed"));
+    } finally { setBusy(false); }
+  };
+  const paste = async () => {
+    if (!mutator.bootstrap || !redirect.trim()) return;
+    setBusy(true); setNote(null);
+    try {
+      const value = await mutate<WebMcpLoginCompleteResult>("/mcp/login/complete", "POST", { redirect: redirect.trim() }, mutator.bootstrap, mutator.refresh);
+      setNote(deferred.t(MCP_PASTE_RESULT[value.status]));
+      if (value.status === "completed" || value.status === "already-completed") { setRedirect(""); onStarted(); }
+    } catch {
+      setNote(deferred.t("study:mcp.login.failed"));
+    } finally { setBusy(false); }
+  };
+  return <div className="mt-2 space-y-2">
+    <div className="flex flex-wrap items-center gap-2">
+      <Button size="sm" className="h-7 rounded-lg px-2.5 text-[12px]" disabled={busy || !mutator.bootstrap || !mutator.live} onClick={() => void start()}>
+        <LogIn className="size-3" />{busy && !url ? t("mcp.login.starting") : url ? t("mcp.login.again") : t("mcp.login.action")}</Button>
+      {url && <a href={url} target="_blank" rel="noopener noreferrer" className={cn(meta, "inline-flex items-center gap-1 underline underline-offset-2 hover:text-foreground")}>
+        {t("mcp.login.open")}<ExternalLink className="size-3" /></a>}
+      {note && <span className={meta} role="status">{say(note)}</span>}
+    </div>
+    {url && <>
+      <p className={cn(meta, "m-0")}>{t("mcp.login.waiting")}</p>
+      <form className="flex max-w-xl gap-2" onSubmit={(event) => { event.preventDefault(); void paste(); }}>
+        <Input value={redirect} onChange={(event) => setRedirect(event.target.value)} className="h-8 text-[12px]" spellCheck={false} autoComplete="off"
+          placeholder={t("mcp.login.pastePlaceholder")} aria-label={t("mcp.login.pasteLabel")} />
+        <Button type="submit" variant="outline" size="sm" className="h-8 rounded-lg px-3 text-[12px]" disabled={busy || !redirect.trim()}>{t("mcp.login.pasteAction")}</Button>
+      </form>
+    </>}
+  </div>;
+}
+
 /** A server's tools: a count that opens the list. */
 function McpTools({ tools }: { tools: WebMcpTool[] }) {
   const { t } = useTranslation(["study", "common"]);
@@ -130,7 +204,7 @@ interface Row { name: string; server?: WebMcpServer; removed?: boolean }
 
 export function Mcp({ reload, mutator, ownerId }: { reload: number; mutator: Mutator; ownerId?: string | null }) {
   const { t } = useTranslation(["study", "common"]);
-  const [resource, refetch] = useResource<WebMcpView>("/mcp", reload);
+  const [resource, refetch] = useResource<WebMcpView>("/mcp", reload, { keepLast: true });
   const value = resource.state === "ready" ? resource.value : undefined;
   // After a restart from here: look again while Tomo comes back.
   const [restartedAt, setRestartedAt] = useState<number | null>(null);
@@ -140,6 +214,16 @@ export function Mcp({ reload, mutator, ownerId }: { reload: number; mutator: Mut
     timers.push(setTimeout(() => setRestartedAt(null), 31_000));
     return () => { for (const timer of timers) clearTimeout(timer); };
   }, [restartedAt, refetch]);
+  // While a sign-in runs in another tab: look again every few seconds, for up to five minutes.
+  const [watchingSince, setWatchingSince] = useState<number | null>(null);
+  useEffect(() => {
+    if (watchingSince === null) return;
+    const timer = setInterval(() => {
+      if (Date.now() - watchingSince > 300_000) { setWatchingSince(null); return; }
+      refetch();
+    }, 3_000);
+    return () => clearInterval(timer);
+  }, [watchingSince, refetch]);
   // Configured servers, then those removed from the file but still loaded, then those only a live session reports (tomo-internal, plugins).
   const rows = useMemo((): Row[] => {
     if (!value) return [];
@@ -201,7 +285,9 @@ export function Mcp({ reload, mutator, ownerId }: { reload: number; mutator: Mut
               <span className={meta}>{item.sessionId === ownerId ? (live.length > 1 ? t("mcp.yourConversation") : "") : item.sessionId.slice(0, 6)}</span></li>)}</ul>}
             {error && !server?.problem && <p className="mt-1.5 mb-0 text-[12px] text-destructive [overflow-wrap:anywhere]">
               {isCommandNotFound(error) ? server?.target ? t("mcp.error.commandNotFound", { command: server.target }) : t("mcp.error.commandNotFoundBare") : t("mcp.error.reason", { error })}</p>}
-            {oauthKey && <p className={cn(meta, "mt-1.5 mb-0")}><Trans t={t} ns="study" i18nKey="mcp.oauth.hint" values={{ state: t(oauthKey), name }} components={{ cmd: <span className="font-mono" /> }} /></p>}
+            {oauthKey && <p className={cn(meta, "mt-1.5 mb-0")}>{t(oauthKey)}</p>}
+            {(oauthKey || (server?.oauth && live.some((item) => item.status === "needs-auth"))) && server && !server.pending && <McpSignIn server={name} mutator={mutator} onStarted={() => setWatchingSince(Date.now())} />}
+            {!server?.oauth && live.some((item) => item.status === "needs-auth") && server && <p className={cn(meta, "mt-1.5 mb-0")}>{t("mcp.login.needsOauthBlock")}</p>}
             {serverTools?.length ? <McpTools tools={serverTools} /> : null}</div>
         </li>;
       })}</ul></>}

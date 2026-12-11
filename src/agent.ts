@@ -63,7 +63,7 @@ import {
 import { SummonStore } from "./sessions/summon-store.js";
 import { PauseStore } from "./sessions/pause-store.js";
 import { createTomoInternalMcpServer } from "./mcp/internal-server.js";
-import { McpOAuthManager, TOKEN_REFRESH_SWEEP_INTERVAL_MS } from "./mcp/oauth.js";
+import { McpLoginError, McpOAuthManager, TOKEN_REFRESH_SWEEP_INTERVAL_MS, type McpLoginFailure } from "./mcp/oauth.js";
 import { mcpConnectionStatusPath, writeMcpConnectionStatus } from "./mcp/connection-status-file.js";
 import { mcpSecretLiterals } from "./mcp/external-config.js";
 import { MAX_MCP_TOOL_DESCRIPTION_CHARS, scrubMcpError, scrubMcpText, type McpConnection } from "./mcp/live-status.js";
@@ -3370,6 +3370,32 @@ export class Agent {
     return this.mcpOAuthManager.getServerStatuses(config.mcpServers ?? {}, new Set())
       .filter((status) => status.oauth)
       .map((status) => ({ name: status.name, oauth: oauthLabel(status) }));
+  }
+
+  /**
+   * Start (or reuse) the OAuth sign-in of one configured server for the web
+   * page, which opens the authorize URL in a new tab: the same flow as
+   * `/mcp login`. The callback lands on Tomo's own 127.0.0.1 listener; a
+   * browser on another device pastes the address it ended on
+   * (`completeMcpLoginFromWeb`). A failure is a fixed kind, never error text.
+   */
+  async startMcpLoginFromWeb(serverName: string): Promise<{ url: string; reused: boolean } | { error: McpLoginFailure | "failed" }> {
+    try {
+      const login = await this.mcpOAuthManager.startLogin(serverName, config.mcpServers ?? {});
+      return { url: login.url, reused: login.reused };
+    } catch (err) {
+      if (err instanceof McpLoginError) return { error: err.kind };
+      log.warn({ err, serverName }, "External MCP login from the web failed");
+      return { error: "failed" };
+    }
+  }
+
+  /** The address a browser on another device ended on after signing in (see `startMcpLoginFromWeb`). */
+  async completeMcpLoginFromWeb(redirect: string): Promise<{ status: "completed" | "already-completed" | "not-matched" | "unknown-state" | "ambiguous" | "failed"; server?: string }> {
+    const result = await this.mcpOAuthManager.completeAuthorizationFromChat(redirect);
+    // The provider's error text may echo the pasted code: log only that it failed.
+    if (result.status === "failed") log.warn({ server: result.serverName }, "MCP sign-in pasted on the web failed");
+    return { status: result.status, ...("serverName" in result ? { server: result.serverName } : {}) };
   }
 
   /**

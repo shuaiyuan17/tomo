@@ -69,6 +69,7 @@ describe("Study HTTP", () => {
   let boot: WebBootstrap;
   let reconnects: string[] = [];
   let restarts = 0;
+  let logins: string[] = [];
   let mcpExtra: Record<string, unknown> = {};
   const reconnect = async (body: unknown, headers: Headers = {}) => {
     const response = await web.send("POST", "/api/v1/mcp/reconnect", body, headers);
@@ -81,6 +82,7 @@ describe("Study HTTP", () => {
   beforeEach(async () => {
     reconnects = [];
     restarts = 0;
+    logins = [];
     mcpExtra = {};
     writeFileSync(join(root, "memory", "TODO.md"), "- [ ] LEGACY-MARKDOWN task");
     seedTodos(join(root, "data", "todos"));
@@ -98,6 +100,8 @@ describe("Study HTTP", () => {
     web = await startWebService({ assetsDir: root, data, subscribe: (fn) => channel.events.subscribe(fn), rpc: channelRpc(channel, {
       "mcp-status": () => ({ sessions: [{ sessionId: boot.ownerId, connections: [{ name: "search", status: "connected" }] }], oauth: [{ name: "search", oauth: "login-required" }], ...mcpExtra }),
       "restart": () => { restarts += 1; return { outcome: "restarting" }; },
+      "mcp-login": (rpc: { server: string }) => { logins.push(rpc.server); return { url: "https://auth.example/authorize?state=s1", reused: false }; },
+      "mcp-login-complete": (rpc: { redirect: string }) => { logins.push(rpc.redirect); return { status: "completed", server: "search" }; },
       "context-events": (rpc: { sessionId: string }) => channel.contextEvents(rpc.sessionId),
       "mcp-reconnect": (rpc: { server: string }) => { reconnects.push(rpc.server); return { outcome: "reconnected" }; },
     }) });
@@ -120,6 +124,16 @@ describe("Study HTTP", () => {
     expect(reconnects).toEqual([]);
     expect(await reconnect({ server: "search" })).toEqual({ status: 200, value: { outcome: "reconnected" } });
     expect(reconnects).toEqual(["search"]);
+  });
+
+  it("starts a sign-in for a well-formed server name, and hands over a pasted address", async () => {
+    const send = async (path: string, body: unknown) => { const response = await web.send("POST", path, body); return { status: response.status, value: response.json() }; };
+    expect(await send("/api/v1/mcp/login", { server: "../x" })).toEqual({ status: 400, value: { error: "invalid_mcp_login" } });
+    expect(await send("/api/v1/mcp/login/complete", { redirect: "" })).toEqual({ status: 400, value: { error: "invalid_mcp_login" } });
+    expect(logins).toEqual([]);
+    expect(await send("/api/v1/mcp/login", { server: "search" })).toEqual({ status: 200, value: { url: "https://auth.example/authorize?state=s1", reused: false } });
+    expect(await send("/api/v1/mcp/login/complete", { redirect: "http://127.0.0.1:9/cb?code=c&state=s1" })).toEqual({ status: 200, value: { status: "completed", server: "search" } });
+    expect(logins).toEqual(["search", "http://127.0.0.1:9/cb?code=c&state=s1"]);
   });
 
   it("restarts only when confirmed", async () => {

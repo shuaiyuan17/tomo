@@ -6,9 +6,17 @@ import type { WebMcpServer, WebMcpView } from "../src/web/protocol.js";
 
 /** Each read answers from `answers` by path. */
 const answers = new Map<string, unknown>();
+/** Writes the page made, and what the next one answers. */
+const mutated: Array<[string, unknown]> = [];
+let mutateAnswer: unknown = {};
 vi.mock("../web/src/api.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../web/src/api.js")>()),
-  api: (path: string) => Promise.resolve(answers.get(path)),
+  api: (path: string, init?: { signal?: AbortSignal }) => {
+    const answer = answers.get(path);
+    if (typeof answer === "function") return (answer as (signal?: AbortSignal) => Promise<unknown>)(init?.signal);
+    return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
+  },
+  mutate: (path: string, _method: string, body: unknown) => { mutated.push([path, body]); return Promise.resolve(mutateAnswer); },
 }));
 const { Study } = await import("../web/src/study.js");
 const { i18n } = await import("../web/src/i18n/index.js");
@@ -31,9 +39,9 @@ const server = (name: string, extra: Partial<WebMcpServer> = {}): WebMcpServer =
   name, enabled: true, type: "stdio", oauth: false, timeout: null, alwaysLoad: false, configured: [], target: null, problem: null, ...extra });
 const card = (name: string) => [...host.querySelectorAll("li")].find((li) => li.querySelector("h2")?.textContent === name)!;
 
-async function show(view: WebMcpView) {
+async function show(view: WebMcpView, reload = 0) {
   answers.set("/mcp", view);
-  await act(async () => root.render(createElement(Study, { page: "mcp", onPage: () => {}, reload: 0, mutator: { live: true, refresh: async () => ({}) } as never })));
+  await act(async () => root.render(createElement(Study, { page: "mcp", onPage: () => {}, reload, mutator: { live: true, bootstrap: {}, refresh: async () => ({}) } as never })));
 }
 
 describe("an MCP card", () => {
@@ -78,5 +86,75 @@ describe("an MCP card", () => {
   it("offers no restart when the file matches what Tomo loaded", async () => {
     await show({ missing: false, servers: [server("same", { pending: null })], removed: [], live: { available: true, oauth: [], sessions: [] } });
     expect(host.textContent).not.toContain("take effect after a restart");
+  });
+});
+
+describe("signing in from a card", () => {
+  it("offers Sign in on an OAuth server that needs it, and opens the authorize page in a new tab", async () => {
+    const tab = { opener: {} as unknown, location: { href: "" }, close: vi.fn() };
+    const open = vi.spyOn(window, "open").mockReturnValue(tab as never);
+    mutated.length = 0;
+    mutateAnswer = { url: "https://auth.example/authorize?state=s1", reused: false };
+    await show({ missing: false, removed: [], servers: [server("calendar", { type: "http", oauth: true }), server("plain", { type: "http" })],
+      live: { available: true, oauth: [{ name: "calendar", oauth: "login-required" }], sessions: [{ sessionId: "owner", connections: [{ name: "plain", status: "needs-auth" }] }] } });
+    expect(card("plain").textContent).toContain('Add "oauth": {} to its entry');
+    const button = [...card("calendar").querySelectorAll("button")].find((b) => b.textContent === "Sign in")!;
+    await act(async () => { button.click(); });
+    expect(open).toHaveBeenCalledWith("", "_blank");
+    expect(mutated).toEqual([["/mcp/login", { server: "calendar" }]]);
+    expect(tab.location.href).toBe("https://auth.example/authorize?state=s1");
+    expect(tab.opener).toBeNull();
+    expect(card("calendar").textContent).toContain("Finish signing in in the new tab");
+    // A failed look-again keeps the card, and the sign-in in progress, on screen.
+    const view = answers.get("/mcp") as WebMcpView;
+    answers.set("/mcp", new Error("offline"));
+    await act(async () => root.render(createElement(Study, { page: "mcp", onPage: () => {}, reload: 1, mutator: { live: true, bootstrap: {}, refresh: async () => ({}) } as never })));
+    expect(card("calendar").textContent).toContain("Finish signing in in the new tab");
+    answers.set("/mcp", view);
+    open.mockRestore();
+  });
+
+  it("offers Sign in when a live session says the server needs it, though Tomo holds a token", async () => {
+    await show({ missing: false, removed: [], servers: [server("calendar", { type: "http", oauth: true })],
+      live: { available: true, oauth: [{ name: "calendar", oauth: "ready" }], sessions: [{ sessionId: "owner", connections: [{ name: "calendar", status: "needs-auth" }] }] } });
+    expect([...card("calendar").querySelectorAll("button")].some((b) => b.textContent === "Sign in")).toBe(true);
+  });
+
+  it("while it waits for a sign-in, lets a slow look-again finish instead of starting over", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "setTimeout", "Date"] });
+    try {
+      const tab = { opener: {} as unknown, location: { href: "" }, close: vi.fn() };
+      const open = vi.spyOn(window, "open").mockReturnValue(tab as never);
+      mutateAnswer = { url: "https://auth.example/authorize?state=s1", reused: false };
+      const view: WebMcpView = { missing: false, removed: [], servers: [server("calendar", { type: "http", oauth: true })],
+        live: { available: true, oauth: [{ name: "calendar", oauth: "login-required" }], sessions: [] } };
+      await show(view);
+      const button = [...card("calendar").querySelectorAll("button")].find((b) => b.textContent === "Sign in")!;
+      await act(async () => { button.click(); });
+      const signals: AbortSignal[] = [];
+      let land = () => {};
+      answers.set("/mcp", (signal?: AbortSignal) => { signals.push(signal!); return new Promise((resolve) => { land = () => resolve(view); }); });
+      await act(async () => { vi.advanceTimersByTime(3_000); });
+      await act(async () => { vi.advanceTimersByTime(9_000); });
+      expect(signals).toHaveLength(1);
+      expect(signals[0]!.aborted).toBe(false);
+      // Once it lands, the look-again asked for meanwhile runs, once.
+      await act(async () => { land(); });
+      expect(signals).toHaveLength(2);
+      open.mockRestore();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("says why a sign-in could not start, and closes the tab it opened", async () => {
+    const tab = { opener: null, location: { href: "" }, close: vi.fn() };
+    const open = vi.spyOn(window, "open").mockReturnValue(tab as never);
+    mutateAnswer = { error: "no_oauth" };
+    await show({ missing: false, removed: [], servers: [server("calendar", { type: "http", oauth: true })],
+      live: { available: true, oauth: [{ name: "calendar", oauth: "auth-failed" }], sessions: [] } });
+    const button = [...card("calendar").querySelectorAll("button")].find((b) => b.textContent === "Sign in")!;
+    await act(async () => { button.click(); });
+    expect(tab.close).toHaveBeenCalled();
+    expect(card("calendar").textContent).toContain('no "oauth" block');
+    open.mockRestore();
   });
 });

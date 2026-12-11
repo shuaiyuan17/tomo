@@ -11,6 +11,7 @@ import type {
 import { config } from "../config.js";
 import { log } from "../logger.js";
 import type { McpConnection } from "../mcp/live-status.js";
+import type { McpServerSeen } from "../mcp/connection-status-file.js";
 import { McpHealthMonitor, MCP_PRE_TURN_WAIT_MS } from "./mcp-health.js";
 import { InformationalNotices } from "./sdk-informational.js";
 import { checkAndClearCompactTrigger } from "../lcm/index.js";
@@ -310,6 +311,8 @@ export interface LiveSessionManagerDeps {
    * reconnects could not bring back. Absent: logged only.
    */
   notifyOwner?(text: OwnerText): Promise<boolean>;
+  /** The last MCP state seen per server, on change (`McpHealthMonitorDeps.onServerStates`). Absent: not recorded. */
+  recordMcpServerStates?(servers: Record<string, McpServerSeen>): void;
 }
 
 /** How long an explicit (web / chat) reconnect is waited for; under the web's MCP_RECONNECT_RPC_TIMEOUT_MS. */
@@ -415,6 +418,7 @@ export class LiveSessionManager {
   constructor(private readonly deps: LiveSessionManagerDeps) {
     this.mcpHealth = new McpHealthMonitor({
       notifyOwner: async (text) => (await this.deps.notifyOwner?.(text)) === true,
+      ...(deps.recordMcpServerStates ? { onServerStates: (servers: Record<string, McpServerSeen>) => deps.recordMcpServerStates?.(servers) } : {}),
     });
     this.informationalNotices = new InformationalNotices({
       notifyOwner: async (text) => (await this.deps.notifyOwner?.(text)) === true,

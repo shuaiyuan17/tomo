@@ -2,6 +2,7 @@ import { ownerT, type OwnerText } from "../i18n/index.js";
 import { log } from "../logger.js";
 import type { McpConnection, McpConnectionState } from "../mcp/live-status.js";
 import { shortErrorMessage } from "../error-text.js";
+import { MCP_STATUS_MAX_SERVERS, type McpServerSeen } from "../mcp/connection-status-file.js";
 
 /** One automatic reconnect of a server, across all sessions, per this window. */
 export const MCP_AUTO_RECONNECT_INTERVAL_MS = 10 * 60 * 1000;
@@ -17,7 +18,17 @@ export interface McpHealthMonitorDeps {
   intervalMs?: number;
   preTurnWaitMs?: number;
   failuresBeforeNotice?: number;
+  /**
+   * Told the last state seen per server (worst across live sessions, kept
+   * after its session closes) each time it changes, for the daemon to
+   * persist for `tomo doctor` (`mcp/connection-status-file.ts`). A throw is
+   * caught here.
+   */
+  onServerStates?: (servers: Record<string, McpServerSeen>) => void;
 }
+
+/** Which state speaks for a server when sessions disagree: the first one listed. */
+const STATE_SEVERITY: readonly McpConnectionState[] = ["failed", "needs-auth", "pending", "connected", "disabled"];
 
 interface ServerHealth {
   lastAutoAt?: number;
@@ -49,6 +60,8 @@ interface ServerHealth {
 export class McpHealthMonitor {
   private readonly states = new Map<string, Map<string, McpConnectionState>>();
   private readonly servers = new Map<string, ServerHealth>();
+  /** The last state seen per server, for `onServerStates`. */
+  private readonly lastSeen = new Map<string, McpServerSeen>();
   private readonly now: () => number;
   private readonly intervalMs: number;
   private readonly preTurnWaitMs: number;
@@ -87,6 +100,7 @@ export class McpHealthMonitor {
       }
     }
     this.states.set(key, next);
+    this.recordLastSeen();
   }
 
   /** The session is gone: its connections closed with it. */
@@ -94,6 +108,7 @@ export class McpHealthMonitor {
     const states = this.states.get(key);
     if (states?.size) log.info({ key, servers: [...states.keys()] }, "MCP connections closed with live session");
     this.states.delete(key);
+    this.recordLastSeen();
   }
 
   /**
@@ -144,6 +159,7 @@ export class McpHealthMonitor {
       try {
         await reconnect(server);
         this.states.get(key)?.set(server, "connected");
+        this.recordLastSeen();
         log.info({ key, server, kind, ms: this.now() - started }, "MCP reconnect succeeded");
         health.failures = 0;
         health.noticeDelivered = false;
@@ -157,6 +173,37 @@ export class McpHealthMonitor {
     })().finally(() => { if (health.inFlight === result) health.inFlight = undefined; });
     health.inFlight = result;
     return result;
+  }
+
+  /**
+   * Merge the live sessions' states (the worst wins) into `lastSeen`; a
+   * server no session reports keeps its last entry. Tell `onServerStates`
+   * when anything changed. Bounded by MCP_STATUS_MAX_SERVERS.
+   */
+  private recordLastSeen(): void {
+    if (!this.deps.onServerStates) return;
+    const worst = new Map<string, McpConnectionState>();
+    for (const states of this.states.values()) {
+      for (const [name, state] of states) {
+        const current = worst.get(name);
+        if (current === undefined || STATE_SEVERITY.indexOf(state) < STATE_SEVERITY.indexOf(current)) worst.set(name, state);
+      }
+    }
+    const now = this.now();
+    let changed = false;
+    for (const [name, state] of worst) {
+      const seen = this.lastSeen.get(name);
+      if (seen?.state === state) continue;
+      if (!seen && this.lastSeen.size >= MCP_STATUS_MAX_SERVERS) continue;
+      this.lastSeen.set(name, { state, since: now });
+      changed = true;
+    }
+    if (!changed) return;
+    try {
+      this.deps.onServerStates(Object.fromEntries(this.lastSeen));
+    } catch (err) {
+      log.warn({ error: shortErrorMessage(err) }, "Could not record the MCP connection states");
+    }
   }
 
   private health(server: string): ServerHealth {

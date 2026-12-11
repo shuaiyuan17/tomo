@@ -167,6 +167,47 @@ describe("tomo doctor changes nothing", () => {
     expect(output).toContain("the last start crashed: Out of memory.");
     expect(snapshot(home)).toEqual(before);
   }, 90_000);
+
+  it("checks MCP servers, plugins and skills from the real files, without printing a token or changing a file", async () => {
+    home = mkdtempSync(join(tmpdir(), "tomo-doctor-"));
+    const workspace = join(home, "workspace");
+    mkdirSync(join(home, ".tomo", "data"), { recursive: true });
+    mkdirSync(join(workspace, "secrets"), { recursive: true });
+    writeFileSync(join(home, ".tomo", "config.json"), JSON.stringify({
+      owner: { name: "sam", telegram: [], imessage: [] }, channels: {}, web: { port: 19499 },
+      mcpServers: {
+        docs: { command: "docs-mcp" },
+        drive: { type: "http", url: "https://drive.example/mcp", oauth: { tokenStoreKey: "drive" } },
+        "bad name": { command: "x" },
+      },
+      plugins: ["./mine", "ghost-plugin"],
+    }));
+    writeFileSync(join(workspace, "secrets", "mcp-oauth.json"), JSON.stringify({ mcpOAuth: { drive: { accessToken: "ACCESS-SECRET-1", refreshToken: "REFRESH-SECRET-1", tokenType: "Bearer", updatedAt: 1 } } }));
+    // A record from a Tomo that is not running: not used.
+    writeFileSync(join(home, ".tomo", "data", "mcp-status.json"), JSON.stringify({ pid: 999999, updatedAt: 1, servers: { docs: { state: "failed", since: 1 } } }));
+    mkdirSync(join(home, ".tomo", "mine", "skills"), { recursive: true });
+    for (const [name, text] of [["tomo-lcm", "x"], ["notes", "---\nname: notes\ndescription: Notes.\n---\n"], ["broken", "---\nname: broken\n"]]) {
+      mkdirSync(join(workspace, ".claude", "skills", name), { recursive: true });
+      writeFileSync(join(workspace, ".claude", "skills", name, "SKILL.md"), text);
+    }
+    const before = snapshot(home);
+    const { output } = await new Promise<{ output: string }>((resolve) => {
+      execFile(process.execPath, ["--import", "tsx", join(REPO_ROOT, "src", "cli.ts"), "doctor"], {
+        cwd: REPO_ROOT, env: { HOME: home, PATH: "/usr/bin:/bin", TOMO_WORKSPACE: workspace, SESSIONS_DIR: join(home, "sessions") }, timeout: 60_000,
+      }, (_err, stdout, stderr) => resolve({ output: stdout + stderr }));
+    });
+    expect(output).toContain("MCP servers  2 configured, 1 not loaded (Tomo is not running: connections not known)");
+    expect(output).toContain("✓ docs: configured");
+    expect(output).toContain("✓ drive: signed in (OAuth)");
+    expect(output).toContain("· bad name: not loaded, the entry is invalid (see Config)");
+    expect(output).toContain("Plugins      1 of 2 found; 1 skipped when a session starts");
+    expect(output).toContain(`✓ ./mine → ${join(home, ".tomo", "mine")}`);
+    expect(output).toContain("! ghost-plugin: not installed with `claude plugin install`");
+    expect(output).toContain("Skills       2 of your own; 1 not read as written");
+    expect(output).toContain("! broken: the front matter is never closed with ---");
+    expect(output).not.toMatch(/SECRET/);
+    expect(snapshot(home)).toEqual(before);
+  }, 90_000);
 });
 
 describe("chatDbReadError", () => {

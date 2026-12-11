@@ -16,7 +16,7 @@ tomo restart --reason "..."  # Restart and tell the agent why afterward
 tomo status            # PID, uptime, each channel's state, and why the last run ended if it failed
 tomo web               # Print the private link to the web UI (--open: open it in the browser)
 tomo web --tailscale   # Share the web UI with your devices (Tomo for iOS) through Tailscale Serve; asks first
-tomo doctor            # Check the Claude login, channels, imsg and its permissions, owner, autostart, last failure; one-line fix for each problem (changes nothing)
+tomo doctor            # Check the Claude login, channels, imsg and its permissions, owner, autostart, last failure, MCP servers, plugins, skills; one-line fix for each problem (changes nothing)
 tomo watch             # Live mission-control TUI (activity feed, vitals, log tail)
 tomo logs              # View logs (pretty-printed)
 tomo logs -f           # Follow logs live

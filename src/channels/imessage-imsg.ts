@@ -17,6 +17,7 @@ import { DEFAULT_CHAT_DB_PATH, ImsgRpcClient, ImsgRpcResponseError } from "./ims
 import { ATTACHMENT_SEND, OwnAddressWatch, SelfEchoGuard, destinationOfMessage, recentReceivingAddresses } from "./imsg-self-echo.js";
 import { loadNodeSqlite } from "../db/sqlite.js";
 import { startTypingLoop } from "./typing-loop.js";
+import { DEFAULT_INBOUND_WATCHDOG_INTERVAL_MS, ImsgInboundWatchdog, newestInboundRowAfter } from "./imsg-inbound-watchdog.js";
 import { composeInboundText, parseWatchRowCommand, readWatchRowFields, type ImsgWatchRowFields } from "./imsg-watch-row.js";
 
 export type { ImsgChannelConfig } from "./imsg-channel-config.js";
@@ -109,6 +110,7 @@ export class ImsgChannel implements Channel {
   private readonly openChatDb: NonNullable<ImsgChannelConfig["openChatDb"]>;
   private fromOtherDevice = { count: 0, loggedAt: 0 };
   private readonly checkOwnerAddresses: boolean;
+  private readonly inboundWatchdog: ImsgInboundWatchdog;
 
   constructor(config: ImsgChannelConfig = {}) {
     this.messageGuidDedupe = new MessageGuidDedupeStore(config.dedupeStorePath ?? null);
@@ -140,6 +142,13 @@ export class ImsgChannel implements Channel {
       onWatchMessage: (data, generation) => this.handleWatchMessage(data, generation),
       onLaneRestartsExhausted: ({ restarts, windowMs }) => this.reportLaneRestartsExhausted(restarts, windowMs),
     });
+    this.inboundWatchdog = new ImsgInboundWatchdog({
+      isStopping: () => this.rpc.isStopping,
+      committedRowId: () => this.rpc.committedRowId,
+      rowInHandling: () => this.rpc.rowInHandling,
+      newestInboundRowAfter: (rowId) => this.withChatDb((db) => newestInboundRowAfter(db, rowId)),
+      resubscribe: (reason) => this.rpc.resubscribe(reason),
+    }, config.inboundWatchdogIntervalMs ?? DEFAULT_INBOUND_WATCHDOG_INTERVAL_MS);
   }
 
   /** See {@link ImsgRpcClient.isEditSupported}. */
@@ -225,6 +234,7 @@ export class ImsgChannel implements Channel {
 
     await this.rpc.start();
     if (this.checkOwnerAddresses) this.checkRecentReceivingAddresses();
+    this.inboundWatchdog.start();
 
     log.info("iMessage channel (imsg) ready");
   }
@@ -272,6 +282,7 @@ export class ImsgChannel implements Channel {
   closeIngestion(): void {
     log.info("iMessage channel (imsg): closing ingestion");
     this.rpc.closeIngestion();
+    this.inboundWatchdog.stop();
     this.intake.cancelDeferredAttachmentWatches();
   }
 

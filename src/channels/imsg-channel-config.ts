@@ -40,6 +40,11 @@ export interface ImsgChannelConfig {
     };
     close(): void;
   };
+  /**
+   * How often to check chat.db for received messages the watch stream never
+   * handled (imsg-inbound-watchdog.ts). Default 2 minutes; 0 turns it off.
+   */
+  inboundWatchdogIntervalMs?: number;
   /** Test seam: replacement for child_process.spawn. */
   spawnFn?: typeof nodeSpawn;
   /** Test seam: replacement for the `imsg status --json` capability probe. */

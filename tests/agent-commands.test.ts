@@ -36,6 +36,7 @@ import {
   resetConfig,
 } from "./helpers/agent-harness.js";
 import { PetStore } from "../src/mcp/pet-store.js";
+import { COMMAND_HANDOFF_WAIT_MS, isDetachableCommand } from "../src/agent/command-handoff.js";
 import { ledgerFileName } from "../src/usage/ledger.js";
 
 
@@ -84,6 +85,53 @@ describe("chat commands", () => {
     expect(readFileSync(agentEnv.restartReasonFilePath, "utf-8")).toContain("Claude login refreshed");
 
     await agent.stop();
+  });
+
+  it("a /login that never gets its link does not hold the channel's inbound queue (2026-12-10)", async () => {
+    resetConfig({
+      identities: [ownerIdentity("shuai", { telegram: "12345" })],
+    });
+    const agent = new Agent();
+    const tg = new MockChannel("telegram");
+    agent.addChannel(tg);
+    withFakeLogin(agent, { start: vi.fn(() => new Promise(() => {})) });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let released = false;
+      const handled = tg.simulateCommand("login", "12345", "Shuai", undefined, "12345").then(() => { released = true; });
+      await vi.advanceTimersByTimeAsync(COMMAND_HANDOFF_WAIT_MS - 1);
+      expect(released).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await handled;
+      expect(released).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a /login that finishes after Tomo was told to stop does not restart it", async () => {
+    resetConfig({
+      identities: [ownerIdentity("shuai", { telegram: "12345" })],
+    });
+    const agent = new Agent();
+    const tg = new MockChannel("telegram");
+    agent.addChannel(tg);
+    let finish!: (v: { verified: boolean }) => void;
+    withFakeLogin(agent, { complete: vi.fn(() => new Promise((resolve) => { finish = resolve; })) });
+    const { log } = await import("../src/logger.js");
+    const commands = (agent as unknown as { commands: { handle: (...a: unknown[]) => Promise<void> } }).commands;
+    const handled = commands.handle(tg, "login", "12345", "Shuai", "secret-code#test", "12345");
+    // Agent.stop() marks itself stopping before its first await, long before
+    // it reaches commands.stop(): that alone must already rule a restart out.
+    (agent as unknown as { stopping: boolean }).stopping = true;
+    finish({ verified: true });
+    await handled;
+    expect(vi.mocked(log.info)).toHaveBeenCalledWith("Not restarting after a command: Tomo is stopping");
+  });
+
+  it("only /login is let go of: other commands keep holding the queue until they finish", () => {
+    expect(isDetachableCommand("login")).toBe(true);
+    for (const cmd of ["rewind", "new", "restore", "model", "mcp", "tasks", "summon"]) expect(isDetachableCommand(cmd)).toBe(false);
   });
 
   it("/login distinguishes a saved login from a failed verification probe and still restarts", async () => {

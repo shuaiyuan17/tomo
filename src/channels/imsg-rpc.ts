@@ -211,6 +211,12 @@ export class ImsgRpcClient {
   // recovery). Chain links captured under an older generation short-circuit,
   // so stale rows from a dead subscription never dispatch out of order.
   private watchGeneration = 0;
+  /**
+   * Watch rows whose handler is running now, of any generation (a superseded
+   * one may still be finishing). Read by the inbound watchdog: a row being
+   * handled is not a dead stream, and must not be replayed under itself.
+   */
+  private readonly rowsInHandling = new Set<{ rowId: number; since: number }>();
 
   constructor(config: ImsgChannelConfig, private readonly deps: ImsgRpcDeps) {
     this.cliPath = config.cliPath ?? "imsg";
@@ -595,7 +601,13 @@ export class ImsgRpcClient {
       const generation = this.watchGeneration;
       this.watchChain = this.watchChain.then(() => {
         if (generation !== this.watchGeneration) return;
-        return this.deps.onWatchMessage(message, generation).catch((err) => {
+        const busy = { rowId: typeof message.id === "number" ? message.id : 0, since: Date.now() };
+        this.rowsInHandling.add(busy);
+        // One reaction, as before (no extra microtask turns per row).
+        return this.deps.onWatchMessage(message, generation).then(() => {
+          this.rowsInHandling.delete(busy);
+        }, (err: unknown) => {
+          this.rowsInHandling.delete(busy);
           log.error({ err }, "Error processing imsg watch message");
         });
       });
@@ -610,6 +622,33 @@ export class ImsgRpcClient {
       conn.kill("watch stream error");
       this.handleChildDown(conn, "watch stream error");
     }
+  }
+
+  /** The longest-running watch row handler now, or null when none is running. */
+  get rowInHandling(): { rowId: number; since: number } | null {
+    let oldest: { rowId: number; since: number } | null = null;
+    for (const row of this.rowsInHandling) if (!oldest || row.since < oldest.since) oldest = row;
+    return oldest;
+  }
+
+  /** The committed watch cursor: every row up to it has been handled (0 = none yet). */
+  get committedRowId(): number {
+    return this.lastRowId;
+  }
+
+  /**
+   * Rebuild the watch subscription: kill the watch child and resubscribe from
+   * the committed cursor (the usual backoff restart), abandoning the rows
+   * queued on the old one; they replay in order. False when there is nothing
+   * to rebuild now: stopping, torn down, or a restart already pending.
+   */
+  resubscribe(reason: string): boolean {
+    if (this.stopping || this.tornDown) return false;
+    const watch = this.watch;
+    if (!watch) return false;
+    watch.kill(reason);
+    this.handleChildDown(watch, reason);
+    return true;
   }
 
   /** True (with a log) when a row's generation has been superseded by a replay. */

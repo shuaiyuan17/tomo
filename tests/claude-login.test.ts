@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { describe, expect, it, vi } from "vitest";
-import { bundledPackageNames, resolveClaudeExecutable, ClaudeLoginManager, type ClaudeLoginFailure } from "../src/agent/claude-login.js";
+import { bundledPackageNames, claudeLoginEnv, resolveClaudeExecutable, ClaudeLoginManager, type ClaudeLoginFailure } from "../src/agent/claude-login.js";
 
 const LOGIN_URL = "https://claude.com/cai/oauth/authorize?code=true&state=test-state";
 
@@ -112,6 +112,60 @@ describe("ClaudeLoginManager", () => {
 
     await expect(manager.start("shuai")).rejects.toThrow("expired");
     expect(fake.kill).toHaveBeenCalledOnce();
+  });
+});
+
+describe("ClaudeLoginManager and the CLI's sign-in link (2026-12-10)", () => {
+  // What `claude auth login` printed on 2026-12-10 (SDK 0.3.337) without the
+  // full-link switch: a shortened link with no `state`. The old pattern only
+  // knew claude.com/cai/oauth/authorize, never matched, and /login waited out
+  // its whole 10 minutes, holding the iMessage inbound queue behind it.
+  const SHORT_LINK_OUTPUT = "Opening browser to sign in…\nIf the browser didn't open, visit:\nhttps://claude.ai/oauth/authorize?z-E5QIXT0TRh-cePY4EfVV13_GYPpcfNgAHV9ZGGICgaw\nPaste code here if prompted > ";
+
+  it("asks the CLI for the full link, keeping the rest of the environment", () => {
+    const env = claudeLoginEnv({ PATH: "/usr/bin", HOME: "/h" });
+    expect(env).toEqual({ PATH: "/usr/bin", HOME: "/h", CLAUDE_CODE_FULL_SIGN_IN_LINK: "1" });
+  });
+
+  it("still takes a shortened link, and lets its code through without a state to check", async () => {
+    const fake = fakeLoginProcess();
+    const manager = new ClaudeLoginManager({ spawnLogin: () => fake.child, verifyLogin: async () => {}, timeoutMs: 1_000, urlWaitMs: 1_000 });
+    let submitted = "";
+    fake.stdin.on("data", (chunk) => { submitted += chunk.toString(); });
+    fake.stdin.on("finish", () => fake.child.emit("exit", 0, null));
+    const started = manager.start("shuai");
+    fake.stdout.write(SHORT_LINK_OUTPUT);
+    await expect(started).resolves.toEqual({
+      url: "https://claude.ai/oauth/authorize?z-E5QIXT0TRh-cePY4EfVV13_GYPpcfNgAHV9ZGGICgaw",
+      reused: false,
+    });
+    await expect(manager.complete("shuai", "one-time-code#some-state")).resolves.toEqual({ verified: true });
+    expect(submitted).toBe("one-time-code#some-state\n");
+  });
+
+  it("waits for the end of a link split across output chunks, so its state is kept", async () => {
+    const fake = fakeLoginProcess();
+    const manager = new ClaudeLoginManager({ spawnLogin: () => fake.child, verifyLogin: async () => {}, timeoutMs: 1_000, urlWaitMs: 1_000 });
+    const started = manager.start("shuai");
+    fake.stdout.write("visit: https://claude.com/cai/oauth/authorize?code=true");
+    await new Promise((r) => setImmediate(r));
+    fake.stdout.write("&state=test-state\nPaste code here > ");
+    await expect(started).resolves.toEqual({ url: LOGIN_URL, reused: false });
+    expect(await failureOf(manager.complete("shuai", "one-time-code#other-state"))).toEqual({ kind: "state_mismatch" });
+    manager.stop();
+  });
+
+  it("fails start() soon, with what the CLI said, when no link comes", async () => {
+    const fake = fakeLoginProcess();
+    const manager = new ClaudeLoginManager({ spawnLogin: () => fake.child, verifyLogin: async () => {}, timeoutMs: 60_000, urlWaitMs: 10 });
+    const started = manager.start("shuai");
+    fake.stdout.write("Opening browser to sign in…\nVisit: https://example.com/elsewhere\n");
+    const failure = await failureOf(started);
+    expect(failure.kind).toBe("start_failed");
+    expect(failure).toMatchObject({ detail: expect.stringContaining("Visit: https://example.com/elsewhere") });
+    expect(fake.kill).toHaveBeenCalledOnce();
+    // The flow is gone: /login can be sent again.
+    expect(await failureOf(manager.complete("shuai", "code#s"))).toEqual({ kind: "none_waiting" });
   });
 });
 

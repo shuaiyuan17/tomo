@@ -80,6 +80,7 @@ import { RunningAgentsLedger } from "./agent/running-agents-ledger.js";
 import { InterruptedAgentNotices } from "./agent/interrupted-agent-notices.js";
 import { DurableInbox, LEGACY_INBOX_FILENAME } from "./agent/durable-inbox.js";
 import { ChatCommandHandler, backupConfigFile } from "./agent/commands.js";
+import { boundCommandHandoff, isDetachableCommand } from "./agent/command-handoff.js";
 import type { TaskBoard } from "./web/tasks.js";
 import { describeSessionModel, switchSessionModel, type ModelSwitchOutcome } from "./agent/model-switch.js";
 import { prepareSettledSessionRewind } from "./agent/settled-rewind.js";
@@ -447,6 +448,7 @@ export class Agent {
     // The refresh (a real usage read) is wired by the daemon's start (setQuotaRefresh), never in tests.
     this.quotaGate = new QuotaGateReader({ path: join(usageDataDir(config.tomoHome), "limits.ndjson") });
     this.commands = new ChatCommandHandler({
+      isStopping: () => this.stopping,
       router: this.router,
       sessions: this.sessions,
       pauses: this.pauses,
@@ -1083,8 +1085,12 @@ export class Agent {
       // No owner set up: there is nobody to tell, so nothing to wait for.
       return owner === undefined || this.queuePendingNote(owner, markOwnerAudience(formatTomoEvent("skipped-message", `The owner could not be reached with this; pass it on: ${text}`)));
     });
-    channel.onCommand((cmd, chatId, senderName, args, senderId) =>
-      this.commands.handle(channel, cmd, chatId, senderName, args, senderId));
+    channel.onCommand((cmd, chatId, senderName, args, senderId) => {
+      const run = this.commands.handle(channel, cmd, chatId, senderName, args, senderId);
+      // A command waiting on something outside Tomo (/login) holds the
+      // channel's inbound queue for a bounded time only.
+      return isDetachableCommand(cmd) ? boundCommandHandoff(run, { command: cmd, channel: channel.name }) : run;
+    });
     this.channels.push(channel);
   }
 

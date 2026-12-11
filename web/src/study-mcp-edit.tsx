@@ -23,8 +23,8 @@ const MAX_ADD = 16;
 
 type Entry = Record<string, unknown>;
 const isEntry = (value: unknown): value is Entry => typeof value === "object" && value !== null && !Array.isArray(value);
-/** An entry, not a map of entries: it says how to reach the server. */
-const looksLikeServer = (value: Entry) => "command" in value || "url" in value || "type" in value;
+/** An entry, not a map of entries: it says how to reach the server (a map may hold a server named "command"). */
+const looksLikeServer = (value: Entry) => typeof value.command === "string" || typeof value.url === "string" || typeof value.type === "string";
 
 export type McpPaste = { servers: Record<string, Entry> } | { error: Message };
 
@@ -44,9 +44,11 @@ export function parseMcpPaste(text: string, name = ""): McpPaste {
   }
   if (!isEntry(value)) return { error: deferred.t("study:mcp.edit.paste.noServers") };
   let map: unknown = value;
-  if (isEntry(value.mcpServers)) map = value.mcpServers;
-  else if (isEntry(value.servers)) map = value.servers;
-  else if (isEntry(value.mcp) && isEntry(value.mcp.servers)) map = value.mcp.servers;
+  // A wrapper, unless what it wraps is one server (then it is a server named so).
+  const wrapped = (inner: unknown): inner is Entry => isEntry(inner) && !looksLikeServer(inner);
+  if (wrapped(value.mcpServers)) map = value.mcpServers;
+  else if (wrapped(value.servers)) map = value.servers;
+  else if (isEntry(value.mcp) && wrapped(value.mcp.servers)) map = value.mcp.servers;
   if (!isEntry(map)) return { error: deferred.t("study:mcp.edit.paste.noServers") };
   if (looksLikeServer(map)) {
     if (!name.trim()) return { error: deferred.t("study:mcp.edit.paste.needsName") };

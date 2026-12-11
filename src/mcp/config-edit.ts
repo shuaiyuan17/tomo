@@ -60,7 +60,8 @@ export function editMcpServers(configPath: string, backupPath: string, edit: Mcp
         if (Object.hasOwn(servers, name)) return { ok: false, error: "mcp_exists", name };
         // "__proto__" passes the name pattern but is no name to keep in a plain object.
         if (!SERVER_NAME_RE.test(name) || name === "__proto__") return { ok: false, error: "mcp_invalid", name, problem: "invalid name" };
-        const { problemByServer } = inspectExternalMcpServers({ [name]: edit.servers[name] }, {});
+        // Checked as it would load once enabled, so a disabled entry cannot hide a broken one.
+        const { problemByServer } = inspectExternalMcpServers({ [name]: withoutToggle(edit.servers[name]!) }, {});
         const problem = Object.hasOwn(problemByServer, name) ? problemByServer[name] : undefined;
         if (problem) return { ok: false, error: "mcp_invalid", name, problem };
       }
@@ -73,9 +74,12 @@ export function editMcpServers(configPath: string, backupPath: string, edit: Mcp
       } else {
         const entry = servers[edit.name];
         if (!isRecord(entry)) return { ok: false, error: "mcp_invalid", name: edit.name, problem: "the entry is not an object" };
-        const rest = { ...entry };
-        delete rest.enabled;
-        delete rest.disabled;
+        const rest = withoutToggle(entry);
+        if (edit.enabled) {
+          const { problemByServer } = inspectExternalMcpServers({ [edit.name]: rest }, {});
+          const problem = Object.hasOwn(problemByServer, edit.name) ? problemByServer[edit.name] : undefined;
+          if (problem) return { ok: false, error: "mcp_invalid", name: edit.name, problem };
+        }
         put(servers, edit.name, edit.enabled ? rest : { ...rest, enabled: false });
       }
     }
@@ -87,6 +91,14 @@ export function editMcpServers(configPath: string, backupPath: string, edit: Mcp
     writeJsonAtomicSync(configPath, file, { mode: 0o600 });
     return { ok: true, names: edit.op === "add" ? Object.keys(edit.servers) : [edit.name] };
   });
+}
+
+/** The entry without `enabled` / `disabled`. */
+function withoutToggle(entry: Record<string, unknown>): Record<string, unknown> {
+  const rest = { ...entry };
+  delete rest.enabled;
+  delete rest.disabled;
+  return rest;
 }
 
 /** An own property even for a name like "__proto__" (plain assignment would set the prototype). */

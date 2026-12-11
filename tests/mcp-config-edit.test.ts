@@ -52,6 +52,15 @@ describe("editMcpServers", () => {
     expect(read()).toEqual({ mcpServers: { docs: { url: "https://docs.example/mcp" } } });
   });
 
+  it("never writes an entry that would stop Tomo from starting once enabled, even one added disabled", () => {
+    const broken = { type: "http", enabled: false };
+    writeFileSync(file, JSON.stringify({ mcpServers: { broken } }));
+    expect(editMcpServers(file, backup, { op: "set-enabled", name: "broken", enabled: true, from: digest({ broken }, "broken") }))
+      .toMatchObject({ ok: false, error: "mcp_invalid", name: "broken", problem: expect.stringContaining("url") });
+    expect(editMcpServers(file, backup, { op: "add", servers: { other: { type: "http", enabled: false } } })).toMatchObject({ ok: false, error: "mcp_invalid", name: "other" });
+    expect(read()).toEqual({ mcpServers: { broken } });
+  });
+
   it("removes an entry, and says when it is gone already", () => {
     const docs = { url: "https://docs.example/mcp" };
     writeFileSync(file, JSON.stringify({ mcpServers: { docs, notes: { command: "n" } } }));

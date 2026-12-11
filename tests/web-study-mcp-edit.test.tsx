@@ -36,6 +36,11 @@ describe("reading a pasted server", () => {
     expect(fails('{ "command": "notes-mcp" }')).toBe("study:mcp.edit.paste.needsName");
     expect(ok('{ "command": "notes-mcp" }', "notes")).toEqual({ notes: { command: "notes-mcp" } });
   });
+  it("reads servers named like the fields of an entry, or like a wrapper, as servers", () => {
+    expect(ok('{ "mcpServers": { "command": { "command": "npx" }, "url": { "url": "https://u.example" } } }')).toEqual({ command: { command: "npx" }, url: { url: "https://u.example" } });
+    expect(ok('{ "servers": { "command": "s-mcp" } }')).toEqual({ servers: { command: "s-mcp" } });
+  });
+
   it("says what is wrong with the rest", () => {
     expect(fails("")).toBe("study:mcp.edit.paste.empty");
     expect(fails("{ mcpServers: ")).toBe("study:mcp.edit.paste.invalidJson");

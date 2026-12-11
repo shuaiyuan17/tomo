@@ -48,8 +48,9 @@ export function editMcpServers(configPath: string, backupPath: string, edit: Mcp
     }
 
     // Where the servers live: `mcpServers`, or the older `mcp.servers` when only that is used.
-    const legacy = file.mcpServers === undefined && isRecord(file.mcp) && isRecord(file.mcp.servers);
-    const current = legacy ? (file.mcp as Record<string, unknown>).servers : file.mcpServers;
+    // (`mcpServers: null` counts as unset, as the loader reads it.)
+    const legacy = file.mcpServers == null && isRecord(file.mcp) && isRecord(file.mcp.servers);
+    const current = legacy ? (file.mcp as Record<string, unknown>).servers : file.mcpServers ?? undefined;
     if (current !== undefined && !isRecord(current)) return { ok: false, error: "config_unreadable" };
     const servers: Record<string, unknown> = { ...(current ?? {}) };
     const digests = mcpEntryFingerprints(servers);
@@ -60,9 +61,9 @@ export function editMcpServers(configPath: string, backupPath: string, edit: Mcp
         if (Object.hasOwn(servers, name)) return { ok: false, error: "mcp_exists", name };
         // "__proto__" passes the name pattern but is no name to keep in a plain object.
         if (!SERVER_NAME_RE.test(name) || name === "__proto__") return { ok: false, error: "mcp_invalid", name, problem: "invalid name" };
-        // Checked as it would load once enabled, so a disabled entry cannot hide a broken one.
-        const { problemByServer } = inspectExternalMcpServers({ [name]: withoutToggle(edit.servers[name]!) }, {});
-        const problem = Object.hasOwn(problemByServer, name) ? problemByServer[name] : undefined;
+        // Checked as written (its enabled / disabled values), then as it would
+        // load once enabled, so a disabled entry cannot hide a broken one.
+        const problem = loadProblem(name, edit.servers[name]!) ?? loadProblem(name, withoutToggle(edit.servers[name]!));
         if (problem) return { ok: false, error: "mcp_invalid", name, problem };
       }
       for (const name of names) put(servers, name, edit.servers[name]);
@@ -76,8 +77,7 @@ export function editMcpServers(configPath: string, backupPath: string, edit: Mcp
         if (!isRecord(entry)) return { ok: false, error: "mcp_invalid", name: edit.name, problem: "the entry is not an object" };
         const rest = withoutToggle(entry);
         if (edit.enabled) {
-          const { problemByServer } = inspectExternalMcpServers({ [edit.name]: rest }, {});
-          const problem = Object.hasOwn(problemByServer, edit.name) ? problemByServer[edit.name] : undefined;
+          const problem = loadProblem(edit.name, rest);
           if (problem) return { ok: false, error: "mcp_invalid", name: edit.name, problem };
         }
         put(servers, edit.name, edit.enabled ? rest : { ...rest, enabled: false });
@@ -91,6 +91,12 @@ export function editMcpServers(configPath: string, backupPath: string, edit: Mcp
     writeJsonAtomicSync(configPath, file, { mode: 0o600 });
     return { ok: true, names: edit.op === "add" ? Object.keys(edit.servers) : [edit.name] };
   });
+}
+
+/** Why the daemon would drop this entry, or undefined. */
+function loadProblem(name: string, entry: unknown): string | undefined {
+  const { problemByServer } = inspectExternalMcpServers({ [name]: entry }, {});
+  return Object.hasOwn(problemByServer, name) ? problemByServer[name] : undefined;
 }
 
 /** The entry without `enabled` / `disabled`. */

@@ -58,6 +58,7 @@ describe("editMcpServers", () => {
     expect(editMcpServers(file, backup, { op: "set-enabled", name: "broken", enabled: true, from: digest({ broken }, "broken") }))
       .toMatchObject({ ok: false, error: "mcp_invalid", name: "broken", problem: expect.stringContaining("url") });
     expect(editMcpServers(file, backup, { op: "add", servers: { other: { type: "http", enabled: false } } })).toMatchObject({ ok: false, error: "mcp_invalid", name: "other" });
+    expect(editMcpServers(file, backup, { op: "add", servers: { quoted: { command: "node", enabled: "false" } } })).toMatchObject({ ok: false, error: "mcp_invalid", name: "quoted" });
     expect(read()).toEqual({ mcpServers: { broken } });
   });
 
@@ -74,6 +75,15 @@ describe("editMcpServers", () => {
     writeFileSync(file, JSON.stringify({ mcp: { servers: { docs: { url: "https://docs.example/mcp" } }, other: 1 } }));
     expect(editMcpServers(file, backup, { op: "add", servers: { notes: { command: "n" } } })).toMatchObject({ ok: true });
     expect(read()).toEqual({ mcp: { servers: { docs: { url: "https://docs.example/mcp" }, notes: { command: "n" } }, other: 1 } });
+  });
+
+  it("reads mcpServers: null as unset, as the loader does", () => {
+    writeFileSync(file, JSON.stringify({ mcpServers: null, mcp: { servers: { docs: { url: "https://docs.example/mcp" } } } }));
+    expect(editMcpServers(file, backup, { op: "add", servers: { notes: { command: "n" } } })).toMatchObject({ ok: true });
+    expect(read()).toEqual({ mcpServers: null, mcp: { servers: { docs: { url: "https://docs.example/mcp" }, notes: { command: "n" } } } });
+    writeFileSync(file, JSON.stringify({ mcpServers: null }));
+    expect(editMcpServers(file, backup, { op: "add", servers: { notes: { command: "n" } } })).toMatchObject({ ok: true });
+    expect(read()).toEqual({ mcpServers: { notes: { command: "n" } } });
   });
 
   it("takes names like constructor as ordinary entries, and refuses __proto__", () => {

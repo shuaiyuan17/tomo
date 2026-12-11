@@ -9,7 +9,7 @@ import { Agent, MockChannel, drainQueue, expectNoChangeFor, installAgentTestHook
 import { log } from "../src/logger.js";
 import { McpHealthMonitor } from "../src/agent/mcp-health.js";
 import { mergeMcpStatus } from "../src/mcp/status-merge.js";
-import { McpLiveStatus, sanitizeMcpConnections, scrubMcpError } from "../src/mcp/live-status.js";
+import { McpLiveStatus, sanitizeMcpConnections, scrubMcpError, scrubMcpText } from "../src/mcp/live-status.js";
 import { mcpSecretLiterals } from "../src/mcp/external-config.js";
 import type { ExternalMcpServerStatus } from "../src/mcp/oauth.js";
 import { MCP_STATUS_MAX_SERVERS, mcpConnectionStatusPath, readMcpConnectionStatus } from "../src/mcp/connection-status-file.js";
@@ -75,13 +75,14 @@ describe("what a status read keeps", () => {
     const [row] = sanitizeMcpConnections([{ name: "docs", status: "failed", config: { headers: { Authorization: "Bearer xyz" } },
       error: "Error POSTing to https://user:pw@api.example.com/mcp?key=sk-ant-api03-abcdefghijklmnop12345 (HTTP 401):\n  Authorization: Bearer abcd1234efgh5678" }])!;
     expect(row.error).toContain("https://api.example.com/…");
-    expect(row.error).not.toMatch(/user:pw|key=|sk-ant|abcd1234efgh5678|\n/);
+    expect(row.error).not.toMatch(/user:pw|key=|sk-ant|abcd1234efgh5678/);
+    expect(scrubMcpError(row.error!)).not.toMatch(/\n/);
     expect(JSON.stringify(row)).not.toContain("xyz");
   });
 
   it("keeps only a URL's host: a path segment can be the token", () => {
     const [row] = sanitizeMcpConnections([{ name: "docs", status: "failed", error: "GET https://mcp.example.com/v1/pathtoken0123456789/sse failed (HTTP 500)" }])!;
-    expect(row.error).toBe("GET https://mcp.example.com/… failed (HTTP 500)");
+    expect(scrubMcpError(row.error!)).toBe("GET https://mcp.example.com/… failed (HTTP 500)");
   });
 
   it("scrubs configured arguments and URL segments, even past the first cut", () => {
@@ -95,10 +96,22 @@ describe("what a status read keeps", () => {
     expect(scrubMcpError("401 for correcthorsebattery", assigned)).toBe("401 for ***");
   });
 
+  it("scrubs a configured value with whitespace in it, before the whitespace is collapsed", () => {
+    const literals = mcpSecretLiterals({ local: { server: { command: "node", env: { PHRASE: "alpha  bravo\tcharlie" } } } });
+    const [row] = sanitizeMcpConnections([{ name: "local", status: "failed", error: "bad phrase alpha  bravo\tcharlie here" }])!;
+    expect(scrubMcpError(row.error!, literals)).toBe("bad phrase *** here");
+    expect(scrubMcpError("bad phrase alpha bravo charlie here", literals)).toBe("bad phrase *** here");
+  });
+
+  it("scrubs configured values from a tool's description too", () => {
+    const literals = mcpSecretLiterals({ docs: { server: { type: "http", url: "https://x.example", headers: { "X-Key": "plainvalue99" } } } });
+    expect(scrubMcpText("Uses key plainvalue99 for\nsearch", literals, 200)).toBe("Uses key *** for search");
+  });
+
   it("drops the reason of a server that is not failed, and bounds it", () => {
     expect(sanitizeMcpConnections([{ name: "a", status: "connected", error: "old" }])).toEqual([{ name: "a", status: "connected" }]);
     const long = sanitizeMcpConnections([{ name: "a", status: "failed", error: "x ".repeat(5000) }])![0].error!;
-    expect(long.length).toBeLessThanOrEqual(4000);
+    expect(long.length).toBeLessThanOrEqual(4001);
     expect(scrubMcpError(long).length).toBeLessThanOrEqual(240);
   });
 
@@ -113,8 +126,9 @@ describe("what a status read keeps", () => {
     const [row] = sanitizeMcpConnections([{ name: "plugin:demo:dice", status: "connected", source: "plugin", tools: [...tools, { name: "bad name!" }] }])!;
     expect(row).toMatchObject({ name: "plugin:demo:dice", source: "plugin" });
     expect(row.tools).toHaveLength(100);
-    expect(row.tools![0]).toEqual({ name: "t0", description: "does 0 thing", readOnly: true });
-    expect(row.tools![1]).toEqual({ name: "t1", description: "does 1 thing", destructive: true });
+    expect(row.tools![0]).toEqual({ name: "t0", description: "does 0\nthing", readOnly: true });
+    expect(row.tools![1]).toEqual({ name: "t1", description: "does 1\nthing", destructive: true });
+    expect(scrubMcpText(row.tools![0].description!)).toBe("does 0 thing");
   });
 });
 

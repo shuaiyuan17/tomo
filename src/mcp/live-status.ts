@@ -35,26 +35,47 @@ function oneLine(text: string, max: number): string {
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
 
+const URL_RE = /\b([a-z][a-z0-9+.-]*:\/\/)(?:[^\s/@"'<>]*@)?([^\s/?#"'<>]+)[^\s"'<>]*/gi;
+/** A URL keeps only its scheme and host: a path, query or userinfo can carry a token. */
+function hostsOnly(text: string): string {
+  return text.replace(URL_RE, (_m, scheme: string, host: string) => `${scheme}${host}/…`);
+}
+
+/** Bounded, credential-shaped values scrubbed, whitespace kept (see MAX_MCP_RAW_ERROR_CHARS): a cut text ends in "…". */
+function rawText(text: string, max: number, urls: boolean): string {
+  const scrubbed = scrubSecretValues(urls ? hostsOnly(text) : text);
+  return scrubbed.length > max ? `${scrubbed.slice(0, max)}…` : scrubbed;
+}
+
 /**
- * An SDK error made fit to show: credentials scrubbed (broker values and
- * credential-shaped text), a URL's userinfo and query dropped (tokens ride
- * there), then one bounded line.
+ * Text from a server made fit to show: the configured values (`literals`)
+ * replaced as written and with their whitespace collapsed, the start of one
+ * left at the end of a cut text, credential-shaped text, then one bounded
+ * line. `urls`: keep only each URL's host (for an error).
  */
-export function scrubMcpError(text: string, literals: readonly string[] = [], max = MAX_MCP_ERROR_CHARS): string {
+export function scrubMcpText(text: string, literals: readonly string[] = [], max = MAX_MCP_ERROR_CHARS, urls = false): string {
+  const usable = literals.filter((literal) => literal.length >= 4);
   let out = text;
-  for (const literal of literals) {
-    if (literal.length >= 4) out = out.split(literal).join("***");
+  for (const literal of usable) out = out.split(literal).join("***");
+  out = out.replace(/\s+/g, " ").trim();
+  for (const literal of usable) {
+    const collapsed = literal.replace(/\s+/g, " ").trim();
+    if (collapsed.length >= 4) out = out.split(collapsed).join("***");
   }
-  // A text cut short earlier (see MAX_MCP_RAW_ERROR_CHARS) may end in the start of one.
-  const tail = out.endsWith("…") ? out.slice(0, -1) : out;
-  for (const literal of literals) {
-    for (let k = Math.min(literal.length - 1, tail.length); k >= 4; k--) {
-      if (tail.endsWith(literal.slice(0, k))) { out = `${tail.slice(0, tail.length - k)}***…`; break; }
+  if (out.endsWith("…")) {
+    const tail = out.slice(0, -1);
+    for (const literal of usable) {
+      for (let k = Math.min(literal.length - 1, tail.length); k >= 4; k--) {
+        if (tail.endsWith(literal.slice(0, k))) { out = `${tail.slice(0, tail.length - k)}***…`; break; }
+      }
     }
   }
-  // A URL keeps only its scheme and host: a path, query or userinfo can carry a token.
-  out = out.replace(/\b([a-z][a-z0-9+.-]*:\/\/)(?:[^\s/@"'<>]*@)?([^\s/?#"'<>]+)[^\s"'<>]*/gi, (_m, scheme: string, host: string) => `${scheme}${host}/…`);
-  return oneLine(scrubSecretValues(out), max);
+  return oneLine(scrubSecretValues(urls ? hostsOnly(out) : out), max);
+}
+
+/** An SDK error made fit to show (scrubMcpText, URLs cut to their host). */
+export function scrubMcpError(text: string, literals: readonly string[] = [], max = MAX_MCP_ERROR_CHARS): string {
+  return scrubMcpText(text, literals, max, true);
 }
 
 function sanitizeTools(raw: unknown): McpTool[] | undefined {
@@ -64,7 +85,8 @@ function sanitizeTools(raw: unknown): McpTool[] | undefined {
     const { name, description, annotations } = item as { name?: unknown; description?: unknown; annotations?: unknown };
     if (typeof name !== "string" || !TOOL_NAME_RE.test(name)) return [];
     const notes = annotations && typeof annotations === "object" ? annotations as { readOnly?: unknown; destructive?: unknown } : {};
-    const text = typeof description === "string" ? oneLine(description, MAX_MCP_TOOL_DESCRIPTION_CHARS) : "";
+    // Cut to one line and MAX_MCP_TOOL_DESCRIPTION_CHARS by the daemon, after it scrubs the configured values (Agent.readMcpStatuses).
+    const text = typeof description === "string" ? rawText(description, MAX_MCP_RAW_ERROR_CHARS, false).trim() : "";
     return [{
       name,
       ...(text ? { description: text } : {}),
@@ -88,7 +110,7 @@ export function sanitizeMcpConnections(raw: unknown): McpConnection[] | null {
     if (!item || typeof item !== "object") return [];
     const { name, status, error, tools, source } = item as { name?: unknown; status?: unknown; error?: unknown; tools?: unknown; source?: unknown };
     if (typeof name !== "string" || !MCP_LIVE_NAME_RE.test(name) || typeof status !== "string" || !STATES.has(status)) return [];
-    const clean = status === "failed" && typeof error === "string" ? scrubMcpError(error, [], MAX_MCP_RAW_ERROR_CHARS) : "";
+    const clean = status === "failed" && typeof error === "string" ? rawText(error, MAX_MCP_RAW_ERROR_CHARS, true).trim() : "";
     const toolList = status === "connected" ? sanitizeTools(tools) : undefined;
     const from = source === "plugin" || name.startsWith("plugin:") ? "plugin" : source === "sdk" ? "sdk" : undefined;
     return [{

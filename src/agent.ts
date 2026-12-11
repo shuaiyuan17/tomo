@@ -66,7 +66,7 @@ import { createTomoInternalMcpServer } from "./mcp/internal-server.js";
 import { McpOAuthManager, TOKEN_REFRESH_SWEEP_INTERVAL_MS } from "./mcp/oauth.js";
 import { mcpConnectionStatusPath, writeMcpConnectionStatus } from "./mcp/connection-status-file.js";
 import { mcpSecretLiterals } from "./mcp/external-config.js";
-import { scrubMcpError, type McpConnection } from "./mcp/live-status.js";
+import { MAX_MCP_TOOL_DESCRIPTION_CHARS, scrubMcpError, scrubMcpText, type McpConnection } from "./mcp/live-status.js";
 import { log } from "./logger.js";
 import { shortErrorMessage } from "./error-text.js";
 import { startChannels } from "./agent/channel-starter.js";
@@ -3353,7 +3353,12 @@ export class Agent {
     const literals = mcpSecretLiterals(config.mcpServers ?? {});
     return statuses.map(({ key, connections }) => ({
       key,
-      connections: connections?.map((c) => c.error ? { ...c, error: scrubMcpError(c.error, literals) } : c) ?? null,
+      connections: connections?.map((c) => ({
+        ...c,
+        ...(c.error ? { error: scrubMcpError(c.error, literals) } : {}),
+        ...(c.tools ? { tools: c.tools.map((tool) => tool.description
+          ? { ...tool, description: scrubMcpText(tool.description, literals, MAX_MCP_TOOL_DESCRIPTION_CHARS) } : tool) } : {}),
+      })) ?? null,
     }));
   }
 

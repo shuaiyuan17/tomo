@@ -119,9 +119,11 @@ describe("chat commands", () => {
     let finish!: (v: { verified: boolean }) => void;
     withFakeLogin(agent, { complete: vi.fn(() => new Promise((resolve) => { finish = resolve; })) });
     const { log } = await import("../src/logger.js");
-    const commands = (agent as unknown as { commands: { handle: (...a: unknown[]) => Promise<void>; stop(): void } }).commands;
+    const commands = (agent as unknown as { commands: { handle: (...a: unknown[]) => Promise<void> } }).commands;
     const handled = commands.handle(tg, "login", "12345", "Shuai", "secret-code#test", "12345");
-    commands.stop();
+    // Agent.stop() marks itself stopping before its first await, long before
+    // it reaches commands.stop(): that alone must already rule a restart out.
+    (agent as unknown as { stopping: boolean }).stopping = true;
     finish({ verified: true });
     await handled;
     expect(vi.mocked(log.info)).toHaveBeenCalledWith("Not restarting after a command: Tomo is stopping");

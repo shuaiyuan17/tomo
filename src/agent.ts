@@ -448,6 +448,7 @@ export class Agent {
     // The refresh (a real usage read) is wired by the daemon's start (setQuotaRefresh), never in tests.
     this.quotaGate = new QuotaGateReader({ path: join(usageDataDir(config.tomoHome), "limits.ndjson") });
     this.commands = new ChatCommandHandler({
+      isStopping: () => this.stopping,
       router: this.router,
       sessions: this.sessions,
       pauses: this.pauses,

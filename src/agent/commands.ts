@@ -56,6 +56,8 @@ function modelRefusalText(t: OwnerT<"commands">, reason: ModelSwitchRefusal, arg
 }
 
 export interface ChatCommandDeps {
+  /** Tomo has begun to stop: a command must not restart it (Agent.stopping). */
+  isStopping?: () => boolean;
   router: OwnerRouter;
   sessions: SessionStore;
   /** Shared with the Agent — paused groups are dropped at message receipt. */
@@ -728,13 +730,22 @@ export class ChatCommandHandler {
     }
   }
 
+  /** Tomo is stopping (or stopped): a restart now would undo a `tomo stop`. */
+  private get stopping(): boolean {
+    return this.stopped || this.deps.isStopping?.() === true;
+  }
+
   private scheduleRestart(): void {
-    if (this.stopped) {
+    if (this.stopping) {
       log.info("Not restarting after a command: Tomo is stopping");
       return;
     }
     if (process.env.NODE_ENV === "test") return;
     setTimeout(() => {
+      if (this.stopping) {
+        log.info("Not restarting after a command: Tomo is stopping");
+        return;
+      }
       const cli = process.argv[1];
       if (!cli) {
         // No CLI to run `tomo restart`: stop, exiting non-zero so the

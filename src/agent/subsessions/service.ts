@@ -39,6 +39,7 @@ export { planNeedsReason } from "./record-helpers.js";
 import { REPORT_NOTE_EXCERPT, ReportDelivery } from "./report-delivery.js";
 export { REPORT_RETRY_MAX, REPORT_RETRY_MS } from "./report-delivery.js";
 import { IdleReminder } from "./idle-reminder.js";
+import { NotifyWakeLimiter } from "./notify-wake.js";
 export { IDLE_RECHECK_MS, PROMPT_CACHE_TTL_MS } from "./idle-reminder.js";
 
 const MANAGED_OFF = new UnavailableBackend("cloud tasks (managedAgents) are turned off or have no API key");
@@ -198,22 +199,7 @@ interface PlannedTurn {
   approvalSeq?: number;
 }
 
-/**
- * How often a task's unprompted messages (task_reply with nothing from the
- * owner to answer) may wake the main session. The first one in a window wakes
- * it at once; the ones after it within the window are handed over the same
- * way but wake nothing: they ride in with whatever turn the main session runs
- * next, and if none has read them by the end of the window, one wake brings
- * them all. Answers to the owner and questions (task_ask) are never held, nor
- * is a report. 11/29: a task sent about 8 progress messages in one stretch,
- * each one a turn on the main session.
- *
- * In memory on purpose: a restart starts every window over, and the start's
- * own wake for unread notes reads what was held. A restart is rare and wakes
- * the main session anyway; one extra wake after it costs less than another
- * persisted field.
- */
-export const NOTIFY_WAKE_WINDOW_MS = 15 * 60_000;
+export { NOTIFY_WAKE_WINDOW_MS } from "./notify-wake.js";
 
 /**
  * The sub-session state machine at work: spawn, the scheduler, the per-task
@@ -244,10 +230,13 @@ export class SubsessionService {
   private readonly inflight = new Map<string, TurnInFlight>();
   /** Tasks whose last turn did not complete (its start or "continue" runs again, with no input to mark it). */
   private readonly lastTurnFailed = new Set<string>();
-  /** Per task, when an unprompted message of it last woke the main session (see NOTIFY_WAKE_WINDOW_MS). */
-  private readonly notifyWokeAt = new Map<string, number>();
-  /** Per task, unprompted messages handed over without a wake, and the timer that wakes for them. */
-  private readonly heldNotify = new Map<string, { parentKey: string; names: Set<string>; timer: NodeJS.Timeout; at: number }>();
+  /** How often a task's unprompted messages may wake the main session (notify-wake.ts). */
+  private readonly notifyWakes = new NotifyWakeLimiter({
+    now: () => this.now(),
+    open: () => this.open,
+    hasPendingNote: (parentKey, match) => this.deps.hasPendingNote(parentKey, match),
+    wakeForMessages: (parentKey) => this.wakeForMessages(parentKey),
+  });
   private turnSerial = 0;
   /**
    * task_finish refused for unread input, per task (runtime only): in how
@@ -1089,73 +1078,11 @@ export class SubsessionService {
     if (kind === "notify") {
       // The same message again (a retried turn): no new note, and it keeps the
       // wake it had (held, or the one already sent and its retries).
-      const heldUntil = already ? this.heldAt(record.id, matched ?? name) : this.wakeForNews(record, name);
+      const heldUntil = already ? this.notifyWakes.heldAt(record.id, matched ?? name) : this.notifyWakes.wake(record, name);
       return heldUntil === undefined ? { ok: true, via: "main" } : { ok: true, via: "main", heldUntil };
     }
     this.wakeForMessages(record.parentKey);
     return { ok: true, via: "main" };
-  }
-
-  /**
-   * An unprompted message of the task is on the main session's queue: wake it
-   * now if no unprompted message of this task woke it in the last
-   * NOTIFY_WAKE_WINDOW_MS, otherwise hold the wake to the end of that window
-   * (one wake for everything held). Returns when the held wake comes.
-   */
-  private wakeForNews(record: SubsessionRecord, name: string): number | undefined {
-    // The same words said twice in one turn are two notes of one name: the
-    // second goes with the first, whose wake (or hold) covers both.
-    let named = 0;
-    this.deps.hasPendingNote(record.parentKey, (n) => { if (messageNoteNameOf(n) === name) named += 1; return false; });
-    if (named > 1) return this.heldAt(record.id, name);
-    const now = this.now();
-    const last = this.notifyWokeAt.get(record.id);
-    const held = this.heldNotify.get(record.id);
-    if (!held && (last === undefined || now - last >= NOTIFY_WAKE_WINDOW_MS)) {
-      this.notifyWokeAt.set(record.id, now);
-      this.wakeForMessages(record.parentKey);
-      return undefined;
-    }
-    if (held) {
-      held.names.add(name);
-      return held.at;
-    }
-    const at = (last ?? now) + NOTIFY_WAKE_WINDOW_MS;
-    const timer = setTimeout(() => this.releaseHeldNews(record.id), Math.max(0, at - now));
-    timer.unref?.();
-    this.heldNotify.set(record.id, { parentKey: record.parentKey, names: new Set([name]), timer, at });
-    return at;
-  }
-
-  /** The end of a task's window: its held messages count as unread again, and wake the main session if no turn read them. */
-  private releaseHeldNews(id: string): void {
-    const held = this.heldNotify.get(id);
-    if (!held) return;
-    clearTimeout(held.timer);
-    this.heldNotify.delete(id);
-    if (!this.open) return;
-    const unread = this.deps.hasPendingNote(held.parentKey, (n) => {
-      const other = messageNoteNameOf(n);
-      return other !== undefined && held.names.has(other);
-    });
-    if (!unread) return;
-    this.notifyWokeAt.set(id, this.now());
-    this.wakeForMessages(held.parentKey);
-  }
-
-  /** When the held wake for this task's note comes, if it is held. */
-  private heldAt(id: string, name: string): number | undefined {
-    const held = this.heldNotify.get(id);
-    return held?.names.has(name) ? held.at : undefined;
-  }
-
-  /** Is this note an unprompted message whose wake is held (see wakeForNews)? */
-  private isHeldNote(note: string): boolean {
-    if (this.heldNotify.size === 0) return false;
-    const name = messageNoteNameOf(note);
-    if (name === undefined) return false;
-    for (const held of this.heldNotify.values()) if (held.names.has(name)) return true;
-    return false;
   }
 
   private withdrawMessageNote(parentKey: string, match: (note: string) => boolean): boolean {
@@ -1201,7 +1128,7 @@ export class SubsessionService {
    */
   hasWakeNote(parentKey: string): boolean {
     return this.deps.hasPendingNote(parentKey, (n) => isReportNote(n)
-      || (messageNoteNameOf(n) !== undefined && !this.isHeldNote(n)));
+      || (messageNoteNameOf(n) !== undefined && !this.notifyWakes.isHeldNote(n)));
   }
 
   /** Track a message that did or did not reach its destination (see sendOut). */
@@ -1712,10 +1639,7 @@ export class SubsessionService {
     if (this.registryRecheckTimer) clearTimeout(this.registryRecheckTimer);
     this.registryRecheckTimer = undefined;
     this.registryHeld.clear();
-    // Held news stays on the queue: the next start's unread-note wake reads it.
-    for (const held of this.heldNotify.values()) clearTimeout(held.timer);
-    this.heldNotify.clear();
-    this.notifyWokeAt.clear();
+    this.notifyWakes.stop();
   }
 
   /**

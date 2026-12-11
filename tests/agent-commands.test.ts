@@ -109,6 +109,24 @@ describe("chat commands", () => {
     }
   });
 
+  it("a /login that finishes after Tomo was told to stop does not restart it", async () => {
+    resetConfig({
+      identities: [ownerIdentity("shuai", { telegram: "12345" })],
+    });
+    const agent = new Agent();
+    const tg = new MockChannel("telegram");
+    agent.addChannel(tg);
+    let finish!: (v: { verified: boolean }) => void;
+    withFakeLogin(agent, { complete: vi.fn(() => new Promise((resolve) => { finish = resolve; })) });
+    const { log } = await import("../src/logger.js");
+    const commands = (agent as unknown as { commands: { handle: (...a: unknown[]) => Promise<void>; stop(): void } }).commands;
+    const handled = commands.handle(tg, "login", "12345", "Shuai", "secret-code#test", "12345");
+    commands.stop();
+    finish({ verified: true });
+    await handled;
+    expect(vi.mocked(log.info)).toHaveBeenCalledWith("Not restarting after a command: Tomo is stopping");
+  });
+
   it("only /login is let go of: other commands keep holding the queue until they finish", () => {
     expect(isDetachableCommand("login")).toBe(true);
     for (const cmd of ["rewind", "new", "restore", "model", "mcp", "tasks", "summon"]) expect(isDetachableCommand(cmd)).toBe(false);

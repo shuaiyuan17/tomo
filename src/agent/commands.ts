@@ -94,6 +94,12 @@ export interface ChatCommandDeps {
  */
 export class ChatCommandHandler {
   private restoringConfig = false;
+  /**
+   * Tomo is stopping. A /login let go of by its channel (command-handoff.ts)
+   * can still finish its verification afterwards; it must not then restart a
+   * Tomo that was stopped.
+   */
+  private stopped = false;
   private readonly claudeLogin = new ClaudeLoginManager();
 
   constructor(private readonly deps: ChatCommandDeps) {}
@@ -104,6 +110,7 @@ export class ChatCommandHandler {
   }
 
   stop(): void {
+    this.stopped = true;
     this.claudeLogin.stop();
   }
 
@@ -722,6 +729,10 @@ export class ChatCommandHandler {
   }
 
   private scheduleRestart(): void {
+    if (this.stopped) {
+      log.info("Not restarting after a command: Tomo is stopping");
+      return;
+    }
     if (process.env.NODE_ENV === "test") return;
     setTimeout(() => {
       const cli = process.argv[1];

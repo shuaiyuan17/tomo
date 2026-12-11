@@ -1,4 +1,4 @@
-import { chmodSync, closeSync, copyFileSync, existsSync, fsyncSync, openSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, constants as fsConstants, copyFileSync, existsSync, fstatSync, fsyncSync, openSync, readSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 
@@ -96,4 +96,28 @@ function fileMode(path: string): number | undefined {
 /** True when a filesystem call failed because the path does not exist. */
 export function isEnoent(err: unknown): boolean {
   return (err as NodeJS.ErrnoException | null)?.code === "ENOENT";
+}
+
+/**
+ * Read at most `maxBytes` of a regular file. `truncated` when there was
+ * more (only the first `maxBytes` are returned). Opened non-blocking and
+ * checked with fstat, so a FIFO or device in its place cannot hang the
+ * reader. Throws like readFileSync (ENOENT, EACCES, …); something that is
+ * not a regular file throws with code "ENOTREG".
+ */
+export function readFileBoundedSync(path: string, maxBytes: number): { text: string; truncated: boolean } {
+  const fd = openSync(path, fsConstants.O_RDONLY | fsConstants.O_NONBLOCK);
+  try {
+    if (!fstatSync(fd).isFile()) throw Object.assign(new Error(`${path} is not a regular file`), { code: "ENOTREG" });
+    const buffer = Buffer.alloc(maxBytes + 1);
+    let length = 0;
+    while (length < buffer.length) {
+      const bytes = readSync(fd, buffer, length, buffer.length - length, null);
+      if (bytes === 0) break;
+      length += bytes;
+    }
+    return { text: buffer.subarray(0, Math.min(length, maxBytes)).toString("utf8"), truncated: length > maxBytes };
+  } finally {
+    closeSync(fd);
+  }
 }

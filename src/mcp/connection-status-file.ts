@@ -10,9 +10,9 @@
  * (atomic rename). Readers ignore a record whose `pid` is not the running
  * daemon's, and treat anything unreadable as "no record".
  */
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { writeJsonAtomicSync } from "../fs-utils.js";
+import { readFileBoundedSync, writeJsonAtomicSync } from "../fs-utils.js";
 import type { McpConnectionState } from "./live-status.js";
 
 export interface McpServerSeen {
@@ -55,9 +55,9 @@ export function writeMcpConnectionStatus(path: string, record: McpConnectionStat
 /** The record, validated and bounded; null when missing, unreadable or malformed. */
 export function readMcpConnectionStatus(path: string): McpConnectionStatusRecord | null {
   try {
-    const text = readFileSync(path, "utf8");
-    if (text.length > MAX_FILE_BYTES) return null;
-    const raw = JSON.parse(text) as Partial<McpConnectionStatusRecord> | null;
+    const read = readFileBoundedSync(path, MAX_FILE_BYTES);
+    if (read.truncated) return null;
+    const raw = JSON.parse(read.text) as Partial<McpConnectionStatusRecord> | null;
     if (!raw || typeof raw !== "object" || typeof raw.pid !== "number" || typeof raw.updatedAt !== "number"
       || !raw.servers || typeof raw.servers !== "object" || Array.isArray(raw.servers)) return null;
     // fromEntries, not assignment: a server named "__proto__" stays a plain key.

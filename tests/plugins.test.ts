@@ -193,9 +193,12 @@ describe("inspectPlugins", () => {
       { ref: "./missing", status: "not-a-directory", path: join(tmp, "missing") },
     ]);
     // The session start loads exactly the resolved ones, in order.
-    expect(resolvePlugins(specs, claudePluginsDir, tmp)).toEqual(
-      out.flatMap((r) => (r.status === "resolved" ? [r.plugin] : [])),
-    );
+    expect(resolvePlugins(specs, claudePluginsDir, tmp)).toEqual([
+      { type: "local", path: local },
+      { type: "local", path: empty },
+      { type: "local", path: tool },
+      { type: "local", path: tool, skipMcpDiscovery: true },
+    ]);
   });
 
   it("tells a damaged installed_plugins.json from a missing one, once", () => {

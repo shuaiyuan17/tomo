@@ -17,9 +17,9 @@
  * structural one: the block's top-level lines must be `key: value` pairs,
  * comments, list items or indented continuations, and it must be closed.
  */
-import { closeSync, opendirSync, openSync, readSync, statSync, type Dir } from "node:fs";
+import { opendirSync, statSync, type Dir } from "node:fs";
 import { join } from "node:path";
-import { isEnoent } from "../fs-utils.js";
+import { isEnoent, readFileBoundedSync } from "../fs-utils.js";
 
 /** Bundled skills carry this prefix; the owner's own do not (bundled-skills.ts). */
 export const BUNDLED_SKILL_PREFIX = "tomo-";
@@ -116,21 +116,11 @@ function isDirectory(path: string): boolean {
 }
 
 function readHead(path: string): { kind: "ok"; text: string } | { kind: "missing" } | { kind: "unreadable"; detail: string } {
-  let fd: number;
   try {
-    if (!statSync(path).isFile()) return { kind: "unreadable", detail: "not a file" };
-    fd = openSync(path, "r");
+    return { kind: "ok", text: readFileBoundedSync(path, MAX_SKILL_HEAD_BYTES).text };
   } catch (err) {
     if (isEnoent(err)) return { kind: "missing" };
-    return { kind: "unreadable", detail: (err as NodeJS.ErrnoException).code ?? "read failed" };
-  }
-  try {
-    const buffer = Buffer.alloc(MAX_SKILL_HEAD_BYTES);
-    const bytes = readSync(fd, buffer, 0, buffer.length, 0);
-    return { kind: "ok", text: buffer.subarray(0, bytes).toString("utf8") };
-  } catch (err) {
-    return { kind: "unreadable", detail: (err as NodeJS.ErrnoException).code ?? "read failed" };
-  } finally {
-    closeSync(fd);
+    const code = (err as NodeJS.ErrnoException).code;
+    return { kind: "unreadable", detail: code === "ENOTREG" || code === "EISDIR" ? "not a file" : code ?? "read failed" };
   }
 }

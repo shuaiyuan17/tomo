@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -40,6 +41,16 @@ describe("readOAuthTokenSummaries", () => {
       chmodSync(path, 0o000);
       expect(readOAuthTokenSummaries(path)).toEqual({ kind: "unreadable", detail: "EACCES" });
     }
+  });
+
+  it("reads a bounded amount, and refuses what is not a regular file", () => {
+    dir = mkdtempSync(join(tmpdir(), "tomo-oauth-summary-"));
+    const path = join(dir, "mcp-oauth.json");
+    writeFileSync(path, JSON.stringify({ mcpOAuth: {}, pad: "x".repeat(5 * 1024 * 1024) }));
+    expect(readOAuthTokenSummaries(path)).toEqual({ kind: "unreadable", detail: "too large" });
+    rmSync(path);
+    execFileSync("mkfifo", [path]);
+    expect(readOAuthTokenSummaries(path)).toEqual({ kind: "unreadable", detail: "ENOTREG" });
   });
 
   it("reads the same file the OAuth manager writes", () => {

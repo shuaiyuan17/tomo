@@ -289,7 +289,7 @@ export function mcpCheck(env: DoctorEnv): CheckResult | null {
     const warn = (text: string) => { parts.push(text); status = "warn"; };
 
     if (running) {
-      const state = seen?.[name];
+      const state = seen && Object.hasOwn(seen, name) ? seen[name] : undefined;
       if (!seen) parts.push("connection not known (this Tomo has not recorded one yet)");
       else if (!state) parts.push("not reported by a live session yet");
       else if (state.state === "connected") parts.push(`connected ${lasting(env.now - state.since)}`);
@@ -299,7 +299,8 @@ export function mcpCheck(env: DoctorEnv): CheckResult | null {
       else { warn(`failing to connect ${lasting(env.now - state.since)}`); needs.reconnect.push(name); }
     }
 
-    const unset = live?.mcpMissingEnv?.[name] ?? [];
+    const missingEnv = live?.mcpMissingEnv;
+    const unset = missingEnv && Object.hasOwn(missingEnv, name) && Array.isArray(missingEnv[name]) ? missingEnv[name] : [];
     if (unset.length > 0) { warn(`unset variables: ${unset.join(", ")}`); fixes.add(MCP_ENV_FIX); }
 
     if (server.oauthKey !== undefined) {
@@ -336,12 +337,19 @@ export function mcpCheck(env: DoctorEnv): CheckResult | null {
   return { name: "MCP servers", status: warned > 0 ? "warn" : "ok", detail, ...(fixes.size > 0 ? { fix: [...fixes].join("; ") } : {}), items };
 }
 
-/** The names of mcpServers entries config dropped, from their configIssues lines. */
+/**
+ * The mcpServers entries config dropped, from their configIssues lines. A
+ * name is shown only when it looks like a name: an invalid key may be a
+ * pasted URL or token, which the Config line (first issue only) may not
+ * have shown.
+ */
 function droppedMcpEntries(issues: readonly string[]): string[] {
   return issues.flatMap((issue) => {
     const match = /^mcpServers\[("(?:[^"\\]|\\.)*")\]:/.exec(issue);
     if (match) {
-      try { return [JSON.parse(match[1]) as string]; } catch { return []; }
+      let name: unknown;
+      try { name = JSON.parse(match[1]); } catch { name = null; }
+      return [typeof name === "string" && /^[A-Za-z0-9 ._-]{1,64}$/.test(name) ? name : "(an entry whose name is not shown)"];
     }
     return issue.startsWith("mcpServers:") ? ["mcpServers"] : [];
   });

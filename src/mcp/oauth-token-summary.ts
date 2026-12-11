@@ -4,8 +4,7 @@
  * Read-only, and never the tokens themselves (nor client secrets): the
  * summary has no field that could carry one.
  */
-import { readFileSync } from "node:fs";
-import { isEnoent } from "../fs-utils.js";
+import { isEnoent, readFileBoundedSync } from "../fs-utils.js";
 
 export interface OAuthTokenSummary {
   expiresAt?: number;
@@ -26,12 +25,13 @@ const MAX_STORE_BYTES = 4 * 1024 * 1024;
 export function readOAuthTokenSummaries(path: string): OAuthTokenStoreSummary {
   let text: string;
   try {
-    text = readFileSync(path, "utf8");
+    const read = readFileBoundedSync(path, MAX_STORE_BYTES);
+    if (read.truncated) return { kind: "unreadable", detail: "too large" };
+    text = read.text;
   } catch (err) {
     if (isEnoent(err)) return { kind: "ok", tokens: {} };
     return { kind: "unreadable", detail: (err as NodeJS.ErrnoException).code ?? "read failed" };
   }
-  if (text.length > MAX_STORE_BYTES) return { kind: "unreadable", detail: "too large" };
   let store: unknown;
   try {
     store = JSON.parse(text);

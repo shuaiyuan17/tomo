@@ -72,6 +72,9 @@ describe("tomo doctor: MCP servers", () => {
     expect(found?.detail).toBe("1 configured, 1 not loaded");
     expect(found?.items).toContainEqual({ status: "info", text: "bad name: not loaded, the entry is invalid (see Config)" });
     expect(found?.items?.some((i) => i.text.includes("letters, digits"))).toBe(false);
+    // A key that is not a name (a pasted URL with a token) is not echoed.
+    const pasted = await check("MCP servers", { configIssues: ['mcpServers["https://x.example/?token=sk-secret"]: a server name may use only letters (dropping the entry)'] });
+    expect(pasted?.items).toEqual([{ status: "info", text: "(an entry whose name is not shown): not loaded, the entry is invalid (see Config)" }]);
     // Only a dropped entry: still a line, pointing at Config.
     expect((await check("MCP servers", { configIssues: ['mcpServers["x"]: expected an object (got a string; dropping the entry)'] }))?.items)
       .toEqual([{ status: "info", text: "x: not loaded, the entry is invalid (see Config)" }]);
@@ -107,6 +110,18 @@ describe("tomo doctor: MCP servers", () => {
     const unreadable = await check("MCP servers", { mcpServers: { a: { oauthKey: "good" } }, oauthTokens: () => ({ kind: "unreadable", detail: "EACCES" }) });
     expect(unreadable).toMatchObject({ status: "warn", fix: expect.stringContaining("doctor does not repair it") });
     expect(unreadable?.items?.[0].text).toContain("could not be read (EACCES)");
+  });
+
+  it("looks servers up as own keys only: a server named like an Object property is not confused with it", async () => {
+    const report = { pid: 42, startedAt: 1, updatedAt: 2, state: "running" as const, channels: {}, mcpMissingEnv: { other: ["X"] } };
+    const found = await check("MCP servers", {
+      mcpServers: { constructor: {}, toString: {}, other: {} }, startupReport: report,
+      mcpStatus: { pid: 42, updatedAt: NOW, servers: { other: { state: "connected", since: NOW } } },
+    });
+    expect(found?.items?.slice(0, 2)).toEqual([
+      { status: "ok", text: "constructor: not reported by a live session yet" },
+      { status: "ok", text: "toString: not reported by a live session yet" },
+    ]);
   });
 
   it("does not read the token store when no server signs in with OAuth", async () => {

@@ -132,11 +132,15 @@ describe("signing in from a card", () => {
       const button = [...card("calendar").querySelectorAll("button")].find((b) => b.textContent === "Sign in")!;
       await act(async () => { button.click(); });
       const signals: AbortSignal[] = [];
-      answers.set("/mcp", (signal?: AbortSignal) => { signals.push(signal!); return new Promise(() => {}); });
+      let land = () => {};
+      answers.set("/mcp", (signal?: AbortSignal) => { signals.push(signal!); return new Promise((resolve) => { land = () => resolve(view); }); });
       await act(async () => { vi.advanceTimersByTime(3_000); });
       await act(async () => { vi.advanceTimersByTime(9_000); });
       expect(signals).toHaveLength(1);
       expect(signals[0]!.aborted).toBe(false);
+      // Once it lands, the look-again asked for meanwhile runs, once.
+      await act(async () => { land(); });
+      expect(signals).toHaveLength(2);
       open.mockRestore();
     } finally { vi.useRealTimers(); }
   });

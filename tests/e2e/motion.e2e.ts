@@ -3,8 +3,8 @@
  * open and ease out (kept mounted until they have), turn back mid-way without
  * a jump, and are animated by Motion alone (no CSS animation or transition
  * fighting it); the Study's tab underline glides; the image viewer follows a
- * drag and pages at the speed it is let go with; the screen window glides on
- * when thrown. With reduced motion, all of it is instant.
+ * drag and pages at the speed it is let go with; the screen window stops
+ * exactly where it is let go (no inertia). With reduced motion, all of it is instant.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { chromium, expect as browserExpect, type Browser, type BrowserContextOptions, type Page } from "@playwright/test";
@@ -316,7 +316,7 @@ it("the image viewer: a picture follows the drag; let go fast, it carries on out
   await browserExpect(page.locator("[data-lightbox]")).toHaveCount(0);
 });
 
-it("the screen window, thrown by its title bar, glides on after the pointer lets go, slows to a stop and is saved there", async () => {
+it("the screen window, flung by its title bar, stops exactly where the pointer lets go (no inertia) and is saved there", async () => {
   const page = await open();
   await page.getByRole("button", { name: /^Screen/ }).click();
   const win = page.locator("#screen-window");
@@ -324,26 +324,36 @@ it("the screen window, thrown by its title bar, glides on after the pointer lets
   const box = (await win.boundingBox())!;
   await page.mouse.move(box.x + 60, box.y + 18);
   await page.mouse.down();
-  const glide = await watch(page, "#screen-window", async () => {
-    for (let i = 1; i <= 5; i++) { await page.mouse.move(box.x + 60 - i * 40, box.y + 18 - i * 16); await page.waitForTimeout(16); }
-    await page.mouse.up();
-    await page.evaluate(() => { (window as unknown as { upAt$: number }).upAt$ = (window as unknown as { watch$: { out: unknown[] } }).watch$.out.length; });
-  }, (s) => s.node !== null && s.x === 0 && !s.motion);
-  const upAt = await page.evaluate(() => (window as unknown as { upAt$: number }).upAt$);
-  const after = glide.slice(upAt).map((s) => s.left);
-  // After the release it keeps moving left for several frames, slowing down, then stays.
-  expect(after[0]! - Math.min(...after), fmt(glide)).toBeGreaterThan(15);
-  const steps = after.slice(1).map((v, i) => after[i]! - v).filter((d) => d > 0.05);
-  expect(steps.length, fmt(glide)).toBeGreaterThan(3);
-  expect(steps.at(-1)!).toBeLessThan(steps[0]!);
-  // Committed: placed by its left (no transform left over), and saved.
+  // A fast fling up and to the left, let go while still moving.
+  for (let i = 1; i <= 5; i++) { await page.mouse.move(box.x + 60 - i * 40, box.y + 18 - i * 16); await page.waitForTimeout(16); }
+  await page.mouse.up();
+  const at = () => win.evaluate((el) => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.top }; });
+  const released = await at();
+  // Where the pointer let it go: 200px left, 80px up from where it was grabbed (the window is well inside the page).
+  expect(released.x).toBeCloseTo(box.x - 200, 0);
+  expect(released.y).toBeCloseTo(box.y - 80, 0);
+  // And it stays there: sampled every frame for half a second, it never moves.
+  const drift = await page.evaluate(() => new Promise<number>((done) => {
+    const el = document.getElementById("screen-window")!;
+    const first = el.getBoundingClientRect();
+    let most = 0;
+    const end = performance.now() + 500;
+    const tick = () => {
+      const r = el.getBoundingClientRect();
+      most = Math.max(most, Math.abs(r.left - first.left), Math.abs(r.top - first.top));
+      if (performance.now() < end) requestAnimationFrame(tick); else done(most);
+    };
+    requestAnimationFrame(tick);
+  }));
+  expect(drift).toBeLessThan(0.5);
+  // Committed at once: placed by its left (no transform left over), and saved.
   const placed = await win.evaluate((el) => ({ left: parseFloat(el.style.left), x: el.getBoundingClientRect().left, transform: getComputedStyle(el).transform }));
   expect(placed.transform).toBe("none");
   expect(placed.x).toBeCloseTo(placed.left, 0);
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem("tomo-screen-window")!).x)).toBe(placed.left);
 });
 
-it("caught mid-motion, a picture stops where it is and a thrown window closed mid-glide is saved where it got to", async () => {
+it("caught mid-motion, a picture stops where it is", async () => {
   const page = await open();
   await viewer(page);
   // Let go short of a turn, then pressed again at once: it stops there (no spring pulling it from the
@@ -364,26 +374,9 @@ it("caught mid-motion, a picture stops where it is and a thrown window closed mi
   await page.mouse.move(640 - 45 - 30, 432, { steps: 3 });
   expect(await drawnX()).toBeCloseTo(caught - 30, 0);
   await page.mouse.up();
-  await page.keyboard.press("Escape");
-
-  await page.getByRole("button", { name: /^Screen/ }).click();
-  const win = page.locator("#screen-window");
-  await browserExpect.poll(() => win.evaluate((el) => Number(getComputedStyle(el).opacity))).toBe(1);
-  const box = (await win.boundingBox())!;
-  await page.mouse.move(box.x + 60, box.y + 18);
-  await page.mouse.down();
-  for (let i = 1; i <= 5; i++) { await page.mouse.move(box.x + 60 - i * 40, box.y + 18); await page.waitForTimeout(16); }
-  await page.mouse.up();
-  await page.waitForTimeout(60);
-  const at = await win.evaluate((el) => el.getBoundingClientRect().left);
-  expect(at).toBeLessThan(box.x - 200);
-  await page.getByRole("button", { name: /^Screen/ }).click();
-  await browserExpect(win).toHaveCount(0);
-  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("tomo-screen-window")!).x as number);
-  expect(saved).toBeLessThanOrEqual(Math.round(at) + 1);
 });
 
-it("with reduced motion all of it is instant: overlays appear and go at once, a thrown window stops where it is let go", async () => {
+it("with reduced motion all of it is instant: overlays appear and go at once, a flung window stops where it is let go", async () => {
   const page = await open("", { reducedMotion: "reduce" });
   const card = '[data-slot="command-dialog"]';
   const opening = await watch(page, card, () => page.keyboard.press("ControlOrMeta+k"), settledOpen);

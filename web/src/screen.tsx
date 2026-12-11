@@ -113,7 +113,8 @@ export function ScreenWindow({ bootstrap, refresh, live, compact, shown = true, 
   const track = (mode: "move" | "resize") => (event: ReactPointerEvent<HTMLElement>) => {
     if (compact || event.button !== 0 || (mode === "move" && (event.target as HTMLElement).closest("button, [role=radio], [role=group]"))) return;
     event.preventDefault();
-    const start = { px: event.clientX, py: event.clientY, ...geometry };
+    let start = { px: event.clientX, py: event.clientY, ...geometry };
+    let pointer = { x: event.clientX, y: event.clientY };
     const target = event.currentTarget;
     target.setPointerCapture(event.pointerId);
     let latest = geometry;
@@ -124,15 +125,18 @@ export function ScreenWindow({ bootstrap, refresh, live, compact, shown = true, 
       else setGeometry(latest);
     };
     const move = (e: PointerEvent) => {
+      pointer = { x: e.clientX, y: e.clientY };
       latest = clampGeometry(mode === "move"
         ? { ...start, x: start.x + e.clientX - start.px, y: start.y + e.clientY - start.py }
         : { ...start, width: start.width + e.clientX - start.px }, viewport());
       show();
     };
     // The viewport changed while held: re-clamped (which can narrow it too) and shown at once, so what is shown
-    // is what is let go. A move commits it as the new base, so its width is drawn now, not on release.
+    // is what is let go. The gesture goes on from there (from where the pointer is now), and a move commits it
+    // as the new base, so its width is drawn now, not on release.
     dragging.current = () => {
       latest = clampGeometry(latest, viewport());
+      start = { px: pointer.x, py: pointer.y, ...latest };
       if (mode === "move") { flushSync(() => setGeometry(latest)); base = latest; offsetX.jump(0); offsetY.jump(0); }
       else setGeometry(latest);
     };

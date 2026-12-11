@@ -385,7 +385,12 @@ it("the browser window shrinking mid-drag pulls the screen window in and narrows
   const rect = () => win.evaluate((el) => { const r = el.getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width) }; });
   // Pulled in and narrowed at once, still held.
   await browserExpect.poll(async () => { const r = await rect(); return r.x + r.width <= 1000 && r.width < box.width - 20; }, { timeout: 2000 }).toBe(true);
+  const pulled = await rect();
+  // The drag goes on from there: 10px more to the left moves it 10px (not pinned until the pointer catches up).
+  await page.mouse.move(box.x + 40, box.y + 18);
+  await browserExpect.poll(async () => (await rect()).x, { timeout: 2000 }).toBe(pulled.x - 10);
   const shown = await rect();
+  expect(shown.width).toBe(pulled.width);
   await page.mouse.up();
   expect(await rect()).toEqual(shown);
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("tomo-screen-window")!) as { x: number; y: number; width: number });

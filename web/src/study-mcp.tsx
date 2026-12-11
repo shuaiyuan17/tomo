@@ -118,8 +118,8 @@ function McpTools({ tools }: { tools: WebMcpTool[] }) {
     <CollapsibleContent>
       <ul className="m-0 mt-2 list-none space-y-1.5 border-l pl-3 p-0">{tools.map((tool) => <li key={tool.name} className="text-[12px] leading-snug">
         <span className="font-mono">{tool.name}</span>
-        {tool.readOnly && <Badge variant="outline" className={cn(badge, "ml-1.5 h-4 px-1 text-[10px]")}>{t("mcp.tools.readOnly")}</Badge>}
-        {tool.destructive && <Badge variant="outline" className={cn(badge, "ml-1.5 h-4 border-destructive/40 px-1 text-[10px] text-destructive")}>{t("mcp.tools.destructive")}</Badge>}
+        {tool.readOnly && <Badge variant="outline" className={cn(badge, "ml-1.5 h-4 px-1 text-[10.5px]")}>{t("mcp.tools.readOnly")}</Badge>}
+        {tool.destructive && <Badge variant="outline" className={cn(badge, "ml-1.5 h-4 border-destructive/40 px-1 text-[10.5px] text-destructive")}>{t("mcp.tools.destructive")}</Badge>}
         {tool.description && <span className="block text-muted-foreground [overflow-wrap:anywhere]">{tool.description}</span>}
       </li>)}</ul>
     </CollapsibleContent>

@@ -151,7 +151,7 @@ describe("Study HTTP", () => {
   it("marks nothing as pending when the daemon did not say what it loaded", async () => {
     writeFileSync(join(root, "config.json"), JSON.stringify({ mcpServers: { docs: { url: "https://docs.example/mcp" } } }));
     const { value } = await call("/mcp");
-    expect(value.servers[0]).toMatchObject({ name: "docs", type: "http", pending: null });
+    expect((value.servers as WebMcpServer[])[0]).toMatchObject({ name: "docs", type: "http", pending: null });
     expect(value.removed).toEqual([]);
   });
 

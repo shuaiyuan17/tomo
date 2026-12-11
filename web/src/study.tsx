@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { ChevronRight, FileText, Folder, Lock, MessageSquare, Plug, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
-import { ApiError, mutate } from "./api.js";
-import type { WebConfigField, WebConfigView, WebContext, WebMcpOAuthState, WebMcpReconnectResult, WebMcpView, WebMemoryFile, WebMemorySearch, WebMemoryTree,
+import { ChevronRight, FileText, Folder, Lock, MessageSquare, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
+import type { WebConfigField, WebConfigView, WebContext, WebMemoryFile, WebMemorySearch, WebMemoryTree,
   WebSession } from "../../src/web/protocol.js";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -22,8 +21,7 @@ import { Cron } from "./study-cron.js";
 import { ModelPage } from "./study-model.js";
 import { Mcp } from "./study-mcp.js";
 import { formatWhen, memoryPathFromFocus, studyLabel, STUDY_PAGES, useResource, type StudyPage } from "./study-data.js";
-import { i18n, Trans, useTranslation } from "./i18n/index.js";
-import { deferred, say, type Message } from "./i18n/message.js";
+import { i18n, useTranslation } from "./i18n/index.js";
 
 import { card, Empty, meta, Status, type Mutator } from "./study-ui.js";
 import { LanguageSetting } from "./language-setting.js";

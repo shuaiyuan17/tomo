@@ -953,6 +953,14 @@ async function chromeSteps(page: Page, vp: Viewport, theme: Theme): Promise<void
       await snap();
     });
   }
+  await s("study", "mcp-tools", async (snap) => {
+    await page.goto(`${url}/#study/mcp`);
+    await page.getByText("3 tools").filter({ visible: true }).first().click();
+    await page.waitForTimeout(400);
+    // The whole panel: the plugin's server and the broken entry sit below the fold.
+    await page.getByText("from plugin deploy-tools").filter({ visible: true }).first().scrollIntoViewIfNeeded();
+    await snap();
+  });
   await s("study", "cron-confirm", async (snap) => {
     await page.goto(`${url}/#study/cron`);
     // The jobs arrive after the page; wait for them rather than for a fixed time.

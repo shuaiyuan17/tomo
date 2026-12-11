@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import type { Channel, IncomingMessage, MessageReaction, OutgoingMessage, RecentChatMessage } from "../src/channels/types.js";
+import type { Channel, GroupMessage, IncomingMessage, MessageReaction, OutgoingMessage, RecentChatMessage } from "../src/channels/types.js";
+import { markNothingSent } from "../src/channels/types.js";
 import type { SessionEntry } from "../src/sessions/types.js";
 import { replyTargetFromRawSessionKey } from "../src/sessions/keys.js";
 import { FABRICATED_MARKER_NOTICE, formatInboundStamp } from "../src/agent/inbound-markers.js";
@@ -755,5 +756,88 @@ describe("ProactiveSendService.listSessionCatalog", () => {
       { key: "telegram:-100999" },
     ]);
     mockConfig.identities = [];
+  });
+});
+
+describe("ProactiveSendService direct mode: text + pictures as one grouped message", () => {
+  /** An iMessage-like channel that can group, failing the way it is told to. */
+  class GroupingChannel extends FakeChannel {
+    groups: GroupMessage[] = [];
+    constructor(private readonly fail?: () => Error) { super("imessage"); }
+    canSendGroup = (): boolean => true;
+    sendGroup = async (message: GroupMessage): Promise<void> => {
+      this.groups.push(message);
+      const err = this.fail?.();
+      if (err) throw err;
+    };
+  }
+
+  const withPhotos = async (fn: (a: string, b: string, dir: string) => Promise<void>) => {
+    const dir = mkdtempSync(join(tmpdir(), "tomo-direct-group-"));
+    const a = join(dir, "a.png");
+    const b = join(dir, "b.png");
+    writeFileSync(a, "fake");
+    writeFileSync(b, "fake");
+    try { await fn(a, b, dir); } finally { rmSync(dir, { recursive: true, force: true }); }
+  };
+
+  it("sends text and pictures as one group, in order, and nothing separately", async () => {
+    await withPhotos(async (a, b) => {
+      const channel = new GroupingChannel();
+      const h = makeHarness({}, channel);
+      const text = `看这个\nMEDIA:${a}\n还有\nMEDIA:"${b}"`;
+      const result = await h.service.sendToSession("imessage:+15551234567", text);
+      expect(result).toEqual({ ok: true });
+      expect(channel.groups).toEqual([{ chatId: "+15551234567", parts: [{ text: "看这个" }, { file: a }, { text: "还有" }, { file: b }] }]);
+      expect(channel.sent).toEqual([]);
+      expect(h.transcript[0].content).toBe(`[proactive] ${text}`);
+    });
+  });
+
+  it("keeps a text run's indentation", async () => {
+    await withPhotos(async (a) => {
+      const channel = new GroupingChannel();
+      const h = makeHarness({}, channel);
+      await h.service.sendToSession("imessage:+15551234567", `Intro MEDIA:${a} after\n\n    indented code\n  more`);
+      expect(channel.groups[0].parts).toEqual([{ text: "Intro" }, { file: a }, { text: "after\n\n    indented code\n  more" }]);
+      await h.service.sendToSession("imessage:+15551234567", `Intro\nMEDIA:${a}\n    indented code`);
+      expect(channel.groups[1].parts).toEqual([{ text: "Intro" }, { file: a }, { text: "    indented code" }]);
+      await h.service.sendToSession("imessage:+15551234567", `Intro\nMEDIA:${a}\n    indented code\nSTICKER:${a}`);
+      expect(channel.groups[2].parts).toEqual([{ text: "Intro" }, { file: a }, { text: "    indented code" }]);
+    });
+  });
+
+  it("sends the pieces separately when the group provably did not go out", async () => {
+    await withPhotos(async (a) => {
+      const channel = new GroupingChannel(() => markNothingSent(new Error("not_started")));
+      const h = makeHarness({}, channel);
+      const result = await h.service.sendToSession("imessage:+15551234567", `hi\nMEDIA:${a}`);
+      expect(result).toEqual({ ok: true });
+      expect(channel.groups).toHaveLength(1);
+      expect(channel.sent).toEqual([
+        { chatId: "+15551234567", text: "hi" },
+        { chatId: "+15551234567", photo: a, text: "" },
+      ]);
+    });
+  });
+
+  it("sends nothing again when the group may have gone out", async () => {
+    await withPhotos(async (a) => {
+      const channel = new GroupingChannel(() => new Error("imsg grouped send outcome unknown"));
+      const h = makeHarness({}, channel);
+      await expect(h.service.sendToSession("imessage:+15551234567", `hi\nMEDIA:${a}`)).rejects.toThrow("outcome unknown");
+      expect(channel.groups).toHaveLength(1);
+      expect(channel.sent).toEqual([]);
+    });
+  });
+
+  it("keeps separate sends with an effect or a reply target (a group carries neither)", async () => {
+    await withPhotos(async (a) => {
+      const channel = new GroupingChannel();
+      const h = makeHarness({}, channel);
+      await h.service.sendToSession("imessage:+15551234567", `yay MEDIA:${a}`, undefined, { effect: "confetti" });
+      expect(channel.groups).toEqual([]);
+      expect(channel.sent.map((m) => (m.photo ? "photo" : "text"))).toEqual(["text", "photo"]);
+    });
   });
 });

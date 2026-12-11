@@ -13,7 +13,7 @@ import {
 import { extractAttachments } from "./text-utils.js";
 import { isPrivateAttachmentPath } from "./permissions.js";
 import { DELIVERY_FAILED_MARKER } from "./block-transcript.js";
-import type { DeliverySegment } from "./delivery-pipeline.js";
+import { groupParts, groupSendProvablyUnsent, type DeliverySegment } from "./delivery-pipeline.js";
 import { detectFabricatedMarkers, markFabricatedText, recordFabricatedMarkers } from "./inbound-markers.js";
 import { normalizeSendTarget } from "./send-target.js";
 import { formatTomoEvent } from "../tomo-event.js";
@@ -193,7 +193,37 @@ export class ProactiveSendService {
       // Send text first (matches assistant response ordering). The effect
       // rides the text send — it modifies delivery of text, not attachments.
       let textDelivered = false;
-      if (cleanText) {
+      // Text and pictures as ONE grouped message where the channel can (imsg
+      // send.multipart), as a reply block does. Not with a reply target or an
+      // effect (a grouped send carries neither), nor when the outlet guard
+      // fired (its advisory goes on the text send). A refusal that proves
+      // nothing went out sends the pieces separately below; any other failure
+      // may have delivered, so nothing of the group is sent again.
+      const group = cleanText && !replyToId && !effect && fabricated.length === 0
+        && channel.sendGroup && channel.canSendGroup?.(replyTarget.chatId)
+        ? groupParts(text, (p) => existsSync(p))
+        : null;
+      /** Indexes (MEDIA order) of the pictures the grouped send took care of. */
+      const groupedFiles = new Set<number>();
+      if (group) {
+        try {
+          await channel.sendGroup!({ chatId: replyTarget.chatId, parts: group.parts });
+          log.info({ sessionKey, parts: group.parts.length }, "Sent a grouped message (direct)");
+          textDelivered = true;
+          for (const i of group.files) groupedFiles.add(i);
+        } catch (err) {
+          if (groupSendProvablyUnsent(err)) {
+            log.warn({ err, sessionKey }, "Direct send: grouped send refused before anything went out; sending the pieces separately");
+          } else {
+            // Not proven unsent: fails the send as a failed text send does,
+            // and nothing of the group is sent again here.
+            logDirectSendFailure(err);
+          }
+        }
+      }
+      if (textDelivered) {
+        // The grouped send carried the text.
+      } else if (cleanText) {
         await channel.send({ chatId: replyTarget.chatId, text: guard(cleanText), ...(replyToId ? { replyTo: replyToId } : {}), ...(effect ? { effect } : {}) })
           .catch(logDirectSendFailure);
         textDelivered = true;
@@ -216,9 +246,14 @@ export class ProactiveSendService {
       // have received, and "the photo failed" is not "the caption failed".
       const attachments: Array<{ label: string; segment: DeliverySegment }> = [];
       const missing = new Set(mediaPaths.filter((p) => !existsSync(p)));
-      for (const path of mediaPaths) {
+      for (const [index, path] of mediaPaths.entries()) {
         const segment: DeliverySegment = { text: `MEDIA:"${path}"`, delivered: false };
         attachments.push({ label: path, segment });
+        if (groupedFiles.has(index)) {
+          segment.delivered = true;
+          mirror(path);
+          continue;
+        }
         if (missing.has(path)) continue;
         try {
           await channel.send({ chatId: replyTarget.chatId, photo: path, text: "" });

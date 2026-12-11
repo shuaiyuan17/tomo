@@ -18,6 +18,7 @@ import { isPrivateAttachmentPath } from "./permissions.js";
 import {
   endsWithTrailingNoReply,
   extractAttachments,
+  hasAttachmentTag,
   isSilentReply,
   MEDIA_RE,
   STICKER_RE,
@@ -181,42 +182,80 @@ function planSegments(block: string, caption: string): {
 }
 
 /**
- * The block as one grouped message: its text runs and its usable pictures, in
- * the block's order. Null when grouping has nothing to add (no text, or no
- * picture that can go) or the block has more parts than a group takes. Text
- * runs are cleaned as the caption is (sticker tags and tag-only lines out);
- * stickers are not parts, they go on their own afterwards as before.
+ * Text and pictures as ONE grouped message: the text runs and the usable
+ * `MEDIA:` pictures of `text`, in its order. Null when grouping has nothing to
+ * add (no text, or no picture that can go) or there are more parts than a
+ * group takes. Text runs are cleaned as a caption is (sticker tags and
+ * tag-only lines out); stickers are not parts, they go on their own.
+ * `files` are the indexes (in `MEDIA:` order) of the pictures the group holds.
  */
+export function groupParts(
+  text: string,
+  usable: (path: string) => boolean,
+): { parts: GroupPart[]; files: number[] } | null {
+  const parts: GroupPart[] = [];
+  const files: number[] = [];
+  let hasText = false;
+  let from = 0;
+  const addText = (slice: string) => {
+    const run = keepIndent(withoutStickerTags(slice));
+    if (run) { parts.push({ text: run }); hasText = true; }
+  };
+  let i = 0;
+  for (const m of text.matchAll(MEDIA_RE)) {
+    addText(text.slice(from, m.index));
+    from = m.index + m[0].length;
+    const path = String(m[1] ?? m[2]).trim();
+    if (usable(path)) {
+      parts.push({ file: path });
+      files.push(i);
+    }
+    i++;
+  }
+  addText(text.slice(from));
+  if (!hasText || files.length === 0 || parts.length > GROUP_MAX_PARTS) return null;
+  return { parts, files };
+}
+
+/**
+ * A text run without the blank lines and spaces a tag left around it, but with
+ * the indentation of its first line (code, a quoted list) kept when the run
+ * starts on a line of its own.
+ */
+function keepIndent(run: string): string {
+  const end = run.replace(/\s+$/, "");
+  const blankLines = /^\s*\n/.exec(end);
+  return blankLines ? end.slice(blankLines[0].length) : end.replace(/^[ \t]+/, "");
+}
+
+/** The run without its sticker tags (and lines that held only one), untrimmed. */
+function withoutStickerTags(run: string): string {
+  if (!hasAttachmentTag(run)) return run;
+  return run
+    .split("\n")
+    .filter((line) => !(line.replace(STICKER_RE, "") !== line && line.replace(STICKER_RE, "").trim() === ""))
+    .join("\n")
+    .replace(STICKER_RE, "");
+}
+
+/** {@link groupParts} over a block's planned media pieces. */
 function groupPlan(
   block: string,
   media: ReadonlyArray<{ path: string; segment: DeliverySegment }>,
   usable: (path: string) => boolean,
 ): { parts: GroupPart[]; media: Array<{ path: string; segment: DeliverySegment }> } | null {
-  const parts: GroupPart[] = [];
-  const used: Array<{ path: string; segment: DeliverySegment }> = [];
-  let hasText = false;
-  let from = 0;
-  const addText = (slice: string) => {
-    const text = extractAttachments(slice).cleanText.trim();
-    if (text) { parts.push({ text }); hasText = true; }
-  };
-  let i = 0;
-  for (const m of block.matchAll(MEDIA_RE)) {
-    addText(block.slice(from, m.index));
-    from = m.index + m[0].length;
-    const piece = media[i++];
-    if (piece && usable(piece.path)) {
-      parts.push({ file: piece.path });
-      used.push(piece);
-    }
-  }
-  addText(block.slice(from));
-  if (!hasText || used.length === 0 || parts.length > GROUP_MAX_PARTS) return null;
-  return { parts, media: used };
+  const plan = groupParts(block, usable);
+  if (!plan) return null;
+  return { parts: plan.parts, media: plan.files.map((i) => media[i]!) };
 }
 
 /** The most parts one grouped message takes (imsg send.multipart: 20). */
 const GROUP_MAX_PARTS = 20;
+
+/** A grouped send's failure: did it provably send nothing (so the pieces may go separately)? */
+export function groupSendProvablyUnsent(err: unknown): boolean {
+  return provablyUndelivered(err) && !((partsSent(err)?.sent ?? 0) > 0);
+}
 
 interface DeliveryPipelineDeps {
   queuePendingErrorNote(sessionKey: string, visibleError: string): void;
@@ -438,12 +477,13 @@ export class DeliveryPipeline {
         if (group) {
           try {
             await channel.sendGroup!({ chatId, parts: group.parts });
+            log.info({ chatId, parts: group.parts.length }, "Sent a grouped message");
             grouped = true;
             for (const { path, segment } of group.media) { segment.delivered = true; shipped(path); }
             if (captionSegment) captionSegment.delivered = true;
             captionState = "sent";
           } catch (err) {
-            if (provablyUndelivered(err) && !((partsSent(err)?.sent ?? 0) > 0)) {
+            if (groupSendProvablyUnsent(err)) {
               log.warn({ err, chatId }, "Grouped send refused before anything went out; sending the pieces separately");
             } else {
               grouped = true;

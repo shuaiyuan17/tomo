@@ -73,6 +73,18 @@ describe("the Skills page", () => {
     expect(host.querySelectorAll("[data-skills-group] button").length).toBe(1);
   });
 
+  it("offers the rest of a short description that still overflows its card", async () => {
+    const proto = HTMLElement.prototype;
+    const scroll = Object.getOwnPropertyDescriptor(proto, "scrollHeight");
+    Object.defineProperty(proto, "scrollHeight", { configurable: true, get() { return (this as HTMLElement).tagName === "P" ? 120 : 0; } });
+    try {
+      await show({ source: "live", noLive: null, truncated: false, folder: null, skills: [{ name: "budget", description: "短い説明だが幅の狭いカードでは三行を超える", plugin: null }] });
+      expect([...host.querySelectorAll("[data-skills-group] button")].map((b) => b.textContent)).toEqual(["More"]);
+    } finally {
+      if (scroll) Object.defineProperty(proto, "scrollHeight", scroll); else delete (proto as { scrollHeight?: number }).scrollHeight;
+    }
+  });
+
   it("says when the list comes from the folder, and when the folder cannot be read", async () => {
     await show({ source: "disk", noLive: "no-session", truncated: false, folder: "~/.tomo/workspace/.claude/skills/", skills: [{ name: "tomo-system", description: "x", plugin: null }] });
     expect(host.querySelector("[data-skills-source]")!.textContent).toContain("listed from the skills folder");

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Sparkles } from "lucide-react";
 import type { WebSkill, WebSkillsView } from "../../src/web/protocol.js";
 import { cn } from "@/lib/utils";
@@ -42,18 +42,31 @@ export function groupSkills(skills: WebSkill[]): Group[] {
   ];
 }
 
-/** A description this long may not fit in three lines: the card offers the rest. */
+/** A description this long may not fit in three lines: the card offers the rest even where layout cannot be measured. */
 const LONG_DESCRIPTION = 140;
 
 function SkillCard({ skill }: { skill: WebSkill }) {
   const { t } = useTranslation("skills");
   const [open, setOpen] = useState(false);
   const title = skill.plugin ? skill.name.slice(skill.plugin.length + 1) : skill.name;
-  const long = skill.description.length > LONG_DESCRIPTION;
+  // Clipped as laid out (narrow cards, wide characters), or long enough that it would be.
+  const text = useRef<HTMLParagraphElement>(null);
+  const [clipped, setClipped] = useState(false);
+  useLayoutEffect(() => {
+    const node = text.current;
+    if (!node || open) return;
+    const measure = () => setClipped(node.scrollHeight > node.clientHeight + 1);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [open, skill.description]);
+  const long = clipped || skill.description.length > LONG_DESCRIPTION;
   return <li className={cn(card, "flex min-w-0 flex-col px-4 py-3.5")}>
     <h3 className="m-0 font-mono text-[13.5px] font-medium [overflow-wrap:anywhere]">{title}</h3>
-    <p className={cn("mt-1.5 mb-0 text-[13px] leading-relaxed text-muted-foreground [overflow-wrap:anywhere]", !open && "line-clamp-3")}
-      title={long && !open ? skill.description : undefined}>{skill.description || t("noDescription")}</p>
+    <p ref={text} className={cn("mt-1.5 mb-0 text-[13px] leading-relaxed text-muted-foreground [overflow-wrap:anywhere]", !open && "line-clamp-3")}
+      title={!open && skill.description ? skill.description : undefined}>{skill.description || t("noDescription")}</p>
     {long && <button type="button" className="mt-1 self-start text-[12px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
       aria-expanded={open} onClick={() => setOpen(!open)}>{open ? t("less") : t("more")}</button>}
   </li>;

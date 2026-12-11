@@ -312,7 +312,7 @@ export interface LiveSessionManagerDeps {
    */
   notifyOwner?(text: OwnerText): Promise<boolean>;
   /** The last MCP state seen per server, on change (`McpHealthMonitorDeps.onServerStates`). Absent: not recorded. */
-  recordMcpServerStates?(servers: Record<string, McpServerSeen>): void;
+  recordMcpServerStates?(servers: Record<string, McpServerSeen>): boolean;
 }
 
 /** How long an explicit (web / chat) reconnect is waited for; under the web's MCP_RECONNECT_RPC_TIMEOUT_MS. */
@@ -418,7 +418,7 @@ export class LiveSessionManager {
   constructor(private readonly deps: LiveSessionManagerDeps) {
     this.mcpHealth = new McpHealthMonitor({
       notifyOwner: async (text) => (await this.deps.notifyOwner?.(text)) === true,
-      ...(deps.recordMcpServerStates ? { onServerStates: (servers: Record<string, McpServerSeen>) => deps.recordMcpServerStates?.(servers) } : {}),
+      ...(deps.recordMcpServerStates ? { onServerStates: (servers: Record<string, McpServerSeen>) => deps.recordMcpServerStates?.(servers) === true } : {}),
     });
     this.informationalNotices = new InformationalNotices({
       notifyOwner: async (text) => (await this.deps.notifyOwner?.(text)) === true,

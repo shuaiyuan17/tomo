@@ -50,7 +50,7 @@ describe("tomo doctor: MCP servers", () => {
   it("tells a state no live session reports any more from a live one: an old failure is not a problem now", async () => {
     const found = await check("MCP servers", {
       mcpServers: { docs: {}, files: {} },
-      mcpStatus: { pid: 42, updatedAt: NOW, servers: { docs: { state: "connected", since: NOW - 3_600_000, live: false }, files: { state: "failed", since: NOW - 2 * 3_600_000, live: false } } },
+      mcpStatus: { pid: 42, updatedAt: NOW, servers: { docs: { state: "connected", since: NOW - 30 * 3_600_000, live: false, until: NOW - 3_600_000 }, files: { state: "failed", since: NOW - 2 * 3_600_000, live: false } } },
     });
     expect(found).toMatchObject({ status: "ok", items: [
       { status: "ok", text: "docs: no live session now; last seen connected 1 h ago" },

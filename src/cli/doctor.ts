@@ -293,7 +293,7 @@ export function mcpCheck(env: DoctorEnv): CheckResult | null {
       if (!seen) parts.push("connection not known (this Tomo has not recorded one yet)");
       else if (!state) parts.push("not reported by a live session yet");
       // Its sessions have closed (idle): the next one starts the server afresh, so an old failure is not a problem now.
-      else if (!state.live) { parts.push(`no live session now; last seen ${describeSeen(state.state)} ${roughAgo(env.now - state.since)}`); if (state.state !== "connected") status = "info"; }
+      else if (!state.live) { parts.push(`no live session now; last seen ${describeSeen(state.state)} ${roughAgo(env.now - (state.until ?? state.since))}`); if (state.state !== "connected") status = "info"; }
       else if (state.state === "connected") parts.push(`connected ${lasting(env.now - state.since)}`);
       else if (state.state === "pending") parts.push(`connecting ${lasting(env.now - state.since)}`);
       else if (state.state === "disabled") { parts.push("turned off in the running Tomo"); status = "info"; }

@@ -11,7 +11,7 @@ import { McpHealthMonitor } from "../src/agent/mcp-health.js";
 import { mergeMcpStatus } from "../src/mcp/status-merge.js";
 import { McpLiveStatus, sanitizeMcpConnections } from "../src/mcp/live-status.js";
 import type { ExternalMcpServerStatus } from "../src/mcp/oauth.js";
-import { mcpConnectionStatusPath, readMcpConnectionStatus } from "../src/mcp/connection-status-file.js";
+import { MCP_STATUS_MAX_SERVERS, mcpConnectionStatusPath, readMcpConnectionStatus } from "../src/mcp/connection-status-file.js";
 import { config } from "../src/config.js";
 
 installAgentTestHooks();
@@ -197,7 +197,7 @@ describe("McpHealthMonitor", () => {
 
   it("records the last state seen per server on change: worst across sessions, kept after the session closes", async () => {
     const recorded: Array<Record<string, { state: string; since: number }>> = [];
-    const m = new McpHealthMonitor({ notifyOwner, now: () => now, onServerStates: (servers) => recorded.push(servers) });
+    const m = new McpHealthMonitor({ notifyOwner, now: () => now, onServerStates: (servers) => recorded.push(servers) > 0 });
     m.observe("dm:owner", [{ name: "docs", status: "connected" }, { name: "mail", status: "pending" }], "init");
     expect(recorded).toEqual([{ docs: { state: "connected", since: 1_000_000, live: true }, mail: { state: "pending", since: 1_000_000, live: true } }]);
     // No change, no record.
@@ -211,19 +211,56 @@ describe("McpHealthMonitor", () => {
     now += 1_000;
     m.sessionClosed("telegram:-1");
     expect(recorded.at(-1)?.docs).toEqual({ state: "connected", since: 1_002_000, live: true });
-    // The last session goes: its last states are kept, marked not live, with the time they began.
+    // The last session goes: its last states are kept, marked not live, with when they were last seen.
     now += 1_000;
     m.sessionClosed("dm:owner");
-    expect(recorded.at(-1)).toEqual({ docs: { state: "connected", since: 1_002_000, live: false }, mail: { state: "pending", since: 1_000_000, live: false } });
-    // Seen again in the same state: live again, still since then.
+    expect(recorded.at(-1)).toEqual({ docs: { state: "connected", since: 1_002_000, live: false, until: 1_003_000 }, mail: { state: "pending", since: 1_000_000, live: false, until: 1_003_000 } });
+    // Seen again, even in the same state: a new connection, live from now.
+    now += 1_000;
     const count = recorded.length;
     m.observe("dm:owner", [{ name: "mail", status: "pending" }], "init");
     expect(recorded).toHaveLength(count + 1);
-    expect(recorded.at(-1)?.mail).toEqual({ state: "pending", since: 1_000_000, live: true });
+    expect(recorded.at(-1)?.mail).toEqual({ state: "pending", since: 1_004_000, live: true });
     // A reconnect that worked is a change too.
     m.observe("dm:owner", [{ name: "docs", status: "failed" }], "init");
     await m.reconnectNow("dm:owner", "docs", async () => {});
     expect(recorded.at(-1)?.docs.state).toBe("connected");
+  });
+
+  it("offers a change that was not recorded again at the next observation, not on its own", () => {
+    let ok = false;
+    const calls: Array<Record<string, { live: boolean }>> = [];
+    const m = new McpHealthMonitor({ notifyOwner, now: () => now, onServerStates: (servers) => { calls.push(servers); return ok; } });
+    m.observe("dm:owner", [{ name: "docs", status: "failed" }], "init");
+    m.sessionClosed("dm:owner");
+    expect(calls).toHaveLength(2);
+    // Nothing new, but the last write failed: the next observation writes it.
+    ok = true;
+    m.observe("telegram:-1", [], "init");
+    expect(calls).toHaveLength(3);
+    expect(calls.at(-1)?.docs.live).toBe(false);
+    // Recorded: nothing more until something changes.
+    m.observe("telegram:-1", [], "status-read");
+    expect(calls).toHaveLength(3);
+  });
+
+  it("keeps at most MCP_STATUS_MAX_SERVERS, making room by dropping the server longest out of any session", () => {
+    let last: Record<string, unknown> = {};
+    const m = new McpHealthMonitor({ notifyOwner, now: () => now, onServerStates: (servers) => { last = servers; return true; } });
+    const many = (prefix: string, n: number) => Array.from({ length: n }, (_, i) => ({ name: `${prefix}${i}`, status: "connected" as const }));
+    m.observe("a", many("old", 1), "init");
+    now += 1_000;
+    m.sessionClosed("a");
+    now += 1_000;
+    m.observe("b", many("live", MCP_STATUS_MAX_SERVERS - 1), "init");
+    expect(Object.keys(last)).toHaveLength(MCP_STATUS_MAX_SERVERS);
+    // A new one takes the closed one's place; with every one live, there is no room.
+    m.observe("c", [{ name: "new", status: "failed" }], "init");
+    expect(Object.keys(last)).toHaveLength(MCP_STATUS_MAX_SERVERS);
+    expect(last).toHaveProperty("new");
+    expect(last).not.toHaveProperty("old0");
+    m.observe("d", [{ name: "newer", status: "failed" }], "init");
+    expect(last).not.toHaveProperty("newer");
   });
 
   it("a recorder that throws costs a log line, never the observation", () => {

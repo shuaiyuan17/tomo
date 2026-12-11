@@ -1,4 +1,11 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+// Pass-through, so a test can see the reader asks for a bounded read.
+vi.mock("../src/fs-utils.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/fs-utils.js")>();
+  return { ...actual, readFileBoundedSync: vi.fn(actual.readFileBoundedSync) };
+});
+import { readFileBoundedSync } from "../src/fs-utils.js";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,6 +22,8 @@ describe("mcp-status.json", () => {
     const servers = { docs: { state: "failed" as const, since: 5, live: true, error: "Bearer sk-secret" } } as never;
     expect(writeMcpConnectionStatus(path, { pid: 42, updatedAt: 9, servers })).toBe(true);
     expect(readMcpConnectionStatus(path)).toEqual({ pid: 42, updatedAt: 9, servers: { docs: { state: "failed", since: 5, live: true } } });
+    writeMcpConnectionStatus(path, { pid: 42, updatedAt: 9, servers: { docs: { state: "connected", since: 5, live: false, until: 8 }, odd: { state: "connected", since: 5, live: true, until: 8 } } });
+    expect(readMcpConnectionStatus(path)?.servers).toEqual({ docs: { state: "connected", since: 5, live: false, until: 8 }, odd: { state: "connected", since: 5, live: true } });
     expect(readFileSync(path, "utf8")).not.toContain("sk-secret");
     expect(statSync(path).mode & 0o777).toBe(0o600);
   });
@@ -46,7 +55,9 @@ describe("mcp-status.json", () => {
     expect(Object.getPrototypeOf(proto?.servers)).toBe(Object.prototype);
     expect(Object.hasOwn(proto?.servers ?? {}, "__proto__")).toBe(true);
     writeFileSync(path, JSON.stringify({ pid: 1, updatedAt: 1, servers: {}, pad: "x".repeat(70 * 1024) }));
+    vi.mocked(readFileBoundedSync).mockClear();
     expect(readMcpConnectionStatus(path)).toBeNull();
+    expect(readFileBoundedSync).toHaveBeenCalledWith(path, 64 * 1024);
   });
 });
 

@@ -21,10 +21,11 @@ export interface McpHealthMonitorDeps {
   /**
    * Told the last state seen per server (worst across live sessions, kept
    * after its session closes) each time it changes, for the daemon to
-   * persist for `tomo doctor` (`mcp/connection-status-file.ts`). A throw is
-   * caught here.
+   * persist for `tomo doctor` (`mcp/connection-status-file.ts`). False (or
+   * a throw, caught here): not recorded, so it is offered again at the next
+   * observation rather than retried on its own.
    */
-  onServerStates?: (servers: Record<string, McpServerSeen>) => void;
+  onServerStates?: (servers: Record<string, McpServerSeen>) => boolean;
 }
 
 /** Which state speaks for a server when sessions disagree: the first one listed. */
@@ -62,6 +63,8 @@ export class McpHealthMonitor {
   private readonly servers = new Map<string, ServerHealth>();
   /** The last state seen per server, for `onServerStates`. */
   private readonly lastSeen = new Map<string, McpServerSeen>();
+  /** `lastSeen` changed and the last `onServerStates` did not record it. */
+  private lastSeenUnrecorded = false;
   private readonly now: () => number;
   private readonly intervalMs: number;
   private readonly preTurnWaitMs: number;
@@ -177,8 +180,10 @@ export class McpHealthMonitor {
 
   /**
    * Merge the live sessions' states (the worst wins) into `lastSeen`; a
-   * server no session reports keeps its last state, marked not live. Tell
-   * `onServerStates` when anything changed. Bounded by MCP_STATUS_MAX_SERVERS.
+   * server no session reports keeps its last state, marked not live (with
+   * when that happened). Tell `onServerStates` when anything changed, or
+   * when the last change was not recorded. Bounded by MCP_STATUS_MAX_SERVERS:
+   * a new server takes the place of the one longest out of any session.
    */
   private recordLastSeen(): void {
     if (!this.deps.onServerStates) return;
@@ -190,23 +195,38 @@ export class McpHealthMonitor {
       }
     }
     const now = this.now();
-    let changed = false;
+    let changed = this.lastSeenUnrecorded;
+    for (const [name, seen] of this.lastSeen) {
+      if (seen.live && !worst.has(name)) { this.lastSeen.set(name, { state: seen.state, since: seen.since, live: false, until: now }); changed = true; }
+    }
     for (const [name, state] of worst) {
       const seen = this.lastSeen.get(name);
-      if (seen?.state === state && seen.live) continue;
-      if (!seen && this.lastSeen.size >= MCP_STATUS_MAX_SERVERS) continue;
-      this.lastSeen.set(name, { state, since: seen?.state === state ? seen.since : now, live: true });
+      if (seen?.live && seen.state === state) continue;
+      if (!seen && this.lastSeen.size >= MCP_STATUS_MAX_SERVERS && !this.evictOneNotLive()) continue;
+      // A new state, or back in a live session: a new connection either way.
+      this.lastSeen.set(name, { state, since: now, live: true });
       changed = true;
     }
-    for (const [name, seen] of this.lastSeen) {
-      if (seen.live && !worst.has(name)) { this.lastSeen.set(name, { ...seen, live: false }); changed = true; }
-    }
     if (!changed) return;
+    let recorded = false;
     try {
-      this.deps.onServerStates(Object.fromEntries(this.lastSeen));
+      recorded = this.deps.onServerStates(Object.fromEntries(this.lastSeen)) === true;
     } catch (err) {
       log.warn({ error: shortErrorMessage(err) }, "Could not record the MCP connection states");
     }
+    this.lastSeenUnrecorded = !recorded;
+  }
+
+  /** Drop the server longest out of any live session; false when every one is live. */
+  private evictOneNotLive(): boolean {
+    let oldest: [string, number] | undefined;
+    for (const [name, seen] of this.lastSeen) {
+      if (seen.live) continue;
+      const until = seen.until ?? seen.since;
+      if (!oldest || until < oldest[1]) oldest = [name, until];
+    }
+    if (oldest) this.lastSeen.delete(oldest[0]);
+    return oldest !== undefined;
   }
 
   private health(server: string): ServerHealth {

@@ -21,6 +21,8 @@ export interface McpServerSeen {
   since: number;
   /** A live session reports it now; false once the last one that did has closed. */
   live: boolean;
+  /** When `live` became false: the last time any session reported the server. */
+  until?: number;
 }
 
 export interface McpConnectionStatusRecord {
@@ -45,7 +47,7 @@ export function mcpConnectionStatusPath(tomoHome: string): string {
 export function writeMcpConnectionStatus(path: string, record: McpConnectionStatusRecord): boolean {
   try {
     const servers = Object.fromEntries(Object.entries(record.servers).slice(0, MCP_STATUS_MAX_SERVERS)
-      .map(([name, seen]) => [name, { state: seen.state, since: seen.since, live: seen.live === true }]));
+      .map(([name, seen]) => [name, { state: seen.state, since: seen.since, live: seen.live === true, ...(seen.live !== true && typeof seen.until === "number" ? { until: seen.until } : {}) }]));
     mkdirSync(dirname(path), { recursive: true });
     writeJsonAtomicSync(path, { pid: record.pid, updatedAt: record.updatedAt, servers }, { mode: 0o600 });
     return true;
@@ -64,9 +66,9 @@ export function readMcpConnectionStatus(path: string): McpConnectionStatusRecord
       || !raw.servers || typeof raw.servers !== "object" || Array.isArray(raw.servers)) return null;
     // fromEntries, not assignment: a server named "__proto__" stays a plain key.
     const servers = Object.fromEntries(Object.entries(raw.servers).slice(0, MCP_STATUS_MAX_SERVERS).flatMap(([name, seen]): Array<[string, McpServerSeen]> => {
-      const { state, since, live } = (seen ?? {}) as Partial<McpServerSeen>;
+      const { state, since, live, until } = (seen ?? {}) as Partial<McpServerSeen>;
       if (!NAME_RE.test(name) || typeof state !== "string" || !STATES.has(state) || typeof since !== "number") return [];
-      return [[name, { state, since, live: live === true }]];
+      return [[name, { state, since, live: live === true, ...(live !== true && typeof until === "number" ? { until } : {}) }]];
     }));
     return { pid: raw.pid, updatedAt: raw.updatedAt, servers };
   } catch {

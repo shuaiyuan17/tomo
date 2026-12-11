@@ -577,9 +577,8 @@ export class Agent {
           return "failed" as const;
         }),
       notifyOwner: (text) => this.notifyOwner(text),
-      recordMcpServerStates: (servers) => {
-        writeMcpConnectionStatus(mcpConnectionStatusPath(config.tomoHome), { pid: process.pid, updatedAt: Date.now(), servers });
-      },
+      recordMcpServerStates: (servers) =>
+        writeMcpConnectionStatus(mcpConnectionStatusPath(config.tomoHome), { pid: process.pid, updatedAt: Date.now(), servers }),
     } satisfies AllDeps<LiveSessionManagerDeps, "resumeGate">);
     this.forceCompactor = new ForceCompactor({
       hold: (key) => this.liveSessionManager.holdForForceCompact(key),

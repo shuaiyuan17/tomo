@@ -57,7 +57,7 @@ export const study = {
       action: "Restart Tomo", running: "Restarting…",
       started: "Restarting Tomo. This page reconnects on its own; give it a few seconds.",
       confirmTitle: "Restart Tomo now?",
-      confirmBody: "Every conversation reconnects its MCP servers from config.json. Tomo is away for a few seconds. A reply that starts meanwhile is picked up again after the restart.",
+      confirmBody: "Every conversation reconnects its MCP servers from config.json. Tomo is away for a few seconds. A reply that starts in that moment is cut off; Tomo tells that conversation afterwards, so you may need to ask again.",
       busy: "A reply is in progress. Restart once it has finished.",
       alreadyRestarted: "Tomo already restarted since this page loaded. Refresh the page.",
       unavailable: "Restart is unavailable right now.",

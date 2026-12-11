@@ -45,6 +45,13 @@ export function scrubMcpError(text: string, literals: readonly string[] = [], ma
   for (const literal of literals) {
     if (literal.length >= 4) out = out.split(literal).join("***");
   }
+  // A text cut short earlier (see MAX_MCP_RAW_ERROR_CHARS) may end in the start of one.
+  const tail = out.endsWith("…") ? out.slice(0, -1) : out;
+  for (const literal of literals) {
+    for (let k = Math.min(literal.length - 1, tail.length); k >= 4; k--) {
+      if (tail.endsWith(literal.slice(0, k))) { out = `${tail.slice(0, tail.length - k)}***…`; break; }
+    }
+  }
   // A URL keeps only its scheme and host: a path, query or userinfo can carry a token.
   out = out.replace(/\b([a-z][a-z0-9+.-]*:\/\/)(?:[^\s/@"'<>]*@)?([^\s/?#"'<>]+)[^\s"'<>]*/gi, (_m, scheme: string, host: string) => `${scheme}${host}/…`);
   return oneLine(scrubSecretValues(out), max);

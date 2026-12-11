@@ -88,8 +88,11 @@ describe("what a status read keeps", () => {
     const literals = mcpSecretLiterals({ local: { server: { command: "node", args: ["--api-key", "argsecretvalue"] } },
       remote: { server: { type: "http", url: "https://h.example/mcp/segsecretvalue?k=querysecretvalue" } } });
     expect(scrubMcpError("bad key argsecretvalue at segsecretvalue querysecretvalue", literals)).toBe("bad key *** at *** ***");
-    const [row] = sanitizeMcpConnections([{ name: "local", status: "failed", error: `${"x ".repeat(600)}argsecretvalue` }])!;
-    expect(scrubMcpError(row.error!, literals)).not.toContain("argsecret");
+    const [row] = sanitizeMcpConnections([{ name: "local", status: "failed", error: `${"x".repeat(3990)}argsecretvalue and more` }])!;
+    expect(row.error!).toMatch(/argsec\w*…$/);
+    expect(scrubMcpError(row.error!, literals, 5000)).not.toContain("argsec");
+    const assigned = mcpSecretLiterals({ local: { server: { command: "node", args: ["--api-key=correcthorsebattery"] } } });
+    expect(scrubMcpError("401 for correcthorsebattery", assigned)).toBe("401 for ***");
   });
 
   it("drops the reason of a server that is not failed, and bounds it", () => {

@@ -161,7 +161,7 @@ function canonicalJson(value: unknown): string {
 export function mcpEntryFingerprints(raw: unknown): Record<string, string> {
   if (!isRecord(raw)) return {};
   const out: Record<string, string> = {};
-  for (const [name, value] of Object.entries(raw).slice(0, 256)) {
+  for (const [name, value] of Object.entries(raw)) {
     out[name] = createHash("sha256").update(canonicalJson(value)).digest("hex").slice(0, 32);
   }
   return out;
@@ -178,7 +178,11 @@ export function mcpSecretLiterals(servers: Readonly<Record<string, ExternalMcpSe
     const record = server as { headers?: Record<string, string>; env?: Record<string, string>; args?: string[]; url?: string };
     // An argument or a URL path segment can be a key too (`--api-key …`, `/mcp/<token>/sse`); long ones only, so a flag stays readable.
     for (const value of [...(record.args ?? []), ...urlSegments(record.url)]) {
-      if (value.trim().length >= 8) out.add(value.trim());
+      const trimmed = value.trim();
+      if (trimmed.length >= 8) out.add(trimmed);
+      // `--api-key=value`: the value alone too.
+      const assigned = /^[^=]+=(.{8,})$/.exec(trimmed)?.[1];
+      if (assigned) out.add(assigned);
     }
     for (const value of [...Object.values(record.headers ?? {}), ...Object.values(record.env ?? {})]) {
       const trimmed = value.trim();

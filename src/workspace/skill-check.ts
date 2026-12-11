@@ -73,7 +73,7 @@ export function inspectCustomSkills(skillsDir: string): CustomSkillsCheck {
     if (head.kind === "missing") problems.push({ name, problem: "no SKILL.md, so it is not loaded" });
     else if (head.kind === "unreadable") problems.push({ name, problem: `SKILL.md could not be read (${head.detail})` });
     else {
-      const problem = skillFrontMatterProblem(head.text);
+      const problem = skillFrontMatterProblem(head.text, head.truncated);
       if (problem) problems.push({ name, problem });
     }
   }
@@ -81,11 +81,11 @@ export function inspectCustomSkills(skillsDir: string): CustomSkillsCheck {
 }
 
 /** Why Claude Code would not read this SKILL.md's front matter as meant, or null when it would. */
-export function skillFrontMatterProblem(text: string): string | null {
+export function skillFrontMatterProblem(text: string, truncated = false): string | null {
   const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/);
   if (lines[0]?.trim() !== "---") return "SKILL.md has no front matter (a --- block with a description), so Claude goes by its first line";
   const end = lines.findIndex((line, i) => i > 0 && line.trim() === "---");
-  if (end < 0) return "the front matter is never closed with ---, so it is not read";
+  if (end < 0) return truncated ? `the front matter is not closed with --- in its first ${MAX_SKILL_HEAD_BYTES / 1024} KB (doctor reads no further)` : "the front matter is never closed with ---, so it is not read";
   const keys = new Set<string>();
   for (let i = 1; i < end; i++) {
     const line = lines[i];
@@ -117,9 +117,9 @@ function isDirectory(path: string): boolean {
   }
 }
 
-function readHead(path: string): { kind: "ok"; text: string } | { kind: "missing" } | { kind: "unreadable"; detail: string } {
+function readHead(path: string): { kind: "ok"; text: string; truncated: boolean } | { kind: "missing" } | { kind: "unreadable"; detail: string } {
   try {
-    return { kind: "ok", text: readFileBoundedSync(path, MAX_SKILL_HEAD_BYTES).text };
+    return { kind: "ok", ...readFileBoundedSync(path, MAX_SKILL_HEAD_BYTES) };
   } catch (err) {
     if (isEnoent(err)) return { kind: "missing" };
     const code = (err as NodeJS.ErrnoException).code;

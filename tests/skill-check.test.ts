@@ -68,6 +68,13 @@ describe("inspectCustomSkills", () => {
     }
   });
 
+  it("does not call front matter unclosed when it read only part of the file", () => {
+    expect(skillFrontMatterProblem("---\ndescription: x\n", true)).toContain("not closed with --- in its first 64 KB");
+    dir = mkdtempSync(join(tmpdir(), "tomo-skills-"));
+    skill(dir, "long", `---\ndescription: x\nnote: ${"y".repeat(70 * 1024)}\n---\n`);
+    expect(inspectCustomSkills(dir)).toMatchObject({ problems: [{ name: "long", problem: expect.stringContaining("doctor reads no further") }] });
+  });
+
   it("looks at a bounded number of entries", () => {
     dir = mkdtempSync(join(tmpdir(), "tomo-skills-"));
     for (let i = 0; i < MAX_SKILL_ENTRIES + 5; i++) writeFileSync(join(dir, `f${i}`), "");

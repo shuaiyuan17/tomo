@@ -277,7 +277,8 @@ export function mcpCheck(env: DoctorEnv): CheckResult | null {
   if (servers.length === 0 && dropped === 0) return null;
   const running = env.daemonPid !== null;
   const live = running && env.startupReport?.pid === env.daemonPid ? env.startupReport : null;
-  const seen = running && env.mcpStatus?.pid === env.daemonPid ? env.mcpStatus.servers : null;
+  // The running daemon's own record: its pid, and (a reused pid) not older than its start, when its report says when that was.
+  const seen = running && env.mcpStatus?.pid === env.daemonPid && (!live || env.mcpStatus.updatedAt >= live.startedAt) ? env.mcpStatus.servers : null;
   const tokens = servers.some(([, s]) => s.oauthKey !== undefined) ? env.oauthTokens?.() : undefined;
   const items: CheckItem[] = [];
   const fixes = new Set<string>();

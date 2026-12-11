@@ -21,6 +21,7 @@ describe("mcp-status.json", () => {
     expect(path).toBe(join(home, "data", "mcp-status.json"));
     const servers = { docs: { state: "failed" as const, since: 5, live: true, error: "Bearer sk-secret" } } as never;
     expect(writeMcpConnectionStatus(path, { pid: 42, updatedAt: 9, servers })).toBe(true);
+    expect(readFileSync(path, "utf8")).not.toContain("sk-secret");
     expect(readMcpConnectionStatus(path)).toEqual({ pid: 42, updatedAt: 9, servers: { docs: { state: "failed", since: 5, live: true } } });
     writeMcpConnectionStatus(path, { pid: 42, updatedAt: 9, servers: { docs: { state: "connected", since: 5, live: false, until: 8 }, odd: { state: "connected", since: 5, live: true, until: 8 } } });
     expect(readMcpConnectionStatus(path)?.servers).toEqual({ docs: { state: "connected", since: 5, live: false, until: 8 }, odd: { state: "connected", since: 5, live: true } });

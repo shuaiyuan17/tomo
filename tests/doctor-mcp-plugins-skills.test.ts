@@ -59,6 +59,15 @@ describe("tomo doctor: MCP servers", () => {
     expect(found?.fix).toBeUndefined();
   });
 
+  it("ignores a record older than the running Tomo's start (a reused pid)", async () => {
+    const found = await check("MCP servers", {
+      mcpServers: { docs: {} },
+      startupReport: { pid: 42, startedAt: NOW - 60_000, updatedAt: NOW, state: "running", channels: {} },
+      mcpStatus: { pid: 42, updatedAt: NOW - 3_600_000, servers: { docs: { state: "failed", since: 1, live: true } } },
+    });
+    expect(found?.items).toEqual([{ status: "ok", text: "docs: connection not known (this Tomo has not recorded one yet)" }]);
+  });
+
   it("ignores a status record written by another daemon, and says nothing of connections when Tomo is not running", async () => {
     const mcpStatus = { pid: 7, updatedAt: NOW, servers: { docs: { state: "failed" as const, since: 1, live: true } } };
     const stale = await check("MCP servers", { mcpServers: { docs: {} }, mcpStatus });

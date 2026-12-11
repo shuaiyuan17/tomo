@@ -41,6 +41,10 @@ describe("reading a pasted server", () => {
     expect(ok('{ "servers": { "command": "s-mcp" } }')).toEqual({ servers: { command: "s-mcp" } });
   });
 
+  it("takes a paste of any size: only the daemon's total of 128 servers limits it", () => {
+    const many = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`s${i}`, { command: "c" }]));
+    expect(Object.keys(ok(JSON.stringify({ mcpServers: many })))).toHaveLength(40);
+  });
   it("says what is wrong with the rest", () => {
     expect(fails("")).toBe("study:mcp.edit.paste.empty");
     expect(fails("{ mcpServers: ")).toBe("study:mcp.edit.paste.invalidJson");
@@ -48,7 +52,6 @@ describe("reading a pasted server", () => {
     expect(fails('{ "x": { "cmd": "a" } }')).toBe("study:mcp.edit.paste.noServers");
     expect(fails('{ "bad name": { "command": "a" } }')).toBe("study:mcp.edit.paste.badName");
     expect(fails('{ "..": { "command": "a" } }')).toBe("study:mcp.edit.paste.badName");
-    expect(fails(JSON.stringify(Object.fromEntries(Array.from({ length: 17 }, (_, i) => [`s${i}`, { command: "c" }]))))).toBe("study:mcp.edit.paste.tooMany");
   });
 });
 

@@ -21,7 +21,6 @@ import { card, meta, type Mutator } from "./study-ui.js";
 const NAME_RE = /^[A-Za-z0-9._-]{1,128}$/;
 /** As the daemon's `editableName`: not "__proto__", ".", "..". */
 const editable = (name: string) => NAME_RE.test(name) && name !== "__proto__" && name !== "." && name !== "..";
-const MAX_ADD = 16;
 
 type Entry = Record<string, unknown>;
 const isEntry = (value: unknown): value is Entry => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -58,7 +57,6 @@ export function parseMcpPaste(text: string, name = ""): McpPaste {
   }
   const entries = Object.entries(map as Entry);
   if (!entries.length) return { error: deferred.t("study:mcp.edit.paste.noServers") };
-  if (entries.length > MAX_ADD) return { error: deferred.t("study:mcp.edit.paste.tooMany") };
   for (const [key, entry] of entries) {
     if (!editable(key)) return { error: deferred.t("study:mcp.edit.paste.badName") };
     if (!isEntry(entry) || !looksLikeServer(entry)) return { error: deferred.t("study:mcp.edit.paste.noServers") };

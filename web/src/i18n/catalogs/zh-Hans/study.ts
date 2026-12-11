@@ -91,7 +91,7 @@ export const study = {
         nameLabel: "名字（只有 JSON 是一条没名字的配置时才要填）",
         empty: "先贴上服务器的 JSON。", invalidJson: "这不是 JSON。看看是不是少了逗号、引号或括号。",
         noServers: "没找到服务器。每一条都要有 \"command\" 或 \"url\"。", needsName: "这条配置没有名字，在“名字”里填一个。",
-        tooMany: "一次最多 16 个服务器。", badName: "服务器名字只能用字母、数字、点、横线和下划线。",
+        badName: "服务器名字只能用字母、数字、点、横线和下划线。",
       },
       form: {
         name: "名字", target: "要运行的命令，或服务器的网址",

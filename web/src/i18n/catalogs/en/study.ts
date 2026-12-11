@@ -89,7 +89,7 @@ export const study = {
         nameLabel: "Name (only when the JSON is one entry without a name)",
         empty: "Paste the server's JSON first.", invalidJson: "That is not JSON. Check for a missing comma, quote or brace.",
         noServers: "No server found. Each entry needs a \"command\" or a \"url\".", needsName: "This entry has no name. Type one in the Name field.",
-        tooMany: "At most 16 servers at once.", badName: "A server name takes letters, digits, dots, dashes and underscores only.",
+        badName: "A server name takes letters, digits, dots, dashes and underscores only.",
       },
       form: {
         name: "Name", target: "Command to run, or the server's URL",

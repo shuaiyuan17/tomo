@@ -123,8 +123,9 @@ export function ScreenWindow({ bootstrap, refresh, live, compact, shown = true, 
     };
     const up = () => {
       target.removeEventListener("pointermove", move); target.removeEventListener("pointerup", up); target.removeEventListener("pointercancel", up);
-      if (mode === "resize") writeGeometry(safeStorage(), latest);
-      else settle(latest);
+      // Clamped again: the viewport may have shrunk since the last move.
+      if (mode === "resize") writeGeometry(safeStorage(), clampGeometry(latest, viewport()));
+      else settle(clampGeometry(latest, viewport()));
     };
     target.addEventListener("pointermove", move); target.addEventListener("pointerup", up); target.addEventListener("pointercancel", up);
   };

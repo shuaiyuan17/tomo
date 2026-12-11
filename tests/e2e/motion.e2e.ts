@@ -324,10 +324,17 @@ it("the screen window, flung by its title bar, stops exactly where the pointer l
   const box = (await win.boundingBox())!;
   await page.mouse.move(box.x + 60, box.y + 18);
   await page.mouse.down();
-  // A fast fling up and to the left, let go while still moving.
-  for (let i = 1; i <= 5; i++) { await page.mouse.move(box.x + 60 - i * 40, box.y + 18 - i * 16); await page.waitForTimeout(16); }
-  await page.mouse.up();
   const at = () => win.evaluate((el) => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.top }; });
+  // A fast fling up and to the left, let go while still moving; the window follows the pointer all the way.
+  for (let i = 1; i <= 5; i++) {
+    await page.mouse.move(box.x + 60 - i * 40, box.y + 18 - i * 16);
+    // The last move goes straight into the release (still moving: a glide, if there were one, would start).
+    if (i === 5) break;
+    const during = await at();
+    expect(during.x).toBeCloseTo(box.x - i * 40, 0);
+    expect(during.y).toBeCloseTo(box.y - i * 16, 0);
+  }
+  await page.mouse.up();
   const released = await at();
   // Where the pointer let it go: 200px left, 80px up from where it was grabbed (the window is well inside the page).
   expect(released.x).toBeCloseTo(box.x - 200, 0);

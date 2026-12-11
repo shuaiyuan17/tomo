@@ -81,7 +81,18 @@ export function inspectExternalMcpServers(raw: unknown, env: Env = process.env):
       result.problems.push(`${label}: expected an object (got ${describeKind(value)}; dropping the entry)`);
       continue;
     }
+    // The switches first: `enabled: "false"` must not load a server meant to be off.
+    const toggle = toggleProblem(value);
+    if (toggle) {
+      result.problems.push(`${label}: ${toggle} (dropping the entry)`);
+      continue;
+    }
     if (value.enabled === false || value.disabled === true) continue;
+    const shape = shapeProblem(value);
+    if (shape) {
+      result.problems.push(`${label}: ${shape} (dropping the entry)`);
+      continue;
+    }
 
     const missing = new Set<string>();
     const parsed = parseServer(value, env, missing);
@@ -96,11 +107,32 @@ export function inspectExternalMcpServers(raw: unknown, env: Env = process.env):
   return result;
 }
 
+/** A field of a known name with the wrong kind of value: rather an error than a silent drop or coercion. */
+function toggleProblem(value: RawMcpServer): string | null {
+  for (const key of ["enabled", "disabled"]) {
+    if (value[key] !== undefined && typeof value[key] !== "boolean") return `"${key}" must be true or false (got ${describeKind(value[key])})`;
+  }
+  return null;
+}
+
+function shapeProblem(value: RawMcpServer): string | null {
+  if (value.alwaysLoad !== undefined && typeof value.alwaysLoad !== "boolean") return `"alwaysLoad" must be true or false (got ${describeKind(value.alwaysLoad)})`;
+  for (const key of ["type", "command", "url"]) {
+    if (value[key] !== undefined && typeof value[key] !== "string") return `"${key}" must be a string (got ${describeKind(value[key])})`;
+  }
+  if (value.args !== undefined && !Array.isArray(value.args)) return `"args" must be a list (got ${describeKind(value.args)})`;
+  for (const key of ["env", "headers", "oauth"]) {
+    if (value[key] !== undefined && !isRecord(value[key])) return `"${key}" must be an object (got ${describeKind(value[key])})`;
+  }
+  if (value.tools !== undefined && !Array.isArray(value.tools)) return `"tools" must be a list (got ${describeKind(value.tools)})`;
+  return null;
+}
+
 /** A value's kind for a problem line. Never the value itself: it may be a secret. */
 function describeKind(value: unknown): string {
   if (value === null) return "null";
   if (Array.isArray(value)) return "a list";
-  return typeof value === "string" ? "a string" : `a ${typeof value}`;
+  return typeof value === "object" ? "an object" : `a ${typeof value}`;
 }
 
 function parseServer(raw: RawMcpServer, env: Env, missing: Set<string>): { server: McpServerConfig } | { problem: string } {
@@ -138,7 +170,8 @@ function parseServer(raw: RawMcpServer, env: Env, missing: Set<string>): { serve
     }) as McpServerConfig };
   }
 
-  return { problem: `unknown "type" ${typeof type === "string" ? JSON.stringify(type.slice(0, 40)) : `(${describeKind(type)})`}: use "stdio", "http" or "sse"` };
+  // The value itself is never echoed: a pasted credential could sit there.
+  return { problem: `unknown "type" (${describeKind(type)}): use "stdio", "http" or "sse"` };
 }
 
 function parseOAuthConfig(raw: unknown, serverName: string, env: Env, missing?: Set<string>): McpOAuthConfig | undefined {

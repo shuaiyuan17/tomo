@@ -103,7 +103,7 @@ describe("external MCP config problems", () => {
       'mcpServers["bad name!"]: a server name may use only letters, digits, ".", "_" and "-" (dropping the entry)',
       'mcpServers["typo"]: needs a "command" (a program to run) or a "url" (a remote server) (dropping the entry)',
       'mcpServers["noUrl"]: a "http" server needs a "url" (dropping the entry)',
-      'mcpServers["weird"]: unknown "type" "websocket": use "stdio", "http" or "sse" (dropping the entry)',
+      'mcpServers["weird"]: unknown "type" (a string): use "stdio", "http" or "sse" (dropping the entry)',
       'mcpServers["notObject"]: expected an object (got a string; dropping the entry)',
     ]);
   });
@@ -123,6 +123,26 @@ describe("external MCP config problems", () => {
 
     expect(servers.remote.server).toMatchObject({ headers: { Authorization: "Bearer " } });
     expect(missingEnv).toEqual({ remote: ["NOT_SET"], local: ["ALSO_MISSING"] });
+  });
+
+  it("never echoes the value of a mistyped field", () => {
+    const { problems } = inspectExternalMcpServers({ x: { type: "sk-live-0123456789abcdef", url: "https://example.com" } }, {});
+    expect(problems.join("\n")).not.toContain("sk-live");
+  });
+
+  it("refuses fields of the wrong kind instead of dropping or coercing them", () => {
+    const { servers, problems } = inspectExternalMcpServers({
+      offByString: { command: "node", enabled: "false" },
+      argsString: { command: "node", args: "--flag" },
+      headersList: { url: "https://example.com", headers: ["Authorization: x"] },
+      parked: { cmd: "node", enabled: false },
+    }, {});
+    expect(servers).toEqual({});
+    expect(problems).toEqual([
+      'mcpServers["offByString"]: "enabled" must be true or false (got a string) (dropping the entry)',
+      'mcpServers["argsString"]: "args" must be a list (got a string) (dropping the entry)',
+      'mcpServers["headersList"]: "headers" must be an object (got a list) (dropping the entry)',
+    ]);
   });
 
   it("reports a non-object mcpServers block", () => {

@@ -96,6 +96,11 @@ describe("what a status read keeps", () => {
     expect(scrubMcpError("401 for correcthorsebattery", assigned)).toBe("401 for ***");
   });
 
+  it("removes the longest start of a configured value a cut left, whichever literal it is", () => {
+    const literals = ["abcdefgh" + "x".repeat(40), "xxxxQQQQ"];
+    expect(scrubMcpText(`error abcdefgh${"x".repeat(20)}…`, literals, 500)).toBe("error ***…");
+  });
+
   it("scrubs a configured value with whitespace in it, before the whitespace is collapsed", () => {
     const literals = mcpSecretLiterals({ local: { server: { command: "node", env: { PHRASE: "alpha  bravo\tcharlie" } } } });
     const [row] = sanitizeMcpConnections([{ name: "local", status: "failed", error: "bad phrase alpha  bravo\tcharlie here" }])!;

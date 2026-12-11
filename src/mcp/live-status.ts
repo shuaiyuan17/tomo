@@ -63,12 +63,15 @@ export function scrubMcpText(text: string, literals: readonly string[] = [], max
     if (collapsed.length >= 4) out = out.split(collapsed).join("***");
   }
   if (out.endsWith("…")) {
+    // The longest start of any configured value the text ends in goes.
     const tail = out.slice(0, -1);
+    let longest = 0;
     for (const literal of usable) {
-      for (let k = Math.min(literal.length - 1, tail.length); k >= 4; k--) {
-        if (tail.endsWith(literal.slice(0, k))) { out = `${tail.slice(0, tail.length - k)}***…`; break; }
+      for (let k = Math.min(literal.length - 1, tail.length); k > Math.max(longest, 3); k--) {
+        if (tail.endsWith(literal.slice(0, k))) { longest = k; break; }
       }
     }
+    if (longest) out = `${tail.slice(0, tail.length - longest)}***…`;
   }
   return oneLine(scrubSecretValues(urls ? hostsOnly(out) : out), max);
 }

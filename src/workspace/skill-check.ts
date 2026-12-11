@@ -16,6 +16,8 @@
  * There is no YAML parser in Tomo's dependencies, so the parse check is a
  * structural one: the block's top-level lines must be `key: value` pairs,
  * comments, list items or indented continuations, and it must be closed.
+ * It can miss a malformed value (an unclosed `[` or quote), so doctor says
+ * "may not load as meant" of what it finds, never that the rest is sound.
  */
 import { opendirSync, statSync, type Dir } from "node:fs";
 import { join } from "node:path";

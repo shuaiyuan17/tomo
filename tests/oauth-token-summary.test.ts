@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readOAuthTokenSummaries } from "../src/mcp/oauth-token-summary.js";
@@ -46,7 +46,9 @@ describe("readOAuthTokenSummaries", () => {
   it("reads a bounded amount, and refuses what is not a regular file", () => {
     dir = mkdtempSync(join(tmpdir(), "tomo-oauth-summary-"));
     const path = join(dir, "mcp-oauth.json");
-    writeFileSync(path, JSON.stringify({ mcpOAuth: {}, pad: "x".repeat(5 * 1024 * 1024) }));
+    // Sparse, past what readFileSync will read whole: only a bounded read says "too large".
+    writeFileSync(path, "");
+    truncateSync(path, 3 * 1024 ** 3);
     expect(readOAuthTokenSummaries(path)).toEqual({ kind: "unreadable", detail: "too large" });
     rmSync(path);
     execFileSync("mkfifo", [path]);

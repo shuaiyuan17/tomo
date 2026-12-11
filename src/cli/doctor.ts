@@ -274,7 +274,7 @@ const MCP_ENV_FIX = "Write the values into ~/.tomo/config.json (autostart does n
 export function mcpCheck(env: DoctorEnv): CheckResult | null {
   const servers = Object.entries(env.mcpServers ?? {});
   const dropped = droppedMcpEntries(env.configIssues);
-  if (servers.length === 0 && dropped.length === 0) return null;
+  if (servers.length === 0 && dropped === 0) return null;
   const running = env.daemonPid !== null;
   const live = running && env.startupReport?.pid === env.daemonPid ? env.startupReport : null;
   const seen = running && env.mcpStatus?.pid === env.daemonPid ? env.mcpStatus.servers : null;
@@ -292,6 +292,8 @@ export function mcpCheck(env: DoctorEnv): CheckResult | null {
       const state = seen && Object.hasOwn(seen, name) ? seen[name] : undefined;
       if (!seen) parts.push("connection not known (this Tomo has not recorded one yet)");
       else if (!state) parts.push("not reported by a live session yet");
+      // Its sessions have closed (idle): the next one starts the server afresh, so an old failure is not a problem now.
+      else if (!state.live) { parts.push(`no live session now; last seen ${describeSeen(state.state)} ${roughAgo(env.now - state.since)}`); if (state.state !== "connected") status = "info"; }
       else if (state.state === "connected") parts.push(`connected ${lasting(env.now - state.since)}`);
       else if (state.state === "pending") parts.push(`connecting ${lasting(env.now - state.since)}`);
       else if (state.state === "disabled") { parts.push("turned off in the running Tomo"); status = "info"; }
@@ -314,7 +316,8 @@ export function mcpCheck(env: DoctorEnv): CheckResult | null {
         if (!token) { warn("not signed in (no stored OAuth token)"); needs.login.push(name); }
         else if (token.clientRejected) { warn("the issuer rejected the stored OAuth client; sign in again"); needs.login.push(name); }
         else if (expired && !token.hasRefreshToken) { warn("OAuth sign-in expired, and there is no refresh token"); needs.login.push(name); }
-        else if (expired && running && env.now - token.expiresAt! > OAUTH_RENEW_GRACE_MS) {
+        // Measured from when this Tomo could first have renewed it: the later of the expiry and its start.
+        else if (expired && live && env.now - Math.max(token.expiresAt!, live.startedAt) > OAUTH_RENEW_GRACE_MS) {
           warn("OAuth token expired and the running Tomo has not renewed it"); needs.login.push(name);
         } else if (expired) parts.push("OAuth token expired; Tomo renews it with the refresh token when it next uses it");
         else if (token.hasRefreshToken || token.expiresAt === undefined) parts.push("signed in (OAuth)");
@@ -323,7 +326,8 @@ export function mcpCheck(env: DoctorEnv): CheckResult | null {
     }
     items.push({ status, text: `${name}: ${parts.length > 0 ? parts.join("; ") : "configured"}` });
   }
-  for (const name of dropped) items.push({ status: "info", text: `${name}: not loaded, the entry is invalid (see Config)` });
+  // Named neither here nor in the item: an invalid key may be a pasted secret. `tomo status` lists every issue.
+  if (dropped > 0) items.push({ status: "info", text: `${dropped === 1 ? "1 entry" : `${dropped} entries`} not loaded: invalid as written (see Config, or \`tomo status\` for all)` });
 
   const login = [...new Set(needs.login)];
   if (login.length > 0) fixes.add(`Send Tomo \`/mcp login ${login.length === 1 ? login[0] : "<server>"}\` in a private chat`);
@@ -331,28 +335,15 @@ export function mcpCheck(env: DoctorEnv): CheckResult | null {
     fixes.add(`Check the server's entry in ~/.tomo/config.json and \`tomo logs\`, then send Tomo \`/mcp reconnect ${needs.reconnect.length === 1 ? needs.reconnect[0] : "<server>"}\``);
   }
   const warned = items.filter((i) => i.status === "warn").length;
-  const detail = `${servers.length} configured${dropped.length > 0 ? `, ${dropped.length} not loaded` : ""}`
+  const detail = `${servers.length} configured${dropped > 0 ? `, ${dropped} not loaded` : ""}`
     + (warned > 0 ? `; ${warned} need${warned === 1 ? "s" : ""} attention` : "")
     + (running ? "" : " (Tomo is not running: connections not known)");
   return { name: "MCP servers", status: warned > 0 ? "warn" : "ok", detail, ...(fixes.size > 0 ? { fix: [...fixes].join("; ") } : {}), items };
 }
 
-/**
- * The mcpServers entries config dropped, from their configIssues lines. A
- * name is shown only when it looks like a name: an invalid key may be a
- * pasted URL or token, which the Config line (first issue only) may not
- * have shown.
- */
-function droppedMcpEntries(issues: readonly string[]): string[] {
-  return issues.flatMap((issue) => {
-    const match = /^mcpServers\[("(?:[^"\\]|\\.)*")\]:/.exec(issue);
-    if (match) {
-      let name: unknown;
-      try { name = JSON.parse(match[1]); } catch { name = null; }
-      return [typeof name === "string" && /^[A-Za-z0-9 ._-]{1,64}$/.test(name) ? name : "(an entry whose name is not shown)"];
-    }
-    return issue.startsWith("mcpServers:") ? ["mcpServers"] : [];
-  });
+/** How many mcpServers entries config dropped (each is a configIssues line). */
+function droppedMcpEntries(issues: readonly string[]): number {
+  return issues.filter((issue) => /^mcpServers[[:]/.test(issue)).length;
 }
 
 /** Plugins: where each config.plugins entry resolves to, or why it does not. Null with none configured. */
@@ -394,10 +385,20 @@ export function skillsCheck(env: DoctorEnv): CheckResult | null {
   }
   return {
     name: "Skills", status: "warn",
-    detail: `${found.count} of your own; ${found.problems.length} not read as written${more}`,
+    detail: `${found.count} of your own; ${found.problems.length} may not load as meant${more}`,
     fix: "Start each SKILL.md with a --- block holding name: and description:, closed by ---",
     items: found.problems.map((p) => ({ status: "warn", text: `${p.name}: ${p.problem}` })),
   };
+}
+
+function describeSeen(state: string): string {
+  return state === "failed" ? "failing to connect" : state === "needs-auth" ? "waiting for sign-in" : state === "pending" ? "connecting" : state === "disabled" ? "turned off" : "connected";
+}
+
+/** "5 min ago" / "just now". */
+function roughAgo(ms: number): string {
+  const amount = roughDuration(ms);
+  return amount === null ? "just now" : `${amount} ago`;
 }
 
 /** "for 5 min" / "for under a minute". */

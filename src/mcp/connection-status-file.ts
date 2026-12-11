@@ -2,8 +2,8 @@
  * The last MCP connection state the running daemon saw per server, for
  * `tomo doctor` (a separate process that cannot ask the SDK). Written by the
  * daemon when a server's state changes (`McpHealthMonitor`), merged across
- * live sessions (the worst state wins), and kept after the session that
- * reported it closes: "last seen", not "now".
+ * live sessions (the worst state wins), and kept after the last session that
+ * reported it closes, marked `live: false`: "last seen", not "now".
  *
  * Holds only server names, states and times: no config, error text or
  * tokens. One small JSON file under `<tomoHome>/data`, rewritten whole
@@ -19,6 +19,8 @@ export interface McpServerSeen {
   state: McpConnectionState;
   /** When the server entered this state, as the daemon saw it. */
   since: number;
+  /** A live session reports it now; false once the last one that did has closed. */
+  live: boolean;
 }
 
 export interface McpConnectionStatusRecord {
@@ -43,7 +45,7 @@ export function mcpConnectionStatusPath(tomoHome: string): string {
 export function writeMcpConnectionStatus(path: string, record: McpConnectionStatusRecord): boolean {
   try {
     const servers = Object.fromEntries(Object.entries(record.servers).slice(0, MCP_STATUS_MAX_SERVERS)
-      .map(([name, seen]) => [name, { state: seen.state, since: seen.since }]));
+      .map(([name, seen]) => [name, { state: seen.state, since: seen.since, live: seen.live === true }]));
     mkdirSync(dirname(path), { recursive: true });
     writeJsonAtomicSync(path, { pid: record.pid, updatedAt: record.updatedAt, servers }, { mode: 0o600 });
     return true;
@@ -62,9 +64,9 @@ export function readMcpConnectionStatus(path: string): McpConnectionStatusRecord
       || !raw.servers || typeof raw.servers !== "object" || Array.isArray(raw.servers)) return null;
     // fromEntries, not assignment: a server named "__proto__" stays a plain key.
     const servers = Object.fromEntries(Object.entries(raw.servers).slice(0, MCP_STATUS_MAX_SERVERS).flatMap(([name, seen]): Array<[string, McpServerSeen]> => {
-      const { state, since } = (seen ?? {}) as Partial<McpServerSeen>;
+      const { state, since, live } = (seen ?? {}) as Partial<McpServerSeen>;
       if (!NAME_RE.test(name) || typeof state !== "string" || !STATES.has(state) || typeof since !== "number") return [];
-      return [[name, { state, since }]];
+      return [[name, { state, since, live: live === true }]];
     }));
     return { pid: raw.pid, updatedAt: raw.updatedAt, servers };
   } catch {

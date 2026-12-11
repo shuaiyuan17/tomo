@@ -199,22 +199,27 @@ describe("McpHealthMonitor", () => {
     const recorded: Array<Record<string, { state: string; since: number }>> = [];
     const m = new McpHealthMonitor({ notifyOwner, now: () => now, onServerStates: (servers) => recorded.push(servers) });
     m.observe("dm:owner", [{ name: "docs", status: "connected" }, { name: "mail", status: "pending" }], "init");
-    expect(recorded).toEqual([{ docs: { state: "connected", since: 1_000_000 }, mail: { state: "pending", since: 1_000_000 } }]);
+    expect(recorded).toEqual([{ docs: { state: "connected", since: 1_000_000, live: true }, mail: { state: "pending", since: 1_000_000, live: true } }]);
     // No change, no record.
     now += 1_000;
     m.observe("dm:owner", [{ name: "docs", status: "connected" }, { name: "mail", status: "pending" }], "status-read");
     expect(recorded).toHaveLength(1);
     // Another session failing it: the worst state speaks for the server.
     m.observe("telegram:-1", [{ name: "docs", status: "failed" }], "init");
-    expect(recorded.at(-1)).toEqual({ docs: { state: "failed", since: 1_001_000 }, mail: { state: "pending", since: 1_000_000 } });
+    expect(recorded.at(-1)).toEqual({ docs: { state: "failed", since: 1_001_000, live: true }, mail: { state: "pending", since: 1_000_000, live: true } });
     // That session goes: back to what the remaining one sees.
     now += 1_000;
     m.sessionClosed("telegram:-1");
-    expect(recorded.at(-1)?.docs).toEqual({ state: "connected", since: 1_002_000 });
-    // The last session goes: its last states are kept, not dropped.
-    const count = recorded.length;
+    expect(recorded.at(-1)?.docs).toEqual({ state: "connected", since: 1_002_000, live: true });
+    // The last session goes: its last states are kept, marked not live, with the time they began.
+    now += 1_000;
     m.sessionClosed("dm:owner");
-    expect(recorded).toHaveLength(count);
+    expect(recorded.at(-1)).toEqual({ docs: { state: "connected", since: 1_002_000, live: false }, mail: { state: "pending", since: 1_000_000, live: false } });
+    // Seen again in the same state: live again, still since then.
+    const count = recorded.length;
+    m.observe("dm:owner", [{ name: "mail", status: "pending" }], "init");
+    expect(recorded).toHaveLength(count + 1);
+    expect(recorded.at(-1)?.mail).toEqual({ state: "pending", since: 1_000_000, live: true });
     // A reconnect that worked is a change too.
     m.observe("dm:owner", [{ name: "docs", status: "failed" }], "init");
     await m.reconnectNow("dm:owner", "docs", async () => {});

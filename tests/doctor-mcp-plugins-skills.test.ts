@@ -37,7 +37,7 @@ describe("tomo doctor: MCP servers", () => {
   it("shows the running Tomo's last connection state per server, and warns on a failing one", async () => {
     const found = await check("MCP servers", {
       mcpServers: { docs: {}, files: {}, later: {} },
-      mcpStatus: { pid: 42, updatedAt: NOW, servers: { docs: { state: "connected", since: NOW - 3 * 3_600_000 }, files: { state: "failed", since: NOW - 12 * 60_000 } } },
+      mcpStatus: { pid: 42, updatedAt: NOW, servers: { docs: { state: "connected", since: NOW - 3 * 3_600_000, live: true }, files: { state: "failed", since: NOW - 12 * 60_000, live: true } } },
     });
     expect(found).toMatchObject({ status: "warn", detail: "3 configured; 1 needs attention", fix: expect.stringContaining("/mcp reconnect files") });
     expect(found?.items).toEqual([
@@ -47,8 +47,20 @@ describe("tomo doctor: MCP servers", () => {
     ]);
   });
 
+  it("tells a state no live session reports any more from a live one: an old failure is not a problem now", async () => {
+    const found = await check("MCP servers", {
+      mcpServers: { docs: {}, files: {} },
+      mcpStatus: { pid: 42, updatedAt: NOW, servers: { docs: { state: "connected", since: NOW - 3_600_000, live: false }, files: { state: "failed", since: NOW - 2 * 3_600_000, live: false } } },
+    });
+    expect(found).toMatchObject({ status: "ok", items: [
+      { status: "ok", text: "docs: no live session now; last seen connected 1 h ago" },
+      { status: "info", text: "files: no live session now; last seen failing to connect 2 h ago" },
+    ] });
+    expect(found?.fix).toBeUndefined();
+  });
+
   it("ignores a status record written by another daemon, and says nothing of connections when Tomo is not running", async () => {
-    const mcpStatus = { pid: 7, updatedAt: NOW, servers: { docs: { state: "failed" as const, since: 1 } } };
+    const mcpStatus = { pid: 7, updatedAt: NOW, servers: { docs: { state: "failed" as const, since: 1, live: true } } };
     const stale = await check("MCP servers", { mcpServers: { docs: {} }, mcpStatus });
     expect(stale).toMatchObject({ status: "ok", items: [{ status: "ok", text: "docs: connection not known (this Tomo has not recorded one yet)" }] });
     const stopped = await check("MCP servers", { mcpServers: { docs: {} }, mcpStatus: { ...mcpStatus, pid: 42 }, daemonPid: null, startupReport: null });
@@ -70,14 +82,15 @@ describe("tomo doctor: MCP servers", () => {
       mcpServers: { docs: {} },
     });
     expect(found?.detail).toBe("1 configured, 1 not loaded");
-    expect(found?.items).toContainEqual({ status: "info", text: "bad name: not loaded, the entry is invalid (see Config)" });
-    expect(found?.items?.some((i) => i.text.includes("letters, digits"))).toBe(false);
-    // A key that is not a name (a pasted URL with a token) is not echoed.
-    const pasted = await check("MCP servers", { configIssues: ['mcpServers["https://x.example/?token=sk-secret"]: a server name may use only letters (dropping the entry)'] });
-    expect(pasted?.items).toEqual([{ status: "info", text: "(an entry whose name is not shown): not loaded, the entry is invalid (see Config)" }]);
-    // Only a dropped entry: still a line, pointing at Config.
-    expect((await check("MCP servers", { configIssues: ['mcpServers["x"]: expected an object (got a string; dropping the entry)'] }))?.items)
-      .toEqual([{ status: "info", text: "x: not loaded, the entry is invalid (see Config)" }]);
+    expect(found?.items).toContainEqual({ status: "info", text: "1 entry not loaded: invalid as written (see Config, or `tomo status` for all)" });
+    expect(found?.items?.some((i) => i.text.includes("letters, digits") || i.text.includes("bad name"))).toBe(false);
+    // Only dropped entries: still a line, pointing at Config, and no key is echoed (it may be a pasted token).
+    const pasted = await check("MCP servers", { configIssues: [
+      'mcpServers["sk-ant-api03-secret"]: expected an object (got a string; dropping the entry)',
+      "mcpServers: expected an object of named servers (got a list; ignoring)",
+    ] });
+    expect(pasted).toMatchObject({ detail: "0 configured, 2 not loaded", items: [{ status: "info", text: "2 entries not loaded: invalid as written (see Config, or `tomo status` for all)" }] });
+    expect(JSON.stringify(pasted)).not.toContain("sk-ant");
   });
 
   it("reads the OAuth sign-in from the token summary, without any token in sight", async () => {
@@ -92,7 +105,8 @@ describe("tomo doctor: MCP servers", () => {
       },
     };
     const servers = { a: { oauthKey: "good" }, b: { oauthKey: "stale" }, c: { oauthKey: "stuck" }, d: { oauthKey: "fresh" }, e: { oauthKey: "rejected" }, f: { oauthKey: "none" }, g: { oauthKey: "toString" } };
-    const found = await check("MCP servers", { mcpServers: servers, oauthTokens: () => tokens, mcpStatus: { pid: 42, updatedAt: NOW, servers: {} } });
+    const found = await check("MCP servers", { mcpServers: servers, oauthTokens: () => tokens, mcpStatus: { pid: 42, updatedAt: NOW, servers: {} },
+      startupReport: { pid: 42, startedAt: NOW - 3 * 3_600_000, updatedAt: 2, state: "running", channels: {} } });
     const text = (found?.items ?? []).map((i) => `${i.status} ${i.text.replace("not reported by a live session yet; ", "")}`);
     expect(text).toEqual([
       "ok a: signed in (OAuth)",
@@ -104,6 +118,10 @@ describe("tomo doctor: MCP servers", () => {
       "warn g: not signed in (no stored OAuth token)",
     ]);
     expect(found?.fix).toContain("/mcp login <server>");
+    // A Tomo that started after the expiry gets its own grace before it counts as not renewing.
+    const justStarted = await check("MCP servers", { mcpServers: { c: { oauthKey: "stuck" } }, oauthTokens: () => tokens,
+      startupReport: { pid: 42, startedAt: NOW - 60_000, updatedAt: 2, state: "running", channels: {} } });
+    expect(justStarted?.items?.[0]).toMatchObject({ status: "ok", text: expect.stringContaining("Tomo renews it with the refresh token") });
     // Only one server to sign in: named in the fix.
     expect((await check("MCP servers", { mcpServers: { f: { oauthKey: "none" } }, oauthTokens: () => tokens }))?.fix).toContain("/mcp login f");
     // An unreadable store is a warning, and doctor does not touch it.
@@ -116,7 +134,7 @@ describe("tomo doctor: MCP servers", () => {
     const report = { pid: 42, startedAt: 1, updatedAt: 2, state: "running" as const, channels: {}, mcpMissingEnv: { other: ["X"] } };
     const found = await check("MCP servers", {
       mcpServers: { constructor: {}, toString: {}, other: {} }, startupReport: report,
-      mcpStatus: { pid: 42, updatedAt: NOW, servers: { other: { state: "connected", since: NOW } } },
+      mcpStatus: { pid: 42, updatedAt: NOW, servers: { other: { state: "connected", since: NOW, live: true } } },
     });
     expect(found?.items?.slice(0, 2)).toEqual([
       { status: "ok", text: "constructor: not reported by a live session yet" },
@@ -177,7 +195,7 @@ describe("tomo doctor: skills", () => {
 
   it("lists the skills Claude Code will not read as written, as warnings", async () => {
     const found = await check("Skills", { customSkills: () => ({ kind: "ok", count: 3, truncated: true, problems: [{ name: "notes", problem: "no SKILL.md, so it is not loaded" }] }) });
-    expect(found).toMatchObject({ status: "warn", detail: "3 of your own; 1 not read as written (only the first entries were checked)", items: [{ status: "warn", text: "notes: no SKILL.md, so it is not loaded" }] });
+    expect(found).toMatchObject({ status: "warn", detail: "3 of your own; 1 may not load as meant (only the first entries were checked)", items: [{ status: "warn", text: "notes: no SKILL.md, so it is not loaded" }] });
     expect((await check("Skills", { customSkills: () => ({ kind: "unreadable", detail: "EACCES" }) }))).toMatchObject({ status: "warn", detail: "the skills folder could not be read (EACCES)" });
   });
 });

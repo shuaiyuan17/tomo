@@ -12,9 +12,9 @@ describe("mcp-status.json", () => {
     home = mkdtempSync(join(tmpdir(), "tomo-mcp-status-"));
     const path = mcpConnectionStatusPath(home);
     expect(path).toBe(join(home, "data", "mcp-status.json"));
-    const servers = { docs: { state: "failed" as const, since: 5, error: "Bearer sk-secret" } } as never;
+    const servers = { docs: { state: "failed" as const, since: 5, live: true, error: "Bearer sk-secret" } } as never;
     expect(writeMcpConnectionStatus(path, { pid: 42, updatedAt: 9, servers })).toBe(true);
-    expect(readMcpConnectionStatus(path)).toEqual({ pid: 42, updatedAt: 9, servers: { docs: { state: "failed", since: 5 } } });
+    expect(readMcpConnectionStatus(path)).toEqual({ pid: 42, updatedAt: 9, servers: { docs: { state: "failed", since: 5, live: true } } });
     expect(readFileSync(path, "utf8")).not.toContain("sk-secret");
     expect(statSync(path).mode & 0o777).toBe(0o600);
   });
@@ -28,7 +28,7 @@ describe("mcp-status.json", () => {
   it("is bounded, and reads anything malformed as no record or skips the bad rows", () => {
     home = mkdtempSync(join(tmpdir(), "tomo-mcp-status-"));
     const path = mcpConnectionStatusPath(home);
-    const many = Object.fromEntries(Array.from({ length: MCP_STATUS_MAX_SERVERS + 10 }, (_, i) => [`s${i}`, { state: "connected" as const, since: i }]));
+    const many = Object.fromEntries(Array.from({ length: MCP_STATUS_MAX_SERVERS + 10 }, (_, i) => [`s${i}`, { state: "connected" as const, since: i, live: true }]));
     writeMcpConnectionStatus(path, { pid: 1, updatedAt: 1, servers: many });
     expect(Object.keys(readMcpConnectionStatus(path)?.servers ?? {})).toHaveLength(MCP_STATUS_MAX_SERVERS);
 
@@ -40,12 +40,29 @@ describe("mcp-status.json", () => {
     }
     writeFileSync(path, JSON.stringify({ pid: 1, updatedAt: 1, servers: { "a b": { state: "connected", since: 1 }, odd: { state: "weird", since: 1 }, nosince: { state: "failed" }, __proto__: { state: "failed", since: 1 }, ok: { state: "needs-auth", since: 2 } } }));
     const read = readMcpConnectionStatus(path);
-    expect(Object.keys(read?.servers ?? {})).toEqual(["ok"]);
+    expect(read?.servers).toEqual({ ok: { state: "needs-auth", since: 2, live: false } });
     writeFileSync(path, `{"pid":1,"updatedAt":1,"servers":{"__proto__":{"state":"failed","since":1}}}`);
     const proto = readMcpConnectionStatus(path);
     expect(Object.getPrototypeOf(proto?.servers)).toBe(Object.prototype);
     expect(Object.hasOwn(proto?.servers ?? {}, "__proto__")).toBe(true);
     writeFileSync(path, JSON.stringify({ pid: 1, updatedAt: 1, servers: {}, pad: "x".repeat(70 * 1024) }));
     expect(readMcpConnectionStatus(path)).toBeNull();
+  });
+});
+
+describe("readFileBoundedSync", () => {
+  it("reads no more than asked, even of a file too large to read whole", async () => {
+    const { readFileBoundedSync } = await import("../src/fs-utils.js");
+    const { truncateSync } = await import("node:fs");
+    home = mkdtempSync(join(tmpdir(), "tomo-bounded-"));
+    const path = join(home, "big");
+    writeFileSync(path, "abcdef");
+    expect(readFileBoundedSync(path, 6)).toEqual({ text: "abcdef", truncated: false });
+    expect(readFileBoundedSync(path, 4)).toEqual({ text: "abcd", truncated: true });
+    // Sparse, past readFileSync's limit: a whole-file read would throw.
+    truncateSync(path, 3 * 1024 ** 3);
+    expect(readFileBoundedSync(path, 4)).toEqual({ text: "abcd", truncated: true });
+    expect(() => readFileBoundedSync(home, 4)).toThrow(expect.objectContaining({ code: "ENOTREG" }));
+    expect(() => readFileBoundedSync(join(home, "missing"), 4)).toThrow(expect.objectContaining({ code: "ENOENT" }));
   });
 });

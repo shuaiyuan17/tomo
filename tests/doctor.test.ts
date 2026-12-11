@@ -199,11 +199,11 @@ describe("tomo doctor changes nothing", () => {
     expect(output).toContain("MCP servers  2 configured, 1 not loaded (Tomo is not running: connections not known)");
     expect(output).toContain("✓ docs: configured");
     expect(output).toContain("✓ drive: signed in (OAuth)");
-    expect(output).toContain("· bad name: not loaded, the entry is invalid (see Config)");
+    expect(output).toContain("· 1 entry not loaded: invalid as written (see Config, or `tomo status` for all)");
     expect(output).toContain("Plugins      1 of 2 found; 1 skipped when a session starts");
     expect(output).toContain(`✓ ./mine → ${join(home, ".tomo", "mine")}`);
     expect(output).toContain("! ghost-plugin: not installed with `claude plugin install`");
-    expect(output).toContain("Skills       2 of your own; 1 not read as written");
+    expect(output).toContain("Skills       2 of your own; 1 may not load as meant");
     expect(output).toContain("! broken: the front matter is never closed with ---");
     expect(output).not.toMatch(/SECRET/);
     expect(snapshot(home)).toEqual(before);

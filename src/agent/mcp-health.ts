@@ -177,8 +177,8 @@ export class McpHealthMonitor {
 
   /**
    * Merge the live sessions' states (the worst wins) into `lastSeen`; a
-   * server no session reports keeps its last entry. Tell `onServerStates`
-   * when anything changed. Bounded by MCP_STATUS_MAX_SERVERS.
+   * server no session reports keeps its last state, marked not live. Tell
+   * `onServerStates` when anything changed. Bounded by MCP_STATUS_MAX_SERVERS.
    */
   private recordLastSeen(): void {
     if (!this.deps.onServerStates) return;
@@ -193,10 +193,13 @@ export class McpHealthMonitor {
     let changed = false;
     for (const [name, state] of worst) {
       const seen = this.lastSeen.get(name);
-      if (seen?.state === state) continue;
+      if (seen?.state === state && seen.live) continue;
       if (!seen && this.lastSeen.size >= MCP_STATUS_MAX_SERVERS) continue;
-      this.lastSeen.set(name, { state, since: now });
+      this.lastSeen.set(name, { state, since: seen?.state === state ? seen.since : now, live: true });
       changed = true;
+    }
+    for (const [name, seen] of this.lastSeen) {
+      if (seen.live && !worst.has(name)) { this.lastSeen.set(name, { ...seen, live: false }); changed = true; }
     }
     if (!changed) return;
     try {

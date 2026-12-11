@@ -18,6 +18,7 @@ import { isPrivateAttachmentPath } from "./permissions.js";
 import {
   endsWithTrailingNoReply,
   extractAttachments,
+  hasAttachmentTag,
   isSilentReply,
   MEDIA_RE,
   STICKER_RE,
@@ -197,7 +198,9 @@ export function groupParts(
   let hasText = false;
   let from = 0;
   const addText = (slice: string) => {
-    const run = extractAttachments(slice).cleanText.trim();
+    // extractAttachments trims, which would take a first line's indentation:
+    // only a run that holds a sticker tag needs it.
+    const run = keepIndent(hasAttachmentTag(slice) ? extractAttachments(slice).cleanText : slice);
     if (run) { parts.push({ text: run }); hasText = true; }
   };
   let i = 0;
@@ -214,6 +217,17 @@ export function groupParts(
   addText(text.slice(from));
   if (!hasText || files.length === 0 || parts.length > GROUP_MAX_PARTS) return null;
   return { parts, files };
+}
+
+/**
+ * A text run without the blank lines and spaces a tag left around it, but with
+ * the indentation of its first line (code, a quoted list) kept when the run
+ * starts on a line of its own.
+ */
+function keepIndent(run: string): string {
+  const end = run.replace(/\s+$/, "");
+  const blankLines = /^\s*\n/.exec(end);
+  return blankLines ? end.slice(blankLines[0].length) : end.replace(/^[ \t]+/, "");
 }
 
 /** {@link groupParts} over a block's planned media pieces. */

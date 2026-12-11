@@ -794,6 +794,17 @@ describe("ProactiveSendService direct mode: text + pictures as one grouped messa
     });
   });
 
+  it("keeps a text run's indentation", async () => {
+    await withPhotos(async (a) => {
+      const channel = new GroupingChannel();
+      const h = makeHarness({}, channel);
+      await h.service.sendToSession("imessage:+15551234567", `Intro MEDIA:${a} after\n\n    indented code\n  more`);
+      expect(channel.groups[0].parts).toEqual([{ text: "Intro" }, { file: a }, { text: "after\n\n    indented code\n  more" }]);
+      await h.service.sendToSession("imessage:+15551234567", `Intro\nMEDIA:${a}\n    indented code`);
+      expect(channel.groups[1].parts).toEqual([{ text: "Intro" }, { file: a }, { text: "    indented code" }]);
+    });
+  });
+
   it("sends the pieces separately when the group provably did not go out", async () => {
     await withPhotos(async (a) => {
       const channel = new GroupingChannel(() => markNothingSent(new Error("not_started")));

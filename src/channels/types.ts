@@ -128,6 +128,15 @@ export interface OutgoingMessage {
   effect?: string;
 }
 
+/** One part of a {@link GroupMessage}: some text, or a local file. */
+export type GroupPart = { text: string } | { file: string };
+
+/** A grouped message: its parts in order (see Channel.sendGroup). */
+export interface GroupMessage {
+  chatId: string;
+  parts: GroupPart[];
+}
+
 /**
  * Expressive-send effect names accepted by OutgoingMessage.effect — the
  * friendly names imsg's `send.rich` expands to Apple effect bundle ids
@@ -428,6 +437,24 @@ export interface Channel {
    * a `replyTo` the channel could not honour (see SendResult.threaded).
    */
   send(message: OutgoingMessage): Promise<SendResult | void>;
+
+  /**
+   * Can {@link sendGroup} send to this chat right now? Synchronous and cheap:
+   * a capability check, no I/O. Absent or false: the caller sends the pieces
+   * one by one, as {@link send} calls.
+   */
+  canSendGroup?(chatId: string): boolean;
+
+  /**
+   * Send text and files as ONE grouped message, parts in the order given
+   * (imsg `send.multipart`). All or nothing as far as the caller can tell:
+   * resolving means every part went out. A DEFINITE failure
+   * (`isDefiniteFailure` / `markNothingSent`) proves nothing went out, and the
+   * caller may send the pieces separately instead; any other failure may have
+   * delivered, and nothing is sent again. No reply target: the caller keeps the
+   * separate path for a block that must thread.
+   */
+  sendGroup?(message: GroupMessage): Promise<void>;
 
   /** Rename a group chat/conversation, if supported by the channel. */
   setChatTitle?(chatId: string, title: string): Promise<void>;

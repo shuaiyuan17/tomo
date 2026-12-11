@@ -2,7 +2,7 @@ import { IMESSAGE_SETUP_URL } from "../docs-links.js";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename } from "node:path";
-import type { AdmissionPredicate, Channel, OwnerNotify, IncomingMessage, OutgoingMessage, SendResult, MessageHandler, CommandHandler, MessageReaction, RecentChatMessage, StopTyping } from "./types.js";
+import type { AdmissionPredicate, Channel, GroupMessage, OwnerNotify, IncomingMessage, OutgoingMessage, SendResult, MessageHandler, CommandHandler, MessageReaction, RecentChatMessage, StopTyping } from "./types.js";
 import { AttachmentUnreadableError, PartialSendError, isNothingSent, markNothingSent, markPartsSent } from "./types.js";
 import { formatFileMarker } from "./fileStore.js";
 import { log } from "../logger.js";
@@ -33,6 +33,10 @@ export {
 } from "./imsg-inbound-attachments.js";
 
 const TEXT_CHUNK_LIMIT = 4000;
+/** imsg `send.multipart` takes 1 to 20 parts. */
+export const MULTIPART_MAX_PARTS = 20;
+/** A grouped send with files waits for imsg to stage them and to see the sent row. */
+const MULTIPART_TIMEOUT_MS = 90_000;
 const RECENT_MESSAGES_PER_CHAT = 50;
 
 /**
@@ -1266,6 +1270,66 @@ export class ImsgChannel implements Channel {
     return replyTo && !threaded ? { threaded: false } : undefined;
   }
 
+  // --- Outbound grouped messages (send.multipart) ---
+
+  /**
+   * The grouped-send path is live: bridge injected, the installed imsg has
+   * `send.multipart` (0.22+), and the running bridge probed `sendMultipart`.
+   * Whether that bridge also takes FILE parts is only known when imsg asks it
+   * at send time; an older one refuses before dispatch (`not_started`), and
+   * the caller then sends the pieces separately.
+   */
+  private multipartSupported(): boolean {
+    const caps = this.rpc.currentCapabilities;
+    return caps.advancedFeatures && caps.rpcMethods.has("send.multipart") && caps.selectors.sendMultipart === true;
+  }
+
+  canSendGroup(chatId: string): boolean {
+    return this.multipartSupported() && this.resolveChatGuid(chatId) !== null;
+  }
+
+  async sendGroup(message: GroupMessage): Promise<void> {
+    const chatGuid = this.resolveChatGuid(message.chatId);
+    const refuse = (why: string): never => {
+      throw markNothingSent(new Error(`imsg grouped send not attempted: ${why}`));
+    };
+    if (!chatGuid || !this.multipartSupported()) refuse("send.multipart is not available for this chat");
+    const { parts } = message;
+    if (parts.length === 0 || parts.length > MULTIPART_MAX_PARTS) refuse(`${parts.length} parts (1 to ${MULTIPART_MAX_PARTS})`);
+    for (const part of parts) {
+      if ("file" in part) {
+        if (!existsSync(part.file)) throw markNothingSent(new AttachmentUnreadableError(part.file));
+      } else if (!part.text.trim() || part.text.length > TEXT_CHUNK_LIMIT) {
+        refuse("a text part is empty or too long for one part");
+      }
+    }
+    // Tomo's own words coming back are told apart by what was being sent
+    // (imsg-self-echo.ts), part by part as for separate sends.
+    const notes = parts.map((part) => this.selfEcho.noteOutgoing("text" in part ? part.text : ATTACHMENT_SEND));
+    let wentOut = true;
+    try {
+      const result = await this.rpc.request("send.multipart", {
+        chat_guid: chatGuid!,
+        parts: parts.map((part) => ("text" in part ? { text: part.text } : { file: part.file })),
+      }, MULTIPART_TIMEOUT_MS);
+      const text = parts.flatMap((part) => ("text" in part ? [part.text] : [])).join("\n");
+      this.recordOwnSend(chatGuid!, result, text);
+    } catch (err) {
+      if (multipartProvablyNotSent(err)) {
+        wentOut = false;
+        throw markNothingSent(err);
+      }
+      // imsg answers -32001 (or a delivery failure that is not retry-safe)
+      // when the message may have gone out: say "unknown", and keep the
+      // definite RPC error out of the chain so nobody sends the parts again.
+      log.warn({ err, chatId: chatGuid }, "imsg grouped send failed; it may have been delivered");
+      // eslint-disable-next-line preserve-caught-error -- a cause would carry the definite RPC error (provablyUndelivered walks it); logged above instead
+      throw new Error(`imsg grouped send outcome unknown: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      for (const done of notes) done(wentOut);
+    }
+  }
+
   // --- Outbound stickers ---
 
   /**
@@ -1410,4 +1474,18 @@ export class ImsgChannel implements Channel {
 /** Keep the GUID an imsg send returned, when it returned one. */
 function pushGuid(ids: string[], result: Record<string, unknown>): void {
   if (typeof result.guid === "string" && result.guid) ids.push(result.guid);
+}
+
+/**
+ * Did imsg answer a `send.multipart` with a refusal that proves nothing went
+ * out? An error response whose `data` carries `retry_safe` says so itself
+ * (true only for `not_started`). Without it, any error response but -32001
+ * ("may have completed or remains in flight") is a refusal before dispatch.
+ * A timeout or a dead child is not an error response, and proves nothing.
+ */
+export function multipartProvablyNotSent(err: unknown): boolean {
+  if (!(err instanceof ImsgRpcResponseError)) return false;
+  const data = err.rpcData;
+  if (data && typeof data === "object" && "retry_safe" in data) return (data as { retry_safe?: unknown }).retry_safe === true;
+  return err.rpcCode !== -32001;
 }

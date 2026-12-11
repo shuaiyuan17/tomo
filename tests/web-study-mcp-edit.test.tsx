@@ -56,6 +56,7 @@ describe("the simple form", () => {
   it("splits a command line as a shell would, without expanding anything", () => {
     expect(splitCommandLine(`npx -y "@scope/server name" 'a b' c\\ d $HOME`)).toEqual(["npx", "-y", "@scope/server name", "a b", "c d", "$HOME"]);
     expect(splitCommandLine(`x ""`)).toEqual(["x", ""]);
+    expect(splitCommandLine(String.raw`run "a\bc" "q\"d"`)).toEqual(["run", String.raw`a\bc`, 'q"d']);
   });
   it("makes a URL a remote server, OAuth if asked, and anything else a command", () => {
     expect(formEntry("docs", "https://docs.example/mcp", true)).toEqual({ servers: { docs: { type: "http", url: "https://docs.example/mcp", oauth: {} } } });

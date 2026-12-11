@@ -95,6 +95,12 @@ describe("editMcpServers", () => {
     expect(editMcpServers(file, backup, { op: "add", servers: { more: { command: "m" } } })).toMatchObject({ ok: false, error: "mcp_invalid", problem: "more than 128 servers" });
   });
 
+  it("refuses an edit that would make config.json too large for the page to read", () => {
+    writeFileSync(file, JSON.stringify({ notes: "x".repeat(1024 * 1024 - 200), mcpServers: {} }));
+    expect(editMcpServers(file, backup, { op: "add", servers: { more: { command: "m", args: ["y".repeat(400)] } } })).toEqual({ ok: false, error: "config_too_large" });
+    expect(existsSync(backup)).toBe(false);
+  });
+
   it("takes names like constructor as ordinary entries, and refuses __proto__", () => {
     writeFileSync(file, JSON.stringify({ mcpServers: {} }));
     expect(editMcpServers(file, backup, { op: "add", servers: { constructor: { command: "c" } } })).toMatchObject({ ok: true });

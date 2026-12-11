@@ -822,7 +822,7 @@ export const mcpRemoveSchema = z.object({ rev: z.string().regex(/^[0-9a-f]{32}$/
 /** What an edit came to: written (restart to apply), or why not. `problem`: why the daemon would not load the entry. */
 export type WebMcpEditResult =
   | { ok: true; names: string[] }
-  | { ok: false; error: "config_unreadable" | "mcp_exists" | "mcp_changed" | "mcp_not_found" | "mcp_invalid" | "persist_failed"; name?: string; problem?: string };
+  | { ok: false; error: "config_unreadable" | "config_too_large" | "mcp_exists" | "mcp_changed" | "mcp_not_found" | "mcp_invalid" | "persist_failed"; name?: string; problem?: string };
 /** The owner pressed Restart (POST /api/v1/restart), and confirmed it. */
 export const restartSchema = z.object({ confirm: z.literal(true) }).strict();
 /** Its answer: the helper is on its way, or already was. */

@@ -103,6 +103,7 @@ export const study = {
         action: "Remove", running: "Removing…",
       },
       result: {
+        tooLarge: "config.json would grow past 1 MB, more than this page reads. Edit it by hand.",
         unreadable: "config.json could not be read, so it was left as it is. Fix it by hand first.",
         exists: "\"{{name}}\" is already in config.json. Pick another name.",
         invalid: "\"{{name}}\" would not load: {{problem}}",

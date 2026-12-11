@@ -74,7 +74,8 @@ export function splitCommandLine(line: string): string[] {
     const c = line[i]!;
     if (quote) {
       if (c === quote) quote = null;
-      else if (c === "\\" && quote === "\"" && i + 1 < line.length) word += line[++i];
+      // In double quotes a backslash escapes only " \ $ and `, as in a shell.
+      else if (c === "\\" && quote === "\"" && i + 1 < line.length && "\"\\$`".includes(line[i + 1]!)) word += line[++i];
       else word += c;
     } else if (c === "'" || c === "\"") { quote = c; started = true; }
     else if (c === "\\" && i + 1 < line.length) { word += line[++i]; started = true; }
@@ -98,7 +99,7 @@ export function formEntry(name: string, target: string, oauth: boolean): McpPast
 }
 
 const RESULT: Record<Exclude<WebMcpEditResult, { ok: true }>["error"], MessageKey> = {
-  config_unreadable: "study:mcp.edit.result.unreadable", mcp_exists: "study:mcp.edit.result.exists", mcp_changed: "study:mcp.edit.result.changed",
+  config_unreadable: "study:mcp.edit.result.unreadable", config_too_large: "study:mcp.edit.result.tooLarge", mcp_exists: "study:mcp.edit.result.exists", mcp_changed: "study:mcp.edit.result.changed",
   mcp_not_found: "study:mcp.edit.result.notFound", mcp_invalid: "study:mcp.edit.result.invalid", persist_failed: "study:mcp.edit.result.persistFailed",
 };
 const REQUEST_ERROR: Record<string, MessageKey> = {

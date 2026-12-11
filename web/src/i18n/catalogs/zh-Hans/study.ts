@@ -105,6 +105,7 @@ export const study = {
         action: "删除", running: "正在删除…",
       },
       result: {
+        tooLarge: "config.json 会超过 1 MB，超出这个页面能读的大小。请手动编辑。",
         unreadable: "config.json 读不了，没有改动。先手动修好它。",
         exists: "config.json 里已经有 \"{{name}}\"，换个名字。",
         invalid: "\"{{name}}\" 加载不了：{{problem}}",

@@ -21,6 +21,8 @@ import { inspectExternalMcpServers, mcpEntryFingerprints, SERVER_NAME_RE } from 
 export const MAX_MCP_ADD = 16;
 /** The Study lists this many entries (config-view); no edit adds past it. */
 export const MAX_MCP_LISTED = 128;
+/** The largest config.json the Study reads (config-view); no edit writes past it. */
+export const MAX_CONFIG_BYTES = 1024 * 1024;
 
 export type McpConfigEdit =
   | { op: "add"; servers: Record<string, Record<string, unknown>> }
@@ -29,7 +31,7 @@ export type McpConfigEdit =
 
 export type McpConfigEditResult =
   | { ok: true; names: string[] }
-  | { ok: false; error: "config_unreadable" | "mcp_exists" | "mcp_changed" | "mcp_not_found" | "mcp_invalid"; name?: string; problem?: string };
+  | { ok: false; error: "config_unreadable" | "config_too_large" | "mcp_exists" | "mcp_changed" | "mcp_not_found" | "mcp_invalid"; name?: string; problem?: string };
 
 /**
  * Apply `edit` to the config file at `configPath`. Never throws for a refusal;
@@ -90,6 +92,8 @@ export function editMcpServers(configPath: string, backupPath: string, edit: Mcp
 
     if (legacy) file = { ...file, mcp: { ...(file.mcp as Record<string, unknown>), servers } };
     else file = { ...file, mcpServers: servers };
+    // The Study reads at most MAX_CONFIG_BYTES; past that it could not show or undo this.
+    if (Buffer.byteLength(`${JSON.stringify(file, null, 2)}\n`) > MAX_CONFIG_BYTES) return { ok: false, error: "config_too_large" };
     mkdirSync(dirname(backupPath), { recursive: true });
     backupFileIfExistsSync(configPath, backupPath, { mode: 0o600 });
     writeJsonAtomicSync(configPath, file, { mode: 0o600 });

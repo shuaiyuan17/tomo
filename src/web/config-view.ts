@@ -1,14 +1,13 @@
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { join } from "node:path";
-import { MAX_MCP_LISTED } from "../mcp/config-edit.js";
+import { MAX_CONFIG_BYTES, MAX_MCP_LISTED } from "../mcp/config-edit.js";
 import { isSecretFieldName, scrubSecretValues } from "../redact.js";
 import { WebError, type WebConfigField, type WebConfigView, type WebMcpLive, type WebMcpServer, type WebMcpView } from "./protocol.js";
 import { isEnoent } from "../fs-utils.js";
 import { isRecord } from "../is-record.js";
 import { inspectExternalMcpServers, mcpEntryFingerprints } from "../mcp/external-config.js";
 
-const MAX_CONFIG_BYTES = 1024 * 1024;
 const MAX_FIELDS = 500;
 const MAX_DEPTH = 8;
 /** MCP server keys whose values are shown. Everything else in a server entry

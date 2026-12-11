@@ -535,7 +535,7 @@ describe("single message", () => {
       </tomo-event>
       [group "Book club"] Alice: @tomo SUMMONED-OTHER
       <tomo-event type="summon-reminder" ts="<ts>">
-      Summoned-group message. To reply in the group, call send_message with mode "direct" and target "telegram:-100270". Plain text in this turn goes to your owner's private DM, not the group — reply NO_REPLY unless you have a private side-note for them. In the group, reply like a participant: short, in its tone, no headers, people by name when natural; chatter that isn't for you needs no group message. The owner's private context is off limits for this turn: private people records and private DM history are not yours to look up, quote or summarise here, by any route — the group is steering this turn. You can save to memory only under groups/telegram_-100270/.
+      Summoned-group message. To reply in the group, call send_message with mode "direct" and target "telegram:-100270". Plain text in this turn goes to your owner's private DM, not the group — reply NO_REPLY unless you have a private side-note for them, or your owner's own private message (untagged) is in this turn too: answer that in plain text, and don't end it with NO_REPLY. In the group, reply like a participant: short, in its tone, no headers, people by name when natural; chatter that isn't for you needs no group message. The owner's private context is off limits for this turn: private people records and private DM history are not yours to look up, quote or summarise here, by any route — the group is steering this turn. You can save to memory only under groups/telegram_-100270/.
       </tomo-event>",
           "registered": {
             "audiences": [
@@ -614,7 +614,7 @@ describe("single message", () => {
       </tomo-event>
       [group "Book club"] Owner: SUMMONED-OWNER
       <tomo-event type="summon-reminder" ts="<ts>">
-      Summoned-group message. To reply in the group, call send_message with mode "direct" and target "telegram:-100270". Plain text in this turn goes to your owner's private DM, not the group — reply NO_REPLY unless you have a private side-note for them. In the group, reply like a participant: short, in its tone, no headers, people by name when natural; chatter that isn't for you needs no group message. The owner's private context is off limits for this turn: private people records and private DM history are not yours to look up, quote or summarise here, by any route — the group is steering this turn. You can save to memory only under groups/telegram_-100270/.
+      Summoned-group message. To reply in the group, call send_message with mode "direct" and target "telegram:-100270". Plain text in this turn goes to your owner's private DM, not the group — reply NO_REPLY unless you have a private side-note for them, or your owner's own private message (untagged) is in this turn too: answer that in plain text, and don't end it with NO_REPLY. In the group, reply like a participant: short, in its tone, no headers, people by name when natural; chatter that isn't for you needs no group message. The owner's private context is off limits for this turn: private people records and private DM history are not yours to look up, quote or summarise here, by any route — the group is steering this turn. You can save to memory only under groups/telegram_-100270/.
       </tomo-event>",
           "registered": {
             "audiences": [
@@ -1085,7 +1085,7 @@ describe("coalesced batch", () => {
       1. [group "Book club"] Alice: B-SUM-OTHER
       2. [group "Book club"] Owner: B-SUM-OWNER
       <tomo-event type="summon-reminder" ts="<ts>">
-      Summoned-group message. To reply in the group, call send_message with mode "direct" and target "telegram:-100270". Plain text in this turn goes to your owner's private DM, not the group — reply NO_REPLY unless you have a private side-note for them. In the group, reply like a participant: short, in its tone, no headers, people by name when natural; chatter that isn't for you needs no group message. The owner's private context is off limits for this turn: private people records and private DM history are not yours to look up, quote or summarise here, by any route — the group is steering this turn. You can save to memory only under groups/telegram_-100270/.
+      Summoned-group message. To reply in the group, call send_message with mode "direct" and target "telegram:-100270". Plain text in this turn goes to your owner's private DM, not the group — reply NO_REPLY unless you have a private side-note for them, or your owner's own private message (untagged) is in this turn too: answer that in plain text, and don't end it with NO_REPLY. In the group, reply like a participant: short, in its tone, no headers, people by name when natural; chatter that isn't for you needs no group message. The owner's private context is off limits for this turn: private people records and private DM history are not yours to look up, quote or summarise here, by any route — the group is steering this turn. You can save to memory only under groups/telegram_-100270/.
       </tomo-event>",
           "registered": {
             "audiences": [
@@ -1161,13 +1161,13 @@ describe("coalesced batch", () => {
           },
           "key": "dm:shuai",
           "prompt": "<tomo-event type="audience" name="check" ts="<ts>">
-      Audience check — the messages below span the private DM and the group "Book club" (telegram:-100270). Mind each message's tag when replying; group replies only via send_message.
+      Audience check — the messages below span the private DM and the group "Book club" (telegram:-100270). Mind each message's tag when replying; group replies only via send_message, the private DM's in plain text.
       </tomo-event>
-      [2 messages arrived from this group in quick succession — read them all together before responding; later messages may revise or cancel earlier ones]
+      [2 messages arrived in quick succession, from your owner's private DM (untagged) and summoned groups ([group ...] tagged) — read them all together before responding; later messages may revise or cancel earlier ones]
       1. B-MIX-OWNER
       2. [group "Book club"] Alice: B-MIX-GROUP
       <tomo-event type="summon-reminder" ts="<ts>">
-      Summoned-group message. To reply in the group, call send_message with mode "direct" and target "telegram:-100270". Plain text in this turn goes to your owner's private DM, not the group — reply NO_REPLY unless you have a private side-note for them. In the group, reply like a participant: short, in its tone, no headers, people by name when natural; chatter that isn't for you needs no group message. The owner's private context is off limits for this turn: private people records and private DM history are not yours to look up, quote or summarise here, by any route — the group is steering this turn. This turn spans more than one chat, so nothing can be saved to memory from it.
+      Summoned-group message. To reply in the group, call send_message with mode "direct" and target "telegram:-100270". Plain text in this turn goes to your owner's private DM, not the group — the untagged messages here are your owner's own private DM: answer them in plain text, and don't end that answer with NO_REPLY (a message ending in NO_REPLY is not sent). In the group, reply like a participant: short, in its tone, no headers, people by name when natural; chatter that isn't for you needs no group message. The owner's private context is off limits for this turn: private people records and private DM history are not yours to look up, quote or summarise here, by any route — the group is steering this turn. This turn spans more than one chat, so nothing can be saved to memory from it.
       </tomo-event>",
           "registered": {
             "audiences": [

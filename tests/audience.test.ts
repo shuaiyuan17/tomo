@@ -38,6 +38,13 @@ describe("audienceSwitchNote", () => {
     const note = audienceSwitchNote("telegram:-987", ["dm"], label);
     expect(note).toContain("Audience switched");
     expect(note).toContain("this one is from the private DM");
+    // The group's turn said "reply NO_REPLY"; the owner is answered in plain text.
+    expect(note).toContain("Answer this one in plain text (it goes to the private DM), not ending in NO_REPLY.");
+  });
+
+  it("says nothing about plain text when switching to a group", () => {
+    expect(audienceSwitchNote("dm", ["telegram:-987"], label)).not.toContain("plain text");
+    expect(audienceSwitchNote("telegram:-987", ["telegram:-555"], label)).not.toContain("plain text");
   });
 
   it("notes a switch between two summoned groups", () => {
@@ -52,6 +59,7 @@ describe("audienceSwitchNote", () => {
     expect(note).toContain("Audience check");
     expect(note).toContain("the private DM");
     expect(note).toContain("the group telegram:-987");
+    expect(note).toContain("group replies only via send_message, the private DM's in plain text");
   });
 
   it("handles empty input", () => {

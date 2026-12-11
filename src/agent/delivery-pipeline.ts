@@ -7,6 +7,7 @@ import {
   partsSent,
   PartialSendError,
   type Channel,
+  type GroupPart,
   type OutgoingMessage,
   type SendResult,
 } from "../channels/types.js";
@@ -178,6 +179,44 @@ function planSegments(block: string, caption: string): {
   placed.sort((a, b) => a.index - b.index);
   return { segments: placed.map((p) => p.segment), captionSegment, media, stickers };
 }
+
+/**
+ * The block as one grouped message: its text runs and its usable pictures, in
+ * the block's order. Null when grouping has nothing to add (no text, or no
+ * picture that can go) or the block has more parts than a group takes. Text
+ * runs are cleaned as the caption is (sticker tags and tag-only lines out);
+ * stickers are not parts, they go on their own afterwards as before.
+ */
+function groupPlan(
+  block: string,
+  media: ReadonlyArray<{ path: string; segment: DeliverySegment }>,
+  usable: (path: string) => boolean,
+): { parts: GroupPart[]; media: Array<{ path: string; segment: DeliverySegment }> } | null {
+  const parts: GroupPart[] = [];
+  const used: Array<{ path: string; segment: DeliverySegment }> = [];
+  let hasText = false;
+  let from = 0;
+  const addText = (slice: string) => {
+    const text = extractAttachments(slice).cleanText.trim();
+    if (text) { parts.push({ text }); hasText = true; }
+  };
+  let i = 0;
+  for (const m of block.matchAll(MEDIA_RE)) {
+    addText(block.slice(from, m.index));
+    from = m.index + m[0].length;
+    const piece = media[i++];
+    if (piece && usable(piece.path)) {
+      parts.push({ file: piece.path });
+      used.push(piece);
+    }
+  }
+  addText(block.slice(from));
+  if (!hasText || used.length === 0 || parts.length > GROUP_MAX_PARTS) return null;
+  return { parts, media: used };
+}
+
+/** The most parts one grouped message takes (imsg send.multipart: 20). */
+const GROUP_MAX_PARTS = 20;
 
 interface DeliveryPipelineDeps {
   queuePendingErrorNote(sessionKey: string, visibleError: string): void;
@@ -384,12 +423,51 @@ export class DeliveryPipeline {
         };
         /** Some piece was refused by policy: reported in the receipt. */
         let withheld = false;
-        for (const { path, segment } of media) {
+        const isBarred = (path: string) => barred && (options.attachmentBarred ?? isPrivateAttachmentPath)(path);
+
+        // Text and pictures as ONE grouped message, in the order the block
+        // has them, where the channel can (imsg send.multipart). Only with no
+        // reply target pending: a grouped send cannot thread, and the separate
+        // path threads its first piece. A refusal that proves nothing went out
+        // falls through to the separate sends below; any other failure may
+        // have delivered, so nothing of the group is sent again.
+        let grouped = false;
+        const group = !pendingReplyTo && channel.sendGroup && channel.canSendGroup?.(chatId)
+          ? groupPlan(block, media, (path) => !isBarred(path) && existsSync(path))
+          : null;
+        if (group) {
+          try {
+            await channel.sendGroup!({ chatId, parts: group.parts });
+            grouped = true;
+            for (const { path, segment } of group.media) { segment.delivered = true; shipped(path); }
+            if (captionSegment) captionSegment.delivered = true;
+            captionState = "sent";
+          } catch (err) {
+            if (provablyUndelivered(err) && !((partsSent(err)?.sent ?? 0) > 0)) {
+              log.warn({ err, chatId }, "Grouped send refused before anything went out; sending the pieces separately");
+            } else {
+              grouped = true;
+              noteFailure(err, false);
+              captionState = "unknown";
+              log.warn({ err, chatId }, "Grouped send failed ambiguously; not sending its pieces again");
+            }
+          }
+          if (grouped) {
+            // What the group left out is accounted for as the loop below would.
+            for (const { path } of media) {
+              if (isBarred(path)) {
+                log.warn({ chatId, path }, "Dropped a private-memory attachment: this turn's audience may not read memory/private/");
+                withheld = true;
+              }
+            }
+          }
+        }
+        for (const { path, segment } of grouped ? [] : media) {
           // Handled exactly like a file that is not there: never attempted, so
           // the segment stays not-known-delivered and the transcript records
           // the picture as unsent — while the caption falls through to
           // `deliverText` below and the reader still gets the words.
-          if (barred && (options.attachmentBarred ?? isPrivateAttachmentPath)(path)) {
+          if (isBarred(path)) {
             log.warn({ chatId, path }, "Dropped a private-memory attachment: this turn's audience may not read memory/private/");
             withheld = true;
             continue;

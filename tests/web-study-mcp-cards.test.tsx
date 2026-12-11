@@ -6,9 +6,13 @@ import type { WebMcpServer, WebMcpView } from "../src/web/protocol.js";
 
 /** Each read answers from `answers` by path. */
 const answers = new Map<string, unknown>();
+/** Writes the page made, and what the next one answers. */
+const mutated: Array<[string, unknown]> = [];
+let mutateAnswer: unknown = {};
 vi.mock("../web/src/api.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../web/src/api.js")>()),
   api: (path: string) => Promise.resolve(answers.get(path)),
+  mutate: (path: string, _method: string, body: unknown) => { mutated.push([path, body]); return Promise.resolve(mutateAnswer); },
 }));
 const { Study } = await import("../web/src/study.js");
 const { i18n } = await import("../web/src/i18n/index.js");
@@ -33,7 +37,7 @@ const card = (name: string) => [...host.querySelectorAll("li")].find((li) => li.
 
 async function show(view: WebMcpView) {
   answers.set("/mcp", view);
-  await act(async () => root.render(createElement(Study, { page: "mcp", onPage: () => {}, reload: 0, mutator: { live: true, refresh: async () => ({}) } as never })));
+  await act(async () => root.render(createElement(Study, { page: "mcp", onPage: () => {}, reload: 0, mutator: { live: true, bootstrap: {}, refresh: async () => ({}) } as never })));
 }
 
 describe("an MCP card", () => {
@@ -78,5 +82,38 @@ describe("an MCP card", () => {
   it("offers no restart when the file matches what Tomo loaded", async () => {
     await show({ missing: false, servers: [server("same", { pending: null })], removed: [], live: { available: true, oauth: [], sessions: [] } });
     expect(host.textContent).not.toContain("take effect after a restart");
+  });
+});
+
+describe("signing in from a card", () => {
+  it("offers Sign in on an OAuth server that needs it, and opens the authorize page in a new tab", async () => {
+    const tab = { opener: {} as unknown, location: { href: "" }, close: vi.fn() };
+    const open = vi.spyOn(window, "open").mockReturnValue(tab as never);
+    mutated.length = 0;
+    mutateAnswer = { url: "https://auth.example/authorize?state=s1", reused: false };
+    await show({ missing: false, removed: [], servers: [server("calendar", { type: "http", oauth: true }), server("plain", { type: "http" })],
+      live: { available: true, oauth: [{ name: "calendar", oauth: "login-required" }], sessions: [{ sessionId: "owner", connections: [{ name: "plain", status: "needs-auth" }] }] } });
+    expect(card("plain").textContent).toContain('Add "oauth": {} to its entry');
+    const button = [...card("calendar").querySelectorAll("button")].find((b) => b.textContent === "Sign in")!;
+    await act(async () => { button.click(); });
+    expect(open).toHaveBeenCalledWith("", "_blank");
+    expect(mutated).toEqual([["/mcp/login", { server: "calendar" }]]);
+    expect(tab.location.href).toBe("https://auth.example/authorize?state=s1");
+    expect(tab.opener).toBeNull();
+    expect(card("calendar").textContent).toContain("Finish signing in in the new tab");
+    open.mockRestore();
+  });
+
+  it("says why a sign-in could not start, and closes the tab it opened", async () => {
+    const tab = { opener: null, location: { href: "" }, close: vi.fn() };
+    const open = vi.spyOn(window, "open").mockReturnValue(tab as never);
+    mutateAnswer = { error: "no_oauth" };
+    await show({ missing: false, removed: [], servers: [server("calendar", { type: "http", oauth: true })],
+      live: { available: true, oauth: [{ name: "calendar", oauth: "auth-failed" }], sessions: [] } });
+    const button = [...card("calendar").querySelectorAll("button")].find((b) => b.textContent === "Sign in")!;
+    await act(async () => { button.click(); });
+    expect(tab.close).toHaveBeenCalled();
+    expect(card("calendar").textContent).toContain('no "oauth" block');
+    open.mockRestore();
   });
 });

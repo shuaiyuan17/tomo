@@ -27,7 +27,7 @@ export const study = {
   },
   mcp: {
     status: { connected: "Connected", failed: "Failed", needsAuth: "Needs sign-in", pending: "Connecting", disabled: "Disabled", noAnswer: "Did not answer" },
-    oauth: { loginRequired: "Sign-in needed", authPending: "Sign-in pending", authFailed: "Sign-in failed", hint: "{{state}}: send <cmd>/mcp login {{name}}</cmd> in your private chat." },
+    oauth: { loginRequired: "Sign-in needed", authPending: "Sign-in pending", authFailed: "Sign-in failed" },
     reconnect: {
       action: "Reconnect", running: "Reconnecting…", reconnected: "Reconnected.",
       failed: "Reconnect failed. The log has the reason; /new starts a fresh session.",
@@ -44,6 +44,18 @@ export const study = {
     notLoadedDisabled: "Not loaded while disabled.", statusUnknown: "Status unknown.", notLoaded: "Not loaded in any live session.",
     noSession: "No live session.", yourConversation: "your conversation",
     fromPlugin: "from plugin {{plugin}}",
+    login: {
+      action: "Sign in", again: "Sign in again", starting: "Opening…", open: "Open the sign-in page",
+      waiting: "Finish signing in in the new tab; this card updates once it is done. Signing in on another device? Paste the address the browser ended on here.",
+      pastePlaceholder: "http://127.0.0.1:…/callback?code=…", pasteLabel: "The address the browser ended on", pasteAction: "Finish",
+      pasteCompleted: "Signed in.", pasteUsed: "That sign-in was already finished.", pasteNotMatched: "That is not a sign-in address. Paste the whole address, with code= and state=.",
+      pasteUnknown: "No sign-in is waiting for that address. Start again with Sign in.", pasteAmbiguous: "More than one sign-in is waiting; paste the whole address, with state=.",
+      pasteFailed: "The server refused the sign-in. Start again with Sign in; the log has the reason.",
+      noOauth: "This entry has no \"oauth\" block in config.json.", unknownServer: "This server is not in the config Tomo is running with. Restart first.",
+      noHeaders: "This server type cannot use OAuth.", notInteractive: "It signed in without a browser. Reconnect to use it.",
+      failed: "Could not start the sign-in. The log has the reason.",
+      needsOauthBlock: "This server asks for sign-in. Add \"oauth\": {} to its entry in config.json and restart; then Sign in appears here.",
+    },
     problem: "Config error: {{problem}}",
     notLoadedProblem: "Not loaded: fix the entry in config.json, then restart.",
     missingEnv: "Not set for Tomo, so left empty: {{names}}. Write the value into config.json, or set it where Tomo runs.",

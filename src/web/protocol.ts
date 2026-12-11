@@ -794,6 +794,18 @@ export interface WebMcpView {
 }
 /** The owner pressed Reconnect on one server (POST /api/v1/mcp/reconnect). */
 export const mcpReconnectSchema = z.object({ server: z.string().regex(MCP_LIVE_NAME_RE) }).strict();
+/** The owner pressed Sign in on one server (POST /api/v1/mcp/login). */
+export const mcpLoginSchema = z.object({ server: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/) }).strict();
+/**
+ * Its answer: the authorize URL to open (`reused` when a sign-in was already
+ * waiting), or why none could start: `no_oauth` (the entry has no `oauth`
+ * block), `unknown_server`, `no_headers`, `not_interactive` (it signed in
+ * without a browser), `failed` (the log has why).
+ */
+export type WebMcpLoginResult = { url: string; reused: boolean } | { error: "unknown_server" | "no_oauth" | "no_headers" | "not_interactive" | "failed" };
+/** The address a browser on another device ended on after signing in (POST /api/v1/mcp/login/complete). */
+export const mcpLoginCompleteSchema = z.object({ redirect: z.string().min(1).max(4096) }).strict();
+export interface WebMcpLoginCompleteResult { status: "completed" | "already-completed" | "not-matched" | "unknown-state" | "ambiguous" | "failed"; server?: string }
 /** The owner pressed Restart (POST /api/v1/restart), and confirmed it. */
 export const restartSchema = z.object({ confirm: z.literal(true) }).strict();
 /** Its answer: the helper is on its way, or already was. */
@@ -861,6 +873,8 @@ export const rpcSchema = z.discriminatedUnion("method", [
   /** Reconnect one MCP server on the owner conversation's live session. */
   z.object({ method: z.literal("mcp-reconnect"), epoch: z.uuid(), server: z.string().regex(MCP_LIVE_NAME_RE) }).strict(),
   z.object({ method: z.literal("restart"), epoch: z.uuid() }).strict(),
+  z.object({ method: z.literal("mcp-login"), epoch: z.uuid(), server: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/) }).strict(),
+  z.object({ method: z.literal("mcp-login-complete"), epoch: z.uuid(), redirect: z.string().min(1).max(4096) }).strict(),
   /** Compactions of one browser session seen on the watch bus. */
   z.object({ method: z.literal("context-events"), sessionId: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }).strict(),
   z.object({ method: z.literal("usage"), refresh: z.boolean() }).strict(),
@@ -907,7 +921,8 @@ export type Rpc = z.infer<typeof rpcSchema>;
 export const RPC_TIMEOUT_MS = 20_000;
 /** The deadline of one RPC method: a few wait on something slower than the daemon itself. */
 export function rpcTimeoutMs(method: Rpc["method"]): number {
-  return method === "usage" ? USAGE_RPC_TIMEOUT_MS : method === "mcp-reconnect" ? MCP_RECONNECT_RPC_TIMEOUT_MS : RPC_TIMEOUT_MS;
+  return method === "usage" ? USAGE_RPC_TIMEOUT_MS
+    : method === "mcp-reconnect" || method === "mcp-login" || method === "mcp-login-complete" ? MCP_RECONNECT_RPC_TIMEOUT_MS : RPC_TIMEOUT_MS;
 }
 export type WebSnapshot = Pick<WebBootstrap, "epoch" | "cursor" | "requests" | "blocks" | "tasks" | "compact" | "rateLimit" | "suggestions" | "reactions" | "credentialRequest" | "permissionRequests">;
 export interface WebSync { snapshot: WebSnapshot; replay: EventEnvelope[] | null }

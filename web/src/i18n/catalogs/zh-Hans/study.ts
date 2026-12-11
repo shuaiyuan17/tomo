@@ -29,7 +29,7 @@ export const study = {
   },
   mcp: {
     status: { connected: "已连接", failed: "失败", needsAuth: "需要登录", pending: "连接中", disabled: "已停用", noAnswer: "没有响应" },
-    oauth: { loginRequired: "需要登录", authPending: "登录中", authFailed: "登录失败", hint: "{{state}}：在私聊里发送 <cmd>/mcp login {{name}}</cmd>。" },
+    oauth: { loginRequired: "需要登录", authPending: "登录中", authFailed: "登录失败" },
     reconnect: {
       action: "重新连接", running: "重新连接中…", reconnected: "已重新连接。",
       failed: "重新连接失败。原因见日志；/new 会开启新的 session。",
@@ -46,6 +46,18 @@ export const study = {
     notLoadedDisabled: "已停用，不加载。", statusUnknown: "状态未知。", notLoaded: "没有在任何运行中的 session 里加载。",
     noSession: "没有运行中的 session。", yourConversation: "你的对话",
     fromPlugin: "来自 plugin {{plugin}}",
+    login: {
+      action: "登录", again: "重新登录", starting: "正在打开…", open: "打开登录页",
+      waiting: "在新标签页里完成登录，完成后这张卡片会自己更新。在另一台设备上登录的？把浏览器最后停在的网址贴到这里。",
+      pastePlaceholder: "http://127.0.0.1:…/callback?code=…", pasteLabel: "浏览器最后停在的网址", pasteAction: "完成",
+      pasteCompleted: "已登录。", pasteUsed: "这次登录已经完成过了。", pasteNotMatched: "这不是登录跳转的网址。请贴完整网址，要带 code= 和 state=。",
+      pasteUnknown: "没有在等这个网址的登录。点“登录”重新开始。", pasteAmbiguous: "有不止一个登录在等，请贴带 state= 的完整网址。",
+      pasteFailed: "服务器拒绝了这次登录。点“登录”重新开始；原因见日志。",
+      noOauth: "config.json 里这一项没有 \"oauth\" 块。", unknownServer: "Tomo 当前运行的配置里没有这个服务器，先重启。",
+      noHeaders: "这种类型的服务器不能用 OAuth。", notInteractive: "它不用浏览器就登录好了，点“重新连接”就能用。",
+      failed: "没能开始登录，原因见日志。",
+      needsOauthBlock: "这个服务器要求登录。在 config.json 里它那一项加上 \"oauth\": {} 并重启，这里就会出现“登录”按钮。",
+    },
     problem: "配置有误：{{problem}}",
     notLoadedProblem: "没有加载：改好 config.json 里的这一项，再重启。",
     missingEnv: "Tomo 读不到这些环境变量，已当作空值：{{names}}。把值直接写进 config.json，或者在 Tomo 运行的环境里设置。",

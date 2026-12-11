@@ -1,0 +1,75 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import type { WebSkillsView } from "../src/web/protocol.js";
+
+/** The Study's Skills page: read-only, the owner's own skills first, the source said in words, and how to add one. */
+const answers = new Map<string, unknown>();
+vi.mock("../web/src/api.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../web/src/api.js")>()),
+  api: (path: string) => Promise.resolve(answers.get(path)),
+}));
+const { Study } = await import("../web/src/study.js");
+const { STUDY_PAGES, viewFromHash } = await import("../web/src/study-data.js");
+const { i18n } = await import("../web/src/i18n/index.js");
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+let root: Root;
+let host: HTMLElement;
+beforeEach(async () => {
+  await i18n.changeLanguage("en");
+  answers.clear();
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(() => { act(() => root.unmount()); host.remove(); });
+
+let reload = 0;
+const show = async (view: WebSkillsView) => {
+  answers.set("/skills", view);
+  reload++;
+  await act(async () => root.render(createElement(Study, { page: "skills", onPage: () => {}, reload, mutator: {} as never })));
+};
+const cards = () => [...host.querySelectorAll("li")].map((li) => ({
+  title: li.querySelector("h2")!.textContent, badges: [...li.querySelectorAll("[data-slot=badge]")].map((b) => b.textContent), text: li.querySelector("p")!.textContent }));
+
+describe("the Skills page", () => {
+  it("is a Study page with its own link", () => {
+    expect(STUDY_PAGES).toContain("skills");
+    expect(viewFromHash("#study/skills")).toBe("skills");
+  });
+
+  it("lists the live session's skills: yours, then built in, then each plugin's", async () => {
+    await show({ source: "live", truncated: false, skills: [
+      { name: "demo-plugin:plug-skill", description: "From a plugin.", plugin: "demo-plugin" },
+      { name: "tomo-system", description: "Check system status.", plugin: null },
+      { name: "weekly-review", description: "", plugin: null },
+    ] });
+    expect(cards()).toEqual([
+      { title: "weekly-review", badges: [], text: "No description." },
+      { title: "tomo-system", badges: ["Built in"], text: "Check system status." },
+      { title: "plug-skill", badges: ["Plugin · demo-plugin"], text: "From a plugin." },
+    ]);
+    expect(host.querySelector("[data-skills-source]")!.textContent).toBe("The skills your conversation's live session has loaded.");
+    expect(host.textContent).toContain("~/.tomo/workspace/.claude/skills/");
+  });
+
+  it("says when the list comes from the folder, and when the folder cannot be read", async () => {
+    await show({ source: "disk", truncated: false, skills: [{ name: "tomo-system", description: "x", plugin: null }] });
+    expect(host.querySelector("[data-skills-source]")!.textContent).toContain("listed from the skills folder");
+    await show({ source: "unavailable", truncated: false, skills: [] });
+    expect(host.querySelector("[data-skills-source]")!.textContent).toBe("The skills folder could not be read.");
+    expect(host.textContent).not.toContain("No skills yet.");
+  });
+
+  it("an empty list tells the owner how to add a skill, in Chinese too", async () => {
+    await show({ source: "disk", truncated: false, skills: [] });
+    expect(host.textContent).toContain("No skills yet.");
+    expect(host.textContent).toContain("put a folder with a SKILL.md in ~/.tomo/workspace/.claude/skills/, or just ask");
+    await i18n.changeLanguage("zh-Hans");
+    await show({ source: "disk", truncated: false, skills: [] });
+    expect(host.textContent).toContain("还没有 skill。");
+  });
+});

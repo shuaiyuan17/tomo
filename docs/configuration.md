@@ -187,6 +187,24 @@ You can also add, turn off or remove servers on the web page (The Study → MCP 
 
 If browser login is needed, the web UI's Study → MCP servers has a **Sign in** button on that server's card (the sign-in page opens in a new tab, and the card updates when it is done); Tomo also forwards the authorize URL to your private Telegram / iMessage chat, when you have one, without blocking the agent session. When the browser is on another device and its localhost redirect cannot reach the Tomo host, paste the full redirect URL back into the owner's private DM; Tomo matches its single-use `state`, exchanges the code with the server-side PKCE verifier, and stores the resulting token. Once authentication succeeds, Tomo hot-mounts the server into live sessions without waiting for a restart; older SDKs and rejected runtime updates fall back to mounting it in the next session. `/mcp` shows configured servers, per-session mount state, token expiry, pending authorization, and the latest auth failure; `/mcp login <server>` starts or reuses one background flow for that server.
 
+## Installing skills
+
+A skill is a folder holding a `SKILL.md` (YAML front matter with `name` and `description`, then the instructions). Tomo loads skills from one place only, its workspace:
+
+```
+~/.tomo/workspace/.claude/skills/
+├── tomo-system/        # bundled with Tomo (rewritten on every start)
+└── weekly-review/      # yours
+    └── SKILL.md
+```
+
+- Copy or `git clone` the skill's folder in there. Avoid the `tomo-` prefix: it is reserved for the bundled skills, which are rewritten on every start.
+- **Claude Code's own skills folder (`~/.claude/skills/`) is not loaded.** Tomo reads only its workspace's settings (`settingSources: ["project"]`), so skills, MCP servers and plugins you set up for Claude Code do not carry over. Copy a skill across if you want Tomo to have it.
+- **No restart needed.** Before each message, Tomo checks whether the skills folder changed and, if so, reloads skills in the running conversation; the next message can use a skill you just added or edited. This holds for your private chat, groups and sub-sessions alike. A plugin's skills come with the plugin (below) and are loaded when a session starts.
+- **Or just ask Tomo.** "Install the skill at <url>" works: Tomo can write skill folders into its workspace itself.
+
+The Study's **Skills** page in the [web UI](web-ui.md#the-study) lists the skills your conversation has loaded, with their descriptions and, for a plugin's skill, the plugin it came from.
+
 ## Claude Code plugins
 
 Tomo can load [Claude Code plugins](https://code.claude.com/docs/en/agent-sdk/plugins) — bundles of skills, agents, slash commands, hooks, and MCP servers — into every session. Add a top-level `plugins` array:

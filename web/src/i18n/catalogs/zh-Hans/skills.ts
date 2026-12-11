@@ -1,0 +1,14 @@
+import type { Translation } from "../../../../../src/i18n/catalog.js";
+import type { skills as en } from "../en/skills.js";
+
+export const skills = {
+  source: {
+    live: "你的对话当前运行的 session 已加载的 skill。",
+    disk: "没有运行中的 session：以下列自 skills 文件夹。插件的 skill 要等对话运行后才会显示。",
+    unavailable: "读不了 skills 文件夹。",
+  },
+  builtIn: "内置", plugin: "插件 · {{name}}", noDescription: "没有描述。",
+  truncated: "只列出了前 {{shown}} 个 skill。",
+  empty: "还没有 skill。",
+  howToAdd: "要添加 skill，把含 <file>SKILL.md</file> 的文件夹放进 <path>~/.tomo/workspace/.claude/skills/</path>，或者直接让 {{agent}} 帮你装。下一条消息起生效。",
+} satisfies Translation<typeof en>;

@@ -6,11 +6,11 @@ import { formatCompact, formatDate, formatNumber } from "./i18n/format.js";
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: study:page.*
 
-export const STUDY_PAGES = ["todos", "memory", "context", "model", "cost", "cron", "mcp", "config"] as const;
+export const STUDY_PAGES = ["todos", "memory", "context", "model", "cost", "cron", "mcp", "skills", "config"] as const;
 export type StudyPage = typeof STUDY_PAGES[number];
 const STUDY_LABELS = {
   todos: "study:page.todos", memory: "study:page.memory", context: "study:page.context", model: "study:page.model",
-  cost: "study:page.cost", cron: "study:page.cron", mcp: "study:page.mcp", config: "study:page.config",
+  cost: "study:page.cost", cron: "study:page.cron", mcp: "study:page.mcp", skills: "study:page.skills", config: "study:page.config",
 } as const satisfies Record<StudyPage, string>;
 /** A Study page's name in the active locale. */
 export function studyLabel(page: StudyPage): string { return i18n.t(STUDY_LABELS[page]); }

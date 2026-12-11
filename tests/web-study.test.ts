@@ -116,7 +116,7 @@ describe("Study HTTP", () => {
   // header, Origin, CSRF, JSON, epoch) are tested once for every route in
   // web-http.test.ts; these tests check the routes themselves.
   it("answers every Study read to the owner", async () => {
-    for (const path of ["/todos", "/memory/tree", "/memory/file?path=TODO.md", "/memory/search?q=test", "/cron", "/config", "/mcp", `/sessions/${boot.ownerId}/context`]) {
+    for (const path of ["/todos", "/memory/tree", "/memory/file?path=TODO.md", "/memory/search?q=test", "/cron", "/config", "/mcp", "/skills", `/sessions/${boot.ownerId}/context`]) {
       expect((await call(path)).status, path).toBe(200);
     }
   });

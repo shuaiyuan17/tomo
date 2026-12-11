@@ -1,0 +1,205 @@
+import { createHash } from "node:crypto";
+import { constants, readdirSync, statSync } from "node:fs";
+import { lstat, open, readdir, realpath } from "node:fs/promises";
+import { join } from "node:path";
+
+/**
+ * The workspace skills directory (`<workspace>/.claude/skills/`): the only
+ * place skills are loaded from (settingSources "project"; Claude Code's own
+ * `~/.claude/skills/` is not read). Two readers live here:
+ *
+ * - `skillsDirSignature`, for the daemon: a cheap fingerprint of the folder
+ *   (entry names and each SKILL.md's mtime and size), so a live session can
+ *   ask the SDK to reload skills between turns only when something changed.
+ * - `readSkillsFromDisk`, for the web process: the skills' names and
+ *   descriptions from their SKILL.md front matter, when no live session can
+ *   say what it loaded. Read-only, bounded, never through a link.
+ *
+ * `sanitizeSkillList` bounds what either side shows (also the SDK's list).
+ */
+
+/** How many entries of the skills folder are looked at. */
+export const SKILLS_DIR_MAX_ENTRIES = 256;
+/** How many skills a list carries at most. */
+export const SKILLS_LIST_MAX = 200;
+export const SKILL_NAME_MAX = 128;
+export const SKILL_DESCRIPTION_MAX = 500;
+/** How much of a SKILL.md is read for its front matter. */
+export const SKILL_FRONT_MATTER_MAX_BYTES = 16 * 1024;
+
+export interface SkillEntry {
+  /** As the skill is invoked: `name`, or `plugin:name` for a plugin's skill. */
+  name: string;
+  description: string;
+  /** The plugin it came from (the part before the first `:`), else null. */
+  plugin: string | null;
+}
+export interface SkillList { skills: SkillEntry[]; truncated: boolean }
+
+export function workspaceSkillsDir(workspaceDir: string): string {
+  return join(workspaceDir, ".claude", "skills");
+}
+
+const SOURCE_SUFFIX = /\s*\((?:project|user|local|managed|bundled|plugin(?::[^()]*)?)\)\s*$/;
+const NAME = /^[\p{L}\p{N}._:-][\p{L}\p{N} ._:-]*$/u;
+
+/** Control characters and runs of whitespace become one space; cut at a whole character. */
+function cleanText(value: string, max: number): string {
+  // eslint-disable-next-line no-control-regex
+  const flat = value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim();
+  let out = "";
+  for (const point of flat) {
+    if (out.length + point.length > max) return out.trimEnd() + "…";
+    out += point;
+  }
+  return out;
+}
+
+/**
+ * Bounded, validated skill rows from a raw list (the SDK's
+ * `supportedCommands()` / `reloadSkills()` answer, or the disk reader's).
+ * Only name, description and plugin survive, as plain text. Claude Code's
+ * own commands (`builtin`) and MCP prompts (`… (MCP)`) are not skills and are
+ * left out; a name seen twice is listed once. Null when it is not a list.
+ */
+export function sanitizeSkillList(raw: unknown): SkillList | null {
+  if (!Array.isArray(raw)) return null;
+  const seen = new Set<string>();
+  const skills: SkillEntry[] = [];
+  let truncated = false;
+  for (const item of raw.slice(0, 4 * SKILLS_LIST_MAX)) {
+    if (!item || typeof item !== "object") continue;
+    const { name, description, builtin } = item as { name?: unknown; description?: unknown; builtin?: unknown };
+    if (builtin === true || typeof name !== "string" || name.length > SKILL_NAME_MAX || !NAME.test(name) || name.endsWith(" (MCP)")) continue;
+    if (seen.has(name)) continue;
+    if (skills.length >= SKILLS_LIST_MAX) { truncated = true; break; }
+    seen.add(name);
+    const colon = name.indexOf(":");
+    // The SDK appends where a skill came from ("… (project)"); the page says that itself.
+    const text = typeof description === "string" ? description.replace(SOURCE_SUFFIX, "") : "";
+    skills.push({ name, description: cleanText(text, SKILL_DESCRIPTION_MAX), plugin: colon > 0 ? name.slice(0, colon) : null });
+  }
+  if (raw.length > 4 * SKILLS_LIST_MAX) truncated = true;
+  return { skills, truncated };
+}
+
+function isMissing(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  return code === "ENOENT" || code === "ENOTDIR";
+}
+
+/**
+ * A fingerprint of the skills folder: its first SKILLS_DIR_MAX_ENTRIES
+ * entries (by name) and, for each folder among them, its SKILL.md's mtime and
+ * size. A missing folder is the empty folder's fingerprint. Null when any of
+ * it cannot be read: unreadable is not empty, and is no reason to reload.
+ * Synchronous on purpose: one directory listing and at most
+ * SKILLS_DIR_MAX_ENTRIES `stat`s, run before a turn, with no wait between
+ * the read and the turn it decides about.
+ */
+export function skillsDirSignature(dir: string): string | null {
+  let names: string[];
+  try {
+    names = readdirSync(dir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
+      .map((entry) => entry.name).sort();
+  } catch (err) {
+    if (!isMissing(err)) return null;
+    names = [];
+  }
+  const total = names.length;
+  const parts: string[] = [];
+  for (const name of names.slice(0, SKILLS_DIR_MAX_ENTRIES)) {
+    try {
+      const info = statSync(join(dir, name, "SKILL.md"));
+      parts.push(`${name}\u0000${info.mtimeMs}\u0000${info.size}`);
+    } catch (err) {
+      if (!isMissing(err)) return null;
+      parts.push(`${name}\u0000-`);
+    }
+  }
+  return createHash("sha256").update(`${total}\n${parts.join("\n")}`).digest("hex");
+}
+
+/** The `name` and `description` of a SKILL.md's YAML front matter (scalars and `|` / `>` blocks only). */
+export function parseSkillFrontMatter(text: string): { name?: string; description?: string } {
+  const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/);
+  if (lines[0]?.trim() !== "---") return {};
+  const out: { name?: string; description?: string } = {};
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.trim() === "---") break;
+    const match = /^(name|description):\s*(.*)$/.exec(line);
+    if (!match) continue;
+    const key = match[1] as "name" | "description";
+    let value = match[2].trim();
+    if (/^[|>][+-]?$/.test(value)) {
+      const block: string[] = [];
+      while (i + 1 < lines.length && (/^\s/.test(lines[i + 1]) || lines[i + 1] === "") && lines[i + 1].trim() !== "---") block.push(lines[++i].trim());
+      value = block.join(value.startsWith("|") ? "\n" : " ").trim();
+    } else if ((value.startsWith("\"") && value.endsWith("\"") && value.length >= 2) || (value.startsWith("'") && value.endsWith("'") && value.length >= 2)) {
+      value = value.slice(1, -1);
+    }
+    out[key] = value;
+  }
+  return out;
+}
+
+/** A real directory, not a link to one. */
+async function isRealDir(path: string): Promise<boolean> {
+  const info = await lstat(path);
+  return info.isDirectory() && !info.isSymbolicLink();
+}
+
+/** The head of `<skillsDir>/<name>/SKILL.md`, if it is an ordinary single-link file reached through no link. */
+async function readSkillHead(realSkillsDir: string, name: string): Promise<string | null> {
+  const path = join(realSkillsDir, name, "SKILL.md");
+  let file;
+  try { file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); } catch { return null; }
+  try {
+    const info = await file.stat();
+    if (!info.isFile() || info.nlink !== 1) return null;
+    // The folder above may have been swapped for a link between the listing and the open.
+    if (await realpath(path) !== path) return null;
+    const buffer = Buffer.alloc(Math.min(SKILL_FRONT_MATTER_MAX_BYTES, info.size));
+    const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
+    return buffer.subarray(0, bytesRead).toString("utf8");
+  } catch {
+    return null;
+  } finally {
+    await file.close().catch(() => {});
+  }
+}
+
+/**
+ * The workspace's skills as their SKILL.md front matter names them: its
+ * `name` (else the folder's) and its description. Only real
+ * folders holding an ordinary SKILL.md count; links are never followed. A
+ * missing folder is an empty list; null when the folder cannot be read.
+ */
+export async function readSkillsFromDisk(workspaceDir: string): Promise<SkillList | null> {
+  let realSkillsDir: string;
+  let entries;
+  try {
+    const workspace = await realpath(workspaceDir);
+    for (const part of [join(workspace, ".claude"), workspaceSkillsDir(workspace)]) {
+      if (!await isRealDir(part)) return null;
+    }
+    realSkillsDir = workspaceSkillsDir(workspace);
+    entries = await readdir(realSkillsDir, { withFileTypes: true });
+  } catch (err) {
+    return isMissing(err) ? { skills: [], truncated: false } : null;
+  }
+  const dirs = entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
+  const looked = dirs.slice(0, SKILLS_DIR_MAX_ENTRIES);
+  const raw: Array<{ name: string; description: string }> = [];
+  for (const name of looked) {
+    const head = await readSkillHead(realSkillsDir, name);
+    if (head === null) continue;
+    const front = parseSkillFrontMatter(head);
+    // The SDK names a skill by its front matter's `name`, else by its folder.
+    raw.push({ name: front.name && NAME.test(front.name) ? front.name : name, description: front.description ?? "" });
+  }
+  const list = sanitizeSkillList(raw)!;
+  return { skills: list.skills, truncated: list.truncated || dirs.length > looked.length };
+}

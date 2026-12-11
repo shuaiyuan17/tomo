@@ -30,7 +30,8 @@ import { addDays, daysBetween, isCalendarDate, localParts, systemTimeZone } from
 import { usageDataDir } from "../usage/dir.js";
 import { readLatestLimitSample } from "../usage/limits-log.js";
 import { findPersonByName, loadPeople, personTimeZone } from "../people.js";
-import type { WebCost } from "./protocol.js";
+import type { WebCost, WebSkillsView } from "./protocol.js";
+import { readSkillsFromDisk } from "../workspace/skills-dir.js";
 import type { Locale } from "../i18n/locales.js";
 
 export interface WebDataOptions {
@@ -453,6 +454,17 @@ export class WebData {
     const file = this.options.workspaceDir ? readHomeAsset(this.options.workspaceDir, decoded) : undefined;
     if (!file) throw new WebError(404, "asset_not_found");
     return file;
+  }
+
+  /**
+   * The workspace skills folder's skills, from their SKILL.md front matter
+   * (src/workspace/skills-dir.ts: bounded, never through a link), for when no
+   * live session can say what it loaded. Unreadable is "unavailable", never
+   * an empty list.
+   */
+  async skills(): Promise<WebSkillsView> {
+    const list = this.options.workspaceDir ? await readSkillsFromDisk(this.options.workspaceDir) : null;
+    return list ? { source: "disk", ...list } : { source: "unavailable", skills: [], truncated: false };
   }
 
   /**

@@ -22,7 +22,7 @@ import { useResource } from "../study-data.js";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia } from "@/components/ui/empty";
 import { useNow } from "../use-now.js";
 import { trapTab } from "../layers.js";
-import { shelfHash } from "./route.js";
+import { shelfHash, shelfRouteOf } from "./route.js";
 import { shelfCategory, shelfChips, shelfFiltered, shelfWeeks, type ShelfCategory } from "./groups.js";
 
 registerNamespace("shelf", enShelf, zhShelf);
@@ -178,12 +178,38 @@ function ShelfList({ items, chip, onChip, name, select }: { items: readonly WebS
 
 const WEEKS = ["thisWeek", "earlier"] as const;
 
-/** Points the address at an item (or the list), replacing the entry (no step for Back). */
-function replaceShelfHash(name: string | null) {
-  const hash = shelfHash(name);
-  if (window.location.hash === hash) return;
-  history.replaceState(null, "", hash);
+/**
+ * The Shelf's history: an item opened from the list is a step over the list's
+ * entry, marked in `history.state` (so it holds across a remount, a resize
+ * past the split), and closing it, Back, or the page's own back button all
+ * land on the list. Back never leaves the Shelf from an item opened here.
+ */
+const FROM_LIST = { shelfFromList: true } as const;
+const fromList = () => (history.state as { shelfFromList?: unknown } | null)?.shelfFromList === true;
+const onList = () => shelfRouteOf(window.location.hash)?.name == null;
+/** A history.back() asked for and not yet arrived: a second close in the meantime (a click that bubbles to two handlers) does nothing. */
+let backPending = false;
+window.addEventListener("popstate", () => { backPending = false; });
+
+function setShelfHash(name: string | null, how: "push" | "replace", state: typeof FROM_LIST | null) {
+  if (how === "push") history.pushState(state, "", shelfHash(name));
+  else history.replaceState(state, "", shelfHash(name));
   window.dispatchEvent(new HashChangeEvent("hashchange"));
+}
+
+/** Opens an item over the list. From an item's own link (no list behind it), the list is put in its entry first. */
+function openShelfItem(name: string) {
+  if (shelfRouteOf(window.location.hash)?.name === name) return;
+  if (!onList() && fromList()) { setShelfHash(name, "replace", FROM_LIST); return; } // A change of pick: still one step.
+  if (!onList()) setShelfHash(null, "replace", null);
+  setShelfHash(name, "push", FROM_LIST);
+}
+
+/** Closes the open item onto the list. */
+function closeToList() {
+  if (backPending || onList()) return;
+  if (fromList()) { backPending = true; history.back(); return; }
+  setShelfHash(null, "replace", null);
 }
 
 function EmptyText() {
@@ -214,14 +240,7 @@ function ShelfCard({ item, autoOpen, selected, select }: { item: WebShelfItem; a
   const url = shelfFileUrl(item.name);
   // Closing a preview opened by its address puts the list's address back (replacing it: Back then leaves the Shelf),
   // and says so, as replaceState alone does not: the route follows, and the same link opens it again.
-  // Opened by a click here, the item's address was pushed over the list's: closing goes back to that entry, so
-  // Back afterwards leaves the Shelf as it would have, and Back while open closes it.
-  const pushed = useRef(false);
-  const backToList = useCallback(() => {
-    if (pushed.current && window.location.hash === shelfHash(item.name)) { pushed.current = false; history.back(); return; }
-    pushed.current = false;
-    replaceShelfHash(null);
-  }, [item.name]);
+  const backToList = closeToList;
   const file = useFileOpener(item.name, url, backToList);
   const [picture, setPicture] = useState<string | undefined>();
   const Icon = ICONS[item.kind];
@@ -241,11 +260,10 @@ function ShelfCard({ item, autoOpen, selected, select }: { item: WebShelfItem; a
   const closePicture = () => { pictureOpening.current++; if (picture) URL.revokeObjectURL(picture); setPicture(undefined); backToList(); };
   const open = () => {
     // Beside the list: the first pick is a step (Back returns to the list), a change of pick is not.
-    if (select) { if (window.location.hash === shelfHash()) window.location.hash = shelfHash(item.name); else replaceShelfHash(item.name); return; }
-    if (item.kind === "page") { window.location.hash = shelfHash(item.name); return; }
+    if (select || item.kind === "page") { openShelfItem(item.name); return; }
     // A note, text or picture opens through its address too, so the address always says what is open
     // (and a window widened past the split shows the same item in the pane).
-    if (item.kind === "image" || file.kind === "markdown" || file.kind === "text") { pushed.current = true; window.location.hash = shelfHash(item.name); return; }
+    if (item.kind === "image" || file.kind === "markdown" || file.kind === "text") { openShelfItem(item.name); return; }
     void file.open();
   };
   // A picture read or shown when the card goes (a filter, the split, leaving the Shelf) is let go.
@@ -259,7 +277,6 @@ function ShelfCard({ item, autoOpen, selected, select }: { item: WebShelfItem; a
     if (!autoOpen) {
       if (opened.current) { file.dismiss(); pictureOpening.current++; setPicture((src) => { if (src) URL.revokeObjectURL(src); return undefined; }); }
       opened.current = false;
-      pushed.current = false;
       return;
     }
     if (opened.current) return;
@@ -313,7 +330,7 @@ function PageView({ item, inert }: { item: WebShelfItem; inert: boolean }) {
     className="motion-fade flex min-h-0 w-full min-w-0 flex-1 flex-col gap-2 px-4 pt-2 pb-4 outline-none max-phone:px-2 max-phone:pb-2">
     <div className="flex min-w-0 items-center gap-1.5">
       <Tip label={t("back")} side="bottom">
-        <Button variant="ghost" size="icon" aria-label={t("back")} onClick={() => { window.location.hash = shelfHash(); }}
+        <Button variant="ghost" size="icon" aria-label={t("back")} onClick={closeToList}
           className="size-8 shrink-0 rounded-lg text-muted-foreground max-phone:size-9 hover:bg-foreground/[0.07] hover:text-foreground"><ArrowLeft strokeWidth={1.75} /></Button>
       </Tip>
       <div className="flex min-w-0 flex-1 flex-col leading-tight">

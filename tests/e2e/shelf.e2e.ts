@@ -256,3 +256,34 @@ it("on a wide screen shows the list and the chosen item side by side", async () 
   await browserExpect(page.getByTestId("shelf-page")).toBeVisible();
   await browserExpect(page.getByTestId("shelf-pane")).toHaveCount(0);
 });
+
+it("Back from anything opened on the Shelf lands on the list, never out of the Shelf", async () => {
+  put("tool.html", "<title>Pour-over calculator</title><p>hi</p>", 10);
+  put("weekly-notes.md", "# Week of December 7\n", 20);
+  put("other.md", "# Other note\n", 30);
+  // Narrow: a page opened, left by its own back button; browser Back then does not reopen it.
+  await goShelf();
+  await page.getByRole("button", { name: "Open Pour-over calculator" }).click();
+  await browserExpect(page.getByTestId("shelf-page")).toBeVisible();
+  await page.getByRole("button", { name: "Back to the shelf" }).click();
+  await browserExpect(page).toHaveURL(/#shelf$/);
+  await page.goBack();
+  await browserExpect(page).not.toHaveURL(/#shelf\/tool\.html$/);
+  // Wide, from an item's own link (nothing of the Shelf behind it): picking another and going Back is the list.
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await goShelf("#shelf/weekly-notes.md");
+  await browserExpect(page.getByTestId("shelf-pane").locator("[data-preview-markdown] h1")).toHaveText("Week of December 7");
+  await page.getByRole("button", { name: "Open Other note" }).click();
+  await page.getByRole("button", { name: "Open Pour-over calculator" }).click();
+  await browserExpect(page).toHaveURL(/#shelf\/tool\.html$/);
+  await page.goBack();
+  await browserExpect(page).toHaveURL(/#shelf$/);
+  await browserExpect(page.getByTestId("shelf-pane")).toContainText("Pick something on the left");
+  // Picked wide, closed narrow: still one step, so closing then Back leaves the list rather than standing still.
+  await page.getByRole("button", { name: "Open Other note" }).click();
+  await page.setViewportSize({ width: 900, height: 900 });
+  await browserExpect(page.locator("[data-file-preview] [data-preview-markdown] h1")).toHaveText("Other note");
+  await page.keyboard.press("Escape");
+  await browserExpect(page).toHaveURL(/#shelf$/);
+  expect(await page.evaluate(() => (history.state as { shelfFromList?: boolean } | null)?.shelfFromList ?? false)).toBe(false);
+});

@@ -1,7 +1,7 @@
 // The memory tools' operations: synchronous read → check → keep → write.
 import { linkSync, lstatSync, mkdirSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { writeFileAtomicSync } from "../fs-utils.js";
+import { isEnoent, writeFileAtomicSync } from "../fs-utils.js";
 import { ContentFileError, readContentFile, type ContentFileRules } from "./content-file.js";
 import { localDateTag } from "../lcm/blocks.js";
 import { landsInPrivate } from "../agent/private-memory-reach.js";
@@ -298,7 +298,7 @@ export class MemoryStore {
       dir = join(dir, part);
       let st;
       try { st = lstatSync(dir); } catch (err) {
-        if ((err as NodeJS.ErrnoException).code === "ENOENT") break;
+        if (isEnoent(err)) break;
         throw err;
       }
       if (st.isSymbolicLink() || !st.isDirectory()) throw new MemoryToolError(`${rel}: ${dir.slice(root.length + 1)} is a link or not a folder; memory tools don't follow links.`);
@@ -335,7 +335,7 @@ export class MemoryStore {
   private unchanged(r: Resolved, cur: Current | null): void {
     let now: Buffer | null;
     try { now = readFileSync(r.abs); } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+      if (!isEnoent(err)) throw err;
       now = null;
     }
     if (cur === null && now === null) return;
@@ -413,7 +413,7 @@ export class MemoryStore {
     const missing: string[] = [basename(r.abs)];
     for (;;) {
       try { lstatSync(dir); break; } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== "ENOENT" || dir === root || dirname(dir) === dir) throw err;
+        if (!isEnoent(err) || dir === root || dirname(dir) === dir) throw err;
         missing.unshift(basename(dir));
         dir = dirname(dir);
       }
@@ -714,7 +714,7 @@ export class MemoryStore {
     const exists = new MemoryToolError(`${b.rel} already exists. Pick another name, or merge the two with memory_read and memory_write.`);
     try { lstatSync(b.abs); throw exists; } catch (err) {
       if (err === exists) throw err;
-      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+      if (!isEnoent(err)) throw err;
     }
     if (isListedMemoryPath(b.rel) && !isListedMemoryPath(a.rel) && descriptionProblem(cur.text) !== null) throw this.missingDescription(b.rel);
     this.placeOk(a, access);

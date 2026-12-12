@@ -15,7 +15,7 @@ A long task runs in its own SDK session under `task:<id>`. What it keeps true, r
 
 ## Cloud tasks (`../managed`)
 
-A record with `backend: "managed"` runs on Claude Managed Agents behind the same `TaskBackend` (`backend.ts`). `task_*` calls run here, deduped by event id.
+A record with `backend: "managed"` runs on Claude Managed Agents behind the same `TaskBackend` (`backend.ts`). The service finds a record's backend in one table (`backends`, keyed by `record.backend`), and asks a backend's `traits` (Claude quota, `/compact`, local files), never its name, for anything another backend could share. Only cloud matters (spend cap, repository, secrets check, the remote session) are keyed to `managed`. `task_*` calls run here, deduped by event id.
 
 - **The API key is passed explicitly, never through `process.env`**: every local session would bill to it.
 - **The read-write GitHub PAT stays on this machine**, used only by `push_branch` / `open_pr` on the task's own branch (`tomo/<id>-<slug>`). The remote session gets the read-only one, as a session resource.

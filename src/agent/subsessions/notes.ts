@@ -56,15 +56,15 @@ export function isReportNote(note: string): boolean {
  * the owning session: labeled with the task, quoting the words in full,
  * with what is expected of the session.
  */
-export function formatMessageNote(record: SubsessionRecord, kind: SpeakKind, body: string, name: string, retry = false): string {
+export function formatMessageNote(record: SubsessionRecord, kind: SpeakKind, body: string, name: string, retry = false, localFiles = true): string {
   const who = `Sub-session ${record.id} ("${record.title}")`;
   const head = kind === "ask"
     ? `${who} asks the owner (task_ask) and waits for their answer:`
     : kind === "notify"
       ? `${who} has news for the owner:`
       : `${who} answers the owner's message to it${kind === "fallback" ? " (its turn's text; it sent no task_reply)" : ""}:`;
-  // A cloud task has no file on this machine to send (its words hold no MEDIA: lines, see speak()).
-  const files = record.backend !== "managed";
+  // A task whose files are not on this machine (a cloud task) has none to send (its words hold no MEDIA: lines, see speak()).
+  const files = localFiles;
   const tail = kind === "ask"
     ? `Put this question to the owner (keep its options; send_message${files ? ", and its MEDIA: lines if any" : ""}); don't answer it for them, even if you think you know. When they answer, pass it on with task_message ${record.id} and attach_owner_message, in the turn of their answer, so the task gets their own words: that ends the wait. task_status ${record.id} shows the question while it waits.`
     : `Decide whether, when and how the owner hears it (send_message, in your own words or as is${files ? "; its MEDIA: lines if a file should go with it" : ""}). Nothing else delivers it.`;

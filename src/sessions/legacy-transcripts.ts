@@ -26,7 +26,7 @@ import { FileLockTimeoutError, isFileLockHeldSync, withFileLockSync, type FileLo
 import {
   legacyTranscriptFileStem, transcriptFileStem,
   LEGACY_SIDECAR_NAME_RE, AMBIGUOUS_NAME_RE,
-  freeSuffixedName, suffixedNameTime,
+  familyMonths, freeSuffixedName, suffixedNameTime,
 } from "./transcript-names.js";
 import type { LegacyStemLedger } from "./legacy-stem-ledger.js";
 import { usableTimestamp } from "./transcript-order.js";
@@ -73,8 +73,6 @@ export interface LegacyTranscriptHost {
   transcriptPath(key: string): string;
   dirNames(): string[];
   legacySidecarsFor(base: string, names?: readonly string[]): string[];
-  archivesForStem(stem: string, names?: readonly string[]): string[];
-  monthsWithArchiveSidecars(stem: string, names?: readonly string[]): string[];
   quarantinedNamesFor(stem: string, names?: readonly string[]): string[];
   transcriptFamilyMoves(from: string, to: string): { from: string; base: string; sidecarOnly: boolean }[];
   carryOntoBase(from: string, base: string, sidecarOnly: boolean): string | null;
@@ -540,13 +538,7 @@ export class LegacyTranscriptMigration {
     const active = join(this.host.dir, `${stem}.jsonl`);
     if (existsSync(active)) consider(active, stem, true);
     for (const sidecar of this.host.legacySidecarsFor(stem, names)) consider(sidecar, stem);
-    const months = new Set<string>();
-    for (const archive of this.host.archivesForStem(stem, names)) {
-      const month = /_(\d{4}-\d{2})\.jsonl$/.exec(archive)?.[1];
-      if (month) months.add(month);
-    }
-    for (const month of this.host.monthsWithArchiveSidecars(stem, names)) months.add(month);
-    for (const month of [...months].sort().reverse()) {
+    for (const month of familyMonths(stem, names)) {
       const base = `_archive_${stem}_${month}`;
       const archive = join(this.host.dir, `${base}.jsonl`);
       if (existsSync(archive)) consider(archive, base);

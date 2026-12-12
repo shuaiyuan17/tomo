@@ -57,6 +57,36 @@ export const AMBIGUOUS_REMAINDER_RE = new RegExp(`^\\.ambiguous${SUFFIXED_FILE_T
 export const AMBIGUOUS_NAME_RE = new RegExp(`\\.ambiguous${SUFFIXED_FILE_TAIL}$`);
 
 /**
+ * The `YYYY-MM` that opens what follows `_archive_<stem>_` in a rotation
+ * archive's name (the archive itself, or a sidecar or quarantine beside it).
+ */
+export const ARCHIVE_MONTH_RE = /^\d{4}-\d{2}/;
+
+/**
+ * The months of `stem`'s rotation family, newest first: every month with a
+ * canonical `_archive_<stem>_<YYYY-MM>.jsonl` in `names`, unioned with every
+ * month that has only a `.legacy-<ts>.jsonl` sidecar left (an interrupted
+ * re-key can move the archive on before its sidecars).
+ *
+ * The one month set the readers (`transcriptReadSet`), the re-key
+ * (`transcriptFamilyMoves`) and the quarantine walk all iterate: a month one
+ * of them misses is a file the others can see and it cannot.
+ */
+export function familyMonths(stem: string, names: readonly string[]): string[] {
+  const prefix = `_archive_${stem}_`;
+  const months = new Set<string>();
+  for (const name of names) {
+    if (!name.startsWith(prefix)) continue;
+    const rest = name.slice(prefix.length);
+    const month = ARCHIVE_MONTH_RE.exec(rest);
+    if (!month) continue;
+    const tail = rest.slice(month[0].length);
+    if (tail === ".jsonl" || LEGACY_SIDECAR_REMAINDER_RE.test(tail)) months.add(month[0]);
+  }
+  return [...months].sort().reverse();
+}
+
+/**
  * Is anything in `names` (already lower-cased) named after `stem`?
  *
  * Case-folded, like every other stem comparison here, and deliberately

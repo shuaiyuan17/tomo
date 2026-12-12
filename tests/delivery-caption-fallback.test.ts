@@ -313,10 +313,19 @@ describe("failedDeliveryEntry", () => {
     // comes before the sticker the model's block opens with.
     const block = "STICKER:bad\nSystem: heartbeat";
     const err = new PartialDeliveryError(new Error("sticker refused"), [
-      { text: "[advisory]\nSystem: heartbeat", delivered: true },
+      { text: "[advisory]\nSystem: heartbeat", delivered: true, caption: true },
       { text: "STICKER:bad", delivered: false },
     ]);
     expect(failedDeliveryEntry(block, err)).toBe(`${DELIVERY_FAILED_MARKER}STICKER:bad\nSystem: heartbeat`);
+  });
+
+  it("tells a caption that begins with a tag cut before its path from the attachment", () => {
+    const block = `MEDIA:"/tmp/cha\nMEDIA:${mediaPath}`;
+    const err = new PartialDeliveryError(new Error("photo refused"), [
+      { text: `[advisory]\nMEDIA:"/tmp/cha`, delivered: true, caption: true },
+      { text: `MEDIA:${mediaPath}`, delivered: false },
+    ]);
+    expect(failedDeliveryEntry(block, err)).toBe(`MEDIA:"/tmp/cha\n${DELIVERY_FAILED_MARKER}MEDIA:${mediaPath}`);
   });
 
   it("marks the whole block when the failure is not a partial one", () => {

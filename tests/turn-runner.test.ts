@@ -209,7 +209,7 @@ describe("SDK error results through the turn pipeline", () => {
     expect(h.channel.sent.map((m) => m.text)).toEqual([cutOff, "[error] API Error: 500 upstream said\nNO_REPLY"]);
   });
 
-  it("a cut-off reply whose text went out but whose sticker failed records the error once", async () => {
+  it("a cut-off reply with a sticker goes out without the error, which follows on its own and is recorded once", async () => {
     const withSticker = "Here you go\nSTICKER:sticker-abc\n…(reply cut off)";
     const err = executionError();
     const h = makeHarness(async (req) => {
@@ -222,6 +222,7 @@ describe("SDK error results through the turn pipeline", () => {
     };
     await h.runner.runTurn(replySpec(h, { replyContext: { turnId: "t1" } as never }));
     const error = "[error] Something went wrong while I was working on that and the turn stopped early.";
+    expect(h.channel.sent.map((m) => m.text)).toEqual(["Here you go\n…(reply cut off)", error]);
     const recorded = h.transcript.map((t) => t.content).join("\n");
     expect(recorded.split(error)).toHaveLength(2);
     expect(h.transcript.at(-1)!.content).toBe(error);
@@ -1062,6 +1063,34 @@ describe("superseded blocks", () => {
     h.channel.send = async (message) => { if (calls++ === 0) throw new Error("channel down"); h.channel.sent.push(message); };
     await h.runner.runTurn(replySpec(h));
     expect(h.transcript.map((t) => t.content)).toEqual(["NO_REPLY"]);
+  });
+
+  it("no longer count a superseded block's failed send against the rest of the turn", async () => {
+    const h = makeHarness(async (req) => {
+      await req.onBlock?.("working");
+      await req.onBlock?.("draft");
+      await req.onBlockRetract?.("draft", "draft", 1);
+      return "working\nNO_REPLY";
+    });
+    let calls = 0;
+    h.channel.send = async (message) => { if (calls++ === 1) throw new Error("channel down"); h.channel.sent.push(message); };
+    await h.runner.runTurn(replySpec(h));
+    expect(h.transcript.map((t) => t.content)).toEqual(["working\nNO_REPLY"]);
+  });
+
+  it("count a block as shown when its caption went out, even one that begins like a cut-off tag", async () => {
+    const block = 'MEDIA:"/tmp/cha\nSTICKER:bad';
+    const taken: string[] = [];
+    const h = makeHarness(async (req) => {
+      await req.onBlock?.(block);
+      await req.onBlockRetract?.(block, block, 0);
+      return block;
+    });
+    h.channel.send = async (message) => { if (message.sticker) throw new Error("sticker refused"); h.channel.sent.push(message); };
+    (h.channel as Retractable).retractBlock = async (_c, text) => { taken.push(text); return true; };
+    await h.runner.runTurn(replySpec(h));
+    expect(h.channel.sent.map((m) => m.text)).toEqual(['MEDIA:"/tmp/cha']);
+    expect(taken).toEqual([block]);
   });
 
   it("keep an on-delivery entry already written", async () => {

@@ -37,6 +37,8 @@ export interface DeliverySegment {
   /** The piece as it appeared in the block. */
   text: string;
   delivered: boolean;
+  /** The caption, not an attachment: its text can begin like a tag (one cut before its path). */
+  caption?: boolean;
 }
 
 /**
@@ -98,7 +100,7 @@ function piecesEntry(block: string, wire: readonly DeliverySegment[]): string {
   // Matched by kind, not by index: the tags keep their order on the wire, but
   // the caption is placed where its first word is, and a prefixed advisory
   // moves that ahead of a tag the block opened with.
-  const isTag = (s: DeliverySegment): boolean => /^(?:MEDIA|STICKER):/i.test(s.text);
+  const isTag = (s: DeliverySegment): boolean => s.caption !== true;
   const wireTags = wire.filter(isTag);
   const wireCaption = wire.filter((s) => !isTag(s));
   const originalTags = original.filter(isTag);
@@ -189,7 +191,7 @@ function planSegments(block: string, caption: string): {
   }
   let captionSegment: DeliverySegment | null = null;
   if (caption) {
-    captionSegment = { text: caption, delivered: false };
+    captionSegment = { text: caption, delivered: false, caption: true };
     const firstText = blanked.search(/\S/);
     placed.push({ index: firstText === -1 ? 0 : firstText, segment: captionSegment });
   }

@@ -11,7 +11,7 @@ import { isGroupSessionKey, isTaskSessionKey } from "../sessions/keys.js";
 import type { SDKMessageOrigin } from "@anthropic-ai/claude-agent-sdk";
 import { EMPTY_REPLY, STEER_MERGED, TurnInterruptedError } from "./live-session.js";
 import { SdkResultError, SharedPromptUnavailableError, SteerDeclinedError } from "./sdk-result.js";
-import { defuseAttachmentTags, endsWithTrailingNoReply, extractAttachments, stripTrailingNoReply } from "./text-utils.js";
+import { defuseAttachmentTags, endsWithTrailingNoReply, extractAttachments, hasAttachmentTag, stripTrailingNoReply } from "./text-utils.js";
 import { type BlockSender, DeliveryPipeline, PartialDeliveryError, isAgentErrorResponse, deliveredEntry, failedDeliveryEntry } from "./delivery-pipeline.js";
 import { isNothingSent, partsSent } from "../channels/types.js";
 import { type BlockTranscriptSlot, createOrderedBlockTranscript, DELIVERY_FAILED_MARKER, SHUTDOWN_NOT_PROCESSED } from "./block-transcript.js";
@@ -204,6 +204,14 @@ export function suppressedAttachmentsNote(paths: readonly string[]): string {
   const shown = paths.slice(0, 5).map((path) => excerptOf(path, 120)).join(", ") + (paths.length > 5 ? `, and ${paths.length - 5} more` : "");
   return `[not delivered] A background turn's reply named ${paths.length === 1 ? "an attachment" : `${paths.length} attachments`} (${shown}), `
     + `but that turn's text is never delivered, so nobody received ${paths.length === 1 ? "it" : "them"}. To show ${paths.length === 1 ? "it" : "them"}, send with send_message.`;
+}
+
+/** How one block's send went, for the post-turn `always` append (makeBlockSink). */
+interface BlockOutcome {
+  failed: boolean;
+  withheld: boolean;
+  /** A later message superseded it: out of the response and the held entries. */
+  superseded: boolean;
 }
 
 /**
@@ -998,12 +1006,15 @@ export class TurnRunner {
     // the post-turn `always` append, which must not record a joined response on
     // top of blocks the sink already wrote (see runDelivery).
     let recordedAny = false;
-    /** Some block resolved with a piece withheld by policy. */
-    let withheldAny = false;
-    // A block's send failed for good (after its one permitted re-send). Read by
-    // the post-turn `always` append, which must then record the per-block
-    // entries instead of the clean joined response.
-    let deliveryFailed = false;
+    // Per block that took a transcript slot: a piece WITHHELD by policy, or
+    // its send FAILED for good (after its one permitted re-send) or was
+    // abandoned. Read by the post-turn `always` append, which must then record
+    // the per-block entries instead of the clean joined response. A block a
+    // later message SUPERSEDED is out of that response and of those entries,
+    // so its outcome no longer counts.
+    const outcomes: BlockOutcome[] = [];
+    let inFlightOutcome: BlockOutcome | undefined;
+    const counts = (pick: (o: BlockOutcome) => boolean): boolean => outcomes.some((o) => !o.superseded && pick(o));
     const transcript = createOrderedBlockTranscript(
       (entry) => {
         if (!channelName) return;
@@ -1019,8 +1030,12 @@ export class TurnRunner {
     // classification, silence policy and the transcript stay verbatim.
     // True when the block's text went out (a picture or sticker withheld or
     // failed aside); false when it was not sent or failed.
-    // `onSlot` is handed the block's transcript slot once it is reserved (onBlock, for supersedes).
-    const deliverBlock = async (block: string, outgoing: string = block, onSlot?: (slot: BlockTranscriptSlot) => void): Promise<boolean> => {
+    // `onSlot` is handed the block's transcript slot and outcome once it is reserved (onBlock, for supersedes).
+    const deliverBlock = async (
+      block: string,
+      outgoing: string = block,
+      onSlot?: (slot: BlockTranscriptSlot, outcome: BlockOutcome) => void,
+    ): Promise<boolean> => {
       if (suppressed) {
         // A silent turn's text goes nowhere, and neither do the pictures and
         // files it names — the model was told to use send_message, but one
@@ -1074,12 +1089,15 @@ export class TurnRunner {
       // happens to settle, is what let a fast block B overtake a wedged block A
       // in the transcript.
       const slot = transcript.reserve(block);
-      onSlot?.(slot);
+      const outcome: BlockOutcome = { failed: false, withheld: false, superseded: false };
+      outcomes.push(outcome);
+      onSlot?.(slot, outcome);
       inFlightBlock = block;
+      inFlightOutcome = outcome;
       let delivered = false;
       try {
         const receipt = await sender.deliver(outgoing);
-        if (receipt) withheldAny = true;
+        if (receipt) outcome.withheld = true;
         // Sent, even with a piece withheld by policy (a private attachment):
         // its text went out.
         delivered = true;
@@ -1133,7 +1151,7 @@ export class TurnRunner {
           } else {
             try {
               const retryReceipt = await sender.deliver(outgoing);
-              if (retryReceipt) withheldAny = true;
+              if (retryReceipt) outcome.withheld = true;
               slot.settle(deliveredEntry(block, retryReceipt));
               return true;
             } catch (retryErr) {
@@ -1144,7 +1162,7 @@ export class TurnRunner {
         // An abandoned block already has its entry and its note.
         if (!slot.isOpen()) return false;
         log.error({ err: failure, sessionKey: spec.key }, "Block delivery failed");
-        deliveryFailed = true;
+        outcome.failed = true;
         // The next turn must know: without this the model carries on as if the
         // owner had read the block, and nothing else tells it otherwise.
         // Durable — it must survive a restart before that next turn.
@@ -1157,21 +1175,22 @@ export class TurnRunner {
         // that outcome was recorded, in order, when we gave up on it.
         // A block that withheld a private piece AND failed another still
         // withheld it: the joined response must not be recorded either way.
-        if (failure instanceof PartialDeliveryError && failure.withheld) withheldAny = true;
+        if (failure instanceof PartialDeliveryError && failure.withheld) outcome.withheld = true;
         slot.settle(failedDeliveryEntry(block, failure));
         // Its text went out even though another piece (a picture, a sticker) failed.
-        if (failure instanceof PartialDeliveryError) delivered = failure.segments.some((s) => s.delivered && !/^(?:MEDIA|STICKER):/i.test(s.text.trim()));
+        if (failure instanceof PartialDeliveryError) delivered = failure.segments.some((s) => s.delivered && s.caption === true);
       }
       return delivered;
     };
     // Every block handed over, in order (onBlockRetract's `seq`): its wire
     // text, and whether it went out whole and is still shown.
-    // `slot` is its transcript place, when it took one.
-    const handed: Array<{ outgoing: string; shown: boolean; slot?: BlockTranscriptSlot }> = [];
+    // `slot` and `outcome` are its transcript place and send outcome, when it took one.
+    type Handed = { outgoing: string; shown: boolean; slot?: BlockTranscriptSlot; outcome?: BlockOutcome };
+    const handed: Handed[] = [];
     const onBlock = async (block: string, outgoing: string = block): Promise<void> => {
-      const entry: { outgoing: string; shown: boolean; slot?: BlockTranscriptSlot } = { outgoing, shown: false };
+      const entry: Handed = { outgoing, shown: false };
       handed.push(entry);
-      entry.shown = await deliverBlock(block, outgoing, (slot) => { entry.slot = slot; });
+      entry.shown = await deliverBlock(block, outgoing, (slot, outcome) => { entry.slot = slot; entry.outcome = outcome; });
     };
     // Only the web view can take a message back quietly; iMessage would show
     // "unsent" and Telegram's bot messages stay as they are, so those keep it.
@@ -1187,7 +1206,10 @@ export class TurnRunner {
     const onBlockRetract = async (_block: string, outgoing: string, seq: number): Promise<void> => {
       const entry = handed[seq];
       if (!entry || entry.outgoing !== outgoing) return;
-      if (spec.transcript !== "on-delivery") entry.slot?.drop();
+      if (spec.transcript !== "on-delivery") {
+        entry.slot?.drop();
+        if (entry.outcome) entry.outcome.superseded = true;
+      }
       if (!entry.shown || !sendTarget?.channel.retractBlock) return;
       const occurrence = handed.slice(0, seq).filter((e) => e.shown && e.outgoing === outgoing).length;
       const taken = await sendTarget.channel.retractBlock(sendTarget.chatId, outgoing, occurrence);
@@ -1202,7 +1224,7 @@ export class TurnRunner {
       // An abandoned block (blew its delivery budget) is not known to have
       // landed either: same honesty rule as a send that threw.
       onBlockAbandoned: () => {
-        deliveryFailed = true;
+        if (inFlightOutcome) inFlightOutcome.failed = true;
         this.queueDeliveryNote(spec.key, undeliveredBlockNote(channelName, inFlightBlock ?? "", undefined));
         transcript.abandonOldest();
       },
@@ -1214,8 +1236,8 @@ export class TurnRunner {
       // closed with the failure marker.
       flushBlockTranscript: () => { transcript.flushAll(); return recordedAny; },
       recordedAny: () => recordedAny,
-      withheldAny: () => withheldAny,
-      deliveryFailed: () => deliveryFailed,
+      withheldAny: () => counts((o) => o.withheld),
+      deliveryFailed: () => counts((o) => o.failed),
       end: () => { ended = true; },
     };
   }
@@ -1302,10 +1324,14 @@ export class TurnRunner {
     // STICKER: tags; it went out as plain text before, so any tag in it (an
     // API error quoting a path) is defused here and never sends a file.
     const visibleError = withError ? defuseAttachmentTags(formatVisibleError(spec.errors.visibleError, shortErrorMessage(err))) : undefined;
-    // Nor may it end the joined text on a bare NO_REPLY line, which would
-    // silence the reply too: such an error goes out on its own instead.
+    // Joined only to a text-only reply. One that names a picture or sticker
+    // (or holds a tag cut before its path) goes out in pieces anyway, and an
+    // error riding its caption would then be lost or doubled with a piece that
+    // fails or hangs. Nor may the joined text end on a bare NO_REPLY line,
+    // which would silence the reply too. Either way the error goes out on its
+    // own (handleThrownError).
     const joined = visibleError ? `${partial.outgoing}\n\n${visibleError}` : undefined;
-    const together = joined !== undefined && !endsWithTrailingNoReply(joined);
+    const together = joined !== undefined && !hasAttachmentTag(partial.outgoing) && !endsWithTrailingNoReply(joined);
     const outgoing = together ? joined : partial.outgoing;
     // Bounded like any block's delivery (LiveSession): a send that never
     // settles is given up on, and the error then goes out on its own.

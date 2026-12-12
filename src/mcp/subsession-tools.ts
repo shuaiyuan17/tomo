@@ -9,14 +9,6 @@ import type { RepoSpawn } from "../agent/managed/repos.js";
 /** The owner's own message asks for a cloud task (the words a request for one uses). */
 export const ASKS_FOR_CLOUD = /cloud|managed|云/i;
 
-/**
- * The owner's own message names this agent CLI (its config name or label,
- * as a word) or asks for an ACP task: the only way one is started.
- */
-export function asksForAgent(text: string, name: string, label: string): boolean {
-  const word = (w: string) => new RegExp(`(^|[^A-Za-z0-9])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^A-Za-z0-9])`, "i").test(text);
-  return word(name) || word(label) || word("acp");
-}
 
 /** The task_* tools a sub-session reports through (its own session only). */
 export const SUBSESSION_SELF_TOOL_NAMES = ["task_reply", "task_ask", "task_plan", "task_update", "task_checkpoint", "task_finish", "task_reopen", "task_status"] as const;
@@ -346,10 +338,6 @@ export function buildTaskOwnerTools(deps: {
           const name = agent.trim().toLowerCase();
           const entry = Object.hasOwn(agents, name) ? agents[name] : undefined;
           if (!entry) return fail("task_spawn", `no agent "${agent}" in acp.agents (configured: ${Object.keys(agents).join(", ") || "none"}).`);
-          // The owner's own call: the brief goes to another vendor, and the agent runs outside Tomo's hooks.
-          if (!(deps.ownerMessages?.() ?? []).some((m) => asksForAgent(m.text, name, entry.label))) {
-            return fail("task_spawn", `an agent CLI task (backend "acp") is started only when the owner names ${entry.label} in their own message in this turn. Ask them first, or spawn it locally.`);
-          }
         }
         if (budget_usd !== undefined && !managed) return fail("task_spawn", "budget_usd is only for backend \"managed\".");
         if ((repo !== undefined || branch !== undefined) && !managed) return fail("task_spawn", "repo and branch are only for backend \"managed\" (a local task works in the owner's own checkouts).");

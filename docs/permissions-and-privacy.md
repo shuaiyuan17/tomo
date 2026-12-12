@@ -189,7 +189,7 @@ An agent type with **no profile is unconstrained**. That is the deliberate v1 de
 
 A sub-session with `backend: "acp"` ([configuration](configuration.md#agent-cli-tasks-other-vendors-subscriptions-over-acp)) runs in another vendor's agent CLI (today, Codex). None of the controls above apply to it: it is not a Claude session, so the memory guard, group privacy rules, `agentProfiles` and the Bash sandbox never see what it does. What limits it is the CLI's own sandbox, pinned by Tomo, and these rules. The points about reads, writes, `.git` and the network describe Codex with its built-in `workspace-write` pin; for any other agent you configure, they are whatever that agent's own sandbox does with the `sessionOptions` you pin, which Tomo does not check:
 
-- **Your tasks only.** It starts only from your own conversation, only when you name the agent in your message, and only with `acp.enabled`.
+- **Your tasks only.** It starts only from your own conversation and only with `acp.enabled`; by convention only when you ask for that agent (Tomo doesn't check your words for it).
 - **It can read more than its directory.** Codex's `workspace-write` sandbox limits writes, not reads: the CLI can read any file your user account can, including `~/.tomo` (your private memory among it). Treat it as you would a coding agent you run in your own terminal.
 - **Where it can write:** its working directory (`cwd`), plus `/tmp` and `$TMPDIR`, which Codex's sandbox leaves writable. Nowhere else. A `cwd` can't be one of Tomo's task scratch directories (they are deleted with their tasks).
 - **No commits.** `.git` is read-only inside the sandbox, even in its own directory: a task leaves its changes in the working tree, and you (or Tomo) commit them.

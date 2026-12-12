@@ -529,11 +529,12 @@ export function buildSdkEnv(args: {
   }
   if (args.unattended || (args.sessionKey && isTaskSessionKey(args.sessionKey))) {
     Object.assign(env, SUBSESSION_SDK_ENV);
-    // subsessions.maxContextTokens is the task's auto-compact window. Unset,
-    // nothing is passed and the SDK keeps its own default (about 367K on a
-    // 1M model's 400K "auto" window).
+    // subsessions.maxContextTokens is the task's auto-compact window, the
+    // one knob for it: unset, the SDK keeps its own default (about 367K on a
+    // 1M model's 400K "auto" window), also over a value Tomo itself inherited.
     const window = config.subsessions?.maxContextTokens ?? null;
     if (window !== null && !args.disableAutoCompact) env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = String(window);
+    else delete env.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
   }
   // Stamp the session's own key into its SDK child env. The Bash tool
   // inherits it, so CLI commands a session runs (`tomo restart --reason ...`)

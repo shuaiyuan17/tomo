@@ -571,9 +571,9 @@ describe("sdkOptions: a sub-session's task tools are its own, not its subagents'
 describe("sdkOptions: a sub-session's auto-compact window follows subsessions.maxContextTokens", () => {
   const task = () => sdkOptions(internalServer, undefined, undefined, { sessionKey: "task:s1", subsession: { staticPrompt: "task prompt", groupScope: false } as never });
 
-  it("passes nothing when unset: the SDK keeps its own default window", () => {
+  it("passes nothing when unset, not even a window Tomo inherited: the SDK keeps its own default", () => {
     resetConfig({ subsessions: { ...mockConfig.subsessions, maxContextTokens: null } });
-    vi.stubEnv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", undefined);
+    vi.stubEnv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "200000");
     expect(task().env).not.toHaveProperty("CLAUDE_CODE_AUTO_COMPACT_WINDOW");
     expect(task().env).not.toHaveProperty("DISABLE_AUTO_COMPACT");
   });

@@ -2644,7 +2644,7 @@ export class SubsessionService {
       try {
         this.store.update(id, (r) => {
           r.compactPending = false;
-          if (outcome.ok) r.postCompactReminder = true;
+          if (outcome.ok || tally?.autoCompacted === true) r.postCompactReminder = true;
           // Kept on the record (task_status): when, who asked, and the
           // context before and after. `after` only from a fresh reading the
           // compact itself gave (smaller than before); an unchanged one is
@@ -2699,8 +2699,10 @@ export class SubsessionService {
           r.interruptStreak = 0;
           if (turn.start) r.startDelivered = true;
           if (turn.resume) r.resumeNeeded = false;
-          // A reminder the SDK's own compaction asked for during this turn is still owed.
-          if (turn.afterCompact && !autoCompacted) r.postCompactReminder = false;
+          // The SDK compacted on its own during this turn: the reminder is
+          // owed again (also when noting it could not be written then).
+          if (autoCompacted) r.postCompactReminder = true;
+          else if (turn.afterCompact) r.postCompactReminder = false;
         }
         if (!keep) {
           r.failStreak = 0;
@@ -3291,14 +3293,15 @@ export class SubsessionService {
     if (!id) return;
     const tokens = (n: number | undefined) => (typeof n === "number" && Number.isFinite(n) && n >= 0 ? n : undefined);
     const before = tokens(sizes.before), after = tokens(sizes.after);
+    // First, so the running turn's result asks for the reminder (afterTurn)
+    // even when the write below fails.
+    if (this.safeGet(id)) this.tallyOf(id).autoCompacted = true;
     try {
       this.store.update(id, (r) => {
         const entry: SubsessionCompaction = { at: this.now(), by: "auto", ok: true, ...(before !== undefined ? { before } : {}), ...(after !== undefined ? { after } : {}) };
         r.compactions = [...(r.compactions ?? []), entry].slice(-COMPACTIONS_KEEP);
         r.postCompactReminder = true;
       });
-      // The running turn must not clear it when it ends (afterTurn).
-      this.tallyOf(id).autoCompacted = true;
     } catch (err) {
       log.warn({ err, id }, "Could not record a sub-session's automatic compaction");
     }

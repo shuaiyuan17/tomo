@@ -540,6 +540,23 @@ describe("SubsessionService", () => {
     expect(h.store.get(t.id)).toMatchObject({ status: "finished", postCompactReminder: false });
   });
 
+  it("still reminds the task when noting the SDK's compaction could not be written", async () => {
+    const h = harness({}, (turn, hh) => {
+      hh.service.noteToolUse(turn.key);
+      if (h.turns.length === 1) {
+        const update = vi.spyOn(hh.store, "update").mockImplementationOnce(() => { throw new Error("disk full"); });
+        hh.service.noteAutoCompaction(turn.key, { before: 368_000, after: 40_000 });
+        update.mockRestore();
+      } else hh.service.finish(turn.key, "done");
+      return { ok: true };
+    });
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    expect(h.store.get(t.id)!.compactions).toBeUndefined();
+    expect(h.turns[1].prompt).toContain('type="subsession-record"');
+  });
+
   it("a turn that carried the record and was compacted again on its way keeps the next reminder owed", async () => {
     const h = harness({}, (turn, hh) => {
       hh.service.noteToolUse(turn.key);

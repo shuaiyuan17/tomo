@@ -306,7 +306,7 @@ function bashDenial(profile: AgentProfile, cmd: string, cwd: string): string | n
     }
   }
 
-  return verb ? writeVerbTargetDenial(profile, cmd, verb, cwd) : null;
+  return verb ? writeVerbTargetDenial(profile, cmd, cwd) : null;
 }
 
 /**
@@ -370,7 +370,6 @@ function withoutCuts(pieces: string[], words: string[], literal: boolean): strin
 function writeVerbTargetDenial(
   profile: AgentProfile,
   cmd: string,
-  verb: string,
   cwd: string,
 ): string | null {
   for (const span of segmentSpans(cmd)) {
@@ -403,6 +402,5 @@ function writeVerbTargetDenial(
       return `\`${segVerb}\` writes under \`${outsideCwd}\` (git -C / --work-tree), which is outside this agent's writeRoots.`;
     }
   }
-  void verb;
   return null;
 }

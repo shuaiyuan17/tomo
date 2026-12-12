@@ -47,10 +47,12 @@ import { isContextOverflowError } from "./api-errors.js";
 export const PROMPT_RETIRE_BACKGROUND_WAIT_MS = 2 * 60 * 60 * 1000;
 
 /**
- * After the background set drains, how long to wait for the follow-up turn
- * that reports the finished task before retiring without it.
+ * After the background set drains, how long the follow-up turn that reports
+ * the finished task counts as still due: a prompt-stale retirement waits this
+ * long for it, and the idle reaper, a compact reservation and the
+ * prompt-variant switch hold off for this long.
  */
-export const PROMPT_RETIRE_REPORT_WAIT_MS = 10 * 60 * 1000;
+export const TASK_REPORT_WAIT_MS = 10 * 60 * 1000;
 
 /**
  * Whether the session on `key` compacts inside its live process (SDK
@@ -476,7 +478,7 @@ export class LiveSessionManager {
   /**
    * Background work on the key's live session that a compact reload would
    * cut: live non-ambient tasks, and a drained task whose report turn is
-   * still due (bounded like retireWhenIdle's report wait). Nothing without a
+   * still due (bounded by TASK_REPORT_WAIT_MS). Nothing without a
    * live session.
    */
   backgroundState(key: string): BackgroundState {
@@ -485,7 +487,7 @@ export class LiveSessionManager {
     if (!live?.isAlive()) return { activeBackgroundTasks: 0, awaitingTaskReport: false, backgroundingInFlight };
     return {
       activeBackgroundTasks: live.activeBackgroundTaskCount(),
-      awaitingTaskReport: live.isAwaitingTaskReportWithin(PROMPT_RETIRE_REPORT_WAIT_MS),
+      awaitingTaskReport: live.isAwaitingTaskReportWithin(TASK_REPORT_WAIT_MS),
       backgroundingInFlight,
     };
   }
@@ -1205,7 +1207,7 @@ export class LiveSessionManager {
         // Drained: wait for the follow-up turn that reports the task's
         // result. Bounded separately, since the result may instead have been
         // folded into a turn that was already running.
-        if (!(await session.waitForTurnStart(Math.min(remaining, PROMPT_RETIRE_REPORT_WAIT_MS)))) {
+        if (!(await session.waitForTurnStart(Math.min(remaining, TASK_REPORT_WAIT_MS)))) {
           backgroundCapHit = true;
         }
       }
@@ -1484,7 +1486,7 @@ export class LiveSessionManager {
     session.close();
     this.forgetSessionState(key, session);
     const gone: Promise<void> = withTimeout(session.whenClosed(), IDLE_REAP_CLOSE_WAIT_MS).then((exited) => {
-      if (!exited) log.warn({ key, timeoutMs: IDLE_REAP_CLOSE_WAIT_MS }, "Reaped session's CLI did not exit in time; resuming anyway");
+      if (!exited) log.warn({ key, timeoutMs: IDLE_REAP_CLOSE_WAIT_MS }, "Closed session's CLI did not exit in time; resuming anyway");
       this.closing.delete(session);
       if (this.liveSessions.get(key) === session) this.liveSessions.delete(key);
     });
@@ -2066,7 +2068,7 @@ export class LiveSessionManager {
   private workBlocker(key: string, session: LiveSession): string | undefined {
     if (this.mcpReservations.has(key)) return "an MCP reconnect is running";
     if (session.hasAnyLiveTasks()) return "background tasks are running";
-    if (session.isAwaitingTaskReportWithin(PROMPT_RETIRE_REPORT_WAIT_MS)) return "a background task's report is due";
+    if (session.isAwaitingTaskReportWithin(TASK_REPORT_WAIT_MS)) return "a background task's report is due";
     if ((this.backgroundingInFlight.get(key) ?? 0) > 0) return "a task is moving to the background";
     if (this.isCompactPending(key)) return "a compact is waiting on its reload";
     return undefined;

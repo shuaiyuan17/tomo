@@ -69,6 +69,14 @@ export function loadConfig(): Record<string, unknown> {
   return cfg;
 }
 
+let savesThisProcess = 0;
+
+/** How many times {@link saveConfig} has written in this process, so the
+ *  menu's closing line can tell "nothing saved" from "saved, then failed". */
+export function configSaveCount(): number {
+  return savesThisProcess;
+}
+
 /**
  * Neither this nor {@link loadConfig} takes a path override, deliberately.
  * An earlier revision let tests pass a temp path, which meant the test
@@ -109,6 +117,7 @@ export function saveConfig(cfg: Record<string, unknown>): void {
     for (const key of Object.keys(cfg)) if (!(key in merged)) delete cfg[key];
     Object.assign(cfg, JSON.parse(JSON.stringify(merged)) as Record<string, unknown>);
     loadedSnapshots.set(cfg, JSON.stringify(merged));
+    savesThisProcess++;
   });
 }
 

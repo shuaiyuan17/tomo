@@ -278,7 +278,7 @@ export function privateMemoryGuardHooks(
           const sandboxed = sandboxedBashInput(input.tool_input, {
             settingsFiles,
             pluginDirs: pluginDirs(),
-          }, groupPolicy(group?.entry, dataCtx.dataDirs));
+          }, groupPolicy(group?.entry, dataCtx.dataDirs, group?.key));
           if (sandboxed) {
             if (typeof (input.tool_input as { command?: unknown }).command === "string") {
               noteCall((input.tool_input as { command: string }).command);
@@ -351,7 +351,7 @@ export function privateMemoryGuardHooks(
           // An unsandboxed group keeps the guards above and nothing more.
           const group = groupEntryFor(reason, sessionKey, sandboxFor, scopedCallerKey);
           if (group?.entry.unsandboxed) return {};
-          const denial = groupPathDenial(input.tool_name, input.tool_input, config.workspaceDir, groupPolicy(group?.entry, dataCtx.dataDirs));
+          const denial = groupPathDenial(input.tool_name, input.tool_input, config.workspaceDir, groupPolicy(group?.entry, dataCtx.dataDirs, group?.key));
           if (!denial) return {};
           noteCall(`${input.tool_name} ${toolPathOf(input.tool_input)}`.trim());
           log.warn({ key: sessionKey, tool: input.tool_name, bar: reason }, "Blocked a file-tool call outside the group path policy");
@@ -470,7 +470,7 @@ export function attachmentBarredFor(
   if (isPrivateAttachmentPath(path)) return true;
   const group = groupEntryFor(bar, sessionKey, groupSandbox, scopedCallerKey);
   if (group?.entry.unsandboxed) return false;
-  return groupPathDenial("Read", { file_path: expandTilde(path) }, config.workspaceDir, groupPolicy(group?.entry)) !== null;
+  return groupPathDenial("Read", { file_path: expandTilde(path) }, config.workspaceDir, groupPolicy(group?.entry, undefined, group?.key)) !== null;
 }
 
 /**
@@ -480,9 +480,9 @@ export function attachmentBarredFor(
  * allowed" means the next call really succeeds and "ask" means it really
  * would not.
  */
-export function assessGroupPermission(entry: GroupSandboxEntry | undefined, path: string, access: "read" | "write"): PermissionAssessment {
+export function assessGroupPermission(entry: GroupSandboxEntry | undefined, path: string, access: "read" | "write", groupKey?: string): PermissionAssessment {
   if (entry?.unsandboxed) return { verdict: "allowed" };
-  const policy = groupPolicy(entry);
+  const policy = groupPolicy(entry, undefined, groupKey);
   const never = permanentGrantDenial(path, access, policy, { workspaceDir: config.workspaceDir, tomoHome: config.tomoHome });
   if (never) return { verdict: "never", reason: never };
   const denial = groupPathDenial(access === "write" ? "Write" : "Read", { file_path: path }, config.workspaceDir, policy);
@@ -490,7 +490,11 @@ export function assessGroupPermission(entry: GroupSandboxEntry | undefined, path
 }
 
 /** The group path policy for this turn, from config and the group's entry. */
-export function groupPolicy(entry: Pick<GroupSandboxEntry, "extraRead" | "extraWrite"> | undefined, dataDirs: readonly string[] = harnessDataDirs()): GroupPathPolicy {
+export function groupPolicy(
+  entry: Pick<GroupSandboxEntry, "extraRead" | "extraWrite"> | undefined,
+  dataDirs: readonly string[] = harnessDataDirs(),
+  groupKey?: string,
+): GroupPathPolicy {
   return groupPathPolicy({
     workspaceDir: config.workspaceDir,
     privateDir: PRIVATE_MEMORY_DIR,
@@ -498,6 +502,7 @@ export function groupPolicy(entry: Pick<GroupSandboxEntry, "extraRead" | "extraW
     tomoHome: config.tomoHome,
     dataDirs,
     entry,
+    groupKey,
   });
 }
 

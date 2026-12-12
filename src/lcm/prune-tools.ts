@@ -16,11 +16,14 @@ import type { TranscriptEvent } from "../sessions/transcript-event.js";
 import { isRawJsonlLine, parseJsonl, reportRawJsonlLines, serializeJsonlRecord } from "../jsonl.js";
 import { errorMessage } from "../error-text.js";
 
+/** Entries smaller than this many characters are left alone unless a caller asks otherwise. */
+export const DEFAULT_PRUNE_MIN_SIZE = 500;
+
 export interface PruneToolsRequest {
   sdkSessionId: string;
   /** Claude SDK project directory derived from the configured workspace. */
   sdkSessionsDir: string;
-  /** Only prune results with content larger than this (default 500) */
+  /** Only prune results with content of at least this many characters (default {@link DEFAULT_PRUNE_MIN_SIZE}) */
   minSize?: number;
   /** Only prune these tool names (e.g. ["Read", "Bash"]). Prunes all if empty. */
   tools?: string[];
@@ -88,7 +91,7 @@ export function pruneTools(req: PruneToolsRequest): PruneToolsResult {
 }
 
 function pruneToolsWithFd(req: PruneToolsRequest, path: string, sourceFd: number): PruneToolsResult {
-  const minSize = req.minSize ?? 500;
+  const minSize = req.minSize ?? DEFAULT_PRUNE_MIN_SIZE;
 
   // Pinned snapshot up to the last complete line; partial mid-write bytes
   // stay outside it and are handled by the late-splice loop below.

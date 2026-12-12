@@ -343,7 +343,8 @@ describe("home service publishing", () => {
     const asked = service.look("r", 1000);
     expect(events.some((e) => e.type === "home-look")).toBe(true);
     await vi.advanceTimersByTimeAsync(1000);
-    expect(await asked).toEqual({ status: "no_browser" });
+    // A page was showing but sent nothing in time: not "no browser".
+    expect(await asked).toEqual({ status: "no_answer" });
     await vi.advanceTimersByTimeAsync(PRESENCE_MS);
     events.length = 0;
     expect(await service.look("r", 1000)).toEqual({ status: "no_browser" });

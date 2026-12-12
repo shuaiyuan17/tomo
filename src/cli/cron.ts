@@ -163,7 +163,7 @@ cronCommand
 
 cronCommand
   .command("run <id>")
-  .description("Trigger a job immediately (for testing)")
+  .description("Preview what a job would send (does not run it)")
   .action((id) => withCronStore(() => {
     const job = store.get(id);
     if (!job) {

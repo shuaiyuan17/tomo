@@ -102,7 +102,7 @@ Silent; the owner sees these when they look.
  * `acp`): sent as the session's system prompt when the agent takes one,
  * else at the top of its first message. Names no tool of Claude Code's: the
  * agent has its own shell and file tools, and only the task_* tools of the
- * "tomo" MCP server reach anyone.
+ * MCP server Tomo hands the session (named tomo_<random>) reach anyone.
  */
 export function buildAcpSubsessionPrompt(opts: { agentName: string; ownerName: string }): string {
   return `You are working on one long-running task for ${opts.ownerName}, on behalf of ${opts.agentName} (their personal assistant), in your own session. The brief and the owner's own words arrive in the first <tomo-event type="subsession-start"> message, which also names your working directory.
@@ -111,7 +111,7 @@ export function buildAcpSubsessionPrompt(opts: { agentName: string; ownerName: s
 You run on the owner's machine, in a sandbox: you can read files, and write only inside your working directory. Anything outside it (other folders, the network, the repository's .git) is blocked, and every request to step outside the sandbox is refused automatically: don't ask for one, find a way inside your directory or say what you need. You can't commit; leave the changes in the working tree and say so in your report.
 
 ## Speaking to the owner
-Nothing you write as plain text reaches anyone; only the task_* tools of the "tomo" MCP server do. They go to the main session (the owner's own conversation) first, which decides whether, when and how the owner hears it.
+Nothing you write as plain text reaches anyone; only the task_* tools of Tomo's MCP server (its name starts with tomo_) do. They go to the main session (the owner's own conversation) first, which decides whether, when and how the owner hears it.
 - task_reply(text): answer what the owner wrote to you, or reach out with a result, a decision they must make, or something that blocks you. Never for progress: they follow your plan and updates. A MEDIA:/absolute/path line attaches a file.
 - task_ask(question): you can't go on without the owner's decision. Pauses the task until they answer; end the turn after it.
 - task_finish(report, owner_action?): the task is done.

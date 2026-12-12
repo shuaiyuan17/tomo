@@ -17,12 +17,14 @@
  *   every session/new and session/resume and checked against what it
  *   reports; a turn never goes out on a session where one did not take.
  * - **Fenced permissions.** Approving a permission request lets the step run
- *   outside the sandbox. The only request allowed is a call to Tomo's own
- *   MCP server (the task's tools); every other one is refused, and the
- *   refusal is filed as an update the owner can see.
+ *   outside the sandbox. The only request allowed is a call to one of the
+ *   task's own tools on its own bridge (a server name fresh per open, an MCP
+ *   call's exact shape, a known kind; see decidePermission); every other one
+ *   is refused, and the refusal is filed as an update the owner can see.
  *
  * `session/cancel` ends a turn but does not stop a shell command the agent
- * started: stopping a task kills the agent's whole process group.
+ * started: an interrupt, a stop and a shutdown all kill the agent's whole
+ * process group (an interrupted task's next turn resumes its session).
  */
 import { lstatSync, mkdirSync } from "node:fs";
 import { scratchIdentity } from "./scratch.js";
@@ -106,8 +108,8 @@ export class AcpBackend implements TaskBackend {
   private readonly live = new Map<string, Live>();
   /** Starts in progress before the agent process exists (its bridge is opening): a stop cancels them. */
   private readonly opening = new Map<string, { cancelled: boolean }>();
-  /** Tasks whose agent is being ended (kill not yet done), with how many ends are in progress. */
-  private readonly ending = new Map<string, number>();
+  /** Tasks whose agent is being ended (its process group not yet gone): the ends in progress. */
+  private readonly ending = new Map<string, Set<Promise<void>>>();
 
   constructor(private readonly deps: AcpBackendDeps) {}
 
@@ -181,11 +183,25 @@ export class AcpBackend implements TaskBackend {
     });
   }
 
+  /**
+   * An interrupt ends the agent, not just its turn: `session/cancel` alone
+   * leaves the commands the turn started running (Codex), and the next turn
+   * would start beside them. Ending the process group takes them with it;
+   * the next turn starts the agent again and resumes the same session.
+   */
   async interruptTurn(record: BackendRecord): Promise<boolean> {
     const live = this.live.get(record.id);
-    if (!live?.turn || !live.sessionId) return false;
-    live.turn.cancelSent = true;
-    live.conn.cancel(live.sessionId);
+    if (!live) {
+      // The turn is still starting its agent (waiting for the last one to be gone, or opening the bridge): it ends stopped.
+      const opening = this.opening.get(record.id);
+      if (opening) { opening.cancelled = true; return true; }
+      // Already being ended (an interrupt just before this one): the turn ends stopped all the same.
+      return this.ending.has(record.id);
+    }
+    // Still setting up (initialize, the session, the pins): the turn has sent nothing yet, so it ends stopped.
+    if (live.starting && !live.turn) { await this.end(record.id, KILL_GRACE_MS); return true; }
+    if (!live.turn || !live.sessionId) return false;
+    await this.end(record.id, KILL_GRACE_MS);
     return true;
   }
 
@@ -236,7 +252,7 @@ export class AcpBackend implements TaskBackend {
 
   /** Daemon shutdown: end every agent. */
   async shutdown(): Promise<void> {
-    await Promise.all([...new Set([...this.live.keys(), ...this.opening.keys()])].map((id) => this.end(id, KILL_GRACE_MS)));
+    await Promise.all([...new Set([...this.live.keys(), ...this.opening.keys(), ...this.ending.keys()])].map((id) => this.end(id, KILL_GRACE_MS)));
   }
 
   // ---------------------------------------------------------------------
@@ -256,7 +272,22 @@ export class AcpBackend implements TaskBackend {
       // A setup that failed earlier: start over.
       await this.end(record.id, KILL_GRACE_MS);
     }
-    const created = await this.spawn(record, state, agent);
+    // From here a stop or an interrupt cancels this start (end, interruptTurn).
+    const token = { cancelled: false };
+    this.opening.set(record.id, token);
+    try {
+      // An agent of this task still being ended (an interrupt, a crash): no
+      // new one starts beside it and the commands it may still be running.
+      await this.endsDone(record.id);
+    } catch (err) {
+      if (this.opening.get(record.id) === token) this.opening.delete(record.id);
+      throw err;
+    }
+    if (token.cancelled) {
+      if (this.opening.get(record.id) === token) this.opening.delete(record.id);
+      throw new StoppedError("stopped");
+    }
+    const created = await this.spawn(record, state, agent, token);
     const setup = this.setUp(created, record, state, agent, turn);
     created.starting = setup;
     try {
@@ -293,11 +324,9 @@ export class AcpBackend implements TaskBackend {
     this.deps.updateAcp(id, (s) => { s.scratchMade = made; });
   }
 
-  private async spawn(record: SubsessionRecord, state: AcpTaskState, agent: AcpAgentConfig): Promise<Live> {
+  /** Start the agent. `token` is the start's entry in `opening`: a stop while the bridge opens keeps the agent from starting at all. */
+  private async spawn(record: SubsessionRecord, state: AcpTaskState, agent: AcpAgentConfig, token: { cancelled: boolean }): Promise<Live> {
     const id = record.id;
-    // A stop while the bridge opens must keep the agent from starting at all.
-    const token = { cancelled: false };
-    this.opening.set(id, token);
     let bridge: OpenTaskBridge;
     try {
       if (state.scratch) this.makeScratch(id, state);
@@ -432,7 +461,7 @@ export class AcpBackend implements TaskBackend {
       };
       live.toolCalls.set(u.toolCallId, next);
       // A call to the bridge counts there (it runs here); every other tool call counts as the task doing something.
-      if (u.sessionUpdate === "tool_call" && !seen && mcpServerOf(next) !== live.bridge.mcpServer.name) {
+      if (u.sessionUpdate === "tool_call" && !seen && mcpCallOf(next)?.server !== live.bridge.mcpServer.name) {
         this.deps.noteToolUse?.(this.keyOf(id));
       }
       return;
@@ -472,7 +501,7 @@ export class AcpBackend implements TaskBackend {
   private onPermission(id: string, request: AcpPermissionRequest): AcpPermissionOutcome {
     const live = this.live.get(id);
     const seen = { ...live?.toolCalls.get(request.toolCall.toolCallId), ...pick(request.toolCall) };
-    const decision = decidePermission(request, seen, live?.bridge.mcpServer.name);
+    const decision = decidePermission(request, seen, live ? { name: live.bridge.mcpServer.name, toolNames: live.bridge.toolNames } : undefined);
     if (!decision.allowed) {
       const line = truncate(`Refused a request to step outside the sandbox: ${seen.kind ?? "tool"} ${seen.title ?? request.toolCall.toolCallId}`, REFUSAL_LINE_MAX);
       live?.turn?.refusals.push(line);
@@ -495,8 +524,30 @@ export class AcpBackend implements TaskBackend {
     const live = this.live.get(id);
     if (!live) return;
     this.live.delete(id);
-    void live.bridge.close().catch(() => undefined);
-    void live.conn.kill(KILL_GRACE_MS).catch(() => undefined);
+    void this.tracked(id, (async () => {
+      await live.conn.kill(KILL_GRACE_MS).catch(() => undefined);
+      await live.bridge.close().catch(() => undefined);
+    })());
+  }
+
+  /** Count an end in progress until it settles (holdsWorkdir, endsDone). */
+  private tracked(id: string, work: Promise<void>): Promise<void> {
+    let set = this.ending.get(id);
+    if (!set) { set = new Set(); this.ending.set(id, set); }
+    const p = work.finally(() => {
+      const now = this.ending.get(id);
+      now?.delete(p);
+      if (now?.size === 0) this.ending.delete(id);
+    });
+    set.add(p);
+    return p;
+  }
+
+  /** Wait until no end of the task's agent is in progress. */
+  private async endsDone(id: string): Promise<void> {
+    for (let set = this.ending.get(id); set?.size; set = this.ending.get(id)) {
+      await Promise.all([...set].map((p) => p.catch(() => undefined)));
+    }
   }
 
   /** Cancel the turn in flight, end the process group, close the bridge. */
@@ -504,48 +555,73 @@ export class AcpBackend implements TaskBackend {
     const opening = this.opening.get(id);
     if (opening) opening.cancelled = true;
     const live = this.live.get(id);
-    if (!live) return;
+    // Nothing live: an end already in progress (an interrupt) is still this one's to wait for.
+    if (!live) return this.endsDone(id);
     this.live.delete(id);
     live.ended = true;
-    this.ending.set(id, (this.ending.get(id) ?? 0) + 1);
-    try {
-      if (live.turn && live.sessionId) {
-        live.turn.cancelSent = true;
-        live.conn.cancel(live.sessionId);
-      }
+    if (live.turn && live.sessionId) {
+      live.turn.cancelSent = true;
+      live.conn.cancel(live.sessionId);
+    }
+    await this.tracked(id, (async () => {
       await live.conn.kill(graceMs).catch((err) => log.warn({ err, id }, "Could not end an ACP agent"));
       await live.bridge.close().catch((err) => log.warn({ err, id }, "Could not close a task bridge"));
-    } finally {
-      const left = (this.ending.get(id) ?? 1) - 1;
-      if (left > 0) this.ending.set(id, left); else this.ending.delete(id);
-    }
+    })());
   }
 }
 
+/** What the fence knows of the task's bridge: its server name (fresh per open) and the tools it serves. */
+export interface BridgeIdentity {
+  name: string;
+  toolNames: readonly string[];
+}
+
+/** The tool kinds an agent gives an MCP tool call (Codex and Antigravity: "execute"). */
+const MCP_CALL_KINDS = new Set(["execute", "other"]);
+
 /**
- * The fenced policy, the only one: a call to Tomo's own MCP server (the
- * task's tools) is allowed once; anything else is refused. Never "always".
+ * The fenced policy, the only one: a call to one of the task's own tools on
+ * its own bridge is allowed once; anything else is refused. Never "always".
+ * A call passes only when every fact agrees: it has an MCP call's exact
+ * shape, names this bridge's server (a random name per open, so nothing in
+ * the agent's own configuration can share it) and one of the tools the
+ * bridge serves, carries a kind an MCP call gets, and its title names that
+ * tool. Anything missing or unknown is a refusal.
  */
-export function decidePermission(request: Pick<AcpPermissionRequest, "options">, seen: ToolCallSeen, bridgeName = "tomo"): { allowed: boolean; outcome: AcpPermissionOutcome } {
+export function decidePermission(request: Pick<AcpPermissionRequest, "options">, seen: ToolCallSeen, bridge: BridgeIdentity | undefined): { allowed: boolean; outcome: AcpPermissionOutcome } {
   const allowOnce = request.options.find((o) => o.kind === "allow_once");
-  if (mcpServerOf(seen) === bridgeName && allowOnce) return { allowed: true, outcome: { outcome: "selected", optionId: allowOnce.optionId } };
+  if (allowOnce && bridge && isBridgeCall(seen, bridge)) return { allowed: true, outcome: { outcome: "selected", optionId: allowOnce.optionId } };
   const reject = request.options.find((o) => o.kind === "reject_once") ?? request.options.find((o) => o.kind === "reject_always");
   return { allowed: false, outcome: reject ? { outcome: "selected", optionId: reject.optionId } : { outcome: "cancelled" } };
 }
 
+function isBridgeCall(seen: ToolCallSeen, bridge: BridgeIdentity): boolean {
+  const call = mcpCallOf(seen);
+  if (!call || call.server !== bridge.name || !bridge.toolNames.includes(call.tool)) return false;
+  if (seen.kind === undefined || !MCP_CALL_KINDS.has(seen.kind)) return false;
+  return typeof seen.title === "string" && seen.title.includes(call.tool);
+}
+
+/** The exact keys an MCP call's input has (Codex: server / tool / arguments; Antigravity: ServerName / ToolName / Arguments). */
+const MCP_SHAPES = [
+  { server: "server", tool: "tool", keys: new Set(["server", "tool", "arguments"]) },
+  { server: "ServerName", tool: "ToolName", keys: new Set(["ServerName", "ToolName", "Arguments"]) },
+] as const;
+
 /**
- * The MCP server a tool call goes to, when the agent described it as an MCP
- * call: a server AND a tool name (Codex: `server` / `tool`; Antigravity:
- * `ServerName` / `ToolName`), and nothing shaped like a command or a path.
+ * The MCP server and tool a tool call goes to, when the agent described it
+ * as an MCP call: a server and a tool name, and no key outside that shape.
  * Anything else is not an MCP call, whatever else it says.
  */
-function mcpServerOf(seen: ToolCallSeen): string | undefined {
+function mcpCallOf(seen: ToolCallSeen): { server: string; tool: string } | undefined {
   const raw = seen.rawInput;
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const r = raw as Record<string, unknown>;
-  if (["command", "cmd", "CommandLine", "path", "Path", "BypassSandbox"].some((k) => k in r)) return undefined;
-  if (typeof r.server === "string" && typeof r.tool === "string") return r.server;
-  if (typeof r.ServerName === "string" && typeof r.ToolName === "string") return r.ServerName;
+  for (const shape of MCP_SHAPES) {
+    const server = r[shape.server];
+    const tool = r[shape.tool];
+    if (typeof server === "string" && typeof tool === "string" && Object.keys(r).every((k) => shape.keys.has(k))) return { server, tool };
+  }
   return undefined;
 }
 

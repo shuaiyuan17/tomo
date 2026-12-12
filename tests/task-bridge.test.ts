@@ -96,7 +96,12 @@ describe("task bridge host", () => {
     const bridge = await host.openFor("task:s1");
     expect(statSync(bridge.socketPath).mode & 0o777).toBe(0o600);
     expect(statSync(join(dir, "run")).mode & 0o777).toBe(0o700);
-    expect(bridge.mcpServer).toMatchObject({ name: "tomo", command: "/usr/bin/true", args: ["task-bridge"] });
+    expect(bridge.mcpServer).toMatchObject({ command: "/usr/bin/true", args: ["task-bridge"] });
+    // A fresh server name per open, so a permission request naming it can only be about this bridge.
+    expect(bridge.mcpServer.name).toMatch(/^tomo_[0-9a-f]{12}$/);
+    const again = await host.openFor("task:s1");
+    expect(again.mcpServer.name).not.toBe(bridge.mcpServer.name);
+    expect(again.toolNames).toEqual(toolsFor("task:s1").map((t) => t.name));
     const env = envOf(bridge);
     expect(env[TASK_SOCKET_ENV]).toBe(bridge.socketPath);
     expect(env[TASK_TOKEN_ENV]).toMatch(/^[0-9a-f]{64}$/);

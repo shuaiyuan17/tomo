@@ -2,7 +2,7 @@ import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, typ
 import { ArrowRightIcon, BracesIcon, FilePlusIcon, FileXIcon, FolderInputIcon, NotebookPenIcon, PencilLineIcon, TextCursorInputIcon, CheckIcon, CircleCheckIcon, CircleHelpIcon, ClockIcon, FileIcon, PlusIcon, Trash2Icon, UserRoundIcon } from "lucide-react";
 import type { ToolActivity, ToolOutcome, WebSubsession } from "../../src/web/protocol.js";
 import { cn } from "@/lib/utils";
-import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
+import { Collapsible, CollapsibleContent, Reveal } from "@/components/ui/collapsible";
 import { ToolSection } from "@/components/ai/tool";
 import { CopyButton } from "./code-block.js";
 import { IdPill } from "./id-pill.js";
@@ -13,6 +13,7 @@ import { useActivityEnv, useSubsessionById } from "./activity-env.js";
 import { isOpenSubsession, isWorkingState, stateLabel, subsessionState, type SubsessionShownState } from "./subsessions.js";
 import { callDuration, elapsedSince, type ToolRow } from "./subagent.js";
 import { useNow } from "./use-now.js";
+import { useToggleHeight } from "./motion.js";
 import { i18n, Trans, useTranslation } from "./i18n/index.js";
 import { cronJobHash, memoryFileHash } from "./study-data.js";
 import { formatDate, formatList } from "./i18n/format.js";
@@ -95,6 +96,7 @@ function Quote({ text, lines, plain: bare, truncated }: { text: string; lines: 2
     observer.observe(el);
     return () => observer.disconnect();
   }, [text, open]);
+  useToggleHeight(ref, open, { clamp: true });
   return <div className={bare ? "mt-1" : "mt-2"}>
     {/* The padding is on the box, not the clamped text: a clamp hides overflow only past its own padding, so the next line would show in it. */}
     <div className={bare ? undefined : "rounded-[10px] bg-foreground/[0.05] px-3 py-2"}>
@@ -345,6 +347,11 @@ function TodoLine({ row, state, alone }: { row: TodoRow; state: CardState; alone
   </li>;
 }
 
+/** The lines past the first few, shown on "N more": they open below them, and close back. */
+function MoreLines({ open, children }: { open: boolean; children: ReactNode }) {
+  return <Reveal open={open}><ul className="m-0 mt-1 list-none space-y-1 p-0">{children}</ul></Reveal>;
+}
+
 /** Lines a to-do card shows before "N more". */
 const TODO_LINES = 3;
 /** to-do calls in a row: one card, a line each (the first three, then "N more"). */
@@ -368,9 +375,10 @@ function TodoCard({ rows, running, raw }: { rows: TodoRow[]; running: boolean; r
     const parts = (Object.keys(PARTS) as (keyof typeof PARTS)[]).flatMap((part) => counts[part] ? [t(PARTS[part], { count: counts[part] })] : []);
     head = { k: HEADS.todos.done, values: { parts: formatList(parts) } };
   } else head = { k: HEADS.todos[state] };
-  const shown = all ? rows : rows.slice(0, TODO_LINES);
+  const line = (row: TodoRow) => <TodoLine key={row.id} row={row} state={stateOf(row, running)} alone={rows.length === 1} />;
   return <Card rows={rows} state={state} head={head} {...raw}>
-    <ul className="m-0 mt-1.5 list-none space-y-1 p-0">{shown.map((row) => <TodoLine key={row.id} row={row} state={stateOf(row, running)} alone={rows.length === 1} />)}</ul>
+    <ul className="m-0 mt-1.5 list-none space-y-1 p-0">{rows.slice(0, TODO_LINES).map(line)}</ul>
+    <MoreLines open={all}>{rows.slice(TODO_LINES).map(line)}</MoreLines>
     {rows.length > TODO_LINES && <button type="button" onClick={() => setAll((v) => !v)} aria-expanded={all}
       className="mt-1 rounded px-1 text-[11.5px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
       {all ? t("card.showLess") : t("card.moreLines", { count: rows.length - TODO_LINES })}</button>}
@@ -519,9 +527,10 @@ function MemoryCard({ rows, running, raw }: { rows: MemoryRow[]; running: boolea
     const extra = [failed ? t("card.memoryFailedCount", { count: failed }) : "", unknown ? t("card.todoParts.unknown", { count: unknown }) : ""].filter(Boolean);
     head = { k: MEMORY_HEADS.counted, values: { text: [changes, ...extra].join(" · ") } };
   }
-  const shown = all ? rows : rows.slice(0, TODO_LINES);
+  const line = (row: MemoryRow) => <MemoryLine key={row.id} row={row} state={stateOf(row, running)} />;
   return <Card rows={rows} state={state} head={head} {...raw}>
-    <ul className="m-0 mt-1.5 list-none space-y-1 p-0">{shown.map((row) => <MemoryLine key={row.id} row={row} state={stateOf(row, running)} />)}</ul>
+    <ul className="m-0 mt-1.5 list-none space-y-1 p-0">{rows.slice(0, TODO_LINES).map(line)}</ul>
+    <MoreLines open={all}>{rows.slice(TODO_LINES).map(line)}</MoreLines>
     {rows.length > TODO_LINES && <button type="button" onClick={() => setAll((v) => !v)} aria-expanded={all}
       className="mt-1 rounded px-1 text-[11.5px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
       {all ? t("card.showLess") : t("card.moreLines", { count: rows.length - TODO_LINES })}</button>}

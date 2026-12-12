@@ -4,6 +4,8 @@ import { ArrowUp, Plus, Reply, Sparkles, Square, X } from "lucide-react";
 import type { WebReaction, WebRequest, WebSession } from "../../src/web/protocol.js";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Reveal } from "@/components/ui/collapsible";
+import { IconSwap } from "@/components/ui/icon-swap";
 import { Textarea } from "@/components/ui/textarea";
 import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -132,6 +134,9 @@ export const Composer = memo(function Composer({ handle, store, session, session
   const [draft, setDraft] = useState("");
   /** The message the next send replies to (its quote, as the agent will read it). */
   const [replyingTo, setReplyingTo] = useState<{ id: string; who: Message; text: string } | null>(null);
+  // Another conversation: the reply strip is gone with the one it was for (at once: nothing plays on a switch).
+  const [replySession, setReplySession] = useState(sessionId);
+  if (replySession !== sessionId) { setReplySession(sessionId); setReplyingTo(null); }
   /** The last Always allow answered on a card, so its grant ID stays on screen after the card goes. */
   const [granted, setGranted] = useState<GrantedPermission | null>(null);
   const attachments = useAttachments(bootstrap, store.refreshBootstrap, writable ? session!.id : undefined, { images: uploadsOn, files: filesOn });
@@ -334,20 +339,20 @@ export const Composer = memo(function Composer({ handle, store, session, session
   const suggestion = writable && !turnActive && !draft && !attachments.items.length && !resending && !uncertain ? sessionSuggestion : undefined;
   return <div data-intro="shell" className="mx-auto w-full max-w-[740px]" hidden={hidden}>
     <StatusLine store={store} sessionId={sessionId} note={note} latest={latest} agent={agent} turnActive={turnActive} checked={checked} />
-    {suggestion && <button type="button" data-press="control" onClick={() => { setDraft(suggestion); input.current?.focus(); }} title={i18n.t("chat:composer.suggestion")}
-      className="motion-enter mb-2 flex max-w-full items-center gap-1.5 rounded-full border bg-card px-3 py-1.5 text-left text-[12.5px] text-muted-foreground shadow-xs transition-[color,border-color,scale] hover:border-muted-foreground/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
-      <Sparkles className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" /><span className="truncate">{suggestion}</span></button>}
+    <Reveal open={!!suggestion} scope={sessionId} className="pb-2">{suggestion && <button type="button" data-press="control" onClick={() => { setDraft(suggestion); input.current?.focus(); }} title={i18n.t("chat:composer.suggestion")}
+      className="flex max-w-full items-center gap-1.5 rounded-full border bg-card px-3 py-1.5 text-left text-[12.5px] text-muted-foreground shadow-xs transition-[color,border-color,scale] hover:border-muted-foreground/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
+      <Sparkles className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" /><span className="truncate">{suggestion}</span></button>}</Reveal>
     {resending && <div className="mb-2 flex items-center gap-2 tracking-[0.02em] text-[11px] text-muted-foreground">
       <Badge variant="outline" className="rounded-md tracking-[0.02em] text-[11px] font-normal text-muted-foreground">{i18n.t("chat:composer.resending")}</Badge>
       <span role="status" className={cn(missingAttachments(resending) > 0 && "text-destructive")}>{restoring ? i18n.t("chat:composer.restoring")
         : missingAttachments(resending) > 0 ? say(missingNote(missingAttachments(resending))) : i18n.t("chat:composer.resendNote")}</span>
       <Button variant="ghost" size="sm" className="h-6 rounded-md px-2 text-[11px]" onClick={endResend}>{i18n.t("chat:composer.notResend")}</Button></div>}
-    <AttachmentTray items={attachments.items} filesOn={filesOn} onRetry={attachments.retry} onRemove={attachments.remove} />
+    <AttachmentTray scope={sessionId} items={attachments.items} filesOn={filesOn} onRetry={attachments.retry} onRemove={attachments.remove} />
     {attachments.note.length > 0 && <p className="m-0 mb-2 text-[12px] text-muted-foreground" role="status">{noteText(attachments.note)}</p>}
     {granted && <PermissionGranted granted={granted} onClose={() => setGranted(null)} />}
     {permissionRequests.map((request) => <PermissionCard key={request.id} request={request} bootstrap={bootstrap} refresh={store.refreshBootstrap} onAlways={setGranted} />)}
     {credentialRequest && <CredentialCard key={credentialRequest.id} request={credentialRequest} bootstrap={bootstrap} refresh={store.refreshBootstrap} />}
-    {replyingTo && writable && <div className="motion-enter mb-2 flex items-center gap-2.5 rounded-2xl border bg-card/70 py-1.5 pr-1.5 pl-3" role="group" aria-label={i18n.t("chat:composer.replying")}>
+    <Reveal open={!!replyingTo && writable} scope={sessionId} className="pb-2" data-testid="reply-strip">{replyingTo && <div className="flex items-center gap-2.5 rounded-2xl border bg-card/70 py-1.5 pr-1.5 pl-3" role="group" aria-label={i18n.t("chat:composer.replying")}>
       <Reply className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
       <div className="min-w-0 flex-1 border-l-2 border-muted-foreground/40 pl-2.5">
         <span className="block text-[10.5px] font-medium tracking-[0.02em] text-muted-foreground">{i18n.t("chat:composer.replyingTo", { who: say(replyingTo.who) })}</span>
@@ -355,7 +360,7 @@ export const Composer = memo(function Composer({ handle, store, session, session
       <Tip label={i18n.t("chat:composer.cancelReplyTitle")}>
         <Button type="button" variant="ghost" size="icon" aria-label={i18n.t("chat:composer.cancelReply")} onClick={() => { setReplyingTo(null); input.current?.focus(); }}
           className="size-7 shrink-0 rounded-full text-muted-foreground hover:text-foreground"><X className="size-3.5" strokeWidth={2} /></Button>
-      </Tip></div>}
+      </Tip></div>}</Reveal>
     <form onSubmit={(e) => void send(e)} className={cn("composer", COMPOSER_FORM)}>
       <input ref={fileInput} type="file" {...(filesOn ? {} : { accept: IMAGE_ACCEPT })} multiple hidden
         onChange={(e) => { attachments.add(Array.from(e.target.files ?? [])); e.target.value = ""; input.current?.focus(); }} />
@@ -379,12 +384,12 @@ export const Composer = memo(function Composer({ handle, store, session, session
         onKeyDown={(e) => {
           if (e.key === "Escape" && replyingTo && !e.nativeEvent.isComposing) { e.preventDefault(); e.stopPropagation(); setReplyingTo(null); return; }
           if (ime.current.shouldSubmit({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode })) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }} />
-      {showStop ? <Tip label={i18n.t("chat:composer.stop")}><Button type="button" size="icon" aria-label={i18n.t("chat:composer.stopLabel", { agent })} aria-busy={stopping} disabled={stopping} onClick={() => void stop()}
+      <IconSwap swap={showStop ? "stop" : "send"}>{showStop ? <Tip label={i18n.t("chat:composer.stop")}><Button type="button" size="icon" aria-label={i18n.t("chat:composer.stopLabel", { agent })} aria-busy={stopping} disabled={stopping} onClick={() => void stop()}
         className="size-9 shrink-0 rounded-[10px] bg-foreground text-background transition-[background-color,scale] hover:bg-foreground/85 disabled:opacity-60 [&_svg:not([class*='size-'])]:size-3.5">
         <Square fill="currentColor" strokeWidth={0} /></Button></Tip> :
       <Tip label={restoring ? i18n.t("chat:composer.restoring") : i18n.t("chat:composer.send")}><Button type="submit" size="icon" aria-label={i18n.t("chat:composer.send")} aria-busy={sending}
         className={cn(COMPOSER_SEND, "[&_svg:not([class*='size-'])]:size-[18px]")}
-        disabled={!canSend}><ArrowUp strokeWidth={2.2} /></Button></Tip>}
+        disabled={!canSend}><ArrowUp strokeWidth={2.2} /></Button></Tip>}</IconSwap>
     </form>
     {uncertain && !sending && <div className="mt-2 flex flex-wrap gap-2"><Button variant="outline" size="sm" className="rounded-lg text-xs" onClick={() => void checkOutcome()}>{i18n.t("chat:composer.check")}</Button><Button variant="outline" size="sm" className="rounded-lg text-xs" onClick={() => { remember(null); setFeedback(deferred.t("chat:composer.keptNote")); }}>{i18n.t("chat:composer.keep")}</Button></div>}
   </div>;

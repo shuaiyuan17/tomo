@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "./api.js";
+import { useToggleHeight } from "./motion.js";
 import { TerminalIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { isProseDescription, shellLabel, shortenPaths } from "./shell.js";
@@ -23,6 +24,8 @@ export function ShellPill({ command, className }: { command: string; className?:
  */
 export function CommandBrief({ base, fallback }: { base: string; fallback: string }) {
   const [open, setOpen] = useState(false);
+  const pre = useRef<HTMLPreElement>(null);
+  useToggleHeight(pre, open, { clamp: true });
   const [command, setCommand] = useState<{ text: string; truncated: boolean }>();
   useEffect(() => {
     const controller = new AbortController();
@@ -36,7 +39,7 @@ export function CommandBrief({ base, fallback }: { base: string; fallback: strin
       <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)}
         className="rounded px-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground">{open ? i18n.t("tasks:brief.less") : i18n.t("tasks:brief.more")}</button>
     </div>
-    <pre className={cn("m-0 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]", open ? "max-h-[40vh] overflow-y-auto" : "line-clamp-2")}>
+    <pre ref={pre} className={cn("m-0 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]", open ? "max-h-[40vh] overflow-y-auto" : "line-clamp-2")}>
       {open ? text : shortenPaths(text)}{open && command?.truncated ? i18n.t("tasks:command.truncated") : ""}</pre>
   </section>;
 }

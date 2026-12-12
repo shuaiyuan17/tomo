@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils";
 import { preview } from "../../subagent.js";
 import { useTranslation } from "../../i18n/index.js";
 import { CopyButton, selectContents } from "../../code-block.js";
+import { useToggleHeight } from "../../motion.js";
 
 /** A labelled, scrollable block of text with a capped "Show more" and a copy button (the whole text, not only what is shown). */
 export function ToolSection({ label, text, copy, truncated, error }:
@@ -27,6 +28,8 @@ export function ToolSection({ label, text, copy, truncated, error }:
   const shown = preview(visible, expanded).text;
   const pre = useRef<HTMLPreElement>(null);
   const raw = useRef<HTMLPreElement>(null);
+  // Show more / less: the block eases to its new height.
+  useToggleHeight(pre, expanded);
   const selectShown = useRef(false);
   useEffect(() => {
     if (!rawShown || !selectShown.current) return;

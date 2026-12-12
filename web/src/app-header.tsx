@@ -1,11 +1,14 @@
 import { memo, type ReactNode, type Ref } from "react";
 import { ListChecks, MessageCircle, Monitor, PanelLeft, Search } from "lucide-react";
+import { AnimatePresence, m } from "motion/react";
 import { Button } from "@/components/ui/button";
+import { RollingCount } from "@/components/ui/icon-swap";
 import { Kbd } from "@/components/ui/kbd";
 import { Separator } from "@/components/ui/separator";
 import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import type { useWeb } from "./use-web.js";
+import { BADGE, INSTANT_EXIT, useSettled } from "./motion.js";
 import { useTranslation } from "./i18n/index.js";
 
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
@@ -56,6 +59,8 @@ export const AppHeader = memo(function AppHeader({ headerRef, title, menu, chat,
   connection: ReturnType<typeof useWeb>["connection"];
 }) {
   const { t } = useTranslation();
+  // The count the page loads with just shows; one that changes after rolls.
+  const settled = useSettled(connection === "live");
   return <header ref={headerRef} data-testid="app-header" data-intro="shell" className="relative z-10 flex h-(--app-header) shrink-0 items-center gap-3 border-b px-5 pt-[env(safe-area-inset-top)] max-overlay:px-4 max-phone:gap-2 max-phone:px-2.5">
     <Tip label={t("header.menu")} side="bottom">
       <Button ref={menu.ref} variant="ghost" size="icon" aria-expanded={menu.pressed} aria-controls="sidebar" aria-label={t("header.menuLabel")}
@@ -81,7 +86,9 @@ export const AppHeader = memo(function AppHeader({ headerRef, title, menu, chat,
       </ToggleButton>}
       <ToggleButton toggle={tasks} controls="tasks-rail" title={t("header.tasks")} label={tasks.running ? t("header.tasksRunning", { count: tasks.running }) : t("header.tasks")}>
         <ListChecks strokeWidth={1.75} />
-        {tasks.running > 0 && <span aria-hidden="true" className="absolute -top-0.5 -right-0.5 min-w-4 rounded-full bg-primary px-1 text-center text-[10px] leading-4 font-semibold text-primary-foreground ring-2 ring-background">{tasks.running > 99 ? "99+" : tasks.running}</span>}
+        <AnimatePresence initial={false}>{tasks.running > 0 && <m.span key="badge" aria-hidden="true" data-testid="tasks-badge"
+          initial={settled ? BADGE.initial : false} animate={BADGE.animate} exit={settled ? BADGE.exit : INSTANT_EXIT}
+          className="absolute -top-0.5 -right-0.5 min-w-4 rounded-full bg-primary px-1 text-center text-[10px] leading-4 font-semibold text-primary-foreground ring-2 ring-background"><RollingCount value={tasks.running} quiet={!settled} /></m.span>}</AnimatePresence>
       </ToggleButton>
       {screen && <ToggleButton toggle={screen} controls="screen-window" title={t("header.screen")} label={t("header.screenLabel")}><Monitor strokeWidth={1.75} /></ToggleButton>}
       <span role="status" data-connection={connection} className="ml-1.5 flex items-center gap-2 tracking-[0.02em] text-xs text-muted-foreground max-phone:ml-0.5">

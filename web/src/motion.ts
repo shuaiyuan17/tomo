@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { Transition } from "motion/react";
 
 /**
@@ -66,6 +66,134 @@ export function tipMotion() {
     animate: { opacity: 1, "--tip-shift": "0px", transition: TIP.in },
     exit: { opacity: 0, "--tip-shift": `${TIP.shift}px`, transition: TIP.out },
   } as const;
+}
+
+/**
+ * A disclosure's content (a collapsible, a section shown on demand): its
+ * height opens to its own and it fades in, over `--motion-enter`; it closes
+ * quicker. Toggled again mid-way, it turns back from the height it is at.
+ */
+export const REVEAL = {
+  initial: { height: 0, opacity: 0 },
+  animate: { height: "auto", opacity: 1, transition: FADE.in },
+  exit: { height: 0, opacity: 0, transition: FADE.out },
+} as const;
+/** One small thing taking another's place (an icon: copy → copied, send → stop): the two cross-fade in place with a small scale. */
+export const SWAP = {
+  initial: { opacity: 0, scale: 0.8 },
+  animate: { opacity: 1, scale: 1, transition: FADE.out },
+  exit: { opacity: 0, scale: 0.8, transition: FADE.out },
+} as const;
+/** How far a changing digit travels (px): the old one leaves up, the new one comes from below (the other way round when it counts down). */
+export const ROLL_PX = 6;
+/** A count's digit changing; `custom` is the direction it counted (1 up, -1 down). */
+export const ROLL = {
+  initial: (way: number) => ({ opacity: 0, y: ROLL_PX * way }),
+  animate: { opacity: 1, y: 0, transition: FADE.out },
+  exit: (way: number) => ({ opacity: 0, y: -ROLL_PX * way, transition: FADE.out }),
+} as const;
+/**
+ * Something above the composer (the reply strip, a suggestion, an
+ * attachment) rising in over `--motion-rise`, as `.motion-enter` does, and
+ * sinking back out, quicker, as it goes.
+ */
+export const RISE = {
+  initial: { opacity: 0, y: 12 },
+  animate: { opacity: 1, y: 0, transition: { type: "tween", duration: s(MOTION_MS.rise), ease: EASE_ENTER } },
+  exit: { opacity: 0, y: 12, transition: FADE.out },
+} as const;
+/**
+ * An attachment in the composer's tray: it rises in (RISE); removed, it sinks
+ * out as its width closes, so the ones after it slide over to its place (its
+ * margin takes back the tray's 8 px gap).
+ */
+export const TRAY_ITEM = {
+  initial: RISE.initial,
+  animate: RISE.animate,
+  exit: { opacity: 0, y: 12, width: 0, paddingLeft: 0, paddingRight: 0, borderLeftWidth: 0, borderRightWidth: 0, marginRight: -8, transition: FADE.out },
+} as const;
+/** A small badge (the top bar's Tasks count) coming and going: it pops in from smaller and fades, and back. */
+export const BADGE = popMotion(0.5);
+/** What is gone at once: an exit while the page is still loading. */
+export const INSTANT_EXIT = { opacity: 0, transition: { duration: 0 } } as const;
+
+/** How long after a view is first ready its counts are still arriving with it (the bootstrap, the task list). */
+export const SETTLE_MS = 1_000;
+/**
+ * True once `ready` has held for SETTLE_MS: before that, a count that
+ * changes is the page loading, not news, and simply shows (nothing plays on
+ * a load or a reload).
+ */
+export function useSettled(ready: boolean, ms = SETTLE_MS): boolean {
+  const [settled, setSettled] = useState(false);
+  useEffect(() => {
+    if (settled || !ready) return;
+    const timer = setTimeout(() => setSettled(true), ms);
+    return () => clearTimeout(timer);
+  }, [ready, settled, ms]);
+  return settled;
+}
+
+const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+const cubic = (points: readonly number[]) => `cubic-bezier(${points.join(", ")})`;
+
+/**
+ * Eases the height of an element that stays while what it shows changes
+ * with `open` (a clamp lifted, the whole text in place of its start), from
+ * the height it had to the one it has now: over `--motion-enter` opening,
+ * `--motion-quick` closing. Toggled again mid-way it turns back from the
+ * height it is at. Motion's height animation needs the element to come and
+ * go, so this is a Web Animation, measured here. `clamp`: closing, the line
+ * clamp `open` lifted is held off until the height is in, so the lines go
+ * behind the edge rather than all at once. Under reduced motion, nothing.
+ */
+export function useToggleHeight(ref: RefObject<HTMLElement | null>, open: boolean, { clamp = false }: { clamp?: boolean } = {}): void {
+  // The height it was last laid out at, kept current while it is not animating.
+  const last = useRef<number | null>(null);
+  const running = useRef<{ animation: Animation; restore: () => void } | null>(null);
+  const was = useRef(open);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    last.current = el.getBoundingClientRect().height;
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => { if (!running.current) last.current = el.getBoundingClientRect().height; });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [ref]);
+  useLayoutEffect(() => {
+    if (was.current === open) return;
+    was.current = open;
+    const el = ref.current;
+    if (!el || typeof el.animate !== "function") return;
+    const before = running.current;
+    // Caught mid-way: from where it is now (the animation still holds it there).
+    const from = before ? el.getBoundingClientRect().height : last.current;
+    running.current = null;
+    before?.restore();
+    before?.animation.cancel();
+    const to = el.getBoundingClientRect().height;
+    last.current = to;
+    if (from === null || Math.abs(from - to) < 1 || reducedMotion()) return;
+    const held = { overflow: el.style.overflow, clamp: el.style.getPropertyValue("-webkit-line-clamp") };
+    el.style.overflow = "hidden";
+    if (clamp && !open) el.style.setProperty("-webkit-line-clamp", "none");
+    const restore = () => {
+      el.style.overflow = held.overflow;
+      if (held.clamp) el.style.setProperty("-webkit-line-clamp", held.clamp); else el.style.removeProperty("-webkit-line-clamp");
+    };
+    const animation = el.animate([{ height: `${from}px` }, { height: `${to}px` }],
+      { duration: open ? MOTION_MS.enter : MOTION_MS.quick, easing: cubic(EASE_SOFT) });
+    const mine = { animation, restore };
+    running.current = mine;
+    animation.addEventListener("finish", () => {
+      if (running.current !== mine) return;
+      running.current = null;
+      restore();
+      last.current = el.getBoundingClientRect().height;
+    });
+  }, [ref, open, clamp]);
+  useEffect(() => () => { const mine = running.current; running.current = null; mine?.restore(); mine?.animation.cancel(); }, []);
 }
 
 /** Ids that are new and come after every id already known (appended, not paged in above). */
@@ -232,6 +360,8 @@ export function useExiting<T>(items: readonly T[], key: (item: T) => string, ms 
     }
   }, [items, key, ms]);
   useEffect(() => { const all = timers.current; return () => { for (const t of all.values()) clearTimeout(t); all.clear(); }; }, []);
+  // Under reduced motion there is no exit to play: what left is gone at once.
+  if (reducedMotion()) return items.map((item) => ({ item, exiting: false }));
   const exitingMap = new Map(leaving);
   for (const k of nowKeys) exitingMap.delete(k);
   for (const g of freshGone) exitingMap.set(key(g.item), g);
@@ -240,6 +370,11 @@ export function useExiting<T>(items: readonly T[], key: (item: T) => string, ms 
     if (!out.some((o) => key(o.item) === key(item))) out.splice(Math.min(index, out.length), 0, { item, exiting: true });
   }
   return out;
+}
+
+/** The class of a card in a list (`useExiting`, `useAppeared`): one going fades and collapses (clicks pass through it), one new rises in. */
+export function listMotion(exiting: boolean, appeared: boolean): string | undefined {
+  return exiting ? "motion-exit pointer-events-none" : appeared ? "motion-enter" : undefined;
 }
 
 /**

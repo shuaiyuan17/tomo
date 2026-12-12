@@ -4,6 +4,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { highlightCode } from "../web/src/highlight.js";
 import { CodeBlock } from "../web/src/code-block.js";
 
+/** Motion's resting values (an icon swap, an open disclosure): set through the CSSOM in the browser, which the CSP allows; not a style attribute anyone writes. */
+const withoutMotionRest = (markup: string) => markup.replace(/ style="(?:opacity:1;transform:none|height:auto;opacity:1)"/g, "");
+
 describe("highlightCode", () => {
   it("tokenizes TypeScript keywords, strings, comments, numbers, functions, and types losslessly", () => {
     const code = 'const n: User = load("hi", 42); // note';
@@ -74,6 +77,6 @@ describe("highlightCode", () => {
     const html = renderToStaticMarkup(createElement(CodeBlock, { language: "ts", code: 'const x = "ok";', children: createElement("code", null, 'const x = "ok";') }));
     expect(html).toContain('class="tok-kw"');
     expect(html).toContain('class="tok-str"');
-    expect(html).not.toContain("style=");
+    expect(withoutMotionRest(html)).not.toContain("style=");
   });
 });

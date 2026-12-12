@@ -8,16 +8,17 @@
  * the reaction pills are tomo's own (iMessage-style tapbacks); paper-palette
  * styling.
  */
-import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import { CheckIcon, CopyIcon, Reply, SmilePlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { IconSwap } from "@/components/ui/icon-swap";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import type { WebReaction } from "../../../../src/web/protocol.js";
 import { REACTIONS, type ShownReaction } from "../../reactions.js";
 import { Trans, useTranslation } from "../../i18n/index.js";
-import { useAppeared } from "../../motion.js";
+import { MOTION_MS, useAppeared, useExiting } from "../../motion.js";
 import { channelLabel, dayLabel, differentDay, messageDateTime, messageTime } from "../../message-meta.js";
 
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
@@ -57,7 +58,7 @@ export function CopyAction({ text }: { text: string }) {
   if (!text || !navigator.clipboard?.writeText) return null;
   return <>
     <MessageAction label={copied ? t("actions.copied") : t("actions.copy")} onClick={() => { navigator.clipboard.writeText(text).then(() => setCopied(true), () => {}); }}>
-      {copied ? <CheckIcon strokeWidth={2} /> : <CopyIcon strokeWidth={1.75} />}</MessageAction>
+      <IconSwap swap={copied ? "copied" : "copy"}>{copied ? <CheckIcon strokeWidth={2} /> : <CopyIcon strokeWidth={1.75} />}</IconSwap></MessageAction>
     <span aria-live="polite" className="sr-only">{copied ? t("actions.copied") : ""}</span>
   </>;
 }
@@ -92,6 +93,18 @@ export function ReactAction({ current, onReact }: { current?: WebReaction; onRea
   </Popover>;
 }
 
+/** Each pill's key: who and which, counted when two people chose the same one. */
+function pillKeys(reactions: readonly ShownReaction[]): Array<{ shown: ShownReaction; key: string }> {
+  const seen = new Map<string, number>();
+  return reactions.map((shown) => {
+    const base = `${shown.from}:${shown.reaction.kind}`;
+    const n = seen.get(base) ?? 0;
+    seen.set(base, n + 1);
+    return { shown, key: n ? `${base}:${n}` : base };
+  });
+}
+const pillKey = (pill: { key: string }) => pill.key;
+
 const WHO = { you: "reaction.who.you", agent: null, participant: "reaction.who.participant" } as const satisfies Record<ShownReaction["from"], string | null>;
 
 /** Tapbacks on a message, as small pills tucked under its corner. */
@@ -100,9 +113,11 @@ export function ReactionPills({ reactions, agent, className }: { reactions: read
   // Only a reaction added while the message is on screen pops in (none on load), and only for as long as
   // the pop lasts: a page shown again later (back from the Study) does not replay it.
   const fresh = useAppeared(reactions.map((r) => `${r.from}:${r.reaction.kind}`), "reactions", true, { anywhere: true });
-  if (!reactions.length) return null;
+  // One taken back (or changed for another) fades out where it was, rather than vanishing.
+  const pills = useExiting(useMemo(() => pillKeys(reactions), [reactions]), pillKey, MOTION_MS.quick);
+  if (!pills.length) return null;
   return <div data-slot="reactions" className={cn("flex flex-wrap gap-1", className)}>
-    {reactions.map((shown, index) => {
+    {pills.map(({ item: { shown, key: pill }, exiting }) => {
       const key = WHO[shown.from];
       const who = key ? t(key) : agent;
       const sentence = t("reaction.sentence", { who, verb: shown.reaction.verb, target: t("reaction.this") }).replace(/<\/?who>/g, "");
@@ -114,8 +129,8 @@ export function ReactionPills({ reactions, agent, className }: { reactions: read
       const said = when ? t("reaction.stamped", { sentence, when }) : sentence;
       const label = shown.pending ? t("reaction.sending", { sentence: said }) : said;
       const reactionKey = `${shown.from}:${shown.reaction.kind}`;
-      return <span key={`${shown.from}:${index}`} role="img" aria-label={label} title={label}
-        className={cn(fresh.has(reactionKey) && "motion-enter", "inline-flex h-6 min-w-6 max-w-full items-center justify-center gap-1 rounded-full border bg-card px-1.5 text-[13px] leading-none shadow-xs",
+      return <span key={pill} role={exiting ? undefined : "img"} aria-label={exiting ? undefined : label} aria-hidden={exiting || undefined} title={label}
+        className={cn(exiting ? "motion-pop-out" : fresh.has(reactionKey) && "motion-enter", "inline-flex h-6 min-w-6 max-w-full items-center justify-center gap-1 rounded-full border bg-card px-1.5 text-[13px] leading-none shadow-xs",
           shown.from === "agent" && "border-primary/30 bg-primary/10", shown.pending && "opacity-60")}>
         <span aria-hidden="true" className="shrink-0">{shown.reaction.emoji}</span>
         {shown.from === "agent" && <span aria-hidden="true" className="min-w-0 truncate font-sans text-[11px] font-medium text-muted-foreground">{agent}</span>}

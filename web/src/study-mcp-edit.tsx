@@ -5,6 +5,7 @@ import type { WebMcpEditResult, WebMcpServer } from "../../src/web/protocol.js";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { Reveal } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -146,14 +147,14 @@ export function McpAdd({ mutator, onAdded }: { mutator: Mutator; onAdded: () => 
     } finally { setBusy(false); }
   };
   const writable = !!mutator.bootstrap && mutator.live;
-  if (!open) {
-    return <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2">
+  // The button and the form take each other's place, the one closing as the other opens.
+  return <>
+    <Reveal open={!open} className="pb-4"><div className="flex flex-wrap items-center gap-x-3 gap-y-2">
       <Button variant="outline" size="sm" className="h-8 rounded-lg px-3 text-[12px]" disabled={!writable} onClick={() => { setAdded(null); setOpen(true); }}>
         <Plus className="size-3.5" />{t("mcp.edit.add.action")}</Button>
       {added && <span className={meta} role="status">{t("mcp.edit.add.done", { names: added.join(", "), count: added.length })}</span>}
-    </div>;
-  }
-  return <section className={cn(card, "mb-4 px-5 py-4")} aria-label={t("mcp.edit.add.title")}>
+    </div></Reveal>
+    <Reveal open={open} className="pb-4"><section className={cn(card, "px-5 py-4")} aria-label={t("mcp.edit.add.title")}>
     <h2 className="m-0 mb-3 text-[14px] font-medium">{t("mcp.edit.add.title")}</h2>
     <Tabs value={mode} onValueChange={(value) => { setMode(value as "paste" | "form"); setNote(null); }}>
       <TabsList className="h-8">
@@ -185,7 +186,8 @@ export function McpAdd({ mutator, onAdded }: { mutator: Mutator; onAdded: () => 
       <Button variant="ghost" size="sm" className="h-8 rounded-lg px-3 text-[12px]" disabled={busy} onClick={close}>{t("common:action.cancel")}</Button>
       <span className={meta}>{t("mcp.edit.add.restartNote")}</span>
     </div>
-  </section>;
+  </section></Reveal>
+  </>;
 }
 
 /** On a configured server's card: turn it on or off (`enabled: false`), and remove it (confirmed first). */

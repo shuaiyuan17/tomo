@@ -5,6 +5,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { IconSwap } from "@/components/ui/icon-swap";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -13,6 +14,7 @@ import { formatWhen, useResource } from "./study-data.js";
 import { describeSchedule } from "./cron-schedule.js";
 import { formatUntil } from "./scheduled.js";
 import { useNow } from "./use-now.js";
+import { listMotion, measureExit, useAppeared, useExiting } from "./motion.js";
 import { card, Empty, meta, Status, type Mutator } from "./study-ui.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 import "./i18n/ns-cron.js";
@@ -27,7 +29,8 @@ export function cronStatus(job: WebCronJob): { label: string; tone: "ok" | "warn
   return { label: i18n.t("cron:status.never"), tone: "muted" };
 }
 
-export function CronJobRow({ job, actions, highlighted, sessions }: { job: WebCronJob; actions?: ReactNode; highlighted?: boolean; sessions?: readonly WebSession[] }) {
+export function CronJobRow({ job, actions, highlighted, sessions, motion }: { job: WebCronJob; actions?: ReactNode; highlighted?: boolean; sessions?: readonly WebSession[];
+  /** A row coming in or going (`listMotion`). */ motion?: string }) {
   const { t } = useTranslation("cron");
   const status = cronStatus(job);
   const showsNext = job.enabled && !!job.nextRunAt;
@@ -52,8 +55,8 @@ export function CronJobRow({ job, actions, highlighted, sessions }: { job: WebCr
     job.lastRunAt ? { label: t("lastRun"), value: formatWhen(job.lastRunAt) } : null,
     job.lastStatus || job.interruptedAt ? { label: t("statusLabel"), value: status.label, warn: status.tone === "warn" } : null,
   ].filter((cell) => cell !== null);
-  return <li id={cronRowId(job.id)} tabIndex={-1} aria-current={highlighted ? "true" : undefined}
-    className={cn(card, "scroll-mt-4 px-5 py-4", !job.enabled && "opacity-75",
+  return <li id={cronRowId(job.id)} tabIndex={-1} aria-current={highlighted ? "true" : undefined} ref={motion?.includes("motion-exit") ? measureExit : undefined} inert={motion?.includes("motion-exit") || undefined}
+    className={cn(card, "scroll-mt-4 px-5 py-4", !job.enabled && "opacity-75", motion,
       // Inset: the Study panel scrolls (overflow), which clips a ring drawn outside the card.
       highlighted && "flash-card ring-2 ring-inset ring-primary/50")}>
     <Collapsible>
@@ -84,6 +87,8 @@ export function CronJobRow({ job, actions, highlighted, sessions }: { job: WebCr
   </li>;
 }
 
+const jobKey = (job: WebCronJob) => job.id;
+
 /** DOM id of a job's row, the target of `#study/cron/<jobId>`. */
 export function cronRowId(id: string): string { return `cron-job-${id}`; }
 
@@ -94,6 +99,9 @@ export function CronList({ jobs, actions, focus = null, sessions }: { jobs: WebC
   const { t } = useTranslation("cron");
   const sorted = useMemo(() => [...jobs].sort((a, b) => Number(b.enabled) - Number(a.enabled) || (a.nextRunAt ?? Infinity) - (b.nextRunAt ?? Infinity)), [jobs]);
   const [highlighted, setHighlighted] = useState<string | null>(null);
+  // A job added while the list is open rises in; one deleted fades and the list closes up.
+  const appeared = useAppeared(sorted.map(jobKey), "cron");
+  const shown = useExiting(sorted, jobKey);
   const present = !!focus && jobs.some((job) => job.id === focus);
   // Scroll to and briefly highlight the linked job once it is listed.
   useEffect(() => {
@@ -106,10 +114,10 @@ export function CronList({ jobs, actions, focus = null, sessions }: { jobs: WebC
     const timer = setTimeout(() => setHighlighted(null), HIGHLIGHT_MS);
     return () => clearTimeout(timer);
   }, [focus, present]);
-  if (!jobs.length) return <Empty icon={<Clock strokeWidth={1.75} />}>{t("empty")}</Empty>;
+  if (!shown.length) return <Empty icon={<Clock strokeWidth={1.75} />}>{t("empty")}</Empty>;
   return <>
     {focus && !present && <p className={cn(meta, "mt-0 mb-3")} role="status">{t("gone")}</p>}
-    <ul className="m-0 list-none space-y-3 p-0">{sorted.map((job) => <CronJobRow key={job.id} job={job} actions={actions?.(job)} highlighted={highlighted === job.id} sessions={sessions} />)}</ul>
+    <ul className="m-0 list-none space-y-3 p-0">{shown.map(({ item: job, exiting }) => <CronJobRow key={job.id} job={job} motion={listMotion(exiting, appeared.has(job.id))} actions={actions?.(job)} highlighted={highlighted === job.id} sessions={sessions} />)}</ul>
   </>;
 }
 
@@ -162,7 +170,7 @@ export function CronActions({ job, mutator, onDone }: { job: WebCronJob; mutator
     <div className="flex shrink-0 items-center gap-1">
       <Tip label={job.enabled ? t("pause") : t("resume")}>
         <Button type="button" variant="ghost" size="icon" className={iconButton} disabled={disabled} onClick={() => show(toggle)}
-          aria-label={job.enabled ? t("pauseLabel", { name: job.name }) : t("resumeLabel", { name: job.name })}>{job.enabled ? <Pause strokeWidth={1.75} /> : <Play strokeWidth={1.75} />}</Button>
+          aria-label={job.enabled ? t("pauseLabel", { name: job.name }) : t("resumeLabel", { name: job.name })}><IconSwap swap={job.enabled ? "pause" : "play"}>{job.enabled ? <Pause strokeWidth={1.75} /> : <Play strokeWidth={1.75} />}</IconSwap></Button>
       </Tip>
       <Tip label={t("delete")}>
         <Button type="button" variant="ghost" size="icon" className={cn(iconButton, "hover:text-destructive")} disabled={disabled} onClick={() => show("delete")}

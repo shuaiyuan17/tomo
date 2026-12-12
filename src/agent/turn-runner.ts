@@ -69,7 +69,7 @@ export interface RunWithRetryRequest {
   onBlockAbandoned?: () => void;
   /** A block handed to `onBlock` was superseded by the SDK: take it back where
    *  the channel can (LiveSession's TurnRequest.onBlockRetract). */
-  onBlockRetract?: (block: string, outgoing: string) => Promise<void>;
+  onBlockRetract?: (block: string, outgoing: string, seq: number) => Promise<void>;
   /**
    * True once `onBlock` has ATTEMPTED a send. Delivery is irreversible: there
    * is no unsend, so a turn that has already put a block on the owner's phone
@@ -160,8 +160,12 @@ export interface DeferredSendTurnDelivery {
 export type TurnDelivery = ReplyTurnDelivery | SendTurnDelivery | DeferredSendTurnDelivery;
 
 /** Default pause before re-sending a block the channel says never went out. */
-/** A failed turn's error text already sent under its cut-off reply (deliverCutOffReply). */
-const cutOffErrorShown = new WeakMap<SdkResultError, string>();
+/**
+ * A failed turn's error text already sent under its cut-off reply
+ * (deliverCutOffReply), with the turn it was sent for: joined requests are
+ * rejected with the same error object and still send their own.
+ */
+const cutOffErrorShown = new WeakMap<SdkResultError, { turnId: string; text: string }>();
 
 const DEFAULT_BLOCK_RETRY_DELAY_MS = 1_000;
 /** Ceiling on a provider-requested back-off (Telegram 429 `retry_after`). The
@@ -945,7 +949,7 @@ export class TurnRunner {
   private makeBlockSink(spec: TurnSpec): {
     onBlock: (block: string, outgoing?: string) => Promise<void>;
     onBlockAbandoned: () => void;
-    onBlockRetract: (block: string, outgoing: string) => Promise<void>;
+    onBlockRetract: (block: string, outgoing: string, seq: number) => Promise<void>;
     deliverBlock: (block: string, outgoing?: string) => Promise<boolean>;
     handledAny: () => boolean;
     hasShipped: () => boolean;
@@ -1150,12 +1154,24 @@ export class TurnRunner {
       }
       return delivered;
     };
-    const onBlock = async (block: string, outgoing?: string): Promise<void> => { await deliverBlock(block, outgoing); };
+    // Every block handed over, in order (onBlockRetract's `seq`): its wire
+    // text, and whether it went out whole and is still shown.
+    const handed: Array<{ outgoing: string; shown: boolean }> = [];
+    const onBlock = async (block: string, outgoing: string = block): Promise<void> => {
+      const entry = { outgoing, shown: false };
+      handed.push(entry);
+      entry.shown = await deliverBlock(block, outgoing);
+    };
     // Only the web view can take a message back quietly; iMessage would show
     // "unsent" and Telegram's bot messages stay as they are, so those keep it.
-    const onBlockRetract = async (_block: string, outgoing: string): Promise<void> => {
-      if (!sendTarget?.channel.retractBlock) return;
-      const taken = await sendTarget.channel.retractBlock(sendTarget.chatId, outgoing);
+    // Which one: the same text may have gone out more than once, so it is
+    // named by how many still-shown copies came before it.
+    const onBlockRetract = async (_block: string, outgoing: string, seq: number): Promise<void> => {
+      const entry = handed[seq];
+      if (!entry || !entry.shown || entry.outgoing !== outgoing || !sendTarget?.channel.retractBlock) return;
+      const occurrence = handed.slice(0, seq).filter((e) => e.shown && e.outgoing === outgoing).length;
+      const taken = await sendTarget.channel.retractBlock(sendTarget.chatId, outgoing, occurrence);
+      if (taken) entry.shown = false;
       log.info({ sessionKey: spec.key, channel: sendTarget.channel.name, taken }, "Superseded block taken back");
     };
 
@@ -1226,7 +1242,8 @@ export class TurnRunner {
     const target = this.resolveSendTarget(spec.delivery);
     // Already in the chat, under the reply it cut short (deliverCutOffReply):
     // only its transcript entry is left to write.
-    const shownWith = err instanceof SdkResultError ? cutOffErrorShown.get(err) : undefined;
+    const shown = err instanceof SdkResultError ? cutOffErrorShown.get(err) : undefined;
+    const shownWith = shown && shown.turnId === spec.replyContext?.turnId ? shown.text : undefined;
     try {
       if (shownWith !== undefined) {
         if (target) this.appendTranscript(spec, shownWith, target.channel.name);
@@ -1259,7 +1276,7 @@ export class TurnRunner {
     const visibleError = withError ? formatVisibleError(spec.errors.visibleError, shortErrorMessage(err)) : undefined;
     const outgoing = visibleError ? `${partial.outgoing}\n\n${visibleError}` : partial.outgoing;
     const delivered = await sink.deliverBlock(partial.text, outgoing);
-    if (delivered && visibleError) cutOffErrorShown.set(err, visibleError);
+    if (delivered && visibleError) cutOffErrorShown.set(err, { turnId: partial.turnId, text: visibleError });
   }
 
   /**

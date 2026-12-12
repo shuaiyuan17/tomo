@@ -889,18 +889,20 @@ export class WebChannel implements Channel {
 
   /**
    * Take back a text block this request showed (Channel.retractBlock): the SDK
-   * superseded the message it came from. The newest block of the request with
-   * exactly this text and no picture or file; a block that carried one is
-   * left (its text alone was not what was sent). The browser drops it from
-   * the live view (`block-retract`); the canonical history never had it.
+   * superseded the message it came from. The `occurrence`-th (oldest first)
+   * of the request's blocks with exactly this text and no picture or file; a
+   * block that carried one is left (its text alone was not what was sent).
+   * The browser drops it from the live view (`block-retract`).
    */
-  async retractBlock(chatId: string, text: string): Promise<boolean> {
+  async retractBlock(chatId: string, text: string, occurrence: number): Promise<boolean> {
     const wanted = text.trim();
     if (!wanted) return false;
     let at = -1;
-    for (let i = this.blocks.length - 1; i >= 0; i--) {
+    let seen = 0;
+    for (let i = 0; i < this.blocks.length; i++) {
       const block = this.blocks[i]!;
-      if (block.requestId === chatId && !block.images && !block.files && block.text.trim() === wanted) { at = i; break; }
+      if (block.requestId !== chatId || block.images || block.files || block.text.trim() !== wanted) continue;
+      if (seen++ === occurrence) { at = i; break; }
     }
     if (at < 0) return false;
     const [block] = this.blocks.splice(at, 1);

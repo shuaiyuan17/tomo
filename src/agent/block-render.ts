@@ -22,8 +22,9 @@ export interface ResponseBlock {
   text: string;
   /**
    * A reply cut short (the SDK's `aborted`: an interrupt or a broken stream,
-   * possibly mid-word). Its text already carries the cut-off mark
-   * (withCutOffMark), so the turn's response reads as unfinished too.
+   * possibly mid-word). `text` is what the model wrote; renderBlock adds the
+   * cut-off mark (withCutOffMark) after its own rules, so the shipped copy
+   * and the turn's response both read as unfinished.
    */
   partial?: true;
 }
@@ -130,8 +131,10 @@ export function renderBlock(block: ResponseBlock, showThinking: boolean): BlockR
   return {
     kind: "ship",
     // Marked only when thinking is being shown AS thinking. With the flag off
-    // this block is a message, and a message does not get a 💭 on it.
-    text: block.type === "thinking" && showThinking ? `${THINKING_MARKER}${text}` : text,
+    // this block is a message, and a message does not get a 💭 on it. A
+    // cut-off reply gets its mark here, after the filters: they judge the
+    // model's words, not ours.
+    text: block.type === "thinking" && showThinking ? `${THINKING_MARKER}${text}` : block.partial ? withCutOffMark(text) : text,
     scaffoldFiltered,
     // Reported, not acted on, here: this is what the block WILL ship, and the
     // guard's whole point is that the words stay. The advisory goes on in

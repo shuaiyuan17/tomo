@@ -196,6 +196,15 @@ describe("SDK error results through the turn pipeline", () => {
     expect(h.channel.sent.map((m) => m.text)).toEqual(["[error] Something went wrong while I was working on that and the turn stopped early."]);
   });
 
+  it("a joined request rejected with the same error still sends the error itself", async () => {
+    let shared: SdkResultError | undefined;
+    const h = makeHarness(async (req) => { shared ??= failedWithCutOff(req.replyContext?.turnId); throw shared; });
+    await h.runner.runTurn(replySpec(h));
+    await h.runner.runTurn(replySpec(h));
+    const error = "[error] Something went wrong while I was working on that and the turn stopped early.";
+    expect(h.channel.sent.map((m) => m.text)).toEqual([`${cutOff}\n\n${error}`, error]);
+  });
+
   it("sends the error on its own when the cut-off reply could not be delivered", async () => {
     const h = makeHarness(async (req) => { throw failedWithCutOff(req.replyContext?.turnId); });
     let calls = 0;
@@ -968,25 +977,36 @@ describe("TurnRunner: an error the policy kept out of the chat", () => {
 });
 
 describe("superseded blocks", () => {
+  type Retractable = FakeChannel & { retractBlock?: Channel["retractBlock"] };
+
   it("are taken back where the channel can, and left on one that cannot", async () => {
     for (const retractable of [true, false]) {
-      const taken: Array<[string, string]> = [];
+      const taken: Array<[string, string, number]> = [];
       const h = makeHarness(async (req) => {
         await req.onBlock?.("draft");
-        await req.onBlockRetract?.("draft", "draft");
+        await req.onBlockRetract?.("draft", "draft", 0);
         return "draft";
       });
-      if (retractable) (h.channel as FakeChannel & { retractBlock?: Channel["retractBlock"] }).retractBlock = async (chatId, text) => { taken.push([chatId, text]); return true; };
+      if (retractable) (h.channel as Retractable).retractBlock = async (chatId, text, occurrence) => { taken.push([chatId, text, occurrence]); return true; };
       await h.runner.runTurn(replySpec(h));
-      expect(taken).toEqual(retractable ? [["123", "draft"]] : []);
+      expect(taken).toEqual(retractable ? [["123", "draft", 0]] : []);
     }
   });
 
-  it("asks nothing of a channel when nothing was shipped", async () => {
-    const taken: string[] = [];
-    const h = makeHarness(async (req) => { await req.onBlockRetract?.("never sent", "never sent"); return "NO_REPLY"; });
-    (h.channel as FakeChannel & { retractBlock?: Channel["retractBlock"] }).retractBlock = async (_c, text) => { taken.push(text); return true; };
+  it("names which copy when the same text went out twice, and never one that was not shown", async () => {
+    const taken: Array<[string, number]> = [];
+    const h = makeHarness(async (req) => {
+      await req.onBlock?.("Working on it");
+      await req.onBlock?.("other");
+      await req.onBlock?.("Working on it");
+      await req.onBlockRetract?.("Working on it", "Working on it", 2);
+      await req.onBlockRetract?.("Working on it", "Working on it", 0);
+      await req.onBlockRetract?.("Working on it", "Working on it", 0);
+      await req.onBlockRetract?.("never sent", "never sent", 7);
+      return "x";
+    });
+    (h.channel as Retractable).retractBlock = async (_c, text, occurrence) => { taken.push([text, occurrence]); return true; };
     await h.runner.runTurn(replySpec(h));
-    expect(taken).toEqual([]);
+    expect(taken).toEqual([["Working on it", 1], ["Working on it", 0]]);
   });
 });

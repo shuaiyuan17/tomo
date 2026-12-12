@@ -35,7 +35,7 @@ import {
 import { DELIVERY_TIMEOUT_MS, formatTimeout, normalizeTimeoutMs, queryTimeoutError, withDeliveryTimeout } from "./turn-timeouts.js";
 import { McpAuthRefresher, type McpAuthRefreshOutcome } from "./mcp-auth-refresh.js";
 import { isAgentErrorResponse } from "./delivery-pipeline.js";
-import { renderBlock, renderResponseBlocks, withCutOffMark, type ResponseBlock } from "./block-render.js";
+import { renderBlock, renderResponseBlocks, type ResponseBlock } from "./block-render.js";
 import { summarizeToolInput, summarizeToolResult } from "./tool-summary.js";
 import { buildContentBlocks, isTextBlock, isThinkingBlock, isToolUseBlock } from "./content-blocks.js";
 import { isTaskSystemMessage, TaskTracker, type TaskChange, type TaskSystemMessage } from "./task-tracker.js";
@@ -122,7 +122,7 @@ interface TurnInputOptions {
   onBlock?: (block: string, outgoing?: string) => void | Promise<void>;
   onBlockAbandoned?: () => void;
   /** See TurnRequest.onBlockRetract. */
-  onBlockRetract?: (block: string, outgoing: string) => void | Promise<void>;
+  onBlockRetract?: (block: string, outgoing: string, seq: number) => void | Promise<void>;
   origin?: SDKMessageOrigin;
 }
 /** Arguments to LiveSession.send(). */
@@ -195,10 +195,11 @@ export interface TurnRequest {
    * A block this turn already handed to `onBlock` was taken back by the SDK
    * (`supersedes` on a later assistant message: a refusal fallback, or a
    * response the CLI dropped). Same `block` / `outgoing` pair as was handed
-   * over. A sink takes it back where its channel can (the web view); on
-   * iMessage and Telegram it stays sent.
+   * over; `seq` is which call to this request's `onBlock` it was (0-based),
+   * so two blocks with the same text are told apart. A sink takes it back
+   * where its channel can (the web view); on iMessage and Telegram it stays.
    */
-  onBlockRetract?: (block: string, outgoing: string) => void | Promise<void>;
+  onBlockRetract?: (block: string, outgoing: string, seq: number) => void | Promise<void>;
   /**
    * This turn's own reply text never reaches a chat (the host ran it with
    * `suppressDelivery` — a heartbeat, an LCM rollup, a context nudge).
@@ -229,6 +230,8 @@ interface ShippedBlock {
   req: TurnRequest;
   text: string;
   outgoing: string;
+  /** Which call to `req.onBlock` this was in the turn (0-based). */
+  seq: number;
 }
 
 interface OutstandingDelivery {
@@ -399,6 +402,8 @@ export class LiveSession {
    * text and the error as one message. Already in `parts`, marked `partial`.
    */
   private heldPartial: { uuid?: string; block: ResponseBlock } | null = null;
+  /** Calls to each request's `onBlock` this turn (ShippedBlock.seq). Reset with `parts`. */
+  private blockCalls = new Map<TurnRequest, number>();
   private sessionId: string | null = null;
   private alive = true;
   lastResult: QueryResult | null = null;
@@ -547,7 +552,9 @@ export class LiveSession {
       for await (const event of this.q) {
         await this.handleEvent(event);
       }
+      await this.shipHeldBeforeFailing();
     } catch (err) {
+      await this.shipHeldBeforeFailing();
       if (!(err instanceof Error)) {
         // The wrapper below keeps only a message; log the value itself so its
         // other fields (stderr, data) are not lost.
@@ -564,6 +571,20 @@ export class LiveSession {
     // hanging until their timeout, and wake idle waiters so a queued send()
     // can observe the dead session.
     this.failTurn(new Error("Session is closed"));
+  }
+
+  /**
+   * The stream ended or threw with a cut-off reply still held and no result
+   * to hand it to: it goes out, with its mark, before the turn fails, rather
+   * than being lost. (An interrupt or close is deliberate and ships nothing.)
+   */
+  private async shipHeldBeforeFailing(): Promise<void> {
+    if (!this.alive || !this.heldPartial) return;
+    try {
+      await this.flushHeldPartial();
+    } catch (err) {
+      log.warn({ err, session: this.sessionKey }, "Could not ship a cut-off reply before the turn failed");
+    }
   }
 
   /**
@@ -974,7 +995,9 @@ export class LiveSession {
     // A text block reaching the sink is the model having said its piece; any
     // earlier dropped-thinking episode is moot from here.
     if (block.type === "text") this.undeliveredReplyPending = false;
-    shippedTo?.push({ req, text: rendered.text, outgoing });
+    // Counted for every call, tracked or not: `seq` must match the sink's count.
+    const seq = this.nextBlockCall(req);
+    shippedTo?.push({ req, text: rendered.text, outgoing, seq });
     await this.deliverCompletedBlock(req, rendered.text, outgoing);
     // Browser clients share the same owner session: one web outlet per block,
     // even when several requests joined. Provider delivery remains unchanged.
@@ -982,7 +1005,8 @@ export class LiveSession {
     for (const joined of this.mergedRequests) {
       if (!joined.mirrorJoined || !joined.onBlock || seen.has(joined.replyContext?.channel)) continue;
       seen.add(joined.replyContext?.channel);
-      shippedTo?.push({ req: joined, text: rendered.text, outgoing });
+      const joinedSeq = this.nextBlockCall(joined);
+      shippedTo?.push({ req: joined, text: rendered.text, outgoing, seq: joinedSeq });
       await this.deliverCompletedBlock(joined, rendered.text, outgoing);
     }
   }
@@ -1037,6 +1061,14 @@ export class LiveSession {
     this.parts = [];
     this.turnMessages.clear();
     this.heldPartial = null;
+    this.blockCalls.clear();
+  }
+
+  /** The index of the call to `req.onBlock` about to be made (counted whether or not it is tracked). */
+  private nextBlockCall(req: TurnRequest): number {
+    const seq = this.blockCalls.get(req) ?? 0;
+    this.blockCalls.set(req, seq + 1);
+    return seq;
   }
 
   /** Ship the reply held as cut off (heldPartial): the turn went on past it. */
@@ -1053,6 +1085,13 @@ export class LiveSession {
    * back through its request's `onBlockRetract`. A held cut-off reply among
    * them is never sent. Unknown uuids (a user message, an earlier turn) are
    * left alone.
+   *
+   * Decided (owner, 12/12): a superseded block is not part of the turn's
+   * answer, so it leaves the response, and with it an `always` transcript,
+   * even where the channel could not take it back (iMessage, Telegram). An
+   * `on-delivery` entry already written for a block the web view then drops
+   * stays. Both are rare: the SDK supersedes only after a refusal fallback or
+   * a response it dropped.
    */
   private async dropSuperseded(uuids: readonly unknown[]): Promise<void> {
     let dropped = 0;
@@ -1067,7 +1106,7 @@ export class LiveSession {
       dropped += record.blocks.length;
       for (const shipped of record.shipped) {
         try {
-          await shipped.req.onBlockRetract?.(shipped.text, shipped.outgoing);
+          await shipped.req.onBlockRetract?.(shipped.text, shipped.outgoing, shipped.seq);
         } catch (err) {
           log.warn({ err, session: this.sessionKey }, "Could not take back a superseded block");
         }
@@ -1211,7 +1250,7 @@ export class LiveSession {
           // mark, and kept in `parts` as a partial reply, not a finished one.
           if (!block.text.trim()) continue;
           if (this.heldPartial) await this.flushHeldPartial();
-          const partial: ResponseBlock = { type: "text", text: withCutOffMark(block.text), partial: true };
+          const partial: ResponseBlock = { type: "text", text: block.text, partial: true };
           this.parts.push(partial);
           record?.blocks.push(partial);
           this.heldPartial = { ...(frame.uuid ? { uuid: frame.uuid } : {}), block: partial };
@@ -1402,9 +1441,9 @@ export class LiveSession {
     if (held) {
       const prepared = this.prepareBlock(held.block);
       const turnId = this.currentRequest?.replyContext?.turnId;
+      // Without a TurnRunner request behind it (an autonomous turn), it ships here.
       if (failure && prepared && this.currentRequest?.onBlock && turnId) failure.partialReply = { ...prepared, turnId };
-      else if (!failure) await this.shipBlock(held.block);
-      else log.warn({ session: this.sessionKey }, "A cut-off reply on a failed turn has nowhere to go; dropped");
+      else await this.shipBlock(held.block, this.messageRecord(held.uuid)?.shipped);
     }
     if (!failure && !stopped && !this.parts.some((part) => part.type === "text")) {
       const finalText = result.result?.trim();

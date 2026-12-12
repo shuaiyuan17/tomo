@@ -2243,7 +2243,7 @@ describe("LiveSession cut-off (aborted) and superseded replies", () => {
     const shipped: string[] = [];
     const retracted: string[] = [];
     const turn = session.send({ text: "go", onBlock: (block) => { shipped.push(block); },
-      onBlockRetract: (block) => { retracted.push(block); } });
+      onBlockRetract: (block, _outgoing, seq) => { retracted.push(`${seq}:${block}`); } });
     await waitFor(() => harness.inputs.length === 1);
     harness.pushEvent(frame("Keep me", { uuid: "a0" }));
     harness.pushEvent(frame("Dropped draft", { uuid: "a1" }));
@@ -2251,7 +2251,7 @@ describe("LiveSession cut-off (aborted) and superseded replies", () => {
     harness.pushEvent(resultEvent());
     expect(await turn).toBe("Keep me\nReplacement");
     expect(shipped).toEqual(["Keep me", "Dropped draft", "Replacement"]);
-    expect(retracted).toEqual(["Dropped draft"]);
+    expect(retracted).toEqual(["1:Dropped draft"]);
   });
 
   it("never ships a held cut-off reply that a later message supersedes", async () => {
@@ -2259,7 +2259,7 @@ describe("LiveSession cut-off (aborted) and superseded replies", () => {
     const shipped: string[] = [];
     const retracted: string[] = [];
     const turn = session.send({ text: "go", onBlock: (block) => { shipped.push(block); },
-      onBlockRetract: (block) => { retracted.push(block); } });
+      onBlockRetract: (block, _outgoing, seq) => { retracted.push(`${seq}:${block}`); } });
     await waitFor(() => harness.inputs.length === 1);
     harness.pushEvent(frame("Cut sho", { uuid: "a1", aborted: true }));
     harness.pushEvent(frame("Full answer", { uuid: "a2", supersedes: ["a1"] }));
@@ -2269,12 +2269,48 @@ describe("LiveSession cut-off (aborted) and superseded replies", () => {
     expect(retracted).toEqual([]);
   });
 
+  it("puts the mark on after the filters: a cut-off NO_REPLY still ships nothing", async () => {
+    const { session, harness } = makeSession();
+    const shipped: string[] = [];
+    const turn = session.send({ text: "go", onBlock: (block) => { shipped.push(block); } });
+    await waitFor(() => harness.inputs.length === 1);
+    harness.pushEvent(frame("NO_REPLY", { uuid: "a1", aborted: true }));
+    harness.pushEvent(resultEvent());
+    expect(await turn).toBe("NO_REPLY");
+    expect(shipped).toEqual([]);
+  });
+
+  it("ships a held cut-off reply before the turn fails when the stream dies with no result", async () => {
+    const { session, harness } = makeSession();
+    const shipped: string[] = [];
+    const turn = session.send({ text: "go", onBlock: (block) => { shipped.push(block); } });
+    const outcome = turn.then(() => null, (err: unknown) => err);
+    await waitFor(() => harness.inputs.length === 1);
+    harness.pushEvent(frame("Partly the", { uuid: "a1", aborted: true }));
+    await flushMicrotasks(20);
+    harness.fail(new Error("socket hang up"));
+    expect(await outcome).toBeInstanceOf(Error);
+    expect(shipped).toEqual(["Partly the…\n(reply cut off)"]);
+  });
+
+  it("ships a failed autonomous turn's cut-off reply itself: no TurnRunner request to hand it to", async () => {
+    const shipped: string[] = [];
+    const factory = vi.fn(() => ({ resolve: () => {}, reject: () => {}, onBlock: (block: string) => { shipped.push(block); } }));
+    const session = new LiveSession({} as never, "dm:owner", factory);
+    const harness = harnessRef.current!;
+    harness.pushEvent(frame("Background new", { uuid: "a1", aborted: true }));
+    harness.pushEvent(failedResult());
+    await waitFor(() => shipped.length === 1);
+    expect(shipped).toEqual(["Background new…\n(reply cut off)"]);
+    session.close();
+  });
+
   it("leaves a subagent's cut-off or superseding frames alone", async () => {
     const { session, harness } = makeSession();
     const shipped: string[] = [];
     const retracted: string[] = [];
     const turn = session.send({ text: "go", onBlock: (block) => { shipped.push(block); },
-      onBlockRetract: (block) => { retracted.push(block); } });
+      onBlockRetract: (block, _outgoing, seq) => { retracted.push(`${seq}:${block}`); } });
     await waitFor(() => harness.inputs.length === 1);
     harness.pushEvent(frame("Main reply", { uuid: "a1" }));
     harness.pushEvent(frame("sub", { uuid: "s1", parent_tool_use_id: "tool-1", aborted: true, supersedes: ["a1"] }));

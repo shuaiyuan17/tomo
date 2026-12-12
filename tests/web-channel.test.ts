@@ -145,9 +145,10 @@ describe("WebChannel", () => {
     await channel.send({ chatId: requestId, text: "draft" });
     await channel.send({ chatId: other, text: "draft" });
     const before = channel.snapshot().blocks.map((b) => b.id);
-    await expect(channel.retractBlock(requestId, "draft\n")).resolves.toBe(true);
-    await expect(channel.retractBlock(requestId, "draft")).resolves.toBe(false);
-    await expect(channel.retractBlock(requestId, "never sent")).resolves.toBe(false);
+    await expect(channel.retractBlock(requestId, "draft\n", 1)).resolves.toBe(false);
+    await expect(channel.retractBlock(requestId, "draft\n", 0)).resolves.toBe(true);
+    await expect(channel.retractBlock(requestId, "draft", 0)).resolves.toBe(false);
+    await expect(channel.retractBlock(requestId, "never sent", 0)).resolves.toBe(false);
     const retracted = events.filter((e) => e.type === "block-retract");
     expect(retracted).toEqual([{ type: "block-retract", sessionId: channel.ownerId, requestId, id: before[1] }]);
     expect(channel.snapshot().blocks.map((b) => [b.requestId, b.text])).toEqual([[requestId, "keep"], [other, "draft"]]);

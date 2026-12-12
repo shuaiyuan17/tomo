@@ -12,6 +12,7 @@ import { imageSessionSegment, isImageFiledFor } from "../channels/imageStore.js"
 import { MAX_FILE_BYTES } from "../channels/fileStore.js";
 import { sniffImageType } from "./image-type.js";
 import { OutgoingMediaStore, outgoingImagesDir } from "./outgoing-media.js";
+import { MAX_UPLOAD_BYTES } from "./uploads.js";
 export { sniffImageType };
 import { WebError, type SessionTools, type WebShelf, type SubagentBrief, type SubagentPage, type WebCatalog, type WebContext, type WebTodos } from "./protocol.js";
 import { readWebTodos } from "./todos-view.js";
@@ -142,7 +143,8 @@ export function subagentModelReader(options: WebDataOptions): (sessionKey: strin
 
 /** Image types the browser may be sent, by extension; the file's signature must agree. */
 const MEDIA_TYPES: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".heic": "image/heic" };
-export const MAX_MEDIA_BYTES = 15 * 1024 * 1024;
+/** At least the upload cap: a picture the page let the owner send must display. */
+export const MAX_MEDIA_BYTES = MAX_UPLOAD_BYTES;
 /** Messaging channels whose inbound images the store files (never "web"). */
 const INBOUND_CHANNELS = new Set(["telegram", "imessage", "web"]);
 /** The meta.sessionKey the web channel files the owner's uploads under. */

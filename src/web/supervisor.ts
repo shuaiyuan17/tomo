@@ -10,6 +10,7 @@ import type { McpConnection, McpTool } from "../mcp/live-status.js";
 import type { McpConfigEdit } from "../mcp/config-edit.js";
 import { MAX_BUFFER_BYTES, rpcSchema, WebError, type WebMcpLive, type WebMcpEditResult, type WebMcpLoginCompleteResult, type WebMcpLoginResult, type WebMcpReconnectResult, type WebRestartResult, type WebSkillsLive } from "./protocol.js";
 import { validAccessToken } from "./access.js";
+import { errorMessage } from "../error-text.js";
 import { describeUnreadable } from "./sdk-transcript.js";
 import { describePairRefusal } from "./tailnet-pairing.js";
 import { writeWebStatus, type WebState, type WebStatusRecord } from "./status-file.js";
@@ -144,7 +145,7 @@ export class WebSupervisor implements WebLifecycle {
     this.restarts = 0;
     this.lastError = null;
     this.portInUseReported = false;
-    this.starting = this.launch().catch(() => { this.report("Web UI unavailable; messaging channels remain active."); })
+    this.starting = this.launch().catch((err: unknown) => { this.report(`Web UI unavailable (${errorMessage(err)}); messaging channels remain active.`); })
       .finally(() => { this.starting = undefined; });
     return this.starting;
   }

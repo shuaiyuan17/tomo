@@ -8,6 +8,7 @@ import { buildFilePath, formatFileMarker } from "../src/channels/fileStore.js";
 import { buildDocumentPath, formatDocumentMarker } from "../src/channels/documentStore.js";
 import { buildImagePath } from "../src/channels/imageStore.js";
 import { webSessionId } from "../src/web/owner.js";
+import { MAX_UPLOAD_BYTES } from "../src/web/uploads.js";
 import { ONE_PIXEL_PNG } from "./helpers/png.js";
 
 let root: string, workspaceDir: string, images: string, data: WebData, store: SessionStore, ownerId: string;
@@ -83,6 +84,14 @@ describe("mediaFile", () => {
     expect(await data.mediaFile(ownerId, viaImessage)).toMatchObject({ type: "image/png" });
     expect(await data.mediaFile(ownerId, collided)).toMatchObject({ type: "image/png" });
     await expect(data.mediaFile(webSessionId("telegram:-1"), good)).rejects.toMatchObject({ status: 404 });
+  });
+  it("serves an image as large as the web upload cap", async () => {
+    // The page accepts images up to MAX_UPLOAD_BYTES and files them unchanged; one past the old 15 MB read cap must still display.
+    const big = join(images, name("telegram_test-owner", "big-0001"));
+    writeFileSync(big, Buffer.concat([PNG, Buffer.alloc(MAX_UPLOAD_BYTES - PNG.length)]));
+    inbound([big]);
+    await data.history(ownerId);
+    expect(await data.mediaFile(ownerId, big)).toMatchObject({ type: "image/png" });
   });
   it("reads the session catalog once per history page or media request, however many messages it holds", async () => {
     // A page of web messages, each naming an upload: the catalog (a registry read) used to be read again per message.

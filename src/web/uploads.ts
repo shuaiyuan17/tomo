@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { convertHeicImage, heicHasAlpha } from "../channels/heic.js";
 import { MAX_FILE_BYTES } from "../channels/fileStore.js";
-import { sniffImageType } from "./data.js";
+import { sniffImageType } from "./image-type.js";
 
 /**
  * Images the owner attached in the browser, between upload and send.

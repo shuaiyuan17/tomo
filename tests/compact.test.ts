@@ -4,6 +4,7 @@ import {
   checkAndClearCompactTrigger, getCompactTriggerPath, pendingTriggerIsCompact,
 } from "../src/lcm/compact.js";
 import { getSdkSessionPath } from "../src/sessions/index.js";
+import { summaryBlocksFromEvents, withoutHeaderForMerge, withoutHeaderForPreview } from "../src/lcm/summary-reader.js";
 import {
   writeFileSync, mkdirSync, unlinkSync, existsSync, appendFileSync, readFileSync, statSync,
   openSync, writeSync, closeSync, rmSync, readdirSync, utimesSync,
@@ -279,6 +280,26 @@ describe("compactSession", () => {
     expect(out[1].isCompactSummary).toBe(true);
     // Chain still walks: event 4's parent should now be the summary
     expect(out[2].parentUuid).toBe(out[1].uuid);
+  });
+
+  it("writes a summary header every reader of it takes apart (block count, CLI preview, forced-compaction merge)", () => {
+    const summary = "Morning: decided X.\nAfternoon: shipped Y.";
+    for (const blockTag of ["daily 2026-04-30", undefined]) {
+      rmSync(sdkSessionsDir, { recursive: true, force: true });
+      const events = seedFiveEvents();
+      const result = compactSession({
+        sdkSessionId: sessionId, sdkSessionsDir, fromIdx: 1, toIdx: 3,
+        expectedFirstUuid: events[1].uuid, expectedLastUuid: events[3].uuid,
+        summary, transcriptPath: archivePath, ...(blockTag ? { blockTag } : {}),
+      });
+      expect(result.success).toBe(true);
+      const out = readFileSync(path, "utf-8").trim().split("\n").map((l) => JSON.parse(l));
+      const content: string = out[1].message.content;
+      expect(content).toBe(`[${blockTag ?? "Compacted section"} — 3 events summarized]\n\n${summary}`);
+      expect(summaryBlocksFromEvents(out)).toMatchObject([{ tag: blockTag ?? "legacy", eventsSummarized: 3, content }]);
+      expect(withoutHeaderForPreview(content)).toBe(summary);
+      expect(withoutHeaderForMerge(content).trim()).toBe(summary);
+    }
   });
 
   it("takes the range by uuid (fromUuid/toUuid), ignoring indices, and refuses when an anchor is gone", () => {

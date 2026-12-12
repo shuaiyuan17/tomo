@@ -3,21 +3,12 @@ import path from "node:path";
 import { errorMessage } from "../error-text.js";
 import { isEnoent, writeFileAtomicSync } from "../fs-utils.js";
 import { defaultRuntimePaths } from "../runtime-paths.js";
+import type { PetMood } from "./pet-types.js";
 
 const DEFAULT_PET_PATH = path.join(defaultRuntimePaths.tomoHome, "data", "pet.json");
 
 export type PetStage = "egg" | "baby" | "child" | "teen" | "adult" | "elder";
-export type PetMood =
-  | "sleeping"
-  | "recovering"
-  | "blissful"
-  | "happy"
-  | "content"
-  | "bored"
-  | "sad"
-  | "miserable"
-  | "sick"
-  | "hungry";
+export type { PetMood };
 
 export interface PetState {
   name: string;

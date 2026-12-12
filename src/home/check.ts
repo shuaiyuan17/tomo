@@ -7,6 +7,7 @@ import { centre, num, placeScene, roomBox, vec, whatOf, type Box, type Placement
 import { describeReaction } from "./floor-plan.js";
 import { NAV_MAX_HOP, type Hurdle } from "./nav.js";
 import { characterReach, moverName, moversOf, SceneReach, walkerOf, wanderOnly, type CharacterPlace, type Unreachable } from "./reach.js";
+import { PET_MOODS } from "../mcp/pet-types.js";
 
 /**
  * The whole-scene check: everything the zod schema cannot see because it
@@ -37,8 +38,8 @@ export interface HomeCheckOptions {
 export const MAX_LISTED = 40;
 /** A part whose centre is further than this outside a wall, the floor or the ceiling is a problem. */
 export const FAR_OUTSIDE_M = 1;
-/** The pet's mood words (src/mcp/pet-store.ts PetMood); a `pet:` condition naming another can never hold. */
-export const PET_MOODS = ["sleeping", "recovering", "blissful", "happy", "content", "bored", "sad", "miserable", "sick", "hungry"] as const;
+/** The pet's mood words; a `pet:` condition naming another can never hold. */
+export { PET_MOODS };
 
 const PART_KEYS = ["id", "shape", "kind", "picture", "sign", "window", "background", "size", "scale", "at", "turn", "color", "on", "reactions", "parts"];
 const KNOWN_KEYS = [...PART_KEYS, "version", "name", "room", "light", "kinds", "objects", "spots", "characters", "floor", "walls", "backdrop",

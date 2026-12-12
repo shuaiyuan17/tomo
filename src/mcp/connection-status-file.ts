@@ -14,7 +14,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { readFileBoundedSync, writeJsonAtomicSync } from "../fs-utils.js";
 import type { McpConnectionState } from "./live-status.js";
-import { SERVER_NAME_RE } from "./names.js";
+import { MCP_CONNECTION_STATES, SERVER_NAME_RE } from "./names.js";
 
 export interface McpServerSeen {
   state: McpConnectionState;
@@ -37,7 +37,7 @@ export const MCP_STATUS_MAX_SERVERS = 128;
 /** A larger file is not read: a record this daemon wrote never comes close. */
 const MAX_FILE_BYTES = 64 * 1024;
 
-const STATES: ReadonlySet<string> = new Set<McpConnectionState>(["connected", "failed", "needs-auth", "pending", "disabled"]);
+const STATES: ReadonlySet<string> = new Set<McpConnectionState>(MCP_CONNECTION_STATES);
 
 export function mcpConnectionStatusPath(tomoHome: string): string {
   return join(tomoHome, "data", "mcp-status.json");

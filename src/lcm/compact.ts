@@ -12,6 +12,7 @@ import { isRawJsonlLine, parseJsonl, reportRawJsonlLines, serializeJsonlRecord }
 import { errorMessage } from "../error-text.js";
 import { removedLoaderIds } from "./loader-ids.js";
 import { compactedTailOf } from "./relink.js";
+import { summaryEventText } from "./summary-reader.js";
 import {
   drainOldInodeAfterRename, pathStillOnInode, readSinceOffsetFromFd, readWholeFileFromFd, sleepMs,
   sweepStaleStagingFiles, type SdkEntry, type SdkEvent,
@@ -449,15 +450,12 @@ function prepareRewrite(req: CompactRequest, sourceFd: number): PreparedRewrite 
 
   // Create the summary event
   const summaryUuid = randomUUID();
-  const prefix = req.blockTag
-    ? `[${req.blockTag} — ${removeSet.size} events summarized]`
-    : `[Compacted section — ${removeSet.size} events summarized]`;
   const summaryEvent: SdkEvent = {
     parentUuid: parentBeforeRange ?? null,
     type: "user",
     message: {
       role: "user",
-      content: `${prefix}\n\n${req.summary}`,
+      content: summaryEventText(req.summary, removeSet.size, req.blockTag),
     },
     uuid: summaryUuid,
     isSidechain: false,

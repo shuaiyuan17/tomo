@@ -43,7 +43,8 @@ export const USAGE_LEDGER_VERSION = 1;
  *    `taskId` is set when one task caused it; a wake that carries several
  *    tasks' news at once has none.
  */
-export type UsageSource = "owner" | "group" | "cron" | "system" | "delegate" | "heartbeat" | "restart" | "background" | "task" | "task-relay";
+export const USAGE_SOURCES = ["owner", "group", "cron", "system", "delegate", "heartbeat", "restart", "background", "task", "task-relay"] as const;
+export type UsageSource = (typeof USAGE_SOURCES)[number];
 
 /** The Cost page's four buckets ("You" / "Background" / "Scheduled" / "Tasks"). */
 export type UsageCategory = "you" | "background" | "scheduled" | "tasks";

@@ -8,8 +8,10 @@ import { isEnoent } from "../fs-utils.js";
 import { isoWeekTag } from "../lcm/blocks.js";
 import {
   collectMemoryFiles,
+  coreSize,
   isCoreMemoryPath,
   MEMORY_FILE_HARD_KB,
+  MEMORY_SCAN_BUDGET_MS,
   MEMORY_SOFT_KB,
   MEMORY_SOFT_LINES,
   readMemoryFile,
@@ -17,8 +19,6 @@ import {
 
 /** At most this many lines are listed for one week; the rest are counted, not carried over. */
 export const SAID_CHECK_MAX_LINES = 20;
-/** The topic files' scan time limit: the same as memory_search's. */
-export const SAID_SCAN_BUDGET_MS = 300;
 /**
  * The most of one file that is read. Every write tool keeps a topic file
  * under MEMORY_FILE_HARD_KB and a core under half that, so this covers any
@@ -99,7 +99,7 @@ export function collectSaidLines(memoryDir: string, week: string, opts: { max?: 
     reportUnreadable: true,
     headBytes: SAID_READ_MAX_BYTES,
     maxFiles: Number.POSITIVE_INFINITY,
-    budgetMs: opts.budgetMs ?? SAID_SCAN_BUDGET_MS,
+    budgetMs: opts.budgetMs ?? MEMORY_SCAN_BUDGET_MS,
     now: opts.now,
   });
   if (topics.unreadableDirs.length > 0) partial = true;
@@ -132,13 +132,12 @@ export function collectSaidLines(memoryDir: string, week: string, opts: { max?: 
  * up to the read bound. Null when it doesn't exist or can't be read; `over`
  * when it is past the bound.
  */
-function coreSize(root: string, rel: string): { lines: number; bytes: number } | "over" | null {
+function coreSizeOnDisk(root: string, rel: string): { lines: number; bytes: number } | "over" | null {
   let read: ReturnType<typeof readMemoryFile>;
   try { read = readMemoryFile(join(root, rel), root, false, undefined, SAID_READ_MAX_BYTES); } catch { return null; }
   if (read === null || "refused" in read) return null;
   if (read.partial) return "over";
-  const trimmed = read.bytes.toString("utf8").trim();
-  return trimmed ? { lines: trimmed.split("\n").length, bytes: Buffer.byteLength(trimmed, "utf8") } : { lines: 0, bytes: 0 };
+  return coreSize(read.bytes.toString("utf8"));
 }
 
 /** One sentence: both cores' sizes against their soft budget (the weekly upkeep's `coreStatus`). */
@@ -146,7 +145,7 @@ export function coreStatusLine(memoryDir: string): string {
   let root: string | undefined;
   try { root = realpathSync(memoryDir); } catch { root = undefined; }
   const one = (file: string): string => {
-    const s = root === undefined ? null : coreSize(root, file);
+    const s = root === undefined ? null : coreSizeOnDisk(root, file);
     if (s === null) return `${file} doesn't exist yet or can't be read`;
     if (s === "over") return `${file} is over ${SAID_READ_MAX_BYTES / 1024} KB`;
     return `${file} is ${s.lines} lines / ${(s.bytes / 1024).toFixed(1)} KB`;

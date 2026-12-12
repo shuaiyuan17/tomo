@@ -1,7 +1,7 @@
 import { scrubSecretValues } from "../redact.js";
-import { MCP_LIVE_NAME_RE } from "./names.js";
+import { MCP_CONNECTION_STATES, MCP_LIVE_NAME_RE } from "./names.js";
 
-export type McpConnectionState = "connected" | "failed" | "needs-auth" | "pending" | "disabled";
+export type McpConnectionState = (typeof MCP_CONNECTION_STATES)[number];
 /** One tool a server offers, as the SDK reports it (text only, bounded). */
 export interface McpTool { name: string; description?: string; readOnly?: boolean; destructive?: boolean }
 export interface McpConnection {
@@ -15,7 +15,7 @@ export interface McpConnection {
   source?: "plugin" | "sdk" | "config";
 }
 
-const STATES: ReadonlySet<string> = new Set<McpConnectionState>(["connected", "failed", "needs-auth", "pending", "disabled"]);
+const STATES: ReadonlySet<string> = new Set<McpConnectionState>(MCP_CONNECTION_STATES);
 
 const TOOL_NAME_RE = /^[A-Za-z0-9._:@-]{1,128}$/;
 export const MAX_MCP_ERROR_CHARS = 240;

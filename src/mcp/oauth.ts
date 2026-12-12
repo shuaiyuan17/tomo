@@ -7,6 +7,7 @@ import { log } from "../logger.js";
 import type { McpServerConfig } from "@anthropic-ai/claude-agent-sdk";
 import type { ExternalMcpServerConfig, McpOAuthConfig } from "./external-config.js";
 import { errorMessage } from "../error-text.js";
+import { isRecord } from "../is-record.js";
 
 const TOKEN_REFRESH_SKEW_MS = 5 * 60 * 1000;
 const AUTH_TIMEOUT_MS = 10 * 60 * 1000;
@@ -1010,7 +1011,7 @@ export class McpOAuthManager {
       throw err;
     }
     const store = JSON.parse(text) as unknown;
-    if (!isPlainObject(store) || (store.mcpOAuth !== undefined && !isPlainObject(store.mcpOAuth))) {
+    if (!isRecord(store) || (store.mcpOAuth !== undefined && !isRecord(store.mcpOAuth))) {
       throw new SyntaxError("the MCP OAuth token store does not hold the expected JSON object");
     }
     return store as TokenStoreFile;
@@ -1079,10 +1080,6 @@ export class McpOAuthManager {
     mkdirSync(dirname(this.tokenStorePath), { recursive: true, mode: 0o700 });
     writeFileAtomicSync(this.tokenStorePath, JSON.stringify(store, null, 2) + "\n", { mode: 0o600, fsync: true });
   }
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 function parsePastedCallback(text: string): { code: string; state?: string } | null {

@@ -5,6 +5,7 @@
  * summary has no field that could carry one.
  */
 import { isEnoent, readFileBoundedSync } from "../fs-utils.js";
+import { isRecord } from "../is-record.js";
 
 export interface OAuthTokenSummary {
   expiresAt?: number;
@@ -38,12 +39,12 @@ export function readOAuthTokenSummaries(path: string): OAuthTokenStoreSummary {
   } catch {
     return { kind: "unreadable", detail: "not valid JSON" };
   }
-  if (!isPlainObject(store)) return { kind: "unreadable", detail: "not the expected JSON object" };
+  if (!isRecord(store)) return { kind: "unreadable", detail: "not the expected JSON object" };
   if (store.mcpOAuth === undefined) return { kind: "ok", tokens: {} };
-  if (!isPlainObject(store.mcpOAuth)) return { kind: "unreadable", detail: "not the expected JSON object" };
+  if (!isRecord(store.mcpOAuth)) return { kind: "unreadable", detail: "not the expected JSON object" };
   // fromEntries, not assignment: a key named "__proto__" stays a plain key.
   const tokens = Object.fromEntries(Object.entries(store.mcpOAuth).flatMap(([key, record]): Array<[string, OAuthTokenSummary]> => {
-    if (!isPlainObject(record) || typeof record.accessToken !== "string" || record.accessToken === "") return [];
+    if (!isRecord(record) || typeof record.accessToken !== "string" || record.accessToken === "") return [];
     return [[key, {
       ...(typeof record.expiresAt === "number" && Number.isFinite(record.expiresAt) ? { expiresAt: record.expiresAt } : {}),
       hasRefreshToken: typeof record.refreshToken === "string" && record.refreshToken !== "",
@@ -51,8 +52,4 @@ export function readOAuthTokenSummaries(path: string): OAuthTokenStoreSummary {
     }]];
   }));
   return { kind: "ok", tokens };
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

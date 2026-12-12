@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename } from "node:path";
 import type { AdmissionPredicate, Channel, GroupMessage, OwnerNotify, IncomingMessage, OutgoingMessage, SendResult, MessageHandler, CommandHandler, MessageReaction, RecentChatMessage, StopTyping } from "./types.js";
-import { AttachmentUnreadableError, PartialSendError, isNothingSent, markNothingSent, markPartsSent } from "./types.js";
+import { AttachmentUnreadableError, GROUP_MAX_PARTS, PartialSendError, isNothingSent, markNothingSent, markPartsSent } from "./types.js";
 import { formatFileMarker } from "./fileStore.js";
 import { log } from "../logger.js";
 import { splitText, formatReactionMarker, formatReplyContextMarker, isSatelliteService, SATELLITE_MARKER } from "./text-utils.js";
@@ -33,8 +33,6 @@ export {
 } from "./imsg-inbound-attachments.js";
 
 const TEXT_CHUNK_LIMIT = 4000;
-/** imsg `send.multipart` takes 1 to 20 parts. */
-export const MULTIPART_MAX_PARTS = 20;
 /**
  * A grouped send with files waits for imsg to stage them and to see the sent
  * row, so it gets longer than a plain request, but stays inside the block's
@@ -1300,7 +1298,7 @@ export class ImsgChannel implements Channel {
     };
     if (!chatGuid || !this.multipartSupported()) refuse("send.multipart is not available for this chat");
     const { parts } = message;
-    if (parts.length === 0 || parts.length > MULTIPART_MAX_PARTS) refuse(`${parts.length} parts (1 to ${MULTIPART_MAX_PARTS})`);
+    if (parts.length === 0 || parts.length > GROUP_MAX_PARTS) refuse(`${parts.length} parts (1 to ${GROUP_MAX_PARTS})`);
     for (const part of parts) {
       if ("file" in part) {
         if (!existsSync(part.file)) throw markNothingSent(new AttachmentUnreadableError(part.file));

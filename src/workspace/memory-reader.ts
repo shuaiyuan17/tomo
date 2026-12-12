@@ -3,7 +3,7 @@ import { lstat, open, readdir, realpath } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import { landsInPrivate } from "../agent/private-memory-reach.js";
 import { isPrivateIndexLine, PRIVATE_MEMORY_SUBDIR } from "./private-memory.js";
-import { isJournalMemoryPath } from "./memory-index.js";
+import { isJournalMemoryPath, MEMORY_PATH_MAX_CHARS, MEMORY_PATH_MAX_DEPTH } from "./memory-index.js";
 import { isEnoent } from "../fs-utils.js";
 
 export class MemoryReadError extends Error {
@@ -37,9 +37,9 @@ export class MemoryReader {
     return landsInPrivate(join(memoryDir, relativePath), { cwd: memoryDir, memoryDir, privateDir: join(memoryDir, PRIVATE_MEMORY_SUBDIR) });
   }
   private parts(path: string): string[] {
-    if (isAbsolute(path) || path.includes("\\") || path.includes("\0") || path.length > 1024) throw new MemoryReadError("invalid_path");
+    if (isAbsolute(path) || path.includes("\\") || path.includes("\0") || path.length > MEMORY_PATH_MAX_CHARS) throw new MemoryReadError("invalid_path");
     const parts = path.split("/");
-    if (parts.some((p) => !p || p === "." || p === "..") || parts.length > 9) throw new MemoryReadError("invalid_path");
+    if (parts.some((p) => !p || p === "." || p === "..") || parts.length > MEMORY_PATH_MAX_DEPTH) throw new MemoryReadError("invalid_path");
     return parts;
   }
   private async ancestors(parts: string[]) {

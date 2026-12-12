@@ -31,6 +31,7 @@ interface H {
   updates: string[];
   tools: number;
   bridgeClosed: number;
+  bridgeOpened: number;
   /** Every message the fake agent received or decided, in order (all processes). */
   log(): Array<Record<string, unknown>>;
   prompts(): string[];
@@ -53,7 +54,7 @@ function harness(env: Record<string, string> = {}, agentOver: Partial<AcpAgentCo
     id: "s7", sessionKey: "task:s7", title: "t", brief: "the brief", status: "active", backend: "acp",
     acp: { agent: "fake", cwd, scratch: true }, sent: [], updates: [], ...recordOver,
   } as unknown as SubsessionRecord;
-  const h = { record, updates: [] as string[], tools: 0, bridgeClosed: 0 } as H;
+  const h = { record, updates: [] as string[], tools: 0, bridgeClosed: 0, bridgeOpened: 0 } as H;
   const make = () => {
     const b = new AcpBackend({
       agents: () => ({ fake: agent }),
@@ -63,7 +64,8 @@ function harness(env: Record<string, string> = {}, agentOver: Partial<AcpAgentCo
       noteUpdate: (_id, text) => { h.updates.push(text); },
       noteToolUse: () => { h.tools += 1; },
       openBridge: async () => { await bridgeGate; return {
-        mcpServer: { name: "tomo", command: "/bin/true", args: ["task-bridge"], env: [{ name: "TOMO_TASK_TOKEN", value: "tok" }] },
+        mcpServer: { name: `tomo_${(h.bridgeOpened += 1).toString(16).padStart(12, "0")}`, command: "/bin/true", args: ["task-bridge"], env: [{ name: "TOMO_TASK_TOKEN", value: "tok" }] },
+        toolNames: ["task_update", "task_finish"],
         socketPath: join(dir, "x.sock"),
         close: async () => { h.bridgeClosed += 1; },
       }; },
@@ -104,17 +106,41 @@ describe("fenced permissions", () => {
     expect(h.log().some((e) => e.executed)).toBe(false);
   });
 
-  it("never picks an allow option for anything but the bridge, nor ever allow_always", () => {
+  it("refuses calls that only look like the bridge's: a tool it doesn't serve, another server, an odd kind, an extra key", async () => {
+    const h = harness();
+    await h.backend.runTurn(h.record, turn("do:forged"));
+    const forged = h.log().filter((e) => typeof e.decision === "string" && e.decision.startsWith("forged:"));
+    expect(forged.map((d) => d.decision)).toEqual(["forged:not-served", "forged:plain-tomo", "forged:odd-kind", "forged:no-kind", "forged:extra-key", "forged:wrong-title"]);
+    for (const d of forged) expect(d.outcome).toEqual({ outcome: "selected", optionId: "reject" });
+  });
+
+  it("never picks an allow option for anything but the bridge's own tools, nor ever allow_always", () => {
     const opts = [{ optionId: "a", kind: "allow_once" }, { optionId: "A", kind: "allow_always" }, { optionId: "r", kind: "reject_once" }];
-    expect(decidePermission({ options: opts }, { rawInput: { server: "tomo", tool: "task_update", arguments: {} } })).toEqual({ allowed: true, outcome: { outcome: "selected", optionId: "a" } });
-    expect(decidePermission({ options: opts }, { rawInput: { ServerName: "tomo", ToolName: "task_update" } }).allowed).toBe(true);
-    expect(decidePermission({ options: opts }, { rawInput: { command: "rm -rf /" } })).toEqual({ allowed: false, outcome: { outcome: "selected", optionId: "r" } });
-    expect(decidePermission({ options: opts }, { rawInput: { server: "other", tool: "x" } }).allowed).toBe(false);
-    // Only an MCP call's shape: a server and a tool, and no command or path.
-    expect(decidePermission({ options: opts }, { rawInput: { server: "tomo" } }).allowed).toBe(false);
-    expect(decidePermission({ options: opts }, { kind: "execute", rawInput: { server: "tomo", tool: "task_update", command: "rm -rf ~" } }).allowed).toBe(false);
-    expect(decidePermission({ options: opts }, { rawInput: { ServerName: "tomo", ToolName: "task_finish", BypassSandbox: true } }).allowed).toBe(false);
-    expect(decidePermission({ options: opts.filter((o) => o.kind === "allow_always") }, { rawInput: { server: "tomo", tool: "task_update" } })).toEqual({ allowed: false, outcome: { outcome: "cancelled" } });
+    const bridge = { name: "tomo_0a1b2c3d4e5f", toolNames: ["task_update", "task_finish"] };
+    const codex = (tool: string, over: Record<string, unknown> = {}) => ({ kind: "execute", title: `${bridge.name}: ${tool}`, rawInput: { server: bridge.name, tool, arguments: {} }, ...over });
+    expect(decidePermission({ options: opts }, codex("task_update"), bridge)).toEqual({ allowed: true, outcome: { outcome: "selected", optionId: "a" } });
+    expect(decidePermission({ options: opts }, { kind: "execute", title: "MCP Tool task_finish", rawInput: { ServerName: bridge.name, ToolName: "task_finish", Arguments: {} } }, bridge).allowed).toBe(true);
+    // No bridge known: nothing is allowed.
+    expect(decidePermission({ options: opts }, codex("task_update"), undefined).allowed).toBe(false);
+    // Not an MCP call.
+    expect(decidePermission({ options: opts }, { kind: "execute", title: "rm -rf /", rawInput: { command: "rm -rf /" } }, bridge)).toEqual({ allowed: false, outcome: { outcome: "selected", optionId: "r" } });
+    // Another server, or the fixed name a server of the agent's own config could have.
+    expect(decidePermission({ options: opts }, codex("task_update", { rawInput: { server: "other", tool: "task_update" } }), bridge).allowed).toBe(false);
+    expect(decidePermission({ options: opts }, codex("task_update", { rawInput: { server: "tomo", tool: "task_update" } }), bridge).allowed).toBe(false);
+    // A tool the bridge doesn't serve.
+    expect(decidePermission({ options: opts }, codex("memory_write"), bridge).allowed).toBe(false);
+    // Forged shapes: no tool, an extra key, keys of both shapes.
+    expect(decidePermission({ options: opts }, codex("task_update", { rawInput: { server: bridge.name } }), bridge).allowed).toBe(false);
+    expect(decidePermission({ options: opts }, codex("task_update", { rawInput: { server: bridge.name, tool: "task_update", command: "rm -rf ~" } }), bridge).allowed).toBe(false);
+    expect(decidePermission({ options: opts }, codex("task_update", { rawInput: { ServerName: bridge.name, ToolName: "task_finish", BypassSandbox: true } }), bridge).allowed).toBe(false);
+    // Unknown or missing kind, or a title about something else.
+    expect(decidePermission({ options: opts }, codex("task_update", { kind: "edit" }), bridge).allowed).toBe(false);
+    expect(decidePermission({ options: opts }, codex("task_update", { kind: "made_up" }), bridge).allowed).toBe(false);
+    expect(decidePermission({ options: opts }, codex("task_update", { kind: undefined }), bridge).allowed).toBe(false);
+    expect(decidePermission({ options: opts }, codex("task_update", { title: "echo x > /elsewhere/f" }), bridge).allowed).toBe(false);
+    expect(decidePermission({ options: opts }, codex("task_update", { title: undefined }), bridge).allowed).toBe(false);
+    // Never "always".
+    expect(decidePermission({ options: opts.filter((o) => o.kind === "allow_always") }, codex("task_update"), bridge)).toEqual({ allowed: false, outcome: { outcome: "cancelled" } });
   });
 });
 
@@ -128,7 +154,7 @@ describe("pinned session options", () => {
     expect(setIdx).toBeGreaterThan(-1);
     expect(setIdx).toBeLessThan(promptIdx);
     const created = log.find((e) => e.recv === "session/new")?.params as { mcpServers: Array<{ name: string }>; cwd: string };
-    expect(created.mcpServers.map((s) => s.name)).toEqual(["tomo"]);
+    expect(created.mcpServers.map((s) => s.name)).toEqual(["tomo_000000000001"]);
     expect(created.cwd).toBe(join(dir, "work"));
     expect(existsSync(join(dir, "work"))).toBe(true);
     // The session id is on the record.
@@ -261,15 +287,79 @@ describe("turn outcomes", () => {
     expect(refused.failure?.refusal).toBe("refusal");
   });
 
-  it("an interrupt stops the turn (stopped), and the next turn goes on the same session", async () => {
+  it("an interrupt stops the turn (stopped) and the commands it started; the next turn resumes the same session", async () => {
     const h = harness();
     const running = h.backend.runTurn(h.record, turn("do:sleep"));
     await waitFor(() => h.log().some((e) => e.sleeping));
+    const sleeper = h.log().find((e) => e.sleeping)?.sleeping as number;
     expect(h.backend.hasTurnInFlight(h.record)).toBe(true);
     expect(await h.backend.interruptTurn(h.record)).toBe(true);
     expect(await running).toEqual({ ok: false, stopped: true });
+    // session/cancel alone leaves the agent's command running (as Codex does): the interrupt must not.
+    await waitFor(() => !alive(sleeper));
     expect(await h.backend.runTurn(h.record, turn("next"))).toEqual({ ok: true });
     expect(h.log().filter((e) => e.recv === "session/new")).toHaveLength(1);
+    expect(h.log().filter((e) => e.recv === "session/resume")).toHaveLength(1);
+  });
+
+  it("after an interrupt the next turn waits for the old agent to be gone, as the service runs it (interrupt not awaited)", async () => {
+    const h = harness({ FAKE_ACP_SLOW_EXIT: "400" });
+    const running = h.backend.runTurn(h.record, turn("do:sleep"));
+    await waitFor(() => h.log().some((e) => e.sleeping));
+    const first = h.log().find((e) => e.sleeping)?.pid as number;
+    const interrupting = h.backend.interruptTurn(h.record);
+    // A second interrupt before the first one settles still reports the turn as being stopped.
+    expect(await h.backend.interruptTurn(h.record)).toBe(true);
+    expect(await running).toEqual({ ok: false, stopped: true });
+    expect(await h.backend.runTurn(h.record, turn("next"))).toEqual({ ok: true });
+    await interrupting;
+    const exited = h.log().find((e) => e.exited === first)?.t as number;
+    const resumed = h.log().find((e) => e.recv === "session/resume")?.t as number;
+    expect(exited).toBeGreaterThan(0);
+    expect(resumed).toBeGreaterThanOrEqual(exited);
+  });
+
+  it("a stop, or an interrupt, while the next turn waits for the old agent to go keeps a new one from starting", async () => {
+    for (const how of ["stop", "interrupt"] as const) {
+      const h = harness({ FAKE_ACP_SLOW_EXIT: "400" });
+      const running = h.backend.runTurn(h.record, turn("do:sleep"));
+      await waitFor(() => h.log().some((e) => e.sleeping));
+      void h.backend.interruptTurn(h.record);
+      expect(await running).toEqual({ ok: false, stopped: true });
+      const next = h.backend.runTurn(h.record, turn("next"));
+      await new Promise((r) => setTimeout(r, 50));
+      if (how === "stop") await h.backend.stop(h.record, 5000);
+      else expect(await h.backend.interruptTurn(h.record)).toBe(true);
+      expect(await next).toEqual({ ok: false, stopped: true });
+      // The old agent is gone, and no other one was started.
+      expect(h.log().some((e) => e.exited)).toBe(true);
+      expect(h.log().filter((e) => e.recv === "initialize")).toHaveLength(1);
+      expect(h.backend.holdsWorkdir(h.record)).toBe(false);
+      rmSync(join(dir, "agent.log"), { force: true });
+    }
+  });
+
+  it("an interrupt while the agent is still being set up stops the turn before anything is sent", async () => {
+    const h = harness({ FAKE_ACP_SLOW_INIT: "300" });
+    const running = h.backend.runTurn(h.record, turn("hello"));
+    await waitFor(() => h.log().some((e) => e.recv === "initialize"));
+    expect(await h.backend.interruptTurn(h.record)).toBe(true);
+    expect(await running).toEqual({ ok: false, stopped: true });
+    expect(h.prompts()).toHaveLength(0);
+  });
+
+  it("stop and shutdown wait for an interrupted agent that is still going", async () => {
+    for (const how of ["stop", "shutdown"] as const) {
+      const h = harness({ FAKE_ACP_SLOW_EXIT: "400" });
+      const running = h.backend.runTurn(h.record, turn("do:sleep"));
+      await waitFor(() => h.log().some((e) => e.sleeping));
+      const pid = h.log().find((e) => e.sleeping)?.pid as number;
+      void h.backend.interruptTurn(h.record);
+      await running;
+      if (how === "stop") await h.backend.stop(h.record, 5000); else await h.backend.shutdown();
+      expect(alive(pid)).toBe(false);
+      rmSync(join(dir, "agent.log"), { force: true });
+    }
   });
 
   it("stop ends the whole process group: a command the agent started dies with it", async () => {

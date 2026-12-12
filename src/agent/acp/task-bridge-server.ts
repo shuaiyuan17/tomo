@@ -37,8 +37,15 @@ export interface AcpStdioMcpServer {
 }
 
 export interface OpenTaskBridge {
-  /** What to pass in `session/new` (and `session/resume`) for this task. */
+  /**
+   * What to pass in `session/new` (and `session/resume`) for this task. Its
+   * name is fresh for every open (`tomo_<random>`): a permission request
+   * naming it can only be about this bridge, never a server of the agent's
+   * own configuration.
+   */
   mcpServer: AcpStdioMcpServer;
+  /** The names of the tools this bridge serves (the only calls the fence lets through). */
+  toolNames: readonly string[];
   /** The socket's path (logs, tests). */
   socketPath: string;
   /** Stop listening, drop the bridge's connections, delete the socket file. */
@@ -54,11 +61,11 @@ export interface TaskBridgeHostDeps {
   noteToolUse?(key: string): void;
   /** How to start `tomo task-bridge` (default: this Node and the built CLI entry). */
   command?: { command: string; args: string[] };
-  /** The MCP server's name on the other side. */
+  /** The prefix of the MCP server's name on the other side (a random suffix is added per open). */
   serverName?: string;
 }
 
-/** The server name the ACP backend registers the bridge under. */
+/** The prefix of the server name the ACP backend registers the bridge under (`tomo_<random>`). */
 export const TASK_BRIDGE_SERVER_NAME = "tomo";
 
 /** How this install starts `tomo task-bridge`: this Node, the CLI entry beside this module. */
@@ -141,8 +148,10 @@ export class TaskBridgeHost {
     let closing: Promise<void> | undefined;
     const bridge: OpenTaskBridge = {
       socketPath,
+      toolNames: this.deps.tools(key).map((t) => t.name),
       mcpServer: {
-        name: this.deps.serverName ?? TASK_BRIDGE_SERVER_NAME,
+        // Letters, digits and "_" only: every agent takes that as a server name.
+        name: `${this.deps.serverName ?? TASK_BRIDGE_SERVER_NAME}_${randomBytes(6).toString("hex")}`,
         command,
         args,
         env: [{ name: TASK_SOCKET_ENV, value: socketPath }, { name: TASK_TOKEN_ENV, value: token }],

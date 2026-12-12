@@ -4,7 +4,10 @@
 // option is optionId "cancel" and ends the turn as cancelled; session/cancel
 // ends the turn but does not stop a command it started). What a prompt does
 // is read from the prompt text:
-//   "do:mcp"      a tool call to MCP server "tomo", asking permission by id only
+//   "do:mcp"      a tool call to the MCP server session/new passed (Tomo's bridge), asking permission by id only;
+//                 then one to another server of the same shape
+//   "do:forged"   calls that look like the bridge's but are not: a tool it does not serve, a server
+//                 named plain "tomo" (one of the agent's own), an unknown kind, an extra input key
 //   "do:escalate" a shell command outside the sandbox, asking permission
 //   "do:sleep"    starts `sleep 60` in its process group, waits for a cancel
 //   "do:die"      exits mid-turn
@@ -22,6 +25,8 @@
 //   FAKE_ACP_SYSPROMPT  "1": declares the systemPrompt session capability
 //   FAKE_ACP_MODEL_RESETS_MODE "1": setting the model puts the mode back to "agent"
 //   FAKE_ACP_MODE_FLIPS "1": right after answering a mode change, reports (same write) the mode back at "agent"
+//   FAKE_ACP_SLOW_INIT  ms: answers initialize this late
+//   FAKE_ACP_SLOW_EXIT  ms: on SIGTERM, takes this long to exit (logs {exited, t} just before)
 import process from "node:process";
 import { setTimeout } from "node:timers";
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
@@ -30,7 +35,10 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 
 const env = process.env;
-const log = (o) => { if (env.FAKE_ACP_LOG) appendFileSync(env.FAKE_ACP_LOG, JSON.stringify({ pid: process.pid, ...o }) + "\n"); };
+const log = (o) => { if (env.FAKE_ACP_LOG) appendFileSync(env.FAKE_ACP_LOG, JSON.stringify({ pid: process.pid, t: Date.now(), ...o }) + "\n"); };
+if (env.FAKE_ACP_SLOW_EXIT) {
+  process.on("SIGTERM", () => { setTimeout(() => { log({ exited: process.pid }); process.exit(0); }, Number(env.FAKE_ACP_SLOW_EXIT)); });
+}
 const send = (m) => process.stdout.write(JSON.stringify(m) + "\n");
 const stateDir = env.FAKE_ACP_STATE;
 if (stateDir) mkdirSync(stateDir, { recursive: true });
@@ -38,6 +46,7 @@ const known = (id) => !!stateDir && existsSync(join(stateDir, id));
 const remember = (id) => { if (stateDir) writeFileSync(join(stateDir, id), ""); };
 
 const modes = new Map(); // sessionId -> mode
+const bridges = new Map(); // sessionId -> the name of the first MCP server it was given
 let nextId = 1000;
 const waiting = new Map(); // our request id -> resolve
 let cancelTurn = null;
@@ -59,8 +68,25 @@ async function prompt(m) {
   const text = (m.params.prompt ?? []).map((b) => b.text ?? "").join("\n");
   const done = (stopReason) => send({ jsonrpc: "2.0", id: m.id, result: { stopReason } });
   if (!modes.has(sid)) return send({ jsonrpc: "2.0", id: m.id, error: { code: -32002, message: "unknown session" } });
+  const bridge = bridges.get(sid) ?? "none";
+  if (text.includes("do:forged")) {
+    const forged = [
+      ["not-served", "execute", { server: bridge, tool: "run_shell", arguments: {} }, `${bridge}: run_shell`],
+      ["plain-tomo", "execute", { server: "tomo", tool: "task_update", arguments: {} }, "tomo: task_update"],
+      ["odd-kind", "edit", { server: bridge, tool: "task_update", arguments: {} }, `${bridge}: task_update`],
+      ["no-kind", undefined, { server: bridge, tool: "task_update", arguments: {} }, `${bridge}: task_update`],
+      ["extra-key", "execute", { server: bridge, tool: "task_update", arguments: {}, cwd: "/" }, `${bridge}: task_update`],
+      ["wrong-title", "execute", { server: bridge, tool: "task_update", arguments: {} }, "echo x > /elsewhere/f"],
+    ];
+    for (const [name, kind, rawInput, title] of forged) {
+      update(sid, { sessionUpdate: "tool_call", toolCallId: `call-${name}`, ...(kind ? { kind } : {}), title, status: "in_progress", rawInput });
+      const r = await ask({ sessionId: sid, toolCall: { toolCallId: `call-${name}`, status: "pending" }, options: codexOptions.filter((o) => o.optionId !== "cancel").concat([{ optionId: "reject", name: "Reject", kind: "reject_once" }]) });
+      log({ decision: `forged:${name}`, outcome: r.outcome });
+    }
+    return done("end_turn");
+  }
   if (text.includes("do:mcp")) {
-    update(sid, { sessionUpdate: "tool_call", toolCallId: "call-mcp", kind: "execute", title: "tomo: task_update", status: "in_progress", rawInput: { server: "tomo", tool: "task_update", arguments: { line: "x" } } });
+    update(sid, { sessionUpdate: "tool_call", toolCallId: "call-mcp", kind: "execute", title: `${bridge}: task_update`, status: "in_progress", rawInput: { server: bridge, tool: "task_update", arguments: { line: "x" } } });
     const r = await ask({ sessionId: sid, toolCall: { toolCallId: "call-mcp", kind: "execute", status: "pending" }, options: codexOptions, _meta: { is_mcp_tool_approval: true } });
     log({ decision: "mcp", outcome: r.outcome });
     // A call to another MCP server, same shape.
@@ -114,7 +140,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (m.method === undefined && waiting.has(m.id)) { const r = waiting.get(m.id); waiting.delete(m.id); return r(m.result ?? {}); }
   switch (m.method) {
     case "initialize":
-      return send({ jsonrpc: "2.0", id: m.id, result: {
+      return void setTimeout(() => send({ jsonrpc: "2.0", id: m.id, result: {
         protocolVersion: 1,
         agentCapabilities: {
           loadSession: env.FAKE_ACP_NO_RESUME !== "1",
@@ -123,10 +149,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         },
         agentInfo: { name: "fake-acp", version: "0.0.1" },
         authMethods: [],
-      } });
+      } }), Number(env.FAKE_ACP_SLOW_INIT ?? 0));
     case "session/new": {
       const sid = `sess-${process.pid}-${nextId++}`;
       modes.set(sid, "agent");
+      bridges.set(sid, m.params.mcpServers?.[0]?.name);
       remember(sid);
       return send({ jsonrpc: "2.0", id: m.id, result: { sessionId: sid, configOptions: options(sid) } });
     }
@@ -135,6 +162,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       const sid = m.params.sessionId;
       if (env.FAKE_ACP_RESUME_FAILS === "1" || !known(sid)) return send({ jsonrpc: "2.0", id: m.id, error: { code: -32002, message: "Resource not found" } });
       modes.set(sid, "agent"); // like codex: a resumed session is back in its default mode
+      bridges.set(sid, m.params.mcpServers?.[0]?.name);
       if (m.method === "session/load") update(sid, { sessionUpdate: "tool_call", toolCallId: "replayed", kind: "read", title: "replayed", status: "completed" });
       return send({ jsonrpc: "2.0", id: m.id, result: { configOptions: options(sid) } });
     }

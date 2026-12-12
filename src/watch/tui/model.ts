@@ -121,10 +121,12 @@ function statsMeta(stats: { costUsd: number; contextUsed: number; contextMax: nu
   return ` · $${stats.costUsd.toFixed(4)}${pct}`;
 }
 
+// Truncated, never rounded, like format.ts: rounding showed 90s as "2m30s"
+// and 59.99s as "60.0s".
 function fmtDuration(ms: number): string {
   if (ms < 1000) return `${ms}ms`;
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
-  return `${Math.round(ms / 60_000)}m${Math.round((ms % 60_000) / 1000)}s`;
+  if (ms < 60_000) return `${(Math.floor(ms / 100) / 10).toFixed(1)}s`;
+  return `${Math.floor(ms / 60_000)}m${Math.floor((ms % 60_000) / 1000)}s`;
 }
 
 /**

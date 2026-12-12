@@ -24,7 +24,7 @@ import {
 } from "../litellm.js";
 import { log } from "../logger.js";
 import { formatTomoEvent } from "../tomo-event.js";
-import { PetStore } from "../mcp/pet-store.js";
+import { PetStore, PetUnreadableError, type PetState } from "../mcp/pet-store.js";
 import { petMoodLabel, petStageLabel } from "../mcp/pet-labels.js";
 import type { ExternalMcpServerStatus, McpLoginStart } from "../mcp/oauth.js";
 import { mergeMcpStatus, type McpLiveRead, type MergedMcpStatus } from "../mcp/status-merge.js";
@@ -256,7 +256,15 @@ export class ChatCommandHandler {
 
     if (command === "pet") {
       const store = new PetStore(join(config.tomoHome, "data", "pet.json"));
-      let pet = store.load();
+      let pet: PetState | null;
+      try {
+        pet = store.load();
+      } catch (err) {
+        if (!(err instanceof PetUnreadableError)) throw err;
+        // Shown as no pet, and nothing is written over the file.
+        log.warn({ err, file: err.petPath }, "/pet: pet.json could not be read");
+        pet = null;
+      }
       if (!pet) {
         await this.reply(channel, chatId, t("pet.none"));
         return;

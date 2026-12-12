@@ -1,9 +1,23 @@
 import { tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
-import { PetStore } from "./pet-store.js";
+import { PetStore, PetUnreadableError, type PetState } from "./pet-store.js";
 
 const REGULAR_FEED_HUNGER_RESTORE = 30;
 const TREAT_HUNGER_RESTORE = 15;
+
+type PetLoad =
+  | { ok: true; state: PetState | null }
+  | { ok: false; reply: { content: Array<{ type: "text"; text: string }>; isError: true } };
+
+/** `store.load()`, with a pet.json that cannot be read turned into the tool's reply: it is not "no pet". */
+function loadPet(store: PetStore): PetLoad {
+  try {
+    return { ok: true, state: store.load() };
+  } catch (err) {
+    if (!(err instanceof PetUnreadableError)) throw err;
+    return { ok: false, reply: { content: [{ type: "text", text: `${err.message}; nothing was changed.` }], isError: true } };
+  }
+}
 
 /**
  * MCP tools for the virtual pet companion system.
@@ -31,7 +45,9 @@ export function buildPetTools(petPath?: string) {
       {},
       async () => {
         const store = new PetStore(petPath);
-        let state = store.load();
+        const loaded = loadPet(store);
+        if (!loaded.ok) return loaded.reply;
+        let state = loaded.state;
 
         if (!state) {
           return {
@@ -95,6 +111,9 @@ export function buildPetTools(petPath?: string) {
       },
       async ({ name, species }) => {
         const store = new PetStore(petPath);
+        // A pet.json that cannot be read still holds a pet: never hatch over it.
+        const loaded = loadPet(store);
+        if (!loaded.ok) return loaded.reply;
         const state = store.create(name, species ?? "mystery creature");
         return {
           content: [{
@@ -124,7 +143,9 @@ export function buildPetTools(petPath?: string) {
       },
       async ({ treat }) => {
         const store = new PetStore(petPath);
-        let state = store.load();
+        const loaded = loadPet(store);
+        if (!loaded.ok) return loaded.reply;
+        let state = loaded.state;
 
         if (!state) {
           return {
@@ -231,7 +252,9 @@ export function buildPetTools(petPath?: string) {
       },
       async ({ activity }) => {
         const store = new PetStore(petPath);
-        let state = store.load();
+        const loaded = loadPet(store);
+        if (!loaded.ok) return loaded.reply;
+        let state = loaded.state;
 
         if (!state) {
           return {
@@ -328,7 +351,9 @@ export function buildPetTools(petPath?: string) {
       },
       async ({ action, hours }) => {
         const store = new PetStore(petPath);
-        let state = store.load();
+        const loaded = loadPet(store);
+        if (!loaded.ok) return loaded.reply;
+        let state = loaded.state;
 
         if (!state) {
           return {

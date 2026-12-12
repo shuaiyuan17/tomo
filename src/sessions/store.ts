@@ -212,6 +212,8 @@ export class SessionStore {
   private registryStat: RegistryFileIdentity | null = null;
   /** One warn per streak for a `_sessions.json.bak` write that failed. */
   private registryBackupErrorLogged = false;
+  /** One warn for an old `_sdk_sessions.json` that could not be migrated. */
+  private oldFormatMigrationErrorLogged = false;
   /** A link change this process made (or tried) that `.bak` may not hold yet:
    *  set before every link mutator, cleared by a successful backup write, and
    *  retried after any later save — so one failed backup write does not leave
@@ -1867,12 +1869,18 @@ export class SessionStore {
     const oldFile = join(this.dir, "_sdk_sessions.json");
     if (!existsSync(oldFile)) return;
 
+    // The migrated entries join the registry only once they are saved: a
+    // failed save that left them in memory was followed by another push on
+    // every load, and the first save that worked published each key twice.
+    const previous = this.registry;
     try {
-      const data = JSON.parse(readFileSync(oldFile, "utf-8"));
+      const data = JSON.parse(readFileSync(oldFile, "utf-8")) as Record<string, unknown>;
       const now = Date.now();
+      const migrated: SessionEntry[] = [];
       for (const [key, sessionId] of Object.entries(data)) {
-        this.registry.push({
-          sdkSessionId: sessionId as string,
+        if (typeof sessionId !== "string" || sessionId === "") continue;
+        migrated.push({
+          sdkSessionId: sessionId,
           channelKey: key,
           createdAt: now,
           lastActiveAt: now,
@@ -1886,11 +1894,20 @@ export class SessionStore {
           },
         });
       }
-      this.saveRegistry();
+      this.registry = [...previous, ...migrated];
+      try {
+        this.saveRegistry();
+      } catch (err) {
+        this.registry = previous;
+        throw err;
+      }
       unlinkSync(oldFile);
       log.info({ count: this.registry.length }, "Migrated old session format");
-    } catch {
-      // Ignore migration errors
+    } catch (err) {
+      // Retried on the next load (the old file stays); logged once.
+      if (this.oldFormatMigrationErrorLogged) return;
+      this.oldFormatMigrationErrorLogged = true;
+      log.warn({ err, file: oldFile }, "Could not migrate the old session format; retrying on the next load");
     }
   }
 

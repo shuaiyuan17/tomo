@@ -426,6 +426,20 @@ describe("sandboxedBashCommand — fail closed, never to an unsandboxed shell", 
     expect(vi.mocked(log.warn).mock.calls[0][1]).toContain("withholding the shell instead");
   });
 
+  it("logs a second, different fail-closed reason too", () => {
+    sandboxPresence.missing.add(SANDBOX_EXEC_PATH);
+    const dir = scratchDir("tomo-sbx-warntwo-");
+    expect(sandboxedBashCommand("ls", policyFor(dir))).toBeNull();
+    sandboxPresence.missing.delete(SANDBOX_EXEC_PATH);
+    sandboxPresence.missing.add(SANDBOX_SHELL_PATH);
+    expect(sandboxedBashCommand("ls", policyFor(dir))).toBeNull();
+    expect(sandboxedBashCommand("ls", policyFor(dir))).toBeNull();
+    expect(vi.mocked(log.warn).mock.calls.map(([fields]) => (fields as { reason: string }).reason)).toEqual([
+      "sandbox-exec is not present on this host",
+      `${SANDBOX_SHELL_PATH} is not present on this host`,
+    ]);
+  });
+
   it("wraps when the sandbox is available, with the profile inline", () => {
     const dir = scratchDir("tomo-sbx-ok-");
     const home = resolvedDenyDir("/ws/home")!;

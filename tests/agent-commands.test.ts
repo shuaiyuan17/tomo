@@ -576,6 +576,23 @@ describe("chat commands", () => {
     await agent.stop();
   });
 
+  it("/pet shows no pet for a pet.json it cannot read, and does not write it", async () => {
+    const petFile = join(agentEnv.tmpDir, "data", "pet.json");
+    mkdirSync(join(agentEnv.tmpDir, "data"), { recursive: true });
+    writeFileSync(petFile, "{ torn");
+    const agent = new Agent();
+    const tg = new MockChannel("telegram");
+    agent.addChannel(tg);
+
+    await tg.simulateCommand("pet", "12345", "TestUser");
+
+    expect(tg.sent).toHaveLength(1);
+    expect(tg.sent[0].text).toBe("🦀 Tomo doesn't have a pet yet. Ask Tomo to hatch one!");
+    expect(readFileSync(petFile, "utf-8")).toBe("{ torn");
+
+    await agent.stop();
+  });
+
   it("/pet shows the current pet status", async () => {
     const store = new PetStore(join(agentEnv.tmpDir, "data", "pet.json"));
     const pet = store.create("Mochi", "star fox");

@@ -1869,7 +1869,7 @@ export class LiveSessionManager {
           throw err;
         }
 
-        log.warn({ err }, "Session error, resetting and retrying");
+        log.warn({ err, key }, "Session error, resetting and retrying");
         // Only a true resume failure invalidates the persisted SDK session
         // id. "Session is closed"-style errors just mean the child process
         // went away; the JSONL history is intact and MUST be kept so the

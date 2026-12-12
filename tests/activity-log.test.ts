@@ -93,6 +93,42 @@ describe("ActivityLog", () => {
     expect(task).not.toHaveProperty("summary");
   });
 
+  it("replaces suggestion, fabricated-marker and tool detail text with its length when includeMessageText is false", () => {
+    activityLog = new ActivityLog({ path, bus, includeMessageText: false });
+    activityLog.start();
+    bus.publish({ type: "sdk", sessionKey: "dm:me", signal: { kind: "suggestion", text: "secret plans" } });
+    bus.publish({ type: "fabricated-marker", sessionKey: "dm:me", shape: "stamp", marker: "secret marker" });
+    bus.publish({ type: "tool.start", sessionKey: "dm:me", tool: "Bash", detail: "cat secret.txt" });
+    bus.publish({ type: "sdk", sessionKey: "dm:me", signal: { kind: "stopped" } });
+
+    const lines = readLines(path);
+    expect(lines[0]).toMatchObject({ type: "sdk", signal: { kind: "suggestion", textChars: 12 } });
+    expect(lines[1]).toMatchObject({ type: "fabricated-marker", shape: "stamp", markerChars: 13 });
+    expect(lines[2]).toMatchObject({ type: "tool.start", tool: "Bash", detailChars: 14 });
+    expect(lines[3]).toMatchObject({ type: "sdk", signal: { kind: "stopped" } });
+    expect(readFileSync(path, "utf-8")).not.toContain("secret");
+  });
+
+  it("keeps suggestion, marker and tool detail text when includeMessageText is on", () => {
+    activityLog = new ActivityLog({ path, bus });
+    activityLog.start();
+    bus.publish({ type: "sdk", sessionKey: "dm:me", signal: { kind: "suggestion", text: "plans" } });
+    bus.publish({ type: "tool.start", sessionKey: "dm:me", tool: "Bash", detail: "ls" });
+    const lines = readLines(path);
+    expect(lines[0]).toMatchObject({ signal: { kind: "suggestion", text: "plans" } });
+    expect(lines[1]).toMatchObject({ detail: "ls" });
+  });
+
+  it("counts bytes, not UTF-16 units, against maxBytes", () => {
+    // Each line is ~235 bytes but only ~115 UTF-16 units: counted by length,
+    // a second line looks like it still fits under 400 bytes.
+    activityLog = new ActivityLog({ path, bus, maxBytes: 400, maxRotatedFiles: 1 });
+    activityLog.start();
+    for (let i = 0; i < 2; i++) bus.publish({ type: "issue", level: "warn", msg: "汉".repeat(60) });
+    expect(readFileSync(path).length).toBeLessThanOrEqual(400);
+    expect(existsSync(`${path}.1`)).toBe(true);
+  });
+
   it("rotates once the live file passes maxBytes and prunes old rotations", () => {
     activityLog = new ActivityLog({ path, bus, maxBytes: 300, maxRotatedFiles: 2 });
     activityLog.start();

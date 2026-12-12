@@ -322,6 +322,25 @@ describe("session registry read failure", () => {
     expect(() => store.setSdkSessionId("telegram:1", "sdk-zzz")).toThrow(SessionRegistryReadError);
     expect(readFileSync(REGISTRY, "utf-8")).toBe("{{{");
   });
+
+  it("migrates the old _sdk_sessions.json once, after saves that failed", () => {
+    const oldFile = join(TEST_DIR, "_sdk_sessions.json");
+    writeFileSync(oldFile, JSON.stringify({ "telegram:1": "sdk-aaa", "telegram:2": "sdk-bbb", "telegram:3": 42, "telegram:4": "" }));
+
+    failWrite.paths.add(REGISTRY);
+    const store = makeSessionStore(TEST_DIR);
+    store.getSdkSessionId("telegram:1");
+    store.getSdkSessionId("telegram:2");
+    expect(existsSync(REGISTRY)).toBe(false);
+    expect(existsSync(oldFile)).toBe(true);
+
+    failWrite.paths.clear();
+    expect(store.getSdkSessionId("telegram:1")).toBe("sdk-aaa");
+    const onDisk = JSON.parse(readFileSync(REGISTRY, "utf-8")) as { sessions: Array<{ channelKey: string; sdkSessionId: string; unlinkedAt: number | null }> };
+    const active = onDisk.sessions.filter((e) => e.unlinkedAt === null).map((e) => `${e.channelKey}=${e.sdkSessionId}`).sort();
+    expect(active).toEqual(["telegram:1=sdk-aaa", "telegram:2=sdk-bbb"]);
+    expect(existsSync(oldFile)).toBe(false);
+  });
 });
 
 describe("session registry durability (fsync + backup)", () => {

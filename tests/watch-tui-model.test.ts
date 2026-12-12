@@ -152,6 +152,21 @@ describe("watch TUI model", () => {
     expect(s.feed[0]).toMatchObject({ kind: "tool", status: "error", meta: "900ms" });
   });
 
+  it.each([
+    [900, "900ms"],
+    [8_200, "8.2s"],
+    [59_990, "59.9s"],
+    [60_000, "1m0s"],
+    [90_000, "1m30s"],
+    [119_600, "1m59s"],
+  ])("shows a %d ms tool duration as %s", (durationMs, meta) => {
+    const s = fold([
+      { type: "tool.start", ts: 1, sessionKey: "dm:shuai", tool: "Bash", detail: "Bash: ls" },
+      { type: "tool.end", ts: 2, sessionKey: "dm:shuai", tool: "Bash", ok: true, durationMs },
+    ]);
+    expect(s.feed[0]).toMatchObject({ meta });
+  });
+
   it("resolves cron items on cron.done", () => {
     const s = fold([
       { type: "cron.fired", ts: 1, jobId: "j1", name: "morning-brief" },

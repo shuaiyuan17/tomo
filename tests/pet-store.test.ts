@@ -1,8 +1,8 @@
 import { afterAll, describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { PetStore } from "../src/mcp/pet-store.js";
+import { PetStore, PetUnreadableError } from "../src/mcp/pet-store.js";
 import { buildPetTools } from "../src/mcp/pet-tools.js";
 
 const TEST_DIR = mkdtempSync(join(tmpdir(), "tomo-test-pet-"));
@@ -214,5 +214,35 @@ describe("pet_feed", () => {
     expect(pet.hunger).toBe(75);
     expect(pet.affection).toBe(1);
     expect(pet.recovering).toBe(true);
+  });
+});
+
+// Unreadable is not empty: a pet.json that cannot be parsed still holds a pet.
+describe("unreadable pet.json", () => {
+  freshPetAtNewYear();
+
+  it("load() is null only when there is no file, and throws when the file is corrupt", () => {
+    const store = new PetStore(TEST_PATH);
+    expect(store.load()).toBeNull();
+    writeFileSync(TEST_PATH, "{ torn");
+    expect(() => store.load()).toThrow(PetUnreadableError);
+    writeFileSync(TEST_PATH, "null");
+    expect(() => store.load()).toThrow(PetUnreadableError);
+  });
+
+  it("every pet tool refuses and leaves the file alone; pet_hatch does not overwrite it", async () => {
+    writeFileSync(TEST_PATH, "{ torn");
+    for (const [name, args] of [
+      ["pet_status", {}],
+      ["pet_hatch", { name: "Newbie" }],
+      ["pet_feed", {}],
+      ["pet_play", {}],
+      ["pet_sleep", { action: "sleep" }],
+    ] as const) {
+      const result = await runPetTool(name, args) as { content: Array<{ text: string }>; isError?: boolean };
+      expect(result.isError, name).toBe(true);
+      expect(result.content[0].text, name).toMatch(/^pet\.json could not be read \(.+\); nothing was changed\.$/);
+      expect(readFileSync(TEST_PATH, "utf-8"), name).toBe("{ torn");
+    }
   });
 });

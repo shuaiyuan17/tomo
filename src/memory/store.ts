@@ -287,8 +287,11 @@ export class MemoryStore {
       if (!access.canWrite) throw new MemoryToolError(READ_ONLY_REFUSAL);
       if (access.subsession !== undefined && (!isInsideMemoryFolder(rel, SUBSESSION_WRITE_FOLDER) || isCoreMemoryPath(rel))) throw new MemoryToolError(SUBSESSION_WRITE_REFUSAL);
       if (isCoreMemoryPath(rel) && !access.canWriteCore) throw new MemoryToolError(CORE_WRITE_REFUSAL);
-      // groupDir is set here: a barred write without one was refused above.
-      if (access.privateBarred && !isInsideMemoryFolder(rel, access.groupDir!)) throw new MemoryToolError(groupWriteRefusal(access.groupDir!));
+      if (access.privateBarred) {
+        // Unreachable today (refused above); kept as the fail-closed guard and for narrowing.
+        if (access.groupDir === undefined) throw new MemoryToolError(MIXED_WRITE_REFUSAL);
+        if (!isInsideMemoryFolder(rel, access.groupDir)) throw new MemoryToolError(groupWriteRefusal(access.groupDir));
+      }
     }
     // No symlink anywhere: each existing folder along the way, then the file.
     let dir = root;

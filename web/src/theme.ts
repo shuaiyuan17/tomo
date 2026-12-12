@@ -36,7 +36,9 @@ export function switchTheme(apply: () => void): void {
   if (!reduced && typeof document.startViewTransition === "function" && document.visibilityState === "visible") {
     root.dataset.themeSwitch = "fade";
     try {
-      const fade = document.startViewTransition(apply);
+      // Only the newest switch changes the page: an overtaken one's update (which the browser still runs,
+      // later) must not flip it before the newest has taken its old picture.
+      const fade = document.startViewTransition(() => { if (id === latestSwitch) apply(); });
       runningFade = fade;
       // Skipped (a newer switch, a hidden tab) or failed: the promises reject; the clean-up runs either way.
       fade.ready.catch(() => {});
@@ -73,11 +75,12 @@ export function useTheme(): [Theme, (theme: Theme) => void] {
   // (so a switch overtaken by a newer one still ends on the newest).
   const target = useRef({ theme, systemDark });
   const change = useCallback((next: Partial<{ theme: Theme; systemDark: boolean }>) => {
-    const before = target.current, after = { ...before, ...next };
+    const after = { ...target.current, ...next };
     target.current = after;
     const commit = () => { setThemeState(target.current.theme); setSystemDark(target.current.systemDark); };
-    // The page does not change colour (light ↔ system on a light OS): nothing to switch.
-    if (isDark(before) === isDark(after)) commit();
+    // The page keeps the colours it shows now (light ↔ system on a light OS): nothing to switch. Measured
+    // against the page, not the last choice: a switch whose update has not run yet still shows the old theme.
+    if (document.documentElement.classList.contains("dark") === isDark(after)) commit();
     else switchTheme(() => flushSync(commit));
   }, []);
 

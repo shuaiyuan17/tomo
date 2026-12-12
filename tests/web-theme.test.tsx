@@ -30,6 +30,7 @@ function Probe() {
 /** A stand-in for document.startViewTransition: the update runs when `run` is called, the transition ends with `end`. */
 interface Fade { update: () => void; ran: boolean; classInUpdate: boolean | null; skipped: boolean; run: () => void; end: (ok?: boolean) => Promise<void> }
 let fades: Fade[] = [];
+let skipRunsUpdate = true;
 function stubViewTransitions(): void {
   (document as unknown as { startViewTransition: unknown }).startViewTransition = vi.fn((update: () => void) => {
     let finish!: () => void, fail!: (error: Error) => void;
@@ -50,7 +51,8 @@ function stubViewTransitions(): void {
     fades.push(fade);
     return {
       ready: readyPromise, updateCallbackDone: Promise.resolve(), finished,
-      skipTransition: () => { fade.skipped = true; ready(new Error("skipped")); fade.run(); finish(); },
+      // A skipped transition still runs its update, later (a task the browser queues).
+      skipTransition: () => { fade.skipped = true; ready(new Error("skipped")); if (skipRunsUpdate) queueMicrotask(() => { fade.run(); finish(); }); },
     };
   });
 }
@@ -58,7 +60,7 @@ const startViewTransition = () => (document as unknown as { startViewTransition?
 const nextFrame = () => act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
 
 beforeEach(() => {
-  media.dark = false; media.reduced = false; mediaListeners.clear(); fades = [];
+  media.dark = false; media.reduced = false; mediaListeners.clear(); fades = []; skipRunsUpdate = true;
   localStorage.setItem("tomo-theme", "light");
   html.className = ""; delete html.dataset.themeSwitch;
   vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({
@@ -107,30 +109,54 @@ describe("with view transitions", () => {
 
   it("a second switch during the first skips it and ends on the last theme, with nothing left behind", async () => {
     act(() => choose("dark"));
+    // Back to what the page still shows: no switch of its own (the pending one ends on it).
     act(() => choose("light"));
+    expect(fades).toHaveLength(1);
+    act(() => choose("dark"));
     expect(fades).toHaveLength(2);
     expect(fades[0]!.skipped).toBe(true);
-    // The skipped one finishing does not end the switch still in flight.
+    // The skipped one's update runs late and its transition finishes: it neither flips the page
+    // before the newer one has taken its old picture nor ends the switch still in flight.
     await fades[0]!.end();
+    expect(fades[0]!.ran).toBe(true);
+    expect(html.classList.contains("dark")).toBe(false);
     expect(html.dataset.themeSwitch).toBe("fade");
     act(() => fades[1]!.run());
+    expect(fades[1]!.classInUpdate).toBe(true);
     await fades[1]!.end();
-    expect(html.classList.contains("dark")).toBe(false);
-    expect(shown).toBe("light");
+    expect(shown).toBe("dark");
     expect(html.dataset.themeSwitch).toBeUndefined();
   });
 
   it("an overtaken update that runs late still shows the latest choice", async () => {
+    skipRunsUpdate = false;
     act(() => choose("dark"));
-    // A browser that does not skip the first: the second's update runs, then the first's.
-    fades[0]!.skipped = false;
-    act(() => choose("system"));
+    act(() => choose("light"));
     act(() => choose("dark"));
+    // The newest update runs first, then the overtaken ones.
     act(() => fades.at(-1)!.run());
+    act(() => fades[1]!.update());
     act(() => fades[0]!.update());
     expect(shown).toBe("dark");
     expect(html.classList.contains("dark")).toBe(true);
     for (const fade of fades) await fade.end();
+    expect(html.dataset.themeSwitch).toBeUndefined();
+  });
+
+  it("a choice of the same colours as a pending switch waits for the old picture (it does not flip the page first)", async () => {
+    media.dark = true;
+    act(() => { for (const listener of mediaListeners) listener(); });
+    expect(fades).toHaveLength(0);
+    act(() => choose("dark"));
+    // Dark is pending (the page still light): System on a dark OS is a change from what the page shows.
+    act(() => choose("system"));
+    expect(html.classList.contains("dark")).toBe(false);
+    expect(fades).toHaveLength(2);
+    await fades[0]!.end();
+    act(() => fades[1]!.run());
+    expect(fades[1]!.classInUpdate).toBe(true);
+    expect(shown).toBe("system");
+    await fades[1]!.end();
     expect(html.dataset.themeSwitch).toBeUndefined();
   });
 

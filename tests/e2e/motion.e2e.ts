@@ -504,6 +504,7 @@ it("with reduced motion a theme switch is instant: no crossfade, no transition, 
   const before = await page.locator(pill).evaluate((el) => getComputedStyle(el).backgroundColor);
   const frames = await themeFrames(page, true, () => page.getByRole("radio", { name: "Dark theme" }).click());
   expect(frames.at(-1)!.dark).toBe(true);
+  expect(frames.at(-1)!.pill, themeFmt(frames)).not.toBe(before);
   expect(frames.every((f) => !f.fades.length && !f.pillTransitions), themeFmt(frames)).toBe(true);
   expect(frames.every((f) => f.pill === (f.dark ? frames.at(-1)!.pill : before)), themeFmt(frames)).toBe(true);
 });

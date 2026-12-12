@@ -20,6 +20,7 @@
 //   FAKE_ACP_STICKY_MODE a mode that set_config_option cannot change
 //   FAKE_ACP_SYSPROMPT  "1": declares the systemPrompt session capability
 import process from "node:process";
+import { setTimeout } from "node:timers";
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { join } from "node:path";

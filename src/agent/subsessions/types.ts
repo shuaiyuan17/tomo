@@ -429,7 +429,9 @@ export interface AcpTaskState {
   scratch?: boolean;
   /** The agent's session id: written right after session/new, before anything is sent on it. */
   sessionId?: string;
-  /** The agent's session was lost and a new one started with a recap (§ restart). */
+  /** A prompt went through on this session (it has had its instructions). */
+  prompted?: boolean;
+  /** How many times the agent's session was lost and a new one started with a recap. */
   reopened?: number;
 }
 

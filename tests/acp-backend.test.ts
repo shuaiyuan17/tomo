@@ -183,6 +183,29 @@ describe("system prompt", () => {
   });
 });
 
+describe("instructions across a resume", () => {
+  it("sends them again on a resumed session no prompt ever went through on", async () => {
+    // The first setup fails after the session id is on the record (the mode does not take).
+    const h = harness({ FAKE_ACP_STICKY_MODE: "agent" });
+    expect((await h.backend.runTurn(h.record, turn("hello"))).ok).toBe(false);
+    expect(h.record.acp?.sessionId).toBeTruthy();
+    expect(h.record.acp?.prompted).toBeUndefined();
+    await h.backend.shutdown();
+    const fixed = harness();
+    fixed.record = h.record;
+    const b = fixed.restart();
+    expect(await b.runTurn(h.record, turn("again"))).toEqual({ ok: true });
+    expect(h.log().some((e) => e.recv === "session/resume")).toBe(true);
+    expect(h.prompts().at(-1)!.startsWith("SYSTEM-PROMPT")).toBe(true);
+    expect(h.record.acp?.prompted).toBe(true);
+    // Once one went through, a resume sends them no more.
+    await b.shutdown();
+    const c = fixed.restart();
+    await c.runTurn(h.record, turn("third"));
+    expect(h.prompts().at(-1)).toBe("third");
+  });
+});
+
 describe("turn outcomes", () => {
   it("counts the agent's tool calls and reads its context usage", async () => {
     const h = harness();
@@ -249,6 +272,27 @@ describe("stopping", () => {
     expect(h.log()).toEqual([]);
     expect(h.bridgeClosed).toBe(1);
     expect(h.backend.hasLiveSession(h.record)).toBe(false);
+  });
+
+  it("shutdown also stops a start whose bridge is still opening", async () => {
+    let open!: () => void;
+    const gate = new Promise<void>((r) => { open = r; });
+    const h = harness({}, {}, {}, gate);
+    const running = h.backend.runTurn(h.record, turn("hello"));
+    await new Promise((r) => setTimeout(r, 20));
+    await h.backend.shutdown();
+    open();
+    expect(await running).toEqual({ ok: false, stopped: true });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(h.log()).toEqual([]);
+  });
+
+  it("a refusal it cannot file is still a refusal", async () => {
+    const h = harness();
+    (h.backend as unknown as { deps: { noteUpdate: () => void } }).deps.noteUpdate = () => { throw new Error("table unwritable"); };
+    const out = await h.backend.runTurn(h.record, turn("do:escalate"));
+    expect(out).toEqual({ ok: true });
+    expect(h.log().find((e) => e.decision === "escalate")?.outcome).toEqual({ outcome: "selected", optionId: "cancel" });
   });
 
   it("an agent that exits takes the commands it started with it", async () => {

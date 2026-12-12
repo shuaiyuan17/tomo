@@ -122,6 +122,8 @@ export class AcpBackend implements TaskBackend {
     live.turn = t;
     try {
       const { stopReason } = await live.conn.prompt(live.sessionId!, parts.join("\n\n"));
+      // The session has had its instructions (and recap): a resume does not need them again.
+      if (!state.prompted) this.safely(record.id, () => this.deps.updateAcp(record.id, (s) => { s.prompted = true; }));
       switch (stopReason) {
         case "end_turn":
         case "max_tokens":
@@ -208,7 +210,7 @@ export class AcpBackend implements TaskBackend {
 
   /** Daemon shutdown: end every agent. */
   async shutdown(): Promise<void> {
-    await Promise.all([...this.live.keys()].map((id) => this.end(id, KILL_GRACE_MS)));
+    await Promise.all([...new Set([...this.live.keys(), ...this.opening.keys()])].map((id) => this.end(id, KILL_GRACE_MS)));
   }
 
   // ---------------------------------------------------------------------
@@ -262,7 +264,7 @@ export class AcpBackend implements TaskBackend {
     }
     const handlers: AcpHandlers = {
       onUpdate: (sessionId, update) => this.onUpdate(id, sessionId, update),
-      onPermission: (request) => Promise.resolve(this.onPermission(id, request)),
+      onPermission: async (request) => this.onPermission(id, request),
       onExit: (detail) => log.info({ id, detail }, "ACP agent process ended"),
     };
     const spec: AcpSpawnSpec = { command: agent.command, args: agent.args, env: agent.env, cwd: state.cwd };
@@ -300,6 +302,7 @@ export class AcpBackend implements TaskBackend {
       // On the record before anything is sent on it: a restart resumes this session, never makes another.
       this.deps.updateAcp(record.id, (s) => {
         s.sessionId = created.sessionId;
+        delete s.prompted;
         if (reopening) s.reopened = (s.reopened ?? 0) + 1;
       });
       if (reopening) this.deps.noteUpdate(record.id, `${agent.label}'s earlier session could not be resumed; a new one started with a recap.`);
@@ -308,6 +311,10 @@ export class AcpBackend implements TaskBackend {
       if (!live.info.systemPrompt) live.preface.push(prompt);
       // A new session for a task already under way: its brief and record again (unless this turn carries the start).
       if (reopening && !turn.start) live.preface.push(formatReopenEvent(this.deps.getRecord(record.id) ?? record));
+    } else if (!state.prompted) {
+      // Resumed before any prompt of it went through (setup failed, or a restart came first): what that prompt would have carried was never sent.
+      if (!live.info.systemPrompt) live.preface.push(prompt);
+      if (state.reopened && !turn.start) live.preface.push(formatReopenEvent(this.deps.getRecord(record.id) ?? record));
     }
     await this.enforce(live, record, agent, options ?? []);
     live.ready = true;
@@ -378,9 +385,14 @@ export class AcpBackend implements TaskBackend {
     if (!decision.allowed) {
       const line = truncate(`Refused a request to step outside the sandbox: ${seen.kind ?? "tool"} ${seen.title ?? request.toolCall.toolCallId}`, REFUSAL_LINE_MAX);
       live?.turn?.refusals.push(line);
-      this.deps.noteUpdate(id, line);
+      // The refusal stands whether or not it could be filed.
+      try { this.deps.noteUpdate(id, line); } catch (err) { log.warn({ err, id }, "Could not file a refused permission on the task"); }
     }
     return decision.outcome;
+  }
+
+  private safely(id: string, fn: () => void): void {
+    try { fn(); } catch (err) { log.warn({ err, id }, "Could not update an acp task's record"); }
   }
 
   private keyOf(id: string): string {

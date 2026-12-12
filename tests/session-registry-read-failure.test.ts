@@ -3,13 +3,15 @@ import { afterAll, describe, it, expect, beforeEach, afterEach, vi } from "vites
 // Failure injection, root-safe: the suite runs as root in the container, where
 // chmod fails neither a read nor a write. A test names the paths whose atomic
 // writes throw ENOSPC, or the path whose read throws EACCES.
-const failWrite = vi.hoisted(() => ({ paths: new Set<string>() }));
+const failWrite = vi.hoisted(() => ({ paths: new Set<string>(), times: new Map<string, number>() }));
 vi.mock("../src/fs-utils.js", async (importOriginal) => {
   const orig = await importOriginal<typeof import("../src/fs-utils.js")>();
   return {
     ...orig,
     writeJsonAtomicSync: (...args: Parameters<typeof orig.writeJsonAtomicSync>) => {
-      if (failWrite.paths.has(args[0])) {
+      const times = failWrite.times.get(args[0]) ?? 0;
+      if (times > 0) failWrite.times.set(args[0], times - 1);
+      if (failWrite.paths.has(args[0]) || times > 0) {
         throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
       }
       return orig.writeJsonAtomicSync(...args);
@@ -58,6 +60,7 @@ const LEDGER = join(TEST_DIR, "_legacy_stems.json");
 
 afterEach(() => {
   failWrite.paths.clear();
+  failWrite.times.clear();
   failRead.path = null;
 });
 
@@ -340,6 +343,24 @@ describe("session registry read failure", () => {
     const active = onDisk.sessions.filter((e) => e.unlinkedAt === null).map((e) => `${e.channelKey}=${e.sdkSessionId}`).sort();
     expect(active).toEqual(["telegram:1=sdk-aaa", "telegram:2=sdk-bbb"]);
     expect(existsSync(oldFile)).toBe(false);
+  });
+
+  it("publishes the old _sdk_sessions.json links with the next save that succeeds, after the migration's own save failed", () => {
+    const store = makeSessionStore(TEST_DIR);
+    expect(existsSync(REGISTRY)).toBe(false);
+    writeFileSync(join(TEST_DIR, "_sdk_sessions.json"), JSON.stringify({ "telegram:1": "sdk-aaa", "telegram:2": "sdk-bbb" }));
+
+    // Each load in this call retries the migration (the fast-path read, the
+    // locked re-read, the entry lookup): all three saves fail, then the
+    // bookkeeping change's own save works. From then on the registry file
+    // exists, so the migration never runs again.
+    failWrite.times.set(REGISTRY, 3);
+    store.addParticipant("telegram:9", "Ada");
+    expect(existsSync(REGISTRY)).toBe(true);
+
+    const onDisk = JSON.parse(readFileSync(REGISTRY, "utf-8")) as { sessions: Array<{ channelKey: string; sdkSessionId: string; unlinkedAt: number | null }> };
+    const active = onDisk.sessions.filter((e) => e.unlinkedAt === null).map((e) => `${e.channelKey}=${e.sdkSessionId}`).sort();
+    expect(active.filter((e) => !e.startsWith("telegram:9"))).toEqual(["telegram:1=sdk-aaa", "telegram:2=sdk-bbb"]);
   });
 });
 

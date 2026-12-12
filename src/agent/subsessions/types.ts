@@ -409,11 +409,30 @@ export interface SubsessionRecord {
   /**
    * Where its turns run. Unset: this process (the Claude Agent SDK, `local`).
    * `managed`: a Claude Managed Agents session in Anthropic's cloud
-   * (src/agent/managed/). Set at spawn, never changed.
+   * (src/agent/managed/). `acp`: another vendor's agent CLI on this machine,
+   * over the Agent Client Protocol (src/agent/acp/). Set at spawn, never changed.
    */
-  backend?: "managed";
+  backend?: "managed" | "acp";
   /** backend `managed`: the remote session and what has crossed the wire (ManagedBackend owns it). */
   remote?: ManagedRemoteState;
+  /** backend `acp`: which agent, where it works, and its session (AcpBackend owns it). */
+  acp?: AcpTaskState;
+}
+
+/** An `acp` task's side: kept on its record so a restart resumes the agent's session. */
+export interface AcpTaskState {
+  /** The agent's name in `acp.agents` ("codex"). */
+  agent: string;
+  /** The absolute working directory the agent's session is opened in. */
+  cwd: string;
+  /** Tomo made `cwd` (the task's scratch directory) and removes it when the task ends. */
+  scratch?: boolean;
+  /** The agent's session id: written right after session/new, before anything is sent on it. */
+  sessionId?: string;
+  /** A prompt went through on this session (it has had its instructions). */
+  prompted?: boolean;
+  /** How many times the agent's session was lost and a new one started with a recap. */
+  reopened?: number;
 }
 
 /**

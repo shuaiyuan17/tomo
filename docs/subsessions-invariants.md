@@ -167,6 +167,16 @@ Rules that cross several invariants, or that only the code showed before. Same s
 - `task_compact`, and the compact before a turn over `maxContextTokens`, are only for a backend with `traits.harnessCompact`.
 - `task_compact` runs with nothing owed and leaves the status alone, also for a waiting task. The request is dropped if the task got busy first, but a failed result write keeps it.
 
+**Agent CLI tasks** (`backend: "acp"`, `src/agent/acp/`)
+
+Another vendor's unmodified agent CLI runs the turns, over ACP; none of the hooks Tomo has on a Claude session (memory guard, group privacy, the Bash sandbox) reach it. What fences it instead, each checked in `tests/acp-backend.test.ts` and `tests/acp-spawn.test.ts`:
+
+- **The owner's own tasks only, on their word.** `spawn` refuses any parent that is not a DM key, and `task_spawn` refuses unless the owner's own message in this turn names the agent (its name or label) or "acp". Off unless `acp.enabled`. The brief and every later message pass the same secret check as a cloud task's: they go to the agent's vendor.
+- **Pinned session options.** Each agent's `sessionOptions` (Codex: `mode: workspace-write`) are set after every session/new and session/resume, and the value the agent reports back is checked; when one did not take, no prompt is sent and the turn fails. Codex's default mode lets its own reviewer approve a step outside the sandbox without asking, and a resumed session falls back to it.
+- **Fenced permissions.** A permission request is approved (`allow_once`, never "always") only for a call to Tomo's own MCP server (the task bridge); anything else is refused, because approving lets the step run outside the agent's sandbox. Each refusal is filed on the task's updates (not counted as its progress). Codex ends the turn on a refusal (`cancelled` that Tomo did not ask for): that is a normal end, and the next prompt says what was refused.
+- **Stopping kills the process group.** `session/cancel` ends a turn (task_message's interrupt), but Codex keeps a running command going; stop, close and daemon shutdown end the agent's whole process group. A task that is no longer active keeps no agent running; its session id is on the record (written before anything is sent on it) and the next turn resumes it. When it cannot be resumed, a new session starts with the brief and the record (`subsession-reopen`), noted on the record.
+- `traits`: no Claude quota gate, no `/compact` from Tomo, local files (a `MEDIA:` path is meaningful).
+
 **Restarts and trust**
 
 - A first turn cut short gets the start event AND the resume warning. A task that restarted Tomo itself waits for the owner; the mark is withdrawn if the restart was not launched.

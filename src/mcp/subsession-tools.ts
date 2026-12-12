@@ -9,6 +9,15 @@ import type { RepoSpawn } from "../agent/managed/repos.js";
 /** The owner's own message asks for a cloud task (the words a request for one uses). */
 export const ASKS_FOR_CLOUD = /cloud|managed|云/i;
 
+/**
+ * The owner's own message names this agent CLI (its config name or label,
+ * as a word) or asks for an ACP task: the only way one is started.
+ */
+export function asksForAgent(text: string, name: string, label: string): boolean {
+  const word = (w: string) => new RegExp(`(^|[^A-Za-z0-9])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^A-Za-z0-9])`, "i").test(text);
+  return word(name) || word(label) || word("acp");
+}
+
 /** The task_* tools a sub-session reports through (its own session only). */
 export const SUBSESSION_SELF_TOOL_NAMES = ["task_reply", "task_ask", "task_plan", "task_update", "task_checkpoint", "task_finish", "task_reopen", "task_status"] as const;
 /** The owning session's tools (the owner's DM only, for now). */
@@ -282,6 +291,8 @@ export function buildTaskOwnerTools(deps: {
   managedReady?: () => Promise<string | undefined>;
   /** Cloud tasks: whether one may work on this repository (on the list, its token stored), and what it keeps of it. Absent: none may. */
   managedRepo?: (repo: string, branch?: string) => Promise<{ ok: true; repo: RepoSpawn } | { ok: false; error: string }>;
+  /** Agent CLI tasks (backend acp): the configured agents while acp.enabled; absent or undefined: off. */
+  acpAgents?: () => Readonly<Record<string, { label: string }>> | undefined;
 }) {
   const context = (name: string): { ok: true; s: SubsessionService; scope: string } | { ok: false; error: ReturnType<typeof fail> } => {
     const s = deps.service();
@@ -305,6 +316,8 @@ export function buildTaskOwnerTools(deps: {
         "It starts when a slot is free. It reports with task_finish; you get the report as a note and tell the owner.",
         "",
         "backend \"managed\" runs it in Anthropic's cloud instead (Claude Managed Agents): a fresh Linux sandbox with internet access, billed to the API account, with a spend cap. Only when the owner asks for a cloud task, in this turn. It has none of the owner's files, memory, accounts or keys, so it suits work whose inputs are all public (research, a public repository, a design draft). The brief leaves this machine and is kept on Anthropic's servers until the task ends: nothing private, no secrets.",
+        "",
+        "backend \"acp\" runs it in another vendor's agent CLI on this machine (`agent`, e.g. codex), on the owner's subscription with that vendor. Only when the owner names that agent in their own message, in this turn. It works in a sandbox: it reads files, but writes only inside `cwd` (one of acp.roots; default: a scratch directory of its own), can't commit, and has no network. It has none of your memory: the brief says everything, and goes to that vendor (no secrets). Its model is the agent's own (`model` takes that vendor's id).",
       ].join("\n"),
       {
         title: z.string().min(1).max(80).describe("A few words naming the task, in the owner's language."),
@@ -312,15 +325,32 @@ export function buildTaskOwnerTools(deps: {
         quote: z.array(z.string().min(1).max(4000)).max(10).optional().describe("The owner's messages about this task, verbatim."),
         model: z.string().optional().describe("opus (default), sonnet for routine work, fable when the owner asks for it. No haiku."),
         effort: z.enum(EFFORT_LEVELS).optional(),
-        backend: z.enum(["local", "managed"]).optional().describe("local (default): on this machine. managed: in Anthropic's cloud, only when the owner asks for it."),
+        backend: z.enum(["local", "managed", "acp"]).optional().describe("local (default): on this machine. managed: in Anthropic's cloud, only when the owner asks for it. acp: in another vendor's agent CLI, only when the owner names it."),
+        agent: z.string().min(1).max(32).optional().describe("acp only: which agent (a name in acp.agents, e.g. codex)."),
+        cwd: z.string().min(1).max(1000).optional().describe("acp only: the directory it works in (absolute, inside acp.roots). Default: its own scratch directory."),
         budget_usd: z.number().positive().optional().describe("managed only: the spend cap in US dollars; at most the configured default, which is used when omitted."),
         repo: z.string().min(3).max(150).optional().describe("managed only: a GitHub repository (owner/name) from the owner's list, cloned into the sandbox (read-only). The list says whether the task may also have Tomo commit to its own branch and open a pull request."),
         branch: z.string().min(1).max(200).optional().describe("managed only, with repo: the branch to check out. Default: the repository's default branch."),
       },
-      async ({ title, brief, quote, model, effort, backend, budget_usd, repo, branch }) => {
+      async ({ title, brief, quote, model, effort, backend, budget_usd, repo, branch, agent, cwd }) => {
         const c = context("task_spawn");
         if (!c.ok) return c.error;
         const managed = backend === "managed";
+        const acp = backend === "acp";
+        if ((agent !== undefined || cwd !== undefined) && !acp) return fail("task_spawn", "agent and cwd are only for backend \"acp\".");
+        if (acp) {
+          if ((budget_usd ?? repo ?? branch) !== undefined) return fail("task_spawn", "budget_usd, repo and branch are only for backend \"managed\".");
+          const agents = deps.acpAgents?.();
+          if (!agents) return fail("task_spawn", "agent CLI tasks are off (acp.enabled is false in the config).");
+          if (!agent) return fail("task_spawn", `backend "acp" needs agent (configured: ${Object.keys(agents).join(", ") || "none"}).`);
+          const name = agent.trim().toLowerCase();
+          const entry = Object.hasOwn(agents, name) ? agents[name] : undefined;
+          if (!entry) return fail("task_spawn", `no agent "${agent}" in acp.agents (configured: ${Object.keys(agents).join(", ") || "none"}).`);
+          // The owner's own call: the brief goes to another vendor, and the agent runs outside Tomo's hooks.
+          if (!(deps.ownerMessages?.() ?? []).some((m) => asksForAgent(m.text, name, entry.label))) {
+            return fail("task_spawn", `an agent CLI task (backend "acp") is started only when the owner names ${entry.label} in their own message in this turn. Ask them first, or spawn it locally.`);
+          }
+        }
         if (budget_usd !== undefined && !managed) return fail("task_spawn", "budget_usd is only for backend \"managed\".");
         if ((repo !== undefined || branch !== undefined) && !managed) return fail("task_spawn", "repo and branch are only for backend \"managed\" (a local task works in the owner's own checkouts).");
         if (branch !== undefined && repo === undefined) return fail("task_spawn", "branch needs repo.");
@@ -341,14 +371,18 @@ export function buildTaskOwnerTools(deps: {
         const result = c.s.spawn(c.scope, {
           title: title.trim(), brief, ...(quote ? { quote } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}),
           ...(managed ? { backend: "managed" as const, ...(budget_usd !== undefined ? { budgetCents: Math.round(budget_usd * 100) } : {}) } : {}),
+          ...(acp ? { backend: "acp" as const, agent: agent!, ...(cwd !== undefined ? { cwd } : {}) } : {}),
           ...(repoSpawn ? { repo: repoSpawn } : {}),
         });
         if (!result.ok) return fail("task_spawn", result.error);
         const mounted = result.record.remote?.repo;
+        const agentNote = result.record.backend === "acp" && result.record.acp
+          ? ` It runs in ${result.record.acp.agent} on this machine, working in ${result.record.acp.cwd} (writes only there; no commits).`
+          : "";
         const cloud = result.record.backend === "managed"
           ? ` It runs in the cloud with a spend cap of $${((result.record.remote?.budgetCents ?? 0) / 100).toFixed(2)}; its remote session is deleted when it ends.${mounted ? ` ${mounted.name} is mounted at ${mounted.checkout}${mounted.access === "write" ? `; Tomo commits its changes to ${mounted.pushBranch} (push_branch) and opens its pull request (open_pr), never merged by it` : ", read-only"}.` : ""}`
           : "";
-        return ok(`Started ${result.record.id} (${result.record.status}). Its messages show as [${result.record.id} · ${result.record.title}].${cloud}`);
+        return ok(`Started ${result.record.id} (${result.record.status}). Its messages show as [${result.record.id} · ${result.record.title}].${cloud}${agentNote}`);
       },
       { alwaysLoad: true, searchHint: "sub-session spawn start background long task delegate" },
     ),

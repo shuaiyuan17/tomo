@@ -21,3 +21,12 @@ A record with `backend: "managed"` runs on Claude Managed Agents behind the same
 - **The read-write GitHub PAT stays on this machine**, used only by `push_branch` / `open_pr` on the task's own branch (`tomo/<id>-<slug>`). The remote session gets the read-only one, as a session resource.
 - The brief and every later message are checked for secrets before they leave (`secrets.ts`).
 - Only the owner's own word raises a spent budget.
+
+## Agent CLI tasks (`../acp`)
+
+A record with `backend: "acp"` runs in another vendor's agent CLI over ACP (`acp/client.ts`, our own v1 client; `acp/backend.ts`). Its `task_*` calls come back over `tomo task-bridge` and run here. It is outside every Claude-session hook, so:
+
+- **Owner's own DM, on their word, off by default** (`acp.enabled`). Never a group's task.
+- **Pinned `sessionOptions`, checked after every new or resumed session**; no prompt goes out on a session where one did not take.
+- **Only calls to the bridge are approved**; every other permission request is refused (approval = outside the sandbox).
+- **Stop kills the process group** (a cancel leaves running commands alive).

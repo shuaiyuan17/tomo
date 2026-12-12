@@ -33,7 +33,7 @@ export interface BackendTurn {
 }
 
 /** The backends a record can name (`SubsessionRecord.backend`; unset is `local`). */
-export type TaskBackendKind = "local" | "managed";
+export type TaskBackendKind = "local" | "managed" | "acp";
 
 /**
  * What the service asks about a backend instead of about its name: the
@@ -54,6 +54,8 @@ export interface BackendTraits {
 export const LOCAL_TRAITS: BackendTraits = Object.freeze({ claudeQuota: true, harnessCompact: true, localFiles: true });
 /** A session that runs elsewhere and manages itself (Claude Managed Agents). */
 export const CLOUD_TRAITS: BackendTraits = Object.freeze({ claudeQuota: false, harnessCompact: false, localFiles: false });
+/** Another vendor's agent CLI on this machine (src/agent/acp/): its own quota and compaction, but local files. */
+export const ACP_TRAITS: BackendTraits = Object.freeze({ claudeQuota: false, harnessCompact: false, localFiles: true });
 
 export interface TaskBackend {
   readonly kind: TaskBackendKind;
@@ -158,15 +160,13 @@ export class LocalBackend implements TaskBackend {
 }
 
 /**
- * Stands in for the managed backend while it is not set up (the switch is
- * off, or no key): a cloud-hosted task's turns fail with a plain reason, and
- * nothing about its remote session is forgotten, so it picks up again once
- * the backend is back.
+ * Stands in for the managed (or acp) backend while it is not set up (the
+ * switch is off, or no key): the task's turns fail with a plain reason, and
+ * nothing about its remote or agent session is forgotten, so it picks up
+ * again once the backend is back.
  */
 export class UnavailableBackend implements TaskBackend {
-  readonly kind = "managed" as const;
-  readonly traits = CLOUD_TRAITS;
-  constructor(private readonly reason: string) {}
+  constructor(private readonly reason: string, readonly kind: TaskBackendKind = "managed", readonly traits: BackendTraits = CLOUD_TRAITS) {}
   runTurn(): Promise<TaskTurnOutcome> {
     return Promise.resolve({ ok: false, failure: { detail: this.reason } });
   }
@@ -174,7 +174,7 @@ export class UnavailableBackend implements TaskBackend {
     return Promise.resolve();
   }
   hasSession(record: BackendRecord): boolean {
-    return !!record.remote?.sessionId && !record.remote.deleted;
+    return this.kind === "acp" ? !!record.acp?.sessionId : !!record.remote?.sessionId && !record.remote.deleted;
   }
   ensureSession(): void {}
   unlinkSession(): void {}

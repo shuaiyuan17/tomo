@@ -181,6 +181,17 @@ export interface SubsessionServiceDeps {
   managedCleanup?(): TaskBackend | undefined;
   /** The credential redactor knows every value the broker holds (false: a brief can't be checked for them yet). */
   managedSecretsKnown?(): boolean;
+  /**
+   * The backend for tasks run in another vendor's agent CLI (records with
+   * `backend: "acp"`), or undefined while it is off (acp.enabled).
+   */
+  acpBackend?(): TaskBackend | undefined;
+  /**
+   * Where a new acp task on this agent works: the agent must be configured,
+   * and a given cwd must resolve inside one of acp.roots; none given, the
+   * task's own scratch directory (`scratch`: the id is appended).
+   */
+  acpPlace?(agent: string, cwd?: string): { ok: true; agent: string; cwd: string; scratch?: boolean } | { ok: false; error: string };
 }
 
 export type SpawnResult = { ok: true; record: SubsessionRecord } | { ok: false; error: string };

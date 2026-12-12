@@ -95,9 +95,19 @@ export function deliveredEntry(block: string, receipt: DeliveryReceipt | void): 
  */
 function piecesEntry(block: string, wire: readonly DeliverySegment[]): string {
   const original = planSegments(block, extractAttachments(block).cleanText.trim()).segments;
-  if (original.length !== wire.length) return `${DELIVERY_FAILED_MARKER}${block}`;
+  // Matched by kind, not by index: the tags keep their order on the wire, but
+  // the caption is placed where its first word is, and a prefixed advisory
+  // moves that ahead of a tag the block opened with.
+  const isTag = (s: DeliverySegment): boolean => /^(?:MEDIA|STICKER):/i.test(s.text);
+  const wireTags = wire.filter(isTag);
+  const wireCaption = wire.filter((s) => !isTag(s));
+  const originalTags = original.filter(isTag);
+  if (wireTags.length !== originalTags.length || wireCaption.length !== original.length - originalTags.length || wireCaption.length > 1) {
+    return `${DELIVERY_FAILED_MARKER}${block}`;
+  }
+  let tag = 0;
   return original
-    .map((s, i) => (wire[i]!.delivered ? s.text : `${DELIVERY_FAILED_MARKER}${s.text}`))
+    .map((s) => ((isTag(s) ? wireTags[tag++]! : wireCaption[0]!).delivered ? s.text : `${DELIVERY_FAILED_MARKER}${s.text}`))
     .join("\n");
 }
 

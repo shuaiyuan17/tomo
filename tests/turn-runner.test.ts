@@ -199,6 +199,16 @@ describe("SDK error results through the turn pipeline", () => {
     expect(h.channel.sent[0]!.text).toContain(`MEDIA - ${file}`);
   });
 
+  it("an error ending on a bare NO_REPLY line goes out on its own, never silencing the cut-off reply", async () => {
+    const err = new SdkResultError("API Error: 500 upstream said\nNO_REPLY", "error_during_execution");
+    const h = makeHarness(async (req) => {
+      err.partialReply = { text: cutOff, outgoing: cutOff, turnIds: [req.replyContext!.turnId!] };
+      throw err;
+    });
+    await h.runner.runTurn(replySpec(h, { replyContext: { turnId: "t1" } as never }));
+    expect(h.channel.sent.map((m) => m.text)).toEqual([cutOff, "[error] API Error: 500 upstream said\nNO_REPLY"]);
+  });
+
   it("a cut-off reply whose text went out but whose sticker failed records the error once", async () => {
     const withSticker = "Here you go\nSTICKER:sticker-abc\n…(reply cut off)";
     const err = executionError();
@@ -1040,6 +1050,18 @@ describe("superseded blocks", () => {
       expect(h.channel.sent.map((m) => m.text).slice(0, 2)).toEqual(["draft", "final"]);
       expect(h.transcript.map((t) => t.content)).toEqual(["final", "[error] Something went wrong."]);
     }
+  });
+
+  it("still leave a record when every per-block entry was superseded", async () => {
+    const h = makeHarness(async (req) => {
+      await req.onBlock?.("draft");
+      await req.onBlockRetract?.("draft", "draft", 0);
+      return "NO_REPLY";
+    });
+    let calls = 0;
+    h.channel.send = async (message) => { if (calls++ === 0) throw new Error("channel down"); h.channel.sent.push(message); };
+    await h.runner.runTurn(replySpec(h));
+    expect(h.transcript.map((t) => t.content)).toEqual(["NO_REPLY"]);
   });
 
   it("keep an on-delivery entry already written", async () => {

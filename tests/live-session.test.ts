@@ -2321,6 +2321,18 @@ describe("LiveSession cut-off (aborted) and superseded replies", () => {
     expect((err as InstanceType<typeof SdkResultError>).partialReply?.text).toBe("The answer is\n…(reply cut off)");
   });
 
+  it("a cut-off reply handed to the failure counts as said: a dropped thinking block before it is not re-asked", async () => {
+    const { session, harness } = makeSession();
+    const turn = session.send({ text: "go", onBlock: () => {}, replyContext: { turnId: "turn-1", channel: "telegram" } as never });
+    const outcome = turn.then(() => null, (err: unknown) => err);
+    await waitFor(() => harness.inputs.length === 1);
+    harness.pushEvent({ type: "assistant", uuid: "a0", message: { content: [thinkingBlock("let me think")] } });
+    harness.pushEvent(frame("The answer is", { uuid: "a1", aborted: true }));
+    harness.pushEvent(failedResult());
+    expect((await outcome as InstanceType<typeof SdkResultError>).partialReply).toBeDefined();
+    expect(session.takeUndeliveredReply()).toBe(false);
+  });
+
   it("counts a fabricated marker in a cut-off reply once when the turn ends cleanly", async () => {
     vi.mocked(log.warn).mockClear();
     const { session, harness } = makeSession();

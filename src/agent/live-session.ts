@@ -1460,6 +1460,8 @@ export class LiveSession {
           turnIds.push(id);
         }
         failure.partialReply = { ...prepared, turnIds };
+        // Handed to the sink as shipBlock would have: the model said its piece.
+        this.undeliveredReplyPending = false;
       }
       else await this.shipBlock(held.block, this.messageRecord(held.uuid)?.shipped);
     }

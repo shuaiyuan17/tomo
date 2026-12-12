@@ -820,8 +820,10 @@ export class TurnRunner {
       // A block that withheld a private attachment, or failed to send, makes
       // the joined response a false record: record the per-block entries
       // (which mark those pieces) instead.
-      if (sink.withheldAny() || sink.deliveryFailed()) sink.flushBlockTranscript();
-      else this.appendTranscript(spec, response, reply.channel.name);
+      // Should that leave nothing (every such block was superseded), the
+      // response is recorded after all.
+      const recordedPerBlock = (sink.withheldAny() || sink.deliveryFailed()) && sink.flushBlockTranscript();
+      if (!recordedPerBlock) this.appendTranscript(spec, response, reply.channel.name);
     }
 
     // SHUTDOWN REFUSED THIS TURN — the prompt never reached the model.
@@ -1300,7 +1302,11 @@ export class TurnRunner {
     // STICKER: tags; it went out as plain text before, so any tag in it (an
     // API error quoting a path) is defused here and never sends a file.
     const visibleError = withError ? defuseAttachmentTags(formatVisibleError(spec.errors.visibleError, shortErrorMessage(err))) : undefined;
-    const outgoing = visibleError ? `${partial.outgoing}\n\n${visibleError}` : partial.outgoing;
+    // Nor may it end the joined text on a bare NO_REPLY line, which would
+    // silence the reply too: such an error goes out on its own instead.
+    const joined = visibleError ? `${partial.outgoing}\n\n${visibleError}` : undefined;
+    const together = joined !== undefined && !endsWithTrailingNoReply(joined);
+    const outgoing = together ? joined : partial.outgoing;
     // Bounded like any block's delivery (LiveSession): a send that never
     // settles is given up on, and the error then goes out on its own.
     let delivered = false;
@@ -1312,7 +1318,7 @@ export class TurnRunner {
       sink.onBlockAbandoned();
       return;
     }
-    if (delivered && visibleError) {
+    if (delivered && visibleError && together) {
       const shown = cutOffErrorShown.get(err) ?? new Map<string, string>();
       shown.set(turnId, visibleError);
       cutOffErrorShown.set(err, shown);

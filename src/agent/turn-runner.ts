@@ -1015,8 +1015,8 @@ export class TurnRunner {
     // is the copy that goes on the wire, which the outlet guard may have
     // prefixed with an advisory. Only `sender.deliver` sees the difference —
     // classification, silence policy and the transcript stay verbatim.
-    // True when the block's send went through (a piece withheld by policy
-    // aside); false when it was not sent or failed.
+    // True when the block's text went out (a picture or sticker withheld or
+    // failed aside); false when it was not sent or failed.
     const deliverBlock = async (block: string, outgoing: string = block): Promise<boolean> => {
       if (suppressed) {
         // A silent turn's text goes nowhere, and neither do the pictures and
@@ -1155,6 +1155,8 @@ export class TurnRunner {
         // withheld it: the joined response must not be recorded either way.
         if (failure instanceof PartialDeliveryError && failure.withheld) withheldAny = true;
         slot.settle(failedDeliveryEntry(block, failure));
+        // Its text went out even though another piece (a picture, a sticker) failed.
+        if (failure instanceof PartialDeliveryError) delivered = failure.segments.some((s) => s.delivered && !/^(?:MEDIA|STICKER):/i.test(s.text.trim()));
       }
       return delivered;
     };

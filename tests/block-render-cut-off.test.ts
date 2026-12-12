@@ -10,7 +10,7 @@ describe("a cut-off (aborted) reply block", () => {
   });
 
   it("drops a tag cut off before its path, so the mark is not taken for one", () => {
-    const rendered = renderBlock({ type: "text", text: "Sending the file\nMEDIA:", partial: true }, false);
+    const rendered = renderBlock({ type: "text", text: "Sending the file\nMEDIA:\nSTICKER:", partial: true }, false);
     expect(rendered).toMatchObject({ kind: "ship", text: "Sending the file\n…(reply cut off)" });
     expect(extractAttachments(rendered.kind === "ship" ? rendered.text : "").mediaPaths).toEqual([]);
   });

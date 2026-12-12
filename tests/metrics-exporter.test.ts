@@ -187,7 +187,7 @@ describe("MetricsExporter", () => {
     expect(miss.status).toBe(404);
   });
 
-  it("answers any request target, and ignores a query on /metrics", async () => {
+  it("answers 404 to a protocol-relative target (//), and ignores a query on /metrics", async () => {
     const status = (path: string) => new Promise<number | undefined>((resolve, reject) => {
       get({ host: "127.0.0.1", port: exporter.port(), path }, (res) => { res.resume(); resolve(res.statusCode); }).on("error", reject);
     });

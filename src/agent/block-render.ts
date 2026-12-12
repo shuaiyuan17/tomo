@@ -37,8 +37,10 @@ export interface ResponseBlock {
  */
 export function withCutOffMark(text: string): string {
   // On a line of its own: the last line may be a MEDIA:/STICKER: tag, which
-  // an ellipsis stuck to it would break.
-  return `${text.trimEnd()}\n…${ownerT("notices")("reply.cutOff")}`;
+  // an ellipsis stuck to it would break. A tag cut off before its path is
+  // dropped: the parser would take the mark for the path.
+  const body = text.trimEnd().replace(/\b(?:MEDIA|STICKER):$/i, "").trimEnd();
+  return `${body}\n…${ownerT("notices")("reply.cutOff")}`;
 }
 
 /**

@@ -9,6 +9,12 @@ describe("a cut-off (aborted) reply block", () => {
     expect(extractAttachments(rendered.kind === "ship" ? rendered.text : "").mediaPaths).toEqual(["/tmp/report.pdf"]);
   });
 
+  it("drops a tag cut off before its path, so the mark is not taken for one", () => {
+    const rendered = renderBlock({ type: "text", text: "Sending the file\nMEDIA:", partial: true }, false);
+    expect(rendered).toMatchObject({ kind: "ship", text: "Sending the file\n…(reply cut off)" });
+    expect(extractAttachments(rendered.kind === "ship" ? rendered.text : "").mediaPaths).toEqual([]);
+  });
+
   it("is judged by the filters on the model's words: a cut-off NO_REPLY stays silent", () => {
     expect(renderBlock({ type: "text", text: "NO_REPLY", partial: true }, false).kind).toBe("no-reply");
     expect(renderResponseBlocks([{ type: "text", text: "NO_REPLY", partial: true }], false).text).toBe("NO_REPLY");

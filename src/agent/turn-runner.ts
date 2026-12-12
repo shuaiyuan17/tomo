@@ -1015,7 +1015,8 @@ export class TurnRunner {
     // is the copy that goes on the wire, which the outlet guard may have
     // prefixed with an advisory. Only `sender.deliver` sees the difference —
     // classification, silence policy and the transcript stay verbatim.
-    // True when the block went out whole (nothing withheld, nothing failed).
+    // True when the block's send went through (a piece withheld by policy
+    // aside); false when it was not sent or failed.
     const deliverBlock = async (block: string, outgoing: string = block): Promise<boolean> => {
       if (suppressed) {
         // A silent turn's text goes nowhere, and neither do the pictures and
@@ -1075,7 +1076,9 @@ export class TurnRunner {
       try {
         const receipt = await sender.deliver(outgoing);
         if (receipt) withheldAny = true;
-        delivered = !receipt;
+        // Sent, even with a piece withheld by policy (a private attachment):
+        // its text went out.
+        delivered = true;
         // Every delivered message must be recorded, or it is invisible to
         // recall_conversation (#203). "always" records the turn's literal
         // response instead, once, after the turn.
@@ -1128,7 +1131,7 @@ export class TurnRunner {
               const retryReceipt = await sender.deliver(outgoing);
               if (retryReceipt) withheldAny = true;
               slot.settle(deliveredEntry(block, retryReceipt));
-              return !retryReceipt;
+              return true;
             } catch (retryErr) {
               failure = retryErr;
             }

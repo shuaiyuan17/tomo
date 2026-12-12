@@ -274,7 +274,7 @@ export class AcpBackend implements TaskBackend {
 
   /**
    * The task's scratch directory. Only one this call creates is recorded,
-   * by its identity (`scratchMade`: device and inode, written before the
+   * by its identity (`scratchMade`: device, inode and birth time, written before the
    * agent starts): the cleanup deletes that directory and nothing else, not
    * one put in its place later. One already there is worked in but never
    * deleted, and so is one whose identity could not be written (a crash

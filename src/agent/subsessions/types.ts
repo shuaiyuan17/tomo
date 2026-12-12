@@ -427,7 +427,7 @@ export interface AcpTaskState {
   cwd: string;
   /** `cwd` is the task's own scratch directory (no cwd was given at spawn); see `scratchMade`. */
   scratch?: boolean;
-  /** Tomo created that scratch directory itself: its identity (device:inode). Only that very directory is ever deleted. */
+  /** Tomo created that scratch directory itself: its identity (device:inode:birth time). Only that very directory is ever deleted. */
   scratchMade?: string;
   /** The agent's session id: written right after session/new, before anything is sent on it. */
   sessionId?: string;

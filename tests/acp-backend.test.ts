@@ -288,7 +288,7 @@ describe("turn outcomes", () => {
   it("marks the scratch directory as made only when it creates it", async () => {
     const h = harness();
     await h.backend.runTurn(h.record, turn("hello"));
-    expect(h.record.acp).toMatchObject({ scratch: true, scratchMade: expect.stringMatching(/^\d+:\d+$/) });
+    expect(h.record.acp).toMatchObject({ scratch: true, scratchMade: expect.stringMatching(/^\d+:\d+:\d+$/) });
     // One already there (not Tomo's for this task): worked in, never marked.
     mkdirSync(join(dir, "theirs"), { recursive: true });
     const other = harness({}, {}, { acp: { agent: "fake", cwd: join(dir, "theirs"), scratch: true } } as Partial<SubsessionRecord>);

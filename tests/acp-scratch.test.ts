@@ -158,7 +158,7 @@ describe("an acp task's scratch directory, used by another task", () => {
 });
 
 describe("removeAcpScratch", () => {
-  const rec = (id: string, cwd: string, scratch = true) => ({ id, backend: "acp" as const, acp: { agent: "codex", cwd, ...(scratch ? { scratch: true, scratchMade: existsSync(cwd) ? idOf(cwd) : "0:0" } : {}) } });
+  const rec = (id: string, cwd: string, scratch = true) => ({ id, backend: "acp" as const, acp: { agent: "codex", cwd, ...(scratch ? { scratch: true, scratchMade: existsSync(cwd) ? idOf(cwd) : "0:0:0" } : {}) } });
 
   it("deletes only <workspace>/tmp/tasks/<id>, and only when the record says Tomo made it", () => {
     const own = join(ws, "tmp", "tasks", "s1");

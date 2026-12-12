@@ -1747,7 +1747,7 @@ export class LiveSessionManager {
   }
 
   private async dispatchTurnOnce(req: RunWithRetryRequest, token: { interrupted: boolean }): Promise<string> {
-    const { key, prompt, images, documents, steer = false, steerAudience, onBlock, onBlockAbandoned, hasShipped, origin, silentDelivery } = req;
+    const { key, prompt, images, documents, steer = false, steerAudience, onBlock, onBlockAbandoned, onBlockRetract, hasShipped, origin, silentDelivery } = req;
 
     // Did the SDK take the prompt, in any attempt?
     let handedOff = false;
@@ -1783,11 +1783,11 @@ export class LiveSessionManager {
       }
       const sessionPrompt = this.promptForSession(key, req.contextNote, session, prompt);
       return await this.runTurnOnSession(key, session, steer, () => (steer
-        ? session!.steer({ text: sessionPrompt, images, documents, onBlock, onBlockAbandoned, origin, audience: steerAudience, join: {
+        ? session!.steer({ text: sessionPrompt, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, audience: steerAudience, join: {
           replyContext: req.replyContext, onJoined: req.onJoined, onHandedOff: req.onHandedOff,
           onPromptHandedOff,
           canJoin: () => this.deps.isOwnAudienceTurn(key) } })
-        : session!.send({ text: sessionPrompt, images, documents, onBlock, onBlockAbandoned, origin, silentDelivery, replyContext: req.replyContext, onPromptHandedOff })));
+        : session!.send({ text: sessionPrompt, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery, replyContext: req.replyContext, onPromptHandedOff })));
     } catch (err) {
       // Declined before injection: nothing ran. The caller re-queues it.
       if (err instanceof SteerDeclinedError) throw err;
@@ -1906,7 +1906,7 @@ export class LiveSessionManager {
         const retryPrompt = this.promptForSession(key, req.contextNote, retrySession, prompt);
         try {
           return await this.runTurnOnSession(key, retrySession, false, () =>
-            retrySession.send({ text: retryPrompt, images, documents, onBlock, onBlockAbandoned, origin, silentDelivery, replyContext: req.replyContext, onPromptHandedOff }));
+            retrySession.send({ text: retryPrompt, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery, replyContext: req.replyContext, onPromptHandedOff }));
         } catch (retryErr) {
           // Ended as a first attempt would be: by /rewind, by shutdown, or by
           // its own timeout (closed the same way, so the turn after it waits

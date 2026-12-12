@@ -10,7 +10,7 @@ import { triggerSnippet, type UsageAttribution, type UsageSource } from "../usag
 import { isGroupSessionKey, isTaskSessionKey } from "../sessions/keys.js";
 import type { SDKMessageOrigin } from "@anthropic-ai/claude-agent-sdk";
 import { EMPTY_REPLY, STEER_MERGED, TurnInterruptedError } from "./live-session.js";
-import { SharedPromptUnavailableError, SteerDeclinedError } from "./sdk-result.js";
+import { SdkResultError, SharedPromptUnavailableError, SteerDeclinedError } from "./sdk-result.js";
 import { endsWithTrailingNoReply, extractAttachments, stripTrailingNoReply } from "./text-utils.js";
 import { type BlockSender, DeliveryPipeline, PartialDeliveryError, isAgentErrorResponse, deliveredEntry, failedDeliveryEntry } from "./delivery-pipeline.js";
 import { isNothingSent, partsSent } from "../channels/types.js";
@@ -67,6 +67,9 @@ export interface RunWithRetryRequest {
    *  TurnRequest.onBlockAbandoned). Closes that block's transcript slot in
    *  order, so a late-settling send cannot reorder the transcript. */
   onBlockAbandoned?: () => void;
+  /** A block handed to `onBlock` was superseded by the SDK: take it back where
+   *  the channel can (LiveSession's TurnRequest.onBlockRetract). */
+  onBlockRetract?: (block: string, outgoing: string) => Promise<void>;
   /**
    * True once `onBlock` has ATTEMPTED a send. Delivery is irreversible: there
    * is no unsend, so a turn that has already put a block on the owner's phone
@@ -157,6 +160,9 @@ export interface DeferredSendTurnDelivery {
 export type TurnDelivery = ReplyTurnDelivery | SendTurnDelivery | DeferredSendTurnDelivery;
 
 /** Default pause before re-sending a block the channel says never went out. */
+/** A failed turn's error text already sent under its cut-off reply (deliverCutOffReply). */
+const cutOffErrorShown = new WeakMap<SdkResultError, string>();
+
 const DEFAULT_BLOCK_RETRY_DELAY_MS = 1_000;
 /** Ceiling on a provider-requested back-off (Telegram 429 `retry_after`). The
  *  re-send runs inside the block's 60s delivery budget. */
@@ -669,6 +675,7 @@ export class TurnRunner {
         silentDelivery: isSuppressed(delivery),
         onBlock: sink.onBlock,
         onBlockAbandoned: sink.onBlockAbandoned,
+        onBlockRetract: sink.onBlockRetract,
         // Handed off counts as shipped: the manager must not re-run (or
         // re-send) input the SDK may already be acting on.
         hasShipped: () => spec.joined === true || spec.handedOff === true || sink.hasShipped(),
@@ -710,6 +717,7 @@ export class TurnRunner {
       // the `[error] …` entry the thrown-error path records for the failure
       // itself. ("on-delivery" turns have already recorded theirs as they
       // settled; this only closes out anything still in flight.)
+      await this.deliverCutOffReply(spec, sink, err);
       sink.flushBlockTranscript();
       throw err;
     } finally {
@@ -937,6 +945,8 @@ export class TurnRunner {
   private makeBlockSink(spec: TurnSpec): {
     onBlock: (block: string, outgoing?: string) => Promise<void>;
     onBlockAbandoned: () => void;
+    onBlockRetract: (block: string, outgoing: string) => Promise<void>;
+    deliverBlock: (block: string, outgoing?: string) => Promise<boolean>;
     handledAny: () => boolean;
     hasShipped: () => boolean;
     flushBlockTranscript: () => boolean;
@@ -963,6 +973,7 @@ export class TurnRunner {
     // unresolvable target must not be reported for a turn that stays silent.
     let sender: BlockSender | undefined;
     let channelName: string | undefined;
+    let sendTarget: { channel: Channel; chatId: string } | undefined;
     // Set once runWithRetry has settled — see runDelivery.
     let ended = false;
     // The block whose send is in flight. Delivery is serialized, so there is
@@ -999,7 +1010,8 @@ export class TurnRunner {
     // is the copy that goes on the wire, which the outlet guard may have
     // prefixed with an advisory. Only `sender.deliver` sees the difference —
     // classification, silence policy and the transcript stay verbatim.
-    const onBlock = async (block: string, outgoing: string = block): Promise<void> => {
+    // True when the block went out whole (nothing withheld, nothing failed).
+    const deliverBlock = async (block: string, outgoing: string = block): Promise<boolean> => {
       if (suppressed) {
         // A silent turn's text goes nowhere, and neither do the pictures and
         // files it names — the model was told to use send_message, but one
@@ -1012,18 +1024,19 @@ export class TurnRunner {
           const named = [...mediaPaths, ...stickerIds.filter((id) => /^[/~]/.test(id))];
           if (named.length) this.queueDeliveryNote(spec.key, suppressedAttachmentsNote(named));
         }
-        return;
+        return false;
       }
       // Classified on the model's literal words, then handled once, after the
       // turn, by the spec's error policy — never shipped as if it were a reply.
-      if (isAgentErrorResponse(block)) return;
+      if (isAgentErrorResponse(block)) return false;
       // The 2026-07-08 invariant, per block: text and attachments together.
-      if (endsWithTrailingNoReply(block)) return;
-      if (spec.silentMatcher(block)) return;
+      if (endsWithTrailingNoReply(block)) return false;
+      if (spec.silentMatcher(block)) return false;
 
       if (!sender) {
         const target = this.resolveSendTarget(delivery);
-        if (!target) return;
+        if (!target) return false;
+        sendTarget = target;
         channelName = target.channel.name;
         const mirror = target.channel.name !== "web" ? this.deps.mirrorMedia?.bind(this.deps) : undefined;
         const mediaRef = spec.replyContext?.turnId;
@@ -1053,9 +1066,11 @@ export class TurnRunner {
       // in the transcript.
       const slot = transcript.reserve(block);
       inFlightBlock = block;
+      let delivered = false;
       try {
         const receipt = await sender.deliver(outgoing);
         if (receipt) withheldAny = true;
+        delivered = !receipt;
         // Every delivered message must be recorded, or it is invisible to
         // recall_conversation (#203). "always" records the turn's literal
         // response instead, once, after the turn.
@@ -1108,14 +1123,14 @@ export class TurnRunner {
               const retryReceipt = await sender.deliver(outgoing);
               if (retryReceipt) withheldAny = true;
               slot.settle(deliveredEntry(block, retryReceipt));
-              return;
+              return !retryReceipt;
             } catch (retryErr) {
               failure = retryErr;
             }
           }
         }
         // An abandoned block already has its entry and its note.
-        if (!slot.isOpen()) return;
+        if (!slot.isOpen()) return false;
         log.error({ err: failure, sessionKey: spec.key }, "Block delivery failed");
         deliveryFailed = true;
         // The next turn must know: without this the model carries on as if the
@@ -1133,10 +1148,21 @@ export class TurnRunner {
         if (failure instanceof PartialDeliveryError && failure.withheld) withheldAny = true;
         slot.settle(failedDeliveryEntry(block, failure));
       }
+      return delivered;
+    };
+    const onBlock = async (block: string, outgoing?: string): Promise<void> => { await deliverBlock(block, outgoing); };
+    // Only the web view can take a message back quietly; iMessage would show
+    // "unsent" and Telegram's bot messages stay as they are, so those keep it.
+    const onBlockRetract = async (_block: string, outgoing: string): Promise<void> => {
+      if (!sendTarget?.channel.retractBlock) return;
+      const taken = await sendTarget.channel.retractBlock(sendTarget.chatId, outgoing);
+      log.info({ sessionKey: spec.key, channel: sendTarget.channel.name, taken }, "Superseded block taken back");
     };
 
     return {
       onBlock,
+      onBlockRetract,
+      deliverBlock,
       // An abandoned block (blew its delivery budget) is not known to have
       // landed either: same honesty rule as a send that threw.
       onBlockAbandoned: () => {
@@ -1198,8 +1224,13 @@ export class TurnRunner {
     }
 
     const target = this.resolveSendTarget(spec.delivery);
+    // Already in the chat, under the reply it cut short (deliverCutOffReply):
+    // only its transcript entry is left to write.
+    const shownWith = err instanceof SdkResultError ? cutOffErrorShown.get(err) : undefined;
     try {
-      if (target && await this.sendError(spec, target, visibleError)) {
+      if (shownWith !== undefined) {
+        if (target) this.appendTranscript(spec, shownWith, target.channel.name);
+      } else if (target && await this.sendError(spec, target, visibleError)) {
         // A delivered message must be recorded, whatever it says (#203). This
         // is also the entry that follows the turn's already-shipped blocks on a
         // turn that died mid-delivery, so recall reads back what the owner
@@ -1210,6 +1241,25 @@ export class TurnRunner {
       await stopTyping({ clear: true });
     }
     return false;
+  }
+
+  /**
+   * A failed turn whose last reply was cut short (SdkResultError.partialReply,
+   * held back by LiveSession): the reply goes out now through the turn's own
+   * sink (outlet rules, attachments, transcript slot), and when the error
+   * itself is for the chat it rides in the same message, so the owner gets
+   * one message, not the half reply and then the error. Marked on the error
+   * (`errorShownWith`) so handleThrownError does not send it again.
+   */
+  private async deliverCutOffReply(spec: TurnSpec, sink: { deliverBlock: (block: string, outgoing?: string) => Promise<boolean> }, err: unknown): Promise<void> {
+    if (!(err instanceof SdkResultError) || !err.partialReply) return;
+    const partial = err.partialReply;
+    if (partial.turnId !== spec.replyContext?.turnId) return;
+    const withError = spec.errors.thrown === "deliver" && !isSuppressed(spec.delivery);
+    const visibleError = withError ? formatVisibleError(spec.errors.visibleError, shortErrorMessage(err)) : undefined;
+    const outgoing = visibleError ? `${partial.outgoing}\n\n${visibleError}` : partial.outgoing;
+    const delivered = await sink.deliverBlock(partial.text, outgoing);
+    if (delivered && visibleError) cutOffErrorShown.set(err, visibleError);
   }
 
   /**

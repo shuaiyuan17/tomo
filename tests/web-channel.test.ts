@@ -136,6 +136,25 @@ describe("WebChannel", () => {
     await channel.send({ chatId: second, text: "second block" });
     expect(events.filter((e) => e.type === "block").map((e) => [e.requestId, e.text])).toEqual([[first, "first block"], [second, "second block"]]);
   });
+  it("takes back a superseded block by its text, newest first, and never reuses a block id", async () => {
+    const { channel, events } = setup();
+    const requestId = randomUUID(); const other = randomUUID();
+    await channel.receive({ requestId, text: "q" });
+    await channel.receive({ requestId: other, text: "q2" });
+    await channel.send({ chatId: requestId, text: "keep" });
+    await channel.send({ chatId: requestId, text: "draft" });
+    await channel.send({ chatId: other, text: "draft" });
+    const before = channel.snapshot().blocks.map((b) => b.id);
+    await expect(channel.retractBlock(requestId, "draft\n")).resolves.toBe(true);
+    await expect(channel.retractBlock(requestId, "draft")).resolves.toBe(false);
+    await expect(channel.retractBlock(requestId, "never sent")).resolves.toBe(false);
+    const retracted = events.filter((e) => e.type === "block-retract");
+    expect(retracted).toEqual([{ type: "block-retract", sessionId: channel.ownerId, requestId, id: before[1] }]);
+    expect(channel.snapshot().blocks.map((b) => [b.requestId, b.text])).toEqual([[requestId, "keep"], [other, "draft"]]);
+    await channel.send({ chatId: requestId, text: "replacement" });
+    const ids = channel.snapshot().blocks.map((b) => b.id);
+    expect(new Set([...before, ...ids]).size).toBe(4);
+  });
   it("bounds mailbox bytes and leaves failed delivery visible through turn completion", async () => {
     const { channel, bus } = setup();
     const requestId = randomUUID();

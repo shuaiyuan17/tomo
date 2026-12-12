@@ -1,5 +1,6 @@
 /** Per-block rendering rules for assistant content (thinking, scaffold leaks, NO_REPLY, fabricated markers). */
 
+import { ownerT } from "../i18n/index.js";
 import { endsWithTrailingNoReply } from "./text-utils.js";
 import { filterScaffoldLeak } from "./scaffold-filter.js";
 import { detectFabricatedMarkers, type FabricatedMarker } from "./inbound-markers.js";
@@ -19,6 +20,22 @@ export const THINKING_MARKER = "💭 ";
 export interface ResponseBlock {
   type: "text" | "thinking";
   text: string;
+  /**
+   * A reply cut short (the SDK's `aborted`: an interrupt or a broken stream,
+   * possibly mid-word). Its text already carries the cut-off mark
+   * (withCutOffMark), so the turn's response reads as unfinished too.
+   */
+  partial?: true;
+}
+
+/**
+ * A cut-off reply as it ships: the text, an ellipsis where it stopped, and a
+ * short mark on its own line, in the owner's language. A mark rather than a
+ * silent drop: half a reply is still worth having, but nobody should read it
+ * as the whole answer (and the model reads it back that way too).
+ */
+export function withCutOffMark(text: string): string {
+  return `${text.trimEnd()}…\n${ownerT("notices")("reply.cutOff")}`;
 }
 
 /**

@@ -78,6 +78,8 @@ export const notices = {
     recoveryUsageLimit: "Recovery: wait for the usage window to reset (/usage shows when).",
     recoveryOther: "Recovery: check the Tomo log (~/.tomo/logs/tomo.log) for details.",
   },
+  /** Under a reply the model was cut off in (an interrupt or a broken connection). */
+  reply: { cutOff: "(reply cut off)" },
   error: {
     prefix: "[error] {{error}}",
     cron: "[error] cron failed: {{error}}",

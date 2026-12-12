@@ -71,6 +71,7 @@ export const notices = {
     recoveryUsageLimit: "恢复方法：等用量窗口重置（/usage 可以看到时间）。",
     recoveryOther: "恢复方法：查看 Tomo 日志（~/.tomo/logs/tomo.log）了解详情。",
   },
+  reply: { cutOff: "（回复中断）" },
   error: {
     prefix: "[错误] {{error}}",
     cron: "[错误] cron 失败：{{error}}",

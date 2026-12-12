@@ -38,7 +38,7 @@ interface H {
   restart(): AcpBackend;
 }
 
-function harness(env: Record<string, string> = {}, agentOver: Partial<AcpAgentConfig> = {}, recordOver: Partial<SubsessionRecord> = {}): H {
+function harness(env: Record<string, string> = {}, agentOver: Partial<AcpAgentConfig> = {}, recordOver: Partial<SubsessionRecord> = {}, bridgeGate?: Promise<void>): H {
   const logFile = join(dir, "agent.log");
   const cwd = join(dir, "work");
   const agent: AcpAgentConfig = {
@@ -61,11 +61,11 @@ function harness(env: Record<string, string> = {}, agentOver: Partial<AcpAgentCo
       updateAcp: (_id, patch) => { if (h.record.acp) patch(h.record.acp); return h.record.acp; },
       noteUpdate: (_id, text) => { h.updates.push(text); },
       noteToolUse: () => { h.tools += 1; },
-      openBridge: async () => ({
+      openBridge: async () => { await bridgeGate; return {
         mcpServer: { name: "tomo", command: "/bin/true", args: ["task-bridge"], env: [{ name: "TOMO_TASK_TOKEN", value: "tok" }] },
         socketPath: join(dir, "x.sock"),
         close: async () => { h.bridgeClosed += 1; },
-      }),
+      }; },
       systemPrompt: () => "SYSTEM-PROMPT",
       clientVersion: "test",
     });
@@ -232,6 +232,31 @@ describe("turn outcomes", () => {
     expect(died.ok).toBe(false);
     expect(await h.backend.runTurn(h.record, turn("after"))).toEqual({ ok: true });
     expect(h.log().some((e) => e.recv === "session/resume")).toBe(true);
+  });
+});
+
+describe("stopping", () => {
+  it("a stop while the bridge opens keeps the agent from starting", async () => {
+    let open!: () => void;
+    const gate = new Promise<void>((r) => { open = r; });
+    const h = harness({}, {}, {}, gate);
+    const running = h.backend.runTurn(h.record, turn("hello"));
+    await new Promise((r) => setTimeout(r, 20));
+    await h.backend.stop(h.record, 5000);
+    open();
+    expect(await running).toEqual({ ok: false, stopped: true });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(h.log()).toEqual([]);
+    expect(h.bridgeClosed).toBe(1);
+    expect(h.backend.hasLiveSession(h.record)).toBe(false);
+  });
+
+  it("an agent that exits takes the commands it started with it", async () => {
+    const h = harness();
+    const out = await h.backend.runTurn(h.record, turn("do:orphan"));
+    expect(out.ok).toBe(false);
+    const sleeper = h.log().find((e) => e.sleeping)?.sleeping as number;
+    await waitFor(() => !alive(sleeper));
   });
 });
 

@@ -202,4 +202,14 @@ describe("acp config", () => {
     expect(configIssues.some((i) => i.includes("acp.agents.other"))).toBe(true);
     expect(config.acp.roots).toEqual([join(loader.home(), "Developer")]);
   });
+  it("leaves out an agent that would run unfenced", async () => {
+    const { config, configIssues } = await loader.load({ acp: { agents: {
+      codex: { sessionOptions: { mode: "agent" } },
+      bare: { command: "/x/some-agent", sessionOptions: {} },
+      wrapped: { command: "/opt/bin/codex-acp", sessionOptions: { model: "x" } },
+      fine: { command: "/opt/bin/codex-acp", sessionOptions: { mode: "read-only" } },
+    } } });
+    expect(Object.keys(config.acp.agents).sort()).toEqual(["fine"]);
+    for (const name of ["codex", "bare", "wrapped"]) expect(configIssues.some((i) => i.startsWith(`acp.agents.${name}:`))).toBe(true);
+  });
 });

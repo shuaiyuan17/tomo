@@ -8,6 +8,7 @@
 //   "do:escalate" a shell command outside the sandbox, asking permission
 //   "do:sleep"    starts `sleep 60` in its process group, waits for a cancel
 //   "do:die"      exits mid-turn
+//   "do:orphan"   starts `sleep 60` in its process group, then exits mid-turn
 //   "do:quota"    answers the prompt with error -32003
 //   "do:refuse"   ends with stopReason "refusal"
 //   anything else a message, a tool call, a usage update, end_turn
@@ -80,6 +81,12 @@ async function prompt(m) {
     return done("cancelled");
   }
   if (text.includes("do:die")) { log({ dying: true }); process.exit(3); }
+  if (text.includes("do:orphan")) {
+    const child = spawn("sleep", ["60"], { stdio: "ignore" });
+    log({ sleeping: child.pid });
+    setTimeout(() => process.exit(3), 100);
+    return;
+  }
   if (text.includes("do:quota")) return send({ jsonrpc: "2.0", id: m.id, error: { code: -32003, message: "You've hit your usage limit." } });
   if (text.includes("do:refuse")) return done("refusal");
   update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "working" } });

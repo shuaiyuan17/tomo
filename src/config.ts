@@ -893,6 +893,24 @@ function parseManagedAgentsConfig(raw: unknown): ManagedAgentsConfig {
   };
 }
 
+/** Codex modes whose sandbox Codex keeps by itself (its other modes approve escalations without asking). */
+const CODEX_FENCED_MODES = ["read-only", "workspace-write"];
+
+/**
+ * Why an agent entry would run without its sandbox fence, or undefined.
+ * Every agent pins at least one session option (its sandbox mode); a Codex
+ * agent (named codex, or started through codex-acp) pins a mode Codex keeps
+ * a sandbox in.
+ */
+function acpFenceProblem(name: string, agent: AcpAgentConfig): string | undefined {
+  if (Object.keys(agent.sessionOptions).length === 0) return "pins no sessionOptions (its sandbox mode), so nothing fences it";
+  const codex = name === "codex" || /(^|\/)codex-acp$/.test(agent.command);
+  if (codex && !CODEX_FENCED_MODES.includes(agent.sessionOptions.mode ?? "")) {
+    return `sessionOptions.mode must be ${CODEX_FENCED_MODES.join(" or ")} for Codex: its other modes approve steps outside the sandbox on their own`;
+  }
+  return undefined;
+}
+
 /** Field by field; an agent entry merges over the built-in one of its name (its env and sessionOptions key by key). */
 function parseAcpConfig(raw: unknown): AcpConfig {
   const entry = validated("acp", z.looseObject({}), raw, {}) as Record<string, unknown>;
@@ -918,13 +936,20 @@ function parseAcpConfig(raw: unknown): AcpConfig {
       issues.push(`acp.agents.${name}: needs a "command" (left out)`);
       continue;
     }
-    agents[name] = {
+    const merged: AcpAgentConfig = {
       command: parsed.command ?? base!.command,
       args: parsed.args ?? base?.args ?? [],
       env: { ...base?.env, ...parsed.env },
       label: parsed.label ?? base?.label ?? name,
       sessionOptions: { ...base?.sessionOptions, ...parsed.sessionOptions },
     };
+    const fence = acpFenceProblem(name, merged);
+    if (fence) {
+      issues.push(`acp.agents.${name}: ${fence} (left out)`);
+      delete agents[name];
+      continue;
+    }
+    agents[name] = merged;
   }
   return {
     enabled: validated("acp.enabled", boolLike, entry.enabled, false),

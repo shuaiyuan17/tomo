@@ -214,16 +214,12 @@ export class AcpConnection {
    * once the process has exited (or right away when it already has).
    */
   async kill(graceMs = 3000): Promise<void> {
-    if (this.exited) return;
-    const pid = this.child.pid;
-    const signal = (sig: NodeJS.Signals) => {
-      try {
-        if (pid !== undefined) process.kill(-pid, sig);
-        else this.child.kill(sig);
-      } catch {
-        try { this.child.kill(sig); } catch { /* gone */ }
-      }
-    };
+    const signal = (sig: NodeJS.Signals) => this.signalGroup(sig);
+    // The leader is gone, but a command it started may still run in its group.
+    if (this.exited) {
+      signal("SIGKILL");
+      return;
+    }
     const exited = new Promise<void>((resolve) => this.exitWaiters.push(resolve));
     signal("SIGTERM");
     const timer = setTimeout(() => signal("SIGKILL"), graceMs);
@@ -232,6 +228,17 @@ export class AcpConnection {
     clearTimeout(timer);
     // The group may outlive its leader (a command the agent started): make sure.
     signal("SIGKILL");
+  }
+
+  /** Signal the agent's process group (its commands too); never throws. */
+  private signalGroup(sig: NodeJS.Signals): void {
+    const pid = this.child.pid;
+    try {
+      if (pid !== undefined) process.kill(-pid, sig);
+      else this.child.kill(sig);
+    } catch {
+      try { this.child.kill(sig); } catch { /* gone */ }
+    }
   }
 
   private request(method: string, params: Record<string, unknown>): Promise<unknown> {
@@ -317,6 +324,8 @@ export class AcpConnection {
     if (this.exited) return;
     this.exited = true;
     this.exitDetail = detail;
+    // The agent died (or ended): nothing it started may outlive it.
+    this.signalGroup("SIGKILL");
     for (const p of this.pending.values()) p.reject(new AcpClosedError(`the agent ${detail}`));
     this.pending.clear();
     for (const w of this.exitWaiters.splice(0)) w();

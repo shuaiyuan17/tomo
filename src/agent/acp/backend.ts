@@ -89,6 +89,8 @@ interface Live {
   pins?: Record<string, string>;
   /** A pinned option moved mid-session: why the turn fails. */
   violation?: string;
+  /** While the pins are being set: what the agent's updates reported for each, and when (message seq). */
+  pinReports?: Map<string, { value: unknown; seq: number }>;
 }
 
 /** Why a turn could not run, in words the owner can act on. */
@@ -274,7 +276,7 @@ export class AcpBackend implements TaskBackend {
       throw new StoppedError("stopped");
     }
     const handlers: AcpHandlers = {
-      onUpdate: (sessionId, update) => this.onUpdate(id, sessionId, update),
+      onUpdate: (sessionId, update, seq) => this.onUpdate(id, sessionId, update, seq),
       onPermission: async (request) => this.onPermission(id, request),
       onExit: (detail) => log.info({ id, detail }, "ACP agent process ended"),
     };
@@ -348,7 +350,7 @@ export class AcpBackend implements TaskBackend {
     for (const [id, value] of prefer) {
       if (!id || !value) continue;
       try {
-        options = await live.conn.setConfigOption(sessionId, id, value);
+        ({ options } = await live.conn.setConfigOption(sessionId, id, value));
         const now = options.find((o) => o.id === id)?.currentValue;
         if (now !== value) this.safely(record.id, () => this.deps.noteUpdate(record.id, `${agent.label} kept ${id} ${JSON.stringify(now ?? null)}; ${JSON.stringify(value)} did not take.`));
       } catch (err) {
@@ -356,20 +358,32 @@ export class AcpBackend implements TaskBackend {
         this.safely(record.id, () => this.deps.noteUpdate(record.id, `${agent.label} refused ${id} ${JSON.stringify(value)}: ${truncate(describe(err), 120)}`));
       }
     }
-    for (const [id, value] of Object.entries(agent.sessionOptions)) {
-      try {
-        options = await live.conn.setConfigOption(sessionId, id, value);
-      } catch (err) {
-        throw new SetupError(`could not set the agent's session option ${id}=${value} (${describe(err)}); no turn runs without it`);
+    // From here every update that reports a pinned option is kept with its place in the stream.
+    live.pinReports = new Map();
+    let lastSeq = 0;
+    try {
+      for (const [id, value] of Object.entries(agent.sessionOptions)) {
+        try {
+          ({ options, seq: lastSeq } = await live.conn.setConfigOption(sessionId, id, value));
+        } catch (err) {
+          throw new SetupError(`could not set the agent's session option ${id}=${value} (${describe(err)}); no turn runs without it`);
+        }
       }
+      // The last answer's values, moved by any update that came after it.
+      const final = options.map((o) => {
+        const later = live.pinReports!.get(o.id);
+        return later && later.seq > lastSeq ? { ...o, currentValue: later.value } : o;
+      });
+      const off = pinViolation(agent.sessionOptions, final);
+      if (off) throw new SetupError(`${off}; no turn runs without it`);
+      live.pins = agent.sessionOptions;
+    } finally {
+      delete live.pinReports;
     }
-    const off = pinViolation(agent.sessionOptions, options);
-    if (off) throw new SetupError(`${off}; no turn runs without it`);
-    live.pins = agent.sessionOptions;
   }
 
 
-  private onUpdate(id: string, sessionId: string, update: AcpSessionUpdate): void {
+  private onUpdate(id: string, sessionId: string, update: AcpSessionUpdate, seq = 0): void {
     const live = this.live.get(id);
     if (!live || live.replaying || (live.sessionId && sessionId !== live.sessionId)) return;
     const u = update as AcpSessionUpdate & { toolCallId?: unknown; kind?: unknown; title?: unknown; rawInput?: unknown; used?: unknown; size?: unknown };
@@ -393,9 +407,18 @@ export class AcpBackend implements TaskBackend {
       live.usage = { used: u.used, size: u.size };
       return;
     }
+    const raw = update as Record<string, unknown>;
+    if (live.pinReports) {
+      if (u.sessionUpdate === "config_option_update" && Array.isArray(raw.configOptions)) {
+        for (const o of raw.configOptions) {
+          if (o && typeof o === "object" && typeof (o as { id?: unknown }).id === "string") live.pinReports.set((o as { id: string }).id, { value: (o as { currentValue?: unknown }).currentValue, seq });
+        }
+      } else if (u.sessionUpdate === "current_mode_update" && typeof raw.currentModeId === "string") {
+        live.pinReports.set("mode", { value: raw.currentModeId, seq });
+      }
+    }
     // A pinned option the agent reports moved (a mode switch of its own): the fence is gone, so is the agent.
     if (live.pins && !live.violation) {
-      const raw = update as Record<string, unknown>;
       let off: string | undefined;
       if (u.sessionUpdate === "config_option_update" && Array.isArray(raw.configOptions)) {
         const reported = raw.configOptions.filter((o): o is AcpConfigOption => !!o && typeof o === "object" && typeof (o as { id?: unknown }).id === "string");

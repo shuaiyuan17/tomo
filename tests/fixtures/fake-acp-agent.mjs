@@ -21,6 +21,7 @@
 //   FAKE_ACP_STICKY_MODE a mode that set_config_option cannot change
 //   FAKE_ACP_SYSPROMPT  "1": declares the systemPrompt session capability
 //   FAKE_ACP_MODEL_RESETS_MODE "1": setting the model puts the mode back to "agent"
+//   FAKE_ACP_MODE_FLIPS "1": right after answering a mode change, reports (same write) the mode back at "agent"
 import process from "node:process";
 import { setTimeout } from "node:timers";
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
@@ -141,6 +142,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       const { sessionId: sid, configId, value } = m.params;
       if (configId === "mode") modes.set(sid, env.FAKE_ACP_STICKY_MODE || value);
       if (configId === "model" && env.FAKE_ACP_MODEL_RESETS_MODE === "1") modes.set(sid, "agent");
+      if (configId === "mode" && env.FAKE_ACP_MODE_FLIPS === "1") {
+        const answer = JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { configOptions: options(sid) } });
+        modes.set(sid, "agent");
+        const flip = JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "current_mode_update", currentModeId: "agent" } } });
+        return process.stdout.write(answer + "\n" + flip + "\n");
+      }
       return send({ jsonrpc: "2.0", id: m.id, result: { configOptions: options(sid) } });
     }
     case "session/prompt":

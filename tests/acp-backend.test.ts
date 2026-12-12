@@ -167,6 +167,14 @@ describe("pinned session options", () => {
     expect(sets).toEqual(["model", "mode"]);
   });
 
+  it("catches a mode change reported right after the answer that set it (same write)", async () => {
+    const h = harness({ FAKE_ACP_MODE_FLIPS: "1" });
+    const out = await h.backend.runTurn(h.record, turn("hello"));
+    expect(out.ok).toBe(false);
+    expect(out.failure?.detail).toContain("session option mode");
+    expect(h.prompts()).toEqual([]);
+  });
+
   it("ends the agent when it reports a pinned option moved mid-turn", async () => {
     const h = harness();
     const out = await h.backend.runTurn(h.record, turn("do:modeswitch"));

@@ -99,7 +99,8 @@ export interface AcpSpawnSpec {
 }
 
 export interface AcpHandlers {
-  onUpdate(sessionId: string, update: AcpSessionUpdate): void;
+  /** `seq`: the order this message arrived in, among every message from the agent (see setConfigOption). */
+  onUpdate(sessionId: string, update: AcpSessionUpdate, seq: number): void;
   /** Must resolve: the agent waits for the answer. */
   onPermission(request: AcpPermissionRequest): Promise<AcpPermissionOutcome>;
   /** The process ended (any reason). */
@@ -115,13 +116,15 @@ export interface AcpSessionSetup {
 
 interface Pending {
   method: string;
-  resolve(value: unknown): void;
+  resolve(value: { result: unknown; seq: number }): void;
   reject(err: Error): void;
 }
 
 /** One running agent process and its JSON-RPC connection. */
 export class AcpConnection {
   private nextId = 1;
+  /** Messages received so far (each one's `seq`). */
+  private received = 0;
   private readonly pending = new Map<number, Pending>();
   private buffer = "";
   private stderrTail = "";
@@ -194,10 +197,15 @@ export class AcpConnection {
     return { configOptions: options(r.configOptions) };
   }
 
-  /** Set one config option; the agent answers with every option's current value. */
-  async setConfigOption(sessionId: string, configId: string, value: string): Promise<AcpConfigOption[]> {
-    const r = setupSchema.parse(await this.request("session/set_config_option", { sessionId, configId, value }));
-    return options(r.configOptions);
+  /**
+   * Set one config option; the agent answers with every option's current
+   * value. `seq` is the answer's place among the agent's messages: an update
+   * with a higher seq came after it (even if it was handled before the
+   * caller's continuation ran).
+   */
+  async setConfigOption(sessionId: string, configId: string, value: string): Promise<{ options: AcpConfigOption[]; seq: number }> {
+    const { result, seq } = await this.requestWithSeq("session/set_config_option", { sessionId, configId, value });
+    return { options: options(setupSchema.parse(result).configOptions), seq };
   }
 
   async prompt(sessionId: string, text: string): Promise<{ stopReason: string; raw: Record<string, unknown> }> {
@@ -241,7 +249,11 @@ export class AcpConnection {
     }
   }
 
-  private request(method: string, params: Record<string, unknown>): Promise<unknown> {
+  private async request(method: string, params: Record<string, unknown>): Promise<unknown> {
+    return (await this.requestWithSeq(method, params)).result;
+  }
+
+  private requestWithSeq(method: string, params: Record<string, unknown>): Promise<{ result: unknown; seq: number }> {
     if (this.exited) return Promise.reject(new AcpClosedError(`the agent is not running (${this.exitDetail})`));
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
@@ -280,6 +292,7 @@ export class AcpConnection {
     } catch {
       return; // not a JSON-RPC line (a stray log line on stdout)
     }
+    const seq = ++this.received;
     const id = message.id;
     const method = typeof message.method === "string" ? message.method : undefined;
     if (!method) {
@@ -291,14 +304,14 @@ export class AcpConnection {
       if (error && typeof error === "object") {
         p.reject(new AcpRpcError(p.method, typeof error.code === "number" ? error.code : -32603, typeof error.message === "string" ? error.message : "error", error.data));
       } else {
-        p.resolve(message.result);
+        p.resolve({ result: message.result, seq });
       }
       return;
     }
     if (method === "session/update" && id === undefined) {
       const u = updateSchema.safeParse(message.params);
       if (u.success) {
-        try { this.handlers.onUpdate(u.data.sessionId, u.data.update); } catch (err) { log.warn({ err }, "ACP update handler threw"); }
+        try { this.handlers.onUpdate(u.data.sessionId, u.data.update, seq); } catch (err) { log.warn({ err }, "ACP update handler threw"); }
       }
       return;
     }

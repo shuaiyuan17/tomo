@@ -209,6 +209,17 @@ describe("SDK error results through the turn pipeline", () => {
     expect(h.channel.sent.map((m) => m.text)).toEqual([cutOff, "[error] API Error: 500 upstream said\nNO_REPLY"]);
   });
 
+  it("a cut-off reply too long for one message goes out without the error, which follows on its own", async () => {
+    const long = `${"word ".repeat(700)}\n…(reply cut off)`;
+    const err = executionError();
+    const h = makeHarness(async (req) => {
+      err.partialReply = { text: long, outgoing: long, turnIds: [req.replyContext!.turnId!] };
+      throw err;
+    });
+    await h.runner.runTurn(replySpec(h, { replyContext: { turnId: "t1" } as never }));
+    expect(h.channel.sent.map((m) => m.text)).toEqual([long, "[error] Something went wrong while I was working on that and the turn stopped early."]);
+  });
+
   it("a cut-off reply with a sticker goes out without the error, which follows on its own and is recorded once", async () => {
     const withSticker = "Here you go\nSTICKER:sticker-abc\n…(reply cut off)";
     const err = executionError();

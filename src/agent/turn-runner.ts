@@ -160,7 +160,12 @@ export interface DeferredSendTurnDelivery {
 
 export type TurnDelivery = ReplyTurnDelivery | SendTurnDelivery | DeferredSendTurnDelivery;
 
-/** Default pause before re-sending a block the channel says never went out. */
+/**
+ * The longest cut-off reply plus error sent as one message: well under the
+ * smallest channel text limit (iMessage's 4000-character chunks, Telegram's
+ * 4096 after formatting), so the joined text is never split.
+ */
+const CUT_OFF_JOIN_MAX_CHARS = 3000;
 /**
  * A failed turn's error text already sent under its cut-off reply
  * (deliverCutOffReply), with the turn it was sent for: joined requests are
@@ -168,6 +173,7 @@ export type TurnDelivery = ReplyTurnDelivery | SendTurnDelivery | DeferredSendTu
  */
 const cutOffErrorShown = new WeakMap<SdkResultError, Map<string, string>>();
 
+/** Default pause before re-sending a block the channel says never went out. */
 const DEFAULT_BLOCK_RETRY_DELAY_MS = 1_000;
 /** Ceiling on a provider-requested back-off (Telegram 429 `retry_after`). The
  *  re-send runs inside the block's 60s delivery budget. */
@@ -1324,14 +1330,17 @@ export class TurnRunner {
     // STICKER: tags; it went out as plain text before, so any tag in it (an
     // API error quoting a path) is defused here and never sends a file.
     const visibleError = withError ? defuseAttachmentTags(formatVisibleError(spec.errors.visibleError, shortErrorMessage(err))) : undefined;
-    // Joined only to a text-only reply. One that names a picture or sticker
-    // (or holds a tag cut before its path) goes out in pieces anyway, and an
-    // error riding its caption would then be lost or doubled with a piece that
-    // fails or hangs. Nor may the joined text end on a bare NO_REPLY line,
-    // which would silence the reply too. Either way the error goes out on its
-    // own (handleThrownError).
+    // Joined only where it makes ONE message: a text-only reply that fits a
+    // single message on every channel. One that names a picture or sticker (or
+    // holds a tag cut part-way through its path; a bare trailing tag was
+    // already dropped with the mark) or one long enough to be split goes out
+    // in pieces, and the error riding one of them would be lost or doubled
+    // when another piece fails or hangs. Nor may the joined text end on a bare
+    // NO_REPLY line, which would silence the reply too. Otherwise the error
+    // goes out on its own (handleThrownError).
     const joined = visibleError ? `${partial.outgoing}\n\n${visibleError}` : undefined;
-    const together = joined !== undefined && !hasAttachmentTag(partial.outgoing) && !endsWithTrailingNoReply(joined);
+    const together = joined !== undefined && joined.length <= CUT_OFF_JOIN_MAX_CHARS
+      && !hasAttachmentTag(partial.outgoing) && !endsWithTrailingNoReply(joined);
     const outgoing = together ? joined : partial.outgoing;
     // Bounded like any block's delivery (LiveSession): a send that never
     // settles is given up on, and the error then goes out on its own.

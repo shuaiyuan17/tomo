@@ -442,3 +442,69 @@ it("with reduced motion all of it is instant: overlays appear and go at once, a 
   await page.mouse.up();
   await browserExpect.poll(() => win.evaluate((el) => parseFloat(el.style.left))).toBeCloseTo(left - 200, 0);
 });
+
+/** One frame of a theme switch: the page's theme, the session picker's colour, and what animates. */
+interface ThemeFrame { dark: boolean; switching: string | null; pill: string; pillTransitions: number; fades: Array<{ pseudo: string; duration: number }> }
+const pill = '#sidebar button[aria-labelledby="session-label session-value"]';
+/** Every frame from just before `act` until the switch to `dark` is over (the attribute gone, nothing animating), then a few more. */
+async function themeFrames(page: Page, dark: boolean, act: () => Promise<void>): Promise<ThemeFrame[]> {
+  await page.evaluate((selector) => {
+    const state = { out: [] as ThemeFrame[], stop: false };
+    (window as unknown as { theme$: typeof state }).theme$ = state;
+    const tick = () => {
+      const el = document.querySelector(selector)!;
+      state.out.push({
+        dark: document.documentElement.classList.contains("dark"), switching: document.documentElement.getAttribute("data-theme-switch"),
+        pill: getComputedStyle(el).backgroundColor, pillTransitions: el.getAnimations().filter((a) => a instanceof CSSTransition).length,
+        fades: document.getAnimations().map((a) => ({ pseudo: (a.effect as KeyframeEffect | null)?.pseudoElement ?? "", duration: Number(a.effect?.getTiming().duration) }))
+          .filter((a) => a.pseudo.startsWith("::view-transition")),
+      });
+      if (!state.stop) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }, pill);
+  await act();
+  const last = () => page.evaluate(() => (window as unknown as { theme$: { out: ThemeFrame[] } }).theme$.out.at(-1)!);
+  await browserExpect.poll(async () => { const frame = await last(); return frame.dark === dark && frame.switching === null && !frame.fades.length && !frame.pillTransitions; }, { timeout: 10_000 }).toBe(true);
+  await page.waitForTimeout(100);
+  return page.evaluate(() => { const state = (window as unknown as { theme$: { out: ThemeFrame[]; stop: boolean } }).theme$; state.stop = true; return state.out; });
+}
+const themeFmt = (frames: ThemeFrame[]) => frames.map((f) => `${f.dark ? "D" : "L"}${f.switching === null ? "" : `[${f.switching}]`}:${f.pill}${f.pillTransitions ? "!t" : ""}${f.fades.length ? `~${f.fades.length}` : ""}`).join(" ");
+
+it("a theme switch crossfades the page as one surface: no control trails behind in its own transition", async () => {
+  const page = await open();
+  await page.getByRole("radio", { name: "Light theme" }).click();
+  await browserExpect.poll(() => page.evaluate(() => document.documentElement.hasAttribute("data-theme-switch"))).toBe(false);
+  for (const [to, dark] of [["Dark theme", true], ["Light theme", false]] as const) {
+    const before = await page.locator(pill).evaluate((el) => getComputedStyle(el).backgroundColor);
+    const frames = await themeFrames(page, dark, () => page.getByRole("radio", { name: to }).click());
+    const final = frames.at(-1)!.pill;
+    expect(final, themeFmt(frames)).not.toBe(before);
+    expect(frames.at(-1)!.dark).toBe(dark);
+    // (a) The root crossfades, old and new, over --motion-move (200 ms).
+    const fades = frames.flatMap((f) => f.fades);
+    for (const pseudo of ["::view-transition-old(root)", "::view-transition-new(root)"]) {
+      expect(fades.some((f) => f.pseudo === pseudo && f.duration === 200), `${pseudo} in ${JSON.stringify(fades.slice(0, 6))}`).toBe(true);
+    }
+    // (b) From the first frame in the new theme, the pill is already in its final colour: never between the two.
+    const switched = frames.filter((f) => f.dark === dark);
+    expect(switched.every((f) => f.pill === final && !f.pillTransitions), themeFmt(frames)).toBe(true);
+    expect(frames.every((f) => f.pill === before || f.pill === final), themeFmt(frames)).toBe(true);
+    // (c) Afterwards nothing is left switched off.
+    expect(frames.at(-1)!.switching).toBeNull();
+  }
+  // (c) …and a hover transitions as before.
+  await page.locator(pill).hover();
+  await browserExpect.poll(() => page.locator(pill).evaluate((el) => el.getAnimations().some((a) => a instanceof CSSTransition))).toBe(true);
+});
+
+it("with reduced motion a theme switch is instant: no crossfade, no transition, one frame", async () => {
+  const page = await open("", { reducedMotion: "reduce" });
+  await page.getByRole("radio", { name: "Light theme" }).click();
+  const before = await page.locator(pill).evaluate((el) => getComputedStyle(el).backgroundColor);
+  const frames = await themeFrames(page, true, () => page.getByRole("radio", { name: "Dark theme" }).click());
+  expect(frames.at(-1)!.dark).toBe(true);
+  expect(frames.at(-1)!.pill, themeFmt(frames)).not.toBe(before);
+  expect(frames.every((f) => !f.fades.length && !f.pillTransitions), themeFmt(frames)).toBe(true);
+  expect(frames.every((f) => f.pill === (f.dark ? frames.at(-1)!.pill : before)), themeFmt(frames)).toBe(true);
+});

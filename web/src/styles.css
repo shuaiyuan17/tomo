@@ -436,6 +436,15 @@ html[data-intro] .intro-wait { opacity: 0; }
 /* A name that comes with its view's chunk (the Study's tabs): a name's rise, on the same terms as content. */
 .intro-title { --intro-y: 4px; animation: intro-rise var(--intro-title) var(--ease-enter) var(--intro-delay, 0ms) backwards; }
 
+/* The theme switch (switchTheme in theme.ts) is one surface changing: while it is in flight no element runs
+   its own colour transition (each would trail the page by its ~120 ms, and the crossfade's new picture
+   would catch it half-way). Where the browser has view transitions the old and new page crossfade
+   (`data-theme-switch="fade"`, set only for this switch, so no other view transition is touched). */
+html[data-theme-switch], html[data-theme-switch] *, html[data-theme-switch] *::before, html[data-theme-switch] *::after { transition: none !important; }
+html[data-theme-switch="fade"]::view-transition-group(root),
+html[data-theme-switch="fade"]::view-transition-old(root),
+html[data-theme-switch="fade"]::view-transition-new(root) { animation-duration: var(--motion-move); animation-timing-function: var(--ease-soft); }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
   /* The highlight still shows, without the fade. */

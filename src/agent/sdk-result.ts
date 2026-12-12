@@ -196,11 +196,12 @@ export class SdkResultError extends Error {
 
   /**
    * The reply this turn's model was cut short in (`aborted`), not shipped:
-   * TurnRunner sends it with the error as one message, for the request whose
-   * `turnId` this is (a joined request rejected with the same error does not).
-   * `text` / `outgoing` as LiveSession hands a block to `onBlock`.
+   * TurnRunner sends it with the error as one message, for each request in
+   * `turnIds`: the turn's owner and the joined requests its blocks are
+   * mirrored to (LiveSession.shipBlock), not every request rejected with this
+   * error. `text` / `outgoing` as LiveSession hands a block to `onBlock`.
    */
-  partialReply?: { text: string; outgoing: string; turnId: string };
+  partialReply?: { text: string; outgoing: string; turnIds: string[] };
 
   /**
    * The login was refused before the model did anything: no tool call, no

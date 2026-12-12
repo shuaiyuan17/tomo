@@ -166,10 +166,10 @@ describe("SDK error results through the turn pipeline", () => {
 
   // A reply the SDK cut short (`aborted`) on a turn that then failed: one
   // message, the half reply with its mark and the error under it.
-  const cutOff = "Half an ans…\n(reply cut off)";
+  const cutOff = "Half an ans\n…(reply cut off)";
   const failedWithCutOff = (turnId: string | undefined) => {
     const err = executionError();
-    err.partialReply = { text: cutOff, outgoing: cutOff, turnId: turnId ?? "" };
+    err.partialReply = { text: cutOff, outgoing: cutOff, turnIds: turnId ? [turnId] : [] };
     return err;
   };
 

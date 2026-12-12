@@ -36,7 +36,9 @@ export interface ResponseBlock {
  * as the whole answer (and the model reads it back that way too).
  */
 export function withCutOffMark(text: string): string {
-  return `${text.trimEnd()}…\n${ownerT("notices")("reply.cutOff")}`;
+  // On a line of its own: the last line may be a MEDIA:/STICKER: tag, which
+  // an ellipsis stuck to it would break.
+  return `${text.trimEnd()}\n…${ownerT("notices")("reply.cutOff")}`;
 }
 
 /**

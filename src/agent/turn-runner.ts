@@ -19,6 +19,7 @@ import { formatInboundStamp } from "./inbound-markers.js";
 import type { OwnerText } from "../i18n/index.js";
 import { formatVisibleError, isSafeguardError, type VisibleErrorKind } from "./api-errors.js";
 import { sleep } from "../sleep.js";
+import { DELIVERY_TIMEOUT_MS, withDeliveryTimeout } from "./turn-timeouts.js";
 
 /** A sub-session mirror note in flight (Agent: SubsessionService.mirrorNote). */
 export interface MirrorTicket {
@@ -165,7 +166,7 @@ export type TurnDelivery = ReplyTurnDelivery | SendTurnDelivery | DeferredSendTu
  * (deliverCutOffReply), with the turn it was sent for: joined requests are
  * rejected with the same error object and still send their own.
  */
-const cutOffErrorShown = new WeakMap<SdkResultError, { turnId: string; text: string }>();
+const cutOffErrorShown = new WeakMap<SdkResultError, Map<string, string>>();
 
 const DEFAULT_BLOCK_RETRY_DELAY_MS = 1_000;
 /** Ceiling on a provider-requested back-off (Telegram 429 `retry_after`). The
@@ -1242,8 +1243,8 @@ export class TurnRunner {
     const target = this.resolveSendTarget(spec.delivery);
     // Already in the chat, under the reply it cut short (deliverCutOffReply):
     // only its transcript entry is left to write.
-    const shown = err instanceof SdkResultError ? cutOffErrorShown.get(err) : undefined;
-    const shownWith = shown && shown.turnId === spec.replyContext?.turnId ? shown.text : undefined;
+    const turnId = spec.replyContext?.turnId;
+    const shownWith = err instanceof SdkResultError && turnId ? cutOffErrorShown.get(err)?.get(turnId) : undefined;
     try {
       if (shownWith !== undefined) {
         if (target) this.appendTranscript(spec, shownWith, target.channel.name);
@@ -1268,15 +1269,34 @@ export class TurnRunner {
    * one message, not the half reply and then the error. Marked on the error
    * (`errorShownWith`) so handleThrownError does not send it again.
    */
-  private async deliverCutOffReply(spec: TurnSpec, sink: { deliverBlock: (block: string, outgoing?: string) => Promise<boolean> }, err: unknown): Promise<void> {
+  private async deliverCutOffReply(
+    spec: TurnSpec,
+    sink: { deliverBlock: (block: string, outgoing?: string) => Promise<boolean>; onBlockAbandoned: () => void },
+    err: unknown,
+  ): Promise<void> {
     if (!(err instanceof SdkResultError) || !err.partialReply) return;
     const partial = err.partialReply;
-    if (partial.turnId !== spec.replyContext?.turnId) return;
+    const turnId = spec.replyContext?.turnId;
+    if (!turnId || !partial.turnIds.includes(turnId)) return;
     const withError = spec.errors.thrown === "deliver" && !isSuppressed(spec.delivery);
     const visibleError = withError ? formatVisibleError(spec.errors.visibleError, shortErrorMessage(err)) : undefined;
     const outgoing = visibleError ? `${partial.outgoing}\n\n${visibleError}` : partial.outgoing;
-    const delivered = await sink.deliverBlock(partial.text, outgoing);
-    if (delivered && visibleError) cutOffErrorShown.set(err, { turnId: partial.turnId, text: visibleError });
+    // Bounded like any block's delivery (LiveSession): a send that never
+    // settles is given up on, and the error then goes out on its own.
+    let delivered = false;
+    try {
+      await withDeliveryTimeout(sink.deliverBlock(partial.text, outgoing).then((ok) => { delivered = ok; }), DELIVERY_TIMEOUT_MS,
+        `Cut-off reply delivery timed out after ${DELIVERY_TIMEOUT_MS / 1000}s`);
+    } catch (timeout) {
+      log.warn({ err: timeout, sessionKey: spec.key }, "Gave up on delivering a cut-off reply");
+      sink.onBlockAbandoned();
+      return;
+    }
+    if (delivered && visibleError) {
+      const shown = cutOffErrorShown.get(err) ?? new Map<string, string>();
+      shown.set(turnId, visibleError);
+      cutOffErrorShown.set(err, shown);
+    }
   }
 
   /**

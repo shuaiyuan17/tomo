@@ -1442,7 +1442,18 @@ export class LiveSession {
       const prepared = this.prepareBlock(held.block);
       const turnId = this.currentRequest?.replyContext?.turnId;
       // Without a TurnRunner request behind it (an autonomous turn), it ships here.
-      if (failure && prepared && this.currentRequest?.onBlock && turnId) failure.partialReply = { ...prepared, turnId };
+      if (failure && prepared && this.currentRequest?.onBlock && turnId) {
+        // The same requests shipBlock mirrors a block to.
+        const turnIds = [turnId];
+        const seen = new Set([this.currentRequest.replyContext?.channel]);
+        for (const joined of this.mergedRequests) {
+          const id = joined.replyContext?.turnId;
+          if (!joined.mirrorJoined || !joined.onBlock || !id || seen.has(joined.replyContext?.channel)) continue;
+          seen.add(joined.replyContext?.channel);
+          turnIds.push(id);
+        }
+        failure.partialReply = { ...prepared, turnIds };
+      }
       else await this.shipBlock(held.block, this.messageRecord(held.uuid)?.shipped);
     }
     if (!failure && !stopped && !this.parts.some((part) => part.type === "text")) {

@@ -2205,8 +2205,8 @@ describe("LiveSession cut-off (aborted) and superseded replies", () => {
     expect(shipped).toEqual([]);
     harness.pushEvent(resultEvent());
     const response = await turn;
-    expect(shipped).toEqual(["Here is the plan: first we refa…\n(reply cut off)"]);
-    expect(response).toBe("Here is the plan: first we refa…\n(reply cut off)");
+    expect(shipped).toEqual(["Here is the plan: first we refa\n…(reply cut off)"]);
+    expect(response).toBe("Here is the plan: first we refa\n…(reply cut off)");
   });
 
   it("ships a held cut-off reply, marked, before the turn's next block", async () => {
@@ -2217,7 +2217,7 @@ describe("LiveSession cut-off (aborted) and superseded replies", () => {
     harness.pushEvent(frame("Half a thou", { uuid: "a1", aborted: true }));
     harness.pushEvent(frame("Second answer", { uuid: "a2" }));
     await waitFor(() => shipped.length === 2);
-    expect(shipped).toEqual(["Half a thou…\n(reply cut off)", "Second answer"]);
+    expect(shipped).toEqual(["Half a thou\n…(reply cut off)", "Second answer"]);
     harness.pushEvent(resultEvent());
     await turn;
   });
@@ -2234,7 +2234,7 @@ describe("LiveSession cut-off (aborted) and superseded replies", () => {
     const err = await outcome;
     expect(err).toBeInstanceOf(SdkResultError);
     expect((err as InstanceType<typeof SdkResultError>).partialReply).toEqual({
-      text: "The answer is…\n(reply cut off)", outgoing: "The answer is…\n(reply cut off)", turnId: "turn-1" });
+      text: "The answer is\n…(reply cut off)", outgoing: "The answer is\n…(reply cut off)", turnIds: ["turn-1"] });
     expect(shipped).toEqual([]);
   });
 
@@ -2290,7 +2290,7 @@ describe("LiveSession cut-off (aborted) and superseded replies", () => {
     await flushMicrotasks(20);
     harness.fail(new Error("socket hang up"));
     expect(await outcome).toBeInstanceOf(Error);
-    expect(shipped).toEqual(["Partly the…\n(reply cut off)"]);
+    expect(shipped).toEqual(["Partly the\n…(reply cut off)"]);
   });
 
   it("ships a failed autonomous turn's cut-off reply itself: no TurnRunner request to hand it to", async () => {
@@ -2301,7 +2301,7 @@ describe("LiveSession cut-off (aborted) and superseded replies", () => {
     harness.pushEvent(frame("Background new", { uuid: "a1", aborted: true }));
     harness.pushEvent(failedResult());
     await waitFor(() => shipped.length === 1);
-    expect(shipped).toEqual(["Background new…\n(reply cut off)"]);
+    expect(shipped).toEqual(["Background new\n…(reply cut off)"]);
     session.close();
   });
 

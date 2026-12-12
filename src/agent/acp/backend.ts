@@ -85,6 +85,10 @@ interface Live {
   ended?: boolean;
   /** A prompt went through on this session (mirrors AcpTaskState.prompted). */
   prompted: boolean;
+  /** The pinned options checked at setup: a later report that moves one ends the agent. */
+  pins?: Record<string, string>;
+  /** A pinned option moved mid-session: why the turn fails. */
+  violation?: string;
 }
 
 /** Why a turn could not run, in words the owner can act on. */
@@ -122,6 +126,7 @@ export class AcpBackend implements TaskBackend {
     live.turn = t;
     try {
       const { stopReason } = await live.conn.prompt(live.sessionId!, parts.join("\n\n"));
+      if (live.violation) return fail(`${live.violation}; the agent was stopped`);
       // The prompt went through: what it carried once is not carried again, and a resume needs no instructions.
       live.preface = [];
       delete live.refusedNote;
@@ -145,6 +150,7 @@ export class AcpBackend implements TaskBackend {
           return { ok: true };
       }
     } catch (err) {
+      if (live.violation) return fail(`${live.violation}; the agent was stopped`);
       if ((t.cancelSent || live.ended) && err instanceof AcpClosedError) return { ok: false, stopped: true };
       if (!live.conn.alive) this.drop(record.id);
       return fail(describe(err, live.conn.stderr));
@@ -334,15 +340,7 @@ export class AcpBackend implements TaskBackend {
   private async enforce(live: Live, record: SubsessionRecord, agent: AcpAgentConfig, initial: AcpConfigOption[]): Promise<void> {
     const sessionId = live.sessionId!;
     let options = initial;
-    for (const [id, value] of Object.entries(agent.sessionOptions)) {
-      try {
-        options = await live.conn.setConfigOption(sessionId, id, value);
-      } catch (err) {
-        throw new SetupError(`could not set the agent's session option ${id}=${value} (${describe(err)}); no turn runs without it`);
-      }
-      const now = options.find((o) => o.id === id)?.currentValue;
-      if (now !== value) throw new SetupError(`the agent's session option ${id} is ${JSON.stringify(now ?? null)} after setting it to ${JSON.stringify(value)}; no turn runs without it`);
-    }
+    // Preferences first (setting one may move another), the pinned options last, then all of them checked at once.
     const prefer: Array<[string | undefined, string | undefined]> = [
       ["model", record.model],
       [options.find((o) => (o as { category?: unknown }).category === "thought_level")?.id, record.effort],
@@ -352,12 +350,24 @@ export class AcpBackend implements TaskBackend {
       try {
         options = await live.conn.setConfigOption(sessionId, id, value);
         const now = options.find((o) => o.id === id)?.currentValue;
-        if (now !== value) this.deps.noteUpdate(record.id, `${agent.label} kept ${id} ${JSON.stringify(now ?? null)}; ${JSON.stringify(value)} did not take.`);
+        if (now !== value) this.safely(record.id, () => this.deps.noteUpdate(record.id, `${agent.label} kept ${id} ${JSON.stringify(now ?? null)}; ${JSON.stringify(value)} did not take.`));
       } catch (err) {
-        this.deps.noteUpdate(record.id, `${agent.label} refused ${id} ${JSON.stringify(value)}: ${truncate(describe(err), 120)}`);
+        if (!live.conn.alive) throw err;
+        this.safely(record.id, () => this.deps.noteUpdate(record.id, `${agent.label} refused ${id} ${JSON.stringify(value)}: ${truncate(describe(err), 120)}`));
       }
     }
+    for (const [id, value] of Object.entries(agent.sessionOptions)) {
+      try {
+        options = await live.conn.setConfigOption(sessionId, id, value);
+      } catch (err) {
+        throw new SetupError(`could not set the agent's session option ${id}=${value} (${describe(err)}); no turn runs without it`);
+      }
+    }
+    const off = pinViolation(agent.sessionOptions, options);
+    if (off) throw new SetupError(`${off}; no turn runs without it`);
+    live.pins = agent.sessionOptions;
   }
+
 
   private onUpdate(id: string, sessionId: string, update: AcpSessionUpdate): void {
     const live = this.live.get(id);
@@ -381,6 +391,24 @@ export class AcpBackend implements TaskBackend {
     }
     if (u.sessionUpdate === "usage_update" && typeof u.used === "number" && typeof u.size === "number") {
       live.usage = { used: u.used, size: u.size };
+      return;
+    }
+    // A pinned option the agent reports moved (a mode switch of its own): the fence is gone, so is the agent.
+    if (live.pins && !live.violation) {
+      const raw = update as Record<string, unknown>;
+      let off: string | undefined;
+      if (u.sessionUpdate === "config_option_update" && Array.isArray(raw.configOptions)) {
+        const reported = raw.configOptions.filter((o): o is AcpConfigOption => !!o && typeof o === "object" && typeof (o as { id?: unknown }).id === "string");
+        off = pinViolation(live.pins, reported, true);
+      } else if (u.sessionUpdate === "current_mode_update" && typeof raw.currentModeId === "string" && live.pins.mode !== undefined && raw.currentModeId !== live.pins.mode) {
+        off = `the agent's mode became ${JSON.stringify(raw.currentModeId)} (pinned ${JSON.stringify(live.pins.mode)})`;
+      }
+      if (off) {
+        live.violation = off;
+        log.warn({ id, off }, "ACP agent moved a pinned session option; ending it");
+        this.safely(id, () => this.deps.noteUpdate(id, `Stopped ${off}.`));
+        void this.end(id, KILL_GRACE_MS);
+      }
     }
   }
 
@@ -442,13 +470,30 @@ export function decidePermission(request: Pick<AcpPermissionRequest, "options">,
   return { allowed: false, outcome: reject ? { outcome: "selected", optionId: reject.optionId } : { outcome: "cancelled" } };
 }
 
-/** The MCP server a tool call goes to, as the agent described it (Codex: `server`; Antigravity: `ServerName`). */
+/**
+ * The MCP server a tool call goes to, when the agent described it as an MCP
+ * call: a server AND a tool name (Codex: `server` / `tool`; Antigravity:
+ * `ServerName` / `ToolName`), and nothing shaped like a command or a path.
+ * Anything else is not an MCP call, whatever else it says.
+ */
 function mcpServerOf(seen: ToolCallSeen): string | undefined {
   const raw = seen.rawInput;
-  if (!raw || typeof raw !== "object") return undefined;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const r = raw as Record<string, unknown>;
-  const name = typeof r.server === "string" ? r.server : typeof r.ServerName === "string" ? r.ServerName : undefined;
-  return name;
+  if (["command", "cmd", "CommandLine", "path", "Path", "BypassSandbox"].some((k) => k in r)) return undefined;
+  if (typeof r.server === "string" && typeof r.tool === "string") return r.server;
+  if (typeof r.ServerName === "string" && typeof r.ToolName === "string") return r.ServerName;
+  return undefined;
+}
+
+/** Which pinned option the reported ones contradict (`partial`: a report may leave some out). */
+function pinViolation(pins: Record<string, string>, reported: readonly AcpConfigOption[], partial = false): string | undefined {
+  for (const [id, value] of Object.entries(pins)) {
+    const option = reported.find((o) => o.id === id);
+    if (!option && partial) continue;
+    if (option?.currentValue !== value) return `the agent's session option ${id} is ${JSON.stringify(option?.currentValue ?? null)}, not the pinned ${JSON.stringify(value)}`;
+  }
+  return undefined;
 }
 
 function pick(toolCall: AcpPermissionRequest["toolCall"]): ToolCallSeen {

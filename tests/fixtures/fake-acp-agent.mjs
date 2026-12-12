@@ -11,6 +11,7 @@
 //   "do:orphan"   starts `sleep 60` in its process group, then exits mid-turn
 //   "do:quota"    answers the prompt with error -32003
 //   "do:refuse"   ends with stopReason "refusal"
+//   "do:modeswitch" reports its mode moved to "agent" mid-turn, then waits for a cancel
 //   anything else a message, a tool call, a usage update, end_turn
 // Environment:
 //   FAKE_ACP_LOG        file: every message received, and decisions, one JSON per line
@@ -19,6 +20,7 @@
 //   FAKE_ACP_RESUME_FAILS "1": session/resume answers an error
 //   FAKE_ACP_STICKY_MODE a mode that set_config_option cannot change
 //   FAKE_ACP_SYSPROMPT  "1": declares the systemPrompt session capability
+//   FAKE_ACP_MODEL_RESETS_MODE "1": setting the model puts the mode back to "agent"
 import process from "node:process";
 import { setTimeout } from "node:timers";
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
@@ -90,6 +92,13 @@ async function prompt(m) {
   }
   if (text.includes("do:quota")) return send({ jsonrpc: "2.0", id: m.id, error: { code: -32003, message: "You've hit your usage limit." } });
   if (text.includes("do:refuse")) return done("refusal");
+  if (text.includes("do:modeswitch")) {
+    modes.set(sid, "agent");
+    update(sid, { sessionUpdate: "config_option_update", configOptions: options(sid) });
+    await new Promise((resolve) => { cancelTurn = resolve; });
+    cancelTurn = null;
+    return done("cancelled");
+  }
   update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "working" } });
   update(sid, { sessionUpdate: "tool_call", toolCallId: `call-${nextId++}`, kind: "read", title: "Read file", status: "completed" });
   update(sid, { sessionUpdate: "usage_update", used: 1234, size: 200000 });
@@ -131,6 +140,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     case "session/set_config_option": {
       const { sessionId: sid, configId, value } = m.params;
       if (configId === "mode") modes.set(sid, env.FAKE_ACP_STICKY_MODE || value);
+      if (configId === "model" && env.FAKE_ACP_MODEL_RESETS_MODE === "1") modes.set(sid, "agent");
       return send({ jsonrpc: "2.0", id: m.id, result: { configOptions: options(sid) } });
     }
     case "session/prompt":

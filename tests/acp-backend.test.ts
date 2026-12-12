@@ -106,11 +106,15 @@ describe("fenced permissions", () => {
 
   it("never picks an allow option for anything but the bridge, nor ever allow_always", () => {
     const opts = [{ optionId: "a", kind: "allow_once" }, { optionId: "A", kind: "allow_always" }, { optionId: "r", kind: "reject_once" }];
-    expect(decidePermission({ options: opts }, { rawInput: { server: "tomo" } })).toEqual({ allowed: true, outcome: { outcome: "selected", optionId: "a" } });
-    expect(decidePermission({ options: opts }, { rawInput: { ServerName: "tomo" } }).allowed).toBe(true);
+    expect(decidePermission({ options: opts }, { rawInput: { server: "tomo", tool: "task_update", arguments: {} } })).toEqual({ allowed: true, outcome: { outcome: "selected", optionId: "a" } });
+    expect(decidePermission({ options: opts }, { rawInput: { ServerName: "tomo", ToolName: "task_update" } }).allowed).toBe(true);
     expect(decidePermission({ options: opts }, { rawInput: { command: "rm -rf /" } })).toEqual({ allowed: false, outcome: { outcome: "selected", optionId: "r" } });
-    expect(decidePermission({ options: opts }, { rawInput: { server: "other" } }).allowed).toBe(false);
-    expect(decidePermission({ options: opts.filter((o) => o.kind === "allow_always") }, { rawInput: { server: "tomo" } })).toEqual({ allowed: false, outcome: { outcome: "cancelled" } });
+    expect(decidePermission({ options: opts }, { rawInput: { server: "other", tool: "x" } }).allowed).toBe(false);
+    // Only an MCP call's shape: a server and a tool, and no command or path.
+    expect(decidePermission({ options: opts }, { rawInput: { server: "tomo" } }).allowed).toBe(false);
+    expect(decidePermission({ options: opts }, { kind: "execute", rawInput: { server: "tomo", tool: "task_update", command: "rm -rf ~" } }).allowed).toBe(false);
+    expect(decidePermission({ options: opts }, { rawInput: { ServerName: "tomo", ToolName: "task_finish", BypassSandbox: true } }).allowed).toBe(false);
+    expect(decidePermission({ options: opts.filter((o) => o.kind === "allow_always") }, { rawInput: { server: "tomo", tool: "task_update" } })).toEqual({ allowed: false, outcome: { outcome: "cancelled" } });
   });
 });
 
@@ -154,6 +158,22 @@ describe("pinned session options", () => {
     expect(setAfter).toBeGreaterThan(resumeIdx);
     expect(setAfter).toBeLessThan(promptAfter);
     expect(h.record.acp?.sessionId).toBe(first);
+  });
+
+  it("checks the pins last, so a preference that moves the mode can't slip past", async () => {
+    const h = harness({ FAKE_ACP_MODEL_RESETS_MODE: "1" }, {}, { model: "fake-2" });
+    expect(await h.backend.runTurn(h.record, turn("hello"))).toEqual({ ok: true });
+    const sets = h.log().filter((e) => e.recv === "session/set_config_option").map((e) => (e.params as { configId: string }).configId);
+    expect(sets).toEqual(["model", "mode"]);
+  });
+
+  it("ends the agent when it reports a pinned option moved mid-turn", async () => {
+    const h = harness();
+    const out = await h.backend.runTurn(h.record, turn("do:modeswitch"));
+    expect(out.ok).toBe(false);
+    expect(out.failure?.detail).toContain("session option mode");
+    expect(h.backend.hasLiveSession(h.record)).toBe(false);
+    expect(h.updates.some((u) => u.startsWith("Stopped"))).toBe(true);
   });
 
   it("applies the task's model, and only notes it when it does not take", async () => {

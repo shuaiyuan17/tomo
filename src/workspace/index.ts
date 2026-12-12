@@ -3,6 +3,7 @@ import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defaultRuntimePaths } from "../runtime-paths.js";
 import { SHELF_DIR } from "../shelf/files.js";
+import { HOME_DIR } from "../home/files.js";
 import { defaultPeopleDirs, loadPeople, renderPeopleRoster } from "../people.js";
 import { PRIVATE_MEMORY_SUBDIR, isPrivateIndexLine } from "./private-memory.js";
 import { MEMORY_HISTORY_DAYS } from "../memory/history.js";
@@ -109,7 +110,7 @@ export { PRIVATE_MEMORY_SUBDIR };
 export const PRIVATE_MEMORY_DIR = join(MEMORY_DIR, PRIVATE_MEMORY_SUBDIR);
 /** Absolute path to Tomo's home (src/home/files.ts HOME_DIR). The owner
  *  conversation's alone: a barred (group) turn may read it but not write it. */
-export const HOME_SCENE_DIR = join(WORKSPACE_DIR, "home");
+export const HOME_SCENE_DIR = join(WORKSPACE_DIR, HOME_DIR);
 
 /** Load a .md file from workspace, falling back to bundled defaults */
 function load(name: string): string {

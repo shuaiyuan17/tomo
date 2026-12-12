@@ -80,7 +80,9 @@ export function initialState(): WatchState {
 
 function isGroupKey(sessionKey: string | undefined): boolean {
   if (!sessionKey) return false;
-  // Mirrors sessions/keys.ts heuristics without importing config-touching code.
+  // Looser than isGroupSessionKey (sessions/keys.ts): a chat id starting with
+  // `-` or holding `;+;` counts on any channel, a dm: key included (an owner
+  // name may start with `-`). Only the feed's group tag and filter use it.
   const idx = sessionKey.indexOf(":");
   if (idx === -1) return false;
   const chatId = sessionKey.slice(idx + 1);

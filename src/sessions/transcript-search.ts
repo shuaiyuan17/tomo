@@ -6,13 +6,13 @@
  * SessionStore keeps the public methods and forwards here.
  */
 import { existsSync, statSync } from "node:fs";
-import { join } from "node:path";
 import type { SessionMessage } from "./types.js";
 import { log } from "../logger.js";
 import { textOfContent, type TranscriptEvent } from "./transcript-event.js";
 import { readJsonlFileSync, readFirstJsonlRecordSync, iterateJsonlBackwardsSync, type JsonlReadProgress } from "../jsonl.js";
 import { usableSeq, usableTimestamp, orderTimestamp } from "./transcript-order.js";
 import { RecallScorer } from "./recall-score.js";
+import { compactionArchivePath } from "./transcript-names.js";
 import type { TranscriptReadFile } from "./store-support.js";
 
 /** What a search needs from SessionStore. */
@@ -438,7 +438,7 @@ export function searchArchive(dir: string, sdkSessionId: string, opts: {
   query?: string;
   limit?: number;
 }): SessionMessage[] {
-  const archivePath = join(dir, `_archive_${sdkSessionId}.jsonl`);
+  const archivePath = compactionArchivePath(dir, sdkSessionId);
   if (!existsSync(archivePath)) return [];
 
   const limit = opts.limit ?? 50;

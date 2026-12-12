@@ -1,6 +1,7 @@
 import { closeSync, fstatSync, lstatSync, readdirSync, readSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { openNoFollow } from "../home/files.js";
+import { isEnoent } from "../fs-utils.js";
 
 /**
  * The Shelf: things Tomo made for the owner to keep and open again, one file
@@ -86,7 +87,7 @@ export function shelfDirectory(workspaceDir: string): string | null {
     if (!stat.isDirectory() || realpathSync.native(want) !== want) throw new ShelfUnreadableError();
     return want;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    if (isEnoent(error)) return null;
     throw error instanceof ShelfUnreadableError ? error : new ShelfUnreadableError();
   }
 }

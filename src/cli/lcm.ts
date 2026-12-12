@@ -5,7 +5,7 @@ import { compactSessionChecked } from "../lcm/chain-check.js";
 import { pruneTools } from "../lcm/prune-tools.js";
 import { resolveBlockRange, summaryBudgetCheck, type BlockLevel } from "../lcm/blocks.js";
 import { SessionStore, getSdkSessionPath } from "../sessions/store.js";
-import { join } from "node:path";
+import { compactionArchivePath } from "../sessions/transcript-names.js";
 import { existsSync } from "node:fs";
 import { compactRefusal, daemonUnreachableRefusal } from "../lcm/background-gate.js";
 import { reserveCompact } from "../watch/background-query.js";
@@ -180,7 +180,7 @@ function registerBlockLevel(level: BlockLevel, periodOpt: { flag: string; desc: 
 
       const finish = await approveRewrite(opts.sessionId, `${level} rollup`, opts.daemonCheck !== false);
 
-      const transcriptPath = join(paths.sessionsDir, `_archive_${opts.sessionId}.jsonl`);
+      const transcriptPath = compactionArchivePath(paths.sessionsDir, opts.sessionId);
       const result = await runThenFinish(finish, () => compactSessionChecked({
         sdkSessionId: opts.sessionId,
         sdkSessionsDir: paths.sdkSessionsDir,
@@ -316,7 +316,7 @@ lcmCommand
     // namespace (e.g. `dm:shuai.jsonl` next to `dm_shuai.jsonl`).
     const finish = await approveRewrite(opts.sessionId, "compact", opts.daemonCheck !== false);
 
-    const transcriptPath = join(paths.sessionsDir, `_archive_${opts.sessionId}.jsonl`);
+    const transcriptPath = compactionArchivePath(paths.sessionsDir, opts.sessionId);
 
     const result = await runThenFinish(finish, () => compactSessionChecked({
       sdkSessionId: opts.sessionId,
@@ -435,7 +435,7 @@ lcmCommand
       includeImages: opts.images !== false,
       dryRun: opts.dryRun,
       archivePath: opts.channelKey
-        ? join(paths.sessionsDir, `_archive_${opts.sessionId}.jsonl`)
+        ? compactionArchivePath(paths.sessionsDir, opts.sessionId)
         : undefined,
       dropUnparseable: opts.dropUnparseable === true,
     }));

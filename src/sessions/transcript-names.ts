@@ -16,6 +16,16 @@ import { join } from "node:path";
  */
 const SUFFIXED_FILE_TAIL = String.raw`-\d{8}-\d{6}(?:-\d+)?\.jsonl`;
 
+/**
+ * `<sessionsDir>/_archive_<sdkSessionId>.jsonl`: the compaction archive, where
+ * a rollup, a compact or a prune keeps what it replaced. Keyed by SDK session
+ * id, not by session key; not to be confused with the monthly rotation
+ * archives (`_archive_<stem>_<YYYY-MM>.jsonl`).
+ */
+export function compactionArchivePath(sessionsDir: string, sdkSessionId: string): string {
+  return join(sessionsDir, `_archive_${sdkSessionId}.jsonl`);
+}
+
 /** The ledger's own filename; its `.corrupt-<ts>` copies are siblings. */
 export const LEGACY_STEM_LEDGER_FILENAME = "_legacy_stems.json";
 

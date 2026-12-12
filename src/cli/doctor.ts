@@ -483,7 +483,7 @@ async function realDoctorEnv(): Promise<DoctorEnv> {
   const { isRecordedProcessLive, readPidFileRecord } = await import("./pidfile.js");
   const { readStartupReport, startupReportPath } = await import("../startup-report.js");
   const { imessageChecksPath, readImessageChecks } = await import("../channels/imsg-self-echo.js");
-  const { checkAutostartDrift, isAutostartEnabled, isMacOS } = await import("./service.js");
+  const { AUTOSTART_REINSTALL_COMMAND, checkAutostartDrift, isAutostartEnabled, isMacOS } = await import("./service.js");
   const { terminalAppName } = await import("../startup-errors.js");
   const { checkTelegramToken, chatDbReadError, imsgVersion } = await import("./setup-probes.js");
   const { readWebStatus } = await import("../web/status-file.js");
@@ -531,7 +531,7 @@ async function realDoctorEnv(): Promise<DoctorEnv> {
       supported: isMacOS(),
       enabled: isMacOS() && isAutostartEnabled(),
       drift: drift ? drift.differences : null,
-      reinstallCommand: drift?.reinstallCommand ?? "tomo autostart reinstall",
+      reinstallCommand: drift?.reinstallCommand ?? AUTOSTART_REINSTALL_COMMAND,
     },
     mcpServers: Object.fromEntries(Object.entries(config.mcpServers ?? {})
       .map(([name, entry]) => [name, entry.oauth ? { oauthKey: entry.oauth.tokenStoreKey } : {}])),

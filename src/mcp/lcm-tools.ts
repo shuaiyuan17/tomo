@@ -1,7 +1,7 @@
 import { tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
-import { join } from "node:path";
 import { compactSessionChecked } from "../lcm/chain-check.js";
+import { compactionArchivePath } from "../sessions/transcript-names.js";
 import type { CompactResult } from "../lcm/compact.js";
 import { resolveBlockRange, summaryBudgetCheck, type BlockLevel } from "../lcm/blocks.js";
 import { pruneTools, type PruneToolsResult } from "../lcm/prune-tools.js";
@@ -113,7 +113,7 @@ export function buildLcmTools(deps: LcmToolDeps) {
             expectedFirstUuid: resolved.firstUuid,
             expectedLastUuid: resolved.lastUuid,
             summary: args.summary,
-            transcriptPath: join(deps.sessionsDir, `_archive_${sdkSessionId}.jsonl`),
+            transcriptPath: compactionArchivePath(deps.sessionsDir, sdkSessionId),
             blockTag: resolved.blockTag,
             dropUnparseable: false,
           }, { workspaceDir: deps.workspaceDir });

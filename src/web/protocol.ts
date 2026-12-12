@@ -9,7 +9,7 @@ import type { ContextSection } from "../lcm/stats.js";
 import type { SummaryBlock } from "../lcm/summary-reader.js";
 import type { MessageReaction } from "../channels/types.js";
 import { WEB_REPLY_TEXT_LIMIT } from "./reply-limits.js";
-import { MCP_LIVE_NAME_RE } from "../mcp/names.js";
+import { MCP_LIVE_NAME_RE, SERVER_NAME_RE } from "../mcp/names.js";
 
 export const WEB_CHAT_ID = "owner";
 // JSON can escape one UTF-16 code unit as six bytes (e.g. a lone surrogate).
@@ -222,6 +222,13 @@ export type SubsessionDoneInput = z.infer<typeof subsessionDoneSchema>;
 export interface WebSubsessionDoneResult { task: WebSubsession }
 /** A sub-session id as the routes accept it. */
 export const SUBSESSION_ID = /^s[1-9]\d{0,8}$/;
+/**
+ * A task id as the board (tasks.ts) and the `task` / `task-action` RPCs accept
+ * it. Wider than the task routes in http.ts, which take only `SUBAGENT_ID`
+ * (sdk-transcript.ts, no `.` or `:`): a task whose id holds either would be
+ * listed on the board but every route for it would answer 404.
+ */
+export const BOARD_TASK_ID = /^[A-Za-z0-9_.:-]{1,64}$/;
 
 /** A subagent / background task for the read-only "working now" panel. */
 export interface WebTask {
@@ -797,7 +804,7 @@ export interface WebMcpView {
 /** The owner pressed Reconnect on one server (POST /api/v1/mcp/reconnect). */
 export const mcpReconnectSchema = z.object({ server: z.string().regex(MCP_LIVE_NAME_RE) }).strict();
 /** The owner pressed Sign in on one server (POST /api/v1/mcp/login). */
-export const mcpLoginSchema = z.object({ server: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/) }).strict();
+export const mcpLoginSchema = z.object({ server: z.string().regex(SERVER_NAME_RE) }).strict();
 /**
  * Its answer: the authorize URL to open (`reused` when a sign-in was already
  * waiting), or why none could start: `no_oauth` (the entry has no `oauth`
@@ -808,7 +815,7 @@ export type WebMcpLoginResult = { url: string; reused: boolean } | { error: "unk
 /** The address a browser on another device ended on after signing in (POST /api/v1/mcp/login/complete). */
 export const mcpLoginCompleteSchema = z.object({ redirect: z.string().min(1).max(4096) }).strict();
 export interface WebMcpLoginCompleteResult { status: "completed" | "already-completed" | "not-matched" | "unknown-state" | "ambiguous" | "failed"; server?: string }
-const mcpConfigName = z.string().regex(/^[A-Za-z0-9._-]{1,128}$/);
+const mcpConfigName = z.string().regex(SERVER_NAME_RE);
 /**
  * Add entries to `mcpServers` (POST /api/v1/mcp/servers): name → the entry as written in config.json.
  * No more in one request than the Study lists in all (MAX_MCP_LISTED, 128); the daemon checks the total with what is already there.
@@ -910,7 +917,7 @@ export const rpcSchema = z.discriminatedUnion("method", [
     z.object({ op: z.literal("set-enabled"), name: mcpConfigName, enabled: z.boolean(), from: z.string() }).strict(),
     z.object({ op: z.literal("remove"), name: mcpConfigName, from: z.string() }).strict(),
   ]) }).strict(),
-  z.object({ method: z.literal("mcp-login"), epoch: z.uuid(), server: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/) }).strict(),
+  z.object({ method: z.literal("mcp-login"), epoch: z.uuid(), server: z.string().regex(SERVER_NAME_RE) }).strict(),
   z.object({ method: z.literal("mcp-login-complete"), epoch: z.uuid(), redirect: z.string().min(1).max(4096) }).strict(),
   /** Compactions of one browser session seen on the watch bus. */
   z.object({ method: z.literal("context-events"), sessionId: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }).strict(),
@@ -920,10 +927,10 @@ export const rpcSchema = z.discriminatedUnion("method", [
   z.object({ method: z.literal("stop"), epoch: z.uuid() }).strict(),
   /** A task the browser was shown, by its browser session: where to read it. */
   z.object({ method: z.literal("task"), sessionId: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
-    taskId: z.string().regex(/^[A-Za-z0-9_.:-]{1,64}$/), output: z.boolean(), command: z.boolean().optional() }).strict(),
+    taskId: z.string().regex(BOARD_TASK_ID), output: z.boolean(), command: z.boolean().optional() }).strict(),
   /** Stop a running task of the owner conversation, or move a foreground one to the background. */
   z.object({ method: z.literal("task-action"), epoch: z.uuid(), sessionId: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
-    taskId: z.string().regex(/^[A-Za-z0-9_.:-]{1,64}$/), action: z.enum(TASK_ACTIONS) }).strict(),
+    taskId: z.string().regex(BOARD_TASK_ID), action: z.enum(TASK_ACTIONS) }).strict(),
   /** The model of a browser session (the Study's Model page). */
   z.object({ method: z.literal("model"), sessionId: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }).strict(),
   /** Switch the owner conversation's model; `from` is the model the owner reviewed. */

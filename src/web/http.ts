@@ -18,6 +18,8 @@ import { clipSearchQuery, credentialSubmitSchema, permissionDecisionSchema, perm
   type EventEnvelope, type Rpc, type TaskAction, type WebCompaction, type WebHome, type WebMcpEditResult, type WebMcpLive, type WebRequest, type WebSync, type WebTaskAccess, type WebUsage, SUBSESSION_ID, subsessionDoneSchema, subsessionMessageSchema } from "./protocol.js";
 import type { WebSkillsLive } from "./protocol.js";
 import { homeSceneSchema } from "../home/scene.js";
+import { SUBAGENT_ID } from "./sdk-transcript.js";
+import { SERVER_NAME_RE } from "../mcp/names.js";
 import { decodeSnapshotPng } from "../home/snapshot.js";
 
 /** The permission card's answer: POST /api/v1/permissions/<request id>. */
@@ -103,7 +105,14 @@ export const REQUEST_RPC_BUDGET_MS = SOCKET_TIMEOUT_MS - 4_000;
 const SUBSESSION_PATH = new RegExp(`^/api/v1/subsessions/(${SUBSESSION_ID.source.slice(1, -1)})$`);
 const SUBSESSION_MESSAGE_PATH = new RegExp(`^/api/v1/subsessions/(${SUBSESSION_ID.source.slice(1, -1)})/messages$`);
 const SUBSESSION_DONE_PATH = new RegExp(`^/api/v1/subsessions/(${SUBSESSION_ID.source.slice(1, -1)})/done$`);
-const TASK_ACTION_PATH = /^\/api\/v1\/sessions\/([A-Za-z0-9_-]{43})\/tasks\/([A-Za-z0-9_-]{1,64})\/(stop|background)$/;
+/**
+ * The task routes take a task id as `SUBAGENT_ID` (no `.` or `:`), narrower
+ * than the board's `BOARD_TASK_ID` (protocol.ts): a listed task whose id held
+ * either would answer 404 here.
+ */
+const ROUTE_TASK_ID = SUBAGENT_ID.source.slice(1, -1);
+const TASK_ACTION_PATH = new RegExp(`^/api/v1/sessions/([A-Za-z0-9_-]{43})/tasks/(${ROUTE_TASK_ID})/(stop|background)$`);
+const TASK_READ_PATH = new RegExp(`^/api/v1/sessions/([A-Za-z0-9_-]{43})/tasks/(${ROUTE_TASK_ID})/(transcript|output|command|brief)$`);
 
 export async function startWebHttp(port: number, deps: HttpDependencies) {
   const csrf = new CsrfTokens(deps.now);
@@ -308,7 +317,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
           json(res, 200, await rpc({ method: "model", sessionId }));
           return;
         }
-        const task = /^\/api\/v1\/sessions\/([A-Za-z0-9_-]{43})\/tasks\/([A-Za-z0-9_-]{1,64})\/(transcript|output|command|brief)$/.exec(url.pathname);
+        const task = TASK_READ_PATH.exec(url.pathname);
         if (task) {
           const [, sessionId, taskId, what] = task;
           const access = await rpc({ method: "task", sessionId, taskId, output: what === "output", command: what === "command" }) as WebTaskAccess;
@@ -491,7 +500,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         } else {
           let name: string;
           try { name = decodeURIComponent(url.pathname.split("/").at(-1)!); } catch { throw new WebError(400, "invalid_mcp_edit"); }
-          if (!/^[A-Za-z0-9._-]{1,128}$/.test(name)) throw new WebError(400, "invalid_mcp_edit");
+          if (!SERVER_NAME_RE.test(name)) throw new WebError(400, "invalid_mcp_edit");
           const parsed = req.method === "PATCH" ? mcpToggleSchema.safeParse(raw) : mcpRemoveSchema.safeParse(raw);
           if (!parsed.success) throw new WebError(400, "invalid_mcp_edit");
           // The page names the version it saw by its keyed `rev`; the daemon
@@ -740,7 +749,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         try { access.require(req, origin); } catch { res.destroy(); return; }
         if (res.writableLength > 0) res.destroy();
         else res.write(": heartbeat\n\n");
-      }, 15_000);
+      }, deps.limits?.heartbeatMs ?? STREAM_HEARTBEAT_MS);
       heartbeat.unref();
     } catch (error) { cleanup(); throw error; }
   }

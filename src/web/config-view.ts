@@ -7,6 +7,7 @@ import { WebError, type WebConfigField, type WebConfigView, type WebMcpLive, typ
 import { isEnoent } from "../fs-utils.js";
 import { isRecord } from "../is-record.js";
 import { inspectExternalMcpServers, mcpEntryFingerprints } from "../mcp/external-config.js";
+import { SERVER_NAME_RE } from "../mcp/names.js";
 
 const MAX_FIELDS = 500;
 const MAX_DEPTH = 8;
@@ -86,8 +87,8 @@ export const SHOWN_STRING_PATHS: ShownPath[] = [
   shown("plugins.*", (v) => FILE_PATH(v) || PACKAGE_NAME(v), (k) => /^\d{1,4}$/.test(k)),
   shown("plugins.*.path", FILE_PATH, (k) => /^\d{1,4}$/.test(k)),
   shown("plugins.*.name", PACKAGE_NAME, (k) => /^\d{1,4}$/.test(k)),
-  shown("mcpServers.*.type", MCP_TYPE, (k) => /^[A-Za-z0-9._-]{1,128}$/.test(k)),
-  shown("mcp.servers.*.type", MCP_TYPE, (k) => /^[A-Za-z0-9._-]{1,128}$/.test(k)),
+  shown("mcpServers.*.type", MCP_TYPE, (k) => SERVER_NAME_RE.test(k)),
+  shown("mcp.servers.*.type", MCP_TYPE, (k) => SERVER_NAME_RE.test(k)),
 ];
 /** True when every string value at `path` may be shown. */
 export function showsStringAt(path: string[], values: string[]): boolean {

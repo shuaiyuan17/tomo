@@ -4,14 +4,14 @@
  * narrow because a name is interpolated into `security` commands and shown to
  * the owner in a prompt.
  */
-const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+export const CREDENTIAL_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const REF_PREFIX = "secret://";
 
 /** The keychain service every broker item is stored under (the account is the name). */
 export const KEYCHAIN_SERVICE = "tomo-credential-broker";
 
 export function isCredentialName(name: string): boolean {
-  return NAME_RE.test(name);
+  return CREDENTIAL_NAME_RE.test(name);
 }
 
 export function secretRefFor(name: string): string {

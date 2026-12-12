@@ -493,6 +493,15 @@ describe("local HTTP boundary", () => {
     }
     expect((await call("/api/v1/messages", { method: "OPTIONS", headers: { origin: "https://evil.example" } })).status).toBe(403);
   });
+  it("sends /events heartbeats on the `limits.heartbeatMs` cadence", async () => {
+    await web.close();
+    web = await startWebService({ assetsDir: join(root, "assets"), limits: { heartbeatMs: 50 },
+      data: new WebData({ sessionsDir: join(root, "sessions"), sdkSessionsDir: join(root, "sdk"), owner: { name: "owner", telegram: ["test-owner"], imessage: [] } }),
+      subscribe: (fn) => channel.events.subscribe(fn), rpc: async () => ({ snapshot: channel.snapshot(), replay: null }) });
+    const text = await web.readSse("/api/v1/events", (read) => read.split(": heartbeat").length > 2, { timeoutMs: 1_500 });
+    expect(text).toContain("event: snapshot");
+    expect(text.split(": heartbeat").length).toBeGreaterThan(2);
+  });
   it("sends an SSE snapshot and live completed blocks without a browser read acknowledgment", async () => {
     const requestId = randomUUID();
     await channel.receive({ requestId, text: "stream" });

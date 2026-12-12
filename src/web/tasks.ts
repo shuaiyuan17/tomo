@@ -1,6 +1,6 @@
 import { clip, type TaskEndStatus, type WatchTask } from "../watch/protocol.js";
 import { redactCommand } from "./redact-command.js";
-import type { WebTask } from "./protocol.js";
+import { BOARD_TASK_ID, type WebTask } from "./protocol.js";
 
 /** An ended task stays on the board this long, shown as ended, then goes. */
 export const TASK_RETENTION_MS = 60_000;
@@ -22,7 +22,6 @@ export const MAX_SNAPSHOT_TASK_BYTES = MAX_BOARD_TASKS * 3 * 1024;
 export const MAX_SESSION_HISTORY = 100;
 /** An ended task older than this leaves the `/tasks` history. */
 export const HISTORY_RETENTION_MS = 36 * 60 * 60 * 1000;
-const TASK_ID = /^[A-Za-z0-9_.:-]{1,64}$/;
 
 /** One session's tasks as the `/tasks` chat command reads them (see `TaskBoard.listFor`). */
 export interface SessionTaskList {
@@ -152,7 +151,7 @@ export class TaskBoard {
     const next = new Map<string, WebTask>();
     for (const task of live) {
       // Bounded fields keep the snapshot size a guarantee (see above).
-      if (!TASK_ID.test(task.taskId)) continue;
+      if (!BOARD_TASK_ID.test(task.taskId)) continue;
       if (task.toolUseId) { const uses = this.toolUses.get(sessionId) ?? new Map<string, string>(); uses.set(task.taskId, task.toolUseId); this.toolUses.set(sessionId, uses); }
       const previous = old.get(task.taskId);
       const reported = task.status;
@@ -170,7 +169,7 @@ export class TaskBoard {
         ...(this.models.get(sessionId)?.get(task.taskId) ? { model: this.models.get(sessionId)!.get(task.taskId)! } : {}),
         // Shell commands are redacted here, before any send (see redact-command.ts).
         description: clip(task.taskType === "local_bash" ? redactCommand(task.description) : task.description, 200),
-        ...(task.parentTaskId && TASK_ID.test(task.parentTaskId) ? { parentTaskId: task.parentTaskId } : {}),
+        ...(task.parentTaskId && BOARD_TASK_ID.test(task.parentTaskId) ? { parentTaskId: task.parentTaskId } : {}),
         ambient: task.ambient,
         ...(task.background ? { background: true as const } : {}),
         startedAt: task.startedAt,

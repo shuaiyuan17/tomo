@@ -1,14 +1,14 @@
 import { existsSync, unlinkSync, watch, type FSWatcher } from "node:fs";
 import { join } from "node:path";
-import { homedir } from "node:os";
 import { log } from "./logger.js";
+import { defaultRuntimePaths } from "./runtime-paths.js";
 import type { Agent } from "./agent.js";
 import { runContinuityScript, type ContinuityScriptConfig } from "./continuity-script.js";
 import { formatTomoEvent } from "./tomo-event.js";
 import { watchBus } from "./watch/bus.js";
 import { CONTINUITY_DELIVERY_NOTE, DEFAULT_CONTINUITY_INTERVAL_MS } from "./continuity-defaults.js";
 
-const DEFAULT_TRIGGER_DIR = join(homedir(), ".tomo");
+const DEFAULT_TRIGGER_DIR = defaultRuntimePaths.tomoHome;
 
 interface ContinuityRunnerOptions {
   triggerDir?: string;

@@ -1,6 +1,7 @@
 import type { McpServerConfig } from "@anthropic-ai/claude-agent-sdk";
 import { createHash } from "node:crypto";
 import { isRecord } from "../is-record.js";
+import { SERVER_NAME_RE } from "./names.js";
 
 type Env = Record<string, string | undefined>;
 
@@ -20,7 +21,6 @@ export interface ExternalMcpServerConfig {
   oauth?: McpOAuthConfig;
 }
 
-export const SERVER_NAME_RE = /^[A-Za-z0-9._-]{1,128}$/;
 const ENV_VAR_RE = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g;
 
 /**

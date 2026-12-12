@@ -2592,7 +2592,6 @@ function applyUsageBaseline(entry: SessionEntry, baseline: UsageBaseline | null)
   else delete entry.usageBaseline;
 }
 
-/** The baseline of an SDK session nothing has been accounted for yet. */
 /** All-zero stats for a new entry. A fresh object each call: entries add to
  *  their stats in place. */
 function emptyStats(): SessionStats {
@@ -2608,6 +2607,7 @@ function emptyStats(): SessionStats {
   };
 }
 
+/** The baseline of an SDK session nothing has been accounted for yet. */
 function zeroUsageBaseline(sdkSessionId: string): UsageBaseline {
   return { sdkSessionId, totalCostUsd: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheCreated: 0 }, models: {} };
 }

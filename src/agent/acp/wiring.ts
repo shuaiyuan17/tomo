@@ -56,6 +56,12 @@ export function acpPlace(acp: Pick<AcpConfig, "agents" | "roots">, workspaceDir:
     try { r = realpathSync(root); } catch { return false; }
     return real === r || real.startsWith(r.endsWith(sep) ? r : r + sep);
   });
+  // Tomo's own scratch directories are not a place to work in: one is deleted with its task.
+  let scratchRoot: string | undefined;
+  try { scratchRoot = realpathSync(join(workspaceDir, "tmp", "tasks")); } catch { scratchRoot = undefined; }
+  if (scratchRoot && (real === scratchRoot || real.startsWith(scratchRoot + sep))) {
+    return { ok: false, error: `${cwd} is inside Tomo's task scratch directories, which are deleted with their tasks. Choose a directory of your own.` };
+  }
   if (!inside) {
     return { ok: false, error: acp.roots.length
       ? `${cwd} is not inside acp.roots (${acp.roots.join(", ")}).`
@@ -95,6 +101,11 @@ export function removeAcpScratch(workspaceDir: string, record: Pick<SubsessionRe
     throw err;
   }
   if (real !== join(realpathSync(workspaceDir), "tmp", "tasks", record.id)) return "skipped";
+  // Deleted by its resolved path. A process that swaps a directory on that
+  // path for a link between this check and the delete could still redirect
+  // it; Node has no fd-relative delete to close that, and such a process runs
+  // as the owner and can delete what it likes anyway. What this guards
+  // against is a link already there.
   rmSync(real, { recursive: true, force: true });
   return "removed";
 }

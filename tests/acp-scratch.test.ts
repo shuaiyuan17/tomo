@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DEFAULT_SUBSESSIONS } from "../src/config.js";
 import { ENDED_KEEP_MS, FINISHED_KEEP_MS, SubsessionService } from "../src/agent/subsessions/service.js";
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
-import { removeAcpScratch } from "../src/agent/acp/wiring.js";
+import { acpPlace, removeAcpScratch } from "../src/agent/acp/wiring.js";
 
 const DAY = 24 * 60 * 60 * 1000;
 let dir = "";
@@ -179,3 +179,16 @@ describe("removeAcpScratch", () => {
     expect(existsSync(join(elsewhere, "s5", "keep.txt"))).toBe(true);
   });
 });
+
+describe("acpPlace and the scratch directories", () => {
+  it("refuses a cwd inside them, even with the workspace in acp.roots: another task's would be deleted with it", () => {
+    const agents = { codex: { command: "x", args: [], env: {}, label: "Codex", sessionOptions: { mode: "workspace-write" } } };
+    const other = join(ws, "tmp", "tasks", "s1");
+    mkdirSync(other, { recursive: true });
+    mkdirSync(join(ws, "notes"), { recursive: true });
+    expect(acpPlace({ agents, roots: [ws] }, ws, "codex", other)).toMatchObject({ ok: false, error: expect.stringContaining("scratch") });
+    expect(acpPlace({ agents, roots: [ws] }, ws, "codex", join(ws, "tmp", "tasks"))).toMatchObject({ ok: false });
+    expect(acpPlace({ agents, roots: [ws] }, ws, "codex", join(ws, "notes"))).toMatchObject({ ok: true });
+  });
+});
+

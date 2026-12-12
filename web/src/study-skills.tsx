@@ -4,6 +4,7 @@ import type { WebSkill, WebSkillsView } from "../../src/web/protocol.js";
 import { cn } from "@/lib/utils";
 import { useAgentName } from "./agent-name.js";
 import { useResource } from "./study-data.js";
+import { useToggleHeight } from "./motion.js";
 import { registerNamespace, Trans, useTranslation } from "./i18n/index.js";
 import { skills as enSkills } from "./i18n/catalogs/en/skills.js";
 import { skills as zhSkills } from "./i18n/catalogs/zh-Hans/skills.js";
@@ -62,6 +63,7 @@ function SkillCard({ skill }: { skill: WebSkill }) {
     observer.observe(node);
     return () => observer.disconnect();
   }, [open, skill.description]);
+  useToggleHeight(text, open, { clamp: true });
   const long = clipped || skill.description.length > LONG_DESCRIPTION;
   return <li className={cn(card, "flex min-w-0 flex-col px-4 py-3.5")}>
     <h3 className="m-0 font-mono text-[13.5px] font-medium [overflow-wrap:anywhere]">{title}</h3>

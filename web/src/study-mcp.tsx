@@ -10,6 +10,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { useResource } from "./study-data.js";
+import { listMotion, measureExit, useAppeared, useExiting } from "./motion.js";
 import { McpAdd, McpEntryControls } from "./study-mcp-edit.js";
 import { useTranslation } from "./i18n/index.js";
 import { deferred, say, type Message, type MessageKey } from "./i18n/message.js";
@@ -202,6 +203,7 @@ function McpTools({ tools }: { tools: WebMcpTool[] }) {
 }
 
 interface Row { name: string; server?: WebMcpServer; removed?: boolean }
+const rowName = (row: Row) => row.name;
 
 export function Mcp({ reload, mutator, ownerId }: { reload: number; mutator: Mutator; ownerId?: string | null }) {
   const { t } = useTranslation(["study", "common"]);
@@ -234,17 +236,20 @@ export function Mcp({ reload, mutator, ownerId }: { reload: number; mutator: Mut
     const extra = [...new Set(value.live.sessions.flatMap((s) => (s.connections ?? []).map((c) => c.name)))].filter((name) => !known.has(name)).sort();
     return [...value.servers.map((server) => ({ name: server.name, server })), ...removed.map((name) => ({ name, removed: true })), ...extra.map((name) => ({ name }))];
   }, [value]);
+  // A server added rises in; one gone (removed and restarted) fades and the list closes up.
+  const appeared = useAppeared(rows.map(rowName), "mcp");
+  const shown = useExiting(rows, rowName);
   const ownerLive = !!value?.live.sessions.some((s) => s.sessionId === ownerId);
   const restartNeeded = !!value && (value.restartNeeded ?? (value.servers.some((server) => server.pending) || (value.removed?.length ?? 0) > 0));
   const tools = useMemo(() => new Map((value?.live.tools ?? []).map((entry) => [entry.server, entry.tools])), [value]);
-  return <>{value && <McpAdd mutator={mutator} onAdded={refetch} />}<Status resource={resource} empty={value && !rows.length ? <Empty icon={<Plug strokeWidth={1.75} />}>{value.live.available && !value.live.sessions.length
+  return <>{value && <McpAdd mutator={mutator} onAdded={refetch} />}<Status resource={resource} empty={value && !shown.length ? <Empty icon={<Plug strokeWidth={1.75} />}>{value.live.available && !value.live.sessions.length
     ? t("mcp.emptyNoSession")
     : t("mcp.empty")}</Empty> : undefined}>
     {value && <>
       {(restartNeeded || restartedAt !== null) && <McpRestartNotice mutator={mutator} started={restartedAt !== null} onRestarted={() => setRestartedAt(Date.now())} />}
       {!value.live.available ? <p className={cn(meta, "mt-0 mb-3")}>{t("mcp.liveUnavailable")}</p>
         : !value.live.sessions.length && <p className={cn(meta, "mt-0 mb-3")}>{t("mcp.noLiveSession")}</p>}
-      <ul className="m-0 list-none space-y-3 p-0">{rows.map(({ name, server, removed }) => {
+      <ul className="m-0 list-none space-y-3 p-0">{shown.map(({ item: { name, server, removed }, exiting }) => {
         const live = value.live.sessions.flatMap((s) => s.connections === null ? [{ sessionId: s.sessionId, status: "unknown", error: undefined as string | undefined }]
           : s.connections.filter((c) => c.name === name).map((c) => ({ sessionId: s.sessionId, status: c.status as string, error: c.error })));
         const oauth = value.live.oauth.find((entry) => entry.name === name)?.oauth;
@@ -255,7 +260,8 @@ export function Mcp({ reload, mutator, ownerId }: { reload: number; mutator: Mut
         const error = (live.find((item) => item.sessionId === ownerId && item.error) ?? live.find((item) => item.error))?.error;
         const plugin = pluginServer(name);
         const serverTools = tools.get(name);
-        return <li key={name} className={cn(card, "px-5 py-4", (!enabled || removed) && "opacity-75")}>
+        return <li key={name} ref={exiting ? measureExit : undefined} inert={exiting || undefined}
+          className={cn(card, "px-5 py-4", (!enabled || removed) && "opacity-75", listMotion(exiting, appeared.has(name)))}>
           <div className="flex flex-wrap items-center gap-2"><h2 className="m-0 font-mono text-[14px] font-medium [overflow-wrap:anywhere]">{plugin ? plugin.server : name}</h2>
             {server ? <>
               <Badge variant="outline" className={badge}>{server.type}</Badge>

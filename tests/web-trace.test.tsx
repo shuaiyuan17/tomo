@@ -30,6 +30,8 @@ const plan = (done: number, total: number): TodoEntry[] => Array.from({ length: 
 const shape = (items: SubagentItem[]) => groupRows(viewRows(items)).map((b) =>
   b.kind === "group" ? `group:${b.tools.length}` : b.kind === "todos" ? `todos:${todoSummary(b.row)}` : b.kind === "sources" ? `sources:${b.sources.length}` : b.kind);
 const html = (node: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(node);
+/** Motion's resting values (an icon swap, an open disclosure): set through the CSSOM in the browser, which the CSP allows; not a style attribute anyone writes. */
+const withoutMotionRest = (markup: string) => markup.replace(/ style="(?:opacity:1;transform:none|height:auto;opacity:1)"/g, "");
 
 describe("todo list per turn", () => {
   it("many TodoWrite calls are one list with the latest state, where the first was made; they neither join nor split a run", () => {
@@ -171,7 +173,7 @@ describe("Trace rows (markup)", () => {
     expect(out).toMatch(/>Install Astro<span class="sr-only"> \(opens in a new tab\)<\/span><\/span><span data-slot="trace-description"[^>]*>docs.astro.build</);
     expect(out).toContain(">pnpm.io/cli/create<");
     expect(out).not.toContain("javascript:");
-    expect(out).not.toMatch(/<img|style=/);
+    expect(withoutMotionRest(out)).not.toMatch(/<img|style=/);
     expect(html(createElement(Sources, { sources: [{ url: "data:text/html,x" }], open: true, onOpenChange: () => {} }))).toBe("");
   });
 });
@@ -184,7 +186,7 @@ describe("code blocks in replies", () => {
     expect(out).toContain('aria-label="Copy code"');
     expect(out).toMatch(/data-slot="code-block-title"[^>]*>ts</);
     expect(out).toContain('<code class="language-ts"><span class="tok-kw">const</span> a = <span class="tok-num">1</span>;</code></pre>');
-    expect(out).not.toContain("style=");
+    expect(withoutMotionRest(out)).not.toContain("style=");
     const bare = render("```\nplain\n```");
     expect(bare).toContain('aria-label="Copy code"');
     expect(bare).not.toContain("code-block-title");

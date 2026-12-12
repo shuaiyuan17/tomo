@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { CheckIcon, CopyIcon } from "lucide-react";
+import { IconSwap } from "@/components/ui/icon-swap";
 import { cn } from "@/lib/utils";
 import { highlightCode } from "./highlight.js";
 import { useTranslation } from "./i18n/index.js";
@@ -60,7 +61,7 @@ export function CopyButton({ value, fallback, label, text }: { value: string; fa
       className={text
         ? "inline-flex h-6 items-center gap-1 rounded-md bg-background/80 px-2 font-sans text-[11px] text-muted-foreground ring-1 ring-foreground/10 transition-[color,scale] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
         : "grid size-6 place-items-center rounded-md bg-background/80 text-muted-foreground ring-1 ring-foreground/10 transition-[color,scale] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"}>
-      {copied ? <CheckIcon className="size-3.5" aria-hidden="true" /> : <CopyIcon className="size-3.5" aria-hidden="true" />}
+      <IconSwap swap={copied ? "copied" : "copy"}>{copied ? <CheckIcon className="size-3.5" aria-hidden="true" /> : <CopyIcon className="size-3.5" aria-hidden="true" />}</IconSwap>
       {text && <span aria-hidden="true">{copied ? t("actions.copied") : text}</span>}
     </button>
     <span aria-live="polite" className="sr-only">{copied ? t("actions.copied") : ""}</span>

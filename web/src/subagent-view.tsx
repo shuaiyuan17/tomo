@@ -13,6 +13,7 @@ import { TurnBlock, UnreadableNote } from "./tool-calls.js";
 import { followStep, groupRows, INITIAL_TRANSCRIPT, isOutputTask, POLL_MS, transcriptReducer, viewRows,
   type TranscriptAction } from "./subagent.js";
 import { stateLabel, taskKind } from "./tasks.js";
+import { useToggleHeight } from "./motion.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 import { useAgentName } from "./agent-name.js";
 import { RAIL_SCROLL, useScrollbarInPadding } from "./rail-scroll.js";
@@ -237,6 +238,8 @@ function Transcript({ base, running }: { base: string; running: boolean }) {
 function Brief({ base }: { base: string }) {
   const [brief, setBrief] = useState<SubagentBrief>();
   const [open, setOpen] = useState(false);
+  const body = useRef<HTMLDivElement>(null);
+  useToggleHeight(body, open, { clamp: true });
   useEffect(() => {
     const controller = new AbortController();
     void api<SubagentBrief>(`${base}/brief`, { signal: controller.signal }).then(setBrief, () => {});
@@ -250,7 +253,7 @@ function Brief({ base }: { base: string }) {
       <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)}
         className="rounded px-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground">{open ? t("brief.less") : t("brief.more")}</button>
     </div>
-    <div className={cn("markdown text-[12.5px]! leading-relaxed", open ? "max-h-[40vh] overflow-y-auto pr-1" : "line-clamp-3")}>
+    <div ref={body} className={cn("markdown text-[12.5px]! leading-relaxed", open ? "max-h-[40vh] overflow-y-auto pr-1" : "line-clamp-3")}>
       <Text>{brief.truncated ? t("brief.truncated", { text: brief.text }) : brief.text}</Text></div>
   </section>;
 }

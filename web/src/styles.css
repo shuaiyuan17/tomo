@@ -356,10 +356,12 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   /* Task list ↔ task view. */
   .motion-from-right { animation: motion-from-right var(--motion-move) var(--ease-soft) both; }
   .motion-from-left { animation: motion-from-left var(--motion-move) var(--ease-soft) both; }
-  /* Radix Collapsible content: height follows open/close. */
-  .motion-collapsible { overflow: hidden; }
-  .motion-collapsible[data-state="open"] { animation: collapsible-open var(--motion-enter) var(--ease-soft); }
-  .motion-collapsible[data-state="closed"] { animation: collapsible-close var(--motion-quick) var(--ease-soft); }
+  /* A disclosure's box (collapsible.tsx; Motion animates its height and opacity): its own block, so a margin
+     inside it is part of its height, and clipped only while it moves. */
+  .motion-reveal { display: flow-root; min-width: 0; }
+  .motion-reveal[data-moving] { overflow: hidden; }
+  /* A small pill taken back (a tapback): it fades and shrinks a little where it was. */
+  .motion-pop-out { animation: motion-pop-out var(--motion-quick) var(--ease-soft) both; pointer-events: none; }
   /* A placeholder for a wait fades in, and only once the wait has lasted (--motion-wait). */
   .motion-wait { animation: motion-fade var(--motion-enter) var(--ease-soft) var(--motion-wait) backwards; }
   /* "Thinking": three dots rising in turn, under the last message until the turn shows something.
@@ -408,11 +410,10 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 @keyframes motion-fade { from { opacity: 0; } }
 @keyframes thinking-dot { 0%, 60%, 100% { opacity: 0.35; transform: translateY(0); } 30% { opacity: 0.9; transform: translateY(-3px); } }
 @keyframes motion-drop { from { opacity: 0; transform: translateY(-4px); } }
-@keyframes motion-exit { from { opacity: 1; height: var(--motion-exit-from, auto); } to { opacity: 0; height: 0; padding-top: 0; padding-bottom: 0; margin-top: 0; margin-bottom: 0; border-top-width: 0; border-bottom-width: 0; } }
+@keyframes motion-exit { from { height: var(--motion-exit-from, auto); } to { opacity: 0; height: 0; padding-top: 0; padding-bottom: 0; margin-top: 0; margin-bottom: 0; border-top-width: 0; border-bottom-width: 0; } }
+@keyframes motion-pop-out { to { opacity: 0; transform: scale(0.8); } }
 @keyframes motion-from-right { from { opacity: 0; transform: translateX(16px); } }
 @keyframes motion-from-left { from { opacity: 0; transform: translateX(-16px); } }
-@keyframes collapsible-open { from { height: 0; opacity: 0; } to { height: var(--radix-collapsible-content-height); opacity: 1; } }
-@keyframes collapsible-close { from { height: var(--radix-collapsible-content-height); opacity: 1; } to { height: 0; opacity: 0; } }
 /* Snappy highlight in, gentle fade out — scoped to active flash only so theme switches never ghost. */
 .flash-message { animation: flash-message 1600ms var(--ease-soft) both; }
 @keyframes flash-message {

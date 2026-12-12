@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Progress } from "@/components/ui/progress";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger, Reveal } from "@/components/ui/collapsible";
 import { api, ApiError } from "./api.js";
 import { Text } from "./markdown.js";
 import { formatWhen } from "./study-data.js";
@@ -14,6 +14,7 @@ import { ModelBadge } from "./model-badge.js";
 import { IdPill } from "./id-pill.js";
 export { IdPill };
 import { useAgentName } from "./agent-name.js";
+import { useToggleHeight } from "./motion.js";
 import { RAIL_SCROLL, useScrollbarInPadding } from "./rail-scroll.js";
 import { differentDay, messageDateTime, messageTime } from "./message-meta.js";
 import { createCompositionGuard } from "./compose-keys.js";
@@ -202,18 +203,22 @@ function Doing({ plan, done, running, roomy }: { plan?: WebSubsessionPlanStep[];
   const [open, setOpen] = useState(false);
   if (!plan?.length && !done?.length) return null;
   const keep = roomy ? DONE_SHOWN_ROOMY : DONE_SHOWN;
-  const finished = folded(done ?? [], keep, open, "end");
+  const finished = done ?? [];
+  // The earlier steps past the newest few open above them.
+  const earlier = folded(finished, keep, false, "end").hidden;
+  const doneLine = (step: WebSubsessionDoneStep, i: number) => <li key={`d${i}`} data-step="done" className="flex items-start gap-1.5 text-[12px] leading-snug">
+    <Check aria-hidden="true" className="mt-[2px] size-3 shrink-0 text-foreground/70" />
+    <span className="sr-only">{t("subsession.doing.done")}: </span>
+    <span className="min-w-0 flex-1 text-foreground/80 [overflow-wrap:anywhere]">{step.text}{step.result ? <span className="text-muted-foreground"> · {step.result}</span> : null}</span>
+    <When at={step.at} />
+  </li>;
   return <section aria-label={t("subsession.doing.heading", { agent })} data-testid="subsession-doing">
     <p className={sectionHeading}>{t("subsession.doing.heading", { agent })}</p>
-    {finished.hidden > 0 || open && (done?.length ?? 0) > keep ? <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className={cn(foldButton, "mb-1")}>
-      {open ? t("subsession.doing.fewer") : t("subsession.doing.earlier", { count: finished.hidden })}</button> : null}
+    {earlier > 0 ? <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className={cn(foldButton, "mb-1")}>
+      {open ? t("subsession.doing.fewer") : t("subsession.doing.earlier", { count: earlier })}</button> : null}
+    <Reveal open={open && earlier > 0}><ol className="m-0 mb-1 flex list-none flex-col gap-1 p-0">{finished.slice(0, earlier).map(doneLine)}</ol></Reveal>
     <ol className="m-0 flex list-none flex-col gap-1 p-0">
-      {finished.shown.map((step, i) => <li key={`d${i}`} data-step="done" className="flex items-start gap-1.5 text-[12px] leading-snug">
-        <Check aria-hidden="true" className="mt-[2px] size-3 shrink-0 text-foreground/70" />
-        <span className="sr-only">{t("subsession.doing.done")}: </span>
-        <span className="min-w-0 flex-1 text-foreground/80 [overflow-wrap:anywhere]">{step.text}{step.result ? <span className="text-muted-foreground"> · {step.result}</span> : null}</span>
-        <When at={step.at} />
-      </li>)}
+      {finished.slice(earlier).map((step, i) => doneLine(step, i + earlier))}
       {(plan ?? []).map((step, i) => { const look = planStepLook(step.status, running); return <li key={`p${i}`} data-step={step.status} data-look={look} className="flex items-start gap-1.5 text-[12px] leading-snug">
         {look === "pending" ? <Circle aria-hidden="true" className="mt-[2px] size-3 shrink-0 text-muted-foreground/60" />
           : <CircleDot aria-hidden="true" className={cn("mt-[2px] size-3 shrink-0", look === "running" ? "text-primary" : "text-muted-foreground")} />}
@@ -232,17 +237,18 @@ function Updates({ updates, roomy }: { updates?: WebSubsessionUpdate[]; roomy?: 
   const lines = (updates ?? []).flatMap((entry) => { const text = updateText(entry); return text ? [{ entry, text }] : []; });
   if (lines.length === 0) return null;
   const keep = roomy ? UPDATES_SHOWN_ROOMY : UPDATES_SHOWN;
-  const view = folded(lines, keep, open, "start");
+  // The older ones past the newest few open below them.
+  const view = folded(lines, keep, false, "start");
+  const line = ({ entry, text }: (typeof lines)[number], i: number) => <li key={i} data-kind={entry.kind} className="flex items-start gap-1.5 text-[12px] leading-snug">
+    <span aria-hidden="true" className={cn("mx-[4px] mt-[6px] size-1 shrink-0 rounded-full", entry.kind === "milestone" ? "bg-muted-foreground/50" : "bg-primary/70")} />
+    <span className={cn("min-w-0 flex-1 [overflow-wrap:anywhere]", entry.kind === "milestone" ? "text-muted-foreground" : "text-foreground/85")}>{text}</span>
+    <When at={entry.at} />
+  </li>;
   return <section aria-label={t("subsession.updates.heading")} data-testid="subsession-updates">
     <p className={sectionHeading}>{t("subsession.updates.heading")}</p>
-    <ol className="m-0 flex list-none flex-col gap-1 p-0">
-      {view.shown.map(({ entry, text }, i) => <li key={i} data-kind={entry.kind} className="flex items-start gap-1.5 text-[12px] leading-snug">
-        <span aria-hidden="true" className={cn("mx-[4px] mt-[6px] size-1 shrink-0 rounded-full", entry.kind === "milestone" ? "bg-muted-foreground/50" : "bg-primary/70")} />
-        <span className={cn("min-w-0 flex-1 [overflow-wrap:anywhere]", entry.kind === "milestone" ? "text-muted-foreground" : "text-foreground/85")}>{text}</span>
-        <When at={entry.at} />
-      </li>)}
-    </ol>
-    {view.hidden > 0 || open && lines.length > keep ? <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className={cn(foldButton, "mt-1")}>
+    <ol className="m-0 flex list-none flex-col gap-1 p-0">{view.shown.map(line)}</ol>
+    <Reveal open={open && view.hidden > 0}><ol className="m-0 mt-1 flex list-none flex-col gap-1 p-0">{lines.slice(keep).map((item, i) => line(item, i + keep))}</ol></Reveal>
+    {view.hidden > 0 ? <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className={cn(foldButton, "mt-1")}>
       {open ? t("subsession.updates.fewer") : t("subsession.updates.more", { count: lines.length })}</button> : null}
   </section>;
 }
@@ -261,6 +267,7 @@ function useClampedOverflow(text: string, open: boolean) {
     observer.observe(el);
     return () => observer.disconnect();
   }, [text, open]);
+  useToggleHeight(ref, open, { clamp: true });
   return { ref, long };
 }
 

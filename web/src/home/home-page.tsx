@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { api, ApiError, postHomeSnapshot, type WebBootstrap } from "../api.js";
 import { useAgentName } from "../agent-name.js";
 import { Mark } from "../app-header.js";
+import { ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { cn } from "@/lib/utils";
 import { useIntro } from "../intro.js";
 import type { WebHome } from "../../../src/web/protocol.js";
@@ -143,9 +145,10 @@ export function HomePage({ events, bootstrap, refresh, inert }: {
         <i aria-hidden="true" className={cn("relative top-[-1px] size-1.5 shrink-0 rounded-full border border-muted-foreground", working && "border-primary bg-primary", status?.trouble && "border-warn bg-warn")} />
         <span className="min-w-0 flex-1" data-testid="home-caption">{caption}</span>
         {home?.scene.name && <span className="shrink-0 text-[11px] tracking-[0.02em] max-phone:hidden">{home.scene.name}</span>}</p>
-      {home?.problems?.length ? <details className="mt-1 text-[12px] text-muted-foreground">
-          <summary className="cursor-pointer select-none">{i18n.t("home:problem", { agent })}</summary>
-          <ul className="mt-1 mb-0 pl-5">{home.problems.slice(0, 20).map((problem, i) => <li key={i} className="[overflow-wrap:anywhere]">{problem}</li>)}</ul></details>
+      {home?.problems?.length ? <Collapsible className="group/problems mt-1 text-[12px] text-muted-foreground">
+          <CollapsibleTrigger data-press="control" className="inline-flex cursor-pointer items-center gap-1 rounded transition-[color,scale] select-none hover:text-foreground">
+            <ChevronRight aria-hidden="true" className="size-3 shrink-0 transition-transform duration-[var(--motion-enter)] group-data-[state=open]/problems:rotate-90" />{i18n.t("home:problem", { agent })}</CollapsibleTrigger>
+          <CollapsibleContent><ul className="mt-1 mb-0 pl-5">{home.problems.slice(0, 20).map((problem, i) => <li key={i} className="[overflow-wrap:anywhere]">{problem}</li>)}</ul></CollapsibleContent></Collapsible>
         : null}
       {home?.starter && <p className="m-0 mt-1 text-[12px] text-muted-foreground">{i18n.t("home:starter", { agent })}</p>}
     </div>

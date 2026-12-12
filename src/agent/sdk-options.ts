@@ -208,8 +208,10 @@ export function sdkOptions(
 
   // Tell the agent which model is actually serving this session. A model can't
   // reliably introspect its own identity, so surface it as a fact in the prompt
-  // rather than leaving the agent to guess. Reassembled every turn, so a /model
-  // switch (or a gateway re-route) is reflected on the next turn.
+  // rather than leaving the agent to guess. Built once per live session: a
+  // /model switch closes the session, so the resume that follows carries the
+  // new line. It names the model Tomo asked for; a gateway that routes the
+  // request to another model is not seen here.
   const resolvedModel = effectiveModel;
   const resolvedLabel = modelLabel(resolvedModel);
   const modelDisplay = resolvedLabel === resolvedModel ? resolvedModel : `${resolvedModel} — ${resolvedLabel}`;
@@ -334,7 +336,7 @@ export function sdkOptions(
         pr: "Made by [Tomo](https://github.com/shuaiyuan17/tomo)",
       },
     },
-    // See ./permissions.ts — canUseTool re-allows `.claude/skills/` writes
+    // See ./skills-guard.ts — canUseTool re-allows `.claude/skills/` writes
     // that bypassPermissions otherwise routes here as denials.
     canUseTool: skillsCanUseTool,
     ...(sessionContext?.onMcpElicitation ? { onElicitation: sessionContext.onMcpElicitation } : {}),
@@ -650,7 +652,7 @@ export function buildHooksOption(args: {
     mergeHooks(hooks, subagentTaskToolGuardHooks(args.sessionKey ?? "task", TOMO_INTERNAL_MCP_NAME));
   }
   // THE PRIVATE-MEMORY GUARD GOES LAST, and the order is load-bearing now that it
-  // returns `updatedInput` (the `sandbox-exec` rewrite, see permissions.ts).
+  // returns `updatedInput` (the `sandbox-exec` rewrite, see private-memory-guard.ts).
   // When two PreToolUse hooks both return `updatedInput` the CLI takes the LAST
   // one and says nothing — verified against the SDK. Deny precedence is
   // unaffected either way (a `deny` from any hook wins, whatever the order), so

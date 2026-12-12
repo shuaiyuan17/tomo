@@ -25,7 +25,7 @@ import { MONITOR_TOOL } from "./private-memory-guard.js";
  * backticks and pipes, any of which can assemble a command no token scan here
  * can see. An agent that wants out gets out.
  *
- * THREE LIMITS WORTH KNOWING BEFORE YOU RELY ON THIS.
+ * FOUR LIMITS WORTH KNOWING BEFORE YOU RELY ON THIS.
  *
  *  1. THE DAEMON DOES NOT KNOW A SUBAGENT'S CWD. The Agent tool's
  *     `isolation: "worktree"` never reports the worktree path back, so a
@@ -57,7 +57,7 @@ import { MONITOR_TOOL } from "./private-memory-guard.js";
  * Why PreToolUse and not `canUseTool`: `canUseTool` is handed an opaque
  * `agentID` with no `agent_type` (sdk.d.ts), so it cannot tell WHICH profile
  * applies — and a PreToolUse denial bypasses `canUseTool` anyway, the same
- * property the private-memory bar above relies on.
+ * property the private-memory bar (`private-memory-guard.ts`) relies on.
  */
 
 /** Tools whose whole job is to write one named file. */

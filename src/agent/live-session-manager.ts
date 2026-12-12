@@ -53,13 +53,6 @@ export const PROMPT_RETIRE_BACKGROUND_WAIT_MS = 2 * 60 * 60 * 1000;
 export const PROMPT_RETIRE_REPORT_WAIT_MS = 10 * 60 * 1000;
 
 /**
- * Structural equality for two MCP server configs. Only used to recognize a
- * redundant hot-mount, so JSON is enough: these are plain config records
- * (url/headers/args), and an SDK server carries a non-serializable `instance`
- * that stringifies to the same shape only when it is literally the same
- * object — which the identity check below already covers.
- */
-/**
  * Whether the session on `key` compacts inside its live process (SDK
  * auto-compaction is on for it: a group with `lcm.groupCompactStyle = "sdk"`)
  * rather than through tomo's LCM (an on-disk rewrite and a reload). Task
@@ -71,6 +64,13 @@ function compactsInProcess(key: string): boolean {
   return !isTaskSessionKey(key) && !usesLcmCompact(key);
 }
 
+/**
+ * Structural equality for two MCP server configs. Only used to recognize a
+ * redundant hot-mount, so JSON is enough: these are plain config records
+ * (url/headers/args), and an SDK server carries a non-serializable `instance`
+ * that stringifies to the same shape only when it is literally the same
+ * object — which the identity check below already covers.
+ */
 function sameServerConfig(a: McpServerConfig | undefined, b: McpServerConfig): boolean {
   if (a === b) return true;
   if (!a) return false;
@@ -222,7 +222,7 @@ export interface LiveSessionManagerDeps {
    * over by the prompt build itself, `SessionContext.onPromptContext`).
    * `strict: true` throws rather than return a partial read; `strict: false`
    * reads as the prompt builder does. Optional: without it a live session is
-   * never told of, nor retired for, a memory change.
+   * never told of a memory change.
    */
   promptContextSnapshot?(key: string, opts: { strict: boolean }): PromptContextLines;
   getSdkSessionId(key: string): string | undefined;
@@ -1789,10 +1789,6 @@ export class LiveSessionManager {
     } catch (err) {
       // Declined before injection: nothing ran. The caller re-queues it.
       if (err instanceof SteerDeclinedError) throw err;
-      // A turn the CLI ended on an error result is NOT a session error:
-      // runTurnOnSession already recorded it; let it through to TurnRunner's
-      // error policy untouched. Never retried — the conversation is intact,
-      // and a re-run would re-send any blocks that already shipped.
       // Stopped on purpose by /rewind. Never retried: the turn may already
       // have run tools, and re-running it from the top would repeat them.
       // Whatever it failed with (a "Session is closed" from a send that had
@@ -1801,6 +1797,10 @@ export class LiveSessionManager {
       if (token.interrupted) throw new TurnInterruptedError();
       // Refused before anything reached the model. The caller answers it.
       if (err instanceof SharedPromptUnavailableError) throw err;
+      // A turn the CLI ended on an error result is NOT a session error:
+      // runTurnOnSession already recorded it; let it through to TurnRunner's
+      // error policy untouched. Never retried — the conversation is intact,
+      // and a re-run would re-send any blocks that already shipped.
       // One exception: a resume that can't find its conversation. Current SDKs
       // report it as a zero-turn error result instead of throwing, so nothing
       // ran and the reset-and-retry below must still fire (see isResumeMissing).

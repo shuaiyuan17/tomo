@@ -98,7 +98,7 @@ export function foldPath(p: string): string {
  * spelling rather than normalising it — `realpathSync("<ws>/memory/PRIVATE")`
  * returns `.../PRIVATE`, so an exact compare against `.../private` failed and
  * `Read memory/PRIVATE/secret.md` read the file. ({@link isInsideExact}, used
- * by the `.claude/skills/` re-allow at the top of this file, folds the other
+ * by the `.claude/skills/` re-allow in `skills-guard.ts`, folds the other
  * way for the same reason: there a failed comparison DENIES, so preserved
  * casing is merely conservative. Same observation, opposite consequence —
  * hence the two helpers.)
@@ -131,7 +131,7 @@ export function hasTraversalSegment(p: string): boolean {
  * Returns null when nothing resolves (which callers read as "no extra
  * evidence", never as "allowed").
  *
- * Shared with the `.claude/skills/` re-allow at the top of this file, which
+ * Shared with the `.claude/skills/` re-allow in `skills-guard.ts`, which
  * needs exactly the same "resolve a path that may not exist yet" behaviour on
  * the allow side of the decision.
  *

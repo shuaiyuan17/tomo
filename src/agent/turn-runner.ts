@@ -242,8 +242,9 @@ function isSuppressed(delivery: TurnDelivery): delivery is SendTurnDelivery | De
 }
 
 export interface TurnErrorPolicy {
-  /** Prefix for pending error notes and user-visible error messages,
-   *  e.g. "[error] " or "[error] cron failed: ". */
+  /** Which wording pending error notes and user-visible error messages get
+   *  (`formatVisibleError`: a reply's, a cron job's, a continuity turn's, or
+   *  `bare` with no prefix). */
   visibleError: VisibleErrorKind;
   /** Agent-error RESPONSE handling. "deliver" sends the visible error to the
    *  chat; "note-only" only queues the pending error note. */
@@ -426,7 +427,7 @@ export interface TurnRunnerDeps {
    *  answer changes turn to turn while a group is summoned into a dm: session.
    *  Drives the drop of private `MEDIA:` attachments in the delivery pipeline —
    *  the outbound half of the fence whose inbound half is the PreToolUse guard
-   *  in agent/permissions.ts. */
+   *  in agent/private-memory-guard.ts. */
   isPrivateMemoryBarred(sessionKey: string): boolean;
   /** On a barred turn, must this attachment be dropped? (Agent.isAttachmentBarred.) */
   isAttachmentBarred?(sessionKey: string, path: string): boolean;
@@ -626,14 +627,6 @@ export class TurnRunner {
     }
   }
 
-  /**
-   * Run the turn, shipping each completed block as it arrives.
-   *
-   * Every ingress (user, cron, continuity, background) uses the same sink, so
-   * a proactive send, a cron run and an owner reply all reach the channel the
-   * same way. What is left for after the turn is only what genuinely needs the
-   * whole response: the transcript, the log line, silence and error policy.
-   */
   private appendTranscript(spec: TurnSpec, content: string, channel: string): void {
     if (spec.joined) return; // The original turn writes the shared reply once.
     if (spec.requestId || spec.replyContext?.webJoined) this.deps.appendAssistantTranscript(spec.key, content, channel,
@@ -645,6 +638,14 @@ export class TurnRunner {
     else this.deps.appendAssistantTranscript(spec.key, content, channel);
   }
 
+  /**
+   * Run the turn, shipping each completed block as it arrives.
+   *
+   * Every ingress (user, cron, continuity, background) uses the same sink, so
+   * a proactive send, a cron run and an owner reply all reach the channel the
+   * same way. What is left for after the turn is only what genuinely needs the
+   * whole response: the transcript, the log line, silence and error policy.
+   */
   private async runDelivery(
     spec: TurnSpec,
     prompt: string,
@@ -860,9 +861,11 @@ export class TurnRunner {
     }
 
     // A model turn has already shipped, block by block. What reaches here
-    // unhandled is a FABRICATED response — LiveSessionManager's "I ran out of
-    // steps trying to complete that." and friends — which never produced
-    // content blocks and so never reached the sink.
+    // unhandled is text the sink never sent: no send target resolved while
+    // the blocks arrived (tried once more below), or a response that was
+    // never handed to onBlock. Errors do not land here: an SDK error result
+    // (budget, execution error) rejects as SdkResultError, and an
+    // error-shaped response was handled above.
     if (!sink.handledAny()) {
       const target = this.resolveSendTarget(delivery);
       if (target) {

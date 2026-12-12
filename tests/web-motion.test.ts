@@ -293,7 +293,7 @@ describe("motion: a press (styles.css, data-press)", () => {
     expect(motionOk).not.toContain('data-press="row"');
     expect(css).toMatch(new RegExp(String.raw`\[data-press="row"\]${not} \{\s*background-image: linear-gradient\(`));
     // Under reduced motion what would have scaled dims instead, at once.
-    const reduced = /@media \(prefers-reduced-motion: reduce\) \{\n  :is\(\[data-press="control"\], \[data-press="icon"\], \[data-press="card"\]\)([^\n]*)\n\}/.exec(css)?.[1] ?? "";
+    const reduced = /@media \(prefers-reduced-motion: reduce\) \{\n\s*:is\(\[data-press="control"\], \[data-press="icon"\], \[data-press="card"\]\)([^\n]*)\n\}/.exec(css)?.[1] ?? "";
     expect(reduced).toMatch(/\{ opacity: var\(--press-dim\); \}$/);
     expect(Number(token("press-dim"))).toBeGreaterThanOrEqual(0.7);
     // A card that lifts on hover settles back while pressed.

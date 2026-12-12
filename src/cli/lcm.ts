@@ -241,7 +241,7 @@ lcmCommand
   .requiredOption("--session-id <id>", "SDK session ID")
   .option("--level <level>", "Filter by level (daily|weekly|monthly|yearly|legacy)")
   .option("--full", "Show full summary content instead of a preview")
-  .option("--preview <chars>", "Preview length in chars (default 160)", (v) => parseInt(v, 10), 160)
+  .option("--preview <chars>", "Preview length in chars (default 160)", wholeNumber, 160)
   .action(async (opts) => {
     const paths = await getRuntimeDirs();
     const sessionPath = getSdkSessionPath(opts.sessionId, paths.sdkSessionsDir);

@@ -60,6 +60,15 @@ describe("commands that only read", () => {
     expect(status).toBe(1);
     expect(output).toContain("Give a whole number");
   }, 90_000);
+
+  it("lcm blocks --preview and sessions strip-images --days refuse a value that is not a whole number", async () => {
+    const runs = [await cli("lcm", "blocks", "--session-id", "x", "--preview", "2k"),
+      await cli("sessions", "strip-images", "--dry-run", "--days", "1e1")];
+    for (const { status, output } of runs) {
+      expect(status).toBe(1);
+      expect(output).toContain("Give a whole number");
+    }
+  }, 180_000);
 });
 
 it("wholeNumber takes digits only, whatever an earlier value of the option was", () => {

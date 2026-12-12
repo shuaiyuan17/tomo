@@ -2,6 +2,7 @@ import { Command } from "commander";
 import { SessionStore } from "../sessions/store.js";
 import { config } from "../config.js";
 import { daemonMayBeRunning } from "./pidfile.js";
+import { wholeNumber } from "./whole-number.js";
 import {
   archiveImageStripStatePath,
   ARCHIVE_IMAGE_STRIP_DAYS_DEFAULT,
@@ -101,11 +102,11 @@ sessionsCommand
   .command("strip-images")
   .description("Blank the base64 image bytes in old compaction archives (_archive_<sdkSessionId>.jsonl). Text is untouched; linked sessions are skipped.")
   .option("--dry-run", "Report what would be saved; change nothing")
-  .option("--days <n>", "Only archives not written for this many days (default: lcm.archiveImageStripDays, or 14)")
+  .option("--days <n>", "Only archives not written for this many days (default: lcm.archiveImageStripDays, or 14)", wholeNumber)
   .option("--json", "Print the full report as JSON")
-  .action(async (opts: { dryRun?: boolean; days?: string; json?: boolean }) => {
+  .action(async (opts: { dryRun?: boolean; days?: number; json?: boolean }) => {
     const configured = config.lcm.archiveImageStripDays;
-    const days = opts.days !== undefined ? Number(opts.days)
+    const days = opts.days !== undefined ? opts.days
       : configured > 0 ? configured : ARCHIVE_IMAGE_STRIP_DAYS_DEFAULT;
     if (!Number.isInteger(days) || days < 1) {
       console.error("--days must be a positive integer");

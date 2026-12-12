@@ -15,7 +15,7 @@ import type { StartupProblem } from "../startup-errors.js";
 import type { ImessageChecks } from "../channels/imsg-self-echo.js";
 import { IMESSAGE_SETUP_URL } from "../docs-links.js";
 import { describeIgnoredTelegramDms, ignoredDmsPath, readIgnoredDms, recentIgnoredTelegramDms, type IgnoredDms } from "../ignored-dms.js";
-import { isOwnerHandle, type OwnerConfig } from "../owner.js";
+import { isDmAllowlistEntry, isOwnerHandle, type OwnerConfig } from "../owner.js";
 import type { TelegramTokenCheck } from "./setup-probes.js";
 import { matchesChannelBinding } from "../sessions/keys.js";
 import { nodeSupported } from "../node-version.js";
@@ -162,7 +162,7 @@ export async function runDoctorChecks(env: DoctorEnv): Promise<CheckResult[]> {
     if (me.kind === "ok") add({ name: "Telegram", status: "ok", detail: `bot @${me.username}` });
     else if (me.kind === "rejected") add({ name: "Telegram", status: "fail", detail: "Telegram doesn't accept the bot token", fix: "Copy the token from @BotFather again: `tomo config` → Channels" });
     else add({ name: "Telegram", status: "warn", detail: `could not reach Telegram (${me.detail})`, fix: "Check the network, then run `tomo doctor` again" });
-    const badIds = telegramOwner.filter((id) => !/^-?\d+$/.test(id));
+    const badIds = telegramOwner.filter((id) => !isDmAllowlistEntry("telegram", id));
     if (badIds.length > 0) {
       add({ name: "Telegram owner", status: "fail", detail: `"${badIds[0]}" is not a Telegram user ID (a number)`, fix: "Message @userinfobot for your ID, then `tomo config` → Owner" });
     }

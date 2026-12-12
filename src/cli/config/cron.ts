@@ -1,7 +1,7 @@
 import * as p from "@clack/prompts";
 import { CronStore, CronStoreReadError } from "../../cron/store.js";
 import { unschedulableReason } from "../../cron/schedule.js";
-import { cronStoreErrorMessage } from "../cron-errors.js";
+import { CRON_STORE_UNREADABLE_HINT, cronStoreErrorMessage } from "../cron-errors.js";
 import type { CronJob } from "../../cron/types.js";
 import { formatSchedule, formatRelative } from "../../cron/format.js";
 
@@ -42,7 +42,7 @@ export async function configCron(): Promise<void> {
       // Interactive flow: say what is wrong and hand the user back to the
       // config menu rather than killing the process mid-configuration. The
       // scriptable surfaces (`tomo cron`, `tomo status`) exit non-zero.
-      p.log.error(`${cronStoreErrorMessage(err)} — fix or remove the file, then reopen this menu.`);
+      p.log.error(`${cronStoreErrorMessage(err)}. ${CRON_STORE_UNREADABLE_HINT}`);
       return;
     }
 

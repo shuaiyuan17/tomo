@@ -77,10 +77,20 @@ describe("tomo todo due", () => {
     expect((await tomo(dir, "due", "--session", "telegram:-100777")).out).toMatch(/^2 todos due[\s\S]*t-2[\s\S]*t-4/);
   });
 
-  it.each(["0", "-1", "1.5", "lots"])("refuses --max %s with exit 1 and prints no list", async (max) => {
-    const run = await tomo(home([item(1, -1)]), "due", "--max", max);
+  it("refuses --max 0 with exit 1 and prints no list", async () => {
+    const run = await tomo(home([item(1, -1)]), "due", "--max", "0");
     expect(run).toMatchObject({ code: 1, out: "" });
-    expect(run.err).toContain(`Invalid --max "${max}": expected a positive integer.`);
+    expect(run.err).toContain(`Invalid --max "0": expected a positive integer.`);
+  });
+
+  it.each(["-1", "1.5", "lots", "2k", "1e1", "0x10"])("refuses --max %s, not a whole number, with exit 1 and prints no list", async (max) => {
+    // Commander writes a parse error to stderr itself, not through console.error.
+    const stderr: string[] = [];
+    const write = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => { stderr.push(String(chunk)); return true; });
+    try {
+      expect(await tomo(home([item(1, -1)]), "due", "--max", max)).toMatchObject({ code: 1, out: "" });
+    } finally { write.mockRestore(); }
+    expect(stderr.join("")).toContain("Give a whole number");
   });
 
   it("fails loudly on a corrupt store", async () => {

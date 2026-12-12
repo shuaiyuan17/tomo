@@ -296,7 +296,14 @@ export class WebChannel implements Channel {
     let loaded;
     // Unreadable: refuse new requests rather than accept them over an empty
     // state (which could re-run a resent id, or later overwrite the file).
-    try { loaded = journal.load(); } catch { this.journalUnavailable = true; return; }
+    try { loaded = journal.load(); } catch (err) {
+      // Not `{ err }`: a parse error's message quotes the line, and the line holds the owner's message text.
+      const cause = err instanceof Error ? err.cause : undefined;
+      log.warn({ error: cause instanceof Error ? cause.name : undefined, code: (cause as NodeJS.ErrnoException | undefined)?.code },
+        "Web request journal unreadable; web messages are refused until it can be read");
+      this.journalUnavailable = true;
+      return;
+    }
     for (const entry of loaded.entries) {
       const request: WebRequest = { requestId: entry.requestId, state: entry.state, timestamp: entry.timestamp,
         ...(this.ownerId ? { sessionId: this.ownerId } : {}), ...(entry.text !== undefined ? { text: entry.text } : {}),
@@ -379,7 +386,8 @@ export class WebChannel implements Channel {
     // Durable before custody: a crash after the 202 must leave a record.
     // Durable first, with the filed images' paths; only then do the staged
     // copies go. A failure leaves them staged, so the page can retry the same ids.
-    try { this.journal?.recordReceived(input.requestId, digest, input.text, request.timestamp!, filed, filedFiles, reply); } catch {
+    try { this.journal?.recordReceived(input.requestId, digest, input.text, request.timestamp!, filed, filedFiles, reply); } catch (err) {
+      log.warn({ err, requestId: input.requestId }, "Web request could not be recorded; refused");
       uploads?.undo();
       this.clearRequestText(this.receipts.get(input.requestId)!);
       this.receipts.delete(input.requestId);
@@ -407,6 +415,7 @@ export class WebChannel implements Channel {
       this.events.publish({ type: "request", request: { ...request } });
       return { ...request };
     } catch (err) {
+      if (!(err instanceof WebError)) log.warn({ err, requestId: input.requestId }, "Web request handoff failed");
       if (request.state !== "refused") this.state(input.requestId, "unknown");
       this.receipts.get(input.requestId)!.settled = true;
       this.clearRequestText(this.receipts.get(input.requestId)!);

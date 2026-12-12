@@ -109,10 +109,12 @@ function discard(
   path: string,
   detail: RestartRequestDiscardDetail,
   onDiscard?: OnRestartRequestDiscard,
-): void {
+): boolean {
   // Only report what we actually removed, so the count a caller logs matches
   // the number of restarts that will not happen.
-  if (removeFile(path)) onDiscard?.({ path, ...detail });
+  if (!removeFile(path)) return false;
+  onDiscard?.({ path, ...detail });
+  return true;
 }
 
 function listRequestFiles(requestDir: string): string[] {
@@ -147,18 +149,15 @@ export function sweepStaleRestartRequests(
     const path = join(requestDir, name);
     const request = readRequest(path);
     if (!request) {
-      discard(path, { reason: "malformed" }, onDiscard);
-      removed += 1;
+      if (discard(path, { reason: "malformed" }, onDiscard)) removed += 1;
       continue;
     }
     if (request.daemonPid !== currentDaemonPid) {
-      discard(path, { reason: "foreign-daemon", request }, onDiscard);
-      removed += 1;
+      if (discard(path, { reason: "foreign-daemon", request }, onDiscard)) removed += 1;
       continue;
     }
     if (!isExpired(request, now)) continue;
-    discard(path, { reason: "expired", request }, onDiscard);
-    removed += 1;
+    if (discard(path, { reason: "expired", request }, onDiscard)) removed += 1;
   }
   return removed;
 }

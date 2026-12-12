@@ -435,7 +435,7 @@ async function startForeground(): Promise<void> {
       agent.setTaskSource(web.tasks);
       web.markRecorded(agent.recordedWebRequests(web.interruptedAwaiting(), WEB_CHAT_ID));
       web.announceInterrupted((items) => agent.noteInterruptedWebRequests(items, WEB_CHAT_ID));
-    } catch { log.warn("Web UI unavailable; messaging channels remain active."); }
+    } catch (err) { log.warn({ err }, "Web UI unavailable; messaging channels remain active."); }
   }
 
   const { CronStore } = await import("../cron/store.js");

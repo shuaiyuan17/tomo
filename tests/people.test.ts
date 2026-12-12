@@ -214,6 +214,13 @@ describe("people store", () => {
       expect(existsSync(join(dirs.publicDir, "kevin.md"))).toBe(false);
     });
 
+    it("refuses, rather than creating a duplicate, when a record cannot be read", () => {
+      // A directory where a record should be: readFileSync fails (EISDIR) for every uid.
+      mkdirSync(join(dirs.publicDir, "kevin.md"), { recursive: true });
+      expect(() => upsertPerson({ name: "Kevin Wang", aliases: ["kw"] }, { includePrivate: true, dirs })).toThrow(/EISDIR/);
+      expect(existsSync(join(dirs.publicDir, "kevin-wang.md"))).toBe(false);
+    });
+
     it("clears a handle when given an empty string", () => {
       writePerson(dirs.publicDir, "kevin.md", KEVIN);
       const { record } = upsertPerson(

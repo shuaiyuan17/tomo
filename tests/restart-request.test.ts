@@ -133,6 +133,16 @@ describe("restart request expiry", () => {
     expect(readdirSync(requestDir)).toEqual([`${live.id}.json`]);
   });
 
+  it("counts only the requests it could remove", () => {
+    createRestartRequest({ sessionKey: "dm:shuai", daemonPid: DAEMON, reason: "live" }, requestDir);
+    // A directory with a request's name reads as malformed and cannot be unlinked, for any uid.
+    mkdirSync(join(requestDir, "stuck.json"));
+    writeFileSync(join(requestDir, "not-json.json"), "{ this is not json");
+    const discards: string[] = [];
+    expect(sweepStaleRestartRequests(requestDir, Date.now(), (d) => discards.push(d.path), DAEMON)).toBe(1);
+    expect(discards).toEqual([join(requestDir, "not-json.json")]);
+  });
+
   it("is a no-op when the request directory has never been created", () => {
     expect(sweepStaleRestartRequests(join(requestDir, "nope"), Date.now(), undefined, DAEMON)).toBe(0);
     expect(takePendingRestartRequest("dm:shuai", join(requestDir, "nope"))).toBeNull();

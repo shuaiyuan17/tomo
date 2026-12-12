@@ -12,6 +12,9 @@ export function cronStoreErrorMessage(err: CronStoreReadError): string {
   return `cron store unreadable: ${err.path}${err.detail ? ` (${err.detail})` : ""}`;
 }
 
+/** Where to look next. The jobs live in tomo.db: there is no file to fix or remove. */
+export const CRON_STORE_UNREADABLE_HINT = "`tomo db check` shows the database's state; Tomo imports an old jobs file when it starts.";
+
 /**
  * Run a store operation for a scriptable command: a read failure prints the
  * one-liner and exits non-zero, so callers can tell "no jobs" from "could not
@@ -23,7 +26,7 @@ export function withCronStore<T>(fn: () => T): T {
   } catch (err) {
     if (err instanceof CronStoreReadError) {
       console.error(cronStoreErrorMessage(err));
-      console.error("Nothing was changed. `tomo db check` shows the database's state; Tomo imports an old jobs file when it starts.");
+      console.error(`Nothing was changed. ${CRON_STORE_UNREADABLE_HINT}`);
       process.exit(1);
     }
     throw err;

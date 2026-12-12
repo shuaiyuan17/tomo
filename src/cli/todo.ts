@@ -2,6 +2,7 @@ import { Command } from "commander";
 import { canSeeTodo, formatDue, formatTodoList } from "../todos/format.js";
 import { TodoStore, TodoStoreError } from "../todos/store.js";
 import { TOMO_SESSION_KEY_ENV } from "../restart-reason.js";
+import { wholeNumber } from "./whole-number.js";
 
 /**
  * `tomo todo`: the shell's read-only view of the todo store, for scripts
@@ -41,10 +42,10 @@ function scope(session: string | undefined, env: NodeJS.ProcessEnv = process.env
 todoCommand
   .command("due")
   .description("Print todos whose review date has passed (longest overdue first). Prints nothing when none are due.")
-  .option("--max <n>", "How many to print (default: todos.dueMax, 3)")
+  .option("--max <n>", "How many to print (default: todos.dueMax, 3)", wholeNumber)
   .option("--session <key>", "Only items this session key may see (narrows $TOMO_SESSION_KEY, never widens it)")
-  .action((opts: { max?: string; session?: string }) => withStore((store) => {
-    const max = opts.max === undefined ? store.limits.dueMax : Number(opts.max);
+  .action((opts: { max?: number; session?: string }) => withStore((store) => {
+    const max = opts.max ?? store.limits.dueMax;
     if (!Number.isInteger(max) || max < 1) {
       console.error(`Invalid --max "${opts.max}": expected a positive integer.`);
       process.exit(1);

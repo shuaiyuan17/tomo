@@ -5,7 +5,7 @@ import { promptForModel } from "./model-picker.js";
 import { errorMessage } from "../../error-text.js";
 
 export async function configSessions(): Promise<void> {
-  const store = new SessionStore(SESSIONS_DIR, 0, SDK_SESSIONS_DIR);
+  const store = new SessionStore(SESSIONS_DIR, 0, SDK_SESSIONS_DIR, { cleanup: false });
   const entries = store.listAllSessions().filter((e) => e.unlinkedAt === null);
   const cfg = loadConfig();
   const overrides = (cfg.sessionModelOverrides ?? {}) as Record<string, string>;

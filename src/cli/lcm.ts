@@ -2,7 +2,7 @@ import { Command } from "commander";
 import { computeContextStats, resolveTimeRange } from "../lcm/stats.js";
 import { readSummaryBlocks } from "../lcm/summary-reader.js";
 import { compactSessionChecked } from "../lcm/chain-check.js";
-import { pruneTools } from "../lcm/prune-tools.js";
+import { DEFAULT_PRUNE_MIN_SIZE, pruneTools } from "../lcm/prune-tools.js";
 import { resolveBlockRange, summaryBudgetCheck, type BlockLevel } from "../lcm/blocks.js";
 import { SessionStore, getSdkSessionPath } from "../sessions/store.js";
 import { compactionArchivePath } from "../sessions/transcript-names.js";
@@ -90,7 +90,7 @@ export const lcmCommand = new Command("lcm")
 lcmCommand
   .command("session-id")
   .description("Get the active SDK session ID for a channel")
-  .requiredOption("--channel-key <key>", "Channel key (e.g. telegram_123456789)")
+  .requiredOption("--channel-key <key>", "Session key (e.g. dm:<name> or telegram:<chatId>)")
   .action(async (opts) => {
     const paths = await getRuntimeDirs();
     const store = new SessionStore(paths.sessionsDir, 20, paths.sdkSessionsDir, { cleanup: false });
@@ -350,7 +350,7 @@ lcmCommand
 lcmCommand
   .command("search")
   .description("Search the transcript and archive for messages matching a query")
-  .option("--channel-key <key>", "Channel key (e.g. telegram_123456789)")
+  .option("--channel-key <key>", "Session key (e.g. dm:<name> or telegram:<chatId>)")
   .option("--session-id <id>", "SDK session ID (searches archive too)")
   .option("--query <text>", "Text to search for")
   .option("--from-seq <n>", "Start seq number", wholeNumber)
@@ -415,11 +415,11 @@ lcmCommand
   .command("prune-tools")
   .description("Prune bulky tool results and base64 images from a session")
   .requiredOption("--session-id <id>", "SDK session ID")
-  .option("--min-size <chars>", "Only prune entries larger than N chars (default 500)", wholeNumber)
+  .option("--min-size <chars>", `Only prune entries of at least N chars (default ${DEFAULT_PRUNE_MIN_SIZE})`, wholeNumber)
   .option("--tools <names>", "Comma-separated tool names to prune (e.g. Read,Bash,WebSearch)")
   .option("--no-images", "Skip pruning base64 images")
   .option("--dry-run", "Preview what would be pruned without modifying")
-  .option("--channel-key <key>", "Channel key for archiving originals")
+  .option("--channel-key <key>", "Archive the originals to this session's archive file (only the flag's presence matters; the value is not used)")
   .option("--no-daemon-check", NO_DAEMON_CHECK_HELP)
   .option("--drop-unparseable", "Discard lines that cannot be parsed instead of preserving them verbatim. Destructive and not archived — only for corruption that is jamming a session.")
   .action(async (opts) => {

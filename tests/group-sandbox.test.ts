@@ -57,7 +57,8 @@ vi.mock("../src/logger.js", () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
-const { groupPathPolicy, groupPathDenial, effectiveGroupSandbox, isValidExtraPath, reachesTomoHome } = await import("../src/agent/group-fs-policy.js");
+const { groupPathPolicy, groupPathDenial, groupPathDenialReason, effectiveGroupSandbox, isValidExtraPath, reachesTomoHome } = await import("../src/agent/group-fs-policy.js");
+const { log } = await import("../src/logger.js");
 const { sandboxedBashCommand, sandboxProfileText, SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH, SANDBOX_MACH_DENY, resolvedDenyDir, shellSingleQuote } = await import("../src/agent/bash-sandbox.js");
 const { privateMemoryGuardHooks, attachmentBarredFor } = await import("../src/agent/private-memory-guard.js");
 const { loadedSettingsFiles } = await import("../src/agent/setting-sources.js");
@@ -142,6 +143,38 @@ describe("isValidExtraPath", () => {
 
   it("drops an invalid extra rather than granting it", () => {
     expect(policy({ extraRead: ["/", "relative"] }).readDirs).not.toContain("/");
+  });
+
+  it("warns once per group and extra when the home directory is dropped", () => {
+    vi.mocked(log.warn).mockClear();
+    const build = (groupKey: string) => groupPathPolicy({
+      workspaceDir: fx.ws,
+      privateDir: join(fx.ws, "memory", "private"),
+      homeSceneDir: join(fx.ws, "home"),
+      tomoHome: fx.tomoHome,
+      dataDirs: [join(fx.tomoHome, "data")],
+      entry: { extraRead: [fx.userHome], extraWrite: [] },
+      groupKey,
+      userHome: fx.userHome,
+    });
+    expect(build("telegram:-100").readDirs).not.toContain(fx.userHome);
+    build("telegram:-100");
+    expect(log.warn).toHaveBeenCalledTimes(1);
+    expect(log.warn).toHaveBeenCalledWith({ group: "telegram:-100", extra: fx.userHome }, expect.any(String));
+    build("telegram:-200");
+    expect(log.warn).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("the denial text the model reads", () => {
+  it("names every workspace directory the policy denies", () => {
+    const p = policy();
+    const text = groupPathDenialReason("x");
+    const inWorkspace = [...p.denyDirs, ...p.writeDenyDirs]
+      .filter((d) => d.startsWith(`${fx.ws}/`))
+      .map((d) => `${d.slice(fx.ws.length + 1)}/`);
+    expect(inWorkspace.length).toBeGreaterThan(0);
+    for (const dir of inWorkspace) expect(text).toContain(dir);
   });
 });
 

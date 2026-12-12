@@ -66,7 +66,7 @@ export class PartialDeliveryError extends Error {
 
 /**
  * What a block's send reports when it RESOLVED but did not ship every piece —
- * an attachment withheld by policy (a private-memory path on a barred turn).
+ * an attachment withheld by policy (one a barred turn may not read).
  * Not an error: nothing failed, the harness refused on purpose, and the rest
  * of the block went out. But the transcript must not record the withheld piece
  * as something the reader received, so the per-piece outcome comes back here.
@@ -271,9 +271,10 @@ export interface DeliverOptions {
    * sender outlives the moment it was opened.
    *
    * When it answers true, a `MEDIA:` path (or an iMessage `STICKER:` path)
-   * that lands in private/ is DROPPED
-   * before the send. THE ATTACHMENT IS THE READ: the channel opens the file and
-   * puts its contents in the chat, so a turn that the hook stopped from
+   * the turn may not read (under private/, or, for a sandboxed group, outside
+   * its read policy: `attachmentBarred`) is DROPPED before the send. THE
+   * ATTACHMENT IS THE READ: the channel opens the file and puts its contents
+   * in the chat, so a turn that the hook stopped from
    * `Read`ing `memory/private/x` could still write `MEDIA:"memory/private/x"`
    * and have the harness carry it into the group. The tool guard and this one
    * ask {@link isPrivateAttachmentPath} the same question, symlinks resolved.
@@ -496,7 +497,7 @@ export class DeliveryPipeline {
             // What the group left out is accounted for as the loop below would.
             for (const { path } of media) {
               if (isBarred(path)) {
-                log.warn({ chatId, path }, "Dropped a private-memory attachment: this turn's audience may not read memory/private/");
+                log.warn({ chatId, path }, "Dropped an attachment the turn may not read (under memory/private/, or outside what this group may read)");
                 withheld = true;
               }
             }
@@ -508,7 +509,7 @@ export class DeliveryPipeline {
           // the picture as unsent — while the caption falls through to
           // `deliverText` below and the reader still gets the words.
           if (isBarred(path)) {
-            log.warn({ chatId, path }, "Dropped a private-memory attachment: this turn's audience may not read memory/private/");
+            log.warn({ chatId, path }, "Dropped an attachment the turn may not read (under memory/private/, or outside what this group may read)");
             withheld = true;
             continue;
           }
@@ -578,7 +579,7 @@ export class DeliveryPipeline {
           // path is and gets the same check. Dropped like a private picture:
           // never attempted, recorded as not delivered.
           if (barred && (options.attachmentBarred ?? isPrivateAttachmentPath)(id)) {
-            log.warn({ chatId, sticker: id }, "Dropped a private-memory sticker: this turn's audience may not read memory/private/");
+            log.warn({ chatId, sticker: id }, "Dropped a sticker the turn may not read (under memory/private/, or outside what this group may read)");
             withheld = true;
             continue;
           }

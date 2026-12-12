@@ -268,12 +268,14 @@ describe("what the transcript records for a dropped attachment", () => {
 describe("direct send into a group", () => {
   async function directSend(target: string, text: string, caller = "dm:shuai") {
     const { ProactiveSendService } = await import("../src/agent/proactive-send.js");
+    const { isPrivateAttachmentPath } = await import("../src/agent/private-memory-guard.js");
     const channel = new RecordingChannel();
     const transcript: string[] = [];
     const service = new ProactiveSendService({
       getChannel: (name) => (name === channel.name ? channel : undefined),
       // Only the owner's own DM is unbarred here.
       isPrivateMemoryBarred: (key) => key !== "dm:shuai",
+      isAttachmentBarred: (_key, path) => isPrivateAttachmentPath(path),
       getSummonedIdentity: () => undefined,
       dmReplyTarget: () => undefined,
       sessionReplyTarget: (key) => replyTargetFromRawSessionKey(key),

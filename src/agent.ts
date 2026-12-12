@@ -4,7 +4,7 @@ import type { AllDeps } from "./all-deps.js";
 import type { CompactReservation } from "./lcm/background-gate.js";
 import { forceCompactSession } from "./lcm/force-compact.js";
 import { sdkForceSummarizer } from "./lcm/force-summarizer.js";
-import { ForceCompactor } from "./agent/force-compactor.js";
+import { ForceCompactor, type ForceCompactorDeps } from "./agent/force-compactor.js";
 import { config, CONFIG_BACKUP_PATH, CONFIG_PATH, RESTART_REASON_FILE } from "./config.js";
 import { buildIdentityPrompt, promptContextSnapshot, setMemoryGroupLabels } from "./workspace/index.js";
 import { groupMemoryDir } from "./workspace/memory-index.js";
@@ -79,7 +79,7 @@ import { InboundBatcher, type InboundItem } from "./agent/inbound-batcher.js";
 import { RunningAgentsLedger } from "./agent/running-agents-ledger.js";
 import { InterruptedAgentNotices } from "./agent/interrupted-agent-notices.js";
 import { DurableInbox, LEGACY_INBOX_FILENAME } from "./agent/durable-inbox.js";
-import { ChatCommandHandler, backupConfigFile } from "./agent/commands.js";
+import { ChatCommandHandler, backupConfigFile, type ChatCommandDeps } from "./agent/commands.js";
 import { boundCommandHandoff, isDetachableCommand } from "./agent/command-handoff.js";
 import type { TaskBoard } from "./web/tasks.js";
 import { describeSessionModel, switchSessionModel, type ModelSwitchOutcome } from "./agent/model-switch.js";
@@ -97,7 +97,7 @@ import { BrokerStateFile, KeychainBackend } from "./credentials/store.js";
 import { redactionReady } from "./credentials/redactor.js";
 import { createOrderedBlockTranscript, SHUTDOWN_NOT_PROCESSED } from "./agent/block-transcript.js";
 import { LiveSessionManager, type LiveSessionManagerDeps, type PromptVariantNeed } from "./agent/live-session-manager.js";
-import { ProactiveSendService, type SendResult, type SessionCatalog } from "./agent/proactive-send.js";
+import { ProactiveSendService, type ProactiveSendDeps, type SendResult, type SessionCatalog } from "./agent/proactive-send.js";
 import { appendToTomoEventBody, formatTomoEvent, markOwnerAudience } from "./tomo-event.js";
 import { forceSummaryLedgerRow, UsageLedger, triggerSnippet, type UsageLedgerRow, type UsageSource } from "./usage/ledger.js";
 import { usageDataDir } from "./usage/dir.js";
@@ -114,7 +114,7 @@ import { CONTINUITY_DELIVERY_NOTE } from "./continuity-defaults.js";
 import type { CronTurnOptions, InboxTurnHooks, QueuedInboundWork, RewindOutcome, UserTurnRequest } from "./agent/agent-turn-types.js";
 import { OwnerAdoption } from "./agent/owner-adoption.js";
 import { ContextNudger } from "./agent/context-nudger.js";
-import { RestartCoordinator } from "./agent/restart-coordinator.js";
+import { RestartCoordinator, type RestartCoordinatorDeps } from "./agent/restart-coordinator.js";
 import { OwnerNotices } from "./agent/owner-notices.js";
 import { oauthLabel, type McpOAuthLabel } from "./mcp/status-merge.js";
 import { McpAuthPrompts } from "./agent/mcp-auth-prompts.js";
@@ -331,7 +331,7 @@ export class Agent {
       queuePendingErrorNote: (sessionKey, visibleError) => this.queuePendingErrorNote(sessionKey, visibleError),
       onRestartClaimed: (sessionKey) => { if (isTaskSessionKey(sessionKey)) this.subsessions?.onRestartClaimed(sessionKey); },
       onRestartClaimFailed: (sessionKey) => { if (isTaskSessionKey(sessionKey)) this.subsessions?.onRestartClaimFailed(sessionKey); },
-    });
+    } satisfies AllDeps<RestartCoordinatorDeps>);
     this.mcpAuthPrompts = new McpAuthPrompts({
       resolvePrivateReplyTarget: (key) => this.resolvePrivateReplyTarget(key),
       findPrivateReplyTarget: () => this.findPrivateReplyTarget(),
@@ -486,7 +486,7 @@ export class Agent {
         await dm.send({ chatId: target.chatId, text });
         return true;
       },
-    });
+    } satisfies AllDeps<ChatCommandDeps, "todoStore">);
     this.mcpOAuthManager = new McpOAuthManager({
       workspaceDir: config.workspaceDir,
       onServerAuthError: (serverName, err) => this.mcpAuthPrompts.handleMcpAuthFailure(serverName, err),
@@ -618,7 +618,7 @@ export class Agent {
       notifyOwner: (text) => this.notifyOwner(text),
       groupTitle: (key) => this.sessions.getEntry(key)?.chatTitle,
       reportInterrupted: (key, records) => this.interruptedNotices.reportForceInterrupted(key, records),
-    });
+    } satisfies AllDeps<ForceCompactorDeps, "now">);
     this.proactive = new ProactiveSendService({
       getChannel: (name) => this.getChannel(name),
       isPrivateMemoryBarred: (sessionKey) => this.isPrivateMemoryBarred(sessionKey),
@@ -645,7 +645,7 @@ export class Agent {
           ...(deliveryTarget ? { deliveryTarget } : {}),
           ...(audiences ? { audiences } : {}),
         }),
-    });
+    } satisfies AllDeps<ProactiveSendDeps>);
 
     this.credentialBroker = this.createCredentialBroker();
     this.permissionBroker = this.createPermissionBroker();
@@ -924,7 +924,7 @@ export class Agent {
 
   /** Is `path` already reachable for the group, never grantable, or worth asking the owner about? */
   private assessPermission(groupKey: string, sessionKey: string, path: string, access: PermissionAccess): PermissionAssessment {
-    return assessGroupPermission(this.groupSandboxFor(sessionKey).groups[groupKey], path, access);
+    return assessGroupPermission(this.groupSandboxFor(sessionKey).groups[groupKey], path, access, groupKey);
   }
 
   /**
@@ -1419,7 +1419,7 @@ export class Agent {
       return true;
     }
 
-    return this.batcher.enqueue(resolution.sessionKey, channel, message, canCoalesce, resolution, inboxId);
+    return this.batcher.enqueue(resolution.sessionKey, channel, message, resolution, inboxId);
   }
 
   private async handlePastedMcpCallback(channel: Channel, message: IncomingMessage): Promise<boolean> {

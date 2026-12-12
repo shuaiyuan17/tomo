@@ -41,7 +41,7 @@ export interface ProactiveSendDeps {
    *  PreToolUse guard and the reply pipeline use. */
   isPrivateMemoryBarred(sessionKey: string): boolean;
   /** On a barred turn, must this attachment be dropped? (Agent.isAttachmentBarred.) */
-  isAttachmentBarred?(sessionKey: string, path: string): boolean;
+  isAttachmentBarred(sessionKey: string, path: string): boolean;
   getSummonedIdentity(channelName: string, chatId: string): string | undefined;
   /** Router.dmReplyTarget: persisted target, else the owner's configured handle. */
   dmReplyTarget(sessionKey: string): ReplyTarget | undefined;
@@ -176,8 +176,8 @@ export class ProactiveSendService {
       ? isGroupSessionKey(sessionKey)
       : this.deps.isPrivateMemoryBarred(callerSessionKey);
     if (callerBarred) {
-      const barredPath = callerSessionKey !== undefined && this.deps.isAttachmentBarred
-        ? (p: string) => this.deps.isAttachmentBarred!(callerSessionKey, p)
+      const barredPath = callerSessionKey !== undefined
+        ? (p: string) => this.deps.isAttachmentBarred(callerSessionKey, p)
         : isPrivateAttachmentPath;
       const privatePaths = [...mediaPaths, ...stickerIds].filter((p) => barredPath(p));
       if (privatePaths.length > 0) {

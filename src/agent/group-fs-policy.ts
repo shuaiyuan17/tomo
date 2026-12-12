@@ -5,6 +5,7 @@ import { expandTilde } from "./bash-write-targets.js";
 import { abs, foldPath, isInside, isInsideExact, realResolve } from "./permission-paths.js";
 import { attachmentPathsIn, barredSearch, effectiveSearchRoot, SEARCH_TOOLS, SEND_MESSAGE_TOOL } from "./private-memory-access.js";
 import { isEnoent } from "../fs-utils.js";
+import { log } from "../logger.js";
 import { SHELF_DIR } from "../shelf/files.js";
 
 /**
@@ -12,14 +13,14 @@ import { SHELF_DIR } from "../shelf/files.js";
  * (`./bash-sandbox.ts`) and the file-tool guard (`./private-memory-guard.ts`).
  *
  * DEFAULT DENY. A group turn may read the system directories a shell needs,
- * read and write the workspace (not write memory/: the memory tools do that) and
- * the temp dirs, and touch whatever its group
+ * read and write the workspace (not write memory/: the memory tools do that;
+ * nor home/ or .claude/, below) and the temp dirs, and touch whatever its group
  * entry in `groupSandbox` adds. Everything else is out of reach — the owner's
  * home directory, Tomo's own config, logs and state, other checkouts.
  *
  * PERMANENT DENIES WIN over every allow, the group's extras included: private
- * memory, the workspace's `secrets/`, Tomo's config file, logs and state, the
- * login keychains and `~/.ssh` — fixed paths, so nothing depends on what exists
+ * memory, the workspace's `secrets/` and `shelf/`, Tomo's config file, logs and
+ * state, the login keychains and `~/.ssh` — fixed paths, so nothing depends on what exists
  * when the policy is built. The rest of Tomo's home is unreachable because no
  * allow covers it: an extra that would is dropped ({@link reachesTomoHome}). The workspace's `home/` (the
  * scene) and `.claude/` (settings, hooks, skills the CLI loads) are read-only.
@@ -138,6 +139,8 @@ export interface GroupPathPolicyInput {
   /** Tomo's state dirs (data/, sessions), denied even when relocated. */
   dataDirs: readonly string[];
   entry?: Pick<GroupSandboxEntry, "extraRead" | "extraWrite">;
+  /** The group's session key, named when one of its extras is dropped. */
+  groupKey?: string;
   /** Overridable for tests. */
   userHome?: string;
   tempDirs?: readonly string[];
@@ -225,10 +228,33 @@ export function protectedLinkTargets(tomoHome: string | undefined): { targets: s
   return { targets };
 }
 
+/** Group + extra pairs already warned about: the policy is rebuilt on every
+ *  guarded call, so the warning goes out once per process. */
+const warnedInvalidExtras = new Set<string>();
+
+/**
+ * The config schema accepts some extras this module refuses (an absolute
+ * spelling of the home directory, for one), and refusing them there would stop
+ * a config that starts today from starting. So they are dropped here, and the
+ * owner is told in the log why the grant does nothing.
+ */
+function warnInvalidExtra(groupKey: string | undefined, extra: string): void {
+  const id = `${groupKey ?? ""}\0${extra}`;
+  if (warnedInvalidExtras.has(id)) return;
+  warnedInvalidExtras.add(id);
+  log.warn({ group: groupKey, extra }, "Ignoring a groupSandbox extra path: not a directory a group can be granted (/, the home directory, relative, or with ..)");
+}
+
 export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
   const home = input.userHome ?? homedir();
   const links = protectedLinkTargets(input.tomoHome);
-  const keep = (p: string) => isValidExtraPath(p, home) && !reachesTomoHome(expandTilde(p), input.tomoHome, input.workspaceDir);
+  const keep = (p: string) => {
+    if (!isValidExtraPath(p, home)) {
+      warnInvalidExtra(input.groupKey, p);
+      return false;
+    }
+    return !reachesTomoHome(expandTilde(p), input.tomoHome, input.workspaceDir);
+  };
   const extraRead = (input.entry?.extraRead ?? []).filter(keep).map(expandTilde);
   const extraWrite = (input.entry?.extraWrite ?? []).filter(keep).map(expandTilde);
   return {
@@ -411,7 +437,7 @@ export function groupPathDenial(
 
 /** Denial text for a file-tool call the group policy refuses. */
 export function groupPathDenialReason(detail: string): string {
-  return `Not available on this turn: ${detail}. A group turn can read the workspace (except memory/private/ and secrets/) and write it (except memory/, which the memory tools write, and secrets/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path.`;
+  return `Not available on this turn: ${detail}. A group turn can read the workspace (except memory/private/, secrets/ and ${SHELF_DIR}/) and write it (except memory/, which the memory tools write, secrets/, ${SHELF_DIR}/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path.`;
 }
 
 /**

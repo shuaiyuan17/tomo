@@ -202,7 +202,8 @@ export class HomeService {
    * most `timeoutMs`). With the web UI not running, or no read of /home in
    * the last PRESENCE_MS, there is nobody to ask and it answers at once.
    * A picture sent unasked within the last few seconds of the same revision
-   * is used if nothing answers.
+   * is used if nothing answers. A page that was showing but sent nothing in
+   * time is `no_answer`, not `no_browser`: someone may well be looking.
    */
   async look(revision: string, timeoutMs = LOOK_TIMEOUT_MS): Promise<LookResult> {
     // Nobody has read /home lately: no page is showing, so ask nobody and wait for nothing.
@@ -220,7 +221,7 @@ export class HomeService {
     if (snapshot) return { status: "picture", snapshot };
     const recent = this.latest;
     if (recent && !recent.requestId && recent.revision === revision && this.now() - recent.at <= UNASKED_SNAPSHOT_FRESH_MS) return { status: "picture", snapshot: recent };
-    return { status: "no_browser" };
+    return { status: "no_answer" };
   }
 
   /**

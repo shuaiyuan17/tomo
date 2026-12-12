@@ -4,7 +4,7 @@ import { compactSessionChecked } from "../lcm/chain-check.js";
 import { compactionArchivePath } from "../sessions/transcript-names.js";
 import type { CompactResult } from "../lcm/compact.js";
 import { resolveBlockRange, summaryBudgetCheck, type BlockLevel } from "../lcm/blocks.js";
-import { pruneTools, type PruneToolsResult } from "../lcm/prune-tools.js";
+import { DEFAULT_PRUNE_MIN_SIZE, pruneTools, type PruneToolsResult } from "../lcm/prune-tools.js";
 import { log } from "../logger.js";
 import { compactRefusal, type CompactReservation } from "../lcm/background-gate.js";
 
@@ -162,7 +162,7 @@ export function buildLcmTools(deps: LcmToolDeps) {
         "Refuses (status \"deferred\", nothing changed) while this session has background tasks running. Retry once they finish.",
       ].join("\n"),
       {
-        min_size: z.number().int().positive().optional().describe("Only prune entries of at least this many characters (default 500)."),
+        min_size: z.number().int().positive().optional().describe(`Only prune entries of at least this many characters (default ${DEFAULT_PRUNE_MIN_SIZE}).`),
         tools: z.array(z.string().min(1)).min(1).optional().describe("Only prune these tools' results, e.g. [\"Read\", \"Bash\"]."),
         images: z.boolean().optional().describe("Prune images too (default true)."),
         dry_run: z.boolean().optional().describe("Only report what would be pruned."),

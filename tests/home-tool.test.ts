@@ -89,6 +89,14 @@ describe("home_check", () => {
     expect(publish.mock.calls.some(([e]) => e.type === "home-look")).toBe(false);
   });
 
+  it("a page that is showing but does not answer in time is not reported as no browser", async () => {
+    service!.attachWeb({ publish: () => {}, available: () => true, mayShowTask: () => false });
+    vi.spyOn(service!, "look").mockResolvedValue({ status: "no_answer" });
+    const out = text(await tool().handler({}, {}));
+    expect(out).toContain("did not send a picture in time");
+    expect(out).not.toContain("No browser has the Home page open");
+  });
+
   it("checks a draft in home/ without asking for a picture", async () => {
     writeFileSync(join(workspace, "home", "draft.json"), JSON.stringify(good));
     const publish = vi.fn();

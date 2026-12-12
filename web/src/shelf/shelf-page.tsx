@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type ComponentType, type Ref } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ComponentType, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { AlertCircle, AppWindow, ArrowLeft, Download, File as FileIcon, FileSpreadsheet, FileText, Image as ImageIcon, Library, Maximize2, Minimize2, Presentation, RefreshCw, ScrollText } from "lucide-react";
 import type { ShelfKind } from "../../../src/shelf/files.js";
 import type { WebShelf, WebShelfItem } from "../../../src/web/protocol.js";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { SelectionPill, selectionContent } from "@/components/ui/selection-pill";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -96,8 +97,9 @@ export function ShelfPage({ name, inert }: { name: string | null; inert: boolean
     if (item) setChip((current) => current !== "all" && shelfCategory(item.kind) !== current ? "all" : current);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- not on each chip
   }, [name, !!item, wide]);
+  // As tall as the Study's tab strip (a 36 px line, then 4 px to the rule): the rule stays put between the two.
   const header = <div className="flex items-center gap-2 border-b pb-1">
-    <h1 className="m-0 min-w-0 flex-1 truncate px-0.5 text-[13px] font-medium text-muted-foreground">
+    <h1 className="m-0 min-w-0 flex-1 truncate px-0.5 text-[13px] leading-9 font-medium text-muted-foreground">
       {items ? t("count", { count: items.length }) : t("label")}</h1>
     <Tip label={t("refresh")} side="bottom">
       <Button variant="ghost" size="icon" aria-label={t("refresh")} onClick={() => { setSpinning(true); refresh(); }}
@@ -156,6 +158,8 @@ function ShelfList({ items, chip, onChip, name, select }: { items: readonly WebS
   const now = useNow(true);
   const chips = shelfChips(items);
   const current = chip !== "all" && chips.includes(chip) ? chip : "all";
+  // The selected chip's dark fill: one shared element, gliding to the chip picked.
+  const chipPill = useId();
   const weeks = shelfWeeks(shelfFiltered(items, current), now);
   let index = 0;
   const section = (key: "thisWeek" | "earlier", entries: WebShelfItem[]) => entries.length > 0 && <section key={key} aria-labelledby={`shelf-${key}`} data-shelf-section={key} className="mb-6 last:mb-0">
@@ -166,11 +170,15 @@ function ShelfList({ items, chip, onChip, name, select }: { items: readonly WebS
     </ul>
   </section>;
   return <>
-    {chips.length > 0 && <div role="group" aria-label={t("filter.label")} className="mb-4 flex flex-wrap gap-1.5">
+    {chips.length > 0 && <div role="group" aria-label={t("filter.label")} className="group/chips isolate mb-4 flex flex-wrap gap-1.5">
       {(["all", ...chips] as const).map((value) => <button key={value} type="button" aria-pressed={current === value} data-shelf-chip={value} onClick={() => onChip(value)}
-        className={cn("h-7 rounded-full border px-3 text-[12.5px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:h-8",
-          current === value ? "border-foreground bg-foreground text-background" : "bg-card text-muted-foreground hover:border-foreground/25 hover:text-foreground")}>
-        {t(`filter.${value}`)}</button>)}
+        className={cn("group/chip relative h-7 rounded-full border bg-card px-3 text-[12.5px] transition-[border-color] outline-none focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:h-8",
+          current !== value && "hover:border-foreground/25")}>
+        {current === value && <SelectionPill layoutId={chipPill} selected={value} radius={999} className="-inset-px bg-foreground" />}
+        {/* Readable all the way while the pill travels (under any of them, over the card or the pill): every label takes a
+            midtone that reads on both, at once, until the pill has arrived; then the picked one turns light. */}
+        <span className={cn(selectionContent, current === value ? "text-background transition-colors" : "text-muted-foreground group-hover/chip:text-foreground",
+          "group-has-[[data-gliding]]/chips:text-(--foreground-mid) group-has-[[data-gliding]]/chips:transition-none")}>{t(`filter.${value}`)}</span></button>)}
     </div>}
     {WEEKS.map((key) => section(key, weeks[key]))}
   </>;

@@ -26,7 +26,6 @@ import { i18n, useTranslation } from "./i18n/index.js";
 
 import { card, Empty, meta, Status, type Mutator } from "./study-ui.js";
 import { LanguageSetting } from "./language-setting.js";
-import { LayoutMotion } from "./motion-provider.js";
 import { SPRING } from "./motion.js";
 
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
@@ -93,7 +92,7 @@ export function Study({ page, onPage, session, reload, inert, mutator, focus, cr
   // The page rises in with the entrance when the Study is what the page opened on (its chunk there in the first moment).
   const intro = useIntro(true);
   const tabsIntro = useIntro(true, INTRO_TITLE_AT, "title");
-  return <LayoutMotion><main id="study" tabIndex={-1} inert={inert} className="mx-auto flex min-h-0 w-full max-w-[1040px] min-w-0 flex-1 flex-col px-10 pt-2 max-overlay:px-6 max-[800px]:px-5 max-phone:px-4 max-phone:pt-1">
+  return <main id="study" tabIndex={-1} inert={inert} className="mx-auto flex min-h-0 w-full max-w-[1040px] min-w-0 flex-1 flex-col px-10 pt-2 max-overlay:px-6 max-[800px]:px-5 max-phone:px-4 max-phone:pt-1">
     {/* The top bar names the Study; the tabs name the page. No title block or description above them. */}
     <h1 className="sr-only">{studyLabel(page)}</h1>
     <Tabs value={page} onValueChange={(value) => onPage(value as StudyPage)} className="min-h-0 flex-1 gap-0">
@@ -124,7 +123,7 @@ export function Study({ page, onPage, session, reload, inert, mutator, focus, cr
         {page === "config" && <Config reload={key} />}
       </div>
     </Tabs>
-  </main></LayoutMotion>;
+  </main>;
 }
 
 /**

@@ -85,6 +85,7 @@ function makeHarness(overrides: Partial<Deps> = {}, channel = new FakeChannel())
   const service = new ProactiveSendService({
     getChannel: (name) => (name === channel.name ? channel : undefined),
     isPrivateMemoryBarred: () => false,
+    isAttachmentBarred: () => false,
     getSummonedIdentity: () => undefined,
     dmReplyTarget: () => undefined,
     sessionReplyTarget: (key) => replyTargetFromRawSessionKey(key),

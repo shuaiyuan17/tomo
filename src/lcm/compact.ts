@@ -151,6 +151,7 @@ export interface ReplacedBlock {
  *
  * Replaces events[fromIdx..toIdx] (among user/assistant events) with a single
  * summary message, fixes the parentUuid chain, and archives the originals.
+ * No chain check, so only tests call it: every rewrite goes through `compactSessionChecked` (chain-check.ts).
  */
 export function compactSession(req: CompactRequest): CompactResult {
   const opened = openForRewrite(req);

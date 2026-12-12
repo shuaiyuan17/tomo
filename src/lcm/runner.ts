@@ -38,13 +38,6 @@ function isDaytime(): boolean {
   return h >= DAY_START_HOUR && h < DAY_END_HOUR;
 }
 
-function commandFor(p: DuePromotion): string {
-  const flag = p.level === "daily" ? "--date" :
-               p.level === "weekly" ? "--week" :
-               p.level === "monthly" ? "--month" : "--year";
-  return `tomo lcm ${p.level} --session-id <SESSION_ID> ${flag} ${p.period} --summary "..."`;
-}
-
 /**
  * The memory step a rollup nudge carries (§4.2 / §15.2 of the memory design):
  * built by the runner for the owner's own DM session only, and only on the
@@ -187,7 +180,6 @@ export function nudgeText(p: DuePromotion, sdkSessionId: string, sessionKey: str
     "",
     "After the rollup finishes, reply NO_REPLY so we don't send a user-facing message for this housekeeping turn.",
   ];
-  void commandFor; // keep reference for potential future use
   return formatTomoEvent("lcm-rollup", lines.join("\n"), { name: `${p.level} ${p.period}` });
 }
 
@@ -212,7 +204,7 @@ export interface MemoryPassDeps {
   /** The session's last recorded context usage, if known. */
   contextUsage?: (sessionKey: string) => { used: number; max: number } | undefined;
   /** The forced-compaction line, % of the window. */
-  forceCompactAtPct?: () => number;
+  forceCompactAtPct: () => number;
   now?: () => Date;
 }
 
@@ -238,7 +230,7 @@ function memoryPassFor(p: DuePromotion, sessionKey: string, deps: MemoryPassDeps
     const usage = deps.contextUsage?.(sessionKey);
     if (usage && usage.max > 0) {
       // Forced compaction off (0 or 100): the line is the window itself.
-      const raw = deps.forceCompactAtPct?.() ?? 95;
+      const raw = deps.forceCompactAtPct();
       const pct = raw > 0 && raw < 100 ? raw : 100;
       room = Math.floor((usage.max * pct) / 100) - usage.used;
     }

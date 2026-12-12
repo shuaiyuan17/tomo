@@ -163,6 +163,7 @@ describe("send_message (proactive) mirrors what it delivered", () => {
     const service = new ProactiveSendService({
       getChannel: (name) => (name === channel.name ? channel : undefined),
       isPrivateMemoryBarred: () => false,
+      isAttachmentBarred: () => false,
       getSummonedIdentity: () => undefined,
       dmReplyTarget: () => undefined,
       sessionReplyTarget: (key) => replyTargetFromRawSessionKey(key),

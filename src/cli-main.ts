@@ -55,6 +55,14 @@ program.addCommand(updateCommand);
 program.addCommand(todoCommand);
 program.addCommand(dbCommand);
 program.addCommand(autostartCommand);
+// Dispatched in cli.ts before this file loads; listed here for --help.
+program
+  .command("task-bridge")
+  .description("Stdio MCP server for a sub-session run by another agent CLI (started by Tomo, not by hand)")
+  .action(async () => {
+    const { taskBridgeMain } = await import("./cli/task-bridge.js");
+    await taskBridgeMain();
+  });
 
 const welcome = welcomeText(process.argv, existsSync(defaultRuntimePaths.configPath), process.stderr.isTTY === true);
 if (welcome) process.stderr.write(welcome);

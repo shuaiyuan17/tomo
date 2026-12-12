@@ -10,4 +10,11 @@ if (problem) {
   process.stderr.write(`${problem}\n`);
   process.exit(1);
 }
-await import("./cli-main.js");
+// `tomo task-bridge` speaks MCP on stdout: it must not load the CLI (or
+// config, or the logger) first, so it is dispatched here.
+if (process.argv[2] === "task-bridge") {
+  const { taskBridgeMain } = await import("./cli/task-bridge.js");
+  await taskBridgeMain();
+} else {
+  await import("./cli-main.js");
+}

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ExecFileException, spawn } from "node:child_process";
+import { spawn as spawnForMock, type ExecFileException, type spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,6 +15,13 @@ import {
   runClaudeRefresh,
   type RefreshOutcome,
 } from "../src/agent/usage.js";
+
+// The real spawn, observable: one test below swaps in a fake child so the
+// default refresh never starts a real Claude Code binary.
+vi.mock("node:child_process", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:child_process")>();
+  return { ...actual, spawn: vi.fn(actual.spawn) };
+});
 
 // A fixed "now" so countdowns and clock times are deterministic.
 // 2026-07-27T15:36:00-07:00 == 2026-07-27T22:36:00Z
@@ -440,6 +447,32 @@ describe("buildUsageReport", () => {
       expect(s.state.refreshes).toBe(1);
       expect(calls).toBe(1);
       expect(report).toContain("rejected the stored access token (401)");
+    });
+
+    it("runs the binary TOMO_CLAUDE_PATH names, the one /login uses, when no refresher is injected", async () => {
+      const dir = mkdtempSync(join(tmpdir(), "tomo-usage-path-"));
+      const bin = join(dir, "claude");
+      writeFileSync(bin, "");
+      vi.stubEnv("TOMO_CLAUDE_PATH", bin);
+      const spawned: unknown[] = [];
+      vi.mocked(spawnForMock).mockImplementationOnce(((file: string) => {
+        spawned.push(file);
+        const child = new EventEmitter();
+        setImmediate(() => child.emit("exit", 0, null));
+        return child;
+      }) as unknown as typeof spawn);
+      try {
+        const report = await buildUsageReport({
+          now: () => NOW,
+          loadCredentials: async () => STALE as unknown as typeof CREDS,
+          fetchImpl: (async () => okResponse(USAGE_BODY)) as unknown as typeof fetch,
+        });
+        expect(spawned).toEqual([bin]);
+        expect(report).toContain("expired");
+      } finally {
+        vi.unstubAllEnvs();
+        rmSync(dir, { recursive: true, force: true });
+      }
     });
   });
 

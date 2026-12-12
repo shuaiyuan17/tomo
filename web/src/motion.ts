@@ -161,6 +161,7 @@ export function useArrival<T>(value: T): [arriving: T | undefined, settle: () =>
   }
   const settle = useCallback(() => setState((old) => old.arriving === undefined ? old : { value: old.value }), []);
   // A fade that never ends (cancelled: reduced motion turned on mid-way; a view whose chunk failed) settles anyway.
+  // A view whose chunk takes longer than that then simply appears, like late content in the entrance (intro.ts).
   useEffect(() => {
     if (state.arriving === undefined) return;
     const timer = setTimeout(settle, ARRIVAL_SETTLE_MS);

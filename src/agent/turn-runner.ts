@@ -1170,7 +1170,7 @@ export class TurnRunner {
       await stopTyping({ clear: true });
       return false;
     }
-    log.error({ err }, spec.errors.thrownLogMessage);
+    log.error({ err, sessionKey: spec.key }, spec.errors.thrownLogMessage);
 
     // This text is SHOWN — in the chat (`[error] …`, a group's included) or in
     // an owner notice — so it is the short message only: never stderr or RPC

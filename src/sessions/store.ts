@@ -212,6 +212,8 @@ export class SessionStore {
   private registryStat: RegistryFileIdentity | null = null;
   /** One warn per streak for a `_sessions.json.bak` write that failed. */
   private registryBackupErrorLogged = false;
+  /** One warn for an old `_sdk_sessions.json` that could not be migrated. */
+  private oldFormatMigrationErrorLogged = false;
   /** A link change this process made (or tried) that `.bak` may not hold yet:
    *  set before every link mutator, cleared by a successful backup write, and
    *  retried after any later save — so one failed backup write does not leave
@@ -1867,12 +1869,27 @@ export class SessionStore {
     const oldFile = join(this.dir, "_sdk_sessions.json");
     if (!existsSync(oldFile)) return;
 
+    // Idempotent, because a failed save leaves the migrated entries in memory
+    // (whichever save succeeds first publishes them) and the next load comes
+    // back here. A link is a duplicate when the registry already has an entry
+    // for the key with that id (active or not: a retired one stays retired) or
+    // any active entry for the key (one active entry per key).
+    //
+    // The old file is unlinked only after a save of this path succeeded. If a
+    // later mutation's save published the entries instead, `_sessions.json`
+    // exists and this is never called again, so the old file stays behind.
+    // The store never reads it again, but the archive image strip
+    // (archive-image-strip.ts: the daily sweep and `tomo sessions
+    // strip-images`) refuses to run while it exists. That is safe, and
+    // deleting the file by hand ends it.
     try {
-      const data = JSON.parse(readFileSync(oldFile, "utf-8"));
+      const data = JSON.parse(readFileSync(oldFile, "utf-8")) as Record<string, unknown>;
       const now = Date.now();
       for (const [key, sessionId] of Object.entries(data)) {
+        if (typeof sessionId !== "string" || sessionId === "") continue;
+        if (this.registry.some((e) => e.channelKey === key && (e.sdkSessionId === sessionId || e.unlinkedAt === null))) continue;
         this.registry.push({
-          sdkSessionId: sessionId as string,
+          sdkSessionId: sessionId,
           channelKey: key,
           createdAt: now,
           lastActiveAt: now,
@@ -1889,8 +1906,11 @@ export class SessionStore {
       this.saveRegistry();
       unlinkSync(oldFile);
       log.info({ count: this.registry.length }, "Migrated old session format");
-    } catch {
-      // Ignore migration errors
+    } catch (err) {
+      // Retried on the next load while the registry file is still missing; logged once.
+      if (this.oldFormatMigrationErrorLogged) return;
+      this.oldFormatMigrationErrorLogged = true;
+      log.warn({ err, file: oldFile }, "Could not migrate the old session format; retrying on the next load");
     }
   }
 

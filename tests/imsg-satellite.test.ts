@@ -142,16 +142,30 @@ describe("ChatDbServiceLookup", () => {
     lookup.close();
   });
 
-  it("closes the database and clears the cache on close()", () => {
+  it("closes the database and clears the cache on close(), and never reopens", () => {
     const sqlite = mockSqlite({ "g-lite": "iMessageLite" });
     const lookup = new ChatDbServiceLookup("/fake/chat.db", { loadSqlite: () => sqlite.module });
     lookup.serviceForGuid("g-lite");
     lookup.close();
     expect(sqlite.closed()).toBe(true);
-    // The cache went with it: the next lookup reopens and queries again.
+    // A straggling caller after teardown gets nothing, and no new handle.
+    expect(lookup.serviceForGuid("g-lite")).toBeUndefined();
+    expect(sqlite.gets).toEqual(["g-lite"]);
+    expect(sqlite.prepareCount()).toBe(1);
+  });
+
+  it("retries on the next call after a busy/locked open instead of disabling itself", () => {
+    const sqlite = mockSqlite({ "g-lite": "iMessageLite" });
+    let attempts = 0;
+    const loadSqlite = (): SqliteModule => {
+      attempts++;
+      if (attempts === 1) throw Object.assign(new Error("database is locked"), { errcode: 5 });
+      return sqlite.module;
+    };
+    const lookup = new ChatDbServiceLookup("/fake/chat.db", { loadSqlite });
+    expect(lookup.serviceForGuid("g-lite")).toBeUndefined();
     expect(lookup.serviceForGuid("g-lite")).toBe("iMessageLite");
-    expect(sqlite.gets).toEqual(["g-lite", "g-lite"]);
-    expect(sqlite.prepareCount()).toBe(2);
+    expect(attempts).toBe(2);
     lookup.close();
   });
 });

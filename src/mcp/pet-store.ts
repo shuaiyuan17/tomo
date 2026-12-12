@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { writeFileAtomicSync } from "../fs-utils.js";
+import { errorMessage } from "../error-text.js";
+import { isEnoent, writeFileAtomicSync } from "../fs-utils.js";
 
 const DEFAULT_PET_PATH = path.join(os.homedir(), ".tomo", "data", "pet.json");
 
@@ -62,6 +63,14 @@ const STAGE_THRESHOLDS: Partial<Record<PetStage, { affection: number; ageMs: num
   elder: { affection: 600, ageMs: 180 * DAY_MS },
 };
 
+/** pet.json exists but could not be read or parsed. Not "no pet": nothing may overwrite it. */
+export class PetUnreadableError extends Error {
+  constructor(readonly petPath: string, cause: unknown) {
+    super(`pet.json could not be read (${errorMessage(cause)})`, { cause });
+    this.name = "PetUnreadableError";
+  }
+}
+
 export class PetStore {
   private petPath: string;
 
@@ -73,21 +82,31 @@ export class PetStore {
     return fs.existsSync(this.petPath);
   }
 
+  /** The pet, or null when there is none (ENOENT only). Throws `PetUnreadableError` otherwise. */
   load(): PetState | null {
-    if (!this.exists()) return null;
+    let raw: string;
     try {
-      const state = JSON.parse(fs.readFileSync(this.petPath, "utf-8")) as PetState;
-      return this.normalize(state);
-    } catch {
-      return null;
+      raw = fs.readFileSync(this.petPath, "utf-8");
+    } catch (err) {
+      if (isEnoent(err)) return null;
+      throw new PetUnreadableError(this.petPath, err);
     }
+    let state: unknown;
+    try {
+      state = JSON.parse(raw);
+    } catch (err) {
+      throw new PetUnreadableError(this.petPath, err);
+    }
+    if (state === null || typeof state !== "object" || Array.isArray(state)) {
+      throw new PetUnreadableError(this.petPath, new Error("not a JSON object"));
+    }
+    return this.normalize(state as PetState);
   }
 
   save(state: PetState): void {
     fs.mkdirSync(path.dirname(this.petPath), { recursive: true });
-    // Atomic: load() treats corrupt JSON as "no pet", and pet_status then
-    // steers the user toward pet_hatch, which overwrites the file — a torn
-    // write would turn a crash into permanent pet loss.
+    // Atomic: a torn write would leave a file load() refuses, and the pet
+    // would be unreachable until someone repaired it by hand.
     writeFileAtomicSync(this.petPath, JSON.stringify(state, null, 2));
   }
 

@@ -2076,7 +2076,6 @@ export class LiveSession {
     this.publishTasks(this.taskTracker.reset());
     this.notifyBackgroundIdle();
     this.onTurnClaimed();
-    this.onTurnClaimed();
     if (this.outstandingDelivery) this.abandonDelivery(this.outstandingDelivery);
     this.inputWaiter?.();
     this.q.close();

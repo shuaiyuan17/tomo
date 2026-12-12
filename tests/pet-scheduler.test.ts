@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -102,6 +102,24 @@ describe("PetScheduler resilience", () => {
     expect(save).toHaveBeenCalledTimes(2);
 
     scheduler.stop();
+  });
+
+  it("skips a pet.json it cannot read, without writing it, and warns once", async () => {
+    vi.useFakeTimers();
+    const petFile = join(home, ".tomo", "data", "pet.json");
+    mkdirSync(join(home, ".tomo", "data"), { recursive: true });
+    writeFileSync(petFile, "{ torn");
+    const { PetScheduler } = await loadModules();
+    const { log } = await import("../src/logger.js");
+    const warn = vi.spyOn(log, "warn");
+
+    const scheduler = new PetScheduler(fakeAgent() as never);
+    scheduler.start();
+    vi.advanceTimersByTime(60 * 60 * 1000);
+    scheduler.stop();
+
+    expect(readFileSync(petFile, "utf-8")).toBe("{ torn");
+    expect(warn.mock.calls.filter(([, msg]) => typeof msg === "string" && msg.includes("pet.json"))).toHaveLength(1);
   });
 
   it("does not hold the event loop open with its hourly timer", async () => {

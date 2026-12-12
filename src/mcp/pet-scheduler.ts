@@ -1,6 +1,6 @@
 import { joinText, ownerT, type OwnerText } from "../i18n/index.js";
 import { petStageLabel } from "./pet-labels.js";
-import { PetStore } from "./pet-store.js";
+import { PetStore, PetUnreadableError } from "./pet-store.js";
 import { log } from "../logger.js";
 import type { Agent } from "../agent.js";
 
@@ -9,6 +9,8 @@ const TICK_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
 export class PetScheduler {
   private agent: Agent;
   private timer: ReturnType<typeof setInterval> | null = null;
+  /** One warn per streak for a pet.json that cannot be read. */
+  private unreadableLogged = false;
 
   constructor(agent: Agent) {
     this.agent = agent;
@@ -48,7 +50,19 @@ export class PetScheduler {
 
   private tick(): void {
     const store = new PetStore();
-    let state = store.load();
+    let state;
+    try {
+      state = store.load();
+    } catch (err) {
+      if (!(err instanceof PetUnreadableError)) throw err;
+      // Left alone: a tick would save over the pet it could not read.
+      if (!this.unreadableLogged) {
+        this.unreadableLogged = true;
+        log.warn({ err, file: err.petPath }, "Pet scheduler: pet.json could not be read; skipping ticks until it can");
+      }
+      return;
+    }
+    this.unreadableLogged = false;
     if (!state) return;
 
     const prevStage = state.stage;

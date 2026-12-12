@@ -1,5 +1,6 @@
 import { loadNodeSqlite } from "../db/sqlite.js";
 import { log } from "../logger.js";
+import { isTransientSqliteError } from "./imsg-attachment-lookup.js";
 
 /**
  * Resolves a message GUID to its chat.db `message.service` value.
@@ -44,11 +45,15 @@ export interface SqliteModule {
  * results in a small LRU so a hot chat doesn't re-hit sqlite per message. Any
  * failure (no Full Disk Access, missing DB, schema drift) degrades to
  * `undefined` — satellite tagging is best-effort and must never block delivery.
+ * A busy/locked database is retried on the next call; anything else disables
+ * the lookup, logged once. Once closed it stays closed: a straggling caller
+ * must not reopen the handle after channel teardown.
  */
 export class ChatDbServiceLookup implements ServiceLookup {
   private db: SqliteDatabase | null = null;
   private stmt: SqliteStatement | null = null;
   private failed = false;
+  private closed = false;
   private readonly cache = new Map<string, string>();
   private readonly maxCache: number;
   private readonly loadSqlite: () => SqliteModule;
@@ -64,7 +69,7 @@ export class ChatDbServiceLookup implements ServiceLookup {
   }
 
   private ensureOpen(): void {
-    if (this.db || this.failed) return;
+    if (this.db || this.failed || this.closed) return;
     let db: SqliteDatabase | null = null;
     try {
       const { DatabaseSync } = this.loadSqlite();
@@ -74,12 +79,16 @@ export class ChatDbServiceLookup implements ServiceLookup {
       this.stmt = db.prepare("SELECT service FROM message WHERE guid = ? LIMIT 1");
       this.db = db;
     } catch (err) {
-      this.failed = true;
       this.stmt = null;
       this.db = null;
       if (db) {
         try { db.close(); } catch { /* ignore */ }
       }
+      if (isTransientSqliteError(err)) {
+        log.debug({ err, dbPath: this.dbPath }, "imsg satellite service lookup: chat.db busy, will retry on the next call");
+        return;
+      }
+      this.failed = true;
       log.warn({ err, dbPath: this.dbPath }, "imsg satellite service lookup unavailable (chat.db not readable)");
     }
   }
@@ -119,6 +128,7 @@ export class ChatDbServiceLookup implements ServiceLookup {
   }
 
   close(): void {
+    this.closed = true;
     if (this.db) {
       try {
         this.db.close();

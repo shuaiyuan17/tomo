@@ -431,14 +431,14 @@ export function foreignPreToolUseHookSource(scan: {
   return null;
 }
 
-/** One warning line per process for the fail-closed path, not one per call — a
- *  turn that keeps reaching for the shell would otherwise fill the log with the
- *  same sentence. */
-let warned = false;
+/** One warning line per process for each fail-closed reason, not one per call —
+ *  a turn that keeps reaching for the shell would otherwise fill the log with
+ *  the same sentence. Per reason, so a later, different cause still shows. */
+const warnedReasons = new Set<string>();
 
 function warnOnce(reason: string): null {
-  if (!warned) {
-    warned = true;
+  if (!warnedReasons.has(reason)) {
+    warnedReasons.add(reason);
     log.warn(
       { reason, sandboxExec: SANDBOX_EXEC_PATH },
       "Cannot sandbox Bash for a private-memory-barred turn; withholding the shell instead",
@@ -447,10 +447,10 @@ function warnOnce(reason: string): null {
   return null;
 }
 
-/** Forget the warned-once latch. Tests only — it is a process-lifetime latch by
- *  design. */
+/** Forget the warned-once latches. Tests only — they are process-lifetime
+ *  latches by design. */
 export function resetBashSandboxForTests(): void {
-  warned = false;
+  warnedReasons.clear();
 }
 
 /**

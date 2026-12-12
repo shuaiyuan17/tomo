@@ -10,8 +10,9 @@ export interface ActivityLogOptions {
   /** NDJSON file path, e.g. ~/.tomo/logs/activity.ndjson. */
   path: string;
   bus?: WatchBus;
-  /** When false, transcript message text (and task descriptions/summaries) is replaced by its length. Turn this
-   *  off if the log is shipped anywhere off this machine. Default true. */
+  /** When false, transcript message text (and task descriptions/summaries, prompt suggestions, fabricated-marker
+   *  lines and tool-call details) is replaced by its length. Turn this off if the log is shipped anywhere off this
+   *  machine. Default true. */
   includeMessageText?: boolean;
   /** Rotate once the live file passes this size. */
   maxBytes?: number;
@@ -68,10 +69,11 @@ export class ActivityLog {
 
   private write(event: WatchEvent): void {
     const line = JSON.stringify(this.redact(event)) + "\n";
+    const bytes = Buffer.byteLength(line);
     try {
-      if (this.bytesWritten + line.length > this.maxBytes) this.rotate();
+      if (this.bytesWritten + bytes > this.maxBytes) this.rotate();
       appendFileSync(this.options.path, line, "utf-8");
-      this.bytesWritten += Buffer.byteLength(line);
+      this.bytesWritten += bytes;
       this.writeBroken = false;
     } catch (err) {
       if (!this.writeBroken) {
@@ -85,6 +87,21 @@ export class ActivityLog {
     if (event.type === "transcript" && !this.includeMessageText) {
       const { text, ...rest } = event;
       return { ...rest, textChars: text.length };
+    }
+    // Also conversation text: the SDK's guess at the owner's next message,
+    // the model's own line that looked like a marker, and a tool call's input
+    // (a command, a path, a query).
+    if (event.type === "sdk" && event.signal.kind === "suggestion" && !this.includeMessageText) {
+      const { text, ...signal } = event.signal;
+      return { ...event, signal: { ...signal, textChars: text.length } };
+    }
+    if (event.type === "fabricated-marker" && !this.includeMessageText) {
+      const { marker, ...rest } = event;
+      return { ...rest, markerChars: marker.length };
+    }
+    if (event.type === "tool.start" && event.detail !== undefined && !this.includeMessageText) {
+      const { detail, ...rest } = event;
+      return { ...rest, detailChars: detail.length };
     }
     if (event.type === "tasks" && !this.includeMessageText) {
       // Task descriptions and progress summaries are model-written text about

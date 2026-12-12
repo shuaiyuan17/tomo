@@ -12,8 +12,8 @@ export function AttachmentTray({ items, filesOn, onRetry, onRemove }: { items: r
       const failed = item.status === "failed";
       const error = say(item.error);
       const retryLabel = error ? i18n.t("chat:attach.retryWith", { error }) : i18n.t("chat:attach.retry");
-      const remove = <button type="button" onClick={() => onRemove(item.key)} aria-label={i18n.t("chat:attach.remove", { name: item.file.name || (item.kind === "file" ? i18n.t("chat:attach.fileN", { n: index + 1 }) : i18n.t("chat:attach.imageN", { n: index + 1 })) })}
-        className="absolute top-1 right-1 grid size-6 place-items-center rounded-full bg-foreground/70 text-background transition-colors hover:bg-foreground focus-visible:outline-offset-0 pointer-coarse:after:absolute pointer-coarse:after:-inset-2 pointer-coarse:after:content-['']"><X className="size-3" strokeWidth={2.5} /></button>;
+      const remove = <button type="button" data-press="icon" onClick={() => onRemove(item.key)} aria-label={i18n.t("chat:attach.remove", { name: item.file.name || (item.kind === "file" ? i18n.t("chat:attach.fileN", { n: index + 1 }) : i18n.t("chat:attach.imageN", { n: index + 1 })) })}
+        className="absolute top-1 right-1 grid size-6 place-items-center rounded-full bg-foreground/70 text-background transition-[background-color,scale] hover:bg-foreground focus-visible:outline-offset-0 pointer-coarse:after:absolute pointer-coarse:after:-inset-2 pointer-coarse:after:content-['']"><X className="size-3" strokeWidth={2.5} /></button>;
       if (item.kind === "file") return <li key={item.key} aria-label={attachmentLabel(item, index)} data-kind="file"
         className={cn("relative flex h-16 max-w-[260px] items-center gap-2.5 overflow-hidden rounded-xl border bg-muted/40 py-2 pr-9 pl-3 motion-enter", failed && "border-destructive/60")}>
         <FileIcon className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
@@ -21,8 +21,8 @@ export function AttachmentTray({ items, filesOn, onRetry, onRemove }: { items: r
           <span className="truncate text-[13px] text-foreground">{item.file.name || i18n.t("chat:attach.fileN", { n: index + 1 })}</span>
           <span className="text-[11px] text-muted-foreground tabular-nums">{failed ? error || i18n.t("chat:attach.failed") : formatSize(item.file.size)}</span></span>
         {item.status === "uploading" && <UploadProgress progress={item.progress} className="inset-x-3" />}
-        {failed && <button type="button" onClick={() => onRetry(item.key)} title={error || undefined} aria-label={retryLabel}
-          className="absolute top-1 right-8 grid size-6 place-items-center rounded-full text-destructive hover:bg-background/60 pointer-coarse:after:absolute pointer-coarse:after:-inset-2 pointer-coarse:after:content-['']"><RotateCw className="size-3.5" /></button>}
+        {failed && <button type="button" data-press="icon" onClick={() => onRetry(item.key)} title={error || undefined} aria-label={retryLabel}
+          className="absolute top-1 right-8 grid size-6 place-items-center rounded-full text-destructive transition-[background-color,scale] hover:bg-background/60 pointer-coarse:after:absolute pointer-coarse:after:-inset-2 pointer-coarse:after:content-['']"><RotateCw className="size-3.5" /></button>}
         {remove}
       </li>;
       return <li key={item.key} aria-label={attachmentLabel(item, index)}

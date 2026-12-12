@@ -86,13 +86,14 @@ export function FileCard({ name, size, url }: { name: string; size?: string; url
   if (!url) return <span role="group" aria-label={label} data-file-card=""
     className="inline-flex min-w-0 max-w-[min(280px,100%)] items-center gap-2.5 rounded-xl border bg-card/70 px-3 py-2">{icon}{caption}</span>;
   const { kind } = file;
-  const iconButton = "grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground";
+  const iconButton = "grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground transition-[color,background-color,scale] hover:bg-foreground/[0.06] hover:text-foreground";
+  // The press settles the open button, not the card: the card holds the (fixed) preview, which a scaled ancestor would trap.
   return <span role="group" aria-label={label} data-file-card="" data-openable=""
     className="inline-flex min-w-0 max-w-[min(320px,100%)] items-center gap-1 rounded-xl border bg-card/70 py-1 pr-1.5 pl-1">
     <button type="button" onClick={() => void file.open()} aria-label={kind ? i18n.t("chat:file.preview", { name }) : i18n.t("chat:file.download", { name })}
       title={kind ? i18n.t("chat:file.previewTitle") : i18n.t("chat:file.download", { name })}
-      className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1 text-left hover:bg-foreground/[0.04]">{icon}{caption}</button>
-    <button type="button" onClick={() => void file.download()} aria-label={i18n.t("chat:file.download", { name })} title={i18n.t("chat:file.download", { name })}
+      data-press="card" className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1 text-left transition-[background-color,scale] hover:bg-foreground/[0.04]">{icon}{caption}</button>
+    <button type="button" data-press="icon" onClick={() => void file.download()} aria-label={i18n.t("chat:file.download", { name })} title={i18n.t("chat:file.download", { name })}
       className={iconButton}><Download className="size-4" strokeWidth={1.75} /></button>
     {file.overlay}
   </span>;
@@ -214,7 +215,7 @@ function FilePreview({ name, preview, onClose, onDownload }: { name: string; pre
     : shown?.text === undefined ? <p className="m-0 p-4 text-[13px] text-muted-foreground">{i18n.t("chat:file.loading")}</p>
     : shown.kind === "markdown" ? <div className="markdown px-6 py-5 max-phone:px-4" data-preview-markdown=""><Text>{shown.text}</Text></div>
     : <pre className="!m-0 !rounded-none !bg-transparent !p-4 font-mono !text-[12.5px] !leading-relaxed break-words whitespace-pre-wrap text-foreground" data-preview-text="">{shown.text}</pre>;
-  const iconButton = "grid size-8 place-items-center rounded-lg text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground";
+  const iconButton = "grid size-8 place-items-center rounded-lg text-muted-foreground transition-[color,background-color,scale] hover:bg-foreground/[0.06] hover:text-foreground";
   return <div ref={dialog} role="dialog" aria-modal="true" aria-label={i18n.t("chat:file.preview", { name })} onClick={onClose} data-file-preview=""
     data-state={motion.shown ? "open" : "closed"}
     className="group/dialog fixed inset-0 z-50 flex items-center justify-center overscroll-contain bg-black/60 p-4 transition-opacity duration-[180ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0 sm:p-8">
@@ -223,8 +224,8 @@ function FilePreview({ name, preview, onClose, onDownload }: { name: string; pre
       <div className="flex shrink-0 items-center gap-2 border-b py-2 pr-2 pl-4">
         <FileIcon className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
         <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{name}</span>
-        <button ref={close} type="button" aria-label={i18n.t("chat:file.closePreview")} onClick={onClose} className={cn(iconButton, "order-last")}><X className="size-4" /></button>
-        <button type="button" aria-label={i18n.t("chat:file.download", { name })} title={i18n.t("chat:file.download", { name })} onClick={() => onDownload(shown?.blob)}
+        <button ref={close} type="button" data-press="icon" aria-label={i18n.t("chat:file.closePreview")} onClick={onClose} className={cn(iconButton, "order-last")}><X className="size-4" /></button>
+        <button type="button" data-press="icon" aria-label={i18n.t("chat:file.download", { name })} title={i18n.t("chat:file.download", { name })} onClick={() => onDownload(shown?.blob)}
           className={iconButton}><Download className="size-4" strokeWidth={1.75} /></button></div>
       {shown?.truncated && <p className="m-0 shrink-0 border-b bg-muted/40 px-4 py-1.5 text-[12px] text-muted-foreground" data-preview-truncated="">
         {i18n.t("chat:file.truncated", { shown: formatSize(PREVIEW_LIMIT), size: formatSize(shown.blob?.size ?? 0) })}</p>}
@@ -245,8 +246,8 @@ function Thumbnail({ src, sticker, onOpen }: { src: string; sticker: boolean; on
   const seen = useCallback((img: HTMLImageElement | null) => { if (img?.complete && img.naturalWidth > 0) setLoaded(true); }, []);
   if (failed) return <Placeholder />;
   return <button type="button" onClick={onOpen} aria-label={sticker ? i18n.t("chat:image.openSticker") : i18n.t("chat:image.open")}
-    data-loaded={loaded || undefined}
-    className={cn("max-w-full overflow-hidden rounded-xl border bg-muted/40 p-0 transition-opacity hover:opacity-90",
+    data-loaded={loaded || undefined} data-press="card"
+    className={cn("max-w-full overflow-hidden rounded-xl border bg-muted/40 p-0 transition-[opacity,scale] hover:opacity-90",
       !loaded && (sticker ? "min-h-20 min-w-20" : "min-h-32 min-w-32"))}>
     <img ref={seen} src={src} alt={sticker ? i18n.t("chat:image.sticker") : i18n.t("chat:image.alt")} loading="lazy"
       onLoad={() => setLoaded(true)} onError={() => setFailed(true)}
@@ -371,7 +372,7 @@ export function Lightbox({ src, pictures, onShow, onClose }: { src?: string; pic
   // The spring back, fetched with the viewer (not with the chat's first paint).
   useEffect(() => { if (open) void loadAnimate().catch(() => {}); }, [open]);
   if (!motion.mounted || !shown) return null;
-  const sideButton = "absolute top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-full bg-black/40 text-white transition-colors hover:bg-black/60 max-phone:size-9";
+  const sideButton = "absolute top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-full bg-black/40 text-white transition-[background-color,scale] hover:bg-black/60 max-phone:size-9";
   // On <body>, not in the message: an overlay inside `.markdown` would be its last child, and the
   // text above it would get back the bottom margin `:last-child` takes away (the bubble grew while
   // the picture was open). The message's own styles do not reach it there either.
@@ -417,14 +418,14 @@ export function Lightbox({ src, pictures, onShow, onClose }: { src?: string; pic
     onPointerCancel={() => { down.current = null; settle(); }}
     data-state={motion.shown ? "open" : "closed"}
     className="group/dialog fixed inset-0 z-50 flex touch-pan-y items-center justify-center overscroll-contain bg-black/70 p-6 select-none transition-opacity duration-[180ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0">
-    <button ref={close} type="button" aria-label={i18n.t("chat:image.close")} onClick={onClose}
-      className="absolute top-[max(1rem,env(safe-area-inset-top))] right-[max(1rem,env(safe-area-inset-right))] z-10 grid size-10 place-items-center rounded-xl bg-black/40 text-white transition-colors hover:bg-black/60"><X className="size-5" /></button>
+    <button ref={close} type="button" data-press="icon" aria-label={i18n.t("chat:image.close")} onClick={onClose}
+      className="absolute top-[max(1rem,env(safe-area-inset-top))] right-[max(1rem,env(safe-area-inset-right))] z-10 grid size-10 place-items-center rounded-xl bg-black/40 text-white transition-[background-color,scale] hover:bg-black/60"><X className="size-5" /></button>
     {paged && <span aria-live="polite" aria-label={i18n.t("chat:image.position", { index: at + 1, count: pictures.length })} data-lightbox-position=""
       className="absolute top-[max(1.25rem,calc(env(safe-area-inset-top)+0.25rem))] left-1/2 z-10 -translate-x-1/2 rounded-full bg-black/40 px-3 py-1 font-sans text-[13px] text-white tabular-nums">
       {at + 1} / {pictures.length}</span>}
-    {paged && at > 0 && <button type="button" aria-label={i18n.t("chat:image.previous")} onClick={(e) => { e.stopPropagation(); go(-1); }}
+    {paged && at > 0 && <button type="button" data-press="icon" aria-label={i18n.t("chat:image.previous")} onClick={(e) => { e.stopPropagation(); go(-1); }}
       className={cn(sideButton, "left-[max(1rem,env(safe-area-inset-left))] z-10 max-phone:left-[max(0.5rem,env(safe-area-inset-left))]")}><ChevronLeft className="size-6" /></button>}
-    {paged && at < pictures.length - 1 && <button type="button" aria-label={i18n.t("chat:image.next")} onClick={(e) => { e.stopPropagation(); go(1); }}
+    {paged && at < pictures.length - 1 && <button type="button" data-press="icon" aria-label={i18n.t("chat:image.next")} onClick={(e) => { e.stopPropagation(); go(1); }}
       className={cn(sideButton, "right-[max(1rem,env(safe-area-inset-right))] z-10 max-phone:right-[max(0.5rem,env(safe-area-inset-right))]")}><ChevronRight className="size-6" /></button>}
     {/* The pictures share one grid cell: the leaving one and the arriving one cross there. Opening and closing scale this (CSS). */}
     <div className="grid place-items-center transition-[opacity,scale] duration-[180ms] group-data-[state=closed]/dialog:scale-95 group-data-[state=closed]/dialog:opacity-0">
@@ -444,6 +445,6 @@ export function ReplyQuote({ reply, onClick }: { reply: ReplyContext; onClick?: 
   </>;
   const className = "mb-2 block w-full rounded-r-md border-l-2 border-muted-foreground/40 bg-foreground/[0.04] py-1 pr-2 pl-2.5 text-left";
   return onClick
-    ? <button type="button" onClick={onClick} title={i18n.t("chat:reaction.showOriginal")} className={cn(className, "cursor-pointer transition-colors hover:bg-foreground/[0.07]")}>{content}</button>
+    ? <button type="button" data-press="row" onClick={onClick} title={i18n.t("chat:reaction.showOriginal")} className={cn(className, "cursor-pointer transition-colors hover:bg-foreground/[0.07]")}>{content}</button>
     : <div className={className}>{content}</div>;
 }

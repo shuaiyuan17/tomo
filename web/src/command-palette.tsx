@@ -205,8 +205,8 @@ function CommandPaletteDialog({
               else if (clampedIndex >= 0 && ime.current.shouldSubmit({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode })) { e.preventDefault(); filtered[clampedIndex]!.onSelect(); }
             }}
             className="h-7 min-w-0 flex-1 bg-transparent text-[14px] text-foreground placeholder:text-muted-foreground focus:outline-none max-phone:text-base" />
-          {query && <button type="button" aria-label={t("command.closeLabel")} onClick={() => setQuery("")}
-            className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground">
+          {query && <button type="button" data-press="icon" aria-label={t("command.closeLabel")} onClick={() => setQuery("")}
+            className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground transition-[color,background-color,scale] hover:bg-foreground/[0.07] hover:text-foreground">
             <X className="size-3.5" strokeWidth={1.75} /></button>}
         </div>
         <div ref={listRef} id={listId} role="listbox" className="min-h-0 flex-1 overflow-y-auto p-1.5 pb-2.5 [scrollbar-color:var(--scrollbar)_transparent] [scrollbar-width:thin]">
@@ -217,7 +217,7 @@ function CommandPaletteDialog({
               <p className="eyebrow px-2.5 py-1.5">{t(`command.group.${key}`)}</p>
               {entries.map(({ item, flatIndex }) => {
                 const selected = flatIndex === clampedIndex;
-                return <button key={item.id} id={`${listId}-opt-${item.id}`} type="button" role="option" aria-selected={selected} data-selected={selected || undefined}
+                return <button key={item.id} id={`${listId}-opt-${item.id}`} type="button" data-press="row" role="option" aria-selected={selected} data-selected={selected || undefined}
                   onMouseEnter={() => setSelectedIndex(flatIndex)}
                   onClick={item.onSelect}
                   className={cn("flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors",

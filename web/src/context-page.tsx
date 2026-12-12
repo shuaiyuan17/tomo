@@ -137,7 +137,7 @@ function Rollups({ value }: { value: WebContext }) {
           <span aria-hidden className={cn("absolute top-0 bottom-0 left-[5px] w-px bg-border", i === 0 && "top-4", i === value.summaries.length - 1 && "bottom-auto h-4")} />
           <span aria-hidden className={cn("absolute top-[13px] left-[1px] size-[9px] rounded-full border-2 border-primary/70 bg-card", block.level === "legacy" && "border-muted-foreground/60")} />
           <Collapsible className="rounded-lg border bg-background/50 data-[state=open]:bg-background/80">
-            <CollapsibleTrigger className="group flex w-full flex-wrap items-center gap-x-2.5 gap-y-1 rounded-lg px-3 py-2 text-left text-[13px] hover:bg-foreground/[0.04]">
+            <CollapsibleTrigger data-press="row" className="group flex w-full flex-wrap items-center gap-x-2.5 gap-y-1 rounded-lg px-3 py-2 text-left text-[13px] hover:bg-foreground/[0.04]">
               <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
               <span className="min-w-0 truncate font-medium" title={block.tag}>{rollupTitle(block.tag)}</span>
               <Badge variant="outline" className="rounded-md text-[11px] font-normal tracking-[0.02em] text-muted-foreground">{levelName(block.level)}</Badge>

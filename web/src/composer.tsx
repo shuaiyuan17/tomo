@@ -334,8 +334,8 @@ export const Composer = memo(function Composer({ handle, store, session, session
   const suggestion = writable && !turnActive && !draft && !attachments.items.length && !resending && !uncertain ? sessionSuggestion : undefined;
   return <div data-intro="shell" className="mx-auto w-full max-w-[740px]" hidden={hidden}>
     <StatusLine store={store} sessionId={sessionId} note={note} latest={latest} agent={agent} turnActive={turnActive} checked={checked} />
-    {suggestion && <button type="button" onClick={() => { setDraft(suggestion); input.current?.focus(); }} title={i18n.t("chat:composer.suggestion")}
-      className="motion-enter mb-2 flex max-w-full items-center gap-1.5 rounded-full border bg-card px-3 py-1.5 text-left text-[12.5px] text-muted-foreground shadow-xs transition-colors hover:border-muted-foreground/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
+    {suggestion && <button type="button" data-press="control" onClick={() => { setDraft(suggestion); input.current?.focus(); }} title={i18n.t("chat:composer.suggestion")}
+      className="motion-enter mb-2 flex max-w-full items-center gap-1.5 rounded-full border bg-card px-3 py-1.5 text-left text-[12.5px] text-muted-foreground shadow-xs transition-[color,border-color,scale] hover:border-muted-foreground/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
       <Sparkles className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" /><span className="truncate">{suggestion}</span></button>}
     {resending && <div className="mb-2 flex items-center gap-2 tracking-[0.02em] text-[11px] text-muted-foreground">
       <Badge variant="outline" className="rounded-md tracking-[0.02em] text-[11px] font-normal text-muted-foreground">{i18n.t("chat:composer.resending")}</Badge>
@@ -380,7 +380,7 @@ export const Composer = memo(function Composer({ handle, store, session, session
           if (e.key === "Escape" && replyingTo && !e.nativeEvent.isComposing) { e.preventDefault(); e.stopPropagation(); setReplyingTo(null); return; }
           if (ime.current.shouldSubmit({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode })) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }} />
       {showStop ? <Tip label={i18n.t("chat:composer.stop")}><Button type="button" size="icon" aria-label={i18n.t("chat:composer.stopLabel", { agent })} aria-busy={stopping} disabled={stopping} onClick={() => void stop()}
-        className="size-9 shrink-0 rounded-[10px] bg-foreground text-background transition-[background-color,scale] hover:bg-foreground/85 active:scale-[0.94] disabled:opacity-60 [&_svg:not([class*='size-'])]:size-3.5">
+        className="size-9 shrink-0 rounded-[10px] bg-foreground text-background transition-[background-color,scale] hover:bg-foreground/85 disabled:opacity-60 [&_svg:not([class*='size-'])]:size-3.5">
         <Square fill="currentColor" strokeWidth={0} /></Button></Tip> :
       <Tip label={restoring ? i18n.t("chat:composer.restoring") : i18n.t("chat:composer.send")}><Button type="submit" size="icon" aria-label={i18n.t("chat:composer.send")} aria-busy={sending}
         className={cn(COMPOSER_SEND, "[&_svg:not([class*='size-'])]:size-[18px]")}

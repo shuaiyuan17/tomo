@@ -170,8 +170,8 @@ function Card({ rows, state, head, children, footer, rawOpen, onRawOpen, compact
         {state === "running" && <span className="sr-only">{t("chat:trace.running")}</span>}
         {state === "error" && <span className="sr-only">{t("chat:trace.failed")}</span>}
         {time && <span className="shrink-0 tabular-nums">{time}</span>}
-        <button type="button" aria-label={t("card.raw")} title={rawOpen ? t("card.rawHide") : t("card.raw")} aria-expanded={rawOpen} onClick={() => onRawOpen(!rawOpen)}
-          className={cn("-my-1 grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-foreground/[0.06] hover:text-foreground hover:opacity-100",
+        <button type="button" data-press="icon" aria-label={t("card.raw")} title={rawOpen ? t("card.rawHide") : t("card.raw")} aria-expanded={rawOpen} onClick={() => onRawOpen(!rawOpen)}
+          className={cn("-my-1 grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground opacity-0 transition-[opacity,scale] hover:bg-foreground/[0.06] hover:text-foreground hover:opacity-100",
             "group-hover/card:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none pointer-coarse:size-9 pointer-coarse:-my-2.5 pointer-coarse:opacity-100 [@media(hover:none)]:opacity-100",
             rawOpen && "bg-foreground/[0.06] opacity-100")}>
           <BracesIcon className="size-3.5" aria-hidden="true" /></button>
@@ -216,8 +216,8 @@ function TaskFooter({ task }: { task: WebSubsession | null | undefined }) {
       {isWorkingState(state) ? <span className="shimmer">{say}</span> : <span>{say}</span>}
       {extra && <> · {extra}</>}
     </span>
-    {openTask && <button type="button" onClick={() => openTask(task.id)}
-      className="-my-1 flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 font-medium text-primary hover:bg-foreground/[0.05] focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none pointer-coarse:py-2">
+    {openTask && <button type="button" data-press="control" onClick={() => openTask(task.id)}
+      className="-my-1 flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 font-medium text-primary transition-[background-color,scale] hover:bg-foreground/[0.05] focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none pointer-coarse:py-2">
       {t("card.openTask")}<ArrowRightIcon className="size-3.5" aria-hidden="true" /></button>}
   </>;
 }
@@ -404,7 +404,7 @@ function ScheduleCard({ row, state, raw }: CardProps & { row: ToolRow & { activi
     <span className="font-mono text-[11.5px]">{outcome.id}</span>
     {target && <Chip>{t("card.toSession", { name: target })}</Chip>}
     {!once && outcome.nextRunAt && <span className="min-w-0 truncate">{t("card.nextRun", { when: when(outcome.nextRunAt) })}</span>}
-    <a href={cronJobHash(outcome.id)} className="-my-1 ml-auto flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 font-medium text-primary hover:bg-foreground/[0.05] focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none pointer-coarse:py-2">
+    <a href={cronJobHash(outcome.id)} data-press="control" className="-my-1 ml-auto flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 font-medium text-primary transition-[background-color,scale] hover:bg-foreground/[0.05] focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none pointer-coarse:py-2">
       {t("card.openCron")}<ArrowRightIcon className="size-3.5" aria-hidden="true" /></a>
   </> : undefined;
   return <Card rows={[row]} state={state} head={head} {...raw} footer={footer}>

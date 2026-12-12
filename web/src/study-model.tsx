@@ -107,7 +107,7 @@ export function ModelPage({ session, reload, mutator }: { session?: WebSession; 
       <ul className="m-0 list-none divide-y p-0">{view.options.map((option) => {
         const active = option.id === view.model.id;
         return <li key={option.id}>
-          <button type="button" disabled={!canSwitch || active || busy} aria-current={active ? "true" : undefined}
+          <button type="button" data-press="row" disabled={!canSwitch || active || busy} aria-current={active ? "true" : undefined}
             onClick={() => choose({ id: option.id, label: option.label })}
             className="grid w-full grid-cols-[minmax(0,1fr)_auto_20px] items-center gap-3 rounded-lg px-2 py-2.5 text-left text-[13px] enabled:hover:bg-foreground/[0.05] disabled:cursor-default max-phone:grid-cols-[minmax(0,1fr)_20px]">
             <span className="min-w-0"><span className="block truncate">{option.label}</span>

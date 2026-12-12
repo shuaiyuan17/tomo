@@ -38,4 +38,12 @@ describe("input modality", () => {
     key("Tab");
     expect(inputModality()).toBe("pointer");
   });
+
+  it("listens for touchstart, passively, so iOS Safari applies :active (the press styles) to what a finger is on", () => {
+    const calls: Array<[string, AddEventListenerOptions | boolean | undefined]> = [];
+    const doc = { documentElement: document.createElement("html"), addEventListener: (type: string, _: unknown, options?: AddEventListenerOptions | boolean) => calls.push([type, options]), removeEventListener: () => {} } as unknown as Document;
+    trackInputModality(doc)();
+    const touch = calls.find(([type]) => type === "touchstart");
+    expect(touch?.[1]).toMatchObject({ passive: true });
+  });
 });

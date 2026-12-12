@@ -150,8 +150,8 @@ function JumpToLatest({ visible, unseen, onJump }: { visible: boolean; unseen: n
   wasVisible.current = visible;
   if (!motion.mounted) { kept.current = ""; return null; }
   const label = kept.current;
-  return <button type="button" data-slot="jump-to-latest" onClick={onJump} data-state={motion.shown ? "open" : "closed"} tabIndex={visible ? 0 : -1}
+  return <button type="button" data-slot="jump-to-latest" data-press="control" onClick={onJump} data-state={motion.shown ? "open" : "closed"} tabIndex={visible ? 0 : -1}
     aria-label={label ? i18n.t("chat:scroll.jumpWith", { label }) : i18n.t("chat:scroll.jump")}
-    className="absolute right-[max(1rem,calc((100%-1rem-740px)/2+1rem))] bottom-3 z-10 max-phone:right-2 flex h-8 items-center gap-1.5 rounded-full border bg-card px-3 text-[12px] text-foreground shadow-md transition-[opacity,translate] duration-[180ms] ease-[var(--ease-soft)] hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none data-[state=closed]:pointer-events-none data-[state=closed]:translate-y-1 data-[state=closed]:opacity-0">
+    className="absolute right-[max(1rem,calc((100%-1rem-740px)/2+1rem))] bottom-3 z-10 max-phone:right-2 flex h-8 items-center gap-1.5 rounded-full border bg-card px-3 text-[12px] text-foreground shadow-md transition-[opacity,translate,scale] duration-[180ms] ease-[var(--ease-soft)] hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none data-[state=closed]:pointer-events-none data-[state=closed]:translate-y-1 data-[state=closed]:opacity-0">
     {label && <span aria-hidden="true">{label}</span>}<ArrowDown className="size-3.5" strokeWidth={2} aria-hidden="true" /></button>;
 }

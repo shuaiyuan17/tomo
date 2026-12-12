@@ -29,6 +29,8 @@ export function isKeyboardFocus(el: Element): boolean {
   return visible && inputModality(el.ownerDocument.documentElement) !== "pointer";
 }
 
+const noop = () => {};
+
 /** Follows the modality on `doc` (capture phase, so a handler that stops propagation cannot hide a press). */
 export function trackInputModality(doc: Document = document): () => void {
   const root = doc.documentElement;
@@ -37,5 +39,13 @@ export function trackInputModality(doc: Document = document): () => void {
   const onPointer = () => set("pointer");
   doc.addEventListener("keydown", onKey, true);
   doc.addEventListener("pointerdown", onPointer, true);
-  return () => { doc.removeEventListener("keydown", onKey, true); doc.removeEventListener("pointerdown", onPointer, true); };
+  // iOS Safari applies `:active` (the press styles in styles.css) only on a page that listens for
+  // `touchstart`; a pointer listener does not count. React happens to listen at its roots today; this
+  // passive no-op says it outright, so a control answers a tap wherever it is rendered. Passive: it
+  // never delays scrolling.
+  doc.addEventListener("touchstart", noop, { passive: true, capture: true });
+  return () => {
+    doc.removeEventListener("keydown", onKey, true); doc.removeEventListener("pointerdown", onPointer, true);
+    doc.removeEventListener("touchstart", noop, { capture: true });
+  };
 }

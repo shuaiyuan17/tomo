@@ -489,6 +489,51 @@ body:not(.rail-resizing) [role="tab"]:not([disabled]) { cursor: pointer; }
 /* Dragging the Tasks rail's edge: one cursor everywhere, no text selection. */
 body.rail-resizing, body.rail-resizing * { cursor: col-resize !important; user-select: none; }
 
+/* Press: what a control does while the finger or the mouse button is on it. One quiet layer, by
+   `data-press` (Button sets it from its size; web/CLAUDE.md):
+   - "control": a button, a chip, a toggle gives a little; "icon": an icon-only or small square one a
+     little more (3% of 28px would not show);
+   - "card": something that opens settles back: no hover lift, a hair smaller;
+   - "row": a wide row never scales (a long row shrinking looks rubbery): it takes one step deeper
+     tint over whatever it has, at once.
+   Down is quick (--motion-press), back is --motion-quick on --ease-soft. `scale`, not a size, so
+   nothing around it moves; nothing left on after (no will-change). Never on a disabled control, nor
+   on a container while a control of its own inside it is the one held. Never on an element that holds
+   a position: fixed overlay (a scaled ancestor would trap it, also while it scales back). Reduced motion: nothing
+   scales: what would have scaled dims a little instead, at once (iOS draws no tap box any more, so
+   a tap still shows), and the row tint stays. The element needs `scale` in its transition list. */
+:root {
+  --press-scale: 0.97;
+  --press-scale-icon: 0.94;
+  --press-scale-card: 0.988;
+  --motion-press: 80ms;
+  --press-dim: 0.8; /* reduced motion: a press dims instead */
+}
+@layer base {
+  /* The controls answer a press themselves: not iOS's grey box painted over them. */
+  html { -webkit-tap-highlight-color: transparent; }
+  /* Native controls and the text cursor in the palette's green (light) / sand (dark). */
+  :root { accent-color: var(--primary); }
+  input, textarea, [contenteditable] { caret-color: var(--primary); }
+}
+@layer components {
+  /* Coming back; an element's own duration-* still wins. */
+  :is([data-press="control"], [data-press="icon"], [data-press="card"]) { --tw-duration: var(--motion-quick); --tw-ease: var(--ease-soft); }
+}
+/* Unlayered: a press outranks the hover classes (a card's hover lift). */
+[data-press]:active:not(:disabled, [aria-disabled="true"], [data-disabled], :has([data-press]:active)) { transition-duration: var(--motion-press); }
+@media (prefers-reduced-motion: no-preference) {
+  [data-press="control"]:active:not(:disabled, [aria-disabled="true"], [data-disabled], :has([data-press]:active)) { scale: var(--press-scale); }
+  [data-press="icon"]:active:not(:disabled, [aria-disabled="true"], [data-disabled], :has([data-press]:active)) { scale: var(--press-scale-icon); }
+  [data-press="card"]:active:not(:disabled, [aria-disabled="true"], [data-disabled], :has([data-press]:active)) { scale: var(--press-scale-card); translate: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :is([data-press="control"], [data-press="icon"], [data-press="card"]):active:not(:disabled, [aria-disabled="true"], [data-disabled], :has([data-press]:active)) { opacity: var(--press-dim); }
+}
+[data-press="row"]:active:not(:disabled, [aria-disabled="true"], [data-disabled], :has([data-press]:active)) {
+  background-image: linear-gradient(color-mix(in srgb, var(--foreground) 4.5%, transparent) 0 0);
+}
+
 /* Home in the light theme (home-page.tsx): the room sits in a warm dusk that fades into the paper,
    not on a dark slab; the canvas is clear over it. The room's own light and night are unchanged. */
 .home-backdrop-light { background: radial-gradient(ellipse 70% 62% at 50% 54%, #d9c8ad 0%, #e6d9c4 48%, var(--background) 100%); }

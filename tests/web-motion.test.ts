@@ -262,3 +262,68 @@ describe("motion: FOUC, CSP and collapsible regressions", () => {
     expect(ctx).not.toMatch(/<CollapsibleContent[^>]*className="[^"]*\b(pt-|pb-|border-)/);
   });
 });
+
+describe("motion: a press (styles.css, data-press)", () => {
+  const css = readFileSync(new URL("../web/src/styles.css", import.meta.url), "utf8");
+  const token = (name: string) => /^\s*([\d.]+)(ms)?$/.exec(new RegExp(`--${name}:([^;]+);`).exec(css)?.[1] ?? "")?.[1];
+  const not = String.raw`:active:not\(:disabled, \[aria-disabled="true"\], \[data-disabled\], :has\(\[data-press\]:active\)\)`;
+
+  it("its numbers are tokens: small controls give a little, icon-only ones a little more, cards less; restrained", () => {
+    const control = Number(token("press-scale")), icon = Number(token("press-scale-icon")), card = Number(token("press-scale-card"));
+    expect(control).toBeGreaterThanOrEqual(0.96); expect(control).toBeLessThan(1);
+    expect(icon).toBeGreaterThanOrEqual(0.92); expect(icon).toBeLessThan(control);
+    expect(card).toBeGreaterThan(control); expect(card).toBeLessThan(1);
+  });
+
+  it("goes down quicker than the shortest motion token, and comes back on --motion-quick and --ease-soft", () => {
+    const press = Number(token("motion-press"));
+    expect(press).toBeGreaterThanOrEqual(50);
+    expect(press).toBeLessThan(MOTION_MS.quick);
+    expect(css).toMatch(new RegExp(String.raw`\[data-press\]${not} \{ transition-duration: var\(--motion-press\); \}`));
+    expect(css).toMatch(/:is\(\[data-press="control"\], \[data-press="icon"\], \[data-press="card"\]\) \{ --tw-duration: var\(--motion-quick\); --tw-ease: var\(--ease-soft\); \}/);
+  });
+
+  it("scales only without reduced motion, and never a row: a row takes a deeper tint, which stays under reduced motion", () => {
+    const motionOk = /@media \(prefers-reduced-motion: no-preference\) \{([^@]*?)\n\}/.exec(css)?.[1] ?? "";
+    for (const [kind, name] of [["control", "press-scale"], ["icon", "press-scale-icon"], ["card", "press-scale-card"]]) {
+      expect(motionOk).toMatch(new RegExp(String.raw`\[data-press="${kind}"\]${not} \{ scale: var\(--${name}\);`));
+    }
+    // Every scale of a press is inside that block.
+    expect(css.match(/scale: var\(--press-scale/g)).toHaveLength(3);
+    expect(motionOk).not.toContain('data-press="row"');
+    expect(css).toMatch(new RegExp(String.raw`\[data-press="row"\]${not} \{\s*background-image: linear-gradient\(`));
+    // Under reduced motion what would have scaled dims instead, at once.
+    const reduced = /@media \(prefers-reduced-motion: reduce\) \{\n\s*:is\(\[data-press="control"\], \[data-press="icon"\], \[data-press="card"\]\)([^\n]*)\n\}/.exec(css)?.[1] ?? "";
+    expect(reduced).toMatch(/\{ opacity: var\(--press-dim\); \}$/);
+    expect(Number(token("press-dim"))).toBeGreaterThanOrEqual(0.7);
+    // A card that lifts on hover settles back while pressed.
+    expect(motionOk).toMatch(/scale: var\(--press-scale-card\); translate: none;/);
+  });
+
+  it("the browser's grey tap box is off; the caret and native controls take the palette", () => {
+    expect(css).toMatch(/html \{ -webkit-tap-highlight-color: transparent; \}/);
+    expect(css).toMatch(/input, textarea, \[contenteditable\] \{ caret-color: var\(--primary\); \}/);
+    expect(css).toMatch(/:root \{ accent-color: var\(--primary\); \}/);
+  });
+
+  it("a Button says how it answers from its size: a text link nothing, a row passes its own", async () => {
+    const { Button } = await import("../web/src/components/ui/button.js");
+    const html = (props: Record<string, unknown>) => renderToStaticMarkup(createElement(Button, props, "x"));
+    expect(html({})).toContain('data-press="control"');
+    expect(html({ size: "sm" })).toContain('data-press="control"');
+    for (const size of ["icon", "icon-xs", "icon-sm", "icon-lg"]) expect(html({ size })).toContain('data-press="icon"');
+    expect(html({ variant: "link" })).not.toContain("data-press");
+    expect(html({ variant: "ghost", "data-press": "row" })).toContain('data-press="row"');
+  });
+
+  it("one press layer: no control keeps an active:scale of its own", async () => {
+    const { readdirSync, statSync } = await import("node:fs");
+    const root = new URL("../web/src/", import.meta.url);
+    const walk = (dir: URL): URL[] => readdirSync(dir).flatMap((name) => {
+      const next = new URL(name + (statSync(new URL(name, dir)).isDirectory() ? "/" : ""), dir);
+      return next.pathname.endsWith("/") ? walk(next) : /\.(ts|tsx)$/.test(name) ? [next] : [];
+    });
+    const offenders = walk(root).filter((file) => !file.pathname.endsWith("message-actions.tsx") && /\bactive:scale-/.test(readFileSync(file, "utf8")));
+    expect(offenders.map((file) => file.pathname.split("/web/src/")[1])).toEqual([]);
+  });
+});

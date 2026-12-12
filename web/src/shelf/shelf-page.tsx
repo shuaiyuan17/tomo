@@ -179,8 +179,8 @@ function ShelfList({ items, chip, onChip, name, select, enter }: { items: readon
   </section>;
   return <>
     {chips.length > 0 && <div role="group" aria-label={t("filter.label")} className="group/chips isolate mb-4 flex flex-wrap gap-1.5">
-      {(["all", ...chips] as const).map((value) => <button key={value} type="button" aria-pressed={current === value} data-shelf-chip={value} onClick={() => onChip(value)}
-        className={cn("group/chip relative h-7 rounded-full border bg-card px-3 text-[12.5px] transition-[border-color] outline-none focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:h-8",
+      {(["all", ...chips] as const).map((value) => <button key={value} type="button" data-press="control" aria-pressed={current === value} data-shelf-chip={value} onClick={() => onChip(value)}
+        className={cn("group/chip relative h-7 rounded-full border bg-card px-3 text-[12.5px] transition-[border-color,scale] outline-none focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:h-8",
           current !== value && "hover:border-foreground/25")}>
         {current === value && <SelectionPill layoutId={chipPill} selected={value} radius={999} className="-inset-px bg-foreground" />}
         {/* Readable all the way while the pill travels (under any of them, over the card or the pill): every label takes a
@@ -302,8 +302,8 @@ function ShelfCard({ item, autoOpen, selected, select }: { item: WebShelfItem; a
   // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the address names this item
   }, [autoOpen]);
   const downloadLabel = t("download", { name: item.name });
-  return <div data-shelf-item={item.name} data-kind={item.kind}
-    className={cn(card, "group relative flex min-w-0 flex-1 items-stretch transition-[translate,box-shadow,border-color] duration-(--motion-quick) ease-(--ease-soft) hover:-translate-y-px hover:border-foreground/20 hover:shadow-sm", autoOpen && "border-foreground/25", selected && "border-foreground/30 bg-accent")}>
+  return <div data-shelf-item={item.name} data-kind={item.kind} data-press="card"
+    className={cn(card, "group relative flex min-w-0 flex-1 items-stretch transition-[translate,scale,box-shadow,border-color] duration-(--motion-quick) ease-(--ease-soft) hover:-translate-y-px hover:border-foreground/20 hover:shadow-sm", autoOpen && "border-foreground/25", selected && "border-foreground/30 bg-accent")}>
     <button type="button" onClick={open} aria-label={t("open", { title: item.title })} aria-current={selected || undefined}
       className="flex min-w-0 flex-1 items-start gap-3 rounded-xl p-3.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/60">
       <span className={cn("grid size-10 shrink-0 place-items-center rounded-lg", TINTS[item.kind])} aria-hidden="true"><Icon className="size-5" strokeWidth={1.75} /></span>
@@ -314,8 +314,8 @@ function ShelfCard({ item, autoOpen, selected, select }: { item: WebShelfItem; a
       </span>
     </button>
     <Tip label={downloadLabel} side="bottom">
-      <button type="button" aria-label={downloadLabel} onClick={() => void file.download()}
-        className="absolute top-2 right-2 grid size-7 place-items-center rounded-md text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:bg-foreground/[0.07] hover:text-foreground focus-visible:opacity-100 pointer-coarse:opacity-100">
+      <button type="button" data-press="icon" aria-label={downloadLabel} onClick={() => void file.download()}
+        className="absolute top-2 right-2 grid size-7 place-items-center rounded-md text-muted-foreground opacity-0 transition-[opacity,scale] group-hover:opacity-100 hover:bg-foreground/[0.07] hover:text-foreground focus-visible:opacity-100 pointer-coarse:opacity-100">
         <Download className="size-3.5" strokeWidth={1.75} /></button>
     </Tip>
     {/* Overlays go to <body>: the card moves (hover lift, entrance), and a transformed ancestor would trap a fixed overlay inside it. */}

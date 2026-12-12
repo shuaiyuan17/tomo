@@ -191,7 +191,7 @@ function Memory({ reload, focus }: { reload: number; focus: string | null }) {
           <div className="p-2">
             {query ? <Status resource={search} empty={search.state === "ready" && !search.value.results.length ? <p className="m-2 text-[13px] text-muted-foreground">{t("memory.noMatches")}</p> : undefined}>
               <ul className="m-0 list-none space-y-0.5 p-0">{search.state === "ready" && search.value.results.map((hit, i) =>
-                <li key={`${hit.path}:${hit.line}:${i}`}><button type="button" onClick={() => setSelected(hit.path)}
+                <li key={`${hit.path}:${hit.line}:${i}`}><button type="button" data-press="row" onClick={() => setSelected(hit.path)}
                   className={cn("block w-full rounded-lg px-2.5 py-2 text-left hover:bg-foreground/[0.06]", selected === hit.path && "bg-foreground/[0.06]")}>
                   <span className={cn(meta, "block truncate")} title={hit.path}>{hit.path}:{hit.line}</span>
                   <span className="block truncate text-[13px]">{hit.text}</span></button></li>)}</ul>
@@ -201,7 +201,7 @@ function Memory({ reload, focus }: { reload: number; focus: string | null }) {
                 const depth = entry.path.split("/").length - 1;
                 const name = entry.path.split("/").at(-1)!;
                 const isOpen = !collapsed.has(entry.path);
-                return <li key={entry.path}><button type="button" style={{ paddingLeft: 10 + depth * 14 }}
+                return <li key={entry.path}><button type="button" data-press="row" style={{ paddingLeft: 10 + depth * 14 }}
                   aria-expanded={entry.kind === "directory" ? isOpen : undefined} aria-current={selected === entry.path ? "true" : undefined}
                   onClick={() => entry.kind === "file" ? setSelected(entry.path) : setCollapsed((old) => { const next = new Set(old); if (next.has(entry.path)) next.delete(entry.path); else next.add(entry.path); return next; })}
                   className={cn("flex w-full items-center gap-1.5 rounded-lg py-1.5 pr-2 text-left text-[13px] hover:bg-foreground/[0.06]", selected === entry.path && "bg-foreground/[0.08] font-medium")}>
@@ -268,7 +268,7 @@ function Config({ reload }: { reload: number }) {
     {value && <>
       <p className={cn(meta, "mt-0 mb-4")}>{t("config.note", { when: formatWhen(value.modifiedAt) })}</p>
       <div className="space-y-3">{groups.map(([group, fields], index) => <Collapsible key={group} defaultOpen={index < 3} className={cn(card, "overflow-hidden")}>
-        <CollapsibleTrigger className="group flex w-full cursor-pointer items-center gap-2 px-5 py-3.5 text-left transition-colors hover:bg-foreground/[0.04]">
+        <CollapsibleTrigger data-press="row" className="group flex w-full cursor-pointer items-center gap-2 px-5 py-3.5 text-left transition-colors hover:bg-foreground/[0.04]">
           <ChevronRight className="size-3.5 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
           <span className="text-[14px] font-medium">{group === "general" ? t("config.general") : group}</span><span className={cn(meta, "ml-auto")}>{fields.length}</span></CollapsibleTrigger>
         <CollapsibleContent><dl className="m-0 divide-y border-t px-5">{fields.map((field) =>

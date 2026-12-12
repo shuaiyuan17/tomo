@@ -154,7 +154,7 @@ function TodoRow({ item, now, maxSnoozes }: { item: WebTodoItem; now: number; ma
 function Recent({ recent, more, now, agent }: { recent: WebTodoResolution[]; more: boolean; now: number; agent: string }) {
   const { t } = useTranslation(["todos", "common", "study"]);
   return <Collapsible asChild><section className={card} aria-label={t("recent.heading")}>
-    <CollapsibleTrigger className="group flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-5 py-3.5 text-left hover:bg-foreground/[0.04] max-phone:px-4">
+    <CollapsibleTrigger data-press="row" className="group flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-5 py-3.5 text-left hover:bg-foreground/[0.04] max-phone:px-4">
       <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
       <span className="eyebrow">{t("recent.heading")}</span>
       <span className={cn(meta, "ml-auto tabular-nums")}>{more ? t("recent.latest", { count: recent.length }) : recent.length}</span>

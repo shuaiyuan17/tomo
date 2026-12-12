@@ -82,14 +82,15 @@ const isMissing = (err: unknown) => (err as NodeJS.ErrnoException | undefined)?.
 
 /**
  * Delete an ended acp task's own scratch directory (SubsessionServiceDeps.acpRemoveScratch).
- * Only the directory Tomo made for it: the record must say `scratch`, its cwd
+ * Only the directory Tomo made for it: the record must say `scratch` and
+ * `scratchMade` (Tomo created it, it was not there before), its cwd
  * must be exactly `<workspace>/tmp/tasks/<id>`, and that path must resolve to
  * itself under the workspace's real path (no link at it or at any directory
  * between the workspace and it). A cwd the owner gave is never touched.
  * Missing already: `absent`. Any other error throws (the sweep tries again).
  */
 export function removeAcpScratch(workspaceDir: string, record: Pick<SubsessionRecord, "id" | "backend" | "acp">): ScratchRemoval {
-  if (record.backend !== "acp" || record.acp?.scratch !== true) return "skipped";
+  if (record.backend !== "acp" || record.acp?.scratch !== true || record.acp.scratchMade !== true) return "skipped";
   const expected = join(workspaceDir, "tmp", "tasks", record.id);
   if (record.acp.cwd !== expected) return "skipped";
   let real: string;

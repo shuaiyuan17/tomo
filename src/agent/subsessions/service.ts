@@ -1951,7 +1951,7 @@ export class SubsessionService {
     for (const task of table.tasks) {
       if (!this.mayCleanUp(task, table)) continue;
       // An archived acp task whose scratch directory could not go yet (its agent was still ending, a failed delete): again now.
-      if (task.status === "archived") this.removeScratch(task);
+      if (task.status === "archived") this.removeScratch(task, table.tasks);
       // A finished task still owing an answer (pending, or held for the
       // owner's next message) stays finished: archived, it could never be
       // woken to give it, and its input would go with the record.
@@ -1982,7 +1982,7 @@ export class SubsessionService {
         // back in full; a handback that could not be written is tried again here.
         if (task.status === "failed" && !task.handedBack && task.pendingInput.some(isOwnerInput) && !this.handBack(task)) continue;
         // An acp task keeps its record (the path) until its scratch directory is gone.
-        if (!this.removeScratch(task)) {
+        if (!this.removeScratch(task, table.tasks)) {
           // Busy: an agent still holding it is ended now, so the next sweep can delete it.
           this.safely(() => this.backendFor(task).unlinkSession(task), "end agent before cleanup");
           continue;
@@ -2450,9 +2450,12 @@ export class SubsessionService {
    * using it. True when the directory is gone, or was never Tomo's to delete:
    * the record may go; false keeps the record, for the next sweep to try again.
    */
-  private removeScratch(record: SubsessionRecord): boolean {
+  private removeScratch(record: SubsessionRecord, tasks: readonly SubsessionRecord[] = this.store.list()): boolean {
     if (record.backend !== "acp" || record.acp?.scratch !== true) return true;
     if (this.driving.has(record.id) || this.inflight.has(record.id)) return false;
+    // Another task working in it (a record from before spawn refused that): kept while that record is.
+    const dir = record.acp.cwd;
+    if (tasks.some((t) => t.id !== record.id && t.acp && (t.acp.cwd === dir || t.acp.cwd.startsWith(`${dir}/`)))) return false;
     const remove = this.deps.acpRemoveScratch;
     if (!remove) return false;
     try {

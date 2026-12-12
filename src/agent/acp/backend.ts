@@ -25,6 +25,7 @@
  * started: stopping a task kills the agent's whole process group.
  */
 import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
 import { log } from "../../logger.js";
 import type { AcpAgentConfig } from "../../config.js";
 import { truncate } from "../subsessions/record-helpers.js";
@@ -270,6 +271,23 @@ export class AcpBackend implements TaskBackend {
     return created;
   }
 
+  /**
+   * The task's scratch directory. Only one this call creates is marked
+   * `scratchMade` (written before the agent starts): the cleanup deletes
+   * nothing else. One already there (not made by Tomo for this task) is
+   * worked in but never deleted.
+   */
+  private makeScratch(id: string, state: AcpTaskState): void {
+    mkdirSync(dirname(state.cwd), { recursive: true, mode: 0o700 });
+    try {
+      mkdirSync(state.cwd, { mode: 0o700 });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "EEXIST") return;
+      throw err;
+    }
+    this.deps.updateAcp(id, (s) => { s.scratchMade = true; });
+  }
+
   private async spawn(record: SubsessionRecord, state: AcpTaskState, agent: AcpAgentConfig): Promise<Live> {
     const id = record.id;
     // A stop while the bridge opens must keep the agent from starting at all.
@@ -277,7 +295,7 @@ export class AcpBackend implements TaskBackend {
     this.opening.set(id, token);
     let bridge: OpenTaskBridge;
     try {
-      if (state.scratch) mkdirSync(state.cwd, { recursive: true, mode: 0o700 });
+      if (state.scratch) this.makeScratch(id, state);
       bridge = await this.deps.openBridge(record.sessionKey);
     } finally {
       if (this.opening.get(id) === token) this.opening.delete(id);

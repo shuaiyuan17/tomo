@@ -657,6 +657,7 @@ function parseAcp(value: unknown): AcpTaskState | undefined {
   return {
     agent: v.agent, cwd: v.cwd,
     ...(v.scratch === true ? { scratch: true } : {}),
+    ...(v.scratchMade === true ? { scratchMade: true } : {}),
     ...(typeof v.sessionId === "string" && v.sessionId ? { sessionId: v.sessionId } : {}),
     ...(v.prompted === true ? { prompted: true } : {}),
     ...(typeof v.reopened === "number" && Number.isSafeInteger(v.reopened) && v.reopened > 0 ? { reopened: v.reopened } : {}),

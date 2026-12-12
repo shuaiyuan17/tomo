@@ -57,6 +57,8 @@ function seed(store: SubsessionStore, end: "finish" | "fail", cwd?: string): { i
   const t = store.create({ parentKey: "dm:owner", title: "t", brief: "b", acp: cwd ? { agent: "codex", cwd } : { agent: "codex", cwd: join(ws, "tmp", "tasks"), scratch: true } });
   const at = t.acp!.cwd;
   mkdirSync(at, { recursive: true });
+  // The backend made it (AcpBackend marks only a directory it created).
+  if (!cwd) store.update(t.id, (r) => { r.acp!.scratchMade = true; });
   writeFileSync(join(at, "work.txt"), "x");
   store.transition(t.id, "start");
   store.update(t.id, (r) => { r.startDelivered = true; });
@@ -138,20 +140,36 @@ describe("an acp task's scratch directory, held off", () => {
   });
 });
 
+describe("an acp task's scratch directory, used by another task", () => {
+  it("is kept while another task's record works inside it", () => {
+    const store = new SubsessionStore(storePath(), { strictTransitions: true });
+    const t = seed(store, "finish");
+    const user = store.create({ parentKey: "dm:owner", title: "u", brief: "b", acp: { agent: "codex", cwd: join(t.cwd, "sub") } });
+    const removed: string[] = [];
+    service(removed).recoverAtStartup();
+    expect(existsSync(t.cwd)).toBe(true);
+    store.remove([user.id]);
+    service(removed).recoverAtStartup();
+    expect(existsSync(t.cwd)).toBe(false);
+  });
+});
+
 describe("removeAcpScratch", () => {
-  const rec = (id: string, cwd: string, scratch = true) => ({ id, backend: "acp" as const, acp: { agent: "codex", cwd, ...(scratch ? { scratch: true } : {}) } });
+  const rec = (id: string, cwd: string, scratch = true) => ({ id, backend: "acp" as const, acp: { agent: "codex", cwd, ...(scratch ? { scratch: true, scratchMade: true } : {}) } });
 
   it("deletes only <workspace>/tmp/tasks/<id>, and only when the record says Tomo made it", () => {
     const own = join(ws, "tmp", "tasks", "s1");
     mkdirSync(own, { recursive: true });
     expect(removeAcpScratch(ws, rec("s1", own, false))).toBe("skipped");
+    // Its scratch path, but a directory that was already there (not made by Tomo): kept.
+    expect(removeAcpScratch(ws, { id: "s1", backend: "acp", acp: { agent: "codex", cwd: own, scratch: true } })).toBe("skipped");
     expect(existsSync(own)).toBe(true);
     // A scratch record whose cwd is not its own directory (another id, a parent): left alone.
     expect(removeAcpScratch(ws, rec("s2", own))).toBe("skipped");
     expect(removeAcpScratch(ws, rec("s1", join(ws, "tmp", "tasks")))).toBe("skipped");
     expect(existsSync(own)).toBe(true);
     // Not an acp record: nothing.
-    expect(removeAcpScratch(ws, { id: "s1", acp: { agent: "codex", cwd: own, scratch: true } })).toBe("skipped");
+    expect(removeAcpScratch(ws, { id: "s1", acp: { agent: "codex", cwd: own, scratch: true, scratchMade: true } })).toBe("skipped");
     expect(removeAcpScratch(ws, rec("s1", own))).toBe("removed");
     expect(existsSync(own)).toBe(false);
     // Gone already: nothing to do.

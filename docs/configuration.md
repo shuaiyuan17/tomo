@@ -326,7 +326,7 @@ Off by default. With it on, a task can run in Anthropic's cloud instead of on th
   "perTaskBudgetUsd": 5, "baseUrl": "https://api.anthropic.com" } }
 ```
 
-- `enabled`: lets `task_spawn` take `backend: "managed"`. Tomo uses it only when you ask for a cloud task yourself, in a message of yours (the tool refuses otherwise).
+- `enabled`: lets `task_spawn` take `backend: "managed"`. By convention Tomo uses it only when you ask for a cloud task yourself (the tool's description says so; nothing checks your words).
 - `credentialName`: the keychain item holding the Anthropic API key (stored with `request_credential`, service `tomo-credential-broker`). **Never put this key in `ANTHROPIC_API_KEY`**: an API key in Tomo's environment takes over every local session, which would then bill the API too. Tomo reads it from the keychain for the cloud client alone.
 - `defaultModel`: model for a cloud task that names none.
 - `perTaskBudgetUsd`: each cloud task's spend cap, at list price (tokens, web searches, and $0.08 per session-hour of running time). At the cap the task always stops and tells you first. Only your own word after that lets it go on (`/s s3 …`, or your message passed on by the main conversation as you wrote it); each go-ahead raises the cap by this much again. A message you wrote before the stop doesn't count as one: it is kept and goes to the task with your go-ahead. The main conversation can't raise it for you. `task_spawn` can set a lower cap (`budget_usd`), never a higher one.

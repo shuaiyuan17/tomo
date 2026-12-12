@@ -125,21 +125,15 @@ describe("cloud tasks: spawn", () => {
     expect(h.store.list()).toHaveLength(0);
   });
 
-  it("task_spawn with backend managed needs the owner's own message in the turn and a ready backend", async () => {
+  it("task_spawn with backend managed needs a ready backend; whether the owner asked for it is the main session's call", async () => {
     const h = harness();
     h.service.start();
-    let owner: Array<{ text: string; at: number; channel: string }> = [];
+    const owner: Array<{ text: string; at: number; channel: string }> = [];
     let ready: string | undefined = "there is no Anthropic API key in the keychain";
     const spawnTool = buildTaskOwnerTools({ service: () => h.service, scope: () => "dm:owner", ownerMessages: () => owner, managedReady: async () => ready })
       .find((t) => t.name === "task_spawn")!;
     const call = (args: Record<string, unknown>) => spawnTool.handler({ title: "t", brief: "b", ...args } as never, {});
-    expect((await call({ backend: "managed" })).content[0].text).toContain("only when the owner asks");
-    // Their message has to ask for the cloud: any message of theirs is not that.
-    owner = [{ text: "how is the other task going?", at: Date.now(), channel: "imessage" }];
-    expect((await call({ backend: "managed" })).content[0].text).toContain("only when the owner asks");
-    owner = [{ text: "这个丢到云端跑吧", at: Date.now(), channel: "imessage" }];
-    expect((await call({ backend: "managed" })).content[0].text).toContain("no Anthropic API key");
-    owner = [{ text: "run it in the cloud", at: Date.now(), channel: "imessage" }];
+    // No message of theirs in the turn: nothing in the code holds it back (the rule is a convention).
     expect((await call({ backend: "managed" })).content[0].text).toContain("no Anthropic API key");
     expect((await call({ budget_usd: 1 })).content[0].text).toContain("only for backend");
     ready = undefined;

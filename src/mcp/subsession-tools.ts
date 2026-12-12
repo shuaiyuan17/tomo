@@ -7,7 +7,6 @@ import { CHECKPOINT_MAX, currentStep, DONE_STEPS_KEEP, joinedLine, needsOwner, o
 import type { RepoSpawn } from "../agent/managed/repos.js";
 
 /** The owner's own message asks for a cloud task (the words a request for one uses). */
-export const ASKS_FOR_CLOUD = /cloud|managed|云/i;
 
 
 /** The task_* tools a sub-session reports through (its own session only). */
@@ -343,10 +342,6 @@ export function buildTaskOwnerTools(deps: {
         if ((repo !== undefined || branch !== undefined) && !managed) return fail("task_spawn", "repo and branch are only for backend \"managed\" (a local task works in the owner's own checkouts).");
         if (branch !== undefined && repo === undefined) return fail("task_spawn", "branch needs repo.");
         if (managed) {
-          // The owner's own call: a cloud task spends real money and sends the brief off this machine.
-          if (!(deps.ownerMessages?.() ?? []).some((m) => ASKS_FOR_CLOUD.test(m.text))) {
-            return fail("task_spawn", "a cloud task (backend \"managed\") is started only when the owner asks for one in their own message in this turn (saying cloud / 云端 / managed). Ask them first, or spawn it locally.");
-          }
           const notReady = deps.managedReady ? await deps.managedReady() : "cloud tasks are not set up";
           if (notReady) return fail("task_spawn", `${notReady}.`);
         }

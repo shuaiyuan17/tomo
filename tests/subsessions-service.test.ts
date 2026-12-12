@@ -512,45 +512,108 @@ describe("SubsessionService", () => {
     expect(h.cron.has(t.sessionKey)).toBe(false);
   });
 
-  it("compacts with a bare /compact when the context is over the limit, then reminds the task", async () => {
-    let n = 0;
-    const h = harness({ maxContextTokens: 1000 }, (turn, hh) => {
-      n += 1;
-      if (turn.bare) { hh.context.set(turn.key, { used: 100, estimated: false }); return { ok: true }; }
+  it("never compacts a task for size: that is the SDK's auto-compaction, whatever maxContextTokens says", async () => {
+    const h = harness({ maxContextTokens: 100_000 }, working((turn, hh) => {
+      hh.context.set(turn.key, { used: 900_000, estimated: false });
+      if (h.turns.length > 1) hh.service.finish(turn.key, "done");
+    }));
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    expect(h.turns.some((x) => x.bare)).toBe(false);
+    expect(h.store.get(t.id)).toMatchObject({ status: "finished", compactPending: false });
+  });
+
+  it("after the SDK compacts on its own, the next turn starts with the task record", async () => {
+    const h = harness({}, (turn, hh) => {
       hh.service.noteToolUse(turn.key);
-      if (n === 1) hh.context.set(turn.key, { used: 5000, estimated: false });
-      else hh.service.finish(turn.key, "done");
+      if (h.turns.length === 1) {
+        hh.service.noteAutoCompaction(turn.key, { before: 368_000, after: 40_000 });
+      } else hh.service.finish(turn.key, "done");
       return { ok: true };
     });
     h.service.start();
     const t = spawn(h);
     await flush();
-    expect(h.turns[1]).toMatchObject({ bare: true });
-    expect(h.turns[1].prompt.startsWith("/compact ")).toBe(true);
+    expect(h.turns[0].prompt).not.toContain('type="subsession-record"');
+    expect(h.turns[1].prompt).toContain('type="subsession-record"');
+    expect(h.store.get(t.id)).toMatchObject({ status: "finished", postCompactReminder: false });
+  });
+
+  it("still reminds the task when noting the SDK's compaction could not be written", async () => {
+    const h = harness({}, (turn, hh) => {
+      hh.service.noteToolUse(turn.key);
+      if (h.turns.length === 1) {
+        const update = vi.spyOn(hh.store, "update").mockImplementationOnce(() => { throw new Error("disk full"); });
+        hh.service.noteAutoCompaction(turn.key, { before: 368_000, after: 40_000 });
+        update.mockRestore();
+      } else hh.service.finish(turn.key, "done");
+      return { ok: true };
+    });
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    expect(h.store.get(t.id)!.compactions).toBeUndefined();
+    expect(h.turns[1].prompt).toContain('type="subsession-record"');
+  });
+
+  it("keeps the reminder owed through a failed turn when noting the compaction failed too, and puts it on the record", async () => {
+    let onRecordAtTurn2: boolean | undefined;
+    const h = harness({}, (turn, hh) => {
+      hh.service.noteToolUse(turn.key);
+      if (h.turns.length === 1) {
+        const update = vi.spyOn(hh.store, "update").mockImplementationOnce(() => { throw new Error("disk full"); });
+        hh.service.noteAutoCompaction(turn.key, { before: 368_000, after: 40_000 });
+        update.mockRestore();
+        return { ok: false };
+      }
+      // Written with the failed turn's result: a restart now would keep it.
+      onRecordAtTurn2 ??= hh.store.get(turn.key.slice("task:".length))?.postCompactReminder;
+      hh.service.finish(turn.key, "done");
+      return { ok: true };
+    });
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    expect(h.turns.length).toBeGreaterThanOrEqual(2);
+    expect(h.turns[1].prompt).toContain('type="subsession-record"');
+    expect(onRecordAtTurn2).toBe(true);
+    expect(h.store.get(t.id)).toMatchObject({ status: "finished", postCompactReminder: false });
+  });
+
+  it("carries the reminder into the next turn when a compaction between turns could not be written", async () => {
+    const h = harness({}, working((turn, hh) => { if (h.turns.length > 1) hh.service.finish(turn.key, "done again"); else hh.service.finish(turn.key, "done"); }));
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    expect(h.store.get(t.id)?.status).toBe("finished");
+    // A background turn of the session compacts; the record write fails.
+    const update = vi.spyOn(h.store, "update").mockImplementationOnce(() => { throw new Error("disk full"); });
+    h.service.noteAutoCompaction(t.sessionKey, { before: 368_000, after: 40_000 });
+    update.mockRestore();
+    expect(h.store.get(t.id)?.postCompactReminder).toBe(false);
+    h.service.relay(t.id, "one more thing");
+    await flush();
+    expect(h.turns).toHaveLength(2);
+    expect(h.turns[1].prompt).toContain('type="subsession-record"');
+  });
+
+  it("a turn that carried the record and was compacted again on its way keeps the next reminder owed", async () => {
+    const h = harness({}, (turn, hh) => {
+      hh.service.noteToolUse(turn.key);
+      // Turns 1 and 2 are each compacted by the SDK in their middle.
+      if (h.turns.length <= 2) {
+        hh.service.noteAutoCompaction(turn.key, { before: 368_000, after: 40_000 });
+      } else hh.service.finish(turn.key, "done");
+      return { ok: true };
+    });
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    expect(h.turns).toHaveLength(3);
+    expect(h.turns[1].prompt).toContain('type="subsession-record"');
     expect(h.turns[2].prompt).toContain('type="subsession-record"');
-    expect(h.store.get(t.id)).toMatchObject({ status: "finished", compactPending: false, postCompactReminder: false });
-  });
-
-  it("does not wake a finished task just to compact it", async () => {
-    const h = harness({ maxContextTokens: 1000 }, working((turn, hh) => {
-      hh.context.set(turn.key, { used: 5000, estimated: false });
-      hh.service.finish(turn.key, "done");
-    }));
-    h.service.start();
-    spawn(h);
-    await flush();
-    expect(h.turns).toHaveLength(1);
-  });
-
-  it("does not compact on an estimated context reading", async () => {
-    const h = harness({ maxContextTokens: 1000 }, working((turn, hh) => {
-      hh.context.set(turn.key, { used: 5000, estimated: true });
-      hh.service.finish(turn.key, "done");
-    }));
-    h.service.start();
-    spawn(h);
-    await flush();
-    expect(h.turns.some((t) => t.bare)).toBe(false);
+    expect(h.store.get(t.id)).toMatchObject({ status: "finished", postCompactReminder: false });
   });
 
   it("puts a turn's inputs back when shutdown cut it short", async () => {
@@ -2994,10 +3057,11 @@ describe("SubsessionService: task_finish never leaves input unread", () => {
 describe("SubsessionService: the task_finish refusal streak (after #635)", () => {
   it("a compact turn between refused turns does not start the streak over", async () => {
     const results: Array<{ ok: boolean }> = [];
-    // Over the context limit after every turn: a /compact runs before each one.
-    const h = harness({ maxContextTokens: 1000 }, working((turn, hh) => {
+    // A /compact owed after every turn (an older record's compactPending): one runs before each.
+    const h = harness({}, working((turn, hh) => {
       hh.context.set(turn.key, { used: 5000, estimated: false });
       if (turn.bare) return;
+      hh.store.update(turn.key.slice("task:".length), (r) => { r.compactPending = true; });
       const k = results.length;
       if (k > 4) return;
       hh.service.relay("s1", `r${k}`);

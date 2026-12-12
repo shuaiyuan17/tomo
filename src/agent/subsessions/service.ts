@@ -177,6 +177,8 @@ interface PlannedTurn {
   throughSeq: number;
   /** Carries the post-compact reminder: does not count as progress or as no progress. */
   afterCompact: boolean;
+  /** The task's count of SDK auto-compactions in this process when it was planned (autoCompacts). */
+  autoCompactsSeen?: number;
   /**
    * Carries the owner's own words (a message to the task, or theirs attached
    * to a relay), by each input's stored origin: text the task wrote but did
@@ -279,6 +281,15 @@ export class SubsessionService {
    * cache it was meant to use is gone by then too).
    */
   private readonly compactRequested = new Map<string, { before?: number; reason?: string }>();
+  /**
+   * Per task, the SDK auto-compactions noted in this process whose task-record
+   * reminder no turn has carried to its end yet (noteAutoCompaction). Also
+   * owed when writing postCompactReminder failed, and across background turns
+   * the driver never settles. A turn clears it only when no new one came
+   * during it (afterTurn compares the count). In memory: a restart keeps only
+   * what reached the record.
+   */
+  private readonly autoCompacts = new Map<string, number>();
   /**
    * Inputs a completed turn carried whose result could not be written: they
    * are still on the record, and the next turn in this process says they may
@@ -2390,7 +2401,7 @@ export class SubsessionService {
         this.inflight.delete(id);
         // Refused turns count only in a row: a turn with no refusal ends the
         // streak. Not a compact turn: it is not the task choosing to go on,
-        // and with the context over its limit one runs before every turn.
+        // and an owed compactPending runs one before the next turn.
         if (turn.kind !== "compact" && this.finishRefusals.get(id)?.turn !== serial) this.finishRefusals.delete(id);
       }
       if (outcome.budget?.unsent) {
@@ -2541,8 +2552,9 @@ export class SubsessionService {
     // Compact first, but only ahead of a turn the task has anyway: an idle or
     // finished task is not woken just to be compacted (task_compact aside).
     if (record.compactPending || requested) return compact;
-    const afterCompact = record.postCompactReminder;
-    if (remote) return this.planRemote(record, remote, { start, resume, inputs, throughSeq, afterCompact });
+    const autoCompactsSeen = this.autoCompacts.get(record.id);
+    const afterCompact = record.postCompactReminder || autoCompactsSeen !== undefined;
+    if (remote) return this.planRemote(record, remote, { start, resume, inputs, throughSeq, afterCompact, ...(autoCompactsSeen !== undefined ? { autoCompactsSeen } : {}) });
     const parts: string[] = [];
     if (afterCompact) parts.push(formatPostCompactReminder(record));
     if (start) parts.push(formatStartEvent(record));
@@ -2565,7 +2577,8 @@ export class SubsessionService {
     // own words (a message to the task, or theirs attached to a relay).
     const ownerMessage = inputs.some(isOwnerMessageInput);
     const fromOwner = ownerMessage || inputs.some(isOwnerInput);
-    return { kind, prompt: parts.join("\n\n"), throughSeq, afterCompact, fromOwner, ownerMessage, resume, start, retry: seen > 0 || resume || this.lastTurnFailed.has(record.id) };
+    return { kind, prompt: parts.join("\n\n"), throughSeq, afterCompact, ...(autoCompactsSeen !== undefined ? { autoCompactsSeen } : {}),
+      fromOwner, ownerMessage, resume, start, retry: seen > 0 || resume || this.lastTurnFailed.has(record.id) };
   }
 
   /**
@@ -2576,7 +2589,7 @@ export class SubsessionService {
   private planRemote(
     record: SubsessionRecord,
     remote: NonNullable<SubsessionRecord["remote"]>,
-    t: { start: boolean; resume: boolean; inputs: SubsessionInput[]; throughSeq: number; afterCompact: boolean },
+    t: { start: boolean; resume: boolean; inputs: SubsessionInput[]; throughSeq: number; afterCompact: boolean; autoCompactsSeen?: number },
   ): PlannedTurn {
     const fresh = t.inputs.filter((i) => i.seq > (remote.deliveredThrough ?? 0));
     const sendStart = t.start && !remote.startSent;
@@ -2603,6 +2616,7 @@ export class SubsessionService {
     const approving = toldAt === undefined ? [] : said.filter((i) => (i.saidAt ?? toldAt) >= toldAt);
     return {
       kind, prompt: parts.join("\n\n"), throughSeq: t.throughSeq, afterCompact: t.afterCompact,
+      ...(t.autoCompactsSeen !== undefined ? { autoCompactsSeen: t.autoCompactsSeen } : {}),
       fromOwner, ownerMessage, resume: t.resume, start: t.start,
       ...(approving.length > 0 ? { approvalSeq: approving.at(-1)!.seq } : {}),
       resumeOnly: kind === "wake" && parts.length === 0,
@@ -2669,6 +2683,11 @@ export class SubsessionService {
     // what it carried: like a failed turn, it keeps its inputs. A turn that
     // carried none has nothing to keep.
     const failedTexts = [...(this.tally.get(id)?.undelivered ?? [])];
+    // The SDK compacted on its own since this turn was planned: the reminder is owed again.
+    const compactsNow = this.autoCompacts.get(id);
+    const compactedSincePlan = compactsNow !== undefined && compactsNow !== turn.autoCompactsSeen;
+    // A reminder only owed in memory still owed after this turn goes on the record with its result.
+    const reminderAnswered = outcome.ok && turn.afterCompact && !compactedSincePlan;
     const lost = (failedTexts.length > 0 && turn.throughSeq > 0) || outcome.answerUndelivered === true;
     this.tally.delete(id);
     const keep = !outcome.ok || lost;
@@ -2692,8 +2711,9 @@ export class SubsessionService {
           r.interruptStreak = 0;
           if (turn.start) r.startDelivered = true;
           if (turn.resume) r.resumeNeeded = false;
-          if (turn.afterCompact) r.postCompactReminder = false;
+          if (reminderAnswered) r.postCompactReminder = false;
         }
+        if (compactsNow !== undefined && !reminderAnswered) r.postCompactReminder = true;
         if (!keep) {
           r.failStreak = 0;
           r.lastFailure = undefined;
@@ -2732,11 +2752,6 @@ export class SubsessionService {
         // a wait whose turn ended for a turn cut short, and requeue the task
         // without their answer (a restart is not the owner).
         if (r.status === "waiting" && r.waitingOn === "owner" && (keep || r.pendingInput.length > 0)) r.heldThrough = Math.max(r.heldThrough ?? 0, lastInputSeq(r));
-        const usage = this.backendFor(r).contextUsage(r);
-        if (outcome.ok && usage && !usage.estimated && usage.used > this.deps.config().maxContextTokens && !r.compactPending && this.traitsOf(r).harnessCompact) {
-          log.info({ id, used: usage.used, limit: this.deps.config().maxContextTokens }, "Sub-session context over its limit; compacting before the next turn");
-          r.compactPending = true;
-        }
       });
     } catch (err) {
       // Nothing was consumed: the inputs go out again, said to be possibly
@@ -2751,6 +2766,8 @@ export class SubsessionService {
       return false;
     }
     this.unsavedSeen.delete(id);
+    // Its reminder reached the end of a turn, and no newer compaction came.
+    if (reminderAnswered) this.autoCompacts.delete(id);
     if (lost && held.length === 0) this.answerLost.set(id, failedTexts);
     else if (!keep || held.length > 0) this.answerLost.delete(id);
     if (!record || record.status !== "active") {
@@ -3279,16 +3296,22 @@ export class SubsessionService {
    * turn). Kept with the task's other compactions, with the sizes the SDK
    * gave. The turn's own reading follows when it ends (`lastContextTokens`).
    * A `/compact` turn is not told here: its result is recorded when it ends.
+   * Like after a `/compact`, the task's next turn starts with its task record
+   * (postCompactReminder): the SDK's summary does not carry the plan, the
+   * checkpoint or what the owner asked for in full.
    */
   noteAutoCompaction(sessionKey: string, sizes: { before?: number; after?: number }): void {
     const id = taskIdFromSessionKey(sessionKey);
     if (!id) return;
     const tokens = (n: number | undefined) => (typeof n === "number" && Number.isFinite(n) && n >= 0 ? n : undefined);
     const before = tokens(sizes.before), after = tokens(sizes.after);
+    // First, so the reminder is owed even when the write below fails.
+    this.autoCompacts.set(id, (this.autoCompacts.get(id) ?? 0) + 1);
     try {
       this.store.update(id, (r) => {
         const entry: SubsessionCompaction = { at: this.now(), by: "auto", ok: true, ...(before !== undefined ? { before } : {}), ...(after !== undefined ? { after } : {}) };
         r.compactions = [...(r.compactions ?? []), entry].slice(-COMPACTIONS_KEEP);
+        r.postCompactReminder = true;
       });
     } catch (err) {
       log.warn({ err, id }, "Could not record a sub-session's automatic compaction");
@@ -3314,7 +3337,7 @@ export class SubsessionService {
       const background = this.backendFor(record).hasBackgroundWork?.(record) === true;
       return { ok: false, error: background
         ? `${id}'s own background work is still running; it can't be compacted until that is done.`
-        : `${id} is ${record.status === "queued" ? "queued" : "running or has a turn about to start"}; it can't be compacted now. Between its turns it is compacted on its own when over subsessions.maxContextTokens; try again once it is idle (waiting or finished, with nothing running).` };
+        : `${id} is ${record.status === "queued" ? "queued" : "running or has a turn about to start"}; it can't be compacted now. Its session also compacts on its own when its context nears the window; try again once it is idle (waiting or finished, with nothing running).` };
     }
     if (!this.backendFor(record).hasSession(record)) return { ok: false, error: `${id} has no conversation yet; there is nothing to compact.` };
     // Its turn would be held for the registry (mayRun): not accepted now, rather than dropped later.

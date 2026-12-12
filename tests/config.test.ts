@@ -589,7 +589,7 @@ describe("subsessions", () => {
     const { config, DEFAULT_SUBSESSIONS } = await load({});
     expect(config.subsessions).toEqual(DEFAULT_SUBSESSIONS);
     expect(config.subsessions.enabled).toBe(true);
-    expect(DEFAULT_SUBSESSIONS).toEqual({ enabled: true, maxRunning: 2, maxOpen: 5, maxContextTokens: 500_000, defaultModel: null, mirror: "turn", maxActiveHours: 24, quotaPauseAtPct: 85,
+    expect(DEFAULT_SUBSESSIONS).toEqual({ enabled: true, maxRunning: 2, maxOpen: 5, maxContextTokens: null, defaultModel: null, mirror: "turn", maxActiveHours: 24, quotaPauseAtPct: 85,
       idleCompact: { enabled: true, idleMinutes: 55, minTokens: 150_000 } });
   });
 
@@ -609,6 +609,16 @@ describe("subsessions", () => {
     const notObject = await load({ subsessions: { idleCompact: "yes" } });
     expect(notObject.config.subsessions.idleCompact).toEqual({ enabled: true, idleMinutes: 55, minTokens: 150_000 });
     expect(notObject.configIssues.join("\n")).toContain("subsessions.idleCompact");
+  });
+
+  it("takes maxContextTokens as an auto-compact window of at least 100000, unset by default", async () => {
+    expect((await load({ subsessions: { maxContextTokens: 300000 } })).config.subsessions.maxContextTokens).toBe(300_000);
+    expect((await load({ subsessions: { maxContextTokens: null } })).config.subsessions.maxContextTokens).toBeNull();
+    for (const bad of [99_999, 0, -1, "big"]) {
+      const out = await load({ subsessions: { maxContextTokens: bad } });
+      expect(out.config.subsessions.maxContextTokens).toBeNull();
+      expect(out.configIssues.join("\n")).toContain("subsessions.maxContextTokens");
+    }
   });
 
   it("takes a quota pause threshold, 0 < pct <= 100, a bad one falling back to 85", async () => {

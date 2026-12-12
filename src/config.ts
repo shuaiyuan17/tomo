@@ -499,9 +499,12 @@ export interface SubsessionConfig {
   maxRunning: number;
   /** Tasks not yet finished, cancelled or failed; task_spawn refuses beyond it. Default 5. */
   maxOpen: number;
-  /** Between turns, a task whose context is over this many tokens is compacted
-   *  with `/compact`. Default 500000. */
-  maxContextTokens: number;
+  /** A task's auto-compact window in tokens, handed to the SDK as
+   *  `CLAUDE_CODE_AUTO_COMPACT_WINDOW` (at least 100000; the CLI caps it at
+   *  the model's window and compacts a little below it). Null (the default)
+   *  passes nothing: the SDK's own default window. Tomo never compacts a
+   *  task by itself for size; task_compact and the idle reminder stay. */
+  maxContextTokens: number | null;
   /** Model for a task that names none; unset follows `model`. */
   defaultModel: string | null;
   /** How the owning session sees the owner ↔ task conversation: `turn` (a
@@ -539,11 +542,14 @@ export interface IdleCompactConfig {
 
 export const DEFAULT_IDLE_COMPACT: IdleCompactConfig = { enabled: true, idleMinutes: 55, minTokens: 150_000 };
 
+/** The smallest auto-compact window the CLI accepts (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`). */
+export const MIN_AUTO_COMPACT_WINDOW = 100_000;
+
 export const DEFAULT_SUBSESSIONS: SubsessionConfig = {
   enabled: true,
   maxRunning: 2,
   maxOpen: 5,
-  maxContextTokens: 500_000,
+  maxContextTokens: null,
   defaultModel: null,
   mirror: "turn",
   maxActiveHours: 24,
@@ -996,7 +1002,10 @@ function parseSubsessionConfig(raw: unknown): SubsessionConfig {
     enabled: validated("subsessions.enabled", boolLike, entry.enabled, DEFAULT_SUBSESSIONS.enabled),
     maxRunning: validated("subsessions.maxRunning", positiveInt, entry.maxRunning, DEFAULT_SUBSESSIONS.maxRunning),
     maxOpen: validated("subsessions.maxOpen", positiveInt, entry.maxOpen, DEFAULT_SUBSESSIONS.maxOpen),
-    maxContextTokens: validated("subsessions.maxContextTokens", positiveInt, entry.maxContextTokens, DEFAULT_SUBSESSIONS.maxContextTokens),
+    // The CLI ignores a CLAUDE_CODE_AUTO_COMPACT_WINDOW under 100000.
+    maxContextTokens: validated("subsessions.maxContextTokens",
+      z.coerce.number().finite().min(MIN_AUTO_COMPACT_WINDOW, `expected at least ${MIN_AUTO_COMPACT_WINDOW} tokens`).transform(Math.floor),
+      entry.maxContextTokens, DEFAULT_SUBSESSIONS.maxContextTokens),
     defaultModel: validated("subsessions.defaultModel", z.string().trim().min(1, "expected a model name").nullable(),
       entry.defaultModel ?? null, DEFAULT_SUBSESSIONS.defaultModel),
     mirror: validated("subsessions.mirror", z.enum(["turn", "note"]), entry.mirror, DEFAULT_SUBSESSIONS.mirror),

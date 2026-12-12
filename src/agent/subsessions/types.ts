@@ -174,7 +174,8 @@ export interface SubsessionUpdate {
 
 /**
  * One compaction of the task's conversation. `by`: "main", the owning
- * session's task_compact; "limit", over `subsessions.maxContextTokens`;
+ * session's task_compact; "limit", over the old `subsessions.maxContextTokens`
+ * limit (older records only: Tomo no longer compacts a task for size);
  * "auto", the SDK's own (context near the model's window, in the middle of
  * a turn), with the sizes its `compact_boundary` gave.
  * `before` / `after`: context readings in tokens, when known (`after` is
@@ -295,7 +296,7 @@ export interface SubsessionRecord {
    */
   handedBack?: boolean;
   reportDelivered: boolean;
-  /** A `/compact` turn is due (context over subsessions.maxContextTokens). */
+  /** A `/compact` turn is due. Only older records still have one set (the old size limit). */
   compactPending: boolean;
   /** The next turn carries the task-record reminder and does not count. */
   postCompactReminder: boolean;

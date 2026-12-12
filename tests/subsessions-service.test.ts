@@ -557,6 +557,42 @@ describe("SubsessionService", () => {
     expect(h.turns[1].prompt).toContain('type="subsession-record"');
   });
 
+  it("keeps the reminder owed through a failed turn when noting the compaction failed too", async () => {
+    const h = harness({}, (turn, hh) => {
+      hh.service.noteToolUse(turn.key);
+      if (h.turns.length === 1) {
+        const update = vi.spyOn(hh.store, "update").mockImplementationOnce(() => { throw new Error("disk full"); });
+        hh.service.noteAutoCompaction(turn.key, { before: 368_000, after: 40_000 });
+        update.mockRestore();
+        return { ok: false };
+      }
+      hh.service.finish(turn.key, "done");
+      return { ok: true };
+    });
+    h.service.start();
+    spawn(h);
+    await flush();
+    expect(h.turns.length).toBeGreaterThanOrEqual(2);
+    expect(h.turns[1].prompt).toContain('type="subsession-record"');
+  });
+
+  it("carries the reminder into the next turn when a compaction between turns could not be written", async () => {
+    const h = harness({}, working((turn, hh) => { if (h.turns.length > 1) hh.service.finish(turn.key, "done again"); else hh.service.finish(turn.key, "done"); }));
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    expect(h.store.get(t.id)?.status).toBe("finished");
+    // A background turn of the session compacts; the record write fails.
+    const update = vi.spyOn(h.store, "update").mockImplementationOnce(() => { throw new Error("disk full"); });
+    h.service.noteAutoCompaction(t.sessionKey, { before: 368_000, after: 40_000 });
+    update.mockRestore();
+    expect(h.store.get(t.id)?.postCompactReminder).toBe(false);
+    h.service.relay(t.id, "one more thing");
+    await flush();
+    expect(h.turns).toHaveLength(2);
+    expect(h.turns[1].prompt).toContain('type="subsession-record"');
+  });
+
   it("a turn that carried the record and was compacted again on its way keeps the next reminder owed", async () => {
     const h = harness({}, (turn, hh) => {
       hh.service.noteToolUse(turn.key);

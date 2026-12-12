@@ -464,8 +464,8 @@ async function themeFrames(page: Page, dark: boolean, act: () => Promise<void>):
     requestAnimationFrame(tick);
   }, pill);
   await act();
-  const last = () => page.evaluate(() => (window as unknown as { theme$: { out: ThemeFrame[] } }).theme$.out.at(-1)!);
-  await browserExpect.poll(async () => { const frame = await last(); return frame.dark === dark && frame.switching === null && !frame.fades.length && !frame.pillTransitions; }, { timeout: 10_000 }).toBe(true);
+  const last = () => page.evaluate(() => (window as unknown as { theme$: { out: ThemeFrame[] } }).theme$.out.at(-1));
+  await browserExpect.poll(async () => { const frame = await last(); return !!frame && frame.dark === dark && frame.switching === null && !frame.fades.length && !frame.pillTransitions; }, { timeout: 10_000 }).toBe(true);
   await page.waitForTimeout(100);
   return page.evaluate(() => { const state = (window as unknown as { theme$: { out: ThemeFrame[]; stop: boolean } }).theme$; state.stop = true; return state.out; });
 }
@@ -496,6 +496,19 @@ it("a theme switch crossfades the page as one surface: no control trails behind 
   // (c) …and a hover transitions as before.
   await page.locator(pill).hover();
   await browserExpect.poll(() => page.locator(pill).evaluate((el) => el.getAnimations().some((a) => a instanceof CSSTransition))).toBe(true);
+});
+
+it("the OS theme changing on System takes the same crossfade: nothing recolours ahead of it", async () => {
+  const page = await open();
+  await page.getByRole("radio", { name: "System theme" }).click();
+  await browserExpect.poll(() => page.evaluate(() => document.documentElement.hasAttribute("data-theme-switch"))).toBe(false);
+  const before = await page.locator(pill).evaluate((el) => getComputedStyle(el).backgroundColor);
+  const frames = await themeFrames(page, true, () => page.emulateMedia({ colorScheme: "dark" }));
+  const final = frames.at(-1)!.pill;
+  expect(final, themeFmt(frames)).not.toBe(before);
+  expect(frames.flatMap((f) => f.fades).some((f) => f.pseudo === "::view-transition-new(root)" && f.duration === 200), themeFmt(frames)).toBe(true);
+  expect(frames.every((f) => f.pill === (f.dark ? final : before)), themeFmt(frames)).toBe(true);
+  expect(frames.filter((f) => f.dark).every((f) => !f.pillTransitions), themeFmt(frames)).toBe(true);
 });
 
 it("with reduced motion a theme switch is instant: no crossfade, no transition, one frame", async () => {

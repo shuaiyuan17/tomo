@@ -115,9 +115,11 @@
   --tok-add: #94bd82;
   --tok-del: #d9826f;
 }
-/* Fallback before theme-init.js / React mounts when OS prefers dark and the user has not chosen light. */
+/* Fallback before theme-init.js / React mounts when OS prefers dark and the user has not chosen light.
+   Only until useTheme sets data-theme: from then on the `dark` class alone decides, so an OS change on
+   System waits for the theme switch (theme.ts) instead of recolouring the page ahead of it. */
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
+  :root:not([data-theme]) {
     color-scheme: dark;
     --background: #1e1c1b;
     --sidebar-surface: #1a1817;

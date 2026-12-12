@@ -11,10 +11,10 @@ import { isGroupSessionKey, isTaskSessionKey } from "../sessions/keys.js";
 import type { SDKMessageOrigin } from "@anthropic-ai/claude-agent-sdk";
 import { EMPTY_REPLY, STEER_MERGED, TurnInterruptedError } from "./live-session.js";
 import { SdkResultError, SharedPromptUnavailableError, SteerDeclinedError } from "./sdk-result.js";
-import { endsWithTrailingNoReply, extractAttachments, stripTrailingNoReply } from "./text-utils.js";
+import { defuseAttachmentTags, endsWithTrailingNoReply, extractAttachments, stripTrailingNoReply } from "./text-utils.js";
 import { type BlockSender, DeliveryPipeline, PartialDeliveryError, isAgentErrorResponse, deliveredEntry, failedDeliveryEntry } from "./delivery-pipeline.js";
 import { isNothingSent, partsSent } from "../channels/types.js";
-import { createOrderedBlockTranscript, DELIVERY_FAILED_MARKER, SHUTDOWN_NOT_PROCESSED } from "./block-transcript.js";
+import { type BlockTranscriptSlot, createOrderedBlockTranscript, DELIVERY_FAILED_MARKER, SHUTDOWN_NOT_PROCESSED } from "./block-transcript.js";
 import { formatInboundStamp } from "./inbound-markers.js";
 import type { OwnerText } from "../i18n/index.js";
 import { formatVisibleError, isSafeguardError, type VisibleErrorKind } from "./api-errors.js";
@@ -1017,7 +1017,8 @@ export class TurnRunner {
     // classification, silence policy and the transcript stay verbatim.
     // True when the block's text went out (a picture or sticker withheld or
     // failed aside); false when it was not sent or failed.
-    const deliverBlock = async (block: string, outgoing: string = block): Promise<boolean> => {
+    // `onSlot` is handed the block's transcript slot once it is reserved (onBlock, for supersedes).
+    const deliverBlock = async (block: string, outgoing: string = block, onSlot?: (slot: BlockTranscriptSlot) => void): Promise<boolean> => {
       if (suppressed) {
         // A silent turn's text goes nowhere, and neither do the pictures and
         // files it names — the model was told to use send_message, but one
@@ -1071,6 +1072,7 @@ export class TurnRunner {
       // happens to settle, is what let a fast block B overtake a wedged block A
       // in the transcript.
       const slot = transcript.reserve(block);
+      onSlot?.(slot);
       inFlightBlock = block;
       let delivered = false;
       try {
@@ -1162,19 +1164,29 @@ export class TurnRunner {
     };
     // Every block handed over, in order (onBlockRetract's `seq`): its wire
     // text, and whether it went out whole and is still shown.
-    const handed: Array<{ outgoing: string; shown: boolean }> = [];
+    // `slot` is its transcript place, when it took one.
+    const handed: Array<{ outgoing: string; shown: boolean; slot?: BlockTranscriptSlot }> = [];
     const onBlock = async (block: string, outgoing: string = block): Promise<void> => {
-      const entry = { outgoing, shown: false };
+      const entry: { outgoing: string; shown: boolean; slot?: BlockTranscriptSlot } = { outgoing, shown: false };
       handed.push(entry);
-      entry.shown = await deliverBlock(block, outgoing);
+      entry.shown = await deliverBlock(block, outgoing, (slot) => { entry.slot = slot; });
     };
     // Only the web view can take a message back quietly; iMessage would show
     // "unsent" and Telegram's bot messages stay as they are, so those keep it.
     // Which one: the same text may have gone out more than once, so it is
     // named by how many still-shown copies came before it.
+    //
+    // A superseded block also leaves an `always` transcript, whether or not the
+    // channel could take it back (owner decision 12/12, LiveSession
+    // dropSuperseded): its entry is held until the turn's end, and a turn
+    // that then fails (or had a send fail) writes the held entries instead of
+    // the joined response — which no longer has it. An `on-delivery` entry is
+    // already written and stays.
     const onBlockRetract = async (_block: string, outgoing: string, seq: number): Promise<void> => {
       const entry = handed[seq];
-      if (!entry || !entry.shown || entry.outgoing !== outgoing || !sendTarget?.channel.retractBlock) return;
+      if (!entry || entry.outgoing !== outgoing) return;
+      if (spec.transcript !== "on-delivery") entry.slot?.drop();
+      if (!entry.shown || !sendTarget?.channel.retractBlock) return;
       const occurrence = handed.slice(0, seq).filter((e) => e.shown && e.outgoing === outgoing).length;
       const taken = await sendTarget.channel.retractBlock(sendTarget.chatId, outgoing, occurrence);
       if (taken) entry.shown = false;
@@ -1284,7 +1296,10 @@ export class TurnRunner {
     const turnId = spec.replyContext?.turnId;
     if (!turnId || !partial.turnIds.includes(turnId)) return;
     const withError = spec.errors.thrown === "deliver" && !isSuppressed(spec.delivery);
-    const visibleError = withError ? formatVisibleError(spec.errors.visibleError, shortErrorMessage(err)) : undefined;
+    // The error rides the reply's own send, whose text is read for MEDIA:/
+    // STICKER: tags; it went out as plain text before, so any tag in it (an
+    // API error quoting a path) is defused here and never sends a file.
+    const visibleError = withError ? defuseAttachmentTags(formatVisibleError(spec.errors.visibleError, shortErrorMessage(err))) : undefined;
     const outgoing = visibleError ? `${partial.outgoing}\n\n${visibleError}` : partial.outgoing;
     // Bounded like any block's delivery (LiveSession): a send that never
     // settles is given up on, and the error then goes out on its own.

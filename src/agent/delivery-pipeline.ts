@@ -81,16 +81,23 @@ export interface DeliveryReceipt {
  *  marker on the ones that did not ship. */
 export function deliveredEntry(block: string, receipt: DeliveryReceipt | void): string {
   if (!receipt) return block;
-  // The receipt describes the WIRE copy, which the outlet guard may have
-  // prefixed with an advisory (inbound-markers.ts). The transcript records the
-  // model's own words, so each piece's outcome is mapped back onto the
-  // ORIGINAL block's pieces — same tags, same order, only the caption text
-  // can differ. Should they ever not line up, the whole block is marked
-  // rather than guessing which piece is which.
+  return piecesEntry(block, receipt.segments);
+}
+
+/**
+ * Per-piece outcomes of a send, recorded against the model's own block.
+ * The outcomes describe the WIRE copy, which can differ from the block in its
+ * caption text only: the outlet guard's advisory (inbound-markers.ts), or the
+ * error a failed turn's cut-off reply carries (TurnRunner). The transcript
+ * records the model's own words, so each piece's outcome is mapped back onto
+ * the ORIGINAL block's pieces — same tags, same order. Should they ever not
+ * line up, the whole block is marked rather than guessing which piece is which.
+ */
+function piecesEntry(block: string, wire: readonly DeliverySegment[]): string {
   const original = planSegments(block, extractAttachments(block).cleanText.trim()).segments;
-  if (original.length !== receipt.segments.length) return `${DELIVERY_FAILED_MARKER}${block}`;
+  if (original.length !== wire.length) return `${DELIVERY_FAILED_MARKER}${block}`;
   return original
-    .map((s, i) => (receipt.segments[i]!.delivered ? s.text : `${DELIVERY_FAILED_MARKER}${s.text}`))
+    .map((s, i) => (wire[i]!.delivered ? s.text : `${DELIVERY_FAILED_MARKER}${s.text}`))
     .join("\n");
 }
 
@@ -101,9 +108,7 @@ export function deliveredEntry(block: string, receipt: DeliveryReceipt | void): 
  */
 export function failedDeliveryEntry(block: string, err: unknown): string {
   if (!(err instanceof PartialDeliveryError)) return `${DELIVERY_FAILED_MARKER}${block}`;
-  return err.segments
-    .map((s) => (s.delivered ? s.text : `${DELIVERY_FAILED_MARKER}${s.text}`))
-    .join("\n");
+  return piecesEntry(block, err.segments);
 }
 
 /**

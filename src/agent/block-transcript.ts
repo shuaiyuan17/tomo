@@ -79,6 +79,12 @@ export interface BlockTranscriptSlot {
    * after which nothing may be sent for this block any more.
    */
   isOpen(): boolean;
+  /**
+   * Leave this block out of the transcript: a later message superseded it.
+   * Only an entry not yet appended can be left out (a deferred one, or one
+   * held behind an open slot); one already written stays.
+   */
+  drop(): void;
 }
 
 export interface OrderedBlockTranscript {
@@ -123,6 +129,8 @@ export function createOrderedBlockTranscript(
     block: string;
     /** null while the slot is still open. */
     entry: string | null;
+    /** Superseded: skipped when the prefix is appended. */
+    dropped: boolean;
   }
 
   const slots: Slot[] = [];
@@ -134,9 +142,10 @@ export function createOrderedBlockTranscript(
 
   const drain = (): void => {
     while (appended < slots.length) {
-      const entry = slots[appended]!.entry;
-      if (entry === null) return;
-      append(entry);
+      const slot = slots[appended]!;
+      if (slot.dropped) { appended++; continue; }
+      if (slot.entry === null) return;
+      append(slot.entry);
       appended++;
     }
   };
@@ -150,7 +159,7 @@ export function createOrderedBlockTranscript(
 
   return {
     reserve(block) {
-      const slot: Slot = { block, entry: null };
+      const slot: Slot = { block, entry: null, dropped: false };
       slots.push(slot);
       open.push(slot);
       return {
@@ -159,6 +168,10 @@ export function createOrderedBlockTranscript(
           if (!defer) drain();
         },
         isOpen: () => slot.entry === null,
+        drop() {
+          slot.dropped = true;
+          if (!defer) drain();
+        },
       };
     },
     abandonOldest() {

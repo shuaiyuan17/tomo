@@ -890,9 +890,20 @@ export class WebChannel implements Channel {
   /**
    * Take back a text block this request showed (Channel.retractBlock): the SDK
    * superseded the message it came from. The `occurrence`-th (oldest first)
-   * of the request's blocks with exactly this text and no picture or file; a
-   * block that carried one is left (its text alone was not what was sent).
+   * of the request's blocks with exactly this text and no picture or file.
    * The browser drops it from the live view (`block-retract`).
+   *
+   * TEXT-ONLY ON PURPOSE (#936). A model block that names a picture or file
+   * does not map onto one web block: the pipeline splits it into pieces
+   * (caption, each attachment, a caption sent on its own when its picture
+   * failed), and `text` here is the block's wire text, tags included, which
+   * none of those pieces carries. Matching them would mean guessing which
+   * pieces came from which block, and taking back the wrong one hides a
+   * message the owner should see. The attachment is also already filed in the
+   * outgoing store and the web history under this turn. So a superseded block
+   * that carried a picture stays shown, beside its replacement, while the
+   * turn's response no longer has it; this is rare (the SDK supersedes only
+   * after a refusal fallback or a response it dropped).
    */
   async retractBlock(chatId: string, text: string, occurrence: number): Promise<boolean> {
     const wanted = text.trim();

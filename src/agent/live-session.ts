@@ -1238,7 +1238,10 @@ export class LiveSession {
       // the turn went on past it.
       const frame = event as { uuid?: string; aborted?: boolean; supersedes?: unknown };
       if (Array.isArray(frame.supersedes) && frame.supersedes.length > 0) await this.dropSuperseded(frame.supersedes);
-      if (this.heldPartial) await this.flushHeldPartial();
+      // Not on the CLI's synthetic API-error message: that is the failure
+      // arriving, not the turn going on, and the held reply goes out with the
+      // error as one message (handleResult). A real frame after it flushes it.
+      if (this.heldPartial && !apiError) await this.flushHeldPartial();
       const record = this.messageRecord(frame.uuid);
 
       for (const block of event.message.content) {
@@ -1439,13 +1442,17 @@ export class LiveSession {
     const held = this.heldPartial;
     this.heldPartial = null;
     if (held) {
-      const prepared = this.prepareBlock(held.block);
       const turnId = this.currentRequest?.replyContext?.turnId;
       // Without a TurnRunner request behind it (an autonomous turn), it ships here.
-      if (failure && prepared && this.currentRequest?.onBlock && turnId) {
+      // Prepared only on the hand-off path: shipBlock prepares its own, and
+      // preparing twice counts a fabricated marker twice.
+      const prepared = failure && this.currentRequest?.onBlock && turnId ? this.prepareBlock(held.block) : undefined;
+      if (prepared === null) {
+        // Nothing to put on the wire (renderBlock refused it): nothing to hand over either.
+      } else if (failure && prepared && turnId) {
         // The same requests shipBlock mirrors a block to.
         const turnIds = [turnId];
-        const seen = new Set([this.currentRequest.replyContext?.channel]);
+        const seen = new Set([this.currentRequest?.replyContext?.channel]);
         for (const joined of this.mergedRequests) {
           const id = joined.replyContext?.turnId;
           if (!joined.mirrorJoined || !joined.onBlock || !id || seen.has(joined.replyContext?.channel)) continue;

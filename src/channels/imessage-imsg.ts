@@ -13,7 +13,8 @@ import { isStickerStagingRefusal, stickerStagingDiagnosis } from "./imsg-sticker
 import { normalizeImessageHandle } from "../sessions/keys.js";
 import type { ImsgChannelConfig } from "./imsg-channel-config.js";
 import { ImsgAttachmentIntake } from "./imsg-inbound-attachments.js";
-import { DEFAULT_CHAT_DB_PATH, ImsgRpcClient, ImsgRpcResponseError } from "./imsg-rpc.js";
+import { DEFAULT_CHAT_DB_PATH, DELIVERY_OUTCOME_UNKNOWN, ImsgRpcClient, ImsgRpcResponseError } from "./imsg-rpc.js";
+import { errorMessage } from "../error-text.js";
 import { ATTACHMENT_SEND, OwnAddressWatch, SelfEchoGuard, destinationOfMessage, recentReceivingAddresses } from "./imsg-self-echo.js";
 import { loadNodeSqlite } from "../db/sqlite.js";
 import { startTypingLoop } from "./typing-loop.js";
@@ -50,7 +51,7 @@ const RECENT_MESSAGES_PER_CHAT = 50;
  * config's binding and reaches this adapter for fixed iMessage reply
  * policies, cron/proactive sends before any inbound iMessage, and raw
  * `imessage:+1…` targets. Every bridge op (send.rich, send.attachment,
- * send.sticker, typing, tapback, edit, unsend, rename) takes only a chat
+ * send.sticker, send.multipart, typing, tapback, edit, unsend, rename) takes only a chat
  * selector, so a handle must first be resolved to a known GUID or the op
  * degraded. A handle is anything without the GUID's `;` separators.
  */
@@ -78,8 +79,11 @@ function isBareHttpUrl(part: string): boolean {
  *   (thread_originator_guid marks genuine threaded replies; reply_to_text
  *   quotes the originator — reply_to_guid alone is NOT a reply signal, it is
  *   set on nearly every chat.db row)
- * - outbound: `send` (AppleScript transport), `send.rich` for threaded
- *   replies, `tapback`, `typing`, `read`, `message.unsend` (IMCore bridge)
+ * - outbound: `send` (AppleScript transport), and through the IMCore bridge
+ *   `send.rich` (threaded replies, link previews), `send.attachment`,
+ *   `send.sticker`, `send.multipart` (several parts as one group),
+ *   `tapback`, `typing`, `read`, `message.edit`, `message.unsend`,
+ *   `group.rename`
  *
  * Chat ids are chat.db chat GUIDs verbatim (e.g. "any;-;+15551234567",
  * "any;+;<hex>" on macOS 26). Never normalize them: the session key is derived
@@ -1324,12 +1328,12 @@ export class ImsgChannel implements Channel {
         wentOut = false;
         throw markNothingSent(err);
       }
-      // imsg answers -32001 (or a delivery failure that is not retry-safe)
+      // imsg answers DELIVERY_OUTCOME_UNKNOWN (or a delivery failure that is not retry-safe)
       // when the message may have gone out: say "unknown", and keep the
       // definite RPC error out of the chain so nobody sends the parts again.
       log.warn({ err, chatId: chatGuid }, "imsg grouped send failed; it may have been delivered");
       // eslint-disable-next-line preserve-caught-error -- a cause would carry the definite RPC error (provablyUndelivered walks it); logged above instead
-      throw new Error(`imsg grouped send outcome unknown: ${err instanceof Error ? err.message : String(err)}`);
+      throw new Error(`imsg grouped send outcome unknown: ${errorMessage(err)}`);
     } finally {
       for (const done of notes) done(wentOut);
     }
@@ -1468,7 +1472,6 @@ export class ImsgChannel implements Channel {
     this.recordOwnSend(chatGuid, result, `[sticker: ${basename(filePath)}]`);
   }
 
-  /** Normalize phone number: strip non-digits except leading + */
   /** The shared handle normal form (see normalizeImessageHandle), so sender
    *  ids compare equal to configured owner handles however either is spelled. */
   private normalizeAddress(addr: string): string {
@@ -1494,5 +1497,5 @@ export function multipartProvablyNotSent(err: unknown): boolean {
   if (!(err instanceof ImsgRpcResponseError)) return false;
   const data = err.rpcData;
   if (data && typeof data === "object" && "retry_safe" in data) return (data as { retry_safe?: unknown }).retry_safe === true;
-  return err.rpcCode !== -32001;
+  return err.rpcCode !== DELIVERY_OUTCOME_UNKNOWN;
 }

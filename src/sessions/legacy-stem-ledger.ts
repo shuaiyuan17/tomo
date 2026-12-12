@@ -5,9 +5,9 @@
  * forgotten it, plus the quarantine of a ledger (or rows of one) that will not
  * parse.
  *
- * Its lock is always the innermost one: SessionStore takes it with the
- * registry or transcript lock already held, never the other way round, and
- * nothing here takes either of those.
+ * Its lock is always the innermost one: it may be taken with the registry or
+ * a transcript lock already held (or with neither), but it is never held while
+ * either of those is acquired. Nothing here takes another lock.
  */
 import { readFileSync, existsSync, renameSync, statSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -152,9 +152,8 @@ export class LegacyStemLedger {
    * repairs that can only safely be attempted from a path that is not already
    * mid-write.
    *
-   * This is the read path the brief calls for. A wedged ledger used to sit there
-   * until some write path happened to come along — and since the write paths
-   * refuse when the ledger is unreadable, "some write path" could be never.
+   * The repairs run on a read because the write paths refuse while the ledger
+   * is unreadable: left to them, a wedged ledger could stay wedged forever.
    */
   read():
     { ok: true; stems: Record<string, string[]>; malformed: string[] } | { ok: false } {
@@ -381,12 +380,13 @@ export class LegacyStemLedger {
   }
 
   /**
-   * Move an unparseable ledger aside so a rewrite can start from `{}`.
+   * Move an unparseable ledger aside, verbatim, to a `.corrupt-<ts>` name no
+   * reader matches. Nothing is rebuilt in its place (see
+   * `quarantineUnparseableLedger`).
    *
-   * QUARANTINED, NEVER OVERWRITTEN IN PLACE. Whatever is in there may be the
-   * only remaining record that some key owned a legacy stem, and the rewrite
-   * below cannot preserve what it could not parse — so the bytes go to a name no
-   * reader matches, and a failure to move them means nothing is written at all.
+   * QUARANTINED, NEVER OVERWRITTEN. Whatever is in there may be the only
+   * remaining record that some key owned a legacy stem; a failure to move it
+   * leaves the file where it is and nothing is written at all.
    */
   private quarantineLegacyStemLedger(): boolean {
     const to = this.freeLegacyStemLedgerCorruptName();

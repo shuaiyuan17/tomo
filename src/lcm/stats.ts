@@ -129,7 +129,8 @@ export interface ContextStatsResult {
 interface ParsedEvent {
   type: string;
   timestamp: string;
-  /** "text" | "tool_use" | "tool_result" | "thinking" */
+  /** "tool": an assistant message with a tool_use, or a user message with a
+   *  tool_result. "conversation": text or thinking only, or user input. */
   activity: "conversation" | "tool";
   tokens: number;
   /** Every tool this ONE message called. An assistant message can carry
@@ -315,15 +316,8 @@ export function computeContextStatsFromEvents(sdkEvents: Iterable<TranscriptEven
         ev.activity === "tool";
 
       if (isToolChainEnd || isToolChainStart) {
-        // Include the assistant's final text response in the tool chain
-        // (it's the "here's what I did" message)
-        if (isToolChainEnd && i > 0 && events[i - 1].activity === "conversation" && events[i - 1].type === "assistant") {
-          flushSection(i - 1);
-          sectionStart = i;
-        } else {
-          flushSection(i - 1);
-          sectionStart = i;
-        }
+        flushSection(i - 1);
+        sectionStart = i;
         currentActivity = ev.activity;
       }
     }

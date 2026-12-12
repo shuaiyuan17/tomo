@@ -87,7 +87,8 @@ export function sdkForceSummarizer(opts: ForceSummarizerOptions): (stretch: Stre
           abortController,
           // The CLI titles a new session with a second model call fed the
           // same first prompt — here that would double the cost of a call
-          // whose input is up to 150K tokens: DISABLE_TERMINAL_TITLE turns
+          // whose input runs to about 150K estimated tokens
+          // (FORCE_COMPACT_MAX_INPUT_TOKENS): DISABLE_TERMINAL_TITLE turns
           // titling off. And its own retries back off for minutes on an
           // overloaded API while the session is held; this call has a
           // fallback (archiving), so two retries are enough.

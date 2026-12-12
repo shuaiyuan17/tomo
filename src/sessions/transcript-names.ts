@@ -118,8 +118,9 @@ export function suffixedNameTime(name: string): number | null {
  * MANY-TO-ONE, which is the whole problem: every character outside
  * `[A-Za-z0-9_-]` becomes `_`, so `imessage:any;-;alex.smith@example.com` and
  * `imessage:any;-;alex_smith@example.com` — two different people — name the
- * same file. Kept as a named helper because the lazy migration in
- * `SessionStore` has to be able to find files written under the old scheme.
+ * same file. Kept as a named helper because the lazy migration
+ * (`LegacyTranscriptMigration`) has to be able to find files written under the
+ * old scheme.
  */
 export function legacyTranscriptFileStem(key: string): string {
   return key.replace(/[^a-zA-Z0-9_-]/g, "_");

@@ -387,7 +387,7 @@ function defaultPeriod(level: BlockLevel): string {
       return isoWeekTag(d);
     }
     case "monthly": {
-      // last completed month = first day of previous month
+      // last completed month: mid-month (the 15th) of the previous month
       const d = new Date(now.getFullYear(), now.getMonth() - 1, 15);
       return localMonthTag(d);
     }
@@ -449,8 +449,9 @@ function isoWeekThursday(isoYear: number, isoWeek: number): Date {
 }
 
 /**
- * Scan for rollups that are due — completed calendar units with un-promoted
- * children. Used by startup/cron to nudge the agent.
+ * A rollup that is due — a completed calendar unit with un-promoted children
+ * (`findDuePromotions`). The hourly RollupRunner (runner.ts) nudges the agent
+ * with these.
  */
 export interface DuePromotion {
   level: BlockLevel;
@@ -686,7 +687,7 @@ function computeDuePromotions(sdkSessionId: string, sdkSessionsDir: string): Due
   // `daily D`, which can never be promoted again because `haveTags` now
   // contains `weekly W` — so the week's summary is permanently missing the
   // rest of that day, and every pass spends a model turn re-writing a daily
-  // block that goes nowhere. Waiting costs one heartbeat: the daily sorts
+  // block that goes nowhere. Waiting costs one hourly check: the daily sorts
   // first (LEVEL_ORDER in runner.ts), and once it lands the week is due with a
   // complete child. This is the aged-out counterpart of the warm-suffix
   // `warmPeriods.weeks` gate above, which only covers raw kept warm by design.
@@ -699,7 +700,7 @@ function computeDuePromotions(sdkSessionId: string, sdkSessionsDir: string): Due
   // the same permanent gap, one level up. (Reproduced DUE, pre-fix:
   // ["monthly 2026-04", "daily 2026-04-08"].) So a parent waits while any
   // child of its is due OR withheld, all the way up: daily → weekly →
-  // monthly → yearly. Each wait costs one heartbeat, because the runner picks
+  // monthly → yearly. Each wait costs one hourly check, because the runner picks
   // the lowest due level first (LEVEL_ORDER) and the chain drains bottom-up.
   const weeksWithDueDaily = new Set(
     due.filter((d) => d.level === "daily")

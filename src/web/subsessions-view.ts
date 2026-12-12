@@ -16,16 +16,17 @@ export const MAX_RAIL_SUBSESSIONS = 24;
 const TITLE_LIMIT = 120;
 export const BRIEF_LIMIT = 8_000;
 export const REPORT_LIMIT = 20_000;
-/** Earlier reports a detail carries at most (the newest), each clipped like the report. */
+/** Earlier reports a detail carries at most (the newest), each clipped to BRIEF_LIMIT. */
 export const EARLIER_REPORTS_LIMIT = 2;
 const QUOTE_LIMIT = 2_000;
 /** Update entries a detail carries at most: every update the record keeps, plus a milestone for each status change it keeps. */
 export const UPDATES_LIMIT = UPDATES_KEEP + TRANSITION_LOG_KEEP;
 /**
- * Per conversation line. With the table's 40 lines, the quote, brief, checkpoint,
- * report and earlier reports (each cut to BRIEF_LIMIT), a detail is about 1.6 MB
- * fully escaped: under the 2 MiB IPC budget, which is shared with whatever else
- * is in flight, so keep any new field small.
+ * Per conversation line. With the table's 40 lines, the quote (10 lines of
+ * QUOTE_LIMIT), the brief, checkpoint and earlier reports (8,000 each) and the
+ * report (REPORT_LIMIT), a detail is about 1.7 MB fully escaped: under the
+ * 2 MiB IPC budget, which is shared with whatever else is in flight, so keep
+ * any new field small.
  */
 export const ENTRY_LIMIT = 4_000;
 

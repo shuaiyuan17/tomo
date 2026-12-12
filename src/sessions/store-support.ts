@@ -38,7 +38,8 @@ export interface PendingNotesFile {
  * that holds two people's messages — and `store.get()` then serves one
  * person's history to the other with no warning at all. So each of those
  * paths writes the key down here BEFORE forgetting it, and
- * `otherKeysSharingLegacyStem` reads this as well as the registry.
+ * `LegacyTranscriptMigration.probeLegacyStemOwnership` reads this as well as
+ * the registry.
  */
 export interface LegacyStemLedgerFile {
   version: 1;

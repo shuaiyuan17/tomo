@@ -316,7 +316,7 @@ export function createTomoInternalMcpServer(agent: Agent, callerSessionKey: stri
         },
       ),
       // Scoped to the caller, like buildPeopleTools/buildRecallTools below:
-      // the cron store is one flat file shared by every session, and a group
+      // the cron store is one table shared by every session, and a group
       // chat must not be able to read, remove, aim, or re-enable the owner's
       // DM jobs.
       // A getter, not the key: a summoned group's turns run on the owner's

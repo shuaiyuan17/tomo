@@ -40,9 +40,12 @@ import { withoutHeaderForMerge } from "./summary-reader.js";
  *      check reads the rewritten session and not the last pre-compaction
  *      reply's usage.
  *
- * Estimates: the file's content estimate (`computeContextStats`) calibrated
- * once against the last real reading — `overhead` is what the reading had on
- * top of the content (system prompt, tools), carried over unchanged.
+ * Estimates: the content of the active chain
+ * (`computeContextStatsFromEvents(activeChain(…))`) plus an `overhead` for
+ * what the file does not hold (system prompt, tools). With a real reading
+ * (`contextUsed`) the overhead is what that reading had on top of the content,
+ * measured once (at most half the window); without one it is a fixed guess
+ * (20% of the window, at most 40K). Either way it is carried over unchanged.
  */
 
 /** Estimated usage a forced compaction aims to get under, % of the window. */
@@ -466,7 +469,7 @@ export async function forceCompactSession(o: ForceCompactOptions): Promise<Force
     return true;
   };
 
-  // ② Prune: mechanical, no model.
+  // 1. Prune: mechanical, no model.
   if (!aborted()) try {
     const pr = pruneTools({ sdkSessionId: o.sdkSessionId, sdkSessionsDir: o.sdkSessionsDir, archivePath });
     if (pr.success) {
@@ -476,7 +479,7 @@ export async function forceCompactSession(o: ForceCompactOptions): Promise<Force
     report.errors.push(`prune: ${errorMessage(err)}`);
   }
 
-  // ③ / ④ Summarize (or archive) the oldest stretch until under the safe line.
+  // 2. / 3. Summarize (or archive) the oldest stretch until under the safe line.
   let stopped = false;
   for (let round = 0; round < (o.maxRounds ?? FORCE_COMPACT_MAX_ROUNDS) && !stopped && !aborted() && estimate() > safeTokens; round++) {
     const events = loadEvents(o.sdkSessionId, o.sdkSessionsDir);
@@ -517,7 +520,7 @@ export async function forceCompactSession(o: ForceCompactOptions): Promise<Force
       }
       report.errors.push(`summary rewrite ${stretch.from}–${stretch.to}: ${res.error ?? "failed"}`);
     }
-    // ④ Fallback: archive the stretch with a one-line placeholder.
+    // 3. Fallback: archive the stretch with a one-line placeholder.
     if (aborted()) break;
     const res = await compactSessionChecked({ ...range, summary: forceArchivePlaceholder(stretch) }, chainOpts);
     if (res.success) {
@@ -528,7 +531,7 @@ export async function forceCompactSession(o: ForceCompactOptions): Promise<Force
     }
   }
 
-  // ⑤ Stale usage: the CLI must not read the pre-compaction reply's usage.
+  // 4. Stale usage: the CLI must not read the pre-compaction reply's usage.
   // Capped at the honest estimate of what is left (never below it), and not
   // at all after a refused rewrite or a shutdown: that would only hide a
   // session that is still too big from the CLI's check.

@@ -65,16 +65,16 @@ const TERMINAL_APPS: Record<string, string> = {
   WezTerm: "WezTerm",
 };
 
-/**
- * Who needs Full Disk Access for `imsg` to read chat.db: the program that
- * started Tomo. Under the LaunchAgent that is the node binary itself; from a
- * terminal it is the terminal app.
- */
 /** The terminal app this process runs in, by name, when it is a known one. */
 export function terminalAppName(env: NodeJS.ProcessEnv = process.env): string | undefined {
   return env.TERM_PROGRAM ? TERMINAL_APPS[env.TERM_PROGRAM] : undefined;
 }
 
+/**
+ * Who needs Full Disk Access for `imsg` to read chat.db: the program that
+ * started Tomo. Under the LaunchAgent that is the node binary itself; from a
+ * terminal it is the terminal app.
+ */
 export function fullDiskAccessHolder(env: NodeJS.ProcessEnv = process.env, execPath = process.execPath): string {
   if (env.XPC_SERVICE_NAME === LAUNCH_AGENT_LABEL) {
     return `the node program at ${execPath} (in the file picker, press ⌘⇧G and paste that path)`;

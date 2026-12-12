@@ -33,10 +33,11 @@ export interface CronJob {
   lastRunAt: number | null;
   lastStatus: CronRunStatus | null;
   /**
-   * When the most recent run was *dispatched*. Written (and flushed to disk)
-   * before the agent turn starts, so a daemon that dies mid-run leaves
-   * `lastStartedAt > lastRunAt` behind — the only durable evidence that a run
-   * was interrupted rather than never attempted. See CronStore.markStarted.
+   * When the most recent run was *dispatched*, written before the agent turn
+   * starts (CronStore.markStarted). Shown to people, and the start time an
+   * interruption report uses. Whether a run was interrupted is decided by the
+   * run tokens (`lastRunId` vs `lastCompletedRunId`, see isInterrupted), not
+   * by this timestamp.
    */
   lastStartedAt?: number | null;
   /** Id of the run recorded by `lastStartedAt` — correlates logs/events. */
@@ -50,30 +51,26 @@ export interface CronJob {
    */
   lastCompletedRunId?: string | null;
   /**
-   * Set by recovery when a dispatched run never reported completion (daemon
-   * restart mid-run). Persisted rather than kept in memory so the marker
-   * survives further restarts; cleared on the next dispatch.
+   * LEGACY: the marker older versions set to resume an interrupted run.
+   * Interrupted runs are never re-run now, so nothing sets a NEW one. An
+   * existing marker is cleared on dispatch (markStarted), on re-enable, and by
+   * settleInterruptedRun; rollbackStarted puts it back when shutdown refuses
+   * a dispatch that cleared it.
    */
   interruptedAt?: number | null;
   /** Failed runs of a one-shot ("at") job so far — bounds the retry loop. */
   retryCount?: number;
   /**
-   * How many times this recurring job has been resumed after an interruption.
-   * Cumulative, NOT a count of back-to-back restarts: it is reset only by a
-   * run that reaches a successful outcome, or by an operator re-enabling a
-   * settled interrupted job — so interruptions separated by weeks of failed
-   * (but completed) runs still add up. Bounds a crash loop: a turn that
-   * reliably kills the daemon would otherwise earn a fresh resume on every
-   * restart, forever.
+   * LEGACY: older versions counted automatic resumes here to bound a crash
+   * loop. Nothing resumes or counts now; the field is only ever deleted.
    */
   resumeAttempts?: number;
   /**
    * How late a missed run may still fire, in ms past its slot. A recurring
    * run missed by more (the daemon was down, the store unreadable) is skipped
-   * to the next slot instead of firing late; an interrupted one-shot older
-   * than this is not retried. Absent = the default, which scales with the
-   * job's period (see staleWindowMs in schedule.ts); 0 = never stale (always
-   * catch up, always retry once).
+   * to the next slot instead of firing late. Absent = the default, which
+   * scales with the job's period (see staleWindowMs in schedule.ts); 0 = never
+   * stale (always catch up).
    */
   staleAfterMs?: number;
   /** When a run of this job was last skipped as stale (informational). */

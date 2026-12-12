@@ -23,12 +23,12 @@ import { errorMessage } from "../error-text.js";
  * the single source of truth.
  */
 /**
- * @param storePath  Override the jobs file (tests).
+ * @param storePath  Override the database path (tests).
  * @param caller  The session these tools act on behalf of — a key, or a
  *   getter resolved at call time.
  *
  *   Every tool here is scoped by `canManageJob` (src/cron/scope.ts). The cron
- *   store is one flat file shared by every session, so unscoped a group chat —
+ *   store is one table shared by every session, so unscoped a group chat —
  *   where any participant can steer the model — could list the full text of
  *   every reminder the owner scheduled from their private DM, remove any of
  *   them, re-enable a dormant one, or create a job that fires a crafted

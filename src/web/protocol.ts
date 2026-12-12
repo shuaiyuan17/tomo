@@ -364,8 +364,10 @@ export type SubagentItem =
 export type CallItem = Extract<SubagentItem, { kind: "tool" | "todos" }>;
 /** The prompt the subagent was given: the first entry of its transcript. */
 export interface SubagentBrief { text: string; truncated: boolean }
-/** A byte window of complete transcript lines: page back with `before=start`, tail with `after=end`. */
-/** `unreadable`: lines in this window the reader did not recognise (sdk-transcript.ts); the view says some entries could not be read. */
+/**
+ * A byte window of complete transcript lines: page back with `before=start`, tail with `after=end`.
+ * `unreadable`: lines in this window the reader did not recognise (sdk-transcript.ts); the view says some entries could not be read.
+ */
 export interface SubagentPage { items: SubagentItem[]; start: number; end: number; size: number; hasEarlier: boolean; unreadable?: number }
 /**
  * The tool calls of a conversation's current SDK transcript, for the chat to
@@ -595,16 +597,16 @@ export interface WebRateLimit {
   at: number;
 }
 // ---- Tomo's home (see src/home/scene.ts) ----
-/**
- * The scene the page draws: always a valid one. `problems` is set when the
- * file Tomo last wrote is not valid, and `scene` is then the last good one
- * (or the starter). `revision` changes whenever `scene` or an asset does.
- */
 /** One thing on the Shelf (src/shelf/files.ts): a file directly in `<workspace>/shelf/`. `updatedAt`: epoch ms. */
 export interface WebShelfItem { name: string; kind: ShelfKind; title: string; size: number; updatedAt: number }
 /** GET /api/v1/shelf: newest first, at most 500. */
 export interface WebShelf { items: WebShelfItem[] }
 
+/**
+ * The scene the page draws: always a valid one. `problems` is set when the
+ * file Tomo last wrote is not valid, and `scene` is then the last good one
+ * (or the starter). `revision` changes whenever `scene` or an asset does.
+ */
 export interface WebHome { scene: HomeScene; revision: string; starter: boolean; problems?: string[]; status: HomeStatus }
 /** A picture of the room as a browser drew it, for Tomo to look at: a PNG as base64, at most HOME_SNAPSHOT_MAX_BYTES decoded. */
 export const HOME_SNAPSHOT_MAX_BYTES = 1024 * 1024;

@@ -192,6 +192,11 @@ export interface SubsessionServiceDeps {
    * task's own scratch directory (`scratch`: the id is appended).
    */
   acpPlace?(agent: string, cwd?: string): { ok: true; agent: string; cwd: string; scratch?: boolean } | { ok: false; error: string };
+  /**
+   * An acp task was archived or forgotten (only what mayCleanUp allows):
+   * delete the scratch directory Tomo made for it. Never an owner-given cwd.
+   */
+  acpRemoveScratch?(record: SubsessionRecord): void;
 }
 
 export type SpawnResult = { ok: true; record: SubsessionRecord } | { ok: false; error: string };

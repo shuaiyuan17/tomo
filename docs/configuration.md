@@ -376,6 +376,42 @@ When the session is created, Tomo checks the entry and the read-only token again
 
 Neither token reaches the sandbox, the brief, the prompt, a tool result, a log line or Tomo's environment. Only the read-only token leaves this machine, and only inside the session's [`github_repository`](https://platform.claude.com/docs/en/managed-agents/github) resource. When the task finishes, Tomo adds to its report the task's branch and last commit, and its pull request links.
 
+### Agent CLI tasks (other vendors' subscriptions, over ACP)
+
+Off by default. With it on, a task can run in another vendor's own, unmodified agent CLI on this machine instead of a Claude session, on your subscription with that vendor. Tomo talks to the CLI over the [Agent Client Protocol](https://agentclientprotocol.com/) (v1, stdio) and never touches its login: the CLI signs in and sends its own requests. Only Codex is set up today (OpenAI's Codex CLI, through the `codex-acp` adapter).
+
+```json
+{ "acp": {
+  "enabled": true,
+  "roots": ["~/Developer"],
+  "agents": { "codex": {
+    "command": "/opt/tools/codex-acp/node_modules/.bin/codex-acp",
+    "env": { "CODEX_PATH": "/path/to/codex" }
+  } }
+} }
+```
+
+- `enabled`: lets `task_spawn` take `backend: "acp"` with `agent` (a name under `agents`). Tomo starts one only when you name the agent yourself (its name or label, e.g. "Codex", or "acp") in your own message in that turn, and only from your own conversation: never for a group, and a task a group started can't use it.
+- `roots`: directories a task's `cwd` may be in (it must exist; its real path must be inside one of these). Empty, or no `cwd` given: the task works in a scratch directory of its own, `<workspace>/tmp/tasks/<id>/`, which Tomo deletes when the task is archived or forgotten (a `cwd` you gave is never deleted).
+- `agents.<name>`: `command` (the adapter's executable; a bare name is looked up on `PATH`), `args`, `env`, `label` (shown in the web UI), `sessionOptions` (the ACP session options pinned on every session). The built-in `codex` entry is merged under yours: label `Codex`, `sessionOptions: { "mode": "workspace-write" }`, and `INITIAL_AGENT_MODE=workspace-write`. An agent with no pinned options, or a Codex agent pinned to a mode other than `read-only` or `workspace-write`, is left out with a config issue.
+
+**Installing codex-acp.** Install a pinned version of [`@agentclientprotocol/codex-acp`](https://github.com/agentclientprotocol/codex-acp) in a directory of its own, not globally and not into Tomo, and point `command` at it:
+
+```bash
+mkdir -p /opt/tools/codex-acp && cd /opt/tools/codex-acp
+npm init -y && npm install --save-exact @agentclientprotocol/codex-acp@2.14.0
+```
+
+Don't use `npx -y`: that would fetch and run whatever version is newest each time a task starts. The adapter runs the Codex CLI it bundles; set `CODEX_PATH` in `env` to use the `codex` you already have instead. Sign in once in a terminal (`codex login`); the adapter reuses that login, and Tomo never logs in for it (a task that finds it signed out fails and says so).
+
+**How it is fenced.** None of Tomo's hooks (memory guard, group privacy, the Bash sandbox) reach another vendor's CLI, so:
+
+- **The sandbox mode is pinned.** After every new or resumed session Tomo sets each `sessionOptions` entry and checks what the agent reports; if one did not take, nothing is sent and the turn fails. (Codex's own default mode lets its reviewer approve a step outside the sandbox without asking, and a resumed session falls back to it.)
+- **Permission requests are refused,** except a call to Tomo's own `task_*` tools. Approving a request lets that step run outside the sandbox, so Tomo never does; each refusal is noted on the task. Codex ends its turn on a refusal; the next turn tells it what was refused.
+- Stopping a task, or Tomo shutting down, ends the CLI's whole process group.
+
+What a task gets: the brief, your quoted words, the `task_*` tools (through `tomo task-bridge`, a small MCP server the CLI starts; the calls run in Tomo), and the CLI's own tools. It has none of Tomo's memory and can't schedule check-backs. The brief and every later message go to that vendor, so they get the same secret check as a cloud task's. Its model is the agent's own: `task_spawn`'s `model` takes that vendor's id (e.g. `gpt-6-luna`); without one, the agent's default. It doesn't count against the Claude quota pause, and Tomo can't see its quota with that vendor: the web UI shows "quota unknown". Running out shows up as failing turns, which pause the task as usual. What the CLI can read and write is in [permissions-and-privacy.md](permissions-and-privacy.md#agent-cli-tasks).
+
 ## Context management (LCM)
 
 Instead of lossy auto-compaction, long conversations are rolled up into hierarchical summary blocks (daily → weekly → monthly → yearly), so old context degrades gracefully rather than disappearing. Anything compacted out stays searchable with the `recall_conversation` tool.

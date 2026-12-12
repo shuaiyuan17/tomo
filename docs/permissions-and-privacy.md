@@ -7,6 +7,7 @@ Tomo runs the Claude Agent SDK with permissions bypassed, so in your own DM the 
 - [Permission requests from groups](#permission-requests-from-groups)
 - [Credential broker](#credential-broker)
 - [Per-agent permission scoping (`agentProfiles`)](#per-agent-permission-scoping-agentprofiles)
+- [Agent CLI tasks](#agent-cli-tasks)
 
 ## Private memory and group turns
 
@@ -183,3 +184,16 @@ An agent type with **no profile is unconstrained**. That is the deliberate v1 de
 
 > [!WARNING]
 > The checks run inside the Tomo daemon; the thing they constrain is a CLI child process, which is the wrong side of a trust boundary for real isolation. `readonly` deliberately permits `$(…)`, backticks and pipes, because a reviewer's normal working command is `git log $(git merge-base main HEAD)` and refusing substitution refuses the reviewer. A redirection inside a quoted sub-shell (`sh -c 'cat x > /etc/passwd'`) is invisible for the same reason — telling it apart from `awk '$1 > 5' f` means writing a shell parser. The verb list above is a *list*: it is long, it is still incomplete, and every entry is a command someone noticed. An agent that wants out gets out. What this closes is the *accident* — an agent that was told to review a PR deciding to delete a shared checkout, or to write into `/Applications` — which is the failure mode that actually happens.
+
+## Agent CLI tasks
+
+A sub-session with `backend: "acp"` ([configuration](configuration.md#agent-cli-tasks-other-vendors-subscriptions-over-acp)) runs in another vendor's agent CLI (today, Codex). None of the controls above apply to it: it is not a Claude session, so the memory guard, group privacy rules, `agentProfiles` and the Bash sandbox never see what it does. What limits it is the CLI's own sandbox, pinned by Tomo, and these rules:
+
+- **Your tasks only.** It starts only from your own conversation, only when you name the agent in your message, and only with `acp.enabled`.
+- **It can read more than its directory.** Codex's `workspace-write` sandbox limits writes, not reads: the CLI can read any file your user account can, including `~/.tomo` (your private memory among it). Treat it as you would a coding agent you run in your own terminal.
+- **Where it can write:** its working directory (`cwd`), plus `/tmp` and `$TMPDIR`, which Codex's sandbox leaves writable. Nowhere else.
+- **No commits.** `.git` is read-only inside the sandbox, even in its own directory: a task leaves its changes in the working tree, and you (or Tomo) commit them.
+- **No network** from its shell, in that mode.
+- **Nothing outside the sandbox.** A request to step outside it is refused; Tomo approves only calls to its own `task_*` tools.
+- **The brief leaves this machine.** It goes to that vendor, under your account with them, as does every later message. Both get the secret check cloud tasks get, but don't put anything private in a brief you wouldn't send that vendor.
+

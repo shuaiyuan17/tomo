@@ -1,4 +1,4 @@
-import { Cloud } from "lucide-react";
+import { Cloud, SquareTerminal } from "lucide-react";
 import { useTranslation } from "./i18n/index.js";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
@@ -18,10 +18,27 @@ export function CloudMark({ spentUsd, budgetUsd, className }: { spentUsd?: numbe
   return <Cloud data-cloud role="img" aria-label={title} className={cn("inline size-3 shrink-0 align-[-1px]", className)} strokeWidth={2}><title>{title}</title></Cloud>;
 }
 
-/** A small, quiet badge naming a subagent's model; nothing when unknown. `cloud`: a cloud task (a cloud before the name). */
-export function ModelBadge({ model, className, cloud }: { model?: string; className?: string; cloud?: { spentUsd?: number; budgetUsd?: number } }) {
-  if (!model && !cloud) return null;
+/** The terminal before an agent CLI task's name: it runs in another vendor's CLI on this machine, its quota there unknown to Tomo. */
+export function AgentMark({ agent, className }: { agent: string; className?: string }) {
+  const { t } = useTranslation("tasks");
+  const title = `${t("subsession.agentCli", { agent })} · ${t("subsession.agentQuota", { agent })}`;
+  return <SquareTerminal data-agent-cli role="img" aria-label={title} className={cn("inline size-3 shrink-0 align-[-1px]", className)} strokeWidth={2}><title>{title}</title></SquareTerminal>;
+}
+
+/** What names an agent CLI task's model: the agent, then the model it was given (when one was). */
+export function agentModelLabel(agent: string, model?: string): string {
+  return model ? `${agent} ${modelLabel(model)}` : agent;
+}
+
+/**
+ * A small, quiet badge naming a subagent's model; nothing when unknown.
+ * `cloud`: a cloud task (a cloud before the name). `agent`: an agent CLI task
+ * (a terminal and the agent's label before the name).
+ */
+export function ModelBadge({ model, className, cloud, agent }: { model?: string; className?: string; cloud?: { spentUsd?: number; budgetUsd?: number }; agent?: string }) {
+  if (!model && !cloud && !agent) return null;
   return <Badge variant="outline" title={model}
     className={cn("ml-1 h-4 gap-0.5 rounded-[5px] border-border/80 px-1 align-[1px] text-[10.5px] leading-none font-normal text-muted-foreground", className)}>
-    {cloud && <CloudMark {...cloud} className="size-2.5" />}{model ? modelLabel(model) : null}</Badge>;
+    {cloud && <CloudMark {...cloud} className="size-2.5" />}{agent && <AgentMark agent={agent} className="size-2.5" />}
+    {agent ? agentModelLabel(agent, model) : model ? modelLabel(model) : null}</Badge>;
 }

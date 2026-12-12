@@ -1969,6 +1969,7 @@ export class SubsessionService {
         if (outcome.ok) {
           this.safely(() => this.backendFor(task).unlinkSession(task), "unlink archived");
           this.releaseRemote(outcome.record);
+          this.removeScratch(outcome.record);
         }
       } else if (TERMINAL_STATUSES.has(task.status) && now - (task.endedAt ?? task.lastActivityAt) > ENDED_KEEP_MS) {
         // A cloud task whose remote session is not deleted yet keeps its record (the id the deletion needs).
@@ -1986,6 +1987,7 @@ export class SubsessionService {
     for (const id of forget) {
       const task = this.store.get(id);
       if (task && task.status !== "archived") this.safely(() => this.backendFor(task).unlinkSession(task), "unlink ended");
+      if (task) this.removeScratch(task);
     }
     this.store.remove(forget);
   }
@@ -2433,6 +2435,12 @@ export class SubsessionService {
     if (record.status !== "active") return;
     log.info({ id, ...budget }, "Cloud task at its spend cap; pausing for the owner");
     this.pause(record, { kind: "budget", reason }, notice, undefined, told);
+  }
+
+  /** An archived or forgotten acp task: its own scratch directory goes (the caller checked mayCleanUp). */
+  private removeScratch(record: SubsessionRecord): void {
+    if (record.backend !== "acp" || record.acp?.scratch !== true) return;
+    this.safely(() => this.deps.acpRemoveScratch?.(record), "remove scratch directory");
   }
 
   /** Delete an ended cloud task's remote session (in the background; tried again by the sweep). */

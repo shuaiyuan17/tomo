@@ -2,8 +2,9 @@
  * How the daemon wires agent CLI tasks (backend `acp`): the backend over the
  * task table and the task bridge, and where a new task may work.
  */
-import { realpathSync, statSync } from "node:fs";
+import { lstatSync, realpathSync, rmSync, statSync } from "node:fs";
 import { join, sep } from "node:path";
+import type { SubsessionRecord } from "../subsessions/types.js";
 import { config, type AcpConfig } from "../../config.js";
 import { buildAcpSubsessionPrompt } from "../subsessions/prompt.js";
 import type { SubsessionService } from "../subsessions/service.js";
@@ -66,4 +67,28 @@ export function acpPlace(acp: Pick<AcpConfig, "agents" | "roots">, workspaceDir:
 /** acpPlace against the live config. */
 export function acpPlaceNow(agent: string, cwd?: string): ReturnType<typeof acpPlace> {
   return acpPlace(config.acp, config.workspaceDir, agent, cwd);
+}
+
+/**
+ * Delete an ended acp task's own scratch directory (SubsessionServiceDeps.acpRemoveScratch).
+ * Only the directory Tomo made for it: the record must say `scratch`, and its
+ * cwd must be exactly `<workspace>/tmp/tasks/<id>` and a real directory (not a
+ * link). A cwd the owner gave is never touched. Missing already: nothing to do.
+ */
+export function removeAcpScratch(workspaceDir: string, record: Pick<SubsessionRecord, "id" | "backend" | "acp">): boolean {
+  if (record.backend !== "acp" || record.acp?.scratch !== true) return false;
+  const expected = join(workspaceDir, "tmp", "tasks", record.id);
+  if (record.acp.cwd !== expected) return false;
+  try {
+    if (!lstatSync(expected).isDirectory()) return false;
+  } catch {
+    return false;
+  }
+  rmSync(expected, { recursive: true, force: true });
+  return true;
+}
+
+/** removeAcpScratch against the live config. */
+export function removeAcpScratchNow(record: Pick<SubsessionRecord, "id" | "backend" | "acp">): boolean {
+  return removeAcpScratch(config.workspaceDir, record);
 }

@@ -17,7 +17,7 @@ import { formatNumber } from "./i18n/format.js";
 import { asksOwner, isOpenSubsession, isWorkingState, subsessionState, subsessionStateLabel, todaysSubsessions, useToday } from "./subsessions.js";
 import { SubsessionView, type SubsessionDone, type SubsessionSend } from "./subsession-view.js";
 import { StatusMark, subsessionMark, taskMark, type MarkStatus } from "./status-mark.js";
-import { CloudMark } from "./model-badge.js";
+import { AgentMark, CloudMark, agentModelLabel } from "./model-badge.js";
 import { RAIL_SCROLL, useScrollbarInPadding } from "./rail-scroll.js";
 import { useNow } from "./use-now.js";
 
@@ -259,8 +259,9 @@ export const SubsessionCard = memo(function SubsessionCard({ task, onOpen }: { t
     <button type="button" onClick={onOpen} title={`${task.title}\n\n${t("subsession.openTitle", { id: task.id })}`} className={ROW}>
       <RowText mark={subsessionMark(state)} progress={task.progress} title={task.title} dim={!open}
         meta={[<span data-subsession-id className="font-mono text-[10.5px]">{task.id}</span>,
-          (task.model || task.backend === "managed") && <span data-row-model title={task.model} className={cn(MODEL_NAME, "inline-flex items-center gap-0.5")}>
-            {task.backend === "managed" && <CloudMark {...cloudSpend(task)} />}{task.model ? modelLabel(task.model) : null}</span>,
+          (task.model || task.backend === "managed" || task.agent) && <span data-row-model title={task.model} className={cn(MODEL_NAME, "inline-flex items-center gap-0.5")}>
+            {task.backend === "managed" && <CloudMark {...cloudSpend(task)} />}{task.agent && <AgentMark agent={task.agent} />}
+            {task.agent ? agentModelLabel(task.agent, task.model) : task.model ? modelLabel(task.model) : null}</span>,
           <span data-row-state className={cn(isWorkingState(state) && "shimmer", asksOwner(state) && "font-medium text-foreground")}>{subsessionStateLabel(task)}</span>]}
         detail={detail} />
     </button>

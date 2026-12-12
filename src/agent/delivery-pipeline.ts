@@ -266,9 +266,9 @@ export interface DeliverOptions {
   replyTo?: string;
   /**
    * Is `memory/private/` closed to the turn being delivered? A GETTER, and for
-   * the same reason the PreToolUse guard's is (permissions.ts): a dm: session's
-   * entitlement changes turn to turn while a group is summoned into it, and a
-   * sender outlives the moment it was opened.
+   * the same reason the PreToolUse guard's is (private-memory-guard.ts): a dm:
+   * session's entitlement changes turn to turn while a group is summoned into
+   * it, and a sender outlives the moment it was opened.
    *
    * When it answers true, a `MEDIA:` path (or an iMessage `STICKER:` path)
    * the turn may not read (under private/, or, for a sandboxed group, outside

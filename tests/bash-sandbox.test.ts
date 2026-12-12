@@ -52,7 +52,7 @@ const {
   SANDBOX_SHELL_PATH,
   foreignPreToolUseHookSource,
   resetBashSandboxForTests,
-  resolvedDenyDir,
+  kernelRealPath,
   sandboxProfileText,
   sandboxedBashCommand,
   shellSingleQuote,
@@ -261,12 +261,12 @@ describe("sandboxProfileText", () => {
   });
 });
 
-describe("resolvedDenyDir", () => {
+describe("kernelRealPath", () => {
   it("resolves a symlinked workspace to the path the kernel will check", () => {
     const root = scratchDir("tomo-sbx-real-");
     mkdirSync(join(root, "real", "memory", "private"), { recursive: true });
     symlinkSync(join(root, "real"), join(root, "link"));
-    expect(resolvedDenyDir(join(root, "link", "memory", "private")))
+    expect(kernelRealPath(join(root, "link", "memory", "private")))
       .toBe(join(root, "real", "memory", "private"));
   });
 
@@ -276,7 +276,7 @@ describe("resolvedDenyDir", () => {
     const root = scratchDir("tomo-sbx-absent-");
     mkdirSync(join(root, "real", "memory"), { recursive: true });
     symlinkSync(join(root, "real"), join(root, "link"));
-    expect(resolvedDenyDir(join(root, "link", "memory", "private")))
+    expect(kernelRealPath(join(root, "link", "memory", "private")))
       .toBe(join(root, "real", "memory", "private"));
   });
 
@@ -288,14 +288,14 @@ describe("resolvedDenyDir", () => {
   it("fails closed when the private path is a symlink whose target does not exist", () => {
     const root = scratchDir("tomo-sbx-dangling-");
     symlinkSync(join(root, "nowhere"), join(root, "private"));
-    expect(resolvedDenyDir(join(root, "private"))).toBeNull();
+    expect(kernelRealPath(join(root, "private"))).toBeNull();
   });
 
   it("fails closed on a symlink loop rather than walking up past it", () => {
     const root = scratchDir("tomo-sbx-loop-");
     symlinkSync(join(root, "b"), join(root, "a"));
     symlinkSync(join(root, "a"), join(root, "b"));
-    expect(resolvedDenyDir(join(root, "a"))).toBeNull();
+    expect(kernelRealPath(join(root, "a"))).toBeNull();
   });
 
   // THE `..` FAIL-OPEN. `fs.realpathSync` folds `..` lexically before following
@@ -314,11 +314,11 @@ describe("resolvedDenyDir", () => {
 
     const spelled = join(root, "memory", "private");
     // What the kernel will really open, asked of the kernel's own resolver.
-    expect(resolvedDenyDir(spelled)).toBe(realpathSync.native(spelled));
-    expect(resolvedDenyDir(spelled)).toBe(join(root, "target", "secret"));
+    expect(kernelRealPath(spelled)).toBe(realpathSync.native(spelled));
+    expect(kernelRealPath(spelled)).toBe(join(root, "target", "secret"));
     // And NOT what the JS resolver says, which is the whole point.
     expect(realpathSync(spelled)).toBe(join(root, "secret"));
-    expect(resolvedDenyDir(spelled)).not.toBe(realpathSync(spelled));
+    expect(kernelRealPath(spelled)).not.toBe(realpathSync(spelled));
   });
 
   it("refuses a spelled path containing a .. segment outright", () => {
@@ -330,14 +330,14 @@ describe("resolvedDenyDir", () => {
     // Built by concatenation, not `join`, which would normalize the `..` away
     // before the function ever saw it — as it does for the real caller, which is
     // why refusing this spelling costs nothing.
-    expect(resolvedDenyDir(`${root}/memory/../memory/private`)).toBeNull();
+    expect(kernelRealPath(`${root}/memory/../memory/private`)).toBeNull();
   });
 
   it("still resolves a symlink that points somewhere real", () => {
     const root = scratchDir("tomo-sbx-livelink-");
     mkdirSync(join(root, "target"), { recursive: true });
     symlinkSync(join(root, "target"), join(root, "private"));
-    expect(resolvedDenyDir(join(root, "private"))).toBe(join(root, "target"));
+    expect(kernelRealPath(join(root, "private"))).toBe(join(root, "target"));
   });
 });
 
@@ -442,12 +442,12 @@ describe("sandboxedBashCommand — fail closed, never to an unsandboxed shell", 
 
   it("wraps when the sandbox is available, with the profile inline", () => {
     const dir = scratchDir("tomo-sbx-ok-");
-    const home = resolvedDenyDir("/ws/home")!;
+    const home = kernelRealPath("/ws/home")!;
     const policy = policyFor(dir, [home]);
     expect(sandboxedBashCommand("echo hi", policy)).toBe(wrapWithSandbox("echo hi", sandboxProfileText({
-      readDirs: policy.readDirs.map((d) => resolvedDenyDir(d)!),
-      readFiles: policy.readFiles.map((d) => resolvedDenyDir(d)!),
-      writeDirs: policy.writeDirs.map((d) => resolvedDenyDir(d)!),
+      readDirs: policy.readDirs.map((d) => kernelRealPath(d)!),
+      readFiles: policy.readFiles.map((d) => kernelRealPath(d)!),
+      writeDirs: policy.writeDirs.map((d) => kernelRealPath(d)!),
       denyDirs: [dir],
       denyPrefixes: [],
       writeDenyDirs: [home],

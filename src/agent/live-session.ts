@@ -111,7 +111,7 @@ export interface SteerJoin {
   /** Called synchronously once the input is in the SDK's input queue: from
    *  then on it may run even with no echo, so it must never be re-sent. */
   onHandedOff?: () => void;
-  /** See TurnRequest.onPromptHandedOff (any steered input, not only web). */
+  /** See MessageRequest.onPromptHandedOff (any steered input, not only web). */
   onPromptHandedOff?: () => void;
 }
 /** The input fields send() and steer() share. */
@@ -960,7 +960,8 @@ export class LiveSession {
       return;
     }
 
-
+    // A text block reaching the sink is the model having said its piece; any
+    // earlier dropped-thinking episode is moot from here.
     if (block.type === "text") this.undeliveredReplyPending = false;
     await this.deliverCompletedBlock(req, rendered.text, outgoing);
     // Browser clients share the same owner session: one web outlet per block,
@@ -974,8 +975,6 @@ export class LiveSession {
   }
 
   private async deliverCompletedBlock(req: TurnRequest, text: string, outgoing: string): Promise<void> {
-    // A text block reaching the sink is the model having said its piece; any
-    // earlier dropped-thinking episode is moot from here.
     const outstanding: OutstandingDelivery = { req, abandoned: false };
     this.outstandingDelivery = outstanding;
     this.deliverySuspensions++;
@@ -1950,8 +1949,8 @@ export class LiveSession {
    * WAITS ON THE CHILD ITSELF, UNBOUNDED. The SDK's cleanup (asyncDispose)
    * stops waiting for the exit after about 2s, so on its own it can resolve
    * while the child is still writing. The child is read off the runtime
-   * Query (`transport.process`, not in the SDK's types, so probed like
-   * setMcpServers); without it, the SDK's bounded wait is all there is.
+   * Query (`transport.process`, not in the SDK's types, so probed at
+   * runtime); without it, the SDK's bounded wait is all there is.
    * Callers bound the whole wait (IDLE_REAP_CLOSE_WAIT_MS).
    */
   whenClosed(): Promise<void> {
@@ -1983,7 +1982,7 @@ export class LiveSession {
   /** SDK-reported MCP connection state (bounded, one request in flight); null when unknown. */
   readMcpStatus(): Promise<McpConnection[] | null> {
     if (!this.alive) return Promise.resolve(null);
-    return (this.mcpLiveStatus ??= new McpLiveStatus(this.q as unknown as { mcpServerStatus?: () => Promise<unknown> }, () => this.alive)).read();
+    return (this.mcpLiveStatus ??= new McpLiveStatus(this.q, () => this.alive)).read();
   }
 
   private skillsRead?: Promise<SkillList | null>;
@@ -1991,12 +1990,13 @@ export class LiveSession {
    * The skills this session has loaded (the SDK's `supportedCommands()`,
    * sanitized: Claude Code's own commands left out). Bounded like the MCP
    * read: one request in flight, null when it does not answer in time, the
-   * session is closed, or this SDK cannot say.
+   * session is closed, or the Query lacks the method. The SDK declares it;
+   * the runtime check is for an older SDK and for test fakes that leave it out.
    */
   async readSkills(timeoutMs = 1000): Promise<SkillList | null> {
-    const runtimeQuery = this.q as unknown as { supportedCommands?: () => Promise<unknown> };
+    const runtimeQuery = this.q;
     if (!this.alive || typeof runtimeQuery.supportedCommands !== "function") return null;
-    this.skillsRead ??= Promise.resolve().then(() => this.alive ? runtimeQuery.supportedCommands!.call(this.q) : null).then(sanitizeSkillList)
+    this.skillsRead ??= Promise.resolve().then(() => this.alive ? runtimeQuery.supportedCommands.call(this.q) : null).then(sanitizeSkillList)
       .catch(() => null).finally(() => { this.skillsRead = undefined; });
     let timer: ReturnType<typeof setTimeout> | undefined;
     try { return await Promise.race([this.skillsRead, new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), timeoutMs); })]); }
@@ -2005,11 +2005,12 @@ export class LiveSession {
 
   /**
    * Ask the CLI to read the skills folder again (the SDK's `reloadSkills()`).
-   * False when this SDK has no such call; rejects when the reload fails.
+   * False when the Query lacks the method (an older SDK, a test fake);
+   * rejects when the reload fails.
    * Only between turns: the caller holds the session (live-session-manager).
    */
   async reloadSkills(): Promise<boolean> {
-    const runtimeQuery = this.q as unknown as { reloadSkills?: () => Promise<unknown> };
+    const runtimeQuery = this.q;
     if (!this.alive) throw new Error("Session is closed");
     if (typeof runtimeQuery.reloadSkills !== "function") return false;
     await runtimeQuery.reloadSkills.call(this.q);
@@ -2018,21 +2019,20 @@ export class LiveSession {
 
   /**
    * Reconnect one MCP server of this session (the SDK's `reconnectMcpServer`).
-   * Rejects when the SDK refuses or the reconnect fails, and when this SDK has
-   * no such call.
+   * Rejects when the SDK refuses or the reconnect fails, and when the Query
+   * lacks the method (an older SDK, a test fake).
    */
   async reconnectMcpServer(serverName: string): Promise<void> {
-    const runtimeQuery = this.q as unknown as { reconnectMcpServer?: (name: string) => Promise<void> };
+    const runtimeQuery = this.q;
     if (!this.alive) throw new Error("Session is closed");
     if (typeof runtimeQuery.reconnectMcpServer !== "function") throw new Error("this SDK cannot reconnect an MCP server");
     await runtimeQuery.reconnectMcpServer.call(this.q, serverName);
   }
 
-  /** Replace the live query's complete dynamic MCP set when the SDK supports it. */
+  /** Replace the live query's complete dynamic MCP set; null when the Query
+   *  lacks the method (an older SDK, a test fake). */
   async setMcpServers(servers: Record<string, McpServerConfig>): Promise<McpSetServersResult | null> {
-    const runtimeQuery = this.q as unknown as {
-      setMcpServers?: (next: Record<string, McpServerConfig>) => Promise<McpSetServersResult>;
-    };
+    const runtimeQuery = this.q;
     if (typeof runtimeQuery.setMcpServers !== "function") return null;
     return runtimeQuery.setMcpServers.call(this.q, servers);
   }
@@ -2041,7 +2041,7 @@ export class LiveSession {
    * The end of a shell or Monitor task's output (the SDK's `get_task_output`
    * control request: at most the last 8 KiB, read-only, no model turn). The
    * method is present on the runtime Query but not in its type declarations,
-   * so it is probed like setMcpServers. Undefined when unavailable.
+   * so it is probed at runtime. Undefined when unavailable.
    */
   async getTaskOutput(taskId: string): Promise<{ output: string; size: number } | undefined> {
     if (!this.alive) return undefined;

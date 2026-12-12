@@ -59,7 +59,7 @@ vi.mock("../src/logger.js", () => ({
 
 const { groupPathPolicy, groupPathDenial, groupPathDenialReason, effectiveGroupSandbox, isValidExtraPath, reachesTomoHome } = await import("../src/agent/group-fs-policy.js");
 const { log } = await import("../src/logger.js");
-const { sandboxedBashCommand, sandboxProfileText, SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH, SANDBOX_MACH_DENY, resolvedDenyDir, shellSingleQuote } = await import("../src/agent/bash-sandbox.js");
+const { sandboxedBashCommand, sandboxProfileText, SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH, SANDBOX_MACH_DENY, kernelRealPath, shellSingleQuote } = await import("../src/agent/bash-sandbox.js");
 const { privateMemoryGuardHooks, attachmentBarredFor } = await import("../src/agent/private-memory-guard.js");
 const { loadedSettingsFiles } = await import("../src/agent/setting-sources.js");
 const { DeliveryPipeline } = await import("../src/agent/delivery-pipeline.js");
@@ -423,13 +423,13 @@ describe.runIf(sandboxRuns)("group Bash under a real sandbox-exec", () => {
     /** The real profile with the keychain dir moved from deny to read. */
     function profileWithKeychainReadable(keepMachDeny: boolean): string {
       const p = policy();
-      const resolve = (dirs: readonly string[]) => dirs.map((d) => resolvedDenyDir(d)!).filter(Boolean);
+      const resolve = (dirs: readonly string[]) => dirs.map((d) => kernelRealPath(d)!).filter(Boolean);
       const text = sandboxProfileText({
-        readDirs: [...resolve(p.readDirs), resolvedDenyDir(KEYCHAINS)!],
+        readDirs: [...resolve(p.readDirs), kernelRealPath(KEYCHAINS)!],
         readFiles: resolve(p.readFiles),
         writeDirs: resolve(p.writeDirs),
         denyDirs: resolve(p.denyDirs.filter((d) => d !== KEYCHAINS)),
-        denyPrefixes: p.denyPrefixes.map((x) => join(resolvedDenyDir(dirname(x))!, basename(x))),
+        denyPrefixes: p.denyPrefixes.map((x) => join(kernelRealPath(dirname(x))!, basename(x))),
         writeDenyDirs: resolve(p.writeDenyDirs),
       });
       return keepMachDeny ? text : text.split("\n").filter((l) => !l.startsWith("(deny mach-lookup")).join("\n");

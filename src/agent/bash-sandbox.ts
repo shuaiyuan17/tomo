@@ -319,34 +319,35 @@ function hasDotDotSegment(p: string): boolean {
 }
 
 /**
- * The private dir as the KERNEL will see it, or `null` when that cannot be
- * established — in which case the caller must withhold the shell.
+ * A sandbox path as the KERNEL will see it, or `null` when that cannot be
+ * established. Every path a profile names goes through here: the permanent
+ * denies (a deny that cannot be resolved withholds the shell), the policy's
+ * allows (one that cannot be resolved is left out), and the paths a
+ * `request_permission` grant names (src/permissions/broker.ts).
  *
  * `realpathSync` because the sandbox matches resolved paths: with a symlinked
  * workspace (`~/.tomo` → somewhere else, or a `/tmp` workspace in a test, where
  * macOS makes `/tmp` a link to `/private/tmp`) a profile naming the spelled path
- * denies a subpath nothing resolves into, and the deny silently covers nothing.
+ * matches a subpath nothing resolves into, and a deny silently covers nothing.
  *
- * The directory need not EXIST yet — a fresh workspace has no `memory/private/`
+ * The path need not EXIST yet — a fresh workspace has no `memory/private/`
  * until the first private note is written, and the boundary has to hold before
  * then. So a plain `ENOENT` on a path that is not a symlink walks up to the
- * deepest existing ancestor, resolves that, and re-appends the tail. Denying a
- * path that does not exist yet is exactly right: it is the path the file will
- * have.
+ * deepest existing ancestor, resolves that, and re-appends the tail: the
+ * result is the path the file will have.
  *
- * EVERY OTHER FAILURE IS FATAL, and the distinction is the point. A DANGLING
- * SYMLINK at `memory/private` used to be swallowed by the same walk: the link
- * resolved to nothing, the ancestor walk returned the link's own path, the
- * profile denied a path no read would ever go through, and the real target — the
- * place the files would actually land the moment the link's target appeared —
- * was never denied. A background command spawned by the turn could simply wait
- * for it. So a symlink that will not resolve fails closed, as does `ELOOP`,
- * `EACCES`, or running out of path to walk.
+ * EVERY OTHER FAILURE IS FATAL. A DANGLING SYMLINK must not be walked past:
+ * the ancestor walk would return the link's own path, a profile would deny a
+ * path no read goes through, and the real target — where the files land the
+ * moment it appears — would never be denied (a background command spawned by
+ * the turn could simply wait for it). So a symlink that will not resolve
+ * gives null, as do a `..` segment, `ELOOP`, `EACCES`, and running out of path
+ * to walk.
  */
-export function resolvedDenyDir(privateDir: string): string | null {
-  if (hasDotDotSegment(privateDir)) return null;
+export function kernelRealPath(path: string): string | null {
+  if (hasDotDotSegment(path)) return null;
   const tail: string[] = [];
-  let cur = privateDir;
+  let cur = path;
   for (;;) {
     try {
       return join(realpathNative(cur), ...tail);
@@ -492,7 +493,7 @@ export function sandboxedBashCommand(
 
   const denyDirs: string[] = [];
   for (const dir of policy.denyDirs) {
-    const resolved = resolvedDenyDir(dir);
+    const resolved = kernelRealPath(dir);
     if (resolved === null) return warnOnce(`cannot resolve the real path of ${dir}, so its subpath cannot be denied`);
     denyDirs.push(resolved);
   }
@@ -500,18 +501,18 @@ export function sandboxedBashCommand(
   // path, and the last component is a name prefix, not a directory.
   const denyPrefixes: string[] = [];
   for (const prefix of policy.denyPrefixes) {
-    const dir = resolvedDenyDir(dirname(prefix));
+    const dir = kernelRealPath(dirname(prefix));
     if (dir === null) return warnOnce(`cannot resolve the real path of ${dirname(prefix)}, so ${basename(prefix)}* cannot be denied`);
     denyPrefixes.push(join(dir, basename(prefix)));
   }
   const writeDenyDirs: string[] = [];
   for (const dir of policy.writeDenyDirs) {
-    const resolved = resolvedDenyDir(dir);
+    const resolved = kernelRealPath(dir);
     if (resolved === null) return warnOnce(`cannot resolve the real path of ${dir}, so writes under it cannot be denied`);
     writeDenyDirs.push(resolved);
   }
   const allow = (dirs: readonly string[]) => dirs.flatMap((dir) => {
-    const resolved = resolvedDenyDir(dir);
+    const resolved = kernelRealPath(dir);
     return resolved === null ? [] : [resolved];
   });
   try {

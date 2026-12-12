@@ -135,6 +135,22 @@ describe("direct send of a private attachment into a group", () => {
     await agent.stop();
   });
 
+  it("is refused when a sandboxed group asks for a file outside what it may read", async () => {
+    resetConfig({ identities: [OWNER], passiveGroups: { telegram: [GROUP_CHAT_ID] } });
+    const agent = new Agent();
+    const tg = new MockChannel("telegram");
+    agent.addChannel(tg);
+    // Not private memory, not a permanent deny: only the group's read policy
+    // (temp dirs, the workspace, system dirs) leaves it out.
+    const outside = "/var/tomo-attachment-test/photo.png";
+
+    const result = await agent.sendToSession(GROUP_KEY, `look MEDIA:"${outside}"`, GROUP_KEY);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain("outside what this group may read");
+    expect(tg.sent).toEqual([]);
+    await agent.stop();
+  });
+
   it("is refused when the caller cannot be identified", async () => {
     resetConfig({ identities: [OWNER], passiveGroups: { telegram: [GROUP_CHAT_ID] } });
     const agent = new Agent();

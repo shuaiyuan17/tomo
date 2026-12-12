@@ -650,6 +650,8 @@ export interface WebSentFile { id: string; name: string; size: number }
 export type WebEvent =
   /** `images` / `files`: what this block sent, filed in the outgoing media store (see outgoing-media.ts). */
   | { type: "block"; sessionId: string; requestId: string; turnId?: string; id: string; text: string; images?: string[]; files?: WebSentFile[] }
+  /** A block shown earlier was taken back (the SDK superseded the message it came from): drop it from the live view. */
+  | { type: "block-retract"; sessionId: string; requestId: string; id: string }
   | { type: "request"; request: WebRequest }
   | { type: "invalidate"; sessionId?: string }
   /** The cron schedule may have changed (a job fired or finished). No payload: the page re-reads /cron. */

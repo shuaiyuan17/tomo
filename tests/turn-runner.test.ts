@@ -164,6 +164,55 @@ describe("SDK error results through the turn pipeline", () => {
     expect(h.typingStops).toEqual([{ clear: true }]);
   });
 
+  // A reply the SDK cut short (`aborted`) on a turn that then failed: one
+  // message, the half reply with its mark and the error under it.
+  const cutOff = "Half an ans\n…(reply cut off)";
+  const failedWithCutOff = (turnId: string | undefined) => {
+    const err = executionError();
+    err.partialReply = { text: cutOff, outgoing: cutOff, turnIds: turnId ? [turnId] : [] };
+    return err;
+  };
+
+  it("user turn: a cut-off reply and the error go out as one message, both recorded", async () => {
+    const h = makeHarness(async (req) => { throw failedWithCutOff(req.replyContext?.turnId); });
+    const ok = await h.runner.runTurn(replySpec(h));
+    expect(ok).toBe(false);
+    const error = "[error] Something went wrong while I was working on that and the turn stopped early.";
+    expect(h.channel.sent.map((m) => m.text)).toEqual([`${cutOff}\n\n${error}`]);
+    expect(h.transcript.map((t) => t.content)).toEqual([cutOff, error]);
+    expect(h.errorNotes).toHaveLength(1);
+  });
+
+  it("an error kept out of the chat still lets the cut-off reply through, alone", async () => {
+    const h = makeHarness(async (req) => { throw failedWithCutOff(req.replyContext?.turnId); });
+    const ok = await h.runner.runTurn(sendSpec(h, { errors: { visibleError: "cron", response: "note-only", thrown: "note-only", thrownLogMessage: "x" } }));
+    expect(ok).toBe(false);
+    expect(h.channel.sent.map((m) => m.text)).toEqual([cutOff]);
+  });
+
+  it("a cut-off reply that belongs to another request (a joined one) is not sent here", async () => {
+    const h = makeHarness(async () => { throw failedWithCutOff("someone-else"); });
+    await h.runner.runTurn(replySpec(h));
+    expect(h.channel.sent.map((m) => m.text)).toEqual(["[error] Something went wrong while I was working on that and the turn stopped early."]);
+  });
+
+  it("a joined request rejected with the same error still sends the error itself", async () => {
+    let shared: SdkResultError | undefined;
+    const h = makeHarness(async (req) => { shared ??= failedWithCutOff(req.replyContext?.turnId); throw shared; });
+    await h.runner.runTurn(replySpec(h));
+    await h.runner.runTurn(replySpec(h));
+    const error = "[error] Something went wrong while I was working on that and the turn stopped early.";
+    expect(h.channel.sent.map((m) => m.text)).toEqual([`${cutOff}\n\n${error}`, error]);
+  });
+
+  it("sends the error on its own when the cut-off reply could not be delivered", async () => {
+    const h = makeHarness(async (req) => { throw failedWithCutOff(req.replyContext?.turnId); });
+    let calls = 0;
+    h.channel.send = async (message) => { calls++; if (calls === 1) throw new Error("channel down"); h.channel.sent.push(message); };
+    await h.runner.runTurn(replySpec(h));
+    expect(h.channel.sent.map((m) => m.text)).toEqual(["[error] Something went wrong while I was working on that and the turn stopped early."]);
+  });
+
   it("group cron (note-only): nothing reaches the chat, the failure is queued for the next turn, run reported failed", async () => {
     const h = makeHarness(async () => { throw executionError(); });
 
@@ -924,5 +973,40 @@ describe("TurnRunner: an error the policy kept out of the chat", () => {
 
     expect(reports).toEqual(reported.map((detail) => ["telegram:123", ownerNotice, detail]));
     expect(h.channel.sent).toEqual([]);
+  });
+});
+
+describe("superseded blocks", () => {
+  type Retractable = FakeChannel & { retractBlock?: Channel["retractBlock"] };
+
+  it("are taken back where the channel can, and left on one that cannot", async () => {
+    for (const retractable of [true, false]) {
+      const taken: Array<[string, string, number]> = [];
+      const h = makeHarness(async (req) => {
+        await req.onBlock?.("draft");
+        await req.onBlockRetract?.("draft", "draft", 0);
+        return "draft";
+      });
+      if (retractable) (h.channel as Retractable).retractBlock = async (chatId, text, occurrence) => { taken.push([chatId, text, occurrence]); return true; };
+      await h.runner.runTurn(replySpec(h));
+      expect(taken).toEqual(retractable ? [["123", "draft", 0]] : []);
+    }
+  });
+
+  it("names which copy when the same text went out twice, and never one that was not shown", async () => {
+    const taken: Array<[string, number]> = [];
+    const h = makeHarness(async (req) => {
+      await req.onBlock?.("Working on it");
+      await req.onBlock?.("other");
+      await req.onBlock?.("Working on it");
+      await req.onBlockRetract?.("Working on it", "Working on it", 2);
+      await req.onBlockRetract?.("Working on it", "Working on it", 0);
+      await req.onBlockRetract?.("Working on it", "Working on it", 0);
+      await req.onBlockRetract?.("never sent", "never sent", 7);
+      return "x";
+    });
+    (h.channel as Retractable).retractBlock = async (_c, text, occurrence) => { taken.push([text, occurrence]); return true; };
+    await h.runner.runTurn(replySpec(h));
+    expect(taken).toEqual([["Working on it", 1], ["Working on it", 0]]);
   });
 });

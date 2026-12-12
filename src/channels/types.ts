@@ -495,6 +495,14 @@ export interface Channel {
   unsendMessage?(chatId: string, messageId: string): Promise<void>;
 
   /**
+   * Take back a reply block this channel showed for `chatId`: a block the SDK
+   * superseded. Found by its text, the `occurrence`-th (0-based, oldest
+   * first) of the blocks still shown with exactly that text. Only where it
+   * can go quietly (the web view); true when one was taken back.
+   */
+  retractBlock?(chatId: string, text: string, occurrence: number): Promise<boolean>;
+
+  /**
    * Recently seen messages in a chat, newest first (bounded window), if the
    * channel tracks them. Backs substring targeting for reactions
    * (react_to_message `match`) and threaded replies (send_message `reply_to`).

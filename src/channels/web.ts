@@ -204,6 +204,8 @@ export class WebChannel implements Channel {
   private receipts = new Map<string, Receipt>();
   private blocks: Extract<WebEvent, { type: "block" }>[] = [];
   private blockBytes = 0;
+  /** Numbers block ids: never reused, also after a block is taken back or a request's blocks are dropped. */
+  private blockSeq = 0;
   /** Recent compactions per browser session, for the Study's context view. */
   private compactions = new Map<string, WebCompaction[]>();
   /** Per sub-session key: whether the owner conversation `ownerKey` started it (see ownsSubsession). */
@@ -869,7 +871,7 @@ export class WebChannel implements Channel {
     }
     if (!message.text && !images && !files) return;
     const block: Extract<WebEvent, { type: "block" }> = { type: "block", sessionId: this.ownerId,
-      requestId, turnId: receipt.request.responseTurnId, id: `${requestId}:${this.blocks.length}`, text: message.text, ...(images ? { images } : {}), ...(files ? { files } : {}) };
+      requestId, turnId: receipt.request.responseTurnId, id: `${requestId}:${this.blockSeq++}`, text: message.text, ...(images ? { images } : {}), ...(files ? { files } : {}) };
     const bytes = Buffer.byteLength(JSON.stringify(block));
     // The rest of the snapshot frame is reserved for receipts and the task
     // panel, whose worst case is fixed, so the snapshot never truncates it.
@@ -883,6 +885,30 @@ export class WebChannel implements Channel {
     }
     this.blocks.push(block);
     this.blockBytes += bytes;
+  }
+
+  /**
+   * Take back a text block this request showed (Channel.retractBlock): the SDK
+   * superseded the message it came from. The `occurrence`-th (oldest first)
+   * of the request's blocks with exactly this text and no picture or file; a
+   * block that carried one is left (its text alone was not what was sent).
+   * The browser drops it from the live view (`block-retract`).
+   */
+  async retractBlock(chatId: string, text: string, occurrence: number): Promise<boolean> {
+    const wanted = text.trim();
+    if (!wanted) return false;
+    let at = -1;
+    let seen = 0;
+    for (let i = 0; i < this.blocks.length; i++) {
+      const block = this.blocks[i]!;
+      if (block.requestId !== chatId || block.images || block.files || block.text.trim() !== wanted) continue;
+      if (seen++ === occurrence) { at = i; break; }
+    }
+    if (at < 0) return false;
+    const [block] = this.blocks.splice(at, 1);
+    this.blockBytes = Math.max(0, this.blockBytes - Buffer.byteLength(JSON.stringify(block)));
+    try { this.events.publish({ type: "block-retract", sessionId: block!.sessionId, requestId: chatId, id: block!.id }); } catch { /* best effort: a reload no longer has it */ }
+    return true;
   }
 
   /**

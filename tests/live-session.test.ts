@@ -2187,3 +2187,136 @@ describe("LiveSession compactedSinceLastResult (spawn gate)", () => {
     expect(session.compactedSinceLastResult).toBe(false);
   });
 });
+
+// SDK 0.3.339+: an assistant message cut by an interrupt or a broken stream
+// comes as `aborted: true` (possibly mid-word), and a later message can name
+// earlier ones it replaces in `supersedes`.
+describe("LiveSession cut-off (aborted) and superseded replies", () => {
+  const frame = (text: string, extra: Record<string, unknown> = {}) => ({ ...assistantEvent(text), ...extra });
+  const failedResult = () => ({ ...resultEvent(), subtype: "error_during_execution", is_error: true });
+
+  it("holds a cut-off reply and ships it with the mark when the turn ends cleanly; the response is marked too", async () => {
+    const { session, harness } = makeSession();
+    const shipped: string[] = [];
+    const turn = session.send({ text: "go", onBlock: (block) => { shipped.push(block); } });
+    await waitFor(() => harness.inputs.length === 1);
+    harness.pushEvent(frame("Here is the plan: first we refa", { uuid: "a1", aborted: true }));
+    await flushMicrotasks(20);
+    expect(shipped).toEqual([]);
+    harness.pushEvent(resultEvent());
+    const response = await turn;
+    expect(shipped).toEqual(["Here is the plan: first we refa\n…(reply cut off)"]);
+    expect(response).toBe("Here is the plan: first we refa\n…(reply cut off)");
+  });
+
+  it("ships a held cut-off reply, marked, before the turn's next block", async () => {
+    const { session, harness } = makeSession();
+    const shipped: string[] = [];
+    const turn = session.send({ text: "go", onBlock: (block) => { shipped.push(block); } });
+    await waitFor(() => harness.inputs.length === 1);
+    harness.pushEvent(frame("Half a thou", { uuid: "a1", aborted: true }));
+    harness.pushEvent(frame("Second answer", { uuid: "a2" }));
+    await waitFor(() => shipped.length === 2);
+    expect(shipped).toEqual(["Half a thou\n…(reply cut off)", "Second answer"]);
+    harness.pushEvent(resultEvent());
+    await turn;
+  });
+
+  it("on a failed turn hands the cut-off reply to the failure instead of shipping it", async () => {
+    const { session, harness } = makeSession();
+    const shipped: string[] = [];
+    const turn = session.send({ text: "go", onBlock: (block) => { shipped.push(block); },
+      replyContext: { turnId: "turn-1", channel: "telegram" } as never });
+    const outcome = turn.then(() => null, (err: unknown) => err);
+    await waitFor(() => harness.inputs.length === 1);
+    harness.pushEvent(frame("The answer is", { uuid: "a1", aborted: true }));
+    harness.pushEvent(failedResult());
+    const err = await outcome;
+    expect(err).toBeInstanceOf(SdkResultError);
+    expect((err as InstanceType<typeof SdkResultError>).partialReply).toEqual({
+      text: "The answer is\n…(reply cut off)", outgoing: "The answer is\n…(reply cut off)", turnIds: ["turn-1"] });
+    expect(shipped).toEqual([]);
+  });
+
+  it("drops superseded blocks from the response and takes back the ones it shipped", async () => {
+    const { session, harness } = makeSession();
+    const shipped: string[] = [];
+    const retracted: string[] = [];
+    const turn = session.send({ text: "go", onBlock: (block) => { shipped.push(block); },
+      onBlockRetract: (block, _outgoing, seq) => { retracted.push(`${seq}:${block}`); } });
+    await waitFor(() => harness.inputs.length === 1);
+    harness.pushEvent(frame("Keep me", { uuid: "a0" }));
+    harness.pushEvent(frame("Dropped draft", { uuid: "a1" }));
+    harness.pushEvent(frame("Replacement", { uuid: "a2", supersedes: ["a1", "user-x"] }));
+    harness.pushEvent(resultEvent());
+    expect(await turn).toBe("Keep me\nReplacement");
+    expect(shipped).toEqual(["Keep me", "Dropped draft", "Replacement"]);
+    expect(retracted).toEqual(["1:Dropped draft"]);
+  });
+
+  it("never ships a held cut-off reply that a later message supersedes", async () => {
+    const { session, harness } = makeSession();
+    const shipped: string[] = [];
+    const retracted: string[] = [];
+    const turn = session.send({ text: "go", onBlock: (block) => { shipped.push(block); },
+      onBlockRetract: (block, _outgoing, seq) => { retracted.push(`${seq}:${block}`); } });
+    await waitFor(() => harness.inputs.length === 1);
+    harness.pushEvent(frame("Cut sho", { uuid: "a1", aborted: true }));
+    harness.pushEvent(frame("Full answer", { uuid: "a2", supersedes: ["a1"] }));
+    harness.pushEvent(resultEvent());
+    expect(await turn).toBe("Full answer");
+    expect(shipped).toEqual(["Full answer"]);
+    expect(retracted).toEqual([]);
+  });
+
+  it("puts the mark on after the filters: a cut-off NO_REPLY still ships nothing", async () => {
+    const { session, harness } = makeSession();
+    const shipped: string[] = [];
+    const turn = session.send({ text: "go", onBlock: (block) => { shipped.push(block); } });
+    await waitFor(() => harness.inputs.length === 1);
+    harness.pushEvent(frame("NO_REPLY", { uuid: "a1", aborted: true }));
+    harness.pushEvent(resultEvent());
+    expect(await turn).toBe("NO_REPLY");
+    expect(shipped).toEqual([]);
+  });
+
+  it("ships a held cut-off reply before the turn fails when the stream dies with no result", async () => {
+    const { session, harness } = makeSession();
+    const shipped: string[] = [];
+    const turn = session.send({ text: "go", onBlock: (block) => { shipped.push(block); } });
+    const outcome = turn.then(() => null, (err: unknown) => err);
+    await waitFor(() => harness.inputs.length === 1);
+    harness.pushEvent(frame("Partly the", { uuid: "a1", aborted: true }));
+    await flushMicrotasks(20);
+    harness.fail(new Error("socket hang up"));
+    expect(await outcome).toBeInstanceOf(Error);
+    expect(shipped).toEqual(["Partly the\n…(reply cut off)"]);
+  });
+
+  it("ships a failed autonomous turn's cut-off reply itself: no TurnRunner request to hand it to", async () => {
+    const shipped: string[] = [];
+    const factory = vi.fn(() => ({ resolve: () => {}, reject: () => {}, onBlock: (block: string) => { shipped.push(block); } }));
+    const session = new LiveSession({} as never, "dm:owner", factory);
+    const harness = harnessRef.current!;
+    harness.pushEvent(frame("Background new", { uuid: "a1", aborted: true }));
+    harness.pushEvent(failedResult());
+    await waitFor(() => shipped.length === 1);
+    expect(shipped).toEqual(["Background new\n…(reply cut off)"]);
+    session.close();
+  });
+
+  it("leaves a subagent's cut-off or superseding frames alone", async () => {
+    const { session, harness } = makeSession();
+    const shipped: string[] = [];
+    const retracted: string[] = [];
+    const turn = session.send({ text: "go", onBlock: (block) => { shipped.push(block); },
+      onBlockRetract: (block, _outgoing, seq) => { retracted.push(`${seq}:${block}`); } });
+    await waitFor(() => harness.inputs.length === 1);
+    harness.pushEvent(frame("Main reply", { uuid: "a1" }));
+    harness.pushEvent(frame("sub", { uuid: "s1", parent_tool_use_id: "tool-1", aborted: true, supersedes: ["a1"] }));
+    harness.pushEvent(resultEvent());
+    expect(await turn).toBe("Main reply");
+    expect(shipped).toEqual(["Main reply"]);
+    expect(retracted).toEqual([]);
+  });
+});

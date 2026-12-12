@@ -225,6 +225,9 @@ export function useWebStore(): WebStore {
             turns: dropTransientTurn(old.turns, event.sessionId),
           }));
           break;
+        case "block-retract":
+          setState((old) => old.blocks.some((b) => b.id === event.id) ? { ...old, blocks: old.blocks.filter((b) => b.id !== event.id) } : old);
+          break;
         case "tool":
           setState((old) => {
             const turns = dropTransientTurn(old.turns, event.sessionId);

@@ -121,6 +121,8 @@ interface TurnInputOptions {
   documents?: Array<{ data: string; mediaType: string; filename?: string }>;
   onBlock?: (block: string, outgoing?: string) => void | Promise<void>;
   onBlockAbandoned?: () => void;
+  /** See TurnRequest.onBlockRetract. */
+  onBlockRetract?: (block: string, outgoing: string, seq: number) => void | Promise<void>;
   origin?: SDKMessageOrigin;
 }
 /** Arguments to LiveSession.send(). */
@@ -190,6 +192,15 @@ export interface TurnRequest {
    */
   onBlockAbandoned?: () => void;
   /**
+   * A block this turn already handed to `onBlock` was taken back by the SDK
+   * (`supersedes` on a later assistant message: a refusal fallback, or a
+   * response the CLI dropped). Same `block` / `outgoing` pair as was handed
+   * over; `seq` is which call to this request's `onBlock` it was (0-based),
+   * so two blocks with the same text are told apart. A sink takes it back
+   * where its channel can (the web view); on iMessage and Telegram it stays.
+   */
+  onBlockRetract?: (block: string, outgoing: string, seq: number) => void | Promise<void>;
+  /**
    * This turn's own reply text never reaches a chat (the host ran it with
    * `suppressDelivery` — a heartbeat, an LCM rollup, a context nudge).
    *
@@ -214,6 +225,15 @@ export interface MessageRequest extends TurnRequest {
  * `onBlockAbandoned` to exactly one call per block, whoever gives up first —
  * the delivery budget expiring, the sink throwing, or the session closing.
  */
+/** A block handed to one request's `onBlock`, kept so `supersedes` can take it back. */
+interface ShippedBlock {
+  req: TurnRequest;
+  text: string;
+  outgoing: string;
+  /** Which call to `req.onBlock` this was in the turn (0-based). */
+  seq: number;
+}
+
 interface OutstandingDelivery {
   req: TurnRequest;
   abandoned: boolean;
@@ -368,6 +388,22 @@ export class LiveSession {
   private awaitingTaskReportSince = 0;
   private turnStartWaiters: Array<() => void> = [];
   private parts: ResponseBlock[] = [];
+  /**
+   * This turn's main-thread assistant messages, by the SDK's uuid: the blocks
+   * each put in `parts` and where each was handed over, so a later message's
+   * `supersedes` can take them back. Reset with `parts`.
+   */
+  private turnMessages = new Map<string, { blocks: ResponseBlock[]; shipped: ShippedBlock[] }>();
+  /**
+   * A reply the SDK marked `aborted` (cut by an interrupt or a broken stream,
+   * possibly mid-word), held until the turn shows how it goes on: a later
+   * frame or a clean end ships it with the cut-off mark; a failed end hands
+   * it to the failure (SdkResultError.partialReply), so the owner gets the
+   * text and the error as one message. Already in `parts`, marked `partial`.
+   */
+  private heldPartial: { uuid?: string; block: ResponseBlock } | null = null;
+  /** Calls to each request's `onBlock` this turn (ShippedBlock.seq). Reset with `parts`. */
+  private blockCalls = new Map<TurnRequest, number>();
   private sessionId: string | null = null;
   private alive = true;
   lastResult: QueryResult | null = null;
@@ -516,7 +552,9 @@ export class LiveSession {
       for await (const event of this.q) {
         await this.handleEvent(event);
       }
+      await this.shipHeldBeforeFailing();
     } catch (err) {
+      await this.shipHeldBeforeFailing();
       if (!(err instanceof Error)) {
         // The wrapper below keeps only a message; log the value itself so its
         // other fields (stderr, data) are not lost.
@@ -533,6 +571,20 @@ export class LiveSession {
     // hanging until their timeout, and wake idle waiters so a queued send()
     // can observe the dead session.
     this.failTurn(new Error("Session is closed"));
+  }
+
+  /**
+   * The stream ended or threw with a cut-off reply still held and no result
+   * to hand it to: it goes out, with its mark, before the turn fails, rather
+   * than being lost. (An interrupt or close is deliberate and ships nothing.)
+   */
+  private async shipHeldBeforeFailing(): Promise<void> {
+    if (!this.alive || !this.heldPartial) return;
+    try {
+      await this.flushHeldPartial();
+    } catch (err) {
+      log.warn({ err, session: this.sessionKey }, "Could not ship a cut-off reply before the turn failed");
+    }
   }
 
   /**
@@ -894,7 +946,7 @@ export class LiveSession {
    * entry overtake block A's, or made A's vanish entirely when its send never
    * settled at all.
    */
-  private async shipBlock(block: ResponseBlock): Promise<void> {
+  private async shipBlock(block: ResponseBlock, shippedTo?: ShippedBlock[]): Promise<void> {
     if (block.type === "thinking" && !this.showThinking) {
       // DROPPED, with a warn that records the length. Under `omitted` a
       // non-empty thinking block is a summary of what the model wrote, not
@@ -916,29 +968,9 @@ export class LiveSession {
       }
       return;
     }
-    // A scaffold leak is reported once per turn at `result`, over the same
-    // per-block filter — not logged again here.
-    const rendered = renderBlock(block, this.showThinking);
-    if (rendered.kind !== "ship") return;
-
-    // MARK, DON'T TRUNCATE. The model wrote a line shaped like a fresh inbound
-    // message (`[imessage · …]`, `[group "X"] Sender:`, `<tomo-event …>`,
-    // `System: …`) and, left alone, tends to answer it as if a person had.
-    // The surrounding words are usually a real reply, so the block ships whole
-    // with an advisory on top. Applied HERE and not in renderBlock because
-    // renderBlock also builds the transcript, which must stay verbatim.
-    //
-    // COUNTED AT DETECTION, WHICH IS WHY IT IS RECORDED HERE. This block may
-    // still never reach anybody: there may be no delivery sink (the unowned
-    // -turn drop below), the sink may refuse it as agent-error/silent/NO_REPLY
-    // text, or a suppressed turn may throw it away. The question the counter
-    // answers is "how often does the model fabricate a marker", not "how often
-    // did a marked message land", so it fires on the model's output and the
-    // log line says "detected", not "delivered".
-    recordFabricatedMarkers(this.sessionKey, rendered.fabricatedMarkers);
-    const outgoing = rendered.fabricatedMarkers.length > 0
-      ? markFabricatedText(rendered.text)
-      : rendered.text;
+    const rendered = this.prepareBlock(block);
+    if (!rendered) return;
+    const outgoing = rendered.outgoing;
 
     const req = this.currentRequest;
     const onBlock = req?.onBlock;
@@ -963,6 +995,9 @@ export class LiveSession {
     // A text block reaching the sink is the model having said its piece; any
     // earlier dropped-thinking episode is moot from here.
     if (block.type === "text") this.undeliveredReplyPending = false;
+    // Counted for every call, tracked or not: `seq` must match the sink's count.
+    const seq = this.nextBlockCall(req);
+    shippedTo?.push({ req, text: rendered.text, outgoing, seq });
     await this.deliverCompletedBlock(req, rendered.text, outgoing);
     // Browser clients share the same owner session: one web outlet per block,
     // even when several requests joined. Provider delivery remains unchanged.
@@ -970,8 +1005,114 @@ export class LiveSession {
     for (const joined of this.mergedRequests) {
       if (!joined.mirrorJoined || !joined.onBlock || seen.has(joined.replyContext?.channel)) continue;
       seen.add(joined.replyContext?.channel);
+      const joinedSeq = this.nextBlockCall(joined);
+      shippedTo?.push({ req: joined, text: rendered.text, outgoing, seq: joinedSeq });
       await this.deliverCompletedBlock(joined, rendered.text, outgoing);
     }
+  }
+
+  /**
+   * What one block would put on the wire, or null when it ships nothing:
+   * `text` the model's words as rendered (renderBlock), `outgoing` the same
+   * with the fabricated-marker advisory when one is due. The outlet rules
+   * every model-text outlet runs (src/agent/CLAUDE.md "Markers").
+   */
+  private prepareBlock(block: ResponseBlock): { text: string; outgoing: string } | null {
+    if (block.type === "thinking" && !this.showThinking) return null;
+    // A scaffold leak is reported once per turn at `result`, over the same
+    // per-block filter — not logged again here.
+    const rendered = renderBlock(block, this.showThinking);
+    if (rendered.kind !== "ship") return null;
+
+    // MARK, DON'T TRUNCATE. The model wrote a line shaped like a fresh inbound
+    // message (`[imessage · …]`, `[group "X"] Sender:`, `<tomo-event …>`,
+    // `System: …`) and, left alone, tends to answer it as if a person had.
+    // The surrounding words are usually a real reply, so the block ships whole
+    // with an advisory on top. Applied HERE and not in renderBlock because
+    // renderBlock also builds the transcript, which must stay verbatim.
+    //
+    // COUNTED AT DETECTION, WHICH IS WHY IT IS RECORDED HERE. This block may
+    // still never reach anybody: there may be no delivery sink (the unowned
+    // -turn drop below), the sink may refuse it as agent-error/silent/NO_REPLY
+    // text, or a suppressed turn may throw it away. The question the counter
+    // answers is "how often does the model fabricate a marker", not "how often
+    // did a marked message land", so it fires on the model's output and the
+    // log line says "detected", not "delivered".
+    recordFabricatedMarkers(this.sessionKey, rendered.fabricatedMarkers);
+    const outgoing = rendered.fabricatedMarkers.length > 0
+      ? markFabricatedText(rendered.text)
+      : rendered.text;
+    return { text: rendered.text, outgoing };
+  }
+
+  /** This turn's record of the main-thread message `uuid` (turnMessages), started if new. */
+  private messageRecord(uuid: string | undefined): { blocks: ResponseBlock[]; shipped: ShippedBlock[] } | undefined {
+    if (!uuid) return undefined;
+    let record = this.turnMessages.get(uuid);
+    if (!record) {
+      record = { blocks: [], shipped: [] };
+      this.turnMessages.set(uuid, record);
+    }
+    return record;
+  }
+
+  /** A new turn (or the end of one): its blocks, messages and held cut-off reply start over. */
+  private resetTurnBlocks(): void {
+    this.parts = [];
+    this.turnMessages.clear();
+    this.heldPartial = null;
+    this.blockCalls.clear();
+  }
+
+  /** The index of the call to `req.onBlock` about to be made (counted whether or not it is tracked). */
+  private nextBlockCall(req: TurnRequest): number {
+    const seq = this.blockCalls.get(req) ?? 0;
+    this.blockCalls.set(req, seq + 1);
+    return seq;
+  }
+
+  /** Ship the reply held as cut off (heldPartial): the turn went on past it. */
+  private async flushHeldPartial(): Promise<void> {
+    const held = this.heldPartial;
+    if (!held) return;
+    this.heldPartial = null;
+    await this.shipBlock(held.block, this.messageRecord(held.uuid)?.shipped);
+  }
+
+  /**
+   * A later message `supersedes` these: their blocks leave `parts` (so the
+   * turn's response no longer carries them) and each one shipped is taken
+   * back through its request's `onBlockRetract`. A held cut-off reply among
+   * them is never sent. Unknown uuids (a user message, an earlier turn) are
+   * left alone.
+   *
+   * Decided (owner, 12/12): a superseded block is not part of the turn's
+   * answer, so it leaves the response, and with it an `always` transcript,
+   * even where the channel could not take it back (iMessage, Telegram). An
+   * `on-delivery` entry already written for a block the web view then drops
+   * stays. Both are rare: the SDK supersedes only after a refusal fallback or
+   * a response it dropped.
+   */
+  private async dropSuperseded(uuids: readonly unknown[]): Promise<void> {
+    let dropped = 0;
+    for (const uuid of uuids) {
+      if (typeof uuid !== "string") continue;
+      const record = this.turnMessages.get(uuid);
+      if (!record) continue;
+      this.turnMessages.delete(uuid);
+      if (this.heldPartial?.uuid === uuid) this.heldPartial = null;
+      const gone = new Set(record.blocks);
+      this.parts = this.parts.filter((part) => !gone.has(part));
+      dropped += record.blocks.length;
+      for (const shipped of record.shipped) {
+        try {
+          await shipped.req.onBlockRetract?.(shipped.text, shipped.outgoing, shipped.seq);
+        } catch (err) {
+          log.warn({ err, session: this.sessionKey }, "Could not take back a superseded block");
+        }
+      }
+    }
+    if (dropped > 0) log.info({ session: this.sessionKey, blocks: dropped }, "Dropped blocks a later assistant message supersedes");
   }
 
   private async deliverCompletedBlock(req: TurnRequest, text: string, outgoing: string): Promise<void> {
@@ -1090,19 +1231,43 @@ export class LiveSession {
         this.turnHadModelFrame = true;
       }
 
+      // `supersedes`: earlier messages of this turn the SDK takes back (a
+      // refusal fallback, a response the CLI dropped). Out of `parts`, and
+      // taken back where they were shipped, before this one goes out. Then a
+      // reply held as cut off (`aborted`) that was not taken back goes out:
+      // the turn went on past it.
+      const frame = event as { uuid?: string; aborted?: boolean; supersedes?: unknown };
+      if (Array.isArray(frame.supersedes) && frame.supersedes.length > 0) await this.dropSuperseded(frame.supersedes);
+      if (this.heldPartial) await this.flushHeldPartial();
+      const record = this.messageRecord(frame.uuid);
+
       for (const block of event.message.content) {
         if (apiError && (isTextBlock(block) || isThinkingBlock(block))) continue;
         // A tool call is work whatever frame announced it: never "nothing ran".
         if (apiError && isToolUseBlock(block)) this.turnHadModelFrame = true;
-        if (isTextBlock(block)) {
-          this.parts.push({ type: "text", text: block.text });
-          await this.shipBlock({ type: "text", text: block.text });
+        if (isTextBlock(block) && frame.aborted === true) {
+          // Cut short, possibly mid-word: held (see heldPartial), with the
+          // mark, and kept in `parts` as a partial reply, not a finished one.
+          if (!block.text.trim()) continue;
+          if (this.heldPartial) await this.flushHeldPartial();
+          const partial: ResponseBlock = { type: "text", text: block.text, partial: true };
+          this.parts.push(partial);
+          record?.blocks.push(partial);
+          this.heldPartial = { ...(frame.uuid ? { uuid: frame.uuid } : {}), block: partial };
+          log.info({ session: this.sessionKey, chars: block.text.length }, "Assistant message cut short (aborted); holding it until the turn ends");
+        } else if (isTextBlock(block)) {
+          const text: ResponseBlock = { type: "text", text: block.text };
+          this.parts.push(text);
+          record?.blocks.push(text);
+          await this.shipBlock(text, record?.shipped);
         } else if (isThinkingBlock(block)) {
           // Kept as a typed block; whether it reaches the channel is decided
           // by renderBlock from the TYPE, never from the text.
           // `redacted_thinking` carries no readable text and never gets here.
-          this.parts.push({ type: "thinking", text: block.thinking });
-          await this.shipBlock({ type: "thinking", text: block.thinking });
+          const thinking: ResponseBlock = { type: "thinking", text: block.thinking };
+          this.parts.push(thinking);
+          record?.blocks.push(thinking);
+          await this.shipBlock(thinking, record?.shipped);
         } else if (isToolUseBlock(block)) {
           this.toolUsesSinceResult++;
           if (block.id) this.pendingToolNames.set(block.id, block.name);
@@ -1267,6 +1432,30 @@ export class LiveSession {
     // rendered (scaffold filter, fabricated-marker advisory), shipped to the
     // sink, and joined into the response below. Never when frames did carry
     // text: the result repeats it.
+    // A reply cut short: shipped now with its mark, or, when the turn failed,
+    // handed to the failure so the owner gets the text and the error as one
+    // message (TurnRunner). Only for the request it belongs to: a joined
+    // request rejected with the same error must not send it again.
+    const held = this.heldPartial;
+    this.heldPartial = null;
+    if (held) {
+      const prepared = this.prepareBlock(held.block);
+      const turnId = this.currentRequest?.replyContext?.turnId;
+      // Without a TurnRunner request behind it (an autonomous turn), it ships here.
+      if (failure && prepared && this.currentRequest?.onBlock && turnId) {
+        // The same requests shipBlock mirrors a block to.
+        const turnIds = [turnId];
+        const seen = new Set([this.currentRequest.replyContext?.channel]);
+        for (const joined of this.mergedRequests) {
+          const id = joined.replyContext?.turnId;
+          if (!joined.mirrorJoined || !joined.onBlock || !id || seen.has(joined.replyContext?.channel)) continue;
+          seen.add(joined.replyContext?.channel);
+          turnIds.push(id);
+        }
+        failure.partialReply = { ...prepared, turnIds };
+      }
+      else await this.shipBlock(held.block, this.messageRecord(held.uuid)?.shipped);
+    }
     if (!failure && !stopped && !this.parts.some((part) => part.type === "text")) {
       const finalText = result.result?.trim();
       if (finalText) {
@@ -1296,7 +1485,7 @@ export class LiveSession {
     }
     const response = rendered.text || (this.droppedThinkingThisTurn || stopped ? "NO_REPLY" : EMPTY_REPLY);
     this.droppedThinkingThisTurn = false;
-    this.parts = [];
+    this.resetTurnBlocks();
     this.unownedTurnDropLogged = false;
     const req = this.currentRequest;
     if (failure?.isAuthFailureBeforeAnyWork && this.resendAfterAuthFailure(req)) return;
@@ -1784,7 +1973,7 @@ export class LiveSession {
         if (!this.isBusy()) {
           this.currentRequest = req;
           this.onTurnClaimed();
-          this.parts = [];
+          this.resetTurnBlocks();
           this.turnSawAssistant = false;
           this.turnApiError = null;
           this.turnHadModelFrame = false;
@@ -1801,7 +1990,7 @@ export class LiveSession {
   }
 
   async send(options: SendOptions): Promise<string> {
-    const { text, images, documents, onBlock, onBlockAbandoned, origin, silentDelivery, replyContext, onPromptHandedOff } = options;
+    const { text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery, replyContext, onPromptHandedOff } = options;
     if (!this.alive) throw new Error("Session is closed");
 
     const content = buildContentBlocks(text, images, documents);
@@ -1823,6 +2012,7 @@ export class LiveSession {
         reject,
         ...(onBlock ? { onBlock } : {}),
         ...(onBlockAbandoned ? { onBlockAbandoned } : {}),
+        ...(onBlockRetract ? { onBlockRetract } : {}),
         ...(silentDelivery ? { silentDelivery } : {}),
         ...(onPromptHandedOff ? { onPromptHandedOff } : {}),
         replyContext,
@@ -1844,7 +2034,7 @@ export class LiveSession {
    * Falls back to a plain send() when no turn is in flight.
    */
   async steer(options: SteerOptions): Promise<string> {
-    const { text, images, documents, onBlock, onBlockAbandoned, origin, audience, join = {} } = options;
+    const { text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, audience, join = {} } = options;
     const { replyContext, onJoined, canJoin, onHandedOff, onPromptHandedOff } = join;
     if (!this.alive) throw new Error("Session is closed");
     // Ingress may have observed a different turn before asynchronous prompt /
@@ -1855,7 +2045,7 @@ export class LiveSession {
     if (replyContext?.channel === "web" && (!this.isBusy() || !this.isInteractiveTurn() || canJoin?.() !== true)) {
       throw new SteerDeclinedError();
     }
-    if (!this.isBusy()) return this.send({ text, images, documents, onBlock, onBlockAbandoned, origin, silentDelivery: false, replyContext, onPromptHandedOff });
+    if (!this.isBusy()) return this.send({ text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery: false, replyContext, onPromptHandedOff });
 
     // THE TURN THIS IS JOINING MAY BE SILENT. A steered message is answered in
     // the in-flight turn's reply text, and a turn started with
@@ -1902,6 +2092,7 @@ export class LiveSession {
         reject,
         ...(onBlock ? { onBlock } : {}),
         ...(onBlockAbandoned ? { onBlockAbandoned } : {}),
+        ...(onBlockRetract ? { onBlockRetract } : {}),
       };
       // Keyed on the text the CLI actually received (note included) — that is
       // what it echoes back, and matchSteerEchoes compares verbatim.

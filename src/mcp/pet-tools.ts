@@ -22,13 +22,13 @@ function loadPet(store: PetStore): PetLoad {
 /**
  * MCP tools for the virtual pet companion system.
  *
- * State is persisted in ~/.tomo/data/pet.json. Each tool call on an existing
- * pet loads fresh state from disk, applies a tick (time-based decay), runs its
- * action, then saves — the file is always the single source of truth.
+ * State is persisted in ~/.tomo/data/pet.json. pet_status, pet_feed, pet_play
+ * and pet_sleep load fresh state from disk, apply a tick (time-based decay),
+ * run their action, then save — the file is always the single source of
+ * truth. pet_hatch does not tick: it writes a new pet.
  *
  * Decay also runs on PetScheduler's timer (started in startForeground), so it
- * does not wait for a tool call; the tools tick too, so what they read and
- * change is current.
+ * does not wait for a tool call.
  */
 export function buildPetTools(petPath?: string) {
   return [

@@ -5,10 +5,9 @@
  * forgotten it, plus the quarantine of a ledger (or rows of one) that will not
  * parse.
  *
- * Its lock is always the innermost one: SessionStore takes it with the
- * registry lock already held and LegacyTranscriptMigration with the transcript
- * lock already held, never the other way round, and nothing here takes either
- * of those.
+ * Its lock is always the innermost one: it may be taken with the registry or
+ * a transcript lock already held (or with neither), but it is never held while
+ * either of those is acquired. Nothing here takes another lock.
  */
 import { readFileSync, existsSync, renameSync, statSync, readdirSync } from "node:fs";
 import { join } from "node:path";

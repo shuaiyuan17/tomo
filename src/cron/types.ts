@@ -52,8 +52,10 @@ export interface CronJob {
   lastCompletedRunId?: string | null;
   /**
    * LEGACY: the marker older versions set to resume an interrupted run.
-   * Interrupted runs are never re-run now, so nothing sets it; it is only
-   * cleared (on dispatch, re-enable, or settling by recoverInterrupted).
+   * Interrupted runs are never re-run now, so nothing sets a NEW one. An
+   * existing marker is cleared on dispatch (markStarted), on re-enable, and by
+   * settleInterruptedRun; rollbackStarted puts it back when shutdown refuses
+   * a dispatch that cleared it.
    */
   interruptedAt?: number | null;
   /** Failed runs of a one-shot ("at") job so far — bounds the retry loop. */

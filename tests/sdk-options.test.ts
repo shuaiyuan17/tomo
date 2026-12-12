@@ -391,6 +391,24 @@ describe("sdkOptions todo-store guard", () => {
   });
 });
 
+describe("sdkOptions settings delivery", () => {
+  // SDK 0.3.345 deprecated leaving settingsDelivery unset with inline
+  // settings: they would ride the CLI's argv, readable by other users.
+  it("sends the inline settings over stdin (initialize), not argv", () => {
+    resetConfig({ model: "claude-sonnet-5" });
+    const opts = sdkOptions(internalServer);
+    expect(opts.settings).toBeTypeOf("object");
+    expect(opts.settingsDelivery).toBe("initialize");
+  });
+
+  it("passes no --settings or --sdk-url of its own, which initialize delivery refuses", () => {
+    resetConfig({ model: "claude-sonnet-5", steering: true });
+    const extra = (sdkOptions(internalServer).extraArgs ?? {}) as Record<string, unknown>;
+    expect(Object.keys(extra)).not.toContain("settings");
+    expect(Object.keys(extra)).not.toContain("sdk-url");
+  });
+});
+
 describe("sdkOptions auto memory", () => {
   it("turns the SDK's own auto memory off: Tomo's memory is the only one", () => {
     resetConfig({ model: "claude-sonnet-5" });

@@ -316,6 +316,13 @@ export function sdkOptions(
     // over stdin in the initialize request (mcpServersDelivery: "initialize"),
     // because an OAuth server's entry carries its bearer token.
     settingSources: [...SDK_SETTING_SOURCES],
+    // The inline settings below go over stdin in the initialize request, not
+    // as a `--settings` argv flag other users of the machine could read.
+    // Leaving this unset is deprecated since SDK 0.3.345 (a later release
+    // makes "initialize" the default). Needs the bundled CLI (2.1.327+); a
+    // launch with our own `--settings` or `--sdk-url` in extraArgs would end
+    // the session, and tomo passes neither.
+    settingsDelivery: "initialize" as const,
     settings: {
       // Tomo keeps its own memory (workspace/memory, written into the system
       // prompt with private/ lines stripped for groups). The SDK's auto memory

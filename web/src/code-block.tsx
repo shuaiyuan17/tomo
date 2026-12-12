@@ -56,10 +56,10 @@ export function CopyButton({ value, fallback, label, text }: { value: string; fa
     navigator.clipboard.writeText(value).then(() => setCopied(true), select);
   };
   return <>
-    <button type="button" data-slot="code-block-copy-button" aria-label={copied ? t("actions.copied") : label ?? t("actions.copyCode")} title={copied ? t("actions.copied") : t("actions.copy")} onClick={copy}
+    <button type="button" data-slot="code-block-copy-button" data-press={text ? "control" : "icon"} aria-label={copied ? t("actions.copied") : label ?? t("actions.copyCode")} title={copied ? t("actions.copied") : t("actions.copy")} onClick={copy}
       className={text
-        ? "inline-flex h-6 items-center gap-1 rounded-md bg-background/80 px-2 font-sans text-[11px] text-muted-foreground ring-1 ring-foreground/10 transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-        : "grid size-6 place-items-center rounded-md bg-background/80 text-muted-foreground ring-1 ring-foreground/10 transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"}>
+        ? "inline-flex h-6 items-center gap-1 rounded-md bg-background/80 px-2 font-sans text-[11px] text-muted-foreground ring-1 ring-foreground/10 transition-[color,scale] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        : "grid size-6 place-items-center rounded-md bg-background/80 text-muted-foreground ring-1 ring-foreground/10 transition-[color,scale] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"}>
       {copied ? <CheckIcon className="size-3.5" aria-hidden="true" /> : <CopyIcon className="size-3.5" aria-hidden="true" />}
       {text && <span aria-hidden="true">{copied ? t("actions.copied") : text}</span>}
     </button>

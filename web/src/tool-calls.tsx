@@ -222,7 +222,7 @@ export const Sources = memo(function Sources({ sources, open, onOpenChange }: { 
       <Trace className="gap-0">
         {shown.map((source) => {
           const host = sourceHost(source.url);
-          return <a key={source.url} href={source.url} {...LINK_PROPS} title={source.url}
+          return <a key={source.url} href={source.url} {...LINK_PROPS} title={source.url} data-press="row"
             className="flex w-fit max-w-full min-w-0 rounded-lg px-1.5 py-0.5 no-underline! outline-none hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring/30">
             <TraceLine>
               <TraceTitle className="text-foreground/85">{source.title ?? shortUrl(source.url)}<span className="sr-only">{t("trace.newTab")}</span></TraceTitle>

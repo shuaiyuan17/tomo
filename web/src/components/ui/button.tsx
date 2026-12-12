@@ -37,6 +37,16 @@ const buttonVariants = cva(
   }
 )
 
+/**
+ * How a button answers a press (styles.css, "Press"): it gives a little, an
+ * icon-only one a little more; a text link nothing. A wide row passes
+ * `data-press="row"` (it tints instead of scaling), which wins over this.
+ */
+function pressOf(variant: VariantProps<typeof buttonVariants>["variant"], size: VariantProps<typeof buttonVariants>["size"]): "control" | "icon" | undefined {
+  if (variant === "link") return undefined
+  return size?.startsWith("icon") ? "icon" : "control"
+}
+
 function Button({
   className,
   variant = "default",
@@ -54,6 +64,7 @@ function Button({
       data-slot="button"
       data-variant={variant}
       data-size={size}
+      data-press={pressOf(variant, size)}
       className={cn(buttonVariants({ variant, size, className }))}
       {...props}
     />

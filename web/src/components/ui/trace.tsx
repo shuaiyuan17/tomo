@@ -47,7 +47,7 @@ function TraceCollapsible({ className, ...props }: React.ComponentProps<typeof C
 
 /** The line that opens a step; the chevron follows it and turns when open. */
 function TraceCollapsibleTrigger({ className, children, ...props }: Omit<React.ComponentProps<typeof CollapsibleTrigger>, "asChild">) {
-  return <CollapsibleTrigger data-slot="trace-collapsible-trigger"
+  return <CollapsibleTrigger data-slot="trace-collapsible-trigger" data-press="row"
     className={cn("group/trace-trigger flex w-fit max-w-full min-w-0 cursor-pointer items-center gap-1 rounded-lg px-1.5 py-1 text-left text-[12px] leading-normal text-muted-foreground transition-colors outline-none",
       "hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/30", className)} {...props}>
     {children}

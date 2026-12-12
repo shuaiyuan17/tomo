@@ -116,8 +116,8 @@ export function RoomView({ scene, revision, status, now, label, handle, onFailur
     onDoubleClick={() => stage.current?.resetView()}>
     <canvas ref={canvas} className={cn("block size-full cursor-grab touch-none transition-opacity duration-[220ms] active:cursor-grabbing", ready ? "opacity-100" : "opacity-0")} />
   </div>
-  {moved ? <button type="button" onClick={() => stage.current?.resetView()} onDoubleClick={(event) => event.stopPropagation()}
-      className="absolute right-3 bottom-2.5 rounded-full bg-background/75 px-2 py-0.5 text-[11px] tracking-[0.02em] text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">{i18n.t("home:resetView")}</button>
+  {moved ? <button type="button" data-press="control" onClick={() => stage.current?.resetView()} onDoubleClick={(event) => event.stopPropagation()}
+      className="absolute right-3 bottom-2.5 rounded-full bg-background/75 px-2 py-0.5 text-[11px] tracking-[0.02em] text-muted-foreground transition-[color,scale] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">{i18n.t("home:resetView")}</button>
       : <span aria-hidden="true" className="pointer-events-none absolute right-3 bottom-2.5 rounded-full bg-background/75 px-2 py-0.5 text-[11px] tracking-[0.02em] text-muted-foreground">{i18n.t("home:dragHint")}</span>}
   </>;
 }

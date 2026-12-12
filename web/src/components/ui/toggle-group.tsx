@@ -60,6 +60,7 @@ function ToggleGroupItem({
   return (
     <ToggleGroupPrimitive.Item
       data-slot="toggle-group-item"
+      data-press="control"
       data-variant={context.variant || variant}
       data-size={context.size || size}
       data-spacing={context.spacing}

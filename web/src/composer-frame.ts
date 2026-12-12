@@ -12,4 +12,4 @@ export const COMPOSER_FORM = "flex items-end gap-1 rounded-[14px] border bg-card
  * sets another font size sets a line height and padding that add up to 36px.
  */
 export const COMPOSER_FIELD = "min-h-9 flex-1 resize-none rounded-none border-0 bg-transparent! py-1.5 pl-1.5 leading-6 shadow-none placeholder:text-muted-foreground focus-visible:ring-0";
-export const COMPOSER_SEND = "size-9 shrink-0 rounded-[10px] transition-[background-color,scale] hover:bg-primary/85 active:scale-[0.94] disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100";
+export const COMPOSER_SEND = "size-9 shrink-0 rounded-[10px] transition-[background-color,scale] hover:bg-primary/85 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100";

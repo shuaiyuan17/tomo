@@ -121,7 +121,7 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
           <GroupHeading>{t("subsession.group")}</GroupHeading>
           <ul className="m-0 list-none space-y-0.5 p-0">
             {subs.shown.map((task) => <SubsessionCard key={task.id} task={task} onOpen={() => setOpenedSub(task.id)} />)}
-            {subs.earlier.length > 0 && <li><button type="button" data-testid="subsessions-earlier" aria-expanded={showEarlier} onClick={() => setShowEarlier((old) => !old)}
+            {subs.earlier.length > 0 && <li><button type="button" data-press="row" data-testid="subsessions-earlier" aria-expanded={showEarlier} onClick={() => setShowEarlier((old) => !old)}
               className={FOLD_ROW}>
               <ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0 transition-transform", showEarlier && "rotate-90")} />{t("subsession.earlier", { count: subs.earlier.length, n: formatNumber(subs.earlier.length) })}</button>
               <Collapsible open={showEarlier}><CollapsibleContent>
@@ -237,7 +237,7 @@ const TaskCard = memo(function TaskCard({ task, depth, guide, onOpen, motion, ch
   const title = !shell ? task.description || t("untitled")
     : <span data-shell-label className={isProseDescription(task.description) ? undefined : "font-mono text-[12px] font-normal"}>{shellLabel(task.description)}</span>;
   return <li ref={motion?.includes("motion-exit") ? measureExit : undefined} style={{ marginLeft: depth * INDENT }} className={cn("relative", motion)}>
-    <button type="button" data-task-row={task.taskId} title={shell ? t("shellTitle", { label: shellLabel(task.description), command: task.description }) : [task.description, taskKind(task)].filter(Boolean).join("\n\n")} onClick={() => onOpen(task)} className={ROW}>
+    <button type="button" data-press="row" data-task-row={task.taskId} title={shell ? t("shellTitle", { label: shellLabel(task.description), command: task.description }) : [task.description, taskKind(task)].filter(Boolean).join("\n\n")} onClick={() => onOpen(task)} className={ROW}>
       <RowText mark={taskMark(task.state, childrenRunning)} title={title} dim={!running}
         meta={[<span data-task-kind className={NAME}>{taskKind(task)}</span>,
           task.model && <span data-row-model title={task.model} className={MODEL_NAME}>{modelLabel(task.model)}</span>,
@@ -256,7 +256,7 @@ export const SubsessionCard = memo(function SubsessionCard({ task, onOpen }: { t
   const open = isOpenSubsession(task);
   const detail = state === "needsYou" ? task.ownerAction : open ? task.step : undefined;
   return <li data-subsession-row={task.id}>
-    <button type="button" onClick={onOpen} title={`${task.title}\n\n${t("subsession.openTitle", { id: task.id })}`} className={ROW}>
+    <button type="button" data-press="row" onClick={onOpen} title={`${task.title}\n\n${t("subsession.openTitle", { id: task.id })}`} className={ROW}>
       <RowText mark={subsessionMark(state)} progress={task.progress} title={task.title} dim={!open}
         meta={[<span data-subsession-id className="font-mono text-[10.5px]">{task.id}</span>,
           (task.model || task.backend === "managed" || task.agent) && <span data-row-model title={task.model} className={cn(MODEL_NAME, "inline-flex items-center gap-0.5")}>
@@ -277,7 +277,7 @@ function cloudSpend(task: WebSubsession): { spentUsd?: number; budgetUsd?: numbe
 function FoldedShells({ count, depth, guide, open, onToggle, motion }:
   { count: number; depth: number; guide?: TreeGuide; open: boolean; onToggle: () => void; motion?: string }) {
   return <li ref={motion?.includes("motion-exit") ? measureExit : undefined} style={{ marginLeft: depth * INDENT }} className={cn("relative", motion)}>
-    <button type="button" aria-expanded={open} onClick={onToggle} className={FOLD_ROW}>
+    <button type="button" data-press="row" aria-expanded={open} onClick={onToggle} className={FOLD_ROW}>
       <ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />{i18n.t("tasks:foldedShells", { count })}</button>
     {guide && <TreeLines depth={depth} guide={guide} elbowY={15} />}
   </li>;

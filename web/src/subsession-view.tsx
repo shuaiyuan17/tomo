@@ -293,7 +293,7 @@ export function ProgressFold({ summary, open, onOpenChange, children }: { summar
   const count = summary.total !== undefined ? t("subsession.progress.count", { done: summary.done, total: summary.total }) : undefined;
   return <Collapsible open={open} onOpenChange={onOpenChange} data-testid="subsession-progress"
     className="overflow-hidden rounded-lg border bg-card/70">
-    <CollapsibleTrigger title={open ? t("subsession.progress.hide", { agent }) : t("subsession.progress.show", { agent })}
+    <CollapsibleTrigger data-press="row" title={open ? t("subsession.progress.hide", { agent }) : t("subsession.progress.show", { agent })}
       className="group flex w-full cursor-pointer items-center gap-2 px-2.5 py-1.5 text-left transition-colors hover:bg-foreground/[0.04] focus-visible:outline-offset-0">
       <SummaryMark look={summary.look} />
       <span className="sr-only">{t("subsession.progress.label", { agent })}</span>

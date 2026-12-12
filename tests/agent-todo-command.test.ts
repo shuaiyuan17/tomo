@@ -118,18 +118,22 @@ describe("/todo chat command", () => {
     await agent.stop();
   });
 
-  it("in a group, shows only that group's items, and only the owner may change them", async () => {
+  it("in a group, shows only that group's items, and ignores anyone but the owner", async () => {
     const { agent, tg, store } = setup();
+    // A member's /todo, list or change, is not run and gets no reply.
     await tg.simulateCommand("todo", GROUP, "Member", undefined, "99999");
+    await tg.simulateCommand("todo", GROUP, "Member", "add Buy snacks", "99999");
+    expect(tg.sent).toEqual([]);
+    expect(store.list()).toHaveLength(3);
+    await tg.simulateCommand("todo", GROUP, "Shuai", undefined, OWNER_ID);
     expect(tg.sent[0].chatId).toBe(GROUP);
     expect(tg.sent[0].text).toContain("group trip planning");
     expect(tg.sent[0].text).not.toContain("owner private errand");
     expect(tg.sent[0].text).not.toContain("other group secret");
-    await tg.simulateCommand("todo", GROUP, "Member", "add Buy snacks", "99999");
-    expect(tg.sent[1].text).toBe("Only the owner can change todos.");
+    tg.clearDelivered();
     // The owner, not summoned: the group's own scope — another chat's item is out of reach.
     await tg.simulateCommand("todo", GROUP, "Shuai", "done t-1", OWNER_ID);
-    expect(tg.sent[2].text).toBe("No open todo t-1 in this conversation.");
+    expect(tg.sent[0].text).toBe("No open todo t-1 in this conversation.");
     await tg.simulateCommand("todo", GROUP, "Shuai", "add Buy snacks", OWNER_ID);
     expect(store.list().find((i) => i.title === "Buy snacks")).toMatchObject({ session: `telegram:${GROUP}`, source: "owner" });
     expect(store.list()).toHaveLength(4);
@@ -148,8 +152,7 @@ describe("/todo chat command", () => {
     expect(dm[0].text).toContain("owner private errand");
     tg.clearDelivered();
     await tg.simulateCommand("todo", GROUP, "Member", undefined, "99999");
-    expect(tg.sent.map((m) => m.chatId)).toEqual([GROUP]);
-    expect(tg.sent[0].text).not.toContain("owner private errand");
+    expect(tg.sent).toEqual([]);
     await agent.stop();
   });
 

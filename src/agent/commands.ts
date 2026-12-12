@@ -133,6 +133,17 @@ export class ChatCommandHandler {
       return;
     }
 
+    // In a group, only the owner's commands count. Anyone else's is not run
+    // and gets no reply, not even a refusal: a group can hold another
+    // person's bot (their own /summon, /pause or /new is meant for it), and
+    // a "⚠️ Only the owner…" answer to each of those is noise. The command
+    // never reaches the model either: channels hand commands only to this
+    // handler. Fails closed: with no owner configured, no group command runs.
+    if (isGroupSessionKey(`${channel.name}:${chatId}`) && !this.isOwner(channel, senderId)) {
+      log.info({ channel: channel.name, chat: redactChatIdForLog(chatId), command }, "Group command ignored (sender is not the owner)");
+      return;
+    }
+
     if (this.restoringConfig) {
       await this.reply(channel, chatId, t("restoring"));
       return;
@@ -424,24 +435,19 @@ export class ChatCommandHandler {
   /**
    * /todo: the todo list for THIS chat's scope, answered by the harness — no
    * model call. Same routing as /tasks: a DM sees the owner's scope (every
-   * item); a group sees only its own items, and only the owner may add, finish
-   * or drop there; a group summoned into the owner's session with the owner as
+   * item); a group sees only its own items (only the owner's commands count
+   * in a group: handle()); a group summoned into the owner's session with the owner as
    * sender gets the owner's scope, with the reply sent to the owner's private
    * DM and only "Sent to your DM." in the group.
    */
   private async handleTodoCommand(channel: Channel, chatId: string, resolvedKey: string, args: string | undefined, senderId?: string): Promise<void> {
-    const t = ownerT("commands");
     const parsed = parseTodoArgs(args);
     if (!parsed) {
       await this.reply(channel, chatId, todoUsage());
       return;
     }
+    // In a group the sender is the owner (handle() ignores anyone else's commands).
     const scope = this.groupScope(channel, chatId, senderId);
-    // A group's own items: anyone may list them, only the owner may change them.
-    if (scope && !scope.ownerDm && parsed.kind !== "list" && !this.ownerFor(channel, senderId)) {
-      await this.reply(channel, chatId, t("todo.ownerOnly"));
-      return;
-    }
     const key = scope?.key ?? resolvedKey;
     let text: OwnerText;
     try {
@@ -531,12 +537,10 @@ export class ChatCommandHandler {
       return;
     }
 
+    // handle() ignores a group command from anyone but the owner, so this
+    // only fails if the owner config changed in between: stay silent then too.
     const identity = this.ownerFor(channel, senderId);
-    if (!identity) {
-      log.info({ channel: channel.name, chatId, sender: senderName }, "/summon refused (sender is not the owner)");
-      await this.reply(channel, chatId, t("summon.ownerOnly"));
-      return;
-    }
+    if (!identity) return;
 
     const already = this.deps.router.getSummonedIdentity(channel.name, chatId);
     if (already) {
@@ -565,9 +569,9 @@ export class ChatCommandHandler {
   /**
    * /pause drops ALL of a group's inbound messages at receipt — nothing
    * reaches the agent, its context, or the transcript — until someone sends
-   * /resume. Group-only; ANY group member can pause or resume (no owner
-   * check). Slash commands keep flowing while paused — that is how /resume
-   * gets through.
+   * /resume. Group-only and, like every group command, the owner's alone
+   * (handle() ignores anyone else's). Slash commands keep flowing while
+   * paused — that is how /resume gets through.
    */
   private async handlePauseCommand(
     channel: Channel,

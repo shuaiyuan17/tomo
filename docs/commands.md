@@ -39,7 +39,7 @@ tomo uninstall         # Stop Tomo and remove the login item (keeps your data)
 
 ## Chat commands
 
-These are answered by Tomo itself, without a model call. Replies follow config `locale` (`"en"` or `"zh-Hans"`; unset is English); the command names and reply syntax stay the same in every language. Telegram's command menu is English by default and Chinese for clients set to Chinese.
+These are answered by Tomo itself, without a model call. In a group, only the owner's commands count: anyone else's slash command is not run, gets no reply (not even a refusal) and never reaches the model, since the group may hold another person's bot that the command was meant for. Replies follow config `locale` (`"en"` or `"zh-Hans"`; unset is English); the command names and reply syntax stay the same in every language. Telegram's command menu is English by default and Chinese for clients set to Chinese.
 
 | Command | Description |
 |---------|-------------|
@@ -58,7 +58,7 @@ These are answered by Tomo itself, without a model call. Replies follow config `
 | `/pet` | Check Tomo's pet's mood, growth stage, and stats |
 | `/summon` | (groups) Pull your main DM session into this group temporarily |
 | `/dismiss` | (groups) Hand the group back to its own Tomo session |
-| `/pause` | (groups) Ignore ordinary messages in this group (not read, not remembered) until `/resume`; slash commands, including `/resume`, still work. Any member can use it |
+| `/pause` | (groups) Ignore ordinary messages in this group (not read, not remembered) until `/resume`; slash commands, including `/resume`, still work |
 | `/resume` | (groups) Lift a `/pause` |
 
 ### `/rewind`
@@ -83,7 +83,7 @@ With sub-sessions on (`subsessions.enabled`, see [configuration](configuration.m
 
 `/todo` answers in plain text: what is waiting on you first, then the first ten of Tomo's own, then a count of the rest (`/todo all` lists everything, including what waits on someone else). `/todo add <text>` adds an item waiting on Tomo, with the text as both title and next step (your items are never refused by the open cap, but they count toward it). `/todo done t-12` and `/todo drop t-12 [reason]` close one.
 
-Your DM sees every item. A group sees only its own items, and only you can add, finish or drop there; in a summoned group your full list goes to your private DM and the group sees only "Sent to your DM.". See [Todos](todos.md).
+Your DM sees every item. A group sees only its own items (and only your `/todo` counts there); in a summoned group your full list goes to your private DM and the group sees only "Sent to your DM.". See [Todos](todos.md).
 
 ### `/summon` and `/dismiss`
 

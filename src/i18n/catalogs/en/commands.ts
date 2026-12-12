@@ -81,13 +81,9 @@ export const commands = {
     unavailable: "Tasks are unavailable: /tasks reads the web UI's Tasks panel, and the web UI is off.",
     subsessionHint: "/s lists every sub-session; /s 12 shows one.",
   },
-  todo: {
-    ownerOnly: "Only the owner can change todos.",
-  },
   summon: {
     noneHere: "⚠️ No main session is summoned here.",
     dismissed: "👋 Handed back to this group's own Tomo session.",
-    ownerOnly: "⚠️ Only the owner can summon the main session.",
     already: "⚠️ Main session dm:{{identity}} is already summoned here. /dismiss first to hand back.",
     summoned: "📞 {{owner}}'s main Tomo session is now handling this group. /dismiss hands back to the group's own session.",
     summonedExpiry: "📞 {{owner}}'s main Tomo session is now handling this group. /dismiss hands back to the group's own session; it also hands back automatically after {{minutes}}m of inactivity.",

@@ -126,7 +126,7 @@ describe("DM admission (fails closed)", () => {
     await agent.stop();
   });
 
-  it("/model is refused for a non-owner in an activated group", async () => {
+  it("/model from a non-owner in an activated group is ignored without a reply", async () => {
     useRealAdmission();
     resetConfig({
       channelAllowlists: { telegram: ["-100777"] },
@@ -138,7 +138,7 @@ describe("DM admission (fails closed)", () => {
     agent.addChannel(tg);
 
     await tg.simulateCommand("model", "-100777", "Member", "opus-1m", "99999");
-    expect(tg.sent.map((m) => m.text)).toEqual([expect.stringContaining("Only the owner")]);
+    expect(tg.sent).toEqual([]);
     expect(JSON.parse(readFileSync(agentEnv.configFilePath, "utf-8"))).toEqual({ model: "claude-haiku-4-5" });
 
     await agent.stop();

@@ -80,13 +80,9 @@ export const commands = {
     unavailable: "无法查看任务：/tasks 读取的是 web UI 的任务面板，而 web UI 没有开启。",
     subsessionHint: "/s 列出全部子会话，/s 12 查看其中一个。",
   },
-  todo: {
-    ownerOnly: "只有 owner 能修改待办。",
-  },
   summon: {
     noneHere: "⚠️ 这里没有召唤主 session。",
     dismissed: "👋 已交回给这个群自己的 Tomo session。",
-    ownerOnly: "⚠️ 只有 owner 能召唤主 session。",
     already: "⚠️ 主 session dm:{{identity}} 已经在这里了。请先用 /dismiss 交回。",
     summoned: "📞 现在由 {{owner}} 的主 Tomo session 处理这个群。/dismiss 可交回给群自己的 session。",
     summonedExpiry: "📞 现在由 {{owner}} 的主 Tomo session 处理这个群。/dismiss 可交回给群自己的 session；群里 {{minutes}} 分钟没有动静也会自动交回。",

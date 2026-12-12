@@ -164,6 +164,12 @@ interface TurnTally {
    * one lost.
    */
   undelivered: Set<string>;
+  /**
+   * The SDK compacted the conversation on its own during the turn
+   * (noteAutoCompaction): the task-record reminder that compaction asked for
+   * is still owed, even when this turn carried an earlier one.
+   */
+  autoCompacted?: boolean;
 }
 
 interface PlannedTurn {
@@ -2390,7 +2396,7 @@ export class SubsessionService {
         this.inflight.delete(id);
         // Refused turns count only in a row: a turn with no refusal ends the
         // streak. Not a compact turn: it is not the task choosing to go on,
-        // and with the context over its limit one runs before every turn.
+        // and an owed compactPending runs one before the next turn.
         if (turn.kind !== "compact" && this.finishRefusals.get(id)?.turn !== serial) this.finishRefusals.delete(id);
       }
       if (outcome.budget?.unsent) {
@@ -2669,6 +2675,7 @@ export class SubsessionService {
     // what it carried: like a failed turn, it keeps its inputs. A turn that
     // carried none has nothing to keep.
     const failedTexts = [...(this.tally.get(id)?.undelivered ?? [])];
+    const autoCompacted = this.tally.get(id)?.autoCompacted === true;
     const lost = (failedTexts.length > 0 && turn.throughSeq > 0) || outcome.answerUndelivered === true;
     this.tally.delete(id);
     const keep = !outcome.ok || lost;
@@ -2692,7 +2699,8 @@ export class SubsessionService {
           r.interruptStreak = 0;
           if (turn.start) r.startDelivered = true;
           if (turn.resume) r.resumeNeeded = false;
-          if (turn.afterCompact) r.postCompactReminder = false;
+          // A reminder the SDK's own compaction asked for during this turn is still owed.
+          if (turn.afterCompact && !autoCompacted) r.postCompactReminder = false;
         }
         if (!keep) {
           r.failStreak = 0;
@@ -2732,11 +2740,6 @@ export class SubsessionService {
         // a wait whose turn ended for a turn cut short, and requeue the task
         // without their answer (a restart is not the owner).
         if (r.status === "waiting" && r.waitingOn === "owner" && (keep || r.pendingInput.length > 0)) r.heldThrough = Math.max(r.heldThrough ?? 0, lastInputSeq(r));
-        const usage = this.backendFor(r).contextUsage(r);
-        if (outcome.ok && usage && !usage.estimated && usage.used > this.deps.config().maxContextTokens && !r.compactPending && this.traitsOf(r).harnessCompact) {
-          log.info({ id, used: usage.used, limit: this.deps.config().maxContextTokens }, "Sub-session context over its limit; compacting before the next turn");
-          r.compactPending = true;
-        }
       });
     } catch (err) {
       // Nothing was consumed: the inputs go out again, said to be possibly
@@ -3279,6 +3282,9 @@ export class SubsessionService {
    * turn). Kept with the task's other compactions, with the sizes the SDK
    * gave. The turn's own reading follows when it ends (`lastContextTokens`).
    * A `/compact` turn is not told here: its result is recorded when it ends.
+   * Like after a `/compact`, the task's next turn starts with its task record
+   * (postCompactReminder): the SDK's summary does not carry the plan, the
+   * checkpoint or what the owner asked for in full.
    */
   noteAutoCompaction(sessionKey: string, sizes: { before?: number; after?: number }): void {
     const id = taskIdFromSessionKey(sessionKey);
@@ -3289,7 +3295,10 @@ export class SubsessionService {
       this.store.update(id, (r) => {
         const entry: SubsessionCompaction = { at: this.now(), by: "auto", ok: true, ...(before !== undefined ? { before } : {}), ...(after !== undefined ? { after } : {}) };
         r.compactions = [...(r.compactions ?? []), entry].slice(-COMPACTIONS_KEEP);
+        r.postCompactReminder = true;
       });
+      // The running turn must not clear it when it ends (afterTurn).
+      this.tallyOf(id).autoCompacted = true;
     } catch (err) {
       log.warn({ err, id }, "Could not record a sub-session's automatic compaction");
     }
@@ -3314,7 +3323,7 @@ export class SubsessionService {
       const background = this.backendFor(record).hasBackgroundWork?.(record) === true;
       return { ok: false, error: background
         ? `${id}'s own background work is still running; it can't be compacted until that is done.`
-        : `${id} is ${record.status === "queued" ? "queued" : "running or has a turn about to start"}; it can't be compacted now. Between its turns it is compacted on its own when over subsessions.maxContextTokens; try again once it is idle (waiting or finished, with nothing running).` };
+        : `${id} is ${record.status === "queued" ? "queued" : "running or has a turn about to start"}; it can't be compacted now. Its session also compacts on its own when its context nears the window; try again once it is idle (waiting or finished, with nothing running).` };
     }
     if (!this.backendFor(record).hasSession(record)) return { ok: false, error: `${id} has no conversation yet; there is nothing to compact.` };
     // Its turn would be held for the registry (mayRun): not accepted now, rather than dropped later.

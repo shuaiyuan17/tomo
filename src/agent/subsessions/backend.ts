@@ -44,7 +44,7 @@ export type TaskBackendKind = "local" | "managed" | "acp";
 export interface BackendTraits {
   /** Its turns spend the Claude subscription's quota, so the quota gate (subsessions.quotaPauseAtPct) holds them. */
   readonly claudeQuota: boolean;
-  /** Tomo compacts its conversation with `/compact` (task_compact, the idle reminder, subsessions.maxContextTokens). */
+  /** Tomo compacts its conversation with `/compact` (task_compact, the idle reminder); it also gets subsessions.maxContextTokens as its SDK auto-compact window. */
   readonly harnessCompact: boolean;
   /** It works on this machine's files, so a `MEDIA:` / `STICKER:` line in what it says names a real file. */
   readonly localFiles: boolean;

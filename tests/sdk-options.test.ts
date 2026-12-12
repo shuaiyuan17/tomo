@@ -568,6 +568,26 @@ describe("sdkOptions: a sub-session's task tools are its own, not its subagents'
   });
 });
 
+describe("sdkOptions: a sub-session's auto-compact window follows subsessions.maxContextTokens", () => {
+  const task = () => sdkOptions(internalServer, undefined, undefined, { sessionKey: "task:s1", subsession: { staticPrompt: "task prompt", groupScope: false } as never });
+
+  it("passes nothing when unset: the SDK keeps its own default window", () => {
+    resetConfig({ subsessions: { ...mockConfig.subsessions, maxContextTokens: null } });
+    vi.stubEnv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", undefined);
+    expect(task().env).not.toHaveProperty("CLAUDE_CODE_AUTO_COMPACT_WINDOW");
+    expect(task().env).not.toHaveProperty("DISABLE_AUTO_COMPACT");
+  });
+
+  it("hands a set value to the task session's SDK as CLAUDE_CODE_AUTO_COMPACT_WINDOW, and to no other session", () => {
+    resetConfig({ subsessions: { ...mockConfig.subsessions, maxContextTokens: 250_000 } });
+    vi.stubEnv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", undefined);
+    expect(task().env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe("250000");
+    expect(buildSdkEnv({ disableAutoCompact: false, model: mockConfig.model, sessionKey: "task:s2" }).CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe("250000");
+    expect(sdkOptions(internalServer, undefined, undefined, { sessionKey: "dm:shuai" }).env).not.toHaveProperty("CLAUDE_CODE_AUTO_COMPACT_WINDOW");
+    expect(sdkOptions(internalServer, undefined, undefined, { sessionKey: "telegram:-100123" }).env).not.toHaveProperty("CLAUDE_CODE_AUTO_COMPACT_WINDOW");
+  });
+});
+
 describe("sdkOptions: a sub-session gets no silent-turn reminder", () => {
   it("sets CLAUDE_CODE_SILENT_TURN_REMINDER=0 on a task session's child, and leaves other sessions alone", () => {
     resetConfig();

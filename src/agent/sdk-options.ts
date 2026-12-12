@@ -41,9 +41,9 @@ import { ensureRedactionReady, redactionReady, scrubDeep, WITHHELD_OUTPUT, withh
  *  unless config.lcm.groupCompactStyle="sdk"). When false, SDK auto-compact is
  *  in charge and the harness skips its compaction nudges. */
 export function usesLcmCompact(sessionKey: string): boolean {
-  // A sub-session is compacted by the harness with `/compact` at
-  // subsessions.maxContextTokens; SDK auto-compact stays on as the backstop
-  // for a model whose window is smaller than that limit.
+  // A sub-session follows the SDK's own auto-compaction (its window is
+  // subsessions.maxContextTokens when set, see buildSdkEnv); the harness
+  // compacts one only when asked (task_compact).
   if (isTaskSessionKey(sessionKey)) return false;
   if (!isGroupSessionKey(sessionKey)) return true;
   return config.lcm.groupCompactStyle !== "sdk";
@@ -529,6 +529,11 @@ export function buildSdkEnv(args: {
   }
   if (args.unattended || (args.sessionKey && isTaskSessionKey(args.sessionKey))) {
     Object.assign(env, SUBSESSION_SDK_ENV);
+    // subsessions.maxContextTokens is the task's auto-compact window. Unset,
+    // nothing is passed and the SDK keeps its own default (about 367K on a
+    // 1M model's 400K "auto" window).
+    const window = config.subsessions?.maxContextTokens ?? null;
+    if (window !== null && !args.disableAutoCompact) env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = String(window);
   }
   // Stamp the session's own key into its SDK child env. The Bash tool
   // inherits it, so CLI commands a session runs (`tomo restart --reason ...`)

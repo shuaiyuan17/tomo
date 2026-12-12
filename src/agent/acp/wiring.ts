@@ -2,8 +2,10 @@
  * How the daemon wires agent CLI tasks (backend `acp`): the backend over the
  * task table and the task bridge, and where a new task may work.
  */
-import { realpathSync, statSync } from "node:fs";
+import { lstatSync, realpathSync, rmSync, statSync } from "node:fs";
 import { join, sep } from "node:path";
+import type { SubsessionRecord } from "../subsessions/types.js";
+import { scratchIdentity } from "./scratch.js";
 import { config, type AcpConfig } from "../../config.js";
 import { buildAcpSubsessionPrompt } from "../subsessions/prompt.js";
 import type { SubsessionService } from "../subsessions/service.js";
@@ -55,6 +57,12 @@ export function acpPlace(acp: Pick<AcpConfig, "agents" | "roots">, workspaceDir:
     try { r = realpathSync(root); } catch { return false; }
     return real === r || real.startsWith(r.endsWith(sep) ? r : r + sep);
   });
+  // Tomo's own scratch directories are not a place to work in: one is deleted with its task.
+  let scratchRoot: string | undefined;
+  try { scratchRoot = realpathSync(join(workspaceDir, "tmp", "tasks")); } catch { scratchRoot = undefined; }
+  if (scratchRoot && (real === scratchRoot || real.startsWith(scratchRoot + sep))) {
+    return { ok: false, error: `${cwd} is inside Tomo's task scratch directories, which are deleted with their tasks. Choose a directory of your own.` };
+  }
   if (!inside) {
     return { ok: false, error: acp.roots.length
       ? `${cwd} is not inside acp.roots (${acp.roots.join(", ")}).`
@@ -66,4 +74,48 @@ export function acpPlace(acp: Pick<AcpConfig, "agents" | "roots">, workspaceDir:
 /** acpPlace against the live config. */
 export function acpPlaceNow(agent: string, cwd?: string): ReturnType<typeof acpPlace> {
   return acpPlace(config.acp, config.workspaceDir, agent, cwd);
+}
+
+/** How removing a scratch directory went: `skipped`, not one Tomo made for this task (never touched). */
+export type ScratchRemoval = "removed" | "absent" | "skipped";
+
+const isMissing = (err: unknown) => (err as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
+
+/**
+ * Delete an ended acp task's own scratch directory (SubsessionServiceDeps.acpRemoveScratch).
+ * Only the directory Tomo made for it: the record must say `scratch`, and
+ * `scratchMade` must be the identity of the directory there now (Tomo created
+ * that very directory; one put in its place later is not it), its cwd
+ * must be exactly `<workspace>/tmp/tasks/<id>`, and that path must resolve to
+ * itself under the workspace's real path (no link at it or at any directory
+ * between the workspace and it). A cwd the owner gave is never touched.
+ * Missing already: `absent`. Any other error throws (the sweep tries again).
+ */
+export function removeAcpScratch(workspaceDir: string, record: Pick<SubsessionRecord, "id" | "backend" | "acp">): ScratchRemoval {
+  if (record.backend !== "acp" || record.acp?.scratch !== true || !record.acp.scratchMade) return "skipped";
+  const expected = join(workspaceDir, "tmp", "tasks", record.id);
+  if (record.acp.cwd !== expected) return "skipped";
+  let real: string;
+  try {
+    const stat = lstatSync(expected);
+    // Not a directory (a link), or not the one Tomo made (replaced since).
+    if (!stat.isDirectory() || scratchIdentity(stat) !== record.acp.scratchMade) return "skipped";
+    real = realpathSync(expected);
+  } catch (err) {
+    if (isMissing(err)) return "absent";
+    throw err;
+  }
+  if (real !== join(realpathSync(workspaceDir), "tmp", "tasks", record.id)) return "skipped";
+  // Deleted by its resolved path. A process that swaps a directory on that
+  // path for a link between this check and the delete could still redirect
+  // it; Node has no fd-relative delete to close that, and such a process runs
+  // as the owner and can delete what it likes anyway. What this guards
+  // against is a link already there.
+  rmSync(real, { recursive: true, force: true });
+  return "removed";
+}
+
+/** removeAcpScratch against the live config. */
+export function removeAcpScratchNow(record: Pick<SubsessionRecord, "id" | "backend" | "acp">): ScratchRemoval {
+  return removeAcpScratch(config.workspaceDir, record);
 }

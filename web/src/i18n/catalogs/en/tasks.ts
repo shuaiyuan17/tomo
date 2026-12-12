@@ -27,7 +27,7 @@ export const tasks = {
   command: { heading: "Command", truncated: "\n… (truncated)" },
   subsession: {
     group: "Sub-sessions", openTitle: "Open {{id}} to talk to it",
-    cloud: "Runs in the cloud (Claude Managed Agents)", cloudSpend: "{{spent}} of {{budget}} spent", cloudSpent: "{{spent}} spent",
+    cloud: "Runs in the cloud (Claude Managed Agents)", agentCli: "Runs in {{agent}} on this machine", agentQuota: "quota unknown (counts against your {{agent}} subscription)", cloudSpend: "{{spent}} of {{budget}} spent", cloudSpent: "{{spent}} spent",
     earlier_one: "{{n}} earlier", earlier_other: "{{n}} earlier",
     state: { working: "Working", background: "Waiting on background work", active: "Active", queued: "Queued", waitingOwner: "Waiting for you", needsYou: "Needs you", waiting: "Waiting", finished: "Done", cancelled: "Cancelled", failed: "Failed" },
     conversation: "Conversation with {{id}}",

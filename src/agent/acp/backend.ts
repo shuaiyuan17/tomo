@@ -24,7 +24,9 @@
  * `session/cancel` ends a turn but does not stop a shell command the agent
  * started: stopping a task kills the agent's whole process group.
  */
-import { mkdirSync } from "node:fs";
+import { lstatSync, mkdirSync } from "node:fs";
+import { scratchIdentity } from "./scratch.js";
+import { dirname } from "node:path";
 import { log } from "../../logger.js";
 import type { AcpAgentConfig } from "../../config.js";
 import { truncate } from "../subsessions/record-helpers.js";
@@ -104,6 +106,8 @@ export class AcpBackend implements TaskBackend {
   private readonly live = new Map<string, Live>();
   /** Starts in progress before the agent process exists (its bridge is opening): a stop cancels them. */
   private readonly opening = new Map<string, { cancelled: boolean }>();
+  /** Tasks whose agent is being ended (kill not yet done), with how many ends are in progress. */
+  private readonly ending = new Map<string, number>();
 
   constructor(private readonly deps: AcpBackendDeps) {}
 
@@ -201,6 +205,15 @@ export class AcpBackend implements TaskBackend {
     return this.live.get(record.id)?.turn !== undefined;
   }
 
+  /**
+   * The task's agent may still be at work in its directory: starting, live,
+   * or ending (its process group not yet gone). Nothing under its cwd is
+   * deleted while this holds (the scratch cleanup).
+   */
+  holdsWorkdir(record: Pick<BackendRecord, "id">): boolean {
+    return this.live.has(record.id) || this.opening.has(record.id) || this.ending.has(record.id);
+  }
+
   hasLiveSession(record: BackendRecord): boolean {
     const live = this.live.get(record.id);
     return !!live?.ready && live.conn.alive;
@@ -259,6 +272,27 @@ export class AcpBackend implements TaskBackend {
     return created;
   }
 
+  /**
+   * The task's scratch directory. Only one this call creates is recorded,
+   * by its identity (`scratchMade`: device, inode and birth time, written before the
+   * agent starts): the cleanup deletes that directory and nothing else, not
+   * one put in its place later. One already there is worked in but never
+   * deleted, and so is one whose identity could not be written (a crash
+   * between the two leaves it behind, in Tomo's tmp/, rather than risk
+   * deleting what is not ours).
+   */
+  private makeScratch(id: string, state: AcpTaskState): void {
+    mkdirSync(dirname(state.cwd), { recursive: true, mode: 0o700 });
+    try {
+      mkdirSync(state.cwd, { mode: 0o700 });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "EEXIST") return;
+      throw err;
+    }
+    const made = scratchIdentity(lstatSync(state.cwd));
+    this.deps.updateAcp(id, (s) => { s.scratchMade = made; });
+  }
+
   private async spawn(record: SubsessionRecord, state: AcpTaskState, agent: AcpAgentConfig): Promise<Live> {
     const id = record.id;
     // A stop while the bridge opens must keep the agent from starting at all.
@@ -266,7 +300,7 @@ export class AcpBackend implements TaskBackend {
     this.opening.set(id, token);
     let bridge: OpenTaskBridge;
     try {
-      if (state.scratch) mkdirSync(state.cwd, { recursive: true, mode: 0o700 });
+      if (state.scratch) this.makeScratch(id, state);
       bridge = await this.deps.openBridge(record.sessionKey);
     } finally {
       if (this.opening.get(id) === token) this.opening.delete(id);
@@ -473,12 +507,18 @@ export class AcpBackend implements TaskBackend {
     if (!live) return;
     this.live.delete(id);
     live.ended = true;
-    if (live.turn && live.sessionId) {
-      live.turn.cancelSent = true;
-      live.conn.cancel(live.sessionId);
+    this.ending.set(id, (this.ending.get(id) ?? 0) + 1);
+    try {
+      if (live.turn && live.sessionId) {
+        live.turn.cancelSent = true;
+        live.conn.cancel(live.sessionId);
+      }
+      await live.conn.kill(graceMs).catch((err) => log.warn({ err, id }, "Could not end an ACP agent"));
+      await live.bridge.close().catch((err) => log.warn({ err, id }, "Could not close a task bridge"));
+    } finally {
+      const left = (this.ending.get(id) ?? 1) - 1;
+      if (left > 0) this.ending.set(id, left); else this.ending.delete(id);
     }
-    await live.conn.kill(graceMs).catch((err) => log.warn({ err, id }, "Could not end an ACP agent"));
-    await live.bridge.close().catch((err) => log.warn({ err, id }, "Could not close a task bridge"));
   }
 }
 

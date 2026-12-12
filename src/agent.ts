@@ -37,7 +37,7 @@ import type { SubsessionRecord } from "./agent/subsessions/types.js";
 import type { WebSubsessionAccess } from "./channels/web.js";
 import { buildSubsessionPrompt } from "./agent/subsessions/prompt.js";
 import { createManagedBackend, managedReady, managedRepo } from "./agent/managed/wiring.js";
-import { acpPlaceNow, createAcpBackend } from "./agent/acp/wiring.js";
+import { acpPlaceNow, createAcpBackend, removeAcpScratchNow } from "./agent/acp/wiring.js";
 import type { AcpBackend } from "./agent/acp/backend.js";
 import { createTaskBridgeHost } from "./agent/acp/task-bridge-wiring.js";
 import type { TaskBridgeHost } from "./agent/acp/task-bridge-server.js";
@@ -703,6 +703,8 @@ export class Agent {
       managedSecretsKnown: () => config.credentialBroker.enabled && redactionReady(),
       acpBackend: () => (config.acp.enabled ? acp : undefined),
       acpPlace: (agent, cwd) => acpPlaceNow(agent, cwd),
+      // Not while its agent may still be at work there (also with acp switched off since: the backend still holds it).
+      acpRemoveScratch: (record) => (this.acpTasks?.backend.holdsWorkdir(record) ? "busy" : removeAcpScratchNow(record)),
       runTaskTurn: (key, prompt, opts) => this.runTaskTurn(key, prompt, opts),
       noticeToScope: async (parentKey, text) => {
         if (parentKey === this.router.ownerSessionKey()) {
@@ -2135,7 +2137,11 @@ export class Agent {
     const live = (record: SubsessionRecord): SubsessionLive => {
       // A cloud task runs on the model its remote session was made with, else the cloud default.
       // An agent CLI task runs on its agent's model: the one it was given, else whatever the agent defaults to (unknown here).
-      if (record.backend === "acp") return { background: false, ...(record.model ? { model: record.model } : {}) };
+      if (record.backend === "acp") {
+        const agent = record.acp?.agent;
+        const label = agent && Object.hasOwn(config.acp.agents, agent) ? config.acp.agents[agent].label : agent;
+        return { background: false, ...(record.model ? { model: record.model } : {}), ...(label ? { agent: label } : {}) };
+      }
       const chosen = record.backend === "managed"
         ? record.remote?.model ?? record.model ?? config.managedAgents.defaultModel
         : service.modelOf(record) ?? config.model;

@@ -127,10 +127,17 @@ export interface WebSubsession {
   /** The model id its turns run on (its own, else the configured default), resolved: e.g. claude-sonnet-5-5. */
   model?: string;
   /**
-   * It runs in Anthropic's cloud (Claude Managed Agents), not on this
-   * machine: shown with a cloud next to its model.
+   * Where it runs when not in a Claude session on this machine: `managed`,
+   * Anthropic's cloud (Claude Managed Agents), shown with a cloud next to its
+   * model; `acp`, another vendor's agent CLI here (see `agent`).
    */
-  backend?: "managed";
+  backend?: "managed" | "acp";
+  /**
+   * backend acp: it runs in another vendor's agent CLI on this machine, on
+   * the owner's subscription with that vendor: the agent's label ("Codex").
+   * Shown in place of a cloud, with its quota unknown.
+   */
+  agent?: string;
   /** backend managed: what it has spent so far (list price) and its cap, in US dollars. */
   spentUsd?: number;
   budgetUsd?: number;

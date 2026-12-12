@@ -44,7 +44,11 @@ function clip(text: string, limit: number): { text: string; cut: boolean } {
  * it). `model`: the model id its turns run on, resolved (the record's, else
  * the configured default).
  */
-export interface SubsessionLive { background?: boolean; model?: string }
+/** What the daemon knows about a task beyond its record: `agent`, an acp task's agent label from the config. */
+export interface SubsessionLive { background?: boolean; model?: string; agent?: string }
+
+/** An acp agent's label is the owner's config text: kept short in the rail. */
+const AGENT_LABEL_LIMIT = 40;
 
 const tokenCount = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0;
 
@@ -88,6 +92,7 @@ export function subsessionView(record: SubsessionRecord, scope: string, now: num
       ...(record.remote?.spentCents !== undefined ? { spentUsd: record.remote.spentCents / 100 } : {}),
       ...(record.remote?.budgetCents ? { budgetUsd: record.remote.budgetCents / 100 } : {}),
     } : {}),
+    ...(record.backend === "acp" ? { backend: "acp" as const, agent: clip(live.agent ?? record.acp?.agent ?? "agent", AGENT_LABEL_LIMIT).text } : {}),
     createdAt: record.createdAt,
     lastActivityAt: record.lastActivityAt,
     ...(record.endedAt !== undefined ? { endedAt: record.endedAt } : {}),

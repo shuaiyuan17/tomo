@@ -6,7 +6,7 @@
  * options (the sandbox mode) did not take — including after a resume, where
  * the agent falls back to its own default mode.
  */
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -283,6 +283,30 @@ describe("turn outcomes", () => {
     await waitFor(() => !alive(sleeper));
     expect(h.bridgeClosed).toBe(1);
     expect(h.backend.hasLiveSession(h.record)).toBe(false);
+  });
+
+  it("marks the scratch directory as made only when it creates it", async () => {
+    const h = harness();
+    await h.backend.runTurn(h.record, turn("hello"));
+    expect(h.record.acp).toMatchObject({ scratch: true, scratchMade: expect.stringMatching(/^\d+:\d+:\d+$/) });
+    // One already there (not Tomo's for this task): worked in, never marked.
+    mkdirSync(join(dir, "theirs"), { recursive: true });
+    const other = harness({}, {}, { acp: { agent: "fake", cwd: join(dir, "theirs"), scratch: true } } as Partial<SubsessionRecord>);
+    await other.backend.runTurn(other.record, turn("hello"));
+    expect(other.record.acp?.scratchMade).toBeUndefined();
+  });
+
+  it("holds its working directory while the agent is live and while it is being ended, not after", async () => {
+    const h = harness();
+    expect(h.backend.holdsWorkdir(h.record)).toBe(false);
+    await h.backend.runTurn(h.record, turn("hello"));
+    expect(h.backend.holdsWorkdir(h.record)).toBe(true);
+    const ending = h.backend.stop(h.record, 5000);
+    // The kill is under way: the process group may not be gone yet.
+    expect(h.backend.hasLiveSession(h.record)).toBe(false);
+    expect(h.backend.holdsWorkdir(h.record)).toBe(true);
+    await ending;
+    expect(h.backend.holdsWorkdir(h.record)).toBe(false);
   });
 
   it("an agent that dies mid-turn fails the turn; the next one starts it again and resumes", async () => {

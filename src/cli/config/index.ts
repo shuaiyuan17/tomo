@@ -180,6 +180,6 @@ async function runConfig(): Promise<void> {
     p.outro(!readError
       ? "Restart tomo for changes to take effect."
       : saved
-        ? "Earlier changes in this session were saved. Fix the parse error, then restart tomo for them to take effect."
+        ? "Earlier changes in this session were saved. Fix the error above, then restart tomo for them to take effect."
         : "Config was not modified. Fix the parse error, then run `tomo config` again.");
 }

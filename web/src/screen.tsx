@@ -173,7 +173,7 @@ export function ScreenWindow({ bootstrap, refresh, live, compact, shown = true, 
       <ToggleGroup type="single" aria-label={i18n.t("screen:rate")} value={String(rate)} onValueChange={(value) => { if (value) setRate(Number(value) as ScreenRate); }}
         className="isolate rounded-lg bg-foreground/[0.05] p-0.5">
         {SCREEN_RATES.map((value) => <ToggleGroupItem key={value} value={String(value)} aria-label={i18n.t("screen:rateLabel", { count: value })} title={i18n.t("screen:fps", { value })}
-          className="relative h-6 rounded-md! px-1.5 text-[11px] tracking-[0.02em] tabular-nums text-muted-foreground hover:bg-transparent hover:text-foreground data-[state=on]:bg-transparent data-[state=on]:text-foreground">
+          className="relative h-6 rounded-md! focus:z-auto focus-visible:z-auto px-1.5 text-[11px] tracking-[0.02em] tabular-nums text-muted-foreground hover:bg-transparent hover:text-foreground data-[state=on]:bg-transparent data-[state=on]:text-foreground">
           {rate === value && <SelectionPill layoutId={ratePill} selected={value} radius={10} className={thumb} />}<span className={selectionContent}>{value}</span></ToggleGroupItem>)}
       </ToggleGroup>
       <Button variant="ghost" size="icon" className={iconButton} onClick={() => setPaused((value) => !value)} aria-pressed={paused}

@@ -79,7 +79,7 @@ export const Sidebar = memo(function Sidebar({ sidebarRef, view, onNavigate, dra
             <Tip key={value} label={t(label)} side="top">
               <span className="inline-flex">
                 <ToggleGroupItem value={value} aria-label={t(label)}
-                  className="relative size-7 rounded-[9px]! px-0 text-muted-foreground max-phone:size-10 max-phone:rounded-[11px]! hover:bg-transparent hover:text-foreground data-[state=on]:bg-transparent data-[state=on]:text-foreground [&_svg:not([class*='size-'])]:size-3.5 max-phone:[&_svg:not([class*='size-'])]:size-[18px]">
+                  className="relative size-7 rounded-[9px]! focus:z-auto focus-visible:z-auto px-0 text-muted-foreground max-phone:size-10 max-phone:rounded-[11px]! hover:bg-transparent hover:text-foreground data-[state=on]:bg-transparent data-[state=on]:text-foreground [&_svg:not([class*='size-'])]:size-3.5 max-phone:[&_svg:not([class*='size-'])]:size-[18px]">
                   {theme === value && <SelectionPill layoutId={themePill} selected={value} radius={phone ? 11 : 9} className={thumb} />}
                   <Icon strokeWidth={1.75} className={selectionContent} /></ToggleGroupItem>
               </span>

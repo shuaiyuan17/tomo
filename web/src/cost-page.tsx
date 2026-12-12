@@ -195,7 +195,7 @@ const PeriodCards = memo(function PeriodCards({ resource, range, onRange }: { re
   // The selected range's fill glides between the two (one shared element); only the group's outer corners are round.
   const pill = useId();
   const toggle = <ToggleGroup type="single" value={range} onValueChange={(next) => next && onRange(next as Range)} variant="outline" size="sm" aria-label={t("period.label")} className="isolate mb-1">
-    {RANGES.map((value, i) => <ToggleGroupItem key={value} value={value} className="relative h-7 px-2.5 text-[12px] data-[state=on]:bg-transparent">
+    {RANGES.map((value, i) => <ToggleGroupItem key={value} value={value} className="relative h-7 px-2.5 text-[12px] focus:z-auto focus-visible:z-auto data-[state=on]:bg-transparent">
       {range === value && <SelectionPill layoutId={pill} selected={value} className="bg-accent"
         radius={i === 0 ? { topLeft: 9, bottomLeft: 9, topRight: 0, bottomRight: 0 } : { topLeft: 0, bottomLeft: 0, topRight: 9, bottomRight: 9 }} />}
       <span className={selectionContent}>{t("period.days", { count: Number(value) })}</span></ToggleGroupItem>)}

@@ -161,29 +161,36 @@ it("the theme toggle's thumb glides sideways to the theme picked", async () => {
   expect(frames.map((f) => f.pills[0]!.left).filter((left) => left > from.left + 4 && left < to.left - 4).length, show(frames)).toBeGreaterThanOrEqual(2);
   expectOnBox(frames.at(-1), to, show(frames));
   await browserExpect(page.getByRole("radio", { name: "Dark theme" })).toHaveAttribute("data-state", "on");
+  // Focused (it was clicked), the item is not lifted into a stacking context of its own: its pill would
+  // travel over the other items' icons.
+  expect(await page.getByRole("radio", { name: "Dark theme" }).evaluate((el) => [document.activeElement === el, getComputedStyle(el).zIndex])).toEqual([true, "auto"]);
 });
 
-/** The picked chip's label against what is under its middle (the pill, or its own card), as a contrast ratio. */
+/** The lowest contrast of any chip's label against what is under its middle (the pill, or its own chip's card). */
 const LABEL_CONTRAST = `
-  const chip = document.querySelector('[data-shelf-chip][aria-pressed="true"]');
-  const label = chip && chip.querySelector('span:not([data-slot])');
   const pill = document.querySelector('[data-shelf-chip] [data-slot="selection-pill"]');
-  if (!label || !pill) return null;
+  if (!pill) return null;
   // Any CSS colour (a color-mix() computes to oklab) as sRGB, through a canvas.
   const ctx = (window.glideCtx$ ??= Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true }));
   const rgb = (c) => { ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1); return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3); };
   const lum = (c) => { const [r, g, b] = rgb(c).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
-  const l = label.getBoundingClientRect(), p = pill.getBoundingClientRect();
-  const x = l.left + l.width / 2, covered = p.left <= x && x <= p.right;
-  const under = getComputedStyle(covered ? pill : chip).backgroundColor;
-  const a = lum(getComputedStyle(label).color), b = lum(under);
-  return Math.round(((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)) * 100) / 100;
+  const p = pill.getBoundingClientRect();
+  let low = Infinity;
+  for (const chip of document.querySelectorAll('[data-shelf-chip]')) {
+    const label = chip.querySelector('span:not([data-slot])');
+    const l = label.getBoundingClientRect(), x = l.left + l.width / 2, y = l.top + l.height / 2;
+    const covered = p.left <= x && x <= p.right && p.top <= y && y <= p.bottom;
+    const a = lum(getComputedStyle(label).color), b = lum(getComputedStyle(covered ? pill : chip).backgroundColor);
+    low = Math.min(low, (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05));
+  }
+  return Math.round(low * 100) / 100;
 `;
 
-it("the Shelf's chip pill glides to the chip picked, and the label stays readable on the way", async () => {
+it("the Shelf's chip pill glides to the chip picked, and every label stays readable on the way", async () => {
   for (const scheme of ["light", "dark"] as const) {
     const page = await open("shelf", { colorScheme: scheme });
     await page.locator("[data-shelf-chip=docs]").waitFor();
+    // From All to the last chip: the pill passes under the chips between.
     const from = await box(page, "[data-shelf-chip=all]");
     const to = await box(page, "[data-shelf-chip=docs]");
     // The pill covers its chip's border too.
@@ -196,9 +203,9 @@ it("the Shelf's chip pill glides to the chip picked, and the label stays readabl
     expect(lefts.filter((left) => left > from.left + 6 && left < to.left - 6).length, show(frames)).toBeGreaterThanOrEqual(2);
     // Chips differ in width: the pill ends at the new chip's own width.
     expectOnBox(frames.at(-1), to, show(frames));
-    // Never a frame where the label is about the colour of what is under it.
+    // Never a frame where a label is near the colour of what is under it (the pill passing, or its own card).
     const contrast = frames.map((f) => f.extra as number | null).filter((c): c is number => c !== null);
-    expect(Math.min(...contrast), contrast.join(",")).toBeGreaterThanOrEqual(2);
+    expect(Math.min(...contrast), contrast.join(",")).toBeGreaterThanOrEqual(3);
     await page.close();
   }
 });

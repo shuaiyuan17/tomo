@@ -170,16 +170,15 @@ function ShelfList({ items, chip, onChip, name, select }: { items: readonly WebS
     </ul>
   </section>;
   return <>
-    {chips.length > 0 && <div role="group" aria-label={t("filter.label")} className="isolate mb-4 flex flex-wrap gap-1.5">
+    {chips.length > 0 && <div role="group" aria-label={t("filter.label")} className="group/chips isolate mb-4 flex flex-wrap gap-1.5">
       {(["all", ...chips] as const).map((value) => <button key={value} type="button" aria-pressed={current === value} data-shelf-chip={value} onClick={() => onChip(value)}
         className={cn("group/chip relative h-7 rounded-full border bg-card px-3 text-[12.5px] transition-[border-color] outline-none focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:h-8",
           current !== value && "hover:border-foreground/25")}>
         {current === value && <SelectionPill layoutId={chipPill} selected={value} radius={999} className="-inset-px bg-foreground" />}
-        {/* Readable all the way while the pill travels: the label takes a midtone that reads on the card and on the pill alike
-            at once, and its light colour once the pill is under it. */}
-        <span className={cn(selectionContent, current === value
-          ? "text-background transition-colors group-data-gliding/chip:text-(--foreground-mid) group-data-gliding/chip:transition-none"
-          : "text-muted-foreground group-hover/chip:text-foreground")}>{t(`filter.${value}`)}</span></button>)}
+        {/* Readable all the way while the pill travels (under any of them, over the card or the pill): every label takes a
+            midtone that reads on both, at once, until the pill has arrived; then the picked one turns light. */}
+        <span className={cn(selectionContent, current === value ? "text-background transition-colors" : "text-muted-foreground group-hover/chip:text-foreground",
+          "group-has-[[data-gliding]]/chips:text-(--foreground-mid) group-has-[[data-gliding]]/chips:transition-none")}>{t(`filter.${value}`)}</span></button>)}
     </div>}
     {WEEKS.map((key) => section(key, weeks[key]))}
   </>;

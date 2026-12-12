@@ -152,15 +152,21 @@ export function useToggleHeight(ref: RefObject<HTMLElement | null>, open: boolea
   const last = useRef<number | null>(null);
   const running = useRef<{ animation: Animation; restore: () => void } | null>(null);
   const was = useRef(open);
+  // Watches whichever element the ref holds after each render (it may mount after the first: a brief that loads).
+  const watched = useRef<{ el: HTMLElement; observer?: ResizeObserver } | null>(null);
   useLayoutEffect(() => {
     const el = ref.current;
+    if (watched.current?.el === el) return;
+    watched.current?.observer?.disconnect();
+    watched.current = null;
     if (!el) return;
     last.current = el.getBoundingClientRect().height;
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => { if (!running.current) last.current = el.getBoundingClientRect().height; });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [ref]);
+    const observer = typeof ResizeObserver === "undefined" ? undefined
+      : new ResizeObserver(() => { if (!running.current) last.current = el.getBoundingClientRect().height; });
+    observer?.observe(el);
+    watched.current = { el, observer };
+  });
+  useEffect(() => () => { watched.current?.observer?.disconnect(); watched.current = null; }, []);
   useLayoutEffect(() => {
     if (was.current === open) return;
     was.current = open;

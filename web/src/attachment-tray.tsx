@@ -44,10 +44,11 @@ export function AttachmentTray({ items, filesOn, onRetry, onRemove, scope }: { i
   </Reveal>;
 }
 
-/** One attachment: it rises in and, removed, sinks out as the others close up (hidden from assistive technology on its way). */
+/** One attachment: it rises in and, removed, sinks out as the others close up (on its way, hidden from assistive technology and not focusable or clickable). */
 function TrayItem(props: HTMLMotionProps<"li">) {
   const present = useIsPresent();
-  return <m.li {...props} {...TRAY_ITEM} aria-hidden={present ? undefined : true} />;
+  return <m.li {...props} {...TRAY_ITEM} aria-hidden={present ? undefined : true} inert={!present || undefined}
+    style={present ? props.style : { ...props.style, pointerEvents: "none" }} />;
 }
 
 function UploadProgress({ progress, className }: { progress: number; className: string }) {

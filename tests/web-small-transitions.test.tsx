@@ -108,6 +108,21 @@ describe("useToggleHeight: a block whose content changes on a toggle eases to it
     expect(el().style.overflow).toBe("hidden");
   });
 
+  it("an element that mounts after the first render (a brief that loads) still eases on its first toggle", () => {
+    const calls = fakeAnimate(HTMLElement.prototype as HTMLElement);
+    function Late({ loaded, open }: { loaded: boolean; open: boolean }) {
+      const ref = useRef<HTMLParagraphElement>(null);
+      useToggleHeight(ref, open, { clamp: true });
+      return loaded ? createElement("p", { ref }, "text") : null;
+    }
+    render(createElement(Late, { loaded: false, open: false }));
+    render(createElement(Late, { loaded: true, open: false }));
+    height = 140;
+    render(createElement(Late, { loaded: true, open: true }));
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.keyframes).toEqual([{ height: "60px" }, { height: "140px" }]);
+  });
+
   it("under reduced motion: no animation, the new height at once", () => {
     reduced(true);
     const calls = fakeAnimate(HTMLElement.prototype as HTMLElement);
@@ -139,6 +154,17 @@ describe("Collapsible and Reveal: content comes and goes with the shared height 
     await act(async () => trigger.click());
     await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
     expect(host.querySelector("[data-slot=collapsible-content]")).toBeNull();
+  });
+
+  it("on its way out, the content is hidden from assistive technology and cannot be focused or clicked", () => {
+    MotionGlobalConfig.skipAnimations = false;
+    const reveal = (open: boolean) => inMotion(createElement(Reveal, { open }, createElement("button", null, "Inside")));
+    render(reveal(true));
+    render(reveal(false));
+    const box = host.querySelector(".motion-reveal") as HTMLElement;
+    expect(box.getAttribute("aria-hidden")).toBe("true");
+    expect(box.hasAttribute("inert")).toBe(true);
+    expect(box.style.pointerEvents).toBe("none");
   });
 
   it("controlled `open` and onOpenChange still work as Radix's did", async () => {

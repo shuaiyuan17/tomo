@@ -48,12 +48,14 @@ const RevealBox = React.forwardRef<HTMLDivElement, Omit<HTMLMotionProps<"div">, 
       if (typeof ref === "function") ref(node)
       else if (ref) ref.current = node
     }, [ref])
-    // On its way out it is no longer content: hidden from assistive technology (Motion makes it inert too).
+    // On its way out it is no longer content: hidden from assistive technology, not focusable or clickable.
     const present = useIsPresent()
     return (
       <m.div
         {...props}
         aria-hidden={present ? props["aria-hidden"] : true}
+        inert={!present || undefined}
+        style={present ? props.style : { ...props.style, pointerEvents: "none" }}
         ref={setRef}
         className="motion-reveal"
         initial={REVEAL.initial}

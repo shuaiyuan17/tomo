@@ -52,6 +52,9 @@
   --secondary-foreground: #2a2622;
   --muted: #ece5d4;
   --muted-foreground: #6a6057; /* ≥ 4.5:1 on background, card, secondary and accent */
+  /* Halfway between ink and card (both themes: html carries .dark, so this resolves there): text that must read on
+     either, as a filter chip's label does while the dark selection pill slides under it (about 3.5:1 on both). */
+  --foreground-mid: color-mix(in oklab, var(--foreground) 50%, var(--card));
   --accent: #e7dfcc;
   --accent-foreground: #2a2622;
   --destructive: #a4483a;
@@ -444,6 +447,13 @@ html[data-theme-switch], html[data-theme-switch] *, html[data-theme-switch] *::b
 html[data-theme-switch="fade"]::view-transition-group(root),
 html[data-theme-switch="fade"]::view-transition-old(root),
 html[data-theme-switch="fade"]::view-transition-new(root) { animation-duration: var(--motion-move); animation-timing-function: var(--ease-soft); }
+/* The theme toggle is not in the page's pictures: its thumb glides to the theme picked (a Motion layout animation
+   on the live page), and a fading old picture would leave a second thumb behind. The live toggle shows at once,
+   over the crossfading sidebar (its track is translucent, so it takes the sidebar's colour as that fades). */
+html[data-theme-switch="fade"] [data-theme-toggle] { view-transition-name: theme-toggle; }
+html[data-theme-switch="fade"]::view-transition-old(theme-toggle) { display: none; }
+html[data-theme-switch="fade"]::view-transition-group(theme-toggle),
+html[data-theme-switch="fade"]::view-transition-new(theme-toggle) { animation: none; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }

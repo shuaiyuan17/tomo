@@ -36,7 +36,11 @@ export default defineConfig({
     rolldownOptions: {
       output: { codeSplitting: { groups: [{ name: "react", test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
         { name: "i18n", test: /node_modules[\\/](i18next|react-i18next|html-parse-stringify|void-elements)[\\/]/ },
-        { name: "three", test: /node_modules[\\/]three[\\/]/ }] } },
+        { name: "three", test: /node_modules[\\/]three[\\/]/ },
+        // Motion's lazy features (motion-features.ts) and the first paint share this one small module.
+        // In its own chunk the lazy chunk imports nothing from the entry; merged into the entry, it would
+        // (a cycle), and Rolldown would then split the entry's shared modules into many small chunks.
+        { name: "resolve-transition", test: /node_modules[\\/]motion-dom[\\/].*[\\/]resolve-transition\.mjs$/ }] } },
       // Radix ships "use client" for React Server Components; meaningless in a client-only bundle.
       onwarn(warning, warn) { if (warning.code !== "MODULE_LEVEL_DIRECTIVE") warn(warning); },
     },

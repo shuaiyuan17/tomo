@@ -1,10 +1,11 @@
-import { Fragment, memo, useMemo, useRef, type Ref } from "react";
+import { Fragment, memo, useId, useMemo, useRef, type Ref } from "react";
 import { BookOpen, ChevronsUpDown, House, Library, MessageCircle, Moon, Pin, Sun, SunMoon } from "lucide-react";
 import type { WebSession } from "../../src/web/protocol.js";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Progress } from "@/components/ui/progress";
+import { SelectionPill, selectionContent, thumb } from "@/components/ui/selection-pill";
 import { Tip } from "@/components/ui/tooltip";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { View } from "./app-header.js";
@@ -46,14 +47,17 @@ export const Sidebar = memo(function Sidebar({ sidebarRef, view, onNavigate, dra
 }) {
   const { t } = useTranslation();
   const intro = useIntro(sessions.length > 0, 160);
+  // The highlight of the current place and of the theme: each one shared element, gliding to the new choice.
+  const navPill = useId(), themePill = useId();
   return <aside ref={sidebarRef} id="sidebar" data-intro="shell" data-state={(drawerShown ?? drawer) ? "open" : "closed"} {...(drawer ? { role: "dialog", "aria-modal": true } : {})}
     className={`flex w-[272px] shrink-0 flex-col gap-1 overflow-y-auto bg-(--sidebar-surface) px-4 pt-4 pb-4 [scrollbar-color:var(--scrollbar)_transparent] [scrollbar-width:thin] max-overlay:w-[232px] max-overlay:px-3.5 max-[800px]:w-[204px] max-[800px]:px-3 max-phone:fixed max-phone:top-(--app-header) max-phone:bottom-0 max-phone:left-0 max-phone:z-30 max-phone:w-[min(320px,86vw)] max-phone:bg-background max-phone:px-4 max-phone:pt-4 max-phone:pb-[max(1.25rem,env(safe-area-inset-bottom))] max-phone:shadow-2xl max-phone:data-[state=closed]:-translate-x-full max-phone:data-[state=closed]:shadow-none${drawerMounted ? " max-phone:transition-[translate,box-shadow] max-phone:duration-[220ms]" : ""}`}
     aria-label={t("sidebar.label")} inert={inert || (phone && !drawer)} aria-hidden={phone && !drawer ? true : undefined}>
-    <nav aria-label={t("sidebar.workspace")} data-intro="title" className="mb-6 flex flex-col gap-0.5">
+    <nav aria-label={t("sidebar.workspace")} data-intro="title" className="isolate mb-6 flex flex-col gap-0.5">
       {NAVIGATION.map(([target, label, Icon]) =>
         <Button key={label} variant="ghost" aria-current={view === target ? "page" : undefined} onClick={() => { onNavigate(target); if (drawer) closeDrawer(false); }}
-          className="h-8 justify-start gap-2.5 rounded-lg px-2.5 text-[13px] font-normal text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground aria-[current=page]:bg-foreground/[0.08] aria-[current=page]:font-medium aria-[current=page]:text-foreground max-phone:h-10 max-phone:text-[14px]">
-          <Icon strokeWidth={1.75} /><span>{t(label)}</span></Button>)}
+          className="relative h-8 justify-start gap-2.5 rounded-lg px-2.5 text-[13px] font-normal text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground aria-[current=page]:bg-transparent aria-[current=page]:font-medium aria-[current=page]:text-foreground max-phone:h-10 max-phone:text-[14px]">
+          {view === target && <SelectionPill layoutId={navPill} selected={target} radius={12} className="bg-foreground/[0.08]" />}
+          <Icon strokeWidth={1.75} className={selectionContent} /><span className={selectionContent}>{t(label)}</span></Button>)}
     </nav>
     {/* What was loaded (the conversations, the context window, plan usage): the entrance's last layer. */}
     <div {...intro} className={cn("flex grow flex-col gap-1", intro.className)}>
@@ -69,14 +73,15 @@ export const Sidebar = memo(function Sidebar({ sidebarRef, view, onNavigate, dra
       {/* Theme: pinned to the bottom of the sidebar (and of the phone drawer). */}
       <div className="mt-auto flex items-center justify-between gap-3 px-0.5 pt-6 max-phone:mt-6">
         <span className="eyebrow">{t("theme.heading")}</span>
-        <ToggleGroup type="single" aria-label={t("theme.label")} value={theme} onValueChange={(value) => { if (value) onTheme(value as Theme); }}
-          className="rounded-xl bg-foreground/[0.05] p-0.5 max-phone:rounded-[13px]">
+        <ToggleGroup type="single" data-theme-toggle aria-label={t("theme.label")} value={theme} onValueChange={(value) => { if (value) onTheme(value as Theme); }}
+          className="isolate rounded-xl bg-foreground/[0.05] p-0.5 max-phone:rounded-[13px]">
           {THEMES.map(([value, label, Icon]) =>
             <Tip key={value} label={t(label)} side="top">
               <span className="inline-flex">
                 <ToggleGroupItem value={value} aria-label={t(label)}
-                  className="size-7 rounded-[9px]! px-0 text-muted-foreground max-phone:size-10 max-phone:rounded-[11px]! hover:bg-transparent hover:text-foreground data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-sm dark:data-[state=on]:bg-foreground/[0.13] [&_svg:not([class*='size-'])]:size-3.5 max-phone:[&_svg:not([class*='size-'])]:size-[18px]">
-                  <Icon strokeWidth={1.75} /></ToggleGroupItem>
+                  className="relative size-7 rounded-[9px]! px-0 text-muted-foreground max-phone:size-10 max-phone:rounded-[11px]! hover:bg-transparent hover:text-foreground data-[state=on]:bg-transparent data-[state=on]:text-foreground [&_svg:not([class*='size-'])]:size-3.5 max-phone:[&_svg:not([class*='size-'])]:size-[18px]">
+                  {theme === value && <SelectionPill layoutId={themePill} selected={value} radius={phone ? 11 : 9} className={thumb} />}
+                  <Icon strokeWidth={1.75} className={selectionContent} /></ToggleGroupItem>
               </span>
             </Tip>)}
         </ToggleGroup>

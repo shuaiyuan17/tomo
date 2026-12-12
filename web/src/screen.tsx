@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useId, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { flushSync } from "react-dom";
 import { m, useMotionValue } from "motion/react";
 import { Maximize2, Pause, Play, X } from "lucide-react";
 import type { WebScreenFrame } from "../../src/web/protocol.js";
 import { ApiError, type WebBootstrap } from "./api.js";
 import { Button } from "@/components/ui/button";
+import { SelectionPill, selectionContent, thumb } from "@/components/ui/selection-pill";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { clampGeometry, keptAboveKeyboard, pictureAge, readGeometry, readScreen, SCREEN_RATES, streamWanted, TITLE_BAR, updatedAgo, windowHeight, writeGeometry,
@@ -52,6 +53,7 @@ export function ScreenWindow({ bootstrap, refresh, live, compact, shown = true, 
 }) {
   useTranslation(["screen", "cron"]);
   const [rate, setRate] = useState<ScreenRate>(storedRate);
+  const ratePill = useId();
   const [paused, setPaused] = useState(false);
   const [frame, setFrame] = useState<WebScreenFrame>();
   const [image, setImage] = useState<{ src: string; capturedAt: number }>();
@@ -169,9 +171,10 @@ export function ScreenWindow({ bootstrap, refresh, live, compact, shown = true, 
       <span className="text-[13px] font-medium">{i18n.t("common:header.screen")}</span>
       <span className="min-w-0 flex-1 truncate text-[11px] tracking-[0.02em] text-muted-foreground" role="status" aria-live="polite">{status}</span>
       <ToggleGroup type="single" aria-label={i18n.t("screen:rate")} value={String(rate)} onValueChange={(value) => { if (value) setRate(Number(value) as ScreenRate); }}
-        className="rounded-lg bg-foreground/[0.05] p-0.5">
+        className="isolate rounded-lg bg-foreground/[0.05] p-0.5">
         {SCREEN_RATES.map((value) => <ToggleGroupItem key={value} value={String(value)} aria-label={i18n.t("screen:rateLabel", { count: value })} title={i18n.t("screen:fps", { value })}
-          className="h-6 rounded-md! px-1.5 text-[11px] tracking-[0.02em] tabular-nums text-muted-foreground hover:bg-transparent hover:text-foreground data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-sm dark:data-[state=on]:bg-foreground/[0.13]">{value}</ToggleGroupItem>)}
+          className="relative h-6 rounded-md! px-1.5 text-[11px] tracking-[0.02em] tabular-nums text-muted-foreground hover:bg-transparent hover:text-foreground data-[state=on]:bg-transparent data-[state=on]:text-foreground">
+          {rate === value && <SelectionPill layoutId={ratePill} selected={value} radius={10} className={thumb} />}<span className={selectionContent}>{value}</span></ToggleGroupItem>)}
       </ToggleGroup>
       <Button variant="ghost" size="icon" className={iconButton} onClick={() => setPaused((value) => !value)} aria-pressed={paused}
         aria-label={paused ? i18n.t("cron:resume") : i18n.t("cron:pause")} title={paused ? i18n.t("cron:resume") : i18n.t("cron:pause")}>{paused ? <Play strokeWidth={1.75} /> : <Pause strokeWidth={1.75} />}</Button>

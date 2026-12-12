@@ -2,13 +2,13 @@ import { useEffect, type ReactNode } from "react";
 import { LazyMotion, MotionConfig, MotionGlobalConfig } from "motion/react";
 
 /**
- * Motion's features arrive after the first paint, in chunks of their own:
+ * Motion's features arrive after the first paint, in a chunk of their own:
  * the chat's first chunk holds only the small `m` components and
- * AnimatePresence. `domAnimation` (animations, exits, gestures) loads as the
- * app starts; `domLayout` (layout animation) only with the views that use it.
+ * AnimatePresence. `domLayout` (animations, exits, gestures and layout
+ * animation, which the sidebar's selection highlight needs) loads as the app
+ * starts. Until it has, an `m` element renders in place, without animating.
  */
-const loadAnimation = () => import("./motion-features.js").then((m) => m.domAnimation);
-export const loadLayout = () => import("./motion-layout.js").then((m) => m.domLayout);
+const loadFeatures = () => import("./motion-features.js").then((m) => m.domLayout);
 
 /** With `prefers-reduced-motion: reduce`, every Motion animation (springs, fades, exits, imperative `animate()`) completes at once, as CSS ones do. */
 export function syncReducedMotion(): () => void {
@@ -23,12 +23,8 @@ export function syncReducedMotion(): () => void {
 /** Wraps the app: `m` components only (strict), and reduced motion honoured. */
 export function MotionProvider({ children }: { children: ReactNode }) {
   useEffect(() => syncReducedMotion(), []);
-  return <LazyMotion features={loadAnimation} strict>
+  return <LazyMotion features={loadFeatures} strict>
     <MotionConfig reducedMotion="user">{children}</MotionConfig>
   </LazyMotion>;
 }
 
-/** Around a view that animates layout (the Study's tab underline): fetches the layout feature with it. */
-export function LayoutMotion({ children }: { children: ReactNode }) {
-  return <LazyMotion features={loadLayout}>{children}</LazyMotion>;
-}

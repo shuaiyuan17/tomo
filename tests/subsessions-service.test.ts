@@ -557,7 +557,8 @@ describe("SubsessionService", () => {
     expect(h.turns[1].prompt).toContain('type="subsession-record"');
   });
 
-  it("keeps the reminder owed through a failed turn when noting the compaction failed too", async () => {
+  it("keeps the reminder owed through a failed turn when noting the compaction failed too, and puts it on the record", async () => {
+    let onRecordAtTurn2: boolean | undefined;
     const h = harness({}, (turn, hh) => {
       hh.service.noteToolUse(turn.key);
       if (h.turns.length === 1) {
@@ -566,14 +567,18 @@ describe("SubsessionService", () => {
         update.mockRestore();
         return { ok: false };
       }
+      // Written with the failed turn's result: a restart now would keep it.
+      onRecordAtTurn2 ??= hh.store.get(turn.key.slice("task:".length))?.postCompactReminder;
       hh.service.finish(turn.key, "done");
       return { ok: true };
     });
     h.service.start();
-    spawn(h);
+    const t = spawn(h);
     await flush();
     expect(h.turns.length).toBeGreaterThanOrEqual(2);
     expect(h.turns[1].prompt).toContain('type="subsession-record"');
+    expect(onRecordAtTurn2).toBe(true);
+    expect(h.store.get(t.id)).toMatchObject({ status: "finished", postCompactReminder: false });
   });
 
   it("carries the reminder into the next turn when a compaction between turns could not be written", async () => {

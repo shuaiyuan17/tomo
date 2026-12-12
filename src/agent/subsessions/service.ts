@@ -2686,6 +2686,8 @@ export class SubsessionService {
     // The SDK compacted on its own since this turn was planned: the reminder is owed again.
     const compactsNow = this.autoCompacts.get(id);
     const compactedSincePlan = compactsNow !== undefined && compactsNow !== turn.autoCompactsSeen;
+    // A reminder only owed in memory still owed after this turn goes on the record with its result.
+    const reminderAnswered = outcome.ok && turn.afterCompact && !compactedSincePlan;
     const lost = (failedTexts.length > 0 && turn.throughSeq > 0) || outcome.answerUndelivered === true;
     this.tally.delete(id);
     const keep = !outcome.ok || lost;
@@ -2709,9 +2711,9 @@ export class SubsessionService {
           r.interruptStreak = 0;
           if (turn.start) r.startDelivered = true;
           if (turn.resume) r.resumeNeeded = false;
-          if (compactedSincePlan) r.postCompactReminder = true;
-          else if (turn.afterCompact) r.postCompactReminder = false;
+          if (reminderAnswered) r.postCompactReminder = false;
         }
+        if (compactsNow !== undefined && !reminderAnswered) r.postCompactReminder = true;
         if (!keep) {
           r.failStreak = 0;
           r.lastFailure = undefined;
@@ -2765,7 +2767,7 @@ export class SubsessionService {
     }
     this.unsavedSeen.delete(id);
     // Its reminder reached the end of a turn, and no newer compaction came.
-    if (outcome.ok && turn.afterCompact && !compactedSincePlan) this.autoCompacts.delete(id);
+    if (reminderAnswered) this.autoCompacts.delete(id);
     if (lost && held.length === 0) this.answerLost.set(id, failedTexts);
     else if (!keep || held.length > 0) this.answerLost.delete(id);
     if (!record || record.status !== "active") {
@@ -3304,7 +3306,7 @@ export class SubsessionService {
     const tokens = (n: number | undefined) => (typeof n === "number" && Number.isFinite(n) && n >= 0 ? n : undefined);
     const before = tokens(sizes.before), after = tokens(sizes.after);
     // First, so the reminder is owed even when the write below fails.
-    if (this.safeGet(id)) this.autoCompacts.set(id, (this.autoCompacts.get(id) ?? 0) + 1);
+    this.autoCompacts.set(id, (this.autoCompacts.get(id) ?? 0) + 1);
     try {
       this.store.update(id, (r) => {
         const entry: SubsessionCompaction = { at: this.now(), by: "auto", ok: true, ...(before !== undefined ? { before } : {}), ...(after !== undefined ? { after } : {}) };

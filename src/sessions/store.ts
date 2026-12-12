@@ -1,7 +1,7 @@
 import { mkdirSync, appendFileSync, readFileSync, writeFileSync, existsSync, unlinkSync, renameSync, statSync, readdirSync, openSync, closeSync, linkSync, copyFileSync, type BigIntStats } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { basename, join } from "node:path";
-import type { Session, SessionMessage, SessionEntry, SessionRegistry, ReplyTarget, UsageBaseline } from "./types.js";
+import type { Session, SessionMessage, SessionEntry, SessionRegistry, SessionStats, ReplyTarget, UsageBaseline, UsageDelta } from "./types.js";
 import { isDmSessionKey } from "./keys.js";
 import { log } from "../logger.js";
 import {
@@ -15,7 +15,7 @@ import { clip, TRANSCRIPT_TEXT_LIMIT } from "../watch/protocol.js";
 import {
   legacyTranscriptFileStem, transcriptFileStem,
   LEGACY_SIDECAR_REMAINDER_RE, LEGACY_SIDECAR_NAME_RE, AMBIGUOUS_REMAINDER_RE,
-  fileTimestamp,
+  ARCHIVE_MONTH_RE, familyMonths, fileTimestamp,
 } from "./transcript-names.js";
 import {
   monthOf, monthNow, isAfterMessage, acquireRotationLock, sameInode, readCompleteLinesFromFd,
@@ -603,16 +603,7 @@ export class SessionStore {
         unlinkedAt: null,
         expiresAt: null,
         usageBaseline: this.takeLinkBaseline(key, sessionId),
-        stats: {
-          totalQueries: 0,
-          totalCostUsd: 0,
-          totalInputTokens: 0,
-          totalOutputTokens: 0,
-          totalCacheReadTokens: 0,
-          totalCacheCreationTokens: 0,
-          contextUsed: 0,
-          contextMax: 0,
-        },
+        stats: emptyStats(),
       });
       this.saveRegistry();
     });
@@ -629,10 +620,7 @@ export class SessionStore {
         sdkSessionId: replacementId ?? "",
         createdAt: now,
         lastActiveAt: now,
-        stats: {
-          totalQueries: 0, totalCostUsd: 0, totalInputTokens: 0, totalOutputTokens: 0,
-          totalCacheReadTokens: 0, totalCacheCreationTokens: 0, contextUsed: 0, contextMax: 0,
-        },
+        stats: emptyStats(),
       };
       delete replacement.usageBaseline;
       const retired = { ...entry, unlinkedAt: now, expiresAt: now + UNLINKED_TTL_MS };
@@ -655,7 +643,7 @@ export class SessionStore {
    * it outside its SDK session (a forced compaction's summary call). The
    * context reading, the query count and the usage baseline are left alone.
    */
-  addOutsideUsage(key: string, u: { costUsd: number; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheCreationTokens: number }): void {
+  addOutsideUsage(key: string, u: UsageDelta): void {
     this.mutateRegistry("addOutsideUsage", "bookkeeping", () => {
       const entry = this.registry.find((e) => e.channelKey === key && e.unlinkedAt === null);
       if (!entry) {
@@ -668,12 +656,7 @@ export class SessionStore {
         return;
       }
       // A session's first ledger row can land before its first updateStats.
-      entry.stats ??= {
-        totalQueries: 0, totalCostUsd: 0,
-        totalInputTokens: 0, totalOutputTokens: 0,
-        totalCacheReadTokens: 0, totalCacheCreationTokens: 0,
-        contextUsed: 0, contextMax: 0,
-      };
+      entry.stats ??= emptyStats();
       entry.stats.totalCostUsd += u.costUsd;
       entry.stats.totalInputTokens += u.inputTokens;
       entry.stats.totalOutputTokens += u.outputTokens;
@@ -712,12 +695,7 @@ export class SessionStore {
 
       // Initialize stats if missing (migration from old format)
       if (!entry.stats) {
-        entry.stats = {
-          totalQueries: 0, totalCostUsd: 0,
-          totalInputTokens: 0, totalOutputTokens: 0,
-          totalCacheReadTokens: 0, totalCacheCreationTokens: 0,
-          contextUsed: 0, contextMax: 0,
-        };
+        entry.stats = emptyStats();
       }
 
       entry.stats.totalQueries++;
@@ -774,7 +752,7 @@ export class SessionStore {
   }
 
   /** Usage from landed ledger rows of a key that had no registry entry yet (see addOutsideUsage). */
-  private readonly pendingUsage = new Map<string, { costUsd: number; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheCreationTokens: number }>();
+  private readonly pendingUsage = new Map<string, UsageDelta>();
 
   /** Snapshots from landed ledger rows whose SDK session was not linked yet (see setUsageBaseline). */
   private readonly pendingUsageBaselines = new Map<string, UsageBaseline>();
@@ -903,16 +881,7 @@ export class SessionStore {
         lastActiveAt: now,
         unlinkedAt: null,
         expiresAt: null,
-        stats: {
-          totalQueries: 0,
-          totalCostUsd: 0,
-          totalInputTokens: 0,
-          totalOutputTokens: 0,
-          totalCacheReadTokens: 0,
-          totalCacheCreationTokens: 0,
-          contextUsed: 0,
-          contextMax: 0,
-        },
+        stats: emptyStats(),
         ...(entry.replyTarget ? { replyTarget: entry.replyTarget } : {}),
         ...(entry.chatTitle ? { chatTitle: entry.chatTitle } : {}),
         ...(entry.participants ? { participants: [...entry.participants] } : {}),
@@ -1147,16 +1116,7 @@ export class SessionStore {
       lastActiveAt: now,
       unlinkedAt: null,
       expiresAt: null,
-      stats: {
-        totalQueries: 0,
-        totalCostUsd: 0,
-        totalInputTokens: 0,
-        totalOutputTokens: 0,
-        totalCacheReadTokens: 0,
-        totalCacheCreationTokens: 0,
-        contextUsed: 0,
-        contextMax: 0,
-      },
+      stats: emptyStats(),
     };
     this.registry.push(entry);
     return entry;
@@ -1899,12 +1859,7 @@ export class SessionStore {
           lastActiveAt: now,
           unlinkedAt: null,
           expiresAt: null,
-          stats: {
-            totalQueries: 0, totalCostUsd: 0,
-            totalInputTokens: 0, totalOutputTokens: 0,
-            totalCacheReadTokens: 0, totalCacheCreationTokens: 0,
-            contextUsed: 0, contextMax: 0,
-          },
+          stats: emptyStats(),
         });
       }
       this.saveRegistry();
@@ -1991,7 +1946,7 @@ export class SessionStore {
       if (n.startsWith(`${stem}.`) && AMBIGUOUS_REMAINDER_RE.test(n.slice(stem.length))) return true;
       if (!n.startsWith(archivePrefix)) return false;
       const rest = n.slice(archivePrefix.length);
-      const month = /^\d{4}-\d{2}/.exec(rest);
+      const month = ARCHIVE_MONTH_RE.exec(rest);
       return month !== null && AMBIGUOUS_REMAINDER_RE.test(rest.slice(month[0].length));
     }).sort();
   }
@@ -2042,13 +1997,7 @@ export class SessionStore {
     for (const sidecar of this.legacySidecarsFor(stem, names).reverse()) {
       files.push({ path: sidecar, sidecar: true });
     }
-    const months = new Set<string>();
-    for (const archive of this.archivesForStem(stem, names)) {
-      const month = /_(\d{4}-\d{2})\.jsonl$/.exec(archive)?.[1];
-      if (month) months.add(month);
-    }
-    for (const month of this.monthsWithArchiveSidecars(stem, names)) months.add(month);
-    for (const month of [...months].sort().reverse()) {
+    for (const month of familyMonths(stem, names)) {
       const base = `_archive_${stem}_${month}`;
       const archive = join(this.dir, `${base}.jsonl`);
       if (existsSync(archive)) files.push({ path: archive, sidecar: false });
@@ -2092,18 +2041,12 @@ export class SessionStore {
     for (const sidecar of this.legacySidecarsFor(from, names)) {
       moves.push({ from: sidecar, base: to, sidecarOnly: true });
     }
-    // Months from BOTH sources, unioned: a month can have a sidecar and no
-    // archive of its own (the archive was carried on an earlier pass and the
+    // Months from BOTH sources (`familyMonths`): a month can have a sidecar and
+    // no archive of its own (the archive was carried on an earlier pass and the
     // sidecar landed beside it, then the archive moved again), and iterating only
-    // `archivesForStem` would leave that sidecar behind under the old name where
-    // nothing reads it.
-    const months = new Set<string>();
-    for (const archive of this.archivesForStem(from, names)) {
-      const month = /_(\d{4}-\d{2})\.jsonl$/.exec(archive)?.[1];
-      if (month) months.add(month);
-    }
-    for (const month of this.monthsWithArchiveSidecars(from, names)) months.add(month);
-    for (const month of [...months].sort().reverse()) {
+    // the canonical archives would leave that sidecar behind under the old name
+    // where nothing reads it.
+    for (const month of familyMonths(from, names)) {
       const base = `_archive_${to}_${month}`;
       const archive = join(this.dir, `_archive_${from}_${month}.jsonl`);
       if (existsSync(archive)) moves.push({ from: archive, base, sidecarOnly: false });
@@ -2112,20 +2055,6 @@ export class SessionStore {
       }
     }
     return moves;
-  }
-
-  /** Months for which a `_archive_<stem>_<YYYY-MM>.legacy-<ts>.jsonl` sidecar
-   *  exists, whether or not the archive itself still does. */
-  private monthsWithArchiveSidecars(stem: string, names: readonly string[] = this.dirNames()): string[] {
-    const prefix = `_archive_${stem}_`;
-    const months = new Set<string>();
-    for (const name of names) {
-      if (!name.startsWith(prefix)) continue;
-      const rest = name.slice(prefix.length);
-      const month = /^\d{4}-\d{2}/.exec(rest);
-      if (month && LEGACY_SIDECAR_REMAINDER_RE.test(rest.slice(month[0].length))) months.add(month[0]);
-    }
-    return [...months];
   }
 
   /**
@@ -2302,8 +2231,6 @@ export class SessionStore {
       transcriptPath: (key) => this.transcriptPath(key),
       dirNames: () => this.dirNames(),
       legacySidecarsFor: (base, names) => this.legacySidecarsFor(base, names),
-      archivesForStem: (stem, names) => this.archivesForStem(stem, names),
-      monthsWithArchiveSidecars: (stem, names) => this.monthsWithArchiveSidecars(stem, names),
       quarantinedNamesFor: (stem, names) => this.quarantinedNamesFor(stem, names),
       transcriptFamilyMoves: (from, to) => this.transcriptFamilyMoves(from, to),
       carryOntoBase: (from, base, sidecarOnly) => this.carryOntoBase(from, base, sidecarOnly),
@@ -2668,6 +2595,21 @@ export class SessionStore {
 function applyUsageBaseline(entry: SessionEntry, baseline: UsageBaseline | null): void {
   if (baseline && baseline.sdkSessionId === entry.sdkSessionId) entry.usageBaseline = baseline;
   else delete entry.usageBaseline;
+}
+
+/** All-zero stats for a new entry. A fresh object each call: entries add to
+ *  their stats in place. */
+function emptyStats(): SessionStats {
+  return {
+    totalQueries: 0,
+    totalCostUsd: 0,
+    totalInputTokens: 0,
+    totalOutputTokens: 0,
+    totalCacheReadTokens: 0,
+    totalCacheCreationTokens: 0,
+    contextUsed: 0,
+    contextMax: 0,
+  };
 }
 
 /** The baseline of an SDK session nothing has been accounted for yet. */

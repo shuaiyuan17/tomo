@@ -1663,6 +1663,23 @@ describe("one unreadable ledger row is not an unreadable ledger", () => {
     expect(b.migrationStatus().settled).toBe(true);
   });
 
+  it("reads an empty owner as readable in the live ledger but not as a repair of a `.corrupt-` row", () => {
+    // The two checks differ on purpose (pinned here, not unified): the live
+    // ledger keeps `["", …]` as a good row, while a `.corrupt-` row repaired to
+    // the same value still holds its stem.
+    writeFileSync(LEDGER(), JSON.stringify({ version: 1, stems: { dm_a_b: "not-an-array", dm_c: ["", "dm:c"] } }));
+    writeFileSync(join(testDir, "dm_a_b.jsonl"), record("possibly shared", Date.parse("2026-02-01T00:00:00Z"), 1));
+    const a = newStore();
+    a.get("dm:a:b");
+    expect(ledgerCorruptFiles()).toHaveLength(1);
+    expect(readLedger().stems).toEqual({ dm_c: ["", "dm:c"] });
+
+    writeFileSync(join(testDir, ledgerCorruptFiles()[0]), JSON.stringify({ version: 1, stems: { dm_a_b: ["", "dm:a:b"] } }));
+    const b = newStore();
+    b.get("dm:a:b");
+    expect(b.migrationStatus().deferred).toEqual(["dm:a:b"]);
+  });
+
   it("refuses a partner it can still SEE rather than deferring on a `.corrupt-` copy", () => {
     // Ambiguity only ever grows, so an owner the registry still names settles the
     // question whatever a quarantined copy holds — and `shared` is the answer that

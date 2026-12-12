@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { formatLocale, ownerT, type Locale, type OwnerT, type OwnerText } from "../i18n/index.js";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
+import { resolveClaudeExecutable } from "./claude-login.js";
 import { credentialFailureText, readClaudeCredentials, UsageCredentialError, type ClaudeCredentials } from "./usage-credentials.js";
 import { formatUsageReport, type UsageResponse } from "./usage-format.js";
 
@@ -38,7 +38,7 @@ interface UsageDeps {
    * the refresh token and persists both under its own cross-process lock).
    * Resolves whether or not a refresh happened — callers re-read the
    * credentials to find out. Tomo never refreshes or writes the credentials
-   * itself. Defaults to running the SDK's bundled `claude` binary.
+   * itself. Defaults to running the binary `/login` uses (`resolveClaudeExecutable`).
    */
   refreshCredentials?: () => Promise<RefreshOutcome>;
   /**
@@ -246,7 +246,7 @@ async function refreshAndReload(
 ): Promise<{ outcome: RefreshOutcome; oauth: NonNullable<ClaudeCredentials["claudeAiOauth"]> | null; readFailed: boolean }> {
   let outcome: RefreshOutcome;
   try {
-    outcome = await (deps.refreshCredentials ?? (() => runClaudeRefresh(resolveClaudeBinary())))();
+    outcome = await (deps.refreshCredentials ?? (() => runClaudeRefresh(resolveClaudeExecutable())))();
   } catch {
     outcome = "failed_to_start";
   }
@@ -330,45 +330,6 @@ export function runClaudeRefresh(
       settle("completed");
     });
   });
-}
-
-/**
- * Path of the native `claude` binary the Agent SDK spawns (its per-platform
- * optional dependency), resolved the same way the SDK does — including its
- * musl-first ordering on musl Linux, where both variants can be installed but
- * only the musl one runs. Falls back to `claude` on PATH.
- */
-function resolveClaudeBinary(): string {
-  try {
-    const sdkRequire = createRequire(createRequire(import.meta.url).resolve("@anthropic-ai/claude-agent-sdk"));
-    const exe = process.platform === "win32" ? ".exe" : "";
-    const sdk = "@anthropic-ai/claude-agent-sdk";
-    const linux = `${sdk}-linux-${process.arch}`;
-    // Same package names and order as the SDK's own lookup.
-    const candidates = process.platform === "android"
-      ? [`${linux}-android`]
-      : process.platform === "linux"
-        ? (isMuslLinux() ? [`${linux}-musl`, linux] : [linux, `${linux}-musl`])
-        : [`${sdk}-${process.platform}-${process.arch}`];
-    for (const pkg of candidates) {
-      try {
-        return sdkRequire.resolve(`${pkg}/claude${exe}`);
-      } catch {
-        // try the next candidate
-      }
-    }
-  } catch {
-    // SDK not resolvable from here — fall through to PATH
-  }
-  return "claude";
-}
-
-/** Same check the SDK uses: a glibc runtime reports glibcVersionRuntime. */
-function isMuslLinux(): boolean {
-  const report = typeof process.report?.getReport === "function"
-    ? process.report.getReport() as { header?: { glibcVersionRuntime?: string } }
-    : null;
-  return report != null && report.header?.glibcVersionRuntime === undefined;
 }
 
 /** AbortSignal.timeout aborts with a "TimeoutError" DOMException; a manually

@@ -1,0 +1,278 @@
+/**
+ * The acp backend against a fake ACP agent (tests/fixtures/fake-acp-agent.mjs),
+ * never a real vendor CLI. What keeps the fence up is checked here: only
+ * calls to Tomo's own MCP server are approved, every other permission
+ * request is refused, and no prompt goes out on a session whose pinned
+ * options (the sandbox mode) did not take — including after a resume, where
+ * the agent falls back to its own default mode.
+ */
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { AcpBackend, decidePermission } from "../src/agent/acp/backend.js";
+import type { AcpAgentConfig } from "../src/config.js";
+import type { SubsessionRecord } from "../src/agent/subsessions/types.js";
+import type { BackendTurn } from "../src/agent/subsessions/backend.js";
+
+const FAKE = fileURLToPath(new URL("./fixtures/fake-acp-agent.mjs", import.meta.url));
+let dir = "";
+let backends: AcpBackend[] = [];
+beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "tomo-acp-")); backends = []; });
+afterEach(async () => {
+  await Promise.all(backends.map((b) => b.shutdown()));
+  rmSync(dir, { recursive: true, force: true });
+});
+
+interface H {
+  backend: AcpBackend;
+  record: SubsessionRecord;
+  updates: string[];
+  tools: number;
+  bridgeClosed: number;
+  /** Every message the fake agent received or decided, in order (all processes). */
+  log(): Array<Record<string, unknown>>;
+  prompts(): string[];
+  /** A fresh backend on the same record (a daemon restart). */
+  restart(): AcpBackend;
+}
+
+function harness(env: Record<string, string> = {}, agentOver: Partial<AcpAgentConfig> = {}, recordOver: Partial<SubsessionRecord> = {}): H {
+  const logFile = join(dir, "agent.log");
+  const cwd = join(dir, "work");
+  const agent: AcpAgentConfig = {
+    command: process.execPath,
+    args: [FAKE],
+    env: { FAKE_ACP_LOG: logFile, FAKE_ACP_STATE: join(dir, "state"), ...env },
+    label: "Fake",
+    sessionOptions: { mode: "workspace-write" },
+    ...agentOver,
+  };
+  const record = {
+    id: "s7", sessionKey: "task:s7", title: "t", brief: "the brief", status: "active", backend: "acp",
+    acp: { agent: "fake", cwd, scratch: true }, sent: [], updates: [], ...recordOver,
+  } as unknown as SubsessionRecord;
+  const h = { record, updates: [] as string[], tools: 0, bridgeClosed: 0 } as H;
+  const make = () => {
+    const b = new AcpBackend({
+      agents: () => ({ fake: agent }),
+      getRecord: () => h.record,
+      updateAcp: (_id, patch) => { if (h.record.acp) patch(h.record.acp); return h.record.acp; },
+      noteUpdate: (_id, text) => { h.updates.push(text); },
+      noteToolUse: () => { h.tools += 1; },
+      openBridge: async () => ({
+        mcpServer: { name: "tomo", command: "/bin/true", args: ["task-bridge"], env: [{ name: "TOMO_TASK_TOKEN", value: "tok" }] },
+        socketPath: join(dir, "x.sock"),
+        close: async () => { h.bridgeClosed += 1; },
+      }),
+      systemPrompt: () => "SYSTEM-PROMPT",
+      clientVersion: "test",
+    });
+    backends.push(b);
+    return b;
+  };
+  h.backend = make();
+  h.restart = () => { h.backend = make(); return h.backend; };
+  h.log = () => (existsSync(logFile) ? readFileSync(logFile, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>) : []);
+  h.prompts = () => h.log().filter((e) => e.recv === "session/prompt").map((e) => ((e.params as { prompt: Array<{ text: string }> }).prompt[0].text));
+  return h;
+}
+
+const turn = (prompt: string, extra: Partial<BackendTurn> = {}): BackendTurn => ({ prompt, bare: false, ...extra });
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+describe("fenced permissions", () => {
+  it("approves only calls to Tomo's own MCP server, once; refuses the rest and files the refusal", async () => {
+    const h = harness();
+    const out = await h.backend.runTurn(h.record, turn("do:mcp"));
+    const decisions = h.log().filter((e) => e.decision);
+    expect(decisions.find((d) => d.decision === "mcp")?.outcome).toEqual({ outcome: "selected", optionId: "allow_once" });
+    expect(decisions.find((d) => d.decision === "mcp-other")?.outcome).toEqual({ outcome: "selected", optionId: "cancel" });
+    // The agent ended its turn on the refusal (not Tomo's cancel): a normal end, told to the next prompt.
+    expect(out).toEqual({ ok: true });
+    expect(h.updates.some((u) => u.includes("Refused") && u.includes("other: thing"))).toBe(true);
+    await h.backend.runTurn(h.record, turn("next"));
+    expect(h.prompts().at(-1)).toContain("request to step outside the sandbox was refused");
+  });
+
+  it("refuses an escalation, so the step never runs", async () => {
+    const h = harness();
+    await h.backend.runTurn(h.record, turn("do:escalate"));
+    expect(h.log().find((e) => e.decision === "escalate")?.outcome).toEqual({ outcome: "selected", optionId: "cancel" });
+    expect(h.log().some((e) => e.executed)).toBe(false);
+  });
+
+  it("never picks an allow option for anything but the bridge, nor ever allow_always", () => {
+    const opts = [{ optionId: "a", kind: "allow_once" }, { optionId: "A", kind: "allow_always" }, { optionId: "r", kind: "reject_once" }];
+    expect(decidePermission({ options: opts }, { rawInput: { server: "tomo" } })).toEqual({ allowed: true, outcome: { outcome: "selected", optionId: "a" } });
+    expect(decidePermission({ options: opts }, { rawInput: { ServerName: "tomo" } }).allowed).toBe(true);
+    expect(decidePermission({ options: opts }, { rawInput: { command: "rm -rf /" } })).toEqual({ allowed: false, outcome: { outcome: "selected", optionId: "r" } });
+    expect(decidePermission({ options: opts }, { rawInput: { server: "other" } }).allowed).toBe(false);
+    expect(decidePermission({ options: opts.filter((o) => o.kind === "allow_always") }, { rawInput: { server: "tomo" } })).toEqual({ allowed: false, outcome: { outcome: "cancelled" } });
+  });
+});
+
+describe("pinned session options", () => {
+  it("sets the sandbox mode on a new session before the first prompt, and passes the bridge", async () => {
+    const h = harness();
+    expect(await h.backend.runTurn(h.record, turn("hello"))).toEqual({ ok: true });
+    const log = h.log();
+    const setIdx = log.findIndex((e) => e.recv === "session/set_config_option" && (e.params as { configId: string }).configId === "mode");
+    const promptIdx = log.findIndex((e) => e.recv === "session/prompt");
+    expect(setIdx).toBeGreaterThan(-1);
+    expect(setIdx).toBeLessThan(promptIdx);
+    const created = log.find((e) => e.recv === "session/new")?.params as { mcpServers: Array<{ name: string }>; cwd: string };
+    expect(created.mcpServers.map((s) => s.name)).toEqual(["tomo"]);
+    expect(created.cwd).toBe(join(dir, "work"));
+    expect(existsSync(join(dir, "work"))).toBe(true);
+    // The session id is on the record.
+    expect(h.record.acp?.sessionId).toMatch(/^sess-/);
+  });
+
+  it("sends no prompt when the mode does not take", async () => {
+    const h = harness({ FAKE_ACP_STICKY_MODE: "agent" });
+    const out = await h.backend.runTurn(h.record, turn("hello"));
+    expect(out.ok).toBe(false);
+    expect(out.failure?.detail).toContain("session option mode");
+    expect(h.prompts()).toEqual([]);
+  });
+
+  it("sets the mode again after a resume (the agent falls back to its default there)", async () => {
+    const h = harness();
+    await h.backend.runTurn(h.record, turn("hello"));
+    const first = h.record.acp?.sessionId;
+    await h.backend.shutdown();
+    const b = h.restart();
+    expect(await b.runTurn(h.record, turn("again"))).toEqual({ ok: true });
+    const log = h.log();
+    const resumeIdx = log.findIndex((e) => e.recv === "session/resume");
+    expect((log[resumeIdx].params as { sessionId: string }).sessionId).toBe(first);
+    const setAfter = log.findIndex((e, i) => i > resumeIdx && e.recv === "session/set_config_option" && (e.params as { value: string }).value === "workspace-write");
+    const promptAfter = log.findIndex((e, i) => i > resumeIdx && e.recv === "session/prompt");
+    expect(setAfter).toBeGreaterThan(resumeIdx);
+    expect(setAfter).toBeLessThan(promptAfter);
+    expect(h.record.acp?.sessionId).toBe(first);
+  });
+
+  it("applies the task's model, and only notes it when it does not take", async () => {
+    const h = harness({}, {}, { model: "fake-9" });
+    expect(await h.backend.runTurn(h.record, turn("hello"))).toEqual({ ok: true });
+    expect(h.log().some((e) => e.recv === "session/set_config_option" && (e.params as { configId: string }).configId === "model")).toBe(true);
+    expect(h.updates.some((u) => u.includes("model"))).toBe(true);
+  });
+});
+
+describe("system prompt", () => {
+  it("goes in the session when the agent takes one", async () => {
+    const h = harness({ FAKE_ACP_SYSPROMPT: "1" });
+    await h.backend.runTurn(h.record, turn("hello"));
+    const created = h.log().find((e) => e.recv === "session/new")?.params as { systemPrompt?: { mode: string; content: Array<{ text: string }> } };
+    expect(created.systemPrompt?.mode).toBe("append");
+    expect(created.systemPrompt?.content[0].text).toBe("SYSTEM-PROMPT");
+    expect(h.prompts()[0]).not.toContain("SYSTEM-PROMPT");
+  });
+
+  it("tops the first prompt otherwise, and only the first", async () => {
+    const h = harness();
+    await h.backend.runTurn(h.record, turn("hello"));
+    await h.backend.runTurn(h.record, turn("again"));
+    expect((h.log().find((e) => e.recv === "session/new")?.params as Record<string, unknown>).systemPrompt).toBeUndefined();
+    expect(h.prompts()[0].startsWith("SYSTEM-PROMPT")).toBe(true);
+    expect(h.prompts()[1]).toBe("again");
+  });
+});
+
+describe("turn outcomes", () => {
+  it("counts the agent's tool calls and reads its context usage", async () => {
+    const h = harness();
+    await h.backend.runTurn(h.record, turn("hello"));
+    expect(h.tools).toBe(1);
+    expect(h.backend.contextUsage(h.record)).toEqual({ used: 1234, estimated: false, max: 200000 });
+  });
+
+  it("maps a quota error and a refusal to failures", async () => {
+    const h = harness();
+    const quota = await h.backend.runTurn(h.record, turn("do:quota"));
+    expect(quota.ok).toBe(false);
+    expect(quota.failure?.detail).toContain("quota is used up");
+    const refused = await h.backend.runTurn(h.record, turn("do:refuse"));
+    expect(refused.ok).toBe(false);
+    expect(refused.failure?.refusal).toBe("refusal");
+  });
+
+  it("an interrupt stops the turn (stopped), and the next turn goes on the same session", async () => {
+    const h = harness();
+    const running = h.backend.runTurn(h.record, turn("do:sleep"));
+    await waitFor(() => h.log().some((e) => e.sleeping));
+    expect(h.backend.hasTurnInFlight(h.record)).toBe(true);
+    expect(await h.backend.interruptTurn(h.record)).toBe(true);
+    expect(await running).toEqual({ ok: false, stopped: true });
+    expect(await h.backend.runTurn(h.record, turn("next"))).toEqual({ ok: true });
+    expect(h.log().filter((e) => e.recv === "session/new")).toHaveLength(1);
+  });
+
+  it("stop ends the whole process group: a command the agent started dies with it", async () => {
+    const h = harness();
+    const running = h.backend.runTurn(h.record, turn("do:sleep"));
+    await waitFor(() => h.log().some((e) => e.sleeping));
+    const sleeper = h.log().find((e) => e.sleeping)?.sleeping as number;
+    expect(alive(sleeper)).toBe(true);
+    await h.backend.stop(h.record, 5000);
+    expect((await running).stopped).toBe(true);
+    await waitFor(() => !alive(sleeper));
+    expect(h.bridgeClosed).toBe(1);
+    expect(h.backend.hasLiveSession(h.record)).toBe(false);
+  });
+
+  it("an agent that dies mid-turn fails the turn; the next one starts it again and resumes", async () => {
+    const h = harness();
+    await h.backend.runTurn(h.record, turn("hello"));
+    const died = await h.backend.runTurn(h.record, turn("do:die"));
+    expect(died.ok).toBe(false);
+    expect(await h.backend.runTurn(h.record, turn("after"))).toEqual({ ok: true });
+    expect(h.log().some((e) => e.recv === "session/resume")).toBe(true);
+  });
+});
+
+describe("a lost session", () => {
+  it("starts a new one with a recap when resume fails, and notes it on the record", async () => {
+    const h = harness({ FAKE_ACP_RESUME_FAILS: "1" });
+    await h.backend.runTurn(h.record, turn("hello"));
+    const first = h.record.acp?.sessionId;
+    await h.backend.shutdown();
+    const b = h.restart();
+    expect(await b.runTurn(h.record, turn("again"))).toEqual({ ok: true });
+    expect(h.record.acp?.sessionId).not.toBe(first);
+    expect(h.record.acp?.reopened).toBe(1);
+    const last = h.prompts().at(-1)!;
+    expect(last).toContain('type="subsession-reopen"');
+    expect(last).toContain("the brief");
+    expect(h.updates.some((u) => u.includes("could not be resumed"))).toBe(true);
+  });
+
+  it("starts a new one when the agent can't resume at all", async () => {
+    const h = harness({ FAKE_ACP_NO_RESUME: "1" });
+    await h.backend.runTurn(h.record, turn("hello"));
+    await h.backend.shutdown();
+    const b = h.restart();
+    expect(await b.runTurn(h.record, turn("again"))).toEqual({ ok: true });
+    expect(h.log().filter((e) => e.recv === "session/new")).toHaveLength(2);
+    expect(h.log().some((e) => e.recv === "session/resume" || e.recv === "session/load")).toBe(false);
+  });
+
+  it("fails plainly when the record has no acp state", async () => {
+    const h = harness({}, {}, { acp: undefined });
+    const out = await h.backend.runTurn(h.record, turn("hello"));
+    expect(out.ok).toBe(false);
+    expect(h.log()).toEqual([]);
+  });
+});
+
+async function waitFor(check: () => boolean, ms = 5000): Promise<void> {
+  const until = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > until) throw new Error("timed out");
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}

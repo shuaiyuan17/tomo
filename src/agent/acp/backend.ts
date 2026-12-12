@@ -1,0 +1,446 @@
+/**
+ * A task whose turns run in another vendor's agent CLI (Codex through
+ * codex-acp, for now), driven over the Agent Client Protocol: Tomo starts
+ * the unmodified CLI, which signs in and talks to its vendor itself. One
+ * turn is one `session/prompt`. The task's `task_*` tools reach it as a
+ * stdio MCP server (`tomo task-bridge`) whose calls run here, in this
+ * process, against the same SubsessionService a local task uses.
+ *
+ * The CLI is outside every hook Tomo has on a Claude session, so the fence
+ * is the CLI's own sandbox, and two things keep it up (both found by trying
+ * the real agents, not assumed):
+ *
+ * - **Enforced session options.** Codex's default mode ("auto review") lets
+ *   its own reviewer approve a step outside the sandbox without asking the
+ *   client, and a resumed session falls back to that default. So the
+ *   agent's `sessionOptions` (Codex: mode workspace-write) are set after
+ *   every session/new and session/resume and checked against what it
+ *   reports; a turn never goes out on a session where one did not take.
+ * - **Fenced permissions.** Approving a permission request lets the step run
+ *   outside the sandbox. The only request allowed is a call to Tomo's own
+ *   MCP server (the task's tools); every other one is refused, and the
+ *   refusal is filed as an update the owner can see.
+ *
+ * `session/cancel` ends a turn but does not stop a shell command the agent
+ * started: stopping a task kills the agent's whole process group.
+ */
+import { mkdirSync } from "node:fs";
+import { log } from "../../logger.js";
+import type { AcpAgentConfig } from "../../config.js";
+import { truncate } from "../subsessions/record-helpers.js";
+import { formatReopenEvent } from "../subsessions/prompt.js";
+import { ACP_TRAITS, type BackendRecord, type BackendTurn, type TaskBackend } from "../subsessions/backend.js";
+import type { TaskTurnOutcome } from "../subsessions/service-types.js";
+import type { AcpTaskState, SubsessionRecord } from "../subsessions/types.js";
+import { AcpClosedError, AcpConnection, AcpRpcError, type AcpAgentInfo, type AcpConfigOption, type AcpHandlers, type AcpPermissionOutcome, type AcpPermissionRequest, type AcpSessionUpdate, type AcpSpawnSpec } from "./client.js";
+import type { OpenTaskBridge } from "./task-bridge-server.js";
+
+/** How long a stop waits after SIGTERM before SIGKILL. */
+const KILL_GRACE_MS = 3000;
+/** A refused step's line on the task's updates is cut at this length. */
+const REFUSAL_LINE_MAX = 200;
+/** What the agent saw of a tool call, by id (a permission request may name only the id). */
+interface ToolCallSeen { kind?: string; title?: string; rawInput?: unknown }
+
+export interface AcpBackendDeps {
+  /** The configured agents, read at each start (live config). */
+  agents(): Record<string, AcpAgentConfig>;
+  getRecord(id: string): SubsessionRecord | undefined;
+  /** Change the record's acp state (persisted before it returns); undefined when there is no record or no state. */
+  updateAcp(id: string, patch: (state: AcpTaskState) => void): AcpTaskState | undefined;
+  /** File a harness line on the task's updates (not the task's own progress). */
+  noteUpdate(id: string, text: string): void;
+  /** A tool call ran on the task (the no-progress count). */
+  noteToolUse?(key: string): void;
+  /** Open (or reopen, with a fresh token) the task's bridge. */
+  openBridge(key: string): Promise<OpenTaskBridge>;
+  /** The fixed sub-session prompt. */
+  systemPrompt(): string;
+  clientVersion: string;
+  /** Tests: start the agent another way. */
+  start?(spec: AcpSpawnSpec, handlers: AcpHandlers): AcpConnection;
+}
+
+/** One task's running agent. */
+interface Live {
+  conn: AcpConnection;
+  bridge: OpenTaskBridge;
+  info: AcpAgentInfo;
+  /** The agent session the next prompt goes to (set once a session is ready). */
+  sessionId?: string;
+  /** Set up and checked: the session is ready for prompts. */
+  ready: boolean;
+  /** What goes before the next prompt (the system prompt for an agent that takes none, a reopen recap). */
+  preface: string[];
+  toolCalls: Map<string, ToolCallSeen>;
+  /** session/load replays history as updates: dropped while it runs. */
+  replaying: boolean;
+  usage?: { used: number; size: number };
+  turn?: { cancelSent: boolean; refusals: string[] };
+  /** Refusals of a turn that ended on them: told to the next prompt. */
+  refusedNote?: string;
+  /** Setup in progress (one per task). */
+  starting?: Promise<void>;
+}
+
+/** Why a turn could not run, in words the owner can act on. */
+class SetupError extends Error {}
+
+export class AcpBackend implements TaskBackend {
+  readonly kind = "acp" as const;
+  readonly traits = ACP_TRAITS;
+  private readonly live = new Map<string, Live>();
+
+  constructor(private readonly deps: AcpBackendDeps) {}
+
+  async runTurn(record: BackendRecord, turn: BackendTurn): Promise<TaskTurnOutcome> {
+    if (turn.bare) return fail("an agent CLI's session compacts on its own; Tomo sends it no /compact");
+    const current = this.deps.getRecord(record.id) ?? (record as SubsessionRecord);
+    const state = current.acp;
+    if (!state) return fail("its acp state (agent, working directory) is missing or unreadable on the record");
+    const agent = this.deps.agents()[state.agent];
+    if (!agent) return fail(`the agent "${state.agent}" is not in acp.agents any more`);
+    let live: Live;
+    try {
+      live = await this.ensureReady(current, state, agent, turn);
+    } catch (err) {
+      return fail(describe(err, this.live.get(record.id)?.conn.stderr));
+    }
+    const parts = [...live.preface];
+    if (live.refusedNote) parts.push(live.refusedNote);
+    parts.push(turn.resumeOnly || !turn.prompt.trim() ? "Continue the task where you left off." : turn.prompt);
+    live.preface = [];
+    delete live.refusedNote;
+    const t = { cancelSent: false, refusals: [] as string[] };
+    live.turn = t;
+    try {
+      const { stopReason } = await live.conn.prompt(live.sessionId!, parts.join("\n\n"));
+      switch (stopReason) {
+        case "end_turn":
+        case "max_tokens":
+        case "max_turn_requests":
+          return { ok: true };
+        case "cancelled":
+          if (t.cancelSent) return { ok: false, stopped: true };
+          // Not ours: the agent ended its turn on a refused permission (Codex's "reject" cancels the turn).
+          if (t.refusals.length > 0) live.refusedNote = refusedNote(t.refusals, state.cwd);
+          return { ok: true };
+        case "refusal":
+          return { ok: false, failure: { refusal: "refusal", detail: "the agent refused to continue" } };
+        default:
+          return { ok: true };
+      }
+    } catch (err) {
+      if (t.cancelSent && err instanceof AcpClosedError) return { ok: false, stopped: true };
+      if (!live.conn.alive) this.drop(record.id);
+      return fail(describe(err, live.conn.stderr));
+    } finally {
+      if (live.turn === t) delete live.turn;
+      this.settleIdle(record.id);
+    }
+  }
+
+  /**
+   * After a turn: a task no longer active (waiting on the owner, finished,
+   * ended) keeps no agent running. Its session is on the record, and the
+   * next turn resumes it.
+   */
+  private settleIdle(id: string): void {
+    // After the service has written the turn's outcome: on the next tick.
+    setImmediate(() => {
+      const live = this.live.get(id);
+      if (!live || live.turn || live.starting) return;
+      const status = this.deps.getRecord(id)?.status;
+      if (status !== undefined && status !== "active" && status !== "queued") void this.end(id, KILL_GRACE_MS);
+    });
+  }
+
+  async interruptTurn(record: BackendRecord): Promise<boolean> {
+    const live = this.live.get(record.id);
+    if (!live?.turn || !live.sessionId) return false;
+    live.turn.cancelSent = true;
+    live.conn.cancel(live.sessionId);
+    return true;
+  }
+
+  async stop(record: BackendRecord, timeoutMs: number): Promise<void> {
+    await this.end(record.id, Math.min(timeoutMs, KILL_GRACE_MS));
+  }
+
+  close(record: BackendRecord): void {
+    void this.end(record.id, KILL_GRACE_MS);
+  }
+
+  async release(record: BackendRecord): Promise<void> {
+    await this.end(record.id, KILL_GRACE_MS);
+  }
+
+  hasTurnInFlight(record: BackendRecord): boolean {
+    return this.live.get(record.id)?.turn !== undefined;
+  }
+
+  hasLiveSession(record: BackendRecord): boolean {
+    const live = this.live.get(record.id);
+    return !!live?.ready && live.conn.alive;
+  }
+
+  hasSession(record: BackendRecord): boolean {
+    return !!(this.deps.getRecord(record.id) ?? record).acp?.sessionId;
+  }
+
+  ensureSession(): void {}
+
+  unlinkSession(record: BackendRecord): void {
+    void this.end(record.id, KILL_GRACE_MS);
+  }
+
+  contextUsage(record: BackendRecord): { used: number; estimated: boolean; max?: number } | undefined {
+    const usage = this.live.get(record.id)?.usage;
+    return usage ? { used: usage.used, estimated: false, ...(usage.size > 0 ? { max: usage.size } : {}) } : undefined;
+  }
+
+  /** Daemon shutdown: end every agent. */
+  async shutdown(): Promise<void> {
+    await Promise.all([...this.live.keys()].map((id) => this.end(id, KILL_GRACE_MS)));
+  }
+
+  // ---------------------------------------------------------------------
+
+  private async ensureReady(record: SubsessionRecord, state: AcpTaskState, agent: AcpAgentConfig, turn: BackendTurn): Promise<Live> {
+    let live = this.live.get(record.id);
+    if (live && !live.conn.alive) {
+      this.drop(record.id);
+      live = undefined;
+    }
+    if (live?.ready) return live;
+    if (live?.starting) {
+      await live.starting;
+      return this.ensureReady(record, state, agent, turn);
+    }
+    if (live) {
+      // A setup that failed earlier: start over.
+      await this.end(record.id, KILL_GRACE_MS);
+    }
+    const created = await this.spawn(record, state, agent);
+    const setup = this.setUp(created, record, state, agent, turn);
+    created.starting = setup;
+    try {
+      await setup;
+    } catch (err) {
+      await this.end(record.id, KILL_GRACE_MS);
+      throw err;
+    } finally {
+      delete created.starting;
+    }
+    return created;
+  }
+
+  private async spawn(record: SubsessionRecord, state: AcpTaskState, agent: AcpAgentConfig): Promise<Live> {
+    if (state.scratch) mkdirSync(state.cwd, { recursive: true, mode: 0o700 });
+    const bridge = await this.deps.openBridge(record.sessionKey);
+    const id = record.id;
+    const handlers: AcpHandlers = {
+      onUpdate: (sessionId, update) => this.onUpdate(id, sessionId, update),
+      onPermission: (request) => Promise.resolve(this.onPermission(id, request)),
+      onExit: (detail) => log.info({ id, detail }, "ACP agent process ended"),
+    };
+    const spec: AcpSpawnSpec = { command: agent.command, args: agent.args, env: agent.env, cwd: state.cwd };
+    const conn = this.deps.start ? this.deps.start(spec, handlers) : AcpConnection.start(spec, handlers);
+    const live: Live = { conn, bridge, info: { protocolVersion: 0, loadSession: false, resume: false, systemPrompt: false }, ready: false, preface: [], toolCalls: new Map(), replaying: false };
+    this.live.set(id, live);
+    return live;
+  }
+
+  private async setUp(live: Live, record: SubsessionRecord, state: AcpTaskState, agent: AcpAgentConfig, turn: BackendTurn): Promise<void> {
+    live.info = await live.conn.initialize(this.deps.clientVersion);
+    if (live.info.protocolVersion !== 1) throw new SetupError(`the agent speaks ACP version ${live.info.protocolVersion}; Tomo speaks version 1`);
+    const prompt = this.deps.systemPrompt();
+    const setup = {
+      cwd: state.cwd,
+      mcpServers: [live.bridge.mcpServer],
+      ...(live.info.systemPrompt ? { systemPrompt: prompt } : {}),
+    };
+    let options: AcpConfigOption[] | undefined;
+    if (state.sessionId && (live.info.resume || live.info.loadSession)) {
+      try {
+        live.replaying = !live.info.resume;
+        options = (await live.conn.resumeSession(state.sessionId, setup, live.info.resume ? "resume" : "load")).configOptions;
+        live.sessionId = state.sessionId;
+      } catch (err) {
+        if (!live.conn.alive) throw err;
+        log.warn({ err, id: record.id }, "ACP agent could not resume the task's session; starting a new one");
+      } finally {
+        live.replaying = false;
+      }
+    }
+    if (!live.sessionId) {
+      const reopening = !!state.sessionId;
+      const created = await live.conn.newSession(setup);
+      // On the record before anything is sent on it: a restart resumes this session, never makes another.
+      this.deps.updateAcp(record.id, (s) => {
+        s.sessionId = created.sessionId;
+        if (reopening) s.reopened = (s.reopened ?? 0) + 1;
+      });
+      if (reopening) this.deps.noteUpdate(record.id, `${agent.label}'s earlier session could not be resumed; a new one started with a recap.`);
+      live.sessionId = created.sessionId;
+      options = created.configOptions;
+      if (!live.info.systemPrompt) live.preface.push(prompt);
+      // A new session for a task already under way: its brief and record again (unless this turn carries the start).
+      if (reopening && !turn.start) live.preface.push(formatReopenEvent(this.deps.getRecord(record.id) ?? record));
+    }
+    await this.enforce(live, record, agent, options ?? []);
+    live.ready = true;
+  }
+
+  /**
+   * Set every pinned session option and check what the agent says it is now;
+   * the task's model and effort are applied too, but only noted when they
+   * don't take (they are a preference, the options are the fence).
+   */
+  private async enforce(live: Live, record: SubsessionRecord, agent: AcpAgentConfig, initial: AcpConfigOption[]): Promise<void> {
+    const sessionId = live.sessionId!;
+    let options = initial;
+    for (const [id, value] of Object.entries(agent.sessionOptions)) {
+      try {
+        options = await live.conn.setConfigOption(sessionId, id, value);
+      } catch (err) {
+        throw new SetupError(`could not set the agent's session option ${id}=${value} (${describe(err)}); no turn runs without it`);
+      }
+      const now = options.find((o) => o.id === id)?.currentValue;
+      if (now !== value) throw new SetupError(`the agent's session option ${id} is ${JSON.stringify(now ?? null)} after setting it to ${JSON.stringify(value)}; no turn runs without it`);
+    }
+    const prefer: Array<[string | undefined, string | undefined]> = [
+      ["model", record.model],
+      [options.find((o) => (o as { category?: unknown }).category === "thought_level")?.id, record.effort],
+    ];
+    for (const [id, value] of prefer) {
+      if (!id || !value) continue;
+      try {
+        options = await live.conn.setConfigOption(sessionId, id, value);
+        const now = options.find((o) => o.id === id)?.currentValue;
+        if (now !== value) this.deps.noteUpdate(record.id, `${agent.label} kept ${id} ${JSON.stringify(now ?? null)}; ${JSON.stringify(value)} did not take.`);
+      } catch (err) {
+        this.deps.noteUpdate(record.id, `${agent.label} refused ${id} ${JSON.stringify(value)}: ${truncate(describe(err), 120)}`);
+      }
+    }
+  }
+
+  private onUpdate(id: string, sessionId: string, update: AcpSessionUpdate): void {
+    const live = this.live.get(id);
+    if (!live || live.replaying || (live.sessionId && sessionId !== live.sessionId)) return;
+    const u = update as AcpSessionUpdate & { toolCallId?: unknown; kind?: unknown; title?: unknown; rawInput?: unknown; used?: unknown; size?: unknown };
+    if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") {
+      if (typeof u.toolCallId !== "string") return;
+      const seen = live.toolCalls.get(u.toolCallId);
+      const next: ToolCallSeen = {
+        ...seen,
+        ...(typeof u.kind === "string" ? { kind: u.kind } : {}),
+        ...(typeof u.title === "string" ? { title: u.title } : {}),
+        ...(u.rawInput !== undefined && u.rawInput !== null ? { rawInput: u.rawInput } : {}),
+      };
+      live.toolCalls.set(u.toolCallId, next);
+      // A call to the bridge counts there (it runs here); every other tool call counts as the task doing something.
+      if (u.sessionUpdate === "tool_call" && !seen && mcpServerOf(next) !== live.bridge.mcpServer.name) {
+        this.deps.noteToolUse?.(this.keyOf(id));
+      }
+      return;
+    }
+    if (u.sessionUpdate === "usage_update" && typeof u.used === "number" && typeof u.size === "number") {
+      live.usage = { used: u.used, size: u.size };
+    }
+  }
+
+  private onPermission(id: string, request: AcpPermissionRequest): AcpPermissionOutcome {
+    const live = this.live.get(id);
+    const seen = { ...live?.toolCalls.get(request.toolCall.toolCallId), ...pick(request.toolCall) };
+    const decision = decidePermission(request, seen, live?.bridge.mcpServer.name);
+    if (!decision.allowed) {
+      const line = truncate(`Refused a request to step outside the sandbox: ${seen.kind ?? "tool"} ${seen.title ?? request.toolCall.toolCallId}`, REFUSAL_LINE_MAX);
+      live?.turn?.refusals.push(line);
+      this.deps.noteUpdate(id, line);
+    }
+    return decision.outcome;
+  }
+
+  private keyOf(id: string): string {
+    return this.deps.getRecord(id)?.sessionKey ?? `task:${id}`;
+  }
+
+  /** Forget a task's agent without waiting (it already ended). */
+  private drop(id: string): void {
+    const live = this.live.get(id);
+    if (!live) return;
+    this.live.delete(id);
+    void live.bridge.close().catch(() => undefined);
+    void live.conn.kill(KILL_GRACE_MS).catch(() => undefined);
+  }
+
+  /** Cancel the turn in flight, end the process group, close the bridge. */
+  private async end(id: string, graceMs: number): Promise<void> {
+    const live = this.live.get(id);
+    if (!live) return;
+    this.live.delete(id);
+    if (live.turn && live.sessionId) {
+      live.turn.cancelSent = true;
+      live.conn.cancel(live.sessionId);
+    }
+    await live.conn.kill(graceMs).catch((err) => log.warn({ err, id }, "Could not end an ACP agent"));
+    await live.bridge.close().catch((err) => log.warn({ err, id }, "Could not close a task bridge"));
+  }
+}
+
+/**
+ * The fenced policy, the only one: a call to Tomo's own MCP server (the
+ * task's tools) is allowed once; anything else is refused. Never "always".
+ */
+export function decidePermission(request: Pick<AcpPermissionRequest, "options">, seen: ToolCallSeen, bridgeName = "tomo"): { allowed: boolean; outcome: AcpPermissionOutcome } {
+  const allowOnce = request.options.find((o) => o.kind === "allow_once");
+  if (mcpServerOf(seen) === bridgeName && allowOnce) return { allowed: true, outcome: { outcome: "selected", optionId: allowOnce.optionId } };
+  const reject = request.options.find((o) => o.kind === "reject_once") ?? request.options.find((o) => o.kind === "reject_always");
+  return { allowed: false, outcome: reject ? { outcome: "selected", optionId: reject.optionId } : { outcome: "cancelled" } };
+}
+
+/** The MCP server a tool call goes to, as the agent described it (Codex: `server`; Antigravity: `ServerName`). */
+function mcpServerOf(seen: ToolCallSeen): string | undefined {
+  const raw = seen.rawInput;
+  if (!raw || typeof raw !== "object") return undefined;
+  const r = raw as Record<string, unknown>;
+  const name = typeof r.server === "string" ? r.server : typeof r.ServerName === "string" ? r.ServerName : undefined;
+  return name;
+}
+
+function pick(toolCall: AcpPermissionRequest["toolCall"]): ToolCallSeen {
+  const t = toolCall as Record<string, unknown>;
+  return {
+    ...(typeof t.kind === "string" ? { kind: t.kind } : {}),
+    ...(typeof t.title === "string" ? { title: t.title } : {}),
+    ...(t.rawInput !== undefined && t.rawInput !== null ? { rawInput: t.rawInput } : {}),
+  };
+}
+
+function refusedNote(refusals: string[], cwd: string): string {
+  return [
+    "Your last turn ended because a request to step outside the sandbox was refused (Tomo refuses every such request):",
+    ...refusals.slice(-3).map((r) => `- ${r}`),
+    `Work only inside ${cwd}. If the task can't be done there, say what you need with task_ask or in your report.`,
+  ].join("\n");
+}
+
+function fail(detail: string): TaskTurnOutcome {
+  return { ok: false, failure: { detail: truncate(detail, 300) } };
+}
+
+/** A failure's text: what the agent said, mapped to what to do about it where it is known. */
+function describe(err: unknown, stderr?: string): string {
+  if (err instanceof SetupError) return err.message;
+  if (err instanceof AcpRpcError) {
+    if (err.code === -32003) return `the agent's subscription quota is used up: ${err.message}`;
+    if (err.code === -32000) return `the agent is not signed in: run its login in a terminal first (${err.message})`;
+    return `the agent answered ${err.method} with error ${err.code}: ${err.message}`;
+  }
+  if (err instanceof AcpClosedError) {
+    const tail = stderr?.trim().split("\n").at(-1);
+    return `${err.message}${tail ? ` (${tail})` : ""}`;
+  }
+  return err instanceof Error ? err.message : String(err);
+}

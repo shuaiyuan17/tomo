@@ -55,6 +55,7 @@ export type TomoEventType =
   | "memory"           // MEMORY.md / people roster lines changed since the session's prompt was built
   | "subsession-start"    // a sub-session's first turn: brief + the owner's quoted words (name = task id)
   | "subsession-resume"   // a restart cut a sub-session's work short (name = task id)
+  | "subsession-reopen"   // an agent CLI task's session was lost; a new one starts with a recap (name = task id)
   | "subsession-continue" // auto-continue turn of an active sub-session
   | "subsession-relay"    // the owning session passing something to a sub-session
   | "subsession-owner-message" // the owner writing to a sub-session (/s or a reply to it)

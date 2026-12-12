@@ -1,0 +1,69 @@
+/**
+ * How the daemon wires agent CLI tasks (backend `acp`): the backend over the
+ * task table and the task bridge, and where a new task may work.
+ */
+import { realpathSync, statSync } from "node:fs";
+import { join, sep } from "node:path";
+import { config, type AcpConfig } from "../../config.js";
+import { buildAcpSubsessionPrompt } from "../subsessions/prompt.js";
+import type { SubsessionService } from "../subsessions/service.js";
+import type { SubsessionStore } from "../subsessions/store.js";
+import { getCurrentVersion } from "../../version.js";
+import { AcpBackend } from "./backend.js";
+import type { TaskBridgeHost } from "./task-bridge-server.js";
+
+export function createAcpBackend(store: SubsessionStore, subsessions: () => SubsessionService | undefined, bridges: TaskBridgeHost): AcpBackend {
+  const getRecord = (id: string) => { try { return store.get(id); } catch { return undefined; } };
+  return new AcpBackend({
+    agents: () => config.acp.agents,
+    getRecord,
+    updateAcp: (id, patch) => store.update(id, (r) => { if (r.acp) patch(r.acp); })?.acp,
+    // A harness line (not the task's own progress: it does not count against the no-progress pause).
+    noteUpdate: (id, text) => { store.update(id, (r) => { (r.updates ??= []).push({ at: Date.now(), text }); }); },
+    noteToolUse: (key) => subsessions()?.noteToolUse(key),
+    openBridge: (key) => bridges.openFor(key),
+    systemPrompt: () => buildAcpSubsessionPrompt({
+      agentName: config.agentName ?? "Tomo",
+      ownerName: config.owner?.displayName ?? config.owner?.name ?? "the owner",
+    }),
+    clientVersion: getCurrentVersion(),
+  });
+}
+
+/**
+ * Where a new acp task on `agent` works (SubsessionServiceDeps.acpPlace).
+ * A given `cwd` must be an existing directory whose real path is inside the
+ * real path of one of `acp.roots`; none given, the task's own scratch
+ * directory under the workspace's tmp/tasks/ (the id is appended at spawn).
+ */
+export function acpPlace(acp: Pick<AcpConfig, "agents" | "roots">, workspaceDir: string, agent: string, cwd?: string): { ok: true; agent: string; cwd: string; scratch?: boolean } | { ok: false; error: string } {
+  const name = agent.trim().toLowerCase();
+  if (!Object.hasOwn(acp.agents, name)) {
+    const known = Object.keys(acp.agents);
+    return { ok: false, error: `No agent "${agent}" in acp.agents${known.length ? ` (configured: ${known.join(", ")})` : ""}.` };
+  }
+  if (cwd === undefined || !cwd.trim()) return { ok: true, agent: name, cwd: join(workspaceDir, "tmp", "tasks"), scratch: true };
+  let real: string;
+  try {
+    real = realpathSync(cwd.trim());
+    if (!statSync(real).isDirectory()) return { ok: false, error: `${cwd} is not a directory.` };
+  } catch {
+    return { ok: false, error: `${cwd} does not exist.` };
+  }
+  const inside = acp.roots.some((root) => {
+    let r: string;
+    try { r = realpathSync(root); } catch { return false; }
+    return real === r || real.startsWith(r.endsWith(sep) ? r : r + sep);
+  });
+  if (!inside) {
+    return { ok: false, error: acp.roots.length
+      ? `${cwd} is not inside acp.roots (${acp.roots.join(", ")}).`
+      : "acp.roots is empty, so an agent CLI task works only in its own scratch directory: leave cwd out." };
+  }
+  return { ok: true, agent: name, cwd: real };
+}
+
+/** acpPlace against the live config. */
+export function acpPlaceNow(agent: string, cwd?: string): ReturnType<typeof acpPlace> {
+  return acpPlace(config.acp, config.workspaceDir, agent, cwd);
+}

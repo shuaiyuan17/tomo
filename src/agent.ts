@@ -37,6 +37,10 @@ import type { SubsessionRecord } from "./agent/subsessions/types.js";
 import type { WebSubsessionAccess } from "./channels/web.js";
 import { buildSubsessionPrompt } from "./agent/subsessions/prompt.js";
 import { createManagedBackend, managedReady, managedRepo } from "./agent/managed/wiring.js";
+import { acpPlaceNow, createAcpBackend } from "./agent/acp/wiring.js";
+import type { AcpBackend } from "./agent/acp/backend.js";
+import { createTaskBridgeHost } from "./agent/acp/task-bridge-wiring.js";
+import type { TaskBridgeHost } from "./agent/acp/task-bridge-server.js";
 import type { RepoSpawn } from "./agent/managed/repos.js";
 import { createTaskCronLink } from "./agent/subsessions/cron-link.js";
 import { EFFORT_LEVELS, type EffortLevel } from "./config.js";
@@ -221,6 +225,8 @@ export class Agent {
   private readonly restarts: RestartCoordinator;
   /** Sub-sessions (long tasks in their own `task:` sessions); undefined while `subsessions.enabled` is off. */
   readonly subsessions: SubsessionService | undefined;
+  /** Agent CLI tasks (backend acp): their agents and task bridges, ended at shutdown. */
+  private acpTasks?: { backend: AcpBackend; bridges: TaskBridgeHost };
   /** Mirror notes and the silent turns that wake a session for its tasks' notes. */
   private readonly taskRouting = new TaskOwnerRouting({
     subsessions: () => this.subsessions,
@@ -682,6 +688,10 @@ export class Agent {
     // was on keeps its remote session's id and can still be cleaned up; it
     // is offered to the service (new spawns, turns) only while the switch is on.
     const managed = createManagedBackend(store, () => this.subsessions, this.usageLedger);
+    // Agent CLI tasks: built always (nothing starts until a turn runs), offered only while acp.enabled.
+    const bridges = createTaskBridgeHost(() => this.subsessions, config.tomoHome);
+    const acp = createAcpBackend(store, () => this.subsessions, bridges);
+    this.acpTasks = { backend: acp, bridges };
     return new SubsessionService({
       store,
       config: () => config.subsessions,
@@ -690,6 +700,8 @@ export class Agent {
       managedCleanup: () => managed,
       // With the broker off, stored credentials are never loaded into the redactor: unknown, so refused.
       managedSecretsKnown: () => config.credentialBroker.enabled && redactionReady(),
+      acpBackend: () => (config.acp.enabled ? acp : undefined),
+      acpPlace: (agent, cwd) => acpPlaceNow(agent, cwd),
       runTaskTurn: (key, prompt, opts) => this.runTaskTurn(key, prompt, opts),
       noticeToScope: async (parentKey, text) => {
         if (parentKey === this.router.ownerSessionKey()) {
@@ -2116,6 +2128,8 @@ export class Agent {
     // From the record in hand: a lookup by key would read the whole table again for every task listed.
     const live = (record: SubsessionRecord): SubsessionLive => {
       // A cloud task runs on the model its remote session was made with, else the cloud default.
+      // An agent CLI task runs on its agent's model: the one it was given, else whatever the agent defaults to (unknown here).
+      if (record.backend === "acp") return { background: false, ...(record.model ? { model: record.model } : {}) };
       const chosen = record.backend === "managed"
         ? record.remote?.model ?? record.model ?? config.managedAgents.defaultModel
         : service.modelOf(record) ?? config.model;
@@ -3761,6 +3775,11 @@ export class Agent {
     this.detachRunningAgents = undefined;
     this.detachTaskCompactions?.();
     this.detachTaskCompactions = undefined;
+    // Agent CLIs run in their own process groups: end them (and the commands they started) with the daemon.
+    if (this.acpTasks) {
+      await this.acpTasks.backend.shutdown().catch((err) => log.warn({ err }, "Could not end every ACP agent"));
+      await this.acpTasks.bridges.closeAll().catch((err) => log.warn({ err }, "Could not close every task bridge"));
+    }
     this.credentialBroker?.shutdown();
     this.permissionBroker.shutdown();
     if (this.mcpTokenRefreshTimer) {

@@ -6,6 +6,7 @@ import { log } from "../../logger.js";
 import { taskSessionKey } from "../../sessions/keys.js";
 import { IllegalTransitionError, nextStatus, type SubsessionEvent } from "./state-machine.js";
 import {
+  type AcpTaskState,
   OWNER_MESSAGE_IDS_KEEP,
   OWNER_MESSAGE_MARKER,
   PAUSE_KINDS,
@@ -82,6 +83,8 @@ export interface CreateTaskInput {
    * from the id it gets.
    */
   managed?: { budgetCents: number; repo?: Omit<ManagedRepoState, "pushBranch"> & { pushBranch?: (id: string) => string } };
+  /** Run it in another vendor's agent CLI over ACP: the agent, and its working directory (`scratch`: the task's own, made by Tomo under this path with the id appended). */
+  acp?: { agent: string; cwd: string; scratch?: boolean };
 }
 
 export interface TransitionOptions {
@@ -182,6 +185,7 @@ export class SubsessionStore {
         ...(input.model ? { model: input.model } : {}),
         ...(input.effort ? { effort: input.effort } : {}),
         ...(input.managed ? { backend: "managed" as const, remote: managedRemote(id, input.managed) } : {}),
+        ...(!input.managed && input.acp ? { backend: "acp" as const, acp: { agent: input.acp.agent, cwd: input.acp.scratch ? join(input.acp.cwd, id) : input.acp.cwd, ...(input.acp.scratch ? { scratch: true } : {}) } } : {}),
         createdAt: now,
         lastActivityAt: now,
         activeMs: 0,
@@ -629,13 +633,32 @@ function parseRecord(raw: unknown, index: number): SubsessionRecord {
     ...parseAskViaMain(r.askViaMain, status, r.waitingOn),
     ...parsePausedBy(r.pausedBy, status, r.waitingOn),
     ...(status !== "finished" && !TERMINAL_STATUSES.has(status) && parseQuotaPass(r.quotaPass) ? { quotaPass: parseQuotaPass(r.quotaPass) } : { quotaPass: undefined }),
-    ...(r.backend === "managed" ? { backend: "managed" as const, ...parseRemote(r.remote) } : { backend: undefined, remote: undefined }),
+    ...(r.backend === "managed" ? { backend: "managed" as const, ...parseRemote(r.remote), acp: undefined }
+      // An acp task stays one even when its state is unreadable: its turns then fail plainly (AcpBackend), never run in a Claude session.
+      : r.backend === "acp" ? { backend: "acp" as const, acp: parseAcp(r.acp), remote: undefined }
+        : { backend: undefined, remote: undefined, acp: undefined }),
     // An entry not shaped like a transition (or with a time no Date can show) is dropped.
     transitions: Array.isArray(r.transitions)
       ? (r.transitions as unknown[]).filter((t): t is SubsessionRecord["transitions"][number] => !!t && typeof t === "object"
         && isTimestamp((t as Record<string, unknown>).at) && typeof (t as Record<string, unknown>).event === "string"
         && typeof (t as Record<string, unknown>).to === "string")
       : [],
+  };
+}
+
+/**
+ * An `acp` task's state, whole or not at all (no agent or no absolute
+ * working directory: undefined).
+ */
+function parseAcp(value: unknown): AcpTaskState | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const v = value as Record<string, unknown>;
+  if (typeof v.agent !== "string" || !v.agent || typeof v.cwd !== "string" || !v.cwd.startsWith("/")) return undefined;
+  return {
+    agent: v.agent, cwd: v.cwd,
+    ...(v.scratch === true ? { scratch: true } : {}),
+    ...(typeof v.sessionId === "string" && v.sessionId ? { sessionId: v.sessionId } : {}),
+    ...(typeof v.reopened === "number" && Number.isSafeInteger(v.reopened) && v.reopened > 0 ? { reopened: v.reopened } : {}),
   };
 }
 

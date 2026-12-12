@@ -415,7 +415,49 @@ export interface TomoConfig {
   /** Cloud-hosted sub-sessions on Claude Managed Agents (src/agent/managed/).
    *  Off by default. File key `managedAgents: { enabled?, credentialName?, ... }`. */
   managedAgents: ManagedAgentsConfig;
+  /** Sub-sessions run by another vendor's agent CLI over the Agent Client
+   *  Protocol (src/agent/acp/). Off by default. File key
+   *  `acp: { enabled?, agents?, roots? }`. */
+  acp: AcpConfig;
 }
+
+/**
+ * One agent CLI an `acp` task can run on: started as `command args` with
+ * `env` added, speaking ACP v1 on stdio. It signs in and talks to its vendor
+ * itself; Tomo never handles its credentials.
+ */
+export interface AcpAgentConfig {
+  /** The executable (an absolute path is safest: the daemon's PATH may be short). Never `npx`. */
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+  /** What the owner sees (and says: a spawn needs the owner to name the agent or its label). */
+  label: string;
+  /**
+   * Session config options set after every session/new and session/resume
+   * and checked against what the agent reports back; a turn never runs
+   * when one did not take (the sandbox mode is the fence).
+   */
+  sessionOptions: Record<string, string>;
+}
+
+export interface AcpConfig {
+  enabled: boolean;
+  agents: Record<string, AcpAgentConfig>;
+  /** Directories a task's `cwd` may be in (absolute, `~/` expanded). Empty: only the task's own scratch directory. */
+  roots: string[];
+}
+
+/** The built-in Codex entry (codex-acp). Its sandbox mode is pinned: the agent's own default mode approves escalations by itself. */
+export const DEFAULT_ACP_AGENTS: Record<string, AcpAgentConfig> = {
+  codex: {
+    command: "codex-acp",
+    args: [],
+    env: { INITIAL_AGENT_MODE: "workspace-write" },
+    label: "Codex",
+    sessionOptions: { mode: "workspace-write" },
+  },
+};
 
 /**
  * A task spawned with `backend: "managed"` runs on Claude Managed Agents:
@@ -848,6 +890,47 @@ function parseManagedAgentsConfig(raw: unknown): ManagedAgentsConfig {
     perTaskBudgetUsd: validated("managedAgents.perTaskBudgetUsd", z.number().finite().gt(0).max(1000), entry.perTaskBudgetUsd, d.perTaskBudgetUsd),
     baseUrl: validated("managedAgents.baseUrl", z.string().url().startsWith("https://"), entry.baseUrl, d.baseUrl),
     repos: parseManagedRepos(entry.repos),
+  };
+}
+
+/** Field by field; an agent entry merges over the built-in one of its name (its env and sessionOptions key by key). */
+function parseAcpConfig(raw: unknown): AcpConfig {
+  const entry = validated("acp", z.looseObject({}), raw, {}) as Record<string, unknown>;
+  const agentSchema = z.strictObject({
+    command: z.string().trim().min(1).refine((c) => !/(^|\/)npx$/.test(c), "npx would fetch and run the newest package on every start; install the agent and name its executable").optional(),
+    args: z.array(z.string()).optional(),
+    env: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), z.string()).optional(),
+    label: z.string().trim().min(1).max(40).optional(),
+    sessionOptions: z.record(z.string().min(1), z.string().min(1)).optional(),
+  });
+  const agents: Record<string, AcpAgentConfig> = {};
+  for (const [name, d] of Object.entries(DEFAULT_ACP_AGENTS)) agents[name] = { ...d, args: [...d.args], env: { ...d.env }, sessionOptions: { ...d.sessionOptions } };
+  const given = validated("acp.agents", z.record(z.string(), z.unknown()), entry.agents, {});
+  for (const [name, value] of Object.entries(given)) {
+    if (!/^[a-z][a-z0-9-]{0,31}$/.test(name)) {
+      issues.push(`acp.agents: "${name}" is not a valid agent name (lowercase letters, digits, -) (left out)`);
+      continue;
+    }
+    const parsed = validated(`acp.agents.${name}`, agentSchema, value, undefined);
+    if (!parsed) continue;
+    const base = agents[name];
+    if (!base && !parsed.command) {
+      issues.push(`acp.agents.${name}: needs a "command" (left out)`);
+      continue;
+    }
+    agents[name] = {
+      command: parsed.command ?? base!.command,
+      args: parsed.args ?? base?.args ?? [],
+      env: { ...base?.env, ...parsed.env },
+      label: parsed.label ?? base?.label ?? name,
+      sessionOptions: { ...base?.sessionOptions, ...parsed.sessionOptions },
+    };
+  }
+  return {
+    enabled: validated("acp.enabled", boolLike, entry.enabled, false),
+    agents,
+    roots: (validated("acp.roots", z.array(extraPathSchema), entry.roots, []) as string[])
+      .map((p) => (p.startsWith("~/") ? join(homedir(), p.slice(2)) : p).replace(/\/+$/, "")),
   };
 }
 
@@ -1572,6 +1655,7 @@ function buildConfig(): TomoConfig {
     memory: parseMemoryConfig(file.memory),
     subsessions: parseSubsessionConfig(file.subsessions),
     managedAgents: parseManagedAgentsConfig(file.managedAgents),
+    acp: parseAcpConfig(file.acp),
   };
 }
 

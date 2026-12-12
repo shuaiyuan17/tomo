@@ -1,13 +1,13 @@
 import { log } from "../../logger.js";
 import { ownerT, type OwnerText } from "../../i18n/index.js";
-import { isTaskSessionKey, taskIdFromSessionKey } from "../../sessions/keys.js";
+import { isDmSessionKey, isTaskSessionKey, taskIdFromSessionKey } from "../../sessions/keys.js";
 import { formatTomoEvent } from "../../tomo-event.js";
 import type { QuotaGateReading } from "../../usage/limits-log.js";
 import { MODEL_ALIASES } from "../../models.js";
 import { DbDamagedError } from "../../db/index.js";
 import { SubsessionStoreError, type CreateTaskInput, type SubsessionStore, type TransitionOptions, type TransitionOutcome } from "./store.js";
 import type { SubsessionEvent } from "./state-machine.js";
-import { LocalBackend, UnavailableBackend, type BackendTraits, type TaskBackend, type TaskBackendKind } from "./backend.js";
+import { ACP_TRAITS, LocalBackend, UnavailableBackend, type BackendTraits, type TaskBackend, type TaskBackendKind } from "./backend.js";
 import { findSecret } from "../managed/secrets.js";
 import { defuseAttachmentTags, hasAttachmentTag } from "../text-utils.js";
 import { pushBranchFor, type RepoSpawn } from "../managed/repos.js";
@@ -43,6 +43,7 @@ import { NotifyWakeLimiter } from "./notify-wake.js";
 export { IDLE_RECHECK_MS, PROMPT_CACHE_TTL_MS } from "./idle-reminder.js";
 
 const MANAGED_OFF = new UnavailableBackend("cloud tasks (managedAgents) are turned off or have no API key");
+const ACP_OFF = new UnavailableBackend("agent CLI tasks (acp) are turned off (acp.enabled)", "acp", ACP_TRAITS);
 
 export const STOP_TIMEOUT_MS = 30_000;
 export const FINISHED_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
@@ -110,6 +111,13 @@ export function validateTaskModel(model: string): string | null {
   if (/haiku/i.test(name)) return "Haiku is not offered for sub-sessions: a sub-session means a long task, and the savings don't cover the rework. Use sonnet for routine work.";
   if (name in MODEL_ALIASES || /^claude-/.test(name)) return null;
   return `unknown model "${name}"; use opus, sonnet or fable`;
+}
+
+/** A model for an agent CLI task (backend acp): the agent's own id, passed to it as is (it says whether it takes it). */
+export function validateAgentModel(model: string): string | null {
+  const name = model.trim();
+  if (!name) return "model is empty";
+  return /^[A-Za-z0-9][A-Za-z0-9._:/[\]-]{0,99}$/.test(name) ? null : `"${name}" does not look like a model id`;
 }
 
 /**
@@ -342,6 +350,7 @@ export class SubsessionService {
     this.backends = {
       local: () => local,
       managed: () => this.deps.managedBackend?.() ?? MANAGED_OFF,
+      acp: () => this.deps.acpBackend?.() ?? ACP_OFF,
     };
   }
 
@@ -445,15 +454,31 @@ export class SubsessionService {
   // Owning-session side (task_spawn / task_status / task_cancel / task_message)
   // ---------------------------------------------------------------------
 
-  spawn(parentKey: string, input: { title: string; brief: string; quote?: string[]; model?: string; effort?: string; backend?: "local" | "managed"; budgetCents?: number; repo?: RepoSpawn }): SpawnResult {
+  spawn(parentKey: string, input: { title: string; brief: string; quote?: string[]; model?: string; effort?: string; backend?: "local" | "managed" | "acp"; budgetCents?: number; repo?: RepoSpawn; agent?: string; cwd?: string }): SpawnResult {
     if (!this.available()) return { ok: false, error: "Sub-sessions are not available right now." };
     const cfg = this.deps.config();
     if (input.model !== undefined) {
-      const problem = validateTaskModel(input.model);
+      // An agent CLI names its own vendor's models.
+      const problem = input.backend === "acp" ? validateAgentModel(input.model) : validateTaskModel(input.model);
       if (problem) return { ok: false, error: problem };
     }
     let managed: CreateTaskInput["managed"];
+    let acp: CreateTaskInput["acp"];
     if (input.repo && input.backend !== "managed") return { ok: false, error: "A repository is only for a cloud task (backend \"managed\")." };
+    if ((input.agent !== undefined || input.cwd !== undefined) && input.backend !== "acp") return { ok: false, error: "agent and cwd are only for an agent CLI task (backend \"acp\")." };
+    if (input.backend === "acp") {
+      if (!this.deps.acpBackend?.() || !this.deps.acpPlace) return { ok: false, error: "Agent CLI tasks are off: they need acp.enabled in the config." };
+      // Outside every hook Tomo has on a Claude session (memory guard, group privacy): the owner's own tasks only.
+      if (!isDmSessionKey(parentKey)) return { ok: false, error: "An agent CLI task can only be started from the owner's own conversation." };
+      if (!input.agent) return { ok: false, error: "An agent CLI task needs `agent` (one of acp.agents)." };
+      // The brief goes to the agent's vendor, and stays in its history.
+      const problem = this.cloudTextProblem([input.title, input.brief, ...(input.quote ?? [])]);
+      if (problem?.reason === "unchecked") return { ok: false, error: `${SECRETS_UNKNOWN}. Turn it on, or try again in a minute.` };
+      if (problem) return { ok: false, error: `The brief holds ${problem.what}. An agent CLI task's brief goes to the agent's vendor: take it out and spawn again.` };
+      const place = this.deps.acpPlace(input.agent, input.cwd);
+      if (!place.ok) return { ok: false, error: place.error };
+      acp = { agent: place.agent, cwd: place.cwd, ...(place.scratch ? { scratch: true } : {}) };
+    }
     if (input.backend === "managed") {
       const limits = this.deps.managedLimits?.();
       if (!limits || !this.deps.managedBackend?.()) {
@@ -492,6 +517,7 @@ export class SubsessionService {
       ...(input.model ? { model: input.model.trim() } : {}),
       ...(input.effort ? { effort: input.effort } : {}),
       ...(managed ? { managed } : {}),
+      ...(acp ? { acp } : {}),
     });
     this.backendFor(record).ensureSession(record);
     this.schedule();
@@ -634,11 +660,11 @@ export class SubsessionService {
   relay(id: string, text: string, ownerMessages: readonly OwnerTurnMessage[] = [], opts: { interrupt?: boolean } = {}): TransitionOutcome & { held?: "answer" | "paused"; released?: MainRelease; interrupted?: boolean; kept?: "secret" | "unchecked" } {
     if (!this.available()) return { ok: false, from: null };
     const target = this.store.get(id);
-    if (target?.backend === "managed") {
+    if (target?.backend === "managed" || target?.backend === "acp") {
       const problem = this.cloudTextProblem([text, ...ownerMessages.map((m) => m.text)]);
       if (problem) {
         return { ok: false, from: target.status, record: target, kept: problem.reason, refused: problem.reason === "secret"
-          ? `it holds ${problem.what}, and what a cloud task is told leaves this machine. Take it out and send it again`
+          ? `it holds ${problem.what}, and what ${target.backend === "acp" ? "an agent CLI task is told goes to the agent's vendor" : "a cloud task is told leaves this machine"}. Take it out and send it again`
           : `${SECRETS_UNKNOWN}. Turn it on, or try again in a minute` };
       }
     }
@@ -777,8 +803,8 @@ export class SubsessionService {
     if (!record || record.parentKey !== scope) return { ok: false, reason: "unknown" };
     if (TERMINAL_STATUSES.has(record.status)) return { ok: false, reason: "ended" };
     if (opts.messageId && record.ownerMessageIds.includes(opts.messageId)) return { ok: true, record, duplicate: true };
-    // What a cloud task is told leaves this machine, as its brief did.
-    const problem = record.backend === "managed" ? this.cloudTextProblem([text]) : undefined;
+    // What a cloud task (or an agent CLI task) is told leaves this machine, as its brief did.
+    const problem = record.backend === "managed" || record.backend === "acp" ? this.cloudTextProblem([text]) : undefined;
     if (problem) return { ok: false, reason: problem.reason };
     let outcome: TransitionOutcome;
     try {
@@ -808,7 +834,7 @@ export class SubsessionService {
     const record = this.safeGet(id);
     if (!record || record.parentKey !== scope) return { ok: false, error: "unknown" };
     if (TERMINAL_STATUSES.has(record.status)) return { ok: false, error: "ended" };
-    const problem = validateTaskModel(model);
+    const problem = record.backend === "acp" ? validateAgentModel(model) : validateTaskModel(model);
     if (problem) return { ok: false, error: "invalid", detail: problem };
     if (this.backendFor(record).hasTurnInFlight?.(record) === true || this.driving.has(id)) return { ok: false, error: "busy" };
     const updated = this.store.update(id, (r) => { r.model = model.trim(); });

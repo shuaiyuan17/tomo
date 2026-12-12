@@ -83,6 +83,8 @@ function sameToken(given: unknown, expected: Buffer): boolean {
 /** Opens and closes the per-task bridge sockets. One open bridge per task key. */
 export class TaskBridgeHost {
   private readonly open = new Map<string, OpenTaskBridge>();
+  /** Per key, the last open still in progress: opens of one key run one after another. */
+  private readonly opening = new Map<string, Promise<unknown>>();
 
   constructor(private readonly deps: TaskBridgeHostDeps) {}
 
@@ -95,7 +97,17 @@ export class TaskBridgeHost {
    * Open the task's socket with a fresh token. A bridge already open for
    * the key is closed first: its token stops working.
    */
-  async openFor(key: string): Promise<OpenTaskBridge> {
+  openFor(key: string): Promise<OpenTaskBridge> {
+    // Two opens at once would both listen on the path, and the one the map
+    // lost could never be closed: each waits for the one before.
+    const before = this.opening.get(key) ?? Promise.resolve();
+    const next = before.catch(() => undefined).then(() => this.openNow(key));
+    this.opening.set(key, next);
+    void next.catch(() => undefined).finally(() => { if (this.opening.get(key) === next) this.opening.delete(key); });
+    return next;
+  }
+
+  private async openNow(key: string): Promise<OpenTaskBridge> {
     await this.open.get(key)?.close();
     mkdirSync(this.deps.runDir, { recursive: true, mode: 0o700 });
     chmodSync(this.deps.runDir, 0o700);
@@ -117,7 +129,14 @@ export class TaskBridgeHost {
       server.listen(socketPath, () => { server.off("error", reject); resolve(); });
     });
     server.on("error", (err) => log.warn({ err, key }, "Task bridge socket error"));
-    chmodSync(socketPath, 0o600);
+    try {
+      chmodSync(socketPath, 0o600);
+    } catch (err) {
+      for (const s of sockets) s.destroy();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      rmSync(socketPath, { force: true });
+      throw err;
+    }
     const { command, args } = this.deps.command ?? defaultBridgeCommand();
     let closed = false;
     const bridge: OpenTaskBridge = {
@@ -143,6 +162,7 @@ export class TaskBridgeHost {
 
   /** Close every open bridge (daemon shutdown). */
   async closeAll(): Promise<void> {
+    await Promise.all([...this.opening.values()].map((p) => p.catch(() => undefined)));
     await Promise.all([...this.open.values()].map((b) => b.close()));
   }
 
@@ -163,8 +183,10 @@ export class TaskBridgeHost {
   }
 
   private async handleLine(key: string, socket: Socket, expected: Buffer, line: string): Promise<void> {
-    let req: Partial<BridgeRequest> & { id?: unknown };
-    try { req = JSON.parse(line) as typeof req; } catch { socket.destroy(); return; }
+    let parsed: unknown;
+    try { parsed = JSON.parse(line); } catch { socket.destroy(); return; }
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) { socket.destroy(); return; }
+    const req = parsed as Partial<BridgeRequest> & { id?: unknown };
     const id = typeof req.id === "number" ? req.id : -1;
     const reply = (r: BridgeResponse) => { if (!socket.destroyed) socket.write(`${JSON.stringify(r)}\n`); };
     if (!sameToken(req.token, expected)) {

@@ -16,6 +16,9 @@ import { TASK_SOCKET_ENV, TASK_TOKEN_ENV, type BridgeRequest, type BridgeRespons
 /** MCP protocol versions this server speaks; the client's is echoed when it is one of them. */
 export const MCP_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
+/** After stdin ends, how long calls still in flight may take before they are failed. */
+export const DRAIN_MS = 10_000;
+
 type JsonRpcId = string | number;
 interface JsonRpcMessage { jsonrpc?: string; id?: JsonRpcId; method?: string; params?: Record<string, unknown> }
 
@@ -72,6 +75,8 @@ class DaemonLink {
 
   close(): void {
     this.socket?.destroy();
+    for (const done of this.pending.values()) done({ id: -1, ok: false, error: "the bridge is shutting down" });
+    this.pending.clear();
   }
 }
 
@@ -79,7 +84,7 @@ class DaemonLink {
  * Serve MCP on `input`/`output` until `input` ends, forwarding to the
  * daemon socket. Resolves when input has ended and every answer is written.
  */
-export async function runTaskBridge(io: { input: Readable; output: Writable; env: NodeJS.ProcessEnv }): Promise<void> {
+export async function runTaskBridge(io: { input: Readable; output: Writable; env: NodeJS.ProcessEnv; drainMs?: number }): Promise<void> {
   const socketPath = io.env[TASK_SOCKET_ENV];
   const token = io.env[TASK_TOKEN_ENV];
   const link = socketPath && token ? new DaemonLink(socketPath, token) : undefined;
@@ -133,12 +138,21 @@ export async function runTaskBridge(io: { input: Readable; output: Writable; env
     inflight.add(p);
     void p.finally(() => inflight.delete(p));
   }
-  await Promise.all(inflight);
+  // Input is over: answer what is in flight, but not forever. Closing the
+  // link fails whatever Tomo has not answered by then.
+  let grace: NodeJS.Timeout | undefined;
+  await Promise.race([Promise.all(inflight), new Promise<void>((resolve) => { grace = setTimeout(resolve, io.drainMs ?? DRAIN_MS); })]);
+  clearTimeout(grace);
   link?.close();
+  await Promise.all(inflight);
 }
 
-/** The `tomo task-bridge` process: serve on stdio, exit when stdin closes. */
+/**
+ * The `tomo task-bridge` process: serve on stdio. Once stdin closes and the
+ * socket is gone nothing holds the event loop, so Node exits by itself,
+ * after stdout has flushed (process.exit could cut a pending answer).
+ */
 export async function taskBridgeMain(): Promise<void> {
   await runTaskBridge({ input: process.stdin, output: process.stdout, env: process.env });
-  process.exit(0);
+  process.exitCode = 0;
 }

@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { connect } from "node:net";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -16,6 +18,8 @@ let dir: string;
 let calls: Call[];
 let noted: string[];
 let host: TaskBridgeHost;
+/** A handler that never answers, for the drain test. */
+let hang = false;
 
 /** Each key gets its own tools, whose handler records which key ran it. */
 function toolsFor(key: string): TaskToolDefinition[] {
@@ -25,6 +29,7 @@ function toolsFor(key: string): TaskToolDefinition[] {
     inputSchema: shape,
     handler: (async (args: unknown) => {
       calls.push({ key, tool: name, args });
+      if (hang) await new Promise(() => undefined);
       return { content: [{ type: "text", text: `${name} done for ${key}` }] };
     }) as TaskToolDefinition["handler"],
   });
@@ -35,6 +40,7 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "tb-"));
   calls = [];
   noted = [];
+  hang = false;
   host = new TaskBridgeHost({
     runDir: join(dir, "run"),
     tools: toolsFor,
@@ -53,12 +59,12 @@ function envOf(bridge: OpenTaskBridge): NodeJS.ProcessEnv {
 }
 
 /** Drive the stdio MCP loop with in-memory streams; returns the answers by id. */
-async function mcp(env: NodeJS.ProcessEnv, messages: object[]): Promise<Map<unknown, Record<string, unknown>>> {
+async function mcp(env: NodeJS.ProcessEnv, messages: object[], drainMs?: number): Promise<Map<unknown, Record<string, unknown>>> {
   const input = new PassThrough();
   const output = new PassThrough();
   let out = "";
   output.on("data", (d: Buffer) => { out += d.toString(); });
-  const done = runTaskBridge({ input, output, env });
+  const done = runTaskBridge({ input, output, env, ...(drainMs !== undefined ? { drainMs } : {}) });
   for (const m of messages) input.write(`${JSON.stringify({ jsonrpc: "2.0", ...m })}\n`);
   input.end();
   await done;
@@ -131,6 +137,30 @@ describe("task bridge host", () => {
     expect(answer).toMatchObject({ ok: false, error: "unauthorized" });
   });
 
+  it("opens of one key run one after another: the earlier bridge and its connections are closed", async () => {
+    const first = await host.openFor("task:s1");
+    const conn = connect(first.socketPath);
+    await new Promise((resolve) => conn.once("connect", resolve));
+    const closed = new Promise((resolve) => conn.once("close", resolve));
+    const [a, b] = await Promise.all([host.openFor("task:s1"), host.openFor("task:s1")]);
+    await closed;
+    expect(host.get("task:s1")).toBe(b);
+    const stale = await raw(b.socketPath, { id: 1, token: envOf(a)[TASK_TOKEN_ENV], op: "list" });
+    expect(stale).toMatchObject({ ok: false, error: "unauthorized" });
+    await host.closeAll();
+    expect(existsSync(b.socketPath)).toBe(false);
+  });
+
+  it("drops a connection that sends something other than a request object, and keeps serving", async () => {
+    const bridge = await host.openFor("task:s1");
+    const conn = connect(bridge.socketPath);
+    const closed = new Promise((resolve) => conn.once("close", resolve));
+    conn.write("null\n");
+    await closed;
+    const answer = await raw(bridge.socketPath, { id: 1, token: envOf(bridge)[TASK_TOKEN_ENV], op: "list" });
+    expect(answer).toMatchObject({ ok: true });
+  });
+
   it("the default command is this Node and an absolute CLI entry", () => {
     const { command, args } = defaultBridgeCommand();
     expect(command).toBe(process.execPath);
@@ -190,8 +220,34 @@ describe("tomo task-bridge (stdio MCP)", () => {
     expect(answers.get(3)).toMatchObject({ result: {} });
   });
 
+  it("once stdin ends, a call Tomo never answers is failed after the drain time", async () => {
+    hang = true;
+    const bridge = await host.openFor("task:s7");
+    const answers = await mcp(envOf(bridge), [{ id: 1, method: "tools/call", params: { name: "task_update", arguments: { line: "x" } } }], 50);
+    expect(answers.get(1)).toMatchObject({ result: { isError: true } });
+  });
+
   it("with no socket configured, tools fail plainly", async () => {
     const answers = await mcp({}, [{ id: 1, method: "tools/call", params: { name: "task_finish", arguments: {} } }]);
     expect(answers.get(1)).toMatchObject({ result: { isError: true } });
   });
+
+  it("as a process: answers everything, then exits 0 on its own once stdin closes", async () => {
+    const bridge = await host.openFor("task:s7");
+    const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+    const child = spawn(process.execPath, ["--import", "tsx", cli, "task-bridge"], { env: { ...process.env, ...envOf(bridge) }, stdio: ["pipe", "pipe", "pipe"] });
+    let out = "";
+    child.stdout.on("data", (d: Buffer) => { out += d.toString(); });
+    const exited = new Promise<number | null>((resolve) => child.once("exit", resolve));
+    const lines = [
+      { id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } },
+      { id: 2, method: "tools/list" },
+      ...Array.from({ length: 20 }, (_, i) => ({ id: 3 + i, method: "tools/call", params: { name: "task_update", arguments: { line: `n${i}` } } })),
+    ];
+    child.stdin.end(lines.map((m) => JSON.stringify({ jsonrpc: "2.0", ...m })).join("\n") + "\n");
+    expect(await exited).toBe(0);
+    const ids = out.split("\n").filter(Boolean).map((l) => (JSON.parse(l) as { id: number }).id).sort((x, y) => x - y);
+    expect(ids).toEqual(lines.map((m) => m.id));
+    expect(calls).toHaveLength(20);
+  }, 30_000);
 });

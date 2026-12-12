@@ -146,7 +146,7 @@ export function HomePage({ events, bootstrap, refresh, inert }: {
         <span className="min-w-0 flex-1" data-testid="home-caption">{caption}</span>
         {home?.scene.name && <span className="shrink-0 text-[11px] tracking-[0.02em] max-phone:hidden">{home.scene.name}</span>}</p>
       {home?.problems?.length ? <Collapsible className="group/problems mt-1 text-[12px] text-muted-foreground">
-          <CollapsibleTrigger className="inline-flex cursor-pointer items-center gap-1 rounded select-none hover:text-foreground">
+          <CollapsibleTrigger data-press="control" className="inline-flex cursor-pointer items-center gap-1 rounded transition-[color,scale] select-none hover:text-foreground">
             <ChevronRight aria-hidden="true" className="size-3 shrink-0 transition-transform duration-[var(--motion-enter)] group-data-[state=open]/problems:rotate-90" />{i18n.t("home:problem", { agent })}</CollapsibleTrigger>
           <CollapsibleContent><ul className="mt-1 mb-0 pl-5">{home.problems.slice(0, 20).map((problem, i) => <li key={i} className="[overflow-wrap:anywhere]">{problem}</li>)}</ul></CollapsibleContent></Collapsible>
         : null}

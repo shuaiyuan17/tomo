@@ -6,7 +6,7 @@ import { isAutostartEnabled, isMacOS } from "../service.js";
 import { getDaemonStatus } from "../status-info.js";
 import { formatDuration } from "../../cron/format.js";
 import { configIssues } from "../../config.js";
-import { CONFIG_BACKUP_PATH, CONFIG_PATH, ConfigReadError, loadConfig } from "./shared.js";
+import { CONFIG_BACKUP_PATH, CONFIG_PATH, ConfigReadError, configSaveCount, loadConfig } from "./shared.js";
 import { configModel } from "./model.js";
 import { configAutostart } from "./autostart.js";
 import { configChannels } from "./channels.js";
@@ -71,6 +71,7 @@ function fixHint(): string {
 async function runConfig(): Promise<void> {
     printBanner();
     p.intro("Tomo Configuration");
+    const savesAtStart = configSaveCount();
 
     if (!existsSync(CONFIG_PATH)) {
       p.log.error("No config found. Run `tomo init` first.");
@@ -174,7 +175,11 @@ async function runConfig(): Promise<void> {
       }
     }
 
-    p.outro(readError
-      ? "Config was not modified. Fix the parse error, then run `tomo config` again."
-      : "Restart tomo for changes to take effect.");
+    // A submenu can fail on a config that went bad after an earlier one saved.
+    const saved = configSaveCount() > savesAtStart;
+    p.outro(!readError
+      ? "Restart tomo for changes to take effect."
+      : saved
+        ? "Earlier changes in this session were saved. Fix the parse error, then restart tomo for them to take effect."
+        : "Config was not modified. Fix the parse error, then run `tomo config` again.");
 }

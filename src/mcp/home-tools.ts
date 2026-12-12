@@ -98,6 +98,8 @@ export function buildHomeTools(deps: HomeToolDeps) {
             const stale = look.snapshot.revision !== view.revision;
             lines.push("", `Picture: below, as an open Home page drew it${stale ? " (it may still show the previous version of the scene)" : ""}${result.ok ? "" : "; because of the problems it shows the last good scene, not this file"}.`);
             content.push({ type: "image", data: look.snapshot.png.toString("base64"), mimeType: "image/png" });
+          } else if (look.status === "no_answer") {
+            lines.push("", "Picture: none. A Home page was showing recently but did not send a picture in time (or other looks are still waiting); the floor plan above is what you have. You can check again in a moment.");
           } else {
             lines.push("", "Picture: none. No browser has the Home page open right now, so there is no picture; the floor plan above is what you have.");
           }

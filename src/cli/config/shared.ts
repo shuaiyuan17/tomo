@@ -78,6 +78,14 @@ export function loadConfig(): Record<string, unknown> {
  * tests/cli-config-write-guard.test.ts), which holds on every revision;
  * removing the parameter makes the old mistake a compile error.
  */
+let savesThisProcess = 0;
+
+/** How many times {@link saveConfig} has written in this process, so the
+ *  menu's closing line can tell "nothing saved" from "saved, then failed". */
+export function configSaveCount(): number {
+  return savesThisProcess;
+}
+
 export function saveConfig(cfg: Record<string, unknown>): void {
   // Re-check the file at write time, not just at load time. Two reasons, and
   // both are data loss:
@@ -109,6 +117,7 @@ export function saveConfig(cfg: Record<string, unknown>): void {
     for (const key of Object.keys(cfg)) if (!(key in merged)) delete cfg[key];
     Object.assign(cfg, JSON.parse(JSON.stringify(merged)) as Record<string, unknown>);
     loadedSnapshots.set(cfg, JSON.stringify(merged));
+    savesThisProcess++;
   });
 }
 

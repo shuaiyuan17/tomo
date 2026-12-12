@@ -195,8 +195,11 @@ export interface SubsessionServiceDeps {
   /**
    * An acp task was archived or forgotten (only what mayCleanUp allows):
    * delete the scratch directory Tomo made for it. Never an owner-given cwd.
+   * `busy`: its agent (or the agent's processes) may still be running, so
+   * nothing was deleted; `skipped`: not a directory Tomo made for it. Throws
+   * when the deletion failed. Busy or failed: the sweep tries again.
    */
-  acpRemoveScratch?(record: SubsessionRecord): void;
+  acpRemoveScratch?(record: SubsessionRecord): "removed" | "absent" | "skipped" | "busy";
 }
 
 export type SpawnResult = { ok: true; record: SubsessionRecord } | { ok: false; error: string };

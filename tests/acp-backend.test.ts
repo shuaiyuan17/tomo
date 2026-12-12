@@ -285,6 +285,19 @@ describe("turn outcomes", () => {
     expect(h.backend.hasLiveSession(h.record)).toBe(false);
   });
 
+  it("holds its working directory while the agent is live and while it is being ended, not after", async () => {
+    const h = harness();
+    expect(h.backend.holdsWorkdir(h.record)).toBe(false);
+    await h.backend.runTurn(h.record, turn("hello"));
+    expect(h.backend.holdsWorkdir(h.record)).toBe(true);
+    const ending = h.backend.stop(h.record, 5000);
+    // The kill is under way: the process group may not be gone yet.
+    expect(h.backend.hasLiveSession(h.record)).toBe(false);
+    expect(h.backend.holdsWorkdir(h.record)).toBe(true);
+    await ending;
+    expect(h.backend.holdsWorkdir(h.record)).toBe(false);
+  });
+
   it("an agent that dies mid-turn fails the turn; the next one starts it again and resumes", async () => {
     const h = harness();
     await h.backend.runTurn(h.record, turn("hello"));

@@ -1950,6 +1950,8 @@ export class SubsessionService {
     const table = this.store.read();
     for (const task of table.tasks) {
       if (!this.mayCleanUp(task, table)) continue;
+      // An archived acp task whose scratch directory could not go yet (its agent was still ending, a failed delete): again now.
+      if (task.status === "archived") this.removeScratch(task);
       // A finished task still owing an answer (pending, or held for the
       // owner's next message) stays finished: archived, it could never be
       // woken to give it, and its input would go with the record.
@@ -1979,6 +1981,12 @@ export class SubsessionService {
         // A failed task's unanswered owner input goes only once it is handed
         // back in full; a handback that could not be written is tried again here.
         if (task.status === "failed" && !task.handedBack && task.pendingInput.some(isOwnerInput) && !this.handBack(task)) continue;
+        // An acp task keeps its record (the path) until its scratch directory is gone.
+        if (!this.removeScratch(task)) {
+          // Busy: an agent still holding it is ended now, so the next sweep can delete it.
+          this.safely(() => this.backendFor(task).unlinkSession(task), "end agent before cleanup");
+          continue;
+        }
         forget.push(task.id);
       }
     }
@@ -1987,7 +1995,6 @@ export class SubsessionService {
     for (const id of forget) {
       const task = this.store.get(id);
       if (task && task.status !== "archived") this.safely(() => this.backendFor(task).unlinkSession(task), "unlink ended");
-      if (task) this.removeScratch(task);
     }
     this.store.remove(forget);
   }
@@ -2437,10 +2444,25 @@ export class SubsessionService {
     this.pause(record, { kind: "budget", reason }, notice, undefined, told);
   }
 
-  /** An archived or forgotten acp task: its own scratch directory goes (the caller checked mayCleanUp). */
-  private removeScratch(record: SubsessionRecord): void {
-    if (record.backend !== "acp" || record.acp?.scratch !== true) return;
-    this.safely(() => this.deps.acpRemoveScratch?.(record), "remove scratch directory");
+  /**
+   * An archived or forgotten acp task: its own scratch directory goes (the
+   * caller checked mayCleanUp). Never while a turn or its agent may still be
+   * using it. True when the directory is gone, or was never Tomo's to delete:
+   * the record may go; false keeps the record, for the next sweep to try again.
+   */
+  private removeScratch(record: SubsessionRecord): boolean {
+    if (record.backend !== "acp" || record.acp?.scratch !== true) return true;
+    if (this.driving.has(record.id) || this.inflight.has(record.id)) return false;
+    const remove = this.deps.acpRemoveScratch;
+    if (!remove) return false;
+    try {
+      const outcome = remove(record);
+      if (outcome === "removed") log.info({ id: record.id }, "Removed an ended agent CLI task's scratch directory");
+      return outcome !== "busy";
+    } catch (err) {
+      log.warn({ err, id: record.id }, "Could not remove an ended agent CLI task's scratch directory; trying again at the next sweep");
+      return false;
+    }
   }
 
   /** Delete an ended cloud task's remote session (in the background; tried again by the sweep). */

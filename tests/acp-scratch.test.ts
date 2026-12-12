@@ -24,7 +24,9 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 const storePath = () => join(dir, "subsessions.json");
 
-function service(removed: string[]): SubsessionService {
+type Remove = NonNullable<ConstructorParameters<typeof SubsessionService>[0]["acpRemoveScratch"]>;
+
+function service(removed: string[], remove?: Remove): SubsessionService {
   return new SubsessionService({
     store: new SubsessionStore(storePath(), { strictTransitions: true }),
     config: () => ({ ...DEFAULT_SUBSESSIONS, enabled: true }),
@@ -46,7 +48,7 @@ function service(removed: string[]): SubsessionService {
     unlinkRegistryEntry: () => {},
     registryTaskKeys: () => [],
     isStopping: () => false,
-    acpRemoveScratch: (record) => { if (removeAcpScratch(ws, record)) removed.push(record.id); },
+    acpRemoveScratch: remove ?? ((record) => { const out = removeAcpScratch(ws, record); if (out === "removed") removed.push(record.id); return out; }),
   });
 }
 
@@ -105,24 +107,55 @@ describe("an acp task's scratch directory", () => {
   });
 });
 
+describe("an acp task's scratch directory, held off", () => {
+  it("waits while its agent may still be at work there, and goes at a later sweep (archived and forgotten alike)", () => {
+    const store = new SubsessionStore(storePath(), { strictTransitions: true });
+    const finished = seed(store, "finish");
+    const failed = seed(store, "fail");
+    const removed: string[] = [];
+    service(removed, () => "busy").recoverAtStartup();
+    // Archived, but its directory stays; the failed one is not forgotten yet (its record holds the path).
+    expect(store.get(finished.id)?.status).toBe("archived");
+    expect(store.get(failed.id)).toBeDefined();
+    expect(existsSync(finished.cwd) && existsSync(failed.cwd)).toBe(true);
+    // The next sweep, the agents gone: both directories go, and the failed record with its.
+    const s = service(removed);
+    s.recoverAtStartup();
+    expect(existsSync(finished.cwd) || existsSync(failed.cwd)).toBe(false);
+    expect(s.get(failed.id)).toBeUndefined();
+    expect(removed.sort()).toEqual([finished.id, failed.id].sort());
+  });
+
+  it("keeps a forgotten task's record when the deletion fails, and tries again", () => {
+    const store = new SubsessionStore(storePath(), { strictTransitions: true });
+    const failed = seed(store, "fail");
+    service([], () => { throw new Error("EIO"); }).recoverAtStartup();
+    expect(store.get(failed.id)).toBeDefined();
+    const s = service([]);
+    s.recoverAtStartup();
+    expect(s.get(failed.id)).toBeUndefined();
+    expect(existsSync(failed.cwd)).toBe(false);
+  });
+});
+
 describe("removeAcpScratch", () => {
   const rec = (id: string, cwd: string, scratch = true) => ({ id, backend: "acp" as const, acp: { agent: "codex", cwd, ...(scratch ? { scratch: true } : {}) } });
 
   it("deletes only <workspace>/tmp/tasks/<id>, and only when the record says Tomo made it", () => {
     const own = join(ws, "tmp", "tasks", "s1");
     mkdirSync(own, { recursive: true });
-    expect(removeAcpScratch(ws, rec("s1", own, false))).toBe(false);
+    expect(removeAcpScratch(ws, rec("s1", own, false))).toBe("skipped");
     expect(existsSync(own)).toBe(true);
     // A scratch record whose cwd is not its own directory (another id, a parent): left alone.
-    expect(removeAcpScratch(ws, rec("s2", own))).toBe(false);
-    expect(removeAcpScratch(ws, rec("s1", join(ws, "tmp", "tasks")))).toBe(false);
+    expect(removeAcpScratch(ws, rec("s2", own))).toBe("skipped");
+    expect(removeAcpScratch(ws, rec("s1", join(ws, "tmp", "tasks")))).toBe("skipped");
     expect(existsSync(own)).toBe(true);
     // Not an acp record: nothing.
-    expect(removeAcpScratch(ws, { id: "s1", acp: { agent: "codex", cwd: own, scratch: true } })).toBe(false);
-    expect(removeAcpScratch(ws, rec("s1", own))).toBe(true);
+    expect(removeAcpScratch(ws, { id: "s1", acp: { agent: "codex", cwd: own, scratch: true } })).toBe("skipped");
+    expect(removeAcpScratch(ws, rec("s1", own))).toBe("removed");
     expect(existsSync(own)).toBe(false);
     // Gone already: nothing to do.
-    expect(removeAcpScratch(ws, rec("s1", own))).toBe(false);
+    expect(removeAcpScratch(ws, rec("s1", own))).toBe("absent");
   });
 
   it("does not follow a link put where the directory was", () => {
@@ -132,7 +165,17 @@ describe("removeAcpScratch", () => {
     mkdirSync(join(ws, "tmp", "tasks"), { recursive: true });
     const link = join(ws, "tmp", "tasks", "s3");
     symlinkSync(target, link);
-    expect(removeAcpScratch(ws, rec("s3", link))).toBe(false);
+    expect(removeAcpScratch(ws, rec("s3", link))).toBe("skipped");
     expect(existsSync(join(target, "keep.txt"))).toBe(true);
+  });
+
+  it("does not follow a link in a directory between the workspace and it", () => {
+    const elsewhere = join(dir, "elsewhere");
+    mkdirSync(join(elsewhere, "s5"), { recursive: true });
+    writeFileSync(join(elsewhere, "s5", "keep.txt"), "x");
+    mkdirSync(join(ws, "tmp"), { recursive: true });
+    symlinkSync(elsewhere, join(ws, "tmp", "tasks"));
+    expect(removeAcpScratch(ws, rec("s5", join(ws, "tmp", "tasks", "s5")))).toBe("skipped");
+    expect(existsSync(join(elsewhere, "s5", "keep.txt"))).toBe(true);
   });
 });

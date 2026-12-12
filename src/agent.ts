@@ -703,7 +703,8 @@ export class Agent {
       managedSecretsKnown: () => config.credentialBroker.enabled && redactionReady(),
       acpBackend: () => (config.acp.enabled ? acp : undefined),
       acpPlace: (agent, cwd) => acpPlaceNow(agent, cwd),
-      acpRemoveScratch: (record) => { removeAcpScratchNow(record); },
+      // Not while its agent may still be at work there (also with acp switched off since: the backend still holds it).
+      acpRemoveScratch: (record) => (this.acpTasks?.backend.holdsWorkdir(record) ? "busy" : removeAcpScratchNow(record)),
       runTaskTurn: (key, prompt, opts) => this.runTaskTurn(key, prompt, opts),
       noticeToScope: async (parentKey, text) => {
         if (parentKey === this.router.ownerSessionKey()) {

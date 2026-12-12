@@ -69,26 +69,37 @@ export function acpPlaceNow(agent: string, cwd?: string): ReturnType<typeof acpP
   return acpPlace(config.acp, config.workspaceDir, agent, cwd);
 }
 
+/** How removing a scratch directory went: `skipped`, not one Tomo made for this task (never touched). */
+export type ScratchRemoval = "removed" | "absent" | "skipped";
+
+const isMissing = (err: unknown) => (err as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
+
 /**
  * Delete an ended acp task's own scratch directory (SubsessionServiceDeps.acpRemoveScratch).
- * Only the directory Tomo made for it: the record must say `scratch`, and its
- * cwd must be exactly `<workspace>/tmp/tasks/<id>` and a real directory (not a
- * link). A cwd the owner gave is never touched. Missing already: nothing to do.
+ * Only the directory Tomo made for it: the record must say `scratch`, its cwd
+ * must be exactly `<workspace>/tmp/tasks/<id>`, and that path must resolve to
+ * itself under the workspace's real path (no link at it or at any directory
+ * between the workspace and it). A cwd the owner gave is never touched.
+ * Missing already: `absent`. Any other error throws (the sweep tries again).
  */
-export function removeAcpScratch(workspaceDir: string, record: Pick<SubsessionRecord, "id" | "backend" | "acp">): boolean {
-  if (record.backend !== "acp" || record.acp?.scratch !== true) return false;
+export function removeAcpScratch(workspaceDir: string, record: Pick<SubsessionRecord, "id" | "backend" | "acp">): ScratchRemoval {
+  if (record.backend !== "acp" || record.acp?.scratch !== true) return "skipped";
   const expected = join(workspaceDir, "tmp", "tasks", record.id);
-  if (record.acp.cwd !== expected) return false;
+  if (record.acp.cwd !== expected) return "skipped";
+  let real: string;
   try {
-    if (!lstatSync(expected).isDirectory()) return false;
-  } catch {
-    return false;
+    if (!lstatSync(expected).isDirectory()) return "skipped";
+    real = realpathSync(expected);
+  } catch (err) {
+    if (isMissing(err)) return "absent";
+    throw err;
   }
-  rmSync(expected, { recursive: true, force: true });
-  return true;
+  if (real !== join(realpathSync(workspaceDir), "tmp", "tasks", record.id)) return "skipped";
+  rmSync(real, { recursive: true, force: true });
+  return "removed";
 }
 
 /** removeAcpScratch against the live config. */
-export function removeAcpScratchNow(record: Pick<SubsessionRecord, "id" | "backend" | "acp">): boolean {
+export function removeAcpScratchNow(record: Pick<SubsessionRecord, "id" | "backend" | "acp">): ScratchRemoval {
   return removeAcpScratch(config.workspaceDir, record);
 }

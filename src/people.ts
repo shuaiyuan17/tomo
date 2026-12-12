@@ -471,7 +471,9 @@ export function upsertPerson(
   opts: { includePrivate: boolean; dirs?: PeopleDirs },
 ): UpsertPersonResult {
   const dirs = opts.dirs ?? defaultPeopleDirs();
-  const people = loadPeople({ includePrivate: opts.includePrivate, dirs });
+  // Strict: a record that cannot be read would not be matched, and this would
+  // create a second record for the same person.
+  const people = loadPeople({ includePrivate: opts.includePrivate, dirs, strict: true });
   // Checked before anything on disk changes. Rejected rather than
   // stored-and-ignored: the writer is a tool call the model can correct
   // immediately, and a typo that silently never renders is the harder failure

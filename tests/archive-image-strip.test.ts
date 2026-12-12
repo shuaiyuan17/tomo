@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, openSync, closeSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
   archiveSessionId,
   isOpenByAnyProcess,
@@ -18,6 +18,7 @@ import {
 import { startArchiveImageStripSweep } from "../src/sessions/archive-image-strip-sweep.js";
 import { searchArchive } from "../src/sessions/transcript-search.js";
 import { archiveLockPath } from "../src/sessions/archive-lock.js";
+import { compactionArchivePath } from "../src/sessions/transcript-names.js";
 import { FileLockTimeoutError, isFileLockHeldSync } from "../src/file-lock.js";
 import { pruneTools } from "../src/lcm/prune-tools.js";
 import { getSdkSessionPath } from "../src/sessions/index.js";
@@ -137,6 +138,15 @@ const run = (over: Partial<StripArchivesOptions> = {}) => stripOldArchiveImages(
   now: NOW,
   isOpen: async () => false,
   ...over,
+});
+
+describe("compactionArchivePath", () => {
+  it("names the archive `_archive_<sdkSessionId>.jsonl` in the sessions dir, the name the sweep lists", () => {
+    const id = "0b8e6c2a-1f3d-4a5b-9c7d-2e4f6a8b0c1d";
+    const path = compactionArchivePath("/sessions", id);
+    expect(path).toBe(join("/sessions", `_archive_${id}.jsonl`));
+    expect(archiveSessionId(basename(path))).toBe(id);
+  });
 });
 
 describe("stripImagesInLine", () => {

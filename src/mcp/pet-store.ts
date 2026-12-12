@@ -1,10 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
-import os from "node:os";
 import { errorMessage } from "../error-text.js";
 import { isEnoent, writeFileAtomicSync } from "../fs-utils.js";
+import { defaultRuntimePaths } from "../runtime-paths.js";
 
-const DEFAULT_PET_PATH = path.join(os.homedir(), ".tomo", "data", "pet.json");
+const DEFAULT_PET_PATH = path.join(defaultRuntimePaths.tomoHome, "data", "pet.json");
 
 export type PetStage = "egg" | "baby" | "child" | "teen" | "adult" | "elder";
 export type PetMood =

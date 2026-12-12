@@ -34,7 +34,7 @@ import { join } from "node:path";
 
 /** An SDK session id as it names a transcript file (`<id>.jsonl`). */
 export const SDK_SESSION_ID = /^[A-Za-z0-9-]{1,80}$/;
-/** A local_agent's task id, which is its agentId. */
+/** A local_agent's task id, which is its agentId. Also the task routes' id (http.ts), narrower than `BOARD_TASK_ID` (protocol.ts). */
 export const SUBAGENT_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** `<sdkSessionsDir>/<sdkSessionId>.jsonl`, or undefined for an id that is not one. */

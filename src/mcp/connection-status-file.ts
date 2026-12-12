@@ -14,6 +14,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { readFileBoundedSync, writeJsonAtomicSync } from "../fs-utils.js";
 import type { McpConnectionState } from "./live-status.js";
+import { SERVER_NAME_RE } from "./names.js";
 
 export interface McpServerSeen {
   state: McpConnectionState;
@@ -37,7 +38,6 @@ export const MCP_STATUS_MAX_SERVERS = 128;
 const MAX_FILE_BYTES = 64 * 1024;
 
 const STATES: ReadonlySet<string> = new Set<McpConnectionState>(["connected", "failed", "needs-auth", "pending", "disabled"]);
-const NAME_RE = /^[A-Za-z0-9._-]{1,128}$/;
 
 export function mcpConnectionStatusPath(tomoHome: string): string {
   return join(tomoHome, "data", "mcp-status.json");
@@ -67,7 +67,7 @@ export function readMcpConnectionStatus(path: string): McpConnectionStatusRecord
     // fromEntries, not assignment: a server named "__proto__" stays a plain key.
     const servers = Object.fromEntries(Object.entries(raw.servers).slice(0, MCP_STATUS_MAX_SERVERS).flatMap(([name, seen]): Array<[string, McpServerSeen]> => {
       const { state, since, live, until } = (seen ?? {}) as Partial<McpServerSeen>;
-      if (!NAME_RE.test(name) || typeof state !== "string" || !STATES.has(state) || typeof since !== "number") return [];
+      if (!SERVER_NAME_RE.test(name) || typeof state !== "string" || !STATES.has(state) || typeof since !== "number") return [];
       return [[name, { state, since, live: live === true, ...(live !== true && typeof until === "number" ? { until } : {}) }]];
     }));
     return { pid: raw.pid, updatedAt: raw.updatedAt, servers };

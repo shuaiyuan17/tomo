@@ -2,12 +2,12 @@ import { ownerT } from "./i18n/index.js";
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { homedir } from "node:os";
 import { log } from "./logger.js";
+import { defaultRuntimePaths } from "./runtime-paths.js";
 import type { Agent } from "./agent.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const TOMO_HOME = join(homedir(), ".tomo");
+const TOMO_HOME = defaultRuntimePaths.tomoHome;
 const CACHE_FILE = join(TOMO_HOME, "data", ".version-check.json");
 const REGISTRY_URL = "https://registry.npmjs.org/tomo-ai/latest";
 const CHECK_INTERVAL_MS = 12 * 60 * 60 * 1000; // re-evaluate every 12h

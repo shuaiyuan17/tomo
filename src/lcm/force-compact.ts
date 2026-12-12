@@ -1,6 +1,6 @@
-import { join } from "node:path";
 import { existsSync } from "node:fs";
 import { getSdkSessionPath } from "../sessions/index.js";
+import { compactionArchivePath } from "../sessions/transcript-names.js";
 import { readJsonlFileSync } from "../jsonl.js";
 import { log } from "../logger.js";
 import { errorMessage } from "../error-text.js";
@@ -452,7 +452,7 @@ export async function forceCompactSession(o: ForceCompactOptions): Promise<Force
     ok: false,
     errors: [],
   };
-  const archivePath = join(o.sessionsDir, `_archive_${o.sdkSessionId}.jsonl`);
+  const archivePath = compactionArchivePath(o.sessionsDir, o.sdkSessionId);
   const chainOpts: ChainCheckOptions = {
     workspaceDir: o.workspaceDir,
     ...(o.signal ? { signal: o.signal } : {}),

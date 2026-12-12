@@ -15,7 +15,8 @@ import { dirname } from "node:path";
 import { withConfigLockSync } from "../config-file.js";
 import { backupFileIfExistsSync, isEnoent, writeJsonAtomicSync } from "../fs-utils.js";
 import { isRecord } from "../is-record.js";
-import { inspectExternalMcpServers, mcpEntryFingerprints, SERVER_NAME_RE } from "./external-config.js";
+import { inspectExternalMcpServers, mcpEntryFingerprints } from "./external-config.js";
+import { SERVER_NAME_RE } from "./names.js";
 
 /** The Study lists this many entries (config-view); no edit adds past it. */
 export const MAX_MCP_LISTED = 128;

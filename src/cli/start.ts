@@ -756,7 +756,7 @@ export async function awaitBackgroundClaim(opts: {
 async function warnOnAutostartDrift(log: { warn: (obj: object, msg: string) => void }): Promise<void> {
   try {
     const service = await import("./service.js");
-    if (!service.isMacOS() || process.env.XPC_SERVICE_NAME !== service.LAUNCH_AGENT_LABEL) return;
+    if (!service.isMacOS() || !runningUnderLaunchAgent()) return;
     const drift = service.checkAutostartDrift();
     if (!drift) return;
     log.warn(

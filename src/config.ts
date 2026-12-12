@@ -25,6 +25,7 @@ import { normalizeImessageHandle } from "./sessions/keys.js";
 import { resolveOwner, type OwnerConfig, type OwnerNotice, type OwnerSource } from "./owner.js";
 import type { GroupSandboxConfig } from "./agent/group-fs-policy.js";
 import { errorMessage } from "./error-text.js";
+import { CREDENTIAL_NAME_RE } from "./credentials/names.js";
 
 const HOME = defaultRuntimePaths.homeDir;
 export const TOMO_HOME = defaultRuntimePaths.tomoHome;
@@ -843,7 +844,7 @@ function parseManagedAgentsConfig(raw: unknown): ManagedAgentsConfig {
   const d = DEFAULT_MANAGED_AGENTS;
   return {
     enabled: validated("managedAgents.enabled", boolLike, entry.enabled, d.enabled),
-    credentialName: validated("managedAgents.credentialName", z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/, "expected a credential name"), entry.credentialName, d.credentialName),
+    credentialName: validated("managedAgents.credentialName", z.string().regex(CREDENTIAL_NAME_RE, "expected a credential name"), entry.credentialName, d.credentialName),
     defaultModel: validated("managedAgents.defaultModel", z.string().trim().regex(/^claude-[a-z0-9.-]+$/, "expected a full claude-… model id"), entry.defaultModel, d.defaultModel),
     perTaskBudgetUsd: validated("managedAgents.perTaskBudgetUsd", z.number().finite().gt(0).max(1000), entry.perTaskBudgetUsd, d.perTaskBudgetUsd),
     baseUrl: validated("managedAgents.baseUrl", z.string().url().startsWith("https://"), entry.baseUrl, d.baseUrl),
@@ -855,7 +856,7 @@ function parseManagedAgentsConfig(raw: unknown): ManagedAgentsConfig {
 function parseManagedRepos(raw: unknown): Record<string, ManagedRepoEntry> {
   const entries = validated("managedAgents.repos", z.record(z.string(), z.unknown()), raw, {});
   const out: Record<string, ManagedRepoEntry> = {};
-  const credentialName = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/, "expected a credential name");
+  const credentialName = z.string().regex(CREDENTIAL_NAME_RE, "expected a credential name");
   const schema = z.strictObject({
     access: z.enum(["read", "write"]).optional(),
     readCredential: credentialName.optional(),
@@ -917,7 +918,7 @@ function parseMemoryConfig(raw: unknown): TomoConfig["memory"] {
   return {
     storeGuard: validated("memory.storeGuard", z.enum(["enforce", "warn", "off"]), entry.storeGuard, "enforce"),
     contentFileRoots: (validated("memory.contentFileRoots", z.array(extraPathSchema), entry.contentFileRoots, []) as string[])
-      .map((p) => (p === "~" ? homedir() : p.startsWith("~/") ? join(homedir(), p.slice(2)) : p)),
+      .map((p) => expandTilde(p, homedir())),
   };
 }
 
@@ -1038,7 +1039,7 @@ function parseDiskGuardConfig(raw: unknown): DiskGuardConfig {
     lowFreeGB,
     criticalFreeGB,
     checkMinutes: validated("diskGuard.checkMinutes", z.coerce.number().finite().min(1, "expected at least 1 minute").max(1440), entry.checkMinutes, d.checkMinutes),
-    path: pathRaw === null ? null : pathRaw === "~" ? HOME : pathRaw.startsWith("~/") ? join(HOME, pathRaw.slice(2)) : pathRaw,
+    path: pathRaw === null ? null : expandTilde(pathRaw, HOME),
   };
 }
 
@@ -1059,7 +1060,7 @@ function parseBackupConfig(raw: unknown, fileProblems: readonly string[]): Backu
   // `~` only. Not expandUserPath: its `$VAR` expansion turns an unset
   // variable into "", so `~/$DISK/backups` could quietly become a directory
   // on the home disk.
-  return { dir: dirRaw === "~" ? HOME : dirRaw.startsWith("~/") ? join(HOME, dirRaw.slice(2)) : dirRaw, error: null };
+  return { dir: expandTilde(dirRaw, HOME), error: null };
 }
 
 const continuityScriptEntrySchema = z.union([
@@ -1093,9 +1094,14 @@ function expandUserPath(rawPath: string): string {
     const name = bare ?? braced ?? "";
     return process.env[name] ?? "";
   });
-  return withEnv === "~"
-    ? HOME
-    : (withEnv.startsWith("~/") ? join(HOME, withEnv.slice(2)) : withEnv);
+  return expandTilde(withEnv, HOME);
+}
+
+/** A leading `~` or `~/` onto `home`; anything else as it is. The caller
+ *  picks `home`: most use HOME (resolved once at load), memory.contentFileRoots
+ *  asks `homedir()` each time. */
+function expandTilde(path: string, home: string): string {
+  return path === "~" ? home : path.startsWith("~/") ? join(home, path.slice(2)) : path;
 }
 
 function expandConfigPath(rawPath: string): string {

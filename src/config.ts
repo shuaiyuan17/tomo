@@ -430,7 +430,7 @@ export interface AcpAgentConfig {
   command: string;
   args: string[];
   env: Record<string, string>;
-  /** What the owner sees (and says: a spawn needs the owner to name the agent or its label). */
+  /** What the owner sees (the web UI's label for the task). */
   label: string;
   /**
    * Session config options set after every session/new and session/resume

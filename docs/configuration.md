@@ -391,7 +391,7 @@ Off by default. With it on, a task can run in another vendor's own, unmodified a
 } }
 ```
 
-- `enabled`: lets `task_spawn` take `backend: "acp"` with `agent` (a name under `agents`). Tomo starts one only when you name the agent yourself (its name or label, e.g. "Codex", or "acp") in your own message in that turn, and only from your own conversation: never for a group, and a task a group started can't use it.
+- `enabled`: lets `task_spawn` take `backend: "acp"` with `agent` (a name under `agents`). By convention Tomo starts one only when you ask for that agent yourself (the tool's description says so; nothing checks your words), and only from your own conversation: never for a group, and a task a group started can't use it.
 - `roots`: directories a task's `cwd` may be in (it must exist; its real path must be inside one of these). With `roots` empty, a `cwd` is refused, as is one inside `<workspace>/tmp/tasks/`. A task spawned without `cwd` works in a scratch directory of its own, `<workspace>/tmp/tasks/<id>/`, which Tomo deletes when the task is archived or forgotten, once its agent has stopped (a `cwd` you gave is never deleted).
 - `agents.<name>`: `command` (the adapter's executable; a bare name is looked up on `PATH`), `args`, `env`, `label` (shown in the web UI), `sessionOptions` (the ACP session options pinned on every session). The built-in `codex` entry is merged under yours: label `Codex`, `sessionOptions: { "mode": "workspace-write" }`, and `INITIAL_AGENT_MODE=workspace-write`. An agent with no pinned options, or a Codex agent pinned to a mode other than `read-only` or `workspace-write`, is left out with a config issue.
 

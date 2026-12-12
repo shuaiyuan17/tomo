@@ -1,7 +1,7 @@
 /**
  * Starting an agent CLI task (backend acp): the hard rules hold (switch on,
- * the owner's own conversation, the owner naming the agent in this turn, no
- * secret in the brief, a cwd inside acp.roots), the record keeps the agent
+ * the owner's own conversation, no secret in the brief, a cwd inside
+ * acp.roots), the record keeps the agent
  * and where it works, and its turns run on the acp backend, never locally.
  */
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
@@ -13,7 +13,7 @@ import { SubsessionService } from "../src/agent/subsessions/service.js";
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
 import { ACP_TRAITS, type TaskBackend } from "../src/agent/subsessions/backend.js";
 import { acpPlace } from "../src/agent/acp/wiring.js";
-import { asksForAgent, buildTaskOwnerTools } from "../src/mcp/subsession-tools.js";
+import { buildTaskOwnerTools } from "../src/mcp/subsession-tools.js";
 import { formatStartEvent } from "../src/agent/subsessions/prompt.js";
 import { configLoader } from "./helpers/config-loader.js";
 
@@ -156,9 +156,9 @@ describe("acpPlace", () => {
 });
 
 describe("task_spawn backend acp", () => {
-  it("needs acp on, a configured agent, and the owner naming it in their own message this turn", async () => {
+  it("needs acp on and a configured agent; whether the owner asked for it is the main session's call", async () => {
     const h = harness();
-    let owner = [{ text: "start a task for this" }];
+    const owner = [{ text: "start a task for this" }];
     const on: { agents?: Record<string, { label: string }> } = {};
     const spawnTool = buildTaskOwnerTools({ service: () => h.service, scope: () => "dm:owner", ownerMessages: () => owner as never, acpAgents: () => on.agents })
       .find((t) => t.name === "task_spawn")!;
@@ -166,20 +166,11 @@ describe("task_spawn backend acp", () => {
     expect(await call({ agent: "codex" })).toContain("acp.enabled is false");
     on.agents = { codex: { label: "Codex" } };
     expect(await call({ agent: "agy" })).toContain('no agent "agy"');
-    expect(await call({ agent: "codex" })).toContain("owner names Codex");
-    owner = [{ text: "用Codex开个任务" }];
     expect(await call({ agent: "codex", budget_usd: 1 })).toContain("only for backend \"managed\"");
     const ok = await call({ agent: "codex" });
     expect(ok).toContain("Started s1");
     expect(ok).toContain("runs in codex");
     expect(h.store.get("s1")?.backend).toBe("acp");
-  });
-
-  it("asksForAgent matches the name, the label or acp as a word", () => {
-    expect(asksForAgent("用Codex开个任务", "codex", "Codex")).toBe(true);
-    expect(asksForAgent("run it on acp please", "codex", "Codex")).toBe(true);
-    expect(asksForAgent("start a task", "codex", "Codex")).toBe(false);
-    expect(asksForAgent("the codexian way", "codex", "Codex")).toBe(false);
   });
 });
 

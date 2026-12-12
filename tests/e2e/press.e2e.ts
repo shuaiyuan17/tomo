@@ -3,7 +3,7 @@
  * gives a little (a computed `scale` under 1) and comes back on release; a card
  * that opens something settles (no hover lift); a wide row never scales but its
  * tint deepens; a disabled control does nothing; under reduced motion nothing
- * scales (the row tint stays). And the browser's own tap highlight is off.
+ * scales (a control dims instead; the row tint stays). And the browser's own tap highlight is off.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { chromium, expect as browserExpect, type Browser, type BrowserContextOptions, type Locator, type Page } from "@playwright/test";
@@ -127,12 +127,14 @@ it("a sidebar row never scales: its tint deepens instead; a disabled control doe
   await releaseSend();
 });
 
-it("under reduced motion nothing scales; the row tint stays", async () => {
+it("under reduced motion nothing scales (a control dims instead); the row tint stays", async () => {
   const page = await open("", { reducedMotion: "reduce" });
   const tasks = page.locator('button[aria-controls="tasks-rail"]');
   let release = await hold(page, tasks);
   await page.waitForTimeout(150);
   expect(await scaleOf(tasks)).toBe(1);
+  // It dims a little instead, at once (iOS draws no tap box any more).
+  expect(Number(await tasks.evaluate((node) => getComputedStyle(node).opacity))).toBeLessThan(1);
   await release();
   const row = page.locator("#sidebar nav").getByRole("button", { name: "Shelf", exact: true });
   release = await hold(page, row);

@@ -87,11 +87,12 @@ export function FileCard({ name, size, url }: { name: string; size?: string; url
     className="inline-flex min-w-0 max-w-[min(280px,100%)] items-center gap-2.5 rounded-xl border bg-card/70 px-3 py-2">{icon}{caption}</span>;
   const { kind } = file;
   const iconButton = "grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground transition-[color,background-color,scale] hover:bg-foreground/[0.06] hover:text-foreground";
-  return <span role="group" aria-label={label} data-file-card="" data-openable="" data-press="card"
-    className="inline-flex min-w-0 max-w-[min(320px,100%)] items-center gap-1 rounded-xl border bg-card/70 py-1 pr-1.5 pl-1 transition-[scale]">
+  // The press settles the open button, not the card: the card holds the (fixed) preview, which a scaled ancestor would trap.
+  return <span role="group" aria-label={label} data-file-card="" data-openable=""
+    className="inline-flex min-w-0 max-w-[min(320px,100%)] items-center gap-1 rounded-xl border bg-card/70 py-1 pr-1.5 pl-1">
     <button type="button" onClick={() => void file.open()} aria-label={kind ? i18n.t("chat:file.preview", { name }) : i18n.t("chat:file.download", { name })}
       title={kind ? i18n.t("chat:file.previewTitle") : i18n.t("chat:file.download", { name })}
-      className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1 text-left hover:bg-foreground/[0.04]">{icon}{caption}</button>
+      data-press="card" className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1 text-left transition-[background-color,scale] hover:bg-foreground/[0.04]">{icon}{caption}</button>
     <button type="button" data-press="icon" onClick={() => void file.download()} aria-label={i18n.t("chat:file.download", { name })} title={i18n.t("chat:file.download", { name })}
       className={iconButton}><Download className="size-4" strokeWidth={1.75} /></button>
     {file.overlay}

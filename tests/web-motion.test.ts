@@ -266,7 +266,7 @@ describe("motion: FOUC, CSP and collapsible regressions", () => {
 describe("motion: a press (styles.css, data-press)", () => {
   const css = readFileSync(new URL("../web/src/styles.css", import.meta.url), "utf8");
   const token = (name: string) => /^\s*([\d.]+)(ms)?$/.exec(new RegExp(`--${name}:([^;]+);`).exec(css)?.[1] ?? "")?.[1];
-  const not = String.raw`:active:not\(:disabled, \[aria-disabled="true"\], \[data-disabled\], :has\(\[data-press\]:active, \[role="dialog"\]\)\)`;
+  const not = String.raw`:active:not\(:disabled, \[aria-disabled="true"\], \[data-disabled\], :has\(\[data-press\]:active\)\)`;
 
   it("its numbers are tokens: small controls give a little, icon-only ones a little more, cards less; restrained", () => {
     const control = Number(token("press-scale")), icon = Number(token("press-scale-icon")), card = Number(token("press-scale-card"));
@@ -292,6 +292,10 @@ describe("motion: a press (styles.css, data-press)", () => {
     expect(css.match(/scale: var\(--press-scale/g)).toHaveLength(3);
     expect(motionOk).not.toContain('data-press="row"');
     expect(css).toMatch(new RegExp(String.raw`\[data-press="row"\]${not} \{\s*background-image: linear-gradient\(`));
+    // Under reduced motion what would have scaled dims instead, at once.
+    const reduced = /@media \(prefers-reduced-motion: reduce\) \{\n  :is\(\[data-press="control"\], \[data-press="icon"\], \[data-press="card"\]\)([^\n]*)\n\}/.exec(css)?.[1] ?? "";
+    expect(reduced).toMatch(/\{ opacity: var\(--press-dim\); \}$/);
+    expect(Number(token("press-dim"))).toBeGreaterThanOrEqual(0.7);
     // A card that lifts on hover settles back while pressed.
     expect(motionOk).toMatch(/scale: var\(--press-scale-card\); translate: none;/);
   });

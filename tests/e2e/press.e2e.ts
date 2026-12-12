@@ -146,8 +146,20 @@ it("everything that scales on a press eases it (its transition lists scale), on 
   for (const hash of ["", "#shelf"]) {
     const page = await open(hash);
     if (hash) await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(1);
+    else {
+      // The quick-jump palette with a query: its clear button shows.
+      await page.getByRole("button", { name: "Quick jump" }).click();
+      await page.getByRole("combobox").fill("sh");
+      await browserExpect(page.getByRole("button", { name: "Close quick jump" })).toBeVisible();
+    }
     const missing = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('[data-press="control"], [data-press="icon"], [data-press="card"]')]
-      .filter((el) => !/(^|, )(scale|all)(,|$)/.test(getComputedStyle(el).transitionProperty))
+      .filter((el) => {
+        // The duration that applies to `scale` (the lists pair up, the shorter one repeating); none at all is 0s.
+        const style = getComputedStyle(el);
+        const props = style.transitionProperty.split(", "), durations = style.transitionDuration.split(", ");
+        const at = props.findIndex((prop) => prop === "scale" || prop === "all");
+        return at < 0 || parseFloat(durations[at % durations.length]!) <= 0;
+      })
       .map((el) => el.outerHTML.slice(0, 120)));
     expect(missing).toEqual([]);
     expect(await page.locator('[data-press="control"], [data-press="icon"], [data-press="card"]').count()).toBeGreaterThan(3);

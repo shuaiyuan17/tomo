@@ -39,6 +39,16 @@ describe("motion: an entrance plays once, to the end", () => {
 
 describe("motion: the CSS contract", () => {
   const css = readFileSync(new URL("../web/src/styles.css", import.meta.url), "utf8");
+
+  it("an arriving view or Study page fades in 160 ms, opacity only (no travel, no scale), ending at its natural state", () => {
+    expect(css).toContain("--motion-view: 160ms;");
+    expect(MOTION_MS.view).toBe(160);
+    expect(/@keyframes view-fade \{ from \{ opacity: 0; \} \}/.test(css)).toBe(true);
+    const rule = /([^}]*)\{ animation: view-fade var\(--motion-view\) var\(--ease-soft\) backwards; \}/.exec(css);
+    expect(rule).not.toBeNull();
+    for (const view of ["conversation", "study", "shelf", "home"]) expect(rule![1]).toContain(`[data-arrive="${view}"]`);
+    expect(rule![1]).toContain(".view-fade");
+  });
   const pkg = readFileSync(new URL("../package.json", import.meta.url), "utf8");
 
   it("one ease-out token, also the default for every transition", () => {
@@ -49,8 +59,8 @@ describe("motion: the CSS contract", () => {
   });
 
   it("every motion animation takes a shared duration token (120–300 ms) on a shared curve", () => {
-    const tokens = new Map([...css.matchAll(/--motion-(quick|enter|rise|move|grow):\s*(\d+)ms;/g)].map(([, name, ms]) => [name, Number(ms)]));
-    expect([...tokens.keys()].sort()).toEqual(["enter", "grow", "move", "quick", "rise"]);
+    const tokens = new Map([...css.matchAll(/--motion-(quick|enter|rise|move|grow|view):\s*(\d+)ms;/g)].map(([, name, ms]) => [name, Number(ms)]));
+    expect([...tokens.keys()].sort()).toEqual(["enter", "grow", "move", "quick", "rise", "view"]);
     for (const ms of tokens.values()) {
       expect(ms).toBeGreaterThanOrEqual(120);
       expect(ms).toBeLessThanOrEqual(300);
@@ -121,7 +131,7 @@ describe("motion: Motion presets come from the shared tokens", () => {
   const bezier = (name: string) => /cubic-bezier\(([^)]+)\)/.exec(new RegExp(`--${name}:\\s*([^;]+);`).exec(css)?.[1] ?? "")?.[1]?.split(",").map(Number);
 
   it("the durations and curves in motion.ts are the --motion-* and --ease-* tokens", () => {
-    const tokens = Object.fromEntries([...css.matchAll(/--motion-(quick|enter|rise|move|grow):\s*(\d+)ms;/g)].map(([, name, ms]) => [name, Number(ms)]));
+    const tokens = Object.fromEntries([...css.matchAll(/--motion-(quick|enter|rise|move|grow|view|wait):\s*(\d+)ms;/g)].map(([, name, ms]) => [name, Number(ms)]));
     expect(MOTION_MS).toEqual(tokens);
     expect([...EASE_SOFT]).toEqual(bezier("ease-soft"));
     expect([...EASE_ENTER]).toEqual(bezier("ease-enter"));

@@ -1,4 +1,4 @@
-import { lazy, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { lazy, useCallback, useEffect, useMemo, useRef, useState, type AnimationEvent, type CSSProperties } from "react";
 import { createRoot } from "react-dom/client";
 import type { WebSession } from "../../src/web/protocol.js";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -9,7 +9,7 @@ import { onResume, repaint } from "./resume.js";
 import { trackKeyboardViewport } from "./keyboard-viewport.js";
 import { trackInputModality } from "./input-modality.js";
 import { ActivityEnvProvider, publishSubsessions } from "./activity-env.js";
-import { useMountedFor } from "./motion.js";
+import { useArrival, useMountedFor } from "./motion.js";
 import { startIntro } from "./intro.js";
 import { MotionProvider } from "./motion-provider.js";
 import { runningCount } from "./tasks.js";
@@ -127,6 +127,11 @@ export function App() {
   const shelfRoute = useShelfRoute();
   const shelf = !study && !home ? shelfRoute : null;
   const view: View = study ? "study" : home ? "home" : shelf ? "shelf" : "conversation";
+  // The view switched to fades in (styles.css `view-fade`); not the one the page opened on.
+  const [arriving, settleArrival] = useArrival(view);
+  const onArrived = useCallback((event: AnimationEvent) => {
+    if (event.animationName === "view-fade" && (event.target as Element).id === arriving) settleArrival();
+  }, [arriving, settleArrival]);
   const sessions = useMemo(() => bootstrap?.sessions ?? [], [bootstrap?.sessions]);
   const ownerId = bootstrap?.ownerId ?? null;
   const [selected, setSelected] = useState("");
@@ -326,7 +331,7 @@ export function App() {
     <AppHeader headerRef={header} connection={connection}
       title={study ? t("nav.study") : home ? t("nav.home") : shelf ? t("nav.shelf") : session?.kind === "group" ? session.title : t("nav.conversation")}
       menu={menuToggle} chat={chatToggle} tasks={tasksToggle} screen={screenToggle} onCommand={openCommand} />
-    <div className="flex min-h-0 flex-1 min-overlay:overflow-hidden">
+    <div data-arrive={arriving} onAnimationEnd={arriving ? onArrived : undefined} className="flex min-h-0 flex-1 min-overlay:overflow-hidden">
       {phone && drawerMotion.mounted && <div aria-hidden="true" onClick={() => closeMenu()} data-state={drawerMotion.shown ? "open" : "closed"}
         className="fixed inset-0 top-(--app-header) z-20 bg-black/20 transition-opacity dark:bg-black/45 duration-[220ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0" />}
       <Sidebar sidebarRef={sidebar} view={view} onNavigate={navigate} drawer={drawer} drawerShown={drawer && drawerMotion.shown} drawerMounted={drawerMotion.mounted} phone={phone} inert={tasksModal || chatModal}

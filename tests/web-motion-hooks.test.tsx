@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { useExiting, useMountedFor } from "../web/src/motion.js";
+import { ARRIVAL_SETTLE_MS, MOTION_MS, useArrival, useExiting, useMountedFor, useWaitShown } from "../web/src/motion.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -115,5 +115,106 @@ describe("useMountedFor", () => {
     render(createElement(Panel, { open: false }));
     expect(queued.size).toBe(0);
     expect(host.firstElementChild?.getAttribute("data-shown")).toBe("0");
+  });
+});
+
+describe("useArrival", () => {
+  function View({ value, seen }: { value: string; seen: Array<string | undefined> }) {
+    const [arriving, settle] = useArrival(value);
+    seen.push(arriving);
+    return createElement("button", { "data-arriving": arriving ?? "", onClick: settle });
+  }
+  const arriving = () => host.querySelector("button")!.getAttribute("data-arriving");
+
+  it("not on the first value; a switch arrives from the render that makes it; a re-render keeps it; settle drops it; a switch mid-way arrives anew", () => {
+    const seen: Array<string | undefined> = [];
+    render(createElement(View, { value: "conversation", seen }));
+    expect(seen).toEqual([undefined]);
+    seen.length = 0;
+    render(createElement(View, { value: "study", seen }));
+    // Every committed render of the new view carries it: its first paint fades in.
+    expect(arriving()).toBe("study");
+    expect(seen.at(-1)).toBe("study");
+    render(createElement(View, { value: "study", seen }));
+    expect(arriving()).toBe("study");
+    render(createElement(View, { value: "shelf", seen }));
+    expect(arriving()).toBe("shelf");
+    act(() => host.querySelector("button")!.click());
+    expect(arriving()).toBe("");
+    render(createElement(View, { value: "shelf", seen }));
+    expect(arriving()).toBe("");
+  });
+
+  it("a fade that never ends (cancelled, a chunk that failed) settles anyway after a while", () => {
+    const seen: Array<string | undefined> = [];
+    render(createElement(View, { value: "conversation", seen }));
+    render(createElement(View, { value: "home", seen }));
+    expect(arriving()).toBe("home");
+    act(() => { vi.advanceTimersByTime(ARRIVAL_SETTLE_MS - 1); });
+    expect(arriving()).toBe("home");
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(arriving()).toBe("");
+  });
+
+  it("nothing arrives while the page's entrance plays, nor under reduced motion", () => {
+    const seen: Array<string | undefined> = [];
+    render(createElement(View, { value: "conversation", seen }));
+    document.documentElement.dataset.intro = "";
+    try {
+      render(createElement(View, { value: "study", seen }));
+      expect(arriving()).toBe("");
+    } finally { delete document.documentElement.dataset.intro; }
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("reduce"), media: query, addEventListener() {}, removeEventListener() {} }));
+    render(createElement(View, { value: "home", seen }));
+    expect(arriving()).toBe("");
+    vi.unstubAllGlobals();
+    render(createElement(View, { value: "shelf", seen }));
+    expect(arriving()).toBe("shelf");
+  });
+});
+
+describe("useWaitShown", () => {
+  let now = 0;
+  beforeEach(() => { now = 1_000; vi.spyOn(performance, "now").mockImplementation(() => now); });
+  afterEach(() => { vi.restoreAllMocks(); });
+  function Content({ waiting }: { waiting: boolean }) {
+    return createElement("div", { "data-fade": useWaitShown(waiting) ? "1" : "0" });
+  }
+  const fade = () => host.querySelector("div")!.getAttribute("data-fade");
+
+  it("content that came after the placeholder had shown fades in, for a moment; content that came sooner does not", () => {
+    render(createElement(Content, { waiting: true }));
+    expect(fade()).toBe("0");
+    now += MOTION_MS.wait;
+    render(createElement(Content, { waiting: false }));
+    expect(fade()).toBe("1");
+    // Once the fade is over the flag goes, so the content mounted again later does not fade a second time.
+    act(() => { vi.advanceTimersByTime(400); });
+    expect(fade()).toBe("0");
+    // A quick wait: simply there.
+    render(createElement(Content, { waiting: true }));
+    now += MOTION_MS.wait - 1;
+    render(createElement(Content, { waiting: false }));
+    expect(fade()).toBe("0");
+  });
+
+  it("no wait at all (data already there, a refresh in the background) fades nothing", () => {
+    render(createElement(Content, { waiting: false }));
+    expect(fade()).toBe("0");
+    now += 5_000;
+    render(createElement(Content, { waiting: false }));
+    expect(fade()).toBe("0");
+  });
+
+  it("a long wait mid-fade restarts the decision: each wait decides for itself", () => {
+    render(createElement(Content, { waiting: true }));
+    now += 1_000;
+    render(createElement(Content, { waiting: false }));
+    expect(fade()).toBe("1");
+    render(createElement(Content, { waiting: true }));
+    expect(fade()).toBe("0");
+    now += 10;
+    render(createElement(Content, { waiting: false }));
+    expect(fade()).toBe("0");
   });
 });

@@ -12,6 +12,7 @@ import { useTranslation } from "./i18n/index.js";
 import { formatDate } from "./i18n/format.js";
 import { LINK_PROPS } from "./links.js";
 import { useResource } from "./study-data.js";
+import { useWaitShown } from "./motion.js";
 import { card, Empty, meta } from "./study-ui.js";
 import { closedLabel, groupTodos, isDue, refTarget, reviewLabel, snoozeLabel, summarizeTodos, type TodoSummary, type WaitingOn } from "./todos.js";
 
@@ -40,6 +41,7 @@ export function Todos({ reload }: { reload: number }) {
   const agent = useAgentName();
   const { t } = useTranslation(["todos", "common", "study"]);
   const now = useNow(resource);
+  const fade = useWaitShown(resource.state === "loading");
   if (resource.state === "loading") return <div className="motion-wait space-y-6" role="status">
     <span className="sr-only">{t("common:state.loading")}</span>
     <div aria-hidden="true" className={cn(card, "grid grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)] max-phone:grid-cols-2")}>
@@ -52,14 +54,15 @@ export function Todos({ reload }: { reload: number }) {
     </div>
   </div>;
   if (resource.state === "error") {
-    return <Alert variant="destructive"><AlertCircle aria-hidden="true" /><AlertDescription>{resource.code === "todos_unavailable"
+    return <Alert variant="destructive" className={cn(fade && "motion-fade")}><AlertCircle aria-hidden="true" /><AlertDescription>{resource.code === "todos_unavailable"
       ? t("error.unavailable") : resource.code === "request_limit" ? t("study:error.request_limit") : t("study:error.other")}</AlertDescription></Alert>;
   }
   const value = resource.value;
   const summary = summarizeTodos(value, now);
   const groups = groupTodos(value.items, now);
   const headings: Record<WaitingOn, string> = { owner: t("waiting.owner"), me: t("waiting.me", { agent }), external: t("waiting.external") };
-  return <div className="space-y-6">
+  // Its own element (`key`), not the skeleton's reused: the skeleton's held-back fade must not carry over to it.
+  return <div key="todos" className={cn("space-y-6", fade && "motion-fade")}>
     <Summary summary={summary} agent={agent} />
     {groups.length === 0 && <Empty icon={<CheckSquare strokeWidth={1.75} />}>{summary.hidden > 0 ? t("empty.hidden") : t("empty.none", { agent })}</Empty>}
     {groups.map((group) => <section key={group.waitingOn} aria-labelledby={`todos-${group.waitingOn}`}>

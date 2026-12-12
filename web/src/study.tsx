@@ -26,7 +26,7 @@ import { i18n, useTranslation } from "./i18n/index.js";
 
 import { card, Empty, meta, Status, type Mutator } from "./study-ui.js";
 import { LanguageSetting } from "./language-setting.js";
-import { SPRING } from "./motion.js";
+import { SPRING, useArrival } from "./motion.js";
 
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: study:intro.*
@@ -91,6 +91,8 @@ export function Study({ page, onPage, session, reload, inert, mutator, focus, cr
     : fade.left ? "[mask-image:linear-gradient(to_right,transparent,black_2rem)]" : undefined;
   // The page rises in with the entrance when the Study is what the page opened on (its chunk there in the first moment).
   const intro = useIntro(true);
+  // A page switched to fades in (`view-fade`); the one the Study opened on comes with the view's own fade or the entrance.
+  const [arrivingPage, settlePage] = useArrival(page);
   const tabsIntro = useIntro(true, INTRO_TITLE_AT, "title");
   return <main id="study" tabIndex={-1} inert={inert} className="mx-auto flex min-h-0 w-full max-w-[1040px] min-w-0 flex-1 flex-col px-10 pt-2 max-overlay:px-6 max-[800px]:px-5 max-phone:px-4 max-phone:pt-1">
     {/* The top bar names the Study; the tabs name the page. No title block or description above them. */}
@@ -112,15 +114,18 @@ export function Study({ page, onPage, session, reload, inert, mutator, focus, cr
       </Tip>
       </div>
       <div ref={panelRef} {...intro} className={cn("min-h-0 flex-1 overflow-y-auto pt-5 pb-10 [scrollbar-color:var(--scrollbar)_transparent] [scrollbar-width:thin]", intro.className)} role="tabpanel" aria-label={studyLabel(page)}>
-        {page === "todos" && <Todos reload={key} />}
-        {page === "memory" && <Memory reload={key} focus={focus ?? null} />}
-        {page === "context" && <Context session={session} reload={key} />}
-        {page === "model" && <ModelPage session={session} reload={key} mutator={mutator} />}
-        {page === "cost" && <CostPage reload={key} focus={focus ?? null} />}
-        {page === "cron" && <Cron reload={key + cronRevision} mutator={mutator} focus={focus ?? null} />}
-        {page === "mcp" && <Mcp reload={key} mutator={mutator} ownerId={mutator.bootstrap?.ownerId} />}
-        {page === "skills" && <Skills reload={key} />}
-        {page === "config" && <Config reload={key} />}
+        <div key={page} className={arrivingPage === page ? "view-fade" : undefined}
+          onAnimationEnd={(event) => { if (event.animationName === "view-fade" && event.target === event.currentTarget) settlePage(); }}>
+          {page === "todos" && <Todos reload={key} />}
+          {page === "memory" && <Memory reload={key} focus={focus ?? null} />}
+          {page === "context" && <Context session={session} reload={key} />}
+          {page === "model" && <ModelPage session={session} reload={key} mutator={mutator} />}
+          {page === "cost" && <CostPage reload={key} focus={focus ?? null} />}
+          {page === "cron" && <Cron reload={key + cronRevision} mutator={mutator} focus={focus ?? null} />}
+          {page === "mcp" && <Mcp reload={key} mutator={mutator} ownerId={mutator.bootstrap?.ownerId} />}
+          {page === "skills" && <Skills reload={key} />}
+          {page === "config" && <Config reload={key} />}
+        </div>
       </div>
     </Tabs>
   </main>;

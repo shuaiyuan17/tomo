@@ -2125,7 +2125,7 @@ it("the page comes in on a cold start — frame, then names, then what was loade
       window.setTimeout = ((fn: TimerHandler, ms?: number, ...rest: unknown[]) => timeout(fn, (ms ?? 0) * slow, ...rest)) as typeof window.setTimeout;
     }
     const seen: Record<string, { delay: number; end: number }> = {};
-    const flags: { attrAt?: number } = {};
+    const flags: { attrAt?: number; viewFade?: true } = {};
     (window as unknown as { __intro: unknown }).__intro = { seen, flags };
     const layer = (el: Element) => el.matches('[data-testid="app-header"]') ? "shell" : el.matches('[data-testid="header-title"]') ? "title"
       : el.matches('[data-intro="shell"]') ? "frame" : el.matches('[data-slot="message-scroller"]') ? "content"
@@ -2136,6 +2136,8 @@ it("the page comes in on a cold start — frame, then names, then what was loade
       for (const animation of document.getAnimations()) {
         const name = (animation as CSSAnimation).animationName ?? "";
         const target = (animation.effect as KeyframeEffect | null)?.target;
+        // A view's fade-in (switching views) never plays on a cold start: the entrance owns that moment.
+        if (name === "view-fade") flags.viewFade = true;
         if (!name.startsWith("intro-") || !target) continue;
         const timing = animation.effect!.getComputedTiming();
         seen[layer(target)] ??= { delay: Number(timing.delay ?? 0), end: real() + Number(timing.endTime ?? 0) - Number(timing.localTime ?? 0) };
@@ -2144,7 +2146,7 @@ it("the page comes in on a cold start — frame, then names, then what was loade
     };
     requestAnimationFrame(look);
   });
-  type Intro = { seen: Record<string, { delay: number; end: number }>; flags: { attrAt?: number } };
+  type Intro = { seen: Record<string, { delay: number; end: number }>; flags: { attrAt?: number; viewFade?: true } };
   const intro = () => page.evaluate(() => (window as unknown as { __intro: Intro }).__intro);
   // A fresh load, read once what it loads is on screen (and its rise has had time to start).
   const coldStart = async (hash = "") => {
@@ -2159,6 +2161,7 @@ it("the page comes in on a cold start — frame, then names, then what was loade
   const { seen, flags } = await coldStart();
   await browserExpect(page.getByLabel("Conversation history")).toContainText("Intro reply");
   expect(flags.attrAt).toBeTypeOf("number");
+  expect(flags.viewFade).toBeUndefined();
   // The frame and the names always play; what was loaded plays when its data is there in the first moment
   // (a slow start lets it just appear: checked below with the page's clock slowed).
   expect(Object.keys(seen)).toEqual(expect.arrayContaining(["frame", "nav", "shell", "title"]));
@@ -2191,6 +2194,7 @@ it("the page comes in on a cold start — frame, then names, then what was loade
   expect(slowed.seen.content!.delay).toBeGreaterThan(slowed.seen.title!.delay);
   const study = await coldStart("#study/todos");
   expect(Object.keys(study.seen)).toEqual(expect.arrayContaining(["page", "tabs"]));
+  expect(study.flags.viewFade).toBeUndefined();
   await page.evaluate(() => sessionStorage.removeItem("intro-slow"));
 
   // Reduced motion: the page is simply there.

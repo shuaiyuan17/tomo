@@ -236,7 +236,8 @@ describe("motion: FOUC, CSP and collapsible regressions", () => {
     const css = readFileSync(new URL("../web/src/styles.css", import.meta.url), "utf8");
     const html = readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
     expect(css).toContain("@media (prefers-color-scheme: dark)");
-    expect(css).toContain(':root:not([data-theme="light"])');
+    // Only before the app has set data-theme: then the `dark` class decides (an OS change waits for the theme switch).
+    expect(css).toContain(":root:not([data-theme])");
     expect(html).toContain('<script src="/theme-init.js"></script>');
     expect(existsSync(new URL("../web/public/theme-init.js", import.meta.url))).toBe(true);
   });

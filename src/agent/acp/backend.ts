@@ -83,6 +83,8 @@ interface Live {
   starting?: Promise<void>;
   /** Stopped (end): whatever is still running on it ends as `stopped`. */
   ended?: boolean;
+  /** A prompt went through on this session (mirrors AcpTaskState.prompted). */
+  prompted: boolean;
 }
 
 /** Why a turn could not run, in words the owner can act on. */
@@ -116,14 +118,17 @@ export class AcpBackend implements TaskBackend {
     const parts = [...live.preface];
     if (live.refusedNote) parts.push(live.refusedNote);
     parts.push(turn.resumeOnly || !turn.prompt.trim() ? "Continue the task where you left off." : turn.prompt);
-    live.preface = [];
-    delete live.refusedNote;
     const t = { cancelSent: false, refusals: [] as string[] };
     live.turn = t;
     try {
       const { stopReason } = await live.conn.prompt(live.sessionId!, parts.join("\n\n"));
-      // The session has had its instructions (and recap): a resume does not need them again.
-      if (!state.prompted) this.safely(record.id, () => this.deps.updateAcp(record.id, (s) => { s.prompted = true; }));
+      // The prompt went through: what it carried once is not carried again, and a resume needs no instructions.
+      live.preface = [];
+      delete live.refusedNote;
+      if (!live.prompted) {
+        live.prompted = true;
+        this.safely(record.id, () => this.deps.updateAcp(record.id, (s) => { s.prompted = true; }));
+      }
       switch (stopReason) {
         case "end_turn":
         case "max_tokens":
@@ -269,7 +274,7 @@ export class AcpBackend implements TaskBackend {
     };
     const spec: AcpSpawnSpec = { command: agent.command, args: agent.args, env: agent.env, cwd: state.cwd };
     const conn = this.deps.start ? this.deps.start(spec, handlers) : AcpConnection.start(spec, handlers);
-    const live: Live = { conn, bridge, info: { protocolVersion: 0, loadSession: false, resume: false, systemPrompt: false }, ready: false, preface: [], toolCalls: new Map(), replaying: false };
+    const live: Live = { conn, bridge, info: { protocolVersion: 0, loadSession: false, resume: false, systemPrompt: false }, ready: false, preface: [], toolCalls: new Map(), replaying: false, prompted: false };
     this.live.set(id, live);
     return live;
   }
@@ -289,6 +294,7 @@ export class AcpBackend implements TaskBackend {
         live.replaying = !live.info.resume;
         options = (await live.conn.resumeSession(state.sessionId, setup, live.info.resume ? "resume" : "load")).configOptions;
         live.sessionId = state.sessionId;
+        live.prompted = state.prompted === true;
       } catch (err) {
         if (!live.conn.alive) throw err;
         log.warn({ err, id: record.id }, "ACP agent could not resume the task's session; starting a new one");

@@ -57,8 +57,9 @@ function harness(env: Record<string, string> = {}, agentOver: Partial<AcpAgentCo
   const make = () => {
     const b = new AcpBackend({
       agents: () => ({ fake: agent }),
-      getRecord: () => h.record,
-      updateAcp: (_id, patch) => { if (h.record.acp) patch(h.record.acp); return h.record.acp; },
+      // Copies, as the real store hands out.
+      getRecord: () => structuredClone(h.record),
+      updateAcp: (_id, patch) => { if (h.record.acp) patch(h.record.acp); return structuredClone(h.record.acp); },
       noteUpdate: (_id, text) => { h.updates.push(text); },
       noteToolUse: () => { h.tools += 1; },
       openBridge: async () => { await bridgeGate; return {
@@ -214,6 +215,14 @@ describe("turn outcomes", () => {
     expect(h.backend.contextUsage(h.record)).toEqual({ used: 1234, estimated: false, max: 200000 });
   });
 
+  it("keeps the instructions for the next prompt when the first one fails", async () => {
+    const h = harness();
+    expect((await h.backend.runTurn(h.record, turn("do:quota"))).ok).toBe(false);
+    expect(await h.backend.runTurn(h.record, turn("again"))).toEqual({ ok: true });
+    expect(h.prompts()[1].startsWith("SYSTEM-PROMPT")).toBe(true);
+    expect(h.record.acp?.prompted).toBe(true);
+  });
+
   it("maps a quota error and a refusal to failures", async () => {
     const h = harness();
     const quota = await h.backend.runTurn(h.record, turn("do:quota"));
@@ -305,6 +314,16 @@ describe("stopping", () => {
 });
 
 describe("a lost session", () => {
+  it("marks a reopened session prompted once a prompt went through", async () => {
+    const h = harness({ FAKE_ACP_RESUME_FAILS: "1" });
+    await h.backend.runTurn(h.record, turn("hello"));
+    expect(h.record.acp?.prompted).toBe(true);
+    await h.backend.shutdown();
+    expect(await h.restart().runTurn(h.record, turn("again"))).toEqual({ ok: true });
+    expect(h.record.acp?.reopened).toBe(1);
+    expect(h.record.acp?.prompted).toBe(true);
+  });
+
   it("starts a new one with a recap when resume fails, and notes it on the record", async () => {
     const h = harness({ FAKE_ACP_RESUME_FAILS: "1" });
     await h.backend.runTurn(h.record, turn("hello"));

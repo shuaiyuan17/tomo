@@ -12,7 +12,7 @@ import {
 } from "./compact.js";
 import { log } from "../logger.js";
 import { withArchiveLockSync } from "../sessions/archive-lock.js";
-import type { TranscriptEvent } from "../sessions/transcript-event.js";
+import type { SdkEvent } from "./transcript-io.js";
 import { isRawJsonlLine, parseJsonl, reportRawJsonlLines, serializeJsonlRecord } from "../jsonl.js";
 import { errorMessage } from "../error-text.js";
 
@@ -52,15 +52,6 @@ export interface PruneToolsResult {
   pruned: PrunedEntry[];
   totalCharsRemoved: number;
   error?: string;
-}
-
-interface SdkEvent extends TranscriptEvent {
-  type: string;
-  message?: {
-    role: string;
-    content: any;
-  };
-  [key: string]: any;
 }
 
 /**

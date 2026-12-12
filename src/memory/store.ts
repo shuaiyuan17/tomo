@@ -8,6 +8,7 @@ import { landsInPrivate } from "../agent/private-memory-reach.js";
 import { isInside, isInsideExact } from "../agent/permission-paths.js";
 import {
   collectMemoryFiles,
+  coreSize,
   descriptionProblem,
   DESCRIPTION_MAX_CHARS,
   isCoreMemoryPath,
@@ -22,6 +23,9 @@ import {
   MEMORY_FILE_HARD_KB,
   MEMORY_HARD_KB,
   MEMORY_HARD_LINES,
+  MEMORY_PATH_MAX_CHARS,
+  MEMORY_PATH_MAX_DEPTH,
+  MEMORY_SCAN_BUDGET_MS,
   MEMORY_SOFT_KB,
   MEMORY_SOFT_LINES,
   type MemoryFileEntry,
@@ -79,10 +83,7 @@ export interface MemoryStoreOptions {
 }
 
 const KB = 1024;
-const MAX_PATH = 1024;
-const MAX_DEPTH = 9;
 export const SEARCH_MAX_RESULTS = 50;
-export const SEARCH_BUDGET_MS = 300;
 export const LIST_MAX_ENTRIES = 300;
 const READ_DEFAULT_LINES = 2000;
 const READ_MAX_CHARS = 100_000;
@@ -201,13 +202,6 @@ function factView(text: string): string[] {
   });
 }
 
-/** Lines and bytes the way the prompt measures a core (trimmed, then split). */
-function coreSize(text: string): { lines: number; bytes: number } {
-  const trimmed = text.trim();
-  if (!trimmed) return { lines: 0, bytes: 0 };
-  return { lines: trimmed.split("\n").length, bytes: Buffer.byteLength(trimmed, "utf8") };
-}
-
 function kb(bytes: number): string {
   return `${(bytes / KB).toFixed(1)} KB`;
 }
@@ -258,15 +252,15 @@ export class MemoryStore {
   private resolve(path: unknown, access: MemoryAccess, mode: "read" | "write"): Resolved {
     if (typeof path !== "string" || !path.trim()) throw new MemoryToolError("A path is required, relative to memory/, e.g. \"travel.md\".");
     let rel = path.trim().replace(/^(\.\/)+/, "");
-    if (rel.length > MAX_PATH || rel.includes("\0") || rel.includes("\\") || rel.startsWith("/") || rel.startsWith("~")) {
+    if (rel.length > MEMORY_PATH_MAX_CHARS || rel.includes("\0") || rel.includes("\\") || rel.startsWith("/") || rel.startsWith("~")) {
       throw new MemoryToolError(`${path} is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".`);
     }
     if (/^memory\//i.test(rel)) {
       throw new MemoryToolError(`Paths are relative to memory/: write "${rel.slice("memory/".length)}", not "${rel}".`);
     }
     const parts = rel.split("/");
-    if (parts.some((p) => !p || p === "." || p === "..") || parts.length > MAX_DEPTH) {
-      throw new MemoryToolError(`${path} is not a path inside memory/: no "..", empty or "." parts, at most ${MAX_DEPTH} levels.`);
+    if (parts.some((p) => !p || p === "." || p === "..") || parts.length > MEMORY_PATH_MAX_DEPTH) {
+      throw new MemoryToolError(`${path} is not a path inside memory/: no "..", empty or "." parts, at most ${MEMORY_PATH_MAX_DEPTH} levels.`);
     }
     // Hidden names are skipped by memory_list and memory_search, so a file there would be lost to them.
     if (parts.some((p) => p.startsWith("."))) {
@@ -587,7 +581,7 @@ export class MemoryStore {
       withContent: true,
       // Bounded by time, not by a file count, so no part of a large tree is out of reach for good.
       maxFiles: Number.POSITIVE_INFINITY,
-      budgetMs: SEARCH_BUDGET_MS,
+      budgetMs: MEMORY_SCAN_BUDGET_MS,
       now: this.now,
     });
     // The cores first: they are what every conversation holds.

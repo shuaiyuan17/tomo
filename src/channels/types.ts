@@ -137,6 +137,9 @@ export interface GroupMessage {
   parts: GroupPart[];
 }
 
+/** The most parts one grouped message takes (imsg `send.multipart` takes 1 to 20). */
+export const GROUP_MAX_PARTS = 20;
+
 /**
  * Expressive-send effect names accepted by OutgoingMessage.effect — the
  * friendly names imsg's `send.rich` expands to Apple effect bundle ids

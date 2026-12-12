@@ -1,6 +1,6 @@
 import { Command } from "commander";
 import { computeContextStats, resolveTimeRange } from "../lcm/stats.js";
-import { readSummaryBlocks } from "../lcm/summary-reader.js";
+import { readSummaryBlocks, withoutHeaderForPreview } from "../lcm/summary-reader.js";
 import { compactSessionChecked } from "../lcm/chain-check.js";
 import { DEFAULT_PRUNE_MIN_SIZE, pruneTools } from "../lcm/prune-tools.js";
 import { resolveBlockRange, summaryBudgetCheck, type BlockLevel } from "../lcm/blocks.js";
@@ -267,7 +267,7 @@ lcmCommand
       const header = `[${b.tag}] ${b.eventsSummarized} events · ${when}`;
       console.log(header);
       // Strip the auto-generated prefix "[daily ... — N events summarized]\n\n" from content preview
-      const body = b.content.replace(/^\[[^\]]+\]\n\n/, "");
+      const body = withoutHeaderForPreview(b.content);
       if (opts.full) {
         console.log("  " + body.replace(/\n/g, "\n  "));
       } else {

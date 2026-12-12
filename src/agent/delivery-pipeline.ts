@@ -3,6 +3,7 @@ import { log } from "../logger.js";
 import { describeError, shortErrorMessage } from "../error-text.js";
 import {
   AttachmentUnreadableError,
+  GROUP_MAX_PARTS,
   isDefiniteFailure,
   partsSent,
   PartialSendError,
@@ -249,11 +250,8 @@ function groupPlan(
   return { parts: plan.parts, media: plan.files.map((i) => media[i]!) };
 }
 
-/** The most parts one grouped message takes (imsg send.multipart: 20). */
-const GROUP_MAX_PARTS = 20;
-
-/** A grouped send's failure: did it provably send nothing (so the pieces may go separately)? */
-export function groupSendProvablyUnsent(err: unknown): boolean {
+/** A failed send that provably put nothing out: undelivered, and no part of it sent (so what it carried may go again). */
+export function provablyNoPartSent(err: unknown): boolean {
   return provablyUndelivered(err) && !((partsSent(err)?.sent ?? 0) > 0);
 }
 
@@ -484,7 +482,7 @@ export class DeliveryPipeline {
             if (captionSegment) captionSegment.delivered = true;
             captionState = "sent";
           } catch (err) {
-            if (groupSendProvablyUnsent(err)) {
+            if (provablyNoPartSent(err)) {
               log.warn({ err, chatId }, "Grouped send refused before anything went out; sending the pieces separately");
             } else {
               grouped = true;
@@ -542,7 +540,7 @@ export class DeliveryPipeline {
             // LATER part refused (definite) after earlier parts landed.
             // Re-sending the caption would repeat those, so a caption with any
             // part already sent is "unknown", never re-sent.
-            const definite = provablyUndelivered(err) && !((partsSent(err)?.sent ?? 0) > 0);
+            const definite = provablyNoPartSent(err);
             // A picture that shipped may have taken the reply target, whatever
             // became of its caption — so a partial send always retires it.
             noteFailure(raw, definite && partial === null);

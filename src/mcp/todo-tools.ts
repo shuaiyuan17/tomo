@@ -4,6 +4,7 @@ import { MIXED_AUDIENCE_KEY } from "../agent/audience.js";
 import { isStorableSessionKey } from "../cron/scope.js";
 import { canSeeTodo, formatTodoLine } from "../todos/format.js";
 import { compareByReview, TodoRuleError, TodoStore, TodoStoreError, type TodoItem } from "../todos/store.js";
+import { TODO_ACTIONS, WAITING_ON } from "../todos/types.js";
 
 export const TODO_TOOL_NAMES = ["todo_add", "todo_list", "todo_resolve"] as const;
 
@@ -46,7 +47,7 @@ export function buildTodoTools(deps: { store?: () => TodoStore; caller?: () => s
       {
         title: z.string().min(1).describe("One line naming the thing to finish."),
         next: z.string().min(1).describe("The next concrete step, verb first."),
-        waiting_on: z.enum(["me", "owner", "external"]).describe("Who makes the next move: me (Tomo), owner, or external (someone else)."),
+        waiting_on: z.enum(WAITING_ON).describe("Who makes the next move: me (Tomo), owner, or external (someone else)."),
         review_in: z.string().optional().describe('When to look at it again: "3d", "2w" or "YYYY-MM-DD". Default by waiting_on.'),
         ref: z.string().optional().describe("Where the details live: a project file path, PR or issue URL."),
       },
@@ -105,7 +106,7 @@ export function buildTodoTools(deps: { store?: () => TodoStore; caller?: () => s
       ].join("\n"),
       {
         id: z.string().min(1).describe("The todo id, e.g. t-12."),
-        action: z.enum(["done", "drop", "snooze", "handoff"]).describe("done | drop | snooze | handoff"),
+        action: z.enum(TODO_ACTIONS).describe("done | drop | snooze | handoff"),
         until: z.string().optional().describe("snooze only: \"3d\", \"2w\" or \"YYYY-MM-DD\"."),
         reason: z.string().optional().describe("drop and snooze: one sentence."),
         evidence: z.string().optional().describe("done only: a PR, commit or link."),

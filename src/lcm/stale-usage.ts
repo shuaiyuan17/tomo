@@ -12,6 +12,7 @@ import {
   sleepMs,
   type SdkEntry,
 } from "./compact.js";
+import type { SdkEvent } from "./transcript-io.js";
 
 /**
  * STALE USAGE AFTER A REWRITE — why a compacted session can still be refused.
@@ -205,7 +206,7 @@ export function capStaleUsageInFile(args: { sdkSessionId: string; sdkSessionsDir
   const fd = openSync(path, "r");
   try {
     const snapshot = readWholeFileFromFd(fd);
-    const events: SdkEntry[] = parseJsonl(snapshot.text, { preserveUnparseable: true }) as SdkEntry[];
+    const events: SdkEntry[] = parseJsonl<SdkEvent>(snapshot.text, { preserveUnparseable: true });
     reportRawJsonlLines(events, { sessionId: args.sdkSessionId, op: "cap-usage" });
     const late: SdkEntry[] = [];
     const seenLateUuids = new Set<string>();

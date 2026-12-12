@@ -22,6 +22,19 @@ export const MEMORY_HARD_KB = 32;
 export const MEMORY_FILE_HARD_KB = 64;
 export const DESCRIPTION_MAX_CHARS = 200;
 
+/** The longest path, in characters, and the most levels below memory/ that the memory tools and the web Study accept. */
+export const MEMORY_PATH_MAX_CHARS = 1024;
+export const MEMORY_PATH_MAX_DEPTH = 9;
+/** How long a scan of the topic files may take: memory_search's, and the weekly said-line check's. */
+export const MEMORY_SCAN_BUDGET_MS = 300;
+
+/** A core's lines and bytes the way the prompt measures it (trimmed, then split). */
+export function coreSize(text: string): { lines: number; bytes: number } {
+  const trimmed = text.trim();
+  if (!trimmed) return { lines: 0, bytes: 0 };
+  return { lines: trimmed.split("\n").length, bytes: Buffer.byteLength(trimmed, "utf8") };
+}
+
 /** A file's version: the first 12 hex characters of the sha256 of its bytes. */
 export function memoryVersion(content: Buffer | string): string {
   return createHash("sha256").update(content).digest("hex").slice(0, 12);

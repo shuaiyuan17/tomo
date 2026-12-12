@@ -51,18 +51,18 @@ export interface ResolvedRange {
   description: string;
 }
 
-interface SdkEvent extends TranscriptEvent {
+interface BlockScanEvent extends TranscriptEvent {
   type: string;
   blockTag?: string;
   [k: string]: any;
 }
 
-function loadEvents(sdkSessionId: string, sdkSessionsDir: string): SdkEvent[] {
+function loadEvents(sdkSessionId: string, sdkSessionsDir: string): BlockScanEvent[] {
   const path = getSdkSessionPath(sdkSessionId, sdkSessionsDir);
   if (!existsSync(path)) return [];
   // Lines that are valid JSON but not an object (`null`, an array) are skipped
   // by the reader itself (`isJsonlRecord`).
-  return readJsonlFileSync<SdkEvent>(path);
+  return readJsonlFileSync<BlockScanEvent>(path);
 }
 
 /** ISO week tag for a Date (YYYY-Www). Matches Python's isocalendar. */
@@ -100,7 +100,7 @@ function dailyFreshTail(): number {
 }
 
 /** Concatenate text-block content from an event (SDK or simple shape). */
-function extractText(e: SdkEvent): string {
+function extractText(e: BlockScanEvent): string {
   return textOfContent(e.message?.content, "", { missing: "empty", nonString: "stringify" });
 }
 
@@ -124,7 +124,7 @@ function extractText(e: SdkEvent): string {
  *   - tool_result turn: user event with no text block                        → NOT (machinery)
  *   - tool_use-only assistant turn: no text                                  → NOT (machinery)
  */
-export function isWarmTailCandidate(e: SdkEvent): boolean {
+export function isWarmTailCandidate(e: BlockScanEvent): boolean {
   if (e.type !== "user" && e.type !== "assistant") return false;
   if (e.isCompactSummary) return false;
   const text = extractText(e);
@@ -187,7 +187,7 @@ export function isWarmTailCandidate(e: SdkEvent): boolean {
  * Returns events.length when there's nothing to keep (n<=0 or no candidates) so
  * callers treat the tail as empty.
  */
-export function globalFreshTailStartIdx(events: SdkEvent[], n: number): number {
+export function globalFreshTailStartIdx(events: BlockScanEvent[], n: number): number {
   if (n <= 0) return events.length;
   const candidateIdx: number[] = [];
   for (let i = 0; i < events.length; i++) {
@@ -201,8 +201,18 @@ export function globalFreshTailStartIdx(events: SdkEvent[], n: number): number {
 function monthForIsoWeekTag(weekTag: string): string | null {
   const m = /^(\d{4})-W(\d{2})$/.exec(weekTag);
   if (!m) return null;
-  return localMonthTag(isoWeekThursday(Number(m[1]), Number(m[2])));
+  return monthOfIsoWeek(Number(m[1]), Number(m[2]));
 }
+
+/** The local month (`YYYY-MM`) an ISO week belongs to: its Thursday's (the ISO rule). */
+function monthOfIsoWeek(isoYear: number, isoWeek: number): string {
+  return localMonthTag(isoWeekThursday(isoYear, isoWeek));
+}
+
+/** Block tags of the three levels that roll up into a parent (non-global: shared instances keep no state). */
+const DAILY_TAG_RE = /^daily (\d{4}-\d{2}-\d{2})$/;
+const WEEKLY_TAG_RE = /^weekly (\d{4})-W(\d{2})$/;
+const MONTHLY_TAG_RE = /^monthly (\d{4})-\d{2}$/;
 
 /**
  * Periods that still own raw events inside the global warm suffix — i.e. periods
@@ -210,7 +220,7 @@ function monthForIsoWeekTag(weekTag: string): string | null {
  * period itself (a day with warm raw cannot be rolled up completely); weeks /
  * months / years are the parent periods that inherit that partialness.
  */
-function warmSuffixPeriods(events: SdkEvent[], tailStart: number): {
+function warmSuffixPeriods(events: BlockScanEvent[], tailStart: number): {
   days: Set<string>;
   weeks: Set<string>;
   months: Set<string>;
@@ -386,7 +396,7 @@ function defaultPeriod(level: BlockLevel): string {
   }
 }
 
-function matchesLevelPeriod(e: SdkEvent, level: BlockLevel, period: string): boolean {
+function matchesLevelPeriod(e: BlockScanEvent, level: BlockLevel, period: string): boolean {
   // Include events that either (a) already carry the target blockTag (rebuild),
   // or (b) are source material for this level's rollup.
   const targetTag = `${level} ${period}`;
@@ -404,7 +414,7 @@ function matchesLevelPeriod(e: SdkEvent, level: BlockLevel, period: string): boo
     case "weekly": {
       // daily blocks whose date falls in this ISO week.
       if (!e.isCompactSummary || !e.blockTag) return false;
-      const m = /^daily (\d{4}-\d{2}-\d{2})$/.exec(e.blockTag);
+      const m = DAILY_TAG_RE.exec(e.blockTag);
       if (!m) return false;
       const d = new Date(m[1] + "T12:00:00"); // noon local to avoid tz edge cases
       return isoWeekTag(d) === period;
@@ -413,17 +423,14 @@ function matchesLevelPeriod(e: SdkEvent, level: BlockLevel, period: string): boo
       // weekly blocks whose ISO week has ≥4 days in this month.
       // Use the Thursday of the ISO week as representative (ISO spec).
       if (!e.isCompactSummary || !e.blockTag) return false;
-      const m = /^weekly (\d{4})-W(\d{2})$/.exec(e.blockTag);
+      const m = WEEKLY_TAG_RE.exec(e.blockTag);
       if (!m) return false;
-      const year = Number(m[1]);
-      const week = Number(m[2]);
-      const thursday = isoWeekThursday(year, week);
-      return localMonthTag(thursday) === period;
+      return monthOfIsoWeek(Number(m[1]), Number(m[2])) === period;
     }
     case "yearly": {
       // monthly blocks for this year.
       if (!e.isCompactSummary || !e.blockTag) return false;
-      const m = /^monthly (\d{4})-\d{2}$/.exec(e.blockTag);
+      const m = MONTHLY_TAG_RE.exec(e.blockTag);
       if (!m) return false;
       return m[1] === period;
     }
@@ -553,7 +560,7 @@ function computeDuePromotions(sdkSessionId: string, sdkSessionsDir: string): Due
     if (!e.isCompactSummary || !e.blockTag) continue;
     const tag = e.blockTag;
 
-    let m = /^daily (\d{4}-\d{2}-\d{2})$/.exec(tag);
+    let m = DAILY_TAG_RE.exec(tag);
     if (m) {
       const wk = isoWeekTag(new Date(m[1] + "T12:00:00"));
       // Skip the whole week while any raw in that week is still warm-by-design.
@@ -563,10 +570,9 @@ function computeDuePromotions(sdkSessionId: string, sdkSessionsDir: string): Due
       }
       continue;
     }
-    m = /^weekly (\d{4})-W(\d{2})$/.exec(tag);
+    m = WEEKLY_TAG_RE.exec(tag);
     if (m) {
-      const thursday = isoWeekThursday(Number(m[1]), Number(m[2]));
-      const month = localMonthTag(thursday);
+      const month = monthOfIsoWeek(Number(m[1]), Number(m[2]));
       // Skip the whole month while any raw in a child week is still warm.
       if (warmPeriods.months.has(month)) continue;
       if (month !== currentMonth) {
@@ -574,7 +580,7 @@ function computeDuePromotions(sdkSessionId: string, sdkSessionsDir: string): Due
       }
       continue;
     }
-    m = /^monthly (\d{4})-\d{2}$/.exec(tag);
+    m = MONTHLY_TAG_RE.exec(tag);
     if (m) {
       const year = m[1];
       // Skip the whole year while any raw in a child month is still warm.

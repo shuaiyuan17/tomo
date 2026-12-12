@@ -5,8 +5,9 @@ import { resolve } from "node:path";
 import { CronStore } from "../cron/store.js";
 import { formatSchedule } from "../cron/format.js";
 import type { CronJob } from "../cron/types.js";
-import { computeContextStatsFromEvents, type SdkEvent } from "../lcm/stats.js";
+import { computeContextStatsFromEvents } from "../lcm/stats.js";
 import { summaryBlocksFromEvents, type SummaryBlock } from "../lcm/summary-reader.js";
+import type { TranscriptEvent } from "../sessions/transcript-event.js";
 import type { SessionEntry } from "../sessions/types.js";
 import { WebError, type WebContext, type WebCronJob } from "./protocol.js";
 import { isEnoent } from "../fs-utils.js";
@@ -100,14 +101,14 @@ export async function readSessionContext(entry: SessionEntry | undefined, sdkSes
       // Feed the shared estimator one JSON value at a time: never retain a
       // full UTF-8 copy, split-line array, or parsed SDK event graph. Line
       // limits also cover tiny-line / huge-object amplification within 16 MiB.
-      function* events(): Iterable<SdkEvent> {
+      function* events(): Iterable<TranscriptEvent> {
         let count = 0;
         for (let start = 0; start < bytesRead;) {
           const newline = bytes.indexOf(10, start);
           const end = newline < 0 || newline > bytesRead ? bytesRead : newline;
           if (end - start > MAX_CONTEXT_LINE || ++count > MAX_CONTEXT_LINES) throw new WebError(413, "context_limit");
-          let event: SdkEvent;
-          try { event = JSON.parse(bytes.toString("utf8", start, end)) as SdkEvent; }
+          let event: TranscriptEvent;
+          try { event = JSON.parse(bytes.toString("utf8", start, end)) as TranscriptEvent; }
           catch { start = end + 1; continue; }
           start = end + 1;
           for (const block of summaryBlocksFromEvents([event])) {

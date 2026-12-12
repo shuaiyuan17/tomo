@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { appendFileSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LedgerReader } from "../src/usage/ledger-reader.js";
+import { LedgerReader, toCostRow } from "../src/usage/ledger-reader.js";
 import { buildCostReport, OTHER_SCHEDULED, type CostReportOptions } from "../src/usage/cost-report.js";
 import { localParts } from "../src/usage/local-time.js";
-import type { UsageLedgerRow } from "../src/usage/ledger.js";
+import { USAGE_SOURCES, type UsageLedgerRow } from "../src/usage/ledger.js";
 
 let dir: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "tomo-cost-report-")); });
@@ -245,6 +245,13 @@ describe("Cost report: sub-sessions (the Tasks category)", () => {
     const r = report({ from: "2026-11-14", to: "2026-11-14", describeSession: describe_ });
     expect(r.totals.byCategory).toMatchObject({ background: 4, tasks: 0 });
     expect(r.tasks.list).toEqual([]);
+  });
+
+  it("reads back every source the writer can record as itself, never as background", () => {
+    for (const source of USAGE_SOURCES) {
+      const sessionKey = source === "task" ? "task:s3" : "dm:owner";
+      expect(toCostRow(JSON.stringify(row(1, 1, { sessionKey, source })))?.source).toBe(source);
+    }
   });
 });
 

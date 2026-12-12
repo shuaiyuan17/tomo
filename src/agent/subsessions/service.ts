@@ -2473,7 +2473,7 @@ export class SubsessionService {
     const compact = compactTurn(record);
     // The owning session asked for a compact (task_compact): that turn alone,
     // with nothing else owed. It wakes nothing: the task gets no prompt.
-    const requested = this.compactRequested.has(record.id) && !remote;
+    const requested = this.compactRequested.has(record.id) && this.traitsOf(record).harnessCompact;
     // A finished task's inputs it gave up answering are kept, held for the
     // owner's next message, which brings them all back.
     if (!active && throughSeq <= (record.heldThrough ?? 0)) return requested ? compact : undefined;

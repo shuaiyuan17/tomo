@@ -23,6 +23,8 @@ interface H {
   store: SubsessionStore;
   /** Session keys whose turns ran on the fake backend. */
   fakeTurns: string[];
+  /** Session keys of the fake backend's `/compact` turns. */
+  fakeCompacts: string[];
   /** Session keys whose turns ran on the local backend. */
   localTurns: string[];
   notes: string[];
@@ -30,11 +32,17 @@ interface H {
 
 function harness(traits: BackendTraits, quotaPercent = 0): H {
   const store = new SubsessionStore(join(dir, "subsessions.json"), { strictTransitions: true });
-  const h = { store, fakeTurns: [] as string[], localTurns: [] as string[], notes: [] as string[] } as H;
+  const h = { store, fakeTurns: [] as string[], fakeCompacts: [] as string[], localTurns: [] as string[], notes: [] as string[] } as H;
   const fake: TaskBackend = {
     kind: "managed",
     traits,
-    runTurn: async (record) => { h.fakeTurns.push(record.sessionKey); return { ok: true }; },
+    // A task turn finishes the task (so it is idle after it); a `/compact` turn is only noted.
+    runTurn: async (record, turn) => {
+      if (turn.bare) { h.fakeCompacts.push(record.sessionKey); return { ok: true }; }
+      h.fakeTurns.push(record.sessionKey);
+      h.service.finish(record.sessionKey, "done");
+      return { ok: true };
+    },
     stop: async () => {},
     hasSession: () => true,
     hasLiveSession: () => true,
@@ -111,16 +119,22 @@ describe("sub-session backends: lookup by record, traits by backend", () => {
     expect(free.store.get(b.fake)?.pausedBy).toBeUndefined();
   });
 
-  it("lets task_compact through only for a backend Tomo compacts", async () => {
-    for (const [traits, refused] of [[CLOUD_TRAITS, true], [{ ...CLOUD_TRAITS, harnessCompact: true }, false]] as const) {
+  it("compacts a task on request only when its backend is one Tomo compacts", async () => {
+    for (const [traits, compacts] of [[CLOUD_TRAITS, false], [{ ...CLOUD_TRAITS, harnessCompact: true }, true]] as const) {
       rmSync(dir, { recursive: true, force: true });
       dir = mkdtempSync(join(tmpdir(), "tomo-backend-traits-"));
       const h = harness(traits);
       const { fake } = await twoTasks(h);
-      await vi.waitFor(() => expect(h.fakeTurns).toContain(`task:${fake}`), { timeout: 3_000 });
-      const result = h.service.compactNow("dm:owner", fake);
-      if (refused) expect(result).toMatchObject({ ok: false, error: expect.stringContaining("compact on their own") });
-      else if (!result.ok) expect(result.error).not.toContain("compact on their own");
+      await vi.waitFor(() => expect(h.store.get(fake)?.status).toBe("finished"), { timeout: 3_000 });
+      // Once its driver has let go (the turn that finished it is settled).
+      await vi.waitFor(() => expect(h.service.compactNow("dm:owner", fake)).not.toMatchObject({ error: expect.stringContaining("running") }), { timeout: 3_000 });
+      if (compacts) {
+        await vi.waitFor(() => expect(h.fakeCompacts).toEqual([`task:${fake}`]), { timeout: 3_000 });
+        expect(h.store.get(fake)?.compactions?.at(-1)).toMatchObject({ by: "main", ok: true });
+      } else {
+        expect(h.service.compactNow("dm:owner", fake)).toMatchObject({ ok: false, error: expect.stringContaining("compact on their own") });
+        expect(h.fakeCompacts).toEqual([]);
+      }
     }
   });
 
@@ -131,7 +145,7 @@ describe("sub-session backends: lookup by record, traits by backend", () => {
       const h = harness(traits);
       const { fake } = await twoTasks(h);
       const result = await h.service.notify(`task:${fake}`, "the chart\nMEDIA:/tmp/chart.png");
-      if (allowed) expect(result).not.toMatchObject({ ok: false, error: expect.stringContaining("can't be sent from the cloud sandbox") });
+      if (allowed) expect(result).toMatchObject({ ok: true });
       else expect(result).toMatchObject({ ok: false, error: expect.stringContaining("can't be sent from the cloud sandbox") });
     }
   });

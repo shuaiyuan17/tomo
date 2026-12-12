@@ -46,6 +46,14 @@ describe("a file in a message opens in the page", () => {
     expect(fetched[0].url).toBe(`/api/v1/sessions/s1/outgoing/${"a".repeat(32)}`);
     expect(fetched[0].headers["x-tomo-request"]).toBe("1");
   });
+  it("a press never scales what holds the open preview (a scaled ancestor would trap the fixed overlay)", async () => {
+    serve(MARKDOWN);
+    await render(createElement(SentFileCard, { file: { id: "a".repeat(32), name: "plan.md", size: MARKDOWN.length }, sessionId: "s1" }));
+    expect(host.querySelector('[data-file-card] [data-press="card"]')).not.toBeNull();
+    await openFirst();
+    expect(dialog()).not.toBeNull();
+    expect(dialog()!.parentElement!.closest('[data-press="control"], [data-press="icon"], [data-press="card"]')).toBeNull();
+  });
   it("other text is plain monospaced text, never markup", async () => {
     serve("{\"a\": \"<b>x</b>\"}");
     await render(createElement(SentFileCard, { file: { id: "b".repeat(32), name: "data.json", size: 18 }, sessionId: "s1" }));

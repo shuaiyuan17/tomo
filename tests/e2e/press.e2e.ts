@@ -142,6 +142,19 @@ it("under reduced motion nothing scales (a control dims instead); the row tint s
   await release();
 });
 
+it("everything that scales on a press eases it (its transition lists scale), on the chat and the Shelf", async () => {
+  for (const hash of ["", "#shelf"]) {
+    const page = await open(hash);
+    if (hash) await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(1);
+    const missing = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('[data-press="control"], [data-press="icon"], [data-press="card"]')]
+      .filter((el) => !/(^|, )(scale|all)(,|$)/.test(getComputedStyle(el).transitionProperty))
+      .map((el) => el.outerHTML.slice(0, 120)));
+    expect(missing).toEqual([]);
+    expect(await page.locator('[data-press="control"], [data-press="icon"], [data-press="card"]').count()).toBeGreaterThan(3);
+    await page.context().close();
+  }
+});
+
 it("the browser's tap highlight is off, and the text cursor and native controls take the palette", async () => {
   const page = await open();
   const styles = await page.evaluate(() => {

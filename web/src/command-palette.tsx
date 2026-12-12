@@ -206,7 +206,7 @@ function CommandPaletteDialog({
             }}
             className="h-7 min-w-0 flex-1 bg-transparent text-[14px] text-foreground placeholder:text-muted-foreground focus:outline-none max-phone:text-base" />
           {query && <button type="button" data-press="icon" aria-label={t("command.closeLabel")} onClick={() => setQuery("")}
-            className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground">
+            className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground transition-[color,background-color,scale] hover:bg-foreground/[0.07] hover:text-foreground">
             <X className="size-3.5" strokeWidth={1.75} /></button>}
         </div>
         <div ref={listRef} id={listId} role="listbox" className="min-h-0 flex-1 overflow-y-auto p-1.5 pb-2.5 [scrollbar-color:var(--scrollbar)_transparent] [scrollbar-width:thin]">

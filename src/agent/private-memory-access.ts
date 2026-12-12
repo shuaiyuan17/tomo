@@ -3,7 +3,7 @@ import { landsInPrivate, globReachesPrivate, grepReachesPrivate, bashTouchesMemo
 import { expandTilde } from "./bash-write-targets.js";
 import { readdirSync } from "node:fs";
 import { dirname, isAbsolute, join, sep } from "node:path";
-import { abs, foldPath, hasTraversalSegment, isInside, realDir, realResolve } from "./permission-paths.js";
+import { abs, FILE_WRITE_TOOLS, filePathOf, foldPath, hasTraversalSegment, isInside, realDir, realResolve } from "./permission-paths.js";
 
 /*
  * The #464 private-memory predicate for one tool call, in a module free of
@@ -40,9 +40,6 @@ export function attachmentPathsIn(message: string): string[] {
   return [...mediaPaths, ...stickerIds];
 }
 
-/** File tools that WRITE a path: the ones barred from Tomo's home on a barred turn. */
-export const HOME_WRITE_TOOLS: ReadonlySet<string> = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
-
 /**
  * Would this file-tool call WRITE at-or-inside Tomo's home (`<ws>/home/`)?
  *
@@ -54,9 +51,9 @@ export const HOME_WRITE_TOOLS: ReadonlySet<string> = new Set(["Edit", "Write", "
  * profile's job (`./bash-sandbox.ts`), not this predicate's.
  */
 export function isHomeWrite(toolName: string, toolInput: unknown, ctx: { cwd: string; homeDir: string }): boolean {
-  if (!HOME_WRITE_TOOLS.has(toolName) || !toolInput || typeof toolInput !== "object") return false;
+  if (!FILE_WRITE_TOOLS.has(toolName) || !toolInput || typeof toolInput !== "object") return false;
   const ti = toolInput as Record<string, unknown>;
-  const p = toolName === "NotebookEdit" ? ti.notebook_path : ti.file_path;
+  const p = filePathOf(toolName, ti);
   if (typeof p !== "string") return false;
   return landsInPrivate(p, { cwd: ctx.cwd, memoryDir: ctx.homeDir, privateDir: ctx.homeDir });
 }
@@ -255,7 +252,7 @@ function namedPaths(toolName: string, toolInput: unknown): string[] {
   if (!toolInput || typeof toolInput !== "object") return [];
   const ti = toolInput as Record<string, unknown>;
   if (toolName === SEND_MESSAGE_TOOL) return typeof ti.message === "string" ? attachmentPathsIn(ti.message).map(expandTilde) : [];
-  const p = toolName === "NotebookEdit" ? ti.notebook_path : HOME_WRITE_TOOLS.has(toolName) || toolName === "Read" ? ti.file_path : undefined;
+  const p = FILE_WRITE_TOOLS.has(toolName) || toolName === "Read" ? filePathOf(toolName, ti) : undefined;
   return typeof p === "string" ? [p] : [];
 }
 

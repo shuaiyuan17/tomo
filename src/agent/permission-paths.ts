@@ -255,3 +255,18 @@ export function bashTokens(cmd: string): string[] {
     .map((t) => t.replace(/["'`\\]/g, ""))
     .filter((t) => t.length > 0);
 }
+
+/**
+ * The file tools that WRITE one named path. Every guard asks this one set, so
+ * a write tool added here is barred everywhere at once, never in one guard and
+ * missed in another.
+ */
+export const FILE_WRITE_TOOLS: ReadonlySet<string> = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
+
+/**
+ * The path a file-tool call names: `notebook_path` for NotebookEdit,
+ * `file_path` otherwise. Returned as given; the caller checks it is a string.
+ */
+export function filePathOf(toolName: string, input: Record<string, unknown>): unknown {
+  return toolName === "NotebookEdit" ? input.notebook_path : input.file_path;
+}

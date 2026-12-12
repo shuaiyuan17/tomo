@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { basename } from "node:path";
 import type { AdmissionPredicate, Channel, GroupMessage, OwnerNotify, IncomingMessage, OutgoingMessage, SendResult, MessageHandler, CommandHandler, MessageReaction, RecentChatMessage, StopTyping } from "./types.js";
 import { AttachmentUnreadableError, GROUP_MAX_PARTS, PartialSendError, isNothingSent, markNothingSent, markPartsSent } from "./types.js";
+import { RecentMessageRing } from "./recent-messages.js";
 import { formatFileMarker } from "./fileStore.js";
 import { log } from "../logger.js";
 import { splitText, formatReactionMarker, formatReplyContextMarker, isSatelliteService, SATELLITE_MARKER } from "./text-utils.js";
@@ -41,7 +42,6 @@ const TEXT_CHUNK_LIMIT = 4000;
  * as given up on, and a late answer must not still send its pieces.
  */
 const MULTIPART_TIMEOUT_MS = 40_000;
-const RECENT_MESSAGES_PER_CHAT = 50;
 
 /**
  * imsg addresses a conversation two ways, and the params are mutually
@@ -110,7 +110,7 @@ export class ImsgChannel implements Channel {
   // from the watch stream for inbound AND our own outbound rows (imsg emits
   // is_from_me rows too), so reply-context lookups and substring-targeted
   // reactions/replies resolve without extra RPC calls.
-  private recentByChat = new Map<string, RecentChatMessage[]>();
+  private readonly recent = new RecentMessageRing();
 
   private readonly intake: ImsgAttachmentIntake;
   private readonly rpc: ImsgRpcClient;
@@ -533,17 +533,16 @@ export class ImsgChannel implements Channel {
   }
 
   forgetMessage(chatId: string, messageId: string): void {
-    const ring = this.recentByChat.get(chatId);
-    if (ring) this.recentByChat.set(chatId, ring.filter((m) => m.id !== messageId));
+    this.recent.forget(chatId, messageId);
   }
 
   recentMessages(chatId: string): RecentChatMessage[] {
     // Own sends to a bare handle are recorded under the handle itself (no
     // GUID was known to key them by), so look for an exact ring first.
-    const exact = this.recentByChat.get(chatId);
-    if (exact) return [...exact];
+    const exact = this.recent.messages(chatId);
+    if (exact) return exact;
     const guid = this.resolveChatGuid(chatId);
-    return guid ? [...(this.recentByChat.get(guid) ?? [])] : [];
+    return guid ? this.recent.messages(guid) ?? [] : [];
   }
 
   /**
@@ -556,7 +555,7 @@ export class ImsgChannel implements Channel {
   private resolveChatGuid(chatId: string): string | null {
     if (isImsgChatGuid(chatId)) return chatId;
     const want = this.normalizeAddress(chatId);
-    for (const key of this.recentByChat.keys()) {
+    for (const key of this.recent.chatIds()) {
       const parts = key.split(";");
       if (parts.length < 3 || parts[1] === "+") continue; // groups are GUID-addressed
       if (this.normalizeAddress(parts.slice(2).join(";")) === want) return key;
@@ -658,13 +657,8 @@ export class ImsgChannel implements Channel {
     });
     // Keep substring targeting working against what's actually on screen.
     // Message GUIDs are globally unique, so scanning rings needs no chat key.
-    for (const ring of this.recentByChat.values()) {
-      const entry = ring.find((m) => m.id === messageId);
-      if (entry) {
-        entry.text = text;
-        return;
-      }
-    }
+    const entry = this.recent.findAnywhere(messageId);
+    if (entry) entry.text = text;
   }
 
   async unsendMessage(chatId: string, messageId: string): Promise<void> {
@@ -678,13 +672,7 @@ export class ImsgChannel implements Channel {
       message_guid: messageId,
       part_index: 0,
     });
-    for (const ring of this.recentByChat.values()) {
-      const idx = ring.findIndex((m) => m.id === messageId);
-      if (idx !== -1) {
-        ring.splice(idx, 1);
-        return;
-      }
-    }
+    this.recent.forgetAnywhere(messageId);
   }
 
   startTyping(chatId: string): StopTyping {
@@ -832,7 +820,7 @@ export class ImsgChannel implements Channel {
     // resolve text to a GUID later. Insertion is GUID-deduped. (In-memory
     // only; safe to do before dispatch.)
     if (guid && text.trim()) {
-      this.recordRecentMessage(chatGuid, {
+      this.recent.record(chatGuid, {
         id: guid,
         text,
         ...(isFromMe ? {} : { senderName }),
@@ -964,7 +952,7 @@ export class ImsgChannel implements Channel {
     const replyMarker = threadOriginatorGuid && hasContent
       ? formatReplyContextMarker(
         (typeof data.reply_to_text === "string" && data.reply_to_text)
-          || this.recentByChat.get(chatGuid)?.find((m) => m.id === threadOriginatorGuid)?.text,
+          || this.recent.find(chatGuid, threadOriginatorGuid)?.text,
       )
       : "";
 
@@ -1093,7 +1081,7 @@ export class ImsgChannel implements Channel {
 
     const reactedToGuid = typeof data.reacted_to_guid === "string" ? data.reacted_to_guid : "";
     const original = reactedToGuid
-      ? this.recentByChat.get(chatGuid)?.find((m) => m.id === reactedToGuid)?.text
+      ? this.recent.find(chatGuid, reactedToGuid)?.text
       : undefined;
 
     const message: IncomingMessage = {
@@ -1132,19 +1120,11 @@ export class ImsgChannel implements Channel {
     this.fromOtherDevice = { count: 0, loggedAt: now };
   }
 
-  private recordRecentMessage(chatGuid: string, message: RecentChatMessage): void {
-    const ring = this.recentByChat.get(chatGuid) ?? [];
-    if (ring.some((m) => m.id === message.id)) return;
-    ring.unshift(message); // newest first
-    if (ring.length > RECENT_MESSAGES_PER_CHAT) ring.pop();
-    this.recentByChat.set(chatGuid, ring);
-  }
-
   /** Record an outbound send into the recent ring when the RPC returned a GUID. */
   private recordOwnSend(chatId: string, result: Record<string, unknown>, text: string): void {
     const guid = typeof result.guid === "string" ? result.guid : undefined;
     if (!guid || !text.trim()) return;
-    this.recordRecentMessage(chatId, {
+    this.recent.record(chatId, {
       id: guid,
       text,
       timestamp: Date.now(),

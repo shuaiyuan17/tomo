@@ -75,6 +75,30 @@ export interface JournalLoad {
 
 interface Entry extends JournalEntry { resolved?: Resolution; notified?: boolean }
 
+/**
+ * The fields that carry the message itself, dropped once a request settles.
+ * Every drop, restore and copy goes through this list, so a field added here
+ * cannot be left on disk after settlement. A new field still needs its own
+ * parsing in `load()` and its own argument in `recordReceived`.
+ */
+export const PAYLOAD_KEYS = ["text", "images", "files", "reply"] as const satisfies readonly (keyof JournalEntry)[];
+type Payload = Pick<JournalEntry, (typeof PAYLOAD_KEYS)[number]>;
+
+function dropPayload(entry: Payload): void {
+  for (const key of PAYLOAD_KEYS) delete entry[key];
+}
+
+/** The payload fields `entry` has, each copied one level deep (arrays, the reply object). */
+function copyPayload(entry: Payload): Payload {
+  const out: Record<string, unknown> = {};
+  for (const key of PAYLOAD_KEYS) {
+    const value = entry[key];
+    if (value === undefined) continue;
+    out[key] = Array.isArray(value) ? [...value] : typeof value === "object" ? { ...value } : value;
+  }
+  return out as Payload;
+}
+
 export class JournalUnavailableError extends Error {
   constructor(cause: unknown) { super("Web request journal is unreadable"); this.cause = cause; this.name = "JournalUnavailableError"; }
 }
@@ -121,10 +145,10 @@ export class WebRequestJournal {
           ...(record.reply !== undefined && webReplySchema.safeParse(record.reply).success ? { reply: record.reply } : {}) });
       } else if (record?.op === "state" && typeof record.id === "string") {
         const entry = entries.get(record.id);
-        if (entry) { entry.state = record.state; if (record.state !== "interrupted") { delete entry.text; delete entry.images; delete entry.files; delete entry.reply; } }
+        if (entry) { entry.state = record.state; if (record.state !== "interrupted") dropPayload(entry); }
       } else if (record?.op === "resolve" && typeof record.id === "string") {
         const entry = entries.get(record.id);
-        if (entry) { entry.resolved = record.how; delete entry.text; delete entry.images; delete entry.files; delete entry.reply; }
+        if (entry) { entry.resolved = record.how; dropPayload(entry); }
       } else if (record?.op === "notified" && typeof record.id === "string") {
         const entry = entries.get(record.id);
         if (entry) entry.notified = true;
@@ -165,7 +189,7 @@ export class WebRequestJournal {
     const entry = this.entries.get(requestId);
     if (!this.loaded || !entry || !TERMINAL.has(state) || entry.state === state) return;
     entry.state = state;
-    if (state !== "interrupted") { delete entry.text; delete entry.images; delete entry.files; delete entry.reply; }
+    if (state !== "interrupted") dropPayload(entry);
     try { this.append({ op: "state", id: requestId, state }); } catch { /* Read back as interrupted. */ }
   }
 
@@ -175,21 +199,12 @@ export class WebRequestJournal {
     if (!entry || entry.state !== "interrupted" || entry.resolved) return;
     // Applied BEFORE the append, which may compact from the map (see
     // recordReceived); undone if the record could not be written.
-    const text = entry.text;
-    const images = entry.images;
-    const files = entry.files;
-    const reply = entry.reply;
+    const payload = copyPayload(entry);
     entry.resolved = how;
-    delete entry.text;
-    delete entry.images;
-    delete entry.files;
-    delete entry.reply;
+    dropPayload(entry);
     try { this.append({ op: "resolve", id: requestId, how }); } catch (err) {
       delete entry.resolved;
-      if (text !== undefined) entry.text = text;
-      if (images) entry.images = images;
-      if (files) entry.files = files;
-      if (reply) entry.reply = reply;
+      Object.assign(entry, payload);
       throw err;
     }
   }
@@ -205,9 +220,7 @@ export class WebRequestJournal {
   }
 
   private view(entry: Entry): JournalEntry {
-    return { requestId: entry.requestId, digest: entry.digest, timestamp: entry.timestamp, state: entry.state,
-      ...(entry.text !== undefined ? { text: entry.text } : {}), ...(entry.images ? { images: [...entry.images] } : {}),
-      ...(entry.files ? { files: [...entry.files] } : {}), ...(entry.reply ? { reply: { ...entry.reply } } : {}) };
+    return { requestId: entry.requestId, digest: entry.digest, timestamp: entry.timestamp, state: entry.state, ...copyPayload(entry) };
   }
 
   /** Holds text the owner has not dealt with yet: never evicted. */
@@ -244,11 +257,8 @@ export class WebRequestJournal {
     this.appends = 0;
     const lines: string[] = [];
     for (const entry of this.entries.values()) {
-      const text = this.pinned(entry) ? entry.text : undefined;
-      const images = this.pinned(entry) ? entry.images : undefined;
-      const files = this.pinned(entry) ? entry.files : undefined;
-      const reply = this.pinned(entry) ? entry.reply : undefined;
-      lines.push(JSON.stringify({ op: "recv", id: entry.requestId, digest: entry.digest, ts: entry.timestamp, ...(text !== undefined ? { text } : {}), ...(images ? { images } : {}), ...(files ? { files } : {}), ...(reply ? { reply } : {}) }));
+      const payload = this.pinned(entry) ? copyPayload(entry) : {};
+      lines.push(JSON.stringify({ op: "recv", id: entry.requestId, digest: entry.digest, ts: entry.timestamp, ...payload }));
       if (TERMINAL.has(entry.state)) lines.push(JSON.stringify({ op: "state", id: entry.requestId, state: entry.state }));
       if (entry.resolved) lines.push(JSON.stringify({ op: "resolve", id: entry.requestId, how: entry.resolved }));
       if (entry.notified) lines.push(JSON.stringify({ op: "notified", id: entry.requestId }));

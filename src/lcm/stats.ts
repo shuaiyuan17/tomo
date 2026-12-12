@@ -318,15 +318,8 @@ export function computeContextStatsFromEvents(sdkEvents: Iterable<SdkEvent>): Co
         ev.activity === "tool";
 
       if (isToolChainEnd || isToolChainStart) {
-        // Include the assistant's final text response in the tool chain
-        // (it's the "here's what I did" message)
-        if (isToolChainEnd && i > 0 && events[i - 1].activity === "conversation" && events[i - 1].type === "assistant") {
-          flushSection(i - 1);
-          sectionStart = i;
-        } else {
-          flushSection(i - 1);
-          sectionStart = i;
-        }
+        flushSection(i - 1);
+        sectionStart = i;
         currentActivity = ev.activity;
       }
     }

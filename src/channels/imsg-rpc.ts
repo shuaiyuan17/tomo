@@ -71,6 +71,9 @@ const DEFAULT_CAPABILITY_REPROBE_MIN_INTERVAL_MS = 30_000;
 // never touched. At most DEFAULT_LANE_RESTART_LIMIT restarts per
 // DEFAULT_LANE_RESTART_WINDOW_MS; past that the client stops and tells the owner.
 export const MUTATION_LANE_BLOCKED = -32004;
+// imsg's "Delivery outcome unknown": the send may have completed or may still
+// be in flight, so it must not be retried.
+export const DELIVERY_OUTCOME_UNKNOWN = -32001;
 const DEFAULT_LANE_RESTART_LIMIT = 3;
 const DEFAULT_LANE_RESTART_WINDOW_MS = 10 * 60_000;
 

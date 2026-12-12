@@ -552,8 +552,8 @@ export class PermissionBroker {
   private async say(channel: Channel, chatId: string, text: OwnerText): Promise<void> {
     try {
       await channel.send({ chatId, text });
-    } catch {
-      log.warn({ channel: channel.name }, "Could not send a permission notice");
+    } catch (err) {
+      log.warn({ err, channel: channel.name }, "Could not send a permission notice");
     }
   }
 }

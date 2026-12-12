@@ -13,7 +13,8 @@ import { isStickerStagingRefusal, stickerStagingDiagnosis } from "./imsg-sticker
 import { normalizeImessageHandle } from "../sessions/keys.js";
 import type { ImsgChannelConfig } from "./imsg-channel-config.js";
 import { ImsgAttachmentIntake } from "./imsg-inbound-attachments.js";
-import { DEFAULT_CHAT_DB_PATH, ImsgRpcClient, ImsgRpcResponseError } from "./imsg-rpc.js";
+import { DEFAULT_CHAT_DB_PATH, DELIVERY_OUTCOME_UNKNOWN, ImsgRpcClient, ImsgRpcResponseError } from "./imsg-rpc.js";
+import { errorMessage } from "../error-text.js";
 import { ATTACHMENT_SEND, OwnAddressWatch, SelfEchoGuard, destinationOfMessage, recentReceivingAddresses } from "./imsg-self-echo.js";
 import { loadNodeSqlite } from "../db/sqlite.js";
 import { startTypingLoop } from "./typing-loop.js";
@@ -1329,12 +1330,12 @@ export class ImsgChannel implements Channel {
         wentOut = false;
         throw markNothingSent(err);
       }
-      // imsg answers -32001 (or a delivery failure that is not retry-safe)
+      // imsg answers DELIVERY_OUTCOME_UNKNOWN (or a delivery failure that is not retry-safe)
       // when the message may have gone out: say "unknown", and keep the
       // definite RPC error out of the chain so nobody sends the parts again.
       log.warn({ err, chatId: chatGuid }, "imsg grouped send failed; it may have been delivered");
       // eslint-disable-next-line preserve-caught-error -- a cause would carry the definite RPC error (provablyUndelivered walks it); logged above instead
-      throw new Error(`imsg grouped send outcome unknown: ${err instanceof Error ? err.message : String(err)}`);
+      throw new Error(`imsg grouped send outcome unknown: ${errorMessage(err)}`);
     } finally {
       for (const done of notes) done(wentOut);
     }
@@ -1498,5 +1499,5 @@ export function multipartProvablyNotSent(err: unknown): boolean {
   if (!(err instanceof ImsgRpcResponseError)) return false;
   const data = err.rpcData;
   if (data && typeof data === "object" && "retry_safe" in data) return (data as { retry_safe?: unknown }).retry_safe === true;
-  return err.rpcCode !== -32001;
+  return err.rpcCode !== DELIVERY_OUTCOME_UNKNOWN;
 }

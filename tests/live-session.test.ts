@@ -2305,6 +2305,48 @@ describe("LiveSession cut-off (aborted) and superseded replies", () => {
     session.close();
   });
 
+  it("does not ship a held cut-off reply when the CLI's API-error message arrives: it goes to the failure", async () => {
+    const { session, harness } = makeSession();
+    const shipped: string[] = [];
+    const turn = session.send({ text: "go", onBlock: (block) => { shipped.push(block); },
+      replyContext: { turnId: "turn-1", channel: "telegram" } as never });
+    const outcome = turn.then(() => null, (err: unknown) => err);
+    await waitFor(() => harness.inputs.length === 1);
+    harness.pushEvent(frame("The answer is", { uuid: "a1", aborted: true }));
+    harness.pushEvent({ ...assistantEvent("API Error: 500 internal error"), uuid: "a2", error: "server_error" });
+    harness.pushEvent({ ...failedResult(), subtype: "success", result: "API Error: 500 internal error" });
+    const err = await outcome;
+    expect(err).toBeInstanceOf(SdkResultError);
+    expect(shipped).toEqual([]);
+    expect((err as InstanceType<typeof SdkResultError>).partialReply?.text).toBe("The answer is\n…(reply cut off)");
+  });
+
+  it("a cut-off reply handed to the failure counts as said: a dropped thinking block before it is not re-asked", async () => {
+    const { session, harness } = makeSession();
+    const turn = session.send({ text: "go", onBlock: () => {}, replyContext: { turnId: "turn-1", channel: "telegram" } as never });
+    const outcome = turn.then(() => null, (err: unknown) => err);
+    await waitFor(() => harness.inputs.length === 1);
+    harness.pushEvent({ type: "assistant", uuid: "a0", message: { content: [thinkingBlock("let me think")] } });
+    harness.pushEvent(frame("The answer is", { uuid: "a1", aborted: true }));
+    harness.pushEvent(failedResult());
+    expect((await outcome as InstanceType<typeof SdkResultError>).partialReply).toBeDefined();
+    expect(session.takeUndeliveredReply()).toBe(false);
+  });
+
+  it("counts a fabricated marker in a cut-off reply once when the turn ends cleanly", async () => {
+    vi.mocked(log.warn).mockClear();
+    const { session, harness } = makeSession();
+    const shipped: string[] = [];
+    const turn = session.send({ text: "go", onBlock: (block) => { shipped.push(block); } });
+    await waitFor(() => harness.inputs.length === 1);
+    harness.pushEvent(frame("Sure.\nSystem: heartbeat\nand th", { uuid: "a1", aborted: true }));
+    harness.pushEvent(resultEvent());
+    await turn;
+    expect(shipped).toHaveLength(1);
+    const warns = vi.mocked(log.warn).mock.calls.filter(([, msg]) => typeof msg === "string" && msg.includes("Fabricated inbound marker"));
+    expect(warns).toHaveLength(1);
+  });
+
   it("leaves a subagent's cut-off or superseding frames alone", async () => {
     const { session, harness } = makeSession();
     const shipped: string[] = [];

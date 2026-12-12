@@ -37,6 +37,8 @@ export interface DeliverySegment {
   /** The piece as it appeared in the block. */
   text: string;
   delivered: boolean;
+  /** The caption, not an attachment: its text can begin like a tag (one cut before its path). */
+  caption?: boolean;
 }
 
 /**
@@ -81,16 +83,33 @@ export interface DeliveryReceipt {
  *  marker on the ones that did not ship. */
 export function deliveredEntry(block: string, receipt: DeliveryReceipt | void): string {
   if (!receipt) return block;
-  // The receipt describes the WIRE copy, which the outlet guard may have
-  // prefixed with an advisory (inbound-markers.ts). The transcript records the
-  // model's own words, so each piece's outcome is mapped back onto the
-  // ORIGINAL block's pieces — same tags, same order, only the caption text
-  // can differ. Should they ever not line up, the whole block is marked
-  // rather than guessing which piece is which.
+  return piecesEntry(block, receipt.segments);
+}
+
+/**
+ * Per-piece outcomes of a send, recorded against the model's own block.
+ * The outcomes describe the WIRE copy, which can differ from the block in its
+ * caption text only: the outlet guard's advisory (inbound-markers.ts), or the
+ * error a failed turn's cut-off reply carries (TurnRunner). The transcript
+ * records the model's own words, so each piece's outcome is mapped back onto
+ * the ORIGINAL block's pieces — same tags, same order. Should they ever not
+ * line up, the whole block is marked rather than guessing which piece is which.
+ */
+function piecesEntry(block: string, wire: readonly DeliverySegment[]): string {
   const original = planSegments(block, extractAttachments(block).cleanText.trim()).segments;
-  if (original.length !== receipt.segments.length) return `${DELIVERY_FAILED_MARKER}${block}`;
+  // Matched by kind, not by index: the tags keep their order on the wire, but
+  // the caption is placed where its first word is, and a prefixed advisory
+  // moves that ahead of a tag the block opened with.
+  const isTag = (s: DeliverySegment): boolean => s.caption !== true;
+  const wireTags = wire.filter(isTag);
+  const wireCaption = wire.filter((s) => !isTag(s));
+  const originalTags = original.filter(isTag);
+  if (wireTags.length !== originalTags.length || wireCaption.length !== original.length - originalTags.length || wireCaption.length > 1) {
+    return `${DELIVERY_FAILED_MARKER}${block}`;
+  }
+  let tag = 0;
   return original
-    .map((s, i) => (receipt.segments[i]!.delivered ? s.text : `${DELIVERY_FAILED_MARKER}${s.text}`))
+    .map((s) => ((isTag(s) ? wireTags[tag++]! : wireCaption[0]!).delivered ? s.text : `${DELIVERY_FAILED_MARKER}${s.text}`))
     .join("\n");
 }
 
@@ -101,9 +120,7 @@ export function deliveredEntry(block: string, receipt: DeliveryReceipt | void): 
  */
 export function failedDeliveryEntry(block: string, err: unknown): string {
   if (!(err instanceof PartialDeliveryError)) return `${DELIVERY_FAILED_MARKER}${block}`;
-  return err.segments
-    .map((s) => (s.delivered ? s.text : `${DELIVERY_FAILED_MARKER}${s.text}`))
-    .join("\n");
+  return piecesEntry(block, err.segments);
 }
 
 /**
@@ -174,7 +191,7 @@ function planSegments(block: string, caption: string): {
   }
   let captionSegment: DeliverySegment | null = null;
   if (caption) {
-    captionSegment = { text: caption, delivered: false };
+    captionSegment = { text: caption, delivered: false, caption: true };
     const firstText = blanked.search(/\S/);
     placed.push({ index: firstText === -1 ? 0 : firstText, segment: captionSegment });
   }

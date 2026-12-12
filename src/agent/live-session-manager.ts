@@ -1747,7 +1747,17 @@ export class LiveSessionManager {
   }
 
   private async dispatchTurnOnce(req: RunWithRetryRequest, token: { interrupted: boolean }): Promise<string> {
-    const { key, prompt, images, documents, steer = false, steerAudience, onBlock, onBlockAbandoned, onBlockRetract, hasShipped, origin, silentDelivery } = req;
+    const { key, prompt, images, documents, steer = false, steerAudience, onBlockAbandoned, hasShipped, origin, silentDelivery } = req;
+    // onBlockRetract's `seq` indexes the sink's onBlock calls for the whole
+    // request, but a retry's session counts its own from zero. Counted here
+    // so the retry's are shifted past the first attempt's (blocks it handed
+    // over and the sink filtered, so nothing shipped and the retry was allowed).
+    let blockCalls = 0;
+    const onBlock = req.onBlock && (async (block: string, outgoing?: string): Promise<void> => {
+      blockCalls++;
+      await req.onBlock!(block, outgoing);
+    });
+    const onBlockRetract = req.onBlockRetract;
 
     // Did the SDK take the prompt, in any attempt?
     let handedOff = false;
@@ -1904,9 +1914,11 @@ export class LiveSessionManager {
         // Same bookkeeping as the first attempt — a retry that ends on an SDK
         // error result still ran, and its (new) session id must be kept.
         const retryPrompt = this.promptForSession(key, req.contextNote, retrySession, prompt);
+        const earlierCalls = blockCalls;
+        const retryRetract = onBlockRetract && ((block: string, outgoing: string, seq: number) => onBlockRetract(block, outgoing, seq + earlierCalls));
         try {
           return await this.runTurnOnSession(key, retrySession, false, () =>
-            retrySession.send({ text: retryPrompt, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery, replyContext: req.replyContext, onPromptHandedOff }));
+            retrySession.send({ text: retryPrompt, images, documents, onBlock, onBlockAbandoned, onBlockRetract: retryRetract, origin, silentDelivery, replyContext: req.replyContext, onPromptHandedOff }));
         } catch (retryErr) {
           // Ended as a first attempt would be: by /rewind, by shutdown, or by
           // its own timeout (closed the same way, so the turn after it waits

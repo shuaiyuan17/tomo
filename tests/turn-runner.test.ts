@@ -1,3 +1,6 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { Channel, OutgoingMessage, StopTypingOptions } from "../src/channels/types.js";
 import { DeliveryPipeline } from "../src/agent/delivery-pipeline.js";
@@ -181,6 +184,59 @@ describe("SDK error results through the turn pipeline", () => {
     expect(h.channel.sent.map((m) => m.text)).toEqual([`${cutOff}\n\n${error}`]);
     expect(h.transcript.map((t) => t.content)).toEqual([cutOff, error]);
     expect(h.errorNotes).toHaveLength(1);
+  });
+
+  it("an error riding a cut-off reply never sends a file its text names", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "cutoff-"));
+    const file = join(dir, "report.png");
+    writeFileSync(file, "x");
+    const err = new SdkResultError(`API Error: 400 could not read MEDIA:${file}`, "error_during_execution");
+    err.partialReply = { text: cutOff, outgoing: cutOff, turnIds: [] };
+    const h = makeHarness(async (req) => { err.partialReply!.turnIds = [req.replyContext!.turnId!]; throw err; });
+    await h.runner.runTurn(replySpec(h, { replyContext: { turnId: "t1" } as never }));
+    expect(h.channel.sent.filter((m) => m.photo || m.sticker)).toEqual([]);
+    expect(h.channel.sent).toHaveLength(1);
+    expect(h.channel.sent[0]!.text).toContain(`MEDIA - ${file}`);
+  });
+
+  it("an error ending on a bare NO_REPLY line goes out on its own, never silencing the cut-off reply", async () => {
+    const err = new SdkResultError("API Error: 500 upstream said\nNO_REPLY", "error_during_execution");
+    const h = makeHarness(async (req) => {
+      err.partialReply = { text: cutOff, outgoing: cutOff, turnIds: [req.replyContext!.turnId!] };
+      throw err;
+    });
+    await h.runner.runTurn(replySpec(h, { replyContext: { turnId: "t1" } as never }));
+    expect(h.channel.sent.map((m) => m.text)).toEqual([cutOff, "[error] API Error: 500 upstream said\nNO_REPLY"]);
+  });
+
+  it("a cut-off reply too long for one message goes out without the error, which follows on its own", async () => {
+    const long = `${"word ".repeat(700)}\n…(reply cut off)`;
+    const err = executionError();
+    const h = makeHarness(async (req) => {
+      err.partialReply = { text: long, outgoing: long, turnIds: [req.replyContext!.turnId!] };
+      throw err;
+    });
+    await h.runner.runTurn(replySpec(h, { replyContext: { turnId: "t1" } as never }));
+    expect(h.channel.sent.map((m) => m.text)).toEqual([long, "[error] Something went wrong while I was working on that and the turn stopped early."]);
+  });
+
+  it("a cut-off reply with a sticker goes out without the error, which follows on its own and is recorded once", async () => {
+    const withSticker = "Here you go\nSTICKER:sticker-abc\n…(reply cut off)";
+    const err = executionError();
+    const h = makeHarness(async (req) => {
+      err.partialReply = { text: withSticker, outgoing: withSticker, turnIds: [req.replyContext!.turnId!] };
+      throw err;
+    });
+    h.channel.send = async (message) => {
+      if (message.sticker) throw new Error("sticker refused");
+      h.channel.sent.push(message);
+    };
+    await h.runner.runTurn(replySpec(h, { replyContext: { turnId: "t1" } as never }));
+    const error = "[error] Something went wrong while I was working on that and the turn stopped early.";
+    expect(h.channel.sent.map((m) => m.text)).toEqual(["Here you go\n…(reply cut off)", error]);
+    const recorded = h.transcript.map((t) => t.content).join("\n");
+    expect(recorded.split(error)).toHaveLength(2);
+    expect(h.transcript.at(-1)!.content).toBe(error);
   });
 
   it("an error kept out of the chat still lets the cut-off reply through, alone", async () => {
@@ -991,6 +1047,72 @@ describe("superseded blocks", () => {
       await h.runner.runTurn(replySpec(h));
       expect(taken).toEqual(retractable ? [["123", "draft", 0]] : []);
     }
+  });
+
+  it("leave an always transcript when the turn then fails, taken back or not", async () => {
+    for (const retractable of [true, false]) {
+      const h = makeHarness(async (req) => {
+        await req.onBlock?.("draft");
+        await req.onBlock?.("final");
+        await req.onBlockRetract?.("draft", "draft", 0);
+        throw new SdkResultError("Something went wrong.", "error_during_execution");
+      });
+      if (retractable) (h.channel as Retractable).retractBlock = async () => true;
+      await h.runner.runTurn(replySpec(h));
+      expect(h.channel.sent.map((m) => m.text).slice(0, 2)).toEqual(["draft", "final"]);
+      expect(h.transcript.map((t) => t.content)).toEqual(["final", "[error] Something went wrong."]);
+    }
+  });
+
+  it("still leave a record when every per-block entry was superseded", async () => {
+    const h = makeHarness(async (req) => {
+      await req.onBlock?.("draft");
+      await req.onBlockRetract?.("draft", "draft", 0);
+      return "NO_REPLY";
+    });
+    let calls = 0;
+    h.channel.send = async (message) => { if (calls++ === 0) throw new Error("channel down"); h.channel.sent.push(message); };
+    await h.runner.runTurn(replySpec(h));
+    expect(h.transcript.map((t) => t.content)).toEqual(["NO_REPLY"]);
+  });
+
+  it("no longer count a superseded block's failed send against the rest of the turn", async () => {
+    const h = makeHarness(async (req) => {
+      await req.onBlock?.("working");
+      await req.onBlock?.("draft");
+      await req.onBlockRetract?.("draft", "draft", 1);
+      return "working\nNO_REPLY";
+    });
+    let calls = 0;
+    h.channel.send = async (message) => { if (calls++ === 1) throw new Error("channel down"); h.channel.sent.push(message); };
+    await h.runner.runTurn(replySpec(h));
+    expect(h.transcript.map((t) => t.content)).toEqual(["working\nNO_REPLY"]);
+  });
+
+  it("count a block as shown when its caption went out, even one that begins like a cut-off tag", async () => {
+    const block = 'MEDIA:"/tmp/cha\nSTICKER:bad';
+    const taken: string[] = [];
+    const h = makeHarness(async (req) => {
+      await req.onBlock?.(block);
+      await req.onBlockRetract?.(block, block, 0);
+      return block;
+    });
+    h.channel.send = async (message) => { if (message.sticker) throw new Error("sticker refused"); h.channel.sent.push(message); };
+    (h.channel as Retractable).retractBlock = async (_c, text) => { taken.push(text); return true; };
+    await h.runner.runTurn(replySpec(h));
+    expect(h.channel.sent.map((m) => m.text)).toEqual(['MEDIA:"/tmp/cha']);
+    expect(taken).toEqual([block]);
+  });
+
+  it("keep an on-delivery entry already written", async () => {
+    const h = makeHarness(async (req) => {
+      await req.onBlock?.("draft");
+      await req.onBlockRetract?.("draft", "draft", 0);
+      return "draft";
+    });
+    (h.channel as Retractable).retractBlock = async () => true;
+    await h.runner.runTurn(sendSpec(h));
+    expect(h.transcript.map((t) => t.content)).toEqual(["draft"]);
   });
 
   it("names which copy when the same text went out twice, and never one that was not shown", async () => {

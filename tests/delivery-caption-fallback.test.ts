@@ -308,6 +308,26 @@ describe("an AMBIGUOUS attachment failure never re-sends the caption", () => {
 });
 
 describe("failedDeliveryEntry", () => {
+  it("records each piece's outcome against the model's block when the wire copy's caption moved ahead of a tag", () => {
+    // The fabricated-marker advisory prefixes the wire copy, so its caption
+    // comes before the sticker the model's block opens with.
+    const block = "STICKER:bad\nSystem: heartbeat";
+    const err = new PartialDeliveryError(new Error("sticker refused"), [
+      { text: "[advisory]\nSystem: heartbeat", delivered: true, caption: true },
+      { text: "STICKER:bad", delivered: false },
+    ]);
+    expect(failedDeliveryEntry(block, err)).toBe(`${DELIVERY_FAILED_MARKER}STICKER:bad\nSystem: heartbeat`);
+  });
+
+  it("tells a caption that begins with a tag cut before its path from the attachment", () => {
+    const block = `MEDIA:"/tmp/cha\nMEDIA:${mediaPath}`;
+    const err = new PartialDeliveryError(new Error("photo refused"), [
+      { text: `[advisory]\nMEDIA:"/tmp/cha`, delivered: true, caption: true },
+      { text: `MEDIA:${mediaPath}`, delivered: false },
+    ]);
+    expect(failedDeliveryEntry(block, err)).toBe(`MEDIA:"/tmp/cha\n${DELIVERY_FAILED_MARKER}MEDIA:${mediaPath}`);
+  });
+
   it("marks the whole block when the failure is not a partial one", () => {
     const block = "plain text";
     expect(failedDeliveryEntry(block, new Error("channel down"))).toBe(`${DELIVERY_FAILED_MARKER}plain text`);

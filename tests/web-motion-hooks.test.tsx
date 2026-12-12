@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MOTION_MS, useArrival, useExiting, useMountedFor, useWaitShown } from "../web/src/motion.js";
+import { ARRIVAL_SETTLE_MS, MOTION_MS, useArrival, useExiting, useMountedFor, useWaitShown } from "../web/src/motion.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -142,6 +142,17 @@ describe("useArrival", () => {
     act(() => host.querySelector("button")!.click());
     expect(arriving()).toBe("");
     render(createElement(View, { value: "shelf", seen }));
+    expect(arriving()).toBe("");
+  });
+
+  it("a fade that never ends (cancelled, a chunk that failed) settles anyway after a while", () => {
+    const seen: Array<string | undefined> = [];
+    render(createElement(View, { value: "conversation", seen }));
+    render(createElement(View, { value: "home", seen }));
+    expect(arriving()).toBe("home");
+    act(() => { vi.advanceTimersByTime(ARRIVAL_SETTLE_MS - 1); });
+    expect(arriving()).toBe("home");
+    act(() => { vi.advanceTimersByTime(1); });
     expect(arriving()).toBe("");
   });
 

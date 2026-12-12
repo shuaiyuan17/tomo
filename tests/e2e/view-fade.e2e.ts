@@ -214,6 +214,8 @@ it("a Study page switched to fades in; the page the Study opens on does not fade
   expect(opacity.filter((o) => o > 0.02 && o < 0.98).length, opacity.join(",")).toBeGreaterThanOrEqual(2);
   expect(opacity.at(-1)).toBe(1);
   expect(await fades(page)).toMatchObject({ "view-fade:page": 1 });
+  // Over, and its mark gone: nothing left to replay.
+  await browserExpect(page.locator(".view-fade")).toHaveCount(0);
   // The whole view did not fade again.
   expect((await fades(page))["view-fade:study"]).toBe(1);
 });
@@ -243,7 +245,7 @@ it("content that kept its skeleton on screen fades in when it comes; content tha
   delay = 0;
   await nav(page, "Conversation");
   await nav(page, "The Study");
-  await browserExpect(page.getByRole("tabpanel")).toBeVisible();
+  await browserExpect(page.locator('[role="tabpanel"] > div > .space-y-6:not(.motion-wait)')).toBeVisible();
   await page.waitForTimeout(400);
   expect(await contentFades()).toEqual(["motion-fade:space-y-6=1"]);
 });

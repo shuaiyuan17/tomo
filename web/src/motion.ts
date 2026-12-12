@@ -136,6 +136,9 @@ export function useAppeared(ids: readonly string[], scope: string, ready = true,
   return fresh;
 }
 
+/** How long an arrival may wait for its fade to end (a lazy view's chunk included) before it settles regardless. */
+export const ARRIVAL_SETTLE_MS = 2_000;
+
 /**
  * The value (a view, a Study page) that has just arrived by a switch, while its
  * fade-in (`view-fade` in styles.css) plays; undefined otherwise. The first
@@ -144,8 +147,9 @@ export function useAppeared(ids: readonly string[], scope: string, ready = true,
  * reduced motion (nothing would end the fade); re-renders of
  * the same value change nothing. Set from the render that switches, so the new
  * view's first paint already carries it. `settle` drops it once the fade is
- * over, so showing something again later in the same view (a rail, the
- * conversation beside Home) does not replay it.
+ * over (or after ARRIVAL_SETTLE_MS, whichever is first), so showing
+ * something again later in the same view (a rail, the conversation beside
+ * Home) does not replay it.
  */
 export function useArrival<T>(value: T): [arriving: T | undefined, settle: () => void] {
   const [state, setState] = useState<{ value: T; arriving?: T }>({ value });
@@ -156,6 +160,12 @@ export function useArrival<T>(value: T): [arriving: T | undefined, settle: () =>
     setState(current);
   }
   const settle = useCallback(() => setState((old) => old.arriving === undefined ? old : { value: old.value }), []);
+  // A fade that never ends (cancelled: reduced motion turned on mid-way; a view whose chunk failed) settles anyway.
+  useEffect(() => {
+    if (state.arriving === undefined) return;
+    const timer = setTimeout(settle, ARRIVAL_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [state, settle]);
   return [current.arriving, settle];
 }
 

@@ -65,7 +65,8 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   // The rows rise in with the page's entrance when they are there in its first moment.
   const intro = useIntro(!!sessionId && historyStatus !== "loading");
   // A history that kept its skeleton on screen fades in once it is there (a quick one is simply there).
-  const waited = useWaitShown(!!sessionId && historyStatus === "loading");
+  // Only a wait on screen counts: one behind another view showed no skeleton.
+  const waited = useWaitShown(!!sessionId && historyStatus === "loading" && !hidden);
   const arrival = waited ? { ...intro, className: cn(intro.className, "motion-fade") } : intro;
   const main = useRef<HTMLElement>(null);
   const scroller = useRef<ChatScrollerHandle>(null);

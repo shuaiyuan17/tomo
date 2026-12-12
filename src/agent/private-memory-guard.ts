@@ -132,11 +132,12 @@ export function homeWriteDenialReason(bar: PrivateMemoryBar): string {
  * above gets `EPERM` at `open(2)`, where the path is resolved and the spelling
  * has stopped mattering.
  *
- * This text is what remains for the case where that wrap cannot be built
- * (`sandboxedBashCommand` returns null): no `sandbox-exec` or no shell on the
- * host, a policy marked `unresolvable`, a foreign PreToolUse hook that could
- * rewrite the wrap away, a deny directory whose real path cannot be
- * established — or a malformed tool input: the shell is withheld. The fallback is WITHHOLD, never an unsandboxed
+ * This text is what remains for the case where that wrap cannot be built: a
+ * malformed tool input (`sandboxedBashInput`), or `sandboxedBashCommand`
+ * returning null — no `sandbox-exec` or no shell on the host, a policy marked
+ * `unresolvable`, a foreign PreToolUse hook that could rewrite the wrap away,
+ * a deny directory whose real path cannot be established, or the profile or
+ * command failing to build. The fallback is WITHHOLD, never an unsandboxed
  * shell, so a host without the sandbox is no worse off than it was and a host
  * with it is not trusted to have it.
  */

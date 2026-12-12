@@ -1157,6 +1157,42 @@ describe("a group command from anyone but the owner", () => {
     await agent.stop();
   });
 
+  it("works the same in an iMessage group, matching the owner's handle in any form", async () => {
+    resetConfig({ identities: [ownerIdentity("shuai", { imessage: "+1 (555) 555-0123" })] });
+    const agent = new Agent();
+    const im = new MockChannel("imessage");
+    agent.addChannel(im);
+    const IM_GROUP = "iMessage;+;chat123456";
+
+    await im.simulateCommand("summon", IM_GROUP, "Kevin", undefined, "+15555550199");
+    await im.simulateCommand("pause", IM_GROUP, "Kevin", undefined, "kevin@example.com");
+    expect(im.sent).toEqual([]);
+
+    await im.simulateCommand("pause", IM_GROUP, "Shuai", undefined, "+15555550123");
+    expect(im.sent.map((m) => m.text)).toEqual([expect.stringContaining("paused")]);
+    expect(im.sent[0].text).not.toContain("already");
+
+    await agent.stop();
+  });
+
+  it("gets no reply during a /restore restart either", async () => {
+    resetConfig({ identities: [ownerIdentity("shuai", { telegram: OWNER_ID })] });
+    writeFileSync(agentEnv.configFilePath, JSON.stringify({ model: "claude-haiku-4-5" }, null, 2) + "\n");
+    writeFileSync(agentEnv.configBackupPath, JSON.stringify({ model: "claude-sonnet-4-6" }, null, 2) + "\n");
+    const agent = new Agent();
+    const tg = new MockChannel("telegram");
+    agent.addChannel(tg);
+
+    await tg.simulateCommand("restore", OWNER_ID, "Shuai", undefined, OWNER_ID);
+    tg.clearDelivered();
+    await tg.simulateCommand("status", GROUP, "Kevin", undefined, "99999");
+    expect(tg.sent).toEqual([]);
+    await tg.simulateCommand("status", GROUP, "Shuai", undefined, OWNER_ID);
+    expect(tg.sent.map((m) => m.text)).toEqual([expect.stringContaining("Restore is already in progress")]);
+
+    await agent.stop();
+  });
+
   it("is ignored too when no owner is configured", async () => {
     resetConfig({ identities: [] });
     const agent = new Agent();

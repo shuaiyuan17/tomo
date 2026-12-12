@@ -1353,6 +1353,11 @@ export class TurnRunner {
       sink.onBlockAbandoned();
       return;
     }
+    // KNOWN LIMITATION, chosen: a joined send that fails AMBIGUOUSLY (a
+    // timeout, a reset before the provider answered) may have landed, error
+    // and all, yet counts as not delivered, so the error goes out again on its
+    // own. A second copy of an error beats an owner who never learns the turn
+    // failed; the reply itself is never re-sent.
     if (delivered && visibleError && together) {
       const shown = cutOffErrorShown.get(err) ?? new Map<string, string>();
       shown.set(turnId, visibleError);

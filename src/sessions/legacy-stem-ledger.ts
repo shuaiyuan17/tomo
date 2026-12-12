@@ -17,6 +17,28 @@ import { withFileLockSync, type FileLockOptions } from "../file-lock.js";
 import { legacyTranscriptFileStem, LEGACY_STEM_LEDGER_FILENAME, stemHasFilesOnDisk, fileTimestamp } from "./transcript-names.js";
 import { NO_CORRUPT_LEDGER_HOLD, type LegacyStemLedgerFile, type CorruptLedgerHold } from "./store-support.js";
 
+/** The `stems` object of a parsed ledger file, or null when it is missing or
+ *  not a plain object (the file is then unreadable as a whole). */
+function ledgerStems(data: unknown): Record<string, unknown> | null {
+  const stems = (data as Partial<LegacyStemLedgerFile> | null)?.stems;
+  if (!stems || typeof stems !== "object" || Array.isArray(stems)) return null;
+  return stems as Record<string, unknown>;
+}
+
+/** A readable row of the live ledger: an array of strings. An empty string is
+ *  accepted here (`remember` never writes one, and the ownership probe skips
+ *  it); the `.corrupt-` copies use the stricter `isRepairedOwnerList`. */
+function isOwnerList(owners: unknown): owners is string[] {
+  return Array.isArray(owners) && owners.every((key) => typeof key === "string");
+}
+
+/** A row of a `.corrupt-` copy that counts as repaired: an owner list with no
+ *  empty owner. Stricter than `isOwnerList` on purpose, so a hand repair that
+ *  left a blank owner keeps holding its stem. */
+function isRepairedOwnerList(owners: unknown): owners is string[] {
+  return isOwnerList(owners) && owners.every((owner) => owner.length > 0);
+}
+
 export class LegacyStemLedger {
   private readonly dir: string;
   private readonly readOnly: boolean;
@@ -109,23 +131,23 @@ export class LegacyStemLedger {
       return { ok: false };
     }
     if (!existsSync(this.path)) return { ok: true, stems: {}, malformed: [] };
-    let data: Partial<LegacyStemLedgerFile>;
+    let data: unknown;
     try {
-      data = JSON.parse(readFileSync(this.path, "utf-8")) as Partial<LegacyStemLedgerFile>;
+      data = JSON.parse(readFileSync(this.path, "utf-8"));
     } catch (err) {
       this.noteLegacyStemLedgerUnreadable(err);
       return { ok: false };
     }
-    const stems = data?.stems;
-    if (!stems || typeof stems !== "object" || Array.isArray(stems)) {
+    const stems = ledgerStems(data);
+    if (stems === null) {
       this.noteLegacyStemLedgerUnreadable(new Error("missing or malformed `stems` object"));
       return { ok: false };
     }
     const good: Record<string, string[]> = {};
     const malformed: string[] = [];
     for (const [stem, owners] of Object.entries(stems)) {
-      if (Array.isArray(owners) && owners.every((key) => typeof key === "string")) {
-        good[stem] = owners as string[];
+      if (isOwnerList(owners)) {
+        good[stem] = owners;
         continue;
       }
       malformed.push(stem);
@@ -190,18 +212,18 @@ export class LegacyStemLedger {
       return withFileLockSync(this.legacyStemLedgerLockPath, () => {
         // Re-read the RAW file inside the lock: another process may have
         // repaired or replaced it while we waited.
-        let data: Partial<LegacyStemLedgerFile>;
+        let data: unknown;
         try {
-          data = JSON.parse(readFileSync(this.path, "utf-8")) as Partial<LegacyStemLedgerFile>;
+          data = JSON.parse(readFileSync(this.path, "utf-8"));
         } catch {
           return false;
         }
-        const stems = data?.stems;
-        if (!stems || typeof stems !== "object" || Array.isArray(stems)) return false;
+        const stems = ledgerStems(data);
+        if (stems === null) return false;
         const good: Record<string, unknown> = {};
         const bad: Record<string, unknown> = {};
         for (const [stem, owners] of Object.entries(stems)) {
-          if (Array.isArray(owners) && owners.every((key) => typeof key === "string")) good[stem] = owners;
+          if (isOwnerList(owners)) good[stem] = owners;
           else bad[stem] = owners;
         }
         if (Object.keys(bad).length === 0) return true;
@@ -247,9 +269,7 @@ export class LegacyStemLedger {
         // Re-checked inside the lock: another process may have replaced the file
         // with a good one, and quarantining THAT would throw away real rows.
         try {
-          const data = JSON.parse(readFileSync(this.path, "utf-8")) as Partial<LegacyStemLedgerFile>;
-          const stems = data?.stems;
-          if (stems && typeof stems === "object" && !Array.isArray(stems)) return;
+          if (ledgerStems(JSON.parse(readFileSync(this.path, "utf-8"))) !== null) return;
         } catch {
           // Still unparseable — go on.
         }
@@ -321,22 +341,22 @@ export class LegacyStemLedger {
       // is valid JSON whose VALUES are the unreadable part, so its keys are
       // exactly the stems to hold. Anything we cannot get keys out of at all
       // falls through to `unparseable`.
-      let rows: unknown;
+      let rows: Record<string, unknown> | null;
       try {
-        rows = (JSON.parse(readFileSync(join(this.dir, name), "utf-8")) as Partial<LegacyStemLedgerFile> | null)?.stems;
+        rows = ledgerStems(JSON.parse(readFileSync(join(this.dir, name), "utf-8")));
       } catch {
         unparseable ??= name;
         continue;
       }
-      if (!rows || typeof rows !== "object" || Array.isArray(rows)) {
+      if (rows === null) {
         unparseable ??= name;
         continue;
       }
-      for (const [stem, owners] of Object.entries(rows as Record<string, unknown>)) {
+      for (const [stem, owners] of Object.entries(rows)) {
         // A row that parses as a valid owner list has been REPAIRED in place
         // (the documented recovery): it no longer holds anything. Only rows
         // whose value is still unreadable name a stem to defer.
-        if (Array.isArray(owners) && owners.every((owner) => typeof owner === "string" && owner.length > 0)) continue;
+        if (isRepairedOwnerList(owners)) continue;
         const folded = stem.toLowerCase();
         if (!stems.has(folded)) stems.set(folded, name);
       }

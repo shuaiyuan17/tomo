@@ -4,7 +4,7 @@
  * that directory, only on a cleanup mayCleanUp allows, never a cwd the owner
  * gave.
  */
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -12,6 +12,9 @@ import { DEFAULT_SUBSESSIONS } from "../src/config.js";
 import { ENDED_KEEP_MS, FINISHED_KEEP_MS, SubsessionService } from "../src/agent/subsessions/service.js";
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
 import { acpPlace, removeAcpScratch } from "../src/agent/acp/wiring.js";
+import { scratchIdentity } from "../src/agent/acp/scratch.js";
+
+const idOf = (path: string) => scratchIdentity(lstatSync(path));
 
 const DAY = 24 * 60 * 60 * 1000;
 let dir = "";
@@ -58,7 +61,7 @@ function seed(store: SubsessionStore, end: "finish" | "fail", cwd?: string): { i
   const at = t.acp!.cwd;
   mkdirSync(at, { recursive: true });
   // The backend made it (AcpBackend marks only a directory it created).
-  if (!cwd) store.update(t.id, (r) => { r.acp!.scratchMade = true; });
+  if (!cwd) store.update(t.id, (r) => { r.acp!.scratchMade = idOf(at); });
   writeFileSync(join(at, "work.txt"), "x");
   store.transition(t.id, "start");
   store.update(t.id, (r) => { r.startDelivered = true; });
@@ -155,7 +158,7 @@ describe("an acp task's scratch directory, used by another task", () => {
 });
 
 describe("removeAcpScratch", () => {
-  const rec = (id: string, cwd: string, scratch = true) => ({ id, backend: "acp" as const, acp: { agent: "codex", cwd, ...(scratch ? { scratch: true, scratchMade: true } : {}) } });
+  const rec = (id: string, cwd: string, scratch = true) => ({ id, backend: "acp" as const, acp: { agent: "codex", cwd, ...(scratch ? { scratch: true, scratchMade: existsSync(cwd) ? idOf(cwd) : "0:0" } : {}) } });
 
   it("deletes only <workspace>/tmp/tasks/<id>, and only when the record says Tomo made it", () => {
     const own = join(ws, "tmp", "tasks", "s1");
@@ -169,11 +172,23 @@ describe("removeAcpScratch", () => {
     expect(removeAcpScratch(ws, rec("s1", join(ws, "tmp", "tasks")))).toBe("skipped");
     expect(existsSync(own)).toBe(true);
     // Not an acp record: nothing.
-    expect(removeAcpScratch(ws, { id: "s1", acp: { agent: "codex", cwd: own, scratch: true, scratchMade: true } })).toBe("skipped");
-    expect(removeAcpScratch(ws, rec("s1", own))).toBe("removed");
+    expect(removeAcpScratch(ws, { id: "s1", acp: { agent: "codex", cwd: own, scratch: true, scratchMade: idOf(own) } })).toBe("skipped");
+    const made = rec("s1", own);
+    expect(removeAcpScratch(ws, made)).toBe("removed");
     expect(existsSync(own)).toBe(false);
     // Gone already: nothing to do.
-    expect(removeAcpScratch(ws, rec("s1", own))).toBe("absent");
+    expect(removeAcpScratch(ws, made)).toBe("absent");
+  });
+
+  it("does not delete a directory put in place of the one Tomo made", () => {
+    const own = join(ws, "tmp", "tasks", "s6");
+    mkdirSync(own, { recursive: true });
+    const made = rec("s6", own);
+    renameSync(own, join(dir, "moved"));
+    mkdirSync(own);
+    writeFileSync(join(own, "keep.txt"), "x");
+    expect(removeAcpScratch(ws, made)).toBe("skipped");
+    expect(existsSync(join(own, "keep.txt"))).toBe(true);
   });
 
   it("does not follow a link put where the directory was", () => {

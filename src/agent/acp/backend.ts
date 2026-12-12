@@ -24,7 +24,8 @@
  * `session/cancel` ends a turn but does not stop a shell command the agent
  * started: stopping a task kills the agent's whole process group.
  */
-import { mkdirSync } from "node:fs";
+import { lstatSync, mkdirSync } from "node:fs";
+import { scratchIdentity } from "./scratch.js";
 import { dirname } from "node:path";
 import { log } from "../../logger.js";
 import type { AcpAgentConfig } from "../../config.js";
@@ -272,10 +273,13 @@ export class AcpBackend implements TaskBackend {
   }
 
   /**
-   * The task's scratch directory. Only one this call creates is marked
-   * `scratchMade` (written before the agent starts): the cleanup deletes
-   * nothing else. One already there (not made by Tomo for this task) is
-   * worked in but never deleted.
+   * The task's scratch directory. Only one this call creates is recorded,
+   * by its identity (`scratchMade`: device and inode, written before the
+   * agent starts): the cleanup deletes that directory and nothing else, not
+   * one put in its place later. One already there is worked in but never
+   * deleted, and so is one whose identity could not be written (a crash
+   * between the two leaves it behind, in Tomo's tmp/, rather than risk
+   * deleting what is not ours).
    */
   private makeScratch(id: string, state: AcpTaskState): void {
     mkdirSync(dirname(state.cwd), { recursive: true, mode: 0o700 });
@@ -285,7 +289,8 @@ export class AcpBackend implements TaskBackend {
       if ((err as NodeJS.ErrnoException).code === "EEXIST") return;
       throw err;
     }
-    this.deps.updateAcp(id, (s) => { s.scratchMade = true; });
+    const made = scratchIdentity(lstatSync(state.cwd));
+    this.deps.updateAcp(id, (s) => { s.scratchMade = made; });
   }
 
   private async spawn(record: SubsessionRecord, state: AcpTaskState, agent: AcpAgentConfig): Promise<Live> {

@@ -5,6 +5,7 @@
 import { lstatSync, realpathSync, rmSync, statSync } from "node:fs";
 import { join, sep } from "node:path";
 import type { SubsessionRecord } from "../subsessions/types.js";
+import { scratchIdentity } from "./scratch.js";
 import { config, type AcpConfig } from "../../config.js";
 import { buildAcpSubsessionPrompt } from "../subsessions/prompt.js";
 import type { SubsessionService } from "../subsessions/service.js";
@@ -82,20 +83,23 @@ const isMissing = (err: unknown) => (err as NodeJS.ErrnoException | undefined)?.
 
 /**
  * Delete an ended acp task's own scratch directory (SubsessionServiceDeps.acpRemoveScratch).
- * Only the directory Tomo made for it: the record must say `scratch` and
- * `scratchMade` (Tomo created it, it was not there before), its cwd
+ * Only the directory Tomo made for it: the record must say `scratch`, and
+ * `scratchMade` must be the identity of the directory there now (Tomo created
+ * that very directory; one put in its place later is not it), its cwd
  * must be exactly `<workspace>/tmp/tasks/<id>`, and that path must resolve to
  * itself under the workspace's real path (no link at it or at any directory
  * between the workspace and it). A cwd the owner gave is never touched.
  * Missing already: `absent`. Any other error throws (the sweep tries again).
  */
 export function removeAcpScratch(workspaceDir: string, record: Pick<SubsessionRecord, "id" | "backend" | "acp">): ScratchRemoval {
-  if (record.backend !== "acp" || record.acp?.scratch !== true || record.acp.scratchMade !== true) return "skipped";
+  if (record.backend !== "acp" || record.acp?.scratch !== true || !record.acp.scratchMade) return "skipped";
   const expected = join(workspaceDir, "tmp", "tasks", record.id);
   if (record.acp.cwd !== expected) return "skipped";
   let real: string;
   try {
-    if (!lstatSync(expected).isDirectory()) return "skipped";
+    const stat = lstatSync(expected);
+    // Not a directory (a link), or not the one Tomo made (replaced since).
+    if (!stat.isDirectory() || scratchIdentity(stat) !== record.acp.scratchMade) return "skipped";
     real = realpathSync(expected);
   } catch (err) {
     if (isMissing(err)) return "absent";

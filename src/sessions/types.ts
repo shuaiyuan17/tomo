@@ -54,6 +54,16 @@ export interface SessionStats {
   contextBreakdown?: ContextCategory[];
 }
 
+/** Cost and tokens to add to a session's totals (one usage-ledger row, or a
+ *  model call made for the session outside it). */
+export interface UsageDelta {
+  costUsd: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheCreationTokens: number;
+}
+
 /**
  * The SDK's cumulative usage counters as of the last result tomo recorded for
  * one SDK session — the baseline per-turn deltas are computed from.

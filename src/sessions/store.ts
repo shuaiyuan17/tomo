@@ -1,7 +1,7 @@
 import { mkdirSync, appendFileSync, readFileSync, writeFileSync, existsSync, unlinkSync, renameSync, statSync, readdirSync, openSync, closeSync, linkSync, copyFileSync, type BigIntStats } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { basename, join } from "node:path";
-import type { Session, SessionMessage, SessionEntry, SessionRegistry, ReplyTarget, UsageBaseline } from "./types.js";
+import type { Session, SessionMessage, SessionEntry, SessionRegistry, SessionStats, ReplyTarget, UsageBaseline, UsageDelta } from "./types.js";
 import { isDmSessionKey } from "./keys.js";
 import { log } from "../logger.js";
 import {
@@ -603,16 +603,7 @@ export class SessionStore {
         unlinkedAt: null,
         expiresAt: null,
         usageBaseline: this.takeLinkBaseline(key, sessionId),
-        stats: {
-          totalQueries: 0,
-          totalCostUsd: 0,
-          totalInputTokens: 0,
-          totalOutputTokens: 0,
-          totalCacheReadTokens: 0,
-          totalCacheCreationTokens: 0,
-          contextUsed: 0,
-          contextMax: 0,
-        },
+        stats: emptyStats(),
       });
       this.saveRegistry();
     });
@@ -629,10 +620,7 @@ export class SessionStore {
         sdkSessionId: replacementId ?? "",
         createdAt: now,
         lastActiveAt: now,
-        stats: {
-          totalQueries: 0, totalCostUsd: 0, totalInputTokens: 0, totalOutputTokens: 0,
-          totalCacheReadTokens: 0, totalCacheCreationTokens: 0, contextUsed: 0, contextMax: 0,
-        },
+        stats: emptyStats(),
       };
       delete replacement.usageBaseline;
       const retired = { ...entry, unlinkedAt: now, expiresAt: now + UNLINKED_TTL_MS };
@@ -655,7 +643,7 @@ export class SessionStore {
    * it outside its SDK session (a forced compaction's summary call). The
    * context reading, the query count and the usage baseline are left alone.
    */
-  addOutsideUsage(key: string, u: { costUsd: number; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheCreationTokens: number }): void {
+  addOutsideUsage(key: string, u: UsageDelta): void {
     this.mutateRegistry("addOutsideUsage", "bookkeeping", () => {
       const entry = this.registry.find((e) => e.channelKey === key && e.unlinkedAt === null);
       if (!entry) {
@@ -668,12 +656,7 @@ export class SessionStore {
         return;
       }
       // A session's first ledger row can land before its first updateStats.
-      entry.stats ??= {
-        totalQueries: 0, totalCostUsd: 0,
-        totalInputTokens: 0, totalOutputTokens: 0,
-        totalCacheReadTokens: 0, totalCacheCreationTokens: 0,
-        contextUsed: 0, contextMax: 0,
-      };
+      entry.stats ??= emptyStats();
       entry.stats.totalCostUsd += u.costUsd;
       entry.stats.totalInputTokens += u.inputTokens;
       entry.stats.totalOutputTokens += u.outputTokens;
@@ -712,12 +695,7 @@ export class SessionStore {
 
       // Initialize stats if missing (migration from old format)
       if (!entry.stats) {
-        entry.stats = {
-          totalQueries: 0, totalCostUsd: 0,
-          totalInputTokens: 0, totalOutputTokens: 0,
-          totalCacheReadTokens: 0, totalCacheCreationTokens: 0,
-          contextUsed: 0, contextMax: 0,
-        };
+        entry.stats = emptyStats();
       }
 
       entry.stats.totalQueries++;
@@ -774,7 +752,7 @@ export class SessionStore {
   }
 
   /** Usage from landed ledger rows of a key that had no registry entry yet (see addOutsideUsage). */
-  private readonly pendingUsage = new Map<string, { costUsd: number; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheCreationTokens: number }>();
+  private readonly pendingUsage = new Map<string, UsageDelta>();
 
   /** Snapshots from landed ledger rows whose SDK session was not linked yet (see setUsageBaseline). */
   private readonly pendingUsageBaselines = new Map<string, UsageBaseline>();
@@ -903,16 +881,7 @@ export class SessionStore {
         lastActiveAt: now,
         unlinkedAt: null,
         expiresAt: null,
-        stats: {
-          totalQueries: 0,
-          totalCostUsd: 0,
-          totalInputTokens: 0,
-          totalOutputTokens: 0,
-          totalCacheReadTokens: 0,
-          totalCacheCreationTokens: 0,
-          contextUsed: 0,
-          contextMax: 0,
-        },
+        stats: emptyStats(),
         ...(entry.replyTarget ? { replyTarget: entry.replyTarget } : {}),
         ...(entry.chatTitle ? { chatTitle: entry.chatTitle } : {}),
         ...(entry.participants ? { participants: [...entry.participants] } : {}),
@@ -1147,16 +1116,7 @@ export class SessionStore {
       lastActiveAt: now,
       unlinkedAt: null,
       expiresAt: null,
-      stats: {
-        totalQueries: 0,
-        totalCostUsd: 0,
-        totalInputTokens: 0,
-        totalOutputTokens: 0,
-        totalCacheReadTokens: 0,
-        totalCacheCreationTokens: 0,
-        contextUsed: 0,
-        contextMax: 0,
-      },
+      stats: emptyStats(),
     };
     this.registry.push(entry);
     return entry;
@@ -1895,12 +1855,7 @@ export class SessionStore {
           lastActiveAt: now,
           unlinkedAt: null,
           expiresAt: null,
-          stats: {
-            totalQueries: 0, totalCostUsd: 0,
-            totalInputTokens: 0, totalOutputTokens: 0,
-            totalCacheReadTokens: 0, totalCacheCreationTokens: 0,
-            contextUsed: 0, contextMax: 0,
-          },
+          stats: emptyStats(),
         });
       }
       this.saveRegistry();
@@ -2638,6 +2593,21 @@ function applyUsageBaseline(entry: SessionEntry, baseline: UsageBaseline | null)
 }
 
 /** The baseline of an SDK session nothing has been accounted for yet. */
+/** All-zero stats for a new entry. A fresh object each call: entries add to
+ *  their stats in place. */
+function emptyStats(): SessionStats {
+  return {
+    totalQueries: 0,
+    totalCostUsd: 0,
+    totalInputTokens: 0,
+    totalOutputTokens: 0,
+    totalCacheReadTokens: 0,
+    totalCacheCreationTokens: 0,
+    contextUsed: 0,
+    contextMax: 0,
+  };
+}
+
 function zeroUsageBaseline(sdkSessionId: string): UsageBaseline {
   return { sdkSessionId, totalCostUsd: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheCreated: 0 }, models: {} };
 }

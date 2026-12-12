@@ -432,9 +432,10 @@ export interface Channel {
   /**
    * Send a message through this channel.
    *
-   * Returning nothing means "delivered as asked" — the common case. Return a
-   * SendResult only to report something the caller cannot see, currently just
-   * a `replyTo` the channel could not honour (see SendResult.threaded).
+   * Returning nothing means "delivered as asked". Return a SendResult to
+   * report what the caller cannot see: a `replyTo` the channel could not
+   * honour (SendResult.threaded), or the provider ids of what it sent
+   * (SendResult.messageIds, which Telegram and iMessage return on success).
    */
   send(message: OutgoingMessage): Promise<SendResult | void>;
 

@@ -1031,7 +1031,8 @@ export class McpOAuthManager {
 
   /**
    * Compare-and-set variant of writeToken: stores `token` only if the record
-   * under `key` still carries `expectedUpdatedAt`. The read and the write are
+   * under `key` still carries `expectedRevision` (its `revision`, 0 when the
+   * field is missing). The read and the write are
    * in one synchronous block, so nothing can interleave between them.
    * Returns false when another writer won the race; throws when the store
    * cannot be read (that says nothing about the record).

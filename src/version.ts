@@ -174,9 +174,9 @@ export class VersionChecker {
   }
 
   /** Timer entry point. `check()` is async and nothing awaits it here, so an
-   *  unguarded rejection (writeCache hitting ENOSPC/EACCES, say) would surface
-   *  as an unhandled rejection — which Node turns into a process exit, killing
-   *  the whole daemon over a failed version check. */
+   *  unguarded rejection (writeCache hitting ENOSPC/EACCES, say) would reach
+   *  the daemon's last-resort handler (process-handlers.ts) as an anonymous
+   *  unhandled rejection instead of a "Version check failed" warning. */
   private runCheck(): void {
     this.check().catch((err) => log.warn({ err }, "Version check failed"));
   }

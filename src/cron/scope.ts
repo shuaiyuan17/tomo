@@ -47,9 +47,9 @@ import type { CronJob } from "./types.js";
  * `callerSessionKey === undefined` means the surface is unscoped (the CLI,
  * tests): everything is allowed. Callers that want scoping must pass a key.
  *
- * Exported as one predicate so every cron tool can share it — #319 scopes
- * `schedule_list` / `schedule_create` / `schedule_remove` and should adopt
- * this same function rather than restating the rule.
+ * Exported as one predicate so every cron tool shares it: `schedule_list`,
+ * `schedule_create`, `schedule_remove` and `schedule_enable` all call
+ * this rather than restating the rule.
  */
 export function canManageJob(
   job: Pick<CronJob, "sessionKey">,

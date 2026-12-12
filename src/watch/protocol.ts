@@ -6,9 +6,9 @@
  * frames as they happen. Clients may send `send` frames to route a chat
  * message into the owner's dm session.
  *
- * Versioning: bump WATCH_PROTOCOL_VERSION on breaking changes; clients
- * refuse to render snapshots from a different major version rather than
- * guessing at fields.
+ * Versioning: bump WATCH_PROTOCOL_VERSION on breaking changes. Every
+ * snapshot carries it as `protocolVersion`, but no client checks it yet: a
+ * `tomo watch` from another version renders whatever fields it recognises.
  */
 
 // Type-only, so it is erased at compile time and cannot create a runtime
@@ -169,7 +169,8 @@ export type ClientFrame =
    * From `tomo lcm`, before it rewrites a session file: approve the rewrite
    * and mark a compact pending on the session behind this SDK session id, in
    * one step — refused while it has background work (agent/compact-
-   * reservations.ts). An approval is held by this connection.
+   * reservations.ts). The approval is not tied to this connection: only a
+   * `compact-finish` (or the reservation's own timeout) resolves it.
    */
   | { kind: "compact-reserve"; sdkSessionId: string }
   /**

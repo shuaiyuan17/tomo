@@ -147,8 +147,10 @@ export interface PermissionBrokerDeps {
   grantForRequest(requestId: string): string | undefined;
   /** Take a permanent grant back (file and live). False when it could not be written. */
   revokeAlways(groupKey: string, path: string): boolean;
-  /** Tell the session how its request ended (a `<tomo-event type="permission">` turn). */
-  /** `onTurnBegin` is called with the id of the turn that carries the answer, when it begins. */
+  /**
+   * Tell the session how its request ended (a `<tomo-event type="permission">` turn).
+   * `onTurnBegin` is called with the id of the turn that carries the answer, when it begins.
+   */
   notifySession(sessionKey: string, groupKey: string, outcome: PermissionOutcome, body: string, onTurnBegin?: (turnId: number) => void): void;
   liveTurnIds(sessionKey: string): readonly number[];
   isTurnLive(id: number): boolean;
@@ -170,7 +172,13 @@ export class PermissionLedger {
     }
   }
 
-  /** Every record, oldest first; unreadable lines skipped. Empty when there is no ledger. */
+  /**
+   * Every record, oldest first; unreadable lines skipped. Empty when there is
+   * no ledger, and also when it cannot be read: that is safe here because the
+   * ledger is only ever appended to, never rewritten from what this returns.
+   * The one reader (`reconcileAfterRestart`) then just leaves requests the
+   * last run left open unreported.
+   */
   read(): Record<string, unknown>[] {
     let text: string;
     try { text = readFileSync(this.path, "utf8"); } catch { return []; }

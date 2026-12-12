@@ -12,17 +12,19 @@ import { log } from "./logger.js";
  * level other parts read:
  *
  *  - `low`      (under `lowFreeGB`): a warning in the log (on entry, then at
- *               most hourly) and in `tomo status`; heavy optional work defers
- *               (`tomo backup create` onto this disk refuses unless forced).
+ *               most hourly) and in `tomo status`; `tomo backup create` onto
+ *               this disk refuses unless forced.
  *  - `critical` (under `criticalFreeGB`): an error in the log and ONE message
  *               to the owner, not repeated until the disk has been back above
  *               `lowFreeGB` (so hovering around the line does not spam); the
  *               archive image strip, which needs room for a temporary copy,
  *               defers too.
  *
- * The level is published three ways: `diskPressure()` in this process,
- * `data/disk-guard.json` for other processes (`tomo status`, `tomo backup`,
- * scripts), and the log lines. It never blocks the owner's own messages.
+ * The level is published three ways: `diskPressure()` in this process (the
+ * archive image strip reads it), `data/disk-guard.json` for scripts, and the
+ * log lines. `tomo status` and `tomo backup` do not read the file: they
+ * measure the disk themselves (`freeBytesAt`, `diskLevel`). It never blocks
+ * the owner's own messages.
  */
 
 export type DiskLevel = "ok" | "low" | "critical";
@@ -72,8 +74,8 @@ export interface DiskGuardState {
 
 /**
  * The last state another process wrote, or null (no file, unreadable, or
- * older than `maxAgeMs` — a stale "low" from a daemon that stopped long ago
- * must not keep refusing backups).
+ * older than `maxAgeMs`, so a daemon that stopped long ago is not believed).
+ * No production code calls this; only the tests read the file back.
  */
 export function readDiskGuardState(statePath: string, now = Date.now(), maxAgeMs = 60 * 60_000): DiskGuardState | null {
   try {

@@ -234,7 +234,7 @@ describe("session registry read failure", () => {
     writeFileSync(REGISTRY, "nope");
     expect(() => store.setSdkSessionId("telegram:9", "sdk-x")).toThrow(SessionRegistryReadError);
 
-    // `tomo sessions clear` removing the file is a legitimate empty state.
+    // A registry removed by hand is a legitimate empty state.
     rmSync(REGISTRY);
     store.setSdkSessionId("telegram:5", "sdk-eee");
     expect(JSON.parse(readFileSync(REGISTRY, "utf-8")).sessions).toHaveLength(4);

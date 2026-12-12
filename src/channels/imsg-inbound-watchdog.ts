@@ -36,7 +36,8 @@ export interface ImsgInboundWatchdogDeps {
  * is holding the queue, and a rebuild would replay that row under its own
  * still-running handler (a command run twice, a message handed over twice).
  * That is logged as an error once per row, naming it and how long it has
- * run; what frees the queue is the handler's own bound (command-handoff.ts).
+ * run. Only `/login` has a bound of its own that frees the queue
+ * (agent/command-handoff.ts); any other hung handler is only reported.
  *
  * One rebuild per stuck row: if the same row is still unhandled an interval
  * after its rebuild, that is logged once as an error and left (a row that

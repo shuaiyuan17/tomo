@@ -36,7 +36,7 @@ function sentText(via: "main" | "panel" | undefined): string {
   return "Sent.";
 }
 
-/** What an unprompted task_reply whose wake is held is told (SubsessionService NOTIFY_WAKE_WINDOW_MS). */
+/** What an unprompted task_reply whose wake is held is told (NOTIFY_WAKE_WINDOW_MS, agent/subsessions/notify-wake.ts). */
 function heldText(heldUntil: number, now = Date.now()): string {
   const min = Math.max(1, Math.ceil((heldUntil - now) / 60_000));
   return `Handed to the main session, but it is not woken for it: an unprompted message from you already woke it in the last ${NOTIFY_WAKE_WINDOW_MS / 60_000} minutes. It reads this one with its next turn, in ${min} minute${min === 1 ? "" : "s"} at the latest. Message the owner only with a result, a decision they must make, or a block; progress goes in task_plan and task_update, which wake nobody.`;

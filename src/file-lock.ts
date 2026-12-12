@@ -18,7 +18,10 @@ export function isPidAlive(pid: number): boolean {
   }
 }
 
-/** A lock older than this whose owner cannot be proven alive is reclaimed. */
+/**
+ * A lock older than this is reclaimed, even from a live owner on this host,
+ * unless the caller sets `neverReclaimLiveOwner`.
+ */
 const DEFAULT_STALE_MS = 30_000;
 /** How long a contender waits for a live holder before giving up. */
 const DEFAULT_TIMEOUT_MS = 5_000;
@@ -205,9 +208,12 @@ function release(lockPath: string, ownerName: string): void {
  *
  * Two things say abandoned: the owner pid is dead (checked only for a lock
  * written by this host — pids from another machine mean nothing here), or the
- * lock is older than `staleMs` and we cannot prove it is alive. A live owner
- * that is merely slow keeps its lock; contenders time out rather than steal,
- * because stealing is exactly the lost update the lock exists to prevent.
+ * lock is older than `staleMs`. By default age alone decides, so a live owner
+ * that is merely slow loses its lock past `staleMs`. With `keepLiveOwner`
+ * (`neverReclaimLiveOwner`) a live owner on this host keeps it and contenders
+ * time out instead, because stealing is the lost update the lock exists to
+ * prevent; owners on another host or with an unreadable record are still
+ * judged by age.
  */
 function abandonedOwner(lockPath: string, staleMs: number, keepLiveOwner = false): { name: string; pid: number | null } | null {
   const entry = ownerEntry(lockPath);

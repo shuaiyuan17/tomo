@@ -131,7 +131,8 @@ export interface ContextStatsResult {
 interface ParsedEvent {
   type: string;
   timestamp: string;
-  /** "text" | "tool_use" | "tool_result" | "thinking" */
+  /** "tool": an assistant message with a tool_use, or a user message with a
+   *  tool_result. "conversation": text or thinking only, or user input. */
   activity: "conversation" | "tool";
   tokens: number;
   /** Every tool this ONE message called. An assistant message can carry

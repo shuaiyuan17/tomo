@@ -115,12 +115,12 @@ export const DEFAULT_LOGS: LogsConfig = { maxSizeMB: 50, keep: 5 };
 /** Free-space guard for the disk holding `~/.tomo`, src/disk-guard.ts. */
 export interface DiskGuardConfig {
   enabled: boolean;
-  /** Below this many GB free: warn in the log and `tomo status`, and defer
-   *  heavy optional work (the archive image strip, `tomo backup create` onto
-   *  the same disk). Default 8. */
+  /** Below this many GB free: warn in the log and `tomo status`, and
+   *  `tomo backup create` onto the same disk refuses unless forced. Default 8. */
   lowFreeGB: number;
   /** Below this many GB free: also tell the owner, once until the disk is
-   *  back above `lowFreeGB`. Default 3. Never above `lowFreeGB`. */
+   *  back above `lowFreeGB`, and defer the archive image strip. Default 3.
+   *  Never above `lowFreeGB`. */
   criticalFreeGB: number;
   /** Minutes between checks. Default 5. */
   checkMinutes: number;
@@ -254,7 +254,7 @@ export interface TomoConfig {
   logsDir: string;
   tomoHome: string;
   continuity: boolean;
-  /** Minutes between scheduled continuity heartbeats. Default 55. */
+  /** Milliseconds between scheduled continuity heartbeats (config `continuityIntervalMinutes`, default 55). */
   continuityIntervalMs: number;
   /** Optional local script to run once per continuity heartbeat and append to the heartbeat prompt. */
   continuityScript: ContinuityScriptConfig | null;
@@ -306,12 +306,9 @@ export interface TomoConfig {
   /** Minutes of group inactivity after which a /summon lapses and the group is
    *  handed back to its own session. 0 disables expiry. Default 60. */
   summonExpiryMinutes: number;
-  /** If true, inbound attachments are persisted under workspace/memory/:
-   *  images to incoming-images/, PDFs to incoming-documents/, and every other
-   *  MIME type to incoming-files/ (the last is path-only — those bytes are not
-   *  attached to the message and are not sent to the API automatically, though
-   *  the agent is told the path and may open it deliberately, so turning this
-   *  off means the agent is told a file arrived but has nothing to open).
+  /** If true, inbound images and PDFs are persisted under workspace/memory/:
+   *  images to incoming-images/, PDFs to incoming-documents/. Every other MIME
+   *  type follows `saveInboundFiles`, which only defaults to this value.
    *  Default true. */
   saveInboundImages: boolean;
   /** If true, inbound attachments whose MIME is neither an image nor a

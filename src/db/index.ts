@@ -346,10 +346,10 @@ function migrate(db: TomoDb, migrations: readonly Migration[]): void {
  * Open Tomo's database at `path`, creating it (and its directory) when
  * missing. See {@link TomoDb} for what every connection is set up with.
  *
- * A damaged file is copied aside and a fresh one started only with
- * `quarantine` (the daemon); any other open, or a copy that cannot complete,
- * throws instead — nothing is ever written over a database that might still
- * hold data.
+ * A damaged file throws {@link DbDamagedError} and is left as it is: no open
+ * moves it or starts a fresh one. Only {@link repairDb} (`tomo db repair`,
+ * with Tomo stopped) moves a damaged database aside — nothing is ever written
+ * over a database that might still hold data.
  */
 export function openTomoDb(path: string, opts: OpenOptions = {}): TomoDb {
   const migrations = opts.migrations ?? TOMO_DB_MIGRATIONS;

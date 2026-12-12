@@ -164,9 +164,9 @@ interface WalkOptions {
  * (a parsed JSON payload, a linked structure in a tool result) overflowed the
  * stack with a RangeError. That throw escaped into pino's `formatters.log`
  * hook, which is OUTSIDE its guarded serialization — so it killed the log
- * call, and with no `uncaughtException` handler in the daemon (issue #312,
- * finding 14) that is a process-level risk. Nothing the daemon legitimately
- * logs is anywhere near 32 deep.
+ * call, and an uncaught throw takes the daemon down (process-handlers.ts logs
+ * it and exits non-zero). Nothing the daemon legitimately logs is anywhere
+ * near 32 deep.
  */
 const MAX_WALK_DEPTH = 32;
 

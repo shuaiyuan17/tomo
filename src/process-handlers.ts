@@ -253,9 +253,9 @@ export function installProcessErrorHandlers(options: ProcessErrorHandlerOptions 
     if (exiting) return;
     exiting = true;
     const error = err instanceof Error ? err : new Error(describeReason(err));
-    // Synchronous and unbuffered, FIRST. pino's transport is a worker thread
-    // and `process.exit` does not wait for it, so the structured line can be
-    // lost — while stderr is `~/.tomo/logs/launchd.err.log` under launchd,
+    // Synchronous and unbuffered, FIRST. The daemon log is an asynchronous
+    // destination (logger.ts) whose final flush on exit can itself fail (see
+    // `forceExitProcess`), so the structured line can be lost — while stderr is `~/.tomo/logs/launchd.err.log` under launchd,
     // which is exactly where a crash should be legible.
     try {
       writeStderr(`${UNCAUGHT_EXCEPTION_MARKER} origin=${origin ?? "uncaughtException"} ${error.stack ?? error.message}\n`);

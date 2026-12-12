@@ -145,7 +145,7 @@ export function subagentModelReader(options: WebDataOptions): (sessionKey: strin
 const MEDIA_TYPES: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".heic": "image/heic" };
 /** At least the upload cap: a picture the page let the owner send must display. */
 export const MAX_MEDIA_BYTES = MAX_UPLOAD_BYTES;
-/** Messaging channels whose inbound images the store files (never "web"). */
+/** Channels whose inbound images the store files; "web" uploads are filed under `WEB_IMAGE_KEY`. */
 const INBOUND_CHANNELS = new Set(["telegram", "imessage", "web"]);
 /** The meta.sessionKey the web channel files the owner's uploads under. */
 export const WEB_IMAGE_KEY = "web_owner";

@@ -1307,9 +1307,12 @@ export class SessionStore {
    *
    * Two things close it. The lock keeps any other process out of its own
    * read-modify-write for the whole cycle. And the read inside is FORCED past
-   * the mtime/size stat cache, so the snapshot we publish is the file we just
-   * read: same-size writes landing inside one mtime tick (a `sdkSessionId`
-   * swapped for another of equal length, say) used to be invisible.
+   * the stat cache, so the snapshot we publish is the file as read under the
+   * lock, never one the cache vouches for. The cache's identity check (see
+   * `registryStat`) assumes every writer publishes by rename; a write in place
+   * (a hand edit) that keeps the inode and size, on a filesystem with coarse
+   * timestamps, would pass it. One parse per locked write does not depend on
+   * that.
    *
    * The mode is the existing split, extended to cover a lock we could not take:
    * - `"link"` — changes WHICH SDK session a key resolves to. Throws
@@ -1331,9 +1334,9 @@ export class SessionStore {
     const body = (): T | undefined => {
       if (!nested && !this.registryDirty) {
         // Force a real read: the stat cache exists to skip re-parsing a file
-        // nothing has touched, and "nothing has touched it" is exactly what a
-        // concurrent writer falsifies (a same-size write inside one mtime tick
-        // is invisible to it). Skipped while we are holding a change that could
+        // nothing has touched, and what we publish must not rest on its
+        // assumption that every writer replaces the file by rename (see
+        // above). Skipped while we are holding a change that could
         // not be saved yet — re-reading would drop it, and the next successful
         // save is what publishes it.
         this.registryStat = null;
@@ -1471,7 +1474,7 @@ export class SessionStore {
     }
 
     if (!stat) {
-      // Legitimately empty: a fresh install, or `tomo sessions clear`. This is
+      // Legitimately empty: a fresh install, or a file removed by hand. This is
       // a successful load, so it clears any earlier failure.
       this.clearRegistryLoadError();
       this.registryStat = null;
@@ -1718,8 +1721,9 @@ export class SessionStore {
 
   /**
    * Guard for a mutator that changes WHICH SDK session a key resolves to
-   * (`setSdkSessionId`, `clearSdkSessionId`, `retireSdkSessionId`,
-   * `migrateSessionKey`). Throws before anything is mutated in memory.
+   * (`setSdkSessionId`, `replaceSdkSessionId`, `clearSdkSessionId`,
+   * `retireSdkSessionId`, `migrateSessionKey`). Throws before anything is
+   * mutated in memory.
    *
    * These are hard refusals because getting them wrong is the data loss this
    * class is guarding against: a link silently rewritten from a registry we
@@ -1731,7 +1735,7 @@ export class SessionStore {
   }
 
   /**
-   * Guard for a bookkeeping mutator (stats, timestamps, chat titles,
+   * Guard for a bookkeeping mutator (e.g. stats, timestamps, chat titles,
    * participants, reply target). Returns false when the registry is
    * unreadable, and the caller returns without touching memory or disk.
    *
@@ -2464,7 +2468,8 @@ export class SessionStore {
    *   the daemon's `appendFileSync`, which is a different code path entirely
    *   and must not be blocked.
    * - Every read is tolerant of the file being replaced or removed underneath
-   *   it (`tomo sessions clear`, another rotator that took over a stale lock):
+   *   it (a file removed or replaced by hand, another rotator that took over
+   *   a stale lock):
    *   rotation is an optimization, so it gives up quietly rather than throwing
    *   out of `get()`.
    */
@@ -2570,7 +2575,7 @@ export class SessionStore {
     // the path has been created, and with a unique name per pass nothing ever
     // overwrites the corpse — every failing rotation drops another
     // `.rotate-tmp.<pid>.<uuid>` beside the transcript. The caller's catch
-    // (see `rotateTranscript`) turns the throw into "don't rotate", so this
+    // (see `maybeRotateTranscript`) turns the throw into "don't rotate", so this
     // is the only place that still knows the name. Every other abandon path
     // below unlinks; so does this one, then rethrows unchanged.
     try {
@@ -2608,7 +2613,7 @@ export class SessionStore {
     //   and whoever does is about to rename its own rewrite over this file.
     //   Two installs of two snapshots is the double-rotation the lock exists
     //   to prevent; the one that lost the lock steps aside.
-    // - THE FILE. `tomo sessions clear` removes the transcript and the daemon
+    // - THE FILE. Someone removes the transcript by hand and the daemon
     //   recreates it; the pinned fd still reads the OLD inode, so nothing we
     //   spliced came from the new file, and renaming over it would erase
     //   everything written there. The open descriptor is what makes dev+ino

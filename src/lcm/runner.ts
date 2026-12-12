@@ -410,7 +410,7 @@ export class RollupRunner {
         // and back-to-back compacts mid-turn race the SDK's in-memory state
         // (orphaning the parent chain). Order by level (daily before weekly
         // before monthly before yearly) and within a level oldest period
-        // first; the next heartbeat will pick up whatever's still due.
+        // first; the next hourly check will pick up whatever's still due.
         fresh.sort((a, b) =>
           LEVEL_ORDER[a.level] - LEVEL_ORDER[b.level] ||
           a.period.localeCompare(b.period),
@@ -480,7 +480,7 @@ export class RollupRunner {
         // never happened (no deliverable target for the session, the turn
         // ended on an error result, the per-session queue threw). Holding a 6h
         // cooldown on that answer buys nothing but a 6h hole: the rollup is
-        // still due, still un-nudged, and the next five heartbeats skip it.
+        // still due, still un-nudged, and the next five hourly checks skip it.
         // The cooldown is a debounce on work we asked for, so give it back
         // when the ask did not land.
         if (!delivered) {
@@ -494,7 +494,7 @@ export class RollupRunner {
         // Same reasoning as the `!delivered` branch above, for the louder
         // failure mode: whatever threw, the rollup did not happen, and a
         // cooldown armed for a turn that never completed is a 6h hole in which
-        // the period stays due and every heartbeat skips it. That
+        // the period stays due and every hourly check skips it. That
         // `handleCronMessage` cannot currently reject is a property of ITS
         // implementation (a terminal `.catch(() => false)`) — this loop should
         // not silently depend on that.

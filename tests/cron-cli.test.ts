@@ -5,10 +5,10 @@ import { tmpdir } from "node:os";
 import { runCommand } from "./helpers/commander-run.js";
 
 // `tomo cron`: the shell's way into the same cron_jobs table the daemon schedules
-// from. The command builds ONE CronStore at import, from ~/.tomo, and its
-// list()/get() serve what that store read then — right for a CLI process,
-// which lives for one command. So HOME points at a scratch directory, and
-// every run re-imports the command fresh (see `cron`), as a new process would.
+// from. The command builds ONE CronStore at import, its database path taken
+// from ~/.tomo as HOME was then; list()/get() read the table on every call. So
+// HOME points at a scratch directory, and every run re-imports the command
+// fresh (see `cron`), with fresh module state as a new process would have.
 
 const HOME = mkdtempSync(join(tmpdir(), "tomo-test-cron-cli-"));
 vi.stubEnv("HOME", HOME);
@@ -20,7 +20,7 @@ const { CronStore, isInterrupted } = await import("../src/cron/store.js");
 
 const PATH = join(HOME, ".tomo", "data", "tomo.db");
 const LEGACY = join(HOME, ".tomo", "data", "cron", "jobs.json");
-/** `tomo cron <args...>`, in a "fresh process": modules reset, so the store reads the file now. */
+/** `tomo cron <args...>`, in a "fresh process": modules reset, so the command builds its store again. */
 async function cron(...args: string[]) {
   vi.resetModules();
   const { cronCommand } = await import("../src/cli/cron.js");

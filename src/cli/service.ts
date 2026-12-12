@@ -380,11 +380,6 @@ export function stableNodePath(execPath: string, deps: PathDeps = defaultPathDep
 export type PlistValue = string | number | boolean | PlistValue[] | { [key: string]: PlistValue };
 
 /**
- * Parse the subset of the XML property-list format that `buildPlist` writes
- * (dict, array, string, integer, real, true, false). Not a general plist
- * reader; anything else throws, which the drift check reports as unreadable.
- */
-/**
  * Whether the installed LaunchAgent restarts Tomo only after a failed exit
  * (`KeepAlive: { SuccessfulExit: false }`). Older plists say `KeepAlive: true`
  * and restart on any exit. False when there is no readable plist.
@@ -422,6 +417,11 @@ export async function startAutostartJob(): Promise<void> {
   }
 }
 
+/**
+ * Parse the subset of the XML property-list format that `buildPlist` writes
+ * (dict, array, string, integer, real, true, false). Not a general plist
+ * reader; anything else throws, which the drift check reports as unreadable.
+ */
 export function parsePlist(xml: string): Record<string, PlistValue> {
   // Comments, the XML declaration and the DOCTYPE are tokens of their own
   // (so a comment containing ">" stays one token) and are then skipped.

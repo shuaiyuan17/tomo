@@ -431,8 +431,8 @@ export class CronStore {
       // Acknowledge the dispatch token — this is what makes the run "completed"
       // for isInterrupted, independent of any clock.
       job.lastCompletedRunId = job.lastRunId ?? null;
-      // A run that got all the way to an outcome clears the crash-loop budget:
-      // the cap exists for jobs that keep taking the daemon down mid-turn.
+      // Drops the legacy resume counter older versions kept (nothing counts
+      // resumes now).
       if (status !== "error") delete job.resumeAttempts;
 
       if (status !== "error" && job.deleteAfterRun) {
@@ -479,8 +479,8 @@ export class CronStore {
       const skipped: StaleSkip[] = [];
       for (const job of jobs) {
         if (!job.enabled || job.nextRunAt === null || exclude.has(job.id) || isSingleFire(job)) continue;
-        // A resumed run (recovery left it due with the marker) is the
-        // interrupted run being finished, not a missed slot: never skip it.
+        // A job still carrying an older version's resume marker is not a
+        // missed slot; recoverInterrupted settles it, so never skip it here.
         if (job.interruptedAt != null) continue;
         const windowMs = staleWindowMs(job, job.nextRunAt);
         const lateByMs = now - job.nextRunAt;

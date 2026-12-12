@@ -57,8 +57,10 @@ type JournalRecord =
   /** The owner's session has been told about this interrupted request. */
   | { op: "notified"; id: string };
 
-/** `files`: where the message's attached non-image files were filed (memory/incoming-files). */
-/** `reply`: what the message replied or reacted to, kept with the text. */
+/**
+ * `files`: where the message's attached non-image files were filed (memory/incoming-files).
+ * `reply`: what the message replied or reacted to, kept with the text.
+ */
 export interface JournalEntry { requestId: string; digest: string; timestamp: number; state: RequestState; text?: string; images?: string[]; files?: WebFiledFile[]; reply?: WebReply }
 export interface JournalLoad {
   /** Every retained request, oldest first. Unresolved interrupted ones carry their full text. */

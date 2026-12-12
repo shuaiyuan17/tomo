@@ -45,8 +45,9 @@ const TRANSCRIPT_LOCK_OPTIONS: FileLockOptions = { timeoutMs: 1_000 };
 
 /**
  * How long a key whose transcript migration could not be completed (the
- * transcript lock was held elsewhere, a rename raced, the merge failed
- * mid-way) waits before the next inbound message retries it.
+ * transcript lock was held elsewhere, a rename raced, ownership could not be
+ * read, a move failed part-way) waits before the next inbound message retries
+ * it.
  *
  * The key is deliberately NOT marked as checked in that case — marking it is
  * what orphaned the legacy file permanently — but "not marked" must not mean

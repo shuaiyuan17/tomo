@@ -52,7 +52,7 @@ const RECENT_MESSAGES_PER_CHAT = 50;
  * config's binding and reaches this adapter for fixed iMessage reply
  * policies, cron/proactive sends before any inbound iMessage, and raw
  * `imessage:+1…` targets. Every bridge op (send.rich, send.attachment,
- * send.sticker, typing, tapback, edit, unsend, rename) takes only a chat
+ * send.sticker, send.multipart, typing, tapback, edit, unsend, rename) takes only a chat
  * selector, so a handle must first be resolved to a known GUID or the op
  * degraded. A handle is anything without the GUID's `;` separators.
  */
@@ -80,8 +80,11 @@ function isBareHttpUrl(part: string): boolean {
  *   (thread_originator_guid marks genuine threaded replies; reply_to_text
  *   quotes the originator — reply_to_guid alone is NOT a reply signal, it is
  *   set on nearly every chat.db row)
- * - outbound: `send` (AppleScript transport), `send.rich` for threaded
- *   replies, `tapback`, `typing`, `read`, `message.unsend` (IMCore bridge)
+ * - outbound: `send` (AppleScript transport), and through the IMCore bridge
+ *   `send.rich` (threaded replies, link previews), `send.attachment`,
+ *   `send.sticker`, `send.multipart` (several parts as one group),
+ *   `tapback`, `typing`, `read`, `message.edit`, `message.unsend`,
+ *   `group.rename`
  *
  * Chat ids are chat.db chat GUIDs verbatim (e.g. "any;-;+15551234567",
  * "any;+;<hex>" on macOS 26). Never normalize them: the session key is derived
@@ -1470,7 +1473,6 @@ export class ImsgChannel implements Channel {
     this.recordOwnSend(chatGuid, result, `[sticker: ${basename(filePath)}]`);
   }
 
-  /** Normalize phone number: strip non-digits except leading + */
   /** The shared handle normal form (see normalizeImessageHandle), so sender
    *  ids compare equal to configured owner handles however either is spelled. */
   private normalizeAddress(addr: string): string {

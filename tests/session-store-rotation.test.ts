@@ -238,7 +238,7 @@ describe("transcript rotation under concurrency", () => {
   });
 
   it("tolerates the transcript disappearing between the size check and the read", () => {
-    // `tomo sessions clear`, or another rotator that took over a stale lock.
+    // A file removed by hand, or another rotator that took over a stale lock.
     // Rotation is an optimization; it must give up quietly rather than throw
     // ENOENT out of `get()` and take the caller's turn with it.
     let armed = true;
@@ -402,7 +402,7 @@ describe("transcript rotation under concurrency", () => {
   });
 
   it("does not rename over a transcript that was replaced underneath it", () => {
-    // `tomo sessions clear` removed the file and the daemon recreated it
+    // The file was removed by hand and the daemon recreated it
     // with a new message while we were rewriting the OLD one. The pinned fd
     // never saw that message; installing our rewrite would erase it.
     env.hooks.onRotateTempWritten = () => {

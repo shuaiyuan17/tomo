@@ -99,8 +99,9 @@ export class TodoStoreReadError extends TodoStoreError {
 
 /**
  * Someone else published `todos.json` between our read and our rename, even
- * though we held the lock — `withFileLockSync` reclaims a lock held past its
- * stale window from a live holder. Retried from a fresh read; reported only
+ * though we held the lock: a holder on another host (or with an unreadable
+ * owner record) still loses it by age, and a hand edit or an older build that
+ * ignores the lock never takes it. Retried from a fresh read; reported only
  * if it keeps happening.
  */
 export class TodoStoreConflictError extends TodoStoreError {
@@ -507,9 +508,9 @@ export class TodoStore {
   /**
    * Lock, read fresh, change, publish atomically. A read error aborts before
    * anything is written. Just before the rename the file is read again and
-   * compared with what this attempt read: if another writer got in (the lock
-   * can be reclaimed from a holder that is slow but alive), nothing is
-   * published and the change is redone from a fresh read.
+   * compared with what this attempt read: if another writer got in (see
+   * TodoStoreConflictError), nothing is published and the change is redone
+   * from a fresh read.
    */
   private mutate<T>(fn: (file: StoreFile, closed: Map<string, TodoResolution>) => T): T {
     mkdirSync(this.dir, { recursive: true });

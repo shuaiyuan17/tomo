@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Transition } from "motion/react";
 
 /**
@@ -12,7 +12,7 @@ import type { Transition } from "motion/react";
  * stay the one source (tests/web-motion.test.ts holds the two equal). CSS
  * animations read the tokens; Motion springs and tweens read these.
  */
-export const MOTION_MS = { quick: 150, enter: 180, rise: 260, move: 200, grow: 240 } as const;
+export const MOTION_MS = { quick: 150, enter: 180, rise: 260, move: 200, grow: 240, view: 160, wait: 300 } as const;
 /** `--ease-soft` and `--ease-enter` as Motion cubic-bezier points. */
 export const EASE_SOFT = [0.2, 0.8, 0.2, 1] as const;
 export const EASE_ENTER = [0.33, 1, 0.68, 1] as const;
@@ -134,6 +134,53 @@ export function useAppeared(ids: readonly string[], scope: string, ready = true,
   });
   useEffect(() => { const all = timers.current; return () => { for (const timer of all) clearTimeout(timer); all.clear(); }; }, []);
   return fresh;
+}
+
+/**
+ * The value (a view, a Study page) that has just arrived by a switch, while its
+ * fade-in (`view-fade` in styles.css) plays; undefined otherwise. The first
+ * value never arrives (the page's first render belongs to the entrance in
+ * intro.ts), nor one that comes while that entrance still plays or under
+ * reduced motion (nothing would end the fade); re-renders of
+ * the same value change nothing. Set from the render that switches, so the new
+ * view's first paint already carries it. `settle` drops it once the fade is
+ * over, so showing something again later in the same view (a rail, the
+ * conversation beside Home) does not replay it.
+ */
+export function useArrival<T>(value: T): [arriving: T | undefined, settle: () => void] {
+  const [state, setState] = useState<{ value: T; arriving?: T }>({ value });
+  let current = state;
+  if (state.value !== value) {
+    const still = document.documentElement.dataset.intro !== undefined || !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    current = { value, arriving: still ? undefined : value };
+    setState(current);
+  }
+  const settle = useCallback(() => setState((old) => old.arriving === undefined ? old : { value: old.value }), []);
+  return [current.arriving, settle];
+}
+
+/**
+ * Whether content that has just come after a wait should fade in: the wait
+ * lasted long enough for its placeholder to show (`motion-wait`: held back
+ * `wait` ms). Content that took that long fades in (`motion-fade`); content
+ * that came sooner is simply there, so a quick load never blinks. Decided once
+ * per wait (a refresh in the background, with no wait, changes nothing), and
+ * true only for `hold` ms after the content came, longer than the fade: an
+ * element of it mounted again later (a breakpoint, a rewritten transcript)
+ * does not fade a second time. False while waiting.
+ */
+export function useWaitShown(waiting: boolean, wait: number = MOTION_MS.wait, hold = APPEARED_HOLD_MS): boolean {
+  const [state, setState] = useState<{ since: number | null; fading: boolean }>(() => ({ since: waiting ? performance.now() : null, fading: false }));
+  let current = state;
+  if (waiting && state.since === null) current = { since: performance.now(), fading: false };
+  else if (!waiting && state.since !== null) current = { since: null, fading: performance.now() - state.since >= wait };
+  if (current !== state) setState(current);
+  useEffect(() => {
+    if (!state.fading) return;
+    const timer = setTimeout(() => setState((old) => old.fading ? { ...old, fading: false } : old), hold);
+    return () => clearTimeout(timer);
+  }, [state.fading, hold]);
+  return !waiting && current.fading;
 }
 
 /**

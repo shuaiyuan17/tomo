@@ -10,6 +10,7 @@ import { useAgentName } from "./agent-name.js";
 import { ApiError, mutate } from "./api.js";
 import { effortText, modelErrorRefreshes, modelErrorText, pickTarget, switchCopy } from "./model-picker.js";
 import { useResource } from "./study-data.js";
+import { useWaitShown } from "./motion.js";
 import { useTranslation } from "./i18n/index.js";
 import { card, Empty, meta, Status, type Mutator } from "./study-ui.js";
 
@@ -40,6 +41,8 @@ export function ModelPage({ session, reload, mutator }: { session?: WebSession; 
     confirmCard.current?.scrollIntoView?.({ block: "nearest", behavior: reduced ? "auto" : "smooth" });
     confirmButton.current?.focus({ preventScroll: true });
   }, [target]);
+  // Loading, or still the previously selected conversation's view: the page fades in once a skeleton had shown.
+  const fade = useWaitShown(!!session && (resource.state === "loading" || (resource.state === "ready" && resource.value.sessionId !== session.id)));
   if (!session) return <Empty icon={<MessageSquare strokeWidth={1.75} />}>{t("study:chooseConversation")}</Empty>;
   // A view still loaded for the previously selected conversation is not shown as this one's.
   const view = resource.state === "ready" && resource.value.sessionId === session.id ? resource.value : undefined;
@@ -66,7 +69,7 @@ export function ModelPage({ session, reload, mutator }: { session?: WebSession; 
     if (next) choose(next);
   };
   const copy = target ? switchCopy(view.model, target) : undefined;
-  return <div className="space-y-5">
+  return <div className={cn("space-y-5", fade && "motion-fade")}>
     <section className={cn(card, "px-6 py-5")} aria-labelledby="model-current">
       <p className="eyebrow" id="model-current">{t("current", { title: session.title })}</p>
       <p className="mt-2 mb-1 text-2xl">{view.model.label}</p>

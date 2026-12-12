@@ -168,6 +168,7 @@
   --motion-rise: 260ms; /* a new message bubble or reply block rising in (slower, so it reads) */
   --motion-move: 200ms;  /* something travelling: list ↔ view, a task card in or out */
   --motion-grow: 240ms;  /* chart bars */
+  --motion-view: 160ms;  /* a view or a Study page arriving (opacity only) */
   /* A placeholder for a wait (the history skeleton, the thinking dots) holds back this long,
      so a load or a reply that comes at once never flashes one. */
   --motion-wait: 300ms;
@@ -456,6 +457,15 @@ html[data-theme-switch="fade"] [data-theme-toggle] { view-transition-name: theme
 html[data-theme-switch="fade"]::view-transition-old(theme-toggle) { display: none; }
 html[data-theme-switch="fade"]::view-transition-group(theme-toggle),
 html[data-theme-switch="fade"]::view-transition-new(theme-toggle) { animation: none; }
+
+/* A view arriving (the conversation, the Study, Home, the Shelf) and a Study page arriving in its tab: a fade
+   in, opacity only (no travel, no scale: a transform would also hold the fixed layers inside to its box). The
+   view that leaves goes at once. Never on the page's first render (the entrance above owns it). `data-arrive`
+   names the view while its fade plays (useArrival in motion.ts); beside Home, an open conversation arrives with
+   the room. The fill ends at the natural state, so a switch mid-way leaves nothing half-faded. */
+@keyframes view-fade { from { opacity: 0; } }
+:is(.view-fade, [data-arrive="conversation"] #conversation, [data-arrive="study"] #study, [data-arrive="shelf"] #shelf,
+  [data-arrive="home"] :is(#home, #conversation)) { animation: view-fade var(--motion-view) var(--ease-soft) backwards; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }

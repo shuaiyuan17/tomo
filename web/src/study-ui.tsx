@@ -7,6 +7,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import type { Resource } from "./study-data.js";
 import { useTranslation } from "./i18n/index.js";
+import { useWaitShown } from "./motion.js";
 
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: study:error.*
@@ -39,14 +40,16 @@ export function StudyListSkeleton({ rows = 3 }: { rows?: number }) {
   </div>;
 }
 
+/** A resource's skeleton while it loads, then what it holds (or why not): faded in when the skeleton had shown (useWaitShown). */
 export function Status({ resource, empty, skeleton, children }: { resource: Resource<unknown>; empty?: ReactNode; skeleton?: ReactNode; children?: ReactNode }) {
   const { t } = useTranslation(["study", "common"]);
+  const fade = useWaitShown(resource.state === "loading");
   if (resource.state === "loading") return <>{skeleton ?? <StudyListSkeleton />}</>;
-  if (resource.state === "error") return <Alert variant="destructive">
+  const shown = resource.state === "error" ? <Alert variant="destructive">
     <AlertCircle aria-hidden="true" />
     <AlertDescription>{ERRORS[resource.code] ? t(ERRORS[resource.code]!) : t("error.other")}</AlertDescription>
-  </Alert>;
-  return <>{empty ?? children}</>;
+  </Alert> : <>{empty ?? children}</>;
+  return <div className={fade ? "motion-fade" : undefined}>{shown}</div>;
 }
 
 export function Empty({ icon, children }: { icon?: ReactNode; children: ReactNode }) {

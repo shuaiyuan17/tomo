@@ -13,6 +13,7 @@ import { addDays, busiestHour, calendarStart, CATEGORIES, categoryOf, clock, cos
 import { Columns, Est, Heatmap, Legend, Ranked, Section, Stat } from "./cost-charts.js";
 import { card, meta } from "./study-ui.js";
 import { useResource, type Resource } from "./study-data.js";
+import { useWaitShown } from "./motion.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 import { formatDate, formatNumber } from "./i18n/format.js";
 
@@ -58,17 +59,19 @@ export function CostPage({ reload, focus }: { reload: number; focus: string | nu
     return { calendarDays: days, recordedDays: days.filter((d) => d.recorded).length };
   }, [cal]);
 
+  // The page fades in once its skeleton had shown; the day panel has its own fade, per day.
+  const fade = useWaitShown(calendar.state === "loading");
   if (calendar.state === "loading") return <CostSkeleton />;
   if (calendar.state === "error") return <Failed resource={calendar} />;
   const value = cal!;
   const quota = value.limits ? <QuotaBar limits={value.limits} /> : null;
-  if (value.recordedSince === null) return <div className="space-y-4">{quota}
+  if (value.recordedSince === null) return <div className={cn("space-y-4", fade && "motion-fade")}>{quota}
     <div className={cn(card, "px-6 py-10 text-center")} role="status">
       <p className="m-0 font-serif text-[20px]">{t("empty.heading")}</p>
       <p className="mx-auto mt-2 mb-0 max-w-[420px] text-[13px] leading-relaxed text-muted-foreground">{t("empty.body")}</p>
     </div></div>;
 
-  return <div className="viz space-y-4">
+  return <div className={cn("viz space-y-4", fade && "motion-fade")}>
     {quota}
     <div className="grid grid-cols-[minmax(0,340px)_minmax(0,1fr)] grid-rows-[auto_auto_1fr] items-start gap-4 [grid-template-areas:'cal_day'_'glance_day'_'range_day'] max-[900px]:grid-cols-2 max-[900px]:grid-rows-none max-[900px]:[grid-template-areas:'cal_glance'_'day_day'_'range_range'] max-phone:grid-cols-1 max-phone:[grid-template-areas:'cal'_'glance'_'day'_'range']">
       <Section title={t("calendar.heading")} aside={recordedDays < 14 ? t("calendar.since", { day: shortDay(localDate(value.recordedSince)) }) : t("calendar.pick")} className="[grid-area:cal]">

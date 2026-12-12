@@ -13,7 +13,7 @@ import { blockKey, interleave, messageKey, pendingKey, type ToolBlock } from "./
 import { trapTab } from "./layers.js";
 import { dayDividers, metaShown, previousShown, type MetaStamp } from "./message-meta.js";
 
-import { resumeDelay, useAppeared } from "./motion.js";
+import { resumeDelay, useAppeared, useWaitShown } from "./motion.js";
 import { awaitingOwner, pendingUserMessages, recordedReplyIds } from "./pending.js";
 import { collectReactions, pilledTapbacks, type ShownReaction } from "./reactions.js";
 import { ToolsUnreadableNote, TurnBlock } from "./tool-calls.js";
@@ -64,6 +64,9 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   const { history, status: historyStatus, reload, loadOlder } = loaded;
   // The rows rise in with the page's entrance when they are there in its first moment.
   const intro = useIntro(!!sessionId && historyStatus !== "loading");
+  // A history that kept its skeleton on screen fades in once it is there (a quick one is simply there).
+  const waited = useWaitShown(!!sessionId && historyStatus === "loading");
+  const arrival = waited ? { ...intro, className: cn(intro.className, "motion-fade") } : intro;
   const main = useRef<HTMLElement>(null);
   const scroller = useRef<ChatScrollerHandle>(null);
   const composer = useRef<ComposerHandle>(null);
@@ -298,7 +301,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
       ? <Trans ns="chat" i18nKey="notice.ambiguous" components={{ code: <code /> }} />
       : <Trans ns="chat" i18nKey="notice.setup" components={{ code: <code /> }} />}</div>}
     {/* A conversation (and a rewritten history) opens afresh: at its last turn. */}
-    <ChatScroller key={scope} handle={scroller} busy={turnActive} lastRowId={rows.at(-1)?.id} intro={intro}
+    <ChatScroller key={scope} handle={scroller} busy={turnActive} lastRowId={rows.at(-1)?.id} intro={arrival}
       keys={scrollerKeys} top={<>
       {history.nextCursor && <Button variant="outline" size="sm" className="mx-auto mb-6 flex rounded-full text-xs" onClick={() => void loadOlder()} disabled={historyStatus === "loading-older"}>{historyStatus === "loading-older" ? i18n.t("common:state.loading") : i18n.t("chat:history.earlier")}</Button>}
       {!tools.complete && <p className="mx-auto mb-4 max-w-[740px] text-center text-[11.5px] text-muted-foreground" role="note">{i18n.t("chat:history.olderTools")}</p>}

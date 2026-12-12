@@ -20,6 +20,7 @@ import { PREVIEW_LIMIT, previewText } from "../attachments.js";
 import { formatSize } from "../uploads.js";
 import { onResume } from "../resume.js";
 import { useResource } from "../study-data.js";
+import { useWaitShown } from "../motion.js";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia } from "@/components/ui/empty";
 import { useNow } from "../use-now.js";
 import { trapTab } from "../layers.js";
@@ -85,6 +86,8 @@ export function ShelfPage({ name, inert }: { name: string | null; inert: boolean
   const [reload, setReload] = useState(0);
   useEffect(() => onResume(() => setReload((n) => n + 1)), []);
   const [resource, refresh] = useResource<WebShelf>("/shelf", reload);
+  // The list arrives with its cards rising in only when its skeleton had shown; a quick read is simply there.
+  const waited = useWaitShown(resource.state === "loading");
   const [spinning, setSpinning] = useState(false);
   const [chip, setChip] = useState<ShelfCategory | "all">("all");
   const [measure, wide] = useWiderThan(SHELF_SPLIT_PX);
@@ -109,11 +112,11 @@ export function ShelfPage({ name, inert }: { name: string | null; inert: boolean
   </div>;
   const list = <div className="min-h-0 flex-1 overflow-y-auto pt-4 pb-10 [scrollbar-color:var(--scrollbar)_transparent] [scrollbar-width:thin]">
     {resource.state === "loading" && <ShelfSkeleton />}
-    {resource.state === "error" && <Alert variant="destructive"><AlertCircle aria-hidden="true" />
+    {resource.state === "error" && <Alert variant="destructive" className={cn(waited && "motion-fade")}><AlertCircle aria-hidden="true" />
       <AlertDescription>{resource.code === "shelf_unreadable" ? t("error.unreadable") : t("error.other")}</AlertDescription></Alert>}
     {!wide && items && name && !item && <Missing name={name} />}
-    {items && !items.length && <Empty className={card}><EmptyHeader><EmptyMedia variant="icon"><Library strokeWidth={1.75} /></EmptyMedia><EmptyDescription><EmptyText /></EmptyDescription></EmptyHeader></Empty>}
-    {items && items.length > 0 && <ShelfList items={items} chip={chip} onChip={setChip} name={name} select={wide} />}
+    {items && !items.length && <Empty className={cn(card, waited && "motion-fade")}><EmptyHeader><EmptyMedia variant="icon"><Library strokeWidth={1.75} /></EmptyMedia><EmptyDescription><EmptyText /></EmptyDescription></EmptyHeader></Empty>}
+    {items && items.length > 0 && <ShelfList items={items} chip={chip} onChip={setChip} name={name} select={wide} enter={waited} />}
   </div>;
   let body;
   if (wide) {
@@ -152,9 +155,14 @@ function Missing({ name }: { name: string }) {
   return <p role="status" className="m-0 mb-4 rounded-lg border bg-muted/40 px-3 py-2 text-[13px] text-muted-foreground">{t("missing", { name })}</p>;
 }
 
-/** The chips, then this week's and earlier items. `select`: a card selects its item for the preview beside the list instead of opening it. */
-function ShelfList({ items, chip, onChip, name, select }: { items: readonly WebShelfItem[]; chip: ShelfCategory | "all"; onChip: (chip: ShelfCategory | "all") => void; name: string | null; select: boolean }) {
+/**
+ * The chips, then this week's and earlier items. `select`: a card selects its item for the preview beside the list instead of opening it.
+ * `enter`: the list arrived after a visible wait, and its cards rise in, one after another. Arrived at once, the cards it opened with are
+ * simply there; one shown later (another chip, a new item) still rises in.
+ */
+function ShelfList({ items, chip, onChip, name, select, enter }: { items: readonly WebShelfItem[]; chip: ShelfCategory | "all"; onChip: (chip: ShelfCategory | "all") => void; name: string | null; select: boolean; enter: boolean }) {
   const { t } = useTranslation("shelf");
+  const [there] = useState(() => new Set(enter ? [] : items.map((item) => item.name)));
   const now = useNow(true);
   const chips = shelfChips(items);
   const current = chip !== "all" && chips.includes(chip) ? chip : "all";
@@ -165,7 +173,7 @@ function ShelfList({ items, chip, onChip, name, select }: { items: readonly WebS
   const section = (key: "thisWeek" | "earlier", entries: WebShelfItem[]) => entries.length > 0 && <section key={key} aria-labelledby={`shelf-${key}`} data-shelf-section={key} className="mb-6 last:mb-0">
     <h2 id={`shelf-${key}`} className="m-0 mb-2 px-0.5 text-[12px] font-medium text-muted-foreground">{t(`week.${key}`)}</h2>
     <ul aria-label={t(`week.${key}`)} className={cn("m-0 grid list-none gap-3 p-0", select ? "grid-cols-1 gap-2" : "grid-cols-[repeat(auto-fill,minmax(232px,1fr))] max-phone:grid-cols-1 max-phone:gap-2")}>
-      {entries.map((entry) => <li key={entry.name} className="motion-enter flex" style={{ animationDelay: `${Math.min(index++, 12) * 24}ms` }}>
+      {entries.map((entry) => <li key={entry.name} className={cn("flex", !there.has(entry.name) && "motion-enter")} style={there.has(entry.name) ? undefined : { animationDelay: `${Math.min(index++, 12) * 24}ms` }}>
         <ShelfCard item={entry} autoOpen={!select && entry.name === name} selected={select && entry.name === name} select={select} /></li>)}
     </ul>
   </section>;
@@ -227,7 +235,7 @@ function EmptyText() {
 }
 
 function ShelfSkeleton() {
-  return <div className="grid grid-cols-[repeat(auto-fill,minmax(232px,1fr))] gap-3 max-phone:grid-cols-1" aria-hidden="true">
+  return <div className="motion-wait grid grid-cols-[repeat(auto-fill,minmax(232px,1fr))] gap-3 max-phone:grid-cols-1" aria-hidden="true">
     {Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-[92px] rounded-xl" />)}</div>;
 }
 

@@ -26,6 +26,8 @@ interface JsonRpcMessage { jsonrpc?: string; id?: JsonRpcId; method?: string; pa
 class DaemonLink {
   private socket?: Socket;
   private connecting?: Promise<Socket>;
+  /** The socket whose connect has not completed yet. */
+  private dialing?: Socket;
   private nextId = 1;
   private readonly pending = new Map<number, (r: BridgeResponse) => void>();
 
@@ -35,10 +37,11 @@ class DaemonLink {
     if (this.socket && !this.socket.destroyed) return Promise.resolve(this.socket);
     this.connecting ??= new Promise<Socket>((resolve, reject) => {
       const s = connect(this.socketPath);
+      this.dialing = s;
       let buf = "";
       s.setEncoding("utf8");
-      s.once("connect", () => { this.socket = s; this.connecting = undefined; resolve(s); });
-      s.once("error", (err) => { this.connecting = undefined; reject(err); });
+      s.once("connect", () => { this.socket = s; this.dialing = undefined; this.connecting = undefined; resolve(s); });
+      s.once("error", (err) => { this.dialing = undefined; this.connecting = undefined; reject(err); });
       s.on("data", (chunk: string) => {
         buf += chunk;
         let nl: number;
@@ -74,6 +77,9 @@ class DaemonLink {
   }
 
   close(): void {
+    // A connect still pending fails its waiting request (an error, not a
+    // plain destroy: that would leave the connect promise unsettled).
+    this.dialing?.destroy(new Error("the bridge is shutting down"));
     this.socket?.destroy();
     for (const done of this.pending.values()) done({ id: -1, ok: false, error: "the bridge is shutting down" });
     this.pending.clear();

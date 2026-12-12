@@ -138,7 +138,7 @@ export class TaskBridgeHost {
       throw err;
     }
     const { command, args } = this.deps.command ?? defaultBridgeCommand();
-    let closed = false;
+    let closing: Promise<void> | undefined;
     const bridge: OpenTaskBridge = {
       socketPath,
       mcpServer: {
@@ -147,13 +147,17 @@ export class TaskBridgeHost {
         args,
         env: [{ name: TASK_SOCKET_ENV, value: socketPath }, { name: TASK_TOKEN_ENV, value: token }],
       },
-      close: async () => {
-        if (closed) return;
-        closed = true;
-        if (this.open.get(key) === bridge) this.open.delete(key);
-        for (const s of sockets) s.destroy();
-        await new Promise<void>((resolve) => server.close(() => resolve()));
-        rmSync(socketPath, { force: true });
+      // One close, however often asked. The bridge stays in the map until the
+      // file is gone, so an open of the same key waits for it (openNow) and
+      // this close can never unlink the next bridge's socket.
+      close: () => {
+        closing ??= (async () => {
+          for (const s of sockets) s.destroy();
+          await new Promise<void>((resolve) => server.close(() => resolve()));
+          rmSync(socketPath, { force: true });
+          if (this.open.get(key) === bridge) this.open.delete(key);
+        })();
+        return closing;
       },
     };
     this.open.set(key, bridge);

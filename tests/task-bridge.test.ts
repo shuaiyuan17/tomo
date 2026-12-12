@@ -151,6 +151,16 @@ describe("task bridge host", () => {
     expect(existsSync(b.socketPath)).toBe(false);
   });
 
+  it("a close and an open of the same key at once: the new bridge keeps its socket", async () => {
+    const first = await host.openFor("task:s1");
+    const conn = connect(first.socketPath);
+    await new Promise((resolve) => conn.once("connect", resolve));
+    const [, next] = await Promise.all([first.close(), host.openFor("task:s1")]);
+    expect(existsSync(next.socketPath)).toBe(true);
+    const answer = await raw(next.socketPath, { id: 1, token: envOf(next)[TASK_TOKEN_ENV], op: "list" });
+    expect(answer).toMatchObject({ ok: true });
+  });
+
   it("drops a connection that sends something other than a request object, and keeps serving", async () => {
     const bridge = await host.openFor("task:s1");
     const conn = connect(bridge.socketPath);

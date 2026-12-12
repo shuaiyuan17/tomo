@@ -25,7 +25,7 @@ import { randomUUID } from "node:crypto";
 import { log } from "../../logger.js";
 import { MODEL_ALIASES, normalizeModelId } from "../../models.js";
 import { registerSecretValue, scrubKnownSecrets } from "../../credentials/redactor.js";
-import type { BackendRecord, BackendTurn, TaskBackend } from "../subsessions/backend.js";
+import { CLOUD_TRAITS, type BackendRecord, type BackendTurn, type TaskBackend } from "../subsessions/backend.js";
 import type { TaskTurnOutcome } from "../subsessions/service.js";
 import type { ManagedRemoteState, ManagedRepoState, SubsessionRecord } from "../subsessions/types.js";
 import { createSdkManagedApi, isNotFound, type ManagedApi, type ManagedEvent, type ManagedStream } from "./api.js";
@@ -185,6 +185,7 @@ class SessionView {
 
 export class ManagedBackend implements TaskBackend {
   readonly kind = "managed" as const;
+  readonly traits = CLOUD_TRAITS;
   private client: { key: string; api: ManagedApi } | undefined;
   private readonly turns = new Map<string, TurnControl>();
 

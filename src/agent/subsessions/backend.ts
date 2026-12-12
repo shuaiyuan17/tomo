@@ -32,8 +32,32 @@ export interface BackendTurn {
   approvalSeq?: number;
 }
 
+/** The backends a record can name (`SubsessionRecord.backend`; unset is `local`). */
+export type TaskBackendKind = "local" | "managed";
+
+/**
+ * What the service asks about a backend instead of about its name: the
+ * questions whose answer differs between the Claude session in this process
+ * and the others. Cloud-only matters (spend cap, repository, the brief's
+ * secrets check, the remote session) stay keyed to `managed`.
+ */
+export interface BackendTraits {
+  /** Its turns spend the Claude subscription's quota, so the quota gate (subsessions.quotaPauseAtPct) holds them. */
+  readonly claudeQuota: boolean;
+  /** Tomo compacts its conversation with `/compact` (task_compact, the idle reminder, subsessions.maxContextTokens). */
+  readonly harnessCompact: boolean;
+  /** It works on this machine's files, so a `MEDIA:` / `STICKER:` line in what it says names a real file. */
+  readonly localFiles: boolean;
+}
+
+/** The Claude Agent SDK session in this process. */
+export const LOCAL_TRAITS: BackendTraits = Object.freeze({ claudeQuota: true, harnessCompact: true, localFiles: true });
+/** A session that runs elsewhere and manages itself (Claude Managed Agents). */
+export const CLOUD_TRAITS: BackendTraits = Object.freeze({ claudeQuota: false, harnessCompact: false, localFiles: false });
+
 export interface TaskBackend {
-  readonly kind: "local" | "managed";
+  readonly kind: TaskBackendKind;
+  readonly traits: BackendTraits;
   /** Run one silent turn; resolves with how it ended (never rejects for a turn that failed). */
   runTurn(record: BackendRecord, turn: BackendTurn): Promise<TaskTurnOutcome>;
   /** Stop the task's turn in flight, if any, and close its session; hard stop after `timeoutMs`. */
@@ -85,6 +109,7 @@ export interface LocalBackendDeps {
 /** The Claude Agent SDK session in this process, keyed by the task's session key. */
 export class LocalBackend implements TaskBackend {
   readonly kind = "local" as const;
+  readonly traits = LOCAL_TRAITS;
   constructor(private readonly deps: LocalBackendDeps) {}
 
   runTurn(record: BackendRecord, turn: BackendTurn): Promise<TaskTurnOutcome> {
@@ -140,6 +165,7 @@ export class LocalBackend implements TaskBackend {
  */
 export class UnavailableBackend implements TaskBackend {
   readonly kind = "managed" as const;
+  readonly traits = CLOUD_TRAITS;
   constructor(private readonly reason: string) {}
   runTurn(): Promise<TaskTurnOutcome> {
     return Promise.resolve({ ok: false, failure: { detail: this.reason } });

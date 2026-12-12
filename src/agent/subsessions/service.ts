@@ -7,7 +7,7 @@ import { MODEL_ALIASES } from "../../models.js";
 import { DbDamagedError } from "../../db/index.js";
 import { SubsessionStoreError, type CreateTaskInput, type SubsessionStore, type TransitionOptions, type TransitionOutcome } from "./store.js";
 import type { SubsessionEvent } from "./state-machine.js";
-import { LocalBackend, UnavailableBackend, type TaskBackend } from "./backend.js";
+import { LocalBackend, UnavailableBackend, type BackendTraits, type TaskBackend, type TaskBackendKind } from "./backend.js";
 import { findSecret } from "../managed/secrets.js";
 import { defuseAttachmentTags, hasAttachmentTag } from "../text-utils.js";
 import { pushBranchFor, type RepoSpawn } from "../managed/repos.js";
@@ -256,6 +256,7 @@ export class SubsessionService {
     now: () => this.now(),
     ready: () => this.open && this.available() && !this.deps.isStopping(),
     isIdle: (record) => this.isIdle(record),
+    harnessCompact: (record) => this.traitsOf(record).harnessCompact,
     compactRequested: (id) => this.compactRequested.has(id),
     outward: (effect) => this.outward(effect),
     safeGet: (id) => this.safeGet(id),
@@ -329,17 +330,30 @@ export class SubsessionService {
   /** The table could not be read at start: the feature stays off until the next start. */
   private broken = false;
 
-  /** The Claude Agent SDK session in this process: every task's backend today. */
-  private readonly local: TaskBackend;
+  /**
+   * Every backend a record can name, by `SubsessionRecord.backend` (unset:
+   * local). A new kind is one more entry here; what the service needs to
+   * know about it beyond the TaskBackend calls is its `traits`.
+   */
+  private readonly backends: Record<TaskBackendKind, () => TaskBackend>;
 
   constructor(private readonly deps: SubsessionServiceDeps) {
-    this.local = new LocalBackend(deps);
+    const local = new LocalBackend(deps);
+    this.backends = {
+      local: () => local,
+      managed: () => this.deps.managedBackend?.() ?? MANAGED_OFF,
+    };
   }
 
-  /** The backend a task's turns run on: the record says, set at spawn. */
+  /** The backend a task's turns run on: the record says, set at spawn. A name it does not know runs locally, as before there was a table. */
   private backendFor(record: Pick<SubsessionRecord, "id" | "sessionKey"> & { backend?: SubsessionRecord["backend"] }): TaskBackend {
-    if (record.backend !== "managed") return this.local;
-    return this.deps.managedBackend?.() ?? MANAGED_OFF;
+    const pick = Object.hasOwn(this.backends, record.backend ?? "local") ? this.backends[record.backend ?? "local"] : this.backends.local;
+    return pick();
+  }
+
+  /** What the task's backend is like (see BackendTraits). */
+  private traitsOf(record: Pick<SubsessionRecord, "id" | "sessionKey"> & { backend?: SubsessionRecord["backend"] }): BackendTraits {
+    return this.backendFor(record).traits;
   }
 
   private now(): number {
@@ -842,7 +856,7 @@ export class SubsessionService {
     // input is its next turn.
     const guard = (r: SubsessionRecord) => (r.pendingInput.some((i) => i.seq > (this.inflight.get(r.id)?.through ?? 0))
       ? "input is pending that this turn does not carry" : undefined);
-    if (record.backend === "managed" && hasAttachmentTag(question)) return { ok: false, error: NO_CLOUD_FILES };
+    if (!this.traitsOf(record).localFiles && hasAttachmentTag(question)) return { ok: false, error: NO_CLOUD_FILES };
     return this.askViaMain(record, question.trim(), guard);
   }
 
@@ -891,7 +905,7 @@ export class SubsessionService {
     if (!body) return { ok: false, error: "text is empty" };
     // A cloud task's files are in its sandbox: a tag would name a file on this
     // machine. Its tools say so; a turn's plain text has nobody to tell.
-    if (record.backend === "managed" && hasAttachmentTag(body)) {
+    if (!this.traitsOf(record).localFiles && hasAttachmentTag(body)) {
       if (kind !== "fallback") return { ok: false, error: NO_CLOUD_FILES };
       body = defuseAttachmentTags(body);
     }
@@ -1026,7 +1040,7 @@ export class SubsessionService {
     const together = !already && !!commit;
     let refused = false;
     if (!already) {
-      const note = formatMessageNote(record, kind, body, name, this.inflight.get(record.id)?.retry === true);
+      const note = formatMessageNote(record, kind, body, name, this.inflight.get(record.id)?.retry === true, this.traitsOf(record).localFiles);
       let saved = false;
       try {
         saved = together
@@ -1263,7 +1277,8 @@ export class SubsessionService {
     const record = this.store.byKey(key);
     if (!record) return { ok: false, from: null };
     // No attachment tags from a cloud task (see speak()).
-    const plain = (text: string) => (record.backend === "managed" ? defuseAttachmentTags(text) : text);
+    const localFiles = this.traitsOf(record).localFiles;
+    const plain = (text: string) => (localFiles ? text : defuseAttachmentTags(text));
     report = plain(report);
     const action = ownerAction === undefined ? "" : oneLine(plain(ownerAction), OWNER_ACTION_MAX);
     const id = record.id;
@@ -2443,7 +2458,7 @@ export class SubsessionService {
     // Waiting: only the events that wake it (and move it out of waiting) give
     // it a turn, and a compact the owning session asked for (task_compact),
     // which wakes nothing and leaves it waiting.
-    if (record.status === "waiting") return this.compactRequested.has(record.id) && record.backend !== "managed" ? compactTurn(record) : undefined;
+    if (record.status === "waiting") return this.compactRequested.has(record.id) && this.traitsOf(record).harnessCompact ? compactTurn(record) : undefined;
     // Finished: it answers what it is sent (a message, a relay), nothing more.
     const active = record.status === "active";
     const start = active && !record.startDelivered;
@@ -2458,7 +2473,7 @@ export class SubsessionService {
     const compact = compactTurn(record);
     // The owning session asked for a compact (task_compact): that turn alone,
     // with nothing else owed. It wakes nothing: the task gets no prompt.
-    const requested = this.compactRequested.has(record.id) && !remote;
+    const requested = this.compactRequested.has(record.id) && this.traitsOf(record).harnessCompact;
     // A finished task's inputs it gave up answering are kept, held for the
     // owner's next message, which brings them all back.
     if (!active && throughSeq <= (record.heldThrough ?? 0)) return requested ? compact : undefined;
@@ -2659,7 +2674,7 @@ export class SubsessionService {
         // without their answer (a restart is not the owner).
         if (r.status === "waiting" && r.waitingOn === "owner" && (keep || r.pendingInput.length > 0)) r.heldThrough = Math.max(r.heldThrough ?? 0, lastInputSeq(r));
         const usage = this.backendFor(r).contextUsage(r);
-        if (outcome.ok && usage && !usage.estimated && usage.used > this.deps.config().maxContextTokens && !r.compactPending) {
+        if (outcome.ok && usage && !usage.estimated && usage.used > this.deps.config().maxContextTokens && !r.compactPending && this.traitsOf(r).harnessCompact) {
           log.info({ id, used: usage.used, limit: this.deps.config().maxContextTokens }, "Sub-session context over its limit; compacting before the next turn");
           r.compactPending = true;
         }
@@ -3102,8 +3117,9 @@ export class SubsessionService {
           ownerT("subsessions")("activeCap", { id: record.id, title: record.title, hours: capHours }), newOwnerInputPending) ? "paused" : "again";
       }
     }
-    // A cloud task does not spend the subscription's quota (its own spend cap stands in).
-    if (reading && reading.percent >= threshold && record.backend !== "managed") {
+    // Only a task whose turns spend the Claude subscription's quota is held
+    // for it (a cloud task's own spend cap stands in).
+    if (reading && reading.percent >= threshold && this.traitsOf(record).claudeQuota) {
       // A go-ahead after a quota pause stands until the window that made the
       // pause resets, whichever window is the fuller one now (a time, so a
       // reset nobody was running to see ends it all the same).
@@ -3171,7 +3187,7 @@ export class SubsessionService {
    * held back for a retry or the registry.
    */
   private isIdle(record: SubsessionRecord): boolean {
-    if (record.backend === "managed") return false;
+    if (!this.traitsOf(record).harnessCompact) return false;
     if (record.status !== "waiting" && record.status !== "finished") return false;
     if (this.driving.has(record.id) || this.settleTimers.has(record.id) || this.registryHeld.has(record.id) || this.compactRequested.has(record.id)) return false;
     const backend = this.backendFor(record);
@@ -3232,7 +3248,7 @@ export class SubsessionService {
     let record: SubsessionRecord | undefined;
     try { record = this.store.get(id); } catch { return { ok: false, error: "the task table can't be read right now; try again later." }; }
     if (!record || record.parentKey !== scope) return { ok: false, error: `no task ${id} in this conversation.` };
-    if (record.backend === "managed") return { ok: false, error: `${id} runs in the cloud, whose sessions compact on their own; task_compact is for tasks on this machine.` };
+    if (!this.traitsOf(record).harnessCompact) return { ok: false, error: record.backend === "managed" ? `${id} runs in the cloud, whose sessions compact on their own; task_compact is for tasks on this machine.` : `${id}'s session compacts on its own; task_compact is for Claude sessions on this machine.` };
     if (TERMINAL_STATUSES.has(record.status)) return { ok: false, error: `${id} is ${record.status} and will not run again; there is nothing worth compacting.` };
     if (this.compactRequested.has(id)) return { ok: false, error: `${id} is already being compacted; task_status ${id} shows the result once it is done.` };
     if (!this.isIdle(record)) {

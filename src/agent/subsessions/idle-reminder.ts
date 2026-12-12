@@ -34,6 +34,8 @@ export interface IdleReminderHost {
   ready(): boolean;
   /** Is the task idle, with nothing running or owed (SubsessionService.isIdle)? */
   isIdle(record: SubsessionRecord): boolean;
+  /** Does Tomo compact this task's session (BackendTraits.harnessCompact)? A cloud task compacts on its own. */
+  harnessCompact(record: SubsessionRecord): boolean;
   /** Was a task_compact asked for this task, and has not run yet? */
   compactRequested(id: string): boolean;
   /** Run an outward effect now, or once the service is live (SubsessionService.outward). */
@@ -76,7 +78,7 @@ export class IdleReminder {
    * is running is asked when it is due (`isIdle`).
    */
   private dueAt(record: SubsessionRecord, cfg: IdleCompactConfig): number | undefined {
-    if (record.backend === "managed" || TERMINAL_STATUSES.has(record.status)) return undefined;
+    if (!this.host.harnessCompact(record) || TERMINAL_STATUSES.has(record.status)) return undefined;
     const turnAt = record.lastTurnAt;
     if (turnAt === undefined || record.idleNotifiedFor === turnAt) return undefined;
     if (record.lastContextTokens === undefined || record.lastContextTokens < cfg.minTokens) return undefined;

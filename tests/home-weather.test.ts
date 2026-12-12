@@ -90,7 +90,18 @@ describe("the sun", () => {
     expect(night.phase).toBe("night");
     expect(Number.isFinite(night.progress)).toBe(true);
     expect(skyAt({ weather: "clear", latitude: 78, longitude: 15 }, Date.parse("2026-06-15T11:00:00Z"))!.phase).toBe("day");
-    expect(skyAt({ weather: "clear", latitude: 90, longitude: 0 }, Date.parse("2026-06-15T11:00:00Z"))).toBeDefined();
+    // At the pole tan(latitude) is huge, not infinite: June is polar day, December polar night.
+    const june = Date.parse("2026-06-15T11:00:00Z");
+    const poleTimes = sunTimes(90, 0, june);
+    expect(poleTimes).toMatchObject({ polar: "day" });
+    expect(Number.isFinite(poleTimes.noon)).toBe(true);
+    const pole = skyAt({ weather: "clear", latitude: 90, longitude: 0 }, june)!;
+    expect(pole.phase).toBe("day");
+    expect(Number.isFinite(pole.progress)).toBe(true);
+    expect(pole.progress).toBeGreaterThanOrEqual(0);
+    expect(pole.progress).toBeLessThanOrEqual(1);
+    expect(sunTimes(90, 0, Date.parse("2026-12-15T11:00:00Z"))).toMatchObject({ polar: "night" });
+    expect(skyAt({ weather: "clear", latitude: 90, longitude: 0 }, Date.parse("2026-12-15T11:00:00Z"))!.phase).toBe("night");
   });
 });
 

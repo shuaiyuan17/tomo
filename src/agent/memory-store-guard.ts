@@ -2,8 +2,7 @@
 import { statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve as pathResolve } from "node:path";
 import { log } from "../logger.js";
-import { abs, bashTokens, foldPath, isInside, pathCandidates, realResolve } from "./permission-paths.js";
-import { HOME_WRITE_TOOLS } from "./private-memory-access.js";
+import { abs, bashTokens, FILE_WRITE_TOOLS, filePathOf, foldPath, isInside, pathCandidates, realResolve } from "./permission-paths.js";
 import { argumentWords, commandSegments, commandWordIndex, expandTilde, redirectTargets } from "./bash-write-targets.js";
 
 /**
@@ -121,8 +120,8 @@ function isMemoryTree(p: string, ctx: Ctx): string | undefined {
 export function memoryStoreWriteTarget(toolName: string, toolInput: unknown, ctx: Ctx): string | null {
   if (!toolInput || typeof toolInput !== "object") return null;
   const ti = toolInput as Record<string, unknown>;
-  if (HOME_WRITE_TOOLS.has(toolName)) {
-    const p = toolName === "NotebookEdit" ? ti.notebook_path : ti.file_path;
+  if (FILE_WRITE_TOOLS.has(toolName)) {
+    const p = filePathOf(toolName, ti);
     return typeof p === "string" ? (isMemoryNote(p, ctx) ?? null) : null;
   }
   if (toolName !== "Bash" || typeof ti.command !== "string") return null;

@@ -399,20 +399,8 @@ export class ChatCommandHandler {
       await this.reply(channel, chatId, t("tasks.usage"));
       return;
     }
-    let key = resolvedKey;
-    // Summoned group + owner sender: the owner's list, which must never be
-    // posted in the group (everyone there reads it) — it goes to the owner's
-    // private DM, and the group gets one content-free line.
-    let ownerDm: OwnerConfig | undefined;
-    if (isGroupSessionKey(`${channel.name}:${chatId}`)) {
-      key = `${channel.name}:${chatId}`;
-      const owner = this.ownerFor(channel, senderId);
-      const summoned = this.deps.router.getSummonedIdentity(channel.name, chatId);
-      if (owner && summoned !== undefined && summoned === owner.name.toLowerCase()) {
-        key = dmSessionKeyForIdentity(owner.name);
-        ownerDm = owner;
-      }
-    }
+    const scope = this.groupScope(channel, chatId, senderId);
+    const key = scope?.key ?? resolvedKey;
     const now = Date.now();
     const list = this.deps.listTasks(key, startOfLocalDay(now));
     // The owner's sub-sessions, only where the reply goes to their private chat.
@@ -426,12 +414,8 @@ export class ChatCommandHandler {
     else if (open.length === 0 || list.running.length > 0 || list.ended.length > 0) parts.push(formatTaskList(list, { now, all: arg === "all", locale: formatLocale() }));
     if (open.length > 0) parts.push(t("tasks.subsessionHint"));
     const text = joinText(parts.filter(Boolean), "\n\n");
-    if (ownerDm) {
-      let sent = false;
-      try { sent = await this.deps.sendToOwnerDm(ownerDm, text); } catch (err) {
-        log.warn({ err }, "/tasks: could not send the list to the owner's DM");
-      }
-      await this.reply(channel, chatId, sent ? t("sentToDm") : t("dmUnreachable"));
+    if (scope?.ownerDm) {
+      await this.replyViaOwnerDm(channel, chatId, scope.ownerDm, text, "/tasks: could not send the list to the owner's DM");
       return;
     }
     await this.reply(channel, chatId, text);
@@ -452,20 +436,13 @@ export class ChatCommandHandler {
       await this.reply(channel, chatId, todoUsage());
       return;
     }
-    let key = resolvedKey;
-    let ownerDm: OwnerConfig | undefined;
-    const owner = this.ownerFor(channel, senderId);
-    if (isGroupSessionKey(`${channel.name}:${chatId}`)) {
-      key = `${channel.name}:${chatId}`;
-      const summoned = this.deps.router.getSummonedIdentity(channel.name, chatId);
-      if (owner && summoned !== undefined && summoned === owner.name.toLowerCase()) {
-        key = dmSessionKeyForIdentity(owner.name);
-        ownerDm = owner;
-      } else if (parsed.kind !== "list" && !owner) {
-        await this.reply(channel, chatId, t("todo.ownerOnly"));
-        return;
-      }
+    const scope = this.groupScope(channel, chatId, senderId);
+    // A group's own items: anyone may list them, only the owner may change them.
+    if (scope && !scope.ownerDm && parsed.kind !== "list" && !this.ownerFor(channel, senderId)) {
+      await this.reply(channel, chatId, t("todo.ownerOnly"));
+      return;
     }
+    const key = scope?.key ?? resolvedKey;
     let text: OwnerText;
     try {
       const store = this.deps.todoStore?.() ?? new TodoStore();
@@ -474,15 +451,39 @@ export class ChatCommandHandler {
       log.warn({ err }, "/todo failed");
       text = todoUnavailable(errorDetail(err));
     }
-    if (ownerDm) {
-      let sent = false;
-      try { sent = await this.deps.sendToOwnerDm(ownerDm, text); } catch (err) {
-        log.warn({ err }, "/todo: could not send the reply to the owner's DM");
-      }
-      await this.reply(channel, chatId, sent ? t("sentToDm") : t("dmUnreachable"));
+    if (scope?.ownerDm) {
+      await this.replyViaOwnerDm(channel, chatId, scope.ownerDm, text, "/todo: could not send the reply to the owner's DM");
       return;
     }
     await this.reply(channel, chatId, text);
+  }
+
+  /**
+   * The scope a group chat's /tasks or /todo works on: the group's own key —
+   * or, when the group is summoned into the owner's session and the sender is
+   * the owner, the owner's `dm:` key, with `ownerDm` set: that answer must
+   * never be posted in the group (everyone there reads it), so it goes through
+   * `replyViaOwnerDm`. Undefined outside a group chat.
+   */
+  private groupScope(channel: Channel, chatId: string, senderId?: string): { key: string; ownerDm?: OwnerConfig } | undefined {
+    const groupKey = `${channel.name}:${chatId}`;
+    if (!isGroupSessionKey(groupKey)) return undefined;
+    const owner = this.ownerFor(channel, senderId);
+    const summoned = this.deps.router.getSummonedIdentity(channel.name, chatId);
+    if (owner && summoned !== undefined && summoned === owner.name.toLowerCase()) {
+      return { key: dmSessionKeyForIdentity(owner.name), ownerDm: owner };
+    }
+    return { key: groupKey };
+  }
+
+  /** Sends `text` to the owner's private DM; the group gets one content-free line. */
+  private async replyViaOwnerDm(channel: Channel, chatId: string, owner: OwnerConfig, text: OwnerText, failureLog: string): Promise<void> {
+    const t = ownerT("commands");
+    let sent = false;
+    try { sent = await this.deps.sendToOwnerDm(owner, text); } catch (err) {
+      log.warn({ err }, failureLog);
+    }
+    await this.reply(channel, chatId, sent ? t("sentToDm") : t("dmUnreachable"));
   }
 
   /**

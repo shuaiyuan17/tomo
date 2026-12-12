@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import type { LanguageCode, MessageReactionUpdated, ReactionType, ReactionTypeEmoji } from "grammy/types";
 import type { AdmissionPredicate, Channel, IncomingMessage, OutgoingMessage, MessageHandler, CommandHandler, ImageAttachment, DocumentAttachment, MessageReaction, RecentChatMessage, SendResult } from "./types.js";
 import { AttachmentUnreadableError, PartialSendError, markDefiniteFailure, markNothingSent, markPartsSent } from "./types.js";
+import { RecentMessageRing } from "./recent-messages.js";
 import { formatImageMarker } from "./imageStore.js";
 import { formatDocumentMarker, isSupportedDocumentMime } from "./documentStore.js";
 import {
@@ -35,8 +36,6 @@ export function isMarkdownParseError(err: unknown): boolean {
 const TELEGRAM_TEXT_LIMIT = 4096;
 /** Telegram rejects sendPhoto captions beyond 1024 chars. */
 const TELEGRAM_CAPTION_LIMIT = 1024;
-/** Per-chat window of recent messages kept for substring targeting. */
-const RECENT_MESSAGES_PER_CHAT = 50;
 /** grammY types its signal after the abort-controller package; it takes a native one. */
 type GrammySignal = Parameters<Bot["api"]["getFile"]>[1];
 /** For one inbound file, lookup and body together. Updates are handled in
@@ -165,7 +164,7 @@ export class TelegramChannel implements Channel {
   // from inbound dispatch AND our own outbound sends (Telegram has no webhook
   // echo for bot messages, so send paths record explicitly), backing
   // substring-targeted reactions, threaded replies, and edit/unsend.
-  private recentByChat = new Map<string, RecentChatMessage[]>();
+  private readonly recent = new RecentMessageRing();
   /**
    * Updates currently inside our middleware — the download/parse work plus the
    * hand-off to the agent. grammY does not track this for us: `bot.stop()`
@@ -341,7 +340,7 @@ export class TelegramChannel implements Channel {
     if (!added) return;
     const chatId = String(update.chat.id);
     const messageId = String(update.message_id);
-    const original = this.recentByChat.get(chatId)?.find((m) => m.id === messageId)?.text;
+    const original = this.recent.find(chatId, messageId)?.text;
     const isGroup = isGroupChatType(update.chat.type);
     const user = update.user;
     this.dispatch({
@@ -548,7 +547,7 @@ export class TelegramChannel implements Channel {
 
   private dispatch(msg: IncomingMessage, options: { remember?: boolean } = {}): void {
     if (options.remember !== false && msg.id && msg.text.trim()) {
-      this.recordRecentMessage(msg.chatId, {
+      this.recent.record(msg.chatId, {
         id: msg.id,
         text: msg.text,
         senderName: msg.senderName,
@@ -602,21 +601,12 @@ export class TelegramChannel implements Channel {
   }
 
   forgetMessage(chatId: string, messageId: string): void {
-    const ring = this.recentByChat.get(chatId);
-    if (ring) this.recentByChat.set(chatId, ring.filter((m) => m.id !== messageId));
-  }
-
-  private recordRecentMessage(chatId: string, message: RecentChatMessage): void {
-    const ring = this.recentByChat.get(chatId) ?? [];
-    if (ring.some((m) => m.id === message.id)) return;
-    ring.unshift(message); // newest first
-    if (ring.length > RECENT_MESSAGES_PER_CHAT) ring.pop();
-    this.recentByChat.set(chatId, ring);
+    this.recent.forget(chatId, messageId);
   }
 
   private recordOwnMessage(chatId: string, messageId: number, text: string): void {
     if (!text.trim()) return;
-    this.recordRecentMessage(chatId, {
+    this.recent.record(chatId, {
       id: String(messageId),
       text,
       timestamp: Date.now(),
@@ -625,7 +615,7 @@ export class TelegramChannel implements Channel {
   }
 
   recentMessages(chatId: string): RecentChatMessage[] {
-    return [...(this.recentByChat.get(chatId) ?? [])];
+    return this.recent.messages(chatId) ?? [];
   }
 
   onMessage(handler: MessageHandler): void {
@@ -821,7 +811,7 @@ export class TelegramChannel implements Channel {
     // Keep substring targeting working against what's actually on screen.
     // "message is not modified" counts: the content already equals `text`.
     const recordEditedText = () => {
-      const entry = this.recentByChat.get(chatId)?.find((m) => m.id === messageId);
+      const entry = this.recent.find(chatId, messageId);
       if (entry) entry.text = text;
     };
     const isNotModified = (err: unknown) => err instanceof Error && /not modified/i.test(err.message);
@@ -877,9 +867,7 @@ export class TelegramChannel implements Channel {
       }
       throw err;
     }
-    const ring = this.recentByChat.get(chatId);
-    const idx = ring?.findIndex((m) => m.id === messageId) ?? -1;
-    if (ring && idx !== -1) ring.splice(idx, 1);
+    this.recent.forget(chatId, messageId);
   }
 
   async start(): Promise<void> {

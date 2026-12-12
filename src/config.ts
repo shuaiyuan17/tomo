@@ -25,6 +25,7 @@ import { normalizeImessageHandle } from "./sessions/keys.js";
 import { resolveOwner, type OwnerConfig, type OwnerNotice, type OwnerSource } from "./owner.js";
 import type { GroupSandboxConfig } from "./agent/group-fs-policy.js";
 import { errorMessage } from "./error-text.js";
+import { zodIssueDetail } from "./zod-issues.js";
 import { CREDENTIAL_NAME_RE } from "./credentials/names.js";
 
 const HOME = defaultRuntimePaths.homeDir;
@@ -606,9 +607,7 @@ function validated<T>(label: string, schema: Validator<T>, raw: unknown, fallbac
   if (raw === undefined || raw === null) return fallback;
   const result = schema.safeParse(raw);
   if (result.success) return result.data;
-  const detail = result.error.issues
-    .map((issue) => (issue.path.length ? `${issue.path.join(".")}: ${issue.message}` : issue.message))
-    .join("; ");
+  const detail = zodIssueDetail(result.error);
   const fallbackNote = typeof fallback === "object" && fallback !== null
     ? "using defaults"
     // No label: the fallback is OURS, not the operator's secret, so describing
@@ -1293,9 +1292,7 @@ function parseIdentities(raw: unknown): IdentityConfig[] {
       if (channels.imessage) channels.imessage = normalizeImessageHandle(channels.imessage);
       identities.push({ ...parsed.data, channels });
     } else {
-      const detail = parsed.error.issues
-        .map((issue) => (issue.path.length ? `${issue.path.join(".")}: ${issue.message}` : issue.message))
-        .join("; ");
+      const detail = zodIssueDetail(parsed.error);
       issues.push(`identities[${index}]: ${detail} (got ${describeValue(entry)}; dropping the entry)`);
     }
   }
@@ -1428,9 +1425,7 @@ function parseAgentProfiles(raw: unknown): Record<string, AgentProfile> {
     }
     const parsed = agentProfileSchema.safeParse(entry);
     if (!parsed.success) {
-      const detail = parsed.error.issues
-        .map((issue) => (issue.path.length ? `${issue.path.join(".")}: ${issue.message}` : issue.message))
-        .join("; ");
+      const detail = zodIssueDetail(parsed.error);
       issues.push(`agentProfiles.${name}: ${detail} (got ${describeValue(entry)}; dropping the entry)`);
       continue;
     }

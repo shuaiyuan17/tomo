@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WebChannel } from "../src/channels/web.js";
 import { WatchBus } from "../src/watch/bus.js";
-import { WebRequestJournal } from "../src/web/request-journal.js";
+import { PAYLOAD_KEYS, WebRequestJournal } from "../src/web/request-journal.js";
 import type { OwnerConfig } from "../src/owner.js";
 
 const owner: OwnerConfig = { name: "owner", telegram: ["test-owner"], imessage: [] };
@@ -226,5 +226,24 @@ describe("snapshot", () => {
     const shown = new Set(next.channel.snapshot().requests.map((r) => r.requestId));
     expect(ids.every((id) => shown.has(id))).toBe(true);
     expect(shown.size).toBeLessThanOrEqual(128 + 30);
+  });
+
+  it("keeps none of the payload fields once a request settles, on disk or after a reload", () => {
+    const journal = new WebRequestJournal(path, { compactEvery: 1 });
+    journal.load();
+    const file = { path: "/ws/memory/incoming-files/a.pdf", name: "a.pdf", type: "application/pdf", size: 3 };
+    const receive = (id: string) => journal.recordReceived(id, "digest", "secret text", 1, ["/ws/memory/incoming-images/a.png"], [file], { text: "quoted" });
+    receive("settled");
+    journal.recordState("settled", "completed");
+    receive("dismissed");
+    journal.recordState("dismissed", "interrupted");
+    journal.resolve("dismissed", "dismissed");
+    const recvs = records().filter((r) => r.op === "recv");
+    const reloaded = new WebRequestJournal(path).load().entries;
+    expect(recvs).toHaveLength(2);
+    expect(reloaded).toHaveLength(2);
+    for (const stored of [...recvs, ...reloaded]) {
+      for (const key of PAYLOAD_KEYS) expect(stored).not.toHaveProperty(key);
+    }
   });
 });

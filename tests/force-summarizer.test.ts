@@ -1,9 +1,17 @@
 import { describe, expect, it, vi } from "vitest";
 
-const { calls } = vi.hoisted(() => ({ calls: [] as unknown[] }));
+type QueryArgs = { options: Record<string, unknown> & { abortController: AbortController } };
+const { calls, fake } = vi.hoisted(() => ({
+  calls: [] as unknown[],
+  /** One call's stream in place of the default success; cleared once used. */
+  fake: { next: undefined as undefined | ((args: QueryArgs) => AsyncGenerator<unknown>) },
+}));
 vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
-  query: (args: unknown) => {
+  query: (args: QueryArgs) => {
     calls.push(args);
+    const next = fake.next;
+    fake.next = undefined;
+    if (next) return next(args);
     return (async function* () {
       yield { type: "result", subtype: "success", is_error: false, result: "the summary", total_cost_usd: 0.42, duration_ms: 1200, num_turns: 1,
         usage: { input_tokens: 150_000, output_tokens: 900, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } };
@@ -27,9 +35,39 @@ describe("force summarizer", () => {
       models: { [resolveModelName("sonnet")!]: { input: 150_000, output: 900, cacheRead: 0, cacheCreated: 0, webSearch: 0, costUsd: 0.42 } },
     }));
     const opts = (calls[0] as { options: Record<string, unknown> }).options;
-    expect(opts).toMatchObject({ tools: [], mcpServers: {}, settingSources: [], persistSession: false });
+    expect(opts).toMatchObject({ tools: [], allowedTools: [], mcpServers: {}, strictMcpConfig: true, settingSources: [], plugins: [], persistSession: false });
     expect(opts).not.toHaveProperty("maxTurns");
     expect(opts.env).toMatchObject({ CLAUDE_CODE_DISABLE_TERMINAL_TITLE: "1", CLAUDE_CODE_MAX_RETRIES: "2" });
+  });
+
+  const stretch = { from: "a", to: "b", events: 3, label: "whole day x", text: "conversation" };
+
+  it("throws on an error result, after reporting what it cost", async () => {
+    fake.next = async function* () {
+      yield { type: "result", subtype: "error_during_execution", is_error: true, errors: ["overloaded", "gave up"], total_cost_usd: 0.01 };
+    };
+    const onUsage = vi.fn();
+    await expect(sdkForceSummarizer({ model: "sonnet", onUsage })(stretch))
+      .rejects.toThrow("summary call failed (error_during_execution): overloaded; gave up");
+    expect(onUsage).toHaveBeenCalledWith(expect.objectContaining({ costUsd: 0.01, subtype: "error_during_execution" }));
+  });
+
+  it("throws on a success result flagged is_error", async () => {
+    fake.next = async function* () {
+      yield { type: "result", subtype: "success", is_error: true, result: "API Error: 529" };
+    };
+    await expect(sdkForceSummarizer({ model: "sonnet" })(stretch)).rejects.toThrow("summary call failed (success): API Error: 529");
+  });
+
+  it("throws when the call outlives its timeout", async () => {
+    fake.next = async function* ({ options }) {
+      // The stream starts, then never reaches a result; the SDK throws once its controller aborts.
+      yield { type: "system", subtype: "init" };
+      const { signal } = options.abortController;
+      await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+      throw new Error("aborted");
+    };
+    await expect(sdkForceSummarizer({ model: "sonnet", timeoutMs: 10 })(stretch)).rejects.toThrow("aborted");
   });
 });
 

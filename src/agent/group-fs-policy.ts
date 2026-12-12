@@ -2,7 +2,7 @@ import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { expandTilde } from "./bash-write-targets.js";
-import { abs, foldPath, isInside, isInsideExact, realResolve } from "./permission-paths.js";
+import { abs, FILE_WRITE_TOOLS, filePathOf, foldPath, isInside, isInsideExact, realResolve } from "./permission-paths.js";
 import { attachmentPathsIn, barredSearch, effectiveSearchRoot, SEARCH_TOOLS, SEND_MESSAGE_TOOL } from "./private-memory-access.js";
 import { isEnoent } from "../fs-utils.js";
 import { log } from "../logger.js";
@@ -294,7 +294,6 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
 // ---------------------------------------------------------------------------
 
 const READ_TOOLS: ReadonlySet<string> = new Set(["Read"]);
-const WRITE_TOOLS: ReadonlySet<string> = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
 
 /**
  * `p` as spelled (absolute) and as the kernel resolves it; null when it cannot
@@ -410,15 +409,15 @@ export function groupPathDenial(
   policy: GroupPathPolicy,
 ): string | null {
   const ti = toolInput && typeof toolInput === "object" ? toolInput as Record<string, unknown> : {};
-  const pathTool = READ_TOOLS.has(toolName) || WRITE_TOOLS.has(toolName);
+  const pathTool = READ_TOOLS.has(toolName) || FILE_WRITE_TOOLS.has(toolName);
   const isSearch = SEARCH_TOOLS.has(toolName);
   if (!pathTool && !isSearch && toolName !== SEND_MESSAGE_TOOL) return null;
   if (policy.unresolvable) return `the sandbox for this turn cannot be established (${policy.unresolvable})`;
   const r = resolveGroupPathPolicy(policy, cwd);
   if (pathTool) {
-    const p = toolName === "NotebookEdit" ? ti.notebook_path : ti.file_path;
+    const p = filePathOf(toolName, ti);
     if (typeof p !== "string") return null;
-    return WRITE_TOOLS.has(toolName) ? writeDenial(p, cwd, r) : readDenial(p, cwd, r);
+    return FILE_WRITE_TOOLS.has(toolName) ? writeDenial(p, cwd, r) : readDenial(p, cwd, r);
   }
   if (isSearch) {
     if (barredSearch(toolName, toolInput, { cwd, barredDirs: [...policy.denyDirs, ...policy.denyPrefixes] })) {

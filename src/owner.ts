@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { zodIssueDetail } from "./zod-issues.js";
 import {
   dmSessionKeyForIdentity,
   isGroupSessionKey,
@@ -179,9 +180,7 @@ export function resolveOwner(input: {
       }
       return { owner: normalizeOwner(parsed.data), source: "owner", notices, issues };
     }
-    const detail = parsed.error.issues
-      .map((issue) => (issue.path.length ? `${issue.path.join(".")}: ${issue.message}` : issue.message))
-      .join("; ");
+    const detail = zodIssueDetail(parsed.error);
     issues.push(`owner: ${detail}`);
   }
 

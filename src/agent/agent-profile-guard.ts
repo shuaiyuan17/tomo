@@ -1,7 +1,7 @@
 // Per-agent permission scoping, config `agentProfiles` (moved from permissions.ts).
 import { config, RESERVED_AGENT_TYPE, type AgentProfile } from "../config.js";
 import { log } from "../logger.js";
-import { pathCandidates } from "./permission-paths.js";
+import { FILE_WRITE_TOOLS, filePathOf, pathCandidates } from "./permission-paths.js";
 import { writeVerbIn, writeTargets, segmentSpans, segmentWords, isCutOf, segmentCwd, HARMLESS_REDIRECT_TARGET, redirectTargets, isAbsoluteish, pathishTokens, landsIn, landsInWriteRoot } from "./bash-write-targets.js";
 import { MONITOR_TOOL } from "./private-memory-guard.js";
 
@@ -59,9 +59,6 @@ import { MONITOR_TOOL } from "./private-memory-guard.js";
  * applies — and a PreToolUse denial bypasses `canUseTool` anyway, the same
  * property the private-memory bar (`private-memory-guard.ts`) relies on.
  */
-
-/** Tools whose whole job is to write one named file. */
-const AGENT_WRITE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
 
 /** Tool-input fields that can name a path. `content` is deliberately absent:
  *  prose that happens to quote a protected path is not an access. */
@@ -185,8 +182,8 @@ export function agentProfileDenial(
   const secret = secretMentionDenial(profile, toolName, ti, cwd);
   if (secret) return secret;
 
-  if (AGENT_WRITE_TOOLS.has(toolName)) {
-    const p = toolName === "NotebookEdit" ? ti.notebook_path : ti.file_path;
+  if (FILE_WRITE_TOOLS.has(toolName)) {
+    const p = filePathOf(toolName, ti);
     if (typeof p !== "string") return null;
     return writeDenial(profile, p, cwd, toolName);
   }

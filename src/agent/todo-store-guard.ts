@@ -1,9 +1,8 @@
 // PreToolUse guard: the todo store is written by the todo tools only.
 import { isAbsolute, resolve as pathResolve } from "node:path";
 import { log } from "../logger.js";
-import { bashTokens, pathCandidates } from "./permission-paths.js";
+import { bashTokens, FILE_WRITE_TOOLS, filePathOf, pathCandidates } from "./permission-paths.js";
 import { landsInPrivate } from "./private-memory-reach.js";
-import { HOME_WRITE_TOOLS } from "./private-memory-access.js";
 import { commandSegments, commandWordIndex, expandTilde, landsIn, redirectTargets } from "./bash-write-targets.js";
 
 export { commandWordIndex };
@@ -54,8 +53,8 @@ const DESTRUCTIVE: ReadonlySet<string> = new Set(["rm", "rmdir", "mv"]);
 export function isTodoStoreWrite(toolName: string, toolInput: unknown, ctx: { cwd: string; todosDir: string }): boolean {
   if (!toolInput || typeof toolInput !== "object") return false;
   const ti = toolInput as Record<string, unknown>;
-  if (HOME_WRITE_TOOLS.has(toolName)) {
-    const p = toolName === "NotebookEdit" ? ti.notebook_path : ti.file_path;
+  if (FILE_WRITE_TOOLS.has(toolName)) {
+    const p = filePathOf(toolName, ti);
     if (typeof p !== "string") return false;
     return landsInPrivate(expandTilde(p), { cwd: ctx.cwd, memoryDir: ctx.todosDir, privateDir: ctx.todosDir });
   }

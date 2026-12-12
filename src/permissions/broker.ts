@@ -5,7 +5,7 @@ import { dirname, isAbsolute, join, normalize } from "node:path";
 import type { Channel, IncomingMessage } from "../channels/types.js";
 import { log } from "../logger.js";
 import { expandTilde } from "../agent/bash-write-targets.js";
-import { resolvedDenyDir } from "../agent/bash-sandbox.js";
+import { kernelRealPath } from "../agent/bash-sandbox.js";
 import type { GroupSandboxConfig, GroupSandboxEntry } from "../agent/group-fs-policy.js";
 import { scrubKnownSecrets } from "../credentials/redactor.js";
 
@@ -207,7 +207,7 @@ export function resolveRequestedPath(p: string, workspaceDir: string): string | 
   const expanded = expandTilde(trimmed);
   if (expanded.split("/").includes("..")) return null;
   const absolute = normalize(isAbsolute(expanded) ? expanded : join(workspaceDir, expanded));
-  const real = resolvedDenyDir(absolute.length > 1 ? absolute.replace(/\/+$/, "") : absolute);
+  const real = kernelRealPath(absolute.length > 1 ? absolute.replace(/\/+$/, "") : absolute);
   return real;
 }
 

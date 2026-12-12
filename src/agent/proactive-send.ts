@@ -13,7 +13,7 @@ import {
 import { extractAttachments } from "./text-utils.js";
 import { isPrivateAttachmentPath } from "./permissions.js";
 import { DELIVERY_FAILED_MARKER } from "./block-transcript.js";
-import { groupParts, groupSendProvablyUnsent, type DeliverySegment } from "./delivery-pipeline.js";
+import { groupParts, provablyNoPartSent, type DeliverySegment } from "./delivery-pipeline.js";
 import { detectFabricatedMarkers, markFabricatedText, recordFabricatedMarkers } from "./inbound-markers.js";
 import { normalizeSendTarget } from "./send-target.js";
 import { formatTomoEvent } from "../tomo-event.js";
@@ -212,7 +212,7 @@ export class ProactiveSendService {
           textDelivered = true;
           for (const i of group.files) groupedFiles.add(i);
         } catch (err) {
-          if (groupSendProvablyUnsent(err)) {
+          if (provablyNoPartSent(err)) {
             log.warn({ err, sessionKey }, "Direct send: grouped send refused before anything went out; sending the pieces separately");
           } else {
             // Not proven unsent: fails the send as a failed text send does,

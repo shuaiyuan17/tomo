@@ -25,7 +25,7 @@ import { MONITOR_TOOL } from "./private-memory-guard.js";
  * backticks and pipes, any of which can assemble a command no token scan here
  * can see. An agent that wants out gets out.
  *
- * THREE LIMITS WORTH KNOWING BEFORE YOU RELY ON THIS.
+ * FOUR LIMITS WORTH KNOWING BEFORE YOU RELY ON THIS.
  *
  *  1. THE DAEMON DOES NOT KNOW A SUBAGENT'S CWD. The Agent tool's
  *     `isolation: "worktree"` never reports the worktree path back, so a
@@ -57,7 +57,7 @@ import { MONITOR_TOOL } from "./private-memory-guard.js";
  * Why PreToolUse and not `canUseTool`: `canUseTool` is handed an opaque
  * `agentID` with no `agent_type` (sdk.d.ts), so it cannot tell WHICH profile
  * applies — and a PreToolUse denial bypasses `canUseTool` anyway, the same
- * property the private-memory bar above relies on.
+ * property the private-memory bar (`private-memory-guard.ts`) relies on.
  */
 
 /** Tools whose whole job is to write one named file. */
@@ -306,7 +306,7 @@ function bashDenial(profile: AgentProfile, cmd: string, cwd: string): string | n
     }
   }
 
-  return verb ? writeVerbTargetDenial(profile, cmd, verb, cwd) : null;
+  return verb ? writeVerbTargetDenial(profile, cmd, cwd) : null;
 }
 
 /**
@@ -370,7 +370,6 @@ function withoutCuts(pieces: string[], words: string[], literal: boolean): strin
 function writeVerbTargetDenial(
   profile: AgentProfile,
   cmd: string,
-  verb: string,
   cwd: string,
 ): string | null {
   for (const span of segmentSpans(cmd)) {
@@ -403,6 +402,5 @@ function writeVerbTargetDenial(
       return `\`${segVerb}\` writes under \`${outsideCwd}\` (git -C / --work-tree), which is outside this agent's writeRoots.`;
     }
   }
-  void verb;
   return null;
 }

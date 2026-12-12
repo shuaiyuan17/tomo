@@ -91,7 +91,8 @@ export interface ChatCommandDeps {
 
 /**
  * Handles slash commands typed in chat (/new, /model, /status, /pet,
- * /cost, /restore, /login, /mcp, /pause, /resume, /rewind, /tasks, /todo).
+ * /cost, /usage, /restore, /login, /mcp, /pause, /resume, /rewind, /tasks,
+ * /todo, /summon, /dismiss).
  * Wired to Channel.onCommand by the Agent.
  */
 export class ChatCommandHandler {
@@ -304,10 +305,9 @@ export class ChatCommandHandler {
 
     if (command === "usage") {
       // /usage exposes account-wide plan + utilization + scoped caps, so gate it
-      // EXACTLY like /login: owner's private DM only, and — unlike /model and
-      // /restore — it never falls open when no identities exist (channels
-      // default to open, so a bare DM must not read the owner's subscription
-      // state). A group is shared, so any member is refused regardless.
+      // EXACTLY like /login: owner's private DM only. A group is shared, so
+      // it is refused there even to the owner (/model and /restore only check
+      // the sender); with no owner configured nobody passes.
       if (isGroupSessionKey(`${channel.name}:${chatId}`)) {
         await this.reply(channel, chatId, t("dmOnly", { command: "usage" }));
         return;
@@ -628,9 +628,8 @@ export class ChatCommandHandler {
     const identity = this.ownerFor(channel, senderId);
     if (!identity) {
       log.warn({ channel: channel.name, chatId }, "/login refused (sender is not the owner)");
-      // /login mutates Claude credentials, so unlike /model and /restore it
-      // never falls open when no identities exist — instead point the user at
-      // the setup path.
+      // /login mutates Claude credentials: only the owner, and with no owner
+      // configured nobody — the reply then points at the setup path.
       await this.reply(channel, chatId, !config.owner ? t("noOwnerRetry", { command: "login" }) : t("login.ownerOnly"));
       return;
     }

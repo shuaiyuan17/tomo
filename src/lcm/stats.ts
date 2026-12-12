@@ -3,8 +3,6 @@ import { getSdkSessionPath } from "../sessions/index.js";
 import { readJsonlFileSync } from "../jsonl.js";
 import type { TranscriptEvent } from "../sessions/transcript-event.js";
 
-export type SdkEvent = TranscriptEvent;
-
 export interface ResolvedTimeRange {
   fromIdx: number;
   toIdx: number;
@@ -66,7 +64,7 @@ export function resolveTimeRange(
   const toMs = parseLocalTimeBoundary(toTime, "end");
   if (!Number.isFinite(fromMs) || !Number.isFinite(toMs)) return null;
 
-  const events = readJsonlFileSync<SdkEvent>(path);
+  const events = readJsonlFileSync<TranscriptEvent>(path);
   let convIdx = 0;
   let firstIdx = -1;
   let lastIdx = -1;
@@ -151,11 +149,11 @@ export function computeContextStats(
   const path = getSdkSessionPath(sdkSessionId, sdkSessionsDir);
   if (!existsSync(path)) return null;
 
-  return computeContextStatsFromEvents(readJsonlFileSync<SdkEvent>(path));
+  return computeContextStatsFromEvents(readJsonlFileSync<TranscriptEvent>(path));
 }
 
 /** Same estimator for the CLI and bounded readers (web Study): no second counting method. */
-export function computeContextStatsFromEvents(sdkEvents: Iterable<SdkEvent>): ContextStatsResult {
+export function computeContextStatsFromEvents(sdkEvents: Iterable<TranscriptEvent>): ContextStatsResult {
   const events: ParsedEvent[] = [];
 
   for (const e of sdkEvents) {

@@ -215,7 +215,7 @@ afterAll(async () => {
   const { rmSync } = await import("node:fs");
   rmSync(mockConfig.sdkSessionsDir, { recursive: true, force: true });
 });
-const { LiveSessionManager, SKILLS_RELOAD_WAIT_MS, PROMPT_VARIANT_SWITCH_WAIT_MS, PROMPT_VARIANT_SWITCH_POLL_MS, IDLE_REAP_SWEEP_MS, IDLE_REAP_CLOSE_WAIT_MS, SDK_CLI_KILL_MS, SHUTDOWN_FLUSH_TIMEOUT_MS, SHUTDOWN_NOT_PROCESSED, PROMPT_RETIRE_BACKGROUND_WAIT_MS, PROMPT_RETIRE_REPORT_WAIT_MS } = await import("../src/agent/live-session-manager.js");
+const { LiveSessionManager, SKILLS_RELOAD_WAIT_MS, PROMPT_VARIANT_SWITCH_WAIT_MS, PROMPT_VARIANT_SWITCH_POLL_MS, IDLE_REAP_SWEEP_MS, IDLE_REAP_CLOSE_WAIT_MS, SDK_CLI_KILL_MS, SHUTDOWN_FLUSH_TIMEOUT_MS, SHUTDOWN_NOT_PROCESSED, PROMPT_RETIRE_BACKGROUND_WAIT_MS, TASK_REPORT_WAIT_MS } = await import("../src/agent/live-session-manager.js");
 const { log } = await import("../src/logger.js");
 const { SdkResultError } = await import("../src/agent/live-session.js");
 const { SharedPromptUnavailableError, SteerDeclinedError } = await import("../src/agent/sdk-result.js");
@@ -476,7 +476,7 @@ describe("LiveSessionManager session lifecycle", () => {
     await flushMicrotasks();
     expect(session.closed).toBe(false);
     expect(session.turnWaits).toHaveLength(1);
-    expect(session.turnWaits[0].timeoutMs).toBeLessThanOrEqual(PROMPT_RETIRE_REPORT_WAIT_MS);
+    expect(session.turnWaits[0].timeoutMs).toBeLessThanOrEqual(TASK_REPORT_WAIT_MS);
 
     // It starts, runs, and ends: now the session retires.
     session.awaitingReport = false;
@@ -1100,7 +1100,7 @@ describe("LiveSessionManager idle reaper", () => {
     // The report was folded into a turn that was already running, so the flag
     // never clears: past the window it must not keep the session alive.
     const { manager, fake, key } = await idleSession();
-    Object.assign(fake, { awaitingReport: true, awaitingReportAgeMs: PROMPT_RETIRE_REPORT_WAIT_MS });
+    Object.assign(fake, { awaitingReport: true, awaitingReportAgeMs: TASK_REPORT_WAIT_MS });
     expect(manager.reapIdleSessions(fake.lastActivityAt() + HOUR)).toEqual([key]);
     expect(fake.closed).toBe(true);
   });

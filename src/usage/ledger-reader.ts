@@ -1,7 +1,7 @@
 import { closeSync, fstatSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { isWellFormedTaskId, taskIdFromSessionKey } from "../sessions/keys.js";
-import { BACKFILL_FILE, LEDGER_FILE_RE, readLedgerStarted, usageCategory, type UsageCategory, type UsageLedgerRow, type UsageSource } from "./ledger.js";
+import { BACKFILL_FILE, LEDGER_FILE_RE, readLedgerStarted, USAGE_SOURCES, usageCategory, type UsageCategory, type UsageLedgerRow, type UsageSource } from "./ledger.js";
 
 /**
  * What the Cost page needs of a ledger row: the row minus its snapshot (the
@@ -29,7 +29,7 @@ export interface CostRow {
   cloud?: true;
 }
 
-const SOURCES = new Set<UsageSource>(["owner", "group", "cron", "system", "delegate", "heartbeat", "restart", "background", "task", "task-relay"]);
+const SOURCES = new Set<UsageSource>(USAGE_SOURCES);
 
 /**
  * How the owning session's turns for its tasks began, before they had a

@@ -663,7 +663,7 @@ export function landsIn(p: string, roots: string[], cwd: string, includeAncestor
  *
  * An ALLOW predicate, so it uses the case-SENSITIVE {@link isInsideExact} and
  * an unresolvable path answers false — the same conservative fold the
- * `.claude/skills/` re-allow at the top of this file makes, and for the same
+ * `.claude/skills/` re-allow in `skills-guard.ts` makes, and for the same
  * reason: a comparison that fails here costs a denial, while one that
  * over-matches hands out a write. Folding the case here would accept
  * `<root>/../OTHER` spellings on a case-sensitive volume that are genuinely

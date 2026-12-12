@@ -4,6 +4,7 @@ import { redactText } from "./redact-command.js";
 import type { ToolActivity, ToolOutcome } from "./protocol.js";
 import { webSessionId } from "./owner.js";
 import { extractAttachments } from "../agent/text-utils.js";
+import { TODO_ACTIONS, WAITING_ON } from "../todos/types.js";
 
 /**
  * Tomo's own tools (the in-process `tomo-internal` MCP server) as the web UI
@@ -139,12 +140,12 @@ export function toolActivity(name: string, input: Record<string, unknown>): Tool
     case "list_sessions": case "schedule_list": case "home_check": case "list_people": case "pet_status":
       return { kind: tool };
     case "todo_add": {
-      const title = line(input.title); const next = line(input.next); const waitingOn = oneOf(input.waiting_on, ["me", "owner", "external"] as const);
+      const title = line(input.title); const next = line(input.next); const waitingOn = oneOf(input.waiting_on, WAITING_ON);
       if (!title || !next || !waitingOn) return undefined;
       return { kind: tool, title, next, waitingOn, ...optional("reviewIn", line(input.review_in)), ...optional("ref", line(input.ref)) };
     }
     case "todo_resolve": {
-      const id = line(input.id); const action = oneOf(input.action, ["done", "drop", "snooze", "handoff"] as const);
+      const id = line(input.id); const action = oneOf(input.action, TODO_ACTIONS);
       if (!id || !action) return undefined;
       return { kind: tool, id, action, ...optional("until", line(input.until)), ...optional("reason", line(input.reason)),
         ...optional("evidence", line(input.evidence)), ...optional("next", line(input.next)) };

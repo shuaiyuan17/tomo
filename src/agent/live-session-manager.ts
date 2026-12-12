@@ -47,18 +47,13 @@ import { isContextOverflowError } from "./api-errors.js";
 export const PROMPT_RETIRE_BACKGROUND_WAIT_MS = 2 * 60 * 60 * 1000;
 
 /**
- * After the background set drains, how long to wait for the follow-up turn
- * that reports the finished task before retiring without it.
+ * After the background set drains, how long the follow-up turn that reports
+ * the finished task counts as still due: a prompt-stale retirement waits this
+ * long for it, and the idle reaper, a compact reservation and the
+ * prompt-variant switch hold off for this long.
  */
-export const PROMPT_RETIRE_REPORT_WAIT_MS = 10 * 60 * 1000;
+export const TASK_REPORT_WAIT_MS = 10 * 60 * 1000;
 
-/**
- * Structural equality for two MCP server configs. Only used to recognize a
- * redundant hot-mount, so JSON is enough: these are plain config records
- * (url/headers/args), and an SDK server carries a non-serializable `instance`
- * that stringifies to the same shape only when it is literally the same
- * object — which the identity check below already covers.
- */
 /**
  * Whether the session on `key` compacts inside its live process (SDK
  * auto-compaction is on for it: a group with `lcm.groupCompactStyle = "sdk"`)
@@ -71,6 +66,13 @@ function compactsInProcess(key: string): boolean {
   return !isTaskSessionKey(key) && !usesLcmCompact(key);
 }
 
+/**
+ * Structural equality for two MCP server configs. Only used to recognize a
+ * redundant hot-mount, so JSON is enough: these are plain config records
+ * (url/headers/args), and an SDK server carries a non-serializable `instance`
+ * that stringifies to the same shape only when it is literally the same
+ * object — which the identity check below already covers.
+ */
 function sameServerConfig(a: McpServerConfig | undefined, b: McpServerConfig): boolean {
   if (a === b) return true;
   if (!a) return false;
@@ -222,7 +224,7 @@ export interface LiveSessionManagerDeps {
    * over by the prompt build itself, `SessionContext.onPromptContext`).
    * `strict: true` throws rather than return a partial read; `strict: false`
    * reads as the prompt builder does. Optional: without it a live session is
-   * never told of, nor retired for, a memory change.
+   * never told of a memory change.
    */
   promptContextSnapshot?(key: string, opts: { strict: boolean }): PromptContextLines;
   getSdkSessionId(key: string): string | undefined;
@@ -476,7 +478,7 @@ export class LiveSessionManager {
   /**
    * Background work on the key's live session that a compact reload would
    * cut: live non-ambient tasks, and a drained task whose report turn is
-   * still due (bounded like retireWhenIdle's report wait). Nothing without a
+   * still due (bounded by TASK_REPORT_WAIT_MS). Nothing without a
    * live session.
    */
   backgroundState(key: string): BackgroundState {
@@ -485,7 +487,7 @@ export class LiveSessionManager {
     if (!live?.isAlive()) return { activeBackgroundTasks: 0, awaitingTaskReport: false, backgroundingInFlight };
     return {
       activeBackgroundTasks: live.activeBackgroundTaskCount(),
-      awaitingTaskReport: live.isAwaitingTaskReportWithin(PROMPT_RETIRE_REPORT_WAIT_MS),
+      awaitingTaskReport: live.isAwaitingTaskReportWithin(TASK_REPORT_WAIT_MS),
       backgroundingInFlight,
     };
   }
@@ -1205,7 +1207,7 @@ export class LiveSessionManager {
         // Drained: wait for the follow-up turn that reports the task's
         // result. Bounded separately, since the result may instead have been
         // folded into a turn that was already running.
-        if (!(await session.waitForTurnStart(Math.min(remaining, PROMPT_RETIRE_REPORT_WAIT_MS)))) {
+        if (!(await session.waitForTurnStart(Math.min(remaining, TASK_REPORT_WAIT_MS)))) {
           backgroundCapHit = true;
         }
       }
@@ -1484,7 +1486,7 @@ export class LiveSessionManager {
     session.close();
     this.forgetSessionState(key, session);
     const gone: Promise<void> = withTimeout(session.whenClosed(), IDLE_REAP_CLOSE_WAIT_MS).then((exited) => {
-      if (!exited) log.warn({ key, timeoutMs: IDLE_REAP_CLOSE_WAIT_MS }, "Reaped session's CLI did not exit in time; resuming anyway");
+      if (!exited) log.warn({ key, timeoutMs: IDLE_REAP_CLOSE_WAIT_MS }, "Closed session's CLI did not exit in time; resuming anyway");
       this.closing.delete(session);
       if (this.liveSessions.get(key) === session) this.liveSessions.delete(key);
     });
@@ -1789,10 +1791,6 @@ export class LiveSessionManager {
     } catch (err) {
       // Declined before injection: nothing ran. The caller re-queues it.
       if (err instanceof SteerDeclinedError) throw err;
-      // A turn the CLI ended on an error result is NOT a session error:
-      // runTurnOnSession already recorded it; let it through to TurnRunner's
-      // error policy untouched. Never retried — the conversation is intact,
-      // and a re-run would re-send any blocks that already shipped.
       // Stopped on purpose by /rewind. Never retried: the turn may already
       // have run tools, and re-running it from the top would repeat them.
       // Whatever it failed with (a "Session is closed" from a send that had
@@ -1801,6 +1799,10 @@ export class LiveSessionManager {
       if (token.interrupted) throw new TurnInterruptedError();
       // Refused before anything reached the model. The caller answers it.
       if (err instanceof SharedPromptUnavailableError) throw err;
+      // A turn the CLI ended on an error result is NOT a session error:
+      // runTurnOnSession already recorded it; let it through to TurnRunner's
+      // error policy untouched. Never retried — the conversation is intact,
+      // and a re-run would re-send any blocks that already shipped.
       // One exception: a resume that can't find its conversation. Current SDKs
       // report it as a zero-turn error result instead of throwing, so nothing
       // ran and the reset-and-retry below must still fire (see isResumeMissing).
@@ -2066,7 +2068,7 @@ export class LiveSessionManager {
   private workBlocker(key: string, session: LiveSession): string | undefined {
     if (this.mcpReservations.has(key)) return "an MCP reconnect is running";
     if (session.hasAnyLiveTasks()) return "background tasks are running";
-    if (session.isAwaitingTaskReportWithin(PROMPT_RETIRE_REPORT_WAIT_MS)) return "a background task's report is due";
+    if (session.isAwaitingTaskReportWithin(TASK_REPORT_WAIT_MS)) return "a background task's report is due";
     if ((this.backgroundingInFlight.get(key) ?? 0) > 0) return "a task is moving to the background";
     if (this.isCompactPending(key)) return "a compact is waiting on its reload";
     return undefined;

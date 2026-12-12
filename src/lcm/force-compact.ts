@@ -11,6 +11,7 @@ import { globalFreshTailStartIdx, localDateTag } from "./blocks.js";
 import { pruneTools } from "./prune-tools.js";
 import { computeContextStatsFromEvents, estimateTokens } from "./stats.js";
 import { capStaleUsageInFile } from "./stale-usage.js";
+import { withoutHeaderForMerge } from "./summary-reader.js";
 
 /**
  * FORCED COMPACTION — the disk half (the daemon half, which stops the session
@@ -380,7 +381,7 @@ function selectRunFrom(
   });
   const tag = adjacent ? blockTag : undefined;
   const existingBlock = (tag ? sameDay : [])
-    .map((i) => textOfContent(events[i].message?.content, "\n").replace(/^\[[^\]\n]*\]\s*/, "").trim())
+    .map((i) => withoutHeaderForMerge(textOfContent(events[i].message?.content, "\n")).trim())
     .filter(Boolean).join("\n\n") || undefined;
   const lines = chosen.map((i) => renderEventForSummary(chain[i])).filter(Boolean);
   if (existingBlock) lines.unshift(`[earlier summary of ${day}, to be merged into the new block]\n${existingBlock}`);

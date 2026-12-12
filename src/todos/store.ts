@@ -6,6 +6,7 @@ import { DEFAULT_TODOS, type TodoConfig } from "./limits.js";
 import { withFileLockSync, type FileLockOptions } from "../file-lock.js";
 import { writeJsonAtomicSync, isEnoent } from "../fs-utils.js";
 import { errorMessage } from "../error-text.js";
+import { TODO_ACTIONS, TODO_RESOLUTIONS, TODO_SOURCES, WAITING_ON, type TodoAction, type TodoResolutionKind, type TodoSource, type WaitingOn } from "./types.js";
 
 /**
  * The todo primitive's store: commitments that outlive a conversation.
@@ -26,13 +27,6 @@ import { errorMessage } from "../error-text.js";
  * every read and write refuses until the file is fixed, so a bad read can
  * never be saved back as "no todos".
  */
-
-export type WaitingOn = "me" | "owner" | "external";
-export type TodoSource = "owner" | "self";
-export type TodoAction = "done" | "drop" | "snooze" | "handoff";
-
-export const WAITING_ON: readonly WaitingOn[] = ["me", "owner", "external"];
-export const TODO_ACTIONS: readonly TodoAction[] = ["done", "drop", "snooze", "handoff"];
 
 export interface TodoItem {
   /** `t-<n>`: short, stable, never reused. */
@@ -58,7 +52,7 @@ export interface TodoItem {
 
 /** A line of `done.ndjson`. */
 export interface TodoResolution extends TodoItem {
-  resolution: "done" | "drop";
+  resolution: TodoResolutionKind;
   resolved_at: string;
   resolved_by: TodoSource;
   reason?: string;
@@ -175,22 +169,22 @@ const itemSchema = z.looseObject({
   id: z.string().regex(/^t-\d+$/),
   title: z.string(),
   next: z.string(),
-  waiting_on: z.enum(["me", "owner", "external"]),
+  waiting_on: z.enum(WAITING_ON),
   review_at: z.string().refine((v) => !Number.isNaN(Date.parse(v)), "expected an ISO timestamp"),
   ref: z.string().optional(),
   session: z.string().min(1),
   created_at: z.string(),
   updated_at: z.string(),
-  source: z.enum(["owner", "self"]),
+  source: z.enum(TODO_SOURCES),
   snoozes: z.number().int().min(0),
   snooze_reason: z.string().optional(),
 });
 
 /** A `done.ndjson` line a reader can show: an item plus how it was closed. */
 const resolutionSchema = itemSchema.extend({
-  resolution: z.enum(["done", "drop"]),
+  resolution: z.enum(TODO_RESOLUTIONS),
   resolved_at: z.string().refine((v) => !Number.isNaN(Date.parse(v)), "expected an ISO timestamp"),
-  resolved_by: z.enum(["owner", "self"]),
+  resolved_by: z.enum(TODO_SOURCES),
   reason: z.string().optional(),
   evidence: z.string().optional(),
 });
@@ -221,7 +215,7 @@ export function parseTodoFile(raw: string, path: string): StoreFile {
   }
   const parsed = fileSchema.safeParse(data);
   if (!parsed.success) throw new TodoStoreReadError(path, new Error(parsed.error.issues[0]?.message ?? "invalid shape"));
-  const file = parsed.data as unknown as StoreFile;
+  const file: StoreFile = parsed.data;
   const ids = new Set<string>();
   for (const item of file.items) {
     if (ids.has(item.id)) throw new TodoStoreReadError(path, new Error(`duplicate id ${item.id}`));
@@ -246,7 +240,7 @@ export function parseResolutions(raw: string): TodoResolution[] {
     let data: unknown;
     try { data = JSON.parse(text); } catch { continue; }
     const parsed = resolutionSchema.safeParse(data);
-    if (parsed.success && !records.has(parsed.data.id)) records.set(parsed.data.id, parsed.data as unknown as TodoResolution);
+    if (parsed.success && !records.has(parsed.data.id)) records.set(parsed.data.id, parsed.data);
   }
   return [...records.values()];
 }

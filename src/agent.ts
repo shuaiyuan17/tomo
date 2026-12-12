@@ -146,6 +146,7 @@ const CHANNEL_QUIESCE_TIMEOUT_MS = 10_000;
  * should not hold the daemon open for.
  */
 const MCP_SWEEP_SHUTDOWN_TIMEOUT_MS = 3_000;
+/** The channel `teardown` deadline: the second step described above `CHANNEL_QUIESCE_TIMEOUT_MS`. */
 const CHANNEL_TEARDOWN_TIMEOUT_MS = 10_000;
 /** How long shutdown waits for queued usage-ledger rows (local appends). */
 const USAGE_LEDGER_SHUTDOWN_TIMEOUT_MS = 2_000;
@@ -179,9 +180,9 @@ export class Agent {
   readonly permissionBroker: PermissionBroker;
   private sessions: SessionStore;
   private router: OwnerRouter;
-  /** Owner-facing, rate-limited trace of inbound messages the admission gate refused. */
   /** Made on the first ignored DM (it reads the file once). */
   private ignoredDms: IgnoredDmRecorder | null = null;
+  /** Owner-facing, rate-limited trace of inbound messages the admission gate refused. */
   private readonly blockedInbound = new BlockedInboundLog(undefined, undefined,
     (channelName, chatId, at) => (this.ignoredDms ??= new IgnoredDmRecorder(ignoredDmsPath(config.tomoHome))).record(channelName, chatId, at));
   private sessionQueue = new SessionQueue();
@@ -1272,10 +1273,15 @@ export class Agent {
    * queued, not when the turn completes.
    *
    * Resolves to whether the agent took CUSTODY of the message — see
-   * MessageHandler. `true` covers deliberate drops (allowlist, /pause) as well
-   * as queued work: the decision was made and recorded here, and the channel
-   * should acknowledge the message rather than replay it forever. Only a
-   * batcher already drained for shutdown answers `false`.
+   * MessageHandler. `true` covers deliberate drops (allowlist, /pause, a
+   * message a broker or the OAuth paste consumed) as well as queued work: the
+   * decision was made and recorded here, and the channel should acknowledge
+   * the message rather than replay it forever. `false`: a web message while
+   * Tomo is stopping or a /restore runs, or one that is not the owner's
+   * private chat; or a message the batcher refused past its shutdown drain
+   * that the durable inbox does not hold. Throws `InboxPersistError` when the
+   * inbox write failed on a channel that redelivers what it is not told was
+   * taken.
    */
   private async enqueueMessage(channel: Channel, message: IncomingMessage): Promise<boolean> {
     if (channel.name === "web" && (this.stopping || this.commands.isRestoring || message.isGroup || message.chatId !== "owner")) return false;
@@ -1710,7 +1716,7 @@ export class Agent {
    * refused where else to look — and the enforcement is not total: the
    * system prompt for a dm: session is built once per live session and
    * already carries private people names. The PreToolUse private-memory guard
-   * now DOES cover a summoned turn (see `agent/permissions.ts`, gated on
+   * now DOES cover a summoned turn (see `agent/private-memory-guard.ts`, gated on
    * `isOwnAudienceTurn`), so Read/Grep over memory/private are blocked by path
    * and Bash runs inside a `sandbox-exec` profile that denies the directory in
    * the kernel (`agent/bash-sandbox.ts`) — but the norm is still the right thing
@@ -2277,8 +2283,8 @@ export class Agent {
    * private people subtree (`memory/private/people/`) and the owner's DM
    * transcript are off limits for such a turn — see `internal-server.ts`,
    * which gates `buildPeopleTools`/`buildRecallTools` on this, and
-   * `agent/permissions.ts`, whose PreToolUse hook gates the private memory
-   * FILES on it.
+   * `agent/private-memory-guard.ts`, whose PreToolUse hook gates the private
+   * memory FILES on it.
    */
   isOwnAudienceTurn(sessionKey: string): boolean {
     return this.turnAudiences.isOwnAudienceTurn(sessionKey);
@@ -2544,7 +2550,7 @@ export class Agent {
       this.recordLatestInboundMessage(key, channel, message);
       const transcriptText = this.formatGroupText(channel, message, key, people);
       // No web requestId here: it only matters for web input, and web never
-      // coalesces (canCoalesce in enqueueMessage). If web ever reaches
+      // coalesces (canCoalesce in dispatchInbound). If web ever reaches
       // this path, its records would lack the requestId the browser pairs on,
       // so say so loudly instead of silently writing them.
       // Diagnostic only: a logging failure must not abort the batch.
@@ -3965,7 +3971,7 @@ export class Agent {
    *
    * `webRequestId` adds `requestId: message.id` for web input (the browser
    * pairs its pending bubble on it). The batch path passes false: web never
-   * coalesces (see canCoalesce in enqueueMessage), and the batch path has
+   * coalesces (see canCoalesce in dispatchInbound), and the batch path has
    * never written a requestId.
    */
   private appendInboundUser(

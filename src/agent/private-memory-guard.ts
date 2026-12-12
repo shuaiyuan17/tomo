@@ -33,10 +33,12 @@ export type PrivateMemoryBar = "group-session" | "summoned-turn";
 /**
  * The ONE place the bar is decided, so every enforcement point agrees.
  *
- * Three enforcement points now read it: the PreToolUse hook (sdk-options.ts),
- * the reply-delivery attachment check (delivery-pipeline.ts) and — through the
- * hook — the `send_message` tool. A second, independently-written copy of this
- * rule is how one of them ends up open while the others are shut.
+ * Read by the PreToolUse hook (sdk-options.ts; through it, the `send_message`
+ * tool), by `Agent.isPrivateMemoryBarred` (the outbound `MEDIA:` check in
+ * delivery-pipeline.ts and proactive-send.ts) and `Agent.isAttachmentBarred`,
+ * and by the memory tools' `access` and the permission tool's `scope` getters
+ * (mcp/internal-server.ts). A second, independently-written copy of this rule
+ * is how one of them ends up open while the others are shut.
  *
  * `isGroup` rather than the session key, deliberately: this module has no
  * business parsing session keys (that is `sessions/keys.ts`), and taking the
@@ -130,9 +132,12 @@ export function homeWriteDenialReason(bar: PrivateMemoryBar): string {
  * above gets `EPERM` at `open(2)`, where the path is resolved and the spelling
  * has stopped mattering.
  *
- * This text is what remains for the case where that wrap is unavailable (no
- * `sandbox-exec`, an unwritable profile, a malformed tool input): the shell is
- * withheld, exactly as before. The fallback is WITHHOLD, never an unsandboxed
+ * This text is what remains for the case where that wrap cannot be built: a
+ * malformed tool input (`sandboxedBashInput`), or `sandboxedBashCommand`
+ * returning null — no `sandbox-exec` or no shell on the host, a policy marked
+ * `unresolvable`, a foreign PreToolUse hook that could rewrite the wrap away,
+ * a deny directory whose real path cannot be established, or the profile or
+ * command failing to build. The fallback is WITHHOLD, never an unsandboxed
  * shell, so a host without the sandbox is no worse off than it was and a host
  * with it is not trusted to have it.
  */
@@ -205,9 +210,9 @@ export const BARRED_TURN_TOOLS: ReadonlySet<string> = new Set([
  *  SUBAGENTS GO THROUGH HERE TOO. The SDK propagates the session's hooks into
  *  Agent-tool children, so a delegated `Bash` call on a barred turn reaches
  *  this same PreToolUse callback and is sandboxed by the same arm. That matters:
- *  `agentProfileGuardHooks` below fails OPEN for a subagent type with no
- *  profile, so a subagent is not a way round the bar only because this guard is
- *  not scoped to the main thread. */
+ *  `agentProfileGuardHooks` (agent-profile-guard.ts) fails OPEN for a subagent
+ *  type with no profile, so a subagent is not a way round the bar only because
+ *  this guard is not scoped to the main thread. */
 export function privateMemoryGuardHooks(
   sessionKey: string | undefined,
   bar: () => PrivateMemoryBar | null,

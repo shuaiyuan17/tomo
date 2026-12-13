@@ -13,41 +13,15 @@ import type { PauseKind, SubsessionRecord, SubsessionStatus } from "./types.js";
 /** task_finish's outcome: `unread` when it was refused for input the task has not read. */
 export type FinishOutcome = TransitionOutcome | { ok: false; from: SubsessionStatus | null; record?: SubsessionRecord; refused?: string; unread: number };
 
-/** How a task turn ended, as the agent's turn runner saw it. */
-export interface TaskTurnOutcome {
-  /** Ran to its normal result. */
-  ok: boolean;
-  /** The owner stopped it. */
-  stopped?: boolean;
-  /**
-   * Set by the service, not the runner: the turn was stopped to take newer
-   * input (task_message's interrupt), not by the owner. No failure and no
-   * pause: its inputs go out again with the new one.
-   */
-  interrupted?: boolean;
-  /** Shutdown refused or cut it short: not an outcome at all. */
-  shutdown?: boolean;
-  /**
-   * What the model wrote as plain text (kept out of chat), when it was not a
-   * silent reply. Sent as a fallback when the owner's message got no answer.
-   */
-  response?: string;
-  /**
-   * Set by the service, not the runner: the turn completed, but its answer
-   * to the owner could not be sent. The owner's input is kept (marked as
-   * possibly seen) and the next turn answers again.
-   */
-  answerUndelivered?: boolean;
-  /** A failed turn: what it left of why (see ./failure.ts). */
-  failure?: TurnFailure;
-  /**
-   * The turn stopped at the task's spend cap (a cloud-hosted task's session
-   * budget), in US cents: the task pauses for the owner, whose word alone
-   * raises the cap. `unsent`: it stopped before this turn's prompt went out
-   * (earlier work reached the cap), so nothing the turn carried was delivered.
-   */
-  budget?: { spentCents: number; capCents: number; unsent?: true };
-}
+/** Only facts a backend can report. It cannot decide the service's interrupt or delivery outcome. */
+export type TaskTurnOutcome =
+  | { ok: true; response?: string; budget?: TurnBudget; stopped?: never; shutdown?: never; failure?: never }
+  | { ok: false; failure?: TurnFailure; stopped?: never; shutdown?: never; response?: never; budget?: never }
+  | { ok: false; stopped: true; shutdown?: never; failure?: never; response?: never; budget?: never }
+  | { ok: false; shutdown: true; stopped?: never; failure?: never; response?: never; budget?: never };
+
+/** The cap can be reached by earlier work, before this turn was sent. */
+export interface TurnBudget { spentCents: number; capCents: number; unsent?: true }
 
 export type OwnerMessageResult =
   | { ok: true; record: SubsessionRecord; duplicate: boolean }

@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SUBSESSIONS } from "../src/config.js";
 import { SubsessionService } from "../src/agent/subsessions/service.js";
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
-import { CLOUD_TRAITS, LOCAL_TRAITS, type BackendTraits, type TaskBackend } from "../src/agent/subsessions/backend.js";
+import { ACP_TRAITS, CLOUD_TRAITS, LOCAL_TRAITS, type BackendTraits, type TaskBackend } from "../src/agent/subsessions/backend.js";
 
 let dir = "";
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "tomo-backend-traits-")); });
@@ -30,7 +30,7 @@ interface H {
   notes: string[];
 }
 
-function harness(traits: BackendTraits, quotaPercent = 0): H {
+function harness(traits: BackendTraits, quotaPercent = 0, policy = { known: true, enabled: true }): H {
   const store = new SubsessionStore(join(dir, "subsessions.json"), { strictTransitions: true });
   const h = { store, fakeTurns: [] as string[], fakeCompacts: [] as string[], localTurns: [] as string[], notes: [] as string[] } as H;
   const fake: TaskBackend = {
@@ -76,7 +76,10 @@ function harness(traits: BackendTraits, quotaPercent = 0): H {
     registryTaskKeys: () => [],
     isStopping: () => false,
     quotaReading: () => ({ window: "five_hour", percent: quotaPercent }),
-    managedBackend: () => fake,
+    managedBackend: () => policy.enabled ? fake : undefined,
+    managedSecretsKnown: () => policy.known,
+    acpBackend: () => policy.enabled ? { ...fake, kind: "acp", traits: ACP_TRAITS } : undefined,
+    acpPlace: (agent) => ({ ok: true, agent, cwd: dir }),
     managedLimits: () => ({ budgetCents: 500 }),
     managedCleanup: () => fake,
   });
@@ -94,6 +97,39 @@ async function twoTasks(h: H): Promise<{ fake: string; local: string }> {
 }
 
 describe("sub-session backends: lookup by record, traits by backend", () => {
+  it.each(["local", "managed", "acp"] as const)("applies %s policy to the brief, relay and owner message, even if disabled later", async (backend) => {
+    const policy = { known: true, enabled: true };
+    const h = harness(CLOUD_TRAITS, 0, policy);
+    await h.service.recoverAtStartup();
+    h.service.start();
+    const scope = "dm:owner";
+    const external = backend !== "local";
+    const secret = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+    const input = { title: "t", brief: "b", backend, ...(backend === "acp" ? { agent: "codex" } : {}) };
+    const made = h.service.spawn(scope, input);
+    if (!made.ok) throw new Error(made.error);
+    const id = made.record.id;
+    expect(h.service.spawn(scope, { ...input, quote: [secret] }).ok).toBe(!external);
+    expect(h.service.spawn(scope, { ...input, model: "gpt-6-luna" }).ok).toBe(backend === "acp");
+    expect(h.service.relay(id, "ok").ok).toBe(true);
+    expect(h.service.ownerMessage(scope, id, "ok").ok).toBe(true);
+    policy.known = false;
+    expect(h.service.spawn(scope, input).ok).toBe(!external);
+    policy.enabled = false;
+    // A stored task still has its own model policy with its runtime switched off.
+    const existing = h.store.create({ parentKey: scope, title: "idle", brief: "b",
+      ...(backend === "managed" ? { managed: { budgetCents: 500 } } : {}),
+      ...(backend === "acp" ? { acp: { agent: "codex", cwd: dir, scratch: false } } : {}),
+    });
+    expect(h.service.setModel(scope, existing.id, "gpt-6-luna").ok).toBe(backend === "acp");
+    for (const [text, known] of [["unchecked", false], [secret, true]] as const) {
+      policy.known = known;
+      expect(h.service.relay(id, text).ok).toBe(!external);
+      expect(h.service.ownerMessage(scope, id, text).ok).toBe(!external);
+    }
+    h.service.stop();
+  });
+
   it("runs each task's turns on the backend its record names", async () => {
     const h = harness(CLOUD_TRAITS);
     const { fake, local } = await twoTasks(h);

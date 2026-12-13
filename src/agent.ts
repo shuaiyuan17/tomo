@@ -801,7 +801,7 @@ export class Agent {
    * follows. The text it ended with comes back for the service's fallback.
    */
   private runTaskTurn(key: string, prompt: string, opts: { bare: boolean }): Promise<TaskTurnOutcome> {
-    return this.enqueueForSession(key, async () => {
+    return this.enqueueForSession(key, async (): Promise<TaskTurnOutcome> => {
       let stopped = false;
       let shutdown = false;
       let response: string | undefined;
@@ -845,15 +845,13 @@ export class Agent {
       } finally {
         unsubscribe();
       }
-      const failed = !ok && !stopped && !shutdown;
-      return {
-        ok: ok && !stopped && !shutdown, stopped, shutdown,
-        ...(response !== undefined ? { response } : {}),
-        ...(failed && (failure.refusal || failure.errorKind || failure.detail) ? { failure } : {}),
-      };
+      if (shutdown) return { ok: false, shutdown: true };
+      if (stopped) return { ok: false, stopped: true };
+      if (ok) return { ok: true, ...(response !== undefined ? { response } : {}) };
+      return { ok: false, ...(failure.refusal || failure.errorKind || failure.detail ? { failure } : {}) };
     }).catch((err): TaskTurnOutcome => {
       log.error({ err, sessionKey: key }, "Sub-session turn failed in queue");
-      return { ok: false, shutdown: this.stopping };
+      return this.stopping ? { ok: false, shutdown: true } : { ok: false };
     });
   }
 

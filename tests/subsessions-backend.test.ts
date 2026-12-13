@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { LocalBackend, type LocalBackendDeps } from "../src/agent/subsessions/backend.js";
+import { LocalBackend, turnEnd, type LocalBackendDeps } from "../src/agent/subsessions/backend.js";
 
 function deps(): LocalBackendDeps & { calls: string[] } {
   const calls: string[] = [];
   return {
     calls,
-    runTaskTurn: vi.fn(async (key: string, prompt: string, opts: { bare: boolean }) => { calls.push(`run ${key} ${prompt} ${opts.bare}`); return { ok: true }; }),
+    runTaskTurn: vi.fn(async (key: string, prompt: string, opts: { bare: boolean }) => { calls.push(`run ${key} ${prompt} ${opts.bare}`); return { ok: true as const }; }),
     stopSession: vi.fn(async (key: string, ms: number) => { calls.push(`stop ${key} ${ms}`); }),
     closeSession: vi.fn((key: string) => { calls.push(`close ${key}`); }),
     hasTurnInFlight: vi.fn((key: string) => key === "task:s1"),
@@ -57,5 +57,21 @@ describe("LocalBackend", () => {
     expect(backend.hasBackgroundWork(s1)).toBe(false);
     expect(backend.hasLiveSession(s1)).toBe(false);
     expect(() => backend.close(s1)).not.toThrow();
+  });
+});
+
+describe("turn end contract shared by the local, ACP and managed adapters", () => {
+  it("an interrupt only reclassifies an actual stop; shutdown never settles input", () => {
+    expect(turnEnd({ ok: false, stopped: true }, false)).toEqual({ kind: "stopped" });
+    expect(turnEnd({ ok: false, stopped: true }, true)).toEqual({ kind: "interrupted" });
+    expect(turnEnd({ ok: false, shutdown: true }, true)).toEqual({ kind: "shutdown" });
+    expect(turnEnd({ ok: true, response: "answer" }, true)).toMatchObject({ kind: "completed", response: "answer" });
+    expect(turnEnd({ ok: false, failure: { detail: "failed" } }, true)).toEqual({ kind: "failed", failure: { detail: "failed" } });
+  });
+
+  it("the same budget can stop earlier work or the sent prompt; only the latter settles", () => {
+    const budget = { spentCents: 501, capCents: 500 };
+    expect(turnEnd({ ok: true, budget }, false)).toMatchObject({ kind: "completed", budget });
+    expect(turnEnd({ ok: true, budget: { ...budget, unsent: true } }, false)).toMatchObject({ kind: "budgetBeforeSend", budget });
   });
 });

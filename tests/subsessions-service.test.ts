@@ -642,7 +642,7 @@ describe("SubsessionService", () => {
   });
 
   describe("a query timeout (s58, s62)", () => {
-    const timedOut = { ok: false, failure: { detail: "Query timed out after 10 minutes" } };
+    const timedOut: TaskTurnOutcome = { ok: false, failure: { detail: "Query timed out after 10 minutes" } };
 
     it("with the conversation kept, the task resumes on it, and two timeouts in a row pause it (never failed)", async () => {
       let n = 0;

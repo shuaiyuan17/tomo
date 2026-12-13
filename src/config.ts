@@ -663,8 +663,8 @@ export function ignoredEnvOverridesNotice(): string | undefined {
  * and every model call goes to Anthropic. A `provider/model` id that only
  * the proxy could serve (`chatgpt/gpt-5.5`) is not used either: as the
  * default `model` it is replaced by DEFAULT_MODEL, and as a
- * `sessionModelOverrides` entry it is dropped, so that session runs on the
- * default. The file itself is left as it is.
+ * `sessionModelOverrides` entry or as `subsessions.defaultModel` it is
+ * dropped, so that session or task runs on the default. The file itself is left as it is.
  */
 const retiredKeys: string[] = [];
 export const retiredConfigKeys: readonly string[] = retiredKeys;
@@ -1009,6 +1009,11 @@ function parseSubsessionConfig(raw: unknown): SubsessionConfig {
   if (entry.maxTurns !== undefined && entry.maxTurns !== null) retiredKeys.push("subsessions.maxTurns");
   // Still checked, so a typo is reported as before; the value itself is not used.
   if (validated(RETIRED_DIRECT, z.enum(["via-main", "direct"]), entry.ownerMessages, "via-main") === "direct") retiredKeys.push(RETIRED_DIRECT);
+  const configuredDefaultModel = validated("subsessions.defaultModel", z.string().trim().min(1, "expected a model name").nullable(),
+    entry.defaultModel ?? null, DEFAULT_SUBSESSIONS.defaultModel);
+  // A model only the removed LiteLLM gateway could serve: tasks follow `model` instead (see `retiredConfigKeys`).
+  const defaultModel = configuredDefaultModel !== null && isRetiredGatewayModel(configuredDefaultModel) ? null : configuredDefaultModel;
+  if (defaultModel !== configuredDefaultModel) retireGateway(`subsessions.defaultModel "${configuredDefaultModel}"`);
   return {
     enabled: validated("subsessions.enabled", boolLike, entry.enabled, DEFAULT_SUBSESSIONS.enabled),
     maxRunning: validated("subsessions.maxRunning", positiveInt, entry.maxRunning, DEFAULT_SUBSESSIONS.maxRunning),
@@ -1017,8 +1022,7 @@ function parseSubsessionConfig(raw: unknown): SubsessionConfig {
     maxContextTokens: validated("subsessions.maxContextTokens",
       z.coerce.number().finite().min(MIN_AUTO_COMPACT_WINDOW, `expected at least ${MIN_AUTO_COMPACT_WINDOW} tokens`).transform(Math.floor),
       entry.maxContextTokens, DEFAULT_SUBSESSIONS.maxContextTokens),
-    defaultModel: validated("subsessions.defaultModel", z.string().trim().min(1, "expected a model name").nullable(),
-      entry.defaultModel ?? null, DEFAULT_SUBSESSIONS.defaultModel),
+    defaultModel,
     mirror: validated("subsessions.mirror", z.enum(["turn", "note"]), entry.mirror, DEFAULT_SUBSESSIONS.mirror),
     maxActiveHours: validated("subsessions.maxActiveHours", z.number().finite().min(0), entry.maxActiveHours, DEFAULT_SUBSESSIONS.maxActiveHours),
     quotaPauseAtPct: validated("subsessions.quotaPauseAtPct", z.number().finite().gt(0).max(100), entry.quotaPauseAtPct, DEFAULT_SUBSESSIONS.quotaPauseAtPct),

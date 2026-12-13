@@ -224,6 +224,16 @@ describe("config file validation", () => {
     );
   });
 
+  it("drops a LiteLLM-only subsessions.defaultModel, so tasks follow the default model", async () => {
+    const loaded = await load({ subsessions: { defaultModel: "chatgpt/gpt-5.5" } });
+    expect(loaded.configIssues).toEqual([]);
+    expect(loaded.config.subsessions.defaultModel).toBeNull();
+    expect(loaded.retiredConfigNotice()).toBe(`${GATEWAY_NOTICE} (ignoring subsessions.defaultModel "chatgpt/gpt-5.5")`);
+    const kept = await load({ subsessions: { defaultModel: "claude-sonnet-5" } });
+    expect(kept.config.subsessions.defaultModel).toBe("claude-sonnet-5");
+    expect(kept.retiredConfigNotice()).toBeUndefined();
+  });
+
   it("replaces a LiteLLM-only CLAUDE_MODEL too, and joins the notice with other retired keys", async () => {
     const loaded = await load({ maxTurns: 50, model: "claude-sonnet-5" }, { CLAUDE_MODEL: "chatgpt/gpt-5.5" });
     expect(loaded.configIssues).toEqual([]);

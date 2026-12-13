@@ -11,6 +11,7 @@ export const permissions = {
     memoryWrite: "change a memory file ({{tool}}): {{path}}", memoryMove: "move the memory file {{from}} to {{to}}",
   },
   groupAction: "🔐 Permission request: {{summary}}{{excerpt}}\nOwner, use Reply on this message: \"ok\" allows it (this once), \"no\" denies. Expires in {{minutes}} min.",
+  moreOnCard: "(cut here: the whole call is on the web card)",
   allowedAction: "Allowed ({{code}}): {{summary}}. Running it now.",
   allowedOnce: "Allowed once ({{code}}): this group may {{access}} {{path}} for one turn, with file tools (not the shell).",
   allowedAlways: "Always allowed ({{code}}): this group may {{access}} {{path}}. Saved to its sandbox config as {{grant}}; send \"revoke {{grant}}\" in your private chat to take it back.",

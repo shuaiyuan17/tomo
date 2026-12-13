@@ -181,11 +181,15 @@ describe("an action request", () => {
     const h = harness();
     const run = vi.fn(async () => "x");
     expect((await h.broker.requestAction({ sessionKey: GROUP, groupKey: GROUP, tool: "t", summary: "s".repeat(2_501), run })).status).toBe("denied");
-    expect((await h.broker.requestAction({ sessionKey: GROUP, groupKey: GROUP, tool: "t", summary: "s", detail: "d".repeat(150_001), run })).status).toBe("denied");
+    expect((await h.broker.requestAction({ sessionKey: GROUP, groupKey: GROUP, tool: "t", summary: "s", detail: "d".repeat(24_001), run })).status).toBe("denied");
+    // Counted in bytes (the web event's limit is): 8,001 three-byte characters are too many.
+    expect((await h.broker.requestAction({ sessionKey: GROUP, groupKey: GROUP, tool: "t", summary: "s", detail: "字".repeat(8_001), run })).status).toBe("denied");
     expect(h.chat.sent).toEqual([]);
-    const long = "d".repeat(100_000);
+    const long = "d".repeat(24_000);
     expect((await h.broker.requestAction({ sessionKey: GROUP, groupKey: GROUP, tool: "t", summary: "s", detail: long, run })).status).toBe("pending");
     expect(h.broker.views()[0].command).toBe(long);
+    // The group message quotes its start and says the rest is on the card.
+    expect(h.chat.sent[0].text).toContain("the whole call is on the web card");
   });
 
   it("with two open, a reply runs only the one it threads onto", async () => {
@@ -348,6 +352,7 @@ describe("a summoned group's sub-session calls", () => {
     const svc = service();
     const tools = buildTaskOwnerTools({ service: () => svc, scope: () => undefined, askOwner: askOwnerFor(h.broker, OWNER_DM_KEY), ownerScope: OWNER_DM_KEY });
     await call(tools, "task_spawn", { title: "Fix", brief: "b".repeat(5000), model: "sonnet" });
+    expect(h.chat.sent[0].text).toContain("the whole call is on the web card");
     const card = h.broker.views()[0].command!;
     expect(JSON.parse(card)).toEqual({ title: "Fix", brief: "b".repeat(5000), model: "sonnet" });
     expect(h.chat.sent[0].text).toContain('"model": "sonnet"');

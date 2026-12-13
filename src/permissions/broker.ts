@@ -56,8 +56,12 @@ export const PERMISSION_REQUEST_TIMEOUT_MS = 5 * 60_000;
 export const MAX_REASON_LENGTH = 300;
 /** Longer than this, an action is not put to the owner at all: nothing they approve is ever cut from what they see. */
 const MAX_SUMMARY_LENGTH = 2_500;
-/** An action's detail: the held call in full (a brief, a file's content), shown uncut on the web card. */
-const MAX_ACTION_DETAIL_LENGTH = 150_000;
+/**
+ * An action's detail: the held call in full (a brief, a file's content),
+ * shown uncut on the web card. In UTF-8 bytes: every open request rides in
+ * one web event (capped at 256 KiB), so a few of these must fit together.
+ */
+const MAX_ACTION_DETAIL_BYTES = 24_000;
 /** How much of an action's detail the group message quotes. */
 const GROUP_EXCERPT_LENGTH = 600;
 /** How recent a sandboxed call must be to be shown as the request's trigger. */
@@ -284,7 +288,8 @@ export function permissionGroupText(view: PermissionRequestView, minutes: number
   const t = ownerT("permissions", locale);
   if (view.action) {
     // The call itself, as far as a chat line can show it; the web card has it in full.
-    const excerpt = view.command ? `\n${view.command.length > GROUP_EXCERPT_LENGTH ? `${view.command.slice(0, GROUP_EXCERPT_LENGTH)}…` : view.command}` : "";
+    const cut = !!view.command && view.command.length > GROUP_EXCERPT_LENGTH;
+    const excerpt = view.command ? `\n${cut ? `${view.command.slice(0, GROUP_EXCERPT_LENGTH)}… ${t("moreOnCard")}` : view.command}` : "";
     return t("groupAction", { summary: view.action.summary, excerpt, minutes });
   }
   return t("group", { access: accessWords(t, view.access), path: view.path, reason: view.reason, minutes });
@@ -398,7 +403,7 @@ export class PermissionBroker {
    */
   async requestAction(input: PermissionActionInput): Promise<PermissionRequestResult> {
     // Never cut what the owner approves: too long to show whole is not asked.
-    if (input.summary.length > MAX_SUMMARY_LENGTH || (input.detail?.length ?? 0) > MAX_ACTION_DETAIL_LENGTH) {
+    if (input.summary.length > MAX_SUMMARY_LENGTH || Buffer.byteLength(input.detail ?? "", "utf8") > MAX_ACTION_DETAIL_BYTES) {
       return { status: "denied", reason: "This call is too long to show the owner whole, so it was not put to them. Make it shorter (a shorter path, less text) and call it again." };
     }
     const summary = oneLine(input.summary, MAX_SUMMARY_LENGTH);

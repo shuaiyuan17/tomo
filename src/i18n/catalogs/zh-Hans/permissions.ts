@@ -9,6 +9,7 @@ export const permissions = {
     memoryWrite: "改记忆文件（{{tool}}）：{{path}}", memoryMove: "把记忆文件 {{from}} 移到 {{to}}",
   },
   groupAction: "🔐 权限请求：{{summary}}{{excerpt}}\n主人请用“回复”回这条：“可”允许（只这一次），“不”拒绝。{{minutes}} 分钟后失效。",
+  moreOnCard: "（后面省略了，完整内容在 web 卡片上）",
   allowedAction: "已允许（{{code}}）：{{summary}}。正在执行。",
   allowedOnce: "已允许一次（{{code}}）：这个群可以{{access}} {{path}}，限一个回合，仅限文件工具（不含 shell）。",
   allowedAlways: "已总是允许（{{code}}）：这个群可以{{access}} {{path}}。已作为 {{grant}} 存入它的沙箱配置；在私聊里发“revoke {{grant}}”可撤销。",

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type ComponentType, type Ref } from "react";
+import { memo, useMemo, useCallback, useEffect, useId, useRef, useState, type ComponentType, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { AlertCircle, AppWindow, ArrowLeft, Download, File as FileIcon, FileSpreadsheet, FileText, Image as ImageIcon, Library, Maximize2, Minimize2, Presentation, RefreshCw, ScrollText } from "lucide-react";
 import type { ShelfKind } from "../../../src/shelf/files.js";
@@ -22,7 +22,8 @@ import { onResume } from "../resume.js";
 import { useResource } from "../study-data.js";
 import { useWaitShown } from "../motion.js";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia } from "@/components/ui/empty";
-import { useNow } from "../use-now.js";
+import { useToday } from "../subsessions.js";
+import { useItemTime } from "../use-now.js";
 import { trapTab } from "../layers.js";
 import { shelfHash, shelfRouteOf } from "./route.js";
 import { shelfCategory, shelfChips, shelfFiltered, shelfWeeks, type ShelfCategory } from "./groups.js";
@@ -163,12 +164,12 @@ function Missing({ name }: { name: string }) {
 function ShelfList({ items, chip, onChip, name, select, enter }: { items: readonly WebShelfItem[]; chip: ShelfCategory | "all"; onChip: (chip: ShelfCategory | "all") => void; name: string | null; select: boolean; enter: boolean }) {
   const { t } = useTranslation("shelf");
   const [there] = useState(() => new Set(enter ? [] : items.map((item) => item.name)));
-  const now = useNow(true);
-  const chips = shelfChips(items);
+  const today = useToday();
+  const chips = useMemo(() => shelfChips(items), [items]);
   const current = chip !== "all" && chips.includes(chip) ? chip : "all";
   // The selected chip's dark fill: one shared element, gliding to the chip picked.
   const chipPill = useId();
-  const weeks = shelfWeeks(shelfFiltered(items, current), now);
+  const weeks = useMemo(() => shelfWeeks(shelfFiltered(items, current), today), [items, current, today]);
   let index = 0;
   const section = (key: "thisWeek" | "earlier", entries: WebShelfItem[]) => entries.length > 0 && <section key={key} aria-labelledby={`shelf-${key}`} data-shelf-section={key} className="mb-6 last:mb-0">
     <h2 id={`shelf-${key}`} className="m-0 mb-2 px-0.5 text-[12px] font-medium text-muted-foreground">{t(`week.${key}`)}</h2>
@@ -240,10 +241,13 @@ function ShelfSkeleton() {
 }
 
 /** "3 hours ago" under a day; a date after that. */
-function useUpdated(at: number): string {
-  const now = useNow(true);
+function ShelfTime({ item, sandboxed }: { item: WebShelfItem; sandboxed?: boolean }) {
+  const { t } = useTranslation("shelf");
+  const at = item.updatedAt;
+  const now = useItemTime(at);
   const age = now - at;
-  return age < 86_400_000 && age > -60_000 ? formatRelative(-Math.max(0, age)) : formatDate(at, { month: "short", day: "numeric", ...(new Date(at).getFullYear() !== new Date(now).getFullYear() ? { year: "numeric" } : {}) });
+  const time = age < 86_400_000 && age > -60_000 ? formatRelative(-Math.max(0, age)) : formatDate(at, { month: "short", day: "numeric", ...(new Date(at).getFullYear() !== new Date(now).getFullYear() ? { year: "numeric" } : {}) });
+  return sandboxed ? t("sandboxed", { time }) : t("meta", { kind: t(`kind.${item.kind}`), time });
 }
 
 /**
@@ -251,7 +255,7 @@ function useUpdated(at: number): string {
  * text, PDF and pictures open in place; the rest downloads. `autoOpen`: the
  * address named it (`#shelf/<name>`), so a preview opens as the list arrives.
  */
-function ShelfCard({ item, autoOpen, selected, select }: { item: WebShelfItem; autoOpen: boolean; selected: boolean; select: boolean }) {
+const ShelfCard = memo(function ShelfCard({ item, autoOpen, selected, select }: { item: WebShelfItem; autoOpen: boolean; selected: boolean; select: boolean }) {
   const { t } = useTranslation("shelf");
   const url = shelfFileUrl(item.name);
   // Closing a preview opened by its address puts the list's address back (replacing it: Back then leaves the Shelf),
@@ -260,7 +264,6 @@ function ShelfCard({ item, autoOpen, selected, select }: { item: WebShelfItem; a
   const file = useFileOpener(item.name, url, backToList);
   const [picture, setPicture] = useState<string | undefined>();
   const Icon = ICONS[item.kind];
-  const updated = useUpdated(item.updatedAt);
   // Which opening a read belongs to: one dismissed meanwhile (Back) shows nothing when it lands.
   const pictureOpening = useRef(0);
   const openPicture = async () => {
@@ -310,7 +313,7 @@ function ShelfCard({ item, autoOpen, selected, select }: { item: WebShelfItem; a
       <span className="flex min-w-0 flex-1 flex-col gap-1 pr-6">
         <span className="line-clamp-2 text-[14px] leading-snug font-medium text-foreground [overflow-wrap:anywhere]">{item.title}</span>
         <span className="truncate text-[11.5px] text-muted-foreground">
-          {file.failed ? <span className="text-destructive">{t("failed")}</span> : t("meta", { kind: t(`kind.${item.kind}`), time: updated })}</span>
+          {file.failed ? <span className="text-destructive">{t("failed")}</span> : <ShelfTime item={item} />}</span>
       </span>
     </button>
     <Tip label={downloadLabel} side="bottom">
@@ -322,7 +325,7 @@ function ShelfCard({ item, autoOpen, selected, select }: { item: WebShelfItem; a
     {createPortal(<>{file.overlay}
       {item.kind === "image" && <Lightbox src={picture} pictures={picture ? [picture] : []} onShow={() => {}} onClose={closePicture} />}</>, document.body)}
   </div>;
-}
+});
 
 /**
  * A page or small app, full size, in an iframe sandboxed twice: this
@@ -341,7 +344,6 @@ function PageView({ item, inert }: { item: WebShelfItem; inert: boolean }) {
       setFailed(false);
     } catch { setFailed(true); }
   };
-  const updated = useUpdated(item.updatedAt);
   return <main id="shelf" tabIndex={-1} inert={inert} data-testid="shelf-page"
     className="motion-fade flex min-h-0 w-full min-w-0 flex-1 flex-col gap-2 px-4 pt-2 pb-4 outline-none max-phone:px-2 max-phone:pb-2">
     <div className="flex min-w-0 items-center gap-1.5">
@@ -351,7 +353,7 @@ function PageView({ item, inert }: { item: WebShelfItem; inert: boolean }) {
       </Tip>
       <div className="flex min-w-0 flex-1 flex-col leading-tight">
         <h1 className="m-0 truncate text-[14px] font-medium">{item.title}</h1>
-        <span className="truncate text-[11.5px] text-muted-foreground">{failed ? <span className="text-destructive">{t("failed")}</span> : t("sandboxed", { time: updated })}</span>
+        <span className="truncate text-[11.5px] text-muted-foreground">{failed ? <span className="text-destructive">{t("failed")}</span> : <ShelfTime item={item} sandboxed />}</span>
       </div>
       <Tip label={t("download", { name: item.name })} side="bottom">
         <Button variant="ghost" size="icon" aria-label={t("download", { name: item.name })} onClick={() => void download()}
@@ -401,7 +403,6 @@ function PaneContent({ ref, item, expanded, onExpanded }: { ref: Ref<HTMLElement
   const { t } = useTranslation("shelf");
   const url = shelfFileUrl(item.name);
   const file = useFileOpener(item.name, url);
-  const updated = useUpdated(item.updatedAt);
   const reads = item.kind === "markdown" || item.kind === "text" || item.kind === "image";
   const read = useShelfRead(item, reads);
   const iconLabel = expanded ? t("pane.collapse") : t("pane.expand");
@@ -438,7 +439,7 @@ function PaneContent({ ref, item, expanded, onExpanded }: { ref: Ref<HTMLElement
       <div className="flex min-w-0 flex-1 flex-col leading-tight">
         <h2 className="m-0 truncate text-[15px] font-medium">{item.title}</h2>
         <span className="truncate text-[11.5px] text-muted-foreground">{file.failed ? <span className="text-destructive">{t("failed")}</span>
-          : item.kind === "page" ? t("sandboxed", { time: updated }) : t("meta", { kind: t(`kind.${item.kind}`), time: updated })}</span>
+          : <ShelfTime item={item} sandboxed={item.kind === "page"} />}</span>
       </div>
       <Button ref={toggle} variant="outline" size="sm" aria-pressed={expanded} onClick={() => onExpanded(!expanded)}>
         {expanded ? <Minimize2 strokeWidth={1.75} /> : <Maximize2 strokeWidth={1.75} />}{iconLabel}</Button>

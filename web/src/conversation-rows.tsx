@@ -52,15 +52,13 @@ function parseMessage(message: HistoryMessage): ParsedMessage {
 
 /**
  * Each message parsed (cached per message object, which the history keeps
- * while it is unchanged) and the id of the message it quotes (findQuoted
- * scans the messages before it). Indexed like `messages`.
+ * while it is unchanged) and the id of the message it quotes (indexed by findQuoted). Indexed like `messages`.
  */
 export function parseHistory(messages: readonly HistoryMessage[]): Array<{ parsed: ParsedMessage; quotedId?: string }> {
-  const list = messages as HistoryMessage[];
-  return list.map((message, index) => {
+  return messages.map((message, index) => {
     const parsed = parseMessage(message);
     const target = parsed.tapback ? parsed.tapback.reply : parsed.reply;
-    return { parsed, quotedId: target && findQuoted(list, index, target)?.id };
+    return { parsed, quotedId: target && findQuoted(messages, index, target)?.id };
   });
 }
 

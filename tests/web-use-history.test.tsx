@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, createElement } from "react";
+import { act, createElement, useLayoutEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { HistoryMessage, HistoryPage } from "../src/web/protocol.js";
 
@@ -19,7 +19,12 @@ const page = (ids: string[], nextCursor: string | null, revision: string): Histo
 let root: Root;
 let host: HTMLElement;
 let state: ReturnType<typeof useHistory>;
-function Probe({ revision }: { revision: number }) { state = useHistory("s1", revision); return null; }
+const commits: string[][] = [];
+function Probe({ revision, session = "s1" }: { revision: number; session?: string }) {
+  state = useHistory(session, revision);
+  useLayoutEffect(() => { commits.push(state.history.messages.map((m) => m.id)); });
+  return null;
+}
 const render = (revision: number) => act(() => root.render(createElement(Probe, { revision })));
 beforeEach(() => { calls.length = 0; host = document.createElement("div"); root = createRoot(host); });
 afterEach(() => { act(() => root.unmount()); });
@@ -121,4 +126,29 @@ describe("useHistory: an older page that settles after the history moved on", ()
     expect(calls).toHaveLength(3);
     expect(calls[2].path).toBe("/sessions/s1/messages");
   });
+});
+
+it("never commits another session's rows or accepts a pending page on return", async () => {
+  render(0);
+  await act(async () => calls[0].settle.resolve(page(["m2"], "c", "r")));
+  let older!: Promise<void>;
+  act(() => { older = state.loadOlder(); });
+  commits.length = 0;
+  act(() => root.render(createElement(Probe, { revision: 0, session: "s2" })));
+  expect(commits.flat()).toEqual([]);
+  render(0);
+  await act(async () => { calls[1].settle.resolve(page(["m1"], null, "r")); await older; });
+  expect(state.status).toBe("loading");
+  await act(async () => calls[3].settle.resolve(page(["m3"], "c", "r")));
+  expect(state.history.messages.map((m) => m.id)).toEqual(["m3"]);
+});
+
+it("keeps the history handle stable across unrelated renders and unchanged reads", async () => {
+  render(0);
+  await act(async () => calls[0].settle.resolve(page(["m2"], "c", "r")));
+  const before = state;
+  render(1);
+  expect(state).toBe(before);
+  await act(async () => calls[1].settle.resolve(page(["m2"], "c", "r")));
+  expect(state).toBe(before);
 });

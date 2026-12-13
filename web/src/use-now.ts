@@ -52,3 +52,14 @@ const getNow = () => {
 export function useNow(active: boolean): number {
   return useSyncExternalStore(active ? subscribe : noopSubscribe, getNow, getNow);
 }
+
+/** Keep second precision for a fresh item, then update only at minute
+ * boundaries relative to its timestamp. Shares the running timers' clock. */
+export function useItemTime(at: number): number {
+  const snapshot = () => {
+    const now = getNow();
+    const age = now - at;
+    return Math.abs(age) < 60_000 ? now : at + Math.trunc(age / 60_000) * 60_000;
+  };
+  return useSyncExternalStore(subscribe, snapshot, snapshot);
+}

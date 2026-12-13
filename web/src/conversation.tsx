@@ -15,7 +15,7 @@ import { dayDividers, metaShown, previousShown, type MetaStamp } from "./message
 
 import { resumeDelay, useAppeared, useWaitShown } from "./motion.js";
 import { awaitingOwner, pendingUserMessages, recordedReplyIds } from "./pending.js";
-import { collectReactions, pilledTapbacks, type ShownReaction } from "./reactions.js";
+import { reactionState, type ShownReaction } from "./reactions.js";
 import { ToolsUnreadableNote, TurnBlock } from "./tool-calls.js";
 import { dragHasFiles, imageFiles } from "./uploads.js";
 import type { useHistory } from "./use-history.js";
@@ -194,8 +194,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   // Who reacted to what: recorded tapbacks, this page's pending ones, and Tomo's (kept by the daemon).
   // Short quotes are matched for sure only once the whole history is loaded (an older "OK" may be the one).
   const complete = !history.nextCursor;
-  const pilled = useMemo(() => pilledTapbacks(history.messages, pendingWithoutSent, complete), [history.messages, pendingWithoutSent, complete]);
-  const reactions = useMemo(() => collectReactions(history.messages, pendingWithoutSent, webReactions, group, complete),
+  const { pilled, reactions } = useMemo(() => reactionState(history.messages, pendingWithoutSent, webReactions, group, complete),
     [history.messages, pendingWithoutSent, webReactions, group, complete]);
   // What a row's meta line is compared with: the last row above it that shows (not a hidden tapback or silence).
   const shownBefore = useMemo(() => previousShown(history.messages, (i) => {

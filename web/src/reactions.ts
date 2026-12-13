@@ -73,8 +73,8 @@ export const DISTINCTIVE_QUOTE = 24;
  * or the quote is long enough to be distinctive. None when nothing matches or it could be another (a pill
  * there would be a guess, and "Load earlier" could move it).
  */
-function onlyMatch(list: HistoryMessage[], index: number, quote: ReplyContext, complete: boolean): HistoryMessage | undefined {
-  const matches = quotedMatches(list, index, quote);
+function onlyMatch(list: readonly HistoryMessage[], index: number, quote: ReplyContext, complete: boolean): HistoryMessage | undefined {
+  const matches = quotedMatches(list, index, quote, 2);
   if (matches.length !== 1) return undefined;
   const text = (quote.excerpt ?? "").replace(/\s+/g, " ").replace(/…$/, "").trim();
   return complete || [...text].length >= DISTINCTIVE_QUOTE ? matches[0] : undefined;
@@ -87,11 +87,10 @@ function onlyMatch(list: HistoryMessage[], index: number, quote: ReplyContext, c
  */
 function recordedTapbacks(messages: readonly HistoryMessage[], complete: boolean): Map<string, { reaction: ReactionKind; tapbackId: string; at: number; channel?: string }> {
   const out = new Map<string, { reaction: ReactionKind; tapbackId: string; at: number; channel?: string }>();
-  const list = messages as HistoryMessage[];
-  list.forEach((message, index) => {
+  messages.forEach((message, index) => {
     if (message.role !== "user") return;
     const tapback = parseTapback(message.content);
-    const target = tapback?.reply && onlyMatch(list, index, tapback.reply, complete);
+    const target = tapback?.reply && onlyMatch(messages, index, tapback.reply, complete);
     if (target) out.set(target.id, { reaction: tapback.reaction, tapbackId: message.id, at: message.timestamp, channel: message.channel });
   });
   return out;
@@ -100,10 +99,9 @@ function recordedTapbacks(messages: readonly HistoryMessage[], complete: boolean
 /** This page's pending tapbacks whose message was found: target id → the pending reaction (it replaces a recorded one's pill). */
 function pendingTapbacks(messages: readonly HistoryMessage[], pending: readonly WebRequest[], complete: boolean): Map<string, ShownReaction> {
   const out = new Map<string, ShownReaction>();
-  const list = messages as HistoryMessage[];
   for (const request of pending) {
     const quote = request.reply?.reaction ? pendingQuote(request) : undefined;
-    const target = quote && onlyMatch(list, list.length, quote, complete);
+    const target = quote && onlyMatch(messages, messages.length, quote, complete);
     if (target) out.set(target.id, { from: "you", reaction: reactionKind(request.reply!.reaction!), pending: true });
   }
   return out;
@@ -117,8 +115,7 @@ function pendingTapbacks(messages: readonly HistoryMessage[], pending: readonly 
  * instead keeps its line.
  */
 export function pilledTapbacks(messages: readonly HistoryMessage[], pending: readonly WebRequest[] = [], complete = true): Set<string> {
-  const replaced = pendingTapbacks(messages, pending, complete);
-  return new Set([...recordedTapbacks(messages, complete)].filter(([targetId]) => !replaced.has(targetId)).map(([, t]) => t.tapbackId));
+  return reactionState(messages, pending, {}, false, complete).pilled;
 }
 
 /**
@@ -129,9 +126,19 @@ export function pilledTapbacks(messages: readonly HistoryMessage[], pending: rea
  */
 export function collectReactions(messages: readonly HistoryMessage[], pending: readonly WebRequest[],
   agentReactions: Readonly<Record<string, WebReaction>>, group: boolean, complete = true): Map<string, ShownReaction[]> {
+  return reactionState(messages, pending, agentReactions, group, complete).reactions;
+}
+
+/** Derive hidden lines and their pills together so each tapback is matched once. */
+export function reactionState(messages: readonly HistoryMessage[], pending: readonly WebRequest[],
+  agentReactions: Readonly<Record<string, WebReaction>>, group: boolean, complete: boolean) {
+  const recorded = recordedTapbacks(messages, complete);
+  const replaced = pendingTapbacks(messages, pending, complete);
+  const pilled = new Set<string>();
+  for (const [target, tapback] of recorded) if (!replaced.has(target)) pilled.add(tapback.tapbackId);
   const owner = new Map<string, ShownReaction>();
-  for (const [targetId, { reaction, at, channel }] of recordedTapbacks(messages, complete)) owner.set(targetId, { from: group ? "participant" : "you", reaction, at, channel });
-  for (const [targetId, reaction] of pendingTapbacks(messages, pending, complete)) owner.set(targetId, reaction);
+  for (const [targetId, { reaction, at, channel }] of recorded) owner.set(targetId, { from: group ? "participant" : "you", reaction, at, channel });
+  for (const [targetId, reaction] of replaced) owner.set(targetId, reaction);
   const out = new Map<string, ShownReaction[]>();
   for (const [id, reaction] of owner) out.set(id, [reaction]);
   const byRequest = new Map(messages.filter((m) => m.role === "user" && m.requestId).map((m) => [m.requestId!, m.id]));
@@ -139,7 +146,7 @@ export function collectReactions(messages: readonly HistoryMessage[], pending: r
     const id = byRequest.get(requestId) ?? (pending.some((r) => r.requestId === requestId) ? requestId : undefined);
     if (id) out.set(id, [...(out.get(id) ?? []), { from: "agent", reaction: reactionKind(kind) }]);
   }
-  return out;
+  return { pilled, reactions: out };
 }
 
 /**

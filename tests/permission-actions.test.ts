@@ -32,6 +32,7 @@ vi.mock("../src/workspace/index.js", () => ({
 vi.mock("../src/logger.js", () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 
 const { PermissionBroker, PermissionLedger } = await import("../src/permissions/broker.js");
+const { registerSecretValue, clearSecretValuesForTests } = await import("../src/credentials/redactor.js");
 const { MemoryStore, CORE_WRITE_REFUSAL, PRIVATE_BARRED_REFUSAL } = await import("../src/memory/store.js");
 const { buildMemoryTools } = await import("../src/mcp/memory-tools.js");
 const { buildTaskOwnerTools } = await import("../src/mcp/subsession-tools.js");
@@ -202,6 +203,20 @@ describe("an action request", () => {
     expect(results.slice(0, 6)).toEqual(Array(6).fill("pending"));
     expect(results.slice(6)).toEqual(["denied", "denied"]);
     expect(Buffer.byteLength(JSON.stringify({ type: "permission-requests", requests: h.broker.views() }), "utf8")).toBeLessThan(256 * 1024);
+  });
+
+  it("known secrets are masked in what is shown, and measured after masking", async () => {
+    registerSecretValue("hunter2-very-secret", "db-password");
+    try {
+      const h = harness();
+      const run = vi.fn(async () => "x");
+      expect((await h.broker.requestAction({ sessionKey: GROUP, groupKey: GROUP, tool: "t", summary: "use hunter2-very-secret", detail: "pw hunter2-very-secret", run })).status).toBe("pending");
+      expect(h.chat.sent[0].text).not.toContain("hunter2-very-secret");
+      expect(h.broker.views()[0].action?.summary).not.toContain("hunter2-very-secret");
+      expect(h.broker.views()[0].command).not.toContain("hunter2-very-secret");
+      registerSecretValue("abcd", "a-very-long-credential-name-that-expands-a-lot-when-it-replaces-a-short-value");
+      expect((await h.broker.requestAction({ sessionKey: GROUP, groupKey: GROUP, tool: "t", summary: "s2", detail: "abcd".repeat(2_000), run })).status).toBe("denied");
+    } finally { clearSecretValuesForTests(); }
   });
 
   it("with two open, a reply runs only the one it threads onto", async () => {

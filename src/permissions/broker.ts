@@ -409,17 +409,20 @@ export class PermissionBroker {
    * nothing runs.
    */
   async requestAction(input: PermissionActionInput): Promise<PermissionRequestResult> {
+    // What is shown (in the group and on the card) has known secrets masked first, and is measured as shown.
+    const shownSummary = scrubKnownSecrets(input.summary);
+    const detail = input.detail ? scrubKnownSecrets(input.detail) : undefined;
     // Never cut what the owner approves: too long to show whole is not asked.
-    if (input.summary.length > MAX_SUMMARY_LENGTH || detailBytes(input.detail) > MAX_ACTION_DETAIL_BYTES) {
+    if (shownSummary.length > MAX_SUMMARY_LENGTH || detailBytes(detail) > MAX_ACTION_DETAIL_BYTES) {
       return { status: "denied", reason: "This call is too long to show the owner whole, so it was not put to them. Make it shorter (a shorter path, less text) and call it again." };
     }
-    const summary = oneLine(input.summary, MAX_SUMMARY_LENGTH);
+    const summary = oneLine(shownSummary, MAX_SUMMARY_LENGTH);
     const open = [...this.pending.values()].filter((r) => r.groupKey === input.groupKey);
     const same = open.find((r) => r.action?.tool === input.tool && r.action.summary === summary);
     if (same) return { status: "denied", reason: `This exact request is already open (${same.code}). Wait for its answer before asking again.` };
     if (open.length >= MAX_OPEN_PER_GROUP) return { status: "denied", reason: `This group already has ${open.length} requests open. Wait for an answer before asking again.` };
     const held = [...this.pending.values()].reduce((sum, r) => sum + (r.action ? detailBytes(r.command) : 0), 0);
-    if (held + detailBytes(input.detail) > MAX_OPEN_DETAIL_BYTES) return { status: "denied", reason: "Too many long calls are waiting for the owner right now. Wait for an answer before asking again." };
+    if (held + detailBytes(detail) > MAX_OPEN_DETAIL_BYTES) return { status: "denied", reason: "Too many long calls are waiting for the owner right now. Wait for an answer before asking again." };
     const chat = this.deps.groupChat(input.groupKey);
     const card = this.deps.card();
     if (!chat && !card) return { status: "denied", reason: "The owner cannot be reached right now (the group chat and the web UI are both unavailable), so nothing was asked." };
@@ -430,7 +433,7 @@ export class PermissionBroker {
       path: "",
       access: "read",
       reason: "",
-      ...(input.detail ? { command: scrubKnownSecrets(input.detail) } : {}),
+      ...(detail ? { command: detail } : {}),
       expiresAt: this.now() + this.timeoutMs,
       action: { tool: input.tool, summary },
       groupKey: input.groupKey,

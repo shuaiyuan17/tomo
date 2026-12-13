@@ -21,7 +21,7 @@ async function run(message: Partial<IncomingMessage>, response: string | string[
   agent.setVoiceReplier(async (target, text) => {
     events.push(`voice after ${channel.delivered.length} text`);
     calls.push({ chatId: target.chatId, isGroup: target.isGroup, response: text });
-    return true;
+    return "/voice/reply.m4a";
   });
   mockSdk.responseFn = () => response;
   await channel.simulateMessage(makeMsg({ chatId: "12345", text: "[Voice message …]", ...message }));

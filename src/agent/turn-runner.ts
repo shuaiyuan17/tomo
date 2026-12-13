@@ -465,7 +465,7 @@ export interface TurnRunnerDeps {
   /** On a barred turn, must this attachment be dropped? (Agent.isAttachmentBarred.) */
   isAttachmentBarred?(sessionKey: string, path: string): boolean;
   /** Speak a reply into the chat as a voice message (src/voice/reply.ts). Never throws. */
-  voiceReply?(target: { channel: Channel; chatId: string; isGroup: boolean }, response: string): Promise<boolean>;
+  voiceReply?(target: { channel: Channel; chatId: string; isGroup: boolean }, response: string): Promise<string | null>;
   delivery: DeliveryPipeline;
   /**
    * Pause before the one re-send of a block whose send put nothing on the
@@ -956,7 +956,14 @@ export class TurnRunner {
     // does not show).
     if (reply?.voiceReply && spec.replyContext?.voice === true && this.deps.voiceReply && !spec.replyContext.stopped && !sink.deliveryFailed()) {
       const spoken = sink.handledAny() ? sink.shownText() : (fallbackDelivered ? deliverText : null);
-      if (spoken) await this.deps.voiceReply({ channel: reply.channel, chatId: reply.chatId, isGroup: reply.voiceReply.group }, spoken);
+      const audio = spoken ? await this.deps.voiceReply({ channel: reply.channel, chatId: reply.chatId, isGroup: reply.voiceReply.group }, spoken) : null;
+      // Recorded like any attachment this turn sent, so the web history keeps
+      // the voice message after the turn settles and on reload (a non-web
+      // channel's copy is filed for the web view under the turn first).
+      if (audio) {
+        if (reply.channel.name !== "web" && spec.replyContext) this.deps.mirrorMedia?.(spec.key, spec.replyContext.turnId, audio);
+        this.appendTranscript(spec, `MEDIA:${audio}`, reply.channel.name);
+      }
     }
     this.maybeRequestRestate(spec, delivery);
     return true;

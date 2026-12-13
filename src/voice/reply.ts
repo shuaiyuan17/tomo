@@ -283,28 +283,28 @@ export interface VoiceReplyTarget {
   isGroup: boolean;
 }
 
-/** Speak `response` into `target` (see the module header). Never throws; true when a voice message went out. */
-export type VoiceReplier = (target: VoiceReplyTarget, response: string) => Promise<boolean>;
+/** Speak `response` into `target` (see the module header). Never throws; the audio file sent, or null when none went out. */
+export type VoiceReplier = (target: VoiceReplyTarget, response: string) => Promise<string | null>;
 
 export function createVoiceReplier(synth: VoiceSynthesizer, language: () => string): VoiceReplier {
   return async (target, response) => {
-    if (!target.channel.sendVoice) return false;
+    if (!target.channel.sendVoice) return null;
     const text = speakableText(response, target.isGroup ? GROUP_MAX_SPOKEN_SECONDS : DM_MAX_SPOKEN_SECONDS);
-    if (!text) return false;
+    if (!text) return null;
     const locale = speechLocaleFor(text, language());
     const started = Date.now();
     const audio = await synth.synthesize(text, locale).catch((err: unknown) => {
       log.warn({ err }, "Voice reply not made");
       return null;
     });
-    if (!audio) return false;
+    if (!audio) return null;
     try {
       await target.channel.sendVoice(target.chatId, audio, { toOggOpus: (path) => synth.toOggOpus(path) });
       log.info({ channel: target.channel.name, locale, chars: text.length, ms: Date.now() - started }, "Sent voice reply");
-      return true;
+      return audio;
     } catch (err) {
       log.warn({ err, channel: target.channel.name }, "Voice reply could not be sent; the text reply stands");
-      return false;
+      return null;
     }
   };
 }

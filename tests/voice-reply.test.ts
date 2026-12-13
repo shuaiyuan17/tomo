@@ -162,7 +162,7 @@ describe("createVoiceReplier", () => {
     const s = synth("/tmp/r.m4a");
     const sendVoice = vi.fn(async () => {});
     const ok = await createVoiceReplier(s, () => "zh-CN")({ channel: { name: "imessage", sendVoice }, chatId: "c", isGroup: false }, "好的，马上合并。\nMEDIA:/tmp/x.png");
-    expect(ok).toBe(true);
+    expect(ok).toBe("/tmp/r.m4a");
     expect(s.said).toEqual([{ text: "好的，马上合并。", locale: "zh-CN" }]);
     expect(sendVoice).toHaveBeenCalledWith("c", "/tmp/r.m4a", expect.anything());
   });
@@ -177,10 +177,10 @@ describe("createVoiceReplier", () => {
   it("does nothing for a channel without voice, a reply with nothing to say, or a failed synthesis; never throws", async () => {
     const s = synth(null);
     const replier = createVoiceReplier(s, () => "en-US");
-    expect(await replier({ channel: { name: "x" }, chatId: "c", isGroup: false }, "hi")).toBe(false);
-    expect(await replier({ channel: { name: "x", sendVoice: async () => {} }, chatId: "c", isGroup: false }, "```\ncode\n```")).toBe(false);
-    expect(await replier({ channel: { name: "x", sendVoice: async () => {} }, chatId: "c", isGroup: false }, "hi")).toBe(false);
+    expect(await replier({ channel: { name: "x" }, chatId: "c", isGroup: false }, "hi")).toBeNull();
+    expect(await replier({ channel: { name: "x", sendVoice: async () => {} }, chatId: "c", isGroup: false }, "```\ncode\n```")).toBeNull();
+    expect(await replier({ channel: { name: "x", sendVoice: async () => {} }, chatId: "c", isGroup: false }, "hi")).toBeNull();
     const failing = createVoiceReplier(synth("/tmp/r.m4a"), () => "en-US");
-    expect(await failing({ channel: { name: "x", sendVoice: async () => { throw new Error("down"); } }, chatId: "c", isGroup: false }, "hi")).toBe(false);
+    expect(await failing({ channel: { name: "x", sendVoice: async () => { throw new Error("down"); } }, chatId: "c", isGroup: false }, "hi")).toBeNull();
   });
 });

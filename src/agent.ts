@@ -388,7 +388,7 @@ export class Agent {
     // Late-bound closures: runWithRetry must dispatch through `this` at call
     // time (tests replace it on the instance).
     this.turnRunner = new TurnRunner({
-      voiceReply: (target, response) => this.voiceReplier ? this.voiceReplier(target, response) : Promise.resolve(false),
+      voiceReply: (target, response) => this.voiceReplier ? this.voiceReplier(target, response) : Promise.resolve(null),
       drainPendingNotes: (sessionKey) => this.drainPendingNotes(sessionKey),
       restorePendingNotes: (sessionKey, drained) => this.pendingNotesQueue.restore(sessionKey, drained),
       settlePendingNotes: (sessionKey, drained) => this.pendingNotesQueue.settle(sessionKey, drained),

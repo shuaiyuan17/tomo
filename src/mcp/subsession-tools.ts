@@ -6,6 +6,7 @@ import type { OwnerTurnMessage } from "../agent/audience.js";
 import { CHECKPOINT_MAX, currentStep, DONE_STEPS_KEEP, joinedLine, needsOwner, oneLine, OPEN_STATUSES, OWNER_ACTION_MAX, PLAN_MAX_STEPS, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, reportNumber, STEP_RESULT_MAX, type SubsessionRecord } from "../agent/subsessions/types.js";
 import type { RepoSpawn } from "../agent/managed/repos.js";
 import { permissionActionSummary } from "../permissions/broker.js";
+import { scrubDeep } from "../credentials/redactor.js";
 
 /** The owner's own message asks for a cloud task (the words a request for one uses). */
 
@@ -359,7 +360,7 @@ export function buildTaskOwnerTools(deps: {
       // and the task would take them as the owner's. The detail is every
       // argument, the brief last: the group message quotes only its start.
       gated("task_spawn", ({ quote: _quote, ...rest }: SpawnArgs) => rest as SpawnArgs,
-        ({ brief, ...rest }: SpawnArgs) => ({ summary: permissionActionSummary("spawnTask", { title: rest.title.trim() }), detail: JSON.stringify({ ...rest, brief }, null, 2) }),
+        ({ brief, ...rest }: SpawnArgs) => ({ summary: permissionActionSummary("spawnTask", { title: rest.title.trim() }), detail: JSON.stringify(scrubDeep({ ...rest, brief }), null, 2) }),
         async ({ title, brief, quote, model, effort, backend, budget_usd, repo, branch, agent, cwd }: SpawnArgs, scopeOverride?: string) => {
         const c = context("task_spawn", scopeOverride);
         if (!c.ok) return c.error;

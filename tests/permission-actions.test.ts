@@ -209,11 +209,14 @@ describe("an action request", () => {
     registerSecretValue("hunter2-very-secret", "db-password");
     try {
       const h = harness();
-      const run = vi.fn(async () => "x");
+      const run = vi.fn(async () => "Saved hunter2-very-secret.md");
       expect((await h.broker.requestAction({ sessionKey: GROUP, groupKey: GROUP, tool: "t", summary: "use hunter2-very-secret", detail: "pw hunter2-very-secret", run })).status).toBe("pending");
       expect(h.chat.sent[0].text).not.toContain("hunter2-very-secret");
       expect(h.broker.views()[0].action?.summary).not.toContain("hunter2-very-secret");
       expect(h.broker.views()[0].command).not.toContain("hunter2-very-secret");
+      expect(await h.say("ok", { replyTo: 1 })).toBe(true);
+      await h.settled();
+      expect(h.notes[0].body).not.toContain("hunter2-very-secret");
       registerSecretValue("abcd", "a-very-long-credential-name-that-expands-a-lot-when-it-replaces-a-short-value");
       expect((await h.broker.requestAction({ sessionKey: GROUP, groupKey: GROUP, tool: "t", summary: "s2", detail: "abcd".repeat(2_000), run })).status).toBe("denied");
     } finally { clearSecretValuesForTests(); }
@@ -395,6 +398,18 @@ describe("a summoned group's sub-session calls", () => {
     expect(await h.say("ok", { replyTo: 1 })).toBe(true);
     await h.settled();
     expect(svc.list()[0].quote).toBeUndefined();
+  });
+
+  it("a known secret in the spawn's arguments is masked on the card even where JSON would escape it", async () => {
+    registerSecretValue('ab"cd-secret', "quoted");
+    try {
+      const h = harness();
+      const svc = service();
+      const tools = buildTaskOwnerTools({ service: () => svc, scope: () => undefined, askOwner: askOwnerFor(h.broker, OWNER_DM_KEY), ownerScope: OWNER_DM_KEY });
+      await call(tools, "task_spawn", { title: 'use ab"cd-secret', brief: "b" });
+      expect(h.broker.views()[0].command).not.toContain('ab\\"cd-secret');
+      expect(h.chat.sent[0].text).not.toContain("cd-secret");
+    } finally { clearSecretValuesForTests(); }
   });
 
   it("a turn no single group steers (askOwner declines) keeps the refusal", async () => {

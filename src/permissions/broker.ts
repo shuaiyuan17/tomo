@@ -496,7 +496,8 @@ export class PermissionBroker {
         log.warn({ err, code: request.code }, "An allowed action failed");
         result = `It failed: ${err instanceof Error ? err.message : String(err)}`;
       }
-      this.deps.notifySession(request.sessionKey, request.groupKey, outcome, `${outcomeText(outcome, request)}\n\n${result}`);
+      // Outside the tool-output redaction hook: mask known secrets here.
+      this.deps.notifySession(request.sessionKey, request.groupKey, outcome, `${outcomeText(outcome, request)}\n\n${scrubKnownSecrets(result)}`);
       // Ran and reported: a restart from here on does not report it as possibly unfinished.
       this.deps.ledger.append({ event: "ran", id: request.id, code: request.code, groupKey: request.groupKey });
     })();

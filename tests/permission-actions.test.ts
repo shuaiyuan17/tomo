@@ -182,14 +182,26 @@ describe("an action request", () => {
     const run = vi.fn(async () => "x");
     expect((await h.broker.requestAction({ sessionKey: GROUP, groupKey: GROUP, tool: "t", summary: "s".repeat(2_501), run })).status).toBe("denied");
     expect((await h.broker.requestAction({ sessionKey: GROUP, groupKey: GROUP, tool: "t", summary: "s", detail: "d".repeat(24_001), run })).status).toBe("denied");
-    // Counted in bytes (the web event's limit is): 8,001 three-byte characters are too many.
+    // Counted as the web event carries it: 8,001 three-byte characters are too many, and so are 4,001 escaped control characters.
+    expect((await h.broker.requestAction({ sessionKey: GROUP, groupKey: GROUP, tool: "t", summary: "s", detail: "\u0001".repeat(4_001), run })).status).toBe("denied");
     expect((await h.broker.requestAction({ sessionKey: GROUP, groupKey: GROUP, tool: "t", summary: "s", detail: "字".repeat(8_001), run })).status).toBe("denied");
     expect(h.chat.sent).toEqual([]);
-    const long = "d".repeat(24_000);
+    const long = "d".repeat(23_990);
     expect((await h.broker.requestAction({ sessionKey: GROUP, groupKey: GROUP, tool: "t", summary: "s", detail: long, run })).status).toBe("pending");
     expect(h.broker.views()[0].command).toBe(long);
     // The group message quotes its start and says the rest is on the card.
     expect(h.chat.sent[0].text).toContain("the whole call is on the web card");
+  });
+
+  it("all open calls' details together stay inside one web event, across groups", async () => {
+    const h = harness();
+    const run = vi.fn(async () => "x");
+    const keys = Array.from({ length: 8 }, (_, i) => `telegram:-1009${i}`);
+    const results = [];
+    for (const key of keys) results.push((await h.broker.requestAction({ sessionKey: key, groupKey: key, tool: "t", summary: key, detail: "d".repeat(23_000), run })).status);
+    expect(results.slice(0, 6)).toEqual(Array(6).fill("pending"));
+    expect(results.slice(6)).toEqual(["denied", "denied"]);
+    expect(Buffer.byteLength(JSON.stringify({ type: "permission-requests", requests: h.broker.views() }), "utf8")).toBeLessThan(256 * 1024);
   });
 
   it("with two open, a reply runs only the one it threads onto", async () => {

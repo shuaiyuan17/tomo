@@ -62,6 +62,13 @@ const MAX_SUMMARY_LENGTH = 2_500;
  * one web event (capped at 256 KiB), so a few of these must fit together.
  */
 const MAX_ACTION_DETAIL_BYTES = 24_000;
+/** All open action details together, serialized: well inside the web event's 256 KiB. */
+const MAX_OPEN_DETAIL_BYTES = 160_000;
+
+/** A detail's size as the web event carries it (JSON-escaped, UTF-8). */
+function detailBytes(detail: string | undefined): number {
+  return detail ? Buffer.byteLength(JSON.stringify(detail), "utf8") : 0;
+}
 /** How much of an action's detail the group message quotes. */
 const GROUP_EXCERPT_LENGTH = 600;
 /** How recent a sandboxed call must be to be shown as the request's trigger. */
@@ -403,7 +410,7 @@ export class PermissionBroker {
    */
   async requestAction(input: PermissionActionInput): Promise<PermissionRequestResult> {
     // Never cut what the owner approves: too long to show whole is not asked.
-    if (input.summary.length > MAX_SUMMARY_LENGTH || Buffer.byteLength(input.detail ?? "", "utf8") > MAX_ACTION_DETAIL_BYTES) {
+    if (input.summary.length > MAX_SUMMARY_LENGTH || detailBytes(input.detail) > MAX_ACTION_DETAIL_BYTES) {
       return { status: "denied", reason: "This call is too long to show the owner whole, so it was not put to them. Make it shorter (a shorter path, less text) and call it again." };
     }
     const summary = oneLine(input.summary, MAX_SUMMARY_LENGTH);
@@ -411,6 +418,8 @@ export class PermissionBroker {
     const same = open.find((r) => r.action?.tool === input.tool && r.action.summary === summary);
     if (same) return { status: "denied", reason: `This exact request is already open (${same.code}). Wait for its answer before asking again.` };
     if (open.length >= MAX_OPEN_PER_GROUP) return { status: "denied", reason: `This group already has ${open.length} requests open. Wait for an answer before asking again.` };
+    const held = [...this.pending.values()].reduce((sum, r) => sum + (r.action ? detailBytes(r.command) : 0), 0);
+    if (held + detailBytes(input.detail) > MAX_OPEN_DETAIL_BYTES) return { status: "denied", reason: "Too many long calls are waiting for the owner right now. Wait for an answer before asking again." };
     const chat = this.deps.groupChat(input.groupKey);
     const card = this.deps.card();
     if (!chat && !card) return { status: "denied", reason: "The owner cannot be reached right now (the group chat and the web UI are both unavailable), so nothing was asked." };

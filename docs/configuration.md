@@ -108,7 +108,7 @@ Environment variables override config file values:
 | `IMESSAGE_INBOUND_MAX_SETTLE_MS` | Upper bound on that wait (default: `5000`) |
 | `IMESSAGE_TYPING_START_DELAY_MS` | Delay before showing iMessage typing for ordinary turns (default: `1200`) |
 | `IMESSAGE_PASSIVE_TYPING_START_DELAY_MS` | Delay before showing iMessage typing for passive iMessage group turns (default: `4000`) |
-| `TOMO_LITELLM_BASE_URL`, `TOMO_LITELLM_API_KEY`, `TOMO_LITELLM_MODE` | **Removed, ignored.** LiteLLM gateway support was removed, as was the `litellm` block in `config.json`: model calls go directly to Anthropic. Setting any of them only logs a warning at startup (`tomo doctor` shows it too); a default `model`, a `sessionModelOverrides` entry or a `subsessions.defaultModel` that names a LiteLLM `provider/model` (`chatgpt/gpt-5.5`) is ignored the same way, and the default model is used |
+| `TOMO_LITELLM_BASE_URL`, `TOMO_LITELLM_API_KEY`, `TOMO_LITELLM_MODE` | **Removed, ignored.** LiteLLM gateway support was removed, as was the `litellm` block in `config.json`: model calls go directly to Anthropic. Setting any of them only logs a warning at startup (`tomo doctor` shows it too); a default `model`, a `sessionModelOverrides` entry, a `subsessions.defaultModel` or an `lcm.forceCompactModel` that names a LiteLLM `provider/model` (`chatgpt/gpt-5.5`) is ignored the same way, and the default is used |
 | `TOMO_WORKSPACE` | Override workspace directory |
 | `TOMO_MAX_TURNS` | **Deprecated, ignored.** Turns are not capped; setting it only logs a warning at startup |
 | `TOMO_STEERING` | Message steering (default `true`; `false` keeps mid-turn messages queued). See [Steering](#steering) |

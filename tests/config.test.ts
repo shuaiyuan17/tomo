@@ -234,6 +234,17 @@ describe("config file validation", () => {
     expect(kept.retiredConfigNotice()).toBeUndefined();
   });
 
+  it("replaces a LiteLLM-only lcm.forceCompactModel with its default", async () => {
+    const loaded = await load({ lcm: { forceCompactModel: "chatgpt/gpt-5.5", nudgeAtPct: 60 } });
+    expect(loaded.configIssues).toEqual([]);
+    expect(loaded.config.lcm.forceCompactModel).toBe("sonnet");
+    expect(loaded.config.lcm.nudgeAtPct).toBe(60);
+    expect(loaded.retiredConfigNotice()).toBe(`${GATEWAY_NOTICE} (ignoring lcm.forceCompactModel "chatgpt/gpt-5.5" (using sonnet))`);
+    const kept = await load({ lcm: { forceCompactModel: "haiku" } });
+    expect(kept.config.lcm.forceCompactModel).toBe("haiku");
+    expect(kept.retiredConfigNotice()).toBeUndefined();
+  });
+
   it("replaces a LiteLLM-only CLAUDE_MODEL too, and joins the notice with other retired keys", async () => {
     const loaded = await load({ maxTurns: 50, model: "claude-sonnet-5" }, { CLAUDE_MODEL: "chatgpt/gpt-5.5" });
     expect(loaded.configIssues).toEqual([]);

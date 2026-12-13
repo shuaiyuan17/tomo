@@ -664,7 +664,8 @@ export function ignoredEnvOverridesNotice(): string | undefined {
  * the proxy could serve (`chatgpt/gpt-5.5`) is not used either: as the
  * default `model` it is replaced by DEFAULT_MODEL, and as a
  * `sessionModelOverrides` entry or as `subsessions.defaultModel` it is
- * dropped, so that session or task runs on the default. The file itself is left as it is.
+ * dropped, so that session or task runs on the default; as
+ * `lcm.forceCompactModel` it is replaced by that setting's default. The file itself is left as it is.
  */
 const retiredKeys: string[] = [];
 export const retiredConfigKeys: readonly string[] = retiredKeys;
@@ -1560,6 +1561,12 @@ function buildConfig(): TomoConfig {
     else sessionModelOverrides[key] = override;
   }
 
+  const configuredLcm = validated("lcm", lcmSchema, file.lcm, DEFAULT_LCM);
+  const lcm = isRetiredGatewayModel(configuredLcm.forceCompactModel)
+    ? { ...configuredLcm, forceCompactModel: DEFAULT_LCM.forceCompactModel }
+    : configuredLcm;
+  if (lcm !== configuredLcm) retireGateway(`lcm.forceCompactModel "${configuredLcm.forceCompactModel}" (using ${DEFAULT_LCM.forceCompactModel})`);
+
   // Hoisted out of the returned object because saveInboundFiles defaults to it.
   const saveInboundImages = validated("saveInboundImages", boolLike, file.saveInboundImages, true);
 
@@ -1700,7 +1707,7 @@ function buildConfig(): TomoConfig {
     groupShellAllowlist: validated("groupShellAllowlist", z.array(z.string()), file.groupShellAllowlist, []),
     groupSandbox: validated("groupSandbox", groupSandboxSchema, file.groupSandbox, { groups: {} }),
     credentialBroker: validated("credentialBroker", z.object({ enabled: z.boolean().default(false) }), file.credentialBroker, { enabled: false }),
-    lcm: validated("lcm", lcmSchema, file.lcm, DEFAULT_LCM),
+    lcm,
     metrics: parseMetricsConfig(file.metrics),
     logs: parseLogsConfig(file.logs),
     diskGuard: parseDiskGuardConfig(file.diskGuard),

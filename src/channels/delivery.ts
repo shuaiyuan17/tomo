@@ -19,13 +19,14 @@ export async function deliverText(
   channel: Pick<Channel, "send">,
   chatId: string,
   text: string,
-  options: { replyTo?: string } = {},
+  options: { replyTo?: string; blockToken?: symbol } = {},
 ): Promise<SendResult | null> {
   const body = text.trim();
   if (!body) return null;
   return await channel.send({
     chatId,
     text: body,
+    ...(options.blockToken ? { blockToken: options.blockToken } : {}),
     ...(options.replyTo ? { replyTo: options.replyTo } : {}),
   }) ?? {};
 }

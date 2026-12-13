@@ -323,7 +323,7 @@ export interface BlockSender {
   /** Ship one completed block. Resolves when it has reached the channel —
    *  with a receipt when some piece was withheld rather than sent (see
    *  {@link DeliveryReceipt}). */
-  deliver(block: string): Promise<DeliveryReceipt | void>;
+  deliver(block: string, token?: symbol): Promise<DeliveryReceipt | void>;
 }
 
 export function isAgentErrorResponse(response: string): boolean {
@@ -433,7 +433,7 @@ export class DeliveryPipeline {
     };
 
     return {
-      deliver: async (block: string): Promise<DeliveryReceipt | void> => {
+      deliver: async (block: string, token?: symbol): Promise<DeliveryReceipt | void> => {
         // Defence in depth: the bare-NO_REPLY drop already happened per block
         // in renderBlock, but callers that hand us raw text get it here too.
         if (endsWithTrailingNoReply(block)) return;
@@ -441,7 +441,7 @@ export class DeliveryPipeline {
         const { cleanText, mediaPaths, stickerIds } = extractAttachments(block);
         if (mediaPaths.length === 0 && stickerIds.length === 0) {
           // No tags stripped, so no blank line to collapse: ship it verbatim.
-          settleReplyTo(await deliverText(channel, chatId, block, offerReplyTo()));
+          settleReplyTo(await deliverText(channel, chatId, block, { ...offerReplyTo(), blockToken: channel.retractBlock ? token : undefined }));
           return;
         }
 

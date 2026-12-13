@@ -2261,9 +2261,10 @@ describe("LiveSession cut-off (aborted) and superseded replies", () => {
   it("drops superseded blocks from the response and takes back the ones it shipped", async () => {
     const { session, harness } = makeSession();
     const shipped: string[] = [];
-    const retracted: string[] = [];
-    const turn = session.send({ text: "go", onBlock: (block) => { shipped.push(block); },
-      onBlockRetract: (block, _outgoing, seq) => { retracted.push(`${seq}:${block}`); } });
+    const tokens: Array<symbol | undefined> = [];
+    const retracted: symbol[] = [];
+    const turn = session.send({ text: "go", onBlock: (block, _outgoing, token) => { shipped.push(block); tokens.push(token); },
+      onBlockRetract: (token) => { retracted.push(token); } });
     await waitFor(() => harness.inputs.length === 1);
     harness.pushEvent(frame("Keep me", { uuid: "a0" }));
     harness.pushEvent(frame("Dropped draft", { uuid: "a1" }));
@@ -2271,15 +2272,18 @@ describe("LiveSession cut-off (aborted) and superseded replies", () => {
     harness.pushEvent(resultEvent());
     expect(await turn).toBe("Keep me\nReplacement");
     expect(shipped).toEqual(["Keep me", "Dropped draft", "Replacement"]);
-    expect(retracted).toEqual(["1:Dropped draft"]);
+    expect(tokens[1]).toBeTypeOf("symbol");
+    expect(new Set(tokens).size).toBe(3);
+    expect(retracted).toEqual([tokens[1]]);
   });
 
   it("never ships a held cut-off reply that a later message supersedes", async () => {
     const { session, harness } = makeSession();
     const shipped: string[] = [];
-    const retracted: string[] = [];
-    const turn = session.send({ text: "go", onBlock: (block) => { shipped.push(block); },
-      onBlockRetract: (block, _outgoing, seq) => { retracted.push(`${seq}:${block}`); } });
+    const tokens: Array<symbol | undefined> = [];
+    const retracted: symbol[] = [];
+    const turn = session.send({ text: "go", onBlock: (block, _outgoing, token) => { shipped.push(block); tokens.push(token); },
+      onBlockRetract: (token) => { retracted.push(token); } });
     await waitFor(() => harness.inputs.length === 1);
     harness.pushEvent(frame("Cut sho", { uuid: "a1", aborted: true }));
     harness.pushEvent(frame("Full answer", { uuid: "a2", supersedes: ["a1"] }));
@@ -2370,9 +2374,10 @@ describe("LiveSession cut-off (aborted) and superseded replies", () => {
   it("leaves a subagent's cut-off or superseding frames alone", async () => {
     const { session, harness } = makeSession();
     const shipped: string[] = [];
-    const retracted: string[] = [];
-    const turn = session.send({ text: "go", onBlock: (block) => { shipped.push(block); },
-      onBlockRetract: (block, _outgoing, seq) => { retracted.push(`${seq}:${block}`); } });
+    const tokens: Array<symbol | undefined> = [];
+    const retracted: symbol[] = [];
+    const turn = session.send({ text: "go", onBlock: (block, _outgoing, token) => { shipped.push(block); tokens.push(token); },
+      onBlockRetract: (token) => { retracted.push(token); } });
     await waitFor(() => harness.inputs.length === 1);
     harness.pushEvent(frame("Main reply", { uuid: "a1" }));
     harness.pushEvent(frame("sub", { uuid: "s1", parent_tool_use_id: "tool-1", aborted: true, supersedes: ["a1"] }));

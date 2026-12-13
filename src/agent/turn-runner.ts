@@ -63,14 +63,14 @@ export interface RunWithRetryRequest {
   /** Receives ONE completed delivery unit the moment the SDK closes it —
    *  while the turn is still running, not after it ends (LiveSession's
    *  TurnRequest.onBlock). Awaited, so blocks ship in model order. */
-  onBlock?: (block: string, outgoing?: string) => Promise<void>;
+  onBlock?: (block: string, outgoing?: string, token?: symbol) => Promise<void>;
   /** The block last handed to `onBlock` was given up on (LiveSession's
    *  TurnRequest.onBlockAbandoned). Closes that block's transcript slot in
    *  order, so a late-settling send cannot reorder the transcript. */
   onBlockAbandoned?: () => void;
   /** A block handed to `onBlock` was superseded by the SDK: take it back where
    *  the channel can (LiveSession's TurnRequest.onBlockRetract). */
-  onBlockRetract?: (block: string, outgoing: string, seq: number) => Promise<void>;
+  onBlockRetract?: (token: symbol) => Promise<void>;
   /**
    * True once `onBlock` has ATTEMPTED a send. Delivery is irreversible: there
    * is no unsend, so a turn that has already put a block on the owner's phone
@@ -997,9 +997,9 @@ export class TurnRunner {
    * honoured here and does not depend on the model's cooperation.
    */
   private makeBlockSink(spec: TurnSpec): {
-    onBlock: (block: string, outgoing?: string) => Promise<void>;
+    onBlock: (block: string, outgoing?: string, token?: symbol) => Promise<void>;
     onBlockAbandoned: () => void;
-    onBlockRetract: (block: string, outgoing: string, seq: number) => Promise<void>;
+    onBlockRetract: (token: symbol) => Promise<void>;
     deliverBlock: (block: string, outgoing?: string) => Promise<boolean>;
     handledAny: () => boolean;
     hasShipped: () => boolean;
@@ -1075,6 +1075,7 @@ export class TurnRunner {
       block: string,
       outgoing: string = block,
       onSlot?: (slot: BlockTranscriptSlot, outcome: BlockOutcome) => void,
+      token?: symbol,
     ): Promise<boolean> => {
       if (suppressed) {
         // A silent turn's text goes nowhere, and neither do the pictures and
@@ -1136,7 +1137,7 @@ export class TurnRunner {
       inFlightOutcome = outcome;
       let delivered = false;
       try {
-        const receipt = await sender.deliver(outgoing);
+        const receipt = await sender.deliver(outgoing, token);
         if (receipt) outcome.withheld = true;
         // Sent, even with a piece withheld by policy (a private attachment):
         // its text went out.
@@ -1190,7 +1191,7 @@ export class TurnRunner {
             log.warn({ sessionKey: spec.key }, "Block given up on during the re-send back-off; not re-sending");
           } else {
             try {
-              const retryReceipt = await sender.deliver(outgoing);
+              const retryReceipt = await sender.deliver(outgoing, token);
               if (retryReceipt) outcome.withheld = true;
               slot.settle(deliveredEntry(block, retryReceipt));
               return true;
@@ -1222,38 +1223,30 @@ export class TurnRunner {
       }
       return delivered;
     };
-    // Every block handed over, in order (onBlockRetract's `seq`): its wire
-    // text, and whether it went out whole and is still shown.
-    // `slot` and `outcome` are its transcript place and send outcome, when it took one.
+    // Only this sink knows both the transcript slot and whether a block shipped.
+    // Look it up by identity, not by text or by a retry session's call count.
     type Handed = { outgoing: string; shown: boolean; slot?: BlockTranscriptSlot; outcome?: BlockOutcome };
-    const handed: Handed[] = [];
-    const onBlock = async (block: string, outgoing: string = block): Promise<void> => {
+    const handed = new Map<symbol, Handed>();
+    const onBlock = async (block: string, outgoing: string = block, token?: symbol): Promise<void> => {
       const entry: Handed = { outgoing, shown: false };
-      handed.push(entry);
-      entry.shown = await deliverBlock(block, outgoing, (slot, outcome) => { entry.slot = slot; entry.outcome = outcome; });
+      // A caller without a retraction token still contributes its wire text to speech.
+      handed.set(token ?? Symbol(), entry);
+      entry.shown = await deliverBlock(block, outgoing, (slot, outcome) => { entry.slot = slot; entry.outcome = outcome; }, token);
     };
-    // Only the web view can take a message back quietly; iMessage would show
-    // "unsent" and Telegram's bot messages stay as they are, so those keep it.
-    // Which one: the same text may have gone out more than once, so it is
-    // named by how many still-shown copies came before it.
-    //
-    // A superseded block also leaves an `always` transcript, whether or not the
-    // channel could take it back (owner decision 12/12, LiveSession
-    // dropSuperseded): its entry is held until the turn's end, and a turn
-    // that then fails (or had a send fail) writes the held entries instead of
-    // the joined response — which no longer has it. An `on-delivery` entry is
-    // already written and stays.
-    const onBlockRetract = async (_block: string, outgoing: string, seq: number): Promise<void> => {
-      const entry = handed[seq];
-      if (!entry || entry.outgoing !== outgoing) return;
+    const onBlockRetract = async (token: symbol): Promise<void> => {
+      const entry = handed.get(token);
+      if (!entry) return;
+      // Consume the token once. Even if the channel cannot retract the block,
+      // it has been superseded and must not be spoken.
+      handed.delete(token);
+      // A deferred transcript follows the joined response. A delivered entry
+      // already on disk stays, even if the live web view takes the block back.
       if (spec.transcript !== "on-delivery") {
         entry.slot?.drop();
         if (entry.outcome) entry.outcome.superseded = true;
       }
       if (!entry.shown || !sendTarget?.channel.retractBlock) return;
-      const occurrence = handed.slice(0, seq).filter((e) => e.shown && e.outgoing === outgoing).length;
-      const taken = await sendTarget.channel.retractBlock(sendTarget.chatId, outgoing, occurrence);
-      if (taken) entry.shown = false;
+      const taken = await sendTarget.channel.retractBlock(sendTarget.chatId, token);
       log.info({ sessionKey: spec.key, channel: sendTarget.channel.name, taken }, "Superseded block taken back");
     };
 
@@ -1283,7 +1276,7 @@ export class TurnRunner {
       // null when a shown block withheld or failed a piece: the chat and a
       // copy of it could disagree.
       shownText: () => {
-        const shown = handed.filter((e) => e.shown && !e.outcome?.superseded);
+        const shown = [...handed.values()].filter((e) => e.shown && !e.outcome?.superseded);
         if (shown.some((e) => e.outcome?.failed || e.outcome?.withheld)) return null;
         return shown.length ? shown.map((e) => e.outgoing).join("\n\n") : null;
       },

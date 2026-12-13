@@ -125,10 +125,10 @@ interface TurnInputOptions {
   text: string;
   images?: Array<{ data: string; mediaType: string }>;
   documents?: Array<{ data: string; mediaType: string; filename?: string }>;
-  onBlock?: (block: string, outgoing?: string) => void | Promise<void>;
+  onBlock?: (block: string, outgoing?: string, token?: symbol) => void | Promise<void>;
   onBlockAbandoned?: () => void;
   /** See TurnRequest.onBlockRetract. */
-  onBlockRetract?: (block: string, outgoing: string, seq: number) => void | Promise<void>;
+  onBlockRetract?: (token: symbol) => void | Promise<void>;
   origin?: SDKMessageOrigin;
 }
 /** Arguments to LiveSession.send(). */
@@ -180,7 +180,7 @@ export interface TurnRequest {
    * ./inbound-markers.ts). It is omitted when the two are identical, which is
    * the overwhelmingly common case.
    */
-  onBlock?: (block: string, outgoing?: string) => void | Promise<void>;
+  onBlock?: (block: string, outgoing?: string, token?: symbol) => void | Promise<void>;
   /**
    * The block most recently handed to `onBlock` has been GIVEN UP ON: its
    * delivery blew the budget (or the sink threw), the turn is moving on, and
@@ -200,12 +200,11 @@ export interface TurnRequest {
   /**
    * A block this turn already handed to `onBlock` was taken back by the SDK
    * (`supersedes` on a later assistant message: a refusal fallback, or a
-   * response the CLI dropped). Same `block` / `outgoing` pair as was handed
-   * over; `seq` is which call to this request's `onBlock` it was (0-based),
-   * so two blocks with the same text are told apart. A sink takes it back
+   * response the CLI dropped). The opaque token is unique for each handoff,
+   * even across retries, equal text and joined requests. A sink takes it back
    * where its channel can (the web view); on iMessage and Telegram it stays.
    */
-  onBlockRetract?: (block: string, outgoing: string, seq: number) => void | Promise<void>;
+  onBlockRetract?: (token: symbol) => void | Promise<void>;
   /**
    * This turn's own reply text never reaches a chat (the host ran it with
    * `suppressDelivery` — a heartbeat, an LCM rollup, a context nudge).
@@ -234,10 +233,7 @@ export interface MessageRequest extends TurnRequest {
 /** A block handed to one request's `onBlock`, kept so `supersedes` can take it back. */
 interface ShippedBlock {
   req: TurnRequest;
-  text: string;
-  outgoing: string;
-  /** Which call to `req.onBlock` this was in the turn (0-based). */
-  seq: number;
+  token: symbol;
 }
 
 interface OutstandingDelivery {
@@ -408,8 +404,6 @@ export class LiveSession {
    * text and the error as one message. Already in `parts`, marked `partial`.
    */
   private heldPartial: { uuid?: string; block: ResponseBlock } | null = null;
-  /** Calls to each request's `onBlock` this turn (ShippedBlock.seq). Reset with `parts`. */
-  private blockCalls = new Map<TurnRequest, number>();
   private sessionId: string | null = null;
   private alive = true;
   lastResult: QueryResult | null = null;
@@ -1001,19 +995,14 @@ export class LiveSession {
     // A text block reaching the sink is the model having said its piece; any
     // earlier dropped-thinking episode is moot from here.
     if (block.type === "text") this.undeliveredReplyPending = false;
-    // Counted for every call, tracked or not: `seq` must match the sink's count.
-    const seq = this.nextBlockCall(req);
-    shippedTo?.push({ req, text: rendered.text, outgoing, seq });
-    await this.deliverCompletedBlock(req, rendered.text, outgoing);
+    await this.deliverCompletedBlock(req, rendered.text, outgoing, shippedTo);
     // Browser clients share the same owner session: one web outlet per block,
     // even when several requests joined. Provider delivery remains unchanged.
     const seen = new Set([req.replyContext?.channel]);
     for (const joined of this.mergedRequests) {
       if (!joined.mirrorJoined || !joined.onBlock || seen.has(joined.replyContext?.channel)) continue;
       seen.add(joined.replyContext?.channel);
-      const joinedSeq = this.nextBlockCall(joined);
-      shippedTo?.push({ req: joined, text: rendered.text, outgoing, seq: joinedSeq });
-      await this.deliverCompletedBlock(joined, rendered.text, outgoing);
+      await this.deliverCompletedBlock(joined, rendered.text, outgoing, shippedTo);
     }
   }
 
@@ -1067,14 +1056,6 @@ export class LiveSession {
     this.parts = [];
     this.turnMessages.clear();
     this.heldPartial = null;
-    this.blockCalls.clear();
-  }
-
-  /** The index of the call to `req.onBlock` about to be made (counted whether or not it is tracked). */
-  private nextBlockCall(req: TurnRequest): number {
-    const seq = this.blockCalls.get(req) ?? 0;
-    this.blockCalls.set(req, seq + 1);
-    return seq;
   }
 
   /** Ship the reply held as cut off (heldPartial): the turn went on past it. */
@@ -1112,7 +1093,7 @@ export class LiveSession {
       dropped += record.blocks.length;
       for (const shipped of record.shipped) {
         try {
-          await shipped.req.onBlockRetract?.(shipped.text, shipped.outgoing, shipped.seq);
+          await shipped.req.onBlockRetract?.(shipped.token);
         } catch (err) {
           log.warn({ err, session: this.sessionKey }, "Could not take back a superseded block");
         }
@@ -1121,14 +1102,16 @@ export class LiveSession {
     if (dropped > 0) log.info({ session: this.sessionKey, blocks: dropped }, "Dropped blocks a later assistant message supersedes");
   }
 
-  private async deliverCompletedBlock(req: TurnRequest, text: string, outgoing: string): Promise<void> {
+  private async deliverCompletedBlock(req: TurnRequest, text: string, outgoing: string, shippedTo?: ShippedBlock[]): Promise<void> {
+    const token = Symbol();
+    shippedTo?.push({ req, token });
     const outstanding: OutstandingDelivery = { req, abandoned: false };
     this.outstandingDelivery = outstanding;
     this.deliverySuspensions++;
     this.clearActivityTimeout();
     try {
       await withDeliveryTimeout(
-        Promise.resolve(req.onBlock!(text, outgoing)),
+        Promise.resolve(req.onBlock!(text, outgoing, token)),
         DELIVERY_TIMEOUT_MS,
         `Block delivery timed out after ${formatTimeout(DELIVERY_TIMEOUT_MS)}`,
       );

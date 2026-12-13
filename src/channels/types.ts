@@ -116,6 +116,8 @@ export interface OutgoingMessage {
   permissionPrompt?: true;
   /** Send literally, e.g. a permission receipt containing a path. */
   plainText?: true;
+  /** In-process identity of one retractable text-only block. Never sent over the wire. */
+  blockToken?: symbol;
   /** Chat/conversation to send to */
   chatId: string;
   /** Message text content */
@@ -520,12 +522,10 @@ export interface Channel {
   unsendMessage?(chatId: string, messageId: string): Promise<void>;
 
   /**
-   * Take back a reply block this channel showed for `chatId`: a block the SDK
-   * superseded. Found by its text, the `occurrence`-th (0-based, oldest
-   * first) of the blocks still shown with exactly that text. Only where it
-   * can go quietly (the web view); true when one was taken back.
+   * Quietly take back the text block this outlet showed for this exact
+   * handoff. Web only: no visible unsend on other channels.
    */
-  retractBlock?(chatId: string, text: string, occurrence: number): Promise<boolean>;
+  retractBlock?(chatId: string, token: symbol): Promise<boolean>;
 
   /**
    * Recently seen messages in a chat, newest first (bounded window), if the

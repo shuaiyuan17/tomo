@@ -59,6 +59,16 @@ export const common = {
       bad_response: "claude.ai 返回的内容无法读取。",
       unavailable: "这里看不了用量。",
     },
+    provider: {
+      claudeName: "Claude Code", codexName: "Codex CLI",
+      account: "{{cli}} · {{name}}",
+      next: "{{name}} · 下一条私聊使用",
+      claude: "{{name}} · 下次使用 Claude 时选用",
+      available: "{{name}} · 可用",
+      exhausted: "{{name}} · 已达上限",
+      unknown: "{{name}} · 用量未知",
+      none: "下一条私聊暂未选定订阅。",
+    },
   },
   compact: {
     label: "压缩上下文", requestedLabel: "已请求压缩…", requested: "已请求…", done: "已压缩",

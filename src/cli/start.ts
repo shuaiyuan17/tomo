@@ -398,7 +398,7 @@ async function startForeground(): Promise<void> {
       // No private-memory guard, no copying (fail closed: pictures are then refused, not filed).
       const guard = await import("../agent/private-memory-guard.js").catch(() => undefined);
       const { uploadsDir } = await import("../web/uploads.js");
-      const web = new WebChannel(config.owner, undefined, {
+      const webOptions = {
         uploads: { dir: uploadsDir(config.tomoHome), workspaceDir: imageStoreBaseDir, fileDir: fileStoreBaseDir },
         transcribeVoice,
         outgoingMedia: config.workspaceDir && guard
@@ -432,7 +432,16 @@ async function startForeground(): Promise<void> {
         ...(agent.credentialBroker ? { credentials: {
           current: () => agent.credentialBroker?.formRequest("web") ?? null,
           submit: (id, input) => agent.credentialBroker!.fulfill(id, input),
-        } } : {}) } satisfies AllDeps<WebChannelOptions, "now" | "credentials">);
+        } } : {}) } satisfies AllDeps<WebChannelOptions, "now" | "credentials">;
+      if (config.subscriptionRouting.enabled) {
+        const { getOwnerSubscriptionMonitor } = await import("../agent/owner-provider-routing.js");
+        const monitor = getOwnerSubscriptionMonitor();
+        if (monitor) {
+          const { providerWebUsage } = await import("../web/provider-usage.js");
+          webOptions.usage = providerWebUsage(monitor);
+        }
+      }
+      const web = new WebChannel(config.owner, undefined, webOptions);
       const supervisor = new WebSupervisor(web, {
         ...config.web, owner: config.owner,
         sessionsDir: config.sessionsDir, sdkSessionsDir: config.sdkSessionsDir, tomoHome: config.tomoHome,

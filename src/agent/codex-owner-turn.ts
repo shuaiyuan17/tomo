@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, rm, stat, symlink, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { writeFile } from "node:fs/promises";
+import { isAbsolute, join } from "node:path";
+import { CODEX_CHATGPT_AUTH_ARGS, withCodexLoginHome } from "./codex-login-home.js";
 import { TASK_SOCKET_ENV, TASK_TOKEN_ENV } from "./acp/task-bridge-protocol.js";
 import type { AcpStdioMcpServer } from "./acp/task-bridge-server.js";
 
@@ -24,6 +24,7 @@ export interface CodexOwnerTurnOptions {
   timeoutMs?: number;
   onProgress?: () => void;
   onHandedOff?: () => void;
+  onToolsUnavailable?: () => void;
 }
 
 // Only a host-created, turn-scoped Tomo bridge may contribute tools. Native
@@ -147,28 +148,35 @@ export async function runCodexOwnerTurn(options: CodexOwnerTurnOptions): Promise
     || images.some((i) => !IMAGE_EXTENSIONS.has(i.mimeType))) throw new CodexOwnerTurnError("failed");
   const timeout = AbortSignal.timeout(options.timeoutMs ?? 120_000);
   const signal = options.signal ? AbortSignal.any([timeout, options.signal]) : timeout;
-  const sourceHome = resolve(process.env.CODEX_HOME || join(homedir(), ".codex"));
-  const auth = join(sourceHome, "auth.json");
-  // Do not inspect its contents. A keyring-only login cannot be carried to a different CODEX_HOME.
-  if (!await stat(auth).then((s) => s.isFile(), () => false)) throw new CodexOwnerTurnError("auth");
-  const root = await mkdtemp(join(tmpdir(), "tomo-codex-chat-"));
-  try {
-    const privateHome = join(root, "codex");
-    const cwd = join(root, "chat");
-    await Promise.all([mkdir(privateHome, { mode: 0o700 }), mkdir(cwd, { mode: 0o700 })]);
-    // Native file-backed auth resolves credential symlinks before locking and
-    // committing a refresh. The CLI retains the real login; Tomo never reads it.
-    await symlink(auth, join(privateHome, "auth.json"));
-    // --ignore-user-config alone still sends CODEX_HOME/AGENTS.md. Both the
-    // home and cwd here are private and contain no instructions or extensions.
-    const env = { PATH: process.env.PATH, LANG: "C", HOME: root, TMPDIR: root, CODEX_HOME: privateHome };
+  const result = await withCodexLoginHome(async ({ root, cwd, env }) => {
     const cli = { executable: options.executable ?? "codex", env, cwd, signal };
-    const authConfig = ["-c", 'forced_login_method="chatgpt"', "-c", 'cli_auth_credentials_store="file"'];
+    const authConfig = CODEX_CHATGPT_AUTH_ARGS;
     let status = "";
     const login = await runCli({ ...cli, args: ["login", ...authConfig, "status"], onLine: (s) => { status = s; } });
     if (login.code !== 0 || ![status, login.stderr.trim()].includes("Logged in using ChatGPT")) throw new CodexOwnerTurnError("auth");
 
-    const bridge = options.bridge;
+    // The native catalog can enable additional tools even when CLI features are
+    // disabled. Keep the account's model metadata and narrow only local tools.
+    const catalogLines: string[] = [];
+    const models = await runCli({ ...cli, args: ["debug", "models", ...authConfig, "-c", 'model_provider="openai"'],
+      onLine: (s) => { catalogLines.push(s); } });
+    const catalog = jsonObject(catalogLines.join("\n"));
+    if (models.code !== 0 || !catalog || !Array.isArray(catalog.models)) throw new CodexOwnerTurnError("unavailable");
+    const available = catalog.models.map(object).filter((m): m is Record<string, unknown> =>
+      m !== undefined && typeof m.slug === "string" && m.visibility === "list");
+    if (!available.length) throw new CodexOwnerTurnError("unavailable");
+    // Some Codex models require a code-execution host to use any tools. Only
+    // offer the bridge to models which support MCP directly. Otherwise the
+    // native default model can still answer in the same turn with no tools.
+    const direct = available.filter((m) => !m.tool_mode || m.tool_mode === "direct");
+    const bridge = direct.length ? options.bridge : undefined;
+    if (options.bridge && !bridge) options.onToolsUnavailable?.();
+    const safeCatalog = (bridge ? direct : available).map((m) => ({
+      ...m, shell_type: "disabled", apply_patch_tool_type: null, supports_search_tool: false,
+      experimental_supported_tools: [],
+    }));
+    const modelCatalog = join(root, "models.json");
+    await writeFile(modelCatalog, JSON.stringify({ models: safeCatalog }), { mode: 0o600 });
     const execEnv: NodeJS.ProcessEnv = { ...env };
     const instructions = "You are answering the owner of Tomo. The JSON history is prior conversation. Answer the current message. "
       + (bridge ? "Use the supplied Tomo tools for supported actions." : "You have no workspace or Tomo tools.");
@@ -176,7 +184,7 @@ export async function runCodexOwnerTurn(options: CodexOwnerTurnOptions): Promise
       "--json", "--sandbox", "read-only", ...authConfig, "-c", 'model_provider="openai"', "-c", 'approval_policy="never"',
       "-c", 'web_search="disabled"', "-c", "project_doc_max_bytes=0", "-c", "skills.include_instructions=false",
       "-c", "features.skip_host_skill_discovery=true", "-c", "tools.experimental_request_user_input={enabled=false}",
-      "-c", `developer_instructions=${JSON.stringify(instructions)}`];
+      "-c", `model_catalog_json=${JSON.stringify(modelCatalog)}`, "-c", `developer_instructions=${JSON.stringify(instructions)}`];
     if (bridge) {
       if (!/^tomo_owner_[0-9a-f]{12}$/.test(bridge.name) || !isAbsolute(bridge.command)) throw new CodexOwnerTurnError("failed");
       const names = [TASK_SOCKET_ENV, TASK_TOKEN_ENV];
@@ -226,11 +234,11 @@ export async function runCodexOwnerTurn(options: CodexOwnerTurnOptions): Promise
     if (terminal) throw terminal;
     if (run.code !== 0 || !complete || !text.trim()) throw new CodexOwnerTurnError("failed");
     return text;
-  } catch (err) {
+  }).catch((err: unknown) => {
     if (signal.aborted) throw new CodexOwnerTurnError(timeout.aborted ? "timeout" : "interrupted");
     if (err instanceof CodexOwnerTurnError) throw err;
     throw new CodexOwnerTurnError("unavailable");
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
+  });
+  if (result === null) throw new CodexOwnerTurnError("auth");
+  return result;
 }

@@ -52,6 +52,9 @@ export const usage = {
   gateway: "\n(gateway mode active — these are your Claude subscription limits, not necessarily what this session bills to)",
 
   providers: {
+    noTools: "This Codex turn could answer in chat. Its available model did not support Tomo’s to-do and task tools.",
+    noRoute: "Neither subscription has confirmed capacity for this turn. Check /usage in your owner chat.",
+    selectedClaude: "{{name}} · selected for Claude",
     used: "{{percent}} used",
     selected: "{{name}} · next private message",
     available: "{{name}} · available",

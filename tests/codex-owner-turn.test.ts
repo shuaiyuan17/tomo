@@ -29,6 +29,14 @@ if (args[0] === "login") {
   console.error(fixture.login ?? "Logged in using ChatGPT");
   process.exit(0);
 }
+if (args[0] === "debug") {
+  console.log(JSON.stringify({models:fixture.catalog ?? [
+    {slug:"model-test-01",visibility:"list",tool_mode:"code_mode_only",priority:0},
+    {slug:"model-test-02",visibility:"list",apply_patch_tool_type:"freeform",priority:1},
+    {slug:"hidden-test",visibility:"hide",priority:2},
+  ]}));
+  process.exit(0);
+}
 let input = "";
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (v) => { input += v; });
@@ -37,6 +45,7 @@ process.stdin.on("end", () => {
   fs.writeFileSync(path.join(__dirname, "capture"), JSON.stringify({
     args, images, input: JSON.parse(input), root: env.HOME, nativeHome: env.CODEX_HOME, cwd: process.cwd(),
     expectedCwd: fs.realpathSync(path.join(env.HOME, "chat")),
+    catalog: JSON.parse(fs.readFileSync(path.join(env.HOME, "models.json"))),
     canUseBridge: env.TOMO_TASK_TOKEN === "test-token" && env.TOMO_TASK_SOCKET === "test-socket",
     linked: fs.readlinkSync(path.join(env.CODEX_HOME, "auth.json")),
     hasInstructions: fs.existsSync(path.join(env.CODEX_HOME, "AGENTS.md")),
@@ -111,6 +120,8 @@ describe("native Codex owner conversation", () => {
     await expect(run({ bridge })).resolves.toBe("answer");
     const read = await capture();
     expect(read.canUseBridge).toBe(true);
+    expect(read.catalog.models).toEqual([expect.objectContaining({ slug: "model-test-02", shell_type: "disabled",
+      apply_patch_tool_type: null, supports_search_tool: false, experimental_supported_tools: [] })]);
     expect(read.args.join(" ")).not.toContain("test-token");
     expect(read.args).toContain(`mcp_servers.${bridge.name}.args=${JSON.stringify(bridge.args)}`);
     await fixture({ mcp: bridge.name, message: '{"error":{"type":"usage_limit_reached"}}' });
@@ -118,6 +129,13 @@ describe("native Codex owner conversation", () => {
     await fixture({ mcp: "untrusted" });
     await expect(run({ bridge })).rejects.toMatchObject({ kind: "failed", canRetry: false });
     await expect(run()).rejects.toMatchObject({ kind: "failed", canRetry: false });
+    await fixture({ catalog: [{ slug: "model-test-03", visibility: "list", tool_mode: "code_mode_only" }] });
+    const onToolsUnavailable = vi.fn();
+    await expect(run({ bridge, onToolsUnavailable })).resolves.toBe("answer");
+    expect(onToolsUnavailable).toHaveBeenCalledOnce();
+    const plain = await capture();
+    expect(plain.canUseBridge).toBe(false);
+    expect(plain.catalog.models).toEqual([expect.objectContaining({ slug: "model-test-03", tool_mode: "code_mode_only" })]);
   });
 
   it("refuses an unexpected tool event without a reusable failure", async () => {

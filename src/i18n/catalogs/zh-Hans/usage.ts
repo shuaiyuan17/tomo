@@ -54,6 +54,9 @@ export const usage = {
   gateway: "\n（网关模式已开启：这些是你的 Claude 订阅额度，不一定是这个 session 实际计费的地方）",
 
   providers: {
+    noTools: "这轮 Codex 可以回复消息；当前账号可用的模型无法调用 Tomo 的待办和子任务工具。",
+    noRoute: "这一轮没有查到可用的订阅额度。请在私聊中用 /usage 查看。",
+    selectedClaude: "{{name}} · 下次使用 Claude 时选用",
     used: "已用 {{percent}}",
     selected: "{{name}} · 下一条私聊使用",
     available: "{{name}} · 可用",

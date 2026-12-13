@@ -409,6 +409,11 @@ export interface WebUsage {
   message?: string;
   windows: WebUsageWindow[];
   plan?: string;
+  /** Each account references its own entries in windows, on the same clock as the ordinary card. */
+  providerAccounts?: {
+    provider: "claude" | "codex"; name?: string; state: "available" | "exhausted" | "unknown";
+    next: boolean; selectedForClaude: boolean; windowIds: string[];
+  }[];
   /** When the daemon last asked the endpoint (ms epoch). */
   fetchedAt: number;
   /** When the windows shown were read (ms epoch); null if never. */

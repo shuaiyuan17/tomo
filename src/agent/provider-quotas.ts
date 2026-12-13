@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { createInterface } from "node:readline";
 import { isRecord } from "../is-record.js";
 import { resolveClaudeExecutable } from "./claude-login.js";
+import { CODEX_CHATGPT_AUTH_ARGS, withCodexLoginHome } from "./codex-login-home.js";
 import { usageWindows } from "./usage-format.js";
 
 export type SubscriptionProvider = "claude" | "codex";
@@ -11,6 +12,7 @@ export interface ProviderQuota {
   provider: SubscriptionProvider;
   state: "available" | "exhausted" | "unknown";
   windows: { kind: ProviderWindow; percent: number; resetsAt?: number }[];
+  profiles?: { name: string; state: ProviderQuota["state"]; selected: boolean; windows: ProviderQuota["windows"] }[];
   observedAt?: number;
 }
 
@@ -85,22 +87,29 @@ export async function readConfiguredClaudeProviderQuota(profiles: unknown, deps:
   if (profiles === undefined) return (deps.readDefault ?? readClaudeProviderQuota)();
   if (!Array.isArray(profiles) || profiles.length !== 2 || !profiles.every((p) =>
     isRecord(p) && typeof p.name === "string" && typeof p.configDir === "string")) return unknown("claude");
+  const unavailable: ProviderQuota = {
+    ...unknown("claude"), profiles: profiles.map(({ name }) => ({ name, selected: false, state: "unknown", windows: [] })),
+  };
   try {
     const monitor = await (deps.load ?? configuredProfileMonitor)();
-    if (!monitor) return unknown("claude");
+    if (!monitor) return unavailable;
     const selected = await monitor.forTurn();
     const rows = monitor.rows();
     if (rows.length !== profiles.length || rows.some((r, i) =>
-      r.profile.name !== profiles[i].name || r.profile.configDir !== profiles[i].configDir)) return unknown("claude");
+      r.profile.name !== profiles[i].name || r.profile.configDir !== profiles[i].configDir)) return unavailable;
+    const views = rows.map((r) => ({
+      name: r.profile.name, state: r.state, selected: r.profile.configDir === selected?.configDir && r.state === "available",
+      windows: rowForProfile(r).windows,
+    }));
     const active = rows.find((r) => r.profile.configDir === selected?.configDir && r.state === "available");
-    if (!active && !rows.every((r) => r.state === "exhausted")) return unknown("claude");
+    if (!active && !rows.every((r) => r.state === "exhausted")) return { ...unknown("claude"), profiles: views };
     // Both exhausted: display the account that can recover first. Never mix
     // the session window of one subscription with the week of another.
     const recovery = (r: ClaudeProfileRow) => Math.max(...[r.fiveHour, r.weekly]
       .filter((w) => w?.percent === 100).map((w) => w?.resetsAt ?? Infinity));
     const account = active ?? (recovery(rows[0]) <= recovery(rows[1]) ? rows[0] : rows[1]);
-    return rowForProfile(account);
-  } catch { return unknown("claude"); } // Configured accounts must never fall back to the default login.
+    return { ...rowForProfile(account), profiles: views };
+  } catch { return unavailable; } // Configured accounts must never fall back to the default login.
 }
 
 function rowForProfile(row: ClaudeProfileRow): ProviderQuota {
@@ -137,10 +146,17 @@ export function codexProviderQuota(data: unknown): ProviderQuota {
 }
 
 /** Only initialize, account/read, and account/rateLimits/read. The CLI owns its login, and no email or account id leaves this reader. */
-export function readCodexProviderQuota(binary = "codex"): Promise<ProviderQuota> {
+export async function readCodexProviderQuota(binary = "codex"): Promise<ProviderQuota> {
+  try {
+    return await withCodexLoginHome(({ cwd, env }) => readCodexQuotaStdio(binary, cwd, env)) ?? unknown("codex");
+  } catch { return unknown("codex"); }
+}
+
+function readCodexQuotaStdio(binary: string, cwd: string, env: NodeJS.ProcessEnv): Promise<ProviderQuota> {
   return new Promise((resolve) => {
-    const child = spawn(binary, ["app-server", "--listen", "stdio://"], { cwd: tmpdir(), stdio: ["pipe", "pipe", "ignore"] });
+    const child = spawn(binary, ["app-server", ...CODEX_CHATGPT_AUTH_ARGS, "--listen", "stdio://"], { cwd, env, stdio: ["pipe", "pipe", "ignore"] });
     let done = false;
+    let result = unknown("codex");
     let expected = 1;
     let bytes = 0;
     let killTimer: ReturnType<typeof setTimeout> | undefined;
@@ -148,16 +164,16 @@ export function readCodexProviderQuota(binary = "codex"): Promise<ProviderQuota>
       if (done) return;
       done = true;
       clearTimeout(timer);
+      result = value;
       child.stdin.end(); // EOF lets the app-server shut down normally.
       killTimer = setTimeout(() => child.kill("SIGKILL"), 1000);
       killTimer.unref();
-      resolve(value);
     };
     const timer = setTimeout(finish, TIMEOUT_MS);
     const send = (frame: object) => child.stdin.write(JSON.stringify(frame) + "\n");
     child.stdin.on("error", () => finish());
     child.once("error", () => finish());
-    child.once("close", () => { finish(); clearTimeout(killTimer); });
+    child.once("close", () => { clearTimeout(timer); clearTimeout(killTimer); resolve(result); });
     child.stdout.on("data", (chunk: Buffer) => { if ((bytes += chunk.byteLength) > MAX_OUTPUT) finish(); });
     const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
     lines.on("line", (line) => {

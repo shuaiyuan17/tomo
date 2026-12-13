@@ -1,7 +1,9 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { config } from "../src/config.js";
+import { providerUsageReport } from "../src/agent/provider-usage-report.js";
 import {
   claudeProviderQuota, codexProviderQuota, ProviderQuotaMonitor, readClaudeProviderQuota, readCodexProviderQuota, readConfiguredClaudeProviderQuota,
   type ProviderQuota, type SubscriptionProvider,
@@ -38,11 +40,13 @@ describe("subscription-provider quotas", () => {
 
   it("reports only Claude's account-wide windows at their original precision", () => {
     const limits = [
-      { kind: "session", group: "session", percent: 99.9, is_active: true },
+      { kind: "session", group: "session", percent: 99.6, is_active: true },
       { kind: "weekly_all", group: "weekly", percent: 77 },
       { kind: "weekly_scoped", group: "weekly", percent: 100 },
     ];
-    expect(claudeProviderQuota({ rate_limits_available: true, rate_limits: { limits } }).state).toBe("available");
+    const almost = claudeProviderQuota({ rate_limits_available: true, rate_limits: { limits } });
+    expect(almost.state).toBe("available");
+    expect(almost.windows[0].percent).toBe(99.6);
     expect(claudeProviderQuota({ rate_limits_available: false, rate_limits: { limits } }).state).toBe("unknown");
     expect(claudeProviderQuota({ rate_limits_available: true, rate_limits: { five_hour: { utilization: 45 } } }).state).toBe("unknown");
     expect(claudeProviderQuota({ rate_limits_available: true, rate_limits: { seven_day: { utilization: 100, utilization_precise: 99.9 } } }).state).toBe("exhausted");
@@ -57,11 +61,20 @@ describe("subscription-provider quotas", () => {
     const readDefault = vi.fn(async () => row("claude", "available"));
     const load = async () => ({ forTurn: async () => rows[1].state === "available" ? profiles[1] : undefined, rows: () => rows });
     const read = () => readConfiguredClaudeProviderQuota(profiles, { load, readDefault });
-    expect(await read()).toEqual({ provider: "claude", state: "available", windows: [{ kind: "five_hour", percent: 21, resetsAt: 1300 }] });
+    const available = await read();
+    expect(available).toEqual({ provider: "claude", state: "available", windows: [{ kind: "five_hour", percent: 21, resetsAt: 1300 }],
+      profiles: [
+        { name: "one", state: "exhausted", selected: false, windows: [{ kind: "weekly", percent: 100, resetsAt: 2000 }] },
+        { name: "two", state: "available", selected: true, windows: [{ kind: "five_hour", percent: 21, resetsAt: 1300 }] },
+      ],
+    });
+    expect(JSON.stringify(available)).not.toMatch(/configDir|\/one|\/two/);
     rows[1].state = "exhausted"; rows[1].fiveHour!.percent = 100;
-    expect(await read()).toEqual({ provider: "claude", state: "exhausted", windows: [{ kind: "five_hour", percent: 100, resetsAt: 1300 }] });
+    expect(await read()).toMatchObject({ provider: "claude", state: "exhausted", windows: [{ kind: "five_hour", percent: 100, resetsAt: 1300 }] });
     rows[0].state = "unknown";
-    expect((await read()).state).toBe("unknown");
+    expect(await read()).toMatchObject({ state: "unknown", profiles: [
+      { name: "one", state: "unknown", selected: false }, { name: "two", state: "exhausted", selected: false },
+    ] });
     expect((await readConfiguredClaudeProviderQuota(profiles, { load: async () => undefined, readDefault })).state).toBe("unknown");
     expect((await readConfiguredClaudeProviderQuota([], { load, readDefault })).state).toBe("unknown");
     expect(readDefault).not.toHaveBeenCalled();
@@ -82,6 +95,48 @@ describe("subscription-provider quotas", () => {
     expect(await monitor.forTurn()).toBeUndefined();
     expect(readCodex).toHaveBeenCalledTimes(1);
   });
+
+  // Runs in a checkout that includes Claude profile support. The ordinary
+  // single-subscription checkout exercises its own path in the tests below.
+  it.runIf(existsSync(new URL("../src/agent/subscription-profiles.ts", import.meta.url)))(
+    "uses both real profile-monitor rows in the owner's cross-provider report, including after both accounts exhaust",
+    async () => {
+      const previousAuth = config.auth;
+      const dir = mkdtempSync(join(tmpdir(), "tomo-profile-report-"));
+      const cli = join(dir, "fixture-cli");
+      const profiles = ["Primary", "Standby"].map((name) => ({ name: `Fixture ${name}`, configDir: join(dir, name) }));
+      try {
+        writeFileSync(cli, [
+          "#!/usr/bin/env node",
+          "const req = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));",
+          `if (!${JSON.stringify(profiles.map((p) => p.configDir))}.includes(process.env.CLAUDE_CONFIG_DIR) || req.request.subtype !== 'get_usage') process.exit(1);`,
+          "console.log(JSON.stringify({type:'control_response', response:{request_id:req.request_id,subtype:'success',response:{rate_limits_available:true,rate_limits:{five_hour:{utilization:10},seven_day:{utilization:30}}}}}));",
+        ].join("\n"), { mode: 0o700 });
+        vi.stubEnv("TOMO_CLAUDE_PATH", cli);
+        config.auth = Object.assign({ ...previousAuth, method: "subscription" as const }, { profiles: [profiles[0], profiles[1]] as [typeof profiles[number], typeof profiles[number]] });
+        const modulePath = "../src/agent/subscription-profiles.js";
+        const { getSubscriptionProfileMonitor } = await import(modulePath);
+        const accounts = getSubscriptionProfileMonitor();
+        const monitor = new ProviderQuotaMonitor({ preferred: "claude", liveClaude: true,
+          readClaude: () => readConfiguredClaudeProviderQuota(profiles), readCodex: async () => row("codex", "available") });
+        expect(await monitor.forTurn()).toBe("claude");
+        accounts.reject(profiles[0].name, "weekly", Date.now() + 60_000);
+        expect(await monitor.forTurn()).toBe("claude");
+        expect(monitor.rows()[0].profiles?.map((p) => [p.name, p.selected])).toEqual([["Fixture Primary", false], ["Fixture Standby", true]]);
+        accounts.reject(profiles[1].name, "five_hour", Date.now() + 60_000);
+        expect(await monitor.forTurn()).toBe("codex");
+        const report = providerUsageReport(monitor, Date.now(), "en");
+        for (const { name } of profiles) expect(report).toContain(name);
+        expect(report).toContain("Codex CLI");
+        expect(JSON.stringify(monitor.rows())).not.toContain(dir);
+        expect(report).not.toContain(dir);
+      } finally {
+        config.auth = previousAuth;
+        vi.unstubAllEnvs();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("changes providers only on confirmed exhaustion and switches back when the preferred provider recovers", async () => {
     let claude: ProviderQuota["state"] = "available";
@@ -147,13 +202,21 @@ describe("subscription-provider quotas", () => {
     const dir = mkdtempSync(join(tmpdir(), "tomo-codex-quota-"));
     try {
       const cli = join(dir, "test-cli");
+      vi.stubEnv("CODEX_HOME", dir);
+      vi.stubEnv("OPENAI_API_KEY", "fixture");
+      vi.stubEnv("OPENAI_BASE_URL", "https://example.invalid/");
+      // A keyring-only login cannot be used by the file-backed turn runner.
+      expect((await readCodexProviderQuota(cli)).state).toBe("unknown");
+      writeFileSync(join(dir, "auth.json"), "fixture");
       const log = join(dir, "methods");
       const accountFile = join(dir, "type");
       writeFileSync(cli, [
         "#!/usr/bin/env node",
         "const fs = require('node:fs');",
         "const lines = require('node:readline').createInterface({input:process.stdin});",
-        "if (process.argv.slice(2).join(' ') !== 'app-server --listen stdio://') process.exit(1);",
+        `if (process.argv.slice(2).join(' ') !== 'app-server -c forced_login_method="chatgpt" -c cli_auth_credentials_store="file" --listen stdio://') process.exit(1);`,
+        `if (fs.readlinkSync(process.env.CODEX_HOME + '/auth.json') !== ${JSON.stringify(join(dir, "auth.json"))}) process.exit(2);`,
+        "if (process.env.OPENAI_BASE_URL || process.env.OPENAI_API_KEY) process.exit(3);",
         "lines.on('line',(line)=>{const r = JSON.parse(line);",
         `fs.appendFileSync(${JSON.stringify(log)},r.method+'\\n');`,
         "if (r.method === 'initialized') return;",
@@ -179,6 +242,6 @@ describe("subscription-provider quotas", () => {
         "console.log(JSON.stringify({type:'control_response',response:{request_id:r.request_id,subtype:'success',response:{rate_limits_available:true,rate_limits:{five_hour:{utilization:43},seven_day:{utilization:100}}}}}));",
       ].join("\n"));
       expect((await readClaudeProviderQuota(cli)).state).toBe("exhausted");
-    } finally { rmSync(dir, { recursive: true, force: true }); }
+    } finally { vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }); }
   });
 });

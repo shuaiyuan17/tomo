@@ -2203,3 +2203,47 @@ it("the page comes in on a cold start — frame, then names, then what was loade
   await browserExpect(page.getByLabel("Conversation history")).toContainText("Intro reply");
   expect(reduced).toEqual({ flags: {}, seen: {} });
 });
+
+it("shows each Claude login and the selected Codex subscription in the phone drawer", async () => {
+  const { ProviderQuotaMonitor } = await import("../../src/agent/provider-quotas.js");
+  const { providerWebUsage } = await import("../../src/web/provider-usage.js");
+  const windows = (session: number, weekly: number) => [
+    { kind: "five_hour" as const, percent: session }, { kind: "weekly" as const, percent: weekly },
+  ];
+  const monitor = new ProviderQuotaMonitor({ preferred: "codex",
+    readClaude: async () => ({ provider: "claude", state: "available", windows: windows(14, 72), profiles: [
+      { name: "Primary", selected: false, state: "exhausted", windows: windows(100, 31) },
+      { name: "Backup", selected: true, state: "available", windows: windows(14, 72) },
+    ] }),
+    readCodex: async () => ({ provider: "codex", state: "available", windows: windows(5, 60) }),
+  });
+  const read = vi.spyOn(channel, "usage").mockImplementation(providerWebUsage(monitor));
+  try {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.reload();
+    await page.getByRole("button", { name: /^Menu/ }).click();
+    const card = page.getByRole("region", { name: "Plan usage" });
+    for (const [title, session, weekly] of [
+      ["Claude Code · Primary · limit reached", 100, 31],
+      ["Claude Code · Backup · selected for Claude", 14, 72],
+      ["Codex CLI · next private message", 5, 60],
+    ] as const) {
+      const label = card.getByText(title, { exact: true });
+      await browserExpect(label).toBeVisible();
+      const account = label.locator("..");
+      await browserExpect(account.getByText(session + "%", { exact: true })).toBeVisible();
+      await browserExpect(account.getByText(weekly + "%", { exact: true })).toBeVisible();
+      await browserExpect(account.getByRole("progressbar")).toHaveCount(2);
+    }
+    await card.getByRole("button", { name: "Refresh plan usage" }).click();
+    await browserExpect.poll(() => read.mock.calls.some(([refresh]) => refresh)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth === document.documentElement.clientWidth)).toBe(true);
+    expect(await card.evaluate((el) => [el, ...el.querySelectorAll("p, [role=progressbar]")].every((e) => {
+      const rect = e.getBoundingClientRect();
+      return rect.left >= 0 && rect.right <= innerWidth && e.scrollWidth <= e.clientWidth;
+    }))).toBe(true);
+    await page.screenshot({ path: "/tmp/tomo-cross-provider-usage-375.png" });
+  } finally {
+    read.mockRestore();
+  }
+});

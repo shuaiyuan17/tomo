@@ -1,5 +1,6 @@
 import { SHUTDOWN_NOT_PROCESSED } from "./block-transcript.js";
 import type { OpenTaskBridge } from "./acp/task-bridge-server.js";
+import { ownerT } from "../i18n/index.js";
 import { config } from "../config.js";
 import { litellmRoutesModel } from "../litellm.js";
 import { canonicalModelId } from "../models.js";
@@ -64,7 +65,7 @@ export function ownerTurnExecution(opts: RouteOptions) {
       provider = await opts.quota.forTurn();
       if (opts.signal.aborted) return false;
       check();
-      if (!provider) throw new Error("No subscription has confirmed capacity. Check /usage in your owner chat.");
+      if (!provider) throw new Error(ownerT("usage")("providers.noRoute"));
       return provider === "claude";
     },
     get context(): string {
@@ -86,7 +87,9 @@ export function ownerTurnExecution(opts: RouteOptions) {
         const bridge = await opts.openBridge?.(() => { toolRan = true; });
         try {
           check();
+          let noTools = false;
           const output = await (opts.runCodex ?? runCodexOwnerTurn)({
+            onToolsUnavailable: () => { noTools = true; },
             ...(bridge ? { bridge: bridge.mcpServer } : {}),
             text: opts.input, signal: opts.signal,
             history: exchanges.flatMap((entry) => [
@@ -96,13 +99,33 @@ export function ownerTurnExecution(opts: RouteOptions) {
             ...(req.images?.length ? { images: req.images.map((img) => ({ data: Buffer.from(img.data, "base64"), mimeType: img.mediaType })) } : {}),
           });
           // Codex has no Tomo file-attachment capability; returning an untrusted path must never make one.
-          return defuseAttachmentTags(filterScaffoldLeak(output).text);
+          const reply = defuseAttachmentTags(filterScaffoldLeak(output).text);
+          return noTools ? reply + "\n\n" + ownerT("usage")("providers.noTools") : reply;
         } finally {
           await bridge?.close();
         }
       };
       try {
-        answer = await attempt();
+        try {
+          answer = await attempt();
+        } catch (err) {
+          check();
+          const from = provider;
+          const codexFailure = from === "codex" && err instanceof CodexOwnerTurnError && err.canRetry
+            && (err.kind === "quota" || err.kind === "failed");
+          const claudeFailure = from === "claude" && err instanceof SdkResultError && !err.partialReply
+            && err.apiError?.kind === "rate_limit" && err.apiError.nothingRan;
+          if ((!codexFailure && !claudeFailure) || toolRan || req.hasShipped?.()) throw err;
+          // A transient 429, per-model cap or ETIMEDOUT must not move a private conversation.
+          await opts.quota.refresh();
+          check();
+          const other = from === "claude" ? "codex" : "claude";
+          const rows = opts.quota.rows();
+          if (!rows.some((r) => r.provider === from && r.state === "exhausted")
+            || !rows.some((r) => r.provider === other && r.state === "available")) throw err;
+          provider = other;
+          answer = await attempt();
+        }
       } catch (err) {
         if (opts.signal.aborted) {
           if (opts.signal.reason === "shutdown") {
@@ -115,22 +138,7 @@ export function ownerTurnExecution(opts: RouteOptions) {
           }
           return "NO_REPLY";
         }
-        check();
-        const from = provider;
-        const codexFailure = from === "codex" && err instanceof CodexOwnerTurnError && err.canRetry
-          && (err.kind === "quota" || err.kind === "failed");
-        const claudeFailure = from === "claude" && err instanceof SdkResultError && !err.partialReply
-          && err.apiError?.kind === "rate_limit" && err.apiError.nothingRan;
-        if ((!codexFailure && !claudeFailure) || toolRan || req.hasShipped?.()) throw err;
-        // A transient 429, per-model cap or ETIMEDOUT must not move a private conversation.
-        await opts.quota.refresh();
-        check();
-        const other = from === "claude" ? "codex" : "claude";
-        const rows = opts.quota.rows();
-        if (!rows.some((r) => r.provider === from && r.state === "exhausted")
-          || !rows.some((r) => r.provider === other && r.state === "available")) throw err;
-        provider = other;
-        answer = await attempt();
+        throw err;
       }
       return answer;
     },

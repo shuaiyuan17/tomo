@@ -57,6 +57,16 @@ export const common = {
       bad_response: "claude.ai sent a response that couldn't be read.",
       unavailable: "Usage isn't available here.",
     },
+    provider: {
+      claudeName: "Claude Code", codexName: "Codex CLI",
+      account: "{{cli}} · {{name}}",
+      next: "{{name}} · next private message",
+      claude: "{{name}} · selected for Claude",
+      available: "{{name}} · available",
+      exhausted: "{{name}} · limit reached",
+      unknown: "{{name}} · usage unknown",
+      none: "No subscription selected for the next private message.",
+    },
   },
   compact: {
     label: "Compact context", requestedLabel: "Compact requested…", requested: "Requested…", done: "Compacted",

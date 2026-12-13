@@ -100,16 +100,16 @@ export const PlanUsage = memo(function PlanUsage({ ready, locked, live }: { read
     void load(true);
   }, [liveKey, ready, load]);
   const liveNotice = rateLimitNotice(live, now);
-  const { main, scoped } = useMemo(() => splitWindows(usage?.windows ?? []), [usage?.windows]);
+  const { main, scoped } = useMemo(() => splitWindows(usage?.providerAccounts ? [] : usage?.windows ?? []), [usage?.providerAccounts, usage?.windows]);
   const notice = failed ? t("usage.unreachable") : usage && usageNotice(usage);
   return <section className="mt-7 px-0.5" aria-labelledby="usage-heading">
     <div className="mb-2 flex items-center justify-between gap-2">
       <p className="eyebrow m-0" id="usage-heading">{t("usage.heading")}{usage?.plan ? <span className="normal-case tracking-normal">{t("format.separator")}{planName(usage.plan)}</span> : null}</p>
       <Button variant="ghost" size="icon" aria-label={t("usage.refreshLabel")} title={usage ? t("usage.refreshTitle", { updated: updatedLabel(usage.updatedAt, now) }) : t("usage.refresh")} disabled={loading || !ready} onClick={() => void load(true)}
-        className="-my-1 size-7 rounded-lg text-muted-foreground max-phone:-my-2 max-phone:size-9 hover:bg-foreground/[0.07] hover:text-foreground [&_svg:not([class*='size-'])]:size-3.5">
+        className="-my-1 size-7 rounded-lg text-muted-foreground max-phone:-my-2 max-phone:size-11 hover:bg-foreground/[0.07] hover:text-foreground [&_svg:not([class*='size-'])]:size-3.5">
         <RefreshCw className={cn(spinning && "animate-spin")} onAnimationIteration={() => { if (!loading) setSpinning(false); }} strokeWidth={1.75} /></Button>
     </div>
-    {liveNotice && <p className="m-0 mb-3 text-[12px] leading-relaxed font-medium text-warn" role="status">{liveNotice}</p>}
+    {!usage?.providerAccounts && liveNotice && <p className="m-0 mb-3 text-[12px] leading-relaxed font-medium text-warn" role="status">{liveNotice}</p>}
     {!usage && !failed && <p className="m-0 text-[13px] text-muted-foreground" role="status">{locked ? t("usage.locked") : t("state.loading")}</p>}
     {main.length > 0 && <div className="space-y-3">{main.map((window) => <UsageRow key={window.id} title={windowTitle(window)} window={window} now={now} />)}</div>}
     {scoped.length > 0 && <Collapsible className="group/models mt-3">
@@ -117,6 +117,19 @@ export const PlanUsage = memo(function PlanUsage({ ready, locked, live }: { read
         <ChevronRight className="size-3.5 transition-transform group-data-[state=open]/models:rotate-90" />{t("usage.byModel", { count: scoped.length })}</CollapsibleTrigger>
       <CollapsibleContent><div className="space-y-3 pt-2.5">{scoped.map((window) => <UsageRow key={window.id} title={windowTitle(window)} window={window} now={now} compact />)}</div></CollapsibleContent>
     </Collapsible>}
+    {usage?.providerAccounts && <div className="space-y-3">
+      {!usage.providerAccounts.some((account) => account.next) && <p className="m-0 text-[12px] text-muted-foreground">{t("usage.provider.none")}</p>}
+      {usage.providerAccounts.map((account) => {
+        const cli = account.provider === "claude" ? t("usage.provider.claudeName") : t("usage.provider.codexName");
+        const name = account.name ? t("usage.provider.account", { cli, name: account.name }) : cli;
+        const title = account.next ? t("usage.provider.next", { name }) : account.selectedForClaude ? t("usage.provider.claude", { name })
+          : account.state === "available" ? t("usage.provider.available", { name }) : account.state === "exhausted" ? t("usage.provider.exhausted", { name }) : t("usage.provider.unknown", { name });
+        return <div key={account.windowIds[0]} className="space-y-2">
+          <p className="m-0 break-words text-[13px] font-medium">{title}</p>
+          {usage.windows.filter((window) => account.windowIds.includes(window.id)).map((window) => <UsageRow key={window.id} title={windowTitle(window)} window={window} now={now} />)}
+        </div>;
+      })}
+    </div>}
     {notice && <p className={cn("m-0 text-[12px] leading-relaxed text-muted-foreground", main.length && "mt-3")} role="status">{usage?.stale ? t("usage.stale", { notice }) : notice}</p>}
   </section>;
 });

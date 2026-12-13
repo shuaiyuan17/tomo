@@ -53,15 +53,15 @@ An `unsandboxed` group's Bash runs as it does in your DM, including while it is 
 
 ## Permission requests from groups
 
-A group turn that needs a path outside its sandbox can ask with `request_permission` (path, read or write, a reason). You get a four-line DM with a short code, and a card in the web UI, with three answers:
+A group turn that needs a path outside its sandbox can ask with `request_permission` (path, read or write, a reason). The request is posted **in that group** (for a summoned group too), and a card opens in the web UI, with three answers:
 
 - **Allow once** — for the one turn that delivers your answer. It reaches only the main agent's file tools (Read, Write, Edit, Grep, Glob) in that turn: never the shell (a process it starts could outlive the turn) and not subagents.
 - **Always allow** — added to that group's `extraRead` / `extraWrite` in `config.json`, with a backup. Shell access needs this.
 - **Deny**.
 
-In the DM, reply `1 <code>`, `2 <code>` or `3 <code>`, or quote the request and reply 1, 2 or 3; a bare reply does not count, and nothing said in a group ever does. A group has at most one open request, and one left unanswered for 5 minutes is denied. Paths no group may reach (private memory, `secrets/`, Tomo's own files, keychains, `~/.ssh`) are refused without asking.
+In the group, answer with your app's **Reply** on the request message and one word: `ok` / `可` / `允许` / `yes` (allow once), `always` / `永久` (always allow), `no` / `不` / `拒绝` (deny); `1`, `2`, `3` also work. Only a real reply counts (Telegram's reply, iMessage's inline reply), matched by the message's id, so with several requests open each reply answers its own. The same word not sent as a reply to the request, and any reply by someone other than you, counts for nothing and is handled as an ordinary message. A group has at most three open requests (the same path and access only once), and one left unanswered for 5 minutes is denied. If the request could not be posted with a message id (an iMessage send without the bridge returns none), it waits on the web card only. Paths no group may reach (private memory, `secrets/`, Tomo's own files, keychains, `~/.ssh`) are refused without asking.
 
-Each Always allow gets a grant id (`G-XXXXXX`, shown in the confirmation and stored with it in `config.json`); reply `revoke G-XXXXXX` in your DM, or use the web endpoint `POST /api/v1/permissions/revoke`, to take it back. A revoke applies from the next tool call; a background command already running keeps the access it started with. Every request, answer and revocation is logged to `~/.tomo/data/permissions/group-requests.jsonl`; requests still open when Tomo stops are recorded as denied (restart) on the next start, and their groups are told.
+Each Always allow gets a grant id (`G-XXXXXX`, shown in the confirmation and stored with it in `config.json`); send `revoke G-XXXXXX` in your private chat, or use the web endpoint `POST /api/v1/permissions/revoke`, to take it back. A revoke applies from the next tool call; a background command already running keeps the access it started with. Every request, answer and revocation is logged to `~/.tomo/data/permissions/group-requests.jsonl`; requests still open when Tomo stops are recorded as denied (restart) on the next start, and their groups are told.
 
 ## Credential broker
 

@@ -64,7 +64,13 @@ export class MockChannel implements Channel {
     if (this.tornDown) throw new Error(`channel ${this.name} is torn down`);
     this.sent.push(msg);
     this.delivered.push({ chatId: msg.chatId, text: msg.text, photo: msg.photo, sticker: msg.sticker });
+    // Opt-in: a provider id per send, as Telegram and iMessage return them.
+    if (this.sendIds) return { messageIds: [`sent-${this.sent.length}`] };
+    return undefined;
   }
+
+  /** Return a provider id from send() (`sent-<n>`, n = its 1-based index in `sent`). Off by default. */
+  sendIds = false;
 
   async setChatTitle(chatId: string, title: string) {
     this.renamed.push({ chatId, title });

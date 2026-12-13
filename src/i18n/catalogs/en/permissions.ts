@@ -1,14 +1,13 @@
 /**
  * What the owner reads about a group's permission request (src/permissions/broker.ts).
- * The reply syntax ("1 K7Q", "revoke G-…") is the parser's and stays as is.
+ * The reply words ("ok", "可", "always", "no"…) and "revoke G-…" are the parser's and stay as they are.
  * What the requesting agent is told (outcomeText) is model-facing and not here.
  */
 export const permissions = {
-  marker: "Permission request {{code}}",
   access: { read: "read", write: "read and write" },
-  dm: "Permission request {{code}}: a group wants to {{access}} a path.\n{{group}} · {{path}}\nReason (from the agent, not verified): {{reason}}\nReply \"1 {{code}}\" allow once (file tools only; shell needs always), \"2 {{code}}\" always allow, \"3 {{code}}\" deny, or quote this. Expires in {{minutes}} min.",
-  allowedOnce: "Allowed once ({{code}}): {{group}} may {{access}} {{path}} for one turn, with file tools (not the shell).",
-  allowedAlways: "Always allowed ({{code}}): {{group}} may {{access}} {{path}}. Saved to its sandbox config as {{grant}}; reply \"revoke {{grant}}\" to take it back.",
+  group: "🔐 Permission request: {{access}} {{path}}\nReason (from the agent, not verified): {{reason}}\nOwner, use Reply on this message: \"ok\" allows once (file tools only; the shell needs always), \"always\" always allows, \"no\" denies. Expires in {{minutes}} min.",
+  allowedOnce: "Allowed once ({{code}}): this group may {{access}} {{path}} for one turn, with file tools (not the shell).",
+  allowedAlways: "Always allowed ({{code}}): this group may {{access}} {{path}}. Saved to its sandbox config as {{grant}}; send \"revoke {{grant}}\" in your private chat to take it back.",
   denied: "Denied ({{code}}).",
   revokeUnknown: "No \"always allow\" has the id {{grant}}, so nothing was revoked.",
   revoked: "Revoked {{grant}}: {{group}} can no longer reach {{path}}.",

@@ -1,4 +1,4 @@
-import { LOCALES, ownerLocale, ownerT, type Locale, type OwnerT, type OwnerText } from "../i18n/index.js";
+import { ownerLocale, ownerT, type Locale, type OwnerT, type OwnerText } from "../i18n/index.js";
 import { randomInt, randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join, normalize } from "node:path";
@@ -14,16 +14,21 @@ import { scrubKnownSecrets } from "../credentials/redactor.js";
  * path, and the owner answers Allow once / Always allow / Deny.
  *
  * ASYNCHRONOUS, like the credential broker: the tool returns `pending` at
- * once, the owner answers later (the web card, or a DM reply carrying the
- * request's code), and the session is told how it ended with a
+ * once, the owner answers later, and the session is told how it ended with a
  * `<tomo-event type="permission">` turn. Nothing waits on the owner.
  *
+ * WHERE IT IS ASKED. In the group the turn belongs to (the owner's call: the
+ * group is trusted, and a request in their DM made them switch chats), plus
+ * the web card.
+ *
  * WHERE THE ANSWER CAN COME FROM. Only the owner: the web card (owner-only
- * UI), or the owner's own private chat, where a reply counts only when it
- * names the request's code (`1 K7Q`) or quotes the request message. A bare
- * `1` does not count, and nothing said in a group ever reaches the parser
- * ({@link PermissionBroker.handleInbound} returns before looking at a group
- * message).
+ * UI), or the owner's own message that is a real reply (the app's Reply, so
+ * the provider names the message it threads onto) to the request's message,
+ * matched by that message's provider id, saying one simple word
+ * ({@link parseApprovalWord}: "ok", "可", "永久", "不"…). The same word not
+ * threaded onto the request, a reply by anyone else, or a reply to another
+ * message counts for nothing and goes on as an ordinary message. Several
+ * open requests never get mixed up: each reply names its own.
  *
  * WHAT A GRANT IS.
  * - Allow once: in memory only, bound to the one turn that carries the
@@ -35,7 +40,7 @@ import { scrubKnownSecrets } from "../credentials/redactor.js";
  *   with {@link PermissionBroker.revoke}.
  * - Deny, and a request nobody answered in time: nothing.
  *
- * One open request per group. Pending requests live in memory; on the next
+ * At most {@link MAX_OPEN_PER_GROUP} open requests per group. Pending requests live in memory; on the next
  * start {@link PermissionBroker.reconcileAfterRestart} records each one the
  * ledger shows as never ended as denied (restart) and tells its session.
  * Revocation: `revoke G-XXXXXX` (the grant id) in the owner's DM, or the web route.
@@ -53,19 +58,35 @@ const TRIGGER_WINDOW_MS = 10 * 60_000;
 const MAX_TRIGGER_LENGTH = 2000;
 /** Closed codes remembered, so a late reply is told rather than passed on. */
 const MAX_CLOSED = 64;
-/** Where an owner's DM reply is read. The web UI answers through its card. */
+/** Where a request is posted and a reply read. The web UI answers through its card. */
 const CHAT_CHANNELS: readonly string[] = ["imessage", "telegram"];
+/** How many requests one group may have open at once. */
+export const MAX_OPEN_PER_GROUP = 3;
 /** Unambiguous letters and digits: no I/O/0/1, so a code reads back right. */
 const CODE_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ";
 const CODE_DIGITS = "23456789";
-/** letter, digit, letter: an English word ("1 cat") can never be a code. */
-const CODE_RE = "[A-HJ-NP-Z][2-9][A-HJ-NP-Z]";
-const CODED_REPLY = [
-  new RegExp(`^([123])\\s*[-:.]?\\s*(${CODE_RE})$`, "i"),
-  new RegExp(`^(${CODE_RE})\\s*[-:.]?\\s*([123])$`, "i"),
-];
 
-/** What the owner is shown about a request: the web card and the DM. */
+/** The owner's one-word answers, after {@link normalizeAnswer}. */
+const APPROVAL_WORDS: Record<PermissionDecision, readonly string[]> = {
+  once: ["可", "可以", "行", "好", "好的", "允许", "同意", "批准", "ok", "okay", "yes", "y", "allow", "/allow", "👍", "1"],
+  always: ["永久", "永久允许", "总是允许", "始终允许", "一直允许", "always", "allow always", "/allow always", "2"],
+  deny: ["不", "不行", "不可以", "不要", "拒绝", "no", "n", "deny", "/deny", "👎", "3"],
+};
+
+function normalizeAnswer(text: string): string {
+  return text.trim().toLowerCase().replace(/[\s。.!！~～,，]+$/u, "").replace(/\s+/g, " ");
+}
+
+/** The decision one simple word stands for, or undefined when `text` is not one. */
+export function parseApprovalWord(text: string): PermissionDecision | undefined {
+  const word = normalizeAnswer(text);
+  for (const decision of ["once", "always", "deny"] as const) {
+    if (APPROVAL_WORDS[decision].includes(word)) return decision;
+  }
+  return undefined;
+}
+
+/** What the owner is shown about a request: the web card and the group message. */
 export interface PermissionRequestView {
   id: string;
   code: string;
@@ -84,8 +105,8 @@ export interface PermissionRequestView {
 interface PendingRequest extends PermissionRequestView {
   groupKey: string;
   sessionKey: string;
-  /** Where the DM went, so a quoted reply can be matched to it. */
-  dm?: { channel: string; chatId: string };
+  /** Where the request was posted, and the provider ids of what went out: a reply must thread onto one of them. */
+  posted?: { channel: string; chatId: string; ids: string[] };
 }
 
 /**
@@ -132,8 +153,8 @@ export interface PermissionBrokerDeps {
   ledger: PermissionLedger;
   workspaceDir: string;
   assess(groupKey: string, sessionKey: string, path: string, access: PermissionAccess): PermissionAssessment;
-  /** The owner's private chat, or undefined when there is none to reach. */
-  ownerDm(): { channel: Channel; chatId: string } | undefined;
+  /** The group's own chat, where the request is posted; undefined when it cannot be reached. */
+  groupChat(groupKey: string): { channel: Channel; chatId: string } | undefined;
   /** The web card, when the web UI is up. */
   card(): { publish(requests: PermissionRequestView[]): void } | undefined;
   isOwnerSender(channelName: string, senderId: string | undefined): boolean;
@@ -215,15 +236,10 @@ function accessWords(t: OwnerT<"permissions">, access: PermissionAccess): OwnerT
   return access === "write" ? t("access.write") : t("access.read");
 }
 
-/** The four-line DM the owner gets for a request, in the owner's language (default: config `locale`). */
-export function permissionDmText(view: PermissionRequestView, minutes: number, locale: Locale = ownerLocale()): OwnerText {
+/** The message posted in the group for a request, in the owner's language (default: config `locale`). */
+export function permissionGroupText(view: PermissionRequestView, minutes: number, locale: Locale = ownerLocale()): OwnerText {
   const t = ownerT("permissions", locale);
-  return t("dm", { code: view.code, access: accessWords(t, view.access), group: view.group, path: view.path, reason: view.reason, minutes });
-}
-
-/** Does `text` quote request `code`'s DM? Checked in every locale: the DM may predate a language change. */
-function quotesRequest(text: string, code: string): boolean {
-  return LOCALES.some((locale) => text.includes(ownerT("permissions", locale)("marker", { code })));
+  return t("group", { access: accessWords(t, view.access), path: view.path, reason: view.reason, minutes });
 }
 
 function oneLine(s: string, max: number): string {
@@ -231,7 +247,7 @@ function oneLine(s: string, max: number): string {
 }
 
 export class PermissionBroker {
-  private readonly pending = new Map<string, PendingRequest>(); // by group key
+  private readonly pending = new Map<string, PendingRequest>(); // by request id
   private readonly closed: PendingRequest[] = [];
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>(); // by request id
   private grants: OnceGrant[] = [];
@@ -265,11 +281,13 @@ export class PermissionBroker {
     const assessment = this.deps.assess(input.groupKey, input.sessionKey, path, input.access);
     if (assessment.verdict === "allowed") return { status: "already_allowed", path };
     if (assessment.verdict === "never") return { status: "denied", path, reason: `${assessment.reason}. This is never granted to a group; do not ask again.` };
-    const open = this.pending.get(input.groupKey);
-    if (open) return { status: "denied", path, reason: `This group already has a request open (${open.code}, for ${open.path}). Wait for its answer before asking again.` };
-    const dm = this.deps.ownerDm();
+    const open = [...this.pending.values()].filter((r) => r.groupKey === input.groupKey);
+    const same = open.find((r) => r.path === path && r.access === input.access);
+    if (same) return { status: "denied", path, reason: `This exact request is already open (${same.code}). Wait for its answer before asking again.` };
+    if (open.length >= MAX_OPEN_PER_GROUP) return { status: "denied", path, reason: `This group already has ${open.length} requests open. Wait for an answer before asking again.` };
+    const chat = this.deps.groupChat(input.groupKey);
     const card = this.deps.card();
-    if (!dm && !card) return { status: "denied", path, reason: "The owner cannot be reached right now (no private chat and no web UI), so nothing was asked." };
+    if (!chat && !card) return { status: "denied", path, reason: "The owner cannot be reached right now (the group chat and the web UI are both unavailable), so nothing was asked." };
 
     const trigger = this.lastCall.get(input.sessionKey);
     const request: PendingRequest = {
@@ -284,7 +302,7 @@ export class PermissionBroker {
       groupKey: input.groupKey,
       sessionKey: input.sessionKey,
     };
-    this.pending.set(input.groupKey, request);
+    this.pending.set(request.id, request);
     const timer = setTimeout(() => this.expire(request.id), this.timeoutMs);
     timer.unref?.();
     this.timers.set(request.id, timer);
@@ -293,25 +311,20 @@ export class PermissionBroker {
     this.publish();
 
     let note: string | undefined;
-    if (dm) {
-      try {
-        await dm.channel.send({ chatId: dm.chatId, text: permissionDmText(viewOf(request), Math.round(this.timeoutMs / 60_000)) });
-        request.dm = { channel: dm.channel.name, chatId: dm.chatId };
-      } catch (err) {
-        log.warn({ err, code: request.code }, "Could not DM the owner a permission request");
-        if (!card) {
-          this.close(request);
-          return { status: "denied", path, reason: "The owner could not be reached, so nothing was asked." };
-        }
-        note = "The owner's private chat could not be reached; the request is waiting in the web UI.";
+    const posted = chat && CHAT_CHANNELS.includes(chat.channel.name) ? await this.post(chat, request) : false;
+    if (!posted) {
+      if (!card) {
+        this.close(request);
+        return { status: "denied", path, reason: "The owner could not be reached (the request could not be posted in the group, and the web UI is down), so nothing was asked." };
       }
+      note = "The request could not be posted in the group as a message the owner can reply to; it is waiting in the web UI.";
     }
     return { status: "pending", id: request.id, code: request.code, path, expiresAt: request.expiresAt, ...(note ? { note } : {}) };
   }
 
   /** The owner's answer (the web card, or a DM reply). */
   decide(id: string, decision: PermissionDecision, via: DecisionChannel): DecideResult {
-    const request = [...this.pending.values()].find((r) => r.id === id);
+    const request = this.pending.get(id);
     if (!request) {
       return this.closed.some((r) => r.id === id) ? { ok: false, status: 410, code: "permission_closed" } : { ok: false, status: 409, code: "permission_unknown" };
     }
@@ -407,6 +420,11 @@ export class PermissionBroker {
   reconcileAfterRestart(): number {
     const records = this.deps.ledger.read();
     const ended = new Set(records.filter((r) => r.event === "decided").map((r) => r.id));
+    const postedById = new Map<string, PendingRequest["posted"]>();
+    for (const r of records) {
+      if (r.event !== "posted" || typeof r.id !== "string" || typeof r.channel !== "string" || typeof r.chatId !== "string" || !Array.isArray(r.ids)) continue;
+      postedById.set(r.id, { channel: r.channel, chatId: r.chatId, ids: r.ids.filter((id): id is string => typeof id === "string") });
+    }
     let count = 0;
     for (const r of records) {
       if (r.event !== "requested" || typeof r.id !== "string" || ended.has(r.id)) continue;
@@ -415,7 +433,8 @@ export class PermissionBroker {
       ended.add(r.id);
       const access: PermissionAccess = r.access === "write" ? "write" : "read";
       const request: PendingRequest = { id: r.id, code: String(r.code ?? ""), group: r.groupKey, path: r.path, access,
-        reason: String(r.reason ?? ""), expiresAt: 0, groupKey: r.groupKey, sessionKey: r.sessionKey };
+        reason: String(r.reason ?? ""), expiresAt: 0, groupKey: r.groupKey, sessionKey: r.sessionKey,
+        ...(postedById.get(r.id) ? { posted: postedById.get(r.id) } : {}) };
       this.closed.push(request);
       if (this.closed.length > MAX_CLOSED) this.closed.shift();
       // The owner may have said Always allow and the process died between the
@@ -445,16 +464,17 @@ export class PermissionBroker {
    * request's code (by text, or by quoting the request) return false at once.
    */
   async handleInbound(channel: Channel, message: IncomingMessage): Promise<boolean> {
-    if (message.isGroup) return false;
     if (!CHAT_CHANNELS.includes(channel.name)) return false;
-    if (!this.deps.isOwnerSender(channel.name, message.senderId)) return false;
     if (message.rawText === undefined || message.isReaction) return false;
     const text = message.rawText.trim();
     if (text.length > 24) return false;
+    // Anyone else's message, whatever it says or threads onto, goes on as an
+    // ordinary one (no reply from the harness either).
+    if (!this.deps.isOwnerSender(channel.name, message.senderId)) return false;
 
     const t = ownerT("permissions");
     const revoke = /^revoke\s+(G-[A-Z0-9]{6})$/i.exec(text);
-    if (revoke) {
+    if (revoke && !message.isGroup) {
       channel.forgetMessage?.(message.chatId, message.id);
       const grantId = revoke[1].toUpperCase();
       const done = this.revokeGrant(grantId, channel.name as DecisionChannel);
@@ -465,21 +485,12 @@ export class PermissionBroker {
       return true;
     }
 
-    let decision: PermissionDecision | undefined;
-    let request: PendingRequest | undefined;
-    for (const re of CODED_REPLY) {
-      const m = re.exec(text);
-      if (!m) continue;
-      const [digit, code] = /^[123]$/.test(m[1]) ? [m[1], m[2]] : [m[2], m[1]];
-      request = this.byCode(code.toUpperCase());
-      decision = DIGIT_DECISION[digit];
-      break;
-    }
-    if (!request && message.replyToId && /^[123]$/.test(text)) {
-      request = this.quoted(channel, message);
-      decision = DIGIT_DECISION[text];
-    }
-    if (!request || !decision) return false;
+    // A real reply (the app's Reply) to a request's own message, in the chat it was posted in.
+    if (!message.replyToId) return false;
+    const request = this.repliedTo(channel.name, message.chatId, message.replyToId);
+    if (!request) return false;
+    const decision = parseApprovalWord(text);
+    if (!decision) return false;
 
     channel.forgetMessage?.(message.chatId, message.id);
     if (!this.isOpen(request)) {
@@ -497,21 +508,33 @@ export class PermissionBroker {
     return true;
   }
 
-  private byCode(code: string): PendingRequest | undefined {
-    return [...this.pending.values()].find((r) => r.code === code) ?? this.closed.find((r) => r.code === code);
+  /** The request (open, or recently closed) whose posted message `replyToId` names, in this chat. */
+  private repliedTo(channelName: string, chatId: string, replyToId: string): PendingRequest | undefined {
+    return [...this.pending.values(), ...this.closed].find((r) => r.posted?.channel === channelName
+      && r.posted.chatId === chatId && r.posted.ids.includes(replyToId));
   }
 
-  /** The request whose DM `message` quotes, if it quotes one. */
-  private quoted(channel: Channel, message: IncomingMessage): PendingRequest | undefined {
-    const quotedText = channel.recentMessages?.(message.chatId).find((m) => m.id === message.replyToId && m.fromMe)?.text
-      ?? message.text.slice(0, Math.max(0, message.text.length - (message.rawText ?? "").length));
-    const all = [...this.pending.values(), ...this.closed];
-    return all.find((r) => r.dm?.channel === channel.name && r.dm.chatId === message.chatId
-      && quotesRequest(quotedText, r.code));
+  /** Posts the request in the group; true when it went out with an id a reply can thread onto. */
+  private async post(chat: { channel: Channel; chatId: string }, request: PendingRequest): Promise<boolean> {
+    try {
+      const sent = await chat.channel.send({ chatId: chat.chatId, text: permissionGroupText(viewOf(request), Math.round(this.timeoutMs / 60_000)) });
+      const ids = sent && Array.isArray(sent.messageIds) ? sent.messageIds.filter((id) => typeof id === "string" && id) : [];
+      if (ids.length === 0) {
+        log.warn({ code: request.code, channel: chat.channel.name }, "A permission request went out without a message id, so a reply to it cannot be matched");
+        return false;
+      }
+      request.posted = { channel: chat.channel.name, chatId: chat.chatId, ids };
+      // So a late reply after a restart is still recognised (and told it is closed).
+      this.deps.ledger.append({ event: "posted", id: request.id, channel: chat.channel.name, chatId: chat.chatId, ids });
+      return true;
+    } catch (err) {
+      log.warn({ err, code: request.code }, "Could not post a permission request in the group");
+      return false;
+    }
   }
 
   private isOpen(request: PendingRequest): boolean {
-    return this.pending.get(request.groupKey)?.id === request.id && request.expiresAt > this.now();
+    return this.pending.get(request.id) === request && request.expiresAt > this.now();
   }
 
   private expire(id: string): void {
@@ -524,7 +547,7 @@ export class PermissionBroker {
   }
 
   private close(request: PendingRequest): void {
-    if (this.pending.get(request.groupKey)?.id === request.id) this.pending.delete(request.groupKey);
+    if (this.pending.get(request.id) === request) this.pending.delete(request.id);
     const timer = this.timers.get(request.id);
     if (timer) clearTimeout(timer);
     this.timers.delete(request.id);
@@ -558,7 +581,6 @@ export class PermissionBroker {
   }
 }
 
-const DIGIT_DECISION: Record<string, PermissionDecision> = { 1: "once", 2: "always", 3: "deny" };
 
 function viewOf(r: PendingRequest): PermissionRequestView {
   return { id: r.id, code: r.code, group: r.group, path: r.path, access: r.access, reason: r.reason,

@@ -894,7 +894,7 @@ export class Agent {
       ledger: new PermissionLedger(permissionLedgerPath(config.tomoHome)),
       workspaceDir: config.workspaceDir,
       assess: (groupKey, sessionKey, path, access) => this.assessPermission(groupKey, sessionKey, path, access),
-      ownerDm: () => this.permissionDmTarget(),
+      groupChat: (groupKey) => this.permissionGroupChat(groupKey),
       card: () => {
         const web = this.getChannel("web") as (Channel & { publishPermissionRequests?: (r: PermissionRequestView[]) => void }) | undefined;
         return typeof web?.publishPermissionRequests === "function"
@@ -943,22 +943,14 @@ export class Agent {
   }
 
   /**
-   * The owner's private chat for a permission request: iMessage or Telegram
-   * only (where a coded reply is read; the web UI has its card), and only a
-   * handle that is still the owner's. The last-active target first, then the
-   * configured one.
+   * The group's own chat for a permission request (posted there, answered by
+   * the owner's reply to it): a group key whose channel is running.
    */
-  private permissionDmTarget(): { channel: Channel; chatId: string } | undefined {
-    const owner = config.owner;
-    const key = this.router.ownerSessionKey();
-    if (!owner || !key) return undefined;
-    for (const target of [this.router.getReplyTarget(key), this.router.deriveReplyTargetFromConfig(owner.name)]) {
-      if (!target || (target.channelName !== "imessage" && target.channelName !== "telegram")) continue;
-      if (!isOwnerHandle(owner, target.channelName, target.chatId)) continue;
-      const channel = this.getChannel(target.channelName);
-      if (channel) return { channel, chatId: target.chatId };
-    }
-    return undefined;
+  private permissionGroupChat(groupKey: string): { channel: Channel; chatId: string } | undefined {
+    if (!isGroupSessionKey(groupKey)) return undefined;
+    const target = replyTargetFromRawSessionKey(groupKey);
+    const channel = target && this.getChannel(target.channelName);
+    return channel && target ? { channel, chatId: target.chatId } : undefined;
   }
 
   /** An attachment delivered on another channel, filed for the web view (Channel.mirrorMedia); best effort. */
@@ -1308,8 +1300,9 @@ export class Agent {
     if (this.credentialBroker && await this.credentialBroker.handleInbound(channel, message)) {
       return true;
     }
-    // The owner answering a group's permission request ("1 K7Q", or a quoted
-    // reply). Never a group message: the broker returns before parsing one.
+    // The owner answering a group's permission request: their own reply (the
+    // app's Reply) to the request's message in the group, one simple word.
+    // Anyone else's message passes through untouched.
     if (await this.permissionBroker.handleInbound(channel, message)) {
       return true;
     }

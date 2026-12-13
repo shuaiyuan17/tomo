@@ -140,7 +140,7 @@ With `credentialBroker.enabled`, a `request_credential` made on a turn that came
 
 ## Permission card
 
-A sandboxed group's `request_permission` (`src/permissions/broker.ts`) is shown above the composer, one card per group with an open request, beside the owner's DM.
+A sandboxed group's `request_permission` (`src/permissions/broker.ts`) is shown above the composer, one card per open request, beside the message posted in the group (the owner answers either).
 
 - **Event** `permission-requests { requests: [{ id, code, group, path, access, reason, command?, expiresAt }] }`, REPLACE semantics (empty: none open). The bootstrap and the SSE snapshot carry the same `permissionRequests`. `path` is the harness-resolved real path; `reason` is the agent's own and labelled so; `command` is the turn's last sandboxed call, folded away by default.
 - **`POST /api/v1/permissions/<id>`**, body `{ decision: "once" | "always" | "deny" }` (`permissionDecisionSchema`, strict), under the credential route's gate (Origin, cookie, CSRF, epoch, owner). RPC `permission-decide` → `broker.decide(id, …, "web")`. Answers `200 { status: "allowed_once" | "allowed_always" | "denied" }`; `409 permission_unknown`, `410 permission_closed` (answered or expired), `503 permission_config_unwritable` (Always allow could not be saved; the request stays open), `400 invalid_decision`.

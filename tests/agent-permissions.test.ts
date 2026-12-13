@@ -15,10 +15,10 @@ import { PERMISSION_NOT_SANDBOXED } from "../src/mcp/permission-tools.js";
 installAgentTestHooks();
 
 const OWNER = "+15555550123";
-const OWNER_CHAT = `any;-;${OWNER}`;
 const OWNER_KEY = "dm:alex";
 const GROUP_CHAT = "any;+;group1";
 const GROUP_KEY = `imessage:${GROUP_CHAT}`;
+const MEMBER = "+15555550999";
 
 // Outside the workspace and the temp dirs (both are granted to every group turn).
 const cacheDir = join(process.cwd(), "node_modules", ".cache");
@@ -44,6 +44,7 @@ function setup() {
   const agent = new Agent();
   started.push(agent);
   const im = new MockChannel("imessage");
+  im.sendIds = true;
   agent.addChannel(im);
   const tools = (sessionKey: string) => (createTomoInternalMcpServer(agent, sessionKey) as unknown as { tools: ToolHandle[] }).tools;
   const call = (sessionKey: string, args: Record<string, unknown>) => tools(sessionKey).find((t) => t.name === "request_permission")!.handler(args);
@@ -64,20 +65,19 @@ describe("request_permission through the Agent", () => {
     expect(own.content[0].text).toBe(PERMISSION_NOT_SANDBOXED);
   });
 
-  it("asks in the owner's DM; the coded reply is taken, and the group's session is told", async () => {
+  it("asks in the group; the owner's real reply there is taken, and the group's session is told", async () => {
     const { agent, im, call } = setup();
     const opened = await call(GROUP_KEY, { path: EXTERNAL, access: "write", reason: "run the build" });
     const pending = JSON.parse(opened.content[0].text) as { status: string; code: string };
     expect(pending.status).toBe("pending");
     expect(im.sent).toHaveLength(1);
-    expect(im.sent[0].chatId).toContain(OWNER); // the owner's own handle, never the group
-    expect(im.sent[0].text.split("\n")).toHaveLength(4);
+    expect(im.sent[0].chatId).toBe(GROUP_CHAT); // the group, never the owner's DM
     expect(im.sent[0].text).toContain(EXTERNAL);
 
-    await im.simulateMessage(makeMsg({ chatId: OWNER_CHAT, senderId: OWNER, text: `2 ${pending.code}`, rawText: `2 ${pending.code}` }));
+    await im.simulateMessage(ownerReply("永久", "sent-1"));
     await drainQueue(agent);
     // The reply never reached a prompt as text of its own …
-    expect(mockSdk.promptsBySession.some((p) => p.sessionKey === OWNER_KEY)).toBe(false);
+    expect(mockSdk.promptsBySession.some((p) => p.text.includes("永久") && !p.text.includes('type="permission"'))).toBe(false);
     // … the group's session got the outcome …
     expect(permissionPrompts().map((p) => p.sessionKey)).toEqual([GROUP_KEY]);
     expect(permissionPrompts()[0].text).toContain("allowed_always");
@@ -86,37 +86,66 @@ describe("request_permission through the Agent", () => {
     expect(written.groupSandbox.groups[GROUP_KEY].extraWrite).toEqual([EXTERNAL]);
     expect(agent.groupSandboxFor(GROUP_KEY).groups[GROUP_KEY].extraWrite).toEqual([EXTERNAL]);
     expect(existsSync(join(mockConfig.tomoHome, "data", "permissions", "group-requests.jsonl"))).toBe(true);
-    expect(im.sent.some((m) => m.text.startsWith(`Always allowed (${pending.code})`))).toBe(true);
+    expect(im.sent.some((m) => m.chatId === GROUP_CHAT && m.text.startsWith(`Always allowed (${pending.code})`))).toBe(true);
   });
 
   it("Allow once holds in the turn that carries the answer, and is gone after it", async () => {
     const { agent, im, call } = setup();
-    const { code } = JSON.parse((await call(GROUP_KEY, { path: EXTERNAL, access: "read", reason: "x" })).content[0].text) as { code: string };
+    await call(GROUP_KEY, { path: EXTERNAL, access: "read", reason: "x" });
     const seen: boolean[] = [];
     mockSdk.responseFn = () => {
       seen.push((agent.groupSandboxFor(GROUP_KEY).groups[GROUP_KEY]?.extraRead ?? []).includes(EXTERNAL));
       return "ok";
     };
-    await im.simulateMessage(makeMsg({ chatId: OWNER_CHAT, senderId: OWNER, text: `1 ${code}`, rawText: `1 ${code}` }));
+    await im.simulateMessage(ownerReply("可", "sent-1"));
     await drainQueue(agent);
     expect(permissionPrompts().map((p) => p.sessionKey)).toEqual([GROUP_KEY]);
     expect(seen).toEqual([true]);
     expect(agent.groupSandboxFor(GROUP_KEY).groups[GROUP_KEY]).toBeUndefined();
     // The next group turn does not inherit it.
-    await im.simulateMessage(makeMsg({ chatId: GROUP_CHAT, isGroup: true, senderId: "+15555550999", text: "and now?" }));
+    await im.simulateMessage(makeMsg({ chatId: GROUP_CHAT, isGroup: true, senderId: MEMBER, text: "and now?" }));
     await drainQueue(agent);
     expect(seen).toEqual([true, false]);
   });
 
-  it("a group member typing the code in the group approves nothing", async () => {
+  it("a group member replying \"可\" to the request approves nothing; the message reaches the group's session as an ordinary one", async () => {
     const { agent, im, call } = setup();
-    const opened = await call(GROUP_KEY, { path: EXTERNAL, access: "read", reason: "x" });
-    const { code } = JSON.parse(opened.content[0].text) as { code: string };
-    await im.simulateMessage(makeMsg({ chatId: GROUP_CHAT, isGroup: true, senderId: "+15555550999", text: `1 ${code}`, rawText: `1 ${code}` }));
+    await call(GROUP_KEY, { path: EXTERNAL, access: "read", reason: "x" });
+    await im.simulateMessage({ ...ownerReply("可", "sent-1"), senderId: MEMBER });
     await drainQueue(agent);
-    expect(agent.permissionBroker.views().map((v) => v.code)).toEqual([code]);
+    expect(agent.permissionBroker.views()).toHaveLength(1);
     expect(permissionPrompts()).toEqual([]);
-    // The message reached the group's session as an ordinary one.
-    expect(mockSdk.promptsBySession.some((p) => p.sessionKey === GROUP_KEY && p.text.includes(`1 ${code}`))).toBe(true);
+    // The harness said nothing to them (what went out is the request and the model's own answer).
+    expect(im.sent.filter((m) => /Allowed|Denied|no longer open/.test(m.text ?? ""))).toEqual([]);
+    expect(mockSdk.promptsBySession.some((p) => p.sessionKey === GROUP_KEY && p.text.includes("可"))).toBe(true);
+  });
+
+  it("the owner's \"可\" in the group not sent as a reply to the request approves nothing", async () => {
+    const { agent, im, call } = setup();
+    await call(GROUP_KEY, { path: EXTERNAL, access: "read", reason: "x" });
+    await im.simulateMessage(makeMsg({ chatId: GROUP_CHAT, isGroup: true, senderId: OWNER, text: "可", rawText: "可" }));
+    await drainQueue(agent);
+    expect(agent.permissionBroker.views()).toHaveLength(1);
+    expect(permissionPrompts()).toEqual([]);
+  });
+
+  it("a summoned group's request is posted in that group and answered there", async () => {
+    const { agent, im } = setup();
+    (agent as unknown as { router: { summonGroup(channel: string, chatId: string): void } }).router.summonGroup("imessage", GROUP_CHAT);
+    // A summoned group's turn runs on the owner's dm: session, steered by the group.
+    mockSdk.responseFn = () => "ok";
+    await im.simulateMessage(makeMsg({ chatId: GROUP_CHAT, isGroup: true, senderId: MEMBER, text: "need that folder" }));
+    await drainQueue(agent);
+    const result = await agent.permissionBroker.request({ sessionKey: OWNER_KEY, groupKey: GROUP_KEY, path: EXTERNAL, access: "read", reason: "x" });
+    expect(result.status).toBe("pending");
+    const posted = im.sent.findIndex((m) => m.chatId === GROUP_CHAT && m.text.startsWith("🔐"));
+    expect(posted).toBeGreaterThanOrEqual(0);
+    await im.simulateMessage(ownerReply("ok", `sent-${posted + 1}`));
+    await drainQueue(agent);
+    expect(permissionPrompts().map((p) => p.sessionKey)).toEqual([OWNER_KEY]);
   });
 });
+
+function ownerReply(text: string, replyToId: string) {
+  return makeMsg({ chatId: GROUP_CHAT, isGroup: true, senderId: OWNER, text: `[replying to: "…"] ${text}`, rawText: text, replyToId });
+}

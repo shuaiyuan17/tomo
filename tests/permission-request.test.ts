@@ -6,7 +6,7 @@ import { z } from "zod";
 
 // ---------------------------------------------------------------------------
 // request_permission (src/permissions/broker.ts) end to end: the tool's input,
-// the owner's three answers, the DM reply rules, the config writer, and the
+// the owner's three answers, the in-group reply rules, the config writer, and the
 // grant reaching the guard's next call, executed under a REAL sandbox-exec.
 //
 //   <root>/tomo-home/config.json                 — the config the writer edits
@@ -52,7 +52,7 @@ vi.mock("../src/workspace/index.js", () => ({
 }));
 vi.mock("../src/logger.js", () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 
-const { PermissionBroker, PermissionLedger, permissionDmText } = await import("../src/permissions/broker.js");
+const { PermissionBroker, PermissionLedger, permissionGroupText, parseApprovalWord } = await import("../src/permissions/broker.js");
 const { persistGroupGrant, revokeGroupGrant, newGrantId, findGrant, grantForRequest } = await import("../src/permissions/config-grants.js");
 const { buildPermissionTools, permissionToolSchema, PERMISSION_NOT_SANDBOXED } = await import("../src/mcp/permission-tools.js");
 const { assessGroupPermission, privateMemoryGuardHooks } = await import("../src/agent/private-memory-guard.js");
@@ -72,6 +72,8 @@ const GROUP = "telegram:-100777";
 const OTHER_GROUP = "telegram:-100888";
 const OWNER_ID = "4242";
 const OWNER_CHAT = "4242";
+const GROUP_CHAT = "-100777";
+const MEMBER_ID = "9999";
 const CONFIG = join(fx.tomoHome, "config.json");
 const BACKUP = join(fx.tomoHome, "config.json.bak");
 const LEDGER = join(fx.tomoHome, "data", "permissions", "group-requests.jsonl");
@@ -85,13 +87,17 @@ writeFileSync(PRIVATE, "PRIVATE\n");
 mkdirSync(join(fx.ws, "home"), { recursive: true });
 afterAll(() => rmSync(fx.root, { recursive: true, force: true }));
 
-/** A chat channel double: records what it sent, remembers it as recent messages. */
-function chatChannel(name = "telegram") {
+/** A chat channel double: records what it sent (with provider ids, unless `ids: false`), remembers it as recent messages. */
+function chatChannel(name = "telegram", opts: { ids?: boolean } = {}) {
   const sent: { chatId: string; text: string; id: string }[] = [];
   return {
     name,
     sent,
-    async send(m: { chatId: string; text: string }) { sent.push({ ...m, id: `out-${sent.length + 1}` }); },
+    async send(m: { chatId: string; text: string }) {
+      const id = `${m.chatId}/out-${sent.length + 1}`;
+      sent.push({ ...m, id });
+      return opts.ids === false ? undefined : { messageIds: [id] };
+    },
     recentMessages: (chatId: string) => sent.filter((m) => m.chatId === chatId).map((m) => ({ id: m.id, text: m.text, timestamp: 0, fromMe: true })),
     onMessage() {}, onCommand() {}, startTyping: () => () => {}, async start() {}, async stop() {},
   };
@@ -99,6 +105,7 @@ function chatChannel(name = "telegram") {
 
 interface Harness {
   broker: Broker;
+  /** The channel the group and the owner's DM are both on: the request goes to the group, `revoke` comes from the DM. */
   dm: ReturnType<typeof chatChannel>;
   turns: InstanceType<typeof TurnAudienceRegistry>;
   notes: { sessionKey: string; outcome: Outcome; body: string; onTurnBegin?: (turnId: number) => void }[];
@@ -108,8 +115,8 @@ interface Harness {
   now: { t: number };
 }
 
-function harness(opts: { timeoutMs?: number; dm?: boolean } = {}): Harness {
-  const dm = chatChannel();
+function harness(opts: { timeoutMs?: number; chat?: boolean; ids?: boolean; card?: boolean } = {}): Harness {
+  const dm = chatChannel("telegram", { ids: opts.ids });
   const turns = new TurnAudienceRegistry();
   const notes: Harness["notes"] = [];
   const cards: unknown[][] = [];
@@ -119,8 +126,8 @@ function harness(opts: { timeoutMs?: number; dm?: boolean } = {}): Harness {
     ledger: new PermissionLedger(LEDGER),
     workspaceDir: fx.ws,
     assess: (groupKey, sessionKey, path, access) => assessGroupPermission(sandboxFor(broker, sessionKey).groups[groupKey], path, access),
-    ownerDm: () => opts.dm === false ? undefined : { channel: dm as never, chatId: OWNER_CHAT },
-    card: () => ({ publish: (requests) => cards.push(requests) }),
+    groupChat: (groupKey) => opts.chat === false ? undefined : { channel: dm as never, chatId: groupKey.slice("telegram:".length) },
+    card: () => opts.card === false ? undefined : { publish: (requests) => cards.push(requests) },
     isOwnerSender: (_channel, senderId) => senderId === OWNER_ID,
     persistAlways: (groupKey, access, path, grant) => persistGroupGrant(groupKey, access, path, target, grant),
     newGrantId: () => newGrantId(live.config.groupSandbox),
@@ -173,6 +180,21 @@ async function readAllowed(broker: Broker, path = EXTERNAL): Promise<boolean> {
 
 function ownerDm(text: string, extra: Record<string, unknown> = {}) {
   return { id: `in-${Math.random()}`, chatId: OWNER_CHAT, senderName: "Owner", senderId: OWNER_ID, text, rawText: text, timestamp: Date.now(), ...extra };
+}
+
+/** A message in the group: by the owner unless `senderId` says otherwise; a real reply when `replyToId` is set. */
+function inGroup(text: string, extra: Record<string, unknown> = {}) {
+  return { ...ownerDm(text), chatId: GROUP_CHAT, isGroup: true, ...extra };
+}
+
+/** The provider id of the message posted in the group for the n-th request (1-based). */
+function posted(h: Harness, n = 1): string {
+  return h.dm.sent.filter((m) => m.chatId === GROUP_CHAT)[n - 1].id;
+}
+
+/** The owner's real reply (the app's Reply) to request `n`'s message. */
+function reply(h: Harness, text: string, n = 1, extra: Record<string, unknown> = {}) {
+  return h.broker.handleInbound(h.dm as never, inGroup(text, { replyToId: posted(h, n), text: `[replying to: "…"] ${text}`, ...extra }) as never);
 }
 
 async function ask(h: Harness, path = fx.external, access: "read" | "write" = "read") {
@@ -304,35 +326,54 @@ describe("who an Allow once reaches", () => {
 });
 
 describe("asking the owner", () => {
-  it("DMs four lines with a code and opens a card with the resolved path", async () => {
+  it("posts the request in the group (not the owner's DM) and opens a card with the resolved path", async () => {
     const h = harness();
     // The trigger: a file-tool call the policy refused (a sandboxed Bash command is noted the same way on macOS).
     await guard(h.broker)({ tool_name: "Read", tool_input: { file_path: EXTERNAL } });
     const pending = await ask(h);
     expect(pending.code).toMatch(/^[A-HJ-NP-Z][2-9][A-HJ-NP-Z]$/);
-    expect(h.dm.sent).toHaveLength(1);
+    expect(pending.note).toBeUndefined();
+    expect(h.dm.sent.map((m) => m.chatId)).toEqual([GROUP_CHAT]);
     const lines = h.dm.sent[0].text.split("\n");
-    expect(lines).toHaveLength(4);
-    expect(lines[0]).toContain(`Permission request ${pending.code}`);
-    expect(lines[1]).toBe(`Weekend project · ${fx.external}`);
-    expect(lines[2]).toContain("not verified");
-    expect(lines[3]).toContain(`"1 ${pending.code}"`);
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toBe(`🔐 Permission request: read ${fx.external}`);
+    expect(lines[1]).toContain("not verified");
+    expect(lines[2]).toContain("Reply on this message");
     const view = h.broker.views()[0];
     expect(view).toMatchObject({ group: "Weekend project", path: fx.external, access: "read", command: `Read ${EXTERNAL}` });
     expect(h.cards.at(-1)).toEqual([view]);
     const ledger = readFileSync(LEDGER, "utf8").trim().split("\n").map((l) => JSON.parse(l));
-    expect(ledger.at(-1)).toMatchObject({ event: "requested", code: pending.code, path: fx.external, access: "read" });
+    expect(ledger.at(-2)).toMatchObject({ event: "requested", code: pending.code, path: fx.external, access: "read" });
+    expect(ledger.at(-1)).toMatchObject({ event: "posted", id: pending.id, channel: "telegram", chatId: GROUP_CHAT, ids: [h.dm.sent[0].id] });
   });
 
-  it("allows one open request per group", async () => {
+  it("allows up to three open requests per group, the same one only once", async () => {
     const h = harness();
     await ask(h);
-    const second = await h.broker.request({ sessionKey: GROUP, groupKey: GROUP, path: join(fx.root, "elsewhere"), access: "read", reason: "x" });
-    expect(second).toMatchObject({ status: "denied" });
-    expect((second as { reason: string }).reason).toContain("already has a request open");
+    const again = await h.broker.request({ sessionKey: GROUP, groupKey: GROUP, path: fx.external, access: "read", reason: "x" });
+    expect(again).toMatchObject({ status: "denied" });
+    expect((again as { reason: string }).reason).toContain("already open");
+    for (const name of ["b", "c"]) expect((await h.broker.request({ sessionKey: GROUP, groupKey: GROUP, path: join(fx.root, name), access: "read", reason: "x" })).status).toBe("pending");
+    const fourth = await h.broker.request({ sessionKey: GROUP, groupKey: GROUP, path: join(fx.root, "d"), access: "read", reason: "x" });
+    expect((fourth as { reason: string }).reason).toContain("3 requests open");
     const other = await h.broker.request({ sessionKey: OTHER_GROUP, groupKey: OTHER_GROUP, path: fx.external, access: "read", reason: "x" });
     expect(other.status).toBe("pending");
-    expect(h.broker.views()).toHaveLength(2);
+    expect(h.broker.views()).toHaveLength(4);
+  });
+
+  it("a request posted without a message id waits on the web card only; without the card it is not made", async () => {
+    const h = harness({ ids: false });
+    const pending = await ask(h);
+    expect(pending.note).toContain("web UI");
+    // The message went out, but no reply can be matched to it.
+    expect(await h.broker.handleInbound(h.dm as never, inGroup("ok", { replyToId: h.dm.sent[0].id }) as never)).toBe(false);
+    expect(h.broker.decide(pending.id, "once", "web")).toMatchObject({ ok: true });
+    const none = harness({ ids: false, card: false });
+    const refused = await none.broker.request({ sessionKey: GROUP, groupKey: GROUP, path: fx.external, access: "read", reason: "x" });
+    expect(refused).toMatchObject({ status: "denied" });
+    expect(none.broker.views()).toEqual([]);
+    const unreachable = harness({ chat: false, card: false });
+    expect((await unreachable.broker.request({ sessionKey: GROUP, groupKey: GROUP, path: fx.external, access: "read", reason: "x" })).status).toBe("denied");
   });
 });
 
@@ -447,8 +488,9 @@ describe("the three answers", () => {
     expect(h.broker.decide(id, "once", "web")).toMatchObject({ ok: false, status: 410 });
     expect(await readAllowed(h.broker)).toBe(false);
     // A late reply is told, and goes no further.
-    expect(await h.broker.handleInbound(h.dm as never, ownerDm(`1 ${code}`) as never)).toBe(true);
-    expect(h.dm.sent.at(-1)?.text).toContain("no longer open");
+    expect(await reply(h, "ok")).toBe(true);
+    expect(h.dm.sent.at(-1)).toMatchObject({ chatId: GROUP_CHAT });
+    expect(h.dm.sent.at(-1)?.text).toContain(`${code} is no longer open`);
     expect(await readAllowed(h.broker)).toBe(false);
     h.turns.end(GROUP, turn);
   });
@@ -466,10 +508,11 @@ describe("the three answers", () => {
 });
 
 describe("revoking, and a restart", () => {
-  it("Always allow gets a durable grant id, shown in the DM, and `revoke <grant id>` takes it back (the owner's DM only)", async () => {
+  it("Always allow gets a durable grant id, shown in the group, and `revoke <grant id>` takes it back (the owner's DM only)", async () => {
     const h = harness();
     const { code } = await ask(h);
-    expect(await h.broker.handleInbound(h.dm as never, ownerDm(`2 ${code}`) as never)).toBe(true);
+    expect(await reply(h, "always")).toBe(true);
+    expect(h.dm.sent.at(-1)?.chatId).toBe(GROUP_CHAT);
     const grantId = /revoke (G-[A-Z0-9]{6})/.exec(h.dm.sent.at(-1)!.text)![1];
     const stored = JSON.parse(readFileSync(CONFIG, "utf8")).groupSandbox.groups[GROUP];
     expect(stored.grants[grantId]).toMatchObject({ path: fx.external, access: "read" });
@@ -532,8 +575,10 @@ describe("revoking, and a restart", () => {
     expect(after.cards.at(-1)).toEqual([]);
     const ledger = readFileSync(LEDGER, "utf8").trim().split("\n").map((l) => JSON.parse(l));
     expect(ledger.at(-1)).toMatchObject({ event: "decided", code, outcome: "denied", reason: "restart" });
-    expect(await after.broker.handleInbound(after.dm as never, ownerDm(`1 ${code}`) as never)).toBe(true);
-    expect(after.dm.sent.at(-1)?.text).toContain("no longer open");
+    // The owner replies to the message the last run posted: told it is closed (the ledger kept its id).
+    expect(await after.broker.handleInbound(after.dm as never, inGroup("ok", { replyToId: before.dm.sent[0].id }) as never)).toBe(true);
+    expect(after.dm.sent.at(-1)).toMatchObject({ chatId: GROUP_CHAT });
+    expect(after.dm.sent.at(-1)?.text).toContain(`${code} is no longer open`);
     // Once is enough: a second start finds nothing left open.
     expect(harness().broker.reconcileAfterRestart()).toBe(0);
     // And the group may ask again.
@@ -542,81 +587,103 @@ describe("revoking, and a restart", () => {
 });
 
 describe("who can answer", () => {
-  it("the owner's DM reply with the code counts, either order", async () => {
-    const h = harness();
-    const { code } = await ask(h);
-    expect(await h.broker.handleInbound(h.dm as never, ownerDm(`${code.toLowerCase()} 3`) as never)).toBe(true);
-    expect(h.notes.at(-1)?.outcome).toBe("denied");
-    expect(h.dm.sent.at(-1)?.text).toBe(`Denied (${code}).`);
-  });
-
-  it("a quoted reply to the request counts", async () => {
-    const h = harness();
-    const turn = h.turns.begin(GROUP, [GROUP]);
-    await ask(h);
-    const requestMessage = h.dm.sent[0];
-    expect(await h.broker.handleInbound(h.dm as never, ownerDm("1", { replyToId: requestMessage.id, text: `[replying to: "…"] 1` }) as never)).toBe(true);
-    expect(h.notes.at(-1)?.outcome).toBe("allowed_once");
-    h.turns.end(GROUP, turn);
-    const answer = h.answerTurn();
-    expect(await readAllowed(h.broker)).toBe(true);
-    h.turns.end(GROUP, answer);
-  });
-
-  it("a bare reply in the DM does not count and reaches the model as an ordinary message", async () => {
-    const h = harness();
-    await ask(h);
-    for (const text of ["1", "2", "yes", "allow", "1 please"]) {
-      expect(await h.broker.handleInbound(h.dm as never, ownerDm(text) as never), text).toBe(false);
+  it("the owner's real reply to the request with one simple word counts", async () => {
+    for (const [word, outcome] of [["可", "allowed_once"], ["OK", "allowed_once"], ["允许。", "allowed_once"], ["永久", "allowed_always"], ["always", "allowed_always"], ["不", "denied"], ["no", "denied"], ["3", "denied"]] as const) {
+      resetConfig();
+      const h = harness();
+      const { code } = await ask(h);
+      expect(await reply(h, word), word).toBe(true);
+      expect(h.notes.at(-1)?.outcome, word).toBe(outcome);
+      expect(h.broker.views(), word).toEqual([]);
+      // The confirmation goes to the group, where the answer was given.
+      expect(h.dm.sent.at(-1)?.chatId).toBe(GROUP_CHAT);
+      expect(h.dm.sent.at(-1)?.text).toContain(code);
     }
-    expect(h.broker.views()).toHaveLength(1);
-    expect(h.notes).toEqual([]);
   });
 
-  it("nothing said in a group counts, not even by the owner and not with the code", async () => {
+  it("the same word in the group, not threaded onto the request, does not count and passes on as an ordinary message", async () => {
     const h = harness();
-    const { code, id } = await ask(h);
-    const groupChat = chatChannel();
-    for (const senderId of ["9999", OWNER_ID]) {
-      const message = { ...ownerDm(`1 ${code}`), chatId: "-100777", senderId, isGroup: true };
-      expect(await h.broker.handleInbound(groupChat as never, message as never)).toBe(false);
+    const { id } = await ask(h);
+    for (const text of ["可", "ok", "永久", "不"]) {
+      expect(await h.broker.handleInbound(h.dm as never, inGroup(text) as never), text).toBe(false);
     }
-    // A non-owner's private chat does not count either.
-    expect(await h.broker.handleInbound(h.dm as never, { ...ownerDm(`1 ${code}`), senderId: "9999" } as never)).toBe(false);
+    // A reply to some other message does not count either.
+    expect(await h.broker.handleInbound(h.dm as never, inGroup("ok", { replyToId: "-100777/some-other-message" }) as never)).toBe(false);
     expect(h.broker.views().map((v) => v.id)).toEqual([id]);
     expect(h.notes).toEqual([]);
+    expect(h.dm.sent).toHaveLength(1);
   });
 
-  it("the DM text names the code on its first line (the quoted-reply match relies on it)", () => {
-    const text = permissionDmText({ id: "x", code: "K7Q", group: "G", path: "/p", access: "write", reason: "r", expiresAt: 0 }, 5);
-    expect(text.split("\n")[0]).toBe("Permission request K7Q: a group wants to read and write a path.");
+  it("a group member's reply to the request does not count, and the harness says nothing", async () => {
+    const h = harness();
+    const { id } = await ask(h);
+    for (const word of ["可", "ok", "永久", "always", "1"]) {
+      expect(await reply(h, word, 1, { senderId: MEMBER_ID }), word).toBe(false);
+    }
+    // No sender at all (an unidentified row) is not the owner either.
+    expect(await reply(h, "ok", 1, { senderId: undefined })).toBe(false);
+    expect(h.broker.views().map((v) => v.id)).toEqual([id]);
+    expect(h.notes).toEqual([]);
+    expect(h.dm.sent).toHaveLength(1);
+  });
+
+  it("with two requests open, a reply answers only the one it threads onto", async () => {
+    const h = harness();
+    const first = await ask(h);
+    const second = await h.broker.request({ sessionKey: GROUP, groupKey: GROUP, path: join(fx.root, "second"), access: "write", reason: "x" });
+    expect(second.status).toBe("pending");
+    expect(await reply(h, "不", 2)).toBe(true);
+    expect(h.notes).toHaveLength(1);
+    expect(h.notes[0].body).toContain(join(fx.root, "second"));
+    expect(h.notes[0].outcome).toBe("denied");
+    expect(h.broker.views().map((v) => v.id)).toEqual([first.id]);
+    expect(await reply(h, "永久", 1)).toBe(true);
+    expect(h.notes.at(-1)).toMatchObject({ outcome: "allowed_always" });
+    expect(live.config.groupSandbox.groups[GROUP].extraRead).toEqual([fx.external]);
+    expect(live.config.groupSandbox.groups[GROUP].extraWrite).toEqual([]);
+  });
+
+  it("a reply that is not one simple word is an ordinary message", async () => {
+    const h = harness();
+    await ask(h);
+    for (const text of ["ok but why", "what is this for?", "可以吗", "1 please"]) {
+      expect(await reply(h, text), text).toBe(false);
+    }
+    expect(h.broker.views()).toHaveLength(1);
+  });
+
+  it("the request's id cited from another chat (the owner's DM, another group) does not count", async () => {
+    const h = harness();
+    await ask(h);
+    expect(await h.broker.handleInbound(h.dm as never, ownerDm("ok", { replyToId: posted(h) }) as never)).toBe(false);
+    expect(await h.broker.handleInbound(h.dm as never, inGroup("ok", { chatId: "-100888", replyToId: posted(h) }) as never)).toBe(false);
+    expect(await h.broker.handleInbound(chatChannel("imessage") as never, inGroup("ok", { replyToId: posted(h) }) as never)).toBe(false);
+    expect(h.broker.views()).toHaveLength(1);
+  });
+
+  it("parseApprovalWord takes one word, case and trailing punctuation aside", () => {
+    expect(parseApprovalWord(" Ok! ")).toBe("once");
+    expect(parseApprovalWord("可")).toBe("once");
+    expect(parseApprovalWord("/allow")).toBe("once");
+    expect(parseApprovalWord("永久允许")).toBe("always");
+    expect(parseApprovalWord("拒绝。")).toBe("deny");
+    for (const text of ["", "okk", "ok ok", "allow it", "sure thing", "可 以 吗"]) expect(parseApprovalWord(text), text).toBeUndefined();
   });
 
   describe("under config locale zh-Hans", () => {
     afterEach(() => { (live.config as { locale?: string | null }).locale = null; });
 
-    it("the DM, a quoted reply and the confirmation are Chinese; the reply syntax is unchanged", async () => {
+    it("the group message and the confirmation are Chinese; the words are the same in any language", async () => {
       (live.config as { locale?: string | null }).locale = "zh-Hans";
-      expect(permissionDmText({ id: "x", code: "K7Q", group: "G", path: "/p", access: "write", reason: "r", expiresAt: 0 }, 5))
-        .toBe("权限请求 K7Q：一个群想要读写一个路径。\nG · /p\n理由（agent 填写，未经核实）：r\n"
-          + "回复“1 K7Q”允许一次（仅限文件工具；shell 需要“总是允许”），“2 K7Q”总是允许，“3 K7Q”拒绝，也可以引用这条消息回复。5 分钟后失效。");
+      expect(permissionGroupText({ id: "x", code: "K7Q", group: "G", path: "/p", access: "write", reason: "r", expiresAt: 0 }, 5))
+        .toBe("🔐 权限请求：读写 /p\n理由（agent 填写，未经核实）：r\n"
+          + "主人请用“回复”回这条：“可”允许一次（仅限文件工具；shell 需要“永久”），“永久”总是允许，“不”拒绝。5 分钟后失效。");
       const h = harness();
       const { code } = await ask(h);
-      const requestMessage = h.dm.sent[0];
-      expect(requestMessage.text.startsWith(`权限请求 ${code}：`)).toBe(true);
-      expect(await h.broker.handleInbound(h.dm as never, ownerDm("3", { replyToId: requestMessage.id, text: `[replying to: "…"] 3` }) as never)).toBe(true);
+      expect(h.dm.sent[0].text.startsWith("🔐 权限请求：")).toBe(true);
+      expect(await reply(h, "no")).toBe(true);
       expect(h.dm.sent.at(-1)?.text).toBe(`已拒绝（${code}）。`);
       // What the requesting agent is told stays English: it is model-facing.
-      expect(h.notes.at(-1)?.outcome).toBe("denied");
-    });
-
-    it("a quoted reply to a DM sent in English before the switch still counts", async () => {
-      const h = harness();
-      await ask(h);
-      const requestMessage = h.dm.sent[0];
-      expect(requestMessage.text.startsWith("Permission request ")).toBe(true);
-      (live.config as { locale?: string | null }).locale = "zh-Hans";
-      expect(await h.broker.handleInbound(h.dm as never, ownerDm("3", { replyToId: requestMessage.id, text: `[replying to: "…"] 3` }) as never)).toBe(true);
       expect(h.notes.at(-1)?.outcome).toBe("denied");
     });
   });

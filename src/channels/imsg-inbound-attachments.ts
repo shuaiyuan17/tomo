@@ -805,6 +805,8 @@ export class ImsgAttachmentIntake {
     // of a single crafted file. Once the budget is gone the remaining images
     // skip conversion outright and are marked unconverted.
     const conversionDeadline = Date.now() + this.conversionBudgetMs;
+    // One wait for late audio per message, however many attachments it has.
+    const audioArrivalDeadline = Date.now() + this.audioArrivalWaitMs;
 
     for (const att of attachments) {
       const mimeType = this.attachmentMime(att);
@@ -825,7 +827,7 @@ export class ImsgAttachmentIntake {
         // instead. Always a notice — never a silent drop, including when the
         // file is missing or has no local path, which is the same invisible
         // failure wearing a different hat.
-        files.push(await this.storeUnsupportedAttachment(att, mimeType, chatGuid));
+        files.push(await this.storeUnsupportedAttachment(att, mimeType, chatGuid, audioArrivalDeadline));
         continue;
       }
 
@@ -969,6 +971,7 @@ export class ImsgAttachmentIntake {
     att: Record<string, unknown>,
     mimeType: string,
     chatGuid: string,
+    audioArrivalDeadline = Date.now() + this.audioArrivalWaitMs,
   ): Promise<SavedFileNotice> {
     const filePath = this.attachmentPath(att);
     // transfer_name is the name the sender's device attached ("id_rsa.zip");
@@ -1005,11 +1008,11 @@ export class ImsgAttachmentIntake {
     // Files are not watched in the background like images, and a voice
     // message read too early would never be transcribed, so its arrival is
     // waited for here, briefly (AUDIO_ARRIVAL_WAIT_MS, on the inbound FIFO).
-    let landed = false;
+    // One that has not landed in full by then is reported as not downloaded,
+    // never stored (or transcribed) half-written.
     if (filePath && isAudioAttachment(mimeType, originalName)) {
-      landed = await this.waitForAudioFile(att, filePath, att.missing === true);
-    }
-    if (att.missing === true && !landed) return unavailable("source-missing");
+      if (!await this.waitForAudioFile(att, filePath, att.missing === true, audioArrivalDeadline)) return unavailable("source-missing");
+    } else if (att.missing === true) return unavailable("source-missing");
     if (!filePath) return unavailable("source-unavailable");
 
     try {
@@ -1049,12 +1052,11 @@ export class ImsgAttachmentIntake {
   }
 
   /**
-   * Wait up to {@link AUDIO_ARRIVAL_WAIT_MS} for an audio attachment's file to
-   * be on disk at its declared size. True when it is (at once or after a
+   * Wait until `deadline` (the message's share of {@link AUDIO_ARRIVAL_WAIT_MS})
+   * for an audio attachment's file to be on disk at its declared size. True when it is (at once or after a
    * wait); false when the wait ran out. A file already complete costs one stat.
    */
-  private async waitForAudioFile(att: Record<string, unknown>, filePath: string, reportedMissing: boolean): Promise<boolean> {
-    const deadline = Date.now() + this.audioArrivalWaitMs;
+  private async waitForAudioFile(att: Record<string, unknown>, filePath: string, reportedMissing: boolean, deadline: number): Promise<boolean> {
     const complete = async (): Promise<boolean> => {
       try {
         const size = (await stat(filePath)).size;

@@ -1538,6 +1538,35 @@ describe("imsg arbitrary file attachments", () => {
     });
   });
 
+  it("never stores or transcribes an Audio Message still short of its size, and waits once per message", async () => {
+    await withTempDir("tomo-imsg-voice-", async (dir) => {
+      const a = join(dir, "a.caf");
+      const b = join(dir, "b.caf");
+      writeFileSync(a, Buffer.from("short"));
+      const transcribeVoice = vi.fn(async (_path: string) => ({ text: "x", locale: "en-US" }));
+      const { channel, children, handler } = await startChannel({ config: { fileStoreBaseDir: dir, transcribeVoice, audioArrivalWaitMs: 400 } });
+
+      const started = Date.now();
+      children[0].notifyMessage(inboundMessage({
+        guid: "voice-guid-5",
+        text: "",
+        attachments: [
+          { transfer_name: "a.caf", mime_type: "audio/x-caf", original_path: a, missing: false, total_bytes: 100 },
+          { transfer_name: "b.caf", mime_type: "audio/x-caf", original_path: b, missing: true, total_bytes: 100 },
+        ],
+      }));
+      await waitFor(() => expect(handler).toHaveBeenCalledTimes(1), 5_000);
+
+      expect(Date.now() - started).toBeLessThan(1_500);
+      const msg = handler.mock.calls[0][0];
+      expect(msg.text).toContain("a.caf (audio/x-caf, 100 B) NOT saved — the sender attached it but it never downloaded");
+      expect(msg.text).toContain("b.caf (audio/x-caf, 100 B) NOT saved");
+      expect(transcribeVoice).not.toHaveBeenCalled();
+      expect(storedFiles(dir)).toEqual([]);
+      await channel.stop();
+    });
+  });
+
   it("still delivers a voice message with its path when the transcription fails", async () => {
     await withTempDir("tomo-imsg-voice-", async (dir) => {
       const cafPath = join(dir, "Audio Message.caf");

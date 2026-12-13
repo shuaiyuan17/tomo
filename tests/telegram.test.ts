@@ -1220,6 +1220,21 @@ describe("TelegramChannel voice messages", () => {
     }
   });
 
+  it("does not let a stalled download hold shutdown: the message goes on without it", async () => {
+    const { channel, bot, received } = makeChannel(async () => ({ text: "x", locale: "en-US" }));
+    bot.api.getFile = ((_fileId: string, signal?: AbortSignal) => new Promise((_resolve, reject) => {
+      signal?.addEventListener("abort", () => reject(new Error("aborted")));
+    })) as typeof bot.api.getFile;
+    const handled = bot.handleUpdate(voiceUpdate);
+    await new Promise((r) => setTimeout(r, 10));
+    channel.closeIngestion();
+    await channel.quiesce();
+    await handled;
+    expect(received).toHaveLength(1);
+    expect(received[0].text).toContain("NOT saved — the channel never provided a local copy to read");
+    expect(received[0].voice).toBe(true);
+  });
+
   it("transcribes an audio file but does not mark it as voice", async () => {
     const { bot, received } = makeChannel(async () => ({ text: "a song", locale: "en-US" }));
     await bot.handleUpdate({ update_id: 10, message: { message_id: 12, date: 1_700_000_000, chat, from,

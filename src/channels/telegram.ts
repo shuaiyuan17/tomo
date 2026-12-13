@@ -581,7 +581,8 @@ export class TelegramChannel implements Channel {
       return { notice: { ...base, status: "too-large" }, cleanup: none };
     }
     let buffer: Buffer | null = null;
-    const signal = AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS);
+    // Shutdown does not wait for a stalled download: the message goes on without it.
+    const signal = AbortSignal.any([AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS), this.voiceAbort.signal]);
     try {
       const file = await this.bot.api.getFile(fileId, signal as GrammySignal);
       if (file.file_path) {

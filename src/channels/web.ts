@@ -976,9 +976,9 @@ export class WebChannel implements Channel {
    * too. Only the owner's DM — the conversation the web is the owner's
    * window onto; a group's stays "no longer available" as before.
    */
-  mirrorMedia(sessionKey: string, ref: string, path: string): void {
+  mirrorMedia(sessionKey: string, ref: string, path: string, opts: { harnessMade?: boolean } = {}): void {
     if (this.tornDown || !this.outgoing || !ref || sessionKey !== this.ownerKey()) return;
-    try { this.outgoing.file(sessionKey, [ref], path); }
+    try { this.outgoing.file(sessionKey, [ref], path, opts); }
     catch (err) { log.debug({ err: err instanceof OutgoingMediaError ? err.code : err }, "Attachment not mirrored to the web view"); }
   }
 

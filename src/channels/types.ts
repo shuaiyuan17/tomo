@@ -418,7 +418,7 @@ export interface Channel {
    * mirror. The path has already passed that delivery's own private-memory
    * and group checks; the store asks the private-memory question again.
    */
-  mirrorMedia?(sessionKey: string, ref: string, path: string): void;
+  mirrorMedia?(sessionKey: string, ref: string, path: string, opts?: { harnessMade?: boolean }): void;
 
   /**
    * Register the predicate a channel may consult before spending real

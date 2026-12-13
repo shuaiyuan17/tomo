@@ -139,6 +139,15 @@ describe("the web outlet files pictures instead of failing the request", () => {
     expect(block.files).toEqual([{ id: expect.stringMatching(/^[a-f0-9]{32}$/), name: "tomo-voice-1.m4a", size: 9 }]);
     await channel.stop();
   });
+  it("a spoken reply sent on another channel is mirrored from data/ as harness-made, and its quoted record resolves", async () => {
+    const { channel } = setup(store);
+    const audio = write("data/voice replies/tomo-voice-2.m4a", "m4a bytes");
+    channel.mirrorMedia("dm:owner", "ref-v", audio);
+    expect(store.rewrite("dm:owner", ["ref-v"], `MEDIA:"${audio}"`).content).toBe("MEDIA:web:gone");
+    channel.mirrorMedia("dm:owner", "ref-v", audio, { harnessMade: true });
+    expect(store.rewrite("dm:owner", ["ref-v"], `MEDIA:"${audio}"`).content).toMatch(/^MEDIA:web:file:[a-f0-9]{32}:9:tomo-voice-2\.m4a$/);
+    await channel.stop();
+  });
   it("mirrorMedia files another channel's delivery for the owner's DM only, under its ref; private paths are still refused", async () => {
     const { channel } = setup(store);
     const shot = write("tmp/after.png", PNG);

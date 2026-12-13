@@ -451,7 +451,7 @@ export interface TurnRunnerDeps {
   /** Append an assistant response to the session transcript. */
   appendAssistantTranscript(sessionKey: string, content: string, channelName: string, correlation?: { requestId?: string; turnId?: string; mediaRef?: string }): void;
   /** File an attachment this session delivered on a non-web channel for the web view, under `ref` (Channel.mirrorMedia). */
-  mirrorMedia?(sessionKey: string, ref: string, path: string): void;
+  mirrorMedia?(sessionKey: string, ref: string, path: string, opts?: { harnessMade?: boolean }): void;
   queuePendingErrorNote(sessionKey: string, visibleError: string): void;
   /** Typing indicator with per-channel start delay (Agent.startTurnTyping). */
   startTurnTyping(channel: Channel, chatId: string, passiveListen?: boolean): StopTyping;
@@ -961,8 +961,9 @@ export class TurnRunner {
       // the voice message after the turn settles and on reload (a non-web
       // channel's copy is filed for the web view under the turn first).
       if (audio) {
-        if (reply.channel.name !== "web" && spec.replyContext) this.deps.mirrorMedia?.(spec.key, spec.replyContext.turnId, audio);
-        this.appendTranscript(spec, `MEDIA:${audio}`, reply.channel.name);
+        // Tomo's own file under data/: filed as harness-made, past the private-path refusal.
+        if (reply.channel.name !== "web" && spec.replyContext) this.deps.mirrorMedia?.(spec.key, spec.replyContext.turnId, audio, { harnessMade: true });
+        this.appendTranscript(spec, /\s/.test(audio) ? `MEDIA:"${audio}"` : `MEDIA:${audio}`, reply.channel.name);
       }
     }
     this.maybeRequestRestate(spec, delivery);

@@ -52,7 +52,7 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 function runner(channel: Channel, options: { mirror?: boolean; voiceReply?: TurnRunnerDeps["voiceReply"] } = {}) {
   const transcript: Array<{ sessionKey: string; content: string; channelName: string; correlation?: Record<string, unknown> }> = [];
-  const mirrored: Array<{ sessionKey: string; ref: string; path: string }> = [];
+  const mirrored: Array<{ sessionKey: string; ref: string; path: string; opts?: { harnessMade?: boolean } }> = [];
   const notes: Array<{ sessionKey: string; note: string }> = [];
   const deps: TurnRunnerDeps = {
     drainPendingNotes: () => "",
@@ -64,7 +64,7 @@ function runner(channel: Channel, options: { mirror?: boolean; voiceReply?: Turn
     isPrivateMemoryBarred: () => false,
     delivery: new DeliveryPipeline({ queuePendingErrorNote: () => {} }),
     ...(options.voiceReply ? { voiceReply: options.voiceReply } : {}),
-    ...(options.mirror === false ? {} : { mirrorMedia: (sessionKey: string, ref: string, path: string) => { mirrored.push({ sessionKey, ref, path }); } }),
+    ...(options.mirror === false ? {} : { mirrorMedia: (sessionKey: string, ref: string, path: string, opts?: { harnessMade?: boolean }) => { mirrored.push({ sessionKey, ref, path, ...(opts ? { opts } : {}) }); } }),
   };
   return { runner: new TurnRunner(deps), transcript, mirrored, notes };
 }
@@ -91,11 +91,12 @@ describe("a reply delivered on another channel is filed for the web view", () =>
   it("a spoken reply is filed and recorded like an attachment, so the web history keeps it", async () => {
     for (const name of ["imessage", "web"]) {
       const channel = new FakeChannel(name);
-      const audio = join(root, "tmp", `voice-${name}.m4a`);
+      // A home with a space in it: the record quotes the path so the history can parse it.
+      const audio = join(root, "tmp", `voice reply ${name}.m4a`);
       const h = runner(channel, { voiceReply: async () => audio });
       const delivery = { kind: "reply" as const, channel, chatId: "c1", voiceReply: { group: false, spoken: true } };
       expect(await h.runner.runTurn(spec(channel, { delivery, ...(name === "web" ? { requestId: "req-1" } : {}) }))).toBe(true);
-      const record = h.transcript.find((r) => r.content === `MEDIA:${audio}`);
+      const record = h.transcript.find((r) => r.content === `MEDIA:"${audio}"`);
       expect(record, name).toBeDefined();
       if (name === "web") {
         // The outlet filed it under the request: the record carries the request and turn ids.
@@ -103,7 +104,8 @@ describe("a reply delivered on another channel is filed for the web view", () =>
         expect(h.mirrored.some((m) => m.path === audio)).toBe(false);
       } else {
         const mirrored = h.mirrored.find((m) => m.path === audio);
-        expect(mirrored).toMatchObject({ sessionKey: "dm:owner" });
+        // Tomo's own file under data/: past the private-path refusal.
+        expect(mirrored).toMatchObject({ sessionKey: "dm:owner", opts: { harnessMade: true } });
         expect(record!.correlation).toEqual({ mediaRef: mirrored!.ref });
       }
     }

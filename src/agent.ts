@@ -418,7 +418,7 @@ export class Agent {
         this.queuePendingNote(sessionKey, ownerOnly && isDmSessionKey(sessionKey) ? markOwnerAudience(event) : event);
       },
       runWithRetry: (req) => this.runWithRetry(req),
-      mirrorMedia: (sessionKey, ref, path) => this.mirrorMediaToWeb(sessionKey, ref, path),
+      mirrorMedia: (sessionKey, ref, path, opts) => this.mirrorMediaToWeb(sessionKey, ref, path, opts),
       appendAssistantTranscript: (sessionKey, content, channelName, correlation) => {
         this.sessions.append(sessionKey, {
           role: "assistant",
@@ -958,8 +958,8 @@ export class Agent {
   }
 
   /** An attachment delivered on another channel, filed for the web view (Channel.mirrorMedia); best effort. */
-  private mirrorMediaToWeb(sessionKey: string, ref: string, path: string): void {
-    try { this.getChannel("web")?.mirrorMedia?.(sessionKey, ref, path); } catch (err) { log.debug({ err }, "Attachment not mirrored to the web view"); }
+  private mirrorMediaToWeb(sessionKey: string, ref: string, path: string, opts?: { harnessMade?: boolean }): void {
+    try { this.getChannel("web")?.mirrorMedia?.(sessionKey, ref, path, opts); } catch (err) { log.debug({ err }, "Attachment not mirrored to the web view"); }
   }
 
   /** Look up a channel by name */

@@ -87,6 +87,7 @@ writeFileSync(PRIVATE, "PRIVATE\n");
 mkdirSync(join(fx.ws, "home"), { recursive: true });
 afterAll(() => rmSync(fx.root, { recursive: true, force: true }));
 
+let outgoingSeq = 0;
 /** A chat channel double: records what it sent (with provider ids, unless `ids: false`), remembers it as recent messages. */
 function chatChannel(name = "telegram", opts: { ids?: boolean } = {}) {
   const sent: { chatId: string; text: string; id: string }[] = [];
@@ -94,7 +95,7 @@ function chatChannel(name = "telegram", opts: { ids?: boolean } = {}) {
     name,
     sent,
     async send(m: { chatId: string; text: string }) {
-      const id = `${m.chatId}/out-${sent.length + 1}`;
+      const id = `${m.chatId}/out-${++outgoingSeq}`; // unique across harnesses, like a provider's ids
       sent.push({ ...m, id });
       return opts.ids === false ? undefined : { messageIds: [id] };
     },
@@ -368,10 +369,14 @@ describe("asking the owner", () => {
     // The message went out, but no reply can be matched to it.
     expect(await h.broker.handleInbound(h.dm as never, inGroup("ok", { replyToId: h.dm.sent[0].id }) as never)).toBe(false);
     expect(h.broker.decide(pending.id, "once", "web")).toMatchObject({ ok: true });
+    rmSync(LEDGER, { force: true });
     const none = harness({ ids: false, card: false });
     const refused = await none.broker.request({ sessionKey: GROUP, groupKey: GROUP, path: fx.external, access: "read", reason: "x" });
     expect(refused).toMatchObject({ status: "denied" });
     expect(none.broker.views()).toEqual([]);
+    // Ended in the ledger: the next start does not report it as lost to a restart.
+    expect(readFileSync(LEDGER, "utf8").trim().split("\n").map((l) => JSON.parse(l)).at(-1)).toMatchObject({ event: "decided", outcome: "denied", reason: "not_delivered" });
+    expect(harness().broker.reconcileAfterRestart()).toBe(0);
     const unreachable = harness({ chat: false, card: false });
     expect((await unreachable.broker.request({ sessionKey: GROUP, groupKey: GROUP, path: fx.external, access: "read", reason: "x" })).status).toBe("denied");
   });
@@ -579,8 +584,12 @@ describe("revoking, and a restart", () => {
     expect(await after.broker.handleInbound(after.dm as never, inGroup("ok", { replyToId: before.dm.sent[0].id }) as never)).toBe(true);
     expect(after.dm.sent.at(-1)).toMatchObject({ chatId: GROUP_CHAT });
     expect(after.dm.sent.at(-1)?.text).toContain(`${code} is no longer open`);
-    // Once is enough: a second start finds nothing left open.
-    expect(harness().broker.reconcileAfterRestart()).toBe(0);
+    // Once is enough: a second start finds nothing left open …
+    const again = harness();
+    expect(again.broker.reconcileAfterRestart()).toBe(0);
+    // … and still knows the message, so a reply to it is told, not passed on.
+    expect(await again.broker.handleInbound(again.dm as never, inGroup("ok", { replyToId: before.dm.sent[0].id }) as never)).toBe(true);
+    expect(again.dm.sent.at(-1)?.text).toContain(`${code} is no longer open`);
     // And the group may ask again.
     expect((await after.broker.request({ sessionKey: GROUP, groupKey: GROUP, path: fx.external, access: "read", reason: "x" })).status).toBe("pending");
   });
@@ -659,6 +668,29 @@ describe("who can answer", () => {
     expect(await h.broker.handleInbound(h.dm as never, inGroup("ok", { chatId: "-100888", replyToId: posted(h) }) as never)).toBe(false);
     expect(await h.broker.handleInbound(chatChannel("imessage") as never, inGroup("ok", { replyToId: posted(h) }) as never)).toBe(false);
     expect(h.broker.views()).toHaveLength(1);
+  });
+
+  it("a reply with an attachment is never an answer, even captioned with the word", async () => {
+    const h = harness();
+    await ask(h);
+    expect(await reply(h, "ok", 1, { attachmentCount: 1 })).toBe(false);
+    expect(await reply(h, "ok", 1, { images: [{ data: "x", mediaType: "image/png" }] })).toBe(false);
+    expect(h.broker.views()).toHaveLength(1);
+  });
+
+  it("a reply that overtakes the send's own answer still finds its request", async () => {
+    const h = harness();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const send = h.dm.send.bind(h.dm);
+    h.dm.send = async (m) => { const out = await send(m); await gate; return out; };
+    const asking = h.broker.request({ sessionKey: GROUP, groupKey: GROUP, path: fx.external, access: "read", reason: "x" });
+    await vi.waitFor(() => expect(h.dm.sent).toHaveLength(1));
+    const answering = reply(h, "ok");
+    release();
+    expect((await asking).status).toBe("pending");
+    expect(await answering).toBe(true);
+    expect(h.notes.at(-1)?.outcome).toBe("allowed_once");
   });
 
   it("parseApprovalWord takes one word, case and trailing punctuation aside", () => {

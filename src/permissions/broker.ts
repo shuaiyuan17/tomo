@@ -252,12 +252,19 @@ export class PermissionBroker {
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>(); // by request id
   private grants: OnceGrant[] = [];
   private readonly lastCall = new Map<string, { text: string; at: number }>();
+  /** Requests being posted, by channel and chat: a reply that overtakes its send's answer waits for them. */
+  private readonly posting = new Map<string, Set<Promise<boolean>>>();
   private readonly now: () => number;
   private readonly timeoutMs: number;
 
   constructor(private readonly deps: PermissionBrokerDeps) {
     this.now = deps.now ?? Date.now;
     this.timeoutMs = deps.timeoutMs ?? PERMISSION_REQUEST_TIMEOUT_MS;
+    // Before any channel starts: a reply to a request the last run posted
+    // (answered, expired or left open) is told it is closed, never passed on.
+    for (const request of requestsFromLedger(deps.ledger.read()).slice(-MAX_CLOSED)) {
+      if (request.posted) this.closed.push(request);
+    }
   }
 
   shutdown(): void {
@@ -315,6 +322,9 @@ export class PermissionBroker {
     if (!posted) {
       if (!card) {
         this.close(request);
+        // Ended in the ledger too, or the next start would report it as lost to a restart.
+        this.deps.ledger.append({ event: "decided", id: request.id, code: request.code, groupKey: request.groupKey, path,
+          access: request.access, outcome: "denied", reason: "not_delivered" });
         return { status: "denied", path, reason: "The owner could not be reached (the request could not be posted in the group, and the web UI is down), so nothing was asked." };
       }
       note = "The request could not be posted in the group as a message the owner can reply to; it is waiting in the web UI.";
@@ -420,23 +430,16 @@ export class PermissionBroker {
   reconcileAfterRestart(): number {
     const records = this.deps.ledger.read();
     const ended = new Set(records.filter((r) => r.event === "decided").map((r) => r.id));
-    const postedById = new Map<string, PendingRequest["posted"]>();
-    for (const r of records) {
-      if (r.event !== "posted" || typeof r.id !== "string" || typeof r.channel !== "string" || typeof r.chatId !== "string" || !Array.isArray(r.ids)) continue;
-      postedById.set(r.id, { channel: r.channel, chatId: r.chatId, ids: r.ids.filter((id): id is string => typeof id === "string") });
-    }
     let count = 0;
-    for (const r of records) {
-      if (r.event !== "requested" || typeof r.id !== "string" || ended.has(r.id)) continue;
-      if (typeof r.groupKey !== "string" || typeof r.sessionKey !== "string" || typeof r.path !== "string") continue;
-      if ([...this.pending.values()].some((p) => p.id === r.id)) continue;
+    for (const request of requestsFromLedger(records)) {
+      const r = { id: request.id, groupKey: request.groupKey, sessionKey: request.sessionKey, path: request.path };
+      const access = request.access;
+      if (ended.has(r.id) || this.pending.has(r.id)) continue;
       ended.add(r.id);
-      const access: PermissionAccess = r.access === "write" ? "write" : "read";
-      const request: PendingRequest = { id: r.id, code: String(r.code ?? ""), group: r.groupKey, path: r.path, access,
-        reason: String(r.reason ?? ""), expiresAt: 0, groupKey: r.groupKey, sessionKey: r.sessionKey,
-        ...(postedById.get(r.id) ? { posted: postedById.get(r.id) } : {}) };
-      this.closed.push(request);
-      if (this.closed.length > MAX_CLOSED) this.closed.shift();
+      if (!this.closed.some((c) => c.id === r.id)) {
+        this.closed.push(request);
+        if (this.closed.length > MAX_CLOSED) this.closed.shift();
+      }
       // The owner may have said Always allow and the process died between the
       // config write and the ledger line: the grant is in force, so say so.
       const grantId = this.deps.grantForRequest(r.id);
@@ -460,12 +463,15 @@ export class PermissionBroker {
   /**
    * True when the message was an answer (or a late answer) and must go no
    * further. Runs at the top of `Agent.enqueueMessage`, beside the credential
-   * broker. A group message, a non-owner, a tapback and anything not naming a
-   * request's code (by text, or by quoting the request) return false at once.
+   * broker. A non-owner, a tapback, a message with attachments, and anything
+   * that is not one approval word sent as a reply to a request's own message
+   * return false: the message goes on as an ordinary one.
    */
   async handleInbound(channel: Channel, message: IncomingMessage): Promise<boolean> {
     if (!CHAT_CHANNELS.includes(channel.name)) return false;
     if (message.rawText === undefined || message.isReaction) return false;
+    // An answer is a word, nothing else: a captioned photo or file is an ordinary message.
+    if (message.attachmentCount || message.images?.length || message.documents?.length) return false;
     const text = message.rawText.trim();
     if (text.length > 24) return false;
     // Anyone else's message, whatever it says or threads onto, goes on as an
@@ -487,10 +493,16 @@ export class PermissionBroker {
 
     // A real reply (the app's Reply) to a request's own message, in the chat it was posted in.
     if (!message.replyToId) return false;
-    const request = this.repliedTo(channel.name, message.chatId, message.replyToId);
-    if (!request) return false;
     const decision = parseApprovalWord(text);
     if (!decision) return false;
+    let request = this.repliedTo(channel.name, message.chatId, message.replyToId);
+    // The reply may have overtaken the send's own answer (its message ids): wait for the posts still going out to this chat.
+    const inflight = this.posting.get(`${channel.name}\0${message.chatId}`);
+    if (!request && inflight?.size) {
+      await Promise.allSettled([...inflight]);
+      request = this.repliedTo(channel.name, message.chatId, message.replyToId);
+    }
+    if (!request) return false;
 
     channel.forgetMessage?.(message.chatId, message.id);
     if (!this.isOpen(request)) {
@@ -516,6 +528,20 @@ export class PermissionBroker {
 
   /** Posts the request in the group; true when it went out with an id a reply can thread onto. */
   private async post(chat: { channel: Channel; chatId: string }, request: PendingRequest): Promise<boolean> {
+    const key = `${chat.channel.name}\0${chat.chatId}`;
+    const set = this.posting.get(key) ?? new Set<Promise<boolean>>();
+    this.posting.set(key, set);
+    const sending = this.send(chat, request);
+    set.add(sending);
+    try {
+      return await sending;
+    } finally {
+      set.delete(sending);
+      if (set.size === 0) this.posting.delete(key);
+    }
+  }
+
+  private async send(chat: { channel: Channel; chatId: string }, request: PendingRequest): Promise<boolean> {
     try {
       const sent = await chat.channel.send({ chatId: chat.chatId, text: permissionGroupText(viewOf(request), Math.round(this.timeoutMs / 60_000)) });
       const ids = sent && Array.isArray(sent.messageIds) ? sent.messageIds.filter((id) => typeof id === "string" && id) : [];
@@ -581,6 +607,24 @@ export class PermissionBroker {
   }
 }
 
+
+/** Every request the ledger records (oldest first), as closed requests, with where it was posted when the ledger has that. */
+function requestsFromLedger(records: Record<string, unknown>[]): PendingRequest[] {
+  const postedById = new Map<string, NonNullable<PendingRequest["posted"]>>();
+  for (const r of records) {
+    if (r.event !== "posted" || typeof r.id !== "string" || typeof r.channel !== "string" || typeof r.chatId !== "string" || !Array.isArray(r.ids)) continue;
+    postedById.set(r.id, { channel: r.channel, chatId: r.chatId, ids: r.ids.filter((id): id is string => typeof id === "string") });
+  }
+  const out: PendingRequest[] = [];
+  for (const r of records) {
+    if (r.event !== "requested" || typeof r.id !== "string") continue;
+    if (typeof r.groupKey !== "string" || typeof r.sessionKey !== "string" || typeof r.path !== "string") continue;
+    const posted = postedById.get(r.id);
+    out.push({ id: r.id, code: String(r.code ?? ""), group: r.groupKey, path: r.path, access: r.access === "write" ? "write" : "read",
+      reason: String(r.reason ?? ""), expiresAt: 0, groupKey: r.groupKey, sessionKey: r.sessionKey, ...(posted ? { posted } : {}) });
+  }
+  return out;
+}
 
 function viewOf(r: PendingRequest): PermissionRequestView {
   return { id: r.id, code: r.code, group: r.group, path: r.path, access: r.access, reason: r.reason,

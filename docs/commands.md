@@ -6,6 +6,7 @@ Two surfaces: the `tomo` CLI on the machine running the daemon, and slash comman
 
 ```bash
 tomo init              # First-time setup
+tomo login --profile primary   # Sign in to one of two configured Claude Code accounts
 tomo login             # Sign Tomo in to Claude (the same login /login makes in a DM)
 tomo config            # Interactive settings (authentication, model, LiteLLM, owner, channels, groups)
 tomo start             # Start in background (daemon); waits until each channel is up or says why it is not
@@ -54,7 +55,7 @@ These are answered by Tomo itself, without a model call. In a group, only the ow
 | `/tasks` | List this chat's running tasks and the last 5 finished today (`/tasks all`: all of today). `/task` works too |
 | `/todo` | List this chat's open todos; `/todo add <text>`, `/todo done <id>`, `/todo drop <id> [reason]`, `/todo all` |
 | `/cost` | Show current-session cost for 1d / 7d / 1mo |
-| `/usage` | Show Claude subscription usage limits (5-hour and weekly windows + reset countdowns) |
+| `/usage` | Show Claude subscription usage limits (5-hour and weekly windows + reset countdowns), including both accounts when [two profiles](configuration.md#two-claude-code-subscriptions) are configured |
 | `/pet` | Check Tomo's pet's mood, growth stage, and stats |
 | `/summon` | (groups) Pull your main DM session into this group temporarily |
 | `/dismiss` | (groups) Hand the group back to its own Tomo session |

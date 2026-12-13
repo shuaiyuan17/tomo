@@ -360,9 +360,18 @@ async function startForeground(): Promise<void> {
   // channel the turn came from. Recording only; it never throws.
   const { limitsLogFor } = await import("../usage/limits-log.js");
   const { watchBus } = await import("../watch/bus.js");
-  watchBus.subscribe((event) => { if (event.type === "sdk") void limitsLogFor(config.tomoHome).recordSignal(event.signal); });
-  // The sub-session quota gate takes its own usage read when nobody has opened /usage or the web card for a while.
-  {
+  const { getSubscriptionProfileMonitor } = await import("../agent/subscription-profiles.js");
+  const { profileUsageViews } = await import("../agent/profile-usage.js");
+  const profiles = getSubscriptionProfileMonitor();
+  const limitsLog = limitsLogFor(config.tomoHome);
+  if (profiles) {
+    // An SDK event carries no account identity on the bus. The monitor samples each named login itself.
+    profiles.start(() => { void limitsLog.recordProfiles(profileUsageViews(profiles)); });
+  } else {
+    watchBus.subscribe((event) => { if (event.type === "sdk") void limitsLog.recordSignal(event.signal); });
+  }
+  // In single-account mode the gate takes its own usage read when the stored sample gets old.
+  if (!profiles) {
     const { fetchUsage } = await import("../agent/usage.js");
     const { litellmRoutesModel } = await import("../litellm.js");
     agent.setQuotaRefresh(async () => {
@@ -384,11 +393,10 @@ async function startForeground(): Promise<void> {
       const { WebSupervisor } = await import("../web/supervisor.js");
       const { runningSubsessions } = await import("../web/subsessions-view.js");
       const { ownerSessionKeyReader, sessionKeysReader, subagentModelReader } = await import("../web/data.js");
-      const { UsageCache } = await import("../web/usage.js");
+      const { UsageCache, profileWebUsage } = await import("../web/usage.js");
       const { fetchUsage } = await import("../agent/usage.js");
       const { litellmRoutesModel } = await import("../litellm.js");
       // The same reader as `/usage` (Claude Code's OAuth token from the Keychain).
-      const limitsLog = limitsLogFor(config.tomoHome);
       const usageCache = new UsageCache(() => fetchUsage({ authMethod: config.auth.method,
         gatewayActive: litellmRoutesModel(config.litellm, config.model),
         onData: (data) => { void limitsLog.recordOAuthUsage(data); } }));
@@ -413,7 +421,7 @@ async function startForeground(): Promise<void> {
         compact: (key, onSettled) => agent.requestOwnerCompact(key, onSettled),
         stop: (key) => agent.stopTurn(key),
         taskModel: subagentModelReader({ owner: config.owner, sessionsDir: config.sessionsDir, sdkSessionsDir: config.sdkSessionsDir }),
-        usage: (refresh) => usageCache.get(refresh),
+        usage: profiles ? profileWebUsage(profiles) : (refresh) => usageCache.get(refresh),
         models: { view: (key) => agent.webModelView(key), switch: (key, model, from) => agent.switchModelFromWeb(key, model, from) },
         voice: createVoiceSettings({ voice: config.voice, locales: () => speechEngine.supportedLocales() }),
         sessionKeys: sessionKeysReader({ owner: config.owner, sessionsDir: config.sessionsDir, sdkSessionsDir: config.sdkSessionsDir }),
@@ -567,6 +575,7 @@ async function startForeground(): Promise<void> {
   // it here (as this used to) is what allowed two daemons to start at once.
 
   const shutdown = async () => {
+    profiles?.stop();
     activityLog?.stop();
     metricsExporter?.stop();
     watchServer.stop();

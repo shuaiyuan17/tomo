@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   cfg: {} as Record<string, unknown>,
   select: vi.fn(),
+  text: vi.fn(),
+  prepare: vi.fn(),
   password: vi.fn(),
   saveConfig: vi.fn(),
   info: vi.fn(),
@@ -12,6 +14,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@clack/prompts", () => ({
   select: mocks.select,
+  text: mocks.text,
   password: mocks.password,
   isCancel: () => false,
   log: {
@@ -22,9 +25,12 @@ vi.mock("@clack/prompts", () => ({
 }));
 
 vi.mock("../src/cli/config/shared.js", () => ({
+  SDK_SESSIONS_DIR: "/tomo-history",
   loadConfig: () => mocks.cfg,
   saveConfig: mocks.saveConfig,
 }));
+
+vi.mock("../src/cli/config/profile-history.js", () => ({ prepareProfileHistory: mocks.prepare }));
 
 const { configAnthropicAuth } = await import("../src/cli/config/auth.js");
 
@@ -32,12 +38,31 @@ describe("tomo config Anthropic auth", () => {
   beforeEach(() => {
     mocks.cfg = {};
     mocks.select.mockReset();
+    mocks.text.mockReset();
+    mocks.prepare.mockReset();
     mocks.password.mockReset();
     mocks.saveConfig.mockReset();
     mocks.info.mockReset();
     mocks.success.mockReset();
     mocks.warn.mockReset();
     vi.unstubAllEnvs();
+  });
+
+  it("sets up history and saves the primary and secondary in order", async () => {
+    mocks.select.mockResolvedValue("profiles");
+    mocks.text.mockResolvedValueOnce("/profiles/one").mockResolvedValueOnce("/profiles/two");
+    await configAnthropicAuth();
+    const expected = [{ name: "primary", configDir: "/profiles/one" }, { name: "secondary", configDir: "/profiles/two" }];
+    expect(mocks.prepare).toHaveBeenCalledWith(expected, "/tomo-history");
+    expect(mocks.saveConfig).toHaveBeenCalledWith({ auth: { method: "subscription", profiles: expected } });
+  });
+
+  it("does not activate profiles when the history cannot be shared", async () => {
+    mocks.select.mockResolvedValue("profiles");
+    mocks.text.mockResolvedValueOnce("/profiles/one").mockResolvedValueOnce("/profiles/two");
+    mocks.prepare.mockRejectedValue(new Error("existing history"));
+    await expect(configAnthropicAuth()).rejects.toThrow("existing history");
+    expect(mocks.saveConfig).not.toHaveBeenCalled();
   });
 
   it("stores API-key authentication", async () => {

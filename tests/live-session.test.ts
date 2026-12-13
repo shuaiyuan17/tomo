@@ -116,6 +116,7 @@ type ModelCounters = import("../src/sessions/types.js").ModelCounters;
 const TIMEOUT_MS = 10 * 60 * 1000;
 
 function makeSession(settings?: {
+  onSubscriptionLimit?: (window: "five_hour" | "seven_day", resetsAt?: number) => void;
   timeoutMs?: number;
   showThinking?: boolean;
   onMcpAuthError?: (serverName: string) => Promise<string> | string;
@@ -1792,6 +1793,23 @@ describe("LiveSession.stop (owner Stop) and SDK signals", () => {
     await expect(session.stop()).resolves.toBe(false);
     harness.pushEvent(interrupted(harness.uuids[0]));
     await expect(turn).rejects.toBeInstanceOf(SdkResultError);
+  });
+
+  it("only hard account-wide quota windows notify the profile the child used", async () => {
+    const onSubscriptionLimit = vi.fn();
+    const { session, harness } = makeSession({ onSubscriptionLimit });
+    const turn = session.send({ text: "hello" });
+    await flushMicrotasks();
+    for (const [status, rateLimitType] of [
+      ["allowed_warning", "five_hour"], ["rejected", "seven_day_opus"], ["rejected", "overage"],
+      ["rejected", "five_hour"], ["rejected", "seven_day"],
+    ]) {
+      harness.pushEvent({ type: "rate_limit_event", rate_limit_info: { status, rateLimitType, resetsAt: 1_800_000_000 } });
+    }
+    harness.pushEvent(assistantEvent("Hi."));
+    harness.pushEvent(resultEvent());
+    await expect(turn).resolves.toBe("Hi.");
+    expect(onSubscriptionLimit.mock.calls).toEqual([["five_hour", 1_800_000_000_000], ["seven_day", 1_800_000_000_000]]);
   });
 
   it("publishes retries, rate limits, tool progress and suggestions without touching the turn", async () => {

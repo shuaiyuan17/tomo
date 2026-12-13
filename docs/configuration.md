@@ -83,6 +83,34 @@ Direct Claude models use your Claude subscription login by default. Tomo runs th
 
 To use Anthropic API billing instead, run `tomo config`, choose **Anthropic authentication**, and enter an API key. Tomo stores the selected method under `auth` and passes the key only to direct Claude Agent SDK child processes. `ANTHROPIC_API_KEY` remains supported and takes precedence over the saved setting.
 
+### Two Claude Code subscriptions
+
+If you use two Claude Code subscriptions of your own, choose **Anthropic authentication → Two Claude subscriptions** in `tomo config`. Enter a private Claude Code directory for each account. The first is the primary. Use directories outside the workspace, temporary folders and backups you share. The setup links just this Tomo workspace's session history into both profiles so a conversation can resume with the same ID. If a directory already has different history for this workspace, choose a fresh directory.
+
+Sign in to each profile through the bundled Claude Code CLI, then restart Tomo:
+
+```sh
+tomo login --profile primary
+tomo login --profile secondary
+tomo restart
+```
+
+The menu saves this setting in `~/.tomo/config.json`. For custom names, pass the configured name to `tomo login --profile`.
+
+```json
+{
+  "auth": {
+    "method": "subscription",
+    "profiles": [
+      { "name": "primary", "configDir": "~/.claude-tomo-primary" },
+      { "name": "secondary", "configDir": "~/.claude-tomo-secondary" }
+    ]
+  }
+}
+```
+
+Use `/usage` in your owner conversation to see both profiles' five-hour and weekly limits. A direct Claude turn uses the primary until either window is full. The secondary can take over when its two windows have capacity. Tomo checks the primary again after reset. Unreadable usage is reported separately; a login or network failure does not trigger a switch. A turn that has already produced output or run tools is never replayed on the other account. Each profile keeps its own sign-in. An API key in the environment takes precedence, and tasks sent through a gateway or to Codex keep their own routing.
+
 ## iMessage
 
 Pick iMessage in `tomo init` or `tomo config` → Channels, or edit the config. First set up the Mac as in [imessage-setup.md](imessage-setup.md): its own address for Tomo, imsg, Full Disk Access and Messages automation; advanced features additionally need `imsg launch`.

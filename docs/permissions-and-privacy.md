@@ -29,6 +29,8 @@ While a group is part of your DM session (a `/summon` is active, or a group's re
 
 The same path policy applies to `Read`/`Write`/`Edit`/`Grep`/`Glob` and to `MEDIA:` attachments on those turns, including the attachments in a group's final reply.
 
+Configured Claude Code subscription directories are private on group and summoned turns, including when a group has access to a parent directory. Only the owner should sign in to these accounts. Enabling two profiles allows the same Tomo conversation to be sent under either account.
+
 **Tomo's own state is closed the same way.** `~/.tomo/data/` (session transcripts, the inbox, the usage ledger, the cron store, and the sessions directory when it is relocated) holds every conversation, your DMs included. On group turns the file tools and `MEDIA:` attachments are refused there and the shell profile denies reads and writes under it. A group gets what it needs from that state through Tomo's tools, never by reading the files.
 
 > [!WARNING]

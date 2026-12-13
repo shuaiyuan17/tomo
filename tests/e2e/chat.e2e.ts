@@ -690,6 +690,26 @@ it("a tooltip opens on keyboard focus and on hover, never on focus handed back a
   await browserExpect(tooltip).toBeVisible();
 });
 
+it("shows each monitored login and both windows in the phone drawer", async () => {
+  const { SubscriptionProfileMonitor } = await import("../../src/agent/subscription-profiles.js");
+  const { profileWebUsage } = await import("../../src/web/usage.js");
+  const monitor = new SubscriptionProfileMonitor([
+    { name: "Primary", configDir: "/test/primary" }, { name: "Backup", configDir: "/test/backup" },
+  ], { read: async (p) => ({ fiveHour: { percent: p.name === "Primary" ? 100 : 12 }, weekly: { percent: 45 } }) });
+  await monitor.refresh();
+  const usage = await profileWebUsage(monitor)();
+  await page.route("**/api/v1/usage*", (route) => route.fulfill({ json: usage }));
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.reload();
+  await page.getByRole("button", { name: /^Menu/ }).click();
+  const card = page.getByRole("region", { name: "Plan usage" });
+  await browserExpect(card.getByText("Primary · limit reached")).toBeVisible();
+  await browserExpect(card.getByText("Backup · next turn")).toBeVisible();
+  await browserExpect(card.getByRole("progressbar")).toHaveCount(4);
+  expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+});
+
 it("shows the Plan usage card with a named state and a refresh button", async () => {
   const card = page.getByRole("region", { name: /Plan usage/ });
   await browserExpect(card).toContainText("Usage isn't available here.");

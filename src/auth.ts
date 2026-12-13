@@ -1,3 +1,6 @@
+import { homedir } from "node:os";
+import { isAbsolute, join, resolve } from "node:path";
+import { z } from "zod";
 import { isRecord } from "./is-record.js";
 
 export const ANTHROPIC_AUTH_METHODS = ["subscription", "api-key"] as const;
@@ -5,16 +8,30 @@ export const ANTHROPIC_AUTH_METHODS = ["subscription", "api-key"] as const;
 export type AnthropicAuthMethod = typeof ANTHROPIC_AUTH_METHODS[number];
 export type AnthropicApiKeySource = "environment" | "config" | null;
 
+const profile = z.object({
+  name: z.string().trim().min(1).max(32).regex(/^[\p{L}\p{N}][\p{L}\p{N} _.-]*$/u),
+  configDir: z.string().trim().min(1)
+    .refine((p) => Array.from(p).every((c) => c.charCodeAt(0) >= 32) && (p.startsWith("~/") || isAbsolute(p)), "expected an absolute path or ~/path")
+    .transform((p) => resolve(p.startsWith("~/") ? join(homedir(), p.slice(2)) : p)),
+}).strict();
+
+const profilePair = z.tuple([profile, profile]).refine(([a, b]) =>
+  a.name !== b.name && a.configDir !== b.configDir, "profiles need different names and directories");
+
+export type SubscriptionProfiles = z.infer<typeof profilePair>;
+
 export interface AnthropicAuthConfig {
   method: AnthropicAuthMethod;
   apiKey: string | null;
   apiKeySource: AnthropicApiKeySource;
   error: string | null;
+  profiles?: SubscriptionProfiles;
 }
 
 interface RawAnthropicAuthConfig {
   method?: unknown;
   apiKey?: unknown;
+  profiles?: unknown;
 }
 
 /**
@@ -56,6 +73,16 @@ export function parseAnthropicAuthConfig(
   const error = method === "api-key" && !configuredApiKey
     ? "Anthropic API key authentication is selected, but no API key is configured. Run 'tomo config' or set ANTHROPIC_API_KEY."
     : null;
+
+  if (method === "subscription" && configured.profiles !== undefined) {
+    const pair = profilePair.safeParse(configured.profiles);
+    return {
+      method, apiKey: null, apiKeySource: null,
+      ...(pair.success
+        ? { profiles: pair.data, error: null }
+        : { error: "Invalid auth.profiles. Configure exactly two named Claude Code profiles with different names and absolute directories." }),
+    };
+  }
 
   return {
     method,

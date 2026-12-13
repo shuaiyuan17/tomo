@@ -38,6 +38,7 @@ export const common = {
   },
   language: { heading: "语言", default: "默认", note: "只对这个浏览器生效。“默认”会先用配置里的 locale，其次用浏览器的语言。" },
   usage: {
+    profiles: { selected: "{{name}} · 下一轮使用", available: "{{name}} · 可用", exhausted: "{{name}} · 已达上限", unknown: "{{name}} · 用量未知" },
     heading: "套餐用量", refresh: "刷新", refreshLabel: "刷新套餐用量", refreshTitle: "刷新 · {{updated}}",
     unreachable: "连不上 Tomo，拿不到用量。", locked: "连接后显示。",
     byModel_other: "按模型（{{count}}）",

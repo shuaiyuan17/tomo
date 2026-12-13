@@ -255,6 +255,8 @@ export type UnownedTurnFactory = () => TurnRequest | undefined;
 export const ESTIMATED_READING_WARN_AFTER = 3;
 
 export interface LiveSessionSettings {
+  /** Explicit hard subscription-window rejections from this particular CLI process. */
+  onSubscriptionLimit?: (window: "five_hour" | "seven_day", resetsAt?: number) => void;
   timeoutMs?: number;
   /** Include `thinking` content blocks in the turn response (config.showThinking). */
   showThinking?: boolean;
@@ -471,6 +473,7 @@ export class LiveSession {
   private onToolResult: LiveSessionSettings["onToolResult"];
   private onMcpStatus: LiveSessionSettings["onMcpStatus"];
   private onInit: LiveSessionSettings["onInit"];
+  private readonly onSubscriptionLimit: LiveSessionSettings["onSubscriptionLimit"];
   private onInformational: LiveSessionSettings["onInformational"];
   // Maps tool_use_id → tool name so we can label tool_result log lines
   // (the result event only carries the use id, not the original name).
@@ -512,6 +515,7 @@ export class LiveSession {
     this.onMcpStatus = settings.onMcpStatus;
     this.onInit = settings.onInit;
     this.onInformational = settings.onInformational;
+    this.onSubscriptionLimit = settings.onSubscriptionLimit;
     this.recordUsage = settings.recordUsage;
     this.seenUsage = initialUsageCounters(settings.resumeFrom);
     this.committedUsage = initialUsageCounters(settings.resumeFrom);
@@ -1608,6 +1612,10 @@ export class LiveSession {
   }
 
   private publishSignal(signal: SdkSignal): void {
+    if (signal.kind === "rate_limit" && signal.status === "rejected"
+      && (signal.limit === "five_hour" || signal.limit === "seven_day")) {
+      this.onSubscriptionLimit?.(signal.limit, signal.resetsAt);
+    }
     if (signal.kind === "retry") {
       log.warn({ session: this.sessionKey, attempt: signal.attempt, max: signal.maxRetries, error: signal.error, status: signal.status },
         "SDK is retrying the API call");

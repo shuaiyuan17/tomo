@@ -1,5 +1,6 @@
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { tmpdir } from "node:os";
+import { profileMonitorForModel, requireAvailableProfile } from "../agent/subscription-routing.js";
 import { buildSdkEnv } from "../agent/sdk-options.js";
 import { resolveModelName } from "../models.js";
 import { cumulativeModelCounters, type ModelTurnUsage, type SdkResultLike } from "../agent/sdk-result.js";
@@ -70,6 +71,8 @@ export function sdkForceSummarizer(opts: ForceSummarizerOptions): (stretch: Stre
       "Write the summary block now.",
     ].join("\n");
     try {
+      const monitor = profileMonitorForModel(model);
+      const subscriptionProfile = monitor ? await requireAvailableProfile(monitor) : undefined;
       const q = query({
         prompt,
         options: {
@@ -93,7 +96,7 @@ export function sdkForceSummarizer(opts: ForceSummarizerOptions): (stretch: Stre
           // overloaded API while the session is held; this call has a
           // fallback (archiving), so two retries are enough.
           env: {
-            ...buildSdkEnv({ disableAutoCompact: true, model }),
+            ...buildSdkEnv({ disableAutoCompact: true, model, subscriptionProfile }),
             CLAUDE_CODE_DISABLE_TERMINAL_TITLE: "1",
             CLAUDE_CODE_MAX_RETRIES: "2",
           },

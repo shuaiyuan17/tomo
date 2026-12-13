@@ -403,7 +403,16 @@ export interface WebUsageWindow {
  * what happened: ok, empty (the endpoint returned no windows), or why it
  * failed (no_token, network, timeout, http_error, …).
  */
+export interface WebUsageProfile {
+  name: string;
+  selected: boolean;
+  state: "available" | "exhausted" | "unknown";
+  observedAt?: number;
+  windows: WebUsageWindow[];
+}
+
 export interface WebUsage {
+  profiles?: WebUsageProfile[];
   state: "ok" | "empty" | "api_key" | "no_token" | "credentials_unreadable" | "token_expired" | "refresh_pending"
     | "unauthorized" | "network" | "timeout" | "http_error" | "bad_response" | "unavailable";
   message?: string;

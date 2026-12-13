@@ -1,4 +1,5 @@
 import { Command } from "commander";
+import type { SubscriptionProfiles } from "../auth.js";
 
 /**
  * `tomo login`: sign Tomo in to Claude from a terminal on this Mac. The same
@@ -7,20 +8,32 @@ import { Command } from "commander";
  */
 export interface LoginDeps {
   authMethod: () => string;
-  login: () => boolean;
+  profiles?: SubscriptionProfiles;
+  login: (profile?: SubscriptionProfiles[number]) => boolean;
   runningPid: () => number | null;
   out: (line: string) => void;
   err: (line: string) => void;
 }
 
-export function runLogin(deps: LoginDeps): number {
+export function runLogin(deps: LoginDeps, name?: string): number {
+  const profile = deps.profiles?.find((p) => p.name === name);
+  if ((name !== undefined || deps.profiles) && !profile) {
+    deps.err(deps.profiles
+      ? `Choose a configured Claude account using tomo login --profile <name>. Available: ${deps.profiles.map((p) => p.name).join(", ")}.`
+      : "No Claude subscription profiles are enabled. Check Anthropic authentication in tomo config.");
+    return 1;
+  }
   if (deps.authMethod() === "api-key") {
     deps.out("Tomo is set to use an Anthropic API key (in config.json, or ANTHROPIC_API_KEY in this terminal), so it needs no Claude login. Change that in `tomo config` → Anthropic authentication.");
     return 0;
   }
-  if (!deps.login()) {
+  if (!deps.login(profile)) {
     deps.err("Claude login did not finish. Run `tomo login` to try again.");
     return 1;
+  }
+  if (profile) {
+    deps.out(`Signed in to Claude profile ${profile.name}. Check both accounts with /usage in Tomo.`);
+    return 0;
   }
   deps.out(deps.runningPid() !== null
     ? "Logged in to Claude. Run `tomo restart` so the running Tomo uses it."
@@ -30,15 +43,18 @@ export function runLogin(deps: LoginDeps): number {
 
 export const loginCommand = new Command("login")
   .description("Sign Tomo in to Claude (opens a browser)")
-  .action(async () => {
+  .option("--profile <name>", "Sign in to this configured subscription profile")
+  .action(async (options: { profile?: string }) => {
     const { config } = await import("../config.js");
     const { runInteractiveClaudeLogin } = await import("./init-setup.js");
+    const { subscriptionProfileEnv } = await import("../agent/subscription-profiles.js");
     const { getRunningPid } = await import("./status-info.js");
     process.exit(runLogin({
       authMethod: () => config.auth.method,
-      login: runInteractiveClaudeLogin,
+      profiles: config.auth.profiles,
+      login: (profile) => runInteractiveClaudeLogin(profile && subscriptionProfileEnv(profile)),
       runningPid: () => getRunningPid(),
       out: (line) => console.log(line),
       err: (line) => console.error(line),
-    }));
+    }, options.profile));
   });

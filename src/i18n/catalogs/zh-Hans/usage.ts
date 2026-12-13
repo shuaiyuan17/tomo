@@ -2,8 +2,13 @@ import type { Translation } from "../../catalog.js";
 import type { usage as en } from "../en/usage.js";
 
 export const usage = {
+  routeUnavailable: "两个 Claude 账号都没有可确认的剩余额度。请先用 /usage 查看。",
+  routeHistory: "Claude 账号 {{name}} 没有共用 Tomo 工作区的会话记录，请检查它的 projects 目录。",
+  routeDuplicate: "两个 Claude 账号指向同一个配置目录。请分别使用各自的登录目录。",
+  routeBusy: "这个对话要切换 Claude 账号，但还有任务在跑，或会话尚不能安全恢复。请稍后再试。",
   title: "📊 Claude 用量\n",
   titlePlan: "📊 Claude 用量（{{plan}}）\n",
+  profiles: { selected: "{{name}} · 下一轮使用", available: "{{name}} · 可用", exhausted: "{{name}} · 已达上限", unknown: "{{name}} · 用量未知" },
   failure: {
     apiKey: "📊 正在使用 API key 认证，没有订阅额度限制。用量按 token 计费，详见 console.anthropic.com/settings/usage",
     credential: {

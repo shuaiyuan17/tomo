@@ -36,6 +36,7 @@ export const common = {
   },
   language: { heading: "Language", default: "Default", note: "This browser only. Default follows config locale, then the browser's language." },
   usage: {
+    profiles: { selected: "{{name}} · next turn", available: "{{name}} · available", exhausted: "{{name}} · limit reached", unknown: "{{name}} · usage unknown" },
     heading: "Plan usage", refresh: "Refresh", refreshLabel: "Refresh plan usage", refreshTitle: "Refresh · {{updated}}",
     unreachable: "Couldn't reach Tomo for usage.", locked: "Shown once connected.",
     byModel_one: "By model ({{count}})", byModel_other: "By model ({{count}})",

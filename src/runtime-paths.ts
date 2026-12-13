@@ -37,8 +37,15 @@ export interface RuntimePathOptions {
  * feature reads and rewrites the same SDK JSONL files.
  */
 export function sdkSessionsDirForWorkspace(workspaceDir: string, homeDir = homedir()): string {
-  const encodedWorkspace = resolve(workspaceDir).replace(/[/.]/g, "-");
-  return join(homeDir, ".claude", "projects", encodedWorkspace);
+  const workspace = resolve(workspaceDir);
+  let encoded = workspace.replace(/[^a-zA-Z0-9]/g, "-");
+  // Claude Code shortens long project keys with a signed 32-bit string hash.
+  if (encoded.length > 200) {
+    let hash = 0;
+    for (let i = 0; i < workspace.length; i++) hash = (Math.imul(hash, 31) + workspace.charCodeAt(i)) | 0;
+    encoded = `${encoded.slice(0, 200)}-${Math.abs(hash).toString(36)}`;
+  }
+  return join(homeDir, ".claude", "projects", encoded);
 }
 
 /**

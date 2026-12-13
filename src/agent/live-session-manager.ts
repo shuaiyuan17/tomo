@@ -1,5 +1,5 @@
 import { RewindError } from "./session-rewind.js";
-import type { OwnerText } from "../i18n/index.js";
+import { ownerT, type OwnerText } from "../i18n/index.js";
 import { createHash, randomUUID } from "node:crypto";
 import type {
   ElicitationRequest,
@@ -17,7 +17,7 @@ import { InformationalNotices } from "./sdk-informational.js";
 import { checkAndClearCompactTrigger } from "../lcm/index.js";
 import { getCompactTriggerPath, pendingTriggerIsCompact } from "../lcm/compact.js";
 import { relinkCompactOrphans } from "../lcm/relink.js";
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { CompactReservations, type BackgroundState, type ReserveResult } from "./compact-reservations.js";
 import { TOMO_INTERNAL_MCP_NAME } from "../mcp/internal-server.js";
 import { repairSdkSessionForResume } from "../sessions/repair.js";
@@ -36,6 +36,8 @@ import type { RunWithRetryRequest } from "./turn-runner.js";
 import { flattenSystemPrompt } from "../workspace/system-prompt-blocks.js";
 import { classifyPromptContextChange, rereadNote, type PromptContextLines } from "../workspace/prompt-context-diff.js";
 import { formatTomoEvent } from "../tomo-event.js";
+import { assertSharedProfileHistory, profileMonitorForModel, requireAvailableProfile } from "./subscription-routing.js";
+import type { SubscriptionProfileMonitor, SubscriptionProfile } from "./subscription-profiles.js";
 import { errorMessage } from "../error-text.js";
 import { isContextOverflowError } from "./api-errors.js";
 
@@ -366,6 +368,9 @@ export class LiveSessionManager {
   private promptContextUntold = new WeakMap<LiveSession, PromptContextTicket>();
   /** Live sessions built with the SHARED prompt variant (dm: keys only). Absent: the full prompt. */
   private sharedPrompt = new WeakSet<LiveSession>();
+  private readonly subscriptionRoutes = new WeakMap<LiveSession, { profile: SubscriptionProfile; monitor: SubscriptionProfileMonitor; rejections: number; sent: boolean }>();
+  /** A first, rejected turn can return its planned id before the CLI has ever written it. */
+  private readonly firstQuotaRetry = new Map<string, string>();
   /** What a dm: conversation's full prompt showed (or was last told) when its
    *  session was closed for the shared variant. The full session that resumes
    *  the same conversation sends the SDK's record of that prompt, not the
@@ -1232,7 +1237,14 @@ export class LiveSessionManager {
     // for this session left it. A turn dispatched later checks again
     // (sessionForTurn): what it needs may differ by then.
     const sharedPrompt = this.deps.promptVariant?.(key).shared === true;
-    const resumeId = this.deps.getSdkSessionId(key);
+    const linkedId = this.deps.getSdkSessionId(key);
+    const firstQuotaId = this.firstQuotaRetry.get(key);
+    this.firstQuotaRetry.delete(key);
+    // Only this exact, newly planned first turn may reuse an unwritten id.
+    // Inspect AFTER its child exits; unreadable files must fail, not be treated as missing.
+    const newWithLinkedId = linkedId && firstQuotaId === linkedId
+      && !lstatSync(getSdkSessionPath(linkedId, config.sdkSessionsDir), { throwIfNoEntry: false });
+    const resumeId = newWithLinkedId ? undefined : linkedId;
     if (resumeId) {
       // This session reads the rewritten file: no reload is due any more.
       this.consumeReloadTrigger(key, resumeId);
@@ -1249,8 +1261,11 @@ export class LiveSessionManager {
     // A new conversation gets its id from us, so its link can be stored
     // when its first turn starts, not only once that turn's result is in
     // (linkAtInit).
-    const plannedId = resumeId ? undefined : randomUUID();
+    const plannedId = resumeId ? undefined : linkedId ?? randomUUID();
     const model = this.deps.getModelOverride(key);
+    const monitor = profileMonitorForModel(model);
+    if (monitor) assertSharedProfileHistory(config.auth.profiles!, config.sdkSessionsDir);
+    const profile = monitor ? await requireAvailableProfile(monitor) : undefined;
     // What the CLI about to start will find in the skills folder; a later
     // change is reloaded between turns (preTurnSkills).
     const skillsDir = this.skillsDir();
@@ -1266,6 +1281,7 @@ export class LiveSessionManager {
     const subsession = this.deps.subsessionContext?.(key);
     const opts = sdkOptions(internalMcpServer, resumeId ?? undefined, model, {
       sessionKey: key,
+      ...(profile ? { subscriptionProfile: profile } : {}),
       ...(subsession ? { subsession } : { onPromptContext: (context: PromptContextLines) => { promptContext = context; } }),
       sdkSessionId: resumeId ?? undefined,
       ...(plannedId ? { newSdkSessionId: plannedId } : {}),
@@ -1287,6 +1303,7 @@ export class LiveSessionManager {
       ...(this.deps.resumeGate ? { resumeGate: (taskId: string) => this.deps.resumeGate!(key, taskId) } : {}),
     }, externalMcpServers);
 
+    const route = profile && monitor ? { profile, monitor, rejections: 0, sent: false } : undefined;
     session = new LiveSession(opts, key, () => this.deps.createUnownedTurnRequest(key), {
       timeoutMs: config.liveSessionTimeoutMs,
       showThinking: config.showThinking,
@@ -1296,6 +1313,10 @@ export class LiveSessionManager {
         // Only the key's current session speaks for it.
         if (session) this.observeMcpStatus(key, session, connections, "init");
       },
+      ...(route ? { onSubscriptionLimit: (window: "five_hour" | "seven_day", resetsAt?: number) => {
+        route.rejections++;
+        route.monitor.reject(route.profile.name, window, resetsAt);
+      } } : {}),
       onInformational: (message) => this.informationalNotices.observe(key, message),
       onToolResult: (toolName, content, isError, turn) => {
         this.deps.handleToolResult?.(key, toolName, content, isError, turn);
@@ -1305,6 +1326,7 @@ export class LiveSessionManager {
         ? { recordUsage: (build: () => UsageLedgerRow | undefined, onWritten: () => void) => this.deps.recordUsage?.(key, build, onWritten) }
         : {}),
     });
+    if (route) this.subscriptionRoutes.set(session, route);
     if (skillsDir) this.skillsLoaded.set(session, skillsAtStart);
     // RE-CHECKED AFTER THE AWAIT, NOT ONLY BEFORE IT. `buildExternalMcpServers`
     // yields — it can spend real time on OAuth — and stop() may have run its
@@ -1331,7 +1353,7 @@ export class LiveSessionManager {
     // the rewind's wait budget), or anything else relinked the key (/new, a
     // timeout retirement): this session resumes a conversation the key no
     // longer points at.
-    if ((this.generations.get(key) ?? 0) !== generation || (this.deps.getSdkSessionId(key) ?? null) !== (resumeId ?? null)) {
+    if ((this.generations.get(key) ?? 0) !== generation || (this.deps.getSdkSessionId(key) ?? null) !== (linkedId ?? null)) {
       session.close();
       log.info({ key }, "Discarding a live session built for a conversation the key no longer points at");
       return session;
@@ -1482,14 +1504,25 @@ export class LiveSessionManager {
    * writing (#591). The idle reaper, a timeout, closeToResume and the
    * prompt-variant switch.
    */
-  private closeUntilExit(key: string, session: LiveSession): void {
+  private closeUntilExit(key: string, session: LiveSession, switchingProfile = false): void {
     session.close();
     this.forgetSessionState(key, session);
-    const gone: Promise<void> = withTimeout(session.whenClosed(), IDLE_REAP_CLOSE_WAIT_MS).then((exited) => {
-      if (!exited) log.warn({ key, timeoutMs: IDLE_REAP_CLOSE_WAIT_MS }, "Closed session's CLI did not exit in time; resuming anyway");
+    const release = () => {
       this.closing.delete(session);
       if (this.liveSessions.get(key) === session) this.liveSessions.delete(key);
+    };
+    const childExit = session.whenClosed();
+    const gone = withTimeout(childExit, IDLE_REAP_CLOSE_WAIT_MS).then((exited) => {
+      if (!exited && switchingProfile) {
+        // Do not let a second account open the transcript beside a CLI that
+        // can still append. Refuse waiting turns; the real exit releases the key.
+        void childExit.then(release, release);
+        throw new Error(ownerT("usage")("routeBusy"));
+      }
+      if (!exited) log.warn({ key, timeoutMs: IDLE_REAP_CLOSE_WAIT_MS }, "Closed session's CLI did not exit in time; resuming anyway");
+      release();
     });
+    if (switchingProfile) void gone.catch(() => {}); // a caller may have stopped waiting
     this.closing.set(session, gone);
   }
 
@@ -1764,6 +1797,8 @@ export class LiveSessionManager {
     const onPromptHandedOff = () => { handedOff = true; req.onPromptHandedOff?.(); };
 
     let session: LiveSession | undefined;
+    let rejectionsAtSend = 0;
+    let firstPlannedId: string | undefined;
     try {
       for (;;) {
         session = await this.sessionForTurn(key, steer, token);
@@ -1787,9 +1822,20 @@ export class LiveSessionManager {
         // Both checked again with NO await before the prompt is handed over: a
         // compact may have rewritten the file, and a group's turn may have
         // registered on the key, during the waits above.
+        const route = this.subscriptionRoutes.get(session);
+        if (route && route.monitor.select()?.name !== route.profile.name) {
+          if (steer) throw new SteerDeclinedError();
+          continue;
+        }
         if (this.reloadDueBeforeTurn(key, session)) continue; // getOrCreateLiveSession reloads it
         if (!this.lacksRequiredSharedPrompt(key, session)) break;
         if (steer) throw new SteerDeclinedError();
+      }
+      const bound = this.subscriptionRoutes.get(session);
+      if (bound) {
+        rejectionsAtSend = bound.rejections;
+        if (!bound.sent) firstPlannedId = this.plannedIds.get(session);
+        bound.sent = true;
       }
       const sessionPrompt = this.promptForSession(key, req.contextNote, session, prompt);
       return await this.runTurnOnSession(key, session, steer, () => (steer
@@ -1816,11 +1862,21 @@ export class LiveSessionManager {
       // One exception: a resume that can't find its conversation. Current SDKs
       // report it as a zero-turn error result instead of throwing, so nothing
       // ran and the reset-and-retry below must still fire (see isResumeMissing).
-      if (err instanceof SdkResultError && !err.isResumeMissing) throw err;
+      const route = session && this.subscriptionRoutes.get(session);
+      const emptyLimitError = !steer && err instanceof SdkResultError && err.apiError?.kind === "rate_limit" && err.apiError.nothingRan;
+      if (route && emptyLimitError && route.rejections === rejectionsAtSend) {
+        // Some CLI failures end before a rate_limit_event arrives. A generic
+        // 429 alone is not enough: ask for this account's actual windows.
+        await route.monitor.refresh();
+      }
+      const alternative = emptyLimitError && route?.monitor.select();
+      const quotaRetry = route && alternative && alternative.name !== route.profile.name
+        && route.monitor.rows().some((row) => row.profile.name === route.profile.name && row.state === "exhausted");
+      if (err instanceof SdkResultError && !err.isResumeMissing && !quotaRetry) throw err;
 
       // A missing-conversation result reaches here only with every error saying
       // so (isResumeMissing); give it the phrase the retry path matches on.
-      const errMsg = err instanceof SdkResultError ? "No conversation found" : err instanceof Error ? err.message : "";
+      const errMsg = err instanceof SdkResultError && err.isResumeMissing ? "No conversation found" : err instanceof Error ? err.message : "";
 
       if (this.stopping && errMsg.includes("closed")) {
         return this.cutShortByShutdown(req);
@@ -1841,7 +1897,10 @@ export class LiveSessionManager {
       }
 
       // Session error — reset and retry once
-      if (isRecoverableSessionError(errMsg)) {
+      if (quotaRetry || isRecoverableSessionError(errMsg)) {
+        // A profile resume must never discard the conversation. A transport
+        // loss after handoff may have run tools even if no reply was shipped.
+        if (route && !quotaRetry && (errMsg.includes("No conversation found") || handedOff)) throw err;
         // Shutdown closes live sessions while turns may still be in flight
         // (e.g. the agent restarting itself via Bash). That "Session is
         // closed" is not corruption — resetting here is what used to unlink
@@ -1881,7 +1940,7 @@ export class LiveSessionManager {
           throw err;
         }
 
-        log.warn({ err, key }, "Session error, resetting and retrying");
+        log.warn({ err, key }, quotaRetry ? "Subscription exhausted before any work; retrying on the available profile" : "Session error, resetting and retrying");
         // Only a true resume failure invalidates the persisted SDK session
         // id. "Session is closed"-style errors just mean the child process
         // went away; the JSONL history is intact and MUST be kept so the
@@ -1889,11 +1948,13 @@ export class LiveSessionManager {
         if (errMsg.includes("No conversation found")) {
           this.closeLiveSession(key);
           this.deps.clearSdkSessionId(key);
-        } else if (session) {
+        } else if (session && !quotaRetry) {
           this.closeToResume(key, session);
         }
 
-        const retrySession = await this.getOrCreateLiveSession(key, () => token.interrupted);
+        const retrySession = route
+          ? await this.sessionForTurn(key, false, token, quotaRetry && session ? { session, firstPlannedId } : undefined)
+          : await this.getOrCreateLiveSession(key, () => token.interrupted);
         // Stopped by /rewind, or by shutdown, while it was getting its session.
         if (token.interrupted) throw new TurnInterruptedError();
         if (this.stopping) {
@@ -1905,6 +1966,11 @@ export class LiveSessionManager {
         // for a group's turn: no retry then. The ORIGINAL error, not a
         // refusal: the first attempt may already have reached the model, and
         // a refusal says nothing ran (and would queue its messages again).
+        if (quotaRetry) {
+          const retryRoute = this.subscriptionRoutes.get(retrySession);
+          if (!retryRoute || retryRoute.profile.name === route.profile.name
+            || retryRoute.monitor.select()?.name !== retryRoute.profile.name) throw err;
+        }
         if (this.lacksRequiredSharedPrompt(key, retrySession)) {
           log.warn({ key }, "Not retrying a group's turn: the replacement session has the full prompt");
           throw err;
@@ -1968,7 +2034,9 @@ export class LiveSessionManager {
    *   meant to join. One that must have the shared prompt is declined
    *   (SteerDeclinedError: back to the queue as its own turn); any other joins.
    */
-  private async sessionForTurn(key: string, steer: boolean, token: { interrupted: boolean }): Promise<LiveSession> {
+  private async sessionForTurn(
+    key: string, steer: boolean, token: { interrupted: boolean }, retry?: { session: LiveSession; firstPlannedId?: string },
+  ): Promise<LiveSession> {
     let deadline: number | undefined;
     for (;;) {
       const session = await this.getOrCreateLiveSession(key, () => token.interrupted);
@@ -1976,7 +2044,26 @@ export class LiveSessionManager {
       // rewind stopped are the caller's to end. NOT `stopping` with a live
       // session: the caller comes back here for as long as a group's turn has
       // the full prompt, and handing that session back unchanged would spin.
-      if (!this.deps.promptVariant || token.interrupted || !session.isAlive()) return session;
+      if (token.interrupted || !session.isAlive()) return session;
+      const route = this.subscriptionRoutes.get(session);
+      if (route) {
+        const next = await requireAvailableProfile(route.monitor);
+        if (token.interrupted || !session.isAlive()) return session;
+        if (next.name !== route.profile.name) {
+          if (steer) throw new SteerDeclinedError();
+          // Reuse the same barriers as a prompt switch: do not kill background
+          // work, race a compact, or lose an SDK id that failed to persist.
+          const blocker = this.variantSwitchBlocker(key, session, token);
+          if (blocker) throw new Error(ownerT("usage")("routeBusy"));
+          if (session === retry?.session && retry.firstPlannedId && this.deps.getSdkSessionId(key) === retry.firstPlannedId) {
+            this.firstQuotaRetry.set(key, retry.firstPlannedId);
+          }
+          this.closeUntilExit(key, session, true);
+          log.info({ key, from: route.profile.name, to: next.name }, "Resuming the conversation with the available Claude subscription");
+          continue;
+        }
+      }
+      if (!this.deps.promptVariant) return session;
       const need = this.deps.promptVariant(key);
       if (need.shared === this.sharedPrompt.has(session)) return session;
       const mustSwitch = need.shared && need.required;

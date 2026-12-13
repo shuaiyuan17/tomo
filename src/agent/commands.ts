@@ -29,6 +29,8 @@ import { petMoodLabel, petStageLabel } from "../mcp/pet-labels.js";
 import type { ExternalMcpServerStatus, McpLoginStart } from "../mcp/oauth.js";
 import { mergeMcpStatus, type McpLiveRead, type MergedMcpStatus } from "../mcp/status-merge.js";
 import { ClaudeLoginManager } from "./claude-login.js";
+import { getSubscriptionProfileMonitor } from "./subscription-profiles.js";
+import { profileUsageReport } from "./profile-usage.js";
 import { buildUsageReport } from "./usage.js";
 import { limitsLogFor } from "../usage/limits-log.js";
 import { litellmRoutesModel } from "../litellm.js";
@@ -332,6 +334,12 @@ export class ChatCommandHandler {
       // Classify gateway routing the same way the SDK does — from the session's
       // effective model, not merely "is a gateway configured".
       const effectiveModel = this.deps.modelOverrides.get(key) ?? config.model;
+      const monitor = getSubscriptionProfileMonitor();
+      if (monitor) {
+        await monitor.refresh();
+        await this.reply(channel, chatId, profileUsageReport(monitor, litellmRoutesModel(config.litellm, effectiveModel)));
+        return;
+      }
       await this.reply(channel, chatId, await buildUsageReport({
           authMethod: config.auth.method,
           gatewayActive: litellmRoutesModel(config.litellm, effectiveModel),
@@ -636,6 +644,12 @@ export class ChatCommandHandler {
       // /login mutates Claude credentials: only the owner, and with no owner
       // configured nobody — the reply then points at the setup path.
       await this.reply(channel, chatId, !config.owner ? t("noOwnerRetry", { command: "login" }) : t("login.ownerOnly"));
+      return;
+    }
+
+    if (config.auth.profiles) {
+      const commands = config.auth.profiles.map(({ name }) => `tomo login --profile '${name}'`).join("\n");
+      await this.reply(channel, chatId, t("login.profiles", { commands }));
       return;
     }
 

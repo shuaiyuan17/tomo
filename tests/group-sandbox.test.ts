@@ -493,6 +493,23 @@ describe("file tools on a sandboxed group turn", () => {
     expect(denied(await hook()({ tool_name: "Read", tool_input: { file_path: file } }))).toBe(true);
   });
 
+  it("keeps subscription profile files private under a granted directory", async () => {
+    const { config } = await import("../src/config.js");
+    const original = config.auth;
+    const configDir = join(fx.external, "claude-secondary");
+    config.auth = { method: "subscription", apiKey: null, apiKeySource: null, error: null, profiles: [
+      { name: "primary", configDir: join(fx.external, "claude-primary") }, { name: "secondary", configDir },
+    ] };
+    try {
+      const guarded = hook({ extraRead: [fx.external], extraWrite: [fx.external] });
+      for (const tool_name of ["Read", "Write"]) {
+        expect(denied(await guarded({ tool_name, tool_input: { file_path: join(configDir, "settings.json") } }))).toBe(true);
+      }
+    } finally {
+      config.auth = original;
+    }
+  });
+
   it("Write and Edit of the config file are denied", async () => {
     expect(denied(await hook()({ tool_name: "Write", tool_input: { file_path: CONFIG, content: "{}" } }))).toBe(true);
     expect(denied(await hook()({ tool_name: "Edit", tool_input: { file_path: CONFIG, old_string: "a", new_string: "b" } }))).toBe(true);

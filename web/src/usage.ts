@@ -23,9 +23,11 @@ export const USAGE_MIN_GAP_MS = 5_000;
 export function localizeUsage(usage: WebUsage, receivedAt: number): WebUsage {
   const shift = receivedAt - usage.serverNow;
   const at = (t: number) => t + shift;
+  const localWindow = (w: WebUsageWindow) => ({ ...w, resetsAt: w.resetsAt === null ? null : at(w.resetsAt) });
   return { ...usage, fetchedAt: at(usage.fetchedAt), updatedAt: usage.updatedAt === null ? null : at(usage.updatedAt),
     nextRefreshAt: at(usage.nextRefreshAt), expiresAt: at(usage.expiresAt), serverNow: receivedAt,
-    windows: usage.windows.map((w) => ({ ...w, resetsAt: w.resetsAt === null ? null : at(w.resetsAt) })) };
+    ...(usage.profiles ? { profiles: usage.profiles.map((p) => ({ ...p, observedAt: p.observedAt === undefined ? undefined : at(p.observedAt), windows: p.windows.map(localWindow) })) } : {}),
+    windows: usage.windows.map(localWindow) };
 }
 
 export interface UsageSchedule {

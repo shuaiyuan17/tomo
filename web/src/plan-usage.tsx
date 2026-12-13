@@ -99,7 +99,7 @@ export const PlanUsage = memo(function PlanUsage({ ready, locked, live }: { read
     seenLive.current = liveKey;
     void load(true);
   }, [liveKey, ready, load]);
-  const liveNotice = rateLimitNotice(live, now);
+  const liveNotice = usage?.profiles ? undefined : rateLimitNotice(live, now);
   const { main, scoped } = useMemo(() => splitWindows(usage?.windows ?? []), [usage?.windows]);
   const notice = failed ? t("usage.unreachable") : usage && usageNotice(usage);
   return <section className="mt-7 px-0.5" aria-labelledby="usage-heading">
@@ -111,6 +111,12 @@ export const PlanUsage = memo(function PlanUsage({ ready, locked, live }: { read
     </div>
     {liveNotice && <p className="m-0 mb-3 text-[12px] leading-relaxed font-medium text-warn" role="status">{liveNotice}</p>}
     {!usage && !failed && <p className="m-0 text-[13px] text-muted-foreground" role="status">{locked ? t("usage.locked") : t("state.loading")}</p>}
+    {usage?.profiles?.map((p) => <div key={p.name} className="mb-3 space-y-2">
+      <p className="m-0 break-words text-[13px] font-medium">{p.selected ? t("usage.profiles.selected", { name: p.name })
+        : p.state === "exhausted" ? t("usage.profiles.exhausted", { name: p.name })
+        : p.state === "available" ? t("usage.profiles.available", { name: p.name }) : t("usage.profiles.unknown", { name: p.name })}</p>
+      {p.windows.map((w) => <UsageRow key={w.id} title={windowTitle(w)} window={w} now={now} />)}
+    </div>)}
     {main.length > 0 && <div className="space-y-3">{main.map((window) => <UsageRow key={window.id} title={windowTitle(window)} window={window} now={now} />)}</div>}
     {scoped.length > 0 && <Collapsible className="group/models mt-3">
       <CollapsibleTrigger className="flex items-center gap-1 rounded-md px-0.5 py-0.5 text-[12px] max-phone:-my-2 max-phone:py-2.5 text-muted-foreground transition-colors hover:text-foreground">

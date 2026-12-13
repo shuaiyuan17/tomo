@@ -6,6 +6,8 @@ Collaborators are held by `agent.ts` with their deps injected (owner-adoption, c
 
 ## Live sessions
 
+- With `auth.profiles`, direct Claude sessions choose an owner's account before each turn. Keep the SDK session ID and share only the Tomo workspace transcript across those profiles. A mid-turn limit permits one retry only on a confirmed account-wide five-hour or weekly rejection when the SDK says no work ran and nothing shipped. The quota probe uses Claude Code's local `get_usage` control request. A missing reading never means unused capacity.
+
 - **A live session is a CLI child process** plus its stdio MCP servers, so `reapIdleSessions` closes idle ones (`liveSessionIdleTimeoutMs`, default 60 min, 0 off). Only with nothing going on: no turn in any phase, live task (ambient watchers included), task report due, pending compact, MCP reconnect, or SDK id the registry has not stored.
 - **A reaped (or prompt-retired) session stays in the map, marked closing, until its child has exited** (#591; `whenClosed`, bounded by `IDLE_REAP_CLOSE_WAIT_MS`, which stays above the SDK's close-to-SIGKILL time): the child may still append to the transcript. The next message waits and then resumes from disk (re-checking any rewind hold after every wake), `/rewind` waits before its snapshot, a compact reservation is refused, the prompt sweep leaves it alone.
 - **Two different stops.** `LiveSession.stop()` is the owner's Stop: the SDK's soft interrupt. The turn ends as a clean result, and the session and its background tasks stay (`perTaskStopAffordance`). `LiveSession.interrupt(err)` fails the turn and closes the session. One task: `stopTask`; a foreground one to the background: `backgroundTask` (owner conversation only).

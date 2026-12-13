@@ -1,4 +1,5 @@
 import type { ElicitationRequest, ElicitationResult, McpSdkServerConfigWithInstance, McpServerConfig } from "@anthropic-ai/claude-agent-sdk";
+import { subscriptionProfileEnv, type SubscriptionProfile } from "./subscription-profiles.js";
 import { backgroundLaunchGuardHooks } from "./compact-reservations.js";
 import { compactedHooks } from "./spawn-gate.js";
 import { resumeGateHooks } from "./running-agents-ledger.js";
@@ -50,6 +51,7 @@ export function usesLcmCompact(sessionKey: string): boolean {
 }
 
 export interface SessionContext {
+  subscriptionProfile?: SubscriptionProfile;
   sessionKey: string;
   sdkSessionId?: string;
   /**
@@ -229,6 +231,7 @@ export function sdkOptions(
   const sdkEnv = buildSdkEnv({
     disableAutoCompact: shouldDisableAutoCompact,
     model: effectiveModel,
+    subscriptionProfile: sessionContext?.subscriptionProfile,
     sessionKey: sessionContext?.sessionKey,
     unattended,
   });
@@ -403,7 +406,10 @@ export function sdkOptions(
     // message merged into the in-flight turn or spilled to a follow-up
     // turn. The CLI flag defaults to off and the SDK has no typed option
     // for it, so pass it through extraArgs when steering is enabled.
-    ...(config.steering ? { extraArgs: { "replay-user-messages": null } } : {}),
+    ...((config.steering || (resumeSessionId && sessionContext?.subscriptionProfile)) ? { extraArgs: {
+      ...(config.steering ? { "replay-user-messages": null } : {}),
+      ...(resumeSessionId && sessionContext?.subscriptionProfile ? { "allow-account-switch": null } : {}),
+    } } : {}),
   };
 }
 
@@ -478,6 +484,7 @@ function withoutDaemonOnlyEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 export function buildSdkEnv(args: {
+  subscriptionProfile?: SubscriptionProfile;
   disableAutoCompact: boolean;
   model: string;
   sessionKey?: string;
@@ -496,7 +503,7 @@ export function buildSdkEnv(args: {
 
   // Nothing session-specific to wire: pass the daemon's env through unchanged
   // (credentials included, as before), plus the always-on flags.
-  if (!args.disableAutoCompact && !useGateway && !useDirectApiKey && !args.sessionKey && !args.unattended) {
+  if (!args.subscriptionProfile && !args.disableAutoCompact && !useGateway && !useDirectApiKey && !args.sessionKey && !args.unattended) {
     return withoutDaemonOnlyEnv({ ...process.env, ...ALWAYS_ON_SDK_ENV });
   }
 
@@ -556,7 +563,9 @@ export function buildSdkEnv(args: {
   if (env.ENABLE_PROMPT_CACHING_1H === undefined) {
     env.ENABLE_PROMPT_CACHING_1H = "1";
   }
-  return env;
+  return args.subscriptionProfile && !useGateway && !useDirectApiKey
+    ? subscriptionProfileEnv(args.subscriptionProfile, env)
+    : env;
 }
 
 /** Combine the session's hooks (the undelivered-reply nudge, the credential

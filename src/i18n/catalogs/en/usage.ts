@@ -1,7 +1,12 @@
 /** The `/usage` reply (src/agent/usage.ts). Failure texts are also the web card's English message. */
 export const usage = {
+  routeUnavailable: "Neither Claude profile has confirmed available quota. Check /usage before trying again.",
+  routeHistory: "Claude profile {{name}} does not share Tomo’s workspace session history. Check its projects directory before continuing.",
+  routeDuplicate: "The two Claude profiles resolve to the same configuration directory. Choose separate logins.",
+  routeBusy: "The Claude account needs to change. This session still has active work or cannot safely resume yet. Try again after it finishes.",
   title: "📊 Claude usage\n",
   titlePlan: "📊 Claude usage ({{plan}})\n",
+  profiles: { selected: "{{name}} · next turn", available: "{{name}} · available", exhausted: "{{name}} · limit reached", unknown: "{{name}} · usage unknown" },
   failure: {
     apiKey: "📊 API-key auth — no subscription limits. Usage is billed per-token; see console.anthropic.com/settings/usage",
     credential: {

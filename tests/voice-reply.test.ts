@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -116,6 +116,33 @@ describe("SayVoiceSynthesizer", () => {
     // Only the M4A is left behind.
     expect(readdirSync(join(dir, "out"))).toEqual([path!.split("/").at(-1)]);
     expect(await synth.toOggOpus(path!)).toBeNull();
+  });
+
+  it("leaves nothing when afconvert fails half way", async () => {
+    const exec: ExecFn = async (file, args) => {
+      if (args[0] === "-v" && args[1] === "?") return ok(SAY_VOICES);
+      if (file.endsWith("say")) writeFileSync(args[args.indexOf("-o") + 1]!, "aiff");
+      if (file.endsWith("afconvert")) { writeFileSync(args.at(-1)!, "partial"); return { code: 1, stdout: "", stderr: "boom", timedOut: false }; }
+      return ok();
+    };
+    const out = join(dir, "out");
+    expect(await new SayVoiceSynthesizer({ dir: out, platform: "darwin", exec, ffmpeg: null }).synthesize("hi", "en-US")).toBeNull();
+    expect(readdirSync(out)).toEqual([]);
+  });
+
+  it("clears old replies when it starts, without waiting for the next voice message", async () => {
+    const out = join(dir, "out");
+    mkdirSync(out);
+    const old = join(out, "tomo-voice-old.m4a");
+    const fresh = join(out, "tomo-voice-new.m4a");
+    writeFileSync(old, "x"); writeFileSync(fresh, "y");
+    const twoHoursAgo = (Date.now() - 2 * 60 * 60_000) / 1000;
+    utimesSync(old, twoHoursAgo, twoHoursAgo);
+    const synth = new SayVoiceSynthesizer({ dir: out, platform: "darwin", exec: vi.fn<ExecFn>(), ffmpeg: null });
+    synth.startSweeping();
+    try {
+      await vi.waitFor(() => expect(readdirSync(out)).toEqual(["tomo-voice-new.m4a"]));
+    } finally { synth.stopSweeping(); }
   });
 
   it("makes nothing off macOS", async () => {

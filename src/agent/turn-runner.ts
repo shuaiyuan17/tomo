@@ -903,6 +903,8 @@ export class TurnRunner {
     // never handed to onBlock. Errors do not land here: an SDK error result
     // (budget, execution error) rejects as SdkResultError, and an
     // error-shaped response was handled above.
+    // The whole response went out in one send below (no block had shipped).
+    let fallbackDelivered = false;
     if (!sink.handledAny()) {
       const target = this.resolveSendTarget(delivery);
       if (target) {
@@ -928,6 +930,7 @@ export class TurnRunner {
           if (spec.transcript === "on-delivery") {
             this.appendTranscript(spec, deliveredEntry(deliverText, receipt), target.channel.name);
           }
+          fallbackDelivered = !receipt;
         } catch (err) {
           if (spec.transcript === "on-delivery") {
             this.appendTranscript(
@@ -942,10 +945,15 @@ export class TurnRunner {
     }
     await stopTyping({ clear: true });
     // VOICE IN, VOICE OUT: the reply has shipped as text; now also spoken.
-    // Not for a stopped turn, nor when a block failed to send (the voice
-    // would say what the chat does not show).
+    // Spoken from what the chat SHOWS, never from the model's raw text: a
+    // block refused as error/silent text is not read, a superseded one is
+    // not, and the outlet guard's advisory over a fabricated inbound marker
+    // is read with the block it marks. Nothing for a stopped turn, nor when a
+    // send failed or withheld a piece (the voice would say what the chat
+    // does not show).
     if (reply?.voiceReply && this.deps.voiceReply && !spec.replyContext?.stopped && !sink.deliveryFailed()) {
-      await this.deps.voiceReply({ channel: reply.channel, chatId: reply.chatId, isGroup: reply.voiceReply.group }, deliverText);
+      const spoken = sink.handledAny() ? sink.shownText() : (fallbackDelivered ? deliverText : null);
+      if (spoken) await this.deps.voiceReply({ channel: reply.channel, chatId: reply.chatId, isGroup: reply.voiceReply.group }, spoken);
     }
     this.maybeRequestRestate(spec, delivery);
     return true;
@@ -988,6 +996,7 @@ export class TurnRunner {
     recordedAny: () => boolean;
     withheldAny: () => boolean;
     deliveryFailed: () => boolean;
+    shownText: () => string | null;
     end: () => void;
   } {
     const delivery = spec.delivery;
@@ -1258,6 +1267,15 @@ export class TurnRunner {
       recordedAny: () => recordedAny,
       withheldAny: () => counts((o) => o.withheld),
       deliveryFailed: () => counts((o) => o.failed),
+      // What the chat shows of this turn: the wire copy (advisory included) of
+      // each block that went out and was not superseded or taken back, joined.
+      // null when a shown block withheld or failed a piece: the chat and a
+      // copy of it could disagree.
+      shownText: () => {
+        const shown = handed.filter((e) => e.shown && !e.outcome?.superseded);
+        if (shown.some((e) => e.outcome?.failed || e.outcome?.withheld)) return null;
+        return shown.length ? shown.map((e) => e.outgoing).join("\n\n") : null;
+      },
       end: () => { ended = true; },
     };
   }

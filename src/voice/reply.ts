@@ -155,6 +155,8 @@ const SAY_TIMEOUT_MS = 60_000;
 const CONVERT_TIMEOUT_MS = 30_000;
 /** Voice replies older than this are swept from the reply directory. */
 const KEEP_MS = 60 * 60_000;
+/** How often the reply folder is swept while Tomo runs. */
+const SWEEP_EVERY_MS = 15 * 60_000;
 
 export interface SayVoiceSynthesizerOptions {
   /** Where voice replies are written (`<tomoHome>/data/voice-replies`). */
@@ -175,6 +177,7 @@ export class SayVoiceSynthesizer implements VoiceSynthesizer {
   private readonly ffmpeg: string | null;
   private readonly now: () => number;
   private voices: Promise<SayVoice[]> | null = null;
+  private sweeper: NodeJS.Timeout | undefined;
 
   constructor(private readonly options: SayVoiceSynthesizerOptions) {
     this.exec = options.exec ?? execWithTimeout;
@@ -212,11 +215,13 @@ export class SayVoiceSynthesizer implements VoiceSynthesizer {
       const converted = await this.exec("/usr/bin/afconvert", ["-f", "m4af", "-d", "aac", "-b", "64000", aiff, m4a], CONVERT_TIMEOUT_MS);
       if (converted.code !== 0) {
         log.warn({ code: converted.code, stderr: converted.stderr.slice(0, 500) }, "Voice reply not made: afconvert failed");
+        await rm(m4a, { force: true }).catch(() => undefined);
         return null;
       }
       return m4a;
     } catch (err) {
       log.warn({ err }, "Voice reply not made");
+      await rm(m4a, { force: true }).catch(() => undefined);
       return null;
     } finally {
       await rm(textPath, { force: true }).catch(() => undefined);
@@ -236,7 +241,25 @@ export class SayVoiceSynthesizer implements VoiceSynthesizer {
     return ogg;
   }
 
-  private async sweep(): Promise<void> {
+  /**
+   * Clear what an earlier run left (now) and keep clearing every SWEEP_EVERY_MS,
+   * so the last reply's audio does not stay for good when no other voice
+   * message comes. The timer does not hold the process open.
+   */
+  startSweeping(): void {
+    if (this.sweeper) return;
+    void this.sweep();
+    this.sweeper = setInterval(() => { void this.sweep(); }, SWEEP_EVERY_MS);
+    this.sweeper.unref?.();
+  }
+
+  stopSweeping(): void {
+    if (this.sweeper) clearInterval(this.sweeper);
+    this.sweeper = undefined;
+  }
+
+  /** Remove the files older than an hour: sent replies (a channel may still read one for a while) and leftovers of a failed one. */
+  async sweep(): Promise<void> {
     let names: string[];
     try {
       names = await readdir(this.options.dir);

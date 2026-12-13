@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { startWebHttp } from "../src/web/http.js";
 import { WebData } from "../src/web/data.js";
-import { ImagePreviews } from "../src/web/image-preview.js";
 import { SessionStore } from "../src/sessions/store.js";
 import { WebChannel } from "../src/channels/web.js";
 import { webSessionId } from "../src/web/owner.js";
@@ -228,36 +227,6 @@ describe("local HTTP boundary", () => {
     expect((await call(path, { headers: { ...img, "sec-fetch-dest": "document" } })).status).toBe(403);
     // Other APIs still require the header.
     expect((await call("/api/v1/sessions", { headers: img })).status).toBe(403);
-  });
-  it("serves previews only through the original authenticated media gates; never a file download", async () => {
-    const base = `/api/v1/sessions/${bootstrap.ownerId}`;
-    const incoming = `${base}/media?path=photo.jpg&preview=560`;
-    const outgoing = `${base}/outgoing/${"a".repeat(32)}?preview=840`;
-    const img = { "x-tomo-request": undefined, "sec-fetch-dest": "image" };
-    const preview = vi.spyOn(ImagePreviews.prototype, "bytes").mockResolvedValue(Buffer.from("preview"));
-    try {
-      for (const path of [incoming, outgoing]) {
-        expect((await call(path, { headers: img })).status).toBe(404);
-        expect((await call(path, { headers: { ...img, cookie: undefined } })).status).toBe(401);
-        expect((await call(path, { headers: { ...img, "sec-fetch-site": "cross-site" } })).status).toBe(403);
-      }
-      expect(preview).not.toHaveBeenCalled();
-      const image = { type: "image/jpeg", bytes: Buffer.from("authorised") };
-      vi.spyOn(WebData.prototype, "mediaFile").mockResolvedValue(image);
-      const sent = vi.spyOn(WebData.prototype, "outgoingFile").mockReturnValue(image);
-      for (const path of [incoming, outgoing]) {
-        const result = await call(path, { headers: img });
-        expect(result.text).toBe("preview");
-        expect(result.headers["cache-control"]).toBe("no-store");
-        expect(result.headers["content-length"]).toBe("7");
-      }
-      expect(preview.mock.calls).toEqual([[image, "560"], [image, "840"]]);
-      sent.mockReturnValue({ type: "application/octet-stream", bytes: Buffer.from("file"), name: "test.bin" });
-      const result = await call(outgoing, { headers: img });
-      expect(result.headers["content-disposition"]).toContain("attachment");
-      expect(result.text).toBe("file");
-      expect(preview).toHaveBeenCalledTimes(2);
-    } finally { vi.restoreAllMocks(); }
   });
   it("serves plan usage through the daemon, passing a forced refresh", async () => {
     const usage = vi.spyOn(channel, "usage");

@@ -195,7 +195,7 @@ function posted(h: Harness, n = 1): string {
 
 /** The owner's real reply (the app's Reply) to request `n`'s message. */
 function reply(h: Harness, text: string, n = 1, extra: Record<string, unknown> = {}) {
-  return h.broker.handleInbound(h.dm as never, inGroup(text, { replyToId: posted(h, n), text: `[replying to: "…"] ${text}`, ...extra }) as never);
+  return h.broker.handleInbound(h.dm as never, inGroup(text, { replyToId: posted(h, n), replyToText: h.dm.sent.find((m) => m.id === posted(h, n))!.text, text: `[replying to: "…"] ${text}`, ...extra }) as never);
 }
 
 async function ask(h: Harness, path = fx.external, access: "read" | "write" = "read") {
@@ -386,6 +386,16 @@ describe("asking the owner", () => {
 });
 
 describe("the three answers", () => {
+  it("a queued answer cannot bind an expired one-time grant, even with no intervening lookups", async () => {
+    const h = harness({ timeoutMs: 1_000 });
+    const { id } = await ask(h);
+    expect(h.broker.decide(id, "once", "web")).toMatchObject({ ok: true });
+    h.now.t += 1_000;
+    const answer = h.answerTurn();
+    expect(await readAllowed(h.broker)).toBe(false);
+    h.turns.end(GROUP, answer);
+  });
+
   it("Allow once applies in the turn that carries the answer, and in no other", async () => {
     const h = harness();
     const asking = h.turns.begin(GROUP, [GROUP]);
@@ -681,6 +691,37 @@ describe("who can answer", () => {
     expect(h.broker.views()).toHaveLength(1);
   });
 
+  it.each([
+    { replyToText: "a corrected description" },
+    { replyToEdited: true },
+    { replyToText: undefined },
+  ])("does not grant from an altered or unverifiable provider parent: %o", async (parent) => {
+    const h = harness();
+    const { id } = await ask(h);
+    expect(await reply(h, "ok", 1, parent)).toBe(true);
+    expect(h.notes.at(-1)?.outcome).toBe("denied");
+    expect(h.broker.decide(id, "once", "web")).toMatchObject({ ok: false, status: 410 });
+  });
+
+  it("an observed change closes both surfaces and the id remains protected after restart", async () => {
+    const h = harness();
+    const { id } = await ask(h);
+    h.broker.observePrompt("telegram", GROUP_CHAT, posted(h), h.dm.sent[0].text);
+    expect(h.broker.views()).toHaveLength(1);
+    h.broker.observePrompt("telegram", GROUP_CHAT, posted(h), "different text");
+    expect(h.notes.at(-1)?.outcome).toBe("denied");
+    expect(h.broker.decide(id, "once", "web")).toMatchObject({ ok: false, status: 410 });
+    expect(harness().broker.isPermissionPrompt("telegram", GROUP_CHAT, posted(h))).toBe(true);
+  });
+
+  it("a cached mismatch vetoes a card approval even without a live edit event", async () => {
+    const h = harness();
+    const { id } = await ask(h);
+    h.dm.sent[0].text = "updated text";
+    expect(h.broker.decide(id, "once", "web")).toMatchObject({ ok: false, status: 410 });
+    expect(h.notes.at(-1)?.outcome).toBe("denied");
+  });
+
   it("a reply that overtakes the send's own answer still finds its request", async () => {
     const h = harness();
     let release!: () => void;
@@ -724,7 +765,7 @@ describe("who can answer", () => {
     it("the group message and the confirmation are Chinese; the words are the same in any language", async () => {
       (live.config as { locale?: string | null }).locale = "zh-Hans";
       expect(permissionGroupText({ id: "x", code: "K7Q", group: "G", path: "/p", access: "write", reason: "r", expiresAt: 0 }, 5))
-        .toBe("🔐 权限请求：读写 /p\n理由（agent 填写，未经核实）：r\n"
+        .toBe("🔐 权限请求：读写 /p\n执行范围：本群。理由（agent 填写，未经核实）：r\n"
           + "主人请用“回复”回这条：“可”允许一次（仅限文件工具；shell 需要“永久”），“永久”总是允许，“不”拒绝。5 分钟后失效。");
       const h = harness();
       const { code } = await ask(h);

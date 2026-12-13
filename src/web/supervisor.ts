@@ -128,6 +128,10 @@ export class WebSupervisor implements WebLifecycle {
     this.timer = undefined; this.loadTimer = undefined;
   }
 
+  isServing(): boolean {
+    return !this.stopping && this.state === "running" && this.child?.connected === true && this.child.exitCode === null;
+  }
+
   status(): Omit<WebStatusRecord, "daemonPid" | "updatedAt"> {
     return {
       state: this.state, port: this.boundPort, targetPort: this.options.port, pid: this.child?.pid ?? null, restarts: this.restarts,

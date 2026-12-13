@@ -106,6 +106,11 @@ describe("group mention detection", () => {
   const GROUP = { id: -100, type: "supergroup", title: "Crew" };
   const fromBot = { message_id: 3, date: 1_699_999_000, chat: GROUP, from: { id: BOT_INFO.id, is_bot: true, first_name: "Tomo" }, text: "earlier" };
   const fromAlice = { ...fromBot, from: ALICE };
+
+  it("preserves the provider parent and its edit marker separately from the user's quote", async () => {
+    const reply = await dispatched({ chat: GROUP, text: "ok", reply_to_message: { ...fromBot, edit_date: 1_700_000_000 } });
+    expect(reply).toMatchObject({ replyToId: "3", replyToText: "earlier", replyToEdited: true });
+  });
   const unsupportedDoc = { file_id: "f", file_unique_id: "u", file_name: "a.zip", mime_type: "application/zip" };
 
   it.each<[string, Record<string, unknown>, boolean]>([
@@ -653,6 +658,14 @@ describe("TelegramChannel Markdown fallback", () => {
     } });
     return { channel, calls };
   }
+
+  it("sends an approval prompt literally without changing Markdown for ordinary messages", async () => {
+    const { channel, calls } = makeChannel(() => null);
+    const text = "🔐 Permission request: read /work/year_end_report";
+    await channel.send({ chatId: "-100", text, permissionPrompt: true });
+    await channel.send({ chatId: "-100", text: "ordinary" });
+    expect(calls).toEqual([{ text, parseMode: undefined }, { text: "ordinary", parseMode: "Markdown" }]);
+  });
 
   it("classifies only a 400 entity-parsing GrammyError as a Markdown rejection", () => {
     expect(isMarkdownParseError(parseError())).toBe(true);

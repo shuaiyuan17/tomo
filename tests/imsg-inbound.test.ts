@@ -99,6 +99,7 @@ describe("imsg inbound message mapping", () => {
     }));
     await settle();
 
+    expect(handler.mock.calls[0][0].replyToText).toBe("dinner friday?");
     expect(handler.mock.calls[0][0].text).toBe('[replying to: "dinner friday?"] sounds good');
     await channel.stop();
   });
@@ -143,6 +144,7 @@ describe("imsg inbound message mapping", () => {
     }));
     await settle();
 
+    expect(handler.mock.calls[0][0].replyToText).toBeUndefined();
     expect(handler.mock.calls[0][0].text).toBe('[replying to: "dinner friday?"] sounds good');
     await channel.stop();
   });

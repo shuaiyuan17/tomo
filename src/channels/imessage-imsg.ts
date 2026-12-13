@@ -176,6 +176,11 @@ export class ImsgChannel implements Channel {
     return this.intake.pendingDeferredAttachmentWatches;
   }
 
+  private observeOwn?: (chatId: string, id: string, text: string | null) => void;
+  onOwnMessageObserved(handler: (chatId: string, id: string, text: string | null) => void): void {
+    this.observeOwn = handler;
+  }
+
   onMessage(handler: MessageHandler): void {
     this.handlers.push(handler);
   }
@@ -838,6 +843,7 @@ export class ImsgChannel implements Channel {
     // Skip our own rows (outbound echo — imsg emits is_from_me rows on the
     // watch stream, debounced 500ms server-side so send follow-ups settle).
     if (isFromMe) {
+      if (guid) this.observeOwn?.(chatGuid, guid, text);
       this.noteFromMeRow(row);
       this.rpc.advanceCursor(rowId);
       return;
@@ -1004,7 +1010,11 @@ export class ImsgChannel implements Channel {
       rawText: text,
       attachmentCount: rawAttachments.length,
       ...(voice ? { voice: true } : {}),
-      ...(threadOriginatorGuid ? { replyToId: threadOriginatorGuid } : {}),
+      ...(threadOriginatorGuid ? {
+        replyToId: threadOriginatorGuid,
+        // The marker and recent-message ring may be stale or abbreviated. Never use them as proof.
+        ...(typeof data.reply_to_text === "string" ? { replyToText: data.reply_to_text } : {}),
+      } : {}),
     };
 
     // Final staleness gate immediately before the delivery side effect: if a

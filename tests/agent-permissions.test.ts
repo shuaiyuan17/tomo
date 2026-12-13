@@ -65,6 +65,37 @@ describe("request_permission through the Agent", () => {
     expect(own.content[0].text).toBe(PERMISSION_NOT_SANDBOXED);
   });
 
+  it("blocks edit and unsend on the actual permission message, by match and by default", async () => {
+    const { agent, im, call } = setup();
+    const editMessage = vi.fn(async () => {});
+    const unsendMessage = vi.fn(async () => {});
+    Object.assign(im, {
+      recentMessages: () => [{ fromMe: true, text: im.sent[0].text, id: "sent-1", timestamp: Date.now() }],
+      editMessage, unsendMessage,
+    });
+    await call(GROUP_KEY, { path: EXTERNAL, access: "read", reason: "review" });
+    expect(await agent.editSentMessage(GROUP_KEY, "corrected text", "review")).toMatchObject({ ok: false, error: expect.stringContaining("Permission prompts") });
+    expect(await agent.unsendMessage(GROUP_KEY)).toMatchObject({ ok: false, error: expect.stringContaining("Permission prompts") });
+    expect(editMessage).not.toHaveBeenCalled();
+    expect(unsendMessage).not.toHaveBeenCalled();
+  });
+
+  it("the Agent will not advertise a configured but offline web card", async () => {
+    const { agent, im } = setup();
+    const web = Object.assign(new MockChannel("web"), {
+      permissionSurfaceReady: () => false,
+      publishPermissionRequests: vi.fn(),
+    });
+    agent.addChannel(web);
+    const result = await agent.permissionBroker.requestAction({
+      sessionKey: OWNER_KEY, groupKey: GROUP_KEY, tool: "task_spawn",
+      summary: "review", detail: "x".repeat(601), run: async () => "done",
+    });
+    expect(result).toMatchObject({ status: "denied", reason: expect.stringContaining("shorter") });
+    expect(im.sent).toHaveLength(0);
+    expect(web.publishPermissionRequests).not.toHaveBeenCalled();
+  });
+
   it("asks in the group; the owner's real reply there is taken, and the group's session is told", async () => {
     const { agent, im, call } = setup();
     const opened = await call(GROUP_KEY, { path: EXTERNAL, access: "write", reason: "run the build" });
@@ -74,7 +105,7 @@ describe("request_permission through the Agent", () => {
     expect(im.sent[0].chatId).toBe(GROUP_CHAT); // the group, never the owner's DM
     expect(im.sent[0].text).toContain(EXTERNAL);
 
-    await im.simulateMessage(ownerReply("永久", "sent-1"));
+    await im.simulateMessage(ownerReply(im, "永久", "sent-1"));
     await drainQueue(agent);
     // The reply never reached a prompt as text of its own …
     expect(mockSdk.promptsBySession.some((p) => p.text.includes("永久") && !p.text.includes('type="permission"'))).toBe(false);
@@ -97,7 +128,7 @@ describe("request_permission through the Agent", () => {
       seen.push((agent.groupSandboxFor(GROUP_KEY).groups[GROUP_KEY]?.extraRead ?? []).includes(EXTERNAL));
       return "ok";
     };
-    await im.simulateMessage(ownerReply("可", "sent-1"));
+    await im.simulateMessage(ownerReply(im, "可", "sent-1"));
     await drainQueue(agent);
     expect(permissionPrompts().map((p) => p.sessionKey)).toEqual([GROUP_KEY]);
     expect(seen).toEqual([true]);
@@ -111,7 +142,7 @@ describe("request_permission through the Agent", () => {
   it("a group member replying \"可\" to the request approves nothing; the message reaches the group's session as an ordinary one", async () => {
     const { agent, im, call } = setup();
     await call(GROUP_KEY, { path: EXTERNAL, access: "read", reason: "x" });
-    await im.simulateMessage({ ...ownerReply("可", "sent-1"), senderId: MEMBER });
+    await im.simulateMessage({ ...ownerReply(im, "可", "sent-1"), senderId: MEMBER });
     await drainQueue(agent);
     expect(agent.permissionBroker.views()).toHaveLength(1);
     expect(permissionPrompts()).toEqual([]);
@@ -140,7 +171,7 @@ describe("request_permission through the Agent", () => {
     expect(result.status).toBe("pending");
     const posted = im.sent.findIndex((m) => m.chatId === GROUP_CHAT && m.text.startsWith("🔐"));
     expect(posted).toBeGreaterThanOrEqual(0);
-    await im.simulateMessage(ownerReply("ok", `sent-${posted + 1}`));
+    await im.simulateMessage(ownerReply(im, "ok", `sent-${posted + 1}`));
     await drainQueue(agent);
     expect(permissionPrompts().map((p) => p.sessionKey)).toEqual([OWNER_KEY]);
   });
@@ -161,7 +192,7 @@ describe("a group's call it may not make by itself, through the Agent", () => {
     expect(im.sent.map((m) => m.chatId)).toEqual([GROUP_CHAT]);
     expect(existsSync(target())).toBe(false);
 
-    await im.simulateMessage({ ...ownerReply("可", "sent-1"), senderId: MEMBER });
+    await im.simulateMessage({ ...ownerReply(im, "可", "sent-1"), senderId: MEMBER });
     await drainQueue(agent);
     expect(existsSync(target())).toBe(false);
     expect(permissionPrompts()).toEqual([]);
@@ -170,7 +201,7 @@ describe("a group's call it may not make by itself, through the Agent", () => {
     await drainQueue(agent);
     expect(existsSync(target())).toBe(false);
 
-    await im.simulateMessage(ownerReply("可", "sent-1"));
+    await im.simulateMessage(ownerReply(im, "可", "sent-1"));
     await vi.waitFor(() => expect(existsSync(target())).toBe(true));
     await drainQueue(agent);
     expect(readFileSync(target(), "utf8")).toBe(content);
@@ -179,6 +210,7 @@ describe("a group's call it may not make by itself, through the Agent", () => {
   });
 });
 
-function ownerReply(text: string, replyToId: string) {
-  return makeMsg({ chatId: GROUP_CHAT, isGroup: true, senderId: OWNER, text: `[replying to: "…"] ${text}`, rawText: text, replyToId });
+function ownerReply(im: MockChannel, text: string, replyToId: string) {
+  const replyToText = im.sent[Number(replyToId.slice(5)) - 1].text;
+  return makeMsg({ chatId: GROUP_CHAT, isGroup: true, senderId: OWNER, text: `[replying to: "…"] ${text}`, rawText: text, replyToId, replyToText });
 }

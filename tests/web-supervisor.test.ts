@@ -79,9 +79,11 @@ it("reports an occupied port at error level and comes up once the port is free",
     expect(supervisor.status().port).toBeNull();
     expect(diagnostic).toContainEqual(["Web UI port is in use; choose another web.port and restart.", "error"]);
     await expect.poll(() => supervisor.status().state, { timeout: 2_000 }).toBe("backoff");
+    expect(supervisor.isServing()).toBe(false);
     await new Promise<void>((resolve) => occupied.close(() => resolve())); open = false;
     await expect.poll(() => supervisor.status().port, { timeout: 5_000 }).toBe(port);
     expect(supervisor.status().state).toBe("running");
+    expect(supervisor.isServing()).toBe(true);
     // One error line for the whole outage, however many retries it took.
     expect(diagnostic.filter(([text, level]) => level === "error" && text.includes("port is in use"))).toHaveLength(1);
   } finally { if (open) await new Promise<void>((resolve) => occupied.close(() => resolve())); }

@@ -627,6 +627,7 @@ export class Agent {
       reportInterrupted: (key, records) => this.interruptedNotices.reportForceInterrupted(key, records),
     } satisfies AllDeps<ForceCompactorDeps, "now">);
     this.proactive = new ProactiveSendService({
+      isPermissionPrompt: (channel, chatId, id) => this.permissionBroker.isPermissionPrompt(channel, chatId, id),
       getChannel: (name) => this.getChannel(name),
       isPrivateMemoryBarred: (sessionKey) => this.isPrivateMemoryBarred(sessionKey),
       isAttachmentBarred: (sessionKey, path) => this.isAttachmentBarred(sessionKey, path),
@@ -896,8 +897,8 @@ export class Agent {
       assess: (groupKey, sessionKey, path, access) => this.assessPermission(groupKey, sessionKey, path, access),
       groupChat: (groupKey) => this.permissionGroupChat(groupKey),
       card: () => {
-        const web = this.getChannel("web") as (Channel & { publishPermissionRequests?: (r: PermissionRequestView[]) => void }) | undefined;
-        return typeof web?.publishPermissionRequests === "function"
+        const web = this.getChannel("web") as (Channel & { permissionSurfaceReady?(): boolean; publishPermissionRequests?: (r: PermissionRequestView[]) => void }) | undefined;
+        return web?.permissionSurfaceReady?.() && typeof web.publishPermissionRequests === "function"
           ? { publish: (requests) => web.publishPermissionRequests!(requests) } : undefined;
       },
       isOwnerSender: (channelName, senderId) => this.router.isOwnerSender(channelName, senderId),
@@ -1076,6 +1077,7 @@ export class Agent {
 
   addChannel(channel: Channel): void {
     this.warnIfChannelHasNoOwner(channel.name);
+    channel.onOwnMessageObserved?.((chatId, id, text) => this.permissionBroker.observePrompt(channel.name, chatId, id, text));
     channel.onMessage((msg) => this.enqueueMessage(channel, msg));
     // Same allowlist the ingress path enforces, offered to the channel early
     // so it can decline to DOWNLOAD what enqueueMessage is about to drop. It
@@ -1306,6 +1308,10 @@ export class Agent {
     if (await this.permissionBroker.handleInbound(channel, message)) {
       return true;
     }
+
+    // Provider evidence is ephemeral; never persist a second copy of quoted text in the inbox.
+    delete message.replyToText;
+    delete message.replyToEdited;
 
     // A provider redirect opened on another device cannot reach this Mac's
     // localhost callback listener. Let a configured owner paste that full

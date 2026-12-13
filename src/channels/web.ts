@@ -50,7 +50,7 @@ const SNAPSHOT_MAILBOX_BYTES = MAX_BUFFER_BYTES - 64 * 1024 - MAX_SNAPSHOT_TASK_
 /** Tomo's reactions on web messages kept (and shipped in the snapshot): the most recent ones. */
 export const MAX_WEB_REACTIONS = 256;
 
-export interface WebLifecycle { start(): Promise<void>; stop(): Promise<void> }
+export interface WebLifecycle { start(): Promise<void>; stop(): Promise<void>; isServing?(): boolean }
 /** The credential broker as the browser's password card reaches it (src/credentials/broker.ts). */
 export interface WebCredentialAccess {
   /** The open request the card shows, or null. */
@@ -568,9 +568,15 @@ export class WebChannel implements Channel {
     try { return (this.permissions?.current() ?? []).map(permissionView); } catch { return []; }
   }
 
+  /** A configured channel is not proof that its HTTP child is serving cards. */
+  permissionSurfaceReady(): boolean {
+    return !!this.permissions && !this.tornDown && this.lifecycle?.isServing?.() === true;
+  }
+
   /** The broker opened or closed a permission request. REPLACE semantics, like the snapshot. */
   publishPermissionRequests(requests: readonly WebPermissionRequest[]): void {
-    this.publishQuietly({ type: "permission-requests", requests: requests.map(permissionView) });
+    // Unlike transient indicators, an oversized/dropped approval must fail back to the broker.
+    this.events.publish({ type: "permission-requests", requests: requests.map(permissionView) });
   }
 
   /** The owner takes back a group's Always allow. */

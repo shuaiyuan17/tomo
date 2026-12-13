@@ -83,6 +83,9 @@ export interface IncomingMessage {
   attachmentCount?: number;
   /** Provider id of the message this one threads onto, if any. */
   replyToId?: string;
+  /** Literal provider parent, never a user quote or a cached excerpt. For approval verification only. */
+  replyToText?: string;
+  replyToEdited?: boolean;
   /** Provider id of the message this tapback is on, if it is one. */
   reactedToId?: string;
   /** Group chat title */
@@ -108,6 +111,8 @@ export interface IncomingMessage {
 }
 
 export interface OutgoingMessage {
+  /** Security prompts must be a single, literal message, without Markdown. */
+  permissionPrompt?: true;
   /** Chat/conversation to send to */
   chatId: string;
   /** Message text content */
@@ -395,6 +400,8 @@ export interface Channel {
 
   /** Register a handler for incoming messages */
   onMessage(handler: MessageHandler): void;
+  /** A provider observation, including edits. Null means an edited or removed message. */
+  onOwnMessageObserved?(handler: (chatId: string, id: string, text: string | null) => void): void;
   /** Optional custody feedback when accepted input cannot enter a turn.
    * `unknown` must never trigger automatic transport resubmission. */
   settleMessage?(messageId: string, outcome: "refused" | "unknown"): void;

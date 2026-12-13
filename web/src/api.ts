@@ -93,7 +93,7 @@ export function requestCompact(bootstrap: WebBootstrap, refresh: () => Promise<W
 }
 
 export interface StreamHandlers {
-  snapshot(value: WebSnapshot): void;
+  snapshot(value: WebSnapshot & { resync?: boolean }): void;
   update(event: WebEvent): void;
   cursor(value: string): void;
 }

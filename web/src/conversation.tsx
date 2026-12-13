@@ -1,12 +1,12 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ImagePlus, KeyRound, X } from "lucide-react";
-import type { WebRequest, WebSession } from "../../src/web/protocol.js";
+import type { WebSession } from "../../src/web/protocol.js";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useIntro } from "./intro.js";
 import { Mark } from "./app-header.js";
 import { ChatRow, ChatScroller, type ChatScrollerHandle } from "./chat-scroller.js";
-import { awaitingOutput, chatRows, rowId } from "./chat-rows.js";
+import { awaitingOutput, chatRows, rowId, type ChatRow as Row } from "./chat-rows.js";
 import { Composer, type ComposerHandle } from "./composer.js";
 import { DayDivider, HistorySkeleton, LiveReply, parseHistory, PendingMessage, RecordedMessage, rowHidden, ThinkingDots, type RowActions, type SentAttachments } from "./conversation-rows.js";
 import { blockKey, interleave, messageKey, pendingKey, type ToolBlock } from "./inline-tools.js";
@@ -21,7 +21,7 @@ import { dragHasFiles, imageFiles } from "./uploads.js";
 import type { useHistory } from "./use-history.js";
 import { useSessionTools } from "./use-session-tools.js";
 import { useToday } from "./subsessions.js";
-import { useWebSelector, type WebStore } from "./use-web.js";
+import { conversationRevision, useWebSelector, type WebStore } from "./use-web.js";
 import { i18n, Trans, useTranslation } from "./i18n/index.js";
 
 const NO_REACTIONS: readonly ShownReaction[] = [];
@@ -37,6 +37,20 @@ function revokeSentImages(entry?: SentAttachments) {
   if (!entry?.images) return;
   for (const url of entry.images) URL.revokeObjectURL(url);
 }
+
+/** The last row owns the live tail, not a separate scroll item. The others
+ * receive stable props even while that tail changes; in particular they no
+ * longer receive fresh JSX as children on every block. Keep the same type
+ * and key as a row stops being last, so focus, selection and anchors survive. */
+const TranscriptRow = memo(function TranscriptRow({ row, render, delay, tail, day }: {
+  row: Row; render: (row: Row, delay?: number) => ReactNode; delay?: number; tail?: ReactNode; day: string | null;
+}) {
+  return <ChatRow row={row}>
+    {render(row, delay)}
+    {tail}
+    {day && <DayDivider label={day} />}
+  </ChatRow>;
+});
 
 /**
  * The selected conversation: its recorded history with the tool calls
@@ -59,7 +73,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   const requests = useWebSelector(store, (s) => s.requests);
   const webReactions = useWebSelector(store, (s) => s.reactions);
   const sessionActivity = useWebSelector(store, (s) => s.activity[sessionId] ?? "");
-  const revision = useWebSelector(store, (s) => s.revision);
+  const revision = useWebSelector(store, (s) => conversationRevision(s, sessionId));
 
   const { history, status: historyStatus, reload, loadOlder } = loaded;
   // The rows rise in with the page's entrance when they are there in its first moment.
@@ -204,7 +218,8 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   }), [history.messages, parsed, pilled, requestById]);
   // Rows of the scroller (see chat-rows.ts); the running turn's calls and reply ride in the last one.
   const hasLiveTail = timeline.trailing.length > 0 || blocks.length > 0;
-  const rows = useMemo(() => chatRows(timeline.entries, pendingUsers, hasLiveTail), [timeline.entries, pendingUsers, hasLiveTail]);
+  const needsLiveRow = hasLiveTail && !history.messages.length && !pendingUsers.length;
+  const rows = useMemo(() => chatRows(timeline.entries, pendingUsers, needsLiveRow), [timeline.entries, pendingUsers, needsLiveRow]);
   // Until the running turn shows a step or a word, dots hold its place under the last message
   // (they ride in its row and never make one: an empty conversation keeps its greeting).
   const thinking = historyStatus !== "loading" && awaitingOutput(turnActive, timeline.trailing.length, blocks.length);
@@ -259,11 +274,27 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
   const onChoice = useCallback((key: string, value: boolean) => setOpenGroups((old) => old[key] === value ? old : { ...old, [key]: value }), []);
   // A turn's step rows (calls, its todo list, its sources) sit close together; the last one keeps the gap before the next message.
-  const toolBlock = (block: ToolBlock, running: boolean, enter = false) => <div key={block.key} data-slot="turn-block" className={cn("mx-auto mb-4 max-w-[740px] has-[+[data-slot=turn-block]]:mb-0.5", enter && "motion-enter")}>
-    <TurnBlock block={block} running={running} choices={openGroups} onChoice={onChoice} /></div>;
+  const toolBlock = useCallback((block: ToolBlock, running: boolean, enter = false) => <div key={block.key} data-slot="turn-block" className={cn("mx-auto mb-4 max-w-[740px] has-[+[data-slot=turn-block]]:mb-0.5", enter && "motion-enter")}>
+    <TurnBlock block={block} running={running} choices={openGroups} onChoice={onChoice} /></div>, [openGroups, onChoice]);
   const rowProps = useMemo(() => ({ agent, group, writable, live, sessionId, actions, receipts: ownerConversation }), [agent, group, writable, live, sessionId, actions, ownerConversation]);
-  const pending = (request: WebRequest) => <PendingMessage key={request.requestId} request={request} sent={sent[request.requestId]} reactions={reactions.get(request.requestId) ?? NO_REACTIONS}
-    confirming={confirmDismiss === request.requestId} {...rowProps} />;
+  const renderRow = useCallback((row: Row, delay?: number) => {
+    if (row.kind === "live") return null;
+    const message = row.kind === "message" ? row.message : undefined;
+    const index = message ? messageIndex.get(message.id)! : -1;
+    const request = message?.requestId ? requestById.get(message.requestId) : undefined;
+    return <>
+      {row.kind === "message" && row.tools.map((block) => toolBlock(block, false))}
+      {/* One element from pending bubble to recorded message: the entrance plays once, through the swap. */}
+      <div data-slot="message-entrance" className={delay === undefined ? undefined : "motion-enter"} style={delay ? { animationDelay: `${delay}ms` } : undefined}>
+        {row.kind === "pending" ? <PendingMessage key={row.request.requestId} request={row.request} sent={sent[row.request.requestId]}
+          reactions={reactions.get(row.request.requestId) ?? NO_REACTIONS} confirming={confirmDismiss === row.request.requestId} {...rowProps} />
+          : message && <RecordedMessage message={message} parsed={parsed[index].parsed} quotedId={parsed[index].quotedId} request={request}
+            reactions={reactions.get(message.id) ?? NO_REACTIONS} afterTapback={!!parsed[index - 1]?.parsed.tapback} pilled={pilled.has(message.id)}
+            {...metaProps(shownBefore[index], message)} flash={flashId === message.id}
+            confirming={!!message.requestId && confirmDismiss === message.requestId} {...rowProps} />}
+      </div>
+    </>;
+  }, [messageIndex, requestById, toolBlock, sent, reactions, confirmDismiss, rowProps, parsed, pilled, shownBefore, flashId]);
 
   /**
    * The dots sit in the gap under the last row, which is a tapback line's (narrower) for a tapback, or
@@ -317,28 +348,13 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
       {/* The first shown row's day, outside the rows: on "Load earlier" only its text changes. */}
       {dividers.first && <DayDivider label={dividers.first} />}
       </>}>
-      {rows.map((row, rowIndex) => { const delay = entrance(row); return <ChatRow key={row.id} row={row}>
-        {row.kind === "message" && row.tools.map((block) => toolBlock(block, false))}
-        {/* One element from pending bubble to recorded message: the entrance plays once, through the swap. */}
-        {row.kind !== "live" && <div data-slot="message-entrance" className={delay === undefined ? undefined : "motion-enter"} style={delay ? { animationDelay: `${delay}ms` } : undefined}>
-          {row.kind === "pending" ? pending(row.request) : (() => {
-            const { message } = row;
-            const index = messageIndex.get(message.id)!;
-            const request = message.requestId ? requestById.get(message.requestId) : undefined;
-            return <RecordedMessage message={message} parsed={parsed[index].parsed} quotedId={parsed[index].quotedId} request={request}
-              reactions={reactions.get(message.id) ?? NO_REACTIONS} afterTapback={!!parsed[index - 1]?.parsed.tapback} pilled={pilled.has(message.id)}
-              {...metaProps(shownBefore[index], message)}
-              flash={flashId === message.id}
-              confirming={!!message.requestId && confirmDismiss === message.requestId} {...rowProps} />;
-          })()}</div>}
-        {rowIndex === rows.length - 1 && <>
+      {rows.map((row, rowIndex) => <TranscriptRow key={row.id} row={row} render={renderRow}
+        delay={entrance(row)} day={dividers.after[rowIndex]} tail={rowIndex === rows.length - 1 ? <>
           {timeline.trailing.map((block) => toolBlock(block, turnActive, appearedSteps.has(block.key)))}
           {blocks.map((block, i) => <LiveReply key={block.id} block={block} enter={appearedBlocks.has(block.id)} agent={agent} sessionId={sessionId}
             continued={i > 0 && blockKey(blocks[i - 1]) === blockKey(block)} />)}
           {thinking && <ThinkingDots afterTapback={lastIsTapback(row)} />}
-        </>}
-        {/* A change of day: at the END of the earlier row, so no row ever changes at its top. */}
-        {dividers.after[rowIndex] && <DayDivider label={dividers.after[rowIndex]!} />}</ChatRow>; })}
+        </> : undefined} />)}
     </ChatScroller>
     <Composer handle={composer} store={store} session={session} sessionId={sessionId} agent={agent} latest={latest} turnActive={turnActive}
       canAttach={canAttach} uploadsOn={uploadsOn} filesOn={filesOn} claim={claim} onAccepted={reload}

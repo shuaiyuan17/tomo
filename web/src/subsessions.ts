@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { useTaskRead } from "./use-task-read.js";
 import type { WebSubsession, WebSubsessionCompaction, WebSubsessionDetail, WebSubsessionList, WebSubsessionMilestone, WebSubsessionUpdate } from "../../src/web/protocol.js";
 import { api } from "./api.js";
 import { i18n } from "./i18n/index.js";
@@ -298,25 +299,20 @@ export function subsessionChatRows(detail: WebSubsessionDetail | undefined, pend
  */
 /** A failed read of the list is tried again this long after. */
 export const SUBSESSIONS_RETRY_MS = 5_000;
-export function useSubsessions(revision: number): WebSubsessionList {
+export function useSubsessions(revision: number, generation = 1): WebSubsessionList {
   const [list, setList] = useState<WebSubsessionList>({ available: false, tasks: [] });
-  const [retry, setRetry] = useState(0);
-  useEffect(() => {
-    // 0: before the first (re)connect, when there is no session cookie yet.
-    if (revision === 0) return;
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    // A failed read keeps the last list and is tried again, so a blip never leaves the rail stale.
-    const again = () => { if (!controller.signal.aborted) timer = setTimeout(() => setRetry((n) => n + 1), SUBSESSIONS_RETRY_MS); };
-    void api<WebSubsessionList>("/subsessions", { signal: controller.signal }).then((next) => {
-      // The table could not be read (or recovery is not done): keep what was shown, and look again.
-      if (!next.available) { setList((old) => old.available ? old : next); again(); return; }
+  const read = useCallback(async (signal: AbortSignal) => {
+    try {
+      const next = await api<WebSubsessionList>("/subsessions", { signal });
+      if (signal.aborted) return;
+      // A failed read, or recovery still in progress, keeps the last good list.
+      if (!next.available) { setList((old) => old.available ? old : next); return SUBSESSIONS_RETRY_MS; }
       setList(next);
-      const refresh = subsessionsRefreshMs(next);
-      if (refresh !== undefined && !controller.signal.aborted) timer = setTimeout(() => setRetry((n) => n + 1), refresh);
-    }, again);
-    return () => { controller.abort(); clearTimeout(timer); };
-  }, [revision, retry]);
+      return subsessionsRefreshMs(next);
+    } catch { return SUBSESSIONS_RETRY_MS; }
+  }, []);
+  // Before the first snapshot there is no session cookie yet.
+  useTaskRead(revision ? generation : 0, revision, read);
   return list;
 }
 

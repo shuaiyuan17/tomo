@@ -4,7 +4,7 @@ import type { WebSession } from "../../src/web/protocol.js";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { markSubsessionDone, messageSubsession, taskAction, type WebBootstrap } from "./api.js";
 import { activeSubsessions, useSubsessions } from "./subsessions.js";
-import { useWebSelector, useWebStore, type WebState, type WebStore } from "./use-web.js";
+import { conversationRevision, useWebSelector, useWebStore, type WebState, type WebStore } from "./use-web.js";
 import { onResume, repaint } from "./resume.js";
 import { trackKeyboardViewport } from "./keyboard-viewport.js";
 import { trackInputModality } from "./input-modality.js";
@@ -86,7 +86,7 @@ function ConnectedStudy({ store, page, onPage, session, reload, inert, focus, bo
 function ConnectedTasksRail({ store, sessions, onClose, control, subsessions, openedSub, openSubRequest, onOpenSub, onScheduledNavigate, onReady }: {
   store: WebStore; sessions: WebSession[]; onClose: () => void;
   control: { ownerId: string | undefined; act: (task: { sessionId: string; taskId: string }, action: "stop" | "background") => Promise<boolean> };
-  subsessions: { tasks: ReturnType<typeof useSubsessions>["tasks"]; revision: number; send?: (id: string, requestId: string, text: string) => Promise<ReturnType<typeof useSubsessions>["tasks"][number]>; done?: (id: string, report: number) => Promise<ReturnType<typeof useSubsessions>["tasks"][number]> };
+  subsessions: { tasks: ReturnType<typeof useSubsessions>["tasks"]; revision: number; generation: number; send?: (id: string, requestId: string, text: string) => Promise<ReturnType<typeof useSubsessions>["tasks"][number]>; done?: (id: string, report: number) => Promise<ReturnType<typeof useSubsessions>["tasks"][number]> };
   openedSub?: string; openSubRequest: number; onOpenSub: (id: string | undefined) => void; onScheduledNavigate: () => void;
   /** The rail's content is on screen (its chunk may arrive after the rail opened). */ onReady: () => void;
 }) {
@@ -111,6 +111,7 @@ export function App() {
   const connection = useWebSelector(store, (s) => s.connection);
   const revision = useWebSelector(store, (s) => s.revision);
   const subsessionRevision = useWebSelector(store, (s) => s.subsessionRevision);
+  const taskGeneration = useWebSelector(store, (s) => s.taskGeneration);
   const runningTasks = useWebSelector(store, selectRunningTasks);
 
   const { t, i18n } = useTranslation();
@@ -137,7 +138,8 @@ export function App() {
   const [selected, setSelected] = useState("");
   const selectedId = selected || ownerId || sessions[0]?.id || "";
   const session = useMemo(() => sessions.find((s) => s.id === selectedId), [sessions, selectedId]);
-  const history = useHistory(selectedId, revision);
+  const historyRevision = useWebSelector(store, (s) => conversationRevision(s, selectedId));
+  const history = useHistory(selectedId, historyRevision);
   const [theme, setTheme] = useTheme();
 
   const overlay = useMediaQuery(OVERLAY_QUERY);
@@ -201,7 +203,7 @@ export function App() {
     if (tasksModalNow.current && (focused === rail.current || !rail.current?.contains(focused))) rail.current?.querySelector<HTMLElement>("[data-tasks-close]")?.focus();
   }, []);
   useEffect(() => { const timer = setTimeout(preload, PRELOAD_AFTER_MS); return () => clearTimeout(timer); }, []);
-  const subsessionList = useSubsessions(subsessionRevision);
+  const subsessionList = useSubsessions(subsessionRevision, taskGeneration);
   // Activity cards read a task's live state by id from this store (activity-env.tsx), not through props.
   useEffect(() => { publishSubsessions(subsessionList.tasks, subsessionList.available); }, [subsessionList]);
   /** The sub-session open in the rail: here, so a card in the chat can open one ("Open task"). */
@@ -216,14 +218,14 @@ export function App() {
   // A sub-session running now counts on the Tasks button like a running subagent.
   const running = runningTasks + activeSubsessions(subsessionList.tasks);
   // The owner writes to one of their sub-sessions from its chat in the rail, and marks what its report asked done (same gate as a message).
-  const railSubsessions = useMemo(() => ({ tasks: subsessionList.tasks, revision: subsessionRevision,
+  const railSubsessions = useMemo(() => ({ tasks: subsessionList.tasks, revision: subsessionRevision, generation: taskGeneration,
     ...(bootstrap?.ownerId ? { send: async (id: string, requestId: string, text: string) => {
       if (!bootstrap) throw new Error("not ready");
       return (await messageSubsession(id, { requestId, text }, bootstrap, store.refreshBootstrap)).task;
     }, done: async (id: string, report: number) => {
       if (!bootstrap) throw new Error("not ready");
       return (await markSubsessionDone(id, { report }, bootstrap, store.refreshBootstrap)).task;
-    } } : {}) }), [subsessionList.tasks, subsessionRevision, bootstrap, store.refreshBootstrap]);
+    } } : {}) }), [subsessionList.tasks, subsessionRevision, taskGeneration, bootstrap, store.refreshBootstrap]);
   // Stop / move to background for an opened task of the owner conversation (same gate as a message).
   const taskControl = useMemo(() => ({ ownerId: ownerId ?? undefined, act: async (task: { sessionId: string; taskId: string }, action: "stop" | "background") => {
     if (!bootstrap) return false;

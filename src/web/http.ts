@@ -5,6 +5,7 @@ import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 import type { WebData } from "./data.js";
+import { ImagePreviews } from "./image-preview.js";
 import { SCREEN_RATES, type ScreenLoop, type ScreenRate } from "./screen.js";
 import { MemoryReadError } from "../workspace/memory-reader.js";
 import { checkRequest, CsrfTokens, securityHeaders } from "./security.js";
@@ -123,6 +124,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
   const mcpRev = (name: string, digest: string) => createHmac("sha256", mcpRevKey).update(`${name}\0${digest}`).digest("hex").slice(0, 32);
   const sameRev = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
   const uploadKinds = deps.uploadKinds ?? { images: true, files: false };
+  const previews = new ImagePreviews();
   const access = new WebAccess(deps.accessToken, deps.now);
   const externalOrigin = webConfigSchema.shape.externalOrigin.parse(deps.externalOrigin);
   const pairing = new TailnetPairing(deps.tailnetPairing ?? { enabled: false }, externalOrigin);
@@ -179,7 +181,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
     // a same-origin image fetch: a hostile page's <img> is cross-site.
     // The same holds for a picture the agent sent (`/outgoing/<id>`).
     // A home picture (`/home/assets/<name>`) is loaded the same way, by the renderer's image loader.
-    const mediaRequest = req.method === "GET" && (/^\/api\/v1\/sessions\/[A-Za-z0-9_-]{43}\/(?:media(?:\?|$)|outgoing\/[a-f0-9]{32}$)/.test(req.url ?? "")
+    const mediaRequest = req.method === "GET" && (/^\/api\/v1\/sessions\/[A-Za-z0-9_-]{43}\/(?:media(?:\?|$)|outgoing\/[a-f0-9]{32}(?:\?preview=(?:560|840))?$)/.test(req.url ?? "")
       // The page adds `?r=<revision>` so a replaced picture is fetched again; the query is otherwise ignored.
       || /^\/api\/v1\/home\/assets\/[^/?#]+(?:\?[^#]*)?$/.test(req.url ?? ""));
     // A Shelf page loads in the page's iframe, a navigation that cannot carry
@@ -338,8 +340,9 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
           const path = url.searchParams.get("path") ?? "";
           if (!path || path.length > 1024) throw new WebError(400, "invalid_media");
           const file = await deps.data.mediaFile(media[1], path);
-          res.writeHead(200, { "content-type": file.type, "content-length": file.bytes.length, "cache-control": "no-store" });
-          res.end(file.bytes);
+          const bytes = await previews.bytes(file, url.searchParams.get("preview"));
+          res.writeHead(200, { "content-type": file.type, "content-length": bytes.length, "cache-control": "no-store" });
+          res.end(bytes);
           return;
         }
         // A file or document the owner sent from a messaging channel or this
@@ -371,11 +374,12 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         const sent = /^\/api\/v1\/sessions\/([A-Za-z0-9_-]{43})\/outgoing\/([a-f0-9]{32})$/.exec(url.pathname);
         if (sent) {
           const file = deps.data.outgoingFile(sent[1], sent[2]);
+          const bytes = file.name === undefined ? await previews.bytes(file, url.searchParams.get("preview")) : file.bytes;
           // A file (not a picture) is only ever a download: opaque bytes, never
           // rendered, and sandboxed should a browser open it anyway.
-          res.writeHead(200, { "content-type": file.type, "content-length": file.bytes.length, "cache-control": "no-store", "x-content-type-options": "nosniff",
+          res.writeHead(200, { "content-type": file.type, "content-length": bytes.length, "cache-control": "no-store", "x-content-type-options": "nosniff",
             ...(file.name !== undefined ? { "content-disposition": `attachment; filename="${file.name}"`, "content-security-policy": "sandbox; default-src 'none'" } : {}) });
-          res.end(file.bytes);
+          res.end(bytes);
           return;
         }
         if (url.pathname === "/api/v1/home") {

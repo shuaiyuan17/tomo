@@ -8,7 +8,7 @@ export const permissions = {
   group: "🔐 Permission request: {{access}} {{path}}\nReason (from the agent, not verified): {{reason}}\nOwner, use Reply on this message: \"ok\" allows once (file tools only; the shell needs always), \"always\" always allows, \"no\" denies. Expires in {{minutes}} min.",
   action: {
     spawnTask: "start a background task: “{{title}}”",
-    memoryWrite: "change the memory file {{path}} ({{tool}})", memoryMove: "move the memory file {{from}} to {{to}}",
+    memoryWrite: "change a memory file ({{tool}}): {{path}}", memoryMove: "move the memory file {{from}} to {{to}}",
   },
   groupAction: "🔐 Permission request: {{summary}}{{excerpt}}\nOwner, use Reply on this message: \"ok\" allows it (this once), \"no\" denies. Expires in {{minutes}} min.",
   allowedAction: "Allowed ({{code}}): {{summary}}. Running it now.",

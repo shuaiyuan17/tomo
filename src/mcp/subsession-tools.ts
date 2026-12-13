@@ -312,12 +312,14 @@ export function buildTaskOwnerTools(deps: {
    * `handler` as it runs on the owner's turn, and on a turn a group steers as
    * a request to the owner: allowed, `handler` runs with the owner's scope.
    */
-  const gated = <A>(name: string, describe: (args: A) => { summary: string; detail?: string },
+  const gated = <A>(name: string, held: (args: A) => A, describe: (args: A) => { summary: string; detail?: string },
     handler: (args: A, scopeOverride?: string) => Promise<ToolText>) => async (args: A): Promise<ToolText> => {
     const s = deps.service();
     if (s?.available() && deps.scope() === undefined && deps.askOwner && deps.ownerScope) {
       const ownerScope = deps.ownerScope;
-      const asked = await deps.askOwner({ tool: name, ...describe(args) }, async () => textOf(await handler(args, ownerScope)));
+      // The call as it will run: what the owner is shown is exactly that.
+      const call = held(args);
+      const asked = await deps.askOwner({ tool: name, ...describe(call) }, async () => textOf(await handler(call, ownerScope)));
       if (asked) return asked;
     }
     return handler(args);
@@ -353,8 +355,11 @@ export function buildTaskOwnerTools(deps: {
         repo: z.string().min(3).max(150).optional().describe("managed only: a GitHub repository (owner/name) from the owner's list, cloned into the sandbox (read-only). The list says whether the task may also have Tomo commit to its own branch and open a pull request."),
         branch: z.string().min(1).max(200).optional().describe("managed only, with repo: the branch to check out. Default: the repository's default branch."),
       },
-      // The detail is every argument, the brief last: the group message quotes only its start.
-      gated("task_spawn", ({ brief, ...rest }: SpawnArgs) => ({ summary: permissionActionSummary("spawnTask", { title: rest.title.trim() }), detail: JSON.stringify({ ...rest, brief }, null, 2) }),
+      // Held without `quote`: a group's turn has no owner's words to quote,
+      // and the task would take them as the owner's. The detail is every
+      // argument, the brief last: the group message quotes only its start.
+      gated("task_spawn", ({ quote: _quote, ...rest }: SpawnArgs) => rest as SpawnArgs,
+        ({ brief, ...rest }: SpawnArgs) => ({ summary: permissionActionSummary("spawnTask", { title: rest.title.trim() }), detail: JSON.stringify({ ...rest, brief }, null, 2) }),
         async ({ title, brief, quote, model, effort, backend, budget_usd, repo, branch, agent, cwd }: SpawnArgs, scopeOverride?: string) => {
         const c = context("task_spawn", scopeOverride);
         if (!c.ok) return c.error;

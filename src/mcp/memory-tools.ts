@@ -185,7 +185,7 @@ export function buildMemoryTools(deps: { store: () => MemoryStore; access: () =>
         from: z.string().describe("Current path, relative to memory/."),
         to: z.string().describe("New path, relative to memory/."),
       },
-      async ({ from, to }) => write("memory_move", { summary: permissionActionSummary("memoryMove", { from, to }) }, (access) => deps.store().move(access, from, to)),
+      async ({ from, to }) => write("memory_move", { summary: permissionActionSummary("memoryMove", { from, to }), detail: `${from}\n→ ${to}` }, (access) => deps.store().move(access, from, to)),
       { searchHint: "memory move rename archive folder" },
     ),
     tool(

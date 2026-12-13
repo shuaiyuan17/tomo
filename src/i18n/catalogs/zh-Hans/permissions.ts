@@ -6,7 +6,7 @@ export const permissions = {
   group: "🔐 权限请求：{{access}} {{path}}\n理由（agent 填写，未经核实）：{{reason}}\n主人请用“回复”回这条：“可”允许一次（仅限文件工具；shell 需要“永久”），“永久”总是允许，“不”拒绝。{{minutes}} 分钟后失效。",
   action: {
     spawnTask: "开一个后台任务：“{{title}}”",
-    memoryWrite: "改记忆文件 {{path}}（{{tool}}）", memoryMove: "把记忆文件 {{from}} 移到 {{to}}",
+    memoryWrite: "改记忆文件（{{tool}}）：{{path}}", memoryMove: "把记忆文件 {{from}} 移到 {{to}}",
   },
   groupAction: "🔐 权限请求：{{summary}}{{excerpt}}\n主人请用“回复”回这条：“可”允许（只这一次），“不”拒绝。{{minutes}} 分钟后失效。",
   allowedAction: "已允许（{{code}}）：{{summary}}。正在执行。",

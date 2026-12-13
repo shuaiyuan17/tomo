@@ -54,9 +54,10 @@ export type DecisionChannel = "web" | "imessage" | "telegram";
 
 export const PERMISSION_REQUEST_TIMEOUT_MS = 5 * 60_000;
 export const MAX_REASON_LENGTH = 300;
-const MAX_SUMMARY_LENGTH = 300;
-/** An action's detail: the held call in full (a brief, a file's content), shown on the web card. */
-const MAX_ACTION_DETAIL_LENGTH = 40_000;
+/** Longer than this, an action is not put to the owner at all: nothing they approve is ever cut from what they see. */
+const MAX_SUMMARY_LENGTH = 2_500;
+/** An action's detail: the held call in full (a brief, a file's content), shown uncut on the web card. */
+const MAX_ACTION_DETAIL_LENGTH = 150_000;
 /** How much of an action's detail the group message quotes. */
 const GROUP_EXCERPT_LENGTH = 600;
 /** How recent a sandboxed call must be to be shown as the request's trigger. */
@@ -396,6 +397,10 @@ export class PermissionBroker {
    * nothing runs.
    */
   async requestAction(input: PermissionActionInput): Promise<PermissionRequestResult> {
+    // Never cut what the owner approves: too long to show whole is not asked.
+    if (input.summary.length > MAX_SUMMARY_LENGTH || (input.detail?.length ?? 0) > MAX_ACTION_DETAIL_LENGTH) {
+      return { status: "denied", reason: "This call is too long to show the owner whole, so it was not put to them. Make it shorter (a shorter path, less text) and call it again." };
+    }
     const summary = oneLine(input.summary, MAX_SUMMARY_LENGTH);
     const open = [...this.pending.values()].filter((r) => r.groupKey === input.groupKey);
     const same = open.find((r) => r.action?.tool === input.tool && r.action.summary === summary);
@@ -411,7 +416,7 @@ export class PermissionBroker {
       path: "",
       access: "read",
       reason: "",
-      ...(input.detail ? { command: scrubKnownSecrets(input.detail).slice(0, MAX_ACTION_DETAIL_LENGTH) } : {}),
+      ...(input.detail ? { command: scrubKnownSecrets(input.detail) } : {}),
       expiresAt: this.now() + this.timeoutMs,
       action: { tool: input.tool, summary },
       groupKey: input.groupKey,
@@ -474,9 +479,9 @@ export class PermissionBroker {
         log.warn({ err, code: request.code }, "An allowed action failed");
         result = `It failed: ${err instanceof Error ? err.message : String(err)}`;
       }
-      // Ran: a restart from here on does not report it as possibly unfinished.
-      this.deps.ledger.append({ event: "ran", id: request.id, code: request.code, groupKey: request.groupKey });
       this.deps.notifySession(request.sessionKey, request.groupKey, outcome, `${outcomeText(outcome, request)}\n\n${result}`);
+      // Ran and reported: a restart from here on does not report it as possibly unfinished.
+      this.deps.ledger.append({ event: "ran", id: request.id, code: request.code, groupKey: request.groupKey });
     })();
     return { ok: true, outcome };
   }

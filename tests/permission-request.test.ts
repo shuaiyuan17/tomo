@@ -706,7 +706,7 @@ describe("who can answer", () => {
     await vi.waitFor(() => expect(h.broker.views()).toHaveLength(1));
     expect(h.broker.decide(h.broker.views()[0].id, "deny", "web")).toMatchObject({ ok: true });
     release();
-    expect((await asking as { note?: string }).note).toContain("already answered");
+    expect((await asking as { note?: string }).note).toContain("already ended");
   });
 
   it("parseApprovalWord takes one word, case and trailing punctuation aside", () => {

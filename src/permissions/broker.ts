@@ -332,8 +332,8 @@ export class PermissionBroker {
       }
       note = "The request could not be posted in the group as a message the owner can reply to; it is waiting in the web UI.";
     }
-    // Answered on the card while the post was going out: the answer is already on its way as a permission event.
-    if (!this.pending.has(request.id)) note = "The owner has already answered on the web; the answer arrives as a <tomo-event type=\"permission\">.";
+    // Ended (answered on the card, or timed out) while the post was going out: the outcome is already on its way.
+    if (!this.pending.has(request.id)) note = "This request has already ended while it was being posted; how it ended arrives as a <tomo-event type=\"permission\">.";
     return { status: "pending", id: request.id, code: request.code, path, expiresAt: request.expiresAt, ...(note ? { note } : {}) };
   }
 

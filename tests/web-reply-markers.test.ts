@@ -133,3 +133,16 @@ describe("what a reply quotes", () => {
     }
   });
 });
+
+it("normalizes each message only once across many quotes and a prepend", () => {
+  let reads = 0;
+  const history = Array.from({ length: 500 }, (_, i) => ({
+    id: String(i), timestamp: i, get content() { reads++; return `answer ${i}`; },
+  }));
+  const quote = (i: number) => ({ verb: "replying" as const, excerpt: `answer ${i}`, truncated: false });
+  for (let i = 1; i < history.length; i++) expect(findQuoted(history, i, quote(i - 1))).toBe(history[i - 1]);
+  const before = reads;
+  expect(findQuoted([{ id: "old", timestamp: -1, content: "answer -1" }, ...history], 1, quote(-1))?.id).toBe("old");
+  expect(reads).toBe(before);
+  expect(reads).toBeLessThanOrEqual(history.length * 2);
+});

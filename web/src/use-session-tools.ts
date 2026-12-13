@@ -51,13 +51,15 @@ export function useSessionTools(sessionId: string, since: number | null, revisio
       reading = true; again = false;
       const current = ref.current;
       try {
-        if (current.transcript) {
+        if (current.transcript && !scanning.current) {
           const page = await api<SessionTools>(`/sessions/${sessionId}/tools?after=${current.end}&transcript=${encodeURIComponent(current.transcript)}`, { signal: controller.signal });
           if (!controller.signal.aborted && ref.current.transcript === current.transcript) set(mergeTools(ref.current, page, "newer"));
         } else if (!scanning.current) setRescan((value) => value + 1);
       } catch (error) {
         if (controller.signal.aborted) return;
-        if (error instanceof ApiError && error.status === 409) { setRescan((value) => value + 1); return; }
+        // Keep the active poll timer alive across a reset. A slow rescan
+        // must finish before another tail read can use its cursor.
+        if (error instanceof ApiError && error.status === 409) setRescan((value) => value + 1);
       } finally { reading = false; }
       if (controller.signal.aborted) return;
       if (again) schedule(AFTER_EVENT_MS);

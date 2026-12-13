@@ -69,33 +69,65 @@ export function messageText(role: string, content: string): string {
   return body.replace(/\n{3,}/g, "\n\n").trim();
 }
 
-/**
- * The message a reply quotes, among messages earlier in time than the reply:
- * first the nearest whose text EQUALS the excerpt (a message can itself end
- * in "…"); only if none does and the excerpt may be a cut, the nearest that
- * starts with it (minus the trailing "…"). Whitespace is collapsed, as the
- * marker does. Undefined when the excerpt is missing or nothing matches.
- */
-export function findQuoted<T extends { id: string; content: string; timestamp: number; role?: string }>(messages: T[], replyIndex: number, reply: ReplyContext): T | undefined {
-  return quotedMatches(messages, replyIndex, reply)[0];
+interface QuotedMessage { id: string; content: string; timestamp: number; role?: string }
+
+// History pages and their messages are immutable. A prepend changes positions,
+// while mergeLatest keeps unchanged message objects and their normalized text.
+const formsByMessage = new WeakMap<QuotedMessage, string[]>();
+function quoteForms(message: QuotedMessage): string[] {
+  let forms = formsByMessage.get(message);
+  if (!forms) {
+    const raw = normalize(message.content);
+    const text = quotableText(message.role ?? "user", message.content);
+    forms = raw === text ? [raw] : [raw, text];
+    formsByMessage.set(message, forms);
+  }
+  return forms;
 }
 
-/**
- * Every message the quote could be, nearest first: the exact matches, then, when the excerpt may be a
- * cut, the others that start with it (findQuoted takes the first). More than one means its pick is a guess.
- */
-export function quotedMatches<T extends { id: string; content: string; timestamp: number; role?: string }>(messages: T[], replyIndex: number, reply: ReplyContext): T[] {
-  if (!reply.excerpt) return [];
-  const exact = reply.excerpt.replace(/\s+/g, " ").trim();
+// Build only when a quote appears. Both whole and cut excerpts can use
+// the same buckets. A short, cut excerpt needs a full scan.
+const KEY_LENGTH = 24;
+const indexes = new WeakMap<readonly QuotedMessage[], Map<string, number[]>>();
+function quoteIndex(messages: readonly QuotedMessage[]): Map<string, number[]> {
+  let index = indexes.get(messages);
+  if (index) return index;
+  index = new Map();
+  for (let i = 0; i < messages.length; i++) {
+    for (const form of quoteForms(messages[i])) {
+      const key = form.slice(0, KEY_LENGTH);
+      const positions = index.get(key);
+      if (!positions) index.set(key, [i]);
+      else if (positions.at(-1) !== i) positions.push(i);
+    }
+  }
+  indexes.set(messages, index);
+  return index;
+}
+
+/** Nearest earlier exact match, falling back to a prefix only for a cut excerpt. */
+export function findQuoted<T extends QuotedMessage>(messages: readonly T[], replyIndex: number, reply: ReplyContext): T | undefined {
+  return quotedMatches(messages, replyIndex, reply, 1)[0];
+}
+
+/** Exact matches first, nearest first within each group. Two matches already settle ambiguity for a tapback. */
+export function quotedMatches<T extends QuotedMessage>(messages: readonly T[], replyIndex: number, reply: ReplyContext, limit = Infinity): T[] {
+  const exact = reply.excerpt?.replace(/\s+/g, " ").trim();
   if (!exact) return [];
+  const prefix = reply.truncated ? exact.replace(/…$/, "").trimEnd() : "";
   const replyAt = messages[replyIndex]?.timestamp ?? Infinity;
-  const earlier: T[] = [];
-  for (let i = Math.min(replyIndex, messages.length) - 1; i >= 0; i--) if (messages[i].timestamp <= replyAt) earlier.push(messages[i]);
-  // Each message's text as the transcript has it, and as a quote of it reads (quotableText).
-  const forms = (m: T) => [normalize(m.content), quotableText(m.role ?? "user", m.content)];
-  const same = earlier.filter((m) => forms(m).includes(exact));
-  if (!reply.truncated) return same;
-  // A cut excerpt fits every message that starts with it too: those count, after the exact ones.
-  const prefix = exact.replace(/…$/, "").trimEnd();
-  return prefix ? [...same, ...earlier.filter((m) => !same.includes(m) && forms(m).some((form) => form.startsWith(prefix)))] : same;
+  const positions = prefix && prefix.length < KEY_LENGTH ? undefined
+    : quoteIndex(messages).get(exact.slice(0, KEY_LENGTH)) ?? [];
+  const same: T[] = [], partial: T[] = [];
+  for (let i = (positions?.length ?? Math.min(replyIndex, messages.length)) - 1; i >= 0; i--) {
+    const pos = positions ? positions[i] : i;
+    if (pos >= replyIndex || messages[pos].timestamp > replyAt) continue;
+    const message = messages[pos];
+    const forms = quoteForms(message);
+    if (forms.includes(exact)) {
+      same.push(message);
+      if (same.length === limit) return same;
+    } else if (prefix && partial.length < limit && forms.some((form) => form.startsWith(prefix))) partial.push(message);
+  }
+  return partial.length ? same.concat(partial.slice(0, limit - same.length)) : same;
 }

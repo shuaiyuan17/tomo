@@ -122,8 +122,7 @@ describe("with older history still to load", () => {
   it("the conversation says whether older history is left to load", () => {
     const source = readFileSync(resolve(import.meta.dirname, "../web/src/conversation.tsx"), "utf8");
     expect(source).toMatch(/const complete = !history\.nextCursor;/);
-    expect(source).toMatch(/pilledTapbacks\(history\.messages, pendingWithoutSent, complete\)/);
-    expect(source).toMatch(/collectReactions\(history\.messages, pendingWithoutSent, webReactions, group, complete\)/);
+    expect(source).toMatch(/reactionState\(history\.messages, pendingWithoutSent, webReactions, group, complete\)/);
   });
   it("a long quote names its message anyway", () => {
     expect(collectReactions(loaded, [], {}, false, false).get("2")?.[0].reaction.kind).toBe("love");

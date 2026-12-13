@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { SubagentPage, WebTask } from "../src/web/protocol.js";
 import { SubagentView } from "../web/src/subagent-view.js";
-import { useNow } from "../web/src/use-now.js";
+import { useItemTime, useNow } from "../web/src/use-now.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -76,4 +76,20 @@ it("a subagent transcript: jumping to the latest while earlier steps load leaves
   expect(buttons().some((b) => b.disabled)).toBe(true);
   await act(async () => button(/latest/i)!.click());
   await vi.waitFor(() => act(async () => { expect(button(/earlier/i)?.disabled).toBe(false); }));
+});
+
+it("updates a Shelf timestamp by seconds only during its first minute", () => {
+  vi.useFakeTimers();
+  const at = Date.now() - 58_000;
+  let renders = 0;
+  function Stamp() { renders++; return <span>{useItemTime(at) - at}</span>; }
+  act(() => root.render(<Stamp />));
+  act(() => { vi.advanceTimersByTime(1_000); });
+  expect(host.textContent).toBe("59000");
+  act(() => { vi.advanceTimersByTime(1_000); });
+  const firstMinute = renders;
+  act(() => { vi.advanceTimersByTime(59_000); });
+  expect(renders).toBe(firstMinute);
+  act(() => { vi.advanceTimersByTime(1_000); });
+  expect(host.textContent).toBe("120000");
 });

@@ -53,3 +53,17 @@ describe("useSessionTools without a transcript to continue from", () => {
     expect(state.transcript).toBe("t1");
   });
 });
+
+it("resumes active polling after a 409, without restarting a slow replacement scan", async () => {
+  const { ApiError } = await import("../web/src/api.js");
+  render(true);
+  await act(async () => calls[0].resolve(page("t1")));
+  await pass(200);
+  await act(async () => calls[1].reject(new ApiError(409, "reset")));
+  expect(calls[2].path).toContain("from=0");
+  await pass(TOOLS_POLL_MS * 2);
+  expect(calls).toHaveLength(3);
+  await act(async () => calls[2].resolve(page("t2")));
+  await pass(TOOLS_POLL_MS);
+  expect(calls[3].path).toContain("after=10&transcript=t2");
+});

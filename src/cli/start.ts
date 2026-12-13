@@ -433,7 +433,7 @@ async function startForeground(): Promise<void> {
           current: () => agent.credentialBroker?.formRequest("web") ?? null,
           submit: (id, input) => agent.credentialBroker!.fulfill(id, input),
         } } : {}) } satisfies AllDeps<WebChannelOptions, "now" | "credentials">;
-      if (config.subscriptionRouting.enabled) {
+      if (config.subscriptionRouting?.enabled) {
         const { getOwnerSubscriptionMonitor } = await import("../agent/owner-provider-routing.js");
         const monitor = getOwnerSubscriptionMonitor();
         if (monitor) {

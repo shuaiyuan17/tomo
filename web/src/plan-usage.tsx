@@ -100,7 +100,7 @@ export const PlanUsage = memo(function PlanUsage({ ready, locked, live }: { read
     void load(true);
   }, [liveKey, ready, load]);
   const liveNotice = rateLimitNotice(live, now);
-  const { main, scoped } = useMemo(() => splitWindows(usage?.providerAccounts ? [] : usage?.windows ?? []), [usage?.providerAccounts, usage?.windows]);
+  const { main, scoped } = useMemo(() => splitWindows(usage?.windows ?? []), [usage?.windows]);
   const notice = failed ? t("usage.unreachable") : usage && usageNotice(usage);
   return <section className="mt-7 px-0.5" aria-labelledby="usage-heading">
     <div className="mb-2 flex items-center justify-between gap-2">
@@ -109,7 +109,8 @@ export const PlanUsage = memo(function PlanUsage({ ready, locked, live }: { read
         className="-my-1 size-7 rounded-lg text-muted-foreground max-phone:-my-2 max-phone:size-11 hover:bg-foreground/[0.07] hover:text-foreground [&_svg:not([class*='size-'])]:size-3.5">
         <RefreshCw className={cn(spinning && "animate-spin")} onAnimationIteration={() => { if (!loading) setSpinning(false); }} strokeWidth={1.75} /></Button>
     </div>
-    {!usage?.providerAccounts && liveNotice && <p className="m-0 mb-3 text-[12px] leading-relaxed font-medium text-warn" role="status">{liveNotice}</p>}
+    {!usage?.providerAccounts && <>
+    {liveNotice && <p className="m-0 mb-3 text-[12px] leading-relaxed font-medium text-warn" role="status">{liveNotice}</p>}
     {!usage && !failed && <p className="m-0 text-[13px] text-muted-foreground" role="status">{locked ? t("usage.locked") : t("state.loading")}</p>}
     {main.length > 0 && <div className="space-y-3">{main.map((window) => <UsageRow key={window.id} title={windowTitle(window)} window={window} now={now} />)}</div>}
     {scoped.length > 0 && <Collapsible className="group/models mt-3">
@@ -117,6 +118,7 @@ export const PlanUsage = memo(function PlanUsage({ ready, locked, live }: { read
         <ChevronRight className="size-3.5 transition-transform group-data-[state=open]/models:rotate-90" />{t("usage.byModel", { count: scoped.length })}</CollapsibleTrigger>
       <CollapsibleContent><div className="space-y-3 pt-2.5">{scoped.map((window) => <UsageRow key={window.id} title={windowTitle(window)} window={window} now={now} compact />)}</div></CollapsibleContent>
     </Collapsible>}
+    </>}
     {usage?.providerAccounts && <div className="space-y-3">
       {!usage.providerAccounts.some((account) => account.next) && <p className="m-0 text-[12px] text-muted-foreground">{t("usage.provider.none")}</p>}
       {usage.providerAccounts.map((account) => {

@@ -119,6 +119,9 @@ export function ownerTurnExecution(opts: RouteOptions) {
           // A transient 429, per-model cap or ETIMEDOUT must not move a private conversation.
           await opts.quota.refresh();
           check();
+          if (from === "codex" && err instanceof CodexOwnerTurnError && err.kind === "quota") {
+            opts.quota.reject("codex");
+          }
           const other = from === "claude" ? "codex" : "claude";
           const rows = opts.quota.rows();
           if (!rows.some((r) => r.provider === from && r.state === "exhausted")

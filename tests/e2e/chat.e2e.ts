@@ -2237,12 +2237,12 @@ it("shows each Claude login and the selected Codex subscription in the phone dra
     }
     await card.getByRole("button", { name: "Refresh plan usage" }).click();
     await browserExpect.poll(() => read.mock.calls.some(([refresh]) => refresh)).toBe(true);
+    await card.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
     expect(await page.evaluate(() => document.documentElement.scrollWidth === document.documentElement.clientWidth)).toBe(true);
     expect(await card.evaluate((el) => [el, ...el.querySelectorAll("p, [role=progressbar]")].every((e) => {
       const rect = e.getBoundingClientRect();
-      return rect.left >= 0 && rect.right <= innerWidth && e.scrollWidth <= e.clientWidth;
+      return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight && e.scrollWidth <= e.clientWidth;
     }))).toBe(true);
-    await page.screenshot({ path: "/tmp/tomo-cross-provider-usage-375.png" });
   } finally {
     read.mockRestore();
   }

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { withConfigLockSync } from "../config-file.js";
 import { backupConfigFile } from "../agent/model-switch.js";
@@ -19,7 +19,7 @@ export interface VoiceSettingsAccess {
 
 export type VoiceSettingsChange =
   | { ok: true; settings: WebVoiceSettings; changed: boolean }
-  | { ok: false; reason: "speech_unavailable" | "unsupported_language" | "write_failed" };
+  | { ok: false; reason: "speech_unavailable" | "speech_preparing" | "unsupported_language" | "write_failed" };
 
 /** How long the page waits for the locale list (the first one builds the helper). */
 export const VOICE_LOCALES_WAIT_MS = 15_000;
@@ -36,22 +36,43 @@ export interface VoiceSettingsDeps {
   waitMs?: number;
 }
 
+/**
+ * config.json as it is on disk; {} only when nothing is there at all. A
+ * symlink whose target is gone (a volume not mounted) throws rather than
+ * reading as empty, so the write does not replace it with a near-empty file.
+ */
+function readConfig(path: string): Record<string, unknown> {
+  try { lstatSync(path); } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return {};
+    throw err;
+  }
+  return JSON.parse(readFileSync(path, "utf-8")) as Record<string, unknown>;
+}
+
+const PREPARING = Symbol("preparing");
+
 /** BCP 47 compares case-insensitively; `_` is the same as `-`. */
 const same = (a: string, b: string) => a.replace(/_/g, "-").toLowerCase() === b.replace(/_/g, "-").toLowerCase();
 
 export function createVoiceSettings(deps: VoiceSettingsDeps): VoiceSettingsAccess {
   const waitMs = deps.waitMs ?? VOICE_LOCALES_WAIT_MS;
-  const locales = async (): Promise<string[] | null> => {
+  // Past the wait the helper is still being built (the first build can take
+  // minutes): reported as preparing, not unavailable, and the page asks again.
+  const locales = async (): Promise<string[] | null | typeof PREPARING> => {
     let timer: NodeJS.Timeout | undefined;
-    const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), waitMs); timer.unref?.(); });
+    const late = new Promise<typeof PREPARING>((resolve) => { timer = setTimeout(() => resolve(PREPARING), waitMs); timer.unref?.(); });
     try { return await Promise.race([deps.locales().catch(() => null), late]); }
     finally { clearTimeout(timer); }
   };
-  const view = async (): Promise<WebVoiceSettings> => ({ language: deps.voice.language, locales: await locales() });
+  const view = async (): Promise<WebVoiceSettings> => {
+    const list = await locales();
+    return list === PREPARING ? { language: deps.voice.language, locales: null, preparing: true } : { language: deps.voice.language, locales: list };
+  };
   return {
     view,
     async set(requested) {
       const list = await locales();
+      if (list === PREPARING) return { ok: false, reason: "speech_preparing" };
       if (!list) return { ok: false, reason: "speech_unavailable" };
       const parsed = voiceLanguageSchema.safeParse(requested);
       const match = parsed.success ? list.find((l) => same(l, parsed.data)) : undefined;
@@ -63,9 +84,7 @@ export function createVoiceSettings(deps: VoiceSettingsDeps): VoiceSettingsAcces
         mkdirSync(dirname(configPath), { recursive: true });
         // Shared config lock, re-read inside it: other keys are kept as they are on disk.
         withConfigLockSync(configPath, () => {
-          const cfg = existsSync(configPath)
-            ? JSON.parse(readFileSync(configPath, "utf-8")) as Record<string, unknown>
-            : {};
+          const cfg = readConfig(configPath);
           const voice = cfg.voice && typeof cfg.voice === "object" && !Array.isArray(cfg.voice) ? cfg.voice as Record<string, unknown> : {};
           cfg.voice = { ...voice, language: match };
           backup();

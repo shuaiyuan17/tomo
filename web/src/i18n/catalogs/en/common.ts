@@ -29,6 +29,7 @@ export const common = {
   voice: {
     heading: "Voice messages", note: "Voice messages are transcribed on this Mac in this language, and a voice reply is spoken in it. Applies to the next voice message.",
     unavailable: "On-device speech recognition isn't available on this Mac; set voice.language in config.json.",
+    preparing: "Getting speech recognition ready on this Mac (first use)…",
     offline: "Shown once connected.", unreadable: "Couldn't read the voice setting.", loading: "Loading…",
     error: { speechUnavailable: "Speech recognition isn't available on this Mac.", unsupported: "This Mac can't transcribe that language.",
       restarted: "Tomo restarted. Reload the page and try again.", unavailable: "Couldn't save. Try again." },

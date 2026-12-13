@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronsUpDown, Mic } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -18,6 +18,8 @@ export function voiceLocaleLabel(locale: string, uiLanguage: string): string {
   } catch { return locale; }
 }
 
+/** How soon a card whose speech helper is still being built asks again. */
+export const VOICE_PREPARING_RETRY_MS = 5_000;
 
 /**
  * The voice message language (config `voice.language`), in the Study's Config
@@ -33,6 +35,13 @@ export function VoiceSetting({ reload, mutator }: { reload: number; mutator: Mut
   const pickedByPointer = useRef(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const view = resource.state === "ready" ? resource.value : undefined;
+  // The first use builds the speech helper (can take minutes): ask again until it is ready.
+  const preparing = view?.preparing === true;
+  useEffect(() => {
+    if (!preparing) return;
+    const timer = setTimeout(refetch, VOICE_PREPARING_RETRY_MS);
+    return () => clearTimeout(timer);
+  }, [preparing, refetch, view]);
   const locales = view?.locales ?? null;
   const options = locales && view && !locales.some((l) => l.toLowerCase() === view.language.toLowerCase()) ? [view.language, ...locales] : locales;
   const canPick = !!view && !!locales && mutator.live && !!mutator.bootstrap && !busy;
@@ -47,11 +56,13 @@ export function VoiceSetting({ reload, mutator }: { reload: number; mutator: Mut
     } finally { setBusy(false); refetch(); }
   };
   const errorText = error === "speech_unavailable" ? t("voice.error.speechUnavailable")
+    : error === "speech_preparing" ? t("voice.preparing")
     : error === "unsupported_language" ? t("voice.error.unsupported")
     : error === "epoch_changed" ? t("voice.error.restarted")
     : t("voice.error.unavailable");
   const note = resource.state === "error" ? t("voice.unreadable")
     : !view ? t("voice.note")
+    : preparing ? t("voice.preparing")
     : !locales ? t("voice.unavailable")
     : !mutator.live ? t("voice.offline")
     : t("voice.note");

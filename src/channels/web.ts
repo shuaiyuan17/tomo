@@ -125,7 +125,7 @@ const MODEL_REFUSAL_STATUS: Record<ModelSwitchRefusal, number> = {
 };
 /** HTTP status of each refused voice language change; the reason is the error code. */
 const VOICE_REFUSAL_STATUS: Record<Exclude<VoiceSettingsChange, { ok: true }>["reason"], number> = {
-  speech_unavailable: 409, unsupported_language: 422, write_failed: 503,
+  speech_unavailable: 409, speech_preparing: 503, unsupported_language: 422, write_failed: 503,
 };
 /** `taken`: the model is known to have this message (its own echo into a running turn). */
 interface Receipt { digest: string; request: WebRequest; settled: boolean; taken?: boolean }

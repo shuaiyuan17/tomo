@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createVoiceSettings, type VoiceSettingsAccess } from "../src/voice/settings.js";
@@ -53,6 +53,23 @@ describe("voice language from the web", () => {
     expect(saved()).toEqual({ voice: { language: "ja-JP" } });
   });
 
+  it("refuses to write through a config symlink whose target is gone, leaving the link in place", async () => {
+    symlinkSync(join(dir, "unmounted", "config.json"), configPath);
+    const voice = { language: "en-US" };
+    const settings = createVoiceSettings({ voice, configPath, locales: async () => LOCALES, backup: () => {} });
+    expect(await settings.set("ja-JP")).toEqual({ ok: false, reason: "write_failed" });
+    expect(lstatSync(configPath).isSymbolicLink()).toBe(true);
+    expect(voice.language).toBe("en-US");
+  });
+
+  it("while the helper is still being built: preparing, not unavailable, and a pick is refused as such", async () => {
+    const voice = { language: "en-US" };
+    const settings = createVoiceSettings({ voice, configPath, locales: () => new Promise(() => {}), backup: () => {}, waitMs: 5 });
+    expect(await settings.view()).toEqual({ language: "en-US", locales: null, preparing: true });
+    expect(await settings.set("ja-JP")).toEqual({ ok: false, reason: "speech_preparing" });
+    expect(existsSync(configPath)).toBe(false);
+  });
+
   it("refuses a language this Mac can't transcribe, or any when speech is unavailable, writing nothing", async () => {
     writeFileSync(configPath, "{}");
     const voice = { language: "en-US" };
@@ -66,12 +83,6 @@ describe("voice language from the web", () => {
     expect(await broken.view()).toEqual({ language: "en-US", locales: null });
     expect(saved()).toEqual({});
     expect(voice.language).toBe("en-US");
-  });
-
-  it("does not keep the page waiting on a slow locale list", async () => {
-    const voice = { language: "en-US" };
-    const settings = createVoiceSettings({ voice, configPath, locales: () => new Promise(() => {}), backup: () => {}, waitMs: 20 });
-    expect(await settings.view()).toEqual({ language: "en-US", locales: null });
   });
 
   it("keeps the old language when config.json can't be written", async () => {

@@ -80,6 +80,20 @@ describe("the voice language card", () => {
     expect(card().querySelector('[role="alert"]')?.textContent).toBe("This Mac can't transcribe that language.");
   });
 
+  it("while speech is being prepared says so and asks again until the locales come", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await show({ language: "en-US", locales: null, preparing: true });
+      expect(picker().disabled).toBe(true);
+      expect(card().textContent).toContain("Getting speech recognition ready");
+      answers.set("/voice", { language: "en-US", locales: ["en-US", "zh-CN"] });
+      await act(async () => { vi.advanceTimersByTime(5_000); });
+      await act(async () => {});
+      expect(picker().disabled).toBe(false);
+      expect(card().textContent).not.toContain("Getting speech recognition ready");
+    } finally { vi.useRealTimers(); }
+  });
+
   it("is read-only without on-device speech, offline, or when the setting can't be read", async () => {
     await show({ language: "ja-JP", locales: null });
     expect(picker().disabled).toBe(true);

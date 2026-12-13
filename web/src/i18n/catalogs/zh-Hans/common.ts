@@ -31,6 +31,7 @@ export const common = {
   voice: {
     heading: "语音消息", note: "收到的语音会在这台 Mac 上按这个语言转成文字，回复的语音也用这个语言。从下一条语音开始生效。",
     unavailable: "这台 Mac 不支持本机语音识别；可以在 config.json 里设置 voice.language。",
+    preparing: "正在这台 Mac 上准备语音识别（第一次使用）…",
     offline: "连接后显示。", unreadable: "读取不到语音设置。", loading: "加载中…",
     error: { speechUnavailable: "这台 Mac 不支持语音识别。", unsupported: "这台 Mac 不能识别这个语言。",
       restarted: "Tomo 已重启，刷新页面后再试。", unavailable: "保存失败，请再试一次。" },

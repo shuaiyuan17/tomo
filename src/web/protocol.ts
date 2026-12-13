@@ -891,6 +891,8 @@ export interface WebVoiceSettings {
   language: string;
   /** SpeechTranscriber.supportedLocales (BCP 47); null: on-device speech is not available here, the setting is read-only. */
   locales: string[] | null;
+  /** The speech helper is still being built (first use): `locales` is not known yet; ask again shortly. */
+  preparing?: boolean;
 }
 /** A new voice language (POST /voice); one of `locales`. */
 export const voiceLanguageChangeSchema = z.object({ language: z.string().trim().min(2).max(35), confirm: z.literal(true) }).strict();

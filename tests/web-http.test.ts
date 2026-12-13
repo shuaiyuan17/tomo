@@ -55,6 +55,8 @@ beforeEach(async () => {
       if (input.method === "task-action") return channel.taskAction(input.sessionId, input.taskId, input.action);
       if (input.method === "task") return channel.task(input.sessionId, input.taskId, input.output);
       if (input.method === "usage") return channel.usage(input.refresh);
+      if (input.method === "voice") return channel.voiceSettings();
+      if (input.method === "voice-language") return channel.setVoiceLanguage(input.language);
       if (input.method === "subsessions") return channel.subsessionList(input.query);
       if (input.method === "subsession") return channel.subsession(input.id);
       if (input.method === "subsession-message") return channel.messageSubsession(input.id, input.input);
@@ -78,6 +80,7 @@ const MUTATION_ROUTES: MutationRoute[] = [
   { name: "PATCH cron", method: "PATCH", path: () => "/api/v1/cron/job-1", epoch: "daemon" },
   { name: "DELETE cron", method: "DELETE", path: () => "/api/v1/cron/job-1", epoch: "daemon" },
   { name: "POST models", method: "POST", path: () => "/api/v1/models", epoch: "daemon" },
+  { name: "POST voice", method: "POST", path: () => "/api/v1/voice", epoch: "daemon" },
   { name: "POST mcp/reconnect", method: "POST", path: () => "/api/v1/mcp/reconnect", epoch: "daemon" },
   { name: "POST restart", method: "POST", path: () => "/api/v1/restart", epoch: "daemon" },
   { name: "POST mcp/servers", method: "POST", path: () => "/api/v1/mcp/servers", epoch: "daemon" },
@@ -99,6 +102,20 @@ const MUTATION_ROUTES: MutationRoute[] = [
   { name: "POST messages/<id>/dismiss", method: "POST", path: () => `/api/v1/messages/${randomUUID()}/dismiss`, epoch: "format" },
   { name: "DELETE uploads/<id>", method: "DELETE", path: () => `/api/v1/uploads/${"0".repeat(32)}`, epoch: "none" },
 ];
+
+describe("the voice language routes", () => {
+  it("reads and sets through the daemon, refusing a body without confirm", async () => {
+    // This channel has no voice settings: the daemon answers 503 for both, after the gate let them through.
+    expect([(await call("/api/v1/voice")).status]).toEqual([503]);
+    const post = (body: unknown) => call("/api/v1/voice", { method: "POST", body: JSON.stringify(body), headers: { ...mutationHeaders(), "content-type": "application/json" } });
+    const refused = await post({ language: "zh-CN" });
+    expect([refused.status, refused.json().error]).toEqual([400, "invalid_voice_language"]);
+    expect(writeRpcs).toEqual([]);
+    const sent = await post({ language: "zh-CN", confirm: true });
+    expect([sent.status, sent.json().error]).toEqual([503, "service_unavailable"]);
+    expect(writeRpcs).toEqual(["voice-language"]);
+  });
+});
 
 describe("the write gate", () => {
   const send = (route: MutationRoute, headers: Headers) => call(route.path(), { method: route.method, body: route.body?.() ?? "{}",

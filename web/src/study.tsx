@@ -26,6 +26,7 @@ import { i18n, useTranslation } from "./i18n/index.js";
 
 import { card, Empty, meta, Status, type Mutator } from "./study-ui.js";
 import { LanguageSetting } from "./language-setting.js";
+import { VoiceSetting } from "./voice-setting.js";
 import { SPRING, useArrival } from "./motion.js";
 
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
@@ -124,7 +125,7 @@ export function Study({ page, onPage, session, reload, inert, mutator, focus, cr
           {page === "cron" && <Cron reload={key + cronRevision} mutator={mutator} focus={focus ?? null} />}
           {page === "mcp" && <Mcp reload={key} mutator={mutator} ownerId={mutator.bootstrap?.ownerId} />}
           {page === "skills" && <Skills reload={key} />}
-          {page === "config" && <Config reload={key} />}
+          {page === "config" && <Config reload={key} mutator={mutator} />}
         </div>
       </div>
     </Tabs>
@@ -248,7 +249,7 @@ function formatValue(field: WebConfigField): ReactNode {
   return <span className="font-mono text-xs [overflow-wrap:anywhere]">{String(value)}</span>;
 }
 
-function Config({ reload }: { reload: number }) {
+function Config({ reload, mutator }: { reload: number; mutator: Mutator }) {
   const { t } = useTranslation(["study", "common"]);
   const [resource] = useResource<WebConfigView>("/config", reload);
   const value = resource.state === "ready" ? resource.value : undefined;
@@ -264,6 +265,7 @@ function Config({ reload }: { reload: number }) {
   }, [value]);
   return <>
     <LanguageSetting />
+    <VoiceSetting reload={reload} mutator={mutator} />
     <Status resource={resource} empty={value?.missing ? <Empty icon={<SlidersHorizontal strokeWidth={1.75} />}>{t("config.missing")}</Empty> : undefined}>
     {value && <>
       <p className={cn(meta, "mt-0 mb-4")}>{t("config.note", { when: formatWhen(value.modifiedAt) })}</p>

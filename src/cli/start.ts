@@ -301,6 +301,7 @@ async function startForeground(): Promise<void> {
   // background now so the first voice message does not wait for it.
   const { AppleSpeechEngine } = await import("../voice/speech.js");
   const { createVoiceTranscriber } = await import("../voice/inbound.js");
+  const { createVoiceSettings } = await import("../voice/settings.js");
   const speechEngine = new AppleSpeechEngine({ tomoHome: config.tomoHome });
   const transcribeVoice = createVoiceTranscriber(speechEngine, () => config.voice.language);
   if (process.platform === "darwin") void speechEngine.binary();
@@ -414,6 +415,7 @@ async function startForeground(): Promise<void> {
         taskModel: subagentModelReader({ owner: config.owner, sessionsDir: config.sessionsDir, sdkSessionsDir: config.sdkSessionsDir }),
         usage: (refresh) => usageCache.get(refresh),
         models: { view: (key) => agent.webModelView(key), switch: (key, model, from) => agent.switchModelFromWeb(key, model, from) },
+        voice: createVoiceSettings({ voice: config.voice, locales: () => speechEngine.supportedLocales() }),
         sessionKeys: sessionKeysReader({ owner: config.owner, sessionsDir: config.sessionsDir, sdkSessionsDir: config.sdkSessionsDir }),
         home: { view: () => home.web(), snapshot: (input) => home.deliverSnapshot(input) },
         subsessions: agent.webSubsessions(),

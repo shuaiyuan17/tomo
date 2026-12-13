@@ -8,6 +8,7 @@ import type { Channel, CommandHandler, IncomingMessage, MessageHandler, MessageR
 import { markDefiniteFailure } from "./types.js";
 import { watchBus, type WatchBus } from "../watch/bus.js";
 import type { WatchEvent, WatchTask } from "../watch/protocol.js";
+import type { VoiceSettingsAccess, VoiceSettingsChange } from "../voice/settings.js";
 import type { SdkSignal } from "../agent/sdk-signals.js";
 import { isGroupSessionKey, isTaskSessionKey, legacySessionKeysForBinding, taskIdFromSessionKey } from "../sessions/keys.js";
 import { webSessionId } from "../web/owner.js";
@@ -25,7 +26,7 @@ import type { ImageAttachment } from "./types.js";
 import type { JournalEntry, Resolution, WebRequestJournal } from "../web/request-journal.js";
 import type { ModelSwitchOutcome, ModelSwitchRefusal } from "../agent/model-switch.js";
 import type { SubsessionDoneInput, SubsessionMessageInput, WebSubsession, WebSubsessionDetail, WebSubsessionDoneResult, WebSubsessionList, WebSubsessionMessageResult } from "../web/protocol.js";
-import type { WebCredentialRequest, WebCredentialResult, WebCredentialSubmit, WebHome, WebModelChangeResult, WebModelView, WebPermissionDecision, WebPermissionRequest, WebPermissionResult, WebPermissionRevokeResult } from "../web/protocol.js";
+import type { WebCredentialRequest, WebCredentialResult, WebCredentialSubmit, WebHome, WebModelChangeResult, WebModelView, WebPermissionDecision, WebPermissionRequest, WebPermissionResult, WebPermissionRevokeResult, WebVoiceSettings } from "../web/protocol.js";
 import { modelLabel } from "../models.js";
 import { formatReactionMarker, formatReplyContextMarker } from "./text-utils.js";
 import { MAX_BUFFER_BYTES, messageInputSchema, WEB_CHAT_ID, WEB_REACTIONS, WEB_REQUEST_QUOTE_LIMIT, WebError, type WebReaction, type WebReply, type MessageInput, type TaskOutput, type WebCompaction, type WebCompactResult, type WebCompactState, type WebEvent, type WebRateLimit, type TaskAction, type WebStopResult, type WebTaskActionResult, type WebTurnStatus, type WebUsage, type WebRequest, type WebTaskAccess, type WebFiledFile, type WebSentFile } from "../web/protocol.js";
@@ -122,6 +123,10 @@ const MODEL_REFUSAL_STATUS: Record<ModelSwitchRefusal, number> = {
   unknown_model: 422, gateway_required: 422, gateway_unroutable: 422,
   model_changed: 409, turn_in_flight: 409, persist_failed: 503,
 };
+/** HTTP status of each refused voice language change; the reason is the error code. */
+const VOICE_REFUSAL_STATUS: Record<Exclude<VoiceSettingsChange, { ok: true }>["reason"], number> = {
+  speech_unavailable: 409, speech_preparing: 503, unsupported_language: 422, write_failed: 503,
+};
 /** `taken`: the model is known to have this message (its own echo into a running turn). */
 interface Receipt { digest: string; request: WebRequest; settled: boolean; taken?: boolean }
 /** Snapshot bytes a request holds while its text is kept: the text and what it replied to. */
@@ -178,6 +183,8 @@ export interface WebChannelOptions {
   usage?: (refresh: boolean) => Promise<WebUsage>;
   /** The Study's Model page: a session key's model, and the agent's shared model switch. */
   models?: WebModelAccess;
+  /** The Config tab's voice language (src/voice/settings.ts); absent: 503. */
+  voice?: VoiceSettingsAccess;
   /** Every key in the session registry: where a group's browser session id is looked up. */
   sessionKeys?: () => readonly string[];
   /** Tomo's home (scene, status, snapshots); absent: the Home page has nothing to show (503). */
@@ -247,6 +254,7 @@ export class WebChannel implements Channel {
   private readonly taskControl: { stop: (sessionKey: string, taskId: string) => Promise<boolean>; background: (sessionKey: string, toolUseId: string) => Promise<boolean> } | undefined;
   private readonly taskOutput: ((sessionKey: string, taskId: string) => Promise<TaskOutput | undefined>) | undefined;
   private readonly models: WebModelAccess | undefined;
+  private readonly voice: VoiceSettingsAccess | undefined;
   private readonly sessionKeys: (() => readonly string[]) | undefined;
   private readonly homeAccess: WebHomeAccess | undefined;
   private readonly credentials: WebCredentialAccess | undefined;
@@ -278,6 +286,7 @@ export class WebChannel implements Channel {
     this.permissions = options.permissions;
     this.subsessionAccess = options.subsessions;
     this.models = options.models;
+    this.voice = options.voice;
     this.sessionKeys = options.sessionKeys;
     this.usageReader = options.usage;
     this.stopTurn = options.stop;
@@ -878,6 +887,21 @@ export class WebChannel implements Channel {
     }
     return { status: outcome.changed ? "switched" : "unchanged",
       model: { id: outcome.model, label: modelLabel(outcome.model) }, previous: { id: outcome.previous, label: modelLabel(outcome.previous) } };
+  }
+
+  /** The voice language and the locales this Mac can transcribe. */
+  async voiceSettings(): Promise<WebVoiceSettings> {
+    if (!this.voice) throw new WebError(503, "service_unavailable");
+    return this.voice.view();
+  }
+
+  /** Set config voice.language from the Config tab; used from the next voice message on. */
+  async setVoiceLanguage(language: string): Promise<WebVoiceSettings> {
+    if (!this.voice) throw new WebError(503, "service_unavailable");
+    if (this.tornDown) throw new WebError(503, "ingress_closed");
+    const outcome = await this.voice.set(language);
+    if (!outcome.ok) throw new WebError(VOICE_REFUSAL_STATUS[outcome.reason], outcome.reason);
+    return outcome.settings;
   }
 
   private setCompactState(state: WebCompactState): void {

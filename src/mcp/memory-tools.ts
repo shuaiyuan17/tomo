@@ -1,6 +1,6 @@
 import { tool as sdkTool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
-import { LIST_MAX_ENTRIES, MemoryStore, MemoryToolError, SUBSESSION_WRITE_FOLDER, type MemoryAccess } from "../memory/store.js";
+import { CONTENT_FILE_REFUSAL, LIST_MAX_ENTRIES, MemoryStore, MemoryToolError, SUBSESSION_WRITE_FOLDER, type MemoryAccess } from "../memory/store.js";
 import { CONTENT_FILE_MAX_BYTES } from "../memory/content-file.js";
 import { permissionActionSummary } from "../permissions/broker.js";
 import type { ToolText } from "./subsession-tools.js";
@@ -57,7 +57,7 @@ export function buildMemoryTools(deps: { store: () => MemoryStore; access: () =>
    * had when it asked, plus leave for this one write (never private/, another
    * group's folder, or MEMORY.md: the store still refuses those).
    */
-  const write = async (name: string, describe: { summary: string; detail?: string }, fn: (access: MemoryAccess) => string): Promise<ToolText> => {
+  const write = async (name: string, describe: { summary: string; detail?: string }, paths: unknown[], fn: (access: MemoryAccess) => string): Promise<ToolText> => {
     const access = deps.access();
     try {
       return ok(fn(access));
@@ -65,6 +65,11 @@ export function buildMemoryTools(deps: { store: () => MemoryStore; access: () =>
       if (!(err instanceof MemoryToolError)) throw err;
       if (err.code === "outside_group" && deps.askOwner) {
         const allowed: MemoryAccess = { ...access, outsideGroupAllowed: true };
+        // Asked only when, allowed, it could run: every path (a move's destination too) passes the store's other rules.
+        try { deps.store().checkWritable(allowed, paths); } catch (e) {
+          if (e instanceof MemoryToolError) return failed(name, e);
+          throw e;
+        }
         const asked = await deps.askOwner({ tool: name, ...describe }, async () => {
           try { return fn(allowed); } catch (e) {
             if (e instanceof MemoryToolError) return `${name} failed: ${e.message}`;
@@ -145,7 +150,9 @@ export function buildMemoryTools(deps: { store: () => MemoryStore; access: () =>
       if ((content === undefined) === (content_file === undefined)) {
         return failed("memory_write", new MemoryToolError("Give exactly one of content (the text) and content_file (an absolute path to a file holding it)."));
       }
-      return write("memory_write", writeSummary("memory_write", path, content),
+      // A group turn never loads content from a file; refused before anything is asked.
+      if (content_file !== undefined && deps.access().privateBarred) return failed("memory_write", new MemoryToolError(CONTENT_FILE_REFUSAL));
+      return write("memory_write", writeSummary("memory_write", path, content), [path],
         (access) => deps.store().writeFile(access, path, content ?? { file: content_file! }, if_version));
     },
     { searchHint: "memory write create replace save file remember" },
@@ -158,7 +165,7 @@ export function buildMemoryTools(deps: { store: () => MemoryStore; access: () =>
       content: z.string().min(1).describe("The text to add."),
       create: z.boolean().optional().describe("Create the file if it doesn't exist; only under a journal/ folder."),
     },
-    async ({ path, content, create }) => write("memory_append", writeSummary("memory_append", path, content), (access) => deps.store().append(access, path, content, create === true)),
+    async ({ path, content, create }) => write("memory_append", writeSummary("memory_append", path, content), [path], (access) => deps.store().append(access, path, content, create === true)),
     { searchHint: "memory append add line journal note" },
   );
   if (sub) return [...reads, writeTool, append];
@@ -174,7 +181,7 @@ export function buildMemoryTools(deps: { store: () => MemoryStore; access: () =>
         old: z.string().min(1).describe("The exact text to replace; must appear exactly once."),
         new: z.string().describe("What replaces it. Empty deletes it."),
       },
-      async (args) => write("memory_str_replace", writeSummary("memory_str_replace", args.path, `- ${args.old}\n+ ${args.new}`),
+      async (args) => write("memory_str_replace", writeSummary("memory_str_replace", args.path, `- ${args.old}\n+ ${args.new}`), [args.path],
         (access) => deps.store().strReplace(access, args.path, args.old, args.new)),
       { searchHint: "memory edit replace correct update line fix" },
     ),
@@ -186,7 +193,7 @@ export function buildMemoryTools(deps: { store: () => MemoryStore; access: () =>
         from: z.string().describe("Current path, relative to memory/."),
         to: z.string().describe("New path, relative to memory/."),
       },
-      async ({ from, to }) => write("memory_move", { summary: permissionActionSummary("memoryMove", { from, to }), detail: `${from}\n→\n${to}` }, (access) => deps.store().move(access, from, to)),
+      async ({ from, to }) => write("memory_move", { summary: permissionActionSummary("memoryMove", { from, to }), detail: `${from}\n→\n${to}` }, [from, to], (access) => deps.store().move(access, from, to)),
       { searchHint: "memory move rename archive folder" },
     ),
     tool(
@@ -196,7 +203,7 @@ export function buildMemoryTools(deps: { store: () => MemoryStore; access: () =>
         path: z.string().describe("Relative to memory/."),
         if_version: z.string().min(1).describe("The version memory_read or memory_list gave you."),
       },
-      async ({ path, if_version }) => write("memory_delete", writeSummary("memory_delete", path), (access) => deps.store().delete(access, path, if_version)),
+      async ({ path, if_version }) => write("memory_delete", writeSummary("memory_delete", path), [path], (access) => deps.store().delete(access, path, if_version)),
       { searchHint: "memory delete remove forget file" },
     ),
   ];

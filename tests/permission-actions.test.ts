@@ -323,6 +323,11 @@ describe("a group's memory write outside its folder", () => {
     await call("memory_write", { path: `${OWN}/a.md`, content: topic("a"), if_version: "new" });
     expect((await call("memory_move", { from: `${OWN}/a.md`, to: "private/a.md" })).error).toBe(true);
     expect(h.chat.sent).toEqual([]);
+    // A move from outside the folder into private/, and a content_file write outside it: refused, never asked.
+    writeFileSync(join(tree.mem, "projects", "b.md"), topic("b"));
+    expect((await call("memory_move", { from: "projects/b.md", to: "private/b.md" })).error).toBe(true);
+    expect((await call("memory_write", { path: "projects/c.md", content_file: "/tmp/x.md", if_version: "new" })).error).toBe(true);
+    expect(h.chat.sent).toEqual([]);
   });
 });
 

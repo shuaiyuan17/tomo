@@ -505,6 +505,15 @@ export class MemoryStore {
     return bom + lines.join("\n");
   }
 
+  /**
+   * Throws the store's refusal for the first of `paths` that `access` may not
+   * write, without writing anything: so a held write is put to the owner only
+   * when, allowed, it could run.
+   */
+  checkWritable(access: MemoryAccess, paths: unknown[]): void {
+    for (const path of paths) this.placeOk(this.resolve(path, access, "write"), access);
+  }
+
   /** `content_file`'s text, on a turn allowed to read one. */
   contentFrom(access: MemoryAccess, file: unknown): string {
     if (access.privateBarred || access.contentFiles !== true || !this.opts.contentFileRules) throw new MemoryToolError(CONTENT_FILE_REFUSAL);

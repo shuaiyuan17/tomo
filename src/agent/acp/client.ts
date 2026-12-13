@@ -20,6 +20,7 @@
  * a shell command already running.
  */
 import { spawn, type ChildProcess } from "node:child_process";
+import { createHash, type Hash } from "node:crypto";
 import { z } from "zod";
 import { log } from "../../logger.js";
 import { normalizeTimeoutMs } from "../turn-timeouts.js";
@@ -117,9 +118,28 @@ export interface AcpSessionSetup {
   systemPrompt?: string;
 }
 
+interface ToolProgress { status: "pending" | "in_progress" | "done"; output?: string }
+
+const toolText = z.object({ type: z.literal("content"), content: z.object({ type: z.literal("text"), text: z.string().min(1) }) });
+
+// One build can stay in_progress for longer than a prompt's idle limit.
+// Keep a fingerprint, not its output: same-size changes count, repeated
+// snapshots (even with changing metadata) do not.
+function outputFingerprint(content: unknown): string | undefined {
+  if (!Array.isArray(content)) return undefined;
+  let hash: Hash | undefined;
+  for (const part of content) {
+    const block = toolText.safeParse(part);
+    if (!block.success) continue;
+    hash ??= createHash("sha256");
+    hash.update(block.data.content.text);
+  }
+  return hash?.digest("hex");
+}
+
 // Only a prompt can earn more time. Heartbeats, usage reports, replay,
 // stderr and repeat status snapshots do not show the turn is advancing.
-function madeProgress(update: AcpSessionUpdate, tools: Map<string, number>): boolean {
+function madeProgress(update: AcpSessionUpdate, tools: Map<string, ToolProgress>): boolean {
   if (update.sessionUpdate === "agent_message_chunk" || update.sessionUpdate === "agent_thought_chunk") {
     const content = update.content;
     return !!content && typeof content === "object" && "text" in content && typeof content.text === "string" && content.text.length > 0;
@@ -127,16 +147,27 @@ function madeProgress(update: AcpSessionUpdate, tools: Map<string, number>): boo
   if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") return false;
   const id = update.toolCallId;
   if (typeof id !== "string" || !id) return false;
-  const step = update.status === "completed" || update.status === "failed" ? 3 : update.status === "in_progress" ? 2 : 1;
-  if ((tools.get(id) ?? 0) >= step) return false;
-  tools.set(id, step);
+  const previous = tools.get(id);
+  if (previous?.status === "done") return false;
+  // ACP updates may omit unchanged fields, including the current status.
+  const status = update.status ?? previous?.status;
+  if (status === "completed" || status === "failed") {
+    tools.set(id, { status: "done" });
+  } else if (status === "in_progress") {
+    const output = outputFingerprint(update.content);
+    if (previous?.status === status && (!output || previous.output === output)) return false;
+    tools.set(id, { status, output });
+  } else {
+    if (previous) return false;
+    tools.set(id, { status: "pending" });
+  }
   return true;
 }
 
 interface Pending {
   method: string;
   timer: NodeJS.Timeout;
-  prompt?: { sessionId: string; tools: Map<string, number> };
+  prompt?: { sessionId: string; tools: Map<string, ToolProgress> };
   resolve(value: { result: unknown; seq: number }): void;
   reject(err: Error): void;
 }
@@ -284,7 +315,7 @@ export class AcpConnection {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       const prompt = method === "session/prompt" && typeof params.sessionId === "string"
-        ? { sessionId: params.sessionId, tools: new Map<string, number>() } : undefined;
+        ? { sessionId: params.sessionId, tools: new Map<string, ToolProgress>() } : undefined;
       const timer = setTimeout(() => this.disconnect(method + " timed out"), prompt ? this.promptIdleMs : SETUP_TIMEOUT_MS);
       timer.unref();
       this.pending.set(id, { method, timer, prompt, resolve, reject });

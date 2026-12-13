@@ -48,6 +48,37 @@ describe("ACP transport", () => {
     expect(conn.alive).toBe(true);
   });
 
+  it.each(["in_progress", undefined])("keeps one in-progress tool alive on new output alone (status %s)", async (status) => {
+    const { child, conn, send, update } = pipes();
+    const reply = conn.prompt("s", "build");
+    update({ sessionUpdate: "tool_call", toolCallId: "build", status: "in_progress" });
+    for (const text of ["pass 1", "pass 2", "pass 3"]) {
+      vi.advanceTimersByTime(800);
+      update({ sessionUpdate: "tool_call_update", toolCallId: "build", status,
+        content: [{ type: "content", content: { type: "text", text } }] });
+    }
+    vi.advanceTimersByTime(800);
+    send({ id: 1, result: { stopReason: "end_turn" } });
+    await expect(reply).resolves.toMatchObject({ stopReason: "end_turn" });
+    expect(child.kill).not.toHaveBeenCalled();
+  });
+
+  it.each(["silent", "unchanged"])("times out an in-progress tool with %s output", async (mode) => {
+    const { conn, update } = pipes();
+    const reply = conn.prompt("s", "build");
+    const tool = { toolCallId: "build", status: "in_progress" };
+    update({ sessionUpdate: "tool_call", ...tool });
+    const content = [{ type: "content", content: { type: "text", text: "building" } }];
+    vi.advanceTimersByTime(800);
+    update({ sessionUpdate: "tool_call_update", ...tool, content });
+    vi.advanceTimersByTime(800);
+    expect(conn.alive).toBe(true);
+    if (mode === "unchanged") update({ sessionUpdate: "tool_call_update", ...tool, content });
+    vi.advanceTimersByTime(200);
+    await expect(reply).rejects.toThrow("session/prompt timed out");
+    expect(conn.alive).toBe(false);
+  });
+
   it("ignores heartbeats, repeated tool status, empty chunks and other sessions", async () => {
     const { conn, update, child } = pipes();
     const reply = conn.prompt("s", "go");

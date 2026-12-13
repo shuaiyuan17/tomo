@@ -880,6 +880,10 @@ export class WebChannel implements Channel {
   }
 
   async send(message: OutgoingMessage): Promise<void> {
+    return this.deliver(message, false);
+  }
+
+  private async deliver(message: OutgoingMessage, harnessMade: boolean): Promise<void> {
     const requestId = message.chatId;
     const receipt = this.receipts.get(requestId);
     if (this.tornDown || !this.ownerId || !receipt || receipt.settled || !["queued", "running", "failed"].includes(receipt.request.state)) {
@@ -895,7 +899,7 @@ export class WebChannel implements Channel {
       const sessionKey = this.ownerKey();
       if (!this.outgoing || !sessionKey) throw markDefiniteFailure(new Error("Web attachments are not supported"));
       try {
-        const filed = this.outgoing.file(sessionKey, [requestId, receipt.request.responseTurnId ?? ""], picture);
+        const filed = this.outgoing.file(sessionKey, [requestId, receipt.request.responseTurnId ?? ""], picture, { harnessMade });
         if (filed.type === OUTGOING_FILE_TYPE) files = [{ id: filed.id, name: filed.name ?? "file", size: filed.size ?? 0 }];
         else images = [filed.id];
       } catch (err) {
@@ -922,9 +926,13 @@ export class WebChannel implements Channel {
     this.blockBytes += bytes;
   }
 
-  /** A spoken reply (sendVoice): an audio file in the reply, like any other file. */
+  /**
+   * A spoken reply (sendVoice): an audio file in the reply, like any other
+   * file. Tomo wrote it under `data/voice-replies`, which the private-path
+   * check bars for model-named files, so it is filed as harness-made.
+   */
   async sendVoice(chatId: string, audioPath: string): Promise<void> {
-    await this.send({ chatId, text: "", photo: audioPath });
+    await this.deliver({ chatId, text: "", photo: audioPath }, true);
   }
 
   /**

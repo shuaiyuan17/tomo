@@ -128,11 +128,13 @@ export interface ReplyTurnDelivery {
    */
   steerAudience?: string[];
   /**
-   * The message this turn answers was spoken (a voice note): once the reply
-   * has gone out as text, it is also sent as a voice message (src/voice/reply.ts).
-   * `group`: the chat is a group (a shorter spoken cap).
+   * Voice in, voice out (src/voice/reply.ts). `spoken`: the message this turn
+   * answers was a voice note, so once the reply has gone out as text it is
+   * also sent as a voice message. A message steered into the turn takes that
+   * over (ReplyContext.voice): the combined answer is spoken when the latest
+   * message it answers was. `group`: the chat is a group (a shorter spoken cap).
    */
-  voiceReply?: { group: boolean };
+  voiceReply?: { group: boolean; spoken: boolean };
 }
 
 /** Delivery to a target resolved before the turn (cron turns). */
@@ -690,7 +692,8 @@ export class TurnRunner {
 
     const channel = delivery.kind === "deferred-send" ? "" : delivery.channel.name;
     spec.replyContext = { turnId: spec.requestId ?? randomUUID(), channel, requestId: spec.requestId,
-      interactive: spec.source === "user" && delivery.kind === "reply", usage: usageAttributionFor(spec) };
+      interactive: spec.source === "user" && delivery.kind === "reply", usage: usageAttributionFor(spec),
+      ...(reply?.voiceReply ? { voice: reply.voiceReply.spoken } : {}) };
     const sink = this.makeBlockSink(spec);
     let rawResponse: string;
     try {
@@ -951,7 +954,7 @@ export class TurnRunner {
     // is read with the block it marks. Nothing for a stopped turn, nor when a
     // send failed or withheld a piece (the voice would say what the chat
     // does not show).
-    if (reply?.voiceReply && this.deps.voiceReply && !spec.replyContext?.stopped && !sink.deliveryFailed()) {
+    if (reply?.voiceReply && spec.replyContext?.voice === true && this.deps.voiceReply && !spec.replyContext.stopped && !sink.deliveryFailed()) {
       const spoken = sink.handledAny() ? sink.shownText() : (fallbackDelivered ? deliverText : null);
       if (spoken) await this.deps.voiceReply({ channel: reply.channel, chatId: reply.chatId, isGroup: reply.voiceReply.group }, spoken);
     }

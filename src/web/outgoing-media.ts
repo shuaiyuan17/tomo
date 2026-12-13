@@ -61,16 +61,20 @@ export class OutgoingMediaStore {
   /**
    * Daemon side: copy `path` into the store for this turn. `turns`: the ids
    * the recorded message may carry (its requestId, the shared turnId).
+   * `harnessMade`: a file Tomo itself wrote for this reply (a spoken reply
+   * under `data/voice-replies`), so the private-path refusal, which is about
+   * what the model names, does not apply.
    */
-  file(sessionKey: string, turns: readonly string[], path: string): OutgoingFiled {
+  file(sessionKey: string, turns: readonly string[], path: string, opts: { harnessMade?: boolean } = {}): OutgoingFiled {
     if (!this.dir) throw new OutgoingMediaError("missing");
     const wanted = expand(path.trim());
     if (!wanted.startsWith("/")) throw new OutgoingMediaError("missing");
     // Asked twice: as written and with symlinks resolved, like the delivery guard.
-    if (this.options.isPrivate?.(wanted)) throw new OutgoingMediaError("private");
+    const isPrivate = opts.harnessMade ? undefined : this.options.isPrivate;
+    if (isPrivate?.(wanted)) throw new OutgoingMediaError("private");
     let real: string;
     try { real = realpathSync(wanted); } catch { throw new OutgoingMediaError("missing"); }
-    if (this.options.isPrivate?.(real)) throw new OutgoingMediaError("private");
+    if (isPrivate?.(real)) throw new OutgoingMediaError("private");
     let fd: number;
     try { fd = openSync(real, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); } catch { throw new OutgoingMediaError("missing"); }
     let bytes: Buffer;

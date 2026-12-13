@@ -149,6 +149,12 @@ export class AppleSpeechEngine implements SpeechEngine {
   private locales: Promise<string[] | null> | null = null;
   /** The helper this run built or found, once it is known. */
   private built: string | null = null;
+  /**
+   * Bumped whenever the helper is dropped for a fresh build. A run that could
+   * not launch the helper it got from an older generation does not drop it
+   * again: another run already did, and what is there now is the new build.
+   */
+  private generation = 0;
 
   constructor(private readonly options: AppleSpeechEngineOptions) {
     this.platform = options.platform ?? process.platform;
@@ -166,13 +172,31 @@ export class AppleSpeechEngine implements SpeechEngine {
     if (this.failedAt !== null && this.now() - this.failedAt < COMPILE_RETRY_MS) return Promise.resolve(null);
     // A helper built earlier in this run that has since gone (the cache was
     // cleared) or lost its execute bit is built again, not run from memory.
-    if (this.built && !isExecutableFile(this.built)) { this.built = null; this.building = null; }
-    this.building ??= this.build().then((path) => {
+    if (this.built && !isExecutableFile(this.built)) { this.built = null; this.building = null; this.generation++; }
+    this.building ??= this.settle(this.build());
+    return this.building;
+  }
+
+  private settle(building: Promise<string | null>): Promise<string | null> {
+    return building.then((path) => {
       if (!path) { this.failedAt = this.now(); this.building = null; }
       this.built = path;
       return path;
     });
-    return this.building;
+  }
+
+  /**
+   * The helper from generation `gen` would not start: drop it and build again,
+   * once per generation. Concurrent runs that hit the same failure share that
+   * one rebuild instead of each deleting the binary the other just built.
+   */
+  private rebuild(bin: string, gen: number): Promise<string | null> {
+    if (gen === this.generation) {
+      this.generation++;
+      this.built = null;
+      this.building = this.settle(rm(bin, { force: true }).catch(() => undefined).then(() => this.build()));
+    }
+    return this.binary();
   }
 
   /**
@@ -181,14 +205,14 @@ export class AppleSpeechEngine implements SpeechEngine {
    * that. A helper that ran and failed is not retried.
    */
   private async runHelper(args: readonly string[], timeoutMs: number, signal?: AbortSignal): Promise<ExecResult & { bin: string } | null> {
-    const bin = await abortable(this.binary(), signal);
+    const pending = this.binary();
+    const gen = this.generation;
+    const bin = await abortable(pending, signal);
     if (bin === ABORTED || !bin) return null;
     const result = await this.exec(bin, args, timeoutMs, signal);
     if (!launchFailed(result) || signal?.aborted) return { ...result, bin };
     log.warn({ bin, stderr: result.stderr.slice(0, 500) }, "Speech helper would not start; building it again");
-    await rm(bin, { force: true }).catch(() => undefined);
-    if (this.built === bin) { this.built = null; this.building = null; }
-    const again = await abortable(this.binary(), signal);
+    const again = await abortable(this.rebuild(bin, gen), signal);
     if (again === ABORTED || !again) return null;
     return { ...(await this.exec(again, args, timeoutMs, signal)), bin: again };
   }

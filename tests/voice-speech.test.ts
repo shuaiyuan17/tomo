@@ -1,9 +1,10 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, constants, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppleSpeechEngine, type ExecFn, type ExecResult } from "../src/voice/speech.js";
 
+const isExecutable = (path: string) => { try { accessSync(path, constants.X_OK); return true; } catch { return false; } };
 const ok = (stdout: string): ExecResult => ({ code: 0, stdout, stderr: "", timedOut: false });
 const fail = (stdout: string, code = 1): ExecResult => ({ code, stdout, stderr: "", timedOut: false });
 
@@ -77,6 +78,30 @@ describe("AppleSpeechEngine", () => {
     const before = exec.calls.length;
     expect(await fresh.transcribe("/d.caf", "en-US")).toMatchObject({ ok: true });
     expect(exec.calls.slice(before).map((c) => c.file.endsWith("swiftc") ? "build" : c.args[0])).toEqual(["transcribe", "build", "transcribe"]);
+  });
+
+  it("two runs that cannot launch the same helper share one rebuild; the later one does not delete it", async () => {
+    let rebuilt!: () => void;
+    const rebuiltOnce = new Promise<void>((resolve) => { rebuilt = resolve; });
+    const refused: ExecResult = { code: null, stdout: "", stderr: "spawn EACCES", timedOut: false, spawnError: "EACCES" };
+    let launches = 0;
+    const exec = fakeExec((() => {
+      launches++;
+      if (launches === 2) return refused; // run A: refused at once
+      // Run B launched the same stale helper, but its refusal only lands after A's rebuild.
+      if (launches === 3) return rebuiltOnce.then(() => refused);
+      return ok('{"text":"hi","locale":"en-US"}');
+    }) as unknown as (args: readonly string[]) => ExecResult);
+    const engine = new AppleSpeechEngine({ tomoHome: home, platform: "darwin", source, exec, ffmpeg: null });
+    expect(await engine.transcribe("/warm.caf", "en-US")).toMatchObject({ ok: true });
+    const a = engine.transcribe("/a.caf", "en-US");
+    const b = engine.transcribe("/b.caf", "en-US");
+    expect(await a).toMatchObject({ ok: true });
+    rebuilt();
+    expect(await b).toMatchObject({ ok: true });
+    expect(exec.calls.filter((c) => c.file.endsWith("swiftc"))).toHaveLength(2);
+    const bin = exec.calls.find((c) => c.args[0] === "transcribe")!.file;
+    expect(isExecutable(bin)).toBe(true);
   });
 
   it("is unavailable off macOS without running anything", async () => {

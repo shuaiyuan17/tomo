@@ -12,7 +12,7 @@ import { splitMessage } from "../web/src/attachments.js";
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 let root: string;
 let store: OutgoingMediaStore;
-const isPrivate = (path: string) => path.includes("/memory/private/");
+const isPrivate = (path: string) => path.includes("/memory/private/") || path.includes("/data/");
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "tomo-outgoing-"));
   store = new OutgoingMediaStore(join(root, "store"), { isPrivate });
@@ -131,7 +131,9 @@ describe("the web outlet files pictures instead of failing the request", () => {
     const { channel, events } = setup(store);
     const requestId = randomUUID();
     await channel.receive({ requestId, text: "[Voice message …]" });
-    await channel.sendVoice(requestId, write("tmp/tomo-voice-1.m4a", "m4a bytes"));
+    // Under data/ like production (~/.tomo/data/voice-replies): barred for a
+    // model-named MEDIA: path, delivered for Tomo's own spoken reply.
+    await channel.sendVoice(requestId, write("data/voice-replies/tomo-voice-1.m4a", "m4a bytes"));
     const block = events.find((e): e is Extract<WebEvent, { type: "block" }> => e.type === "block")!;
     expect(block.text).toBe("");
     expect(block.files).toEqual([{ id: expect.stringMatching(/^[a-f0-9]{32}$/), name: "tomo-voice-1.m4a", size: 9 }]);

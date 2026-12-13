@@ -87,6 +87,12 @@ export interface ReplyContext { turnId: string; channel: string; requestId?: str
    */
   stopped?: boolean;
   /**
+   * Voice in, voice out: the latest message this turn answers was spoken.
+   * A steered message that joins the turn overwrites it with its own, so the
+   * combined answer is spoken exactly when the last message it answers was.
+   */
+  voice?: boolean;
+  /**
    * Set when this steered request merged into a turn that then failed: it
    * still resolves STEER_MERGED, but nothing answered it. `shown`: the failed
    * turn was answering a chat message, so its own error reached the chat, or
@@ -1746,6 +1752,8 @@ export class LiveSession {
   private joinRequest(req: MessageRequest, echoed: boolean): void {
     req.mirrorJoined = req.onJoined?.(this.currentRequest?.replyContext, echoed) ?? false;
     if (req.onJoined && this.currentRequest?.replyContext) this.currentRequest.replyContext.webJoined = true;
+    // The joined message is now the latest one this turn answers.
+    if (this.currentRequest?.replyContext && req.replyContext?.voice !== undefined) this.currentRequest.replyContext.voice = req.replyContext.voice;
     this.mergedRequests.push(req);
   }
   private matchSteerEchoes(content: unknown): void {

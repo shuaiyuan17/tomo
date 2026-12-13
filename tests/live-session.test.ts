@@ -736,6 +736,26 @@ describe("LiveSession steering", () => {
     expect(harness.priorities[1]).toBe("next");
   });
 
+  it("a steered message that joins hands the turn its voice-in flag (the latest message decides)", async () => {
+    const { session, harness } = makeSession();
+    const typed = { turnId: "t1", channel: "telegram", voice: false };
+    const p1 = session.send({ text: "typed", replyContext: typed });
+    await waitFor(() => harness.inputs.length === 1);
+    const p2 = session.steer({ text: "spoken", join: { replyContext: { turnId: "t2", channel: "telegram", voice: true } } });
+    await waitFor(() => harness.inputs.length === 2);
+    harness.pushEvent(userEcho("spoken"));
+    await waitFor(() => typed.voice === true);
+    const p3 = session.steer({ text: "typed again", join: { replyContext: { turnId: "t3", channel: "telegram", voice: false } } });
+    await waitFor(() => harness.inputs.length === 3);
+    harness.pushEvent(userEcho("typed again"));
+    await waitFor(() => typed.voice === false);
+    harness.pushEvent(assistantEvent("answer"));
+    harness.pushEvent(resultEvent());
+    await expect(p1).resolves.toBe("answer");
+    await expect(p2).resolves.toBe(STEER_MERGED);
+    await expect(p3).resolves.toBe(STEER_MERGED);
+  });
+
   /**
    * A user message steered into a turn whose OWN output is suppressed
    * (heartbeat, LCM rollup, context nudge) is answered in that turn's reply

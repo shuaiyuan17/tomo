@@ -2706,8 +2706,10 @@ export class Agent {
         steerAudience: items.map((it) => (isDm && isGroupItem(it) ? `${it.channel.name}:${it.message.chatId}` : key)),
         passiveListen: isPassiveGroup,
         // Voice in, voice out: when the message the turn answers (the last)
-        // was spoken. In a group too, with a shorter spoken cap.
-        ...(last.message.voice ? { voiceReply: { group: isGroup } } : {}),
+        // was spoken. In a group too, with a shorter spoken cap. Set on every
+        // chat turn: a voice note steered into a typed turn turns it on, a
+        // typed one steered into a voice turn turns it off (ReplyContext.voice).
+        voiceReply: { group: isGroup, spoken: last.message.voice === true },
         ...(inboxHooks ? { inboxHooks } : {}),
         ...(turn.webRequestId ? { webRequestId: turn.webRequestId } : {}),
       });

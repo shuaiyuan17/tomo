@@ -29,4 +29,4 @@ A record with `backend: "acp"` runs in another vendor's agent CLI over ACP (`acp
 - **Owner's own DM, off by default** (`acp.enabled`). Never a group's task. Starting one only when the owner asks is a convention (the tool description), not a check.
 - **Pinned `sessionOptions`, checked after every new or resumed session**; no prompt goes out on a session where one did not take.
 - **Only calls to the bridge are approved**; every other permission request is refused (approval = outside the sandbox).
-- **Stop kills the process group** (a cancel leaves running commands alive).
+- **Stop kills the process group** (a cancel leaves running commands alive). Preserve the cause: daemon shutdown is not an owner stop. A broken pipe, setup deadline or prompt inactivity timeout fails the turn; wait for the old process to exit before resuming.

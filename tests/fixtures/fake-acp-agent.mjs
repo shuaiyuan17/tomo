@@ -9,6 +9,7 @@
 //   "do:forged"   calls that look like the bridge's but are not: a tool it does not serve, a server
 //                 named plain "tomo" (one of the agent's own), an unknown kind, an extra input key
 //   "do:escalate" a shell command outside the sandbox, asking permission
+//   "do:close-pipe" closes stdout without exiting; with do:sleep, only on cancel
 //   "do:sleep"    starts `sleep 60` in its process group, waits for a cancel
 //   "do:die"      exits mid-turn
 //   "do:orphan"   starts `sleep 60` in its process group, then exits mid-turn
@@ -108,8 +109,10 @@ async function prompt(m) {
     update(sid, { sessionUpdate: "tool_call", toolCallId: "call-sleep", kind: "execute", title: "sleep 60", status: "in_progress" });
     await new Promise((resolve) => { cancelTurn = resolve; });
     cancelTurn = null;
+    if (text.includes("do:close-pipe")) return process.stdout.end();
     return done("cancelled");
   }
+  if (text.includes("do:close-pipe")) return process.stdout.end();
   if (text.includes("do:die")) { log({ dying: true }); process.exit(3); }
   if (text.includes("do:orphan")) {
     const child = spawn("sleep", ["60"], { stdio: "ignore" });

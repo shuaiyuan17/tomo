@@ -10,7 +10,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { closeSharedTomoDbs } from "../src/db/index.js";
+import { SubsessionStore } from "../src/agent/subsessions/store.js";
+import { flush, subsessionHarness } from "./helpers/subsession-harness.js";
+import { AcpConnection, AcpClosedError } from "../src/agent/acp/client.js";
 import { AcpBackend, decidePermission } from "../src/agent/acp/backend.js";
 import type { AcpAgentConfig } from "../src/config.js";
 import type { SubsessionRecord } from "../src/agent/subsessions/types.js";
@@ -21,6 +25,8 @@ let dir = "";
 let backends: AcpBackend[] = [];
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "tomo-acp-")); backends = []; });
 afterEach(async () => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
   await Promise.all(backends.map((b) => b.shutdown()));
   rmSync(dir, { recursive: true, force: true });
 });
@@ -39,7 +45,7 @@ interface H {
   restart(): AcpBackend;
 }
 
-function harness(env: Record<string, string> = {}, agentOver: Partial<AcpAgentConfig> = {}, recordOver: Partial<SubsessionRecord> = {}, bridgeGate?: Promise<void>): H {
+function harness(env: Record<string, string> = {}, agentOver: Partial<AcpAgentConfig> = {}, recordOver: Partial<SubsessionRecord> = {}, { bridgeGate, store }: { bridgeGate?: Promise<void>; store?: SubsessionStore } = {}): H {
   const logFile = join(dir, "agent.log");
   const cwd = join(dir, "work");
   const agent: AcpAgentConfig = {
@@ -59,8 +65,12 @@ function harness(env: Record<string, string> = {}, agentOver: Partial<AcpAgentCo
     const b = new AcpBackend({
       agents: () => ({ fake: agent }),
       // Copies, as the real store hands out.
-      getRecord: () => structuredClone(h.record),
-      updateAcp: (_id, patch) => { if (h.record.acp) patch(h.record.acp); return structuredClone(h.record.acp); },
+      getRecord: (id) => store ? store.get(id) : structuredClone(h.record),
+      updateAcp: (id, patch) => {
+        if (store) return store.update(id, (r) => { if (r.acp) patch(r.acp); })?.acp;
+        if (h.record.acp) patch(h.record.acp);
+        return structuredClone(h.record.acp);
+      },
       noteUpdate: (_id, text) => { h.updates.push(text); },
       noteToolUse: () => { h.tools += 1; },
       openBridge: async () => { await bridgeGate; return {
@@ -409,11 +419,142 @@ describe("turn outcomes", () => {
   });
 });
 
+describe("ACP driver lifecycle", () => {
+  // A real service, SQLite store and child process on both sides. Only the
+  // vendor CLI and bridge are fakes. The daemon stops dispatch before ACP.
+  function boot(waitForCancel = false) {
+    const path = join(dir, "subsessions.json");
+    const store = new SubsessionStore(path, { strictTransitions: true });
+    const cli = harness(waitForCancel ? { FAKE_ACP_SLOW_EXIT: "400" } : {}, {}, {}, { store });
+    let stopping = false;
+    const { service } = subsessionHarness({ path, store, cfg: { maxRunning: 1 },
+      onTurn: (turn, h) => { h.service.finish(turn.key, "done"); return { ok: true }; },
+      deps: {
+        isStopping: () => stopping,
+        acpBackend: () => cli.backend,
+        acpPlace: () => ({ ok: true, agent: "fake", cwd: dir }),
+        managedSecretsKnown: () => true,
+      },
+    });
+    service.recoverAtStartup();
+    service.start();
+    return { service, store, cli, shutdown: async () => {
+      stopping = true;
+      service.stop();
+      await cli.backend.shutdown();
+      await flush();
+      closeSharedTomoDbs();
+    } };
+  }
+
+  it("keeps the input after two timeouts and frees the only slot for a queued task", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const h = boot();
+    try {
+      const first = h.service.spawn("dm:owner", { title: "test", brief: "work", backend: "acp", agent: "fake" });
+      if (!first.ok) throw new Error(first.error);
+      const { id } = first.record;
+      expect(h.service.ownerMessage("dm:owner", id, "do:sleep").ok).toBe(true);
+      const next = h.service.spawn("dm:owner", { title: "local", brief: "next" });
+      if (!next.ok) throw new Error(next.error);
+      for (const attempt of [1, 2]) {
+        await vi.waitFor(() => expect(h.cli.log().filter((e) => e.sleeping)).toHaveLength(attempt), { timeout: 5000 });
+        expect(h.store.get(next.record.id)?.status).toBe("queued");
+        vi.advanceTimersByTime(600_000);
+      }
+      await vi.waitFor(() => expect(h.store.get(next.record.id)?.status).toBe("finished"), { timeout: 5000 });
+      expect(h.store.get(id)).toMatchObject({ status: "waiting", failStreak: 2, pausedBy: { kind: "turns_failing" } });
+      expect(h.store.get(id)?.pendingInput.some((p) => p.text.includes("do:sleep"))).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      await h.shutdown();
+    }
+  });
+
+  it.each(["shutdown", "shutdown with EOF", "stop"] as const)("keeps the input but resumes only after shutdown: %s", async (reason) => {
+    const prompt = vi.spyOn(AcpConnection.prototype, "prompt");
+    // Give the fake time to reply to cancel (or close its pipe) before exit.
+    const first = boot(true);
+    const out = first.service.spawn("dm:owner", { title: "test", brief: "work", backend: "acp", agent: "fake" });
+    if (!out.ok) throw new Error(out.error);
+    const { id } = out.record;
+    // Wait below until the prompt that actually carries the owner's input
+    // is in flight: a later arrival would prevent a pause in either case.
+    const input = reason === "shutdown with EOF" ? "do:sleep do:close-pipe" : "do:sleep";
+    expect(first.service.ownerMessage("dm:owner", id, input).ok).toBe(true);
+    await waitFor(() => first.cli.log().some((e) => e.sleeping));
+    expect(first.cli.prompts().at(-1)).toContain("do:sleep");
+    if (reason === "stop") await first.cli.backend.stop(out.record, 3000);
+    await first.shutdown();
+    if (reason === "shutdown with EOF") {
+      expect(prompt.mock.settledResults.at(-1)).toMatchObject({ type: "rejected", value: expect.any(AcpClosedError) });
+    } else {
+      expect(prompt.mock.settledResults.at(-1)).toMatchObject({ type: "fulfilled", value: { stopReason: "cancelled" } });
+    }
+
+    const next = boot();
+    try {
+      const task = next.store.get(id)!;
+      expect(task.pendingInput.some((p) => p.text.includes("do:sleep"))).toBe(true);
+      if (reason !== "stop") {
+        expect(task.pausedBy).toBeUndefined();
+        expect(task).toMatchObject({ status: "active", failStreak: 0, interruptStreak: 1 });
+        await waitFor(() => next.cli.log().filter((e) => e.sleeping).length === 2);
+        expect(next.cli.log().filter((e) => e.recv === "session/resume")).toHaveLength(1);
+        expect(next.cli.prompts().at(-1)).toContain("do:sleep");
+      } else {
+        expect(task).toMatchObject({ status: "waiting", waitingOn: "owner", pausedBy: { kind: "stopped_by_owner" } });
+        await flush();
+        expect(next.cli.bridgeOpened).toBe(0);
+      }
+    } finally {
+      await next.shutdown();
+    }
+  });
+});
+
+describe("unresponsive ACP agents", () => {
+  it("fails before the timeout when the CLI closes stdout without exiting", async () => {
+    const h = harness();
+    const out = await h.backend.runTurn(h.record, turn("do:close-pipe"));
+    expect(out.failure?.detail).toContain("stdout");
+    await waitFor(() => !h.backend.holdsWorkdir(h.record));
+    expect(h.bridgeClosed).toBe(1);
+    expect(alive(h.log()[0].pid as number)).toBe(false);
+  });
+
+  it("bounds initialize even if the process never answers", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const h = harness({ FAKE_ACP_SLOW_INIT: "120000" });
+    const running = h.backend.runTurn(h.record, turn("hello"));
+    await vi.waitFor(() => expect(h.log().some((e) => e.recv === "initialize")).toBe(true), { timeout: 5000 });
+    vi.advanceTimersByTime(60_000);
+    expect((await running).failure?.detail).toMatch(/initialize.*timed out/);
+    expect(h.bridgeClosed).toBe(1);
+    expect(h.prompts()).toEqual([]);
+  });
+
+  it("reaps a silent turn and its commands before resuming the same session", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const h = harness();
+    const running = h.backend.runTurn(h.record, turn("do:sleep"));
+    await vi.waitFor(() => expect(h.tools).toBe(1), { timeout: 5000 });
+    const sleeper = h.log().find((e) => e.sleeping)?.sleeping as number;
+    vi.advanceTimersByTime(600_000);
+    expect((await running).failure?.detail).toMatch(/session\/prompt.*timed out/);
+    vi.useRealTimers();
+    expect(await h.backend.runTurn(h.record, turn("retry"))).toEqual({ ok: true });
+    expect(h.bridgeClosed).toBe(1);
+    expect(h.log().filter((e) => e.recv === "session/resume")).toHaveLength(1);
+    await waitFor(() => !alive(sleeper));
+  });
+});
+
 describe("stopping", () => {
   it("a stop while the bridge opens keeps the agent from starting", async () => {
     let open!: () => void;
     const gate = new Promise<void>((r) => { open = r; });
-    const h = harness({}, {}, {}, gate);
+    const h = harness({}, {}, {}, { bridgeGate: gate });
     const running = h.backend.runTurn(h.record, turn("hello"));
     await new Promise((r) => setTimeout(r, 20));
     await h.backend.stop(h.record, 5000);
@@ -428,12 +569,12 @@ describe("stopping", () => {
   it("shutdown also stops a start whose bridge is still opening", async () => {
     let open!: () => void;
     const gate = new Promise<void>((r) => { open = r; });
-    const h = harness({}, {}, {}, gate);
+    const h = harness({}, {}, {}, { bridgeGate: gate });
     const running = h.backend.runTurn(h.record, turn("hello"));
     await new Promise((r) => setTimeout(r, 20));
     await h.backend.shutdown();
     open();
-    expect(await running).toEqual({ ok: false, stopped: true });
+    expect(await running).toEqual({ ok: false, shutdown: true });
     await new Promise((r) => setTimeout(r, 100));
     expect(h.log()).toEqual([]);
   });

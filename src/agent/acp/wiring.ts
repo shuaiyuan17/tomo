@@ -29,6 +29,7 @@ export function createAcpBackend(store: SubsessionStore, subsessions: () => Subs
       ownerName: config.owner?.displayName ?? config.owner?.name ?? "the owner",
     }),
     clientVersion: getCurrentVersion(),
+    promptIdleMs: config.liveSessionTimeoutMs,
   });
 }
 

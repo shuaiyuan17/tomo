@@ -377,6 +377,7 @@ export const mockWorkspace = {
 };
 
 export const mockConfig = {
+  subscriptionRouting: { enabled: false, preferred: "claude" as "claude" | "codex" },
   auth: {
     method: "subscription" as "subscription" | "api-key",
     apiKey: null as string | null,

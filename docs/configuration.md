@@ -448,6 +448,20 @@ What compaction moves out of a session is appended to `data/sessions/_archive_<s
 - `"metrics": { "enabled": true }` serves Prometheus metrics on `http://127.0.0.1:9464/metrics` (`metrics.port` to change it) and writes an NDJSON activity log to `~/.tomo/logs/activity.ndjson` (`metrics.activityLog`, default `true`; `metrics.includeMessageText`, default `true` — turn it off if the log leaves this machine). A ready-made Grafana / Prometheus / Loki stack is in [`contrib/observability/`](../contrib/observability/README.md).
 - Cost and usage: `/cost` and `/usage` in chat; per-turn history is kept in `~/.tomo/data/usage/` and shown in the web UI's Study.
 
+## Switch the owner conversation between Claude and Codex
+
+Run `codex login` on the daemon's machine and sign in with ChatGPT. In `tomo config`, open **Subscription switching**, choose **Claude Code first** or **Codex CLI first**, confirm the handoff, then restart Tomo. You can also configure the preference in the file.
+
+```json
+{
+  "subscriptionRouting": { "enabled": true, "preferred": "claude" }
+}
+```
+
+Tomo checks each CLI's reported subscription windows every five minutes. The owner's private text and image turns use the preferred subscription until an account-wide window fills. The other subscription can take over when it has confirmed capacity. The next eligible turn returns to the preferred provider when its allowance recovers. Unknown readings, login failures and per-model throttling do not trigger a switch. Use `/usage` in the owner chat to see the readings. A Codex plan may report only a weekly window.
+
+Codex runs as the official CLI using its own file-backed ChatGPT login. A keychain-only Codex login is not supported by the isolated owner turn. Tomo shares the current message and any attached images plus up to eight recent owner exchanges recorded after routing was enabled. Within each saved exchange it keeps up to 4,096 UTF-16 units from each side. A fresh Codex turn gets a private directory with access to the native login file. Its Tomo tools cover to-dos and, when enabled, sub-tasks. Coding in a configured project uses Tomo's existing [agent CLI task setup](#agent-cli-tasks-other-vendors-subscriptions-over-acp). Groups, unattended work and document attachments keep their existing routes. This switch applies to direct subscriptions. It is disabled by default.
+
 ## LiteLLM / ChatGPT subscription models
 
 Tomo still runs through the Claude Agent SDK, but you can point the SDK at a local LiteLLM proxy and select a LiteLLM model name such as `chatgpt/gpt-5.5`. This keeps Tomo's sessions, memory, workspace, MCP tools, and LCM behavior while LiteLLM translates Anthropic `/v1/messages` streaming calls to the ChatGPT subscription backend.

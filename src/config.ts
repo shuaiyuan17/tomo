@@ -236,7 +236,15 @@ export interface LiteLlmConfig {
   apiKey: string;
 }
 
+const subscriptionRoutingSchema = z.strictObject({
+  enabled: z.boolean().default(false),
+  preferred: z.enum(["claude", "codex"]).default("claude"),
+});
+export type SubscriptionRoutingConfig = z.infer<typeof subscriptionRoutingSchema>;
+
 export interface TomoConfig {
+  /** Allow the owner's private text conversation to use either signed-in CLI. */
+  subscriptionRouting: SubscriptionRoutingConfig;
   web: WebConfig;
   /** Anthropic authentication used for direct Claude model sessions. */
   auth: AnthropicAuthConfig;
@@ -1707,6 +1715,7 @@ function buildConfig(): TomoConfig {
     subsessions: parseSubsessionConfig(file.subsessions),
     managedAgents: parseManagedAgentsConfig(file.managedAgents),
     acp: parseAcpConfig(file.acp),
+    subscriptionRouting: validated("subscriptionRouting", subscriptionRoutingSchema, file.subscriptionRouting, { enabled: false, preferred: "claude" }),
   };
 }
 

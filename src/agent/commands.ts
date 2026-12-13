@@ -329,6 +329,16 @@ export class ChatCommandHandler {
         await this.reply(channel, chatId, !config.owner ? t("noOwnerRetry", { command: "usage" }) : t("usage.ownerOnly"));
         return;
       }
+      if (config.subscriptionRouting?.enabled) {
+        const { getOwnerSubscriptionMonitor } = await import("./owner-provider-routing.js");
+        const monitor = getOwnerSubscriptionMonitor();
+        if (monitor) {
+          await monitor.refresh();
+          const { providerUsageReport } = await import("./provider-usage-report.js");
+          await this.reply(channel, chatId, providerUsageReport(monitor));
+          return;
+        }
+      }
       // Classify gateway routing the same way the SDK does — from the session's
       // effective model, not merely "is a gateway configured".
       const effectiveModel = this.deps.modelOverrides.get(key) ?? config.model;

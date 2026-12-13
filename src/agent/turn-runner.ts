@@ -1,3 +1,4 @@
+import type { OwnerTurnExecution } from "./owner-provider-routing.js";
 import { randomUUID } from "node:crypto";
 import type { ReplyContext, TurnRequest } from "./live-session.js";
 import type { PromptContextTicket } from "./live-session-manager.js";
@@ -320,6 +321,8 @@ export interface OwnerNoticeTarget {
 }
 
 export interface TurnSpec {
+  ownerExecution?: OwnerTurnExecution;
+  onOwnerReplyDelivered?: (text: string) => void;
   replyContext?: ReplyContext;
   joined?: boolean;
   /** Owner web input reached the SDK's input queue (steer). From then on it
@@ -584,11 +587,12 @@ export class TurnRunner {
     let contextNote: PromptContextTicket | undefined;
     let mirrorNote: MirrorTicket | undefined;
     try {
-      notes = spec.bare ? "" : this.deps.drainPendingNotes(spec.key);
-      contextNote = spec.bare ? undefined : this.deps.takePromptContextNote?.(spec.key);
-      mirrorNote = spec.bare ? undefined : this.deps.takeMirrorNote?.(spec.key);
+      const needsLocalNotes = !spec.bare && (!spec.ownerExecution || await spec.ownerExecution.prepare());
+      notes = needsLocalNotes ? this.deps.drainPendingNotes(spec.key) : "";
+      contextNote = needsLocalNotes ? this.deps.takePromptContextNote?.(spec.key) : undefined;
+      mirrorNote = needsLocalNotes ? this.deps.takeMirrorNote?.(spec.key) : undefined;
       // The memory note stays FIRST: a replaced session strips it by prefix.
-      const prompt = spec.bare ? spec.prompt : (contextNote?.prefix ?? "") + (mirrorNote?.prefix ?? "") + notes
+      const prompt = spec.bare ? spec.prompt : (contextNote?.prefix ?? "") + (mirrorNote?.prefix ?? "") + notes + (spec.ownerExecution?.context ?? "")
         + (spec.stampChannelName !== undefined
           ? injectTimestamp(spec.prompt, spec.stampChannelName, spec.stampSenderTimeZone)
           : spec.prompt);
@@ -635,14 +639,14 @@ export class TurnRunner {
         // decision that this turn, recovery note included, needs no further
         // answer.
         if (notes) {
-          if (!spec.promptTaken) this.deps.restorePendingNotes?.(spec.key, notes);
+          if (!spec.promptTaken || (spec.ownerExecution && !spec.ownerExecution.usedLocalNotes())) this.deps.restorePendingNotes?.(spec.key, notes);
           else if (spec.completed && !spec.shutdownInterrupted) this.deps.settlePendingNotes?.(spec.key, notes);
           else this.deps.restoreInterruptedPendingNotes?.(spec.key, notes);
         }
         // Unlike the notes above, a STOPPED turn does not count as told: Stop
         // says this turn needs no further answer, not that the model took in
         // the memory change it carried. Rolled back, it is told again.
-        const told = spec.promptTaken === true && spec.completed === true && !spec.shutdownInterrupted
+        const told = (!spec.ownerExecution || spec.ownerExecution.usedLocalNotes()) && spec.promptTaken === true && spec.completed === true && !spec.shutdownInterrupted
           && !spec.replyContext?.stopped;
         if (contextNote) this.deps.settlePromptContextNote?.(contextNote, told);
         if (mirrorNote) this.deps.settleMirrorNote?.(mirrorNote, told);
@@ -697,7 +701,8 @@ export class TurnRunner {
     const sink = this.makeBlockSink(spec);
     let rawResponse: string;
     try {
-      rawResponse = await this.deps.runWithRetry({
+      const run = (req: RunWithRetryRequest) => this.deps.runWithRetry(req);
+      const request: RunWithRetryRequest = {
         key: spec.key,
         prompt,
         ...(contextNote ? { contextNote } : {}),
@@ -734,7 +739,8 @@ export class TurnRunner {
             steerAudience: reply.steerAudience,
           }
           : {}),
-      });
+      };
+      rawResponse = spec.ownerExecution ? await spec.ownerExecution.run(request, run) : await run(request);
     } catch (err) {
       // THE TURN DIED WITH BLOCKS ALREADY ON THE OWNER'S PHONE.
       //
@@ -947,6 +953,10 @@ export class TurnRunner {
       }
     }
     await stopTyping({ clear: true });
+    if (spec.onOwnerReplyDelivered && !sink.deliveryFailed() && !sink.withheldAny() && !spec.replyContext?.stopped) {
+      const shown = sink.handledAny() ? sink.shownText() : fallbackDelivered ? deliverText : null;
+      if (shown) spec.onOwnerReplyDelivered(shown);
+    }
     // VOICE IN, VOICE OUT: the reply has shipped as text; now also spoken.
     // Spoken from what the chat SHOWS, never from the model's raw text: a
     // block refused as error/silent text is not read, a superseded one is

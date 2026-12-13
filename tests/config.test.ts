@@ -19,6 +19,20 @@ async function loadWorkspacePaths(workspaceDir: string): Promise<{
 }
 
 describe("config", () => {
+  it("requires explicit opt-in to send owner conversations to either subscription", async () => {
+    expect((await load({})).config.subscriptionRouting).toEqual({ enabled: false, preferred: "claude" });
+    expect((await load({ subscriptionRouting: { preferred: "codex" } })).config.subscriptionRouting).toEqual({ enabled: false, preferred: "codex" });
+    expect((await load({ subscriptionRouting: { enabled: true } })).config.subscriptionRouting).toEqual({ enabled: true, preferred: "claude" });
+    expect((await load({ subscriptionRouting: { enabled: true, preferred: "codex" } })).config.subscriptionRouting).toEqual({ enabled: true, preferred: "codex" });
+  });
+
+  it.each([{ enabled: "true" }, { enabled: true, preferred: "api" }, { provider: "claude" }])("rejects an invalid subscription routing selection", async (subscriptionRouting) => {
+    const { config, configIssues, assertConfigValid } = await load({ subscriptionRouting });
+    expect(config.subscriptionRouting.enabled).toBe(false);
+    expect(configIssues.join(" ")).toContain("subscriptionRouting");
+    expect(() => assertConfigValid()).toThrow();
+  });
+
   it("falls back to defaults on non-numeric numeric env vars and reports them", async () => {
     const { config, configIssues, assertConfigValid } = await load(undefined, {
       HISTORY_LIMIT: "abc",

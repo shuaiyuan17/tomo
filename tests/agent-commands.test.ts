@@ -562,6 +562,33 @@ describe("chat commands", () => {
     await agent.stop();
   });
 
+  it("shows Claude and Codex usage only after checking the owner and private channel", async () => {
+    resetConfig({ subscriptionRouting: { enabled: true, preferred: "codex" }, identities: [ownerIdentity("owner", { telegram: "12345" })] });
+    const routing = await import("../src/agent/owner-provider-routing.js");
+    const { ProviderQuotaMonitor } = await import("../src/agent/provider-quotas.js");
+    const monitor = new ProviderQuotaMonitor({ preferred: "codex" });
+    const get = vi.spyOn(routing, "getOwnerSubscriptionMonitor").mockReturnValue(monitor);
+    const refresh = vi.spyOn(monitor, "refresh").mockResolvedValue();
+    vi.spyOn(monitor, "rows").mockReturnValue([
+      { provider: "claude", state: "exhausted", windows: [{ kind: "weekly", percent: 100 }] },
+      { provider: "codex", state: "available", windows: [{ kind: "weekly", percent: 19 }] },
+    ]);
+    const agent = new Agent();
+    const tg = new MockChannel("telegram");
+    agent.addChannel(tg);
+    try {
+      await tg.simulateCommand("usage", "-10033", "Test 01", undefined, "12345");
+      expect(tg.sent[0].text).toContain("private DM");
+      expect(refresh).not.toHaveBeenCalled();
+      await tg.simulateCommand("usage", "12345", "Test 01", undefined, "12345");
+      expect(tg.sent[1].text).toMatch(/Claude Code[\s\S]*100%[\s\S]*Codex CLI[\s\S]*19%/);
+      expect(refresh).toHaveBeenCalledOnce();
+    } finally {
+      get.mockRestore();
+      await agent.stop();
+    }
+  });
+
   it("/pet reports when Tomo has no pet", async () => {
     const agent = new Agent();
     const tg = new MockChannel("telegram");

@@ -1,3 +1,7 @@
+import { getOwnerSubscriptionMonitor, ownerTurnExecution } from "./agent/owner-provider-routing.js";
+import { ownerProviderBridge } from "./agent/owner-provider-bridge.js";
+import { OwnerProviderHistory } from "./agent/owner-provider-history.js";
+import { litellmRoutesModel } from "./litellm.js";
 import { formatDateTime, ownerT, type OwnerText } from "./i18n/index.js";
 import type { Channel, ChannelFaultNotice, IncomingMessage, MessageReaction, StopTyping, StopTypingOptions } from "./channels/types.js";
 import type { AllDeps } from "./all-deps.js";
@@ -210,7 +214,7 @@ export class Agent {
     enqueueForSession: (key, task) => this.enqueueForSession(key, task),
     processInboundItems: (items, steer) => this.processInboundItems(items, steer),
     hasBusyLiveSession: (key) => this.liveSessionManager.isBusy(key),
-    canSteerIntoSession: (key, items) => !this.webRequestIds.has(key) && !this.steerNeedsSharedPrompt(key, items),
+    canSteerIntoSession: (key, items) => !this.providerTurns.has(key) && !this.webRequestIds.has(key) && !this.steerNeedsSharedPrompt(key, items),
     enqueueInbound: (key, items) => this.enqueueInboundForSession(key, items),
   });
   private commands: ChatCommandHandler;
@@ -282,6 +286,12 @@ export class Agent {
   private lastInboxFaultNoticeAt = 0;
   private delivery: DeliveryPipeline;
   private turnRunner: TurnRunner;
+  private providerHistory?: OwnerProviderHistory;
+  private readonly providerTurns = new Map<string, AbortController>();
+
+  private handoffs(): OwnerProviderHistory {
+    return this.providerHistory ??= new OwnerProviderHistory(config.sessionsDir);
+  }
   private liveSessionManager: LiveSessionManager;
   /**
    * Set the moment `stop()` begins. A deferred restart claimed after that
@@ -464,7 +474,11 @@ export class Agent {
       sessions: this.sessions,
       pauses: this.pauses,
       modelOverrides: this.modelOverrides,
-      closeForNewSession: (key) => this.liveSessionManager.closeForNewSession(key),
+      closeForNewSession: (key) => {
+        this.providerTurns.get(key)?.abort("new");
+        if (isDmSessionKey(key)) this.handoffs().clear(key);
+        this.liveSessionManager.closeForNewSession(key);
+      },
       closeToResume: (key) => this.liveSessionManager.closeToResume(key),
       isSessionLive: (key) => this.liveSessionManager.isAlive(key),
       rewindSession: (key, count) => this.rewindSession(key, count),
@@ -1246,21 +1260,31 @@ export class Agent {
     // Always suspended, even then: the first turn may still be building its
     // session (not yet busy), and only the hold plus the interrupt stop it.
     const stopOnly = !this.sessions.getSdkSessionId(key);
+    const pendingProvider = this.providerTurns.get(key);
+    pendingProvider?.abort("rewind");
     const suspension = await this.liveSessionManager.suspendForRewind(key);
     try {
       if (this.stopping) throw stopping();
+      const recent = isDmSessionKey(key) ? this.handoffs().read(key).slice(-count) : [];
+      const nativeCount = recent.filter((e) => e.provider === "codex").length;
+      const stopped = suspension.stoppedTurn || !!pendingProvider;
+      if (nativeCount && (nativeCount === count || (stopOnly && recent.every((e) => e.provider === "codex")))) {
+        this.handoffs().rewind(key, nativeCount);
+        return { count: nativeCount, preview: recent[0].input.slice(0, 100), stoppedTurn: stopped, droppedMessages: suspension.droppedMessages };
+      }
       const sid = this.sessions.getSdkSessionId(key);
       if (stopOnly && !sid) {
-        if (!suspension.stoppedTurn) throw new RewindError({ kind: "no_conversation" });
-        return { count: 0, preview: "", stoppedTurn: suspension.stoppedTurn, droppedMessages: suspension.droppedMessages, nothingToRewind: true };
+        if (!stopped) throw new RewindError({ kind: "no_conversation" });
+        return { count: 0, preview: "", stoppedTurn: stopped, droppedMessages: suspension.droppedMessages, nothingToRewind: true };
       }
       if (!sid) throw new RewindError({ kind: "no_conversation" });
-      const rewind = await prepareSettledSessionRewind(sid, count, config.workspaceDir, config.sdkSessionsDir, (prepared) => {
+      const rewind = await prepareSettledSessionRewind(sid, count - nativeCount, config.workspaceDir, config.sdkSessionsDir, (prepared) => {
         if (this.stopping) throw stopping();
         prepared.assertUnchanged();
         this.sessions.replaceSdkSessionId(key, sid, prepared.sessionId);
       }, { signal: this.rewindAbort.signal });
-      return { count: rewind.count, preview: rewind.preview, stoppedTurn: suspension.stoppedTurn, droppedMessages: suspension.droppedMessages };
+      if (recent.length) this.handoffs().rewind(key, rewind.count + nativeCount);
+      return { count: rewind.count + nativeCount, preview: rewind.preview, stoppedTurn: stopped, droppedMessages: suspension.droppedMessages };
     } finally {
       suspension.release();
     }
@@ -1422,7 +1446,7 @@ export class Agent {
     // stay on the turn's own outlet and are mirrored to the browser; group,
     // summoned, silent and background work stays queued. LiveSession.steer
     // checks eligibility again, synchronously, right before injection.
-    if (channel.name === "web" && config.steering && this.liveSessionManager.isBusy(sessionKey)
+    if (channel.name === "web" && config.steering && !this.providerTurns.has(sessionKey) && this.liveSessionManager.isBusy(sessionKey)
       && this.isOwnAudienceTurn(sessionKey) && this.liveSessionManager.isInteractiveTurn(sessionKey)) {
       void this.processInboundItems([{ channel, message, resolution }], true).catch((err) => {
         channel.settleMessage?.(message.id, "unknown"); log.error({ err }, "Web steering failed");
@@ -2214,7 +2238,7 @@ export class Agent {
 
   /** The web Study's view of a session key's model. Never creates a session. */
   webModelView(sessionKey: string): ReturnType<typeof describeSessionModel> {
-    return describeSessionModel(this.modelOverrides, sessionKey, this.liveSessionManager.hasTurnInFlight(sessionKey));
+    return describeSessionModel(this.modelOverrides, sessionKey, this.providerTurns.has(sessionKey) || this.liveSessionManager.hasTurnInFlight(sessionKey));
   }
 
   /**
@@ -2228,7 +2252,7 @@ export class Agent {
     const outcome = switchSessionModel({
       modelOverrides: this.modelOverrides,
       closeToResume: (key) => this.liveSessionManager.closeToResume(key),
-      hasTurnInFlight: (key) => this.liveSessionManager.hasTurnInFlight(key),
+      hasTurnInFlight: (key) => this.providerTurns.has(key) || this.liveSessionManager.hasTurnInFlight(key),
     }, sessionKey, model, { expectedCurrent: from, unchangedIsNoop: true });
     if (outcome.ok && outcome.changed) log.info({ sessionKey, model: outcome.model, previous: outcome.previous }, "Model switched from the web UI");
     else if (!outcome.ok) log.info({ sessionKey, reason: outcome.reason }, "Model switch from the web UI refused");
@@ -2354,45 +2378,68 @@ export class Agent {
   }
 
   private async runUserTurnInner(req: UserTurnRequest): Promise<void> {
-    await this.turnRunner.runTurn({
-      requestId: req.webRequestId,
-      key: req.key,
-      source: "user",
-      // A summoned group's messages run on the owner's dm: session.
-      ...(req.audiences?.some((a) => isGroupSessionKey(a)) ? { usage: { source: "group" as const } } : {}),
-      prompt: req.promptText,
-      stampChannelName: req.stampSource ?? req.sourceChannelName,
-      stampSenderTimeZone: req.senderTimeZone,
-      typing: { channel: req.replyChannel, chatId: req.replyChatId, passiveListen: req.passiveListen },
-      delivery: {
-        kind: "reply",
-        channel: req.replyChannel,
-        chatId: req.replyChatId,
-        replyToMessageId: req.replyToMessageId,
-        images: req.images,
-        documents: req.documents,
-        steer: req.steer,
-        steerAudience: req.steerAudience,
-        ...(req.voiceReply ? { voiceReply: req.voiceReply } : {}),
-      },
-      silentMatcher: isSilentReply,
-      transcript: "always",
-      onSharedPromptUnavailable: () => this.answerSharedPromptUnavailable(req),
-      ...(req.inboxHooks ? {
-        onPromptHandedOff: req.inboxHooks.onPromptHandedOff,
-        onRewound: req.inboxHooks.rewound,
-        onShutdown: (kind: ShutdownTurnEnd, selfRestart?: { reason?: string }) => { if (kind === "interrupted") req.inboxHooks?.cutShort(selfRestart); },
-      } : {}),
-      errors: {
-        visibleError: "reply",
-        // Agent-error responses stream back like any text and are handled by
-        // DeliveryPipeline.deliverResponse; this only covers thrown errors.
-        response: "deliver",
-        thrown: req.suppressErrors ? "ignore" : "deliver",
-        thrownLogMessage: req.errorLogMessage,
-        ...(req.suppressErrors && req.ownerNotice ? { ownerNotice: req.ownerNotice } : {}),
-      },
-    });
+    const quota = req.subscriptionInput !== undefined && !req.steer && !req.documents?.length
+      && !this.liveSessionManager.hasTurnInFlight(req.key) && this.isOwnAudienceTurn(req.key)
+      && !litellmRoutesModel(config.litellm, this.modelOverrides.get(req.key) ?? config.model)
+      ? getOwnerSubscriptionMonitor() : undefined;
+    const controller = quota ? new AbortController() : undefined;
+    const canUse = () => !this.stopping && !this.rewinds.has(req.key) && this.isOwnAudienceTurn(req.key)
+      && !controller?.signal.aborted && this.providerTurns.get(req.key) === controller;
+    const execution = quota && controller ? ownerTurnExecution({
+      quota, input: req.subscriptionInput!, history: () => this.handoffs().read(req.key),
+      signal: controller.signal,
+      canUse, openBridge: (noted) => ownerProviderBridge(this, req.key, canUse, noted),
+    }) : undefined;
+    if (controller) this.providerTurns.set(req.key, controller);
+    let visibleReply: string | undefined;
+    try {
+      const delivered = await this.turnRunner.runTurn({
+        ...(execution ? { ownerExecution: execution, onOwnerReplyDelivered: (text: string) => { visibleReply = text; } } : {}),
+        requestId: req.webRequestId,
+        key: req.key,
+        source: "user",
+        // A summoned group's messages run on the owner's dm: session.
+        ...(req.audiences?.some((a) => isGroupSessionKey(a)) ? { usage: { source: "group" as const } } : {}),
+        prompt: req.promptText,
+        stampChannelName: req.stampSource ?? req.sourceChannelName,
+        stampSenderTimeZone: req.senderTimeZone,
+        typing: { channel: req.replyChannel, chatId: req.replyChatId, passiveListen: req.passiveListen },
+        delivery: {
+          kind: "reply",
+          channel: req.replyChannel,
+          chatId: req.replyChatId,
+          replyToMessageId: req.replyToMessageId,
+          images: req.images,
+          documents: req.documents,
+          steer: req.steer,
+          steerAudience: req.steerAudience,
+          ...(req.voiceReply ? { voiceReply: req.voiceReply } : {}),
+        },
+        silentMatcher: isSilentReply,
+        transcript: "always",
+        onSharedPromptUnavailable: () => this.answerSharedPromptUnavailable(req),
+        ...(req.inboxHooks ? {
+          onPromptHandedOff: req.inboxHooks.onPromptHandedOff,
+          onRewound: req.inboxHooks.rewound,
+          onShutdown: (kind: ShutdownTurnEnd, selfRestart?: { reason?: string }) => { if (kind === "interrupted") req.inboxHooks?.cutShort(selfRestart); },
+        } : {}),
+        errors: {
+          visibleError: "reply",
+          // Agent-error responses stream back like any text and are handled by
+          // DeliveryPipeline.deliverResponse; this only covers thrown errors.
+          response: "deliver",
+          thrown: req.suppressErrors ? "ignore" : "deliver",
+          thrownLogMessage: req.errorLogMessage,
+          ...(req.suppressErrors && req.ownerNotice ? { ownerNotice: req.ownerNotice } : {}),
+        },
+      });
+      const result = execution?.result();
+      if (delivered && visibleReply && result && !controller?.signal.aborted) {
+        this.handoffs().record(req.key, result.provider, req.subscriptionInput!, visibleReply);
+      }
+    } finally {
+      if (controller && this.providerTurns.get(req.key) === controller) this.providerTurns.delete(req.key);
+    }
   }
 
   private async handleMessage(
@@ -2694,6 +2741,8 @@ export class Agent {
         documents: allDocuments.length > 0 ? allDocuments : undefined,
         audiences,
         origins: items.map((it) => ({ channelName: it.channel.name, chatId: it.message.chatId })),
+        ...(isDm && items.every((it) => !isGroupItem(it) && (this.router.isOwnerSender(it.channel.name, it.message.senderId)
+          || (it.channel.name === "web" && it.message.chatId === "owner"))) ? { subscriptionInput: items.map((it) => it.message.text).join("\n") } : {}),
         ...(isDm ? { ownerMessages: items.filter((it) => !isGroupItem(it)).map((it) => ownerTurnMessage(it.channel, it.message)) } : {}),
         ...(isDm && summonTargets.length > 0 ? { ownerItems: items.filter((it) => !isGroupItem(it)) } : {}),
         suppressErrors: isPassiveGroup,
@@ -3352,8 +3401,10 @@ export class Agent {
   }
 
   /** Stop the session's running turn at the owner's request (web Stop). False when nothing runs. */
-  stopTurn(sessionKey: string): Promise<boolean> {
-    return this.liveSessionManager.stopTurn(sessionKey);
+  async stopTurn(sessionKey: string): Promise<boolean> {
+    const controller = this.providerTurns.get(sessionKey);
+    controller?.abort("stop");
+    return (await this.liveSessionManager.stopTurn(sessionKey)) || !!controller;
   }
 
   /** Stop one running task at the owner's request (web task view). False when it could not be asked. */
@@ -3484,7 +3535,7 @@ export class Agent {
    */
   restartFromWeb(): "restarting" | "busy" | "already-restarting" | "stopping" | "failed" {
     const key = this.router.ownerSessionKey();
-    if (key && this.liveSessionManager.hasTurnInFlight(key)) return "busy";
+    if (key && (this.providerTurns.has(key) || this.liveSessionManager.hasTurnInFlight(key))) return "busy";
     return this.restarts.requestRestart(key ?? "", "The owner restarted Tomo from the web page so MCP server changes in config.json take effect.");
   }
 
@@ -3600,6 +3651,7 @@ export class Agent {
     log.info({ channels: this.channels.length }, "Starting Tomo");
     // Before any turn: from here on the ledger owns every turn (backfilled history stops here).
     this.usageLedger.markStarted();
+    getOwnerSubscriptionMonitor()?.start();
     // Snapshot what the PREVIOUS run left BEFORE any channel starts ingesting:
     // a message accepted while another channel is still starting is already
     // dispatched by live ingress, and replaying it too would run it twice (or
@@ -3789,6 +3841,8 @@ export class Agent {
     // ends runs the deferred-restart check. From here on a restart request is
     // dropped rather than honoured, so `tomo stop` cannot be reversed by one.
     this.stopping = true;
+    getOwnerSubscriptionMonitor()?.stop();
+    for (const controller of this.providerTurns.values()) controller.abort("shutdown");
     this.subsessions?.stop();
     this.wakes.stop();
     // Before any session is closed: closing empties its task set, and what is

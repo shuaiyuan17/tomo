@@ -15,6 +15,8 @@ Collaborators are held by `agent.ts` with their deps injected (owner-adoption, c
 - **A cut-off reply** (the SDK's `aborted`, an interrupt or a broken stream, possibly mid-word) is held, not shipped: a later frame or a clean end ships it with the cut-off mark (`withCutOffMark`), and a failed end hands it to the error (`SdkResultError.partialReply`), which TurnRunner sends as one message with the error under it. **`supersedes`** drops the named messages' blocks from `parts` and takes back what was shipped (`onBlockRetract`: the web view only; iMessage and Telegram keep it). Main-thread frames only.
 - Only numeric API errors and the known safeguard prefix count as error text. A safeguard error is delivered once with recovery guidance and is not queued back into the model's context.
 
+Native subscription routing is opt-in and only applies to verified owner DM input. Codex receives bounded visible owner exchanges and its per-turn scoped tool bridge. Preserve pending Claude notes across a Codex turn. A mid-turn provider handoff requires confirmed account-wide exhaustion and evidence that no tool, delivery or other work ran.
+
 ## Durable inbox (`durable-inbox.ts`; tests run with `inbox: false` unless they opt in)
 
 - A message is committed AFTER admission (what the allowlist, /pause, a pasted OAuth callback or the group secret takes never reaches disk) and BEFORE custody goes back to the channel. A refused message also returns custody, so the iMessage cursor moves on (logged once per chat per hour).

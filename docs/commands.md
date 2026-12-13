@@ -2,6 +2,8 @@
 
 Two surfaces: the `tomo` CLI on the machine running the daemon, and slash commands you send in a chat.
 
+Owners who enable Claude/Codex subscription switching can use `/usage` in their private chat to see the reported windows and which provider will answer next.
+
 ## CLI
 
 ```bash

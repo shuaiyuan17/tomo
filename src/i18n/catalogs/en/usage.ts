@@ -50,6 +50,15 @@ export const usage = {
   resetsIn: "· resets in {{countdown}} ({{clock}})",
   extra: "\nExtra usage: {{used}} / {{limit}} this month",
   gateway: "\n(gateway mode active — these are your Claude subscription limits, not necessarily what this session bills to)",
+
+  providers: {
+    used: "{{percent}} used",
+    selected: "{{name}} · next private message",
+    available: "{{name}} · available",
+    exhausted: "{{name}} · limit reached",
+    unknown: "{{name}} · usage unknown",
+    none: "No subscription is selected for the next private message.",
+  },
   countdown: {
     now: "now",
     unknown: "unknown",

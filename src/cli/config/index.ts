@@ -17,6 +17,7 @@ import { configCron } from "./cron.js";
 import { configCostAnalysis } from "./costs.js";
 import { configLiteLlm } from "./litellm.js";
 import { configAnthropicAuth } from "./auth.js";
+import { configSubscriptionRouting } from "./subscription-routing.js";
 import { configLanguage } from "./language.js";
 
 export const configCommand = new Command("config")
@@ -123,6 +124,7 @@ async function runConfig(): Promise<void> {
       // read-only surface for that data and still works.
       const options: Array<{ value: string; label: string; hint?: string }> = readError ? [] : [
         { value: "auth", label: "Anthropic authentication", hint: "Claude subscription or API key" },
+        { value: "subscription-routing", label: "Subscription switching", hint: "Claude Code and Codex CLI in your private chat" },
         { value: "model", label: "Model", hint: "set default model" },
         { value: "litellm", label: "LiteLLM gateway", hint: "ChatGPT subscription or custom proxy" },
         { value: "owner", label: "Owner", hint: "who Tomo works for: your Telegram ID and iMessage handles" },
@@ -156,6 +158,7 @@ async function runConfig(): Promise<void> {
       try {
         if (choice === "model") await configModel();
         if (choice === "auth") await configAnthropicAuth();
+        else if (choice === "subscription-routing") await configSubscriptionRouting();
         if (choice === "litellm") await configLiteLlm();
         if (choice === "channels") await configChannels();
         if (choice === "owner") await configOwner();

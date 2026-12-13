@@ -8,6 +8,8 @@ import type { OwnerTurnMessage, TurnOrigin } from "./audience.js";
 // Request and option shapes passed between the Agent's turn entry points.
 
 export interface UserTurnRequest {
+  /** Raw text from authenticated owner DM senders, without harness notes or group turns. */
+  subscriptionInput?: string;
   webRequestId?: string;
   key: string;
   promptText: string;

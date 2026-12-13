@@ -215,3 +215,7 @@ A sub-session with `backend: "acp"` ([configuration](configuration.md#agent-cli-
 - **Nothing outside the sandbox.** A request to step outside it is refused; Tomo approves only calls to its own `task_*` tools.
 - **The brief leaves this machine.** It goes to that vendor, under your account with them, as does every later message. Both get the secret check cloud tasks get, but don't put anything private in a brief you wouldn't send that vendor.
 
+
+### Optional owner subscription handoffs
+
+When an owner enables Claude/Codex switching, both providers may receive recent private conversation text. A native Codex turn receives the owner's current input and attached images, earlier visible exchanges from that owner, and results of the Tomo tools it calls. The bounded handoff history is stored under the private sessions directory. `/new` clears it and `/rewind` shortens it. Group messages, background prompts, global Codex instructions and other users' transcripts are excluded. Authentication stays in the official CLIs. The native Codex owner turn can reach only the per-turn Tomo tool bridge, with the owner's scope checked again on each call.

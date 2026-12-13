@@ -43,6 +43,16 @@ describe("the image viewer pages through a message's pictures", () => {
       .toEqual(["/api/v1/sessions/s1/media?path=%2Fa%2F1.png", "/api/v1/sessions/s1/media?path=%2Fa%2F2.png"]);
   });
 
+  it("requests a preview, with a one-shot fallback to the full image for an older server", async () => {
+    await render(`MEDIA:web:${id(1)}`);
+    const image = thumbnails()[0].querySelector("img")!;
+    expect(image.getAttribute("src")).toBe(sent(1) + "?preview=560");
+    await act(async () => { image.dispatchEvent(new Event("error")); });
+    expect(image.getAttribute("src")).toBe(sent(1));
+    await act(async () => { image.dispatchEvent(new Event("error")); });
+    expect(thumbnails()).toHaveLength(0);
+  });
+
   it("opens at the one clicked, says where it is, and turns with the arrow keys; the ends are ends", async () => {
     await render(FOUR);
     await act(async () => thumbnails()[1].click());

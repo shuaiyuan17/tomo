@@ -64,8 +64,8 @@ describe("/tasks chat command", () => {
 
   it("in a group, lists only that group's own tasks", async () => {
     const { agent, tg, board } = setup();
-    // A member, and the owner too (not summoned): the group's own session only.
-    await tg.simulateCommand("tasks", GROUP, "Member", undefined, "99999");
+    // The owner, not summoned: the group's own session only.
+    await tg.simulateCommand("tasks", GROUP, "Shuai", undefined, OWNER_ID);
     await tg.simulateCommand("tasks", GROUP, "Shuai", "all", OWNER_ID);
     expect(tg.sent).toHaveLength(2);
     for (const sent of tg.sent) {
@@ -78,7 +78,7 @@ describe("/tasks chat command", () => {
     await agent.stop();
   });
 
-  it("in a summoned group, sends the owner's list to the owner's DM only; anyone else gets the group's", async () => {
+  it("in a summoned group, sends the owner's list to the owner's DM only; anyone else's /tasks gets nothing", async () => {
     const { agent, tg, board } = setup();
     // The owner has written from their DM, so it is the reply target.
     await tg.simulateCommand("status", OWNER_ID, "Shuai", undefined, OWNER_ID);
@@ -93,10 +93,7 @@ describe("/tasks chat command", () => {
     expect(toDm[0].text).not.toContain("group trip planning");
     tg.clearDelivered();
     await tg.simulateCommand("tasks", GROUP, "Member", undefined, "99999");
-    expect(tg.sent).toHaveLength(1);
-    expect(tg.sent[0].chatId).toBe(GROUP);
-    expect(tg.sent[0].text).toContain("group trip planning");
-    expect(tg.sent[0].text).not.toContain("owner private errand");
+    expect(tg.sent).toEqual([]);
     board.dispose();
     await agent.stop();
   });
@@ -122,7 +119,7 @@ describe("/tasks chat command", () => {
     board.dispose();
     const empty = new TaskBoard(() => {});
     agent.setTaskSource(empty);
-    await tg.simulateCommand("tasks", GROUP, "Member", undefined, "99999");
+    await tg.simulateCommand("tasks", GROUP, "Shuai", undefined, OWNER_ID);
     expect(tg.sent[0].text).toBe("No tasks running.");
     await tg.simulateCommand("tasks", OWNER_ID, "Shuai", "bogus", OWNER_ID);
     expect(tg.sent[1].text).toBe("Usage: /tasks or /tasks all");

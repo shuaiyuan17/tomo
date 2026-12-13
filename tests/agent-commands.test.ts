@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { hostname } from "node:os";
@@ -38,6 +38,7 @@ import {
 import { PetStore } from "../src/mcp/pet-store.js";
 import { COMMAND_HANDOFF_WAIT_MS, isDetachableCommand } from "../src/agent/command-handoff.js";
 import { ledgerFileName } from "../src/usage/ledger.js";
+import { CHAT_COMMAND_NAMES } from "../src/channels/chat-commands.js";
 
 
 installAgentTestHooks();
@@ -181,15 +182,13 @@ describe("chat commands", () => {
     await agent.stop();
   });
 
-  // Owner-only commands refuse anyone else, in a DM or an allowlisted group,
-  // and leave config, the model overrides and the login flow untouched.
-  // (Group-only refusals — "use this in a private DM" — are tested per command above.)
+  // Owner-only commands refuse anyone else in a DM, and leave config, the
+  // model overrides and the login flow untouched. (In a group, anyone else's
+  // command gets no reply at all: tested below.)
   it.each([
     { cmd: "login", chatId: "99999", allowlist: undefined },
     { cmd: "usage", chatId: "12345", allowlist: ["12345"] },
-    { cmd: "restore", chatId: "-100777", allowlist: ["12345", "-100777"] },
-    { cmd: "model", chatId: "-100777", allowlist: ["12345", "-100777"], args: "opus-1m" },
-  ])("/$cmd refuses a sender who is not the configured owner ($chatId)", async ({ cmd, chatId, allowlist, args }) => {
+  ])("/$cmd refuses a sender who is not the configured owner ($chatId)", async ({ cmd, chatId, allowlist }) => {
     resetConfig({
       identities: [ownerIdentity("shuai", { telegram: "12345" })],
       ...(allowlist ? { channelAllowlists: { telegram: allowlist } } : {}),
@@ -201,7 +200,7 @@ describe("chat commands", () => {
     writeFileSync(agentEnv.configFilePath, JSON.stringify({ model: "claude-haiku-4-5" }, null, 2) + "\n");
     writeFileSync(agentEnv.configBackupPath, JSON.stringify({ model: "claude-sonnet-4-6" }, null, 2) + "\n");
 
-    await tg.simulateCommand(cmd, chatId, "Other", args, "99999");
+    await tg.simulateCommand(cmd, chatId, "Other", undefined, "99999");
 
     expect(tg.sent).toHaveLength(1);
     expect(tg.sent[0].text).toContain("Only the owner");
@@ -538,7 +537,7 @@ describe("chat commands", () => {
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
 
-    await tg.simulateCommand("usage", "-100777", "GroupMember", undefined, "99999");
+    await tg.simulateCommand("usage", "-100777", "Shuai", undefined, "12345");
 
     expect(tg.sent).toHaveLength(1);
     expect(tg.sent[0].text).toContain("private DM");
@@ -929,6 +928,10 @@ describe("chat commands", () => {
 describe("/pause and /resume", () => {
   const GROUP = "-100123";
   const groupMsg = (text: string) => makeMsg({ chatId: GROUP, text, isGroup: true, isMentioned: true });
+  // Group commands are the owner's alone, so these send them as the owner.
+  beforeEach(() => {
+    resetConfig({ identities: [ownerIdentity("shuai", { telegram: "12345" })] });
+  });
 
   it("pauses a group (messages dropped without reaching the SDK) until /resume", async () => {
     const agent = new Agent();
@@ -941,7 +944,7 @@ describe("/pause and /resume", () => {
     expect(tg.delivered.some((d) => d.text === "mock response")).toBe(true);
     tg.clearDelivered();
 
-    await tg.simulateCommand("pause", GROUP, "GroupMember", undefined, "99999");
+    await tg.simulateCommand("pause", GROUP, "Shuai", undefined, "12345");
     expect(tg.sent).toHaveLength(1);
     expect(tg.sent[0].text).toContain("paused");
     tg.clearDelivered();
@@ -955,7 +958,7 @@ describe("/pause and /resume", () => {
     expect(tg.delivered).toHaveLength(0);
     expect(mockSdk.userContents).toHaveLength(0);
 
-    await tg.simulateCommand("resume", GROUP, "OtherMember", undefined, "88888");
+    await tg.simulateCommand("resume", GROUP, "Shuai", undefined, "12345");
     expect(tg.sent.at(-1)?.text).toContain("Tomo is back");
     tg.clearDelivered();
 
@@ -986,7 +989,7 @@ describe("/pause and /resume", () => {
     await tg.simulateMessage(groupMsg("first message"));
     // Accepted before the pause, but waiting in the session queue.
     await tg.simulateMessage(groupMsg("second message, queued"));
-    await tg.simulateCommand("pause", GROUP, "GroupMember");
+    await tg.simulateCommand("pause", GROUP, "Shuai", undefined, "12345");
     release();
     await drainQueue(agent);
 
@@ -999,20 +1002,23 @@ describe("/pause and /resume", () => {
     await agent.stop();
   });
 
-  it("any group member can pause and resume, even with identities configured", async () => {
-    resetConfig({
-      identities: [ownerIdentity("shuai", { telegram: "12345" })],
-    });
+  it("a group member who is not the owner can neither pause nor resume, and hears nothing", async () => {
     const agent = new Agent();
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
 
-    // Sender 99999 is NOT a configured identity — /pause must still work.
     await tg.simulateCommand("pause", GROUP, "RandomMember", undefined, "99999");
-    expect(tg.sent[0].text).toContain("paused");
+    expect(tg.sent).toEqual([]);
+    // Not paused: the owner's /pause goes through as a fresh one.
+    await tg.simulateCommand("pause", GROUP, "Shuai", undefined, "12345");
+    expect(tg.sent.map((m) => m.text)).toEqual([expect.stringContaining("paused")]);
+    expect(tg.sent[0].text).not.toContain("already");
 
     await tg.simulateCommand("resume", GROUP, "AnotherMember", undefined, "77777");
-    expect(tg.sent[1].text).toContain("Tomo is back");
+    expect(tg.sent).toHaveLength(1);
+    // Still paused: the owner's /pause finds it so.
+    await tg.simulateCommand("pause", GROUP, "Shuai", undefined, "12345");
+    expect(tg.sent[1].text).toContain("already paused");
 
     await agent.stop();
   });
@@ -1042,11 +1048,11 @@ describe("/pause and /resume", () => {
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
 
-    await tg.simulateCommand("resume", GROUP, "GroupMember");
+    await tg.simulateCommand("resume", GROUP, "Shuai", undefined, "12345");
     expect(tg.sent[0].text).toContain("isn't paused");
 
-    await tg.simulateCommand("pause", GROUP, "GroupMember");
-    await tg.simulateCommand("pause", GROUP, "GroupMember");
+    await tg.simulateCommand("pause", GROUP, "Shuai", undefined, "12345");
+    await tg.simulateCommand("pause", GROUP, "Shuai", undefined, "12345");
     expect(tg.sent[2].text).toContain("already paused");
 
     await agent.stop();
@@ -1057,7 +1063,7 @@ describe("/pause and /resume", () => {
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
 
-    await tg.simulateCommand("pause", GROUP, "GroupMember");
+    await tg.simulateCommand("pause", GROUP, "Shuai", undefined, "12345");
     tg.clearDelivered();
 
     await tg.simulateMessage(makeMsg({ chatId: "-100777", text: "other group", isGroup: true, isMentioned: true }));
@@ -1072,10 +1078,10 @@ describe("/pause and /resume", () => {
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
 
-    await tg.simulateCommand("pause", GROUP, "GroupMember");
+    await tg.simulateCommand("pause", GROUP, "Shuai", undefined, "12345");
     tg.clearDelivered();
 
-    await tg.simulateCommand("status", GROUP, "GroupMember");
+    await tg.simulateCommand("status", GROUP, "Shuai", undefined, "12345");
     expect(tg.sent[0].text).toContain("Paused: yes");
 
     await agent.stop();
@@ -1085,7 +1091,7 @@ describe("/pause and /resume", () => {
     const agent = new Agent();
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
-    await tg.simulateCommand("pause", GROUP, "GroupMember");
+    await tg.simulateCommand("pause", GROUP, "Shuai", undefined, "12345");
     await agent.stop();
 
     // Fresh Agent, same tomoHome — pauses.json is reloaded.
@@ -1097,9 +1103,106 @@ describe("/pause and /resume", () => {
     await drainQueue(agent2);
     expect(tg2.delivered).toHaveLength(0);
 
-    await tg2.simulateCommand("resume", GROUP, "GroupMember");
+    await tg2.simulateCommand("resume", GROUP, "Shuai", undefined, "12345");
     expect(tg2.sent[0].text).toContain("Tomo is back");
 
     await agent2.stop();
+  });
+});
+
+// ===== Group commands are the owner's alone =====
+
+describe("a group command from anyone but the owner", () => {
+  const GROUP = "-100555";
+  const OWNER_ID = "12345";
+
+  // Two Tomos in one group (2026-12-12): another person's /summon, meant for
+  // their own bot, drew "⚠️ Only the owner can summon the main session." here.
+  it("is not run and gets no reply at all, whichever command it is", async () => {
+    resetConfig({ identities: [ownerIdentity("shuai", { telegram: OWNER_ID })] });
+    const agent = new Agent();
+    const tg = new MockChannel("telegram");
+    agent.addChannel(tg);
+    const login = withFakeLogin(agent);
+    writeFileSync(agentEnv.configFilePath, JSON.stringify({ model: "claude-haiku-4-5" }, null, 2) + "\n");
+    writeFileSync(agentEnv.configBackupPath, JSON.stringify({ model: "claude-sonnet-4-6" }, null, 2) + "\n");
+
+    // The owner's own /summon in the group still works.
+    await tg.simulateCommand("summon", GROUP, "Shuai", undefined, OWNER_ID);
+    expect(tg.sent.map((m) => m.text)).toEqual([expect.stringContaining("main Tomo session is now handling this group")]);
+    tg.clearDelivered();
+    const queries = queryCallCount();
+
+    const args: Record<string, string> = { model: "opus-1m", todo: "add Buy snacks", rewind: "1" };
+    expect(CHAT_COMMAND_NAMES).toEqual(expect.arrayContaining(["summon", "dismiss", "model", "pause", "new"]));
+    for (const cmd of CHAT_COMMAND_NAMES) {
+      await tg.simulateCommand(cmd, GROUP, "Kevin", args[cmd], "99999");
+    }
+    await tg.simulateCommand("summon", GROUP, "Unknown", undefined, undefined);
+    await drainQueue(agent);
+
+    expect(tg.sent).toEqual([]);
+    expect(tg.delivered).toEqual([]);
+    expect(queryCallCount()).toBe(queries);
+    expect(login.start).not.toHaveBeenCalled();
+    expect(readConfigFile()).toEqual({ model: "claude-haiku-4-5" });
+    expect(mockConfig.sessionModelOverrides).toEqual({});
+
+    // Kevin's /dismiss and /pause did nothing: still summoned, not paused.
+    await tg.simulateCommand("summon", GROUP, "Shuai", undefined, OWNER_ID);
+    expect(tg.sent[0].text).toContain("already summoned here");
+    await tg.simulateCommand("pause", GROUP, "Shuai", undefined, OWNER_ID);
+    expect(tg.sent[1].text).not.toContain("already");
+
+    await agent.stop();
+  });
+
+  it("works the same in an iMessage group, matching the owner's handle in any form", async () => {
+    resetConfig({ identities: [ownerIdentity("shuai", { imessage: "+1 (555) 555-0123" })] });
+    const agent = new Agent();
+    const im = new MockChannel("imessage");
+    agent.addChannel(im);
+    const IM_GROUP = "iMessage;+;chat123456";
+
+    await im.simulateCommand("summon", IM_GROUP, "Kevin", undefined, "+15555550199");
+    await im.simulateCommand("pause", IM_GROUP, "Kevin", undefined, "kevin@example.com");
+    expect(im.sent).toEqual([]);
+
+    await im.simulateCommand("pause", IM_GROUP, "Shuai", undefined, "+15555550123");
+    expect(im.sent.map((m) => m.text)).toEqual([expect.stringContaining("paused")]);
+    expect(im.sent[0].text).not.toContain("already");
+
+    await agent.stop();
+  });
+
+  it("gets no reply during a /restore restart either", async () => {
+    resetConfig({ identities: [ownerIdentity("shuai", { telegram: OWNER_ID })] });
+    writeFileSync(agentEnv.configFilePath, JSON.stringify({ model: "claude-haiku-4-5" }, null, 2) + "\n");
+    writeFileSync(agentEnv.configBackupPath, JSON.stringify({ model: "claude-sonnet-4-6" }, null, 2) + "\n");
+    const agent = new Agent();
+    const tg = new MockChannel("telegram");
+    agent.addChannel(tg);
+
+    await tg.simulateCommand("restore", OWNER_ID, "Shuai", undefined, OWNER_ID);
+    tg.clearDelivered();
+    await tg.simulateCommand("status", GROUP, "Kevin", undefined, "99999");
+    expect(tg.sent).toEqual([]);
+    await tg.simulateCommand("status", GROUP, "Shuai", undefined, OWNER_ID);
+    expect(tg.sent.map((m) => m.text)).toEqual([expect.stringContaining("Restore is already in progress")]);
+
+    await agent.stop();
+  });
+
+  it("is ignored too when no owner is configured", async () => {
+    resetConfig({ identities: [] });
+    const agent = new Agent();
+    const tg = new MockChannel("telegram");
+    agent.addChannel(tg);
+
+    await tg.simulateCommand("summon", GROUP, "Kevin", undefined, "99999");
+    await tg.simulateCommand("status", GROUP, "Kevin", undefined, "99999");
+    expect(tg.sent).toEqual([]);
+
+    await agent.stop();
   });
 });

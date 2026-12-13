@@ -168,6 +168,7 @@ export class TelegramChannel implements Channel {
   private imageStoreBaseDir: string | undefined;
   private readonly fileStoreBaseDir: string | undefined;
   private readonly transcribeVoice: VoiceTranscriber | undefined;
+  private readonly voiceAbort = new AbortController();
   private pollingRestartDelayMs = POLLING_RESTART_MIN_MS;
   private pollingRestartTimer: ReturnType<typeof setTimeout> | null = null;
   // Bounded per-chat window of message ids + text, newest first. Populated
@@ -329,7 +330,7 @@ export class TelegramChannel implements Channel {
         const { notice, transcribePath, cleanup } = await this.downloadAudio(media.file_id, mimeType, filename, media.file_size, chatId);
         try {
           const voiceMarker = transcribePath
-            ? await voiceTranscriptMarkers([{ savedPath: transcribePath, mimeType, filename: notice.filename }], this.transcribeVoice)
+            ? await voiceTranscriptMarkers([{ savedPath: transcribePath, mimeType, filename: notice.filename }], this.transcribeVoice, { signal: this.voiceAbort.signal })
             : "";
           markers = [formatFileMarker([notice]), voiceMarker].filter(Boolean).join(" ");
         } finally {
@@ -1021,6 +1022,8 @@ export class TelegramChannel implements Channel {
   closeIngestion(): void {
     log.info("Telegram bot: closing ingestion");
     this.stopping = true;
+    // A voice message mid-transcription goes on with its file notice only.
+    this.voiceAbort.abort();
     if (this.pollingRestartTimer) {
       clearTimeout(this.pollingRestartTimer);
       this.pollingRestartTimer = null;

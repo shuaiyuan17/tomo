@@ -74,7 +74,39 @@ describe("transcription bounds", () => {
   it("transcribes from a readable copy that was not kept", async () => {
     const transcribe = vi.fn(async () => ({ text: "x", locale: "en-US" }));
     await voiceTranscriptMarkers([{ localPath: "/Messages/Audio Message.caf", mimeType: "audio/x-caf" }], transcribe);
-    expect(transcribe).toHaveBeenCalledWith("/Messages/Audio Message.caf");
+    expect(transcribe).toHaveBeenCalledWith("/Messages/Audio Message.caf", expect.anything());
+  });
+
+  it("drops a call that is still waiting for its turn when its message gives up", async () => {
+    const releases: Array<() => void> = [];
+    const engine: SpeechEngine = {
+      transcribe: vi.fn(async (_path: string, locale: string) => {
+        await new Promise<void>((resolve) => releases.push(resolve));
+        return { ok: true as const, text: "t", locale };
+      }),
+      supportedLocales: async () => null,
+    };
+    const transcribe = createVoiceTranscriber(engine, () => "en-US");
+    const busy = [transcribe("/1"), transcribe("/2")];
+    const controller = new AbortController();
+    const queued = transcribe("/3", { signal: controller.signal });
+    controller.abort();
+    expect(await queued).toBeNull();
+    while (releases.length) releases.shift()!();
+    await Promise.all(busy);
+    // A later call still gets a slot, and /3 never ran.
+    const later = transcribe("/4");
+    await new Promise((r) => setTimeout(r, 10));
+    releases.shift()!();
+    expect(await later).toEqual({ text: "t", locale: "en-US" });
+    expect((engine.transcribe as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])).toEqual(["/1", "/2", "/4"]);
+  });
+
+  it("stops waiting when the channel closes", async () => {
+    const controller = new AbortController();
+    const pending = voiceTranscriptMarkers([{ savedPath: "/a.caf", mimeType: "audio/x-caf" }], () => new Promise(() => {}), { signal: controller.signal });
+    controller.abort();
+    expect(await pending).toBe("");
   });
 
   it("runs at most two helper processes at once", async () => {

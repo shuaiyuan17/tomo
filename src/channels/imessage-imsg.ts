@@ -115,6 +115,7 @@ export class ImsgChannel implements Channel {
 
   private readonly intake: ImsgAttachmentIntake;
   private readonly transcribeVoice: VoiceTranscriber | undefined;
+  private readonly voiceAbort = new AbortController();
   private readonly rpc: ImsgRpcClient;
   /** Tomo's own words coming back as messages (an account that also holds the owner's address). */
   private readonly selfEcho: SelfEchoGuard;
@@ -296,6 +297,8 @@ export class ImsgChannel implements Channel {
   closeIngestion(): void {
     log.info("iMessage channel (imsg): closing ingestion");
     this.rpc.closeIngestion();
+    // A voice message mid-transcription goes on with its file notice only.
+    this.voiceAbort.abort();
     this.inboundWatchdog.stop();
     this.intake.cancelDeferredAttachmentWatches();
   }
@@ -906,7 +909,7 @@ export class ImsgChannel implements Channel {
     // inside loadAttachments. Bounded for the whole message
     // (VOICE_MESSAGE_BUDGET_MS); a failure leaves the file notice alone.
     const voice = files.some((file) => isAudioAttachment(file.mimeType, file.filename));
-    const voiceMarker = voice ? await voiceTranscriptMarkers(files, this.transcribeVoice) : "";
+    const voiceMarker = voice ? await voiceTranscriptMarkers(files, this.transcribeVoice, { signal: this.voiceAbort.signal }) : "";
 
     // Attachment loading may have blocked long enough for a restart + replay to
     // supersede this row. Bail before any side effect (read, dispatch, cursor).

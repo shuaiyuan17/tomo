@@ -31,7 +31,7 @@ export interface VoiceTranscript {
 }
 
 /** Transcribe one saved audio file; null when it could not be (already logged). */
-export type VoiceTranscriber = (audioPath: string) => Promise<VoiceTranscript | null>;
+export type VoiceTranscriber = (audioPath: string, options?: { signal?: AbortSignal }) => Promise<VoiceTranscript | null>;
 
 /** Longest transcript put in a message (code points). About an hour of speech. */
 export const MAX_TRANSCRIPT_CHARS = 20_000;
@@ -61,9 +61,17 @@ export function formatVoiceTranscriptMarker(transcript: VoiceTranscript): string
  * iMessage watch is one FIFO: while a row waits here, no later row in any
  * chat is dispatched, so this bounds the stall a voice message can cause (a
  * first-use helper build or model download that runs past it carries on in
- * the background, and the next voice message gets its transcript).
+ * the background, and the next voice message gets its transcript). Shutdown
+ * does not wait for it: a channel aborts its transcriptions when ingestion
+ * closes (`signal`), and the message goes on with its file notice only.
  */
 export const VOICE_MESSAGE_BUDGET_MS = 45_000;
+/**
+ * The web's budget: the browser's send waits on the daemon for at most
+ * 20 seconds (`rpcTimeoutMs("message")`), and the message must be handed off
+ * well inside that.
+ */
+export const WEB_VOICE_MESSAGE_BUDGET_MS = 12_000;
 /** Audio files transcribed per message; any more keep their file notice only. */
 export const MAX_TRANSCRIBED_PER_MESSAGE = 3;
 
@@ -71,14 +79,15 @@ export const MAX_TRANSCRIBED_PER_MESSAGE = 3;
 export interface TranscribableFile { savedPath?: string; localPath?: string; mimeType?: string; filename?: string }
 
 /**
- * Markers for the transcribable files among `files`, in order, within
- * {@link VOICE_MESSAGE_BUDGET_MS}. Files that are not audio, have no readable
- * copy, fail, or run past the budget contribute nothing. Never throws.
+ * Markers for the transcribable files among `files`, in order, within the
+ * budget (default {@link VOICE_MESSAGE_BUDGET_MS}) and until `signal` aborts.
+ * Files that are not audio, have no readable copy, fail, or run past the
+ * budget contribute nothing. Never throws.
  */
 export async function voiceTranscriptMarkers(
   files: ReadonlyArray<TranscribableFile>,
   transcribe: VoiceTranscriber | undefined,
-  options: { budgetMs?: number } = {},
+  options: { budgetMs?: number; signal?: AbortSignal } = {},
 ): Promise<string> {
   if (!transcribe) return "";
   const deadline = Date.now() + (options.budgetMs ?? VOICE_MESSAGE_BUDGET_MS);
@@ -88,21 +97,25 @@ export async function voiceTranscriptMarkers(
   const markers: string[] = [];
   for (const [index, { path }] of audio.entries()) {
     const remaining = deadline - Date.now();
-    if (index >= MAX_TRANSCRIBED_PER_MESSAGE || remaining <= 0) {
+    if (index >= MAX_TRANSCRIBED_PER_MESSAGE || remaining <= 0 || options.signal?.aborted) {
       log.warn({ path, skipped: audio.length - index }, "Voice transcription budget for this message spent; delivering the audio file's path only");
       break;
     }
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const expired = new Promise<"expired">((resolve) => { timer = setTimeout(() => resolve("expired"), remaining); timer.unref?.(); });
+    // One signal for this file: its share of the budget, or the channel closing.
+    const signal = options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(remaining)]) : AbortSignal.timeout(remaining);
+    const stopped = new Promise<"stopped">((resolve) => {
+      if (signal.aborted) resolve("stopped");
+      else signal.addEventListener("abort", () => resolve("stopped"), { once: true });
+    });
     const transcript = await Promise.race([
-      transcribe(path).catch((err: unknown) => {
+      transcribe(path, { signal }).catch((err: unknown) => {
         log.warn({ err, path }, "Voice transcription threw; delivering the audio file's path only");
         return null;
       }),
-      expired,
-    ]).finally(() => clearTimeout(timer));
-    if (transcript === "expired") {
-      log.warn({ path }, "Voice transcription ran past this message's budget; delivering the audio file's path only");
+      stopped,
+    ]);
+    if (transcript === "stopped") {
+      log.warn({ path, shutdown: options.signal?.aborted === true }, "Voice transcription cut short (budget spent or channel closing); delivering the audio file's path only");
       break;
     }
     if (transcript) markers.push(formatVoiceTranscriptMarker(transcript));
@@ -113,24 +126,40 @@ export async function voiceTranscriptMarkers(
 /** Engine calls running at once (each is a helper process); more wait their turn. */
 const MAX_CONCURRENT_TRANSCRIPTIONS = 2;
 
-/** A transcriber over `engine`, in whatever language `language()` names at the time. */
+/**
+ * A transcriber over `engine`, in whatever language `language()` names at the
+ * time. At most {@link MAX_CONCURRENT_TRANSCRIPTIONS} run at once; a call whose
+ * signal aborts while it waits for its turn leaves the queue and never runs
+ * (one already running finishes on the engine's own timeout, result unused).
+ */
 export function createVoiceTranscriber(engine: SpeechEngine, language: () => string): VoiceTranscriber {
   let running = 0;
   const waiting: Array<() => void> = [];
-  const slot = async (): Promise<() => void> => {
-    if (running >= MAX_CONCURRENT_TRANSCRIPTIONS) await new Promise<void>((resolve) => waiting.push(resolve));
-    running++;
-    return () => { running--; waiting.shift()?.(); };
+  const next = () => { running--; waiting.shift()?.(); };
+  /** Wait for a free slot; false when `signal` aborted first. */
+  const slot = (signal?: AbortSignal): Promise<boolean> => {
+    if (signal?.aborted) return Promise.resolve(false);
+    if (running < MAX_CONCURRENT_TRANSCRIPTIONS) { running++; return Promise.resolve(true); }
+    return new Promise<boolean>((resolve) => {
+      const take = () => { signal?.removeEventListener("abort", leave); running++; resolve(true); };
+      const leave = () => {
+        const at = waiting.indexOf(take);
+        if (at >= 0) waiting.splice(at, 1);
+        resolve(false);
+      };
+      waiting.push(take);
+      signal?.addEventListener("abort", leave, { once: true });
+    });
   };
-  return async (audioPath) => {
-    const release = await slot();
+  return async (audioPath, options) => {
+    if (!await slot(options?.signal)) return null;
     const locale = language();
     const started = Date.now();
     let outcome;
     try {
       outcome = await engine.transcribe(audioPath, locale);
     } finally {
-      release();
+      next();
     }
     if (!outcome.ok) {
       log.warn({ path: audioPath, locale, reason: outcome.reason, detail: outcome.detail },

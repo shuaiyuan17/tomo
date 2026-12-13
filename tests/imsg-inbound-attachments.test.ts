@@ -1485,7 +1485,7 @@ describe("imsg arbitrary file attachments", () => {
 
       const msg = handler.mock.calls[0][0];
       const stored = storedFiles(dir);
-      expect(transcribeVoice).toHaveBeenCalledWith(stored[0]);
+      expect(transcribeVoice).toHaveBeenCalledWith(stored[0], expect.anything());
       expect(msg.text).toContain(`saved to ${stored[0]}`);
       expect(msg.text).toContain('[Voice message, transcribed on-device (zh-CN, may contain recognition errors): "把这个 PR merge 了"]');
       expect(msg.voice).toBe(true);
@@ -1508,7 +1508,7 @@ describe("imsg arbitrary file attachments", () => {
       await waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
 
       const msg = handler.mock.calls[0][0];
-      expect(transcribeVoice).toHaveBeenCalledWith(cafPath);
+      expect(transcribeVoice).toHaveBeenCalledWith(cafPath, expect.anything());
       expect(msg.text).toContain("NOT saved");
       expect(msg.text).not.toContain(cafPath);
       expect(msg.text).toContain('"hello"]');

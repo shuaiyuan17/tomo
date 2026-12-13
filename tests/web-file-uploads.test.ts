@@ -557,7 +557,7 @@ describe("an audio file from the web or iOS app", () => {
     const { uploadId } = stageUpload(dir, Buffer.from("m4a audio"), Date.now(), true);
     await channel.receive({ requestId: randomUUID(), text: "", files: [{ id: uploadId, name: "memo.m4a", type: "audio/mp4" }] });
     const path = /saved to (\S+)\. /.exec(handled[0].text)![1];
-    expect(transcribeVoice).toHaveBeenCalledWith(path);
+    expect(transcribeVoice).toHaveBeenCalledWith(path, expect.anything());
     expect(handled[0].text).toMatch(/Contents not attached to this message — open the path if you need them\.\] \[Voice message, transcribed on-device \(en-US, may contain recognition errors\): "call mom"\]$/);
     expect(handled[0].voice).toBe(true);
     await channel.stop();
@@ -565,26 +565,36 @@ describe("an audio file from the web or iOS app", () => {
 });
 
 describe("shutdown while an audio file is being transcribed", () => {
-  it("waits for that message's hand-off", async () => {
+  it("cuts the transcription short and hands the message off before quiesce returns", async () => {
     const workspace = join(root, "workspace");
-    let finish!: (value: { text: string; locale: string }) => void;
-    const transcribeVoice = vi.fn(() => new Promise<{ text: string; locale: string }>((resolve) => { finish = resolve; }));
+    const transcribeVoice = vi.fn((_path: string, options?: { signal?: AbortSignal }) => new Promise<null>((resolve) => {
+      options?.signal?.addEventListener("abort", () => resolve(null));
+    }));
     const channel = new WebChannel({ name: "owner", telegram: ["test-owner"], imessage: [] }, new WatchBus(),
       { uploads: { dir, workspaceDir: workspace, fileDir: workspace }, transcribeVoice });
     const handled: IncomingMessage[] = [];
-    channel.onMessage(vi.fn(async (message: IncomingMessage) => { handled.push(message); return true; }));
+    let release!: () => void;
+    channel.onMessage(vi.fn(async (message: IncomingMessage) => {
+      handled.push(message);
+      await new Promise<void>((resolve) => { release = resolve; });
+      return true;
+    }));
     const { uploadId } = stageUpload(dir, Buffer.from("m4a audio"), Date.now(), true);
     const received = channel.receive({ requestId: randomUUID(), text: "", files: [{ id: uploadId, name: "memo.m4a", type: "audio/mp4" }] });
     await vi.waitFor(() => expect(transcribeVoice).toHaveBeenCalled());
     channel.closeIngestion();
     let quiesced = false;
     const quiesce = channel.quiesce().then(() => { quiesced = true; });
+    // The message reaches its hand-off (file notice, no transcript), and quiesce waits for that.
+    await vi.waitFor(() => expect(handled).toHaveLength(1));
+    expect(handled[0].text).toContain("memo.m4a");
+    expect(handled[0].text).not.toContain("Voice message");
+    expect(handled[0].voice).toBe(true);
     await new Promise((r) => setTimeout(r, 20));
     expect(quiesced).toBe(false);
-    finish({ text: "hello", locale: "en-US" });
+    release();
     await received;
     await quiesce;
-    expect(handled).toHaveLength(1);
     await channel.teardown();
   });
 });

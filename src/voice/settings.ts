@@ -46,7 +46,10 @@ function readConfig(path: string): Record<string, unknown> {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return {};
     throw err;
   }
-  return JSON.parse(readFileSync(path, "utf-8")) as Record<string, unknown>;
+  const parsed = JSON.parse(readFileSync(path, "utf-8")) as unknown;
+  // Not an object (an array, a number): voice.language could not be kept in it.
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("config.json is not a JSON object");
+  return parsed as Record<string, unknown>;
 }
 
 const PREPARING = Symbol("preparing");

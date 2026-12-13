@@ -65,6 +65,15 @@ describe("voice language from the web", () => {
     expect(JSON.parse(readFileSync(real, "utf-8"))).toEqual({ model: "sonnet", voice: { language: "ja-JP" } });
   });
 
+  it("refuses a config.json that is not a JSON object, leaving it and the live language alone", async () => {
+    writeFileSync(configPath, "[1]");
+    const voice = { language: "en-US" };
+    const settings = createVoiceSettings({ voice, configPath, locales: async () => LOCALES, backup: () => {} });
+    expect(await settings.set("ja-JP")).toEqual({ ok: false, reason: "write_failed" });
+    expect(readFileSync(configPath, "utf-8")).toBe("[1]");
+    expect(voice.language).toBe("en-US");
+  });
+
   it("refuses to write through a config symlink whose target is gone, leaving the link in place", async () => {
     symlinkSync(join(dir, "unmounted", "config.json"), configPath);
     const voice = { language: "en-US" };

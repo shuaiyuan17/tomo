@@ -6,6 +6,7 @@ import type { AdmissionPredicate, Channel, GroupMessage, OwnerNotify, IncomingMe
 import { AttachmentUnreadableError, GROUP_MAX_PARTS, PartialSendError, isNothingSent, markNothingSent, markPartsSent } from "./types.js";
 import { RecentMessageRing } from "./recent-messages.js";
 import { formatFileMarker } from "./fileStore.js";
+import { isAudioAttachment, voiceTranscriptMarkers, type VoiceTranscriber } from "../voice/inbound.js";
 import { log } from "../logger.js";
 import { splitText, formatReactionMarker, formatReplyContextMarker, isSatelliteService, SATELLITE_MARKER } from "./text-utils.js";
 import { MessageGuidDedupeStore } from "./imessage-dedupe.js";
@@ -113,6 +114,8 @@ export class ImsgChannel implements Channel {
   private readonly recent = new RecentMessageRing();
 
   private readonly intake: ImsgAttachmentIntake;
+  private readonly transcribeVoice: VoiceTranscriber | undefined;
+  private readonly voiceAbort = new AbortController();
   private readonly rpc: ImsgRpcClient;
   /** Tomo's own words coming back as messages (an account that also holds the owner's address). */
   private readonly selfEcho: SelfEchoGuard;
@@ -143,6 +146,7 @@ export class ImsgChannel implements Channel {
       onDrop: () => this.ownAddressWatch.noteEchoIgnored(),
     });
     this.serviceLookup = config.serviceLookup ?? new ChatDbServiceLookup(config.dbPath ?? DEFAULT_CHAT_DB_PATH);
+    this.transcribeVoice = config.transcribeVoice;
     this.intake = new ImsgAttachmentIntake(config, {
       handlers: this.handlers,
       isStopping: () => this.rpc.isStopping,
@@ -293,6 +297,8 @@ export class ImsgChannel implements Channel {
   closeIngestion(): void {
     log.info("iMessage channel (imsg): closing ingestion");
     this.rpc.closeIngestion();
+    // A voice message mid-transcription goes on with its file notice only.
+    this.voiceAbort.abort();
     this.inboundWatchdog.stop();
     this.intake.cancelDeferredAttachmentWatches();
   }
@@ -898,6 +904,12 @@ export class ImsgChannel implements Channel {
     // (still downloading). They are counted in the markers as pending and
     // re-checked in the background once this row has been dispatched.
     const { images, documents, files, deferred, oversized } = await this.intake.loadAttachments(rawAttachments, chatGuid);
+    // An audio attachment (an Audio Message, a voice memo) is transcribed on
+    // this Mac before the staleness check below, like the HEIC conversion
+    // inside loadAttachments. Bounded for the whole message
+    // (VOICE_MESSAGE_BUDGET_MS); a failure leaves the file notice alone.
+    const voice = files.some((file) => isAudioAttachment(file.mimeType, file.filename));
+    const voiceMarker = voice ? await voiceTranscriptMarkers(files, this.transcribeVoice, { signal: this.voiceAbort.signal }) : "";
 
     // Attachment loading may have blocked long enough for a restart + replay to
     // supersede this row. Bail before any side effect (read, dispatch, cursor).
@@ -956,7 +968,7 @@ export class ImsgChannel implements Channel {
       )
       : "";
 
-    const composedText = composeInboundText(text, [satelliteMarker, replyMarker, stickerMarker, imageMarker, docMarker, fileMarker]);
+    const composedText = composeInboundText(text, [satelliteMarker, replyMarker, stickerMarker, imageMarker, docMarker, fileMarker, voiceMarker]);
 
     // Ghost, poll, and system rows can arrive with no text or usable
     // attachment. Do not turn them into blank agent prompts.
@@ -991,6 +1003,7 @@ export class ImsgChannel implements Channel {
       chatTitle: row.chatTitle,
       rawText: text,
       attachmentCount: rawAttachments.length,
+      ...(voice ? { voice: true } : {}),
       ...(threadOriginatorGuid ? { replyToId: threadOriginatorGuid } : {}),
     };
 

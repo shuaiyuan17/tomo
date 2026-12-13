@@ -13,6 +13,7 @@ import {
   type SavedFileNotice,
 } from "./fileStore.js";
 import { log } from "../logger.js";
+import { isAudioAttachment } from "../voice/inbound.js";
 import {
   ChatDbAttachmentLookup,
   expandChatDbPath,
@@ -175,6 +176,10 @@ interface DeferredAttachmentWatch {
  * size has no relation to the original's, and so is an attachment with no
  * declared size, which keeps the old behaviour.
  */
+/** How long an audio attachment that has not landed yet is waited for (see storeUnsupportedAttachment). */
+export const AUDIO_ARRIVAL_WAIT_MS = 5_000;
+const AUDIO_ARRIVAL_POLL_MS = 250;
+
 export function shortOfDeclaredSize(onDisk: { att: Record<string, unknown>; path: string; size: number }): boolean {
   if (typeof onDisk.att.converted_path === "string" && onDisk.path === onDisk.att.converted_path) return false;
   const declared = onDisk.att.total_bytes ?? onDisk.att.byte_size;
@@ -216,6 +221,7 @@ export class ImsgAttachmentIntake {
   /** The one bounded shutdown wait for in-flight checks (shared by quiesce and teardown). */
   private deferredSettle: Promise<void> | null = null;
   private readonly probeHeicAlphaFn: (srcPath: string, timeoutMs?: number) => Promise<boolean | null>;
+  private readonly audioArrivalWaitMs: number;
 
   constructor(config: ImsgChannelConfig, private readonly deps: ImsgAttachmentIntakeDeps) {
     this.imageStoreBaseDir = config.imageStoreBaseDir;
@@ -235,6 +241,7 @@ export class ImsgAttachmentIntake {
     this.deferredCheckStopWaitMs = config.deferredCheckStopWaitMs ?? DEFERRED_CHECK_STOP_WAIT_MS;
     this.attachmentLookup = config.attachmentLookup ?? new ChatDbAttachmentLookup(config.dbPath ?? DEFAULT_CHAT_DB_PATH);
     this.probeHeicAlphaFn = config.probeHeicAlpha ?? heicHasAlpha;
+    this.audioArrivalWaitMs = config.audioArrivalWaitMs ?? AUDIO_ARRIVAL_WAIT_MS;
   }
 
   /**
@@ -798,6 +805,8 @@ export class ImsgAttachmentIntake {
     // of a single crafted file. Once the budget is gone the remaining images
     // skip conversion outright and are marked unconverted.
     const conversionDeadline = Date.now() + this.conversionBudgetMs;
+    // One wait for late audio per message, however many attachments it has.
+    const audioArrivalDeadline = Date.now() + this.audioArrivalWaitMs;
 
     for (const att of attachments) {
       const mimeType = this.attachmentMime(att);
@@ -818,7 +827,7 @@ export class ImsgAttachmentIntake {
         // instead. Always a notice — never a silent drop, including when the
         // file is missing or has no local path, which is the same invisible
         // failure wearing a different hat.
-        files.push(await this.storeUnsupportedAttachment(att, mimeType, chatGuid));
+        files.push(await this.storeUnsupportedAttachment(att, mimeType, chatGuid, audioArrivalDeadline));
         continue;
       }
 
@@ -962,6 +971,7 @@ export class ImsgAttachmentIntake {
     att: Record<string, unknown>,
     mimeType: string,
     chatGuid: string,
+    audioArrivalDeadline = Date.now() + this.audioArrivalWaitMs,
   ): Promise<SavedFileNotice> {
     const filePath = this.attachmentPath(att);
     // transfer_name is the name the sender's device attached ("id_rsa.zip");
@@ -993,7 +1003,16 @@ export class ImsgAttachmentIntake {
     // imsg says the local copy is gone (Messages pruned it, or the transfer
     // never completed). "The sender attached keys.zip but it never
     // downloaded" is information the agent needs, not a reason to say nothing.
-    if (att.missing === true) return unavailable("source-missing");
+    // An Audio Message can reach us a moment before its file has landed
+    // (imsg says `missing`, or the file is still short of its declared size).
+    // Files are not watched in the background like images, and a voice
+    // message read too early would never be transcribed, so its arrival is
+    // waited for here, briefly (AUDIO_ARRIVAL_WAIT_MS, on the inbound FIFO).
+    // One that has not landed in full by then is reported as not downloaded,
+    // never stored (or transcribed) half-written.
+    if (filePath && isAudioAttachment(mimeType, originalName)) {
+      if (!await this.waitForAudioFile(att, filePath, att.missing === true, audioArrivalDeadline)) return unavailable("source-missing");
+    } else if (att.missing === true) return unavailable("source-missing");
     if (!filePath) return unavailable("source-unavailable");
 
     try {
@@ -1013,7 +1032,7 @@ export class ImsgAttachmentIntake {
       }
 
       if (!this.fileStoreBaseDir) {
-        return { ...base, status: "storage-disabled" };
+        return { ...base, status: "storage-disabled", localPath: filePath };
       }
 
       const buffer = await readFile(filePath);
@@ -1030,6 +1049,31 @@ export class ImsgAttachmentIntake {
       log.error({ err, path: filePath, mimeType: effectiveMime }, "Failed to store inbound file attachment");
       return { filename: displayName, mimeType: effectiveMime, byteSize: declaredSize, mimeUnknown, status: "save-failed" };
     }
+  }
+
+  /**
+   * Wait until `deadline` (the message's share of {@link AUDIO_ARRIVAL_WAIT_MS})
+   * for an audio attachment's file to be on disk at its declared size. True when it is (at once or after a
+   * wait); false when the wait ran out. A file already complete costs one stat.
+   */
+  private async waitForAudioFile(att: Record<string, unknown>, filePath: string, reportedMissing: boolean, deadline: number): Promise<boolean> {
+    const complete = async (): Promise<boolean> => {
+      try {
+        const size = (await stat(filePath)).size;
+        return size > 0 && !shortOfDeclaredSize({ att, path: filePath, size });
+      } catch {
+        return false;
+      }
+    };
+    if (await complete()) return true;
+    while (Date.now() < deadline && !this.deps.isStopping()) {
+      await new Promise((resolve) => setTimeout(resolve, AUDIO_ARRIVAL_POLL_MS));
+      if (await complete()) {
+        log.info({ path: filePath, reportedMissing }, "Audio attachment landed after its message; reading it now");
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

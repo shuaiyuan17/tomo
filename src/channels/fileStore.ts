@@ -83,6 +83,12 @@ export interface SavedFileNotice {
   /** Absolute path on disk. Present iff `status === "saved"`. */
   savedPath?: string;
   /**
+   * Where the channel could still read the bytes when they were not kept
+   * (`storage-disabled`): the provider's own copy. Never shown in the notice;
+   * only for work done before dispatch (a voice message's transcript).
+   */
+  localPath?: string;
+  /**
    * The channel declared no MIME type at all and it was defaulted to
    * `application/octet-stream`. Surfaced in the notice so the agent does not
    * read the fallback as a positive identification.

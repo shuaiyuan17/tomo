@@ -1157,3 +1157,90 @@ describe("the Telegram command menu", () => {
     expect(chinese.find((c) => c.command === "new")?.description).toBe("开始新对话");
   });
 });
+
+describe("TelegramChannel voice messages", () => {
+  const chat = { id: 42, type: "private" as const, first_name: "Alice" };
+  const from = { id: 7, is_bot: false, first_name: "Alice" };
+  const dirs: string[] = [];
+  afterEach(() => vi.unstubAllGlobals());
+  afterAll(() => { for (const dir of dirs) rmSync(dir, { recursive: true, force: true }); });
+
+  function makeChannel(transcribeVoice: (path: string) => Promise<{ text: string; locale: string } | null>, store = true) {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(new Uint8Array([79, 103, 103, 83]))));
+    const dir = mkdtempSync(join(tmpdir(), "tomo-telegram-voice-"));
+    dirs.push(dir);
+    const { channel, bot } = offlineTelegram({ config: { fileStoreBaseDir: store ? dir : undefined, transcribeVoice } });
+    bot.api.getFile = async (fileId: string) => ({ file_id: fileId, file_unique_id: "u", file_path: "voice/file_3.oga" });
+    return { channel, bot, received: receivedBy(channel), dir };
+  }
+  const voiceUpdate = { update_id: 9, message: { message_id: 11, date: 1_700_000_000, chat, from,
+    voice: { file_id: "voice-1", file_unique_id: "v1", duration: 3, mime_type: "audio/ogg", file_size: 4 } } };
+
+  it("keeps the voice message, transcribes it, and marks the message as voice", async () => {
+    const seen: string[] = [];
+    const { bot, received } = makeChannel(async (path) => { seen.push(path); return { text: "remind me at five", locale: "en-US" }; });
+    await bot.handleUpdate(voiceUpdate);
+    expect(received).toHaveLength(1);
+    expect(seen).toHaveLength(1);
+    expect(received[0].text).toContain(`saved to ${seen[0]}`);
+    expect(received[0].text).toContain('[Voice message, transcribed on-device (en-US, may contain recognition errors): "remind me at five"]');
+    expect(received[0].voice).toBe(true);
+  });
+
+  it("delivers the file notice alone when the transcription fails", async () => {
+    const { bot, received } = makeChannel(async () => null);
+    await bot.handleUpdate(voiceUpdate);
+    expect(received[0].text).toMatch(/^\[Sent a file: voice-11\.ogg \(audio\/ogg, 4 B\) saved to \//);
+    expect(received[0].text).not.toContain("Voice message");
+    expect(received[0].voice).toBe(true);
+  });
+
+  it("transcribes from a temporary copy when files are not kept, and removes it", async () => {
+    const seen: string[] = [];
+    const { bot, received } = makeChannel(async (path) => { seen.push(path); return { text: "hi", locale: "en-US" }; }, false);
+    await bot.handleUpdate(voiceUpdate);
+    expect(received[0].text).toContain("NOT saved — inbound attachment storage is disabled");
+    expect(received[0].text).toContain('"hi"]');
+    const { existsSync } = await import("node:fs");
+    expect(existsSync(seen[0]!)).toBe(false);
+  });
+
+  it("still delivers the voice message when no temporary copy can be made", async () => {
+    const transcribe = vi.fn(async () => ({ text: "hi", locale: "en-US" }));
+    const { bot, received } = makeChannel(transcribe, false);
+    const tmp = process.env.TMPDIR;
+    process.env.TMPDIR = "/nonexistent-tomo-tmp/x";
+    try {
+      await bot.handleUpdate(voiceUpdate);
+      expect(received).toHaveLength(1);
+      expect(received[0].text).toContain("NOT saved");
+      expect(transcribe).not.toHaveBeenCalled();
+    } finally {
+      if (tmp === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = tmp;
+    }
+  });
+
+  it("does not let a stalled download hold shutdown: the message goes on without it", async () => {
+    const { channel, bot, received } = makeChannel(async () => ({ text: "x", locale: "en-US" }));
+    bot.api.getFile = ((_fileId: string, signal?: AbortSignal) => new Promise((_resolve, reject) => {
+      signal?.addEventListener("abort", () => reject(new Error("aborted")));
+    })) as typeof bot.api.getFile;
+    const handled = bot.handleUpdate(voiceUpdate);
+    await new Promise((r) => setTimeout(r, 10));
+    channel.closeIngestion();
+    await channel.quiesce();
+    await handled;
+    expect(received).toHaveLength(1);
+    expect(received[0].text).toContain("NOT saved — the channel never provided a local copy to read");
+    expect(received[0].voice).toBe(true);
+  });
+
+  it("transcribes an audio file but does not mark it as voice", async () => {
+    const { bot, received } = makeChannel(async () => ({ text: "a song", locale: "en-US" }));
+    await bot.handleUpdate({ update_id: 10, message: { message_id: 12, date: 1_700_000_000, chat, from,
+      audio: { file_id: "audio-1", file_unique_id: "a1", duration: 3, mime_type: "audio/mpeg", file_name: "track.mp3", file_size: 4 } } });
+    expect(received[0].text).toContain("track.mp3");
+    expect(received[0].text).toContain('"a song"]');
+    expect(received[0].voice).toBeUndefined();
+  });
+});

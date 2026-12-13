@@ -1,5 +1,8 @@
 import { API_CONSTANTS, Bot, GrammyError, type Context } from "grammy";
 import { existsSync } from "node:fs";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { LanguageCode, MessageReactionUpdated, ReactionType, ReactionTypeEmoji } from "grammy/types";
 import type { AdmissionPredicate, Channel, IncomingMessage, OutgoingMessage, MessageHandler, CommandHandler, ImageAttachment, DocumentAttachment, MessageReaction, RecentChatMessage, SendResult } from "./types.js";
 import { AttachmentUnreadableError, PartialSendError, markDefiniteFailure, markNothingSent, markPartsSent } from "./types.js";
@@ -15,7 +18,8 @@ import {
 import { log } from "../logger.js";
 import { scrubSecretValues } from "../redact.js";
 import { formatReactionMarker, splitText } from "./text-utils.js";
-import { formatMimeToken, sanitizeAttachmentFilename } from "./fileStore.js";
+import { FALLBACK_MIME, formatFileMarker, formatMimeToken, MAX_FILE_BYTES, sanitizeAttachmentFilename, saveInboundFile, type SavedFileNotice } from "./fileStore.js";
+import { voiceTranscriptMarkers, type VoiceTranscriber } from "../voice/inbound.js";
 import { looksLikeTaskAddress } from "../agent/subsessions/address.js";
 import { CHAT_COMMANDS, CHAT_COMMAND_NAMES, LOCALIZED_CHAT_COMMAND_MENUS, parseTasksCommand, TASKS_COMMAND } from "./chat-commands.js";
 import { startTypingLoop } from "./typing-loop.js";
@@ -85,6 +89,10 @@ export function cleanMention(text: string, botUsername: string | undefined): str
 export interface TelegramChannelOptions {
   /** Base directory where inbound images are persisted. If omitted, images are not saved to disk. */
   imageStoreBaseDir?: string;
+  /** Base directory of the path-only file store (voice messages, audio). Undefined: not kept. */
+  fileStoreBaseDir?: string;
+  /** Transcribes a voice message on this Mac (src/voice/inbound.ts). Unset: no transcripts. */
+  transcribeVoice?: VoiceTranscriber;
 }
 
 /**
@@ -158,6 +166,9 @@ export class TelegramChannel implements Channel {
   private botUsername: string | undefined;
   private stopping = false;
   private imageStoreBaseDir: string | undefined;
+  private readonly fileStoreBaseDir: string | undefined;
+  private readonly transcribeVoice: VoiceTranscriber | undefined;
+  private readonly voiceAbort = new AbortController();
   private pollingRestartDelayMs = POLLING_RESTART_MIN_MS;
   private pollingRestartTimer: ReturnType<typeof setTimeout> | null = null;
   // Bounded per-chat window of message ids + text, newest first. Populated
@@ -179,6 +190,8 @@ export class TelegramChannel implements Channel {
   constructor(token: string, options: TelegramChannelOptions = {}) {
     this.bot = new Bot(token);
     this.imageStoreBaseDir = options.imageStoreBaseDir;
+    this.fileStoreBaseDir = options.fileStoreBaseDir;
+    this.transcribeVoice = options.transcribeVoice;
 
     this.bot.catch((err) => {
       // grammY echoes the failing request URL, which carries the bot token.
@@ -296,6 +309,40 @@ export class TelegramChannel implements Channel {
         documents: document ? [document] : undefined,
         rawText: ctx.message.caption ?? "",
         attachmentCount: 1,
+      });
+    }));
+
+    // Voice messages (the microphone button) and audio files. Kept in the
+    // path-only file store like any other file, and transcribed on this Mac
+    // (src/voice/inbound.ts). Only a voice message marks the message `voice`
+    // (answered with a voice reply too); an audio file is just transcribed.
+    this.bot.on(["message:voice", "message:audio"], (ctx) => this.ingest(String(ctx.chat.id), String(ctx.message.message_id), async () => {
+      const isVoice = Boolean(ctx.message.voice);
+      const media = ctx.message.voice ?? ctx.message.audio!;
+      const chatId = String(ctx.chat.id);
+      const mimeType = media.mime_type || (isVoice ? "audio/ogg" : FALLBACK_MIME);
+      const filename = ctx.message.audio?.file_name || (isVoice ? `voice-${ctx.message.message_id}.ogg` : undefined);
+      // Same admission check as the photo path: nothing is fetched for a chat the agent will refuse.
+      const admitted = this.isAdmitted(chatId);
+      const caption = this.cleanMention(ctx.message.caption ?? "");
+      let markers = isVoice ? "[Sent a voice message]" : "[Sent an audio file]";
+      if (admitted) {
+        const { notice, transcribePath, cleanup } = await this.downloadAudio(media.file_id, mimeType, filename, media.file_size, chatId);
+        try {
+          const voiceMarker = transcribePath
+            ? await voiceTranscriptMarkers([{ savedPath: transcribePath, mimeType, filename: notice.filename }], this.transcribeVoice, { signal: this.voiceAbort.signal })
+            : "";
+          markers = [formatFileMarker([notice]), voiceMarker].filter(Boolean).join(" ");
+        } finally {
+          await cleanup();
+        }
+      }
+      this.dispatch({
+        ...this.baseInbound(ctx),
+        text: caption ? `${markers} ${caption}` : markers,
+        rawText: ctx.message.caption ?? "",
+        attachmentCount: 1,
+        ...(isVoice ? { voice: true } : {}),
       });
     }));
 
@@ -514,6 +561,63 @@ export class TelegramChannel implements Channel {
       log.error({ err: this.redactToken(err), fileId }, "Failed to download document");
       return undefined;
     }
+  }
+
+  /**
+   * Download a voice message or audio file. Kept in the file store when that
+   * is on; otherwise held in a temporary file just long enough to transcribe
+   * (`cleanup` removes it). `transcribePath` is absent when there are no bytes.
+   */
+  private async downloadAudio(
+    fileId: string,
+    mimeType: string,
+    filename: string | undefined,
+    declaredSize: number | undefined,
+    chatId: string,
+  ): Promise<{ notice: SavedFileNotice; transcribePath?: string; cleanup: () => Promise<void> }> {
+    const base = { filename: sanitizeAttachmentFilename(filename, mimeType), mimeType, byteSize: declaredSize };
+    const none = async () => {};
+    if (typeof declaredSize === "number" && declaredSize > MAX_FILE_BYTES) {
+      return { notice: { ...base, status: "too-large" }, cleanup: none };
+    }
+    let buffer: Buffer | null = null;
+    // Shutdown does not wait for a stalled download: the message goes on without it.
+    const signal = AbortSignal.any([AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS), this.voiceAbort.signal]);
+    try {
+      const file = await this.bot.api.getFile(fileId, signal as GrammySignal);
+      if (file.file_path) {
+        const res = await fetch(`https://api.telegram.org/file/bot${this.bot.token}/${file.file_path}`, { signal });
+        if (res.ok) buffer = await readDocumentResponseWithCap(res, { fileId, mediaType: mimeType });
+      }
+    } catch (err) {
+      log.error({ err: this.redactToken(err), fileId }, "Failed to download audio");
+    }
+    if (!buffer) return { notice: { ...base, status: "source-unavailable" }, cleanup: none };
+    const sized = { ...base, byteSize: buffer.length };
+    if (this.fileStoreBaseDir) {
+      const savedPath = await saveInboundFile(buffer, mimeType, { sessionKey: `telegram_${chatId}`, filename }, this.fileStoreBaseDir);
+      return savedPath
+        ? { notice: { ...sized, savedPath, status: "saved" }, transcribePath: savedPath, cleanup: none }
+        : { notice: { ...sized, status: "save-failed" }, cleanup: none };
+    }
+    if (!this.transcribeVoice) return { notice: { ...sized, status: "storage-disabled" }, cleanup: none };
+    let dir: string | undefined;
+    let tmp: string;
+    try {
+      dir = await mkdtemp(join(tmpdir(), "tomo-voice-"));
+      tmp = join(dir, sized.filename);
+      await writeFile(tmp, buffer, { mode: 0o600 });
+    } catch (err) {
+      log.warn({ err }, "Could not hold a voice message for transcription");
+      if (dir) await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+      return { notice: { ...sized, status: "storage-disabled" }, cleanup: none };
+    }
+    const held = dir;
+    return {
+      notice: { ...sized, status: "storage-disabled" },
+      transcribePath: tmp,
+      cleanup: () => rm(held, { recursive: true, force: true }).catch(() => undefined),
+    };
   }
 
   private async downloadPhoto(fileId: string, chatId?: string): Promise<ImageAttachment | undefined> {
@@ -919,6 +1023,8 @@ export class TelegramChannel implements Channel {
   closeIngestion(): void {
     log.info("Telegram bot: closing ingestion");
     this.stopping = true;
+    // A voice message mid-transcription goes on with its file notice only.
+    this.voiceAbort.abort();
     if (this.pollingRestartTimer) {
       clearTimeout(this.pollingRestartTimer);
       this.pollingRestartTimer = null;

@@ -73,6 +73,12 @@ export interface IncomingMessage {
    * with long-press Reply would otherwise store the marker as part of it.
    */
   rawText?: string;
+  /**
+   * The sender spoke this message: it carries a voice note (an iMessage audio
+   * message, a Telegram voice message, an audio file from the web or iOS app).
+   * Its transcript, when there is one, is already in `text` (src/voice/inbound.ts).
+   */
+  voice?: boolean;
   /** How many attachments the provider row carried, loaded or not. */
   attachmentCount?: number;
   /** Provider id of the message this one threads onto, if any. */

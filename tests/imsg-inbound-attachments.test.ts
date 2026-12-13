@@ -1469,6 +1469,126 @@ describe("imsg arbitrary file attachments", () => {
     });
   });
 
+  it("transcribes an Audio Message beside its file notice, and marks the message as voice", async () => {
+    await withTempDir("tomo-imsg-voice-", async (dir) => {
+      const cafPath = join(dir, "Audio Message.caf");
+      writeFileSync(cafPath, Buffer.from("caff audio"));
+      const transcribeVoice = vi.fn(async (_path: string) => ({ text: "把这个 PR merge 了", locale: "zh-CN" }));
+      const { channel, children, handler } = await startChannel({ config: { fileStoreBaseDir: dir, transcribeVoice } });
+
+      children[0].notifyMessage(inboundMessage({
+        guid: "voice-guid-1",
+        text: "",
+        attachments: [{ transfer_name: "Audio Message.caf", mime_type: "audio/x-caf", original_path: cafPath, missing: false }],
+      }));
+      await waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
+
+      const msg = handler.mock.calls[0][0];
+      const stored = storedFiles(dir);
+      expect(transcribeVoice).toHaveBeenCalledWith(stored[0], expect.anything());
+      expect(msg.text).toContain(`saved to ${stored[0]}`);
+      expect(msg.text).toContain('[Voice message, transcribed on-device (zh-CN, may contain recognition errors): "把这个 PR merge 了"]');
+      expect(msg.voice).toBe(true);
+      await channel.stop();
+    });
+  });
+
+  it("transcribes an Audio Message from Messages' own copy when files are not kept", async () => {
+    await withTempDir("tomo-imsg-voice-", async (dir) => {
+      const cafPath = join(dir, "Audio Message.caf");
+      writeFileSync(cafPath, Buffer.from("caff audio"));
+      const transcribeVoice = vi.fn(async (_path: string) => ({ text: "hello", locale: "en-US" }));
+      const { channel, children, handler } = await startChannel({ config: { transcribeVoice } });
+
+      children[0].notifyMessage(inboundMessage({
+        guid: "voice-guid-3",
+        text: "",
+        attachments: [{ transfer_name: "Audio Message.caf", mime_type: "audio/x-caf", original_path: cafPath, missing: false }],
+      }));
+      await waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
+
+      const msg = handler.mock.calls[0][0];
+      expect(transcribeVoice).toHaveBeenCalledWith(cafPath, expect.anything());
+      expect(msg.text).toContain("NOT saved");
+      expect(msg.text).not.toContain(cafPath);
+      expect(msg.text).toContain('"hello"]');
+      expect(msg.voice).toBe(true);
+      await channel.stop();
+    });
+  });
+
+  it("waits briefly for an Audio Message that lands after its message, then transcribes it", async () => {
+    await withTempDir("tomo-imsg-voice-", async (dir) => {
+      const cafPath = join(dir, "Audio Message.caf");
+      const transcribeVoice = vi.fn(async (_path: string) => ({ text: "late", locale: "en-US" }));
+      const { channel, children, handler } = await startChannel({ config: { fileStoreBaseDir: dir, transcribeVoice, audioArrivalWaitMs: 3_000 } });
+
+      children[0].notifyMessage(inboundMessage({
+        guid: "voice-guid-4",
+        text: "",
+        attachments: [{ transfer_name: "Audio Message.caf", mime_type: "audio/x-caf", original_path: cafPath, missing: true, total_bytes: 10 }],
+      }));
+      setTimeout(() => writeFileSync(cafPath, Buffer.from("caff audio")), 300);
+      await waitFor(() => expect(handler).toHaveBeenCalledTimes(1), 5_000);
+
+      const msg = handler.mock.calls[0][0];
+      expect(msg.text).toContain("saved to ");
+      expect(msg.text).toContain('"late"]');
+      await channel.stop();
+    });
+  });
+
+  it("never stores or transcribes an Audio Message still short of its size, and waits once per message", async () => {
+    await withTempDir("tomo-imsg-voice-", async (dir) => {
+      const a = join(dir, "a.caf");
+      const b = join(dir, "b.caf");
+      writeFileSync(a, Buffer.from("short"));
+      const transcribeVoice = vi.fn(async (_path: string) => ({ text: "x", locale: "en-US" }));
+      const { channel, children, handler } = await startChannel({ config: { fileStoreBaseDir: dir, transcribeVoice, audioArrivalWaitMs: 400 } });
+
+      const started = Date.now();
+      children[0].notifyMessage(inboundMessage({
+        guid: "voice-guid-5",
+        text: "",
+        attachments: [
+          { transfer_name: "a.caf", mime_type: "audio/x-caf", original_path: a, missing: false, total_bytes: 100 },
+          { transfer_name: "b.caf", mime_type: "audio/x-caf", original_path: b, missing: true, total_bytes: 100 },
+        ],
+      }));
+      await waitFor(() => expect(handler).toHaveBeenCalledTimes(1), 5_000);
+
+      expect(Date.now() - started).toBeLessThan(1_500);
+      const msg = handler.mock.calls[0][0];
+      expect(msg.text).toContain("a.caf (audio/x-caf, 100 B) NOT saved — the sender attached it but it never downloaded");
+      expect(msg.text).toContain("b.caf (audio/x-caf, 100 B) NOT saved");
+      expect(transcribeVoice).not.toHaveBeenCalled();
+      expect(storedFiles(dir)).toEqual([]);
+      await channel.stop();
+    });
+  });
+
+  it("still delivers a voice message with its path when the transcription fails", async () => {
+    await withTempDir("tomo-imsg-voice-", async (dir) => {
+      const cafPath = join(dir, "Audio Message.caf");
+      writeFileSync(cafPath, Buffer.from("caff audio"));
+      const transcribeVoice = vi.fn(async () => null);
+      const { channel, children, handler } = await startChannel({ config: { fileStoreBaseDir: dir, transcribeVoice } });
+
+      children[0].notifyMessage(inboundMessage({
+        guid: "voice-guid-2",
+        text: "",
+        attachments: [{ transfer_name: "Audio Message.caf", mime_type: "audio/x-caf", original_path: cafPath, missing: false }],
+      }));
+      await waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
+
+      const msg = handler.mock.calls[0][0];
+      expect(msg.text).toContain(`saved to ${storedFiles(dir)[0]}`);
+      expect(msg.text).not.toContain("Voice message");
+      expect(msg.voice).toBe(true);
+      await channel.stop();
+    });
+  });
+
   it("keeps the file contents out of the model's context entirely", async () => {
     await withTempDir("tomo-imsg-file-", async (dir) => {
       const zipPath = join(dir, "blob.bin");

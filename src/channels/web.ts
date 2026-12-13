@@ -19,6 +19,7 @@ import { OUTGOING_FILE_TYPE, OutgoingMediaError, type OutgoingMediaStore } from 
 import { claimUploads, recoverClaims } from "../web/uploads.js";
 import { buildImageAttachment } from "./attachments.js";
 import { formatImageMarker } from "./imageStore.js";
+import { isAudioAttachment, voiceTranscriptMarkers, WEB_VOICE_MESSAGE_BUDGET_MS, type VoiceTranscriber } from "../voice/inbound.js";
 import { FALLBACK_MIME, formatFileMarker, sanitizeAttachmentFilename, saveInboundFile, type SavedFileNotice } from "./fileStore.js";
 import type { ImageAttachment } from "./types.js";
 import type { JournalEntry, Resolution, WebRequestJournal } from "../web/request-journal.js";
@@ -167,6 +168,8 @@ export interface WebChannelOptions {
   /** Staged browser uploads (`uploadsDir`), the workspace whose inbound image store files them,
    *  and the one whose inbound file store files other files (absent: saveInboundFiles is off). */
   uploads?: { dir: string; workspaceDir: string | undefined; fileDir?: string | undefined };
+  /** Transcribes an attached audio file on this Mac (src/voice/inbound.ts). Unset: no transcripts. */
+  transcribeVoice?: VoiceTranscriber;
   /** Durable receipts; loaded here, before any request is accepted. */
   journal?: WebRequestJournal;
   /** Soft-stops the running turn of `sessionKey`; false when nothing was running. */
@@ -202,6 +205,8 @@ export class WebChannel implements Channel {
   private tornDown = false;
   private unsubscribe: (() => void) | undefined;
   private handoffs = new Set<Promise<boolean>>();
+  /** Messages between receive() and their hand-off (see receive). */
+  private receiving = new Set<Promise<void>>();
   private receipts = new Map<string, Receipt>();
   private blocks: Extract<WebEvent, { type: "block" }>[] = [];
   private blockBytes = 0;
@@ -219,6 +224,11 @@ export class WebChannel implements Channel {
   private readonly now: () => number;
   private readonly outgoing: OutgoingMediaStore | undefined;
   private readonly uploads: { dir: string; workspaceDir: string | undefined; fileDir?: string | undefined } | undefined;
+  private readonly transcribeVoice: VoiceTranscriber | undefined;
+  /** Aborted when ingestion closes: a message mid-transcription goes on without its transcript. */
+  private readonly voiceAbort = new AbortController();
+  /** Text bytes of messages still filing or transcribing (no receipt yet), held against the mailbox. */
+  private reservedTextBytes = 0;
   /** Request ids being admitted right now (between the duplicate check and the receipt). */
   private readonly inFlight = new Set<string>();
   private readonly compact: ((sessionKey: string, onSettled: (outcome: "done" | "unverified" | "failed") => void) => "queued" | "already_requested" | "no_owner") | undefined;
@@ -278,6 +288,7 @@ export class WebChannel implements Channel {
     this.taskModel = options.taskModel;
     this.outgoing = options.outgoingMedia;
     this.uploads = options.uploads;
+    this.transcribeVoice = options.transcribeVoice;
     const now = options.now ?? Date.now;
     this.now = now;
     // Without registry access the catalog would pick the canonical key.
@@ -332,7 +343,19 @@ export class WebChannel implements Channel {
   }
   onCommand(_handler: CommandHandler): void { /* No command endpoint; chat remains ordinary Agent input. */ }
 
+  /**
+   * Take one owner message. The whole of it is tracked until its hand-off has
+   * settled: filing uploads and transcribing an audio file take time, and
+   * quiesce() must not let shutdown overtake a message already accepted.
+   */
   async receive(raw: MessageInput): Promise<WebRequest> {
+    const work = this.receiveOne(raw);
+    const settled = work.then(() => undefined, () => undefined);
+    this.receiving.add(settled);
+    try { return await work; } finally { this.receiving.delete(settled); }
+  }
+
+  private async receiveOne(raw: MessageInput): Promise<WebRequest> {
     const parsed = messageInputSchema.safeParse(raw);
     if (!parsed.success) throw new WebError(400, "invalid_message");
     const input = parsed.data;
@@ -353,8 +376,9 @@ export class WebChannel implements Channel {
     if (backlog.count >= MAX_INTERRUPTED_BACKLOG || backlog.bytes > SNAPSHOT_MAILBOX_BYTES / 2) throw new WebError(503, "interrupted_backlog");
     const reply = input.reply ? keptReply(input.reply) : undefined;
     const textBytes = heldBytes({ text: input.text, reply });
-    if (this.pendingTextBytes + this.blockBytes + textBytes > SNAPSHOT_MAILBOX_BYTES) throw new WebError(429, "request_limit");
-    if ([...this.receipts.values()].filter((r) => !r.settled).length >= 32) {
+    if (this.pendingTextBytes + this.reservedTextBytes + this.blockBytes + textBytes > SNAPSHOT_MAILBOX_BYTES) throw new WebError(429, "request_limit");
+    // Messages still filing or transcribing count too: they hold no receipt yet.
+    if ([...this.receipts.values()].filter((r) => !r.settled).length + this.inFlight.size >= 32) {
       throw new WebError(429, "request_limit");
     }
     if (this.receipts.size >= 4096) {
@@ -367,16 +391,25 @@ export class WebChannel implements Channel {
     // flight instead of filing the same uploads twice.
     if (this.inFlight.has(input.requestId)) throw new WebError(409, "request_in_flight");
     this.inFlight.add(input.requestId);
+    this.reservedTextBytes += textBytes;
     // Attached uploads are claimed and filed like any channel's inbound
     // images; one that expired or is unknown refuses the message, before
     // anything is accepted. Until the receipt is durable they stay claimable.
     let uploads: Awaited<ReturnType<WebChannel["fileUploads"]>> | undefined;
     let refiled: WebFiledFile[];
+    let voice: boolean;
+    let voiceMarker: string;
     try {
       // Checked first: nothing is claimed or filed for a message that names a file it may not.
       refiled = this.refiledFiles(input.refiled ?? []);
       uploads = input.images?.length || input.files?.length ? await this.fileUploads(input.images ?? [], input.files ?? [], input.requestId) : undefined;
-    } finally { this.inFlight.delete(input.requestId); }
+      // An audio file (a recording from the iOS app, say) is transcribed on
+      // this Mac while the id is still held, so a resend cannot race it.
+      const audio = [...refiled.map((file) => ({ savedPath: file.path, mimeType: file.type, filename: file.name })), ...(uploads?.notices ?? [])]
+        .filter((file) => isAudioAttachment(file.mimeType, file.filename));
+      voice = audio.length > 0;
+      voiceMarker = voice ? await voiceTranscriptMarkers(audio, this.transcribeVoice, { budgetMs: WEB_VOICE_MESSAGE_BUDGET_MS, signal: this.voiceAbort.signal }) : "";
+    } finally { this.inFlight.delete(input.requestId); this.reservedTextBytes -= textBytes; }
     // From here to receipts.set there is no await, so no other receive can interleave.
     const images = uploads?.list.length ? uploads : undefined;
     const filed = images?.list.flatMap((image) => image.savedPath ? [image.savedPath] : []) ?? [];
@@ -404,10 +437,11 @@ export class WebChannel implements Channel {
     // reaction is the whole message, worded as an iMessage tapback. The
     // quoted text is the FULL original the page sent, not the kept copy.
     const marker = input.reply?.reaction ? formatReactionMarker(input.reply.reaction, input.reply.text)
-      : [input.reply ? formatReplyContextMarker(input.reply.text) : "", images ? formatImageMarker(images.list.length, filed, images.unconverted) : "", formatFileMarker(notices)].filter(Boolean).join(" ");
+      : [input.reply ? formatReplyContextMarker(input.reply.text) : "", images ? formatImageMarker(images.list.length, filed, images.unconverted) : "", formatFileMarker(notices), voiceMarker].filter(Boolean).join(" ");
     const message: IncomingMessage = { id: input.requestId, chatId: WEB_CHAT_ID, senderName: "Owner",
       text: marker ? (input.text ? `${marker} ${neutralizeMarker(input.text)}` : marker) : neutralizeMarker(input.text), timestamp: Date.now(), isGroup: false,
       ...(input.reply?.reaction ? { isReaction: true } : {}),
+      ...(voice && !input.reply?.reaction ? { voice: true } : {}),
       ...(input.client ? { client: input.client } : {}),
       ...(images ? { images: images.list } : {}) };
     const handoff = Promise.resolve().then(() => this.handler!(message));
@@ -876,7 +910,7 @@ export class WebChannel implements Channel {
     const bytes = Buffer.byteLength(JSON.stringify(block));
     // The rest of the snapshot frame is reserved for receipts and the task
     // panel, whose worst case is fixed, so the snapshot never truncates it.
-    if (this.blockBytes + bytes + this.pendingTextBytes > SNAPSHOT_MAILBOX_BYTES) {
+    if (this.blockBytes + bytes + this.pendingTextBytes + this.reservedTextBytes > SNAPSHOT_MAILBOX_BYTES) {
       this.state(requestId, "failed");
       throw markDefiniteFailure(new Error("Web mailbox full"));
     }
@@ -989,8 +1023,8 @@ export class WebChannel implements Channel {
     return () => { if (this.ownerId) this.events.publish({ type: "typing", sessionId: this.ownerId, active: false }); };
   }
   async start(): Promise<void> { try { await this.lifecycle?.start(); } catch { /* Optional UI cannot fail Agent.start. */ } }
-  closeIngestion(): void { this.closed = true; }
-  async quiesce(): Promise<void> { await Promise.allSettled(this.handoffs); }
+  closeIngestion(): void { this.closed = true; this.voiceAbort.abort(); }
+  async quiesce(): Promise<void> { await Promise.allSettled([...this.receiving, ...this.handoffs]); }
   async teardown(): Promise<void> {
     this.tornDown = true;
     this.unsubscribe?.();

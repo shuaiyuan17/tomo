@@ -72,6 +72,7 @@ Security-related settings (`groupSandbox`, `credentialBroker`, `agentProfiles`) 
   },
   "todos": { "maxOpen": 30, "maxSnoozes": 3 },
   "memory": { "storeGuard": "enforce", "contentFileRoots": [] },
+  "voice": { "language": "en-US" },
   "web": { "enabled": true, "port": 9465 }
 }
 ```
@@ -252,6 +253,15 @@ Attachments under `memory/incoming-*/`, reads, and non-Markdown files are never 
 With `continuity` on, Tomo gets a periodic heartbeat (every `continuityIntervalMinutes`, default 55) — unstructured time to reflect, tidy memory, or prepare something for the next conversation. Standing instructions for heartbeats live in `~/.tomo/workspace/CONTINUITY.md`; `tomo continuity` triggers one by hand.
 
 `continuityScript` can be an object (above) or a simple path string, e.g. `"continuityScript": "~/bin/tomo-continuity.sh"`. Relative paths resolve under `~/.tomo`; the script runs once per heartbeat (scheduled or manual), and its stdout/stderr or failure status is appended to the heartbeat prompt. `tomo todo due` is a good thing to call from it.
+
+## Voice messages
+
+A voice message you send (an iMessage audio message, a Telegram voice message or audio file, an audio file attached in the web or iOS app) is transcribed on your Mac with Apple's on-device speech recognition (SpeechAnalyzer), and the text goes to Tomo beside the audio file's path, marked as a transcript so it is never mistaken for words you typed. Nothing leaves the Mac for this.
+
+- `voice.language` (default `en-US`): the language voice messages are recognized in, a BCP-47 locale such as `zh-CN`, `zh-TW`, `yue-CN` or `en-GB`. The locales your Mac supports are the ones `SpeechTranscriber.supportedLocales` lists (about forty on macOS 26). The language's model is downloaded the first time it is used, which takes a few seconds. An edit to `config.json` applies after `tomo restart`.
+- It needs macOS 26 or later and the Xcode command line tools (`xcode-select --install`): Tomo builds its small speech helper (`native/tomo-speech.swift` in the package) with `swiftc` the first time and keeps it in `~/.tomo/cache/speech/`.
+- Core Audio reads iMessage's CAF, Telegram's Ogg/Opus, M4A, MP3 and WAV itself. A file it cannot open is tried once more through `ffmpeg`, when one is installed.
+- When a transcription cannot be made (another platform, no `swiftc`, an unsupported language, a message's transcripts taking more than 45 seconds), the message still arrives with the file's path, as before, and the reason is in the log.
 
 ## Steering
 

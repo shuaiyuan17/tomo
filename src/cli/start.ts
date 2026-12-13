@@ -296,8 +296,17 @@ async function startForeground(): Promise<void> {
   // which no longer re-derives the value from `imageStoreBaseDir`.
   const fileStoreBaseDir = config.saveInboundFiles ? config.workspaceDir : undefined;
 
+  // Voice messages are transcribed on this Mac (src/voice/), in the language
+  // `voice.language` names at the time. The helper is built in the
+  // background now so the first voice message does not wait for it.
+  const { AppleSpeechEngine } = await import("../voice/speech.js");
+  const { createVoiceTranscriber } = await import("../voice/inbound.js");
+  const speechEngine = new AppleSpeechEngine({ tomoHome: config.tomoHome });
+  const transcribeVoice = createVoiceTranscriber(speechEngine, () => config.voice.language);
+  if (process.platform === "darwin") void speechEngine.binary();
+
   if (config.telegramToken) {
-    agent.addChannel(new TelegramChannel(config.telegramToken, { imageStoreBaseDir }));
+    agent.addChannel(new TelegramChannel(config.telegramToken, { imageStoreBaseDir, fileStoreBaseDir, transcribeVoice }));
   }
 
   if (config.imessageProvider === "imsg") {
@@ -308,6 +317,7 @@ async function startForeground(): Promise<void> {
       dbPath: config.imsgDbPath ?? undefined,
       imageStoreBaseDir,
       fileStoreBaseDir,
+      transcribeVoice,
       // Path kept verbatim from the pre-2026-08-27 BlueBubbles channel: chat.db
       // message GUIDs were identical across both backends, so the store carried
       // over the cutover and messages already dispatched were not re-dispatched.
@@ -384,6 +394,7 @@ async function startForeground(): Promise<void> {
       const { uploadsDir } = await import("../web/uploads.js");
       const web = new WebChannel(config.owner, undefined, {
         uploads: { dir: uploadsDir(config.tomoHome), workspaceDir: imageStoreBaseDir, fileDir: fileStoreBaseDir },
+        transcribeVoice,
         outgoingMedia: config.workspaceDir && guard
           ? new OutgoingMediaStore(outgoingImagesDir(config.workspaceDir), { isPrivate: guard.isPrivateAttachmentPath }) : undefined,
         journal: new WebRequestJournal(join(config.tomoHome, "data", "web", "requests.jsonl")),

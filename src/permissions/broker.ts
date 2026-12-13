@@ -9,6 +9,7 @@ import { kernelRealPath } from "../agent/bash-sandbox.js";
 import type { GroupSandboxConfig, GroupSandboxEntry } from "../agent/group-fs-policy.js";
 import { scrubKnownSecrets } from "../credentials/redactor.js";
 import { isRecord } from "../is-record.js";
+import { scrubSecretValues } from "../redact.js";
 
 /**
  * `request_permission`: a sandboxed group turn asks the owner for one more
@@ -25,7 +26,7 @@ import { isRecord } from "../is-record.js";
  * WHERE THE ANSWER CAN COME FROM. Only the owner: the web card (owner-only
  * UI), or the owner's own message that is a real reply (the app's Reply, so
  * the provider names the message it threads onto) to the request's message,
- * matched by that message's provider id, saying one simple word
+ * matched by provider id and normalized, unedited provider parent text, saying one simple word
  * ({@link parseApprovalWord}: "ok", "可", "永久", "不"…). The same word not
  * threaded onto the request, a reply by anyone else, or a reply to another
  * message counts for nothing and goes on as an ordinary message. Several
@@ -71,6 +72,7 @@ function detailBytes(detail: string | undefined): number {
 }
 /** How much of an action's detail the group message quotes. */
 const GROUP_EXCERPT_LENGTH = 600;
+const FULL_CARD_UNAVAILABLE = "The full web card is unavailable. Resend a shorter call that fits in the group message.";
 /** How recent a sandboxed call must be to be shown as the request's trigger. */
 const TRIGGER_WINDOW_MS = 10 * 60_000;
 const MAX_TRIGGER_LENGTH = 2000;
@@ -135,6 +137,8 @@ interface PendingRequest extends PermissionRequestView {
   run?: () => Promise<string>;
   /** Where the request was posted, and the provider ids of what went out: a reply must thread onto one of them. */
   posted?: { channel: string; chatId: string; ids: string[] };
+  /** Exactly the text handed to the channel. Kept only while live, not in the ledger. */
+  prompt?: string;
 }
 
 /**
@@ -290,14 +294,47 @@ export function permissionActionSummary(kind: PermissionActionKind, vars: Record
   return String(t(`action.${kind}`, vars));
 }
 
+function actionScope(t: OwnerT<"permissions">, tool: string): OwnerText {
+  return tool === "task_spawn" ? t("scope.owner") : t("scope.group");
+}
+
+/** Normalize transport differences only. The stored prompt, action and grant path stay untouched. */
+function normalizePrompt(text: string): string {
+  return text.replace(/\r\n/g, "\n").replace(/\s/gu, " ").replace(/[\p{Cc}\p{Cf}]/gu, "")
+    .normalize("NFC").trim().replace(/ +/g, " ");
+}
+
+function samePrompt(expected: string | undefined | null, received: string | undefined | null): boolean {
+  return !!expected && !!received && normalizePrompt(expected) === normalizePrompt(received);
+}
+
+// Log only the differing span of the pre-normalization strings. Scrub the entire
+// inputs before slicing (even a shared prefix can be part of a credential).
+function promptDiff(expected: string, received: string) {
+  const left = scrubSecretValues(expected);
+  const right = scrubSecretValues(received);
+  let start = 0, end = 0;
+  const limit = Math.min(left.length, right.length);
+  while (start < limit && left[start] === right[start]) start++;
+  while (end < limit - start && left[left.length - end - 1] === right[right.length - end - 1]) end++;
+  const escaped = (value: string) => JSON.stringify(value.slice(start, value.length - end))
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (ch) => "\\u{" + ch.codePointAt(0)!.toString(16) + "}");
+  return { offset: start, expected: escaped(left), received: escaped(right) };
+}
+
+function needsFullCard(view: PermissionRequestView): boolean {
+  return !!view.action && (view.command?.length ?? 0) > GROUP_EXCERPT_LENGTH;
+}
+
 /** The message posted in the group for a request, in the owner's language (default: config `locale`). */
 export function permissionGroupText(view: PermissionRequestView, minutes: number, locale: Locale = ownerLocale()): OwnerText {
   const t = ownerT("permissions", locale);
   if (view.action) {
     // The call itself, as far as a chat line can show it; the web card has it in full.
-    const cut = !!view.command && view.command.length > GROUP_EXCERPT_LENGTH;
+    const cut = needsFullCard(view);
     const excerpt = view.command ? `\n${cut ? `${view.command.slice(0, GROUP_EXCERPT_LENGTH)}… ${t("moreOnCard")}` : view.command}` : "";
-    return t("groupAction", { summary: view.action.summary, excerpt, minutes });
+    const fields = { summary: view.action.summary, scope: actionScope(t, view.action.tool), excerpt, minutes };
+    return cut ? t("cardAction", fields) : t("groupAction", fields);
   }
   return t("group", { access: accessWords(t, view.access), path: view.path, reason: view.reason, minutes });
 }
@@ -314,6 +351,10 @@ export class PermissionBroker {
   private readonly lastCall = new Map<string, { text: string; at: number }>();
   /** Requests being posted, by channel and chat: a reply that overtakes its send's answer waits for them. */
   private readonly posting = new Map<string, Set<Promise<boolean>>>();
+  // Longer-lived than the bounded late-reply buffer. No prompt bodies retained here.
+  private readonly protectedIds = new Set<string>();
+  /** Outgoing echoes can arrive before send() returns its id. Cleared after the last send in that chat. */
+  private readonly observations = new Map<string, Map<string, string | null>>();
   private readonly now: () => number;
   private readonly timeoutMs: number;
 
@@ -322,7 +363,9 @@ export class PermissionBroker {
     this.timeoutMs = deps.timeoutMs ?? PERMISSION_REQUEST_TIMEOUT_MS;
     // Before any channel starts: a reply to a request the last run posted
     // (answered, expired or left open) is told it is closed, never passed on.
-    for (const request of requestsFromLedger(deps.ledger.read()).slice(-MAX_CLOSED)) {
+    const history = requestsFromLedger(deps.ledger.read());
+    for (const request of history) if (request.posted) this.protect(request.posted);
+    for (const request of history.slice(-MAX_CLOSED)) {
       if (request.posted) this.closed.push(request);
     }
   }
@@ -334,7 +377,11 @@ export class PermissionBroker {
 
   /** Every open request, oldest first: what the web card shows. */
   views(): PermissionRequestView[] {
-    return [...this.pending.values()].sort((a, b) => a.expiresAt - b.expiresAt).map(viewOf);
+    return [...this.pending.values()].sort((a, b) => a.expiresAt - b.expiresAt).map((request) => {
+      const view = viewOf(request);
+      if (view.action) view.action = { ...view.action, summary: view.action.summary + " · " + actionScope(ownerT("permissions"), view.action.tool) };
+      return view;
+    });
   }
 
   /** The last sandboxed Bash command or refused file-tool call of a session, shown on the card as the trigger. */
@@ -382,12 +429,18 @@ export class PermissionBroker {
     this.timers.set(request.id, timer);
     this.deps.ledger.append({ event: "requested", id: request.id, code: request.code, groupKey: request.groupKey,
       sessionKey: request.sessionKey, path, access: request.access, reason: request.reason, ...(request.action ? { action: request.action } : {}) });
-    this.publish();
+    const published = this.publish();
+    if (needsFullCard(request) && (!card || !published)) {
+      this.close(request);
+      this.deps.ledger.append({ event: "decided", id: request.id, code: request.code, groupKey: request.groupKey, path,
+        access: request.access, outcome: "denied", reason: "full_card_unavailable" });
+      return { status: "denied", reason: FULL_CARD_UNAVAILABLE };
+    }
 
     let note: string | undefined;
     const posted = chat && CHAT_CHANNELS.includes(chat.channel.name) ? await this.post(chat, request) : false;
     if (!posted) {
-      if (!card) {
+      if ((!card || !published) && this.pending.has(request.id)) {
         this.close(request);
         // Ended in the ledger too, or the next start would report it as lost to a restart.
         this.deps.ledger.append({ event: "decided", id: request.id, code: request.code, groupKey: request.groupKey, path,
@@ -425,6 +478,9 @@ export class PermissionBroker {
     if (held + detailBytes(detail) > MAX_OPEN_DETAIL_BYTES) return { status: "denied", reason: "Too many long calls are waiting for the owner right now. Wait for an answer before asking again." };
     const chat = this.deps.groupChat(input.groupKey);
     const card = this.deps.card();
+    if (!card && detail && detail.length > GROUP_EXCERPT_LENGTH) {
+      return { status: "denied", reason: FULL_CARD_UNAVAILABLE };
+    }
     if (!chat && !card) return { status: "denied", reason: "The owner cannot be reached right now (the group chat and the web UI are both unavailable), so nothing was asked." };
     const request: PendingRequest = {
       id: randomUUID(),
@@ -443,7 +499,7 @@ export class PermissionBroker {
     return this.open(request, chat, card);
   }
 
-  /** The owner's answer (the web card, or a DM reply). */
+  /** The owner's answer (the web card, or a verified group reply). */
   decide(id: string, decision: PermissionDecision, via: DecisionChannel): DecideResult {
     const request = this.pending.get(id);
     if (!request) {
@@ -452,6 +508,21 @@ export class PermissionBroker {
     if (request.expiresAt <= this.now()) {
       this.expire(id);
       return { ok: false, status: 410, code: "permission_closed" };
+    }
+    if (decision !== "deny" && request.posted) {
+      const { channel, chatId, ids } = request.posted;
+      const current = this.deps.groupChat(request.groupKey)?.channel;
+      // A cache hit can veto, never prove, the provider's current text.
+      const mismatch = current?.name === channel && current.recentMessages?.(chatId)
+        .find((m) => ids.includes(m.id) && !samePrompt(request.prompt, m.text));
+      if (mismatch) {
+        this.logMismatch(request, channel, "cache", mismatch.text);
+        this.decide(id, "deny", via);
+        return { ok: false, status: 410, code: "permission_closed" };
+      }
+    }
+    if (decision !== "deny" && needsFullCard(request) && (via !== "web" || !this.deps.card())) {
+      return { ok: false, status: 409, code: "permission_full_card_required" };
     }
     if (request.action) return this.decideAction(request, decision === "deny" ? "deny" : "once", via);
     // Config first, ledger second. A crash in between leaves a grant in config
@@ -473,7 +544,14 @@ export class PermissionBroker {
       access: request.access, outcome, via, ...(grantId ? { grantId } : {}) });
     // The Allow once binds to the turn that carries this answer, and to no other.
     this.deps.notifySession(request.sessionKey, request.groupKey, outcome, outcomeText(outcome, request),
-      grant ? (turnId) => { if (grant.turn === null) grant.turn = turnId; } : undefined);
+      grant ? (turnId) => {
+        if (grant.turn !== null) return;
+        if (this.now() >= grant.bindBy) {
+          this.grants = this.grants.filter((g) => g !== grant);
+          return;
+        }
+        grant.turn = turnId;
+      } : undefined);
     log.info({ code: request.code, outcome, via }, "Permission request answered");
     return { ok: true, outcome, ...(grantId ? { grantId } : {}) };
   }
@@ -556,7 +634,7 @@ export class PermissionBroker {
   /** Drops grants whose answer turn has ended, or never began in time. */
   private prune(): void {
     const now = this.now();
-    this.grants = this.grants.filter((g) => g.turn !== null ? this.deps.isTurnLive(g.turn) : now <= g.bindBy);
+    this.grants = this.grants.filter((g) => g.turn !== null ? this.deps.isTurnLive(g.turn) : now < g.bindBy);
   }
 
   /**
@@ -613,6 +691,44 @@ export class PermissionBroker {
     return count;
   }
 
+  private protect(post: NonNullable<PendingRequest["posted"]>): void {
+    for (const id of post.ids) this.protectedIds.add(post.channel + "\0" + post.chatId + "\0" + id);
+  }
+
+  /** Both edit and unsend use this after resolving the exact target, including named matches. */
+  isPermissionPrompt(channel: string, chatId: string, id: string): boolean {
+    const chat = channel + "\0" + chatId;
+    // A provider may already have put the message in recent history before we know its id.
+    return this.posting.has(chat) || this.protectedIds.has(chat + "\0" + id);
+  }
+
+  private logMismatch(request: PendingRequest, channel: string, source: "cache" | "provider" | "owner" | "non-owner", text?: string | null): void {
+    const diff = request.prompt && typeof text === "string" ? promptDiff(request.prompt, text) : undefined;
+    log.warn({ code: request.code, channel, source, diff }, "Permission prompt mismatch or edit; provider evidence not verified");
+  }
+
+  /** Trusted own-message events only. Other participants' quotes never enter this invalidation path. */
+  observePrompt(channel: string, chatId: string, id: string, text: string | null): void {
+    const request = this.repliedTo(channel, chatId, id);
+    if (!request) {
+      // iMessage sometimes omits the send GUID but emits an own-row echo with it.
+      // Reserve that id for mutation protection only, never to authorize a reply.
+      if (channel === "imessage" && text && [...this.pending.values(), ...this.closed].some((r) => samePrompt(r.prompt, text))) {
+        this.protect({ channel, chatId, ids: [id] });
+      }
+      const chat = channel + "\0" + chatId;
+      if (!this.posting.has(chat)) return;
+      const seen = this.observations.get(chat) ?? new Map<string, string | null>();
+      seen.set(id, seen.has(id) && !samePrompt(seen.get(id), text) ? null : text);
+      this.observations.set(chat, seen);
+      return;
+    }
+    if (this.isOpen(request) && !samePrompt(request.prompt, text)) {
+      this.logMismatch(request, channel, "provider", text);
+      this.decide(request.id, "deny", channel as DecisionChannel);
+    }
+  }
+
   /**
    * True when the message was an answer (or a late answer) and must go no
    * further. Runs at the top of `Agent.enqueueMessage`, beside the credential
@@ -622,14 +738,21 @@ export class PermissionBroker {
    */
   async handleInbound(channel: Channel, message: IncomingMessage): Promise<boolean> {
     if (!CHAT_CHANNELS.includes(channel.name)) return false;
+    // Check authorship before touching pending requests or in-flight send observations.
+    if (!this.deps.isOwnerSender(channel.name, message.senderId)) {
+      if (message.replyToId && (message.replyToEdited || message.replyToText !== undefined)) {
+        const request = this.repliedTo(channel.name, message.chatId, message.replyToId);
+        if (request && this.isOpen(request) && (message.replyToEdited || !samePrompt(request.prompt, message.replyToText))) {
+          this.logMismatch(request, channel.name, "non-owner", message.replyToText);
+        }
+      }
+      return false;
+    }
     if (message.rawText === undefined || message.isReaction) return false;
     // An answer is a word, nothing else: a captioned photo or file is an ordinary message.
     if (message.attachmentCount || message.images?.length || message.documents?.length) return false;
     const text = message.rawText.trim();
     if (text.length > 24) return false;
-    // Anyone else's message, whatever it says or threads onto, goes on as an
-    // ordinary one (no reply from the harness either).
-    if (!this.deps.isOwnerSender(channel.name, message.senderId)) return false;
 
     const t = ownerT("permissions");
     const revoke = /^revoke\s+(G-[A-Z0-9]{6})$/i.exec(text);
@@ -663,6 +786,19 @@ export class PermissionBroker {
       await this.say(channel, message.chatId, t("closedLate", { code: request.code }));
       return true;
     }
+    // iMessage needs a positive unedited result from chat.db: missing rows, a busy
+    // database or unsupported schemas must never turn unknown into unedited.
+    const unedited = channel.name === "imessage" ? message.replyToEdited === false : !message.replyToEdited;
+    if (decision !== "deny" && (!unedited || !samePrompt(request.prompt, message.replyToText))) {
+      this.logMismatch(request, channel.name, "owner", message.replyToText);
+      this.decide(request.id, "deny", channel.name as DecisionChannel);
+      await this.say(channel, message.chatId, t("unverified"));
+      return true;
+    }
+    if (decision !== "deny" && needsFullCard(request)) {
+      await this.say(channel, message.chatId, t("cardRequired"));
+      return true;
+    }
     const result = this.decide(request.id, decision, channel.name as DecisionChannel);
     if (!result.ok) {
       await this.say(channel, message.chatId, result.code === "permission_config_unwritable"
@@ -691,19 +827,31 @@ export class PermissionBroker {
       return await sending;
     } finally {
       set.delete(sending);
-      if (set.size === 0) this.posting.delete(key);
+      if (set.size === 0) {
+        this.posting.delete(key);
+        this.observations.delete(key);
+      }
     }
   }
 
   private async send(chat: { channel: Channel; chatId: string }, request: PendingRequest): Promise<boolean> {
     try {
-      const sent = await chat.channel.send({ chatId: chat.chatId, text: permissionGroupText(viewOf(request), Math.round(this.timeoutMs / 60_000)) });
+      const text = permissionGroupText(viewOf(request), Math.round(this.timeoutMs / 60_000));
+      // A reply to one chunk cannot authorize the rest. Both providers accept 4,000 code units.
+      if (text.length > 4_000) return false;
+      request.prompt = text;
+      const sent = await chat.channel.send({ chatId: chat.chatId, text, permissionPrompt: true });
       const ids = sent && Array.isArray(sent.messageIds) ? sent.messageIds.filter((id) => typeof id === "string" && id) : [];
       if (ids.length === 0) {
         log.warn({ code: request.code, channel: chat.channel.name }, "A permission request went out without a message id, so a reply to it cannot be matched");
         return false;
       }
       request.posted = { channel: chat.channel.name, chatId: chat.chatId, ids };
+      this.protect(request.posted);
+      const seen = this.observations.get(chat.channel.name + "\0" + chat.chatId);
+      for (const id of ids) {
+        if (seen?.has(id)) this.observePrompt(chat.channel.name, chat.chatId, id, seen.get(id) ?? null);
+      }
       // So a late reply after a restart is still recognised (and told it is closed).
       this.deps.ledger.append({ event: "posted", id: request.id, channel: chat.channel.name, chatId: chat.chatId, ids });
       return true;
@@ -736,11 +884,15 @@ export class PermissionBroker {
     this.publish();
   }
 
-  private publish(): void {
+  private publish(): boolean {
     try {
-      this.deps.card()?.publish(this.views());
+      const card = this.deps.card();
+      if (!card) return false;
+      card.publish(this.views());
+      return true;
     } catch (err) {
       log.warn({ err }, "Could not update the web permission card");
+      return false;
     }
   }
 
@@ -754,7 +906,7 @@ export class PermissionBroker {
 
   private async say(channel: Channel, chatId: string, text: OwnerText): Promise<void> {
     try {
-      await channel.send({ chatId, text });
+      await channel.send({ chatId, text, plainText: true });
     } catch (err) {
       log.warn({ err, channel: channel.name }, "Could not send a permission notice");
     }

@@ -1,3 +1,4 @@
+import { loadNodeSqlite } from "../src/db/sqlite.js";
 import type { IncomingMessage } from "../src/channels/types.js";
 import { closeSync, existsSync, openSync, readFileSync, writeFileSync, writeSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -86,6 +87,47 @@ describe("imsg inbound message mapping", () => {
     await channel.stop();
   });
 
+  it("observes its own watch echo without handing it to the inbound agent", async () => {
+    const { channel, children, handler } = await startChannel();
+    const observed = vi.fn();
+    channel.onOwnMessageObserved(observed);
+    children[0].notifyMessage(inboundMessage({ chat_guid: GROUP_GUID, guid: "sent-guid", text: "review", is_from_me: true }));
+    await settle();
+    expect(observed).toHaveBeenCalledWith(GROUP_GUID, "sent-guid", "review");
+    expect(handler).not.toHaveBeenCalled();
+    await channel.stop();
+  });
+
+  it("reads date_edited from the quoted GUID on every group reply, including Apple-size integers", async () => {
+    await withTempDir("tomo-parent-edit-", async (dir) => {
+      const { DatabaseSync } = loadNodeSqlite();
+      const dbPath = join(dir, "chat.db");
+      const db = new DatabaseSync(dbPath);
+      db.exec("CREATE TABLE message(guid TEXT PRIMARY KEY, date_edited INTEGER); INSERT INTO message VALUES ('parent', 0)");
+      const { channel, children, handler } = await startChannel({ config: {
+        dbPath, openChatDb: (path) => new DatabaseSync(path, { readOnly: true }),
+      } });
+      const deliver = async (id: number) => {
+        children[0].notifyMessage(inboundMessage({
+          id, guid: "reply-" + id, chat_guid: GROUP_GUID, is_group: true, text: "ok",
+          thread_originator_guid: "parent", reply_to_text: "review", reply_to_guid: "previous-not-parent",
+        }));
+        await settle();
+        return handler.mock.calls.at(-1)?.[0];
+      };
+      try {
+        expect(await deliver(100)).toMatchObject({ replyToId: "parent", replyToEdited: false });
+        db.exec("UPDATE message SET date_edited = 800000000000000000");
+        expect(await deliver(101)).toMatchObject({ replyToId: "parent", replyToEdited: true });
+        db.exec("DELETE FROM message");
+        expect((await deliver(102))?.replyToEdited).toBeUndefined();
+      } finally {
+        await channel.stop();
+        db.close();
+      }
+    });
+  });
+
   it("prefixes reply context from the inline reply_to_text (no lookup round-trip)", async () => {
     const { channel, children, handler } = await startChannel();
 
@@ -99,6 +141,7 @@ describe("imsg inbound message mapping", () => {
     }));
     await settle();
 
+    expect(handler.mock.calls[0][0].replyToText).toBe("dinner friday?");
     expect(handler.mock.calls[0][0].text).toBe('[replying to: "dinner friday?"] sounds good');
     await channel.stop();
   });
@@ -143,6 +186,7 @@ describe("imsg inbound message mapping", () => {
     }));
     await settle();
 
+    expect(handler.mock.calls[0][0].replyToText).toBeUndefined();
     expect(handler.mock.calls[0][0].text).toBe('[replying to: "dinner friday?"] sounds good');
     await channel.stop();
   });

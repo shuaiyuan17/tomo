@@ -211,6 +211,13 @@ export class TelegramChannel implements Channel {
       }));
     }
 
+    // An edit update is never an approval. Invalidate the original even if its text was restored.
+    this.bot.on("edited_message", (ctx) => {
+      if (ctx.editedMessage.from?.id === ctx.me.id) {
+        this.observeOwn?.(String(ctx.chat.id), String(ctx.editedMessage.message_id), null);
+      }
+    });
+
     // Text messages (skip bot commands)
     this.bot.on("message:text", (ctx) => this.ingest(String(ctx.chat.id), String(ctx.message.message_id), async () => {
       // `/task` (alias) and any-case `/Tasks`, which bot.command above does not match.
@@ -233,6 +240,10 @@ export class TelegramChannel implements Channel {
         text: this.cleanMention(ctx.message.text),
         // What was typed, for the credential broker (Telegram puts no marker in `text`).
         rawText: ctx.message.text,
+        ...(ctx.message.reply_to_message ? {
+          replyToText: ctx.message.reply_to_message.text,
+          replyToEdited: ctx.message.reply_to_message.edit_date !== undefined,
+        } : {}),
         attachmentCount: 0,
       });
     }));
@@ -722,6 +733,11 @@ export class TelegramChannel implements Channel {
     return this.recent.messages(chatId) ?? [];
   }
 
+  private observeOwn?: (chatId: string, id: string, text: string | null) => void;
+  onOwnMessageObserved(handler: (chatId: string, id: string, text: string | null) => void): void {
+    this.observeOwn = handler;
+  }
+
   onMessage(handler: MessageHandler): void {
     this.handlers.push(handler);
   }
@@ -861,6 +877,7 @@ export class TelegramChannel implements Channel {
     // Telegram caps messages at 4096 chars; oversized sends are rejected
     // outright, so chunk like the iMessage channel does. Only the first
     // chunk carries the reply reference.
+    const plain = message.permissionPrompt || message.plainText;
     const chunks = splitText(message.text, TELEGRAM_TEXT_LIMIT);
     progress.total = chunks.length;
     for (const [i, chunk] of chunks.entries()) {
@@ -869,9 +886,10 @@ export class TelegramChannel implements Channel {
       try {
         sent = await this.bot.api.sendMessage(message.chatId, chunk, {
           ...params,
-          parse_mode: "Markdown",
+          ...(plain ? {} : { parse_mode: "Markdown" as const }),
         });
       } catch (err) {
+        if (plain) throw err;
         // Resend as plain text ONLY on a definite Markdown rejection: Telegram
         // answered 400 "can't parse entities", so nothing was sent. Anything
         // else propagates — a timeout or dropped connection may have landed
@@ -884,6 +902,7 @@ export class TelegramChannel implements Channel {
       }
       progress.sent++;
       progress.ids.push(String(sent.message_id));
+      if (message.permissionPrompt) this.observeOwn?.(message.chatId, String(sent.message_id), sent.text);
       this.recordOwnMessage(message.chatId, sent.message_id, chunk);
     }
   }

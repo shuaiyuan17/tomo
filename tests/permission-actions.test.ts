@@ -67,7 +67,7 @@ function groupChannel() {
 
 interface Note { sessionKey: string; groupKey: string; outcome: string; body: string }
 
-function harness(opts: { timeoutMs?: number } = {}) {
+function harness(opts: { timeoutMs?: number; card?: "offline" | "rejected" } = {}) {
   const chat = groupChannel();
   const notes: Note[] = [];
   const cards: unknown[][] = [];
@@ -76,7 +76,10 @@ function harness(opts: { timeoutMs?: number } = {}) {
     workspaceDir: tree.ws,
     assess: () => ({ verdict: "ask" }),
     groupChat: (key) => key === GROUP ? { channel: chat as never, chatId: GROUP_CHAT } : undefined,
-    card: () => ({ publish: (r) => cards.push(r) }),
+    card: () => opts.card === "offline" ? undefined : { publish: (r) => {
+      if (opts.card === "rejected") throw new Error("card not delivered");
+      cards.push(r);
+    } },
     isOwnerSender: (_c, senderId) => senderId === OWNER_ID,
     persistAlways: () => { throw new Error("an action is never saved"); },
     newGrantId: () => "G-AAAAAA",
@@ -92,7 +95,7 @@ function harness(opts: { timeoutMs?: number } = {}) {
   /** A message in the group: the owner's unless `senderId` says otherwise. `replyTo` n: a real reply to the n-th message posted. */
   const say = (text: string, o: { replyTo?: number; senderId?: string } = {}) => broker.handleInbound(chat as never, {
     id: `in-${++seq}`, chatId: GROUP_CHAT, isGroup: true, senderName: "x", senderId: o.senderId ?? OWNER_ID, text, rawText: text, timestamp: Date.now(),
-    ...(o.replyTo !== undefined ? { replyToId: chat.sent[o.replyTo - 1].id } : {}),
+    ...(o.replyTo !== undefined ? { replyToId: chat.sent[o.replyTo - 1].id, replyToText: chat.sent[o.replyTo - 1].text } : {}),
   } as never);
   /** The result turn of an allowed action comes once its call has run. */
   const settled = () => vi.waitFor(() => expect(notes.length).toBeGreaterThan(0));
@@ -119,6 +122,9 @@ describe("an action request", () => {
     expect(r.status).toBe("pending");
     expect(h.chat.sent).toHaveLength(1);
     expect(h.chat.sent[0].text.split("\n")[0]).toBe("🔐 Permission request: start a background task: “Fix the build”");
+    expect(h.chat.sent[0]).toMatchObject({ permissionPrompt: true });
+    expect(h.chat.sent[0].text).toContain("local tasks can read private memory");
+    expect(h.broker.views()[0].action?.summary).toContain("your own task");
     expect(h.broker.views()[0]).toMatchObject({ action: { tool: "task_spawn" }, command: "the brief", path: "" });
     expect(run).not.toHaveBeenCalled();
 
@@ -176,6 +182,34 @@ describe("an action request", () => {
     expect(h.broker.decide(r.id, "always", "web")).toEqual({ ok: true, outcome: "allowed_once" });
     await h.settled();
     expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["offline", "rejected"] as const)("declines an excerpt without its full web card (%s)", async (card) => {
+    const h = harness({ card });
+    const run = vi.fn(async () => "done");
+    const request = { sessionKey: GROUP, groupKey: GROUP, tool: "memory_write", summary: "save note", run };
+    expect(await h.broker.requestAction({ ...request, detail: "x".repeat(601) }))
+      .toMatchObject({ status: "denied", reason: expect.stringContaining("shorter") });
+    expect(h.broker.views()).toEqual([]);
+    expect(h.chat.sent).toEqual([]);
+    expect((await h.broker.requestAction({ ...request, detail: "x".repeat(600) })).status).toBe("pending");
+    expect(h.chat.sent[0].text).toContain("one group write");
+    expect(await h.say("ok", { replyTo: 1 })).toBe(true);
+    expect(run).toHaveBeenCalledOnce();
+  });
+
+  it("only the full-detail card can allow an excerpt, even with the exact native parent", async () => {
+    const h = harness();
+    const run = vi.fn(async () => "done");
+    const detail = "x".repeat(601);
+    await h.broker.requestAction({ sessionKey: GROUP, groupKey: GROUP, tool: "task_spawn", summary: "review", detail, run });
+    expect(h.chat.sent[0].text).toContain("allow only on the full web card");
+    expect(await h.say("ok", { replyTo: 1 })).toBe(true);
+    expect(run).not.toHaveBeenCalled();
+    const [card] = h.broker.views();
+    expect(card.command).toBe(detail);
+    expect(h.broker.decide(card.id, "once", "web")).toMatchObject({ ok: true });
+    expect(run).toHaveBeenCalledOnce();
   });
 
   it("a call too long to show whole is not asked (nothing the owner approves is cut)", async () => {

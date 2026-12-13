@@ -36,6 +36,7 @@ export interface SessionCatalog {
  */
 export interface ProactiveSendDeps {
   getChannel(name: string): Channel | undefined;
+  isPermissionPrompt?(channel: string, chatId: string, id: string): boolean;
   /** Is `memory/private/` closed to the turn in flight on this (CALLER)
    *  session right now? `Agent.isPrivateMemoryBarred` — the same answer the
    *  PreToolUse guard and the reply pipeline use. */
@@ -574,10 +575,16 @@ export class ProactiveSendService {
       return { ok: false, error: `Channel "${chatRef.channelName}" does not support ${verb}` };
     }
 
+    const editable = (message: RecentChatMessage) => {
+      if (this.deps.isPermissionPrompt?.(channel.name, chatRef.chatId, message.id)) {
+        return { ok: false as const, error: "Permission prompts cannot be edited or unsent." };
+      }
+      return { ok: true as const, channel, chatId: chatRef.chatId, message, sessionKey: resolved.sessionKey };
+    };
     if (match !== undefined) {
       const found = this.matchRecentMessage(channel, chatRef.chatId, match, { from: "self" });
       if (!found.ok) return found;
-      return { ok: true, channel, chatId: chatRef.chatId, message: found.message, sessionKey: resolved.sessionKey };
+      return editable(found.message);
     }
 
     if (!channel.recentMessages) {
@@ -587,7 +594,7 @@ export class ProactiveSendService {
     if (!newestOwn) {
       return { ok: false, error: `No message sent by Tomo is known in this chat since Tomo started` };
     }
-    return { ok: true, channel, chatId: chatRef.chatId, message: newestOwn, sessionKey: resolved.sessionKey };
+    return editable(newestOwn);
   }
 
   /** Newest recent message in a chat whose text contains `query` (case-insensitive). */

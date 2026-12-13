@@ -44,6 +44,7 @@ vi.mock("../src/agent.js", () => ({ Agent: class {
   webSubsessions() { return undefined; }
   onSubsessionsChanged() { return () => {}; }
   setQuotaRefresh() { fixture.lifecycle.push("quota refresh set"); }
+  setVoiceReplier() { /* voice replies: not exercised here */ }
   setTaskSource() { fixture.lifecycle.push("task source set"); }
   recordedWebRequests() { fixture.lifecycle.push("web requests read"); return new Set<string>(); }
   noteInterruptedWebRequests() {}

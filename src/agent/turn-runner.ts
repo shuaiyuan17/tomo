@@ -127,6 +127,12 @@ export interface ReplyTurnDelivery {
    * LiveSession.steer.
    */
   steerAudience?: string[];
+  /**
+   * The message this turn answers was spoken (a voice note): once the reply
+   * has gone out as text, it is also sent as a voice message (src/voice/reply.ts).
+   * `group`: the chat is a group (a shorter spoken cap).
+   */
+  voiceReply?: { group: boolean };
 }
 
 /** Delivery to a target resolved before the turn (cron turns). */
@@ -456,6 +462,8 @@ export interface TurnRunnerDeps {
   isPrivateMemoryBarred(sessionKey: string): boolean;
   /** On a barred turn, must this attachment be dropped? (Agent.isAttachmentBarred.) */
   isAttachmentBarred?(sessionKey: string, path: string): boolean;
+  /** Speak a reply into the chat as a voice message (src/voice/reply.ts). Never throws. */
+  voiceReply?(target: { channel: Channel; chatId: string; isGroup: boolean }, response: string): Promise<boolean>;
   delivery: DeliveryPipeline;
   /**
    * Pause before the one re-send of a block whose send put nothing on the
@@ -933,6 +941,12 @@ export class TurnRunner {
       }
     }
     await stopTyping({ clear: true });
+    // VOICE IN, VOICE OUT: the reply has shipped as text; now also spoken.
+    // Not for a stopped turn, nor when a block failed to send (the voice
+    // would say what the chat does not show).
+    if (reply?.voiceReply && this.deps.voiceReply && !spec.replyContext?.stopped && !sink.deliveryFailed()) {
+      await this.deps.voiceReply({ channel: reply.channel, chatId: reply.chatId, isGroup: reply.voiceReply.group }, deliverText);
+    }
     this.maybeRequestRestate(spec, delivery);
     return true;
   }

@@ -35,6 +35,7 @@ import { subsessionDetail, subsessionList, subsessionSearch, subsessionView, typ
 import { resolveModelName } from "./models.js";
 import type { SubsessionRecord } from "./agent/subsessions/types.js";
 import type { WebSubsessionAccess } from "./channels/web.js";
+import type { VoiceReplier } from "./voice/reply.js";
 import { buildSubsessionPrompt } from "./agent/subsessions/prompt.js";
 import { createManagedBackend, managedReady, managedRepo } from "./agent/managed/wiring.js";
 import { acpPlaceNow, createAcpBackend, removeAcpScratchNow } from "./agent/acp/wiring.js";
@@ -318,6 +319,8 @@ export class Agent {
   private migrationStatusTimer: ReturnType<typeof setTimeout> | undefined;
   /** The most recent sweep — awaited (bounded) by stop() so none is abandoned mid-write. */
   private mcpSweepInFlight: Promise<void> | undefined;
+  /** Speaks replies to voice messages (setVoiceReplier); unset: none. */
+  private voiceReplier: VoiceReplier | undefined;
 
   constructor() {
     this.sessions = new SessionStore(config.sessionsDir, config.historyLimit, config.sdkSessionsDir, { dbPath: config.dbPath, dbMaintenance: true });
@@ -385,6 +388,7 @@ export class Agent {
     // Late-bound closures: runWithRetry must dispatch through `this` at call
     // time (tests replace it on the instance).
     this.turnRunner = new TurnRunner({
+      voiceReply: (target, response) => this.voiceReplier ? this.voiceReplier(target, response) : Promise.resolve(false),
       drainPendingNotes: (sessionKey) => this.drainPendingNotes(sessionKey),
       restorePendingNotes: (sessionKey, drained) => this.pendingNotesQueue.restore(sessionKey, drained),
       settlePendingNotes: (sessionKey, drained) => this.pendingNotesQueue.settle(sessionKey, drained),
@@ -2189,6 +2193,11 @@ export class Agent {
     };
   }
 
+  /** How replies are spoken (src/voice/reply.ts); unset: no voice replies. */
+  setVoiceReplier(replier: VoiceReplier): void {
+    this.voiceReplier = replier;
+  }
+
   /**
    * How the sub-session quota gate takes a fresh usage read when its samples
    * are stale (see QuotaGateReader). Set once by the daemon's start.
@@ -2358,6 +2367,7 @@ export class Agent {
         documents: req.documents,
         steer: req.steer,
         steerAudience: req.steerAudience,
+        ...(req.voiceReply ? { voiceReply: req.voiceReply } : {}),
       },
       silentMatcher: isSilentReply,
       transcript: "always",
@@ -2695,6 +2705,9 @@ export class Agent {
         // session is necessarily summoned, and must be answered in the group.
         steerAudience: items.map((it) => (isDm && isGroupItem(it) ? `${it.channel.name}:${it.message.chatId}` : key)),
         passiveListen: isPassiveGroup,
+        // Voice in, voice out: when the message the turn answers (the last)
+        // was spoken. In a group too, with a shorter spoken cap.
+        ...(last.message.voice ? { voiceReply: { group: isGroup } } : {}),
         ...(inboxHooks ? { inboxHooks } : {}),
         ...(turn.webRequestId ? { webRequestId: turn.webRequestId } : {}),
       });

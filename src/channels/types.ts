@@ -466,6 +466,15 @@ export interface Channel {
    */
   sendGroup?(message: GroupMessage): Promise<void>;
 
+  /**
+   * Send a spoken reply (an M4A file, src/voice/reply.ts) as this channel's
+   * voice message, where it has one: iMessage an audio-message bubble,
+   * Telegram a voice message, the web an audio attachment. `toOggOpus`
+   * converts the file for a channel that wants Ogg/Opus (null: cannot).
+   * Throws when nothing could be sent.
+   */
+  sendVoice?(chatId: string, audioPath: string, options?: { toOggOpus?: (m4aPath: string) => Promise<string | null> }): Promise<void>;
+
   /** Rename a group chat/conversation, if supported by the channel. */
   setChatTitle?(chatId: string, title: string): Promise<void>;
 

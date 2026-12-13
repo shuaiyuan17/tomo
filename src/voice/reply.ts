@@ -1,0 +1,287 @@
+import { randomUUID } from "node:crypto";
+import { mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { log } from "../logger.js";
+import { extractAttachments } from "../agent/text-utils.js";
+import { execWithTimeout, findFfmpeg, type ExecFn } from "./speech.js";
+
+/**
+ * VOICE IN, VOICE OUT. When the message a turn answers was spoken (a voice
+ * note: `IncomingMessage.voice`), the reply goes out as text as always, and
+ * then also as a spoken audio message, made on this Mac with `say` and
+ * `afconvert` (no service, nothing leaves the Mac).
+ *
+ * WHAT IS READ ALOUD (`speakableText`): the reply's prose only.
+ * - `MEDIA:` / `STICKER:` tags are dropped; so are fenced code blocks and
+ *   tables (nobody wants a diff read out), and bare URLs.
+ * - Markdown is reduced to its words: `[label](url)` reads as "label", inline
+ *   code keeps its text, emphasis, heading and quote marks and list bullets go.
+ * - Long replies are cut to about {@link DM_MAX_SPOKEN_SECONDS} seconds of
+ *   speech ({@link GROUP_MAX_SPOKEN_SECONDS} in a group), at the last sentence
+ *   end before the limit when there is one. The full text is in the chat.
+ * - Nothing left to say (a reply that was only code or links): no voice.
+ *
+ * WHICH VOICE: the system voice for `voice.language` (Tingting for zh-CN,
+ * Samantha for en-US, ...; `pickSayVoice`), except that a reply written in
+ * the other script than the setting expects is read by a voice for it: a
+ * mostly-Chinese reply with an English setting gets a zh-CN voice, a reply
+ * with no Chinese at all under a Chinese setting an en-US one.
+ *
+ * Silent turns (NO_REPLY), error replies and cut-off replies never speak:
+ * TurnRunner only asks for a voice reply after a clean, non-silent reply.
+ */
+
+/** Spoken length cap in a private chat. */
+export const DM_MAX_SPOKEN_SECONDS = 90;
+/** Spoken length cap in a group: a voice reply there is for the one who spoke, not a broadcast. */
+export const GROUP_MAX_SPOKEN_SECONDS = 30;
+
+/** Rough speaking time of `text`: CJK about four characters a second, other scripts about fifteen. */
+export function estimateSpokenSeconds(text: string): number {
+  let seconds = 0;
+  for (const ch of text) {
+    if (/\p{Script=Han}|\p{Script=Hiragana}|\p{Script=Katakana}|\p{Script=Hangul}/u.test(ch)) seconds += 0.25;
+    else if (/\S/u.test(ch)) seconds += 1 / 15;
+    else seconds += 1 / 30;
+  }
+  return seconds;
+}
+
+/** `text` cut to about `maxSeconds` of speech, at a sentence end when one is near. */
+function cutToSeconds(text: string, maxSeconds: number): string {
+  if (estimateSpokenSeconds(text) <= maxSeconds) return text;
+  const chars = Array.from(text);
+  let spoken = 0;
+  let cut = chars.length;
+  for (let i = 0; i < chars.length; i++) {
+    spoken += estimateSpokenSeconds(chars[i]!);
+    if (spoken > maxSeconds) { cut = i; break; }
+  }
+  const head = chars.slice(0, cut).join("");
+  // The last sentence end in the second half of what fits.
+  const ends = [...head.matchAll(/[.!?。！？…](?=\s|$)|[。！？]/gu)];
+  const last = ends.at(-1);
+  if (last?.index !== undefined && last.index >= head.length / 2) return head.slice(0, last.index + last[0].length).trim();
+  return `${head.trimEnd()}…`;
+}
+
+/** The part of a reply worth reading aloud (see the module header); null when nothing is. */
+export function speakableText(response: string, maxSeconds = DM_MAX_SPOKEN_SECONDS): string | null {
+  let text = extractAttachments(response).cleanText;
+  text = text
+    // Fenced code blocks (``` or ~~~), whole.
+    .replace(/^[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^[ \t]*\1[ \t]*$|(?![\s\S]))/gm, " ")
+    // Table rows.
+    .replace(/^[ \t]*\|.*\|[ \t]*$/gm, " ")
+    // Images, then links: keep a link's label.
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+    .replace(/\[([^\]]+)\]\((?:[^()\s]|\([^)]*\))+\)/g, "$1")
+    // Bare URLs and autolinks.
+    .replace(/<?\bhttps?:\/\/[^\s>)]+>?/gi, " ")
+    // Inline code keeps its text.
+    .replace(/`([^`\n]+)`/g, "$1")
+    // Headings, quotes, bullets and numbered list marks at a line's start.
+    .replace(/^[ \t]*(?:#{1,6}[ \t]+|>[ \t]?|[-*+][ \t]+|\d+[.)][ \t]+)/gm, "")
+    // Emphasis and strike marks.
+    .replace(/(\*\*|__|~~|\*|_)(?=\S)([^\n]*?\S)\1/g, "$2")
+    // Horizontal rules and leftover markdown punctuation runs.
+    .replace(/^[ \t]*([-*_])(?:[ \t]*\1){2,}[ \t]*$/gm, " ");
+  // Paragraphs read as pauses; everything else is one line.
+  text = text.split(/\n{2,}/).map((p) => p.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n");
+  if (!/[\p{L}\p{N}]/u.test(text)) return null;
+  return cutToSeconds(text, maxSeconds);
+}
+
+const CJK_LANGUAGES = new Set(["zh", "yue", "ja", "ko"]);
+
+/** The locale to speak `text` in, given the configured voice language (see the module header). */
+export function speechLocaleFor(text: string, configured: string): string {
+  const language = configured.split(/[-_]/)[0]!.toLowerCase();
+  const han = (text.match(/\p{Script=Han}/gu) ?? []).length;
+  const letters = (text.match(/\p{L}/gu) ?? []).length;
+  if (letters === 0) return configured;
+  if (!CJK_LANGUAGES.has(language) && han / letters > 0.3) return "zh-CN";
+  if ((language === "zh" || language === "yue") && han === 0) return "en-US";
+  return configured;
+}
+
+/** A voice `say` offers. */
+export interface SayVoice { name: string; locale: string }
+
+/** `say -v '?'` lines: `Tingting            zh_CN    # 你好！…`, `Eddy (English (US)) en_US    # …`. */
+export function parseSayVoices(output: string): SayVoice[] {
+  const voices: SayVoice[] = [];
+  for (const line of output.split("\n")) {
+    const match = /^(.*\S)\s+([a-z]{2,3}_[A-Za-z0-9]+)\s+#/.exec(line);
+    if (match) voices.push({ name: match[1]!, locale: match[2]! });
+  }
+  return voices;
+}
+
+/** The usual default voice of a locale, when installed. */
+const PREFERRED_VOICES: Record<string, string[]> = {
+  zh_CN: ["Tingting", "Lilian"], zh_TW: ["Meijia"], zh_HK: ["Sinji"], yue_CN: ["Sinji"],
+  en_US: ["Samantha", "Ava", "Alex"], en_GB: ["Daniel", "Kate"], en_AU: ["Karen"], en_IN: ["Rishi"], en_IE: ["Moira"], en_ZA: ["Tessa"],
+  ja_JP: ["Kyoko", "Otoya"], ko_KR: ["Yuna"], fr_FR: ["Thomas", "Amelie"], fr_CA: ["Amelie"], de_DE: ["Anna"],
+  es_ES: ["Monica"], es_MX: ["Paulina"], it_IT: ["Alice"], pt_BR: ["Luciana"], pt_PT: ["Joana"], hi_IN: ["Lekha"],
+};
+/** Novelty voices, never picked. */
+const NOVELTY = /^(Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Wobble|Fred|Good News|Jester|Junior|Organ|Superstar|Ralph|Trinoids|Whisper|Zarvox|Grandma|Grandpa|Rocko)\b/;
+
+/** The `say` voice for `locale` (BCP-47), or undefined for the system default. */
+export function pickSayVoice(locale: string, voices: readonly SayVoice[]): string | undefined {
+  const [language, region] = locale.split(/[-_]/);
+  const key = `${language!.toLowerCase()}_${(region ?? "").toUpperCase()}`;
+  const keys = language!.toLowerCase() === "yue" ? [key, "zh_HK"] : [key];
+  for (const k of keys) {
+    const exact = voices.filter((v) => v.locale === k && !NOVELTY.test(v.name));
+    const preferred = PREFERRED_VOICES[k]?.map((name) => exact.find((v) => v.name === name || v.name.startsWith(`${name} (`))).find(Boolean);
+    if (preferred) return preferred.name;
+    if (exact[0]) return exact[0].name;
+  }
+  const sameLanguage = voices.find((v) => v.locale.split("_")[0] === language!.toLowerCase() && !NOVELTY.test(v.name));
+  return sameLanguage?.name;
+}
+
+/** Makes spoken audio files. */
+export interface VoiceSynthesizer {
+  /** An M4A (AAC) file speaking `text` in `locale`; null when it could not be made (logged). */
+  synthesize(text: string, locale: string): Promise<string | null>;
+  /** An Ogg/Opus copy of `m4aPath` (Telegram voice messages); null without ffmpeg or on failure. */
+  toOggOpus(m4aPath: string): Promise<string | null>;
+}
+
+const SAY_TIMEOUT_MS = 60_000;
+const CONVERT_TIMEOUT_MS = 30_000;
+/** Voice replies older than this are swept from the reply directory. */
+const KEEP_MS = 60 * 60_000;
+
+export interface SayVoiceSynthesizerOptions {
+  /** Where voice replies are written (`<tomoHome>/data/voice-replies`). */
+  dir: string;
+  platform?: NodeJS.Platform;
+  exec?: ExecFn;
+  ffmpeg?: string | null;
+  now?: () => number;
+}
+
+/**
+ * `say` → AIFF → `afconvert` → M4A. Files are kept for an hour (Messages
+ * may read an attachment after the send call returns), then swept.
+ */
+export class SayVoiceSynthesizer implements VoiceSynthesizer {
+  private readonly exec: ExecFn;
+  private readonly platform: NodeJS.Platform;
+  private readonly ffmpeg: string | null;
+  private readonly now: () => number;
+  private voices: Promise<SayVoice[]> | null = null;
+
+  constructor(private readonly options: SayVoiceSynthesizerOptions) {
+    this.exec = options.exec ?? execWithTimeout;
+    this.platform = options.platform ?? process.platform;
+    this.ffmpeg = options.ffmpeg === undefined ? findFfmpeg() : options.ffmpeg;
+    this.now = options.now ?? Date.now;
+  }
+
+  private listVoices(): Promise<SayVoice[]> {
+    this.voices ??= this.exec("/usr/bin/say", ["-v", "?"], 15_000).then((result) => {
+      const voices = result.code === 0 ? parseSayVoices(result.stdout) : [];
+      if (voices.length === 0) this.voices = null;
+      return voices;
+    });
+    return this.voices;
+  }
+
+  async synthesize(text: string, locale: string): Promise<string | null> {
+    if (this.platform !== "darwin") return null;
+    await this.sweep();
+    const id = `tomo-voice-${new Date(this.now()).toISOString().replace(/[:.]/g, "-")}-${randomUUID().slice(0, 8)}`;
+    const textPath = join(this.options.dir, `${id}.txt`);
+    const aiff = join(this.options.dir, `${id}.aiff`);
+    const m4a = join(this.options.dir, `${id}.m4a`);
+    try {
+      await mkdir(this.options.dir, { recursive: true, mode: 0o700 });
+      // From a file (-f), never argv: a reply that starts with "-" is not an option.
+      await writeFile(textPath, text, { mode: 0o600 });
+      const voice = pickSayVoice(locale, await this.listVoices());
+      const said = await this.exec("/usr/bin/say", [...(voice ? ["-v", voice] : []), "-o", aiff, "-f", textPath], SAY_TIMEOUT_MS);
+      if (said.code !== 0) {
+        log.warn({ code: said.code, timedOut: said.timedOut, stderr: said.stderr.slice(0, 500), voice, locale }, "Voice reply not made: say failed");
+        return null;
+      }
+      const converted = await this.exec("/usr/bin/afconvert", ["-f", "m4af", "-d", "aac", "-b", "64000", aiff, m4a], CONVERT_TIMEOUT_MS);
+      if (converted.code !== 0) {
+        log.warn({ code: converted.code, stderr: converted.stderr.slice(0, 500) }, "Voice reply not made: afconvert failed");
+        return null;
+      }
+      return m4a;
+    } catch (err) {
+      log.warn({ err }, "Voice reply not made");
+      return null;
+    } finally {
+      await rm(textPath, { force: true }).catch(() => undefined);
+      await rm(aiff, { force: true }).catch(() => undefined);
+    }
+  }
+
+  async toOggOpus(m4aPath: string): Promise<string | null> {
+    if (!this.ffmpeg) return null;
+    const ogg = m4aPath.replace(/\.m4a$/, "") + ".ogg";
+    const result = await this.exec(this.ffmpeg, ["-nostdin", "-loglevel", "error", "-y", "-i", m4aPath, "-c:a", "libopus", "-b:a", "32k", "-ac", "1", ogg], CONVERT_TIMEOUT_MS);
+    if (result.code !== 0) {
+      log.warn({ code: result.code, stderr: result.stderr.slice(0, 500) }, "Could not make an Ogg/Opus voice reply; sending M4A");
+      await rm(ogg, { force: true }).catch(() => undefined);
+      return null;
+    }
+    return ogg;
+  }
+
+  private async sweep(): Promise<void> {
+    let names: string[];
+    try {
+      names = await readdir(this.options.dir);
+    } catch {
+      return;
+    }
+    const cutoff = this.now() - KEEP_MS;
+    for (const name of names) {
+      const path = join(this.options.dir, name);
+      try {
+        if ((await stat(path)).mtimeMs < cutoff) await rm(path, { force: true });
+      } catch { /* gone already */ }
+    }
+  }
+}
+
+/** Where a voice reply goes: a channel that can send one, and the chat. */
+export interface VoiceReplyTarget {
+  channel: { name: string; sendVoice?(chatId: string, audioPath: string, options?: { toOggOpus?: (m4aPath: string) => Promise<string | null> }): Promise<void> };
+  chatId: string;
+  isGroup: boolean;
+}
+
+/** Speak `response` into `target` (see the module header). Never throws; true when a voice message went out. */
+export type VoiceReplier = (target: VoiceReplyTarget, response: string) => Promise<boolean>;
+
+export function createVoiceReplier(synth: VoiceSynthesizer, language: () => string): VoiceReplier {
+  return async (target, response) => {
+    if (!target.channel.sendVoice) return false;
+    const text = speakableText(response, target.isGroup ? GROUP_MAX_SPOKEN_SECONDS : DM_MAX_SPOKEN_SECONDS);
+    if (!text) return false;
+    const locale = speechLocaleFor(text, language());
+    const started = Date.now();
+    const audio = await synth.synthesize(text, locale).catch((err: unknown) => {
+      log.warn({ err }, "Voice reply not made");
+      return null;
+    });
+    if (!audio) return false;
+    try {
+      await target.channel.sendVoice(target.chatId, audio, { toOggOpus: (path) => synth.toOggOpus(path) });
+      log.info({ channel: target.channel.name, locale, chars: text.length, ms: Date.now() - started }, "Sent voice reply");
+      return true;
+    } catch (err) {
+      log.warn({ err, channel: target.channel.name }, "Voice reply could not be sent; the text reply stands");
+      return false;
+    }
+  };
+}

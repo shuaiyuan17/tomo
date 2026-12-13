@@ -922,6 +922,11 @@ export class WebChannel implements Channel {
     this.blockBytes += bytes;
   }
 
+  /** A spoken reply (sendVoice): an audio file in the reply, like any other file. */
+  async sendVoice(chatId: string, audioPath: string): Promise<void> {
+    await this.send({ chatId, text: "", photo: audioPath });
+  }
+
   /**
    * Take back a text block this request showed (Channel.retractBlock): the SDK
    * superseded the message it came from. The `occurrence`-th (oldest first)

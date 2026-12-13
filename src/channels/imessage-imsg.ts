@@ -1148,6 +1148,34 @@ export class ImsgChannel implements Channel {
   // --- Outbound attachments ---
 
   /**
+   * A spoken reply as a native Audio Message bubble: imsg's `send.attachment`
+   * with `audio: true` (0.22+, the IMCore bridge) converts the file to
+   * CAF/Opus itself and marks it as an audio message. Without the bridge, or
+   * when imsg refuses it outright, the file goes as an ordinary audio
+   * attachment (the plain `send`), which plays but is not a voice bubble.
+   */
+  async sendVoice(chatId: string, audioPath: string): Promise<void> {
+    if (!existsSync(audioPath)) throw new AttachmentUnreadableError(audioPath);
+    const resolvedGuid = this.resolveChatGuid(chatId);
+    const chatGuid = resolvedGuid ?? chatId;
+    if (resolvedGuid && this.attachmentReplyToSupported()) {
+      try {
+        await this.rpc.request("send.attachment", { chat_guid: chatGuid, file: audioPath, audio: true });
+        return;
+      } catch (err) {
+        // Only a definite refusal falls back: an ambiguous failure may have sent it.
+        if (!(err instanceof ImsgRpcResponseError)) throw err;
+        log.warn({ err, chatId: chatGuid }, "imsg refused the audio message; sending the voice reply as a plain audio attachment");
+      }
+    } else {
+      this.rpc.maybeReprobeCapabilities();
+      log.info({ chatId: chatGuid, ...this.rpc.capabilityGateDiagnosis("send.attachment", ["sendAttachment"]) },
+        "imsg audio messages need the bridge; sending the voice reply as a plain audio attachment");
+    }
+    await this.rpc.request("send", { ...this.imsgTarget(chatGuid), file: audioPath });
+  }
+
+  /**
    * Threading an attachment needs the IMCore bridge: `send.attachment` is the
    * only RPC that accepts `reply_to`, and it is bridge-only (verified against
    * imsg 0.14.1 — a `reply_to` send reports transport `bridge_v2`, while the

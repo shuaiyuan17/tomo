@@ -1011,3 +1011,46 @@ describe("imsg bare-handle targets", () => {
     await channel.stop();
   });
 });
+
+describe("imsg voice replies", () => {
+  it("sends a native audio message through send.attachment when the bridge has it", async () => {
+    await withFile(async (file) => {
+      const { channel, requests } = makeChannel({ caps: CAPS_ATTACHMENT });
+      await channel.start();
+      await channel.sendVoice(DM_GUID, file);
+      const outbound = outboundMethods(requests);
+      expect(outbound.map((r) => r.method)).toEqual(["send.attachment"]);
+      expect(outbound[0]!.params).toEqual({ chat_guid: DM_GUID, file, audio: true });
+      await channel.stop();
+    });
+  });
+
+  it("falls back to a plain audio attachment without the bridge, or when refused", async () => {
+    await withFile(async (file) => {
+      const { channel, requests } = makeChannel({ caps: CAPS_BASIC });
+      await channel.start();
+      await channel.sendVoice(DM_GUID, file);
+      expect(outboundMethods(requests).map((r) => r.method)).toEqual(["send"]);
+      await channel.stop();
+    });
+    await withFile(async (file) => {
+      const { channel, requests } = makeChannel({ caps: CAPS_ATTACHMENT, responder: refusing("send.attachment", -32602, "Invalid params", "unknown param audio") });
+      await channel.start();
+      await channel.sendVoice(DM_GUID, file);
+      const outbound = outboundMethods(requests);
+      expect(outbound.map((r) => r.method)).toEqual(["send.attachment", "send"]);
+      expect(outbound[1]!.params).toEqual({ chat_guid: DM_GUID, file });
+      await channel.stop();
+    });
+  });
+
+  it("does not send twice when the audio message fails ambiguously", async () => {
+    await withFile(async (file) => {
+      const { channel, requests } = makeChannel({ caps: CAPS_ATTACHMENT, responder: dyingOn("send.attachment") });
+      await channel.start();
+      await expect(channel.sendVoice(DM_GUID, file)).rejects.toThrow();
+      expect(requests().filter((r) => r.method === "send")).toHaveLength(0);
+      await channel.stop();
+    });
+  });
+});

@@ -304,6 +304,12 @@ async function startForeground(): Promise<void> {
   const speechEngine = new AppleSpeechEngine({ tomoHome: config.tomoHome });
   const transcribeVoice = createVoiceTranscriber(speechEngine, () => config.voice.language);
   if (process.platform === "darwin") void speechEngine.binary();
+  // ...and a voice message is answered with one too (src/voice/reply.ts).
+  const { SayVoiceSynthesizer, createVoiceReplier } = await import("../voice/reply.js");
+  agent.setVoiceReplier(createVoiceReplier(
+    new SayVoiceSynthesizer({ dir: join(config.tomoHome, "data", "voice-replies") }),
+    () => config.voice.language,
+  ));
 
   if (config.telegramToken) {
     agent.addChannel(new TelegramChannel(config.telegramToken, { imageStoreBaseDir, fileStoreBaseDir, transcribeVoice }));

@@ -127,6 +127,16 @@ describe("the web outlet files pictures instead of failing the request", () => {
     expect(store.read("dm:owner", block.files![0].id)?.bytes.toString()).toBe("# Review\n");
     await channel.stop();
   });
+  it("a voice reply is an audio file in the reply, shown by id", async () => {
+    const { channel, events } = setup(store);
+    const requestId = randomUUID();
+    await channel.receive({ requestId, text: "[Voice message …]" });
+    await channel.sendVoice(requestId, write("tmp/tomo-voice-1.m4a", "m4a bytes"));
+    const block = events.find((e): e is Extract<WebEvent, { type: "block" }> => e.type === "block")!;
+    expect(block.text).toBe("");
+    expect(block.files).toEqual([{ id: expect.stringMatching(/^[a-f0-9]{32}$/), name: "tomo-voice-1.m4a", size: 9 }]);
+    await channel.stop();
+  });
   it("mirrorMedia files another channel's delivery for the owner's DM only, under its ref; private paths are still refused", async () => {
     const { channel } = setup(store);
     const shot = write("tmp/after.png", PNG);

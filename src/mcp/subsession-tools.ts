@@ -5,6 +5,8 @@ import { NOTIFY_WAKE_WINDOW_MS, type SubsessionService } from "../agent/subsessi
 import type { OwnerTurnMessage } from "../agent/audience.js";
 import { CHECKPOINT_MAX, currentStep, DONE_STEPS_KEEP, joinedLine, needsOwner, oneLine, OPEN_STATUSES, OWNER_ACTION_MAX, PLAN_MAX_STEPS, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, reportNumber, STEP_RESULT_MAX, type SubsessionRecord } from "../agent/subsessions/types.js";
 import type { RepoSpawn } from "../agent/managed/repos.js";
+import { permissionActionSummary } from "../permissions/broker.js";
+import { scrubDeep } from "../credentials/redactor.js";
 
 /** The owner's own message asks for a cloud task (the words a request for one uses). */
 
@@ -35,6 +37,11 @@ function heldText(heldUntil: number, now = Date.now()): string {
 
 const ok = (text: string) => ({ content: [{ type: "text" as const, text }] });
 const fail = (name: string, text: string) => ({ content: [{ type: "text" as const, text: `${name} failed: ${text}` }], isError: true });
+/** A tool's text result, ok or failed. */
+export type ToolText = { content: Array<{ type: "text"; text: string }>; isError?: boolean };
+const textOf = (r: ToolText): string => r.content.map((c) => c.text).join("\n");
+type SpawnArgs = { title: string; brief: string; quote?: string[]; model?: string; effort?: (typeof EFFORT_LEVELS)[number]; backend?: "local" | "managed" | "acp";
+  budget_usd?: number; repo?: string; branch?: string; agent?: string; cwd?: string };
 
 function ago(ms: number, now: number): string {
   const min = Math.max(0, Math.round((now - ms) / 60_000));
@@ -284,13 +291,39 @@ export function buildTaskOwnerTools(deps: {
   managedRepo?: (repo: string, branch?: string) => Promise<{ ok: true; repo: RepoSpawn } | { ok: false; error: string }>;
   /** Agent CLI tasks (backend acp): the configured agents while acp.enabled; absent or undefined: off. */
   acpAgents?: () => Readonly<Record<string, { label: string }>> | undefined;
+  /**
+   * When `scope()` is undefined because a summoned group steers the turn:
+   * ask the owner (in that group) to let this one call through. `run` makes
+   * the call as the owner's own turn would. Resolves to what the tool
+   * returns now (pending, or why not), or undefined when no single group can
+   * be asked (a mixed batch): the refusal stands.
+   */
+  askOwner?: (request: { tool: string; summary: string; detail?: string }, run: () => Promise<string>) => Promise<ToolText | undefined>;
+  /** The scope an allowed call runs as: the owner's own (this session's key). */
+  ownerScope?: string;
 }) {
-  const context = (name: string): { ok: true; s: SubsessionService; scope: string } | { ok: false; error: ReturnType<typeof fail> } => {
+  const context = (name: string, scopeOverride?: string): { ok: true; s: SubsessionService; scope: string } | { ok: false; error: ReturnType<typeof fail> } => {
     const s = deps.service();
     if (!s || !s.available()) return { ok: false, error: fail(name, "sub-sessions are not enabled.") };
-    const scope = deps.scope();
+    const scope = scopeOverride ?? deps.scope();
     if (!scope) return { ok: false, error: fail(name, "this turn cannot manage sub-sessions: it isn't the owner's private turn (a group steers it). Ask the owner to ask again in private.") };
     return { ok: true, s, scope };
+  };
+  /**
+   * `handler` as it runs on the owner's turn, and on a turn a group steers as
+   * a request to the owner: allowed, `handler` runs with the owner's scope.
+   */
+  const gated = <A>(name: string, held: (args: A) => A, describe: (args: A) => { summary: string; detail?: string },
+    handler: (args: A, scopeOverride?: string) => Promise<ToolText>) => async (args: A): Promise<ToolText> => {
+    const s = deps.service();
+    if (s?.available() && deps.scope() === undefined && deps.askOwner && deps.ownerScope) {
+      const ownerScope = deps.ownerScope;
+      // The call as it will run: what the owner is shown is exactly that.
+      const call = held(args);
+      const asked = await deps.askOwner({ tool: name, ...describe(call) }, async () => textOf(await handler(call, ownerScope)));
+      if (asked) return asked;
+    }
+    return handler(args);
   };
   const own = (s: SubsessionService, scope: string, id: string) => {
     const record = s.get(id.trim());
@@ -323,8 +356,13 @@ export function buildTaskOwnerTools(deps: {
         repo: z.string().min(3).max(150).optional().describe("managed only: a GitHub repository (owner/name) from the owner's list, cloned into the sandbox (read-only). The list says whether the task may also have Tomo commit to its own branch and open a pull request."),
         branch: z.string().min(1).max(200).optional().describe("managed only, with repo: the branch to check out. Default: the repository's default branch."),
       },
-      async ({ title, brief, quote, model, effort, backend, budget_usd, repo, branch, agent, cwd }) => {
-        const c = context("task_spawn");
+      // Held without `quote`: a group's turn has no owner's words to quote,
+      // and the task would take them as the owner's. The detail is every
+      // argument, the brief last: the group message quotes only its start.
+      gated("task_spawn", ({ quote: _quote, ...rest }: SpawnArgs) => rest as SpawnArgs,
+        ({ brief, ...rest }: SpawnArgs) => ({ summary: permissionActionSummary("spawnTask", { title: rest.title.trim() }), detail: JSON.stringify(scrubDeep({ ...rest, brief }), null, 2) }),
+        async ({ title, brief, quote, model, effort, backend, budget_usd, repo, branch, agent, cwd }: SpawnArgs, scopeOverride?: string) => {
+        const c = context("task_spawn", scopeOverride);
         if (!c.ok) return c.error;
         const managed = backend === "managed";
         const acp = backend === "acp";
@@ -366,7 +404,7 @@ export function buildTaskOwnerTools(deps: {
           ? ` It runs in the cloud with a spend cap of $${((result.record.remote?.budgetCents ?? 0) / 100).toFixed(2)}; its remote session is deleted when it ends.${mounted ? ` ${mounted.name} is mounted at ${mounted.checkout}${mounted.access === "write" ? `; Tomo commits its changes to ${mounted.pushBranch} (push_branch) and opens its pull request (open_pr), never merged by it` : ", read-only"}.` : ""}`
           : "";
         return ok(`Started ${result.record.id} (${result.record.status}). Its messages show as [${result.record.id} · ${result.record.title}].${cloud}${agentNote}`);
-      },
+      }),
       { alwaysLoad: true, searchHint: "sub-session spawn start background long task delegate" },
     ),
     tool(

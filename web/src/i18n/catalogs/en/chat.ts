@@ -113,6 +113,7 @@ export const chat = {
     },
     once: "Allow once", always: "Always allow", deny: "Deny", write: "Write", read: "Read",
     unverified: "(from {{agent}}, not verified)", call: "Triggering call",
+    actionHint: "Allow once runs this one call, as asked; it is never saved.", detail: "In full",
     hint: "Allow once covers file reads and writes; shell access needs Always allow.",
     granted: "Always allowed", grantedId: "Always allowed · ID <id>{{id}}</id>", copyId: "Copy grant ID",
   },

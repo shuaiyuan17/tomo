@@ -47,6 +47,16 @@ describe("the permission card", () => {
     expect(plain).not.toContain("Triggering call");
   });
 
+  it("a held tool call shows the tool and what it would do, its detail folded, and no Always allow", () => {
+    const action = { ...request, path: "", reason: "", command: "the whole brief", action: { tool: "task_spawn", summary: "start a background task: “Fix the build”" } };
+    const html = renderToStaticMarkup(createElement(PermissionCard, { request: action, bootstrap, refresh: async () => bootstrap }));
+    for (const text of ["Weekend project", "task_spawn", "start a background task: “Fix the build”", "Allow once runs this one call"]) expect(html).toContain(text);
+    expect(html).not.toContain("the whole brief");
+    expect(html).not.toContain('data-testid="permission-path"');
+    const buttons = [...html.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map((m) => m[1].split(/<[^>]*>/).filter(Boolean).join(""));
+    expect(buttons).toEqual(["In full", "Allow once", "Deny"]);
+  });
+
   it("words the fixed refusal codes (the answer's own route: web-api.test.ts)", () => {
     expect(permissionError("permission_closed")).toContain("expired");
     expect(permissionError("permission_config_unwritable")).toContain("config.json");
@@ -128,7 +138,9 @@ describe("the permission card's events", () => {
     web.events.subscribe(({ event }) => events.push(event));
     web.publishPermissionRequests([{ ...request, extra: "dropped" } as WebPermissionRequest]);
     web.publishPermissionRequests([]);
-    expect(events).toEqual([{ type: "permission-requests", requests: [request] }, { type: "permission-requests", requests: [] }]);
+    const action = { ...request, path: "", action: { tool: "memory_write", summary: "change the memory file a.md (memory_write)" } };
+    web.publishPermissionRequests([{ ...action, action: { ...action.action, run: "dropped" } } as WebPermissionRequest]);
+    expect(events).toEqual([{ type: "permission-requests", requests: [request] }, { type: "permission-requests", requests: [] }, { type: "permission-requests", requests: [action] }]);
     await web.stop();
   });
 });

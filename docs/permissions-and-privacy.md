@@ -63,6 +63,24 @@ In the group, answer with your app's **Reply** on the request message and one wo
 
 Each Always allow gets a grant id (`G-XXXXXX`, shown in the confirmation and stored with it in `config.json`); send `revoke G-XXXXXX` in your private chat, or use the web endpoint `POST /api/v1/permissions/revoke`, to take it back. A revoke applies from the next tool call; a background command already running keeps the access it started with. Every request, answer and revocation is logged to `~/.tomo/data/permissions/group-requests.jsonl`; requests still open when Tomo stops are recorded as denied (restart) on the next start, and their groups are told.
 
+### Calls a group turn may not make by itself
+
+Some tool calls are refused on a group turn because they act as you, not because they would show the group something private. These are now put to you the same way, in the group, instead of being refused:
+
+| Call | When | Allowed, it runs as |
+|---|---|---|
+| `task_spawn` | a summoned group's turn (on your DM session) | your own turn: the task is yours, and its report comes to your private conversation |
+| `memory_write`, `memory_str_replace`, `memory_append`, `memory_move`, `memory_delete` outside the group's own `memory/groups/<group>/` folder | a group's turn, or a summoned group's | that one write, with the group's other limits kept |
+
+The message says what the call would do (the task's title, the memory file) and quotes the start of it, saying when the rest is only on the web card; the card shows it in full (every argument of the spawn, the text written). A call too long to show whole (over 24 KB) is not put to you; the agent is told to shorten it. A held spawn drops `quote`: a group's turn has no words of yours to quote. Reply `ok` / `可` to let it run, once, exactly as asked, or `no` / `不` to refuse; "always" counts as once, since a call is never saved as a standing permission. The agent is told the result when it has run. Same rules as above: only your real reply to that message, or the web card. A request still open when Tomo restarts is dropped; nothing runs. If Tomo restarts while an allowed call is running, the agent is told it may or may not have been done.
+
+These stay refused, without asking. They would bring private things into a group, or let a group widen its own reach:
+
+- `memory/private/`, private people records, recall of your DM history, `task_status`, `task_cancel` and `task_message` (their answers show your tasks), `request_credential`, the claude.ai connectors.
+- `MEMORY.md` (it is in every conversation's prompt), `~/.tomo/config.json` and the sandbox config, `.claude/` settings and hooks, and the Bash sandbox itself.
+
+A turn that mixes several chats (a batch spanning two groups, or you and a group) cannot be asked about in one group, so its refusals stand.
+
 ## Credential broker
 
 `{ "credentialBroker": { "enabled": true } }` (default `false`) keeps a password you send on request away from the model. The agent calls `request_credential`, and you are asked **where your message came from**:

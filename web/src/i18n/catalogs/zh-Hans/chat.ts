@@ -114,6 +114,7 @@ export const chat = {
     },
     once: "允许一次", always: "始终允许", deny: "拒绝", write: "读写", read: "只读",
     unverified: "（来自 {{agent}}，未验证）", call: "触发的调用",
+    actionHint: "“允许一次”就按原样执行这一次调用，不会保存。", detail: "完整内容",
     hint: "“允许一次”只覆盖文件读写；shell 访问需要“始终允许”。",
     granted: "已始终允许", grantedId: "已始终允许 · ID <id>{{id}}</id>", copyId: "复制授权 ID",
   },

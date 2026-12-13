@@ -60,6 +60,30 @@ export function createTomoInternalMcpServer(agent: Agent, callerSessionKey: stri
   const isOwnAudience = (): boolean => agent.isOwnAudienceTurn(callerSessionKey);
   /** The owner's own DM session: the only one that gets Tomo's home. */
   const ownerSession = !!config.owner && callerSessionKey === ownerSessionKey(config.owner);
+  /**
+   * The one group a barred turn belongs to (as for request_permission), or
+   * undefined: the owner's own turn, or a batch spanning several chats.
+   */
+  const askingGroup = (): string | undefined => {
+    const bar = privateMemoryBarFor(isGroupSessionKey(callerSessionKey), isOwnAudience);
+    return bar ? groupKeyFor(bar, callerSessionKey, () => agent.scopedCallerKey(callerSessionKey)) : undefined;
+  };
+  /**
+   * A call a group turn may not make by itself, put to the owner in that
+   * group (PermissionBroker.requestAction). Undefined when no single group can
+   * be asked: the caller's own refusal stands.
+   */
+  const askOwner = async (request: { tool: string; summary: string; detail?: string }, run: () => Promise<string>) => {
+    const groupKey = askingGroup();
+    if (!groupKey) return undefined;
+    const result = await agent.permissionBroker.requestAction({ sessionKey: callerSessionKey, groupKey, ...request, run });
+    if (result.status === "denied") return { content: [{ type: "text" as const, text: `${request.tool} was not run: ${result.reason}` }], isError: true };
+    const pending = result.status === "pending" ? result : undefined;
+    return { content: [{ type: "text" as const, text: JSON.stringify({
+      status: "pending_owner", id: pending?.id, code: pending?.code,
+      note: `A group turn cannot make this call by itself, so it was put to the owner as a permission request in this group${pending?.note ? ` (${pending.note})` : ""}. Nothing has been done yet. If they allow it, the harness makes the call exactly as you asked and a <tomo-event type="permission"> brings you the result; if not, that event says so. Do not call it again or wait: say you asked the owner, and end the turn.`,
+    }) }] };
+  };
 
   if (isTaskSessionKey(callerSessionKey)) return createSubsessionMcpServer(agent, callerSessionKey);
 
@@ -337,10 +361,15 @@ export function createTomoInternalMcpServer(agent: Agent, callerSessionKey: stri
           const groupKey = groupKeyFor(bar, callerSessionKey, () => agent.scopedCallerKey(callerSessionKey));
           return { privateBarred: true, canWrite: true, canWriteCore: false, ...(groupKey ? { groupDir: groupMemoryDir(groupKey) } : {}) };
         },
+        askOwner,
       }),
       // The owner's DM spawns and steers sub-sessions; a summoned group's turn
-      // on it may not (scope undefined). Group-scoped spawning is future work:
-      // the records already carry their owning scope (parentKey).
+      // on it may not by itself (scope undefined): task_spawn becomes a
+      // request to the owner in that group (askOwner), and runs as the
+      // owner's own once allowed. The others stay refused: their answers
+      // would show the owner's tasks to the group. Group-scoped spawning (a
+      // group's own session) is future work: the records already carry their
+      // owning scope (parentKey).
       ...(ownerSession && agent.subsessions ? buildTaskOwnerTools({
         service: () => agent.subsessions,
         scope: () => (isOwnAudience() ? callerSessionKey : undefined),
@@ -348,6 +377,9 @@ export function createTomoInternalMcpServer(agent: Agent, callerSessionKey: stri
         managedReady: () => agent.managedReady(),
         managedRepo: (repo, branch) => agent.managedRepo(repo, branch),
         acpAgents: () => (config.acp.enabled ? config.acp.agents : undefined),
+        // A summoned group's turn asks the owner in that group; allowed, the call runs as the owner's own.
+        askOwner,
+        ownerScope: callerSessionKey,
       }) : []),
       ...buildPetTools(),
       ...buildLcmTools({

@@ -8,6 +8,7 @@ import { expandTilde } from "../agent/bash-write-targets.js";
 import { kernelRealPath } from "../agent/bash-sandbox.js";
 import type { GroupSandboxConfig, GroupSandboxEntry } from "../agent/group-fs-policy.js";
 import { scrubKnownSecrets } from "../credentials/redactor.js";
+import { isRecord } from "../is-record.js";
 
 /**
  * `request_permission`: a sandboxed group turn asks the owner for one more
@@ -53,6 +54,23 @@ export type DecisionChannel = "web" | "imessage" | "telegram";
 
 export const PERMISSION_REQUEST_TIMEOUT_MS = 5 * 60_000;
 export const MAX_REASON_LENGTH = 300;
+/** Longer than this, an action is not put to the owner at all: nothing they approve is ever cut from what they see. */
+const MAX_SUMMARY_LENGTH = 2_500;
+/**
+ * An action's detail: the held call in full (a brief, a file's content),
+ * shown uncut on the web card. In UTF-8 bytes: every open request rides in
+ * one web event (capped at 256 KiB), so a few of these must fit together.
+ */
+const MAX_ACTION_DETAIL_BYTES = 24_000;
+/** All open action details together, serialized: well inside the web event's 256 KiB. */
+const MAX_OPEN_DETAIL_BYTES = 160_000;
+
+/** A detail's size as the web event carries it (JSON-escaped, UTF-8). */
+function detailBytes(detail: string | undefined): number {
+  return detail ? Buffer.byteLength(JSON.stringify(detail), "utf8") : 0;
+}
+/** How much of an action's detail the group message quotes. */
+const GROUP_EXCERPT_LENGTH = 600;
 /** How recent a sandboxed call must be to be shown as the request's trigger. */
 const TRIGGER_WINDOW_MS = 10 * 60_000;
 const MAX_TRIGGER_LENGTH = 2000;
@@ -99,14 +117,22 @@ export interface PermissionRequestView {
   access: PermissionAccess;
   /** Written by the agent: shown as its own account, never as fact. */
   reason: string;
-  /** The last sandboxed call of the turn, when there is a recent one. */
+  /** The last sandboxed call of the turn, when there is a recent one; for an action, what it would do in full. */
   command?: string;
   expiresAt: number;
+  /**
+   * Set for an ACTION request: a tool call a group turn may not make by
+   * itself (`tool`), described by the harness (`summary`). `path` is empty
+   * and `access` meaningless; it can only be allowed once.
+   */
+  action?: { tool: string; summary: string };
 }
 
 interface PendingRequest extends PermissionRequestView {
   groupKey: string;
   sessionKey: string;
+  /** An action request's call, run with the owner's leave when they allow it; its text is the result the session is told. */
+  run?: () => Promise<string>;
   /** Where the request was posted, and the provider ids of what went out: a reply must thread onto one of them. */
   posted?: { channel: string; chatId: string; ids: string[] };
 }
@@ -137,6 +163,21 @@ export interface PermissionRequestInput {
   path: string;
   access: PermissionAccess;
   reason: string;
+}
+
+export interface PermissionActionInput {
+  /** The session the tool was called on (where the result is delivered). */
+  sessionKey: string;
+  /** The group the turn is scoped to. */
+  groupKey: string;
+  /** The tool the turn called. */
+  tool: string;
+  /** One line, in the owner's language, built by the harness from the call: what allowing it would do. */
+  summary: string;
+  /** What it would do in full (the brief, the text), for the card. */
+  detail?: string;
+  /** The call, run with the owner's leave; resolves to the result text the session is told. */
+  run: () => Promise<string>;
 }
 
 export type PermissionRequestResult =
@@ -238,9 +279,26 @@ function accessWords(t: OwnerT<"permissions">, access: PermissionAccess): OwnerT
   return access === "write" ? t("access.write") : t("access.read");
 }
 
+export type PermissionActionKind = "spawnTask" | "memoryWrite" | "memoryMove";
+
+// i18n-dynamic: permissions:action.spawnTask
+// i18n-dynamic: permissions:action.memoryWrite
+// i18n-dynamic: permissions:action.memoryMove
+/** An action request's one-line summary, in the owner's language: what allowing it would do. */
+export function permissionActionSummary(kind: PermissionActionKind, vars: Record<string, string>): string {
+  const t = ownerT("permissions");
+  return String(t(`action.${kind}`, vars));
+}
+
 /** The message posted in the group for a request, in the owner's language (default: config `locale`). */
 export function permissionGroupText(view: PermissionRequestView, minutes: number, locale: Locale = ownerLocale()): OwnerText {
   const t = ownerT("permissions", locale);
+  if (view.action) {
+    // The call itself, as far as a chat line can show it; the web card has it in full.
+    const cut = !!view.command && view.command.length > GROUP_EXCERPT_LENGTH;
+    const excerpt = view.command ? `\n${cut ? `${view.command.slice(0, GROUP_EXCERPT_LENGTH)}… ${t("moreOnCard")}` : view.command}` : "";
+    return t("groupAction", { summary: view.action.summary, excerpt, minutes });
+  }
   return t("group", { access: accessWords(t, view.access), path: view.path, reason: view.reason, minutes });
 }
 
@@ -312,12 +370,18 @@ export class PermissionBroker {
       groupKey: input.groupKey,
       sessionKey: input.sessionKey,
     };
+    return this.open(request, chat, card);
+  }
+
+  /** Opens `request`: the timer, the ledger, the card, and the message in the group. */
+  private async open(request: PendingRequest, chat: { channel: Channel; chatId: string } | undefined, card: unknown): Promise<PermissionRequestResult> {
+    const path = request.path;
     this.pending.set(request.id, request);
     const timer = setTimeout(() => this.expire(request.id), this.timeoutMs);
     timer.unref?.();
     this.timers.set(request.id, timer);
     this.deps.ledger.append({ event: "requested", id: request.id, code: request.code, groupKey: request.groupKey,
-      sessionKey: request.sessionKey, path, access: request.access, reason: request.reason });
+      sessionKey: request.sessionKey, path, access: request.access, reason: request.reason, ...(request.action ? { action: request.action } : {}) });
     this.publish();
 
     let note: string | undefined;
@@ -328,13 +392,55 @@ export class PermissionBroker {
         // Ended in the ledger too, or the next start would report it as lost to a restart.
         this.deps.ledger.append({ event: "decided", id: request.id, code: request.code, groupKey: request.groupKey, path,
           access: request.access, outcome: "denied", reason: "not_delivered" });
-        return { status: "denied", path, reason: "The owner could not be reached (the request could not be posted in the group, and the web UI is down), so nothing was asked." };
+        return { status: "denied", ...(request.action ? {} : { path }), reason: "The owner could not be reached (the request could not be posted in the group, and the web UI is down), so nothing was asked." };
       }
       note = "The request could not be posted in the group as a message the owner can reply to; it is waiting in the web UI.";
     }
     // Ended (answered on the card, or timed out) while the post was going out: the outcome is already on its way.
     if (!this.pending.has(request.id)) note = "This request has already ended while it was being posted; how it ended arrives as a <tomo-event type=\"permission\">.";
     return { status: "pending", id: request.id, code: request.code, path, expiresAt: request.expiresAt, ...(note ? { note } : {}) };
+  }
+
+  /**
+   * A group turn's tool call it may not make by itself (spawning a task, a
+   * memory write outside its folder…), held for the owner: posted in the
+   * group like a path request. Allowed (once; "always" counts as once), the
+   * harness runs `run` and tells the session its result; denied or unanswered,
+   * nothing runs.
+   */
+  async requestAction(input: PermissionActionInput): Promise<PermissionRequestResult> {
+    // What is shown (in the group and on the card) has known secrets masked first, and is measured as shown.
+    const shownSummary = scrubKnownSecrets(input.summary);
+    const detail = input.detail ? scrubKnownSecrets(input.detail) : undefined;
+    // Never cut what the owner approves: too long to show whole is not asked.
+    if (shownSummary.length > MAX_SUMMARY_LENGTH || detailBytes(detail) > MAX_ACTION_DETAIL_BYTES) {
+      return { status: "denied", reason: "This call is too long to show the owner whole, so it was not put to them. Make it shorter (a shorter path, less text) and call it again." };
+    }
+    const summary = oneLine(shownSummary, MAX_SUMMARY_LENGTH);
+    const open = [...this.pending.values()].filter((r) => r.groupKey === input.groupKey);
+    const same = open.find((r) => r.action?.tool === input.tool && r.action.summary === summary);
+    if (same) return { status: "denied", reason: `This exact request is already open (${same.code}). Wait for its answer before asking again.` };
+    if (open.length >= MAX_OPEN_PER_GROUP) return { status: "denied", reason: `This group already has ${open.length} requests open. Wait for an answer before asking again.` };
+    const held = [...this.pending.values()].reduce((sum, r) => sum + (r.action ? detailBytes(r.command) : 0), 0);
+    if (held + detailBytes(detail) > MAX_OPEN_DETAIL_BYTES) return { status: "denied", reason: "Too many long calls are waiting for the owner right now. Wait for an answer before asking again." };
+    const chat = this.deps.groupChat(input.groupKey);
+    const card = this.deps.card();
+    if (!chat && !card) return { status: "denied", reason: "The owner cannot be reached right now (the group chat and the web UI are both unavailable), so nothing was asked." };
+    const request: PendingRequest = {
+      id: randomUUID(),
+      code: this.newCode(),
+      group: this.deps.groupTitle(input.groupKey) || input.groupKey,
+      path: "",
+      access: "read",
+      reason: "",
+      ...(detail ? { command: detail } : {}),
+      expiresAt: this.now() + this.timeoutMs,
+      action: { tool: input.tool, summary },
+      groupKey: input.groupKey,
+      sessionKey: input.sessionKey,
+      run: input.run,
+    };
+    return this.open(request, chat, card);
   }
 
   /** The owner's answer (the web card, or a DM reply). */
@@ -347,6 +453,7 @@ export class PermissionBroker {
       this.expire(id);
       return { ok: false, status: 410, code: "permission_closed" };
     }
+    if (request.action) return this.decideAction(request, decision === "deny" ? "deny" : "once", via);
     // Config first, ledger second. A crash in between leaves a grant in config
     // whose request the ledger shows as open; reconcileAfterRestart finds it by
     // its request id and records it as allowed, not denied.
@@ -369,6 +476,32 @@ export class PermissionBroker {
       grant ? (turnId) => { if (grant.turn === null) grant.turn = turnId; } : undefined);
     log.info({ code: request.code, outcome, via }, "Permission request answered");
     return { ok: true, outcome, ...(grantId ? { grantId } : {}) };
+  }
+
+  /** An action request answered: allowed, its call runs now and the session is told its result; denied, nothing runs. */
+  private decideAction(request: PendingRequest, decision: "once" | "deny", via: DecisionChannel): DecideResult {
+    this.close(request);
+    const outcome = decision === "once" ? "allowed_once" : "denied";
+    this.deps.ledger.append({ event: "decided", id: request.id, code: request.code, groupKey: request.groupKey, path: "",
+      access: request.access, action: request.action, outcome, via });
+    log.info({ code: request.code, outcome, via, tool: request.action?.tool }, "Permission request answered");
+    if (outcome === "denied" || !request.run) {
+      this.deps.notifySession(request.sessionKey, request.groupKey, outcome, outcomeText(outcome, request));
+      return { ok: true, outcome };
+    }
+    const run = request.run;
+    void (async () => {
+      let result: string;
+      try { result = await run(); } catch (err) {
+        log.warn({ err, code: request.code }, "An allowed action failed");
+        result = `It failed: ${err instanceof Error ? err.message : String(err)}`;
+      }
+      // Outside the tool-output redaction hook: mask known secrets here.
+      this.deps.notifySession(request.sessionKey, request.groupKey, outcome, `${outcomeText(outcome, request)}\n\n${scrubKnownSecrets(result)}`);
+      // Ran and reported: a restart from here on does not report it as possibly unfinished.
+      this.deps.ledger.append({ event: "ran", id: request.id, code: request.code, groupKey: request.groupKey });
+    })();
+    return { ok: true, outcome };
   }
 
   /** Take back a permanent grant, and any Allow once for the same path. The owner's call only: the web route and the DM command. */
@@ -456,8 +589,23 @@ export class PermissionBroker {
         this.deps.ledger.append({ event: "decided", id: r.id, code: request.code, groupKey: r.groupKey, path: r.path,
           access, outcome: "denied", reason: "restart" });
         this.deps.notifySession(r.sessionKey, r.groupKey, "denied",
-          `The request for ${access} access to ${r.path} (${request.code}) was lost when Tomo restarted, so it is denied. Ask again if it is still needed.`);
+          request.action
+            ? `Your ${request.action.tool} call waiting for the owner (${request.code}: ${request.action.summary}) was lost when Tomo restarted, so nothing was done. Call it again if it is still needed.`
+            : `The request for ${access} access to ${r.path} (${request.code}) was lost when Tomo restarted, so it is denied. Ask again if it is still needed.`);
       }
+      count++;
+    }
+    // An allowed action the last run started but never finished recording: it may or may not have run.
+    const ran = new Set(records.filter((r) => r.event === "ran").map((r) => r.id));
+    const asked = new Map(requestsFromLedger(records).map((q) => [q.id, q]));
+    for (const r of records) {
+      if (r.event !== "decided" || r.outcome !== "allowed_once" || !isRecord(r.action) || typeof r.id !== "string" || ran.has(r.id)) continue;
+      const request = asked.get(r.id);
+      if (!request?.action) continue;
+      ran.add(r.id);
+      this.deps.ledger.append({ event: "ran", id: r.id, code: request.code, groupKey: request.groupKey, reason: "unknown_after_restart" });
+      this.deps.notifySession(request.sessionKey, request.groupKey, "allowed_once",
+        `The owner allowed your ${request.action.tool} call (request ${request.code}: ${request.action.summary}), but Tomo restarted around the time it ran, so whether it was done is unknown. Check before calling it again.`);
       count++;
     }
     this.publish();
@@ -626,7 +774,9 @@ function requestsFromLedger(records: Record<string, unknown>[]): PendingRequest[
     if (r.event !== "requested" || typeof r.id !== "string") continue;
     if (typeof r.groupKey !== "string" || typeof r.sessionKey !== "string" || typeof r.path !== "string") continue;
     const posted = postedById.get(r.id);
-    out.push({ id: r.id, code: String(r.code ?? ""), group: r.groupKey, path: r.path, access: r.access === "write" ? "write" : "read",
+    const action = isRecord(r.action) && typeof r.action.tool === "string" && typeof r.action.summary === "string"
+      ? { action: { tool: r.action.tool, summary: r.action.summary } } : {};
+    out.push({ ...action, id: r.id, code: String(r.code ?? ""), group: r.groupKey, path: r.path, access: r.access === "write" ? "write" : "read",
       reason: String(r.reason ?? ""), expiresAt: 0, groupKey: r.groupKey, sessionKey: r.sessionKey, ...(posted ? { posted } : {}) });
   }
   return out;
@@ -634,10 +784,22 @@ function requestsFromLedger(records: Record<string, unknown>[]): PendingRequest[
 
 function viewOf(r: PendingRequest): PermissionRequestView {
   return { id: r.id, code: r.code, group: r.group, path: r.path, access: r.access, reason: r.reason,
-    ...(r.command ? { command: r.command } : {}), expiresAt: r.expiresAt };
+    ...(r.command ? { command: r.command } : {}), expiresAt: r.expiresAt, ...(r.action ? { action: r.action } : {}) };
 }
 
 function outcomeText(outcome: PermissionOutcome, r: PendingRequest): string {
+  if (r.action) {
+    const call = `your ${r.action.tool} call (request ${r.code}: ${r.action.summary})`;
+    switch (outcome) {
+      case "allowed_once":
+      case "allowed_always":
+        return `The owner allowed ${call}, and the harness ran it for you, as it was. Do not call it again. What it returned:`;
+      case "denied":
+        return `The owner denied ${call}. Nothing was done. Do not ask again for it; tell the group.`;
+      case "timed_out":
+        return `${call[0].toUpperCase()}${call.slice(1)} got no answer in time, so nothing was done. Do not ask again right away; say it is not possible for now.`;
+    }
+  }
   const what = `${r.access} access to ${r.path}`;
   switch (outcome) {
     case "allowed_once":
@@ -653,6 +815,7 @@ function outcomeText(outcome: PermissionOutcome, r: PendingRequest): string {
 
 function confirmationText(outcome: Exclude<PermissionOutcome, "timed_out">, r: PendingRequest, grantId?: string): OwnerText {
   const t = ownerT("permissions");
+  if (r.action) return outcome === "denied" ? t("denied", { code: r.code }) : t("allowedAction", { code: r.code, summary: r.action.summary });
   if (outcome === "allowed_once") return t("allowedOnce", { code: r.code, group: r.group, access: accessWords(t, r.access), path: r.path });
   if (outcome === "allowed_always") return t("allowedAlways", { code: r.code, group: r.group, access: accessWords(t, r.access), path: r.path, grant: grantId });
   return t("denied", { code: r.code });

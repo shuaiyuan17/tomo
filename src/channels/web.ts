@@ -136,7 +136,8 @@ const keptReply = (reply: WebReply): WebReply => {
 /** Exactly the card's fields, copied: nothing else a caller attached reaches the browser. */
 function permissionView(r: WebPermissionRequest): WebPermissionRequest {
   return { id: r.id, code: r.code, group: r.group, path: r.path, access: r.access, reason: r.reason,
-    ...(r.command ? { command: r.command } : {}), expiresAt: r.expiresAt };
+    ...(r.command ? { command: r.command } : {}), expiresAt: r.expiresAt,
+    ...(r.action ? { action: { tool: r.action.tool, summary: r.action.summary } } : {}) };
 }
 
 /**

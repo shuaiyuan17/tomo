@@ -637,7 +637,8 @@ export interface WebCredentialResult { status: "stored" | "cancelled" }
  * owner's card: the group, the path as the harness resolved it, read or
  * write, the agent's own reason and the triggering call. One per group.
  */
-export interface WebPermissionRequest { id: string; code: string; group: string; path: string; access: "read" | "write"; reason: string; command?: string; expiresAt: number }
+/** `action`: a tool call the group's turn may not make by itself (path empty, access meaningless); it is allowed once or denied. */
+export interface WebPermissionRequest { id: string; code: string; group: string; path: string; access: "read" | "write"; reason: string; command?: string; expiresAt: number; action?: { tool: string; summary: string } }
 /** The card's answer (POST /permissions/<id>). */
 export const permissionDecisionSchema = z.object({ decision: z.enum(["once", "always", "deny"]) }).strict();
 export type WebPermissionDecision = z.infer<typeof permissionDecisionSchema>["decision"];

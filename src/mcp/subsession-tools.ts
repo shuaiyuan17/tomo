@@ -353,7 +353,8 @@ export function buildTaskOwnerTools(deps: {
         repo: z.string().min(3).max(150).optional().describe("managed only: a GitHub repository (owner/name) from the owner's list, cloned into the sandbox (read-only). The list says whether the task may also have Tomo commit to its own branch and open a pull request."),
         branch: z.string().min(1).max(200).optional().describe("managed only, with repo: the branch to check out. Default: the repository's default branch."),
       },
-      gated("task_spawn", ({ title, brief }: { title: string; brief: string }) => ({ summary: permissionActionSummary("spawnTask", { title: title.trim() }), detail: brief }),
+      // The detail is every argument, the brief last: the group message quotes only its start.
+      gated("task_spawn", ({ brief, ...rest }: SpawnArgs) => ({ summary: permissionActionSummary("spawnTask", { title: rest.title.trim() }), detail: JSON.stringify({ ...rest, brief }, null, 2) }),
         async ({ title, brief, quote, model, effort, backend, budget_usd, repo, branch, agent, cwd }: SpawnArgs, scopeOverride?: string) => {
         const c = context("task_spawn", scopeOverride);
         if (!c.ok) return c.error;
@@ -420,9 +421,8 @@ export function buildTaskOwnerTools(deps: {
       "task_cancel",
       "Cancel a sub-session: its turn is stopped, its check-backs removed, and it will not run again.",
       { id: z.string().min(1), reason: z.string().max(300).optional() },
-      gated("task_cancel", ({ id }: { id: string }) => ({ summary: permissionActionSummary("cancelTask", { id: id.trim() }) }),
-        async ({ id, reason }: { id: string; reason?: string }, scopeOverride?: string) => {
-        const c = context("task_cancel", scopeOverride);
+      async ({ id, reason }) => {
+        const c = context("task_cancel");
         if (!c.ok) return c.error;
         const record = own(c.s, c.scope, id);
         if (!record) return fail("task_cancel", `no task ${id} in this conversation.`);
@@ -433,7 +433,7 @@ export function buildTaskOwnerTools(deps: {
         const outcome = await c.s.cancel(record.id, said ?? "cancelled from the main session", !!said);
         if (!outcome.ok) return fail("task_cancel", `${record.id} is ${outcome.from ?? "unknown"}; there is nothing to cancel.`);
         return ok(outcome.changed ? `Cancelled ${record.id}.` : `${record.id} was already cancelled.`);
-      }),
+      },
       { searchHint: "sub-session cancel stop task" },
     ),
     tool(
@@ -445,9 +445,8 @@ export function buildTaskOwnerTools(deps: {
         attach_owner_message: z.boolean().optional().describe("Copy the owner's own message(s) from this turn into the relay, as their words. Only in a turn the owner wrote in."),
         interrupt: z.boolean().optional().describe("Stop the task's turn in flight so it reads this at once. Only to change its direction; the default waits for the turn to end."),
       },
-      gated("task_message", ({ id, text }: { id: string; text: string }) => ({ summary: permissionActionSummary("messageTask", { id: id.trim() }), detail: text }),
-        async ({ id, text, attach_owner_message, interrupt }: { id: string; text: string; attach_owner_message?: boolean; interrupt?: boolean }, scopeOverride?: string) => {
-        const c = context("task_message", scopeOverride);
+      async ({ id, text, attach_owner_message, interrupt }) => {
+        const c = context("task_message");
         if (!c.ok) return c.error;
         const record = own(c.s, c.scope, id);
         if (!record) return fail("task_message", `no task ${id} in this conversation.`);
@@ -469,7 +468,7 @@ export function buildTaskOwnerTools(deps: {
         if (outcome.record.status === "queued") return ok(`${record.id} is queued; it gets the message${withOwner} with its first turn.`);
         if (outcome.interrupted) return ok(`Passed to ${record.id}${withOwner}; its current turn was asked to stop, and it reads the message as soon as that turn ends.`);
         return ok(`Passed to ${record.id}${withOwner}.${interrupt ? " It had no turn running to interrupt; it reads the message with its next turn." : ""}`);
-      }),
+      },
       { searchHint: "sub-session message relay answer task" },
     ),
     tool(

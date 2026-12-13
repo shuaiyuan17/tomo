@@ -364,9 +364,10 @@ export function createTomoInternalMcpServer(agent: Agent, callerSessionKey: stri
         askOwner,
       }),
       // The owner's DM spawns and steers sub-sessions; a summoned group's turn
-      // on it may not by itself (scope undefined): task_spawn, task_cancel and
-      // task_message become a request to the owner in that group (askOwner),
-      // and run as the owner's own once allowed. Group-scoped spawning (a
+      // on it may not by itself (scope undefined): task_spawn becomes a
+      // request to the owner in that group (askOwner), and runs as the
+      // owner's own once allowed. The others stay refused: their answers
+      // would show the owner's tasks to the group. Group-scoped spawning (a
       // group's own session) is future work: the records already carry their
       // owning scope (parentKey).
       ...(ownerSession && agent.subsessions ? buildTaskOwnerTools({

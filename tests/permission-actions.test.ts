@@ -189,6 +189,24 @@ describe("an action request", () => {
     expect(first).not.toHaveBeenCalled();
   });
 
+  it("a restart while an allowed call runs tells the session it may or may not have been done, once", async () => {
+    const before = harness();
+    const r = await before.broker.requestAction({ sessionKey: GROUP, groupKey: GROUP, tool: "memory_write", summary: "a", run: () => new Promise(() => {}) }) as { id: string };
+    expect(before.broker.decide(r.id, "once", "web")).toMatchObject({ ok: true });
+    before.broker.shutdown(); // dies while the call runs
+    const after = harness();
+    expect(after.broker.reconcileAfterRestart()).toBe(1);
+    expect(after.notes[0].body).toContain("whether it was done is unknown");
+    expect(harness().broker.reconcileAfterRestart()).toBe(0);
+    // One that finished is not reported.
+    rmSync(LEDGER, { force: true });
+    const done = harness();
+    const d = await done.broker.requestAction({ sessionKey: GROUP, groupKey: GROUP, tool: "t", summary: "b", run: async () => "ok" }) as { id: string };
+    done.broker.decide(d.id, "once", "web");
+    await done.settled();
+    expect(harness().broker.reconcileAfterRestart()).toBe(0);
+  });
+
   it("a restart drops it: nothing runs, and the session is told", async () => {
     const before = harness();
     const run = vi.fn(async () => "x");
@@ -301,19 +319,28 @@ describe("a summoned group's sub-session calls", () => {
     expect(h.notes[0].body).toContain("Started s1");
   });
 
-  it("task_cancel and task_message ask too; task_status stays refused (it would show the owner's tasks)", async () => {
+  it("task_status, task_cancel and task_message stay refused without asking (their answers would show the owner's tasks)", async () => {
     const h = harness();
     const svc = service();
     const owner = buildTaskOwnerTools({ service: () => svc, scope: () => OWNER_DM_KEY });
     await call(owner, "task_spawn", { title: "Mine", brief: "b" });
     const tools = buildTaskOwnerTools({ service: () => svc, scope: () => undefined, askOwner: askOwnerFor(h.broker, OWNER_DM_KEY), ownerScope: OWNER_DM_KEY });
     expect((await call(tools, "task_status", {})).isError).toBe(true);
-    expect(JSON.parse((await call(tools, "task_cancel", { id: "s1" })).content[0].text).status).toBe("pending_owner");
-    expect(JSON.parse((await call(tools, "task_message", { id: "s1", text: "go on" })).content[0].text).status).toBe("pending_owner");
-    expect(h.chat.sent.map((m) => m.text.split("\n")[0])).toEqual(["🔐 Permission request: cancel task s1", "🔐 Permission request: send task s1 a message"]);
-    expect(await h.say("ok", { replyTo: 1 })).toBe(true);
-    await h.settled();
-    expect(svc.get("s1")!.status).toBe("cancelled");
+    expect((await call(tools, "task_cancel", { id: "s1" })).isError).toBe(true);
+    expect((await call(tools, "task_message", { id: "s1", text: "go on" })).isError).toBe(true);
+    expect(h.chat.sent).toEqual([]);
+    expect(svc.get("s1")!.status).not.toBe("cancelled");
+  });
+
+  it("the spawn's every argument is on the card, and its start in the group message", async () => {
+    const h = harness();
+    const svc = service();
+    const tools = buildTaskOwnerTools({ service: () => svc, scope: () => undefined, askOwner: askOwnerFor(h.broker, OWNER_DM_KEY), ownerScope: OWNER_DM_KEY });
+    await call(tools, "task_spawn", { title: "Fix", brief: "b".repeat(5000), model: "sonnet" });
+    const card = h.broker.views()[0].command!;
+    expect(JSON.parse(card)).toEqual({ title: "Fix", brief: "b".repeat(5000), model: "sonnet" });
+    expect(h.chat.sent[0].text).toContain('"model": "sonnet"');
+    expect(h.chat.sent[0].text.length).toBeLessThan(1000);
   });
 
   it("a turn no single group steers (askOwner declines) keeps the refusal", async () => {

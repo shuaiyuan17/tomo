@@ -69,14 +69,14 @@ Some tool calls are refused on a group turn because they act as you, not because
 
 | Call | When | Allowed, it runs as |
 |---|---|---|
-| `task_spawn`, `task_cancel`, `task_message` | a summoned group's turn (on your DM session) | your own turn: the task is yours, and its report comes to your private conversation |
+| `task_spawn` | a summoned group's turn (on your DM session) | your own turn: the task is yours, and its report comes to your private conversation |
 | `memory_write`, `memory_str_replace`, `memory_append`, `memory_move`, `memory_delete` outside the group's own `memory/groups/<group>/` folder | a group's turn, or a summoned group's | that one write, with the group's other limits kept |
 
-The message says what the call would do (the task's title, the memory file), and the web card shows it in full (the brief, the text). Reply `ok` / `可` to let it run, once, exactly as asked, or `no` / `不` to refuse; "always" counts as once, since a call is never saved as a standing permission. The agent is told the result when it has run. Same rules as above: only your real reply to that message, or the web card. A request still open when Tomo restarts is dropped; nothing runs.
+The message says what the call would do (the task's title, the memory file) and quotes the start of it; the web card shows it in full (every argument of the spawn, the text written). Reply `ok` / `可` to let it run, once, exactly as asked, or `no` / `不` to refuse; "always" counts as once, since a call is never saved as a standing permission. The agent is told the result when it has run. Same rules as above: only your real reply to that message, or the web card. A request still open when Tomo restarts is dropped; nothing runs. If Tomo restarts while an allowed call is running, the agent is told it may or may not have been done.
 
 These stay refused, without asking. They would bring private things into a group, or let a group widen its own reach:
 
-- `memory/private/`, private people records, recall of your DM history, `task_status` (your tasks), `request_credential`, the claude.ai connectors.
+- `memory/private/`, private people records, recall of your DM history, `task_status`, `task_cancel` and `task_message` (their answers show your tasks), `request_credential`, the claude.ai connectors.
 - `MEMORY.md` (it is in every conversation's prompt), `~/.tomo/config.json` and the sandbox config, `.claude/` settings and hooks, and the Bash sandbox itself.
 
 A turn that mixes several chats (a batch spanning two groups, or you and a group) cannot be asked about in one group, so its refusals stand.

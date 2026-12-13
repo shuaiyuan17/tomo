@@ -55,6 +55,10 @@ export type DecisionChannel = "web" | "imessage" | "telegram";
 export const PERMISSION_REQUEST_TIMEOUT_MS = 5 * 60_000;
 export const MAX_REASON_LENGTH = 300;
 const MAX_SUMMARY_LENGTH = 300;
+/** An action's detail: the held call in full (a brief, a file's content), shown on the web card. */
+const MAX_ACTION_DETAIL_LENGTH = 40_000;
+/** How much of an action's detail the group message quotes. */
+const GROUP_EXCERPT_LENGTH = 600;
 /** How recent a sandboxed call must be to be shown as the request's trigger. */
 const TRIGGER_WINDOW_MS = 10 * 60_000;
 const MAX_TRIGGER_LENGTH = 2000;
@@ -263,11 +267,9 @@ function accessWords(t: OwnerT<"permissions">, access: PermissionAccess): OwnerT
   return access === "write" ? t("access.write") : t("access.read");
 }
 
-export type PermissionActionKind = "spawnTask" | "cancelTask" | "messageTask" | "memoryWrite" | "memoryMove";
+export type PermissionActionKind = "spawnTask" | "memoryWrite" | "memoryMove";
 
 // i18n-dynamic: permissions:action.spawnTask
-// i18n-dynamic: permissions:action.cancelTask
-// i18n-dynamic: permissions:action.messageTask
 // i18n-dynamic: permissions:action.memoryWrite
 // i18n-dynamic: permissions:action.memoryMove
 /** An action request's one-line summary, in the owner's language: what allowing it would do. */
@@ -279,7 +281,11 @@ export function permissionActionSummary(kind: PermissionActionKind, vars: Record
 /** The message posted in the group for a request, in the owner's language (default: config `locale`). */
 export function permissionGroupText(view: PermissionRequestView, minutes: number, locale: Locale = ownerLocale()): OwnerText {
   const t = ownerT("permissions", locale);
-  if (view.action) return t("groupAction", { summary: view.action.summary, minutes });
+  if (view.action) {
+    // The call itself, as far as a chat line can show it; the web card has it in full.
+    const excerpt = view.command ? `\n${view.command.length > GROUP_EXCERPT_LENGTH ? `${view.command.slice(0, GROUP_EXCERPT_LENGTH)}…` : view.command}` : "";
+    return t("groupAction", { summary: view.action.summary, excerpt, minutes });
+  }
   return t("group", { access: accessWords(t, view.access), path: view.path, reason: view.reason, minutes });
 }
 
@@ -405,7 +411,7 @@ export class PermissionBroker {
       path: "",
       access: "read",
       reason: "",
-      ...(input.detail ? { command: scrubKnownSecrets(input.detail).slice(0, MAX_TRIGGER_LENGTH) } : {}),
+      ...(input.detail ? { command: scrubKnownSecrets(input.detail).slice(0, MAX_ACTION_DETAIL_LENGTH) } : {}),
       expiresAt: this.now() + this.timeoutMs,
       action: { tool: input.tool, summary },
       groupKey: input.groupKey,
@@ -468,6 +474,8 @@ export class PermissionBroker {
         log.warn({ err, code: request.code }, "An allowed action failed");
         result = `It failed: ${err instanceof Error ? err.message : String(err)}`;
       }
+      // Ran: a restart from here on does not report it as possibly unfinished.
+      this.deps.ledger.append({ event: "ran", id: request.id, code: request.code, groupKey: request.groupKey });
       this.deps.notifySession(request.sessionKey, request.groupKey, outcome, `${outcomeText(outcome, request)}\n\n${result}`);
     })();
     return { ok: true, outcome };
@@ -562,6 +570,19 @@ export class PermissionBroker {
             ? `Your ${request.action.tool} call waiting for the owner (${request.code}: ${request.action.summary}) was lost when Tomo restarted, so nothing was done. Call it again if it is still needed.`
             : `The request for ${access} access to ${r.path} (${request.code}) was lost when Tomo restarted, so it is denied. Ask again if it is still needed.`);
       }
+      count++;
+    }
+    // An allowed action the last run started but never finished recording: it may or may not have run.
+    const ran = new Set(records.filter((r) => r.event === "ran").map((r) => r.id));
+    const asked = new Map(requestsFromLedger(records).map((q) => [q.id, q]));
+    for (const r of records) {
+      if (r.event !== "decided" || r.outcome !== "allowed_once" || !isRecord(r.action) || typeof r.id !== "string" || ran.has(r.id)) continue;
+      const request = asked.get(r.id);
+      if (!request?.action) continue;
+      ran.add(r.id);
+      this.deps.ledger.append({ event: "ran", id: r.id, code: request.code, groupKey: request.groupKey, reason: "unknown_after_restart" });
+      this.deps.notifySession(request.sessionKey, request.groupKey, "allowed_once",
+        `The owner allowed your ${request.action.tool} call (request ${request.code}: ${request.action.summary}), but Tomo restarted around the time it ran, so whether it was done is unknown. Check before calling it again.`);
       count++;
     }
     this.publish();

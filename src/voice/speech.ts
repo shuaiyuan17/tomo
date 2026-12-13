@@ -33,17 +33,18 @@ export type TranscriptionOutcome =
 
 /** The recognizer, as the rest of Tomo sees it (tests inject a fake). */
 export interface SpeechEngine {
-  transcribe(audioPath: string, locale: string): Promise<TranscriptionOutcome>;
+  /** `signal`: give up (the helper is killed); the outcome is then `aborted`. */
+  transcribe(audioPath: string, locale: string, signal?: AbortSignal): Promise<TranscriptionOutcome>;
   /** BCP-47 locales SpeechTranscriber supports here; null when it cannot be asked. */
   supportedLocales(): Promise<string[] | null>;
 }
 
 export interface ExecResult { code: number | null; stdout: string; stderr: string; timedOut: boolean }
-export type ExecFn = (file: string, args: readonly string[], timeoutMs: number) => Promise<ExecResult>;
+export type ExecFn = (file: string, args: readonly string[], timeoutMs: number, signal?: AbortSignal) => Promise<ExecResult>;
 
 /** Run a program with a hard deadline (SIGKILL), never throwing. */
-export const execWithTimeout: ExecFn = (file, args, timeoutMs) => new Promise((resolve) => {
-  execFile(file, [...args], { timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 8 * 1024 * 1024, encoding: "utf8" }, (err, stdout, stderr) => {
+export const execWithTimeout: ExecFn = (file, args, timeoutMs, signal) => new Promise((resolve) => {
+  execFile(file, [...args], { timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 8 * 1024 * 1024, encoding: "utf8", ...(signal ? { signal } : {}) }, (err, stdout, stderr) => {
     if (!err) { resolve({ code: 0, stdout, stderr, timedOut: false }); return; }
     const e = err as NodeJS.ErrnoException & { killed?: boolean; code?: number | string; signal?: string };
     resolve({
@@ -88,6 +89,19 @@ export function findFfmpeg(): string | null {
     if (dir && existsSync(join(dir, "ffmpeg"))) return join(dir, "ffmpeg");
   }
   return null;
+}
+
+const ABORTED = Symbol("aborted");
+/** `promise`, or ABORTED as soon as `signal` aborts (the promise itself goes on). */
+function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T | typeof ABORTED> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.resolve(ABORTED);
+  return new Promise((resolve, reject) => {
+    const onAbort = () => resolve(ABORTED);
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then((value) => { signal.removeEventListener("abort", onAbort); resolve(value); },
+      (err: unknown) => { signal.removeEventListener("abort", onAbort); reject(err); });
+  });
 }
 
 function parseJsonLine(stdout: string): Record<string, unknown> | null {
@@ -195,25 +209,29 @@ export class AppleSpeechEngine implements SpeechEngine {
     return this.locales;
   }
 
-  async transcribe(audioPath: string, locale: string): Promise<TranscriptionOutcome> {
-    const bin = await this.binary();
+  async transcribe(audioPath: string, locale: string, signal?: AbortSignal): Promise<TranscriptionOutcome> {
+    // A build in progress is shared and carries on; only this call stops waiting for it.
+    const bin = await abortable(this.binary(), signal);
+    if (bin === ABORTED || signal?.aborted) return { ok: false, reason: "aborted" };
     if (!bin) return { ok: false, reason: this.platform === "darwin" ? "helper-unavailable" : "unsupported-platform" };
-    const first = await this.run(bin, audioPath, locale);
-    if (first.ok || first.reason !== "unreadable-audio" || !this.ffmpeg) return first;
+    const first = await this.run(bin, audioPath, locale, signal);
+    if (first.ok || first.reason !== "unreadable-audio" || !this.ffmpeg || signal?.aborted) return first;
     // A format Core Audio cannot open (it reads CAF, M4A, MP3, WAV and Ogg/Opus
     // itself): one more try through ffmpeg, as 16 kHz mono WAV.
     const wav = join(tmpdir(), `tomo-speech-${randomUUID()}.wav`);
     try {
-      const converted = await this.exec(this.ffmpeg, ["-nostdin", "-loglevel", "error", "-y", "-i", audioPath, "-ac", "1", "-ar", "16000", wav], FFMPEG_TIMEOUT_MS);
+      const converted = await this.exec(this.ffmpeg, ["-nostdin", "-loglevel", "error", "-y", "-i", audioPath, "-ac", "1", "-ar", "16000", wav], FFMPEG_TIMEOUT_MS, signal);
+      if (signal?.aborted) return { ok: false, reason: "aborted" };
       if (converted.code !== 0) return first;
-      return await this.run(bin, wav, locale);
+      return await this.run(bin, wav, locale, signal);
     } finally {
       await rm(wav, { force: true }).catch(() => undefined);
     }
   }
 
-  private async run(bin: string, audioPath: string, locale: string): Promise<TranscriptionOutcome> {
-    const result = await this.exec(bin, ["transcribe", audioPath, locale], this.transcribeTimeoutMs);
+  private async run(bin: string, audioPath: string, locale: string, signal?: AbortSignal): Promise<TranscriptionOutcome> {
+    const result = await this.exec(bin, ["transcribe", audioPath, locale], this.transcribeTimeoutMs, signal);
+    if (signal?.aborted) return { ok: false, reason: "aborted" };
     if (result.timedOut) return { ok: false, reason: "timeout" };
     const parsed = parseJsonLine(result.stdout);
     if (result.code === 0 && parsed && typeof parsed.text === "string") {

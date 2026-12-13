@@ -130,7 +130,7 @@ const MAX_CONCURRENT_TRANSCRIPTIONS = 2;
  * A transcriber over `engine`, in whatever language `language()` names at the
  * time. At most {@link MAX_CONCURRENT_TRANSCRIPTIONS} run at once; a call whose
  * signal aborts while it waits for its turn leaves the queue and never runs
- * (one already running finishes on the engine's own timeout, result unused).
+ * (one already running is stopped too: its helper is killed and its slot freed).
  */
 export function createVoiceTranscriber(engine: SpeechEngine, language: () => string): VoiceTranscriber {
   let running = 0;
@@ -157,7 +157,7 @@ export function createVoiceTranscriber(engine: SpeechEngine, language: () => str
     const started = Date.now();
     let outcome;
     try {
-      outcome = await engine.transcribe(audioPath, locale);
+      outcome = await engine.transcribe(audioPath, locale, options?.signal);
     } finally {
       next();
     }

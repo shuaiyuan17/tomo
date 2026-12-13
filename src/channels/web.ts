@@ -910,7 +910,7 @@ export class WebChannel implements Channel {
     const bytes = Buffer.byteLength(JSON.stringify(block));
     // The rest of the snapshot frame is reserved for receipts and the task
     // panel, whose worst case is fixed, so the snapshot never truncates it.
-    if (this.blockBytes + bytes + this.pendingTextBytes > SNAPSHOT_MAILBOX_BYTES) {
+    if (this.blockBytes + bytes + this.pendingTextBytes + this.reservedTextBytes > SNAPSHOT_MAILBOX_BYTES) {
       this.state(requestId, "failed");
       throw markDefiniteFailure(new Error("Web mailbox full"));
     }

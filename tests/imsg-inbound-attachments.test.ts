@@ -1517,6 +1517,27 @@ describe("imsg arbitrary file attachments", () => {
     });
   });
 
+  it("waits briefly for an Audio Message that lands after its message, then transcribes it", async () => {
+    await withTempDir("tomo-imsg-voice-", async (dir) => {
+      const cafPath = join(dir, "Audio Message.caf");
+      const transcribeVoice = vi.fn(async (_path: string) => ({ text: "late", locale: "en-US" }));
+      const { channel, children, handler } = await startChannel({ config: { fileStoreBaseDir: dir, transcribeVoice, audioArrivalWaitMs: 3_000 } });
+
+      children[0].notifyMessage(inboundMessage({
+        guid: "voice-guid-4",
+        text: "",
+        attachments: [{ transfer_name: "Audio Message.caf", mime_type: "audio/x-caf", original_path: cafPath, missing: true, total_bytes: 10 }],
+      }));
+      setTimeout(() => writeFileSync(cafPath, Buffer.from("caff audio")), 300);
+      await waitFor(() => expect(handler).toHaveBeenCalledTimes(1), 5_000);
+
+      const msg = handler.mock.calls[0][0];
+      expect(msg.text).toContain("saved to ");
+      expect(msg.text).toContain('"late"]');
+      await channel.stop();
+    });
+  });
+
   it("still delivers a voice message with its path when the transcription fails", async () => {
     await withTempDir("tomo-imsg-voice-", async (dir) => {
       const cafPath = join(dir, "Audio Message.caf");

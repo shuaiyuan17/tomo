@@ -90,6 +90,31 @@ describe("AppleSpeechEngine", () => {
     expect(ffmpeg.mock.calls[0]![0]).toEqual(expect.arrayContaining(["-i", "/a.webm", "-ar", "16000"]));
   });
 
+  it("stops waiting for a slow first build when its caller gives up, and the build carries on", async () => {
+    let finishBuild!: () => void;
+    const exec = vi.fn<ExecFn>(async (file, args) => {
+      if (file.endsWith("swiftc")) {
+        await new Promise<void>((resolve) => { finishBuild = resolve; });
+        writeFileSync(args[args.indexOf("-o") + 1]!, "#!/bin/sh\n");
+        return ok("");
+      }
+      return ok('{"text":"later","locale":"en-US"}');
+    });
+    const engine = new AppleSpeechEngine({ tomoHome: home, platform: "darwin", source, exec, ffmpeg: null });
+    const controller = new AbortController();
+    const first = engine.transcribe("/a.caf", "en-US", controller.signal);
+    await vi.waitFor(() => expect(exec).toHaveBeenCalled());
+    controller.abort();
+    expect(await first).toEqual({ ok: false, reason: "aborted" });
+    finishBuild();
+    expect(await engine.transcribe("/b.caf", "en-US")).toEqual({ ok: true, text: "later", locale: "en-US" });
+    expect(exec.mock.calls.filter(([file]) => file.endsWith("swiftc"))).toHaveLength(1);
+    // The helper run gets the caller's signal, so giving up kills it.
+    const run = new AbortController();
+    await engine.transcribe("/c.caf", "en-US", run.signal);
+    expect(exec.mock.calls.at(-1)![3]).toBe(run.signal);
+  });
+
   it("lists the supported locales once", async () => {
     const helper = vi.fn(() => ok('{"locales":["en-US","zh-CN"]}'));
     const engine = new AppleSpeechEngine({ tomoHome: home, platform: "darwin", source, ffmpeg: null, exec: fakeExec(helper) });

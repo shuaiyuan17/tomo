@@ -25,6 +25,8 @@ export interface ImsgChannelConfig {
    * (src/voice/inbound.ts). Unset: no transcripts, the file notice only.
    */
   transcribeVoice?: VoiceTranscriber;
+  /** Test seam: how long an audio attachment still landing is waited for. Default AUDIO_ARRIVAL_WAIT_MS. */
+  audioArrivalWaitMs?: number;
   /** Persistent cache for inbound message GUIDs. Null/undefined keeps it in memory only. */
   dedupeStorePath?: string | null;
   /** Persistent watch cursor (last seen chat.db rowid). Null/undefined keeps it in memory only. */

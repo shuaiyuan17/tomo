@@ -19,6 +19,7 @@ import { OUTGOING_FILE_TYPE, OutgoingMediaError, type OutgoingMediaStore } from 
 import { claimUploads, recoverClaims } from "../web/uploads.js";
 import { buildImageAttachment } from "./attachments.js";
 import { formatImageMarker } from "./imageStore.js";
+import { isAudioAttachment, voiceTranscriptMarkers, type VoiceTranscriber } from "../voice/inbound.js";
 import { FALLBACK_MIME, formatFileMarker, sanitizeAttachmentFilename, saveInboundFile, type SavedFileNotice } from "./fileStore.js";
 import type { ImageAttachment } from "./types.js";
 import type { JournalEntry, Resolution, WebRequestJournal } from "../web/request-journal.js";
@@ -167,6 +168,8 @@ export interface WebChannelOptions {
   /** Staged browser uploads (`uploadsDir`), the workspace whose inbound image store files them,
    *  and the one whose inbound file store files other files (absent: saveInboundFiles is off). */
   uploads?: { dir: string; workspaceDir: string | undefined; fileDir?: string | undefined };
+  /** Transcribes an attached audio file on this Mac (src/voice/inbound.ts). Unset: no transcripts. */
+  transcribeVoice?: VoiceTranscriber;
   /** Durable receipts; loaded here, before any request is accepted. */
   journal?: WebRequestJournal;
   /** Soft-stops the running turn of `sessionKey`; false when nothing was running. */
@@ -219,6 +222,7 @@ export class WebChannel implements Channel {
   private readonly now: () => number;
   private readonly outgoing: OutgoingMediaStore | undefined;
   private readonly uploads: { dir: string; workspaceDir: string | undefined; fileDir?: string | undefined } | undefined;
+  private readonly transcribeVoice: VoiceTranscriber | undefined;
   /** Request ids being admitted right now (between the duplicate check and the receipt). */
   private readonly inFlight = new Set<string>();
   private readonly compact: ((sessionKey: string, onSettled: (outcome: "done" | "unverified" | "failed") => void) => "queued" | "already_requested" | "no_owner") | undefined;
@@ -278,6 +282,7 @@ export class WebChannel implements Channel {
     this.taskModel = options.taskModel;
     this.outgoing = options.outgoingMedia;
     this.uploads = options.uploads;
+    this.transcribeVoice = options.transcribeVoice;
     const now = options.now ?? Date.now;
     this.now = now;
     // Without registry access the catalog would pick the canonical key.
@@ -372,10 +377,18 @@ export class WebChannel implements Channel {
     // anything is accepted. Until the receipt is durable they stay claimable.
     let uploads: Awaited<ReturnType<WebChannel["fileUploads"]>> | undefined;
     let refiled: WebFiledFile[];
+    let voice: boolean;
+    let voiceMarker: string;
     try {
       // Checked first: nothing is claimed or filed for a message that names a file it may not.
       refiled = this.refiledFiles(input.refiled ?? []);
       uploads = input.images?.length || input.files?.length ? await this.fileUploads(input.images ?? [], input.files ?? [], input.requestId) : undefined;
+      // An audio file (a recording from the iOS app, say) is transcribed on
+      // this Mac while the id is still held, so a resend cannot race it.
+      const audio = [...refiled.map((file) => ({ savedPath: file.path, mimeType: file.type, filename: file.name })), ...(uploads?.notices ?? [])]
+        .filter((file) => isAudioAttachment(file.mimeType, file.filename));
+      voice = audio.length > 0;
+      voiceMarker = voice ? await voiceTranscriptMarkers(audio, this.transcribeVoice) : "";
     } finally { this.inFlight.delete(input.requestId); }
     // From here to receipts.set there is no await, so no other receive can interleave.
     const images = uploads?.list.length ? uploads : undefined;
@@ -404,10 +417,11 @@ export class WebChannel implements Channel {
     // reaction is the whole message, worded as an iMessage tapback. The
     // quoted text is the FULL original the page sent, not the kept copy.
     const marker = input.reply?.reaction ? formatReactionMarker(input.reply.reaction, input.reply.text)
-      : [input.reply ? formatReplyContextMarker(input.reply.text) : "", images ? formatImageMarker(images.list.length, filed, images.unconverted) : "", formatFileMarker(notices)].filter(Boolean).join(" ");
+      : [input.reply ? formatReplyContextMarker(input.reply.text) : "", images ? formatImageMarker(images.list.length, filed, images.unconverted) : "", formatFileMarker(notices), voiceMarker].filter(Boolean).join(" ");
     const message: IncomingMessage = { id: input.requestId, chatId: WEB_CHAT_ID, senderName: "Owner",
       text: marker ? (input.text ? `${marker} ${neutralizeMarker(input.text)}` : marker) : neutralizeMarker(input.text), timestamp: Date.now(), isGroup: false,
       ...(input.reply?.reaction ? { isReaction: true } : {}),
+      ...(voice && !input.reply?.reaction ? { voice: true } : {}),
       ...(input.client ? { client: input.client } : {}),
       ...(images ? { images: images.list } : {}) };
     const handoff = Promise.resolve().then(() => this.handler!(message));

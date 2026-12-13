@@ -545,3 +545,21 @@ describe("the page's side", () => {
     expect(parts[1]).toEqual({ kind: "text", text: "hi" });
   });
 });
+
+describe("an audio file from the web or iOS app", () => {
+  it("is transcribed beside its file marker, and the message is marked as voice", async () => {
+    const workspace = join(root, "workspace");
+    const transcribeVoice = vi.fn(async (_path: string) => ({ text: "call mom", locale: "en-US" }));
+    const channel = new WebChannel({ name: "owner", telegram: ["test-owner"], imessage: [] }, new WatchBus(),
+      { uploads: { dir, workspaceDir: workspace, fileDir: workspace }, transcribeVoice });
+    const handled: IncomingMessage[] = [];
+    channel.onMessage(vi.fn(async (message: IncomingMessage) => { handled.push(message); return true; }));
+    const { uploadId } = stageUpload(dir, Buffer.from("m4a audio"), Date.now(), true);
+    await channel.receive({ requestId: randomUUID(), text: "", files: [{ id: uploadId, name: "memo.m4a", type: "audio/mp4" }] });
+    const path = /saved to (\S+)\. /.exec(handled[0].text)![1];
+    expect(transcribeVoice).toHaveBeenCalledWith(path);
+    expect(handled[0].text).toMatch(/Contents not attached to this message — open the path if you need them\.\] \[Voice message, transcribed on-device \(en-US, may contain recognition errors\): "call mom"\]$/);
+    expect(handled[0].voice).toBe(true);
+    await channel.stop();
+  });
+});

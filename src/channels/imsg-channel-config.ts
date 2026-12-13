@@ -3,6 +3,7 @@ import type { ServiceLookup } from "./imsg-satellite.js";
 import type { AttachmentLookup } from "./imsg-attachment-lookup.js";
 import type { HeicTargetFormat } from "./heic.js";
 import type { ImsgCapabilities } from "./imsg-rpc.js";
+import type { VoiceTranscriber } from "../voice/inbound.js";
 
 export interface ImsgChannelConfig {
   /** Path to the imsg binary. Defaults to "imsg" (resolved via PATH). */
@@ -19,6 +20,11 @@ export interface ImsgChannelConfig {
    * this constructor is what let `saveInboundFiles: false` keep writing files.
    */
   fileStoreBaseDir?: string;
+  /**
+   * Transcribes a saved audio attachment (an Audio Message) on this Mac
+   * (src/voice/inbound.ts). Unset: no transcripts, the file notice only.
+   */
+  transcribeVoice?: VoiceTranscriber;
   /** Persistent cache for inbound message GUIDs. Null/undefined keeps it in memory only. */
   dedupeStorePath?: string | null;
   /** Persistent watch cursor (last seen chat.db rowid). Null/undefined keeps it in memory only. */

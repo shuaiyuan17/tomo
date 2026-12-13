@@ -692,6 +692,25 @@ describe("todos", () => {
   });
 });
 
+describe("voice", () => {
+  it("transcribes in en-US by default", async () => {
+    const { config, configIssues } = await load({});
+    expect(config.voice).toEqual({ language: "en-US" });
+    expect(configIssues.join("\n")).not.toContain("voice");
+  });
+
+  it("takes a BCP-47 locale, and an underscore form as its dash form", async () => {
+    expect((await load({ voice: { language: "zh-CN" } })).config.voice.language).toBe("zh-CN");
+    expect((await load({ voice: { language: "yue_CN" } })).config.voice.language).toBe("yue-CN");
+  });
+
+  it("reports a value that is no locale and keeps en-US", async () => {
+    const { config, configIssues } = await load({ voice: { language: "Chinese please" } });
+    expect(config.voice.language).toBe("en-US");
+    expect(configIssues.join("\n")).toContain("voice.language");
+  });
+});
+
 describe("memory", () => {
   it("enforces the store guard by default", async () => {
     const { config, configIssues } = await load({});

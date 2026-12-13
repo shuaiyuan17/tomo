@@ -408,6 +408,11 @@ export interface TomoConfig {
    *  folders, besides the workspace's `tmp/`, that memory_write's
    *  `content_file` may read from (absolute or `~/`, src/memory/content-file.ts). */
   memory: { storeGuard: "enforce" | "warn" | "off"; contentFileRoots: string[] };
+  /** Voice messages (src/voice/). `language`: the BCP-47 locale inbound voice
+   *  messages are transcribed in (Apple SpeechTranscriber, on this Mac).
+   *  Default `en-US`. Read at each use, so a change from the web settings
+   *  applies to the next voice message without a restart. */
+  voice: VoiceConfig;
   /** Sub-sessions (`task:<id>` sessions for long tasks, src/agent/subsessions/).
    *  On by default. File key `subsessions: { enabled?, maxRunning?, ... }`. */
   subsessions: SubsessionConfig;
@@ -1033,6 +1038,20 @@ function parseMemoryConfig(raw: unknown): TomoConfig["memory"] {
     contentFileRoots: (validated("memory.contentFileRoots", z.array(extraPathSchema), entry.contentFileRoots, []) as string[])
       .map((p) => expandTilde(p, homedir())),
   };
+}
+
+export interface VoiceConfig { language: string }
+
+/** The voice language when none is set. */
+export const DEFAULT_VOICE_LANGUAGE = "en-US";
+
+/** A BCP-47 tag as SpeechTranscriber names its locales (`en-US`, `zh-CN`, `yue-CN`). */
+export const voiceLanguageSchema = z.string().trim().regex(/^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8}){0,3}$/).max(35)
+  .transform((tag) => tag.replace(/_/g, "-"));
+
+function parseVoiceConfig(raw: unknown): VoiceConfig {
+  const entry = validated("voice", z.looseObject({}), raw, {}) as Record<string, unknown>;
+  return { language: validated("voice.language", voiceLanguageSchema, entry.language, DEFAULT_VOICE_LANGUAGE) as string };
 }
 
 /** Field by field, like metrics: one bad number falls back alone. */
@@ -1685,6 +1704,7 @@ function buildConfig(): TomoConfig {
     backup: parseBackupConfig(file.backup, fileProblems),
     todos: parseTodoConfig(file.todos),
     memory: parseMemoryConfig(file.memory),
+    voice: parseVoiceConfig(file.voice),
     subsessions: parseSubsessionConfig(file.subsessions),
     managedAgents: parseManagedAgentsConfig(file.managedAgents),
     acp: parseAcpConfig(file.acp),

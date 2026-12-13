@@ -1,0 +1,226 @@
+import { execFile } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { mkdir, rename, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { log } from "../logger.js";
+
+/**
+ * ON-DEVICE SPEECH RECOGNITION (Apple SpeechAnalyzer + SpeechTranscriber).
+ *
+ * The recognizer is a small Swift program, `native/tomo-speech.swift`, shipped
+ * as SOURCE in the npm package and compiled on first use with the Xcode
+ * command line tools' `swiftc` (well under a few seconds). The binary is cached under
+ * `<tomoHome>/cache/speech/tomo-speech-<hash of the source>`, so an upgrade
+ * that changes the source builds a new one and an unchanged one is reused.
+ *
+ * Why compile on the owner's Mac rather than ship a binary: no signing or
+ * notarization story for a prebuilt executable inside an npm tarball, no
+ * architecture matrix, and the Speech framework is the OS's own anyway.
+ *
+ * Degrades quietly: on a platform other than macOS, without `swiftc`, on a
+ * macOS older than 26 (the helper reports `unsupported-os`), or whenever a
+ * transcription fails or times out, the caller gets `{ ok: false }` and keeps
+ * its old behaviour (the audio file's path only). Nothing here throws.
+ */
+
+/** What a transcription came to. `reason` is one of the helper's error codes, or a local one. */
+export type TranscriptionOutcome =
+  | { ok: true; text: string; locale: string }
+  | { ok: false; reason: string; detail?: string };
+
+/** The recognizer, as the rest of Tomo sees it (tests inject a fake). */
+export interface SpeechEngine {
+  transcribe(audioPath: string, locale: string): Promise<TranscriptionOutcome>;
+  /** BCP-47 locales SpeechTranscriber supports here; null when it cannot be asked. */
+  supportedLocales(): Promise<string[] | null>;
+}
+
+export interface ExecResult { code: number | null; stdout: string; stderr: string; timedOut: boolean }
+export type ExecFn = (file: string, args: readonly string[], timeoutMs: number) => Promise<ExecResult>;
+
+/** Run a program with a hard deadline (SIGKILL), never throwing. */
+export const execWithTimeout: ExecFn = (file, args, timeoutMs) => new Promise((resolve) => {
+  execFile(file, [...args], { timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 8 * 1024 * 1024, encoding: "utf8" }, (err, stdout, stderr) => {
+    if (!err) { resolve({ code: 0, stdout, stderr, timedOut: false }); return; }
+    const e = err as NodeJS.ErrnoException & { killed?: boolean; code?: number | string; signal?: string };
+    resolve({
+      code: typeof e.code === "number" ? e.code : null,
+      stdout: stdout ?? "",
+      stderr: stderr || e.message,
+      timedOut: Boolean(e.killed) && e.signal === "SIGKILL",
+    });
+  });
+});
+
+/** The helper's source, next to the package root (`dist/voice/` and `src/voice/` both sit two levels down). */
+export const SPEECH_HELPER_SOURCE = fileURLToPath(new URL("../../native/tomo-speech.swift", import.meta.url));
+
+/** One transcription, model download on first use of a locale included. */
+export const TRANSCRIBE_TIMEOUT_MS = 60_000;
+/** Building the helper (a cold module cache can take a while). */
+const COMPILE_TIMEOUT_MS = 180_000;
+/** After a failed build, how long before trying again (not on every voice message). */
+const COMPILE_RETRY_MS = 10 * 60_000;
+/** An ffmpeg transcode of an audio file the helper could not read. */
+const FFMPEG_TIMEOUT_MS = 30_000;
+
+export interface AppleSpeechEngineOptions {
+  tomoHome: string;
+  platform?: NodeJS.Platform;
+  source?: string;
+  exec?: ExecFn;
+  swiftc?: string;
+  /** ffmpeg to retry an unreadable file with; null: none. Default: found on PATH / Homebrew. */
+  ffmpeg?: string | null;
+  transcribeTimeoutMs?: number;
+  now?: () => number;
+}
+
+/** First ffmpeg found in the usual places, or null. */
+export function findFfmpeg(): string | null {
+  for (const candidate of ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"]) {
+    if (existsSync(candidate)) return candidate;
+  }
+  for (const dir of (process.env.PATH ?? "").split(":")) {
+    if (dir && existsSync(join(dir, "ffmpeg"))) return join(dir, "ffmpeg");
+  }
+  return null;
+}
+
+function parseJsonLine(stdout: string): Record<string, unknown> | null {
+  const line = stdout.trim().split("\n").filter(Boolean).at(-1);
+  if (!line) return null;
+  try {
+    const parsed = JSON.parse(line) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null;
+  } catch {
+    return null;
+  }
+}
+
+export class AppleSpeechEngine implements SpeechEngine {
+  private readonly platform: NodeJS.Platform;
+  private readonly source: string;
+  private readonly exec: ExecFn;
+  private readonly swiftc: string;
+  private readonly ffmpeg: string | null;
+  private readonly transcribeTimeoutMs: number;
+  private readonly now: () => number;
+  private building: Promise<string | null> | null = null;
+  private failedAt: number | null = null;
+  private locales: Promise<string[] | null> | null = null;
+
+  constructor(private readonly options: AppleSpeechEngineOptions) {
+    this.platform = options.platform ?? process.platform;
+    this.source = options.source ?? SPEECH_HELPER_SOURCE;
+    this.exec = options.exec ?? execWithTimeout;
+    this.swiftc = options.swiftc ?? "/usr/bin/swiftc";
+    this.ffmpeg = options.ffmpeg === undefined ? findFfmpeg() : options.ffmpeg;
+    this.transcribeTimeoutMs = options.transcribeTimeoutMs ?? TRANSCRIBE_TIMEOUT_MS;
+    this.now = options.now ?? Date.now;
+  }
+
+  /** Path of the built helper, building it if needed; null when it cannot be had. */
+  binary(): Promise<string | null> {
+    if (this.platform !== "darwin") return Promise.resolve(null);
+    if (this.failedAt !== null && this.now() - this.failedAt < COMPILE_RETRY_MS) return Promise.resolve(null);
+    this.building ??= this.build().then((path) => {
+      if (!path) { this.failedAt = this.now(); this.building = null; }
+      return path;
+    });
+    return this.building;
+  }
+
+  private async build(): Promise<string | null> {
+    let sourceText: Buffer;
+    try {
+      sourceText = readFileSync(this.source);
+    } catch (err) {
+      log.warn({ err, source: this.source }, "Speech helper source missing; voice messages will not be transcribed");
+      return null;
+    }
+    const hash = createHash("sha256").update(sourceText).digest("hex").slice(0, 16);
+    const dir = join(this.options.tomoHome, "cache", "speech");
+    const target = join(dir, `tomo-speech-${hash}`);
+    if (existsSync(target)) return target;
+    try {
+      await mkdir(dir, { recursive: true });
+    } catch (err) {
+      log.warn({ err, dir }, "Could not create the speech helper cache directory");
+      return null;
+    }
+    // Built beside its final name and renamed in: a CLI and the daemon building at once
+    // each rename a complete binary, and nobody runs a half-written one.
+    const partial = `${target}.${process.pid}.${randomUUID().slice(0, 8)}.partial`;
+    const started = this.now();
+    const result = await this.exec(this.swiftc, ["-O", "-parse-as-library", "-o", partial, this.source], COMPILE_TIMEOUT_MS);
+    if (result.code !== 0 || !existsSync(partial)) {
+      await rm(partial, { force: true }).catch(() => undefined);
+      log.warn({ code: result.code, timedOut: result.timedOut, stderr: result.stderr.slice(0, 2000) },
+        "Could not build the speech helper (needs the Xcode command line tools' swiftc); voice messages will not be transcribed");
+      return null;
+    }
+    try {
+      await rename(partial, target);
+    } catch (err) {
+      await rm(partial, { force: true }).catch(() => undefined);
+      if (!existsSync(target)) {
+        log.warn({ err, target }, "Could not install the speech helper");
+        return null;
+      }
+    }
+    log.info({ path: target, ms: this.now() - started }, "Built the speech helper");
+    return target;
+  }
+
+  supportedLocales(): Promise<string[] | null> {
+    this.locales ??= (async () => {
+      const bin = await this.binary();
+      if (!bin) return null;
+      const result = await this.exec(bin, ["locales"], 30_000);
+      const parsed = parseJsonLine(result.stdout);
+      const list = parsed?.locales;
+      if (result.code !== 0 || !Array.isArray(list)) {
+        log.warn({ code: result.code, stdout: result.stdout.slice(0, 500) }, "Could not list speech recognition locales");
+        return null;
+      }
+      return list.filter((l): l is string => typeof l === "string");
+    })().then((list) => {
+      if (!list) this.locales = null; // asked again next time
+      return list;
+    });
+    return this.locales;
+  }
+
+  async transcribe(audioPath: string, locale: string): Promise<TranscriptionOutcome> {
+    const bin = await this.binary();
+    if (!bin) return { ok: false, reason: this.platform === "darwin" ? "helper-unavailable" : "unsupported-platform" };
+    const first = await this.run(bin, audioPath, locale);
+    if (first.ok || first.reason !== "unreadable-audio" || !this.ffmpeg) return first;
+    // A format Core Audio cannot open (it reads CAF, M4A, MP3, WAV and Ogg/Opus
+    // itself): one more try through ffmpeg, as 16 kHz mono WAV.
+    const wav = join(tmpdir(), `tomo-speech-${randomUUID()}.wav`);
+    try {
+      const converted = await this.exec(this.ffmpeg, ["-nostdin", "-loglevel", "error", "-y", "-i", audioPath, "-ac", "1", "-ar", "16000", wav], FFMPEG_TIMEOUT_MS);
+      if (converted.code !== 0) return first;
+      return await this.run(bin, wav, locale);
+    } finally {
+      await rm(wav, { force: true }).catch(() => undefined);
+    }
+  }
+
+  private async run(bin: string, audioPath: string, locale: string): Promise<TranscriptionOutcome> {
+    const result = await this.exec(bin, ["transcribe", audioPath, locale], this.transcribeTimeoutMs);
+    if (result.timedOut) return { ok: false, reason: "timeout" };
+    const parsed = parseJsonLine(result.stdout);
+    if (result.code === 0 && parsed && typeof parsed.text === "string") {
+      return { ok: true, text: parsed.text, locale: typeof parsed.locale === "string" ? parsed.locale : locale };
+    }
+    const reason = typeof parsed?.error === "string" ? parsed.error : "helper-failed";
+    const detail = typeof parsed?.message === "string" ? parsed.message : result.stderr.slice(0, 500);
+    return { ok: false, reason, detail };
+  }
+}

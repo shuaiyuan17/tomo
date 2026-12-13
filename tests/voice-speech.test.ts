@@ -1,0 +1,100 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AppleSpeechEngine, type ExecFn, type ExecResult } from "../src/voice/speech.js";
+
+const ok = (stdout: string): ExecResult => ({ code: 0, stdout, stderr: "", timedOut: false });
+const fail = (stdout: string, code = 1): ExecResult => ({ code, stdout, stderr: "", timedOut: false });
+
+let home: string;
+let source: string;
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), "tomo-speech-"));
+  source = join(home, "tomo-speech.swift");
+  writeFileSync(source, "// helper source");
+});
+afterEach(() => rmSync(home, { recursive: true, force: true }));
+
+/** A fake exec: swiftc "builds" by writing the -o file; the helper answers from `helper`. */
+function fakeExec(helper: (args: readonly string[]) => ExecResult, ffmpeg?: (args: readonly string[]) => ExecResult): ExecFn & { calls: Array<{ file: string; args: readonly string[] }> } {
+  const calls: Array<{ file: string; args: readonly string[] }> = [];
+  const fn = (async (file: string, args: readonly string[]) => {
+    calls.push({ file, args });
+    if (file.endsWith("swiftc")) {
+      writeFileSync(args[args.indexOf("-o") + 1]!, "#!/bin/sh\n");
+      return ok("");
+    }
+    if (file.endsWith("ffmpeg")) return ffmpeg ? ffmpeg(args) : fail("");
+    return helper(args);
+  }) as unknown as ExecFn & { calls: typeof calls };
+  fn.calls = calls;
+  return fn;
+}
+
+describe("AppleSpeechEngine", () => {
+  it("builds the helper once, caches it under tomoHome, and reads its transcript", async () => {
+    const exec = fakeExec(() => ok('{"text":"你好","locale":"zh-CN"}\n'));
+    const engine = new AppleSpeechEngine({ tomoHome: home, platform: "darwin", source, exec, ffmpeg: null });
+    expect(await engine.transcribe("/a.caf", "zh-CN")).toEqual({ ok: true, text: "你好", locale: "zh-CN" });
+    expect(await engine.transcribe("/b.caf", "zh-CN")).toMatchObject({ ok: true });
+    const builds = exec.calls.filter((c) => c.file.endsWith("swiftc"));
+    expect(builds).toHaveLength(1);
+    expect(builds[0]!.args).toEqual(expect.arrayContaining(["-parse-as-library", source]));
+    const runs = exec.calls.filter((c) => !c.file.endsWith("swiftc"));
+    expect(runs[0]!.file).toContain(join(home, "cache", "speech", "tomo-speech-"));
+    expect(runs[0]!.args).toEqual(["transcribe", "/a.caf", "zh-CN"]);
+
+    // A second engine (a restart) finds the cached binary and builds nothing.
+    const again = fakeExec(() => ok('{"text":"x","locale":"en-US"}'));
+    await new AppleSpeechEngine({ tomoHome: home, platform: "darwin", source, exec: again, ffmpeg: null }).transcribe("/c.caf", "en-US");
+    expect(again.calls.filter((c) => c.file.endsWith("swiftc"))).toHaveLength(0);
+  });
+
+  it("is unavailable off macOS without running anything", async () => {
+    const exec = fakeExec(() => ok("{}"));
+    const engine = new AppleSpeechEngine({ tomoHome: home, platform: "linux", source, exec, ffmpeg: null });
+    expect(await engine.transcribe("/a.ogg", "en-US")).toEqual({ ok: false, reason: "unsupported-platform" });
+    expect(await engine.supportedLocales()).toBeNull();
+    expect(exec.calls).toHaveLength(0);
+  });
+
+  it("does not try to build again on every message after a failed build", async () => {
+    let now = 1_000;
+    const exec = vi.fn<ExecFn>(async () => fail("", 1));
+    const engine = new AppleSpeechEngine({ tomoHome: home, platform: "darwin", source, exec, ffmpeg: null, now: () => now });
+    expect(await engine.transcribe("/a.caf", "en-US")).toEqual({ ok: false, reason: "helper-unavailable" });
+    expect(await engine.transcribe("/a.caf", "en-US")).toEqual({ ok: false, reason: "helper-unavailable" });
+    expect(exec).toHaveBeenCalledTimes(1);
+    now += 11 * 60_000;
+    await engine.transcribe("/a.caf", "en-US");
+    expect(exec).toHaveBeenCalledTimes(2);
+  });
+
+  it("reports the helper's error code, and a timeout as such", async () => {
+    const engine = new AppleSpeechEngine({ tomoHome: home, platform: "darwin", source, ffmpeg: null,
+      exec: fakeExec(() => fail('{"error":"unsupported-locale","message":"no xx-YY"}')) });
+    expect(await engine.transcribe("/a.caf", "xx-YY")).toEqual({ ok: false, reason: "unsupported-locale", detail: "no xx-YY" });
+    const slow = new AppleSpeechEngine({ tomoHome: home, platform: "darwin", source, ffmpeg: null,
+      exec: fakeExec(() => ({ code: null, stdout: "", stderr: "", timedOut: true })) });
+    expect(await slow.transcribe("/a.caf", "en-US")).toEqual({ ok: false, reason: "timeout" });
+  });
+
+  it("retries a file Core Audio cannot read through ffmpeg, as WAV", async () => {
+    const helper = vi.fn((args: readonly string[]) => args[1]!.endsWith(".wav")
+      ? ok('{"text":"hello","locale":"en-US"}') : fail('{"error":"unreadable-audio","message":"fmt?"}'));
+    const ffmpeg = vi.fn((args: readonly string[]) => { writeFileSync(args.at(-1)!, "RIFF"); return ok(""); });
+    const engine = new AppleSpeechEngine({ tomoHome: home, platform: "darwin", source, ffmpeg: "/usr/bin/ffmpeg", exec: fakeExec(helper, ffmpeg) });
+    expect(await engine.transcribe("/a.webm", "en-US")).toEqual({ ok: true, text: "hello", locale: "en-US" });
+    expect(ffmpeg).toHaveBeenCalledTimes(1);
+    expect(ffmpeg.mock.calls[0]![0]).toEqual(expect.arrayContaining(["-i", "/a.webm", "-ar", "16000"]));
+  });
+
+  it("lists the supported locales once", async () => {
+    const helper = vi.fn(() => ok('{"locales":["en-US","zh-CN"]}'));
+    const engine = new AppleSpeechEngine({ tomoHome: home, platform: "darwin", source, ffmpeg: null, exec: fakeExec(helper) });
+    expect(await engine.supportedLocales()).toEqual(["en-US", "zh-CN"]);
+    expect(await engine.supportedLocales()).toEqual(["en-US", "zh-CN"]);
+    expect(helper).toHaveBeenCalledTimes(1);
+  });
+});

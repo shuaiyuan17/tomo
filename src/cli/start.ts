@@ -150,7 +150,7 @@ async function startForeground(): Promise<void> {
   } = await import("../config.js");
   // An env override that is set but blank is ignored in favour of the config
   // file (config.ts envVar). Say so once, whichever way startup goes: nothing
-  // else prints the effective model/token/gateway, so a mistyped
+  // else prints the effective model/token, so a mistyped
   // `CLAUDE_MODEL=$UNSET` is otherwise indistinguishable from a working
   // override — and on the failure path, "set TELEGRAM_BOT_TOKEN" makes no
   // sense to someone whose shell already has `TELEGRAM_BOT_TOKEN=` in it.
@@ -364,13 +364,11 @@ async function startForeground(): Promise<void> {
   // The sub-session quota gate takes its own usage read when nobody has opened /usage or the web card for a while.
   {
     const { fetchUsage } = await import("../agent/usage.js");
-    const { litellmRoutesModel } = await import("../litellm.js");
     agent.setQuotaRefresh(async () => {
       // Settled only once the sample is in limits.ndjson: the gate reads the file right after.
       let written: Promise<void> | undefined;
       await fetchUsage({
         authMethod: config.auth.method,
-        gatewayActive: litellmRoutesModel(config.litellm, config.model),
         onData: (data) => { written = limitsLogFor(config.tomoHome).recordOAuthUsage(data); },
       });
       await written;
@@ -386,11 +384,9 @@ async function startForeground(): Promise<void> {
       const { ownerSessionKeyReader, sessionKeysReader, subagentModelReader } = await import("../web/data.js");
       const { UsageCache } = await import("../web/usage.js");
       const { fetchUsage } = await import("../agent/usage.js");
-      const { litellmRoutesModel } = await import("../litellm.js");
       // The same reader as `/usage` (Claude Code's OAuth token from the Keychain).
       const limitsLog = limitsLogFor(config.tomoHome);
       const usageCache = new UsageCache(() => fetchUsage({ authMethod: config.auth.method,
-        gatewayActive: litellmRoutesModel(config.litellm, config.model),
         onData: (data) => { void limitsLog.recordOAuthUsage(data); } }));
       const { WebRequestJournal } = await import("../web/request-journal.js");
       const { WEB_CHAT_ID } = await import("../web/protocol.js");

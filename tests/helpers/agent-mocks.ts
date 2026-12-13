@@ -446,7 +446,6 @@ export const mockConfig = {
   memory: { storeGuard: "enforce" as "enforce" | "warn" | "off" },
   liveSessionTimeoutMs: 10 * 60 * 1000,
   liveSessionIdleTimeoutMs: 0,
-  litellm: null as { mode: "anthropic-compatible" | "chatgpt-subscription"; baseUrl: string; apiKey: string } | null,
   /** External MCP servers (src/mcp/external-config.ts shape); undefined = none configured. */
   mcpServers: undefined as undefined | Record<string, {
     server: { type: "http"; url: string };

@@ -188,7 +188,7 @@ describe("tomo doctor: Tailscale Serve vs web.externalOrigin", () => {
   });
   it("is part of tomo doctor", async () => {
     const env = {
-      nodeVersion: "v24.1.0", platform: "darwin", darwinMajor: 24, configIssues: [], authMethod: "subscription", authError: null, liteLlmConfigured: false,
+      nodeVersion: "v24.1.0", platform: "darwin", darwinMajor: 24, configIssues: [], authMethod: "subscription", authError: null,
       owner: { name: "sam", telegram: [], imessage: [] }, telegramToken: undefined, imessageEnabled: false, imsgCliPath: "imsg", webEnabled: true,
       claudeAuth: async () => ({ kind: "logged-in", method: "Claude account" }), telegramGetMe: async () => ({ kind: "ok", username: "b", id: 1 }),
       imsgVersion: async () => null, chatDbReadError: () => null, terminalApp: "Terminal", daemonPid: null, startupReport: null,

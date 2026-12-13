@@ -54,7 +54,6 @@ export function formatUsageReport(
   data: UsageResponse,
   now: number,
   subscriptionType?: string,
-  gatewayActive?: boolean,
   locale?: Locale,
 ): OwnerText {
   const t = ownerT("usage", locale ?? "en");
@@ -93,8 +92,6 @@ export function formatUsageReport(
       : "$";
     lines.push(t("extra", { used: `${currency}${used.toFixed(2)}`, limit: `${currency}${limit}` }));
   }
-
-  if (gatewayActive) lines.push(t("gateway"));
 
   return joinText(lines);
 }

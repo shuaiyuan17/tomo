@@ -14,7 +14,6 @@ Run `tomo config` for interactive setup, or edit `~/.tomo/config.json` directly.
 - [Interrupted subagents](#interrupted-subagents)
 - [Context management (LCM)](#context-management-lcm)
 - [Logging and observability](#logging-and-observability)
-- [LiteLLM / ChatGPT subscription models](#litellm--chatgpt-subscription-models)
 - [Files on disk](#files-on-disk)
 
 Security-related settings (`groupSandbox`, `credentialBroker`, `agentProfiles`) are in [Permissions and privacy](permissions-and-privacy.md); web UI settings in [web-ui.md](web-ui.md); todo limits in [todos.md](todos.md#limits).
@@ -42,11 +41,6 @@ Security-related settings (`groupSandbox`, `credentialBroker`, `agentProfiles`) 
     "imessage": { "provider": "imsg", "allowlist": ["any;+;<group-chat-guid>"] }
   },
   "model": "claude-opus-5-5",
-  "litellm": {
-    "mode": "chatgpt-subscription",
-    "baseUrl": "http://localhost:4000",
-    "apiKey": "sk-tomo-local"
-  },
   "agent": { "name": "Claw" },
   "locale": "zh-Hans",
   "saveInboundImages": true,
@@ -114,9 +108,7 @@ Environment variables override config file values:
 | `IMESSAGE_INBOUND_MAX_SETTLE_MS` | Upper bound on that wait (default: `5000`) |
 | `IMESSAGE_TYPING_START_DELAY_MS` | Delay before showing iMessage typing for ordinary turns (default: `1200`) |
 | `IMESSAGE_PASSIVE_TYPING_START_DELAY_MS` | Delay before showing iMessage typing for passive iMessage group turns (default: `4000`) |
-| `TOMO_LITELLM_BASE_URL` | Route Claude Agent SDK model calls through a LiteLLM proxy |
-| `TOMO_LITELLM_API_KEY` | API key sent to the LiteLLM proxy as `ANTHROPIC_API_KEY` |
-| `TOMO_LITELLM_MODE` | Optional LiteLLM mode: `anthropic-compatible` or `chatgpt-subscription` |
+| `TOMO_LITELLM_BASE_URL`, `TOMO_LITELLM_API_KEY`, `TOMO_LITELLM_MODE` | **Removed, ignored.** LiteLLM gateway support was removed, as was the `litellm` block in `config.json`: model calls go directly to Anthropic. Setting any of them only logs a warning at startup (`tomo doctor` shows it too); a default `model` or a `sessionModelOverrides` entry that names a LiteLLM `provider/model` (`chatgpt/gpt-5.5`) is ignored the same way, and the default model is used |
 | `TOMO_WORKSPACE` | Override workspace directory |
 | `TOMO_MAX_TURNS` | **Deprecated, ignored.** Turns are not capped; setting it only logs a warning at startup |
 | `TOMO_STEERING` | Message steering (default `true`; `false` keeps mid-turn messages queued). See [Steering](#steering) |
@@ -447,42 +439,6 @@ What compaction moves out of a session is appended to `data/sessions/_archive_<s
 - `tomo watch` opens a live terminal view of the running daemon (activity feed, vitals sidebar, chat line, log tail) over `~/.tomo/watch.sock`.
 - `"metrics": { "enabled": true }` serves Prometheus metrics on `http://127.0.0.1:9464/metrics` (`metrics.port` to change it) and writes an NDJSON activity log to `~/.tomo/logs/activity.ndjson` (`metrics.activityLog`, default `true`; `metrics.includeMessageText`, default `true` — turn it off if the log leaves this machine). A ready-made Grafana / Prometheus / Loki stack is in [`contrib/observability/`](../contrib/observability/README.md).
 - Cost and usage: `/cost` and `/usage` in chat; per-turn history is kept in `~/.tomo/data/usage/` and shown in the web UI's Study.
-
-## LiteLLM / ChatGPT subscription models
-
-Tomo still runs through the Claude Agent SDK, but you can point the SDK at a local LiteLLM proxy and select a LiteLLM model name such as `chatgpt/gpt-5.5`. This keeps Tomo's sessions, memory, workspace, MCP tools, and LCM behavior while LiteLLM translates Anthropic `/v1/messages` streaming calls to the ChatGPT subscription backend.
-
-```yaml
-# ~/litellm-chatgpt.yaml
-environment_variables:
-  CHATGPT_DEFAULT_INSTRUCTIONS: >-
-    Follow the instructions supplied in this request.
-
-model_list:
-  - model_name: chatgpt/gpt-5.5
-    model_info:
-      mode: responses
-    litellm_params:
-      model: chatgpt/gpt-5.5
-
-litellm_settings:
-  drop_params: true
-
-general_settings:
-  master_key: sk-tomo-local
-```
-
-```bash
-litellm --config ~/litellm-chatgpt.yaml
-```
-
-```bash
-tomo config   # LiteLLM gateway -> ChatGPT subscription
-```
-
-Then set the default model to `chatgpt/gpt-5.5` from `tomo config`, or use `/model chatgpt/gpt-5.5` in a chat. LiteLLM owns the ChatGPT OAuth device flow and token storage; Tomo only sends Anthropic-compatible requests to the local proxy.
-
-If LiteLLM returns `System messages are not allowed`, use a LiteLLM build that includes ChatGPT system-role normalization. If non-streaming curl checks fail while streaming `/v1/messages` works, that is still compatible with Tomo because the Claude Agent SDK uses streaming.
 
 ## Files on disk
 

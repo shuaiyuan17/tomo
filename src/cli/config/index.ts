@@ -15,7 +15,6 @@ import { configGroups } from "./groups.js";
 import { configSessions } from "./sessions.js";
 import { configCron } from "./cron.js";
 import { configCostAnalysis } from "./costs.js";
-import { configLiteLlm } from "./litellm.js";
 import { configAnthropicAuth } from "./auth.js";
 import { configLanguage } from "./language.js";
 
@@ -124,7 +123,6 @@ async function runConfig(): Promise<void> {
       const options: Array<{ value: string; label: string; hint?: string }> = readError ? [] : [
         { value: "auth", label: "Anthropic authentication", hint: "Claude subscription or API key" },
         { value: "model", label: "Model", hint: "set default model" },
-        { value: "litellm", label: "LiteLLM gateway", hint: "ChatGPT subscription or custom proxy" },
         { value: "owner", label: "Owner", hint: "who Tomo works for: your Telegram ID and iMessage handles" },
         { value: "channels", label: "Channels", hint: "manage channel connections" },
         { value: "groups", label: "Group chats", hint: "activation secret; groups are off until activated" },
@@ -156,7 +154,6 @@ async function runConfig(): Promise<void> {
       try {
         if (choice === "model") await configModel();
         if (choice === "auth") await configAnthropicAuth();
-        if (choice === "litellm") await configLiteLlm();
         if (choice === "channels") await configChannels();
         if (choice === "owner") await configOwner();
         if (choice === "groups") await configGroups();

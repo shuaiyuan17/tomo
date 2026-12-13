@@ -53,8 +53,8 @@ export async function configChannels(): Promise<void> {
       if (action === "token") {
         // p.password, not p.text, and no initialValue: pre-filling rendered
         // the whole token on screen and into terminal scrollback, where
-        // anyone who can read it can impersonate the bot. auth.ts and
-        // litellm.ts already do it this way — display "(set)", never the
+        // anyone who can read it can impersonate the bot. auth.ts
+        // already does it this way — display "(set)", never the
         // value, and treat a blank answer as "keep what's there".
         const token = await p.password({
           message: tgToken

@@ -872,14 +872,12 @@ export interface WebModelView {
   /** The conversation has its own choice (sessionModelOverrides). */
   overridden: boolean;
   /** The reasoning effort the session starts with, and where it comes from (src/agent/effort.ts). */
-  effort: { level: "low" | "medium" | "high" | "xhigh" | "max" | null; source: "session" | "global" | "sdk-default" | "not-supported" };
+  effort: { level: "low" | "medium" | "high" | "xhigh" | "max" | null; source: "session" | "global" | "sdk-default" };
   /** Only the owner's conversation can be switched from the browser; groups are read-only. */
   writable: boolean;
   /** A turn is in flight; a switch is refused (409 turn_in_flight) until it ends. */
   busy: boolean;
   options: WebModelOption[];
-  /** A LiteLLM gateway is configured (provider/model ids are accepted); chatgptOnly: it routes chatgpt/* only. */
-  gateway: { configured: boolean; chatgptOnly: boolean; example: string };
 }
 /** A confirmed model switch of the owner's conversation (POST /models). `from`: the model id the page showed. */
 export const modelChangeSchema = z.object({ sessionId: z.string().regex(/^[A-Za-z0-9_-]{43}$/), model: z.string().trim().min(1).max(200),

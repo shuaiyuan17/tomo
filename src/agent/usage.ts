@@ -50,12 +50,6 @@ interface UsageDeps {
    * (a stale token can linger after switching auth modes).
    */
   authMethod?: "subscription" | "api-key";
-  /**
-   * True when a LiteLLM gateway is configured (`config.litellm.baseUrl`). The
-   * subscription numbers still render, but with a caveat that this session may
-   * bill through the gateway rather than the subscription.
-   */
-  gatewayActive?: boolean;
   /** Language of the `/usage` reply (default: config `locale`). */
   locale?: Locale;
 }
@@ -74,7 +68,7 @@ export async function buildUsageReport(deps: UsageDeps = {}): Promise<OwnerText>
   // The format phase must not throw out of the never-throws boundary: malformed
   // endpoint data is guarded per-field, and this catch is the final backstop.
   try {
-    return formatUsageReport(result.data, (deps.now ?? Date.now)(), result.subscriptionType, deps.gatewayActive, locale);
+    return formatUsageReport(result.data, (deps.now ?? Date.now)(), result.subscriptionType, locale);
   } catch {
     return ownerT("usage", locale ?? "en")("failure.badResponse");
   }

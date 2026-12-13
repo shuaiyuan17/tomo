@@ -18,10 +18,6 @@ import { formatDateTime, formatLocale, formatNumber, joinText, ownerT, raw, type
 import { switchSessionModel, type ModelSwitchRefusal } from "./model-switch.js";
 import { buildSessionCostReport } from "../costs.js";
 import { usageDataDir } from "../usage/dir.js";
-import {
-  CHATGPT_SUBSCRIPTION_DEFAULT_MODEL,
-  liteLlmModeLabel,
-} from "../litellm.js";
 import { log } from "../logger.js";
 import { formatTomoEvent } from "../tomo-event.js";
 import { PetStore, PetUnreadableError, type PetState } from "../mcp/pet-store.js";
@@ -31,7 +27,6 @@ import { mergeMcpStatus, type McpLiveRead, type MergedMcpStatus } from "../mcp/s
 import { ClaudeLoginManager } from "./claude-login.js";
 import { buildUsageReport } from "./usage.js";
 import { limitsLogFor } from "../usage/limits-log.js";
-import { litellmRoutesModel } from "../litellm.js";
 import { TASKS_COMMAND } from "../channels/chat-commands.js";
 import type { SessionTaskList } from "../web/tasks.js";
 import { formatTaskList, startOfLocalDay } from "./tasks-command.js";
@@ -43,11 +38,9 @@ import { RELAUNCH_ON_EXIT_ENV } from "../startup-errors.js";
 export { backupConfigFile } from "./model-switch.js";
 
 /** The chat reply for a refused /model switch. */
-function modelRefusalText(t: OwnerT<"commands">, reason: ModelSwitchRefusal, arg: string, resolved: string): OwnerText {
+function modelRefusalText(t: OwnerT<"commands">, reason: ModelSwitchRefusal, arg: string): OwnerText {
   switch (reason) {
-    case "unknown_model": return t("model.unknown", { arg, aliases: Object.keys(MODEL_ALIASES).join(", "), direct: DEFAULT_MODEL, gateway: CHATGPT_SUBSCRIPTION_DEFAULT_MODEL });
-    case "gateway_required": return t("model.gatewayRequired", { model: resolved });
-    case "gateway_unroutable": return t("model.gatewayUnroutable", { example: CHATGPT_SUBSCRIPTION_DEFAULT_MODEL });
+    case "unknown_model": return t("model.unknown", { arg, aliases: Object.keys(MODEL_ALIASES).join(", "), direct: DEFAULT_MODEL });
     case "persist_failed": return t("model.persistFailed");
     // Only reachable with options /model does not pass.
     case "turn_in_flight": return t("model.turnInFlight");
@@ -235,9 +228,6 @@ export class ChatCommandHandler {
         for (const [shortName, fullName] of Object.entries(MODEL_ALIASES)) {
           lines.push(sameModel(fullName, current) ? t("model.aliasActive", { alias: shortName, model: fullName }) : t("model.alias", { alias: shortName, model: fullName }));
         }
-        if (config.litellm?.baseUrl) {
-          lines.push(t("model.gatewayModels", { example: CHATGPT_SUBSCRIPTION_DEFAULT_MODEL }));
-        }
         lines.push(t("model.directIds", { example: DEFAULT_MODEL }));
         await this.reply(channel, chatId, joinText(lines));
         return;
@@ -247,7 +237,7 @@ export class ChatCommandHandler {
       const outcome = switchSessionModel({ modelOverrides: this.deps.modelOverrides,
         closeToResume: (sessionKey) => this.deps.closeToResume(sessionKey) }, key, arg);
       if (!outcome.ok) {
-        await this.reply(channel, chatId, modelRefusalText(t, outcome.reason, arg, outcome.model ?? arg));
+        await this.reply(channel, chatId, modelRefusalText(t, outcome.reason, arg));
         return;
       }
       const resolved = outcome.model;
@@ -329,12 +319,8 @@ export class ChatCommandHandler {
         await this.reply(channel, chatId, !config.owner ? t("noOwnerRetry", { command: "usage" }) : t("usage.ownerOnly"));
         return;
       }
-      // Classify gateway routing the same way the SDK does — from the session's
-      // effective model, not merely "is a gateway configured".
-      const effectiveModel = this.deps.modelOverrides.get(key) ?? config.model;
       await this.reply(channel, chatId, await buildUsageReport({
           authMethod: config.auth.method,
-          gatewayActive: litellmRoutesModel(config.litellm, effectiveModel),
           onData: (data) => { void limitsLogFor(config.tomoHome).recordOAuthUsage(data); },
         }));
       return;
@@ -356,9 +342,6 @@ export class ChatCommandHandler {
         lines.push(t("status.paused"));
       }
       lines.push(t("status.model", { model }));
-      if (config.litellm?.baseUrl) {
-        lines.push(t("status.gateway", { mode: liteLlmModeLabel(config.litellm.mode) }));
-      }
       lines.push(this.deps.isSessionLive(key) ? t("status.liveYes") : t("status.liveNo"));
 
       // Count from the transcript file, not session.messages — the in-memory

@@ -7,7 +7,6 @@ import { DEFAULT_TODOS, type TodoConfig } from "./todos/limits.js";
 export { DEFAULT_TODOS, type TodoConfig };
 import { type ExternalMcpServerConfig, inspectExternalMcpServers, mcpEntryFingerprints } from "./mcp/external-config.js";
 import type { PluginSpec } from "./agent/plugins.js";
-import { inferLiteLlmMode, type LiteLlmMode } from "./litellm.js";
 import {
   DEFAULT_CONTINUITY_SCRIPT_MAX_OUTPUT_CHARS,
   DEFAULT_CONTINUITY_SCRIPT_TIMEOUT_MS,
@@ -227,15 +226,6 @@ export interface AgentProfile {
  *  not something anyone means to configure. */
 export const RESERVED_AGENT_TYPE = "(unknown)";
 
-export interface LiteLlmConfig {
-  /** Gateway mode. ChatGPT mode documents the subscription/OAuth LiteLLM setup; runtime env wiring is the same. */
-  mode: LiteLlmMode;
-  /** Base URL for a LiteLLM proxy exposing Anthropic-compatible endpoints. */
-  baseUrl: string;
-  /** Proxy API key sent as ANTHROPIC_API_KEY to the Claude Agent SDK child. */
-  apiKey: string;
-}
-
 export interface TomoConfig {
   web: WebConfig;
   /** Anthropic authentication used for direct Claude model sessions. */
@@ -368,8 +358,6 @@ export interface TomoConfig {
    * Default 60 minutes.
    */
   liveSessionIdleTimeoutMs: number;
-  /** Optional LiteLLM gateway. Keeps Claude Agent SDK as the runtime while routing model calls through LiteLLM. */
-  litellm: LiteLlmConfig | null;
   /** External MCP servers from ~/.tomo/config.json. */
   mcpServers: Record<string, ExternalMcpServerConfig>;
   /** MCP tool allowlist entries for external servers. Defaults to mcp__<server>__* for each server. */
@@ -606,7 +594,7 @@ function describeValue(value: unknown, label?: string): string {
   }
 }
 
-/** Last path segment of an issue label: `litellm.apiKey (TOMO_…)` → `apiKey`. */
+/** Last path segment of an issue label: `auth.apiKey (ANTHROPIC_…)` → `apiKey`. */
 function fieldNameOf(label: string): string {
   return label.split(" ")[0].split(".").pop()!.replace(/\[\d+\]$/, "");
 }
@@ -634,7 +622,7 @@ function validated<T>(label: string, schema: Validator<T>, raw: unknown, fallbac
  * Unlike `configIssues` this is not a startup blocker — falling back to the
  * config file is the right outcome. It is recorded because the fallback is
  * otherwise completely silent: nothing (`tomo status`, `tomo config`) prints
- * the *effective* model, token or gateway, so `CLAUDE_MODEL=$TYPO` looks
+ * the *effective* model or token, so `CLAUDE_MODEL=$TYPO` looks
  * exactly like a working override. The daemon logs it once at startup.
  */
 const ignoredEnvOverrides: string[] = [...defaultRuntimePaths.ignoredEnvOverrides];
@@ -668,17 +656,36 @@ export function ignoredEnvOverridesNotice(): string | undefined {
  * owner's chat. Every task's words now go through the session that started
  * it (what "via-main", the default, always did): a config that still says
  * "direct" runs that way. "via-main" stays accepted, and says nothing.
+ *
+ * `litellm` / `TOMO_LITELLM_BASE_URL` / `TOMO_LITELLM_API_KEY` /
+ * `TOMO_LITELLM_MODE` pointed the SDK at a LiteLLM proxy. That gateway was
+ * removed: whatever the block holds is not read (so it cannot be invalid),
+ * and every model call goes to Anthropic. A `provider/model` id that only
+ * the proxy could serve (`chatgpt/gpt-5.5`) is not used either: as the
+ * default `model` it is replaced by DEFAULT_MODEL, and as a
+ * `sessionModelOverrides` entry it is dropped, so that session runs on the
+ * default. The file itself is left as it is.
  */
 const retiredKeys: string[] = [];
 export const retiredConfigKeys: readonly string[] = retiredKeys;
 
 const RETIRED_DIRECT = "subsessions.ownerMessages";
+/** Retired LiteLLM gateway settings that are set (a subset of `retiredKeys`). */
+const retiredGateway: string[] = [];
+const RETIRED_GATEWAY_ENV = ["TOMO_LITELLM_BASE_URL", "TOMO_LITELLM_API_KEY", "TOMO_LITELLM_MODE"] as const;
+const retireGateway = (key: string): void => { retiredKeys.push(key); retiredGateway.push(key); };
+
+/** A LiteLLM `provider/model` id (`chatgpt/gpt-5.5`): no Claude model id has a slash. */
+function isRetiredGatewayModel(model: string): boolean {
+  return /^[a-z][a-z0-9_-]*\/\S+$/i.test(model.trim());
+}
 
 /** The startup warning for `retiredConfigKeys`, or undefined when none is set. */
 export function retiredConfigNotice(): string | undefined {
   if (retiredKeys.length === 0) return undefined;
-  const maxTurns = retiredKeys.filter((k) => k !== RETIRED_DIRECT);
+  const maxTurns = retiredKeys.filter((k) => k !== RETIRED_DIRECT && !retiredGateway.includes(k));
   return [
+    ...(retiredGateway.length > 0 ? [`LiteLLM gateway support was removed; these settings are ignored and model calls go directly to Anthropic (ignoring ${retiredGateway.join(", ")})`] : []),
     ...(maxTurns.length > 0 ? [`maxTurns is no longer used; turns are not capped (ignoring ${maxTurns.join(", ")})`] : []),
     ...(retiredKeys.includes(RETIRED_DIRECT) ? [`${RETIRED_DIRECT} "direct" is no longer supported; sub-session messages go through the main conversation ("via-main")`] : []),
   ].join("; ");
@@ -1199,24 +1206,6 @@ const continuityScriptEntrySchema = z.union([
   z.looseObject({ path: z.string().optional(), timeoutMs: z.unknown().optional(), maxOutputChars: z.unknown().optional() }),
 ]);
 
-const litellmEntrySchema = z.looseObject({
-  mode: z.unknown().optional(),
-  baseUrl: z.string().optional(),
-  apiKey: z.string().optional(),
-});
-
-function parseLiteLlmConfig(raw: unknown, defaultModel: string): LiteLlmConfig | null {
-  const entry = validated("litellm", litellmEntrySchema, raw, {});
-  const baseUrl = String(envVar("TOMO_LITELLM_BASE_URL") ?? entry.baseUrl ?? "").trim();
-  if (!baseUrl) return null;
-
-  return {
-    mode: inferLiteLlmMode(envVar("TOMO_LITELLM_MODE") ?? entry.mode, defaultModel),
-    baseUrl,
-    apiKey: String(envVar("TOMO_LITELLM_API_KEY") ?? entry.apiKey ?? "").trim(),
-  };
-}
-
 /** `$VAR` / `${VAR}` / leading `~` expansion, with no opinion about what a
  *  path that is still relative afterwards should mean — callers decide that.
  *  An unset variable expands to the empty string, as a shell does. */
@@ -1548,12 +1537,24 @@ function buildConfig(): TomoConfig {
     Object.keys(mcpServers).map((serverName) => `mcp__${serverName}__*`),
   );
 
-  const model = validated(
+  // The removed LiteLLM gateway (see `retiredConfigKeys`): never parsed, so a
+  // stale block cannot keep the daemon from starting.
+  if (file.litellm !== undefined && file.litellm !== null) retireGateway("litellm");
+  for (const name of RETIRED_GATEWAY_ENV) if (process.env[name]?.trim()) retireGateway(name);
+
+  const configuredModel = validated(
     "model (CLAUDE_MODEL)",
     z.string().min(1, "expected a non-empty model name"),
     envVar("CLAUDE_MODEL") ?? file.model,
     DEFAULT_MODEL,
   );
+  const model = isRetiredGatewayModel(configuredModel) ? DEFAULT_MODEL : configuredModel;
+  if (model !== configuredModel) retireGateway(`model "${configuredModel}" (using ${DEFAULT_MODEL})`);
+  const sessionModelOverrides: Record<string, string> = {};
+  for (const [key, override] of Object.entries(validated("sessionModelOverrides", z.record(z.string(), z.string()), file.sessionModelOverrides, {}))) {
+    if (isRetiredGatewayModel(override)) retireGateway(`sessionModelOverrides.${key} "${override}"`);
+    else sessionModelOverrides[key] = override;
+  }
 
   // Hoisted out of the returned object because saveInboundFiles defaults to it.
   const saveInboundImages = validated("saveInboundImages", boolLike, file.saveInboundImages, true);
@@ -1628,7 +1629,7 @@ function buildConfig(): TomoConfig {
       envVar("IMESSAGE_PASSIVE_TYPING_START_DELAY_MS") ?? channels.imessage?.passiveTypingStartDelayMs,
       DEFAULT_IMESSAGE_PASSIVE_TYPING_START_DELAY_MS,
     ),
-    sessionModelOverrides: validated("sessionModelOverrides", z.record(z.string(), z.string()), file.sessionModelOverrides, {}),
+    sessionModelOverrides,
     sessionEffortOverrides: validated("sessionEffortOverrides", z.record(z.string(), effortSchema), file.sessionEffortOverrides, {}),
     channelAllowlists: Object.fromEntries(
       Object.entries(channels).flatMap(([name, ch]) => (ch.allowlist ? [[name, ch.allowlist]] : [])),
@@ -1688,7 +1689,6 @@ function buildConfig(): TomoConfig {
       envVar("TOMO_LIVE_SESSION_IDLE_TIMEOUT_MS") ?? file.liveSessionIdleTimeoutMs,
       DEFAULT_LIVE_SESSION_IDLE_TIMEOUT_MS,
     ),
-    litellm: parseLiteLlmConfig(file.litellm, model),
     mcpServers,
     mcpAllowedTools,
     plugins: parsePlugins(file.plugins),

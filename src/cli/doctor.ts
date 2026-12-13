@@ -57,10 +57,11 @@ export interface DoctorEnv {
   /** Darwin kernel major version (macOS 14 = 23); null elsewhere. */
   darwinMajor: number | null;
   configIssues: readonly string[];
+  /** `retiredConfigNotice()`: settings still in the config that no longer do anything. */
+  retiredConfigNotice?: string;
   authMethod: string;
   /** Why the configured Anthropic authentication can't work, or null. */
   authError: string | null;
-  liteLlmConfigured: boolean;
   owner: OwnerConfig | undefined;
   telegramToken: string | undefined;
   imessageEnabled: boolean;
@@ -115,7 +116,9 @@ export async function runDoctorChecks(env: DoctorEnv): Promise<CheckResult[]> {
 
   // Config
   add(env.configIssues.length === 0
-    ? { name: "Config", status: "ok", detail: "valid" }
+    ? env.retiredConfigNotice
+      ? { name: "Config", status: "warn", detail: env.retiredConfigNotice, fix: "Remove the setting from ~/.tomo/config.json (or the environment); Tomo runs the same without it" }
+      : { name: "Config", status: "ok", detail: "valid" }
     : { name: "Config", status: "fail", detail: env.configIssues[0] + (env.configIssues.length > 1 ? ` (and ${env.configIssues.length - 1} more)` : ""), fix: "Fix the value in ~/.tomo/config.json, or change it with `tomo config`" });
 
   // Claude
@@ -131,9 +134,7 @@ export async function runDoctorChecks(env: DoctorEnv): Promise<CheckResult[]> {
     const auth = await env.claudeAuth();
     if (auth.kind === "logged-in") add({ name: "Claude", status: "ok", detail: "a stored login was found (not checked with Anthropic)" });
     else if (auth.kind === "logged-out") {
-      add(env.liteLlmConfigured
-        ? { name: "Claude", status: "warn", detail: "not signed in; fine only if every model goes through LiteLLM", fix: "Run `tomo login` if Tomo should also use Claude" }
-        : { name: "Claude", status: "fail", detail: "no stored Claude login found, so Tomo can't answer", fix: "Run `tomo login`" });
+      add({ name: "Claude", status: "fail", detail: "no stored Claude login found, so Tomo can't answer", fix: "Run `tomo login`" });
     } else if (auth.kind === "missing") {
       add({ name: "Claude", status: "fail", detail: `Tomo's Claude Code program did not run (${auth.detail})`, fix: "Reinstall Tomo: npm install -g tomo-ai" });
     } else {
@@ -477,7 +478,7 @@ export async function claudeLoginState(
 async function realDoctorEnv(): Promise<DoctorEnv> {
   const { execFile } = await import("node:child_process");
   const { release } = await import("node:os");
-  const { config, configIssues, imessageConfigured } = await import("../config.js");
+  const { config, configIssues, imessageConfigured, retiredConfigNotice } = await import("../config.js");
   const { resolveClaudeExecutable } = await import("../agent/claude-login.js");
   const { readClaudeCredentials } = await import("../agent/usage-credentials.js");
   const { isRecordedProcessLive, readPidFileRecord } = await import("./pidfile.js");
@@ -503,9 +504,9 @@ async function realDoctorEnv(): Promise<DoctorEnv> {
     platform: process.platform,
     darwinMajor: process.platform === "darwin" ? Number(release().split(".")[0]) : null,
     configIssues,
+    retiredConfigNotice: retiredConfigNotice(),
     authMethod: config.auth.method,
     authError: config.auth.error,
-    liteLlmConfigured: config.litellm !== null,
     owner: config.owner,
     telegramToken: config.telegramToken || undefined,
     imessageEnabled: imessageConfigured(config),

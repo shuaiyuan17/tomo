@@ -3,9 +3,8 @@ import { dirname } from "node:path";
 import { config, CONFIG_BACKUP_PATH, CONFIG_PATH } from "../config.js";
 import { withConfigLockSync } from "../config-file.js";
 import { backupFileIfExistsSync, writeJsonAtomicSync } from "../fs-utils.js";
-import { CHATGPT_SUBSCRIPTION_DEFAULT_MODEL, CHATGPT_SUBSCRIPTION_MODE, isChatGptSubscriptionModel } from "../litellm.js";
 import { log } from "../logger.js";
-import { MODEL_ALIASES, isLiteLlmProviderModel, canonicalModelId, modelLabel, resolveModelName, sameModel } from "../models.js";
+import { MODEL_ALIASES, canonicalModelId, modelLabel, resolveModelName, sameModel } from "../models.js";
 import type { WebModelView } from "../web/protocol.js";
 import { effectiveEffort } from "./effort.js";
 
@@ -14,7 +13,7 @@ import { effectiveEffort } from "./effort.js";
  * the web Study, so validation, persistence and the session restart cannot
  * drift between them:
  *
- *   resolve the name → check LiteLLM routing → persist
+ *   resolve the name → persist
  *   `sessionModelOverrides[key]` to config.json under the config lock → update
  *   the in-memory override map → close the live session, so the next turn
  *   starts a fresh SDK child on the new model (the SDK session id is kept).
@@ -24,12 +23,8 @@ import { effectiveEffort } from "./effort.js";
  */
 
 export type ModelSwitchRefusal =
-  /** Not an alias, a known id, a direct model id or a LiteLLM provider/model name. */
+  /** Not an alias, a known id or a direct model id. */
   | "unknown_model"
-  /** A LiteLLM provider/model name, but no gateway is configured. */
-  | "gateway_required"
-  /** The configured ChatGPT-subscription gateway only routes chatgpt/* models. */
-  | "gateway_unroutable"
   /** `expectedCurrent` was given and the session's model is no longer it. */
   | "model_changed"
   /** `hasTurnInFlight` was given and says a turn is running on the session. */
@@ -66,16 +61,10 @@ export function currentSessionModel(overrides: ReadonlyMap<string, string>, key:
   return overrides.get(key) ?? config.model;
 }
 
-/** Resolve and validate a model name against the configured gateway, without changing anything. */
-export function validateModelChoice(input: string): { ok: true; model: string } | { ok: false; reason: "unknown_model" | "gateway_required" | "gateway_unroutable"; model?: string } {
+/** Resolve and validate a model name, without changing anything. */
+export function validateModelChoice(input: string): { ok: true; model: string } | { ok: false; reason: "unknown_model"; model?: string } {
   const resolved = resolveModelName(input);
   if (!resolved) return { ok: false, reason: "unknown_model" };
-  if (isLiteLlmProviderModel(resolved)) {
-    if (!config.litellm?.baseUrl) return { ok: false, reason: "gateway_required", model: resolved };
-    if (config.litellm.mode === CHATGPT_SUBSCRIPTION_MODE && !isChatGptSubscriptionModel(resolved)) {
-      return { ok: false, reason: "gateway_unroutable", model: resolved };
-    }
-  }
   return { ok: true, model: resolved };
 }
 
@@ -95,9 +84,7 @@ export function switchSessionModel(deps: ModelSwitchDeps, key: string, input: st
   if (!persistModelOverride(key, target.model)) return { ok: false, reason: "persist_failed", model: target.model };
   deps.modelOverrides.set(key, target.model);
   // Model changes require a fresh SDK child process, but keep the SDK
-  // session ID so continuity survives switching between Claude and LiteLLM.
-  // getOrCreateLiveSession repairs provider-specific JSONL quirks before
-  // resuming.
+  // session ID so continuity survives the switch.
   deps.closeToResume(key);
   return { ok: true, model: target.model, previous, changed: true };
 }
@@ -123,14 +110,9 @@ export function describeSessionModel(overrides: ReadonlyMap<string, string>, key
     model: { id: current, label: modelLabel(current) },
     defaultModel: { id: defaultModel, label: modelLabel(defaultModel) },
     overridden: overrides.has(key),
-    effort: effectiveEffort(config, key, current),
+    effort: effectiveEffort(config, key),
     busy,
     options: modelChoices(),
-    gateway: {
-      configured: !!config.litellm?.baseUrl,
-      chatgptOnly: !!config.litellm?.baseUrl && config.litellm.mode === CHATGPT_SUBSCRIPTION_MODE,
-      example: CHATGPT_SUBSCRIPTION_DEFAULT_MODEL,
-    },
   };
 }
 

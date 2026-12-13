@@ -1358,7 +1358,6 @@ export class LiveSessionManager {
         resume: !!resumeId,
         ...(sharedPrompt && !subsession ? { prompt: "shared" } : {}),
         model: opts.model,
-        gateway: opts.env?.ANTHROPIC_BASE_URL ? "litellm" : "native",
       },
       "Live session created",
     );

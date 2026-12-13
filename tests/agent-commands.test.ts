@@ -43,8 +43,6 @@ import { CHAT_COMMAND_NAMES } from "../src/channels/chat-commands.js";
 
 installAgentTestHooks();
 
-const CHATGPT_GATEWAY = { mode: "chatgpt-subscription" as const, baseUrl: "http://localhost:4000", apiKey: "sk-litellm-test" };
-
 /** config.json as the daemon left it on disk. */
 function readConfigFile(): { model?: string; sessionModelOverrides?: Record<string, string> } {
   return JSON.parse(readFileSync(agentEnv.configFilePath, "utf-8")) as { model?: string; sessionModelOverrides?: Record<string, string> };
@@ -621,66 +619,6 @@ describe("chat commands", () => {
     await agent.stop();
   });
 
-  it("routes back through the ChatGPT gateway after switching from a Claude model", async () => {
-    resetConfig({
-      identities: [ownerIdentity("owner", { telegram: "12345" })],
-      model: "chatgpt/gpt-5.5",
-      litellm: {
-        mode: "chatgpt-subscription",
-        baseUrl: "http://localhost:4000",
-        apiKey: "sk-litellm-test",
-      },
-    });
-    const agent = new Agent();
-    const tg = new MockChannel("telegram");
-    agent.addChannel(tg);
-
-    await tg.simulateMessage(makeMsg({ chatId: "12345", text: "ChatGPT turn" }));
-    await drainQueue(agent);
-
-    await tg.simulateCommand("model", "12345", "TestUser", "opus-1m", "12345");
-    await tg.simulateMessage(makeMsg({ chatId: "12345", text: "Claude turn" }));
-    await drainQueue(agent);
-
-    expect(lastQueryOptions().model).toBe("claude-opus-5-5");
-    expect(lastQueryOptions().env?.ANTHROPIC_BASE_URL).toBeUndefined();
-
-    await tg.simulateCommand("model", "12345", "TestUser", "chatgpt/gpt-5.5", "12345");
-    await tg.simulateMessage(makeMsg({ chatId: "12345", text: "Back to ChatGPT" }));
-    await drainQueue(agent);
-
-    const back = lastQueryOptions();
-    expect(back.model).toBe("chatgpt/gpt-5.5");
-    expect(back.resume).toBe("mock-sdk-session-123");
-    expect(back.env?.ANTHROPIC_BASE_URL).toBe("http://localhost:4000");
-    expect(back.env?.ANTHROPIC_API_KEY).toBe("sk-litellm-test");
-
-    await agent.stop();
-  });
-
-  it("/status shows LiteLLM gateway mode", async () => {
-    resetConfig({
-      litellm: {
-        mode: "chatgpt-subscription",
-        baseUrl: "http://localhost:4000",
-        apiKey: "sk-litellm-test",
-      },
-    });
-    const agent = new Agent();
-    const tg = new MockChannel("telegram");
-    agent.addChannel(tg);
-
-    await tg.simulateMessage(makeMsg({ chatId: "12345", text: "Hi" }));
-    await drainQueue(agent);
-    tg.clearDelivered();
-
-    await tg.simulateCommand("status", "12345", "TestUser");
-
-    expect(tg.sent[0].text).toContain("Gateway: LiteLLM (ChatGPT subscription)");
-
-    await agent.stop();
-  });
-
   it("/model persists a session override to config", async () => {
     resetConfig({ identities: [ownerIdentity("owner", { telegram: "12345" })] });
     const agent = new Agent();
@@ -727,9 +665,8 @@ describe("chat commands", () => {
   it.each([
     { name: "a known full model id", arg: "claude-opus-4-8[1m]" },
     { name: "a future direct model id", arg: "claude-sonnet-5-1" },
-    { name: "a LiteLLM provider/model name when a gateway is configured", arg: "chatgpt/gpt-5.5", litellm: CHATGPT_GATEWAY },
-  ])("/model accepts $name", async ({ arg, litellm }) => {
-    resetConfig({ identities: [ownerIdentity("owner", { telegram: "12345" })], ...(litellm ? { litellm } : {}) });
+  ])("/model accepts $name", async ({ arg }) => {
+    resetConfig({ identities: [ownerIdentity("owner", { telegram: "12345" })] });
     const agent = new Agent();
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
@@ -744,11 +681,11 @@ describe("chat commands", () => {
   });
 
   it.each([
-    { name: "a non-chatgpt provider model in ChatGPT subscription mode", arg: "openrouter/openai/gpt-4o-mini", litellm: CHATGPT_GATEWAY, reply: "only routes chatgpt/* models" },
-    { name: "a LiteLLM provider/model name without a gateway", arg: "chatgpt/gpt-5.5", reply: "needs a LiteLLM gateway" },
+    // The gateway that served provider/model names was removed.
+    { name: "a provider/model name", arg: "chatgpt/gpt-5.5", reply: "Unknown model" },
     { name: "an invalid model name", arg: "not a model", reply: "Unknown model" },
-  ])("/model rejects $name and does not write config", async ({ arg, litellm, reply }) => {
-    resetConfig({ identities: [ownerIdentity("owner", { telegram: "12345" })], ...(litellm ? { litellm } : {}) });
+  ])("/model rejects $name and does not write config", async ({ arg, reply }) => {
+    resetConfig({ identities: [ownerIdentity("owner", { telegram: "12345" })] });
     const agent = new Agent();
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);

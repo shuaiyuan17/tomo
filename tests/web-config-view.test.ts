@@ -12,13 +12,14 @@ afterEach(() => { rmSync(root, { recursive: true, force: true }); });
 
 describe("config view", () => {
   const secrets = ["123456:AAH-telegram-bot-token-value", "sk-ant-synthetic-api-key-0001", "synthetic-group-secret", "env-secret-value-0001",
-    "header-secret-value-0001", "https://user:pw-synthetic@example.test/v1", "litellm-key-value-0001"];
+    "header-secret-value-0001", "https://user:pw-synthetic@example.test/v1", "unlisted-key-value-0001"];
   const file = {
     model: "claude-opus-5-5",
     channels: { telegram: { token: secrets[0], allowlist: ["12345"] } },
     auth: { apiKey: secrets[1] },
     groupSecret: secrets[2],
-    litellm: { baseUrl: secrets[5], apiKey: secrets[6] },
+    // A block config.ts does not read (a removed or future feature): masked like any other.
+    unlisted: { baseUrl: secrets[5], apiKey: secrets[6] },
     mcpServers: {
       search: { type: "stdio", command: "npx", args: ["--token", "x"], env: { SEARCH_KEY: secrets[3] }, timeout: 30, enabled: true },
       remote: { type: "http", url: "https://mcp.example.test/mcp", headers: { Authorization: secrets[4] }, enabled: false },
@@ -36,7 +37,7 @@ describe("config view", () => {
     expect(at("channels.telegram.allowlist")).toMatchObject({ secret: false, value: ["12345"] });
     expect(at("channels.telegram.token")).toEqual({ path: ["channels", "telegram", "token"], secret: true, set: true, length: secrets[0].length });
     expect(at("groupSecret")).toMatchObject({ secret: true, set: true });
-    expect(at("litellm.baseUrl")).toMatchObject({ secret: true });
+    expect(at("unlisted.baseUrl")).toMatchObject({ secret: true });
     // Every MCP value except the safe list is opaque, whatever its key is called.
     expect(at("mcpServers.search.command")).toMatchObject({ secret: true });
     expect(at("mcpServers.search.args")).toMatchObject({ secret: true });

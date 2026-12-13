@@ -52,7 +52,7 @@ describe("sdkOptions: the session key in the child env", () => {
  * `@path` mentions are expanded by the CLI with no tool call, so the PreToolUse
  * private-memory guard cannot see them. CLAUDE_CODE_DISABLE_FILE_MENTIONS must
  * reach EVERY SDK child — including the branch that used to return no env at
- * all (no session context, subscription auth, no gateway).
+ * all (no session context, subscription auth).
  */
 describe("sdkOptions: the id of a new conversation", () => {
   const id = "0b9c2e1a-7a0f-4d55-9c3e-2f6f3c1d8a10";
@@ -81,10 +81,6 @@ describe("sdkOptions disables @file mentions", () => {
       mockConfig.auth = { ...mockConfig.auth, method: "api-key", apiKey: "sk-test" } as typeof mockConfig.auth;
       return sdkOptions(internalServer);
     }],
-    ["LiteLLM gateway", () => {
-      mockConfig.litellm = { mode: "anthropic-compatible", baseUrl: "http://127.0.0.1:4000", apiKey: "gw" };
-      return sdkOptions(internalServer);
-    }],
   ];
   for (const [label, build] of cases) {
     it(`sets CLAUDE_CODE_DISABLE_FILE_MENTIONS=1 (${label})`, () => {
@@ -93,7 +89,6 @@ describe("sdkOptions disables @file mentions", () => {
       try {
         expect(opts.env?.CLAUDE_CODE_DISABLE_FILE_MENTIONS).toBe("1");
       } finally {
-        mockConfig.litellm = null;
         resetConfig();
       }
     });
@@ -101,60 +96,37 @@ describe("sdkOptions disables @file mentions", () => {
 });
 
 /**
- * Where a session's credentials go. A generic anthropic-compatible LiteLLM
- * proxy routes every session; a chatgpt-subscription proxy serves only its
- * chatgpt/* models, so a Claude-model session must bypass it — and scrub a
- * gateway URL the daemon itself inherited. A direct Anthropic key never
- * reaches a gateway. (The Agent-level twin, a /model switch back and forth,
- * is in tests/agent-commands.test.ts.)
+ * Where a session's credentials go: model calls go to Anthropic directly, with
+ * the configured API key or (subscription auth) none. A base URL or key the
+ * daemon itself inherited is not handed to a session.
  */
-describe("buildSdkEnv: gateway and API-key routing", () => {
+describe("buildSdkEnv: API-key routing", () => {
   afterEach(() => { vi.unstubAllEnvs(); });
 
-  const gateway = (mode: "anthropic-compatible" | "chatgpt-subscription", apiKey = "sk-litellm-test") =>
-    ({ mode, baseUrl: "http://localhost:4000", apiKey });
   const apiKeyAuth = (apiKey: string, apiKeySource: "config" | "environment" = "config") =>
     ({ method: "api-key" as const, apiKey, apiKeySource, error: null });
 
   it.each([
     {
-      name: "an anthropic-compatible gateway gets its own key, never the direct one",
-      config: { auth: apiKeyAuth("sk-anthropic-direct"), litellm: gateway("anthropic-compatible") },
-      expected: { ANTHROPIC_BASE_URL: "http://localhost:4000", ANTHROPIC_API_KEY: "sk-litellm-test" },
-    },
-    {
-      name: "a gateway without a key of its own gets no inherited Anthropic key",
-      parentEnv: { ANTHROPIC_API_KEY: "sk-anthropic-parent" },
-      config: { auth: apiKeyAuth("sk-anthropic-parent", "environment"), litellm: gateway("anthropic-compatible", "") },
-      expected: { ANTHROPIC_BASE_URL: "http://localhost:4000", ANTHROPIC_API_KEY: undefined },
-    },
-    {
-      name: "a direct Claude session gets the configured Anthropic key and no gateway",
+      name: "a session under api-key auth gets the configured Anthropic key and no base URL",
       sessionKey: "telegram:-100123",
       config: { auth: apiKeyAuth("sk-anthropic-test") },
       expected: { ANTHROPIC_BASE_URL: undefined, ANTHROPIC_API_KEY: "sk-anthropic-test" },
     },
     {
-      name: "a chatgpt-subscription gateway routes its own chatgpt/* model",
-      model: "chatgpt/gpt-5.5",
-      config: { litellm: gateway("chatgpt-subscription") },
-      expected: { ANTHROPIC_BASE_URL: "http://localhost:4000", ANTHROPIC_API_KEY: "sk-litellm-test" },
-    },
-    {
-      name: "a chatgpt-subscription gateway is bypassed, inherited URL scrubbed, for a Claude model",
-      parentEnv: { ANTHROPIC_BASE_URL: "http://localhost:4000" },
+      name: "an inherited base URL and key are scrubbed under subscription auth",
+      parentEnv: { ANTHROPIC_BASE_URL: "http://localhost:4000", ANTHROPIC_API_KEY: "sk-anthropic-parent" },
       model: "claude-sonnet-5[1m]",
-      config: { litellm: gateway("chatgpt-subscription") },
+      config: {},
       expected: { ANTHROPIC_BASE_URL: undefined, ANTHROPIC_API_KEY: undefined },
     },
     {
       // The daemon's own ANTHROPIC_API_KEY (auth resolves it as source
-      // "environment") must survive the bypass: the session goes to Anthropic
-      // direct, so it needs that key, not the gateway's.
-      name: "a chatgpt-subscription gateway is bypassed and the inherited Anthropic key kept, for a Claude model",
+      // "environment") is the session's key.
+      name: "an inherited base URL is scrubbed and the environment's Anthropic key kept",
       parentEnv: { ANTHROPIC_BASE_URL: "http://localhost:4000", ANTHROPIC_API_KEY: "sk-anthropic-parent" },
       model: "claude-sonnet-5[1m]",
-      config: { auth: apiKeyAuth("sk-anthropic-parent", "environment"), litellm: gateway("chatgpt-subscription") },
+      config: { auth: apiKeyAuth("sk-anthropic-parent", "environment") },
       expected: { ANTHROPIC_BASE_URL: undefined, ANTHROPIC_API_KEY: "sk-anthropic-parent" },
     },
   ])("$name", ({ parentEnv, config, model, sessionKey, expected }) => {
@@ -210,7 +182,7 @@ describe("buildSdkEnv: gateway and API-key routing", () => {
   });
 
   it("keeps the 1-hour prompt-cache TTL on unless the environment says otherwise", () => {
-    // Without the flag, api-key and gateway auth silently drop to the 5-minute
+    // Without the flag, api-key auth silently drops to the 5-minute
     // TTL and idle sessions re-pay full cache writes on their system prompts.
     resetConfig({ auth: apiKeyAuth("sk-anthropic-test") });
     vi.stubEnv("ENABLE_PROMPT_CACHING_1H", undefined);
@@ -225,7 +197,7 @@ describe("sdkOptions: the serving model, named in the system prompt", () => {
   // states it, resolved from an alias to its concrete id.
   it.each([
     { name: "a Claude alias, resolved", config: { model: "sonnet" }, contains: ["# RUNTIME", "claude-sonnet-5"] },
-    { name: "a LiteLLM gateway model", config: { model: "chatgpt/gpt-5.5", litellm: { mode: "chatgpt-subscription" as const, baseUrl: "http://localhost:4000", apiKey: "sk-litellm-test" } }, contains: ["# RUNTIME", "chatgpt/gpt-5.5"] },
+    { name: "an id Tomo does not know, as given", config: { model: "future-model-20270101" }, contains: ["# RUNTIME", "future-model-20270101"] },
   ])("$name", ({ config, contains }) => {
     resetConfig(config);
     const prompt = (sdkOptions(internalServer, undefined, undefined, { sessionKey: "dm:shuai" }).systemPrompt as unknown as string[]).join("\n\n");
@@ -447,10 +419,6 @@ describe("sdkOptions effort", () => {
     expect(sdkOptions(internalServer, undefined, "claude-opus-5").effort).toBe("medium");
   });
 
-  it("is not sent to a non-Claude LiteLLM provider model", () => {
-    resetConfig({ effort: "high", model: "chatgpt/gpt-5.5" });
-    expect("effort" in sdkOptions(internalServer)).toBe(false);
-  });
 });
 
 // No session caps its turns. Left out, the SDK passes no --max-turns to the
@@ -510,11 +478,6 @@ describe("sdkOptions thinking display", () => {
     expect(sdkOptions(internalServer).thinking).toBeUndefined();
 
     resetConfig({ showThinking: false, model: "claude-sonnet-4-5" });
-    expect(sdkOptions(internalServer).thinking).toBeUndefined();
-  });
-
-  it("sends no thinking option to a LiteLLM provider model", () => {
-    resetConfig({ showThinking: true, model: "chatgpt/gpt-5.5" });
     expect(sdkOptions(internalServer).thinking).toBeUndefined();
   });
 });

@@ -20,14 +20,18 @@
  * a shell command already running.
  */
 import { spawn, type ChildProcess } from "node:child_process";
+import { createHash, type Hash } from "node:crypto";
 import { z } from "zod";
 import { log } from "../../logger.js";
+import { normalizeTimeoutMs } from "../turn-timeouts.js";
 
 export const ACP_PROTOCOL_VERSION = 1;
 /** A line longer than this from the agent ends the connection (a runaway or a wrong program). */
 const LINE_MAX = 16 * 1024 * 1024;
 /** How much of the agent's stderr is kept for a failure's detail. */
 const STDERR_KEEP = 2000;
+/** Each setup RPC has a fixed deadline, even while a load replays history. */
+const SETUP_TIMEOUT_MS = 60_000;
 
 /** An error response from the agent. */
 export class AcpRpcError extends Error {
@@ -114,8 +118,56 @@ export interface AcpSessionSetup {
   systemPrompt?: string;
 }
 
+interface ToolProgress { status: "pending" | "in_progress" | "done"; output?: string }
+
+const toolText = z.object({ type: z.literal("content"), content: z.object({ type: z.literal("text"), text: z.string().min(1) }) });
+
+// One build can stay in_progress for longer than a prompt's idle limit.
+// Keep a fingerprint, not its output: same-size changes count, repeated
+// snapshots (even with changing metadata) do not.
+function outputFingerprint(content: unknown): string | undefined {
+  if (!Array.isArray(content)) return undefined;
+  let hash: Hash | undefined;
+  for (const part of content) {
+    const block = toolText.safeParse(part);
+    if (!block.success) continue;
+    hash ??= createHash("sha256");
+    hash.update(block.data.content.text);
+  }
+  return hash?.digest("hex");
+}
+
+// Only a prompt can earn more time. Heartbeats, usage reports, replay,
+// stderr and repeat status snapshots do not show the turn is advancing.
+function madeProgress(update: AcpSessionUpdate, tools: Map<string, ToolProgress>): boolean {
+  if (update.sessionUpdate === "agent_message_chunk" || update.sessionUpdate === "agent_thought_chunk") {
+    const content = update.content;
+    return !!content && typeof content === "object" && "text" in content && typeof content.text === "string" && content.text.length > 0;
+  }
+  if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") return false;
+  const id = update.toolCallId;
+  if (typeof id !== "string" || !id) return false;
+  const previous = tools.get(id);
+  if (previous?.status === "done") return false;
+  // ACP updates may omit unchanged fields, including the current status.
+  const status = update.status ?? previous?.status;
+  if (status === "completed" || status === "failed") {
+    tools.set(id, { status: "done" });
+  } else if (status === "in_progress") {
+    const output = outputFingerprint(update.content);
+    if (previous?.status === status && (!output || previous.output === output)) return false;
+    tools.set(id, { status, output });
+  } else {
+    if (previous) return false;
+    tools.set(id, { status: "pending" });
+  }
+  return true;
+}
+
 interface Pending {
   method: string;
+  timer: NodeJS.Timeout;
+  prompt?: { sessionId: string; tools: Map<string, ToolProgress> };
   resolve(value: { result: unknown; seq: number }): void;
   reject(err: Error): void;
 }
@@ -129,28 +181,33 @@ export class AcpConnection {
   private buffer = "";
   private stderrTail = "";
   private exited = false;
-  private exitDetail = "";
+  /** The transport can fail before the child actually exits. */
+  private closed?: string;
   private readonly exitWaiters: Array<() => void> = [];
 
-  private constructor(private readonly child: ChildProcess, private readonly handlers: AcpHandlers) {
+  private constructor(private readonly child: ChildProcess, private readonly handlers: AcpHandlers, private readonly promptIdleMs: number) {
     child.stdout?.setEncoding("utf8");
     child.stdout?.on("data", (chunk: string) => this.onData(chunk));
     child.stderr?.setEncoding("utf8");
     child.stderr?.on("data", (chunk: string) => { this.stderrTail = (this.stderrTail + chunk).slice(-STDERR_KEEP); });
-    child.stdin?.on("error", () => { /* the exit handler reports it */ });
+    child.stdin?.on("error", () => this.disconnect("lost stdin"));
+    child.stdin?.on("close", () => this.disconnect("closed stdin"));
+    child.stdout?.on("error", () => this.disconnect("lost stdout"));
+    child.stdout?.on("close", () => this.disconnect("closed stdout"));
+    child.stdout?.on("end", () => this.disconnect("ended stdout"));
     child.on("error", (err) => this.onExit(`could not start: ${err.message}`));
     child.on("exit", (code, signal) => this.onExit(signal ? `ended by ${signal}` : `exited with code ${code}`));
   }
 
   /** Start the agent in its own process group. */
-  static start(spec: AcpSpawnSpec, handlers: AcpHandlers): AcpConnection {
+  static start(spec: AcpSpawnSpec, handlers: AcpHandlers, promptIdleMs?: number): AcpConnection {
     const child = spawn(spec.command, spec.args, {
       cwd: spec.cwd,
       env: { ...process.env, ...spec.env },
       stdio: ["pipe", "pipe", "pipe"],
       detached: true,
     });
-    return new AcpConnection(child, handlers);
+    return new AcpConnection(child, handlers, normalizeTimeoutMs(promptIdleMs));
   }
 
   get pid(): number | undefined {
@@ -158,7 +215,7 @@ export class AcpConnection {
   }
 
   get alive(): boolean {
-    return !this.exited;
+    return this.closed === undefined;
   }
 
   /** The last of the agent's stderr (for a failure's detail; may be empty). */
@@ -254,20 +311,26 @@ export class AcpConnection {
   }
 
   private requestWithSeq(method: string, params: Record<string, unknown>): Promise<{ result: unknown; seq: number }> {
-    if (this.exited) return Promise.reject(new AcpClosedError(`the agent is not running (${this.exitDetail})`));
+    if (this.closed !== undefined) return Promise.reject(new AcpClosedError("the agent " + this.closed));
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { method, resolve, reject });
+      const prompt = method === "session/prompt" && typeof params.sessionId === "string"
+        ? { sessionId: params.sessionId, tools: new Map<string, ToolProgress>() } : undefined;
+      const timer = setTimeout(() => this.disconnect(method + " timed out"), prompt ? this.promptIdleMs : SETUP_TIMEOUT_MS);
+      timer.unref();
+      this.pending.set(id, { method, timer, prompt, resolve, reject });
       this.write({ jsonrpc: "2.0", id, method, params });
     });
   }
 
   private write(message: Record<string, unknown>): void {
-    if (this.exited || !this.child.stdin?.writable) return;
-    this.child.stdin.write(`${JSON.stringify(message)}\n`);
+    if (!this.alive) return;
+    if (!this.child.stdin?.writable) return this.disconnect("cannot write to stdin");
+    try { this.child.stdin.write(`${JSON.stringify(message)}\n`); } catch { this.disconnect("cannot write to stdin"); }
   }
 
   private onData(chunk: string): void {
+    if (!this.alive) return;
     this.buffer += chunk;
     if (this.buffer.length > LINE_MAX && !this.buffer.includes("\n")) {
       log.warn({ pid: this.child.pid }, "ACP agent sent an over-long line; ending it");
@@ -300,6 +363,7 @@ export class AcpConnection {
       const p = this.pending.get(id);
       if (!p) return;
       this.pending.delete(id);
+      clearTimeout(p.timer);
       const error = message.error as { code?: unknown; message?: unknown; data?: unknown } | undefined;
       if (error && typeof error === "object") {
         p.reject(new AcpRpcError(p.method, typeof error.code === "number" ? error.code : -32603, typeof error.message === "string" ? error.message : "error", error.data));
@@ -311,6 +375,9 @@ export class AcpConnection {
     if (method === "session/update" && id === undefined) {
       const u = updateSchema.safeParse(message.params);
       if (u.success) {
+        for (const p of this.pending.values()) {
+          if (p.prompt?.sessionId === u.data.sessionId && madeProgress(u.data.update, p.prompt.tools)) p.timer.refresh();
+        }
         try { this.handlers.onUpdate(u.data.sessionId, u.data.update, seq); } catch (err) { log.warn({ err }, "ACP update handler threw"); }
       }
       return;
@@ -333,14 +400,24 @@ export class AcpConnection {
     this.write({ jsonrpc: "2.0", id, error: { code: -32601, message: `${method} is not supported by this client` } });
   }
 
+  // A broken pipe need not mean the agent exited. Fail every waiter now
+  // and retire the entire group. kill() still waits for the real exit, so
+  // the next turn cannot start a replacement alongside the old agent.
+  private disconnect(detail: string): void {
+    if (!this.alive) return;
+    this.closed = detail;
+    this.signalGroup("SIGKILL");
+    for (const p of this.pending.values()) {
+      clearTimeout(p.timer);
+      p.reject(new AcpClosedError("the agent " + detail));
+    }
+    this.pending.clear();
+  }
+
   private onExit(detail: string): void {
     if (this.exited) return;
     this.exited = true;
-    this.exitDetail = detail;
-    // The agent died (or ended): nothing it started may outlive it.
-    this.signalGroup("SIGKILL");
-    for (const p of this.pending.values()) p.reject(new AcpClosedError(`the agent ${detail}`));
-    this.pending.clear();
+    this.disconnect(detail);
     for (const w of this.exitWaiters.splice(0)) w();
     try { this.handlers.onExit?.(detail); } catch { /* reported */ }
   }

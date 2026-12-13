@@ -61,6 +61,8 @@ export interface AcpBackendDeps {
   /** The fixed sub-session prompt. */
   systemPrompt(): string;
   clientVersion: string;
+  /** Same prompt inactivity limit as a local turn. */
+  promptIdleMs?: number;
   /** Tests: start the agent another way. */
   start?(spec: AcpSpawnSpec, handlers: AcpHandlers): AcpConnection;
 }
@@ -80,13 +82,13 @@ interface Live {
   /** session/load replays history as updates: dropped while it runs. */
   replaying: boolean;
   usage?: { used: number; size: number };
-  turn?: { cancelSent: boolean; refusals: string[] };
+  turn?: { refusals: string[] };
   /** Refusals of a turn that ended on them: told to the next prompt. */
   refusedNote?: string;
   /** Setup in progress (one per task). */
   starting?: Promise<void>;
-  /** Stopped (end): whatever is still running on it ends as `stopped`. */
-  ended?: boolean;
+  /** The first cause wins, even when shutdown follows an owner's stop. */
+  ended?: EndReason;
   /** A prompt went through on this session (mirrors AcpTaskState.prompted). */
   prompted: boolean;
   /** The pinned options checked at setup: a later report that moves one ends the agent. */
@@ -99,15 +101,23 @@ interface Live {
 
 /** Why a turn could not run, in words the owner can act on. */
 class SetupError extends Error {}
-/** The task was stopped while its agent was being started. */
-class StoppedError extends Error {}
+// Keep the first cause on the particular start/agent: shutdown must
+// neither turn a real stop into a resume nor pause an interrupted task.
+type EndReason = "stopped" | "shutdown";
+interface Opening { ended?: EndReason }
+class StoppedError extends Error {
+  constructor(readonly reason: EndReason) { super(reason); }
+}
+function ended(reason: EndReason): TaskTurnOutcome {
+  return reason === "shutdown" ? { ok: false, shutdown: true } : { ok: false, stopped: true };
+}
 
 export class AcpBackend implements TaskBackend {
   readonly kind = "acp" as const;
   readonly traits = ACP_TRAITS;
   private readonly live = new Map<string, Live>();
   /** Starts in progress before the agent process exists (its bridge is opening): a stop cancels them. */
-  private readonly opening = new Map<string, { cancelled: boolean }>();
+  private readonly opening = new Map<string, Opening>();
   /** Tasks whose agent is being ended (its process group not yet gone): the ends in progress. */
   private readonly ending = new Map<string, Set<Promise<void>>>();
 
@@ -124,17 +134,21 @@ export class AcpBackend implements TaskBackend {
     try {
       live = await this.ensureReady(current, state, agent, turn);
     } catch (err) {
-      if (err instanceof StoppedError) return { ok: false, stopped: true };
+      if (err instanceof StoppedError) return ended(err.reason);
       return fail(describe(err, this.live.get(record.id)?.conn.stderr));
     }
+    if (live.ended) return ended(live.ended);
     const parts = [...live.preface];
     if (live.refusedNote) parts.push(live.refusedNote);
     parts.push(turn.resumeOnly || !turn.prompt.trim() ? "Continue the task where you left off." : turn.prompt);
-    const t = { cancelSent: false, refusals: [] as string[] };
+    const t = { refusals: [] as string[] };
     live.turn = t;
     try {
       const { stopReason } = await live.conn.prompt(live.sessionId!, parts.join("\n\n"));
       if (live.violation) return fail(`${live.violation}; the agent was stopped`);
+      // A real completion can race a cancel. Only a cancelled response (or
+      // a closed pipe below) belongs to the stop, never a completed turn.
+      if (stopReason === "cancelled" && live.ended) return ended(live.ended);
       // The prompt went through: what it carried once is not carried again, and a resume needs no instructions.
       live.preface = [];
       delete live.refusedNote;
@@ -148,7 +162,6 @@ export class AcpBackend implements TaskBackend {
         case "max_turn_requests":
           return { ok: true };
         case "cancelled":
-          if (t.cancelSent) return { ok: false, stopped: true };
           // Not ours: the agent ended its turn on a refused permission (Codex's "reject" cancels the turn).
           if (t.refusals.length > 0) live.refusedNote = refusedNote(t.refusals, state.cwd);
           return { ok: true };
@@ -159,7 +172,7 @@ export class AcpBackend implements TaskBackend {
       }
     } catch (err) {
       if (live.violation) return fail(`${live.violation}; the agent was stopped`);
-      if ((t.cancelSent || live.ended) && err instanceof AcpClosedError) return { ok: false, stopped: true };
+      if (live.ended && err instanceof AcpClosedError) return ended(live.ended);
       if (!live.conn.alive) this.drop(record.id);
       return fail(describe(err, live.conn.stderr));
     } finally {
@@ -194,7 +207,7 @@ export class AcpBackend implements TaskBackend {
     if (!live) {
       // The turn is still starting its agent (waiting for the last one to be gone, or opening the bridge): it ends stopped.
       const opening = this.opening.get(record.id);
-      if (opening) { opening.cancelled = true; return true; }
+      if (opening) { opening.ended ??= "stopped"; return true; }
       // Already being ended (an interrupt just before this one): the turn ends stopped all the same.
       return this.ending.has(record.id);
     }
@@ -252,7 +265,7 @@ export class AcpBackend implements TaskBackend {
 
   /** Daemon shutdown: end every agent. */
   async shutdown(): Promise<void> {
-    await Promise.all([...new Set([...this.live.keys(), ...this.opening.keys(), ...this.ending.keys()])].map((id) => this.end(id, KILL_GRACE_MS)));
+    await Promise.all([...new Set([...this.live.keys(), ...this.opening.keys(), ...this.ending.keys()])].map((id) => this.end(id, KILL_GRACE_MS, "shutdown")));
   }
 
   // ---------------------------------------------------------------------
@@ -273,7 +286,7 @@ export class AcpBackend implements TaskBackend {
       await this.end(record.id, KILL_GRACE_MS);
     }
     // From here a stop or an interrupt cancels this start (end, interruptTurn).
-    const token = { cancelled: false };
+    const token: Opening = {};
     this.opening.set(record.id, token);
     try {
       // An agent of this task still being ended (an interrupt, a crash): no
@@ -283,23 +296,24 @@ export class AcpBackend implements TaskBackend {
       if (this.opening.get(record.id) === token) this.opening.delete(record.id);
       throw err;
     }
-    if (token.cancelled) {
+    if (token.ended) {
       if (this.opening.get(record.id) === token) this.opening.delete(record.id);
-      throw new StoppedError("stopped");
+      throw new StoppedError(token.ended);
     }
     const created = await this.spawn(record, state, agent, token);
+    if (created.ended) throw new StoppedError(created.ended);
     const setup = this.setUp(created, record, state, agent, turn);
     created.starting = setup;
     try {
       await setup;
     } catch (err) {
-      if (created.ended) throw new StoppedError("stopped");
+      if (created.ended) throw new StoppedError(created.ended);
       await this.end(record.id, KILL_GRACE_MS);
       throw err;
     } finally {
       delete created.starting;
     }
-    if (created.ended) throw new StoppedError("stopped");
+    if (created.ended) throw new StoppedError(created.ended);
     return created;
   }
 
@@ -325,18 +339,21 @@ export class AcpBackend implements TaskBackend {
   }
 
   /** Start the agent. `token` is the start's entry in `opening`: a stop while the bridge opens keeps the agent from starting at all. */
-  private async spawn(record: SubsessionRecord, state: AcpTaskState, agent: AcpAgentConfig, token: { cancelled: boolean }): Promise<Live> {
+  private async spawn(record: SubsessionRecord, state: AcpTaskState, agent: AcpAgentConfig, token: Opening): Promise<Live> {
     const id = record.id;
     let bridge: OpenTaskBridge;
     try {
       if (state.scratch) this.makeScratch(id, state);
       bridge = await this.deps.openBridge(record.sessionKey);
+    } catch (err) {
+      if (token.ended) throw new StoppedError(token.ended);
+      throw err;
     } finally {
       if (this.opening.get(id) === token) this.opening.delete(id);
     }
-    if (token.cancelled) {
+    if (token.ended) {
       await bridge.close().catch(() => undefined);
-      throw new StoppedError("stopped");
+      throw new StoppedError(token.ended);
     }
     const handlers: AcpHandlers = {
       onUpdate: (sessionId, update, seq) => this.onUpdate(id, sessionId, update, seq),
@@ -344,7 +361,7 @@ export class AcpBackend implements TaskBackend {
       onExit: (detail) => log.info({ id, detail }, "ACP agent process ended"),
     };
     const spec: AcpSpawnSpec = { command: agent.command, args: agent.args, env: agent.env, cwd: state.cwd };
-    const conn = this.deps.start ? this.deps.start(spec, handlers) : AcpConnection.start(spec, handlers);
+    const conn = this.deps.start ? this.deps.start(spec, handlers) : AcpConnection.start(spec, handlers, this.deps.promptIdleMs);
     const live: Live = { conn, bridge, info: { protocolVersion: 0, loadSession: false, resume: false, systemPrompt: false }, ready: false, preface: [], toolCalls: new Map(), replaying: false, prompted: false };
     this.live.set(id, live);
     return live;
@@ -551,16 +568,15 @@ export class AcpBackend implements TaskBackend {
   }
 
   /** Cancel the turn in flight, end the process group, close the bridge. */
-  private async end(id: string, graceMs: number): Promise<void> {
+  private async end(id: string, graceMs: number, reason: EndReason = "stopped"): Promise<void> {
     const opening = this.opening.get(id);
-    if (opening) opening.cancelled = true;
+    if (opening) opening.ended ??= reason;
     const live = this.live.get(id);
     // Nothing live: an end already in progress (an interrupt) is still this one's to wait for.
     if (!live) return this.endsDone(id);
     this.live.delete(id);
-    live.ended = true;
+    live.ended = reason;
     if (live.turn && live.sessionId) {
-      live.turn.cancelSent = true;
       live.conn.cancel(live.sessionId);
     }
     await this.tracked(id, (async () => {

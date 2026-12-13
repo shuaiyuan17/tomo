@@ -1270,3 +1270,27 @@ describe("TelegramChannel voice messages", () => {
     expect(received[0].voice).toBeUndefined();
   });
 });
+
+describe("TelegramChannel voice replies", () => {
+  it("sends the Ogg/Opus copy as a voice message, or the M4A when there is none", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tomo-telegram-voice-out-"));
+    try {
+      const m4a = join(dir, "reply.m4a");
+      const ogg = join(dir, "reply.ogg");
+      writeFileSync(m4a, "m4a");
+      writeFileSync(ogg, "ogg");
+      const { channel, bot } = offlineTelegram();
+      const sent: string[] = [];
+      bot.api.sendVoice = (async (_chatId: string | number, voice: { filename?: string; fileData?: unknown }) => {
+        sent.push(String((voice as { fileData?: unknown }).fileData));
+        return { message_id: 1 };
+      }) as unknown as typeof bot.api.sendVoice;
+      await channel.sendVoice("42", m4a, { toOggOpus: async () => ogg });
+      await channel.sendVoice("42", m4a, { toOggOpus: async () => null });
+      expect(sent).toEqual([ogg, m4a]);
+      await expect(channel.sendVoice("42", join(dir, "gone.m4a"))).rejects.toThrow("Attachment file not found");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

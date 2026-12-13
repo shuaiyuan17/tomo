@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
 import { mkdir, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -39,7 +39,11 @@ export interface SpeechEngine {
   supportedLocales(): Promise<string[] | null>;
 }
 
-export interface ExecResult { code: number | null; stdout: string; stderr: string; timedOut: boolean }
+export interface ExecResult {
+  code: number | null; stdout: string; stderr: string; timedOut: boolean;
+  /** The program could not be started at all (ENOENT, EACCES, EBADARCH…). */
+  spawnError?: string;
+}
 export type ExecFn = (file: string, args: readonly string[], timeoutMs: number, signal?: AbortSignal) => Promise<ExecResult>;
 
 /** Run a program with a hard deadline (SIGKILL), never throwing. */
@@ -52,6 +56,8 @@ export const execWithTimeout: ExecFn = (file, args, timeoutMs, signal) => new Pr
       stdout: stdout ?? "",
       stderr: stderr || e.message,
       timedOut: Boolean(e.killed) && e.signal === "SIGKILL",
+      // An errno (ENOENT, EACCES, EBADARCH): the spawn itself failed. Not ABORT_ERR or ERR_* (maxBuffer).
+      ...(typeof e.code === "string" && /^E[A-Z0-9]+$/.test(e.code) ? { spawnError: e.code } : {}),
     });
   });
 });
@@ -104,6 +110,21 @@ function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T | ty
   });
 }
 
+function isExecutableFile(path: string): boolean {
+  try {
+    if (!statSync(path).isFile()) return false;
+    accessSync(path, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The helper did not run at all: spawn refused it (ENOENT, EACCES, a bad binary). */
+function launchFailed(result: ExecResult): boolean {
+  return result.spawnError !== undefined;
+}
+
 function parseJsonLine(stdout: string): Record<string, unknown> | null {
   const line = stdout.trim().split("\n").filter(Boolean).at(-1);
   if (!line) return null;
@@ -126,6 +147,14 @@ export class AppleSpeechEngine implements SpeechEngine {
   private building: Promise<string | null> | null = null;
   private failedAt: number | null = null;
   private locales: Promise<string[] | null> | null = null;
+  /** The helper this run built or found, once it is known. */
+  private built: string | null = null;
+  /**
+   * Bumped whenever the helper is dropped for a fresh build. A run that could
+   * not launch the helper it got from an older generation does not drop it
+   * again: another run already did, and what is there now is the new build.
+   */
+  private generation = 0;
 
   constructor(private readonly options: AppleSpeechEngineOptions) {
     this.platform = options.platform ?? process.platform;
@@ -141,11 +170,51 @@ export class AppleSpeechEngine implements SpeechEngine {
   binary(): Promise<string | null> {
     if (this.platform !== "darwin") return Promise.resolve(null);
     if (this.failedAt !== null && this.now() - this.failedAt < COMPILE_RETRY_MS) return Promise.resolve(null);
-    this.building ??= this.build().then((path) => {
+    // A helper built earlier in this run that has since gone (the cache was
+    // cleared) or lost its execute bit is built again, not run from memory.
+    if (this.built && !isExecutableFile(this.built)) { this.built = null; this.building = null; this.generation++; }
+    this.building ??= this.settle(this.build());
+    return this.building;
+  }
+
+  private settle(building: Promise<string | null>): Promise<string | null> {
+    return building.then((path) => {
       if (!path) { this.failedAt = this.now(); this.building = null; }
+      this.built = path;
       return path;
     });
-    return this.building;
+  }
+
+  /**
+   * The helper from generation `gen` would not start: drop it and build again,
+   * once per generation. Concurrent runs that hit the same failure share that
+   * one rebuild instead of each deleting the binary the other just built.
+   */
+  private rebuild(bin: string, gen: number): Promise<string | null> {
+    if (gen === this.generation) {
+      this.generation++;
+      this.built = null;
+      this.building = this.settle(rm(bin, { force: true }).catch(() => undefined).then(() => this.build()));
+    }
+    return this.binary();
+  }
+
+  /**
+   * Run the helper; when it cannot even start (removed, not executable, a
+   * stale binary the system refuses), drop it, build it once more and run
+   * that. A helper that ran and failed is not retried.
+   */
+  private async runHelper(args: readonly string[], timeoutMs: number, signal?: AbortSignal): Promise<ExecResult & { bin: string } | null> {
+    const pending = this.binary();
+    const gen = this.generation;
+    const bin = await abortable(pending, signal);
+    if (bin === ABORTED || !bin) return null;
+    const result = await this.exec(bin, args, timeoutMs, signal);
+    if (!launchFailed(result) || signal?.aborted) return { ...result, bin };
+    log.warn({ bin, stderr: result.stderr.slice(0, 500) }, "Speech helper would not start; building it again");
+    const again = await abortable(this.rebuild(bin, gen), signal);
+    if (again === ABORTED || !again) return null;
+    return { ...(await this.exec(again, args, timeoutMs, signal)), bin: again };
   }
 
   private async build(): Promise<string | null> {
@@ -159,7 +228,9 @@ export class AppleSpeechEngine implements SpeechEngine {
     const hash = createHash("sha256").update(sourceText).digest("hex").slice(0, 16);
     const dir = join(this.options.tomoHome, "cache", "speech");
     const target = join(dir, `tomo-speech-${hash}`);
-    if (existsSync(target)) return target;
+    if (isExecutableFile(target)) return target;
+    // Something unusable under the helper's name (half a copy, no execute bit): replaced.
+    if (existsSync(target)) await rm(target, { force: true }).catch(() => undefined);
     try {
       await mkdir(dir, { recursive: true });
     } catch (err) {
@@ -181,7 +252,7 @@ export class AppleSpeechEngine implements SpeechEngine {
       await rename(partial, target);
     } catch (err) {
       await rm(partial, { force: true }).catch(() => undefined);
-      if (!existsSync(target)) {
+      if (!isExecutableFile(target)) {
         log.warn({ err, target }, "Could not install the speech helper");
         return null;
       }
@@ -192,9 +263,8 @@ export class AppleSpeechEngine implements SpeechEngine {
 
   supportedLocales(): Promise<string[] | null> {
     this.locales ??= (async () => {
-      const bin = await this.binary();
-      if (!bin) return null;
-      const result = await this.exec(bin, ["locales"], 30_000);
+      const result = await this.runHelper(["locales"], 30_000);
+      if (!result) return null;
       const parsed = parseJsonLine(result.stdout);
       const list = parsed?.locales;
       if (result.code !== 0 || !Array.isArray(list)) {
@@ -211,10 +281,8 @@ export class AppleSpeechEngine implements SpeechEngine {
 
   async transcribe(audioPath: string, locale: string, signal?: AbortSignal): Promise<TranscriptionOutcome> {
     // A build in progress is shared and carries on; only this call stops waiting for it.
-    const bin = await abortable(this.binary(), signal);
-    if (bin === ABORTED || signal?.aborted) return { ok: false, reason: "aborted" };
-    if (!bin) return { ok: false, reason: this.platform === "darwin" ? "helper-unavailable" : "unsupported-platform" };
-    const first = await this.run(bin, audioPath, locale, signal);
+    if (this.platform !== "darwin") return { ok: false, reason: "unsupported-platform" };
+    const first = await this.run(audioPath, locale, signal);
     if (first.ok || first.reason !== "unreadable-audio" || !this.ffmpeg || signal?.aborted) return first;
     // A format Core Audio cannot open (it reads CAF, M4A, MP3, WAV and Ogg/Opus
     // itself): one more try through ffmpeg, as 16 kHz mono WAV.
@@ -223,15 +291,17 @@ export class AppleSpeechEngine implements SpeechEngine {
       const converted = await this.exec(this.ffmpeg, ["-nostdin", "-loglevel", "error", "-y", "-i", audioPath, "-ac", "1", "-ar", "16000", wav], FFMPEG_TIMEOUT_MS, signal);
       if (signal?.aborted) return { ok: false, reason: "aborted" };
       if (converted.code !== 0) return first;
-      return await this.run(bin, wav, locale, signal);
+      return await this.run(wav, locale, signal);
     } finally {
       await rm(wav, { force: true }).catch(() => undefined);
     }
   }
 
-  private async run(bin: string, audioPath: string, locale: string, signal?: AbortSignal): Promise<TranscriptionOutcome> {
-    const result = await this.exec(bin, ["transcribe", audioPath, locale], this.transcribeTimeoutMs, signal);
+  private async run(audioPath: string, locale: string, signal?: AbortSignal): Promise<TranscriptionOutcome> {
+    // A build in progress is shared and carries on; only this call stops waiting for it.
+    const result = await this.runHelper(["transcribe", audioPath, locale], this.transcribeTimeoutMs, signal);
     if (signal?.aborted) return { ok: false, reason: "aborted" };
+    if (!result) return { ok: false, reason: "helper-unavailable" };
     if (result.timedOut) return { ok: false, reason: "timeout" };
     const parsed = parseJsonLine(result.stdout);
     if (result.code === 0 && parsed && typeof parsed.text === "string") {

@@ -263,6 +263,14 @@ A voice message you send (an iMessage audio message, a Telegram voice message or
 - Core Audio reads iMessage's CAF, Telegram's Ogg/Opus, M4A, MP3 and WAV itself. A file it cannot open is tried once more through `ffmpeg`, when one is installed.
 - When a transcription cannot be made (another platform, no `swiftc`, an unsupported language, a message's transcripts taking more than 45 seconds), the message still arrives with the file's path, as before, and the reason is in the log.
 
+
+**Voice in, voice out.** When the message Tomo answers was a voice message, the reply comes as text as always and then also as a spoken audio message, made on your Mac with `say` in a system voice for `voice.language` (Tingting for `zh-CN`, Samantha for `en-US`, …; a reply plainly in the other script, Chinese under an English setting or the reverse, gets a voice for that). Only the prose is read: `MEDIA:` lines, code blocks, tables and links are left out (a link's label is read), and a long reply is cut at a sentence end to about 90 seconds of speech (30 seconds in a group). A silent turn, an error, a stopped turn or a reply that did not reach the chat speaks nothing.
+
+- iMessage: a native audio message bubble, through imsg's `send.attachment` with `audio: true` (imsg 0.22 or later and the IMCore bridge, `imsg launch`). Without the bridge it goes as an ordinary audio attachment.
+- Telegram: a voice message (`sendVoice`), Ogg/Opus when `ffmpeg` is installed, otherwise M4A, which Telegram also plays as a voice message.
+- Web and the iOS app: an audio file in the reply.
+- Groups: the same, when the message Tomo answers is a voice message, never for the rest of the group's chatter.
+
 ## Steering
 
 By default, messages you send while Tomo is mid-task are steered into the in-flight turn at the next tool-call boundary — so "stop", "wait", or extra context reaches the model immediately instead of waiting for the current turn to finish. If the turn has no tool calls left, the message runs as its own follow-up turn right after. iMessage fragment settling still applies before injection; system-originated turns (cron, continuity) keep their normal queued behavior. Set `"steering": false` or `TOMO_STEERING=false` to keep mid-turn messages queued behind the active turn.

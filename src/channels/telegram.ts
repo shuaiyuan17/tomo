@@ -907,6 +907,18 @@ export class TelegramChannel implements Channel {
     }
   }
 
+  /**
+   * A voice message (sendVoice). Telegram plays Ogg/Opus as a voice note; the
+   * Bot API also takes M4A there, which is what goes when no Ogg copy can be
+   * made (no ffmpeg on this Mac).
+   */
+  async sendVoice(chatId: string, audioPath: string, options?: { toOggOpus?: (m4aPath: string) => Promise<string | null> }): Promise<void> {
+    if (!existsSync(audioPath)) throw new AttachmentUnreadableError(audioPath);
+    const ogg = await options?.toOggOpus?.(audioPath).catch(() => null) ?? null;
+    const { InputFile } = await import("grammy");
+    await this.bot.api.sendVoice(chatId, new InputFile(ogg ?? audioPath));
+  }
+
   async setChatTitle(chatId: string, title: string): Promise<void> {
     await this.bot.api.setChatTitle(chatId, title);
   }

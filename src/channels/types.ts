@@ -428,7 +428,7 @@ export interface Channel {
    * mirror. The path has already passed that delivery's own private-memory
    * and group checks; the store asks the private-memory question again.
    */
-  mirrorMedia?(sessionKey: string, ref: string, path: string): void;
+  mirrorMedia?(sessionKey: string, ref: string, path: string, opts?: { harnessMade?: boolean }): void;
 
   /**
    * Register the predicate a channel may consult before spending real
@@ -475,6 +475,15 @@ export interface Channel {
    * separate path for a block that must thread.
    */
   sendGroup?(message: GroupMessage): Promise<void>;
+
+  /**
+   * Send a spoken reply (an M4A file, src/voice/reply.ts) as this channel's
+   * voice message, where it has one: iMessage an audio-message bubble,
+   * Telegram a voice message, the web an audio attachment. `toOggOpus`
+   * converts the file for a channel that wants Ogg/Opus (null: cannot).
+   * Throws when nothing could be sent.
+   */
+  sendVoice?(chatId: string, audioPath: string, options?: { toOggOpus?: (m4aPath: string) => Promise<string | null> }): Promise<void>;
 
   /** Rename a group chat/conversation, if supported by the channel. */
   setChatTitle?(chatId: string, title: string): Promise<void>;

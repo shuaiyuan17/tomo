@@ -1,0 +1,186 @@
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  createVoiceReplier,
+  estimateSpokenSeconds,
+  parseSayVoices,
+  pickSayVoice,
+  SayVoiceSynthesizer,
+  speakableText,
+  speechLocaleFor,
+  type VoiceSynthesizer,
+} from "../src/voice/reply.js";
+import type { ExecFn, ExecResult } from "../src/voice/speech.js";
+
+const SAY_VOICES = `Albert              en_US    # Hello! My name is Albert.
+Daniel              en_GB    # Hello! My name is Daniel.
+Eddy (English (US)) en_US    # Hello! My name is Eddy.
+Eddy (Chinese (China mainland)) zh_CN    # 你好！我叫Eddy。
+Grandma (Chinese (China mainland)) zh_CN    # 你好！我叫Grandma。
+Meijia              zh_TW    # 你好，我叫美佳。
+Samantha (English (US)) en_US    # Hello! My name is Samantha.
+Sinji               zh_HK    # 你好！我叫善怡。
+Tingting            zh_CN    # 你好！我叫婷婷。
+Zarvox              en_US    # Hello! My name is Zarvox.
+`;
+
+describe("speakableText", () => {
+  it("reads the prose: no tags, code, tables or URLs; link labels and inline code kept", () => {
+    const reply = [
+      "## Done",
+      "Merged **#945** — see [the PR](https://github.com/x/y/pull/945) and `npm test`.",
+      "```ts",
+      "const secret = 1;",
+      "```",
+      "| a | b |",
+      "|---|---|",
+      "- one item",
+      "More at https://example.com/page.",
+      "MEDIA:/tmp/chart.png",
+      "STICKER:CAACAgQ",
+    ].join("\n");
+    const text = speakableText(reply)!;
+    expect(text).toContain("Done");
+    expect(text).toContain("Merged #945 — see the PR and npm test.");
+    expect(text).toContain("one item");
+    expect(text).not.toMatch(/secret|MEDIA|STICKER|https?:|\||```|\*\*|##/);
+  });
+
+  it("has nothing to say for a reply that is only code or links", () => {
+    expect(speakableText("```sh\nls -la\n```")).toBeNull();
+    expect(speakableText("https://example.com\nMEDIA:/tmp/a.png")).toBeNull();
+  });
+
+  it("cuts a long reply at a sentence end within the cap", () => {
+    const long = Array.from({ length: 60 }, (_, i) => `这是第${i}句话，内容稍微长一点。`).join("");
+    const text = speakableText(long, 30)!;
+    expect(estimateSpokenSeconds(text)).toBeLessThanOrEqual(30);
+    expect(text.endsWith("。")).toBe(true);
+    expect(text.length).toBeGreaterThan(50);
+  });
+});
+
+describe("speechLocaleFor", () => {
+  it("follows the setting unless the reply is plainly in the other script", () => {
+    expect(speechLocaleFor("好的，我马上处理这个问题", "en-US")).toBe("zh-CN");
+    expect(speechLocaleFor("On it, merging now.", "zh-CN")).toBe("en-US");
+    expect(speechLocaleFor("好的，PR 已经 merge 了", "zh-CN")).toBe("zh-CN");
+    expect(speechLocaleFor("Sounds good", "en-GB")).toBe("en-GB");
+  });
+});
+
+describe("pickSayVoice", () => {
+  const voices = parseSayVoices(SAY_VOICES);
+  it("parses names with spaces and parentheses", () => {
+    expect(voices).toContainEqual({ name: "Eddy (Chinese (China mainland))", locale: "zh_CN" });
+    expect(voices).toContainEqual({ name: "Tingting", locale: "zh_CN" });
+  });
+  it("picks the usual voice of the locale, never a novelty one", () => {
+    expect(pickSayVoice("zh-CN", voices)).toBe("Tingting");
+    expect(pickSayVoice("zh-TW", voices)).toBe("Meijia");
+    expect(pickSayVoice("yue-CN", voices)).toBe("Sinji");
+    expect(pickSayVoice("en-US", voices)).toBe("Samantha (English (US))");
+    expect(pickSayVoice("en-GB", voices)).toBe("Daniel");
+    expect(pickSayVoice("en-AU", voices)).toBe("Daniel");
+    expect(pickSayVoice("xx-YY", voices)).toBeUndefined();
+    expect(pickSayVoice("en-US", parseSayVoices("Zarvox              en_US    # Hello!\n"))).toBeUndefined();
+  });
+});
+
+describe("SayVoiceSynthesizer", () => {
+  let dir: string;
+  beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "tomo-voice-reply-")); });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+  const ok = (stdout = ""): ExecResult => ({ code: 0, stdout, stderr: "", timedOut: false });
+
+  it("says the text from a file with the locale's voice, then makes an M4A", async () => {
+    const calls: Array<{ file: string; args: readonly string[] }> = [];
+    const exec: ExecFn = async (file, args) => {
+      calls.push({ file, args });
+      if (args[0] === "-v" && args[1] === "?") return ok(SAY_VOICES);
+      if (file.endsWith("say")) writeFileSync(args[args.indexOf("-o") + 1]!, "aiff");
+      if (file.endsWith("afconvert")) writeFileSync(args.at(-1)!, "m4a");
+      return ok();
+    };
+    const synth = new SayVoiceSynthesizer({ dir: join(dir, "out"), platform: "darwin", exec, ffmpeg: null });
+    const path = await synth.synthesize("-n 你好", "zh-CN");
+    expect(path).toMatch(/\.m4a$/);
+    expect(existsSync(path!)).toBe(true);
+    const say = calls.find((c) => c.file.endsWith("say") && c.args.includes("-o"))!;
+    expect(say.args.slice(0, 2)).toEqual(["-v", "Tingting"]);
+    expect(say.args).toContain("-f");
+    expect(say.args).not.toContain("-n 你好");
+    expect(calls.find((c) => c.file.endsWith("afconvert"))!.args).toEqual(expect.arrayContaining(["-f", "m4af", "-d", "aac"]));
+    // Only the M4A is left behind.
+    expect(readdirSync(join(dir, "out"))).toEqual([path!.split("/").at(-1)]);
+    expect(await synth.toOggOpus(path!)).toBeNull();
+  });
+
+  it("leaves nothing when afconvert fails half way", async () => {
+    const exec: ExecFn = async (file, args) => {
+      if (args[0] === "-v" && args[1] === "?") return ok(SAY_VOICES);
+      if (file.endsWith("say")) writeFileSync(args[args.indexOf("-o") + 1]!, "aiff");
+      if (file.endsWith("afconvert")) { writeFileSync(args.at(-1)!, "partial"); return { code: 1, stdout: "", stderr: "boom", timedOut: false }; }
+      return ok();
+    };
+    const out = join(dir, "out");
+    expect(await new SayVoiceSynthesizer({ dir: out, platform: "darwin", exec, ffmpeg: null }).synthesize("hi", "en-US")).toBeNull();
+    expect(readdirSync(out)).toEqual([]);
+  });
+
+  it("clears old replies when it starts, without waiting for the next voice message", async () => {
+    const out = join(dir, "out");
+    mkdirSync(out);
+    const old = join(out, "tomo-voice-old.m4a");
+    const fresh = join(out, "tomo-voice-new.m4a");
+    writeFileSync(old, "x"); writeFileSync(fresh, "y");
+    const twoHoursAgo = (Date.now() - 2 * 60 * 60_000) / 1000;
+    utimesSync(old, twoHoursAgo, twoHoursAgo);
+    const synth = new SayVoiceSynthesizer({ dir: out, platform: "darwin", exec: vi.fn<ExecFn>(), ffmpeg: null });
+    synth.startSweeping();
+    try {
+      await vi.waitFor(() => expect(readdirSync(out)).toEqual(["tomo-voice-new.m4a"]));
+    } finally { synth.stopSweeping(); }
+  });
+
+  it("makes nothing off macOS", async () => {
+    const exec = vi.fn<ExecFn>(async () => ok());
+    expect(await new SayVoiceSynthesizer({ dir, platform: "linux", exec, ffmpeg: null }).synthesize("hi", "en-US")).toBeNull();
+    expect(exec).not.toHaveBeenCalled();
+  });
+});
+
+describe("createVoiceReplier", () => {
+  const synth = (path: string | null): VoiceSynthesizer & { said: Array<{ text: string; locale: string }> } => {
+    const said: Array<{ text: string; locale: string }> = [];
+    return { said, synthesize: async (text, locale) => { said.push({ text, locale }); return path; }, toOggOpus: async () => null };
+  };
+
+  it("speaks the reply into a channel that can send voice", async () => {
+    const s = synth("/tmp/r.m4a");
+    const sendVoice = vi.fn(async () => {});
+    const ok = await createVoiceReplier(s, () => "zh-CN")({ channel: { name: "imessage", sendVoice }, chatId: "c", isGroup: false }, "好的，马上合并。\nMEDIA:/tmp/x.png");
+    expect(ok).toBe("/tmp/r.m4a");
+    expect(s.said).toEqual([{ text: "好的，马上合并。", locale: "zh-CN" }]);
+    expect(sendVoice).toHaveBeenCalledWith("c", "/tmp/r.m4a", expect.anything());
+  });
+
+  it("keeps a group's voice reply short", async () => {
+    const s = synth("/tmp/r.m4a");
+    const long = Array.from({ length: 40 }, () => "This is a fairly long sentence for the group.").join(" ");
+    await createVoiceReplier(s, () => "en-US")({ channel: { name: "telegram", sendVoice: async () => {} }, chatId: "g", isGroup: true }, long);
+    expect(estimateSpokenSeconds(s.said[0]!.text)).toBeLessThanOrEqual(30);
+  });
+
+  it("does nothing for a channel without voice, a reply with nothing to say, or a failed synthesis; never throws", async () => {
+    const s = synth(null);
+    const replier = createVoiceReplier(s, () => "en-US");
+    expect(await replier({ channel: { name: "x" }, chatId: "c", isGroup: false }, "hi")).toBeNull();
+    expect(await replier({ channel: { name: "x", sendVoice: async () => {} }, chatId: "c", isGroup: false }, "```\ncode\n```")).toBeNull();
+    expect(await replier({ channel: { name: "x", sendVoice: async () => {} }, chatId: "c", isGroup: false }, "hi")).toBeNull();
+    const failing = createVoiceReplier(synth("/tmp/r.m4a"), () => "en-US");
+    expect(await failing({ channel: { name: "x", sendVoice: async () => { throw new Error("down"); } }, chatId: "c", isGroup: false }, "hi")).toBeNull();
+  });
+});

@@ -127,6 +127,14 @@ export interface ReplyTurnDelivery {
    * LiveSession.steer.
    */
   steerAudience?: string[];
+  /**
+   * Voice in, voice out (src/voice/reply.ts). `spoken`: the message this turn
+   * answers was a voice note, so once the reply has gone out as text it is
+   * also sent as a voice message. A message steered into the turn takes that
+   * over (ReplyContext.voice): the combined answer is spoken when the latest
+   * message it answers was. `group`: the chat is a group (a shorter spoken cap).
+   */
+  voiceReply?: { group: boolean; spoken: boolean };
 }
 
 /** Delivery to a target resolved before the turn (cron turns). */
@@ -443,7 +451,7 @@ export interface TurnRunnerDeps {
   /** Append an assistant response to the session transcript. */
   appendAssistantTranscript(sessionKey: string, content: string, channelName: string, correlation?: { requestId?: string; turnId?: string; mediaRef?: string }): void;
   /** File an attachment this session delivered on a non-web channel for the web view, under `ref` (Channel.mirrorMedia). */
-  mirrorMedia?(sessionKey: string, ref: string, path: string): void;
+  mirrorMedia?(sessionKey: string, ref: string, path: string, opts?: { harnessMade?: boolean }): void;
   queuePendingErrorNote(sessionKey: string, visibleError: string): void;
   /** Typing indicator with per-channel start delay (Agent.startTurnTyping). */
   startTurnTyping(channel: Channel, chatId: string, passiveListen?: boolean): StopTyping;
@@ -456,6 +464,8 @@ export interface TurnRunnerDeps {
   isPrivateMemoryBarred(sessionKey: string): boolean;
   /** On a barred turn, must this attachment be dropped? (Agent.isAttachmentBarred.) */
   isAttachmentBarred?(sessionKey: string, path: string): boolean;
+  /** Speak a reply into the chat as a voice message (src/voice/reply.ts). Never throws. */
+  voiceReply?(target: { channel: Channel; chatId: string; isGroup: boolean }, response: string): Promise<string | null>;
   delivery: DeliveryPipeline;
   /**
    * Pause before the one re-send of a block whose send put nothing on the
@@ -682,7 +692,8 @@ export class TurnRunner {
 
     const channel = delivery.kind === "deferred-send" ? "" : delivery.channel.name;
     spec.replyContext = { turnId: spec.requestId ?? randomUUID(), channel, requestId: spec.requestId,
-      interactive: spec.source === "user" && delivery.kind === "reply", usage: usageAttributionFor(spec) };
+      interactive: spec.source === "user" && delivery.kind === "reply", usage: usageAttributionFor(spec),
+      ...(reply?.voiceReply ? { voice: reply.voiceReply.spoken } : {}) };
     const sink = this.makeBlockSink(spec);
     let rawResponse: string;
     try {
@@ -895,6 +906,8 @@ export class TurnRunner {
     // never handed to onBlock. Errors do not land here: an SDK error result
     // (budget, execution error) rejects as SdkResultError, and an
     // error-shaped response was handled above.
+    // The whole response went out in one send below (no block had shipped).
+    let fallbackDelivered = false;
     if (!sink.handledAny()) {
       const target = this.resolveSendTarget(delivery);
       if (target) {
@@ -920,6 +933,7 @@ export class TurnRunner {
           if (spec.transcript === "on-delivery") {
             this.appendTranscript(spec, deliveredEntry(deliverText, receipt), target.channel.name);
           }
+          fallbackDelivered = !receipt;
         } catch (err) {
           if (spec.transcript === "on-delivery") {
             this.appendTranscript(
@@ -933,6 +947,25 @@ export class TurnRunner {
       }
     }
     await stopTyping({ clear: true });
+    // VOICE IN, VOICE OUT: the reply has shipped as text; now also spoken.
+    // Spoken from what the chat SHOWS, never from the model's raw text: a
+    // block refused as error/silent text is not read, a superseded one is
+    // not, and the outlet guard's advisory over a fabricated inbound marker
+    // is read with the block it marks. Nothing for a stopped turn, nor when a
+    // send failed or withheld a piece (the voice would say what the chat
+    // does not show).
+    if (reply?.voiceReply && spec.replyContext?.voice === true && this.deps.voiceReply && !spec.replyContext.stopped && !sink.deliveryFailed()) {
+      const spoken = sink.handledAny() ? sink.shownText() : (fallbackDelivered ? deliverText : null);
+      const audio = spoken ? await this.deps.voiceReply({ channel: reply.channel, chatId: reply.chatId, isGroup: reply.voiceReply.group }, spoken) : null;
+      // Recorded like any attachment this turn sent, so the web history keeps
+      // the voice message after the turn settles and on reload (a non-web
+      // channel's copy is filed for the web view under the turn first).
+      if (audio) {
+        // Tomo's own file under data/: filed as harness-made, past the private-path refusal.
+        if (reply.channel.name !== "web" && spec.replyContext) this.deps.mirrorMedia?.(spec.key, spec.replyContext.turnId, audio, { harnessMade: true });
+        this.appendTranscript(spec, /\s/.test(audio) ? `MEDIA:"${audio}"` : `MEDIA:${audio}`, reply.channel.name);
+      }
+    }
     this.maybeRequestRestate(spec, delivery);
     return true;
   }
@@ -974,6 +1007,7 @@ export class TurnRunner {
     recordedAny: () => boolean;
     withheldAny: () => boolean;
     deliveryFailed: () => boolean;
+    shownText: () => string | null;
     end: () => void;
   } {
     const delivery = spec.delivery;
@@ -1244,6 +1278,15 @@ export class TurnRunner {
       recordedAny: () => recordedAny,
       withheldAny: () => counts((o) => o.withheld),
       deliveryFailed: () => counts((o) => o.failed),
+      // What the chat shows of this turn: the wire copy (advisory included) of
+      // each block that went out and was not superseded or taken back, joined.
+      // null when a shown block withheld or failed a piece: the chat and a
+      // copy of it could disagree.
+      shownText: () => {
+        const shown = handed.filter((e) => e.shown && !e.outcome?.superseded);
+        if (shown.some((e) => e.outcome?.failed || e.outcome?.withheld)) return null;
+        return shown.length ? shown.map((e) => e.outgoing).join("\n\n") : null;
+      },
       end: () => { ended = true; },
     };
   }

@@ -12,7 +12,7 @@ import { splitMessage } from "../web/src/attachments.js";
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 let root: string;
 let store: OutgoingMediaStore;
-const isPrivate = (path: string) => path.includes("/memory/private/");
+const isPrivate = (path: string) => path.includes("/memory/private/") || path.includes("/data/");
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "tomo-outgoing-"));
   store = new OutgoingMediaStore(join(root, "store"), { isPrivate });
@@ -125,6 +125,27 @@ describe("the web outlet files pictures instead of failing the request", () => {
     expect(block.files).toEqual([{ id: expect.stringMatching(/^[a-f0-9]{32}$/), name: "pr636-review.md", size: 9 }]);
     expect(JSON.stringify(block)).not.toContain(root);
     expect(store.read("dm:owner", block.files![0].id)?.bytes.toString()).toBe("# Review\n");
+    await channel.stop();
+  });
+  it("a voice reply is an audio file in the reply, shown by id", async () => {
+    const { channel, events } = setup(store);
+    const requestId = randomUUID();
+    await channel.receive({ requestId, text: "[Voice message …]" });
+    // Under data/ like production (~/.tomo/data/voice-replies): barred for a
+    // model-named MEDIA: path, delivered for Tomo's own spoken reply.
+    await channel.sendVoice(requestId, write("data/voice-replies/tomo-voice-1.m4a", "m4a bytes"));
+    const block = events.find((e): e is Extract<WebEvent, { type: "block" }> => e.type === "block")!;
+    expect(block.text).toBe("");
+    expect(block.files).toEqual([{ id: expect.stringMatching(/^[a-f0-9]{32}$/), name: "tomo-voice-1.m4a", size: 9 }]);
+    await channel.stop();
+  });
+  it("a spoken reply sent on another channel is mirrored from data/ as harness-made, and its quoted record resolves", async () => {
+    const { channel } = setup(store);
+    const audio = write("data/voice replies/tomo-voice-2.m4a", "m4a bytes");
+    channel.mirrorMedia("dm:owner", "ref-v", audio);
+    expect(store.rewrite("dm:owner", ["ref-v"], `MEDIA:"${audio}"`).content).toBe("MEDIA:web:gone");
+    channel.mirrorMedia("dm:owner", "ref-v", audio, { harnessMade: true });
+    expect(store.rewrite("dm:owner", ["ref-v"], `MEDIA:"${audio}"`).content).toMatch(/^MEDIA:web:file:[a-f0-9]{32}:9:tomo-voice-2\.m4a$/);
     await channel.stop();
   });
   it("mirrorMedia files another channel's delivery for the owner's DM only, under its ref; private paths are still refused", async () => {

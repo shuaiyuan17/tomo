@@ -36,6 +36,8 @@ export interface UserTurnRequest {
   steerAudience: string[];
   /** True for turns where most inputs are expected to resolve to NO_REPLY. */
   passiveListen?: boolean;
+  /** Voice in, voice out (ReplyTurnDelivery.voiceReply). */
+  voiceReply?: { group: boolean; spoken: boolean };
   /** Durable-inbox progress for the messages behind this turn. */
   inboxHooks?: InboxTurnHooks;
   /**

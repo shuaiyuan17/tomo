@@ -61,3 +61,45 @@ describe("createVoiceTranscriber", () => {
     expect(await transcribe("/a.caf")).toEqual({ text: "你好", locale: "zh-CN" });
   });
 });
+
+describe("transcription bounds", () => {
+  it("gives up on a message's transcripts once its budget is spent", async () => {
+    const never = vi.fn(() => new Promise<null>(() => {}));
+    const started = Date.now();
+    expect(await voiceTranscriptMarkers([{ savedPath: "/a.caf", mimeType: "audio/x-caf" }, { savedPath: "/b.caf", mimeType: "audio/x-caf" }], never, { budgetMs: 30 })).toBe("");
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(never).toHaveBeenCalledTimes(1);
+  });
+
+  it("transcribes from a readable copy that was not kept", async () => {
+    const transcribe = vi.fn(async () => ({ text: "x", locale: "en-US" }));
+    await voiceTranscriptMarkers([{ localPath: "/Messages/Audio Message.caf", mimeType: "audio/x-caf" }], transcribe);
+    expect(transcribe).toHaveBeenCalledWith("/Messages/Audio Message.caf");
+  });
+
+  it("runs at most two helper processes at once", async () => {
+    let running = 0;
+    let peak = 0;
+    const releases: Array<() => void> = [];
+    const engine: SpeechEngine = {
+      transcribe: async (_path, locale) => {
+        running++; peak = Math.max(peak, running);
+        await new Promise<void>((resolve) => releases.push(resolve));
+        running--;
+        return { ok: true, text: "t", locale };
+      },
+      supportedLocales: async () => null,
+    };
+    const transcribe = createVoiceTranscriber(engine, () => "en-US");
+    const all = Promise.all([transcribe("/1"), transcribe("/2"), transcribe("/3")]);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(releases).toHaveLength(2);
+    releases.shift()!();
+    await new Promise((r) => setTimeout(r, 10));
+    while (releases.length) releases.shift()!();
+    await new Promise((r) => setTimeout(r, 10));
+    while (releases.length) releases.shift()!();
+    expect(await all).toHaveLength(3);
+    expect(peak).toBe(2);
+  });
+});

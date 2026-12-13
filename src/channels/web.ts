@@ -205,6 +205,8 @@ export class WebChannel implements Channel {
   private tornDown = false;
   private unsubscribe: (() => void) | undefined;
   private handoffs = new Set<Promise<boolean>>();
+  /** Messages between receive() and their hand-off (see receive). */
+  private receiving = new Set<Promise<void>>();
   private receipts = new Map<string, Receipt>();
   private blocks: Extract<WebEvent, { type: "block" }>[] = [];
   private blockBytes = 0;
@@ -337,7 +339,19 @@ export class WebChannel implements Channel {
   }
   onCommand(_handler: CommandHandler): void { /* No command endpoint; chat remains ordinary Agent input. */ }
 
+  /**
+   * Take one owner message. The whole of it is tracked until its hand-off has
+   * settled: filing uploads and transcribing an audio file take time, and
+   * quiesce() must not let shutdown overtake a message already accepted.
+   */
   async receive(raw: MessageInput): Promise<WebRequest> {
+    const work = this.receiveOne(raw);
+    const settled = work.then(() => undefined, () => undefined);
+    this.receiving.add(settled);
+    try { return await work; } finally { this.receiving.delete(settled); }
+  }
+
+  private async receiveOne(raw: MessageInput): Promise<WebRequest> {
     const parsed = messageInputSchema.safeParse(raw);
     if (!parsed.success) throw new WebError(400, "invalid_message");
     const input = parsed.data;
@@ -359,7 +373,8 @@ export class WebChannel implements Channel {
     const reply = input.reply ? keptReply(input.reply) : undefined;
     const textBytes = heldBytes({ text: input.text, reply });
     if (this.pendingTextBytes + this.blockBytes + textBytes > SNAPSHOT_MAILBOX_BYTES) throw new WebError(429, "request_limit");
-    if ([...this.receipts.values()].filter((r) => !r.settled).length >= 32) {
+    // Messages still filing or transcribing count too: they hold no receipt yet.
+    if ([...this.receipts.values()].filter((r) => !r.settled).length + this.inFlight.size >= 32) {
       throw new WebError(429, "request_limit");
     }
     if (this.receipts.size >= 4096) {
@@ -1004,7 +1019,7 @@ export class WebChannel implements Channel {
   }
   async start(): Promise<void> { try { await this.lifecycle?.start(); } catch { /* Optional UI cannot fail Agent.start. */ } }
   closeIngestion(): void { this.closed = true; }
-  async quiesce(): Promise<void> { await Promise.allSettled(this.handoffs); }
+  async quiesce(): Promise<void> { await Promise.allSettled([...this.receiving, ...this.handoffs]); }
   async teardown(): Promise<void> {
     this.tornDown = true;
     this.unsubscribe?.();

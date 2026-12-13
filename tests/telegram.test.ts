@@ -1205,6 +1205,21 @@ describe("TelegramChannel voice messages", () => {
     expect(existsSync(seen[0]!)).toBe(false);
   });
 
+  it("still delivers the voice message when no temporary copy can be made", async () => {
+    const transcribe = vi.fn(async () => ({ text: "hi", locale: "en-US" }));
+    const { bot, received } = makeChannel(transcribe, false);
+    const tmp = process.env.TMPDIR;
+    process.env.TMPDIR = "/nonexistent-tomo-tmp/x";
+    try {
+      await bot.handleUpdate(voiceUpdate);
+      expect(received).toHaveLength(1);
+      expect(received[0].text).toContain("NOT saved");
+      expect(transcribe).not.toHaveBeenCalled();
+    } finally {
+      if (tmp === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = tmp;
+    }
+  });
+
   it("transcribes an audio file but does not mark it as voice", async () => {
     const { bot, received } = makeChannel(async () => ({ text: "a song", locale: "en-US" }));
     await bot.handleUpdate({ update_id: 10, message: { message_id: 12, date: 1_700_000_000, chat, from,

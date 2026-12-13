@@ -599,19 +599,22 @@ export class TelegramChannel implements Channel {
         : { notice: { ...sized, status: "save-failed" }, cleanup: none };
     }
     if (!this.transcribeVoice) return { notice: { ...sized, status: "storage-disabled" }, cleanup: none };
-    const dir = await mkdtemp(join(tmpdir(), "tomo-voice-"));
-    const tmp = join(dir, sized.filename);
+    let dir: string | undefined;
+    let tmp: string;
     try {
+      dir = await mkdtemp(join(tmpdir(), "tomo-voice-"));
+      tmp = join(dir, sized.filename);
       await writeFile(tmp, buffer, { mode: 0o600 });
     } catch (err) {
       log.warn({ err }, "Could not hold a voice message for transcription");
-      await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+      if (dir) await rm(dir, { recursive: true, force: true }).catch(() => undefined);
       return { notice: { ...sized, status: "storage-disabled" }, cleanup: none };
     }
+    const held = dir;
     return {
       notice: { ...sized, status: "storage-disabled" },
       transcribePath: tmp,
-      cleanup: () => rm(dir, { recursive: true, force: true }).catch(() => undefined),
+      cleanup: () => rm(held, { recursive: true, force: true }).catch(() => undefined),
     };
   }
 

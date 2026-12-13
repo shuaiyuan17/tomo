@@ -258,10 +258,10 @@ With `continuity` on, Tomo gets a periodic heartbeat (every `continuityIntervalM
 
 A voice message you send (an iMessage audio message, a Telegram voice message or audio file, an audio file attached in the web or iOS app) is transcribed on your Mac with Apple's on-device speech recognition (SpeechAnalyzer), and the text goes to Tomo beside the audio file's path, marked as a transcript so it is never mistaken for words you typed. Nothing leaves the Mac for this.
 
-- `voice.language` (default `en-US`): the language voice messages are recognized in, a BCP-47 locale such as `zh-CN`, `zh-TW`, `yue-CN` or `en-GB`. The locales your Mac supports are the ones `SpeechTranscriber.supportedLocales` lists (about forty on macOS 26). The language's model is downloaded the first time it is used, which takes a few seconds. A change applies to the next voice message, no restart needed.
+- `voice.language` (default `en-US`): the language voice messages are recognized in, a BCP-47 locale such as `zh-CN`, `zh-TW`, `yue-CN` or `en-GB`. The locales your Mac supports are the ones `SpeechTranscriber.supportedLocales` lists (about forty on macOS 26). The language's model is downloaded the first time it is used, which takes a few seconds. An edit to `config.json` applies after `tomo restart`.
 - It needs macOS 26 or later and the Xcode command line tools (`xcode-select --install`): Tomo builds its small speech helper (`native/tomo-speech.swift` in the package) with `swiftc` the first time and keeps it in `~/.tomo/cache/speech/`.
 - Core Audio reads iMessage's CAF, Telegram's Ogg/Opus, M4A, MP3 and WAV itself. A file it cannot open is tried once more through `ffmpeg`, when one is installed.
-- When a transcription cannot be made (another platform, no `swiftc`, an unsupported language, a timeout after 60 seconds), the message still arrives with the file's path, as before, and the reason is in the log.
+- When a transcription cannot be made (another platform, no `swiftc`, an unsupported language, a message's transcripts taking more than 45 seconds), the message still arrives with the file's path, as before, and the reason is in the log.
 
 ## Steering
 

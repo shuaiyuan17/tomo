@@ -563,3 +563,28 @@ describe("an audio file from the web or iOS app", () => {
     await channel.stop();
   });
 });
+
+describe("shutdown while an audio file is being transcribed", () => {
+  it("waits for that message's hand-off", async () => {
+    const workspace = join(root, "workspace");
+    let finish!: (value: { text: string; locale: string }) => void;
+    const transcribeVoice = vi.fn(() => new Promise<{ text: string; locale: string }>((resolve) => { finish = resolve; }));
+    const channel = new WebChannel({ name: "owner", telegram: ["test-owner"], imessage: [] }, new WatchBus(),
+      { uploads: { dir, workspaceDir: workspace, fileDir: workspace }, transcribeVoice });
+    const handled: IncomingMessage[] = [];
+    channel.onMessage(vi.fn(async (message: IncomingMessage) => { handled.push(message); return true; }));
+    const { uploadId } = stageUpload(dir, Buffer.from("m4a audio"), Date.now(), true);
+    const received = channel.receive({ requestId: randomUUID(), text: "", files: [{ id: uploadId, name: "memo.m4a", type: "audio/mp4" }] });
+    await vi.waitFor(() => expect(transcribeVoice).toHaveBeenCalled());
+    channel.closeIngestion();
+    let quiesced = false;
+    const quiesce = channel.quiesce().then(() => { quiesced = true; });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(quiesced).toBe(false);
+    finish({ text: "hello", locale: "en-US" });
+    await received;
+    await quiesce;
+    expect(handled).toHaveLength(1);
+    await channel.teardown();
+  });
+});

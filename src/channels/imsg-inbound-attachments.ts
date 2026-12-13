@@ -1013,7 +1013,7 @@ export class ImsgAttachmentIntake {
       }
 
       if (!this.fileStoreBaseDir) {
-        return { ...base, status: "storage-disabled" };
+        return { ...base, status: "storage-disabled", localPath: filePath };
       }
 
       const buffer = await readFile(filePath);

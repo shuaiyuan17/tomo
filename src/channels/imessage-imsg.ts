@@ -903,9 +903,9 @@ export class ImsgChannel implements Channel {
     const { images, documents, files, deferred, oversized } = await this.intake.loadAttachments(rawAttachments, chatGuid);
     // An audio attachment (an Audio Message, a voice memo) is transcribed on
     // this Mac before the staleness check below, like the HEIC conversion
-    // inside loadAttachments. Bounded (TRANSCRIBE_TIMEOUT_MS); a failure
-    // leaves the file notice alone.
-    const voice = files.some((file) => file.status === "saved" && isAudioAttachment(file.mimeType, file.filename));
+    // inside loadAttachments. Bounded for the whole message
+    // (VOICE_MESSAGE_BUDGET_MS); a failure leaves the file notice alone.
+    const voice = files.some((file) => isAudioAttachment(file.mimeType, file.filename));
     const voiceMarker = voice ? await voiceTranscriptMarkers(files, this.transcribeVoice) : "";
 
     // Attachment loading may have blocked long enough for a restart + replay to

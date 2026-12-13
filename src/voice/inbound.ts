@@ -57,32 +57,81 @@ export function formatVoiceTranscriptMarker(transcript: VoiceTranscript): string
 }
 
 /**
- * Markers for every transcribable file among `files`, in order. Files that
- * are not audio, not saved, or fail to transcribe contribute nothing.
+ * The most a message waits for its transcripts, all of them together. The
+ * iMessage watch is one FIFO: while a row waits here, no later row in any
+ * chat is dispatched, so this bounds the stall a voice message can cause (a
+ * first-use helper build or model download that runs past it carries on in
+ * the background, and the next voice message gets its transcript).
+ */
+export const VOICE_MESSAGE_BUDGET_MS = 45_000;
+/** Audio files transcribed per message; any more keep their file notice only. */
+export const MAX_TRANSCRIBED_PER_MESSAGE = 3;
+
+/** A file a channel can offer for transcription: kept (`savedPath`) or only readable where it is (`localPath`). */
+export interface TranscribableFile { savedPath?: string; localPath?: string; mimeType?: string; filename?: string }
+
+/**
+ * Markers for the transcribable files among `files`, in order, within
+ * {@link VOICE_MESSAGE_BUDGET_MS}. Files that are not audio, have no readable
+ * copy, fail, or run past the budget contribute nothing. Never throws.
  */
 export async function voiceTranscriptMarkers(
-  files: ReadonlyArray<{ savedPath?: string; mimeType?: string; filename?: string }>,
+  files: ReadonlyArray<TranscribableFile>,
   transcribe: VoiceTranscriber | undefined,
+  options: { budgetMs?: number } = {},
 ): Promise<string> {
   if (!transcribe) return "";
+  const deadline = Date.now() + (options.budgetMs ?? VOICE_MESSAGE_BUDGET_MS);
+  const audio = files
+    .map((file) => ({ path: file.savedPath ?? file.localPath, file }))
+    .filter((entry): entry is { path: string; file: TranscribableFile } => Boolean(entry.path) && isAudioAttachment(entry.file.mimeType, entry.file.filename ?? entry.path));
   const markers: string[] = [];
-  for (const file of files) {
-    if (!file.savedPath || !isAudioAttachment(file.mimeType, file.filename ?? file.savedPath)) continue;
-    const transcript = await transcribe(file.savedPath).catch((err: unknown) => {
-      log.warn({ err, path: file.savedPath }, "Voice transcription threw; delivering the audio file's path only");
-      return null;
-    });
+  for (const [index, { path }] of audio.entries()) {
+    const remaining = deadline - Date.now();
+    if (index >= MAX_TRANSCRIBED_PER_MESSAGE || remaining <= 0) {
+      log.warn({ path, skipped: audio.length - index }, "Voice transcription budget for this message spent; delivering the audio file's path only");
+      break;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<"expired">((resolve) => { timer = setTimeout(() => resolve("expired"), remaining); timer.unref?.(); });
+    const transcript = await Promise.race([
+      transcribe(path).catch((err: unknown) => {
+        log.warn({ err, path }, "Voice transcription threw; delivering the audio file's path only");
+        return null;
+      }),
+      expired,
+    ]).finally(() => clearTimeout(timer));
+    if (transcript === "expired") {
+      log.warn({ path }, "Voice transcription ran past this message's budget; delivering the audio file's path only");
+      break;
+    }
     if (transcript) markers.push(formatVoiceTranscriptMarker(transcript));
   }
   return markers.join(" ");
 }
 
+/** Engine calls running at once (each is a helper process); more wait their turn. */
+const MAX_CONCURRENT_TRANSCRIPTIONS = 2;
+
 /** A transcriber over `engine`, in whatever language `language()` names at the time. */
 export function createVoiceTranscriber(engine: SpeechEngine, language: () => string): VoiceTranscriber {
+  let running = 0;
+  const waiting: Array<() => void> = [];
+  const slot = async (): Promise<() => void> => {
+    if (running >= MAX_CONCURRENT_TRANSCRIPTIONS) await new Promise<void>((resolve) => waiting.push(resolve));
+    running++;
+    return () => { running--; waiting.shift()?.(); };
+  };
   return async (audioPath) => {
+    const release = await slot();
     const locale = language();
     const started = Date.now();
-    const outcome = await engine.transcribe(audioPath, locale);
+    let outcome;
+    try {
+      outcome = await engine.transcribe(audioPath, locale);
+    } finally {
+      release();
+    }
     if (!outcome.ok) {
       log.warn({ path: audioPath, locale, reason: outcome.reason, detail: outcome.detail },
         "Voice message not transcribed; delivering the audio file's path only");

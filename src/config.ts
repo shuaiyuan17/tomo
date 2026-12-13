@@ -410,8 +410,7 @@ export interface TomoConfig {
   memory: { storeGuard: "enforce" | "warn" | "off"; contentFileRoots: string[] };
   /** Voice messages (src/voice/). `language`: the BCP-47 locale inbound voice
    *  messages are transcribed in (Apple SpeechTranscriber, on this Mac).
-   *  Default `en-US`. Read at each use, so a change from the web settings
-   *  applies to the next voice message without a restart. */
+   *  Default `en-US`. Read at each use (the parsed config, not the file). */
   voice: VoiceConfig;
   /** Sub-sessions (`task:<id>` sessions for long tasks, src/agent/subsessions/).
    *  On by default. File key `subsessions: { enabled?, maxRunning?, ... }`. */

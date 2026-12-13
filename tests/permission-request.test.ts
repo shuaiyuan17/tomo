@@ -52,6 +52,8 @@ vi.mock("../src/workspace/index.js", () => ({
 }));
 vi.mock("../src/logger.js", () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 
+const { log } = await import("../src/logger.js");
+const { registerSecretValue, clearSecretValuesForTests } = await import("../src/credentials/redactor.js");
 const { PermissionBroker, PermissionLedger, permissionGroupText, parseApprovalWord } = await import("../src/permissions/broker.js");
 const { persistGroupGrant, revokeGroupGrant, newGrantId, findGrant, grantForRequest } = await import("../src/permissions/config-grants.js");
 const { buildPermissionTools, permissionToolSchema, PERMISSION_NOT_SANDBOXED } = await import("../src/mcp/permission-tools.js");
@@ -620,6 +622,7 @@ describe("who can answer", () => {
       // The confirmation goes to the group, where the answer was given.
       expect(h.dm.sent.at(-1)?.chatId).toBe(GROUP_CHAT);
       expect(h.dm.sent.at(-1)?.text).toContain(code);
+      expect(h.dm.sent.at(-1)).toMatchObject({ plainText: true });
     }
   });
 
@@ -689,6 +692,68 @@ describe("who can answer", () => {
     expect(await reply(h, "ok", 1, { attachmentCount: 1 })).toBe(false);
     expect(await reply(h, "ok", 1, { images: [{ data: "x", mediaType: "image/png" }] })).toBe(false);
     expect(h.broker.views()).toHaveLength(1);
+  });
+
+  it("a non-owner's mismatched or edited quote only logs; the card stays actionable", async () => {
+    const h = harness();
+    const { id } = await ask(h);
+    const card = h.cards.at(-1);
+    for (const replyToEdited of [false, true]) {
+      expect(await reply(h, "ok", 1, { senderId: "9999", replyToText: "different description", replyToEdited })).toBe(false);
+    }
+    expect(log.warn).toHaveBeenCalledWith(expect.objectContaining({
+      source: "non-owner", diff: expect.objectContaining({ received: '"different description"' }),
+    }), expect.any(String));
+    expect(h.cards.at(-1)).toBe(card);
+    expect(h.notes).toEqual([]);
+    expect(h.dm.sent).toHaveLength(1);
+    expect(h.broker.decide(id, "once", "web")).toMatchObject({ ok: true });
+  });
+
+  it("an early non-owner quote cannot poison the in-flight send's observations", async () => {
+    const h = harness();
+    const send = h.dm.send.bind(h.dm);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    h.dm.send = async (m) => { const out = await send(m); await gate; return out; };
+    const pending = ask(h);
+    expect(await reply(h, "ok", 1, { senderId: "9999", replyToText: "different" })).toBe(false);
+    release();
+    await pending;
+    expect(await reply(h, "ok")).toBe(true);
+    expect(h.notes.at(-1)?.outcome).toBe("allowed_once");
+  });
+
+  it("normalizes transport whitespace, controls and Unicode on both sides, including own echoes and the ring", async () => {
+    const h = harness();
+    const path = join(fx.external, "café  notes");
+    await ask(h, path);
+    const echo = " \t" + h.dm.sent[0].text.normalize("NFD")
+      .replaceAll("\n", "\r\n").replace("  notes", "\t notes").replace("Permission", "Per\u0000mis\u200bsion") + "  ";
+    h.broker.observePrompt("telegram", GROUP_CHAT, posted(h), echo);
+    expect(h.broker.views()[0].path).toBe(path);
+    h.dm.sent[0].text = echo;
+    expect(await reply(h, "ok", 1, { replyToText: echo })).toBe(true);
+    expect(h.notes.at(-1)?.outcome).toBe("allowed_once");
+    expect(h.notes.at(-1)?.body).toContain(path);
+  });
+
+  it("logs an escaped, pre-normalization mismatch span after credential scrubbing", async () => {
+    const h = harness();
+    await ask(h);
+    const secret = "fixture-sensitive-value";
+    registerSecretValue(secret, "fixture");
+    try {
+      const changed = h.dm.sent[0].text.replace("README", "guide\r\n" + secret + "\u001b");
+      await reply(h, "ok", 1, { replyToText: changed });
+      expect(h.notes.at(-1)?.outcome).toBe("denied");
+      expect(log.warn).toHaveBeenCalledWith(expect.objectContaining({
+        source: "owner", diff: expect.objectContaining({ expected: '"README"', received: '"guide\\r\\n[REDACTED secret://fixture]\\u001b"' }),
+      }), expect.any(String));
+      expect(h.dm.sent.at(-1)).toMatchObject({ plainText: true });
+    } finally {
+      clearSecretValuesForTests();
+    }
   });
 
   it.each([

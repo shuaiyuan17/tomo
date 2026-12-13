@@ -96,6 +96,16 @@ describe("request_permission through the Agent", () => {
     expect(web.publishPermissionRequests).not.toHaveBeenCalled();
   });
 
+  it.each([true, undefined])("an iMessage approval requires a positively unedited quoted row (%s)", async (replyToEdited) => {
+    const { agent, im, call } = setup();
+    await call(GROUP_KEY, { path: EXTERNAL, access: "read", reason: "review" });
+    await im.simulateMessage({ ...ownerReply(im, "ok", "sent-1"), replyToEdited });
+    await drainQueue(agent);
+    expect(agent.permissionBroker.views()).toHaveLength(0);
+    expect(permissionPrompts()[0].text).toContain("denied");
+    expect(im.sent[1]).toMatchObject({ plainText: true });
+  });
+
   it("asks in the group; the owner's real reply there is taken, and the group's session is told", async () => {
     const { agent, im, call } = setup();
     const opened = await call(GROUP_KEY, { path: EXTERNAL, access: "write", reason: "run the build" });
@@ -212,5 +222,5 @@ describe("a group's call it may not make by itself, through the Agent", () => {
 
 function ownerReply(im: MockChannel, text: string, replyToId: string) {
   const replyToText = im.sent[Number(replyToId.slice(5)) - 1].text;
-  return makeMsg({ chatId: GROUP_CHAT, isGroup: true, senderId: OWNER, text: `[replying to: "…"] ${text}`, rawText: text, replyToId, replyToText });
+  return makeMsg({ chatId: GROUP_CHAT, isGroup: true, senderId: OWNER, text: `[replying to: "…"] ${text}`, rawText: text, replyToId, replyToText, replyToEdited: false });
 }

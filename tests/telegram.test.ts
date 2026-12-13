@@ -107,6 +107,17 @@ describe("group mention detection", () => {
   const fromBot = { message_id: 3, date: 1_699_999_000, chat: GROUP, from: { id: BOT_INFO.id, is_bot: true, first_name: "Tomo" }, text: "earlier" };
   const fromAlice = { ...fromBot, from: ALICE };
 
+  it("observes the sent provider text and bot edits, but not a member's edit", async () => {
+    const { channel, bot } = offlineTelegram();
+    bot.api.sendMessage = async () => ({ message_id: 3, text: "provider copy" });
+    const observed = vi.fn();
+    channel.onOwnMessageObserved(observed);
+    await channel.send({ chatId: String(GROUP.id), permissionPrompt: true, text: "local copy" });
+    await bot.handleUpdate({ update_id: 11, edited_message: { ...fromAlice, edit_date: 1_700_000_001 } });
+    await bot.handleUpdate({ update_id: 12, edited_message: { ...fromBot, edit_date: 1_700_000_002 } });
+    expect(observed.mock.calls).toEqual([[String(GROUP.id), "3", "provider copy"], [String(GROUP.id), "3", null]]);
+  });
+
   it("preserves the provider parent and its edit marker separately from the user's quote", async () => {
     const reply = await dispatched({ chat: GROUP, text: "ok", reply_to_message: { ...fromBot, edit_date: 1_700_000_000 } });
     expect(reply).toMatchObject({ replyToId: "3", replyToText: "earlier", replyToEdited: true });
@@ -663,8 +674,10 @@ describe("TelegramChannel Markdown fallback", () => {
     const { channel, calls } = makeChannel(() => null);
     const text = "🔐 Permission request: read /work/year_end_report";
     await channel.send({ chatId: "-100", text, permissionPrompt: true });
+    const receipt = "Allowed once: /work/year_end_report";
+    await channel.send({ chatId: "-100", text: receipt, plainText: true });
     await channel.send({ chatId: "-100", text: "ordinary" });
-    expect(calls).toEqual([{ text, parseMode: undefined }, { text: "ordinary", parseMode: "Markdown" }]);
+    expect(calls).toEqual([{ text, parseMode: undefined }, { text: receipt, parseMode: undefined }, { text: "ordinary", parseMode: "Markdown" }]);
   });
 
   it("classifies only a 400 entity-parsing GrammyError as a Markdown rejection", () => {

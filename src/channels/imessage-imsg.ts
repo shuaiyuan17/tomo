@@ -271,6 +271,15 @@ export class ImsgChannel implements Channel {
     for (const { address, at } of seen) this.ownAddressWatch.noteReceivedAt(address, at);
   }
 
+  /** Read the quoted row, not the reply. Don't cache: the parent can be edited between replies.
+   * Compare in SQLite since Apple's nanosecond timestamps can exceed JS safe integers. */
+  private quotedEditStatus(guid: string): boolean | undefined {
+    return this.withChatDb((db) => {
+      const row = db.prepare("SELECT (COALESCE(date_edited, 0) != 0) AS edited FROM message WHERE guid = ? LIMIT 1").get(guid);
+      return row?.edited === 0 ? false : row?.edited === 1 ? true : undefined;
+    });
+  }
+
   /** One read-only use of chat.db; undefined when it cannot be opened. */
   private withChatDb<T>(read: (db: ReturnType<typeof this.openChatDb>) => T): T | undefined {
     let db: ReturnType<typeof this.openChatDb> | undefined;
@@ -1012,6 +1021,7 @@ export class ImsgChannel implements Channel {
       ...(voice ? { voice: true } : {}),
       ...(threadOriginatorGuid ? {
         replyToId: threadOriginatorGuid,
+        ...(isGroup ? { replyToEdited: this.quotedEditStatus(threadOriginatorGuid) } : {}),
         // The marker and recent-message ring may be stale or abbreviated. Never use them as proof.
         ...(typeof data.reply_to_text === "string" ? { replyToText: data.reply_to_text } : {}),
       } : {}),

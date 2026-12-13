@@ -9,6 +9,7 @@ import { kernelRealPath } from "../agent/bash-sandbox.js";
 import type { GroupSandboxConfig, GroupSandboxEntry } from "../agent/group-fs-policy.js";
 import { scrubKnownSecrets } from "../credentials/redactor.js";
 import { isRecord } from "../is-record.js";
+import { scrubSecretValues } from "../redact.js";
 
 /**
  * `request_permission`: a sandboxed group turn asks the owner for one more
@@ -25,7 +26,7 @@ import { isRecord } from "../is-record.js";
  * WHERE THE ANSWER CAN COME FROM. Only the owner: the web card (owner-only
  * UI), or the owner's own message that is a real reply (the app's Reply, so
  * the provider names the message it threads onto) to the request's message,
- * matched by provider id and exact provider parent text, saying one simple word
+ * matched by provider id and normalized, unedited provider parent text, saying one simple word
  * ({@link parseApprovalWord}: "ok", "可", "永久", "不"…). The same word not
  * threaded onto the request, a reply by anyone else, or a reply to another
  * message counts for nothing and goes on as an ordinary message. Several
@@ -297,6 +298,30 @@ function actionScope(t: OwnerT<"permissions">, tool: string): OwnerText {
   return tool === "task_spawn" ? t("scope.owner") : t("scope.group");
 }
 
+/** Normalize transport differences only. The stored prompt, action and grant path stay untouched. */
+function normalizePrompt(text: string): string {
+  return text.replace(/\r\n/g, "\n").replace(/\s/gu, " ").replace(/[\p{Cc}\p{Cf}]/gu, "")
+    .normalize("NFC").trim().replace(/ +/g, " ");
+}
+
+function samePrompt(expected: string | undefined | null, received: string | undefined | null): boolean {
+  return !!expected && !!received && normalizePrompt(expected) === normalizePrompt(received);
+}
+
+// Log only the differing span of the pre-normalization strings. Scrub the entire
+// inputs before slicing (even a shared prefix can be part of a credential).
+function promptDiff(expected: string, received: string) {
+  const left = scrubSecretValues(expected);
+  const right = scrubSecretValues(received);
+  let start = 0, end = 0;
+  const limit = Math.min(left.length, right.length);
+  while (start < limit && left[start] === right[start]) start++;
+  while (end < limit - start && left[left.length - end - 1] === right[right.length - end - 1]) end++;
+  const escaped = (value: string) => JSON.stringify(value.slice(start, value.length - end))
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (ch) => "\\u{" + ch.codePointAt(0)!.toString(16) + "}");
+  return { offset: start, expected: escaped(left), received: escaped(right) };
+}
+
 function needsFullCard(view: PermissionRequestView): boolean {
   return !!view.action && (view.command?.length ?? 0) > GROUP_EXCERPT_LENGTH;
 }
@@ -488,7 +513,10 @@ export class PermissionBroker {
       const { channel, chatId, ids } = request.posted;
       const current = this.deps.groupChat(request.groupKey)?.channel;
       // A cache hit can veto, never prove, the provider's current text.
-      if (current?.name === channel && current.recentMessages?.(chatId).some((m) => ids.includes(m.id) && m.text !== request.prompt)) {
+      const mismatch = current?.name === channel && current.recentMessages?.(chatId)
+        .find((m) => ids.includes(m.id) && !samePrompt(request.prompt, m.text));
+      if (mismatch) {
+        this.logMismatch(request, channel, "cache", mismatch.text);
         this.decide(id, "deny", via);
         return { ok: false, status: 410, code: "permission_closed" };
       }
@@ -674,22 +702,31 @@ export class PermissionBroker {
     return this.posting.has(chat) || this.protectedIds.has(chat + "\0" + id);
   }
 
+  private logMismatch(request: PendingRequest, channel: string, source: "cache" | "provider" | "owner" | "non-owner", text?: string | null): void {
+    const diff = request.prompt && typeof text === "string" ? promptDiff(request.prompt, text) : undefined;
+    log.warn({ code: request.code, channel, source, diff }, "Permission prompt mismatch or edit; provider evidence not verified");
+  }
+
+  /** Trusted own-message events only. Other participants' quotes never enter this invalidation path. */
   observePrompt(channel: string, chatId: string, id: string, text: string | null): void {
     const request = this.repliedTo(channel, chatId, id);
     if (!request) {
       // iMessage sometimes omits the send GUID but emits an own-row echo with it.
       // Reserve that id for mutation protection only, never to authorize a reply.
-      if (channel === "imessage" && text?.startsWith("🔐 ") && [...this.pending.values(), ...this.closed].some((r) => r.prompt === text)) {
+      if (channel === "imessage" && text && [...this.pending.values(), ...this.closed].some((r) => samePrompt(r.prompt, text))) {
         this.protect({ channel, chatId, ids: [id] });
       }
       const chat = channel + "\0" + chatId;
       if (!this.posting.has(chat)) return;
       const seen = this.observations.get(chat) ?? new Map<string, string | null>();
-      seen.set(id, seen.has(id) && seen.get(id) !== text ? null : text);
+      seen.set(id, seen.has(id) && !samePrompt(seen.get(id), text) ? null : text);
       this.observations.set(chat, seen);
       return;
     }
-    if (this.isOpen(request) && request.prompt !== text) this.decide(request.id, "deny", channel as DecisionChannel);
+    if (this.isOpen(request) && !samePrompt(request.prompt, text)) {
+      this.logMismatch(request, channel, "provider", text);
+      this.decide(request.id, "deny", channel as DecisionChannel);
+    }
   }
 
   /**
@@ -701,17 +738,21 @@ export class PermissionBroker {
    */
   async handleInbound(channel: Channel, message: IncomingMessage): Promise<boolean> {
     if (!CHAT_CHANNELS.includes(channel.name)) return false;
-    if (message.replyToId && (message.replyToEdited || message.replyToText !== undefined)) {
-      this.observePrompt(channel.name, message.chatId, message.replyToId, message.replyToEdited ? null : message.replyToText!);
+    // Check authorship before touching pending requests or in-flight send observations.
+    if (!this.deps.isOwnerSender(channel.name, message.senderId)) {
+      if (message.replyToId && (message.replyToEdited || message.replyToText !== undefined)) {
+        const request = this.repliedTo(channel.name, message.chatId, message.replyToId);
+        if (request && this.isOpen(request) && (message.replyToEdited || !samePrompt(request.prompt, message.replyToText))) {
+          this.logMismatch(request, channel.name, "non-owner", message.replyToText);
+        }
+      }
+      return false;
     }
     if (message.rawText === undefined || message.isReaction) return false;
     // An answer is a word, nothing else: a captioned photo or file is an ordinary message.
     if (message.attachmentCount || message.images?.length || message.documents?.length) return false;
     const text = message.rawText.trim();
     if (text.length > 24) return false;
-    // Anyone else's message, whatever it says or threads onto, goes on as an
-    // ordinary one (no reply from the harness either).
-    if (!this.deps.isOwnerSender(channel.name, message.senderId)) return false;
 
     const t = ownerT("permissions");
     const revoke = /^revoke\s+(G-[A-Z0-9]{6})$/i.exec(text);
@@ -745,8 +786,11 @@ export class PermissionBroker {
       await this.say(channel, message.chatId, t("closedLate", { code: request.code }));
       return true;
     }
-    // Never infer approval from a cached copy. The provider must echo the exact, unedited parent.
-    if (decision !== "deny" && (message.replyToEdited || !request.prompt || message.replyToText !== request.prompt)) {
+    // iMessage needs a positive unedited result from chat.db: missing rows, a busy
+    // database or unsupported schemas must never turn unknown into unedited.
+    const unedited = channel.name === "imessage" ? message.replyToEdited === false : !message.replyToEdited;
+    if (decision !== "deny" && (!unedited || !samePrompt(request.prompt, message.replyToText))) {
+      this.logMismatch(request, channel.name, "owner", message.replyToText);
       this.decide(request.id, "deny", channel.name as DecisionChannel);
       await this.say(channel, message.chatId, t("unverified"));
       return true;
@@ -862,7 +906,7 @@ export class PermissionBroker {
 
   private async say(channel: Channel, chatId: string, text: OwnerText): Promise<void> {
     try {
-      await channel.send({ chatId, text });
+      await channel.send({ chatId, text, plainText: true });
     } catch (err) {
       log.warn({ err, channel: channel.name }, "Could not send a permission notice");
     }

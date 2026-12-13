@@ -85,6 +85,7 @@ export interface IncomingMessage {
   replyToId?: string;
   /** Literal provider parent, never a user quote or a cached excerpt. For approval verification only. */
   replyToText?: string;
+  /** Parent edit status. Unknown on iMessage when chat.db cannot verify the row. */
   replyToEdited?: boolean;
   /** Provider id of the message this tapback is on, if it is one. */
   reactedToId?: string;
@@ -113,6 +114,8 @@ export interface IncomingMessage {
 export interface OutgoingMessage {
   /** Security prompts must be a single, literal message, without Markdown. */
   permissionPrompt?: true;
+  /** Send literally, e.g. a permission receipt containing a path. */
+  plainText?: true;
   /** Chat/conversation to send to */
   chatId: string;
   /** Message text content */

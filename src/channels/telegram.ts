@@ -877,6 +877,7 @@ export class TelegramChannel implements Channel {
     // Telegram caps messages at 4096 chars; oversized sends are rejected
     // outright, so chunk like the iMessage channel does. Only the first
     // chunk carries the reply reference.
+    const plain = message.permissionPrompt || message.plainText;
     const chunks = splitText(message.text, TELEGRAM_TEXT_LIMIT);
     progress.total = chunks.length;
     for (const [i, chunk] of chunks.entries()) {
@@ -885,10 +886,10 @@ export class TelegramChannel implements Channel {
       try {
         sent = await this.bot.api.sendMessage(message.chatId, chunk, {
           ...params,
-          ...(message.permissionPrompt ? {} : { parse_mode: "Markdown" as const }),
+          ...(plain ? {} : { parse_mode: "Markdown" as const }),
         });
       } catch (err) {
-        if (message.permissionPrompt) throw err;
+        if (plain) throw err;
         // Resend as plain text ONLY on a definite Markdown rejection: Telegram
         // answered 400 "can't parse entities", so nothing was sent. Anything
         // else propagates — a timeout or dropped connection may have landed

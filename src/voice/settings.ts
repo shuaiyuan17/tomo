@@ -1,0 +1,83 @@
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { withConfigLockSync } from "../config-file.js";
+import { backupConfigFile } from "../agent/model-switch.js";
+import { CONFIG_PATH, voiceLanguageSchema } from "../config.js";
+import { writeJsonAtomicSync } from "../fs-utils.js";
+import { log } from "../logger.js";
+import type { WebVoiceSettings } from "../web/protocol.js";
+
+/**
+ * The web Config tab's voice language (config `voice.language`): what is set,
+ * what this Mac can transcribe, and a change that is written to config.json
+ * and used from the next voice message on (no restart).
+ */
+export interface VoiceSettingsAccess {
+  view(): Promise<WebVoiceSettings>;
+  set(language: string): Promise<VoiceSettingsChange>;
+}
+
+export type VoiceSettingsChange =
+  | { ok: true; settings: WebVoiceSettings; changed: boolean }
+  | { ok: false; reason: "speech_unavailable" | "unsupported_language" | "write_failed" };
+
+/** How long the page waits for the locale list (the first one builds the helper). */
+export const VOICE_LOCALES_WAIT_MS = 15_000;
+
+export interface VoiceSettingsDeps {
+  /** The live config object's voice section; `language` is updated in place after a write. */
+  voice: { language: string };
+  /** Default: ~/.tomo/config.json. */
+  configPath?: string;
+  /** SpeechTranscriber.supportedLocales; null when on-device speech is not available. */
+  locales(): Promise<string[] | null>;
+  /** Copy config.json aside before it is rewritten (default: the config backup /model uses too). */
+  backup?: () => void;
+  waitMs?: number;
+}
+
+/** BCP 47 compares case-insensitively; `_` is the same as `-`. */
+const same = (a: string, b: string) => a.replace(/_/g, "-").toLowerCase() === b.replace(/_/g, "-").toLowerCase();
+
+export function createVoiceSettings(deps: VoiceSettingsDeps): VoiceSettingsAccess {
+  const waitMs = deps.waitMs ?? VOICE_LOCALES_WAIT_MS;
+  const locales = async (): Promise<string[] | null> => {
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), waitMs); timer.unref?.(); });
+    try { return await Promise.race([deps.locales().catch(() => null), late]); }
+    finally { clearTimeout(timer); }
+  };
+  const view = async (): Promise<WebVoiceSettings> => ({ language: deps.voice.language, locales: await locales() });
+  return {
+    view,
+    async set(requested) {
+      const list = await locales();
+      if (!list) return { ok: false, reason: "speech_unavailable" };
+      const parsed = voiceLanguageSchema.safeParse(requested);
+      const match = parsed.success ? list.find((l) => same(l, parsed.data)) : undefined;
+      if (!match) return { ok: false, reason: "unsupported_language" };
+      if (same(match, deps.voice.language)) return { ok: true, settings: { language: deps.voice.language, locales: list }, changed: false };
+      const configPath = deps.configPath ?? CONFIG_PATH;
+      const backup = deps.backup ?? backupConfigFile;
+      try {
+        mkdirSync(dirname(configPath), { recursive: true });
+        // Shared config lock, re-read inside it: other keys are kept as they are on disk.
+        withConfigLockSync(configPath, () => {
+          const cfg = existsSync(configPath)
+            ? JSON.parse(readFileSync(configPath, "utf-8")) as Record<string, unknown>
+            : {};
+          const voice = cfg.voice && typeof cfg.voice === "object" && !Array.isArray(cfg.voice) ? cfg.voice as Record<string, unknown> : {};
+          cfg.voice = { ...voice, language: match };
+          backup();
+          writeJsonAtomicSync(configPath, cfg, { mode: 0o600 });
+        });
+      } catch (err) {
+        log.error({ err }, "Failed to save voice.language");
+        return { ok: false, reason: "write_failed" };
+      }
+      deps.voice.language = match;
+      log.info({ language: match }, "Voice language changed from the web");
+      return { ok: true, settings: { language: match, locales: list }, changed: true };
+    },
+  };
+}

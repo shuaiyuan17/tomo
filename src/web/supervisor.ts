@@ -519,6 +519,7 @@ export class WebSupervisor implements WebLifecycle {
             return this.channel.taskAction(input.sessionId, input.taskId, input.action);
           }
           if (input.method === "model") return this.channel.model(input.sessionId);
+          if (input.method === "voice") return this.channel.voiceSettings();
           if (input.method === "subsessions") return this.channel.subsessionList(input.query);
           if (input.method === "subsession") return this.channel.subsession(input.id);
           if (input.method === "subsession-message") {
@@ -545,6 +546,10 @@ export class WebSupervisor implements WebLifecycle {
           if (input.method === "permission-decide") {
             if (input.epoch !== this.channel.events.epoch) throw new WebError(409, "epoch_changed");
             return this.channel.decidePermission(input.id, input.decision);
+          }
+          if (input.method === "voice-language") {
+            if (input.epoch !== this.channel.events.epoch) throw new WebError(409, "epoch_changed");
+            return this.channel.setVoiceLanguage(input.language);
           }
           if (input.method === "model-switch") {
             if (input.epoch !== this.channel.events.epoch) throw new WebError(409, "epoch_changed");

@@ -14,7 +14,7 @@ import { webConfigSchema } from "./config.js";
 import { mcpView } from "./config-view.js";
 import type { McpConfigEdit } from "../mcp/config-edit.js";
 import { PAIR_PATH, TailnetPairing, type PairDecision, type TailnetPairingOptions } from "./tailnet-pairing.js";
-import { clipSearchQuery, credentialSubmitSchema, permissionDecisionSchema, permissionRevokeSchema, cronChangeSchema, HOME_SNAPSHOT_MAX_BYTES, homeSnapshotSchema, MAX_BODY_BYTES, MAX_BUFFER_BYTES, mcpAddSchema, mcpLoginCompleteSchema, mcpLoginSchema, mcpRemoveSchema, mcpToggleSchema, mcpReconnectSchema, messageInputSchema, restartSchema, modelChangeSchema, rpcTimeoutMs, WebError,
+import { clipSearchQuery, credentialSubmitSchema, permissionDecisionSchema, permissionRevokeSchema, cronChangeSchema, HOME_SNAPSHOT_MAX_BYTES, homeSnapshotSchema, MAX_BODY_BYTES, MAX_BUFFER_BYTES, mcpAddSchema, mcpLoginCompleteSchema, mcpLoginSchema, mcpRemoveSchema, mcpToggleSchema, mcpReconnectSchema, messageInputSchema, restartSchema, modelChangeSchema, voiceLanguageChangeSchema, rpcTimeoutMs, WebError,
   type EventEnvelope, type Rpc, type TaskAction, type WebCompaction, type WebHome, type WebMcpEditResult, type WebMcpLive, type WebRequest, type WebSync, type WebTaskAccess, type WebUsage, SUBSESSION_ID, subsessionDoneSchema, subsessionMessageSchema } from "./protocol.js";
 import type { WebSkillsLive } from "./protocol.js";
 import { homeSceneSchema } from "../home/scene.js";
@@ -310,6 +310,10 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
           }
           return;
         }
+        if (url.pathname === "/api/v1/voice") {
+          json(res, 200, await rpc({ method: "voice" }));
+          return;
+        }
         if (url.pathname === "/api/v1/models") {
           // The model of a conversation the catalog shows, from the daemon (which holds the overrides).
           const sessionId = url.searchParams.get("session") ?? "";
@@ -445,6 +449,18 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         if (!ownerId) throw new WebError(409, "owner_setup_required");
         if (parsed.data.sessionId !== ownerId) throw new WebError(403, "owner_dm_only");
         json(res, 200, await rpc({ method: "model-switch", epoch, sessionId: parsed.data.sessionId, model: parsed.data.model, from: parsed.data.from }));
+        return;
+      } else if (req.method === "POST" && url.pathname === "/api/v1/voice") {
+        // The voice language (config voice.language): exact Origin, cookie,
+        // CSRF, JSON with confirm: true, the current daemon epoch, a configured owner.
+        csrf.verify(req, session!);
+        const epoch = req.headers["x-tomo-epoch"];
+        if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
+        const { ownerId } = deps.data.catalog();
+        if (!ownerId) throw new WebError(409, "owner_setup_required");
+        const parsed = voiceLanguageChangeSchema.safeParse(await body(req));
+        if (!parsed.success) throw new WebError(400, "invalid_voice_language");
+        json(res, 200, await rpc({ method: "voice-language", epoch, language: parsed.data.language }));
         return;
       } else if (req.method === "POST" && url.pathname === "/api/v1/mcp/reconnect") {
         // Reconnect one MCP server on the owner conversation's live session.

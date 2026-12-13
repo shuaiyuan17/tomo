@@ -886,6 +886,14 @@ export const modelChangeSchema = z.object({ sessionId: z.string().regex(/^[A-Za-
   from: z.string().min(1).max(200), confirm: z.literal(true) }).strict();
 /** `unchanged`: it already ran on that model; nothing was written or restarted. */
 export interface WebModelChangeResult { status: "switched" | "unchanged"; model: { id: string; label: string }; previous: { id: string; label: string } }
+/** The language voice messages are transcribed and spoken in (config voice.language), and the ones this Mac offers (GET /voice). */
+export interface WebVoiceSettings {
+  language: string;
+  /** SpeechTranscriber.supportedLocales (BCP 47); null: on-device speech is not available here, the setting is read-only. */
+  locales: string[] | null;
+}
+/** A new voice language (POST /voice); one of `locales`. */
+export const voiceLanguageChangeSchema = z.object({ language: z.string().trim().min(2).max(35), confirm: z.literal(true) }).strict();
 /** A confirmed cron change: PATCH sets `enabled`, DELETE removes. */
 export const cronChangeSchema = z.object({ revision: z.string().regex(/^[a-f0-9]{64}$/), confirm: z.literal(true), enabled: z.boolean().optional() }).strict();
 export class WebError extends Error {
@@ -948,6 +956,10 @@ export const rpcSchema = z.discriminatedUnion("method", [
   /** Switch the owner conversation's model; `from` is the model the owner reviewed. */
   z.object({ method: z.literal("model-switch"), epoch: z.uuid(), sessionId: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
     model: z.string().trim().min(1).max(200), from: z.string().min(1).max(200) }).strict(),
+  /** The voice language and the ones offered (WebVoiceSettings). */
+  z.object({ method: z.literal("voice") }).strict(),
+  /** Set config voice.language; one of the offered locales. */
+  z.object({ method: z.literal("voice-language"), epoch: z.uuid(), language: z.string().trim().min(2).max(35) }).strict(),
   /** Tomo's home as the page draws it (WebHome). */
   z.object({ method: z.literal("home") }).strict(),
   /** A picture of the home an open Home page drew, for Tomo's home_check (checked again by the daemon). */

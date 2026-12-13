@@ -53,6 +53,18 @@ describe("voice language from the web", () => {
     expect(saved()).toEqual({ voice: { language: "ja-JP" } });
   });
 
+  it("writes through a working config symlink to the file it names, keeping the link", async () => {
+    const real = join(dir, "volume", "config.json");
+    mkdirSync(join(dir, "volume"));
+    writeFileSync(real, JSON.stringify({ model: "sonnet" }));
+    symlinkSync(real, configPath);
+    const voice = { language: "en-US" };
+    const settings = createVoiceSettings({ voice, configPath, locales: async () => LOCALES, backup: () => {} });
+    expect(await settings.set("ja-JP")).toMatchObject({ ok: true, changed: true });
+    expect(lstatSync(configPath).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(readFileSync(real, "utf-8"))).toEqual({ model: "sonnet", voice: { language: "ja-JP" } });
+  });
+
   it("refuses to write through a config symlink whose target is gone, leaving the link in place", async () => {
     symlinkSync(join(dir, "unmounted", "config.json"), configPath);
     const voice = { language: "en-US" };

@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, readFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname } from "node:path";
 import { withConfigLockSync } from "../config-file.js";
 import { backupConfigFile } from "../agent/model-switch.js";
@@ -88,7 +88,9 @@ export function createVoiceSettings(deps: VoiceSettingsDeps): VoiceSettingsAcces
           const voice = cfg.voice && typeof cfg.voice === "object" && !Array.isArray(cfg.voice) ? cfg.voice as Record<string, unknown> : {};
           cfg.voice = { ...voice, language: match };
           backup();
-          writeJsonAtomicSync(configPath, cfg, { mode: 0o600 });
+          // Through a config.json symlink to the file it names: the atomic
+          // rename would otherwise put a plain file where the link was.
+          writeJsonAtomicSync(lstatSync(configPath, { throwIfNoEntry: false })?.isSymbolicLink() ? realpathSync(configPath) : configPath, cfg, { mode: 0o600 });
         });
       } catch (err) {
         log.error({ err }, "Failed to save voice.language");

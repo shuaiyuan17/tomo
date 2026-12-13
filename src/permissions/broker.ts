@@ -60,6 +60,8 @@ const MAX_TRIGGER_LENGTH = 2000;
 const MAX_CLOSED = 64;
 /** Where a request is posted and a reply read. The web UI answers through its card. */
 const CHAT_CHANNELS: readonly string[] = ["imessage", "telegram"];
+/** How long a reply waits for a request still being posted to its chat. */
+const POST_WAIT_MS = 5_000;
 /** How many requests one group may have open at once. */
 export const MAX_OPEN_PER_GROUP = 3;
 /** Unambiguous letters and digits: no I/O/0/1, so a code reads back right. */
@@ -69,7 +71,7 @@ const CODE_DIGITS = "23456789";
 /** The owner's one-word answers, after {@link normalizeAnswer}. */
 const APPROVAL_WORDS: Record<PermissionDecision, readonly string[]> = {
   once: ["可", "可以", "行", "好", "好的", "允许", "同意", "批准", "ok", "okay", "yes", "y", "allow", "/allow", "👍", "1"],
-  always: ["永久", "永久允许", "总是允许", "始终允许", "一直允许", "always", "allow always", "/allow always", "2"],
+  always: ["永久", "永久允许", "总是允许", "始终允许", "一直允许", "always", "2"],
   deny: ["不", "不行", "不可以", "不要", "拒绝", "no", "n", "deny", "/deny", "👎", "3"],
 };
 
@@ -289,7 +291,8 @@ export class PermissionBroker {
     if (assessment.verdict === "allowed") return { status: "already_allowed", path };
     if (assessment.verdict === "never") return { status: "denied", path, reason: `${assessment.reason}. This is never granted to a group; do not ask again.` };
     const open = [...this.pending.values()].filter((r) => r.groupKey === input.groupKey);
-    const same = open.find((r) => r.path === path && r.access === input.access);
+    // One open request per path: two grants for one path are one config entry, revoked together.
+    const same = open.find((r) => r.path === path);
     if (same) return { status: "denied", path, reason: `This exact request is already open (${same.code}). Wait for its answer before asking again.` };
     if (open.length >= MAX_OPEN_PER_GROUP) return { status: "denied", path, reason: `This group already has ${open.length} requests open. Wait for an answer before asking again.` };
     const chat = this.deps.groupChat(input.groupKey);
@@ -329,6 +332,8 @@ export class PermissionBroker {
       }
       note = "The request could not be posted in the group as a message the owner can reply to; it is waiting in the web UI.";
     }
+    // Answered on the card while the post was going out: the answer is already on its way as a permission event.
+    if (!this.pending.has(request.id)) note = "The owner has already answered on the web; the answer arrives as a <tomo-event type=\"permission\">.";
     return { status: "pending", id: request.id, code: request.code, path, expiresAt: request.expiresAt, ...(note ? { note } : {}) };
   }
 
@@ -499,7 +504,8 @@ export class PermissionBroker {
     // The reply may have overtaken the send's own answer (its message ids): wait for the posts still going out to this chat.
     const inflight = this.posting.get(`${channel.name}\0${message.chatId}`);
     if (!request && inflight?.size) {
-      await Promise.allSettled([...inflight]);
+      // Bounded: a stalled send must not hold the reply (or the channel's inbound chain) for long.
+      await Promise.race([Promise.allSettled([...inflight]), new Promise((resolve) => setTimeout(resolve, POST_WAIT_MS).unref?.())]);
       request = this.repliedTo(channel.name, message.chatId, message.replyToId);
     }
     if (!request) return false;

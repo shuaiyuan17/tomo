@@ -348,12 +348,15 @@ describe("asking the owner", () => {
     expect(ledger.at(-1)).toMatchObject({ event: "posted", id: pending.id, channel: "telegram", chatId: GROUP_CHAT, ids: [h.dm.sent[0].id] });
   });
 
-  it("allows up to three open requests per group, the same one only once", async () => {
+  it("allows up to three open requests per group, one per path", async () => {
     const h = harness();
     await ask(h);
-    const again = await h.broker.request({ sessionKey: GROUP, groupKey: GROUP, path: fx.external, access: "read", reason: "x" });
-    expect(again).toMatchObject({ status: "denied" });
-    expect((again as { reason: string }).reason).toContain("already open");
+    // The same path again, read or write: one open request per path (its grants are one config entry).
+    for (const access of ["read", "write"] as const) {
+      const again = await h.broker.request({ sessionKey: GROUP, groupKey: GROUP, path: fx.external, access, reason: "x" });
+      expect(again).toMatchObject({ status: "denied" });
+      expect((again as { reason: string }).reason).toContain("already open");
+    }
     for (const name of ["b", "c"]) expect((await h.broker.request({ sessionKey: GROUP, groupKey: GROUP, path: join(fx.root, name), access: "read", reason: "x" })).status).toBe("pending");
     const fourth = await h.broker.request({ sessionKey: GROUP, groupKey: GROUP, path: join(fx.root, "d"), access: "read", reason: "x" });
     expect((fourth as { reason: string }).reason).toContain("3 requests open");
@@ -693,13 +696,26 @@ describe("who can answer", () => {
     expect(h.notes.at(-1)?.outcome).toBe("allowed_once");
   });
 
+  it("a request answered on the card while its post is still going out says so", async () => {
+    const h = harness();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const send = h.dm.send.bind(h.dm);
+    h.dm.send = async (m) => { const out = await send(m); await gate; return out; };
+    const asking = h.broker.request({ sessionKey: GROUP, groupKey: GROUP, path: fx.external, access: "read", reason: "x" });
+    await vi.waitFor(() => expect(h.broker.views()).toHaveLength(1));
+    expect(h.broker.decide(h.broker.views()[0].id, "deny", "web")).toMatchObject({ ok: true });
+    release();
+    expect((await asking as { note?: string }).note).toContain("already answered");
+  });
+
   it("parseApprovalWord takes one word, case and trailing punctuation aside", () => {
     expect(parseApprovalWord(" Ok! ")).toBe("once");
     expect(parseApprovalWord("可")).toBe("once");
     expect(parseApprovalWord("/allow")).toBe("once");
     expect(parseApprovalWord("永久允许")).toBe("always");
     expect(parseApprovalWord("拒绝。")).toBe("deny");
-    for (const text of ["", "okk", "ok ok", "allow it", "sure thing", "可 以 吗"]) expect(parseApprovalWord(text), text).toBeUndefined();
+    for (const text of ["", "okk", "ok ok", "allow it", "allow always", "sure thing", "可 以 吗"]) expect(parseApprovalWord(text), text).toBeUndefined();
   });
 
   describe("under config locale zh-Hans", () => {

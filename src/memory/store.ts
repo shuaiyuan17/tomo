@@ -1,6 +1,6 @@
 // The memory tools' operations: synchronous read → check → keep → write.
 import { linkSync, lstatSync, mkdirSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
 import { isEnoent, writeFileAtomicSync } from "../fs-utils.js";
 import { ContentFileError, readContentFile, type ContentFileRules } from "./content-file.js";
 import { localDateTag } from "../lcm/blocks.js";
@@ -35,7 +35,10 @@ import { keepOldVersion, MEMORY_HISTORY_DAYS } from "./history.js";
 import { findIn, RecallScorer } from "../sessions/recall-score.js";
 
 /** A refusal the model should read: the message says what to do instead. */
-export class MemoryToolError extends Error {}
+export class MemoryToolError extends Error {
+  /** `outside_group`: a group turn's write outside its own folder, which the owner can allow (one call at a time). */
+  constructor(message: string, readonly code?: "outside_group") { super(message); }
+}
 
 /**
  * What the turn in flight may do. Resolved per call by the caller (see
@@ -56,6 +59,12 @@ export interface MemoryAccess {
    * is its own, and it writes nowhere. Ignored when not barred.
    */
   groupDir?: string;
+  /**
+   * With `privateBarred` and `groupDir`: the owner allowed this one write
+   * outside the group's folder (a permission request). Still never
+   * private/, another group's folder, or MEMORY.md (`canWriteCore`).
+   */
+  outsideGroupAllowed?: boolean;
   /**
    * memory_write may read its content from a file (`content_file`). Only the
    * owner's own turns and the owner's sub-sessions: never a turn a group is
@@ -284,7 +293,7 @@ export class MemoryStore {
       if (access.privateBarred) {
         // Unreachable today (refused above); kept as the fail-closed guard and for narrowing.
         if (access.groupDir === undefined) throw new MemoryToolError(MIXED_WRITE_REFUSAL);
-        if (!isInsideMemoryFolder(rel, access.groupDir)) throw new MemoryToolError(groupWriteRefusal(access.groupDir));
+        if (!isInsideMemoryFolder(rel, access.groupDir) && !access.outsideGroupAllowed) throw new MemoryToolError(groupWriteRefusal(access.groupDir), "outside_group");
       }
     }
     // No symlink anywhere: each existing folder along the way, then the file.
@@ -421,8 +430,13 @@ export class MemoryStore {
     // A sub-session's write, by its real place too.
     if (access.subsession !== undefined && !isInsideExact(real, join(root, SUBSESSION_WRITE_FOLDER))) throw new MemoryToolError(SUBSESSION_WRITE_REFUSAL);
     // The real place, not the spelled one, inside the turn's own group folder.
-    if (access.privateBarred && (access.groupDir === undefined || !isInsideExact(real, join(root, access.groupDir)))) {
-      throw new MemoryToolError(access.groupDir === undefined ? MIXED_WRITE_REFUSAL : groupWriteRefusal(access.groupDir));
+    if (access.privateBarred && access.groupDir === undefined) throw new MemoryToolError(MIXED_WRITE_REFUSAL);
+    if (access.privateBarred && access.groupDir !== undefined && !access.outsideGroupAllowed && !isInsideExact(real, join(root, access.groupDir))) {
+      throw new MemoryToolError(groupWriteRefusal(access.groupDir), "outside_group");
+    }
+    // An allowed write outside the group's folder still never lands in another group's.
+    if (access.privateBarred && access.outsideGroupAllowed && isOtherGroupMemoryPath(relative(root, real).split(sep).join("/"), access.groupDir)) {
+      throw new MemoryToolError(OTHER_GROUP_REFUSAL);
     }
   }
 

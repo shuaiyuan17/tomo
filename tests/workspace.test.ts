@@ -90,7 +90,7 @@ describe("buildSystemPrompt", () => {
   it("tells a group session MEMORY.md is changed only in the owner's private conversation", () => {
     const group = buildSystemPrompt({ isGroup: true });
     expect(group).toContain("save it in this chat's memory folder (Group Chat Context, below) before you reply");
-    expect(group).toContain("You can't write anywhere else in memory");
+    expect(group).toContain("A write anywhere else in memory is put to the owner as a permission request");
     expect(group).toContain("Only the owner, in private, can change it.");
     expect(group).toContain("They are not in the Memory files list below");
     // The private list and the private core are the DM's.

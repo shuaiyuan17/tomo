@@ -33,7 +33,7 @@ function server(key: string, barred: () => boolean, steering?: () => string, par
     sdkSessionIdFor: () => undefined,
     subsessions: parentKey === undefined ? undefined : { parentKeyOf: () => parentKey },
     credentialBroker: undefined,
-    permissionBroker: {},
+    permissionBroker: { requestAction: async () => ({ status: "pending", id: "r1", code: "K7Q", path: "", expiresAt: 0 }) },
   };
   const tools = (createTomoInternalMcpServer(agent as never, key) as unknown as { tools: ToolHandle[] }).tools;
   const call = (name: string, args: Record<string, unknown>) => tools.find((t) => t.name === name)!.handler(args);
@@ -110,7 +110,10 @@ describe("memory tools on the tomo-internal server", () => {
     expect(own.isError).toBeUndefined();
     const other = await s.call("memory_write", { path: "groups/telegram_-100666/n.md", content: "---\ndescription: N.\n---\nx\n", if_version: "new" });
     expect(other.isError).toBe(true);
-    expect((await s.call("memory_write", { path: "shared-from-group.md", content: "---\ndescription: N.\n---\nx\n", if_version: "new" })).isError).toBe(true);
+    // Outside its folder: not written; put to the owner as a request in the group instead (tests/permission-actions.test.ts).
+    const outside = await s.call("memory_write", { path: "shared-from-group.md", content: "---\ndescription: N.\n---\nx\n", if_version: "new" });
+    expect(existsSync(join(MEM, "shared-from-group.md"))).toBe(false);
+    expect(JSON.parse(outside.content[0].text).status).toBe("pending_owner");
     // Several chats in one batch: no single group, so nothing is written.
     steering = MIXED_AUDIENCE_KEY;
     expect((await s.call("memory_append", { path: "groups/telegram_-100555/n.md", content: "- more" })).isError).toBe(true);

@@ -48,6 +48,7 @@ export function PermissionCard({ request, bootstrap, refresh, onAlways }: { requ
   useEffect(() => { setError(null); setBusy(false); }, [request.id]);
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1_000); return () => clearInterval(t); }, []);
   const write = request.access === "write";
+  const action = request.action;
   const titleId = `permission-title-${request.id}`;
 
   const answer = async (decision: WebPermissionDecision) => {
@@ -68,26 +69,31 @@ export function PermissionCard({ request, bootstrap, refresh, onAlways }: { requ
       <h2 id={titleId} className="m-0 min-w-0 truncate text-[13px] font-medium">{request.group}</h2>
       <span className="ml-auto shrink-0 text-[11px] text-muted-foreground tabular-nums" aria-label={t("card.timeLeft")}>{timeLeft(request.expiresAt, now)}</span>
     </div>
-    <div className="mt-2 flex items-start gap-2">
-      <Badge variant="outline" className={cn("mt-px rounded-md px-1.5 text-[11px] font-medium",
-        write ? "border-warn/40 bg-warn/10 text-warn" : "text-muted-foreground")}>{write ? t("permission.write") : t("permission.read")}</Badge>
-      <code className="min-w-0 flex-1 font-mono text-[12.5px] leading-snug text-foreground [overflow-wrap:anywhere]" data-testid="permission-path">{request.path}</code>
-    </div>
-    <p className="mt-1.5 mb-0 text-[12.5px] leading-snug text-muted-foreground [overflow-wrap:anywhere]">
-      <span className="text-foreground/80">{request.reason}</span> <span className="whitespace-nowrap">{t("permission.unverified", { agent })}</span></p>
+    {action ? <div className="mt-2 flex items-start gap-2">
+      <Badge variant="outline" className="mt-px rounded-md px-1.5 font-mono text-[11px] font-medium text-muted-foreground">{action.tool}</Badge>
+      <p className="m-0 min-w-0 flex-1 text-[12.5px] leading-snug text-foreground [overflow-wrap:anywhere]" data-testid="permission-action">{action.summary}</p>
+    </div> : <>
+      <div className="mt-2 flex items-start gap-2">
+        <Badge variant="outline" className={cn("mt-px rounded-md px-1.5 text-[11px] font-medium",
+          write ? "border-warn/40 bg-warn/10 text-warn" : "text-muted-foreground")}>{write ? t("permission.write") : t("permission.read")}</Badge>
+        <code className="min-w-0 flex-1 font-mono text-[12.5px] leading-snug text-foreground [overflow-wrap:anywhere]" data-testid="permission-path">{request.path}</code>
+      </div>
+      <p className="mt-1.5 mb-0 text-[12.5px] leading-snug text-muted-foreground [overflow-wrap:anywhere]">
+        <span className="text-foreground/80">{request.reason}</span> <span className="whitespace-nowrap">{t("permission.unverified", { agent })}</span></p>
+    </>}
     {request.command && <Collapsible>
       <CollapsibleTrigger className="group mt-2 flex cursor-pointer items-center gap-1 rounded text-[11.5px] text-muted-foreground hover:text-foreground">
-        <ChevronRight className="size-3.5 transition-transform group-data-[state=open]:rotate-90" aria-hidden="true" />{t("permission.call")}</CollapsibleTrigger>
+        <ChevronRight className="size-3.5 transition-transform group-data-[state=open]:rotate-90" aria-hidden="true" />{action ? t("permission.detail") : t("permission.call")}</CollapsibleTrigger>
       <CollapsibleContent>
         <pre className="m-0 mt-1.5 max-h-40 overflow-y-auto rounded-lg bg-muted/60 px-2.5 py-2 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{request.command}</pre>
       </CollapsibleContent>
     </Collapsible>}
     <div className="mt-3 grid grid-cols-3 gap-2 min-[480px]:flex">
-      {DECISIONS.map(({ decision, label, variant }) => <Button key={decision} type="button" size="sm" variant={variant} disabled={busy}
+      {DECISIONS.filter(({ decision }) => !action || decision !== "always").map(({ decision, label, variant }) => <Button key={decision} type="button" size="sm" variant={variant} disabled={busy}
         className={cn("h-8 rounded-lg", decision === "deny" && "text-muted-foreground hover:text-foreground min-[480px]:ml-auto")}
         onClick={() => void answer(decision)}>{t(label)}</Button>)}
     </div>
-    <p className="m-0 mt-2 text-[11.5px] leading-snug text-muted-foreground">{t("permission.hint")}</p>
+    <p className="m-0 mt-2 text-[11.5px] leading-snug text-muted-foreground">{action ? t("permission.actionHint") : t("permission.hint")}</p>
     {error !== null && <p role="status" className="m-0 mt-2 text-[12px] text-destructive">{permissionError(error)}</p>}
   </section>;
 }

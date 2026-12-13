@@ -146,6 +146,39 @@ describe("request_permission through the Agent", () => {
   });
 });
 
+describe("a group's call it may not make by itself, through the Agent", () => {
+  beforeEach(() => { vi.clearAllMocks(); mockSdk.responseFn = () => "ok"; });
+
+  const memoryCall = (tools: (key: string) => ToolHandle[], args: Record<string, unknown>) =>
+    tools(GROUP_KEY).find((t) => t.name === "memory_write")!.handler(args);
+  const target = () => join(mockConfig.workspaceDir, "memory", "projects", "from-group.md");
+  const content = "---\ndescription: saved from the group\n---\n- a fact\n";
+
+  it("a memory write outside the group's folder is asked in the group; a member's reply does nothing, the owner's makes it", async () => {
+    const { agent, im, tools } = setup();
+    const r = await memoryCall(tools, { path: "projects/from-group.md", content, if_version: "new" });
+    expect(JSON.parse(r.content[0].text).status).toBe("pending_owner");
+    expect(im.sent.map((m) => m.chatId)).toEqual([GROUP_CHAT]);
+    expect(existsSync(target())).toBe(false);
+
+    await im.simulateMessage({ ...ownerReply("可", "sent-1"), senderId: MEMBER });
+    await drainQueue(agent);
+    expect(existsSync(target())).toBe(false);
+    expect(permissionPrompts()).toEqual([]);
+
+    await im.simulateMessage(makeMsg({ chatId: GROUP_CHAT, isGroup: true, senderId: OWNER, text: "可", rawText: "可" }));
+    await drainQueue(agent);
+    expect(existsSync(target())).toBe(false);
+
+    await im.simulateMessage(ownerReply("可", "sent-1"));
+    await vi.waitFor(() => expect(existsSync(target())).toBe(true));
+    await drainQueue(agent);
+    expect(readFileSync(target(), "utf8")).toBe(content);
+    await vi.waitFor(() => expect(permissionPrompts().map((p) => p.sessionKey)).toEqual([GROUP_KEY]));
+    expect(permissionPrompts()[0].text).toContain("ran it for you");
+  });
+});
+
 function ownerReply(text: string, replyToId: string) {
   return makeMsg({ chatId: GROUP_CHAT, isGroup: true, senderId: OWNER, text: `[replying to: "…"] ${text}`, rawText: text, replyToId });
 }

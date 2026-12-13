@@ -2,6 +2,8 @@ import { tool as sdkTool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { LIST_MAX_ENTRIES, MemoryStore, MemoryToolError, SUBSESSION_WRITE_FOLDER, type MemoryAccess } from "../memory/store.js";
 import { CONTENT_FILE_MAX_BYTES } from "../memory/content-file.js";
+import { permissionActionSummary } from "../permissions/broker.js";
+import type { ToolText } from "./subsession-tools.js";
 
 export const MEMORY_READ_TOOL_NAMES = ["memory_list", "memory_read", "memory_search"] as const;
 export const MEMORY_WRITE_TOOL_NAMES = ["memory_write", "memory_str_replace", "memory_append", "memory_move", "memory_delete"] as const;
@@ -30,16 +32,51 @@ const tool: typeof sdkTool = (name, description, schema, handler, extras) =>
  * `subsession`: the reading tools plus memory_write and memory_append, told
  * they write under projects/ only (the store holds them to it).
  */
-export function buildMemoryTools(deps: { store: () => MemoryStore; access: () => MemoryAccess; readOnly?: boolean; subsession?: boolean }) {
+export function buildMemoryTools(deps: { store: () => MemoryStore; access: () => MemoryAccess; readOnly?: boolean; subsession?: boolean;
+  /**
+   * A group turn's write outside its own folder: ask the owner (in the group)
+   * to let this one call through. `run` makes it with their leave. Resolves to
+   * what the tool returns now, or undefined when nobody can be asked (the
+   * refusal stands).
+   */
+  askOwner?: (request: { tool: string; summary: string; detail?: string }, run: () => Promise<string>) => Promise<ToolText | undefined>;
+}) {
   const ok = (text: string) => ({ content: [{ type: "text" as const, text }] });
+  const failed = (name: string, err: MemoryToolError) => ({ content: [{ type: "text" as const, text: `${name} failed: ${err.message}` }], isError: true });
   const run = (name: string, fn: () => string) => {
     try {
       return ok(fn());
     } catch (err) {
-      if (err instanceof MemoryToolError) return { content: [{ type: "text" as const, text: `${name} failed: ${err.message}` }], isError: true };
+      if (err instanceof MemoryToolError) return failed(name, err);
       throw err;
     }
   };
+  /**
+   * A write: as `run`, except that a group turn's write outside its folder
+   * becomes a request to the owner. Allowed, it runs with the access the turn
+   * had when it asked, plus leave for this one write (never private/, another
+   * group's folder, or MEMORY.md: the store still refuses those).
+   */
+  const write = async (name: string, describe: { summary: string; detail?: string }, fn: (access: MemoryAccess) => string): Promise<ToolText> => {
+    const access = deps.access();
+    try {
+      return ok(fn(access));
+    } catch (err) {
+      if (!(err instanceof MemoryToolError)) throw err;
+      if (err.code === "outside_group" && deps.askOwner) {
+        const allowed: MemoryAccess = { ...access, outsideGroupAllowed: true };
+        const asked = await deps.askOwner({ tool: name, ...describe }, async () => {
+          try { return fn(allowed); } catch (e) {
+            if (e instanceof MemoryToolError) return `${name} failed: ${e.message}`;
+            throw e;
+          }
+        });
+        if (asked) return asked;
+      }
+      return failed(name, err);
+    }
+  };
+  const writeSummary = (tool: string, path: string, detail?: string) => ({ summary: permissionActionSummary("memoryWrite", { path, tool }), ...(detail !== undefined ? { detail } : {}) });
 
   const reads = [
     tool(
@@ -94,7 +131,7 @@ export function buildMemoryTools(deps: { store: () => MemoryStore; access: () =>
   const subNote = sub
     ? ` You are a sub-session: you write only under ${SUBSESSION_WRITE_FOLDER}/ (not MEMORY.md, private/ or other folders), what you write is marked with your task id, and nothing private goes there (it is shared with group chats).`
     : "";
-  const write = tool(
+  const writeTool = tool(
     "memory_write",
     `Create a memory file or replace it whole. \`if_version\`: "new" to create, else the version from your last read; if the file changed since, you get its new version: read it again and retry. The replaced content is kept for 30 days. Files need frontmatter with a \`description:\` (one line, at most 200 characters) that says when to read them. Give the text as \`content\`, or for a long file write it to a file under the workspace's tmp/ folder first and pass that file's absolute path as \`content_file\` (exactly one of the two).${sub ? "" : " People records go through upsert_person."}${subNote}`,
     {
@@ -103,12 +140,13 @@ export function buildMemoryTools(deps: { store: () => MemoryStore; access: () =>
       content_file: z.string().optional().describe(`Instead of content: the absolute path of a file holding the whole new content, in the workspace's tmp/ folder (or another folder the owner allowed). UTF-8 text, at most ${CONTENT_FILE_MAX_BYTES / 1024} KB. Not on a turn a group is part of.`),
       if_version: z.string().min(1).describe('"new" to create the file; otherwise the version memory_read or memory_list gave you.'),
     },
-    async ({ path, content, content_file, if_version }) => run("memory_write", () => {
+    async ({ path, content, content_file, if_version }) => {
       if ((content === undefined) === (content_file === undefined)) {
-        throw new MemoryToolError("Give exactly one of content (the text) and content_file (an absolute path to a file holding it).");
+        return failed("memory_write", new MemoryToolError("Give exactly one of content (the text) and content_file (an absolute path to a file holding it)."));
       }
-      return deps.store().writeFile(deps.access(), path, content ?? { file: content_file }, if_version);
-    }),
+      return write("memory_write", writeSummary("memory_write", path, content),
+        (access) => deps.store().writeFile(access, path, content ?? { file: content_file! }, if_version));
+    },
     { searchHint: "memory write create replace save file remember" },
   );
   const append = tool(
@@ -119,14 +157,14 @@ export function buildMemoryTools(deps: { store: () => MemoryStore; access: () =>
       content: z.string().min(1).describe("The text to add."),
       create: z.boolean().optional().describe("Create the file if it doesn't exist; only under a journal/ folder."),
     },
-    async ({ path, content, create }) => run("memory_append", () => deps.store().append(deps.access(), path, content, create === true)),
+    async ({ path, content, create }) => write("memory_append", writeSummary("memory_append", path, content), (access) => deps.store().append(access, path, content, create === true)),
     { searchHint: "memory append add line journal note" },
   );
-  if (sub) return [...reads, write, append];
+  if (sub) return [...reads, writeTool, append];
 
   return [
     ...reads,
-    write,
+    writeTool,
     tool(
       "memory_str_replace",
       "Change one part of a memory file. `old` must appear exactly once; widen it with nearby text until it does. An empty `new` deletes it. Use this for a correction, so the old line is replaced rather than kept beside the new one.",
@@ -135,7 +173,8 @@ export function buildMemoryTools(deps: { store: () => MemoryStore; access: () =>
         old: z.string().min(1).describe("The exact text to replace; must appear exactly once."),
         new: z.string().describe("What replaces it. Empty deletes it."),
       },
-      async (args) => run("memory_str_replace", () => deps.store().strReplace(deps.access(), args.path, args.old, args.new)),
+      async (args) => write("memory_str_replace", writeSummary("memory_str_replace", args.path, `- ${args.old}\n+ ${args.new}`),
+        (access) => deps.store().strReplace(access, args.path, args.old, args.new)),
       { searchHint: "memory edit replace correct update line fix" },
     ),
     append,
@@ -146,7 +185,7 @@ export function buildMemoryTools(deps: { store: () => MemoryStore; access: () =>
         from: z.string().describe("Current path, relative to memory/."),
         to: z.string().describe("New path, relative to memory/."),
       },
-      async ({ from, to }) => run("memory_move", () => deps.store().move(deps.access(), from, to)),
+      async ({ from, to }) => write("memory_move", { summary: permissionActionSummary("memoryMove", { from, to }) }, (access) => deps.store().move(access, from, to)),
       { searchHint: "memory move rename archive folder" },
     ),
     tool(
@@ -156,7 +195,7 @@ export function buildMemoryTools(deps: { store: () => MemoryStore; access: () =>
         path: z.string().describe("Relative to memory/."),
         if_version: z.string().min(1).describe("The version memory_read or memory_list gave you."),
       },
-      async ({ path, if_version }) => run("memory_delete", () => deps.store().delete(deps.access(), path, if_version)),
+      async ({ path, if_version }) => write("memory_delete", writeSummary("memory_delete", path), (access) => deps.store().delete(access, path, if_version)),
       { searchHint: "memory delete remove forget file" },
     ),
   ];

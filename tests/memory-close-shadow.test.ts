@@ -162,7 +162,7 @@ describe("shadow mode (memory.verify.act off) is stage 2, byte for byte", () => 
   it("no note: the urgent notifier the daemon ticks queues nothing and marks nothing, with an urgent finding open", async () => {
     seedFindings();
     const queued: string[] = [];
-    const agent = { hasMemoryCheckNote: () => false, queueMemoryCheckNote: (body: string) => { queued.push(body); return true; } };
+    const agent = { hasQueuedMemoryCheckNote: () => false, queueMemoryCheckNoteWith: (body: string, also: () => void) => { also(); queued.push(body); return true; } };
     const scheduler = new MemoryVerifyScheduler({ enabled: () => true, due: () => false, run: async () => undefined, notify: configuredUrgentNotifier(agent) });
     scheduler.tick();
     await scheduler.stop();

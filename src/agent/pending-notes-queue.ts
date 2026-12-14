@@ -250,8 +250,15 @@ export class PendingNotesQueue {
    * in the durable store until {@link settle} (or {@link restore}) is called
    * with the same prefix.
    */
-  drain(sessionKey: string, opts: { holdOwnerAudience?: boolean; holdFullPrompt?: boolean } = {}): string {
-    const notes = this.queued(sessionKey);
+  drain(sessionKey: string, opts: { holdOwnerAudience?: boolean; holdFullPrompt?: boolean; drop?: (note: string) => boolean } = {}): string {
+    let notes = this.queued(sessionKey);
+    // Notes no longer wanted (the memory check's urgent note once its loop
+    // stopped acting) are dropped, never delivered.
+    if (opts.drop && notes.some(opts.drop)) {
+      notes = notes.filter((n) => !opts.drop!(n));
+      this.notes.set(sessionKey, notes);
+      this.persist(sessionKey);
+    }
     // A turn that is not the owner's own (a summoned group on the owner's
     // session) gets no owner-only note: those stay queued for the next one.
     // A turn that does not run on the full prompt gets no note marked for it
@@ -354,6 +361,25 @@ export class PendingNotesQueue {
     // while in flight. Capping now would drop exactly them (they are the
     // oldest) in favour of notes queued during the turn.
     if (!this.persist(sessionKey)) log.warn({ sessionKey }, "Could not persist restored pending notes");
+  }
+
+  /**
+   * Is a note matching `predicate` queued (not taken by a turn) AND on disk?
+   * One held only in memory after a failed write, or one in flight, does not
+   * count. The store holds in-flight notes too, so it must hold more matching
+   * notes than are in flight.
+   */
+  hasQueuedDurableNote(sessionKey: string, predicate: (note: string) => boolean): boolean {
+    if (!this.queued(sessionKey).some(predicate)) return false;
+    if (this.unloaded.has(sessionKey)) return false;
+    let stored: number;
+    try {
+      stored = this.store.getPendingNotes(sessionKey).filter(predicate).length;
+    } catch {
+      return false;
+    }
+    const inflight = (this.inflight.get(sessionKey) ?? []).reduce((n, b) => n + b.notes.filter(predicate).length, 0);
+    return stored > inflight;
   }
 
   /** Is a note matching `predicate` queued or in flight for the session? */

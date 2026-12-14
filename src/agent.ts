@@ -109,7 +109,7 @@ import { redactionReady } from "./credentials/redactor.js";
 import { createOrderedBlockTranscript, SHUTDOWN_NOT_PROCESSED } from "./agent/block-transcript.js";
 import { LiveSessionManager, type LiveSessionManagerDeps, type PromptVariantNeed } from "./agent/live-session-manager.js";
 import { ProactiveSendService, type ProactiveSendDeps, type SendResult, type SessionCatalog } from "./agent/proactive-send.js";
-import { appendToTomoEventBody, formatTomoEvent, markOwnerAudience, markOwnerPrivate } from "./tomo-event.js";
+import { appendToTomoEventBody, formatTomoEvent, isMemoryCheckNote, markOwnerAudience, markOwnerPrivate } from "./tomo-event.js";
 import { forceSummaryLedgerRow, UsageLedger, triggerSnippet, type UsageLedgerRow, type UsageSource } from "./usage/ledger.js";
 import { usageDataDir } from "./usage/dir.js";
 import { QuotaGateReader } from "./usage/limits-log.js";
@@ -3589,6 +3589,8 @@ export class Agent {
     return this.pendingNotesQueue.drain(sessionKey, {
       holdOwnerAudience: !this.isOwnAudienceTurn(sessionKey),
       holdFullPrompt: !this.turnRunsOnFullPrompt(sessionKey),
+      // With the memory loop no longer acting, its urgent note is dropped, not delivered.
+      ...(config.memory?.verify?.act === true ? {} : { drop: isMemoryCheckNote }),
     });
   }
 
@@ -3610,22 +3612,24 @@ export class Agent {
 
   /**
    * Queue the nightly memory check's urgent note (fixed text and a count:
-   * memory/close.ts notifyUrgentFindings) for the owner's DM, held for the
-   * owner's own turn on the full prompt (markOwnerPrivate): never a group's,
-   * a mixed or a shared-variant turn. False without an owner, or when it
-   * could not be persisted.
+   * memory/close.ts notifyUrgentFindings) for the owner's DM, with `also`
+   * (marking the findings it covers) in the same database write: both
+   * commit, or neither does and nothing is held in memory either. Held for
+   * the owner's own turn on the full prompt (markOwnerPrivate): never a
+   * group's, a mixed or a shared-variant turn. False without an owner, or
+   * when nothing committed.
    */
-  queueMemoryCheckNote(body: string): boolean {
+  queueMemoryCheckNoteWith(body: string, also: () => void): boolean {
     const owner = this.router.ownerSessionKey();
     if (!owner || !body) return false;
-    return this.queuePendingNote(owner, markOwnerPrivate(formatTomoEvent("memory-check", body, { name: "urgent" })));
+    return this.pendingNotesQueue.queueNoteWith(owner, markOwnerPrivate(formatTomoEvent("memory-check", body, { name: "urgent" })), also);
   }
 
-  /** Is a memory check note already waiting for the owner's DM? (At most one is ever queued.) */
-  hasMemoryCheckNote(): boolean {
+  /** Is a memory check note queued for the owner's DM, on disk, and not yet taken by a turn? */
+  hasQueuedMemoryCheckNote(): boolean {
     const owner = this.router.ownerSessionKey();
     if (!owner) return false;
-    return this.pendingNotesQueue.hasNote(owner, (note) => note.includes('<tomo-event type="memory-check"'));
+    return this.pendingNotesQueue.hasQueuedDurableNote(owner, isMemoryCheckNote);
   }
 
   /**

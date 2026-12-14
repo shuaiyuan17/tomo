@@ -3,7 +3,7 @@
 // The check run appends `open` rows; `tomo memory status` and `tomo memory
 // checks` read them back. With `memory.verify.act` on (stage 3,
 // memory/close.ts) the owner's DM reads the open ones with
-// `memory_check_list` (listMemoryChecks) and closes each with
+// `memory_check_list` (listableMemoryChecks, then countMemoryCheckShowings for what it rendered) and closes each with
 // `memory_check_resolve` (resolveMemoryCheck); one shown on
 // MEMORY_CHECK_PARK_AFTER days and still open is parked.
 //
@@ -58,6 +58,10 @@ export interface MemoryCheckRow extends MemoryCheckFinding {
   resolution?: string;
   /** When an urgent finding's note was queued (or found already pending). */
   notifiedAt?: number;
+  /** The local day (YYYY-MM-DD) memory_check_list last showed it. */
+  lastListedDay?: string;
+  /** Its text (lines, reason, evidence) was dropped by retention (pruneMemoryCheckText), as opposed to never recorded. */
+  textPruned: boolean;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -108,6 +112,9 @@ function rowOf(r: Record<string, unknown>): MemoryCheckRow {
     ...(r.resolved_at !== null && r.resolved_at !== undefined ? { resolvedAt: Number(r.resolved_at) } : {}),
     ...(r.resolution !== null && r.resolution !== undefined ? { resolution: String(r.resolution) } : {}),
     ...(r.notified_at !== null && r.notified_at !== undefined ? { notifiedAt: Number(r.notified_at) } : {}),
+    ...(r.last_listed_day !== null && r.last_listed_day !== undefined ? { lastListedDay: String(r.last_listed_day) } : {}),
+    // The check always records a reason; only retention drops it.
+    textPruned: r.reason === null,
   };
 }
 
@@ -142,14 +149,12 @@ export function countListableMemoryChecks(db: TomoDb, today: string): number {
 }
 
 /**
- * What memory_check_list returns: up to `limit` open findings, placement
- * fails first, then oldest first, and how many more are open. Showing them
- * is what counts as listing: each one's `times_listed` goes up once per
- * local day (`today`, YYYY-MM-DD), and one shown on
- * MEMORY_CHECK_PARK_AFTER days and still open is parked on a later day
- * (parkStaleMemoryChecks). One write transaction. Throws on a database error.
+ * The findings memory_check_list may show: up to `limit` open ones, placement
+ * fails first, then oldest first, and how many are open in all (after
+ * parking). Counts nothing: what was actually shown is counted afterwards
+ * (countMemoryCheckShowings). Throws on a database error.
  */
-export function listMemoryChecks(db: TomoDb, today: string, limit: number): { rows: MemoryCheckRow[]; more: number } {
+export function listableMemoryChecks(db: TomoDb, today: string, limit: number): { rows: MemoryCheckRow[]; open: number } {
   return db.transaction(() => {
     parkStaleMemoryChecks(db, today);
     const rows = db.all<Record<string, unknown>>(
@@ -157,15 +162,30 @@ export function listMemoryChecks(db: TomoDb, today: string, limit: number): { ro
        ORDER BY CASE WHEN lens = 'placement' AND verdict = 'fail' THEN 0 ELSE 1 END, created_at, id LIMIT ?`,
       limit,
     ).map(rowOf);
-    for (const r of rows) {
+    const open = Number(db.get<{ n: number }>("SELECT count(*) AS n FROM memory_checks WHERE status = 'open'")?.n ?? 0);
+    return { rows, open };
+  });
+}
+
+/** Would showing this finding today count as a new day? Only a day LATER than the last one counts (a clock or time-zone step back never does). */
+export function showingCounts(row: Pick<MemoryCheckRow, "lastListedDay">, today: string): boolean {
+  return row.lastListedDay === undefined || row.lastListedDay < today;
+}
+
+/**
+ * These findings were shown today (memory_check_list rendered them): each
+ * one's `times_listed` goes up when `today` is later than the day it was last
+ * shown, so it counts once per day and a time-zone step back cannot count a
+ * day twice. One write transaction. Throws on a database error.
+ */
+export function countMemoryCheckShowings(db: TomoDb, ids: readonly number[], today: string): void {
+  db.transaction(() => {
+    for (const id of ids) {
       db.run(
-        "UPDATE memory_checks SET times_listed = times_listed + 1, last_listed_day = ? WHERE id = ? AND (last_listed_day IS NULL OR last_listed_day <> ?)",
-        today, r.id, today,
+        "UPDATE memory_checks SET times_listed = times_listed + 1, last_listed_day = ? WHERE id = ? AND (last_listed_day IS NULL OR last_listed_day < ?)",
+        today, id, today,
       );
     }
-    const total = Number(db.get<{ n: number }>("SELECT count(*) AS n FROM memory_checks WHERE status = 'open'")?.n ?? 0);
-    const listed = rows.map((r) => rowOf(db.get<Record<string, unknown>>("SELECT * FROM memory_checks WHERE id = ?", r.id)!));
-    return { rows: listed, more: Math.max(0, total - rows.length) };
   });
 }
 
@@ -176,11 +196,13 @@ export function unnotifiedUrgentMemoryChecks(db: TomoDb): number[] {
   ).map((r) => Number(r.id));
 }
 
-/** A note covers these urgent findings (queued now, or one already pending). */
-export function markMemoryChecksNotified(db: TomoDb, ids: readonly number[], now: number): void {
-  db.transaction(() => {
-    for (const id of ids) db.run("UPDATE memory_checks SET notified_at = ? WHERE id = ? AND notified_at IS NULL", now, id);
-  });
+/**
+ * A note covers the open urgent findings no note covered yet: mark them.
+ * Inside the caller's transaction (the note's own write: both commit or
+ * neither). Returns how many it marked.
+ */
+export function markUrgentMemoryChecksNotified(db: TomoDb, now: number): number {
+  return db.run("UPDATE memory_checks SET notified_at = ? WHERE status = 'open' AND lens = 'placement' AND verdict = 'fail' AND notified_at IS NULL", now);
 }
 
 /** Findings by status (every status present, zero when none). */
@@ -192,39 +214,67 @@ export function memoryCheckStatusCounts(db: TomoDb): Record<MemoryCheckStatus, n
   return out;
 }
 
-/** A line compared for overlap: whitespace collapsed, trimmed, a leading list marker dropped. */
-function normLine(line: string): string {
-  return line.replace(/\s+/g, " ").trim().replace(/^[-*+] /, "");
+/** Shorter lines than this (normalized) never count as overlap: a short line is in too many others. */
+export const OVERLAP_MIN_CHARS = 12;
+
+/**
+ * The meaningful lines of a quote or a diff, for overlap: whitespace
+ * collapsed, a leading list marker dropped; frontmatter (its `---` fences and
+ * `key: value` lines) and headings left out, and lines shorter than
+ * OVERLAP_MIN_CHARS.
+ */
+export function meaningfulLines(text: string): string[] {
+  return text.split("\n")
+    .map((l) => l.replace(/\s+/g, " ").trim())
+    .filter((l) => l !== "---" && !/^#{1,6}( |$)/.test(l) && !/^[A-Za-z_][\w-]*:( |$)/.test(l))
+    .map((l) => l.replace(/^[-*+] /, ""))
+    .filter((l) => l.length >= OVERLAP_MIN_CHARS);
 }
 
-/** Shorter normalized lines than this never count as overlap: a bare "-" is in everything. */
-const OVERLAP_MIN_CHARS = 4;
-
-/** Do any of `a` and `b`'s lines contain one another (normalized)? */
-export function linesOverlap(a: string, b: string): boolean {
-  const left = a.split("\n").map(normLine).filter((l) => l.length >= OVERLAP_MIN_CHARS);
-  const right = b.split("\n").map(normLine).filter((l) => l.length >= OVERLAP_MIN_CHARS);
+/** Does a meaningful line of `quoted` contain, or lie inside, a meaningful line of `diff`? */
+export function linesOverlap(quoted: string, diff: string): boolean {
+  const left = meaningfulLines(quoted);
+  const right = meaningfulLines(diff);
   return left.some((x) => right.some((y) => x.includes(y) || y.includes(x)));
 }
 
+/** Why `fixed` was not accepted, or undefined when it was. */
+export type FixMissing = "pruned" | "no-change";
+
 /**
- * Was the finding addressed? A write made after it, by the owner's own
- * conversation (turn, the daily pass, the weekly upkeep: never a group, a
- * task or an unknown origin), to its file, that moved or deleted the file
- * (or moved another onto its path),
- * or whose removed or added lines overlap the finding's quoted lines. With
- * no quoted lines (none, or dropped with the text), any such write counts.
- * What `fixed` is checked against: the model's word is not enough, and
- * neither is touching the file.
+ * Was the finding addressed? Only writes made after it, to its file, by the
+ * owner's own conversation (turn, the daily pass, the weekly upkeep: never a
+ * group, a task or an unknown origin) count, and by its lens:
+ * - evidence, temporal, placement: the write REMOVED lines that overlap the
+ *   quoted ones (a rewrite shows the old line as removed);
+ * - preservation: the write ADDED lines that overlap the quoted (lost) ones;
+ * - placement and preservation: a move or a delete of the file also counts.
+ * Quoted lines dropped by retention: never (it cannot be checked). No
+ * meaningful quoted lines ever recorded: any such write counts. What `fixed`
+ * is checked against: the model's word is not enough, nor touching the file.
  */
-export function findingAddressed(db: TomoDb, row: Pick<MemoryCheckRow, "path" | "createdAt" | "lines">): boolean {
+export function fixMissing(db: TomoDb, row: Pick<MemoryCheckRow, "path" | "createdAt" | "lines" | "lens" | "textPruned">): FixMissing | undefined {
+  if (row.textPruned) return "pruned";
   const writes = db.all<{ origin: string; tool: string; removed: string | null; added: string | null }>(
-    "SELECT origin, tool, removed, added FROM memory_writes WHERE at > ? AND (path = ? OR (tool = 'move' AND to_path = ?)) ORDER BY id",
-    row.createdAt, row.path, row.path,
+    "SELECT origin, tool, removed, added FROM memory_writes WHERE at > ? AND path = ? ORDER BY id", row.createdAt, row.path,
   ).filter((w) => isOwnerConversationOrigin(w.origin));
-  const quoted = row.lines?.trim() ? row.lines : undefined;
-  return writes.some((w) => w.tool === "move" || w.tool === "delete" || !quoted
-    || linesOverlap(quoted, w.removed ?? "") || linesOverlap(quoted, w.added ?? ""));
+  const quoted = meaningfulLines(row.lines ?? "").length > 0 ? row.lines! : undefined;
+  const moveOrDelete = row.lens === "placement" || row.lens === "preservation";
+  const ok = writes.some((w) => {
+    if (w.tool === "move" || w.tool === "delete") return moveOrDelete;
+    if (quoted === undefined) return true;
+    return row.lens === "preservation" ? linesOverlap(quoted, w.added ?? "") : linesOverlap(quoted, w.removed ?? "");
+  });
+  return ok ? undefined : "no-change";
+}
+
+/** What a `fixed` needs, by lens: the refusal's words. */
+function fixNeeds(lens: MemoryCheckLens): string {
+  switch (lens) {
+    case "preservation": return "no change you made to the file since the check added the lost lines back, moved the file or deleted it";
+    case "placement": return "no change you made to the file since the check removed or rewrote the quoted lines, moved the file or deleted it";
+    default: return "no change you made to the file since the check removed or rewrote the quoted lines";
+  }
 }
 
 /** What memory_check_resolve answers. */
@@ -235,7 +285,7 @@ const RESOLUTION_MAX = 1000;
 /**
  * Close (or hand to the owner) one finding, for memory_check_resolve. In one
  * write transaction: `fixed` only when the ledger shows it addressed
- * (findingAddressed); `dismissed` only with a note; `ask_owner` makes it
+ * (fixMissing, by lens); `dismissed` only with a note; `ask_owner` makes it
  * waiting-owner. A closed finding stays closed. Throws on a database error.
  */
 export function resolveMemoryCheck(db: TomoDb, id: number, outcome: MemoryCheckOutcome, note: string | undefined, now: number): MemoryCheckResolution {
@@ -248,11 +298,13 @@ export function resolveMemoryCheck(db: TomoDb, id: number, outcome: MemoryCheckO
     if (outcome === "dismissed" && !text) {
       return { ok: false, text: `Finding #${id} was not closed: dismissing needs a note saying why the finding is wrong or not worth acting on, or what you did instead.` };
     }
-    if (outcome === "fixed" && !findingAddressed(db, row)) {
-      const what = row.lines?.trim()
-        ? `no change you made to ${row.path} since the check removed or rewrote the quoted lines, or moved or deleted the file`
-        : `you have not changed ${row.path} since the check`;
-      return { ok: false, text: `Finding #${id} was not closed as fixed: ${what} (only your own changes count, not a group's or a task's). Change those lines with the memory tools, then call this again. If the fix took another shape (the content went to another file, or it needed no change), close it as dismissed with a note saying what you did instead.` };
+    const missing = outcome === "fixed" ? fixMissing(db, row) : undefined;
+    if (missing === "pruned") {
+      return { ok: false, text: `Finding #${id} was not closed as fixed: its quoted lines are no longer kept (older than the record's 30 days), so a fix cannot be checked. Close it as dismissed with a note saying what you did.` };
+    }
+    if (missing === "no-change") {
+      const what = meaningfulLines(row.lines ?? "").length > 0 ? fixNeeds(row.lens) : "no change you made to the file since the check";
+      return { ok: false, text: `Finding #${id} was not closed as fixed: the record of memory changes shows ${what} (only your own changes count, not a group's or a task's). Make that change with the memory tools, then call this again. If the fix took another shape (the content went to another file, or it needed no change), close it as dismissed with a note saying what you did instead.` };
     }
     const status: MemoryCheckStatus = outcome === "ask_owner" ? "waiting-owner" : outcome;
     db.run("UPDATE memory_checks SET status = ?, resolved_at = ?, resolution = ? WHERE id = ?", status, now, text ?? null, id);

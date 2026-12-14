@@ -181,6 +181,11 @@ export function markOwnerPrivate(note: string): string {
   return `${m[0].slice(0, -1)}${FULL_PROMPT_ATTR}>${owner.slice(m[0].length)}`;
 }
 
+/** The nightly memory check's urgent note (queued by memory/close.ts notifyUrgentFindings). */
+export function isMemoryCheckNote(note: string): boolean {
+  return note.includes('<tomo-event type="memory-check"');
+}
+
 /** Does the note need a turn on the full prompt ({@link markOwnerPrivate})? */
 export function isFullPromptNote(note: string): boolean {
   return /<tomo-event\b[^>]*\bprompt="full"/.test(note);

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 vi.mock("../src/config.js", async () => (await import("./helpers/agent-mocks.js")).configModuleMock());
@@ -23,6 +23,8 @@ import { config } from "../src/config.js";
 import { log } from "../src/logger.js";
 import { RollupRunner } from "../src/lcm/runner.js";
 import { NudgeCooldownStore } from "../src/lcm/nudge-cooldown-store.js";
+import { watchBus } from "../src/watch/bus.js";
+import { ActivityLog } from "../src/metrics/activity-log.js";
 
 installAgentTestHooks();
 
@@ -236,8 +238,8 @@ describe("the urgent note, as the daemon wires it (configuredUrgentNotifier)", (
     resetConfig({ identities: [] });
     const agent = new Agent();
     running.add(agent);
-    expect(agent.queueMemoryCheckNote(urgentNoteText(1))).toBe(false);
-    expect(agent.hasMemoryCheckNote()).toBe(false);
+    expect(agent.queueMemoryCheckNoteWith(urgentNoteText(1), () => {})).toBe(false);
+    expect(agent.hasQueuedMemoryCheckNote()).toBe(false);
   });
 });
 
@@ -264,5 +266,98 @@ describe("the daily nudge through the real agent", () => {
     expect(logged).toContain("call memory_check_list and settle each before the rollup");
     expectNoFindingText(logged);
     expectNoFindingText(nudge[0].text);
+  });
+});
+
+describe("the urgent note's coverage, on the real notes queue", () => {
+  it("a note already taken by a turn does not cover a finding recorded after: a second note is queued for it", async () => {
+    const { agent, tg } = await setup();
+    const notify = configuredUrgentNotifier(agent);
+    expect(notify()).toBe(true);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let started = false;
+    let during: boolean | undefined;
+    let laterId = 0;
+    mockSdk.responseFn = async (text) => {
+      if (!text.includes("HOLD")) return "ok";
+      started = true;
+      // The first note is in flight now; a new urgent finding comes in.
+      laterId = insertMemoryChecks(sharedTomoDb(config.dbPath), null, Date.now(), [{ writeIds: [], firstWriteAt: Date.now(), path: "x.md", lens: "placement", verdict: "fail", reason: "r" }])[0];
+      during = notify();
+      await gate;
+      return "ok";
+    };
+    await tg.simulateMessage(ownerMsg("HOLD"));
+    await vi.waitFor(() => expect(started).toBe(true));
+    release();
+    await drainQueue(agent);
+    expect(turns("HOLD")[0].text).toContain(urgentNoteText(1));
+    expect(during).toBe(true);
+    expect(sharedTomoDb(config.dbPath).get<{ n: number | null }>("SELECT notified_at AS n FROM memory_checks WHERE id = ?", laterId)!.n).not.toBeNull();
+    expect(peekPendingNotes(agent, OWNER).filter((n) => n.includes('type="memory-check"'))).toHaveLength(1);
+  });
+
+  it("with act turned off while it waits, the note is dropped on the owner's next turn, not delivered", async () => {
+    const { agent, tg } = await setup();
+    expect(configuredUrgentNotifier(agent)()).toBe(true);
+    (config.memory.verify as { act: boolean }).act = false;
+    await tg.simulateMessage(ownerMsg("AFTER-OFF"));
+    await drainQueue(agent);
+    expect(turns("AFTER-OFF")[0].text).not.toContain("memory_check_list");
+    expect(peekPendingNotes(agent, OWNER).some((n) => n.includes('type="memory-check"'))).toBe(false);
+    expect(JSON.stringify(sharedTomoDb(config.dbPath).all("SELECT * FROM pending_notes"))).not.toContain("memory-check");
+  });
+});
+
+describe("the tools' calls as the live daemon observes them", () => {
+  it("the daemon log, the watch bus and the activity log hold no finding text, path or note", async () => {
+    const { agent, tg, ids } = await setup();
+    const activityPath = join(agentEnv.tmpDir, "activity.ndjson");
+    const activity = new ActivityLog({ path: activityPath, includeMessageText: true });
+    activity.start();
+    const events: unknown[] = [];
+    const unsubscribe = watchBus.subscribe((e) => { events.push(e); });
+    vi.mocked(log.info).mockClear();
+    const list = tool(agent, OWNER, "memory_check_list")!;
+    const resolve = tool(agent, OWNER, "memory_check_resolve")!;
+    const NOTE = "PRIVATE-NOTE moved the private-file.md line by hand";
+    let answer = "";
+    let resolved = "";
+    try {
+      mockSdk.responseFn = async (text) => {
+        if (!text.includes("SETTLE")) return "ok";
+        answer = (await list.handler({}, {})).content[0].text;
+        resolved = (await resolve.handler({ id: ids[1], outcome: "dismissed", note: NOTE }, {})).content[0].text;
+        const query = mockSdk.queryControllers[mockSdk.optionsBySession.findIndex((o) => o.sessionKey === OWNER)];
+        query.pushEvent({ type: "assistant", message: { content: [
+          { type: "tool_use", id: "c1", name: "mcp__tomo-internal__memory_check_list", input: {} },
+          { type: "tool_use", id: "c2", name: "mcp__tomo-internal__memory_check_resolve", input: { id: ids[1], outcome: "dismissed", note: NOTE } },
+        ] } });
+        query.pushEvent({ type: "user", message: { content: [
+          { type: "tool_result", tool_use_id: "c1", content: [{ type: "text", text: answer }] },
+          { type: "tool_result", tool_use_id: "c2", content: [{ type: "text", text: resolved }] },
+        ] } });
+        return "done";
+      };
+      await tg.simulateMessage(ownerMsg("SETTLE"));
+      await drainQueue(agent);
+    } finally {
+      unsubscribe();
+      activity.stop();
+    }
+    expect(answer).toContain(SECRET.reason);
+    expect(resolved).toBe(`Finding #${ids[1]} is dismissed.`);
+    const logged = JSON.stringify([...vi.mocked(log.info).mock.calls, ...vi.mocked(log.warn).mock.calls]);
+    expect(logged).toContain("memory_check_resolve #");
+    expect(logged).toContain("(memory check findings: private, not logged)");
+    const bus = JSON.stringify(events);
+    expect(bus).toContain('"tool":"mcp__tomo-internal__memory_check_list"');
+    const file = readFileSync(activityPath, "utf8");
+    expect(file).toContain("memory_check_resolve");
+    for (const surface of [logged, bus, file]) {
+      expectNoFindingText(surface);
+      expect(surface).not.toContain("PRIVATE-NOTE");
+    }
   });
 });

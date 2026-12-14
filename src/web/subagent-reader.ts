@@ -2,7 +2,7 @@ import { constants } from "node:fs";
 import { open, realpath, type FileHandle } from "node:fs/promises";
 import { sep } from "node:path";
 import { scrubSecretValues } from "../redact.js";
-import { toolTitle, toolTitleIsProse } from "../agent/tool-summary.js";
+import { isMemoryCheckListText, isMemoryCheckTool, memoryCheckInputShown, toolTitle, toolTitleIsProse } from "../agent/tool-summary.js";
 import { redactText } from "./redact-command.js";
 import { toolActivity } from "./activity.js";
 import type { SubagentBrief, SubagentItem, SubagentPage, TodoEntry, WebSource } from "./protocol.js";
@@ -29,6 +29,8 @@ export const PAGE_BYTES = 256 * 1024;
 export const MAX_LINE_BYTES = 8 * 1024 * 1024;
 export const TEXT_LIMIT = 8_000;
 export const IO_LIMIT = 4_000;
+/** What stands for memory_check_list's answer in any web view (its findings quote private memory). */
+export const MEMORY_CHECK_WITHHELD = "[memory check findings hidden]";
 /** The brief (first prompt) is shown in full up to this many characters. */
 export const BRIEF_LIMIT = 12_000;
 export const MAX_PAGE_ITEMS = 400;
@@ -166,7 +168,8 @@ function itemsFromBlocks(entry: Extract<Entry, { kind: "message" }>, content: Bl
           ...(todos.length > MAX_TODOS ? { more: todos.length - MAX_TODOS } : {}), ...(ts ? { ts } : {}) });
         return;
       }
-      const input = redact ? redact.input(raw, b.name) : raw;
+      // The memory check's tools quote private findings: whoever reads, the outcome only.
+      const input = isMemoryCheckTool(b.name) ? memoryCheckInputShown(raw) : redact ? redact.input(raw, b.name) : raw;
       const inputText = clip(JSON.stringify(input, null, 2), IO_LIMIT);
       const reaches = redact?.reachesPrivate?.(b.name, raw) === true;
       const page = reaches ? undefined : sources([fetchedPage(b.name, raw)], redact);
@@ -179,6 +182,11 @@ function itemsFromBlocks(entry: Extract<Entry, { kind: "message" }>, content: Bl
         ...(activity ? { activity: redactActivity(activity, redact) } : {}) });
     } else if (entry.role === "user" && b.type === "tool_result") {
       const result = resultText(b.parts);
+      // memory_check_list's findings are withheld here too, even unpaired (a subagent's page).
+      if (isMemoryCheckListText(result.text)) {
+        items.push({ kind: "result", id, toolUseId: b.toolUseId, output: MEMORY_CHECK_WITHHELD, truncated: false, isError: b.isError, ...(ts ? { ts } : {}) });
+        return;
+      }
       const { text, truncated } = clip(result.text, IO_LIMIT);
       // Links are read from the whole result (they can sit past the clip), then bounded on their own.
       const links = sources(searchResultLinks(b.parts), redact);

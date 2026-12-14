@@ -438,6 +438,33 @@ describe("the nightly check run", () => {
     } finally { db.close(); }
   });
 
+  it("while another run is live, a second invocation records nothing (not even \"nothing to check\" or unavailable), so the day stays open", async () => {
+    writer().writeFile(OWNER, "a.md", topic("- a\n"), "new");
+    const conn = openTomoDb(dbPath);
+    try {
+      // The daemon's run, live, on its second offer of the only row: nothing is eligible for anyone else.
+      conn.transaction(() => {
+        conn.run("UPDATE memory_writes SET verify_attempts = 2");
+        conn.run("INSERT INTO memory_runs (job, period, started_at, outcome, heartbeat_at) VALUES ('verify', '2026-12-15', ?, 'running', ?)", now, now);
+      });
+    } finally { conn.close(); }
+    const session = vi.fn(async () => undefined);
+    expect(await runMemoryVerify(deps(session))).toMatchObject({ outcome: "skipped", reason: VERIFY_ALREADY_RUNNING });
+    expect(await runMemoryVerify(deps(session, { unavailable: () => "not signed in" }))).toMatchObject({ outcome: "skipped", reason: VERIFY_ALREADY_RUNNING });
+    expect(session).not.toHaveBeenCalled();
+    expect(writes()[0].verified).toBe("unverified");
+    // The daemon's run is then interrupted (and refunds): the same day is still due.
+    const db = openTomoDb(dbPath);
+    try {
+      db.transaction(() => {
+        db.run("UPDATE memory_runs SET outcome = 'interrupted', reason = ?, ended_at = ? WHERE job = 'verify'", VERIFY_STOPPED, now);
+        db.run("UPDATE memory_writes SET verify_attempts = 1");
+      });
+      expect(db.all("SELECT outcome FROM memory_runs WHERE job = 'verify'")).toEqual([{ outcome: "interrupted" }]);
+      expect(memoryVerifyDue(db, now + 60_000)).toBe(true);
+    } finally { db.close(); }
+  });
+
   it("a run that lost its claim between sessions saves nothing from the one that ended", async () => {
     writer().writeFile(OWNER, "a.md", topic("- a\n"), "new");
     const r = await runMemoryVerify(deps(async (input) => {

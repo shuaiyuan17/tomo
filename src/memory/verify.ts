@@ -33,7 +33,6 @@ import { isGroupSessionKey } from "../sessions/keys.js";
 import { groupRecallSourcesOf } from "../mcp/recall-tools.js";
 import type { SessionStore } from "../sessions/store.js";
 import { insertMemoryChecks } from "./checks.js";
-import { MemoryRuns } from "./runs.js";
 import type { MemoryStore } from "./store.js";
 import { ageOutUnverified, chunkVerifyRows, countVerifyAttempt, giveUpUnverified, refundVerifyAttempt, selectVerifyRows, VERIFY_CHUNK_MAX_BYTES, VERIFY_CHUNK_MAX_ROWS, VERIFY_NIGHT_MAX_BYTES, type VerifyChunk } from "./verify-input.js";
 import { VERIFY_SYSTEM_PROMPT, verifyChunkPrompt } from "./verify-prompt.js";
@@ -178,7 +177,10 @@ function holdClaim(db: TomoDb, runId: number, now: number): void {
 }
 
 export interface VerifyClaim {
-  runId: number;
+  /** This run's `running` row; undefined when the claim recorded a skip instead (see `skipped`). */
+  runId?: number;
+  /** The skip recorded under the claim: nothing to check, or why no check can run. */
+  skipped?: string;
   /** Rows given up on inside the claim: offered their last time, or waited too long. */
   gaveUp: number;
   agedOut: number;
@@ -186,22 +188,36 @@ export interface VerifyClaim {
 
 /**
  * Claim tonight's run, in one write transaction (BEGIN IMMEDIATE, so the
- * daemon and a CLI run cannot both pass): refuse while a live check runs;
- * else record any stale running row as interrupted, insert this run's
- * `running` row with its first heartbeat, and give up on the rows that had
- * their last offer or waited too long (only here, under the claim: no other
- * invocation retires rows a live session is judging). Returns the claim,
- * "busy", or undefined when the database could not be written.
+ * daemon and a CLI run cannot both pass). While a live check runs: "busy",
+ * and NOTHING is written (no skip either: nothing that uses up the day while
+ * another run may still be interrupted and refund). Else: record stale
+ * running rows interrupted, give up on the rows that had their last offer
+ * or waited too long (only here or in tidyVerifyRows, never under a live
+ * run), and then either record a skip (nothing eligible is left, or
+ * `unavailable` says why no check can run) or insert this run's `running`
+ * row with its first heartbeat. Undefined when the database could not be written.
  */
-export function claimVerifyRun(db: TomoDb, period: string, now: number): VerifyClaim | "busy" | undefined {
+export function claimVerifyRun(db: TomoDb, period: string, now: number, unavailable?: string): VerifyClaim | "busy" | undefined {
   try {
     return db.transaction(() => {
       if (memoryVerifyRunning(db, now)) return "busy" as const;
       closeStaleVerifyRuns(db, now);
+      const retired = { gaveUp: giveUpUnverified(db), agedOut: ageOutUnverified(db, now) };
+      const skip = selectVerifyRows(db, now, 1).rows.length === 0 ? VERIFY_NOTHING_TO_CHECK : unavailable;
+      if (skip) {
+        // Once per period and reason, as MemoryRuns.skipped.
+        db.run(
+          `INSERT INTO memory_runs (job, period, started_at, ended_at, outcome, reason)
+           SELECT 'verify', ?, ?, ?, 'skipped', ?
+           WHERE NOT EXISTS (SELECT 1 FROM memory_runs WHERE job = 'verify' AND period = ? AND outcome = 'skipped' AND reason = ?)`,
+          period, now, now, skip, period, skip,
+        );
+        return { ...retired, skipped: skip };
+      }
       db.run("INSERT INTO memory_runs (job, period, started_at, outcome, heartbeat_at) VALUES ('verify', ?, ?, 'running', ?)", period, now, now);
       const runId = Number(db.get<{ id: number }>("SELECT last_insert_rowid() AS id")?.id);
       if (!Number.isFinite(runId) || runId <= 0) throw new Error("no run id");
-      return { runId, gaveUp: giveUpUnverified(db), agedOut: ageOutUnverified(db, now) };
+      return { ...retired, runId };
     });
   } catch (err) {
     log.warn({ err: errorText(err) }, "Memory check: the run could not be recorded");
@@ -222,7 +238,6 @@ function nightWide(kind: VerifySessionFailure): boolean {
 export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSignal = new AbortController().signal): Promise<MemoryVerifyResult> {
   const now = deps.now ?? Date.now;
   const db = () => (deps.db ? deps.db() : sharedTomoDb(deps.dbPath));
-  const runs = new MemoryRuns({ dbPath: deps.dbPath, ...(deps.db ? { db: deps.db } : {}), now });
   const started = now();
   const period = localDateTag(new Date(started));
   const empty = { rows: 0, chunks: 0, checked: 0, found: 0, left: 0, agedOut: 0, gaveUp: 0, toolCalls: {} };
@@ -236,38 +251,23 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
     },
   }));
 
-  // Retire what no check will take (only while none is live), then: is
-  // there anything to check?
-  let agedOut: number;
-  let gaveUp: number;
-  let waiting: number;
-  try {
-    const conn = db();
-    ({ gaveUp, agedOut } = tidyVerifyRows(conn, started));
-    waiting = selectVerifyRows(conn, started, 1).rows.length;
-  } catch (err) {
-    log.warn({ err: errorText(err) }, "Memory check: the ledger could not be read");
-    return { ...empty, outcome: "failed", reason: "the ledger could not be read" };
-  }
-  if (waiting === 0) {
-    runs.skipped("verify", period, VERIFY_NOTHING_TO_CHECK);
-    return { ...empty, agedOut, gaveUp, outcome: "skipped", reason: VERIFY_NOTHING_TO_CHECK };
-  }
+  // One write transaction decides it all (claimVerifyRun): another check
+  // live → nothing recorded; else nothing eligible, or no check possible
+  // (no owner, Claude not configured) → the skip; else this run's row. No
+  // model call without that row.
   const unavailable = deps.recall === undefined ? VERIFY_NO_OWNER : deps.unavailable?.();
-  if (unavailable) {
-    runs.skipped("verify", period, unavailable);
-    log.info({ agedOut, gaveUp, reason: unavailable }, "Memory check skipped");
-    return { ...empty, agedOut, gaveUp, outcome: "skipped", reason: unavailable };
-  }
-
-  // No model call without today's run row, claimed atomically.
   let claim: ReturnType<typeof claimVerifyRun>;
-  try { claim = claimVerifyRun(db(), period, started); } catch { claim = undefined; }
+  try { claim = claimVerifyRun(db(), period, started, unavailable); } catch { claim = undefined; }
   if (claim === "busy") return { ...empty, outcome: "skipped", reason: VERIFY_ALREADY_RUNNING };
   if (claim === undefined) return { ...empty, outcome: "failed", reason: VERIFY_NOT_RECORDED };
+  const { gaveUp: claimGaveUp, agedOut } = claim;
+  let gaveUp = claimGaveUp;
+  if (claim.runId === undefined) {
+    const skip = claim.skipped ?? VERIFY_NOTHING_TO_CHECK;
+    if (skip !== VERIFY_NOTHING_TO_CHECK) log.info({ agedOut, gaveUp, reason: skip }, "Memory check skipped");
+    return { ...empty, agedOut, gaveUp, outcome: "skipped", reason: skip };
+  }
   const runId = claim.runId;
-  gaveUp += claim.gaveUp;
-  agedOut += claim.agedOut;
 
   let chunks: VerifyChunk[];
   let rows: number;

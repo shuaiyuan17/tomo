@@ -94,7 +94,15 @@ export function isDirectModelName(model: string): boolean {
   return DIRECT_MODEL_RE.test(model);
 }
 
-export function resolveModelName(input: string): string | null {
+/**
+ * `acceptProviderModel` is asked about a name that is no Claude alias or id,
+ * and says whether it is a `provider/model` id to take (returned as typed,
+ * trimmed). By default none is: a caller that does not pass one answers for
+ * Claude models only, as before the second runtime. A caller passes
+ * `isListedProviderModel` (src/runtime/model-ref.ts) bound to the config, and
+ * to the session where only some sessions may use one.
+ */
+export function resolveModelName(input: string, acceptProviderModel: (model: string) => boolean = () => false): string | null {
   const trimmed = input.trim();
   if (!trimmed) return null;
 
@@ -104,7 +112,7 @@ export function resolveModelName(input: string): string | null {
   if (isKnownClaudeModel(trimmed)) return trimmed;
   if (isDirectModelName(trimmed)) return normalizeModelId(trimmed);
 
-  return null;
+  return acceptProviderModel(trimmed) ? trimmed : null;
 }
 
 export function modelLabel(model: string): string {

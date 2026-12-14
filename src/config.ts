@@ -21,7 +21,8 @@ import { redactSecrets } from "./redact.js";
 import { log } from "./logger.js";
 import { parseWebConfig, type WebConfig } from "./web/config.js";
 import { normalizeImessageHandle } from "./sessions/keys.js";
-import { resolveOwner, type OwnerConfig, type OwnerNotice, type OwnerSource } from "./owner.js";
+import { ownerSessionKey, resolveOwner, type OwnerConfig, type OwnerNotice, type OwnerSource } from "./owner.js";
+import { isListedProviderModel, isProviderModelId, OPENCODE_RUNTIME_OFF, type OpencodeRuntimeConfig } from "./runtime/model-ref.js";
 import type { GroupSandboxConfig } from "./agent/group-fs-policy.js";
 import { errorMessage } from "./error-text.js";
 import { zodIssueDetail } from "./zod-issues.js";
@@ -403,6 +404,15 @@ export interface TomoConfig {
   /** Sub-sessions (`task:<id>` sessions for long tasks, src/agent/subsessions/).
    *  On by default. File key `subsessions: { enabled?, maxRunning?, ... }`. */
   subsessions: SubsessionConfig;
+  /**
+   * Agent runtimes besides Claude. `opencode`: off by default. File key
+   * `runtimes: { opencode: { enabled?, models? } }`; `models` lists the
+   * `provider/model` ids the owner's conversation, a task or
+   * `subsessions.defaultModel` may name. While it is off, or for an id that is
+   * not listed, a `provider/model` id is retired as before (see
+   * `retiredConfigKeys`).
+   */
+  runtimes: { opencode: OpencodeRuntimeConfig };
   /** Cloud-hosted sub-sessions on Claude Managed Agents (src/agent/managed/).
    *  Off by default. File key `managedAgents: { enabled?, credentialName?, ... }`. */
   managedAgents: ManagedAgentsConfig;
@@ -1004,8 +1014,22 @@ function parseManagedRepos(raw: unknown): Record<string, ManagedRepoEntry> {
   return out;
 }
 
+/** Field by field: one bad value falls back alone. A list with an entry that
+ *  is not a `provider/model` id is refused whole: no model is offered. */
+function parseRuntimesConfig(raw: unknown): TomoConfig["runtimes"] {
+  const block = validated("runtimes", z.looseObject({}), raw, {}) as Record<string, unknown>;
+  const entry = validated("runtimes.opencode", z.looseObject({}), block.opencode, {}) as Record<string, unknown>;
+  return {
+    opencode: {
+      enabled: validated("runtimes.opencode.enabled", boolLike, entry.enabled, OPENCODE_RUNTIME_OFF.enabled),
+      models: validated("runtimes.opencode.models",
+        z.array(z.string().refine(isProviderModelId, "expected provider/model ids")), entry.models, [...OPENCODE_RUNTIME_OFF.models]),
+    },
+  };
+}
+
 /** Field by field: one bad value falls back alone. */
-function parseSubsessionConfig(raw: unknown): SubsessionConfig {
+function parseSubsessionConfig(raw: unknown, opencode: OpencodeRuntimeConfig): SubsessionConfig {
   const entry = validated("subsessions", z.looseObject({}), raw, {}) as Record<string, unknown>;
   if (entry.maxTurns !== undefined && entry.maxTurns !== null) retiredKeys.push("subsessions.maxTurns");
   // Still checked, so a typo is reported as before; the value itself is not used.
@@ -1013,7 +1037,9 @@ function parseSubsessionConfig(raw: unknown): SubsessionConfig {
   const configuredDefaultModel = validated("subsessions.defaultModel", z.string().trim().min(1, "expected a model name").nullable(),
     entry.defaultModel ?? null, DEFAULT_SUBSESSIONS.defaultModel);
   // A model only the removed LiteLLM gateway could serve: tasks follow `model` instead (see `retiredConfigKeys`).
-  const defaultModel = configuredDefaultModel !== null && isRetiredGatewayModel(configuredDefaultModel) ? null : configuredDefaultModel;
+  // One the OpenCode runtime is set up to serve is kept.
+  const defaultModel = configuredDefaultModel !== null && isRetiredGatewayModel(configuredDefaultModel)
+    && !isListedProviderModel(configuredDefaultModel, opencode) ? null : configuredDefaultModel;
   if (defaultModel !== configuredDefaultModel) retireGateway(`subsessions.defaultModel "${configuredDefaultModel}"`);
   return {
     enabled: validated("subsessions.enabled", boolLike, entry.enabled, DEFAULT_SUBSESSIONS.enabled),
@@ -1547,6 +1573,7 @@ function buildConfig(): TomoConfig {
   if (file.litellm !== undefined && file.litellm !== null) retireGateway("litellm");
   for (const name of RETIRED_GATEWAY_ENV) if (process.env[name]?.trim()) retireGateway(name);
 
+  const runtimes = parseRuntimesConfig(file.runtimes);
   const configuredModel = validated(
     "model (CLAUDE_MODEL)",
     z.string().min(1, "expected a non-empty model name"),
@@ -1556,8 +1583,12 @@ function buildConfig(): TomoConfig {
   const model = isRetiredGatewayModel(configuredModel) ? DEFAULT_MODEL : configuredModel;
   if (model !== configuredModel) retireGateway(`model "${configuredModel}" (using ${DEFAULT_MODEL})`);
   const sessionModelOverrides: Record<string, string> = {};
+  // Overrides naming a model the OpenCode runtime lists: kept only on the
+  // owner's key, which is not known until the owner is resolved below.
+  const listedOverrides: Array<[key: string, override: string]> = [];
   for (const [key, override] of Object.entries(validated("sessionModelOverrides", z.record(z.string(), z.string()), file.sessionModelOverrides, {}))) {
-    if (isRetiredGatewayModel(override)) retireGateway(`sessionModelOverrides.${key} "${override}"`);
+    if (isListedProviderModel(override, runtimes.opencode)) listedOverrides.push([key, override]);
+    else if (isRetiredGatewayModel(override)) retireGateway(`sessionModelOverrides.${key} "${override}"`);
     else sessionModelOverrides[key] = override;
   }
 
@@ -1577,7 +1608,7 @@ function buildConfig(): TomoConfig {
     DEFAULT_CONTINUITY_INTERVAL_MINUTES,
   );
 
-  return {
+  const built: TomoConfig = {
     auth: parseAnthropicAuthConfig(file.auth),
     web: parseWebConfig(file.web, (message) => log.warn(message)),
     telegramToken: envVar("TELEGRAM_BOT_TOKEN") ?? channels.telegram?.token ?? "",
@@ -1715,10 +1746,17 @@ function buildConfig(): TomoConfig {
     todos: parseTodoConfig(file.todos),
     memory: parseMemoryConfig(file.memory),
     voice: parseVoiceConfig(file.voice),
-    subsessions: parseSubsessionConfig(file.subsessions),
+    subsessions: parseSubsessionConfig(file.subsessions, runtimes.opencode),
+    runtimes,
     managedAgents: parseManagedAgentsConfig(file.managedAgents),
     acp: parseAcpConfig(file.acp),
   };
+  const ownerKey = built.owner ? ownerSessionKey(built.owner) : undefined;
+  for (const [key, override] of listedOverrides) {
+    if (key === ownerKey) sessionModelOverrides[key] = override;
+    else retireGateway(`sessionModelOverrides.${key} "${override}"`);
+  }
+  return built;
 }
 
 export const config = buildConfig();

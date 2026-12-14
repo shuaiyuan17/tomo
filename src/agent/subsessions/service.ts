@@ -104,12 +104,17 @@ const CONVERSATION_TEXT_MAX = 4000;
 /** While a task's turn runs, how often its `activeSeenAt` is refreshed. */
 export const ACTIVE_HEARTBEAT_MS = 60_000;
 
-/** Models a task may use: aliases opus / sonnet / fable, or any full id that is not a Haiku model. */
-export function validateTaskModel(model: string): string | null {
+/**
+ * Models a task may use: aliases opus / sonnet / fable, or any full id that is not a Haiku model.
+ * `acceptProviderModel` is asked about any other name and says whether it is a
+ * `provider/model` id this task may run on; without it none is.
+ */
+export function validateTaskModel(model: string, acceptProviderModel?: (model: string) => boolean): string | null {
   const name = model.trim();
   if (!name) return "model is empty";
   if (/haiku/i.test(name)) return "Haiku is not offered for sub-sessions: a sub-session means a long task, and the savings don't cover the rework. Use sonnet for routine work.";
   if (name in MODEL_ALIASES || /^claude-/.test(name)) return null;
+  if (acceptProviderModel?.(name)) return null;
   return `unknown model "${name}"; use opus, sonnet or fable`;
 }
 

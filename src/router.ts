@@ -309,7 +309,7 @@ export class OwnerRouter {
     const owner = this.ownerConfig;
     if (!owner) return undefined;
     const key = ownerSessionKey(owner);
-    if (this.sessions.getSdkSessionId(key)) return key;
+    if (this.sessions.hasSessionLink(key)) return key;
     const routed = this.maybeMigrate(owner);
     if (routed !== key) return routed;
     try {
@@ -340,7 +340,7 @@ export class OwnerRouter {
    */
   private maybeMigrate(owner: OwnerConfig): string {
     const sessionKey = ownerSessionKey(owner);
-    if (this.sessions.getSdkSessionId(sessionKey)) return sessionKey;
+    if (this.sessions.hasSessionLink(sessionKey)) return sessionKey;
     // ONE-TIME means one time: only while the owner key has never had any
     // registry entry. Checking "no SDK session right now" instead re-ran the
     // adoption after every `/new`, timeout reset or restart, and merged a

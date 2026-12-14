@@ -56,6 +56,8 @@ import { randomBytes } from "node:crypto";
 import { log } from "../logger.js";
 import { errorMessage } from "../error-text.js";
 import { isEnoent } from "../fs-utils.js";
+import { isRecord } from "../is-record.js";
+import { holdsUnrunnableLink } from "./store-support.js";
 import { withArchiveLockSync } from "./archive-lock.js";
 import type { FileLockOptions } from "../file-lock.js";
 
@@ -528,18 +530,30 @@ export interface RegistryEntryLike {
   sdkSessionId: string;
   unlinkedAt: number | null;
   expiresAt: number | null;
+  /** The runtime of `sdkSessionId` (SessionEntry.runtime), as the file holds it. */
+  runtime?: unknown;
+  /** Links set aside for other runtimes (SessionEntry.parked), as the file holds them. */
+  parked?: unknown;
 }
 
 /**
  * SDK session ids whose archives are off limits: every linked session (the
  * owner's DM, groups, task sub-sessions) and every unlinked one that has not
- * expired yet (it can still be restored and compacted again).
+ * expired yet (it can still be restored and compacted again). A session
+ * parked while its conversation runs on another runtime counts with its
+ * entry: a switch back resumes it. An entry cleanup never removes (it holds a
+ * session of a runtime this build runs nothing on) protects what it names
+ * past its expiry too.
  */
 export function protectedSessionIds(entries: readonly RegistryEntryLike[], now: number): Set<string> {
   const ids = new Set<string>();
   for (const e of entries) {
-    if (!e.sdkSessionId) continue;
-    if (e.unlinkedAt === null || e.expiresAt === null || e.expiresAt > now) ids.add(e.sdkSessionId);
+    if (!(e.unlinkedAt === null || e.expiresAt === null || e.expiresAt > now || holdsUnrunnableLink(e))) continue;
+    if (e.sdkSessionId) ids.add(e.sdkSessionId);
+    if (!isRecord(e.parked)) continue;
+    for (const link of Object.values(e.parked)) {
+      if (isRecord(link) && typeof link.id === "string" && link.id) ids.add(link.id);
+    }
   }
   return ids;
 }

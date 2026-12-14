@@ -33,6 +33,7 @@ export { interruptedNoteChunks } from "./agent/inbound-replay.js";
 import { SubsessionStore } from "./agent/subsessions/store.js";
 import { subsessionDetail, subsessionList, subsessionSearch, subsessionView, type SubsessionLive } from "./web/subsessions-view.js";
 import { resolveModelName } from "./models.js";
+import { claudeOnlyModel } from "./runtime/select.js";
 import type { SubsessionRecord } from "./agent/subsessions/types.js";
 import type { WebSubsessionAccess } from "./channels/web.js";
 import type { VoiceReplier } from "./voice/reply.js";
@@ -554,7 +555,7 @@ export class Agent {
       },
       getSessionMessages: (key) => this.sessions.get(key).messages,
       // A sub-session runs on the model its task record names (or subsessions.defaultModel).
-      getModelOverride: (key) => (isTaskSessionKey(key) ? this.subsessions?.modelFor(key) : this.modelOverrides.get(key)),
+      getModelOverride: (key) => this.modelForSession(key),
       subsessionContext: (key) => this.subsessionContext(key),
       createInternalMcpServer: (key) => createTomoInternalMcpServer(this, key),
       ...(this.runningAgents && config.interruptedAgentsAutoResume
@@ -746,7 +747,7 @@ export class Agent {
       hasBackgroundWork: (key) => this.hasBackgroundWork(key),
       closeSession: (key) => this.liveSessionManager.closeToResume(key),
       registryReadable: () => this.sessions.registryReadable(),
-      hasSdkSession: (key) => this.sessions.getSdkSessionId(key) !== undefined,
+      hasSdkSession: (key) => this.sessions.hasSessionLink(key),
       hasLiveSession: (key) => this.liveSessionManager.hasLiveSession(key),
       ensureRegistryEntry: (key) => this.sessions.ensureEntry(key),
       unlinkRegistryEntry: (key) => this.sessions.clearSdkSessionId(key),
@@ -1190,6 +1191,26 @@ export class Agent {
           : "Group chats on this channel are off (no group is activated and no group secret is set). Enable them with `tomo config` → Group chats.",
       );
     }
+  }
+
+  /** Keys already told that their `provider/model` id is not in use. */
+  private readonly providerModelSetAside = new Set<string>();
+
+  /**
+   * The model a session is opened with: its override, or its task's model.
+   * Every session of this build runs on Claude, so with the OpenCode switch on
+   * a `provider/model` id is set aside (see claudeOnlyModel) and the session
+   * runs on the default model. With the switch off the model is passed on as
+   * it is.
+   */
+  private modelForSession(key: string): string | undefined {
+    const chosen = isTaskSessionKey(key) ? this.subsessions?.modelFor(key) : this.modelOverrides.get(key);
+    const { model, setAside } = claudeOnlyModel({ key, model: chosen, opencode: config.runtimes.opencode, ownerKey: this.router.ownerSessionKey() });
+    if (setAside !== undefined && !this.providerModelSetAside.has(key)) {
+      this.providerModelSetAside.add(key);
+      log.warn({ key, model: chosen, reason: setAside }, "Session model is a provider/model id that cannot be used; running on the default model");
+    }
+    return model;
   }
 
   /** The SDK session id behind a session key, or undefined before its first turn. */

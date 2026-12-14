@@ -123,6 +123,26 @@ export interface ReplyTarget {
   chatId: string;
 }
 
+/**
+ * A runtime's link set aside while the session runs on another runtime (see
+ * `SessionEntry.parked`).
+ */
+export interface ParkedLink {
+  /** That runtime's session id. */
+  id: string;
+  /** The last transcript `seq` that session had seen when it was set aside:
+   *  what came after is what it has to be told when it is taken up again. */
+  seenSeq: number;
+  /** The usage baseline the link had (see UsageBaseline), restored with it. */
+  usageBaseline?: UsageBaseline;
+}
+
+/** The session a key resumes, and the runtime that session belongs to. */
+export interface SessionLink {
+  runtime: RuntimeId;
+  id: string;
+}
+
 export interface SessionEntry {
   /** The session id of this entry's runtime (see `runtime`). Empty on a
    *  metadata-only stub. The name predates runtimes; renaming it would need a
@@ -136,6 +156,14 @@ export interface SessionEntry {
    * non-empty `sdkSessionId`: a metadata-only stub has no id for it to describe.
    */
   runtime?: RuntimeId;
+  /**
+   * The links of the OTHER runtimes this conversation has run on, one per
+   * runtime, kept so a switch back resumes that session instead of starting a
+   * new one. Written only by `switchRuntimeLink`; read only through
+   * `parkedLink`. Absent on every entry that never switched, so files from
+   * before it do not change. An older build keeps the field as it finds it.
+   */
+  parked?: Partial<Record<RuntimeId, ParkedLink>>;
   /** Channel session key (e.g. "telegram:12345" or "dm:shuai") */
   channelKey: string;
   /** When this session was created */

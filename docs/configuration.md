@@ -423,6 +423,19 @@ Don't use `npx -y`: that would fetch and run whatever version is newest each tim
 
 What a task gets: the brief, your quoted words, the `task_*` tools (through `tomo task-bridge`, a small MCP server the CLI starts; the calls run in Tomo), and the CLI's own tools. It has none of Tomo's memory and can't schedule check-backs. The brief and every later message go to that vendor, so they get the same secret check as a cloud task's. Its model is the agent's own: `task_spawn`'s `model` takes that vendor's id (e.g. `gpt-6-luna`); without one, the agent's default. It doesn't count against the Claude quota pause, and Tomo can't see its quota with that vendor: the web UI shows "quota unknown". Running out shows up as failing turns, which pause the task as usual. What the CLI can read and write is in [permissions-and-privacy.md](permissions-and-privacy.md#agent-cli-tasks).
 
+## Other agent runtimes (`runtimes`)
+
+Off by default, and not usable yet: this names a second runtime (OpenCode) so the pieces that run it can be added one at a time. Until they are, leave it off.
+
+```json
+{ "runtimes": { "opencode": { "enabled": false, "models": [] } } }
+```
+
+- `enabled`: with it off (or the block absent) nothing changes: every session runs on Claude, and a `provider/model` id anywhere in the config is ignored with the startup warning described under [Environment variables](#environment-variables).
+- `models`: the `provider/model` ids (`openai/gpt-6.1-sol`, optionally `#variant`) that may be named, exactly as written here. Each entry must be such an id; otherwise the whole list is refused (a startup error) and no model is offered.
+
+With it on, a listed id is kept in two places: as `sessionModelOverrides` for the owner's own key (`dm:<owner>`), and as `subsessions.defaultModel`. It is still ignored, with the same warning, as the default `model`, as `lcm.forceCompactModel`, and as an override on any other session. No session runs on such a model in this version: one that names it runs on the default model and the log says so once.
+
 ## Context management (LCM)
 
 Instead of lossy auto-compaction, long conversations are rolled up into hierarchical summary blocks (daily → weekly → monthly → yearly), so old context degrades gracefully rather than disappearing. Anything compacted out stays searchable with the `recall_conversation` tool.

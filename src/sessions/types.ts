@@ -132,7 +132,8 @@ export interface SessionEntry {
    * The runtime `sdkSessionId` belongs to. Read it only through
    * `entryRuntime`: absent means the default, and the file can hold a value
    * this build does not know (written by a newer build). Never written for the
-   * default, so files stay readable by older builds.
+   * default, so files stay readable by older builds. Written only next to a
+   * non-empty `sdkSessionId`: a metadata-only stub has no id for it to describe.
    */
   runtime?: RuntimeId;
   /** Channel session key (e.g. "telegram:12345" or "dm:shuai") */

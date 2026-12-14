@@ -909,4 +909,10 @@ describe("session registry: the runtime a link belongs to", () => {
     expect(claudeSessionId(entry(FOREIGN))).toBe("");
     expect(claudeSessionId(entry(null))).toBe("");
   });
+  it("writes no runtime on the id-less stub a rewind leaves, whatever runtime it was given", () => {
+    const store = seed();
+    store.replaceSdkSessionId("telegram:1", "sdk-aaa", undefined, FOREIGN as RuntimeId);
+    expect(entryOn(REGISTRY, "telegram:1")).toMatchObject({ sdkSessionId: "" });
+    expect(entryOn(REGISTRY, "telegram:1")).not.toHaveProperty("runtime");
+  });
 });

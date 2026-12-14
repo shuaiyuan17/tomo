@@ -646,8 +646,9 @@ export class SessionStore {
         stats: emptyStats(),
       };
       delete replacement.usageBaseline;
-      // The retired copy keeps the runtime its id belongs to.
-      setEntryRuntime(replacement, runtime);
+      // The retired copy keeps the runtime its id belongs to. A replacement
+      // with no id is a stub, which carries no runtime.
+      setEntryRuntime(replacement, replacementId ? runtime : DEFAULT_RUNTIME);
       const retired = { ...entry, unlinkedAt: now, expiresAt: now + UNLINKED_TTL_MS };
       delete retired.usageBaseline;
       const previous = this.registry;

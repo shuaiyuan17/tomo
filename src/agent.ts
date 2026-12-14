@@ -10,7 +10,7 @@ import { buildIdentityPrompt, promptContextSnapshot, setMemoryGroupLabels } from
 import { groupMemoryDir } from "./workspace/memory-index.js";
 import { SessionStore } from "./sessions/index.js";
 import type { TranscriptRecall } from "./sessions/store.js";
-import type { RecallGroupSource } from "./mcp/recall-tools.js";
+import { groupRecallSourcesOf, type RecallGroupSource } from "./mcp/recall-tools.js";
 import type { ReplyTarget, SessionMessage, UsageBaseline } from "./sessions/types.js";
 import {
   isGroupSessionKey,
@@ -131,6 +131,7 @@ import { oauthLabel, type McpOAuthLabel } from "./mcp/status-merge.js";
 import { McpAuthPrompts } from "./agent/mcp-auth-prompts.js";
 import { memoryHistoryDir, sweepMemoryHistory } from "./memory/history.js";
 import { pruneMemoryLedgerText } from "./memory/ledger.js";
+import { pruneMemoryCheckText } from "./memory/checks.js";
 import { MemoryRuns, SKIP_FORCED_COMPACTION } from "./memory/runs.js";
 import { sharedTomoDb } from "./db/index.js";
 import { archiveImageStripStatePath } from "./sessions/archive-image-strip.js";
@@ -3541,13 +3542,7 @@ export class Agent {
    *  registry (re-read only when its file changed), not the transcripts: no
    *  transcript is listed or sized to find the groups. */
   groupRecallSources(): RecallGroupSource[] {
-    const titles = new Map<string, string | undefined>();
-    for (const entry of this.sessions.listAllSessions()) {
-      const key = entry.channelKey;
-      if (!isGroupSessionKey(key)) continue;
-      if (!titles.has(key) || entry.chatTitle) titles.set(key, entry.chatTitle ?? titles.get(key));
-    }
-    return [...titles].map(([key, title]) => ({ key, ...(title ? { title } : {}) }));
+    return groupRecallSourcesOf(this.sessions.listAllSessions());
   }
 
   /** Scored recall of one GROUP's transcript, for a `scope: "all"` search.
@@ -3964,8 +3959,9 @@ export class Agent {
   /**
    * Old versions the memory tools keep (data/memory-history/) last
    * MEMORY_HISTORY_DAYS days: swept at start and then once a day. The write
-   * ledger's text (memory_writes.removed / added) is dropped after
-   * MEMORY_LEDGER_TEXT_DAYS in the same sweep; its metadata stays.
+   * ledger's text (memory_writes.removed / added) and the memory check's
+   * findings' text (memory_checks) are dropped after MEMORY_LEDGER_TEXT_DAYS
+   * in the same sweep; their metadata stays.
    */
   private startMemoryHistorySweep(): void {
     const dir = memoryHistoryDir(config.tomoHome);
@@ -3979,6 +3975,9 @@ export class Agent {
       try {
         const emptied = pruneMemoryLedgerText(sharedTomoDb(config.dbPath), Date.now());
         if (emptied > 0) log.info({ emptied }, "Dropped the text of old memory ledger rows");
+        // The nightly check's findings quote the same memory: their text goes after the same time.
+        const findings = pruneMemoryCheckText(sharedTomoDb(config.dbPath), Date.now());
+        if (findings > 0) log.info({ emptied: findings }, "Dropped the text of old memory check findings");
       } catch (err) {
         log.warn({ err }, "Memory ledger text prune failed");
       }

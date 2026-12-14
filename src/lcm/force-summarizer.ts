@@ -85,22 +85,8 @@ export function sdkForceSummarizer(opts: ForceSummarizerOptions): (stretch: Stre
       let text = "";
       for await (const msg of q) {
         if (msg.type === "result") {
-          const r = msg as unknown as SdkResultLike & { usage?: Record<string, number> };
           try {
-            const tokens = {
-              input: r.usage?.input_tokens ?? 0, output: r.usage?.output_tokens ?? 0,
-              cacheRead: r.usage?.cache_read_input_tokens ?? 0, cacheCreated: r.usage?.cache_creation_input_tokens ?? 0,
-            };
-            const costUsd = r.total_cost_usd ?? 0;
-            opts.onUsage?.({
-              costUsd,
-              tokens,
-              models: summaryModels(r, model, tokens, costUsd),
-              ...(r.duration_ms !== undefined ? { durationMs: r.duration_ms } : {}),
-              ...(r.num_turns !== undefined ? { numTurns: r.num_turns } : {}),
-              subtype: r.subtype,
-              model,
-            });
+            opts.onUsage?.(sdkCallUsage(msg as unknown as SdkResultLike, model));
           } catch (err) {
             log.warn({ err: errorMessage(err) }, "Forced compaction: could not record the summary call's usage");
           }
@@ -119,6 +105,28 @@ export function sdkForceSummarizer(opts: ForceSummarizerOptions): (stretch: Stre
       clearTimeout(timer);
       opts.signal?.removeEventListener("abort", onAbort);
     }
+  };
+}
+
+/**
+ * What one fresh CLI call cost, from its result message: for the usage
+ * ledger (a forced compaction's summary, the nightly memory check).
+ */
+export function sdkCallUsage(result: SdkResultLike, model: string): ForceSummaryUsage {
+  const r = result as SdkResultLike & { usage?: Record<string, number> };
+  const tokens = {
+    input: r.usage?.input_tokens ?? 0, output: r.usage?.output_tokens ?? 0,
+    cacheRead: r.usage?.cache_read_input_tokens ?? 0, cacheCreated: r.usage?.cache_creation_input_tokens ?? 0,
+  };
+  const costUsd = r.total_cost_usd ?? 0;
+  return {
+    costUsd,
+    tokens,
+    models: summaryModels(r, model, tokens, costUsd),
+    ...(r.duration_ms !== undefined ? { durationMs: r.duration_ms } : {}),
+    ...(r.num_turns !== undefined ? { numTurns: r.num_turns } : {}),
+    subtype: r.subtype,
+    model,
   };
 }
 

@@ -175,6 +175,23 @@ export function forceSummaryLedgerRow(sessionKey: string, u: ForceSummaryUsage, 
   };
 }
 
+/**
+ * The ledger row of one nightly memory check session (memory/verify.ts): a
+ * separate CLI, outside every live session, charged as the owner's background
+ * work (`background`, trigger `memory-verify`) under the owner's DM key. Only
+ * the row: the DM session's own totals are not touched, the call was not in it.
+ */
+export function memoryVerifyLedgerRow(ownerKey: string, u: ForceSummaryUsage, ts: number): UsageLedgerRow {
+  return {
+    v: USAGE_LEDGER_VERSION, ts, sessionKey: ownerKey, source: "background", trigger: "memory-verify",
+    ...(u.subtype !== "success" ? { subtype: u.subtype } : {}),
+    costUsd: u.costUsd, tokens: u.tokens,
+    ...(u.durationMs !== undefined ? { durationMs: u.durationMs } : {}),
+    ...(u.numTurns !== undefined ? { numTurns: u.numTurns } : {}),
+    ...(u.models ? { models: u.models } : {}),
+  };
+}
+
 export const TRIGGER_MAX_CHARS = 80;
 
 /**

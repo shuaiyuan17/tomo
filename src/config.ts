@@ -396,8 +396,10 @@ export interface TomoConfig {
    *  refuses it, pointing to the memory tools; `warn` allows it and logs the
    *  session, tool and path; `off` does nothing. `contentFileRoots`:
    *  folders, besides the workspace's `tmp/`, that memory_write's
-   *  `content_file` may read from (absolute or `~/`, src/memory/content-file.ts). */
-  memory: { storeGuard: "enforce" | "warn" | "off"; contentFileRoots: string[] };
+   *  `content_file` may read from (absolute or `~/`, src/memory/content-file.ts).
+   *  `verify`: the nightly memory check (src/memory/verify.ts): `enabled`
+   *  (default true), `model` (default "sonnet"). */
+  memory: { storeGuard: "enforce" | "warn" | "off"; contentFileRoots: string[]; verify: MemoryVerifyConfig };
   /** Voice messages (src/voice/). `language`: the BCP-47 locale inbound voice
    *  messages are transcribed in (Apple SpeechTranscriber, on this Mac).
    *  Default `en-US`. `reply`: answer a voice message with a spoken reply as
@@ -1069,9 +1071,24 @@ function parseIdleCompact(raw: unknown): IdleCompactConfig {
   };
 }
 
+export interface MemoryVerifyConfig { enabled: boolean; model: string }
+
+export const DEFAULT_MEMORY_VERIFY: MemoryVerifyConfig = { enabled: true, model: "sonnet" };
+
+function parseMemoryVerifyConfig(raw: unknown): MemoryVerifyConfig {
+  const entry = validated("memory.verify", z.looseObject({}), raw, {}) as Record<string, unknown>;
+  const model = validated("memory.verify.model", z.string().trim().min(1, "expected a model alias or id"), entry.model, DEFAULT_MEMORY_VERIFY.model) as string;
+  if (isRetiredGatewayModel(model)) retireGateway(`memory.verify.model "${model}" (using ${DEFAULT_MEMORY_VERIFY.model})`);
+  return {
+    enabled: validated("memory.verify.enabled", boolLike, entry.enabled, DEFAULT_MEMORY_VERIFY.enabled),
+    model: isRetiredGatewayModel(model) ? DEFAULT_MEMORY_VERIFY.model : model,
+  };
+}
+
 function parseMemoryConfig(raw: unknown): TomoConfig["memory"] {
   const entry = validated("memory", z.looseObject({}), raw, {}) as Record<string, unknown>;
   return {
+    verify: parseMemoryVerifyConfig(entry.verify),
     storeGuard: validated("memory.storeGuard", z.enum(["enforce", "warn", "off"]), entry.storeGuard, "enforce"),
     contentFileRoots: (validated("memory.contentFileRoots", z.array(extraPathSchema), entry.contentFileRoots, []) as string[])
       .map((p) => expandTilde(p, homedir())),

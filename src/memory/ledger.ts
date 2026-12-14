@@ -24,7 +24,7 @@ import { MEMORY_HISTORY_DAYS } from "./history.js";
 /** The write tools, by the operation the store ran. */
 export type MemoryWriteTool = "write" | "str_replace" | "append" | "move" | "delete";
 
-/** Where a row stands with the nightly check (stage 2). `not-checked`: journal/ paths. */
+/** Where a row stands with the nightly check (stage 2). `not-checked`: journal/ paths, and rows the check gave up on (too old, or no full verdict after its attempts). */
 export type MemoryWriteVerified = "unverified" | "verified" | "not-checked";
 
 /** Each of `removed` and `added` is kept up to this many bytes (UTF-8). */

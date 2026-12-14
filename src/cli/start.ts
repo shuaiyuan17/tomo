@@ -514,6 +514,38 @@ async function startForeground(): Promise<void> {
   const rollupRunner = new RollupRunner(agent);
   rollupRunner.start();
 
+  // The nightly memory check (src/memory/verify.ts), in shadow: once a day
+  // from 03:00, an isolated read-only session judges the day's memory writes
+  // and records what it finds in tomo.db; nothing is sent. Started after the
+  // rollup runner (whose closeInterrupted leaves verify rows alone: they are
+  // told live or stale by their heartbeat, here and in the claim), and
+  // started (below) only once the agent is up: its recall reads through it.
+  const { MemoryVerifyScheduler, tidyVerifyRows, memoryVerifyDue, runMemoryVerify } = await import("../memory/verify.js");
+  const { configuredVerifyDeps, verifyOwnerKey } = await import("../memory/verify-wiring.js");
+  const { sharedTomoDb } = await import("../db/index.js");
+  const memoryVerify = new MemoryVerifyScheduler({
+    enabled: () => config.memory.verify.enabled,
+    due: () => memoryVerifyDue(sharedTomoDb(config.dbPath), Date.now()),
+    tidy: () => { tidyVerifyRows(sharedTomoDb(config.dbPath), Date.now()); },
+    run: async (signal) => {
+      const ownerKey = verifyOwnerKey();
+      // Recall bound to the owner's DM key, read through the daemon's own
+      // session store; scope "all" adds the group chats, as on the owner's
+      // own turn. No live session is involved.
+      const { deps, ledger } = configuredVerifyDeps(ownerKey ? {
+        search: (opts) => agent.searchSessionTranscript(ownerKey, opts),
+        recall: (opts) => agent.recallSessionTranscript(ownerKey, opts),
+        groups: () => agent.groupRecallSources(),
+        recallGroup: (key, opts) => agent.recallGroupTranscript(key, opts),
+      } : undefined);
+      try {
+        return await runMemoryVerify({ ...deps, scheduled: true }, signal);
+      } finally {
+        await ledger.idle();
+      }
+    },
+  });
+
   // Free-space guard for the disk holding ~/.tomo (config `diskGuard`): warns
   // in the log and `tomo status` when it runs low, defers heavy optional work,
   // and tells the owner once when it is critically low. See src/disk-guard.ts.
@@ -587,6 +619,8 @@ async function startForeground(): Promise<void> {
     home.stop();
     versionChecker.stop();
     rollupRunner.stop();
+    // Bounded: an aborted check saves its verdicts and records itself interrupted first.
+    const verifySettled = memoryVerify.stop();
     diskGuard.stop();
     continuity.stop();
     petScheduler.stop();
@@ -596,6 +630,7 @@ async function startForeground(): Promise<void> {
     // stale PID file, holding the port and the imsg child, and `tomo restart`
     // would find a pid that never dies. Exit is the one thing that always
     // happens.
+    await verifySettled;
     try {
       await agent.stop();
     } catch (err) {
@@ -613,6 +648,7 @@ async function startForeground(): Promise<void> {
 
   await agent.start();
   scheduler.start();
+  memoryVerify.start();
   petScheduler.start();
   watchServer.start();
   startupReporter?.running();

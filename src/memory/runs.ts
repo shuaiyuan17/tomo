@@ -9,7 +9,7 @@ import { log } from "../logger.js";
 import { sharedTomoDb, type TomoDb } from "../db/index.js";
 import { memoryRunOrigin } from "./origin.js";
 
-/** `verify` is stage 2's nightly check; the column takes it already. */
+/** `pass` / `upkeep`: the DM's memory steps; `verify`: the nightly memory check (memory/verify.ts). */
 export type MemoryRunJobName = "pass" | "upkeep" | "verify";
 /**
  * `done`: the turn that carried the memory step completed and its rollup
@@ -17,9 +17,11 @@ export type MemoryRunJobName = "pass" | "upkeep" | "verify";
  * step short (a memory tool that keeps failing) and the harness cannot see
  * that; the run's `writes` is the evidence of what it did. `ran`: that turn
  * completed but its rollup did not land (the step may have written).
- * `failed`: the turn itself did not complete.
+ * `failed`: the turn itself did not complete. `interrupted` (the nightly
+ * check only, memory/verify.ts): stopped by a shutdown, or found stale by
+ * the next claim; it does not use up the day, once.
  */
-export type MemoryRunOutcome = "running" | "done" | "ran" | "skipped" | "failed";
+export type MemoryRunOutcome = "running" | "done" | "ran" | "skipped" | "failed" | "interrupted";
 
 export interface MemoryRunRow {
   id: number;
@@ -30,6 +32,9 @@ export interface MemoryRunRow {
   outcome: MemoryRunOutcome;
   reason: string | null;
   writes: number | null;
+  /** `verify`: the changes it checked (marked verified), and the findings it recorded. */
+  checked: number | null;
+  found: number | null;
 }
 
 /** The reasons the harness skips a memory step, as recorded. */
@@ -69,7 +74,7 @@ export class MemoryRuns {
   }
 
   /** A run that starts now (the nudge turn is about to run). Returns its id, or undefined when it could not be recorded. */
-  begin(job: "pass" | "upkeep", period: string): number | undefined {
+  begin(job: MemoryRunJobName, period: string): number | undefined {
     return this.guarded("begin", undefined, (db) => {
       db.run("INSERT INTO memory_runs (job, period, started_at, outcome) VALUES (?, ?, ?, 'running')", job, period, this.now());
       return Number(db.get<{ id: number }>("SELECT last_insert_rowid() AS id")?.id);
@@ -84,7 +89,7 @@ export class MemoryRuns {
    * Returns false when the row could not be updated: the caller keeps the
    * outcome and tries again later (never in a loop).
    */
-  finish(id: number | undefined, outcome: Exclude<MemoryRunOutcome, "running">, reason?: string, endedAt?: number): boolean {
+  finish(id: number | undefined, outcome: Exclude<MemoryRunOutcome, "running">, reason?: string, endedAt?: number, counts?: { checked: number; found: number }): boolean {
     if (id === undefined) return true;
     return this.guarded("finish", false, (db) => {
       const row = db.get<{ job: string; period: string; started_at: number }>("SELECT job, period, started_at FROM memory_runs WHERE id = ?", id);
@@ -94,7 +99,8 @@ export class MemoryRuns {
         ? Number(db.get<{ n: number }>("SELECT count(*) AS n FROM memory_writes WHERE origin = ? AND at >= ? AND at <= ?",
           memoryRunOrigin(row.job, row.period), row.started_at, ended)?.n ?? 0)
         : null;
-      db.run("UPDATE memory_runs SET ended_at = ?, outcome = ?, reason = ?, writes = ? WHERE id = ?", ended, outcome, reason ?? null, writes, id);
+      db.run("UPDATE memory_runs SET ended_at = ?, outcome = ?, reason = ?, writes = ?, checked = ?, found = ? WHERE id = ?",
+        ended, outcome, reason ?? null, writes, counts?.checked ?? null, counts?.found ?? null, id);
       return true;
     });
   }
@@ -104,14 +110,14 @@ export class MemoryRuns {
    * period and reason (a nudge asked again every hour, or a day two forced
    * compactions took, is still one skip).
    */
-  skipped(job: "pass" | "upkeep", period: string, reason: string): void {
+  skipped(job: MemoryRunJobName, period: string, reason: string): void {
     this.guarded("skip", undefined, (db) => {
       const at = this.now();
       db.run(
         `INSERT INTO memory_runs (job, period, started_at, ended_at, outcome, reason, writes)
-         SELECT ?, ?, ?, ?, 'skipped', ?, 0
+         SELECT ?, ?, ?, ?, 'skipped', ?, ?
          WHERE NOT EXISTS (SELECT 1 FROM memory_runs WHERE job = ? AND period = ? AND outcome = 'skipped' AND reason = ?)`,
-        job, period, at, at, reason, job, period, reason,
+        job, period, at, at, reason, job === "verify" ? null : 0, job, period, reason,
       );
     });
   }
@@ -126,13 +132,15 @@ export class MemoryRuns {
    * why. Told apart by id, not by time (a clock step would misjudge them):
    * only rows with id at or below `upToId` (the last id when this process
    * started, or when it could first read it), and never the ids in
-   * `exclude` (the runs this process began). Returns how many it closed, or
-   * undefined when the database could not be written (call again later).
+   * `exclude` (the runs this process began). Never a `verify` run: a CLI
+   * check may still be alive; those are told by their heartbeat and closed
+   * only by the next check's claim (memory/verify.ts). Returns how many it
+   * closed, or undefined when the database could not be written (call again later).
    */
   closeInterrupted(upToId: number, exclude: readonly number[] = []): number | undefined {
     return this.guarded<number | undefined>("close interrupted", undefined, (db) => db.run(
       `UPDATE memory_runs SET outcome = 'failed', reason = 'Tomo stopped before it finished', ended_at = ?
-       WHERE outcome = 'running' AND id <= ?${exclude.length > 0 ? ` AND id NOT IN (${exclude.map(() => "?").join(", ")})` : ""}`,
+       WHERE outcome = 'running' AND job != 'verify' AND id <= ?${exclude.length > 0 ? ` AND id NOT IN (${exclude.map(() => "?").join(", ")})` : ""}`,
       this.now(), upToId, ...exclude,
     ));
   }
@@ -142,7 +150,7 @@ export class MemoryRuns {
 export function readMemoryRuns(db: TomoDb, job: MemoryRunJobName, periods: readonly string[]): MemoryRunRow[] {
   if (periods.length === 0) return [];
   const rows = db.all<Record<string, unknown>>(
-    `SELECT id, job, period, started_at, ended_at, outcome, reason, writes FROM memory_runs
+    `SELECT id, job, period, started_at, ended_at, outcome, reason, writes, checked, found FROM memory_runs
      WHERE job = ? AND period IN (${periods.map(() => "?").join(", ")}) ORDER BY started_at, id`,
     job, ...periods,
   );
@@ -155,6 +163,8 @@ export function readMemoryRuns(db: TomoDb, job: MemoryRunJobName, periods: reado
     outcome: String(r.outcome) as MemoryRunOutcome,
     reason: r.reason === null ? null : String(r.reason),
     writes: r.writes === null ? null : Number(r.writes),
+    checked: r.checked === null ? null : Number(r.checked),
+    found: r.found === null ? null : Number(r.found),
   }));
 }
 

@@ -1,7 +1,9 @@
-// `tomo memory status` (§6 of the memory-loop design, stage 1): the memory
-// jobs' last 14 days from `memory_runs` and `memory_writes`, how many writes
-// the ledger is missing, both cores' sizes against their budget, and how many
-// listed topic files have no description. Read-only: the database is opened
+// `tomo memory status` (§6 of the memory-loop design, stages 1 and 2): the
+// memory jobs' last 14 days from `memory_runs` and `memory_writes`, what the
+// nightly check made of each day's writes (`memory_checks`), its open
+// findings, backlog and the writes it gave up on, how many writes the ledger
+// is missing, both cores' sizes against their budget, and how many listed
+// topic files have no description. Read-only: the database is opened
 // read-only (works while the daemon runs), memory files are read the way the
 // memory tools read them. Counts and sizes only: no memory text is printed.
 //
@@ -19,7 +21,9 @@ import {
   MEMORY_SOFT_LINES,
   readMemoryFile,
 } from "../workspace/memory-index.js";
+import { openMemoryCheckSummary, readMemoryChecksSince } from "./checks.js";
 import { countMissedWrites } from "./ledger.js";
+import { agedOut, gaveUp, isOwnerConversationOrigin, verifyRowBytes, VERIFY_MAX_AGE_DAYS, VERIFY_MAX_ATTEMPTS } from "./verify-input.js";
 import { memoryRunOrigin } from "./origin.js";
 import { decisiveRun, readMemoryRuns, type MemoryRunRow } from "./runs.js";
 
@@ -54,6 +58,99 @@ function runText(run: MemoryRunRow | undefined, attempts: number): string {
   return `${run.outcome}${why}${more}`;
 }
 
+function hasChecksTable(db: TomoDb): boolean {
+  return Number(db.get<{ n: number }>("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'memory_checks'")?.n ?? 0) === 1;
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** What the nightly check made of one day's writes: by the worst finding on each. */
+interface DayChecks { passed: number; failed: number; held: number; waiting: number; notChecked: number; gaveUp: number }
+
+function checkCell(c: DayChecks | undefined, total: number): string {
+  if (!c || total === 0) return "-";
+  const parts = [
+    ...(c.passed > 0 ? [`${c.passed} passed`] : []),
+    ...(c.failed > 0 ? [`${c.failed} failed`] : []),
+    ...(c.held > 0 ? [`${c.held} held`] : []),
+    ...(c.waiting > 0 ? [`${c.waiting} waiting`] : []),
+    ...(c.notChecked > 0 ? [`${c.notChecked} not checked`] : []),
+    ...(c.gaveUp > 0 ? [`${c.gaveUp} given up`] : []),
+  ];
+  return parts.length > 0 ? parts.join(", ") : "journal only";
+}
+
+/** `verify_attempts` came with the findings table (migration 6); before it, none. */
+function attemptsColumn(withChecks: boolean): string {
+  return withChecks ? "verify_attempts" : "0 AS verify_attempts";
+}
+
+/** Each day's writes by check result, from `memory_writes.verified` and the findings on them. */
+function dayChecks(db: TomoDb, days: readonly Date[], withChecks: boolean): Map<string, DayChecks> {
+  const from = days.at(-1)!.getTime();
+  const worst = new Map<number, "fail" | "hold">();
+  if (withChecks) {
+    for (const f of readMemoryChecksSince(db, from)) {
+      for (const id of f.writeIds) if (worst.get(id) !== "fail") worst.set(id, f.verdict);
+    }
+  }
+  const out = new Map<string, DayChecks>();
+  const rows = db.all<{ id: number; at: number; path: string; to_path: string | null; verified: string; verify_attempts: number }>(
+    `SELECT id, at, path, to_path, verified, ${attemptsColumn(withChecks)} FROM memory_writes WHERE at >= ?`, from,
+  );
+  for (const r of rows) {
+    const tag = localDateTag(new Date(Number(r.at)));
+    const c = out.get(tag) ?? { passed: 0, failed: 0, held: 0, waiting: 0, notChecked: 0, gaveUp: 0 };
+    if (r.verified === "unverified") c.waiting++;
+    else if (r.verified === "verified") {
+      const w = worst.get(Number(r.id));
+      if (w === "fail") c.failed++;
+      else if (w === "hold") c.held++;
+      else c.passed++;
+    } else if (gaveUp(r)) c.gaveUp++;
+    else if (agedOut(r)) c.notChecked++;
+    out.set(tag, c);
+  }
+  return out;
+}
+
+/** The nightly check's lines: its recent runs, open findings, backlog, rows given up on. */
+function checkLines(db: TomoDb, today: Date, now: Date, withChecks: boolean): string[] {
+  const tags: string[] = [];
+  for (let i = 0; i < 7; i++) tags.push(localDateTag(dayStart(today, -i)));
+  const runs = readMemoryRuns(db, "verify", tags);
+  const runLine = tags.map((tag) => {
+    const forDay = runs.filter((r) => r.period === tag);
+    if (forDay.length === 0) return null;
+    const run = decisiveRun(forDay)!;
+    const counts = run.checked !== null ? `, checked ${run.checked}, found ${run.found ?? 0}` : "";
+    return `${tag.slice(5)} ${runText(run, forDay.length)}${counts}`;
+  }).filter((t): t is string => t !== null);
+  const unverified = db.all<{ removed: string | null; added: string | null; at: number }>("SELECT removed, added, at FROM memory_writes WHERE verified = 'unverified'");
+  const backlogBytes = unverified.reduce((n, r) => n + verifyRowBytes(r), 0);
+  const oldestWaiting = unverified.reduce<number | null>((m, r) => (m === null || Number(r.at) < m ? Number(r.at) : m), null);
+  const notChecked = db.all<{ path: string; to_path: string | null; verified: string; verify_attempts: number }>(
+    `SELECT path, to_path, verified, ${attemptsColumn(withChecks)} FROM memory_writes WHERE verified = 'not-checked'`,
+  );
+  const given = notChecked.filter(agedOut).length;
+  const gaveUpOn = notChecked.filter(gaveUp).length;
+  const since = dayStart(today, -(MEMORY_STATUS_DAYS - 1)).getTime();
+  const notOwner = db.all<{ origin: string }>("SELECT origin FROM memory_writes WHERE at >= ? AND verified = 'verified'", since)
+    .filter((r) => !isOwnerConversationOrigin(r.origin)).length;
+  const days = (ms: number) => Math.floor((now.getTime() - ms) / DAY_MS);
+  let open = "Open findings: unknown (the findings table is not in the database yet: restart Tomo)";
+  if (withChecks) {
+    const s = openMemoryCheckSummary(db);
+    open = `Open findings: ${s.open}${s.oldestAt !== null ? ` (oldest ${days(s.oldestAt)} days)` : ""}${s.open > 0 ? "; tomo memory checks lists them" : ""}`;
+  }
+  return [
+    `Nightly check (shadow: findings are recorded, nothing is sent): ${runLine.length > 0 ? runLine.join("; ") : `no run in the last 7 days`}`,
+    open,
+    `Check backlog: ${unverified.length} change${unverified.length === 1 ? "" : "s"} waiting (${(backlogBytes / 1024).toFixed(1)} KB)${oldestWaiting !== null ? `, oldest ${days(oldestWaiting)} days` : ""}; not checked (waited over ${VERIFY_MAX_AGE_DAYS} days): ${given}; given up (${VERIFY_MAX_ATTEMPTS} sessions left them without every verdict): ${gaveUpOn}`,
+    `Group and task writes checked in the last ${MEMORY_STATUS_DAYS} days without evidence and temporal (their conversation is out of reach): ${notOwner}`,
+  ];
+}
+
 function hasLedgerTables(db: TomoDb): boolean {
   const n = db.get<{ n: number }>("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name IN ('memory_writes', 'memory_runs')")?.n ?? 0;
   return Number(n) === 2;
@@ -80,14 +177,16 @@ function ledgerLines(opts: MemoryStatusOptions, now: Date): string[] {
       for (let i = 0; i < MEMORY_STATUS_DAYS; i++) days.push(dayStart(today, -i));
       const tags = days.map(localDateTag);
       const passes = readMemoryRuns(db, "pass", tags);
-      const rows: string[][] = [["Day", "Daily pass", "Pass writes", "All writes"]];
+      const withChecks = hasChecksTable(db);
+      const checks = dayChecks(db, days, withChecks);
+      const rows: string[][] = [["Day", "Daily pass", "Pass writes", "All writes", "Checked"]];
       for (const day of days) {
         const tag = localDateTag(day);
         const all = Number(db.get<{ n: number }>("SELECT count(*) AS n FROM memory_writes WHERE at >= ? AND at < ?", day.getTime(), dayStart(day, 1).getTime())?.n ?? 0);
         const runs = passes.filter((r) => r.period === tag);
         const passWrites = Number(db.get<{ n: number }>("SELECT count(*) AS n FROM memory_writes WHERE origin = ?", memoryRunOrigin("pass", tag))?.n ?? 0);
         const pass = day.getTime() === today.getTime() && runs.length === 0 ? "not due yet" : runText(decisiveRun(runs), runs.length);
-        rows.push([tag, pass, String(passWrites), String(all)]);
+        rows.push([tag, pass, String(passWrites), String(all), checkCell(checks.get(tag), all)]);
       }
       const widths = rows[0].map((_, c) => Math.max(...rows.map((r) => r[c].length)));
       const table = rows.map((r) => r.map((cell, c) => (c === r.length - 1 ? cell : cell.padEnd(widths[c]))).join("  ").trimEnd());
@@ -118,6 +217,7 @@ function ledgerLines(opts: MemoryStatusOptions, now: Date): string[] {
         "",
         `Weekly upkeep: ${upkeepLine}`,
         `Writes in the last ${MEMORY_STATUS_DAYS} days by origin: ${origins}`,
+        ...checkLines(db, today, now, withChecks),
       ];
     });
   } catch (err) {

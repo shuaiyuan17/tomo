@@ -26,10 +26,26 @@ const CLAUDE_SDK_TYPES_ONLY = [
   "src/mcp/external-config.ts",
   "src/mcp/oauth.ts",
 ];
-const restrictClaudeSdk = (allowTypeImports) => ["error", {
-  paths: [{ name: CLAUDE_SDK, message: CLAUDE_SDK_MESSAGE, allowTypeImports }],
-  patterns: [{ group: [`${CLAUDE_SDK}/*`], message: CLAUDE_SDK_MESSAGE, allowTypeImports }],
+
+// The OpenCode runtime (src/runtime/opencode/) is not a dependency: nothing
+// under src/ imports an @opencode package, not even its types. It is loaded
+// at run time, by file URL, in load.ts and nowhere else. Code outside the
+// folder reaches it through index.ts (and install.ts, which loads nothing).
+const OPENCODE_MESSAGE = "OpenCode is not a dependency of tomo-ai: no @opencode/* import under src/. It is loaded at run time by src/runtime/opencode/load.ts.";
+const OPENCODE_DOOR_MESSAGE = "Outside src/runtime/opencode/, import its index.js (or install.js) only.";
+const OPENCODE_PACKAGES = { group: ["@opencode/*", "@opencode/*/**"], message: OPENCODE_MESSAGE };
+const OPENCODE_INTERNALS = { regex: "(^|/)opencode/(?!index\\.js$|install\\.js$)[^/]+$", message: OPENCODE_DOOR_MESSAGE };
+const OPENCODE_FOLDER = "src/runtime/opencode/**";
+const restrictImports = ({ claude, opencodeInternals }) => ["error", {
+  ...(claude === "allowed" ? {} : { paths: [{ name: CLAUDE_SDK, message: CLAUDE_SDK_MESSAGE, allowTypeImports: claude === "types" }] }),
+  patterns: [
+    ...(claude === "allowed" ? [] : [{ group: [`${CLAUDE_SDK}/*`], message: CLAUDE_SDK_MESSAGE, allowTypeImports: claude === "types" }]),
+    OPENCODE_PACKAGES,
+    ...(opencodeInternals ? [OPENCODE_INTERNALS] : []),
+  ],
 }];
+const DYNAMIC_OPENCODE_PACKAGE = { selector: "ImportExpression[source.value=/^@opencode\\//]", message: OPENCODE_MESSAGE };
+const DYNAMIC_OPENCODE_INTERNALS = { selector: "ImportExpression[source.value=/(^|\\/)opencode\\/(?!index\\.js$|install\\.js$)[^\\/]+$/]", message: OPENCODE_DOOR_MESSAGE };
 
 export default tseslint.config(
   eslint.configs.recommended,
@@ -45,12 +61,36 @@ export default tseslint.config(
   },
   {
     files: ["src/**/*.ts"],
-    ignores: [...CLAUDE_SDK_ALLOWLIST, ...CLAUDE_SDK_TYPES_ONLY],
-    rules: { "@typescript-eslint/no-restricted-imports": restrictClaudeSdk(false) },
+    ignores: [...CLAUDE_SDK_ALLOWLIST, ...CLAUDE_SDK_TYPES_ONLY, OPENCODE_FOLDER],
+    rules: { "@typescript-eslint/no-restricted-imports": restrictImports({ claude: "none", opencodeInternals: true }) },
   },
   {
     files: CLAUDE_SDK_TYPES_ONLY,
-    rules: { "@typescript-eslint/no-restricted-imports": restrictClaudeSdk(true) },
+    rules: { "@typescript-eslint/no-restricted-imports": restrictImports({ claude: "types", opencodeInternals: true }) },
+  },
+  {
+    files: CLAUDE_SDK_ALLOWLIST,
+    rules: { "@typescript-eslint/no-restricted-imports": restrictImports({ claude: "allowed", opencodeInternals: true }) },
+  },
+  // Inside the folder the modules import each other; the Claude SDK and the
+  // @opencode packages stay out, and only load.ts has a dynamic import.
+  {
+    files: [OPENCODE_FOLDER],
+    rules: { "@typescript-eslint/no-restricted-imports": restrictImports({ claude: "none", opencodeInternals: false }) },
+  },
+  {
+    files: ["src/**/*.ts"],
+    ignores: [OPENCODE_FOLDER],
+    rules: { "no-restricted-syntax": ["error", DYNAMIC_OPENCODE_PACKAGE, DYNAMIC_OPENCODE_INTERNALS] },
+  },
+  {
+    files: [OPENCODE_FOLDER],
+    ignores: ["src/runtime/opencode/load.ts"],
+    rules: { "no-restricted-syntax": ["error", { selector: "ImportExpression", message: "Only load.ts imports at run time: it is where the OpenCode runtime is loaded, and where its folders are fixed." }] },
+  },
+  {
+    files: ["src/runtime/opencode/load.ts"],
+    rules: { "no-restricted-syntax": ["error", DYNAMIC_OPENCODE_PACKAGE] },
   },
   // The two classic hook rules only. The plugin's v7 React Compiler rules
   // (refs, set-state-in-effect, purity, ...) are left off: the web UI does not

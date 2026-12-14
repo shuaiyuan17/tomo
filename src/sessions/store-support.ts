@@ -1,5 +1,6 @@
 import { renameSync, statSync, unlinkSync } from "node:fs";
 import type { SessionEntry } from "./types.js";
+import { DEFAULT_RUNTIME, parseRuntimeId, type RuntimeId } from "../runtime/ids.js";
 import { isEnoent } from "../fs-utils.js";
 
 /**
@@ -103,6 +104,24 @@ export function stubMetadata(stub: SessionEntry): Partial<SessionEntry> {
     ...(stub.replyTarget ? { replyTarget: stub.replyTarget } : {}),
     ...(stub.chatTitle ? { chatTitle: stub.chatTitle } : {}),
   };
+}
+
+/**
+ * The runtime an entry's link belongs to: the default when the field is
+ * absent, and `undefined` for a value this build does not know (a newer
+ * build's). Such an entry is kept as it is and never resumed, expired or
+ * handed to this build's runtime.
+ */
+export function entryRuntime(entry: SessionEntry): RuntimeId | undefined {
+  const raw: unknown = entry.runtime;
+  return raw === undefined ? DEFAULT_RUNTIME : parseRuntimeId(raw);
+}
+
+/** Record the runtime of a link being set or replaced. The default is never
+ *  written: an older build reads the file, and existing files do not change. */
+export function setEntryRuntime(entry: SessionEntry, runtime: RuntimeId): void {
+  if (runtime === DEFAULT_RUNTIME) delete entry.runtime;
+  else entry.runtime = runtime;
 }
 
 /**

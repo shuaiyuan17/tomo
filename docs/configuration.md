@@ -66,7 +66,7 @@ Security-related settings (`groupSandbox`, `credentialBroker`, `agentProfiles`) 
   },
   "todos": { "maxOpen": 30, "maxSnoozes": 3 },
   "memory": { "storeGuard": "enforce", "contentFileRoots": [] },
-  "voice": { "language": "en-US" },
+  "voice": { "language": "en-US", "reply": true },
   "web": { "enabled": true, "port": 9465 }
 }
 ```
@@ -258,7 +258,7 @@ A voice message you send (an iMessage audio message, a Telegram voice message or
 - When a transcription cannot be made (another platform, no `swiftc`, an unsupported language, a message's transcripts taking more than 45 seconds), the message still arrives with the file's path, as before, and the reason is in the log.
 
 
-**Voice in, voice out.** When the message Tomo answers was a voice message, the reply comes as text as always and then also as a spoken audio message, made on your Mac with `say` in a system voice for `voice.language` (Tingting for `zh-CN`, Samantha for `en-US`, …; a reply plainly in the other script, Chinese under an English setting or the reverse, gets a voice for that). Only the prose is read: `MEDIA:` lines, code blocks, tables and links are left out (a link's label is read), and a long reply is cut at a sentence end to about 90 seconds of speech (30 seconds in a group). A silent turn, an error, a stopped turn or a reply that did not reach the chat speaks nothing.
+**Voice in, voice out.** When the message Tomo answers was a voice message, the reply comes as text as always and then also as a spoken audio message, made on your Mac with `say` in a system voice for `voice.language` (Tingting for `zh-CN`, Samantha for `en-US`, …; a reply plainly in the other script, Chinese under an English setting or the reverse, gets a voice for that). Only the prose is read: `MEDIA:` lines, code blocks, tables and links are left out (a link's label is read), and a long reply is cut at a sentence end to about 90 seconds of speech (30 seconds in a group). A silent turn, an error, a stopped turn or a reply that did not reach the chat speaks nothing. Set `voice.reply` to `false` to keep replies text-only (default `true`); it applies from the next reply after `tomo restart`.
 
 - iMessage: a native audio message bubble, through imsg's `send.attachment` with `audio: true` (imsg 0.22 or later and the IMCore bridge, `imsg launch`). Without the bridge it goes as an ordinary audio attachment.
 - Telegram: a voice message (`sendVoice`), Ogg/Opus when `ffmpeg` is installed, otherwise M4A, which Telegram also plays as a voice message.

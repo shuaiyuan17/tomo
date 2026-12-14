@@ -286,9 +286,9 @@ export interface VoiceReplyTarget {
 /** Speak `response` into `target` (see the module header). Never throws; the audio file sent, or null when none went out. */
 export type VoiceReplier = (target: VoiceReplyTarget, response: string) => Promise<string | null>;
 
-export function createVoiceReplier(synth: VoiceSynthesizer, language: () => string): VoiceReplier {
+export function createVoiceReplier(synth: VoiceSynthesizer, language: () => string, enabled: () => boolean = () => true): VoiceReplier {
   return async (target, response) => {
-    if (!target.channel.sendVoice) return null;
+    if (!enabled() || !target.channel.sendVoice) return null;
     const text = speakableText(response, target.isGroup ? GROUP_MAX_SPOKEN_SECONDS : DM_MAX_SPOKEN_SECONDS);
     if (!text) return null;
     const locale = speechLocaleFor(text, language());

@@ -400,7 +400,9 @@ export interface TomoConfig {
   memory: { storeGuard: "enforce" | "warn" | "off"; contentFileRoots: string[] };
   /** Voice messages (src/voice/). `language`: the BCP-47 locale inbound voice
    *  messages are transcribed in (Apple SpeechTranscriber, on this Mac).
-   *  Default `en-US`. Read at each use (the parsed config, not the file). */
+   *  Default `en-US`. `reply`: answer a voice message with a spoken reply as
+   *  well as the text one (default true). Read at each use (the parsed config,
+   *  not the file). */
   voice: VoiceConfig;
   /** Sub-sessions (`task:<id>` sessions for long tasks, src/agent/subsessions/).
    *  On by default. File key `subsessions: { enabled?, maxRunning?, ... }`. */
@@ -1074,7 +1076,7 @@ function parseMemoryConfig(raw: unknown): TomoConfig["memory"] {
   };
 }
 
-export interface VoiceConfig { language: string }
+export interface VoiceConfig { language: string; reply: boolean }
 
 /** The voice language when none is set. */
 export const DEFAULT_VOICE_LANGUAGE = "en-US";
@@ -1085,7 +1087,10 @@ export const voiceLanguageSchema = z.string().trim().regex(/^[A-Za-z]{2,3}(?:[-_
 
 function parseVoiceConfig(raw: unknown): VoiceConfig {
   const entry = validated("voice", z.looseObject({}), raw, {}) as Record<string, unknown>;
-  return { language: validated("voice.language", voiceLanguageSchema, entry.language, DEFAULT_VOICE_LANGUAGE) as string };
+  return {
+    language: validated("voice.language", voiceLanguageSchema, entry.language, DEFAULT_VOICE_LANGUAGE) as string,
+    reply: validated("voice.reply", z.boolean(), entry.reply, true) as boolean,
+  };
 }
 
 /** Field by field, like metrics: one bad number falls back alone. */

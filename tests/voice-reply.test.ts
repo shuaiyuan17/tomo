@@ -167,6 +167,19 @@ describe("createVoiceReplier", () => {
     expect(sendVoice).toHaveBeenCalledWith("c", "/tmp/r.m4a", expect.anything());
   });
 
+  it("speaks nothing when voice.reply is off, and again once it is back on", async () => {
+    const s = synth("/tmp/r.m4a");
+    const sendVoice = vi.fn(async () => {});
+    let on = false;
+    const replier = createVoiceReplier(s, () => "en-US", () => on);
+    const target = { channel: { name: "imessage", sendVoice }, chatId: "c", isGroup: false };
+    expect(await replier(target, "hi")).toBeNull();
+    expect(s.said).toEqual([]);
+    expect(sendVoice).not.toHaveBeenCalled();
+    on = true;
+    expect(await replier(target, "hi")).toBe("/tmp/r.m4a");
+  });
+
   it("keeps a group's voice reply short", async () => {
     const s = synth("/tmp/r.m4a");
     const long = Array.from({ length: 40 }, () => "This is a fairly long sentence for the group.").join(" ");

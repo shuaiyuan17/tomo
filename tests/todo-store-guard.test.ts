@@ -35,7 +35,7 @@ vi.mock("../src/workspace/index.js", () => ({
 }));
 vi.mock("../src/logger.js", () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 
-const { isTodoStoreWrite, todoGuardDecision, todoStoreGuardHooks, TODO_STORE_WRITE_DENIAL } = await import("../src/agent/todo-store-guard.js");
+const { isTodoStoreWrite, todoGateDecision, todoGuardDecision, todoStoreGate, todoStoreGuardHooks, writesTodoStore, TODO_STORE_WRITE_DENIAL } = await import("../src/agent/todo-store-guard.js");
 const { privateMemoryGuardHooks } = await import("../src/agent/private-memory-guard.js");
 const { SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } = await import("../src/agent/bash-sandbox.js");
 const { sandboxRunsHere } = await import("./helpers/sandbox-exec.js");
@@ -207,5 +207,123 @@ describe("a group session cannot read the store", () => {
       expect(out).not.toContain("OWNER SECRET");
     }
     expect(readFileSync(STORE, "utf8")).toContain("OWNER SECRET");
+  });
+});
+
+// What the hook answered before the guard was moved onto ToolCall, recorded
+// by running that code: the outputs and log lines here must never change.
+describe("todoStoreGuardHooks: the recorded answers", () => {
+  const DENY = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: TODO_STORE_WRITE_DENIAL } };
+  const ALLOWED = {};
+  const hookFor = (cwd: string, todosDir: () => string) =>
+    todoStoreGuardHooks("dm:owner", cwd, todosDir).PreToolUse[0].hooks[0] as unknown as (input: Record<string, unknown>) => Promise<unknown>;
+  const table: Array<[label: string, input: Record<string, unknown>, expected: object]> = [
+    ["Write into the store", { tool_name: "Write", tool_input: { file_path: STORE, content: "{}" } }, DENY],
+    ["Edit, tilde path", { tool_name: "Edit", tool_input: { file_path: "~/.tomo/data/todos/todos.json" } }, DENY],
+    ["MultiEdit", { tool_name: "MultiEdit", tool_input: { file_path: STORE, edits: [] } }, DENY],
+    ["NotebookEdit by notebook_path", { tool_name: "NotebookEdit", tool_input: { notebook_path: join(tree.todos, "x.ipynb") } }, DENY],
+    ["a subagent's Write", { tool_name: "Write", tool_input: { file_path: STORE }, agent_id: "a1", agent_type: "Explore" }, DENY],
+    ["NotebookEdit naming file_path", { tool_name: "NotebookEdit", tool_input: { file_path: STORE } }, ALLOWED],
+    ["Write naming notebook_path", { tool_name: "Write", tool_input: { notebook_path: STORE } }, ALLOWED],
+    ["Write, path not a string", { tool_name: "Write", tool_input: { file_path: 5 } }, ALLOWED],
+    ["Write, path in an array", { tool_name: "Write", tool_input: { file_path: [STORE] } }, ALLOWED],
+    ["Write, no path", { tool_name: "Write", tool_input: {} }, ALLOWED],
+    ["Write, empty path", { tool_name: "Write", tool_input: { file_path: "" } }, ALLOWED],
+    ["Write, null input", { tool_name: "Write", tool_input: null }, ALLOWED],
+    ["Write, no input", { tool_name: "Write" }, ALLOWED],
+    ["Write, string input", { tool_name: "Write", tool_input: STORE }, ALLOWED],
+    ["Write, array input", { tool_name: "Write", tool_input: [STORE] }, ALLOWED],
+    ["Write elsewhere", { tool_name: "Write", tool_input: { file_path: join(tree.ws, "notes.md") } }, ALLOWED],
+    ["Read of the store", { tool_name: "Read", tool_input: { file_path: STORE } }, ALLOWED],
+    ["Bash rm of an ancestor", { tool_name: "Bash", tool_input: { command: "rm -rf ~/.tomo/data" } }, DENY],
+    ["Bash redirect", { tool_name: "Bash", tool_input: { command: `echo x > ${STORE}` } }, DENY],
+    ["Bash cd then relative", { tool_name: "Bash", tool_input: { command: `cd ${tree.data} && rm todos/todos.json` } }, DENY],
+    ["background Bash", { tool_name: "Bash", tool_input: { command: `rm ${STORE}`, run_in_background: true } }, DENY],
+    ["Bash read", { tool_name: "Bash", tool_input: { command: `cat ${STORE}` } }, ALLOWED],
+    ["Bash, empty command", { tool_name: "Bash", tool_input: { command: "" } }, ALLOWED],
+    ["Bash, command not a string", { tool_name: "Bash", tool_input: { command: 5 } }, ALLOWED],
+    ["Bash, command in an array", { tool_name: "Bash", tool_input: { command: [`rm ${STORE}`] } }, ALLOWED],
+    ["Bash, other field", { tool_name: "Bash", tool_input: { cmd: `rm ${STORE}` } }, ALLOWED],
+    ["Bash, no command", { tool_name: "Bash", tool_input: {} }, ALLOWED],
+    ["Bash, null input", { tool_name: "Bash", tool_input: null }, ALLOWED],
+    ["Bash, string input", { tool_name: "Bash", tool_input: `rm ${STORE}` }, ALLOWED],
+    ["a tool that is not Bash, with a command", { tool_name: "Shell", tool_input: { command: `rm ${STORE}` } }, ALLOWED],
+    ["an MCP tool naming the store", { tool_name: "mcp__fs__write_file", tool_input: { file_path: STORE, path: STORE } }, ALLOWED],
+    ["Agent", { tool_name: "Agent", tool_input: { prompt: `rm ${STORE}` } }, ALLOWED],
+  ];
+
+  it("answers every call as before, and logs a refusal the same way", async () => {
+    const { log } = await import("../src/logger.js");
+    const hook = hookFor(tree.ws, () => tree.todos);
+    for (const [label, input, expected] of table) {
+      vi.mocked(log.warn).mockClear();
+      expect(await hook(input), label).toStrictEqual(expected);
+      if (expected === DENY) {
+        expect(vi.mocked(log.warn).mock.calls, label).toEqual([[{ key: "dm:owner", tool: input.tool_name }, "Blocked a direct write to the todo store"]]);
+      } else {
+        expect(log.warn, label).not.toHaveBeenCalled();
+      }
+    }
+  });
+
+  it("when the judgement throws, denies only a call whose input names the store", async () => {
+    const { log } = await import("../src/logger.js");
+    // No cwd: resolving a relative path throws inside the judgement.
+    const hook = hookFor(undefined as unknown as string, () => tree.todos);
+    vi.mocked(log.warn).mockClear();
+    expect(await hook({ tool_name: "Write", tool_input: { file_path: "data/todos/todos.json" } })).toStrictEqual(DENY);
+    expect(vi.mocked(log.warn).mock.calls).toEqual([
+      [{ err: expect.any(Error), tool: "Write", denied: true }, "Todo-store guard failed to judge a tool call"],
+      [{ key: "dm:owner", tool: "Write" }, "Blocked a direct write to the todo store"],
+    ]);
+    vi.mocked(log.warn).mockClear();
+    expect(await hook({ tool_name: "Write", tool_input: { file_path: "notes.md" } })).toStrictEqual(ALLOWED);
+    expect(vi.mocked(log.warn).mock.calls).toEqual([
+      [{ err: expect.any(Error), tool: "Write", denied: false }, "Todo-store guard failed to judge a tool call"],
+    ]);
+  });
+
+  it("a store directory that cannot be resolved fails the hook, which the entry turns into a refusal", async () => {
+    const hook = hookFor(tree.ws, () => { throw new Error("no store"); });
+    await expect(hook({ tool_name: "Bash", tool_input: { command: "ls" } })).rejects.toThrow("no store");
+  });
+});
+
+// The point of judging a ToolCall: a call from a runtime that names its tools
+// and fields its own way is held to the same rule.
+describe("todoStoreGate: a call that is not Claude's", () => {
+  const gate = todoStoreGate("dm:owner", tree.ws, () => tree.todos);
+  const refused = { allow: false, reason: TODO_STORE_WRITE_DENIAL };
+
+  it("refuses a shell write and a file write by their kind, whatever the tool and its fields are called", async () => {
+    const { log } = await import("../src/logger.js");
+    vi.mocked(log.warn).mockClear();
+    expect(await gate({ name: "shell", kind: "shell", command: `rm -rf ${tree.todos}`, input: { cmd: "…" }, background: false })).toEqual(refused);
+    expect(await gate({ name: "shell", kind: "shell", command: "cd ../data && rm -rf todos", input: { cmd: ["sh", "-c", "…"] }, background: true })).toEqual(refused);
+    expect(await gate({ name: "apply_patch", kind: "write", path: STORE, input: { patch: "…" }, background: false })).toEqual(refused);
+    expect(await gate({ name: "apply_patch", kind: "write", path: "innocent/todos.json", input: {}, background: false })).toEqual(refused);
+    // The refusal is logged under the runtime's own name for the tool.
+    expect(vi.mocked(log.warn).mock.calls.map(([fields]) => fields)).toEqual([
+      { key: "dm:owner", tool: "shell" }, { key: "dm:owner", tool: "shell" }, { key: "dm:owner", tool: "apply_patch" }, { key: "dm:owner", tool: "apply_patch" },
+    ]);
+  });
+
+  it("judges only writes and shell commands, and only the normalized path and command", async () => {
+    expect(await gate({ name: "apply_patch", kind: "write", path: join(tree.ws, "notes.md"), input: {}, background: false })).toEqual({ allow: true });
+    expect(await gate({ name: "shell", kind: "shell", command: `cat ${STORE}`, input: {}, background: false })).toEqual({ allow: true });
+    expect(await gate({ name: "read_file", kind: "read", path: STORE, input: {}, background: false })).toEqual({ allow: true });
+    // No path, no command: the adapter could not read one, and the raw input is not searched for it.
+    expect(await gate({ name: "apply_patch", kind: "write", input: { file_path: STORE }, background: false })).toEqual({ allow: true });
+    expect(await gate({ name: "shell", kind: "shell", input: { command: `rm ${STORE}` }, background: false })).toEqual({ allow: true });
+    // A Claude name does not make a call a write: the kind does.
+    expect(await gate({ name: "Write", kind: "other", input: { file_path: STORE }, background: false })).toEqual({ allow: true });
+    expect(writesTodoStore({ name: "Bash", kind: "other", input: { command: `rm ${STORE}` }, background: false }, ctx)).toBe(false);
+  });
+
+  it("when the judgement throws, searches the raw input, whatever its shape", () => {
+    const boom = () => { throw new Error("guard bug"); };
+    expect(todoGateDecision({ name: "shell", kind: "shell", command: "ls", input: { cmd: ["cat", STORE] }, background: false }, ctx, boom)).toBe("deny");
+    expect(todoGateDecision({ name: "shell", kind: "shell", command: "cat data/todos/x", input: { cmd: ["ls"] }, background: false }, ctx, boom)).toBe("allow");
+    expect(todoGateDecision({ name: "http", kind: "other", input: "GET /data/todos", background: false }, ctx, boom)).toBe("deny");
   });
 });

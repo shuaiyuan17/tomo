@@ -1,6 +1,8 @@
 import { join } from "node:path";
 import { log } from "../../logger.js";
-import { isTodoStoreWrite } from "../todo-store-guard.js";
+import { ALLOW, deny, type ToolCall, type ToolGate } from "../../runtime/tool-gate.js";
+import { asPreToolUseHook, claudeToolCall } from "../claude-tool-call.js";
+import { writesTodoStore } from "../todo-store-guard.js";
 
 /**
  * Sub-sessions do not write memory directly: the main session writes it from
@@ -28,36 +30,37 @@ export function protectedRoots(workspaceDir: string): string[] {
   return [join(workspaceDir, "memory"), ...PROTECTED_PROMPT_FILES.map((f) => join(workspaceDir, f))];
 }
 
-/** Would this call write memory or a prompt file? Exported for tests. */
-export function isMemoryWrite(toolName: string, toolInput: unknown, ctx: { cwd: string; workspaceDir: string }): boolean {
-  return protectedRoots(ctx.workspaceDir).some((root) => isTodoStoreWrite(toolName, toolInput, { cwd: ctx.cwd, todosDir: root }));
+/** Would this call write memory or a prompt file? */
+export function writesMemory(call: ToolCall, ctx: { cwd: string; workspaceDir: string }): boolean {
+  return protectedRoots(ctx.workspaceDir).some((root) => writesTodoStore(call, { cwd: ctx.cwd, todosDir: root }));
 }
 
-export function subsessionMemoryGuardHooks(sessionKey: string, cwd: string, workspaceDir: string) {
-  return {
-    PreToolUse: [{
-      onFailure: "block" as const,
-      hooks: [async (input: { tool_name: string; tool_input: unknown }) => {
-        let denied: boolean;
-        try {
-          denied = isMemoryWrite(input.tool_name, input.tool_input, { cwd, workspaceDir });
-        } catch (err) {
-          // Judgement failed: deny only a call whose input names a protected path.
-          let text: string;
-          try { text = JSON.stringify(input.tool_input) ?? ""; } catch { text = String(input.tool_input); }
-          denied = protectedRoots(workspaceDir).some((root) => text.includes(root)) || /workspace\/memory(?![\w-])/.test(text);
-          log.warn({ err, key: sessionKey, tool: input.tool_name, denied }, "Sub-session memory guard failed to judge a tool call");
-        }
-        if (!denied) return {};
-        log.warn({ key: sessionKey, tool: input.tool_name }, "Blocked a sub-session's write to memory or a prompt file");
-        return {
-          hookSpecificOutput: {
-            hookEventName: "PreToolUse" as const,
-            permissionDecision: "deny" as const,
-            permissionDecisionReason: SUBSESSION_MEMORY_WRITE_DENIAL,
-          },
-        };
-      }],
-    }],
+/** {@link writesMemory} for a Claude tool call. Exported for tests. */
+export function isMemoryWrite(toolName: string, toolInput: unknown, ctx: { cwd: string; workspaceDir: string }): boolean {
+  return writesMemory(claudeToolCall(toolName, toolInput), ctx);
+}
+
+/** The guard, for a task session. */
+export function subsessionMemoryGate(sessionKey: string, cwd: string, workspaceDir: string): ToolGate {
+  return (call) => {
+    let denied: boolean;
+    try {
+      denied = writesMemory(call, { cwd, workspaceDir });
+    } catch (err) {
+      // Judgement failed: deny only a call whose raw input names a protected path.
+      let text: string;
+      try { text = JSON.stringify(call.input) ?? ""; } catch { text = String(call.input); }
+      denied = protectedRoots(workspaceDir).some((root) => text.includes(root)) || /workspace\/memory(?![\w-])/.test(text);
+      log.warn({ err, key: sessionKey, tool: call.name, denied }, "Sub-session memory guard failed to judge a tool call");
+    }
+    if (!denied) return ALLOW;
+    log.warn({ key: sessionKey, tool: call.name }, "Blocked a sub-session's write to memory or a prompt file");
+    return deny(SUBSESSION_MEMORY_WRITE_DENIAL);
   };
 }
+
+/** {@link subsessionMemoryGate} as the PreToolUse hook. */
+export function subsessionMemoryGuardHooks(sessionKey: string, cwd: string, workspaceDir: string) {
+  return asPreToolUseHook(subsessionMemoryGate(sessionKey, cwd, workspaceDir));
+}
+

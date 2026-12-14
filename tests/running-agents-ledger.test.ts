@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { formatInterruptedAgentsNotice, MAX_AUTO_RESUMES, resumeGateHooks, RunningAgentsLedger, type RunningTaskRecord } from "../src/agent/running-agents-ledger.js";
+import { formatInterruptedAgentsNotice, MAX_AUTO_RESUMES, resumeGate, resumeGateHooks, RunningAgentsLedger, type RunningTaskRecord } from "../src/agent/running-agents-ledger.js";
 import { buildHooksOption } from "../src/agent/sdk-options.js";
 import { WatchBus } from "../src/watch/bus.js";
 import type { WatchTask } from "../src/watch/protocol.js";
@@ -299,6 +299,55 @@ describe("running-agents ledger", () => {
       const hooks = (buildHooksOption({ resumeGate: gate }) as { hooks?: { PreToolUse?: { matcher?: string }[] } }).hooks;
       expect(hooks?.PreToolUse?.map((h) => h.matcher)).toContain("SendMessage");
       expect(buildHooksOption({})).toEqual({});
+    });
+
+    // What the hook answered before the gate was moved onto ToolCall, recorded
+    // by running that code: the outputs here must never change.
+    it("the hook's recorded answers", async () => {
+      const DENY = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "no" } };
+      const ALLOWED = {};
+      const gate = vi.fn((id: string): string | null => (id === "bad" ? "no" : id === "blank" ? "" : null));
+      const entry = resumeGateHooks(gate).PreToolUse[0];
+      expect(entry.matcher).toBe("SendMessage");
+      expect(entry.onFailure).toBe("block");
+      const hook = entry.hooks[0] as unknown as (input: Record<string, unknown>) => Promise<unknown>;
+      const table: Array<[label: string, input: Record<string, unknown>, expected: object, asked: string[]]> = [
+        ["a capped agent", { tool_name: "SendMessage", tool_input: { to: "bad", message: "go on" } }, DENY, ["bad"]],
+        ["a subagent resuming a capped agent", { tool_name: "SendMessage", tool_input: { to: "bad" }, agent_id: "a1", agent_type: "Explore" }, DENY, ["bad"]],
+        ["an agent under the cap", { tool_name: "SendMessage", tool_input: { to: "ok" } }, ALLOWED, ["ok"]],
+        ["an empty reason", { tool_name: "SendMessage", tool_input: { to: "blank" } }, ALLOWED, ["blank"]],
+        ["an empty id", { tool_name: "SendMessage", tool_input: { to: "" } }, ALLOWED, [""]],
+        ["an id that is not a string", { tool_name: "SendMessage", tool_input: { to: 5 } }, ALLOWED, []],
+        ["an id in an array", { tool_name: "SendMessage", tool_input: { to: ["bad"] } }, ALLOWED, []],
+        ["no id", { tool_name: "SendMessage", tool_input: { message: "bad" } }, ALLOWED, []],
+        ["null input", { tool_name: "SendMessage", tool_input: null }, ALLOWED, []],
+        ["no input", { tool_name: "SendMessage" }, ALLOWED, []],
+        ["string input", { tool_name: "SendMessage", tool_input: "bad" }, ALLOWED, []],
+        ["array input", { tool_name: "SendMessage", tool_input: ["bad"] }, ALLOWED, []],
+        ["another tool with a `to`", { tool_name: "Bash", tool_input: { to: "bad" } }, ALLOWED, []],
+        ["an MCP send_message", { tool_name: "mcp__tomo-internal__send_message", tool_input: { to: "bad" } }, ALLOWED, []],
+      ];
+      for (const [label, input, expected, asked] of table) {
+        gate.mockClear();
+        expect(await hook(input), label).toStrictEqual(expected);
+        expect(gate.mock.calls.map(([id]) => id), label).toEqual(asked);
+      }
+      const failing = resumeGateHooks(() => { throw new Error("ledger down"); }).PreToolUse[0].hooks[0];
+      await expect(failing({ tool_name: "SendMessage", tool_input: { to: "a1" } })).rejects.toThrow("ledger down");
+      expect(await failing({ tool_name: "SendMessage", tool_input: {} })).toStrictEqual(ALLOWED);
+    });
+
+    // Honest about what the gate still reads: resuming an agent has no kind
+    // and no normalized field, so the rule is about the tool named SendMessage
+    // and its `to`. Another runtime's resume tool is not covered by it.
+    it("the gate judges SendMessage by name and its raw `to`, and no other runtime's tool", async () => {
+      const cap = vi.fn((id: string): string | null => (id === "bad" ? "no" : null));
+      const gate = resumeGate(cap);
+      expect(await gate({ name: "SendMessage", kind: "other", input: { to: "bad" }, background: false })).toEqual({ allow: false, reason: "no" });
+      expect(await gate({ name: "SendMessage", kind: "other", input: { to: "ok" }, background: false, caller: { agentId: "a1" } })).toEqual({ allow: true });
+      expect(await gate({ name: "send_input", kind: "other", input: { to: "bad", id: "bad" }, background: false })).toEqual({ allow: true });
+      expect(await gate({ name: "SendMessage", kind: "other", input: { id: "bad" }, background: false })).toEqual({ allow: true });
+      expect(cap.mock.calls).toEqual([["bad"], ["ok"]]);
     });
   });
 });

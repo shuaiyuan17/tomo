@@ -4,7 +4,8 @@ vi.mock("../src/logger.js", () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
-const { spawnDenial, launchesBackgroundSubagent, spawnGateEnabled, compactedHooks } = await import("../src/agent/spawn-gate.js");
+const { spawnDenial, isBackgroundSubagentLaunch, launchesBackgroundSubagent, spawnGateEnabled, compactedHooks } = await import("../src/agent/spawn-gate.js");
+const { claudeToolCall } = await import("../src/agent/claude-tool-call.js");
 const { backgroundLaunchGuardHooks, CompactReservations } = await import("../src/agent/compact-reservations.js");
 const { buildHooksOption } = await import("../src/agent/sdk-options.js");
 
@@ -117,5 +118,26 @@ describe("PostCompact hook", () => {
     const hooks = (buildHooksOption({ onCompacted }) as { hooks?: { PostCompact?: { hooks: (() => Promise<unknown>)[] }[] } }).hooks;
     await hooks!.PostCompact![0].hooks[0]();
     expect(onCompacted).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("isBackgroundSubagentLaunch (the gate's question, of any runtime's call)", () => {
+  it("is a subagent call that runs in the background, whatever it is named", () => {
+    expect(isBackgroundSubagentLaunch({ name: "spawn_agent", kind: "subagent", input: {}, background: true })).toBe(true);
+    expect(isBackgroundSubagentLaunch({ name: "spawn_agent", kind: "subagent", input: {}, background: false })).toBe(false);
+    expect(isBackgroundSubagentLaunch({ name: "Agent", kind: "shell", command: "sleep 9", input: {}, background: true })).toBe(false);
+  });
+
+  // launchesBackgroundSubagent cannot go through the adapter (an import cycle), so this holds the two together.
+  it("answers a Claude call as launchesBackgroundSubagent does", () => {
+    const inputs: unknown[] = [
+      {}, { run_in_background: true }, { run_in_background: false }, { run_in_background: "false" },
+      { run_in_background: false, isolation: "remote" }, { isolation: "worktree", run_in_background: false }, null, undefined, "x", [], 5,
+    ];
+    for (const name of ["Agent", "Task", "Bash", "Monitor", "SendMessage", "mcp__tomo-internal__task_spawn", "agent"]) {
+      for (const input of inputs) {
+        expect(isBackgroundSubagentLaunch(claudeToolCall(name, input)), `${name} ${JSON.stringify(input)}`).toBe(launchesBackgroundSubagent(name, input));
+      }
+    }
   });
 });

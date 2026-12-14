@@ -1,9 +1,11 @@
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
 import { writeJsonAtomicSync } from "../fs-utils.js";
+import { ALLOW, deny, type ToolGate } from "../runtime/tool-gate.js";
 import { formatZonedClock } from "../timezone.js";
 import type { WatchBus } from "../watch/bus.js";
 import type { WatchTask } from "../watch/protocol.js";
+import { asPreToolUseHook } from "./claude-tool-call.js";
 
 /**
  * Subagents and background commands that were running when the daemon went
@@ -388,25 +390,29 @@ export class RunningAgentsLedger {
   }
 }
 
+/** The tool that resumes (or talks to) an agent that already exists. */
+const RESUME_TOOL = "SendMessage";
+
 /**
- * PreToolUse hook on `SendMessage`: the resume cap's only enforcement point
- * (see RESUME CAP). `gate` is RunningAgentsLedger.gateResume for the session.
+ * The resume cap's only enforcement point (see RESUME CAP). `gate` is
+ * RunningAgentsLedger.gateResume for the session. A `gate` that throws
+ * refuses the call (a gate that throws is a refusal) rather than letting an
+ * uncounted resume through.
  */
-export function resumeGateHooks(gate: (taskId: string) => string | null) {
-  return {
-    PreToolUse: [{
-      matcher: "SendMessage",
-      // A guard: a callback that throws denies the call rather than letting an uncounted resume through.
-      onFailure: "block" as const,
-      hooks: [async (input: { tool_name: string; tool_input: unknown }) => {
-        const to = (input.tool_input as { to?: unknown } | null)?.to;
-        const reason = input.tool_name === "SendMessage" && typeof to === "string" ? gate(to) : null;
-        return reason
-          ? { hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "deny" as const, permissionDecisionReason: reason } }
-          : {};
-      }],
-    }],
+export function resumeGate(gate: (taskId: string) => string | null): ToolGate {
+  return (call) => {
+    // By name and raw input: resuming an agent is no kind of its own, and the
+    // agent it names (`to`) is a field only this tool has. A runtime with
+    // another way to resume an agent needs its own rule here.
+    const to = (call.input as { to?: unknown } | null)?.to;
+    const reason = call.name === RESUME_TOOL && typeof to === "string" ? gate(to) : null;
+    return reason ? deny(reason) : ALLOW;
   };
+}
+
+/** {@link resumeGate} as a PreToolUse hook on `SendMessage`. */
+export function resumeGateHooks(gate: (taskId: string) => string | null) {
+  return asPreToolUseHook(resumeGate(gate), { matcher: RESUME_TOOL });
 }
 
 function minutes(ms: number): string {

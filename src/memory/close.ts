@@ -24,6 +24,10 @@
 //   note (notifyUrgentFindings), held for the owner's own turn on the full
 //   prompt. State-derived: a stop between the check and the note is retried
 //   by the next tick, and at most one such note is ever pending.
+// - A finding of the rotating re-check (stage 4, kind `recheck`: a file's
+//   existing content, no change behind it) is listed and closed like the
+//   others, with one more fixed line saying what settling it means
+//   (RECHECK_FINDING_NOTE).
 // - The WEEKLY upkeep gets one health line of counts (weeklyHealthLine) and,
 //   with the check on, no longer its `said` list: the nightly evidence lens
 //   covers it.
@@ -192,12 +196,21 @@ function oneLine(s: string): string {
   return JSON.stringify(s).slice(1, -1);
 }
 
+/**
+ * The line a re-check finding (kind `recheck`) carries in the list: it is
+ * about the file's existing content, found by the rotating re-check, so it
+ * says what settling it means for wording gone stale.
+ */
+export const RECHECK_FINDING_NOTE = "From the re-check of the file's existing content (not a recent change): wording that says upcoming or current about something now past or changed is updated to what is known, or retired with its date. The date passing does not show it happened: do not write an outcome without a source.";
+
 /** One finding as memory_check_list shows it: harness lines, quoted text fenced. */
 export function renderFinding(f: ListedFinding): string {
   const r = f.row;
   const found = localDateTag(new Date(r.createdAt));
   const shownOn = `shown on ${f.shownOn} of ${MEMORY_CHECK_PARK_AFTER} days before it is parked`;
   const out = [`Finding #${r.id}: ${r.lens} ${r.verdict}, file ${oneLine(r.path)} (found ${found}; ${shownOn})`];
+  // A re-check finding is about what the file already held, not a change: its temporal rule differs.
+  if (r.kind === "recheck") out.push(`  ${RECHECK_FINDING_NOTE}`);
   if (r.lines) {
     const shown = cut(r.lines, LINES_SHOWN_MAX);
     out.push(...fenced("Lines", shown));
@@ -271,8 +284,8 @@ export interface MemoryHealth {
 export function memoryHealth(db: TomoDb, memoryDir: string, now: number): MemoryHealth {
   const c = memoryCheckStatusCounts(db);
   const since = now - MEMORY_STATUS_DAYS * DAY_MS;
-  const notChecked = db.all<{ path: string; to_path: string | null; verified: string; verify_attempts: number }>(
-    "SELECT path, to_path, verified, verify_attempts FROM memory_writes WHERE verified = 'not-checked' AND at >= ?", since,
+  const notChecked = db.all<{ origin: string; path: string; to_path: string | null; verified: string; verify_attempts: number }>(
+    "SELECT origin, path, to_path, verified, verify_attempts FROM memory_writes WHERE verified = 'not-checked' AND at >= ?", since,
   );
   let noDescription: MemoryHealth["noDescription"];
   try {

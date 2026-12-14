@@ -159,6 +159,31 @@ describe("shadow mode (memory.verify.act off) is stage 2, byte for byte", () => 
     await expect(JSON.stringify(snapshot, null, 2)).toMatchFileSnapshot("./fixtures/memory-close-shadow.json");
   });
 
+  it("stage 4's data changes none of it: a re-check finding, an outside edit and a recognised correction in the tables", async () => {
+    seedFindings();
+    const db = openTomoDb(DB);
+    try {
+      const at = new Date(2026, 11, 14, 3, 30).getTime();
+      db.run(
+        `INSERT INTO memory_checks (created_at, run_id, kind, write_ids, first_write_at, path, lines, lens, verdict, reason, status, times_listed)
+         VALUES (?, NULL, 'recheck', '[]', ?, 'private/health.md', '- RECHECK-SECRET next week', 'temporal', 'fail', 'RECHECK-REASON', 'open', 0)`,
+        at, at,
+      );
+      db.run("INSERT INTO memory_writes (at, origin, tool, path, removed, added, verified) VALUES (?, 'outside', 'write', 'private/health.md', NULL, NULL, 'not-checked')", at);
+      db.run("UPDATE memory_writes SET correction = 1, corrects_write = NULL WHERE id = 1");
+    } finally { db.close(); }
+    const snapshot = {
+      steps: stepTexts(),
+      runnerNudges: await runnerNudges(),
+      ownerTools: toolNames("dm:alex"),
+      groupTools: toolNames("telegram:-100"),
+    };
+    snapshot.runnerNudges = snapshot.runnerNudges.map((t) => t.replace(/ ts="[^"]*"/, ' ts="<ts>"'));
+    snapshot.steps = Object.fromEntries(Object.entries(snapshot.steps).map(([k, t]) => [k, t.replace(/ ts="[^"]*"/, ' ts="<ts>"')]));
+    expect(JSON.stringify(snapshot)).not.toContain("RECHECK");
+    await expect(JSON.stringify(snapshot, null, 2)).toMatchFileSnapshot("./fixtures/memory-close-shadow.json");
+  });
+
   it("no note: the urgent notifier the daemon ticks queues nothing and marks nothing, with an urgent finding open", async () => {
     seedFindings();
     const queued: string[] = [];

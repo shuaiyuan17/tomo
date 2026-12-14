@@ -105,9 +105,9 @@ describe("the migration", () => {
   it("is appended after stage 2's: memory_checks gains resolved_at, resolution, last_listed_day and notified_at, nothing earlier changes", () => {
     const versions = TOMO_DB_MIGRATIONS.map((m) => m.version);
     expect(versions).toEqual([...versions].sort((a, b) => a - b));
-    expect(versions.at(-1)).toBe(7);
+    expect(versions).toContain(7);
     const sql: string[] = [];
-    TOMO_DB_MIGRATIONS.at(-1)!.up({ exec: (s: string) => { sql.push(s); } } as never);
+    TOMO_DB_MIGRATIONS.find((m) => m.version === 7)!.up({ exec: (s: string) => { sql.push(s); } } as never);
     const statements = sql.join("\n").split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("--"));
     expect(statements).toEqual([
       "ALTER TABLE memory_checks ADD COLUMN resolved_at INTEGER;",

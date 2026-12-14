@@ -35,6 +35,8 @@ export function configuredVerifyDeps(recall: VerifyRecallSource | undefined): { 
       dbPath: config.dbPath,
       // Reading only (the tools are the reading half): no ledger, no content files.
       memoryStore: () => new MemoryStore({ memoryDir: join(config.workspaceDir, "memory"), historyDir: memoryHistoryDir(config.tomoHome) }),
+      // The outside-edit scan and the rotating re-check read the folder itself.
+      memoryDir: join(config.workspaceDir, "memory"),
       recall,
       session: sdkVerifySession({
         model: config.memory.verify.model,

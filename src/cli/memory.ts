@@ -8,7 +8,7 @@ import { readAllMemoryChecks, readUnresolvedMemoryChecks, type MemoryCheckRow } 
 import { memoryLedgerMissedPath } from "../memory/ledger.js";
 import { memoryStatusReport } from "../memory/status.js";
 import { TOMO_SESSION_KEY_ENV } from "../restart-reason.js";
-import { isGroupSessionKey } from "../sessions/keys.js";
+import { isGroupSessionKey, isTaskSessionKey } from "../sessions/keys.js";
 
 /**
  * `tomo memory`: how the memory jobs are doing. `status` and `checks` are
@@ -22,11 +22,17 @@ export const memoryCommand = new Command("memory")
  * A group's shell (it inherits $TOMO_SESSION_KEY) gets no answer: these
  * commands are about the owner's private memory. A sandboxed group shell could
  * not open the database anyway; this covers the one a group's owner
- * unsandboxed.
+ * unsandboxed. The commands that print finding text or run the check
+ * (`checks`, `verify`) refuse a sub-session's shell (`task:` keys) too:
+ * findings quote private memory, and a sub-session's report goes wherever
+ * its brief says.
  */
 export function memoryStatusRefusal(env: NodeJS.ProcessEnv = process.env, command = "tomo memory status"): string | undefined {
   const key = env[TOMO_SESSION_KEY_ENV]?.trim();
-  return key && isGroupSessionKey(key) ? `${command} is for the owner's own conversation, not a group's.` : undefined;
+  if (!key) return undefined;
+  if (isGroupSessionKey(key)) return `${command} is for the owner's own conversation, not a group's.`;
+  if (command !== "tomo memory status" && isTaskSessionKey(key)) return `${command} is for the owner's own conversation, not a sub-session's.`;
+  return undefined;
 }
 
 function refuseFromGroup(command: string): void {
@@ -39,7 +45,7 @@ function refuseFromGroup(command: string): void {
 
 memoryCommand
   .command("status")
-  .description("The last 14 days of memory passes, writes and check results, open findings, the check backlog, writes missing from the ledger, core sizes, topic files without a description")
+  .description("The last 14 days of memory passes, writes and check results, open findings, the check backlog, edits outside the memory tools, the re-check of old content, the owner's corrections, writes missing from the ledger, core sizes, topic files without a description")
   .action(() => {
     refuseFromGroup("tomo memory status");
     console.log(memoryStatusReport({
@@ -76,7 +82,7 @@ export function formatMemoryChecks(rows: readonly MemoryCheckRow[], opts: { all?
     `${rows.length} ${what}${rows.length === 1 ? "" : "s"}, oldest first${opts.all ? "" : " (open, parked or waiting for the owner; --all adds the closed ones)"}:`,
     ...rows.map((r) => [
       "",
-      `#${r.id}  ${r.lens} ${r.verdict.toUpperCase()}  ${r.path}  (changes ${r.writeIds.join(", ")}; found ${localTime(r.createdAt)}${r.runId !== null ? `, run ${r.runId}` : ""})`,
+      `#${r.id}  ${r.lens} ${r.verdict.toUpperCase()}  ${r.path}  (${r.kind === "recheck" ? "re-check of the file" : `changes ${r.writeIds.join(", ")}`}; found ${localTime(r.createdAt)}${r.runId !== null ? `, run ${r.runId}` : ""})`,
       `  Status: ${standing(r)}`,
       ...(r.resolution ? [`  Note: ${r.resolution}`] : []),
       `  Reason: ${r.reason || "(no longer kept)"}`,
@@ -117,7 +123,7 @@ memoryCommand
   .action(async (opts: { dryRun?: boolean }) => {
     refuseFromGroup("tomo memory verify");
     const { memoryVerifyDryRun, memoryVerifyNow } = await import("./memory-verify.js");
-    const out = opts.dryRun ? memoryVerifyDryRun() : await memoryVerifyNow();
+    const out = opts.dryRun ? memoryVerifyDryRun({ memoryDir: join(config.workspaceDir, "memory") }) : await memoryVerifyNow();
     console.log(out.text);
     if (out.exitCode !== 0) process.exit(out.exitCode);
   });

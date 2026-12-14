@@ -13,6 +13,15 @@
 // validly reported and the next chunk still runs; only what would stop every
 // session (Claude unavailable, a shutdown, the database) ends the night.
 //
+// Stage 4 (§7): before the claim, one scan of the memory folder records
+// edits made outside the memory tools (memory/outside.ts; the first scan of
+// an install only takes a baseline). After the changes, in the same run and
+// inside the same night's budget, a rotating re-check reads a few files whole
+// through the temporal lens (memory/recheck.ts): only when the changes left
+// nothing for a later night, all their sessions completed, and the bytes
+// they used leave room. An owner correction the evidence lens recognised is
+// attributed to the write that added the corrected lines (attributeCorrection).
+//
 // SHADOW: the findings go nowhere but the table, `tomo memory status`
 // (counts), `tomo memory checks` (the owner's terminal) and one log line of
 // counts. No message, no note, no nudge.
@@ -27,14 +36,16 @@ import type { TomoDb } from "../db/index.js";
 import { sharedTomoDb } from "../db/index.js";
 import { localDateTag } from "../lcm/blocks.js";
 import { log } from "../logger.js";
-import { buildVerifyTools, type VerifyRecallSource } from "../mcp/verify-tools.js";
+import { buildRecheckTools, buildVerifyTools, type VerifyRecallSource } from "../mcp/verify-tools.js";
 import type { RuntimeTool } from "../runtime/types.js";
 import { isGroupSessionKey } from "../sessions/keys.js";
 import { groupRecallSourcesOf } from "../mcp/recall-tools.js";
 import type { SessionStore } from "../sessions/store.js";
-import { insertMemoryChecks } from "./checks.js";
+import { attributeCorrection, insertMemoryChecks } from "./checks.js";
+import { hasOutsideSchema, outsideScanBasis, recordOutsideEdits, scanMemoryFilesAsync, type MemoryScan, type OutsideResult } from "./outside.js";
+import { dueRecheckFiles, pickRecheckFiles, markRecheckOffered, readRecheckItems, RECHECK_FILES_PER_NIGHT, RECHECK_MAX_BYTES, RECHECK_SYSTEM_PROMPT, RecheckReport, recheckPrompt, recordRechecks, type RecheckCandidate, type RecheckItem } from "./recheck.js";
 import type { MemoryStore } from "./store.js";
-import { ageOutUnverified, chunkVerifyRows, countVerifyAttempt, giveUpUnverified, refundVerifyAttempt, selectVerifyRows, VERIFY_CHUNK_MAX_BYTES, VERIFY_CHUNK_MAX_ROWS, VERIFY_NIGHT_MAX_BYTES, type VerifyChunk } from "./verify-input.js";
+import { ageOutUnverified, chunkVerifyRows, countVerifyAttempt, giveUpUnverified, refundVerifyAttempt, selectVerifyRows, VERIFY_CHUNK_MAX_BYTES, VERIFY_CHUNK_MAX_ROWS, VERIFY_NIGHT_MAX_BYTES, verifyRowFile, type VerifyChunk } from "./verify-input.js";
 import { VERIFY_SYSTEM_PROMPT, verifyChunkPrompt } from "./verify-prompt.js";
 import { VerifyReport } from "./verify-report.js";
 import { VERIFY_SESSION_REASONS, VERIFY_SESSION_TIMEOUT_MS, VerifySessionError, type VerifySession, type VerifySessionFailure } from "./verify-session.js";
@@ -74,6 +85,16 @@ export interface MemoryVerifyDeps {
   db?: () => TomoDb;
   /** The memory store the read tools use (no ledger needed: they only read). */
   memoryStore: () => MemoryStore;
+  /**
+   * The memory folder, for the outside-edit scan and the rotating re-check
+   * (stage 4). Unset: neither runs (only the changes are checked).
+   */
+  memoryDir?: string;
+  /** The re-check's file and byte limits (default RECHECK_FILES_PER_NIGHT, RECHECK_MAX_BYTES). */
+  recheckMaxFiles?: number;
+  recheckMaxBytes?: number;
+  /** How often the folder scan hands the event loop back (default OUTSIDE_SCAN_YIELD_MS). */
+  scanYieldMs?: number;
   /** Recall over the owner's DM; undefined when there is no owner (the run is skipped). */
   recall: VerifyRecallSource | undefined;
   /** One isolated check session (sdkVerifySession; a fake in tests). */
@@ -109,6 +130,14 @@ export interface MemoryVerifyResult {
   gaveUp: number;
   /** How often the sessions called each tool (names and counts only). */
   toolCalls: Record<string, number>;
+  /** Files offered to the re-check tonight, files it judged, and its findings (also counted in `found`). */
+  recheckOffered: number;
+  rechecked: number;
+  recheckFound: number;
+  /** Corrections the evidence lens recognised tonight (attributed in the ledger). */
+  corrections: number;
+  /** The outside-edit scan: undefined when it did not run (no memory folder given, or it failed). */
+  outside?: OutsideResult;
   /**
    * Set when the run's outcome could not be written (its row is still
    * `running`): writes it as it ended (same outcome, end time and counts);
@@ -205,9 +234,11 @@ export interface VerifyClaim {
  * `unavailable` says why no check can run) or insert this run's `running`
  * row with its first heartbeat. `scheduled` (the daemon's tick): the whole
  * due rule is evaluated again in this transaction, and "not-due" (nothing
- * written) when it no longer holds. Undefined when the database could not be written.
+ * written) when it no longer holds. `rechecksDue`: files are due for the
+ * rotating re-check, so a night without changes still runs. Undefined when
+ * the database could not be written.
  */
-export function claimVerifyRun(db: TomoDb, period: string, now: number, unavailable?: string, scheduled = false): VerifyClaim | "busy" | "not-due" | undefined {
+export function claimVerifyRun(db: TomoDb, period: string, now: number, unavailable?: string, scheduled = false, rechecksDue = false): VerifyClaim | "busy" | "not-due" | undefined {
   try {
     return db.transaction(() => {
       if (memoryVerifyRunning(db, now)) return "busy" as const;
@@ -217,7 +248,8 @@ export function claimVerifyRun(db: TomoDb, period: string, now: number, unavaila
       if (scheduled && !memoryVerifyDue(db, now)) return "not-due" as const;
       closeStaleVerifyRuns(db, now);
       const retired = { gaveUp: giveUpUnverified(db), agedOut: ageOutUnverified(db, now) };
-      const skip = selectVerifyRows(db, now, 1).rows.length === 0 ? VERIFY_NOTHING_TO_CHECK : unavailable;
+      // Nothing to check: no change waiting and no file due for the re-check.
+      const skip = selectVerifyRows(db, now, 1).rows.length === 0 && !rechecksDue ? VERIFY_NOTHING_TO_CHECK : unavailable;
       if (skip) {
         // Once per period and reason, as MemoryRuns.skipped.
         db.run(
@@ -248,13 +280,54 @@ function nightWide(kind: VerifySessionFailure): boolean {
   return kind === "unavailable" || kind === "provider" || kind === "stopped";
 }
 
+/** Why the re-check did not run tonight (the log's and the CLI's words). */
+export const RECHECK_SKIPPED = {
+  backlog: "the changes left some for a later night",
+  budget: "the changes used the night's budget",
+  incomplete: "the changes portion did not complete",
+  none: "no file is due",
+} as const;
+
+/** The outside-edit scan and the files due for the re-check, before the claim. Never throws. */
+async function scanBeforeClaim(deps: MemoryVerifyDeps, db: () => TomoDb, started: number): Promise<{ scan?: MemoryScan; outside?: OutsideResult; due: RecheckCandidate[] }> {
+  if (!deps.memoryDir) return { due: [] };
+  let scan: MemoryScan;
+  let basis: number;
+  try {
+    const conn = db();
+    if (!hasOutsideSchema(conn)) return { due: [] };
+    basis = outsideScanBasis(conn);
+    // In the daemon: a walk that hands the event loop back, so chat handling goes on meanwhile.
+    scan = await scanMemoryFilesAsync(deps.memoryDir, started, deps.scanYieldMs !== undefined ? { yieldMs: deps.scanYieldMs } : {});
+  } catch (err) {
+    log.warn({ err: errorText(err) }, "Memory check: the memory folder could not be scanned (no outside-edit scan, no re-check tonight)");
+    return { due: [] };
+  }
+  let outside: OutsideResult | undefined;
+  try {
+    outside = recordOutsideEdits(db(), scan, started, basis);
+    // Counts only: never a path.
+    if (outside.superseded) log.info("Memory check: another scan of the memory folder committed first; this one's view is not recorded");
+    else if (outside.partial) log.info("Memory check: the memory folder scan was incomplete; outside edits are looked for again next night");
+    else if (outside.baseline) log.info({ files: scan.files.length }, "Memory check: took the first baseline of memory file versions");
+    else if (outside.recorded > 0) log.info({ recorded: outside.recorded }, "Memory check: recorded edits made outside the memory tools");
+  } catch (err) {
+    log.warn({ err: errorText(err) }, "Memory check: edits made outside the memory tools could not be recorded");
+  }
+  let due: RecheckCandidate[] = [];
+  try { due = dueRecheckFiles(db(), scan, started); } catch (err) {
+    log.warn({ err: errorText(err) }, "Memory check: the files due for a re-check could not be read");
+  }
+  return { scan, ...(outside ? { outside } : {}), due };
+}
+
 /** Run one check now. Never throws: what went wrong is the result (and the run row). */
 export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSignal = new AbortController().signal): Promise<MemoryVerifyResult> {
   const now = deps.now ?? Date.now;
   const db = () => (deps.db ? deps.db() : sharedTomoDb(deps.dbPath));
   const started = now();
   const period = localDateTag(new Date(started));
-  const empty = { rows: 0, chunks: 0, checked: 0, found: 0, left: 0, agedOut: 0, gaveUp: 0, toolCalls: {} };
+  const empty = { rows: 0, chunks: 0, checked: 0, found: 0, left: 0, agedOut: 0, gaveUp: 0, toolCalls: {}, recheckOffered: 0, rechecked: 0, recheckFound: 0, corrections: 0 };
   const toolCalls: Record<string, number> = {};
   /** The tools with their calls counted (for the log and the CLI: names and counts, never arguments). */
   const counted = (tools: RuntimeTool[]): RuntimeTool[] => tools.map((t) => ({
@@ -265,42 +338,53 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
     },
   }));
 
+  // Before the input is built: edits made outside the memory tools go into
+  // the ledger (never checked: recorded not-checked), and the files due for
+  // the re-check are known, so a night with no change but files due runs.
+  const { scan, outside, due } = await scanBeforeClaim(deps, db, started);
+  const withOutside = outside ? { outside } : {};
+
   // One write transaction decides it all (claimVerifyRun): another check
   // live → nothing recorded; else nothing eligible, or no check possible
   // (no owner, Claude not configured) → the skip; else this run's row. No
   // model call without that row.
   const unavailable = deps.recall === undefined ? VERIFY_NO_OWNER : deps.unavailable?.();
   let claim: ReturnType<typeof claimVerifyRun>;
-  try { claim = claimVerifyRun(db(), period, started, unavailable, deps.scheduled === true); } catch { claim = undefined; }
-  if (claim === "busy") return { ...empty, outcome: "skipped", reason: VERIFY_ALREADY_RUNNING };
-  if (claim === "not-due") return { ...empty, outcome: "skipped", reason: VERIFY_NOT_DUE };
-  if (claim === undefined) return { ...empty, outcome: "failed", reason: VERIFY_NOT_RECORDED };
+  try { claim = claimVerifyRun(db(), period, started, unavailable, deps.scheduled === true, due.length > 0); } catch { claim = undefined; }
+  if (claim === "busy") return { ...empty, ...withOutside, outcome: "skipped", reason: VERIFY_ALREADY_RUNNING };
+  if (claim === "not-due") return { ...empty, ...withOutside, outcome: "skipped", reason: VERIFY_NOT_DUE };
+  if (claim === undefined) return { ...empty, ...withOutside, outcome: "failed", reason: VERIFY_NOT_RECORDED };
   const { gaveUp: claimGaveUp, agedOut } = claim;
   let gaveUp = claimGaveUp;
   if (claim.runId === undefined) {
     const skip = claim.skipped ?? VERIFY_NOTHING_TO_CHECK;
     if (skip !== VERIFY_NOTHING_TO_CHECK) log.info({ agedOut, gaveUp, reason: skip }, "Memory check skipped");
-    return { ...empty, agedOut, gaveUp, outcome: "skipped", reason: skip };
+    return { ...empty, ...withOutside, agedOut, gaveUp, outcome: "skipped", reason: skip };
   }
   const runId = claim.runId;
 
   let chunks: VerifyChunk[];
   let rows: number;
   let left: number;
+  let usedBytes: number;
+  let changedFiles: Set<string>;
   try {
     const selection = selectVerifyRows(db(), started, deps.nightMaxBytes ?? VERIFY_NIGHT_MAX_BYTES);
     rows = selection.rows.length;
     left = selection.left;
+    usedBytes = selection.bytes;
+    changedFiles = new Set(selection.rows.flatMap((r) => [r.path, verifyRowFile(r)]));
     chunks = chunkVerifyRows(selection.rows, deps.chunkMaxBytes ?? VERIFY_CHUNK_MAX_BYTES, deps.chunkMaxRows ?? VERIFY_CHUNK_MAX_ROWS);
   } catch (err) {
     log.warn({ err: errorText(err) }, "Memory check: the ledger could not be read");
-    const result = finishRun(db, runId, now(), "failed", "the ledger could not be read", { checked: 0, found: 0 });
-    return { ...empty, agedOut, gaveUp, outcome: "failed", reason: "the ledger could not be read", ...result };
+    const result = finishRun(db, runId, now(), "failed", "the ledger could not be read", { checked: 0, found: 0, rechecked: 0 });
+    return { ...empty, ...withOutside, agedOut, gaveUp, outcome: "failed", reason: "the ledger could not be read", ...result };
   }
 
   let checked = 0;
   let found = 0;
   let ran = 0;
+  let corrections = 0;
   let outcome: MemoryVerifyResult["outcome"] = rows === 0 ? "skipped" : "done";
   let reason: string | undefined = rows === 0 ? VERIFY_NOTHING_TO_CHECK : undefined;
   /** Sessions that ended without completing for a reason of their own: the night goes on. */
@@ -310,16 +394,57 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
   const stop = (o: MemoryVerifyResult["outcome"], r: string) => { outcome = o; reason = r; };
   /** Set when another check took this run's row over: nothing more is saved or recorded. */
   let lost = false;
+  /** Set when a session ended in a way that ends the night (stopped, unavailable, provider, a save that failed, two errors). */
+  let ended = false;
   const lose = (err: unknown): boolean => {
     if (!(err instanceof LostClaim)) return false;
     lost = true;
     stop("interrupted", VERIFY_CLAIM_LOST);
     return true;
   };
+
+  /**
+   * One isolated session, with this run's heartbeat while it works (a lost
+   * claim aborts it). Returns how it failed, or undefined when it completed.
+   */
+  const session = async (systemPrompt: string, prompt: string, tools: RuntimeTool[]): Promise<VerifySessionFailure | undefined> => {
+    const ctl = new AbortController();
+    const onAbort = () => ctl.abort();
+    signal.addEventListener("abort", onAbort, { once: true });
+    const beat = setInterval(() => {
+      try {
+        const conn = db();
+        conn.transaction(() => holdClaim(conn, runId, now()));
+      } catch (err) {
+        if (err instanceof LostClaim) ctl.abort();
+        else log.warn({ err: errorText(err) }, "Memory check: the heartbeat could not be written");
+      }
+    }, deps.heartbeatMs ?? VERIFY_HEARTBEAT_MS);
+    try {
+      await deps.session({ systemPrompt, prompt, tools: counted(tools), signal: ctl.signal });
+      ran++;
+      return undefined;
+    } catch (err) {
+      return err instanceof VerifySessionError ? err.kind : ctl.signal.aborted ? "stopped" : "error";
+    } finally {
+      clearInterval(beat);
+      signal.removeEventListener("abort", onAbort);
+    }
+  };
+
+  /** A failure that ends the night: recorded as the run's outcome. True when it ended it. */
+  const endsNight = (failure: VerifySessionFailure, part: string): boolean => {
+    if (failure === "stopped") { stop("interrupted", VERIFY_STOPPED); return true; }
+    if (failure === "unavailable") { stop("skipped", VERIFY_SESSION_REASONS.unavailable); return true; }
+    if (failure === "provider") { stop("failed", `${part}${VERIFY_SESSION_REASONS.provider}`); return true; }
+    return false;
+  };
+
   for (const [i, chunk] of chunks.entries()) {
     const part = chunks.length > 1 ? `part ${i + 1} of ${chunks.length}: ` : "";
     if (signal.aborted) {
       stop("interrupted", VERIFY_STOPPED);
+      ended = true;
       break;
     }
     const ids = chunk.rows.map((r) => r.id);
@@ -330,41 +455,18 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
         countVerifyAttempt(conn, ids);
       });
     } catch (err) {
+      ended = true;
       if (lose(err)) break;
       log.warn({ err: errorText(err) }, "Memory check: the ledger could not be written");
       stop("failed", `${part}the ledger could not be written`);
       break;
     }
     const report = new VerifyReport(chunk.rows);
-    let failure: VerifySessionFailure | undefined;
-    // The session's own signal: the run's, or this run losing its claim (the
-    // heartbeat below finds that out while the session works).
-    const session = new AbortController();
-    const onAbort = () => session.abort();
-    signal.addEventListener("abort", onAbort, { once: true });
-    const beat = setInterval(() => {
-      try {
-        const conn = db();
-        conn.transaction(() => holdClaim(conn, runId, now()));
-      } catch (err) {
-        if (err instanceof LostClaim) session.abort();
-        else log.warn({ err: errorText(err) }, "Memory check: the heartbeat could not be written");
-      }
-    }, deps.heartbeatMs ?? VERIFY_HEARTBEAT_MS);
-    try {
-      await deps.session({
-        systemPrompt: VERIFY_SYSTEM_PROMPT,
-        prompt: verifyChunkPrompt(chunk, { now: started, part: i + 1, parts: chunks.length, ...(deps.timeZone ? { timeZone: deps.timeZone } : {}) }),
-        tools: counted(buildVerifyTools({ store: deps.memoryStore, recall: deps.recall!, report })),
-        signal: session.signal,
-      });
-      ran++;
-    } catch (err) {
-      failure = err instanceof VerifySessionError ? err.kind : session.signal.aborted ? "stopped" : "error";
-    } finally {
-      clearInterval(beat);
-      signal.removeEventListener("abort", onAbort);
-    }
+    const failure = await session(
+      VERIFY_SYSTEM_PROMPT,
+      verifyChunkPrompt(chunk, { now: started, part: i + 1, parts: chunks.length, ...(deps.timeZone ? { timeZone: deps.timeZone } : {}) }),
+      buildVerifyTools({ store: deps.memoryStore, recall: deps.recall!, report }),
+    );
     const repeatedError = failure === "error" && lastErrorLeft !== undefined;
     // What was validly reported is kept however the session ended: the
     // changes with every lens judged are marked verified with their findings
@@ -383,42 +485,119 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
         }
         const findings = report.findings(changed);
         insertMemoryChecks(conn, runId, now(), findings);
+        // The owner's corrections the evidence lens recognised: attributed to the write that added the corrected lines.
+        const corrected = report.corrections(changed);
+        for (const id of corrected) attributeCorrection(conn, id);
         const left = ids.filter((id) => !changed.has(id));
         if (failure && nightWide(failure)) refundVerifyAttempt(conn, left);
         if (repeatedError) refundVerifyAttempt(conn, [...lastErrorLeft!, ...left]);
-        return { checked: changed.size, found: findings.length, left };
+        return { checked: changed.size, found: findings.length, left, corrections: corrected.length };
       });
       checked += saved.checked;
       found += saved.found;
+      corrections += saved.corrections;
       lastErrorLeft = failure === "error" ? saved.left : undefined;
     } catch (err) {
+      ended = true;
       if (lose(err)) break;
       log.warn({ err: errorText(err) }, "Memory check: results could not be saved");
       stop("failed", `${part}its results could not be saved`);
       break;
     }
     if (failure === undefined) continue;
-    if (failure === "stopped") { stop("interrupted", VERIFY_STOPPED); break; }
-    if (failure === "unavailable") { stop("skipped", VERIFY_SESSION_REASONS.unavailable); break; }
-    if (failure === "provider") { stop("failed", `${part}${VERIFY_SESSION_REASONS.provider}`); break; }
+    if (endsNight(failure, part)) { ended = true; break; }
     if (repeatedError) {
       // The one before is part of this reason (its rows were refunded with these).
       incomplete.pop();
       stop("failed", `${part}${VERIFY_REPEATED_ERRORS}`);
+      ended = true;
       break;
     }
     incomplete.push(`${part}${VERIFY_SESSION_REASONS[failure]}`);
   }
+
+  // The rotating re-check: after the changes, inside what they left of the
+  // night's budget, and only when they completed and left nothing behind.
+  let recheckOffered = 0;
+  let rechecked = 0;
+  let recheckFound = 0;
+  const nightMax = deps.nightMaxBytes ?? VERIFY_NIGHT_MAX_BYTES;
+  const recheckBudget = Math.min(deps.recheckMaxBytes ?? RECHECK_MAX_BYTES, nightMax - usedBytes);
+  let recheckSkip: string | undefined;
+  if (!scan || due.length === 0) recheckSkip = RECHECK_SKIPPED.none;
+  else if (ended || lost || incomplete.length > 0 || signal.aborted) recheckSkip = RECHECK_SKIPPED.incomplete;
+  else if (left > 0) recheckSkip = RECHECK_SKIPPED.backlog;
+  const picked = recheckSkip ? [] : pickRecheckFiles(due.filter((f) => !changedFiles.has(f.path)), recheckBudget, deps.recheckMaxFiles ?? RECHECK_FILES_PER_NIGHT);
+  if (!recheckSkip && picked.length === 0) recheckSkip = due.some((f) => !changedFiles.has(f.path)) ? RECHECK_SKIPPED.budget : RECHECK_SKIPPED.none;
+  if (!recheckSkip) {
+    let items: RecheckItem[] = [];
+    try {
+      const read = readRecheckItems(deps.memoryDir!, picked);
+      items = read.items;
+      // A picked file gone or blank since the scan still takes its turn: to the back of the line.
+      if (read.dropped.length > 0) {
+        const conn = db();
+        conn.transaction(() => {
+          holdClaim(conn, runId, now());
+          markRecheckOffered(conn, read.dropped, now());
+        });
+      }
+    } catch (err) {
+      if (!lose(err)) {
+        log.warn({ err: errorText(err) }, "Memory check: the re-check could not read the memory folder");
+        stop("failed", "the re-check: the memory folder could not be read");
+      }
+      items = [];
+    }
+    if (items.length > 0 && !lost) {
+      const part = "the re-check: ";
+      const report = new RecheckReport(items);
+      const failure = await session(
+        RECHECK_SYSTEM_PROMPT,
+        recheckPrompt(items, { now: started, ...(deps.timeZone ? { timeZone: deps.timeZone } : {}) }),
+        buildRecheckTools({ store: deps.memoryStore, recall: deps.recall!, report }),
+      );
+      try {
+        const conn = db();
+        const saved = conn.transaction(() => {
+          holdClaim(conn, runId, now());
+          const at = now();
+          const covered = report.covered();
+          recordRechecks(conn, items, covered, at, failure !== undefined && nightWide(failure));
+          const findings = report.findings(at);
+          insertMemoryChecks(conn, runId, at, findings);
+          return { judged: covered.length, found: findings.length };
+        });
+        recheckOffered = items.length;
+        rechecked = saved.judged;
+        recheckFound = saved.found;
+        found += saved.found;
+      } catch (err) {
+        if (!lose(err)) {
+          log.warn({ err: errorText(err) }, "Memory check: the re-check's results could not be saved");
+          stop("failed", `${part}its results could not be saved`);
+        }
+      }
+      if (!lost && failure !== undefined && !endsNight(failure, part)) incomplete.push(`${part}${VERIFY_SESSION_REASONS[failure]}`);
+      // A night with no change to check that re-checked files did work.
+      if (!lost && rows === 0 && outcome === "skipped" && reason === VERIFY_NOTHING_TO_CHECK) {
+        outcome = "done";
+        reason = undefined;
+      }
+    }
+  }
+
   if (incomplete.length > 0 && outcome === "done") {
     outcome = "failed";
     reason = `incomplete: ${incomplete.join("; ")}`;
   } else if (incomplete.length > 0) {
     reason = `${reason}; earlier, ${incomplete.join("; ")}`;
   }
+  const recheck = { recheckOffered, rechecked, recheckFound, corrections };
   if (lost) {
     // The row is the other check's now: nothing is written over its state.
-    log.info({ rows, chunks: chunks.length, ran, checked, found }, "Memory check stopped: another check took over its run");
-    return { outcome, ...(reason ? { reason } : {}), rows, chunks: ran, checked, found, left, agedOut, gaveUp, toolCalls };
+    log.info({ rows, chunks: chunks.length, ran, checked, found, rechecked }, "Memory check stopped: another check took over its run");
+    return { outcome, ...(reason ? { reason } : {}), rows, chunks: ran, checked, found, left, agedOut, gaveUp, toolCalls, ...recheck, ...withOutside };
   }
   // The rows that had their last offer tonight are given up on now (after
   // any refund above); still under this run's claim.
@@ -431,26 +610,32 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
   } catch (err) {
     if (!(err instanceof LostClaim)) log.warn({ err: errorText(err) }, "Memory check: rows could not be given up on (the next claim will)");
   }
-  const recorded = finishRun(db, runId, now(), outcome, reason, { checked, found });
-  const result: MemoryVerifyResult = { outcome, ...(reason ? { reason } : {}), rows, chunks: ran, checked, found, left, agedOut, gaveUp, toolCalls, ...recorded };
+  const recorded = finishRun(db, runId, now(), outcome, reason, { checked, found, rechecked });
+  const result: MemoryVerifyResult = { outcome, ...(reason ? { reason } : {}), rows, chunks: ran, checked, found, left, agedOut, gaveUp, toolCalls, ...recheck, ...withOutside, ...recorded };
   // Counts only and harness-written reasons: never a path, a line, a finding's or the SDK's text.
-  log.info({ outcome, rows, chunks: chunks.length, ran, checked, found, left, agedOut, gaveUp, toolCalls, ...(reason ? { reason } : {}) },
-    "Memory check ran (shadow: findings recorded, nothing sent)");
+  log.info({
+    outcome, rows, chunks: chunks.length, ran, checked, found, left, agedOut, gaveUp, toolCalls,
+    recheckOffered, rechecked, recheckFound, corrections,
+    ...(recheckSkip && recheckSkip !== RECHECK_SKIPPED.none ? { recheckSkipped: recheckSkip } : {}),
+    ...(outside ? { outsideRecorded: outside.recorded } : {}),
+    ...(reason ? { reason } : {}),
+  }, "Memory check ran (shadow: findings recorded, nothing sent)");
   return result;
 }
+
 
 /**
  * Write a run's outcome, only over its own `running` row (another check may
  * have taken it over meanwhile: then nothing is written, and that is done);
  * when the write fails, hand it back to retry.
  */
-function finishRun(db: () => TomoDb, runId: number, endedAt: number, outcome: MemoryVerifyResult["outcome"], reason: string | undefined, counts: { checked: number; found: number }): Pick<MemoryVerifyResult, "retryFinish"> {
+function finishRun(db: () => TomoDb, runId: number, endedAt: number, outcome: MemoryVerifyResult["outcome"], reason: string | undefined, counts: { checked: number; found: number; rechecked: number }): Pick<MemoryVerifyResult, "retryFinish"> {
   const finish = (): boolean => {
     try {
       const conn = db();
       conn.transaction(() => conn.run(
-        "UPDATE memory_runs SET ended_at = ?, outcome = ?, reason = ?, writes = NULL, checked = ?, found = ? WHERE id = ? AND outcome = 'running'",
-        endedAt, outcome, reason ?? null, counts.checked, counts.found, runId,
+        "UPDATE memory_runs SET ended_at = ?, outcome = ?, reason = ?, writes = NULL, checked = ?, found = ?, rechecked = ? WHERE id = ? AND outcome = 'running'",
+        endedAt, outcome, reason ?? null, counts.checked, counts.found, counts.rechecked, runId,
       ));
       return true;
     } catch (err) {

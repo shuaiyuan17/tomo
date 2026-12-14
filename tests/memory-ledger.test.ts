@@ -206,7 +206,7 @@ describe("memory_runs", () => {
     const db = openTomoDb(dbPath, { readOnly: true });
     try {
       expect(readMemoryRuns(db, "pass", ["2026-12-13"])).toEqual([
-        { id, job: "pass", period: "2026-12-13", startedAt: now, endedAt: now, outcome: "done", reason: null, writes: 2, checked: null, found: null },
+        { id, job: "pass", period: "2026-12-13", startedAt: now, endedAt: now, outcome: "done", reason: null, writes: 2, checked: null, found: null, rechecked: null },
       ]);
       expect(readMemoryRuns(db, "upkeep", ["2026-W50"])).toMatchObject([{ outcome: "skipped", reason: "the context is too full", writes: 0 }]);
     } finally { db.close(); }
@@ -241,7 +241,7 @@ describe("memory_runs", () => {
   });
 
   it("the run that speaks for a period: done first, then the latest attempt that carried the step, a skip only alone", () => {
-    const run = (id: number, outcome: "done" | "failed" | "ran" | "skipped") => ({ id, job: "pass" as const, period: "p", startedAt: id, endedAt: id, outcome, reason: null, writes: 0, checked: null, found: null });
+    const run = (id: number, outcome: "done" | "failed" | "ran" | "skipped") => ({ id, job: "pass" as const, period: "p", startedAt: id, endedAt: id, outcome, reason: null, writes: 0, checked: null, found: null, rechecked: null });
     expect(decisiveRun([run(1, "done"), run(2, "skipped"), run(3, "failed")])?.id).toBe(1);
     expect(decisiveRun([run(1, "failed"), run(2, "skipped")])?.id).toBe(1);
     expect(decisiveRun([run(1, "ran"), run(2, "failed"), run(3, "skipped")])?.id).toBe(2);

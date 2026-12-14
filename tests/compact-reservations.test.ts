@@ -5,7 +5,7 @@ vi.mock("../src/logger.js", () => ({
 }));
 
 const {
-  CompactReservations, backgroundLaunchGuardHooks, startsBackgroundTask,
+  CompactReservations, backgroundLaunchGate, backgroundLaunchGuardHooks, startsBackgroundTask,
   BACKGROUND_LAUNCH_SETTLE_MS, COMPACT_RESERVATION_REWRITE_SAFETY_MS,
 } = await import("../src/agent/compact-reservations.js");
 
@@ -174,5 +174,97 @@ describe("background launch guard hook", () => {
     await hook({ tool_name: "Bash", tool_input: { command: "ls" } });
     expect(r.reserve("k", "sid", IDLE).ok).toBe(true);
     r.dispose();
+  });
+});
+
+// What the hook answered before the guard was moved onto ToolCall, recorded
+// by running that code: the outputs and log lines here must never change.
+describe("backgroundLaunchGuardHooks: the recorded answers", () => {
+  const deny = (reason: string) => ({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } });
+  const PENDING = deny("a rollup is pending");
+  const FULL = deny("context is full");
+  const ALLOWED = {};
+  const PENDING_LOG = "Denied a background launch while a compact is pending";
+  const FULL_LOG = "Denied a new background subagent: context over lcm.blockSpawnAtPct";
+  type Row = [label: string, input: Record<string, unknown>, expected: object, asked: { spawn: number; compact: number }];
+  // Both refusals are armed. `asked`: how often each was read for the call.
+  const table: Row[] = [
+    ["Agent, no flag", { tool_name: "Agent", tool_input: { prompt: "x" } }, FULL, { spawn: 1, compact: 0 }],
+    ["Agent in the background", { tool_name: "Agent", tool_input: { prompt: "x", run_in_background: true } }, FULL, { spawn: 1, compact: 0 }],
+    ["Task", { tool_name: "Task", tool_input: { prompt: "x" } }, FULL, { spawn: 1, compact: 0 }],
+    ["Agent, flag not a boolean", { tool_name: "Agent", tool_input: { run_in_background: "false" } }, FULL, { spawn: 1, compact: 0 }],
+    ["Agent, remote isolation", { tool_name: "Agent", tool_input: { run_in_background: false, isolation: "remote" } }, FULL, { spawn: 1, compact: 0 }],
+    ["Agent, null input", { tool_name: "Agent", tool_input: null }, FULL, { spawn: 1, compact: 0 }],
+    ["Agent, no input", { tool_name: "Agent" }, FULL, { spawn: 1, compact: 0 }],
+    ["Agent, string input", { tool_name: "Agent", tool_input: "x" }, FULL, { spawn: 1, compact: 0 }],
+    ["a subagent's Agent", { tool_name: "Agent", tool_input: {}, agent_id: "a1", agent_type: "Explore" }, FULL, { spawn: 1, compact: 0 }],
+    ["Agent in the foreground", { tool_name: "Agent", tool_input: { prompt: "x", run_in_background: false } }, ALLOWED, { spawn: 0, compact: 0 }],
+    ["Bash in the background", { tool_name: "Bash", tool_input: { command: "sleep 9", run_in_background: true } }, PENDING, { spawn: 0, compact: 1 }],
+    ["an MCP tool in the background", { tool_name: "mcp__x__run", tool_input: { run_in_background: true } }, PENDING, { spawn: 0, compact: 1 }],
+    ["Monitor", { tool_name: "Monitor", tool_input: {} }, PENDING, { spawn: 0, compact: 1 }],
+    ["Monitor, null input", { tool_name: "Monitor", tool_input: null }, PENDING, { spawn: 0, compact: 1 }],
+    ["Monitor, flag off", { tool_name: "Monitor", tool_input: { run_in_background: false } }, PENDING, { spawn: 0, compact: 1 }],
+    ["Bash", { tool_name: "Bash", tool_input: { command: "ls" } }, ALLOWED, { spawn: 0, compact: 0 }],
+    ["Bash, flag off", { tool_name: "Bash", tool_input: { command: "ls", run_in_background: false } }, ALLOWED, { spawn: 0, compact: 0 }],
+    ["Bash, flag not a boolean", { tool_name: "Bash", tool_input: { command: "ls", run_in_background: "true" } }, ALLOWED, { spawn: 0, compact: 0 }],
+    ["Bash, null input", { tool_name: "Bash", tool_input: null }, ALLOWED, { spawn: 0, compact: 0 }],
+    ["Bash, string input", { tool_name: "Bash", tool_input: "run_in_background" }, ALLOWED, { spawn: 0, compact: 0 }],
+    ["Read, null input", { tool_name: "Read", tool_input: null }, ALLOWED, { spawn: 0, compact: 0 }],
+    ["SendMessage", { tool_name: "SendMessage", tool_input: { to: "a1", message: "go on" } }, ALLOWED, { spawn: 0, compact: 0 }],
+  ];
+
+  it("answers every call as before, asks each refusal as often, and logs the same way", async () => {
+    const { log } = await import("../src/logger.js");
+    const compact = vi.fn((): string | null => "a rollup is pending");
+    const spawn = vi.fn((): string | null => "context is full");
+    const hook = backgroundLaunchGuardHooks("dm:owner", compact, spawn).PreToolUse[0].hooks[0] as unknown as (input: Record<string, unknown>) => Promise<unknown>;
+    for (const [label, input, expected, asked] of table) {
+      for (const mock of [compact, spawn, vi.mocked(log.info)]) mock.mockClear();
+      expect(await hook(input), label).toStrictEqual(expected);
+      expect({ spawn: spawn.mock.calls.length, compact: compact.mock.calls.length }, label).toEqual(asked);
+      const logged = expected === ALLOWED ? [] : [[{ key: "dm:owner", tool: input.tool_name }, expected === FULL ? FULL_LOG : PENDING_LOG]];
+      expect(vi.mocked(log.info).mock.calls, label).toEqual(logged);
+    }
+  });
+
+  it("a launch the spawn gate lets through is still asked about the pending compact", async () => {
+    const compact = vi.fn((): string | null => "a rollup is pending");
+    const hook = backgroundLaunchGuardHooks("dm:owner", compact, () => null).PreToolUse[0].hooks[0];
+    expect(await hook({ tool_name: "Agent", tool_input: { prompt: "x" } })).toStrictEqual(PENDING);
+    compact.mockReturnValue("");
+    expect(await hook({ tool_name: "Agent", tool_input: { prompt: "x" } })).toStrictEqual(ALLOWED);
+    expect(compact).toHaveBeenCalledTimes(2);
+  });
+
+  it("a refusal that throws fails the hook, which the entry turns into a refusal", async () => {
+    const boom = () => { throw new Error("no reading"); };
+    await expect(backgroundLaunchGuardHooks("k", boom).PreToolUse[0].hooks[0]({ tool_name: "Monitor", tool_input: {} })).rejects.toThrow("no reading");
+    await expect(backgroundLaunchGuardHooks("k", () => null, boom).PreToolUse[0].hooks[0]({ tool_name: "Agent", tool_input: {} })).rejects.toThrow("no reading");
+    expect(await backgroundLaunchGuardHooks("k", boom, boom).PreToolUse[0].hooks[0]({ tool_name: "Bash", tool_input: { command: "ls" } })).toStrictEqual(ALLOWED);
+  });
+});
+
+// The point of judging a ToolCall: a call from a runtime that names its tools
+// and fields its own way is held to the same rule.
+describe("backgroundLaunchGate: a call that is not Claude's", () => {
+  it("reads only the call's kind and `background`, never its name or input", async () => {
+    const compact = vi.fn((): string | null => "a rollup is pending");
+    const spawn = vi.fn((): string | null => "context is full");
+    const gate = backgroundLaunchGate("dm:owner", compact, spawn);
+    // A new background subagent: the spawn gate answers, and the pending compact is not asked.
+    expect(await gate({ name: "spawn_agent", kind: "subagent", input: { task: "x" }, background: true })).toEqual({ allow: false, reason: "context is full" });
+    expect(compact).not.toHaveBeenCalled();
+    // Any other background work: only the pending compact.
+    expect(await gate({ name: "shell", kind: "shell", command: "sleep 9", input: { cmd: "sleep 9", detach: true }, background: true }))
+      .toEqual({ allow: false, reason: "a rollup is pending" });
+    expect(await gate({ name: "watch", kind: "other", input: {}, background: true })).toEqual({ allow: false, reason: "a rollup is pending" });
+    expect(spawn).toHaveBeenCalledTimes(1);
+    // Foreground work is never asked about, a Claude background flag in the raw input included.
+    compact.mockClear();
+    expect(await gate({ name: "spawn_agent", kind: "subagent", input: {}, background: false })).toEqual({ allow: true });
+    expect(await gate({ name: "shell", kind: "shell", command: "ls", input: { run_in_background: true }, background: false })).toEqual({ allow: true });
+    // Monitor is a background tool because Claude's adapter says so on the call, not because the gate knows the name.
+    expect(await gate({ name: "Monitor", kind: "other", input: {}, background: false })).toEqual({ allow: true });
+    expect(compact).not.toHaveBeenCalled();
   });
 });

@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { log } from "../logger.js";
-import { agentRunsInBackground, ALWAYS_BACKGROUND_TOOLS, launchesBackgroundSubagent } from "./spawn-gate.js";
+import { ALLOW, deny, type ToolGate } from "../runtime/tool-gate.js";
+import { asPreToolUseHook, claudeToolCall } from "./claude-tool-call.js";
+import { isBackgroundSubagentLaunch } from "./spawn-gate.js";
 
 /**
  * Per-session "a compact is pending" reservations — the daemon half of the
@@ -216,65 +218,56 @@ export class CompactReservations {
   }
 }
 
-/** Tools whose call starts a task that outlives the tool call. */
-
 /**
- * Would this tool call start a background task? Any tool asked to run in the
- * background (Bash, …), a subagent launch unless it asks for the foreground
- * (the SDK's Agent tool runs in the background by default — see
- * spawn-gate.ts), plus tools that only ever run that way.
+ * Would this Claude tool call start a background task? Any tool asked to run
+ * in the background (Bash, …), a subagent launch unless it asks for the
+ * foreground (the SDK's Agent tool runs in the background by default — see
+ * spawn-gate.ts), plus tools that only ever run that way (Monitor). That is
+ * the call's `background`, which the adapter works out (`claudeToolCall`).
  */
 export function startsBackgroundTask(toolName: string, toolInput: unknown): boolean {
-  if (ALWAYS_BACKGROUND_TOOLS.has(toolName)) return true;
-  if (toolName === "Agent" || toolName === "Task") return agentRunsInBackground(toolInput);
-  if (toolInput === null || typeof toolInput !== "object") return false;
-  return (toolInput as { run_in_background?: unknown }).run_in_background === true;
+  return claudeToolCall(toolName, toolInput).background;
 }
 
 /**
- * PreToolUse hook: while a compact is pending on the session, deny every call
- * that would start a background task. `denial` is read per call.
+ * The guard: while a compact is pending on the session, refuse every call
+ * that would start a background task (the call's `background`, whatever the
+ * tool). `denial` is read per call.
  *
  * `spawnDenial` (the high-context spawn gate, spawn-gate.ts) is asked first,
- * for new background subagents only. It lives in this same hook on purpose: a
+ * for new background subagents only. It lives in this same gate on purpose: a
  * launch it refuses must not reach `denial`, whose "allowed" answer starts the
  * launch settle window — that would make the very compact the refusal asks
  * for bounce off `reserve` ("recent-launch") for the next half minute.
+ */
+export function backgroundLaunchGate(
+  sessionKey: string | undefined,
+  denial: () => string | null,
+  spawnDenial?: () => string | null,
+): ToolGate {
+  return (call) => {
+    if (!call.background) return ALLOW;
+    const spawnReason = spawnDenial && isBackgroundSubagentLaunch(call) ? spawnDenial() : null;
+    if (spawnReason) {
+      log.info({ key: sessionKey, tool: call.name }, "Denied a new background subagent: context over lcm.blockSpawnAtPct");
+      return deny(spawnReason);
+    }
+    const reason = denial();
+    if (!reason) return ALLOW;
+    log.info({ key: sessionKey, tool: call.name }, "Denied a background launch while a compact is pending");
+    return deny(reason);
+  };
+}
+
+/**
+ * {@link backgroundLaunchGate} as the PreToolUse hook. A callback that throws
+ * refuses the call (a gate that throws is a refusal) instead of letting a
+ * launch through that the pending reload would kill.
  */
 export function backgroundLaunchGuardHooks(
   sessionKey: string | undefined,
   denial: () => string | null,
   spawnDenial?: () => string | null,
 ) {
-  return {
-    PreToolUse: [{
-      // A guard: a callback that throws denies the call instead of letting
-      // a launch through that the pending reload would kill.
-      onFailure: "block" as const,
-      hooks: [async (input: { tool_name: string; tool_input: unknown }) => {
-        if (!startsBackgroundTask(input.tool_name, input.tool_input)) return {};
-        const spawnReason = spawnDenial && launchesBackgroundSubagent(input.tool_name, input.tool_input)
-          ? spawnDenial()
-          : null;
-        if (spawnReason) {
-          log.info({ key: sessionKey, tool: input.tool_name }, "Denied a new background subagent: context over lcm.blockSpawnAtPct");
-          return deny(spawnReason);
-        }
-        const reason = denial();
-        if (!reason) return {};
-        log.info({ key: sessionKey, tool: input.tool_name }, "Denied a background launch while a compact is pending");
-        return deny(reason);
-      }],
-    }],
-  };
-}
-
-function deny(reason: string) {
-  return {
-    hookSpecificOutput: {
-      hookEventName: "PreToolUse" as const,
-      permissionDecision: "deny" as const,
-      permissionDecisionReason: reason,
-    },
-  };
+  return asPreToolUseHook(backgroundLaunchGate(sessionKey, denial, spawnDenial));
 }

@@ -32,7 +32,7 @@ vi.mock("../src/workspace/index.js", () => ({
 }));
 vi.mock("../src/logger.js", () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 
-const { isDbWrite, DB_WRITE_DENIAL } = await import("../src/agent/db-guard.js");
+const { isDbWrite, dbGate, dbGuardHooks, DB_WRITE_DENIAL } = await import("../src/agent/db-guard.js");
 const { buildHooksOption } = await import("../src/agent/sdk-options.js");
 
 afterAll(() => rmSync(tree.home, { recursive: true, force: true }));
@@ -95,5 +95,104 @@ describe("on every session", () => {
     const denied = decisions.find((d) => d.hookSpecificOutput?.permissionDecision === "deny");
     expect(denied?.hookSpecificOutput?.permissionDecisionReason).toBe(DB_WRITE_DENIAL);
     expect(DB_WRITE_DENIAL).toContain("tomo db dump");
+  });
+});
+
+// What the hook answered before the guard was moved onto ToolCall, recorded
+// by running that code: the outputs and log lines here must never change.
+describe("dbGuardHooks: the recorded answers", () => {
+  const DENY = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: DB_WRITE_DENIAL } };
+  const ALLOWED = {};
+  const hookFor = (dbPath: () => string) =>
+    dbGuardHooks("dm:owner", tree.ws, dbPath).PreToolUse[0].hooks[0] as unknown as (input: Record<string, unknown>) => Promise<unknown>;
+  const table: Array<[label: string, input: Record<string, unknown>, expected: object]> = [
+    ["Write to the database", { tool_name: "Write", tool_input: { file_path: tree.db, content: "x" } }, DENY],
+    ["Edit of the -wal", { tool_name: "Edit", tool_input: { file_path: `${tree.db}-wal` } }, DENY],
+    ["NotebookEdit by notebook_path", { tool_name: "NotebookEdit", tool_input: { notebook_path: tree.db } }, DENY],
+    ["Write to the maintenance lock", { tool_name: "Write", tool_input: { file_path: join(tree.tomoHome, "tomo.lock") } }, DENY],
+    ["a subagent's Write", { tool_name: "Write", tool_input: { file_path: tree.db }, agent_id: "a1" }, DENY],
+    ["Bash rm of the -wal", { tool_name: "Bash", tool_input: { command: `rm ${tree.db}-wal` } }, DENY],
+    ["Bash redirect", { tool_name: "Bash", tool_input: { command: `echo x > ${tree.db}` } }, DENY],
+    ["sqlite3 writable", { tool_name: "Bash", tool_input: { command: `sqlite3 ${tree.db} 'delete from todos'` } }, DENY],
+    ["sqlite3 after cd", { tool_name: "Bash", tool_input: { command: `cd ${tree.data} && sqlite3 tomo.db .tables` } }, DENY],
+    ["sqlite3 -readonly", { tool_name: "Bash", tool_input: { command: `sqlite3 -readonly ${tree.db} .tables` } }, ALLOWED],
+    ["Bash read", { tool_name: "Bash", tool_input: { command: `ls -la ${tree.db}` } }, ALLOWED],
+    ["Read", { tool_name: "Read", tool_input: { file_path: tree.db } }, ALLOWED],
+    ["NotebookEdit naming file_path", { tool_name: "NotebookEdit", tool_input: { file_path: tree.db } }, ALLOWED],
+    ["Write, path not a string", { tool_name: "Write", tool_input: { file_path: 5 } }, ALLOWED],
+    ["Write, no path", { tool_name: "Write", tool_input: {} }, ALLOWED],
+    ["Write, null input", { tool_name: "Write", tool_input: null }, ALLOWED],
+    ["Write, string input", { tool_name: "Write", tool_input: tree.db }, ALLOWED],
+    ["Bash, command not a string", { tool_name: "Bash", tool_input: { command: 5 } }, ALLOWED],
+    ["Bash, command in an array", { tool_name: "Bash", tool_input: { command: [`sqlite3 ${tree.db}`] } }, ALLOWED],
+    ["Bash, other field", { tool_name: "Bash", tool_input: { cmd: `sqlite3 ${tree.db}` } }, ALLOWED],
+    ["Bash, null input", { tool_name: "Bash", tool_input: null }, ALLOWED],
+    ["Bash, no input", { tool_name: "Bash" }, ALLOWED],
+    ["Bash, string input", { tool_name: "Bash", tool_input: `sqlite3 ${tree.db}` }, ALLOWED],
+    ["a tool that is not Bash, with a command", { tool_name: "Shell", tool_input: { command: `sqlite3 ${tree.db}` } }, ALLOWED],
+    ["an MCP tool naming the database", { tool_name: "mcp__fs__write_file", tool_input: { file_path: tree.db } }, ALLOWED],
+  ];
+
+  it("answers every call as before, and logs a refusal the same way", async () => {
+    const { log } = await import("../src/logger.js");
+    const hook = hookFor(() => tree.db);
+    for (const [label, input, expected] of table) {
+      vi.mocked(log.warn).mockClear();
+      expect(await hook(input), label).toStrictEqual(expected);
+      if (expected === DENY) {
+        expect(vi.mocked(log.warn).mock.calls, label).toEqual([[{ key: "dm:owner", tool: input.tool_name }, "Blocked a direct write to Tomo's database"]]);
+      } else {
+        expect(log.warn, label).not.toHaveBeenCalled();
+      }
+    }
+  });
+
+  it("when the judgement throws, denies only a call whose input names the database", async () => {
+    const { log } = await import("../src/logger.js");
+    // No database path: working out the files to protect throws inside the judgement.
+    const hook = hookFor(() => undefined as unknown as string);
+    vi.mocked(log.warn).mockClear();
+    expect(await hook({ tool_name: "Bash", tool_input: { command: "cat data/tomo.db" } })).toStrictEqual(DENY);
+    expect(vi.mocked(log.warn).mock.calls).toEqual([
+      [{ err: expect.any(Error), tool: "Bash", denied: true }, "Database guard failed to judge a tool call"],
+      [{ key: "dm:owner", tool: "Bash" }, "Blocked a direct write to Tomo's database"],
+    ]);
+    vi.mocked(log.warn).mockClear();
+    expect(await hook({ tool_name: "Bash", tool_input: { command: "ls" } })).toStrictEqual(ALLOWED);
+    expect(vi.mocked(log.warn).mock.calls).toEqual([
+      [{ err: expect.any(Error), tool: "Bash", denied: false }, "Database guard failed to judge a tool call"],
+    ]);
+  });
+
+  it("a database path that cannot be resolved fails the hook, which the entry turns into a refusal", async () => {
+    const entry = dbGuardHooks("dm:owner", tree.ws, () => { throw new Error("no db"); }).PreToolUse[0];
+    expect(entry.onFailure).toBe("block");
+    await expect(entry.hooks[0]({ tool_name: "Bash", tool_input: { command: "ls" } })).rejects.toThrow("no db");
+  });
+});
+
+// The point of judging a ToolCall: a call from a runtime that names its tools
+// and fields its own way is held to the same rule.
+describe("dbGate: a call that is not Claude's", () => {
+  const gate = dbGate("dm:owner", tree.ws, () => tree.db);
+  const refused = { allow: false, reason: DB_WRITE_DENIAL };
+
+  it("refuses a shell write, a writable sqlite3 and a file write by their kind", async () => {
+    expect(await gate({ name: "shell", kind: "shell", command: `rm ${tree.db}-wal`, input: { cmd: "…" }, background: false })).toEqual(refused);
+    expect(await gate({ name: "shell", kind: "shell", command: `sqlite3 ${tree.db} 'delete from todos'`, input: {}, background: true })).toEqual(refused);
+    expect(await gate({ name: "apply_patch", kind: "write", path: "innocent/tomo.db", input: { patch: "…" }, background: false })).toEqual(refused);
+  });
+
+  it("judges only writes and shell commands, and only the normalized path and command", async () => {
+    expect(await gate({ name: "shell", kind: "shell", command: `sqlite3 -readonly ${tree.db} .tables`, input: {}, background: false })).toEqual({ allow: true });
+    expect(await gate({ name: "read_file", kind: "read", path: tree.db, input: {}, background: false })).toEqual({ allow: true });
+    expect(await gate({ name: "shell", kind: "shell", input: { command: `sqlite3 ${tree.db}` }, background: false })).toEqual({ allow: true });
+    expect(await gate({ name: "Bash", kind: "other", input: { command: `sqlite3 ${tree.db}` }, background: false })).toEqual({ allow: true });
+  });
+
+  it("when the judgement throws, searches the raw input", async () => {
+    const blind = dbGate("dm:owner", tree.ws, () => undefined as unknown as string);
+    expect(await blind({ name: "shell", kind: "shell", command: "ls", input: { cmd: ["cat", "data/tomo.db"] }, background: false })).toEqual(refused);
+    expect(await blind({ name: "shell", kind: "shell", command: "cat data/tomo.db", input: { cmd: ["ls"] }, background: false })).toEqual({ allow: true });
   });
 });

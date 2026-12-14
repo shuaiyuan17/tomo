@@ -14,7 +14,8 @@ import {
 } from "../src/sessions/keys.js";
 import { normalizeSendTarget } from "../src/agent/send-target.js";
 import { isStorableSessionKey } from "../src/cron/scope.js";
-import { isMemoryWrite, subsessionMemoryGuardHooks } from "../src/agent/subsessions/memory-guard.js";
+import { isMemoryWrite, SUBSESSION_MEMORY_WRITE_DENIAL, subsessionMemoryGate, subsessionMemoryGuardHooks } from "../src/agent/subsessions/memory-guard.js";
+import { log } from "../src/logger.js";
 import { PendingNotesQueue } from "../src/agent/pending-notes-queue.js";
 import { buildSubsessionPrompt, formatPostCompactReminder } from "../src/agent/subsessions/prompt.js";
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
@@ -68,6 +69,93 @@ describe("sub-session memory guard", () => {
     const deny = await hooks.PreToolUse[0].hooks[0]({ tool_name: "Write", tool_input: { file_path: "/ws/memory/a.md", content: "x" } });
     expect(deny).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
     expect(await hooks.PreToolUse[0].hooks[0]({ tool_name: "Read", tool_input: { file_path: "/ws/memory/a.md" } })).toEqual({});
+  });
+
+  // The point of judging a ToolCall: a call from a runtime that names its
+  // tools and fields its own way is held to the same rule.
+  it("judges a call that is not Claude's by its kind, path and command", async () => {
+    const warn = vi.spyOn(log, "warn").mockImplementation(() => undefined);
+    const gate = subsessionMemoryGate("task:s1", "/ws", "/ws");
+    const refused = { allow: false, reason: SUBSESSION_MEMORY_WRITE_DENIAL };
+    expect(await gate({ name: "apply_patch", kind: "write", path: "memory/a.md", input: { patch: "…" }, background: false })).toEqual(refused);
+    expect(await gate({ name: "shell", kind: "shell", command: "echo hi >> /ws/SOUL.md", input: { cmd: "…" }, background: false })).toEqual(refused);
+    expect(warn.mock.calls.map(([fields]) => fields)).toEqual([{ key: "task:s1", tool: "apply_patch" }, { key: "task:s1", tool: "shell" }]);
+    expect(await gate({ name: "read_file", kind: "read", path: "/ws/memory/a.md", input: {}, background: false })).toEqual({ allow: true });
+    expect(await gate({ name: "shell", kind: "shell", command: "cat /ws/SOUL.md", input: {}, background: false })).toEqual({ allow: true });
+    // No normalized path or command: the raw input is not searched, and a Claude name alone is not a kind.
+    expect(await gate({ name: "apply_patch", kind: "write", input: { file_path: "/ws/memory/a.md" }, background: false })).toEqual({ allow: true });
+    expect(await gate({ name: "Write", kind: "other", input: { file_path: "/ws/memory/a.md" }, background: false })).toEqual({ allow: true });
+    // Unless the judgement throws (no cwd): then the raw input is what is searched.
+    const blind = subsessionMemoryGate("task:s1", undefined as unknown as string, "/ws");
+    expect(await blind({ name: "apply_patch", kind: "write", path: "notes.md", input: { patch: "*** /ws/memory/a.md" }, background: false })).toEqual(refused);
+    expect(await blind({ name: "apply_patch", kind: "write", path: "notes.md", input: { patch: "*** notes.md" }, background: false })).toEqual({ allow: true });
+  });
+
+  // What the hook answered before the guard was moved onto ToolCall, recorded
+  // by running that code: the outputs and log lines here must never change.
+  describe("the recorded answers", () => {
+    const DENY = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: SUBSESSION_MEMORY_WRITE_DENIAL } };
+    const ALLOWED = {};
+    const hookFor = (cwd: string) =>
+      subsessionMemoryGuardHooks("task:s1", cwd, "/ws").PreToolUse[0].hooks[0] as unknown as (input: Record<string, unknown>) => Promise<unknown>;
+    const table: Array<[label: string, input: Record<string, unknown>, expected: object]> = [
+      ["Write into memory", { tool_name: "Write", tool_input: { file_path: "/ws/memory/a.md", content: "x" } }, DENY],
+      ["Write into memory/projects", { tool_name: "Write", tool_input: { file_path: "/ws/memory/projects/a.md" } }, DENY],
+      ["relative Write", { tool_name: "Write", tool_input: { file_path: "memory/a.md" } }, DENY],
+      ["Edit of a prompt file", { tool_name: "Edit", tool_input: { file_path: "/ws/SOUL.md" } }, DENY],
+      ["MultiEdit of a prompt file", { tool_name: "MultiEdit", tool_input: { file_path: "/ws/CONTINUITY.md", edits: [] } }, DENY],
+      ["NotebookEdit by notebook_path", { tool_name: "NotebookEdit", tool_input: { notebook_path: "/ws/memory/n.ipynb" } }, DENY],
+      ["a subagent's Write", { tool_name: "Write", tool_input: { file_path: "/ws/AGENT.md" }, agent_id: "a1", agent_type: "Explore" }, DENY],
+      ["Bash append", { tool_name: "Bash", tool_input: { command: "echo hi >> /ws/memory/MEMORY.md" } }, DENY],
+      ["Bash rm of the workspace", { tool_name: "Bash", tool_input: { command: "rm -rf /ws" } }, DENY],
+      ["Bash sed -i", { tool_name: "Bash", tool_input: { command: "sed -i '' s/a/b/ IDENTITY.md" } }, DENY],
+      ["Bash read", { tool_name: "Bash", tool_input: { command: "cat /ws/memory/MEMORY.md" } }, ALLOWED],
+      ["Read", { tool_name: "Read", tool_input: { file_path: "/ws/memory/a.md" } }, ALLOWED],
+      ["Write elsewhere", { tool_name: "Write", tool_input: { file_path: "/ws/tmp/out.md" } }, ALLOWED],
+      ["NotebookEdit naming file_path", { tool_name: "NotebookEdit", tool_input: { file_path: "/ws/memory/a.md" } }, ALLOWED],
+      ["Write, path not a string", { tool_name: "Write", tool_input: { file_path: 5 } }, ALLOWED],
+      ["Write, no path", { tool_name: "Write", tool_input: {} }, ALLOWED],
+      ["Write, null input", { tool_name: "Write", tool_input: null }, ALLOWED],
+      ["Write, string input", { tool_name: "Write", tool_input: "/ws/memory/a.md" }, ALLOWED],
+      ["Bash, command not a string", { tool_name: "Bash", tool_input: { command: 5 } }, ALLOWED],
+      ["Bash, other field", { tool_name: "Bash", tool_input: { cmd: "rm -rf /ws/memory" } }, ALLOWED],
+      ["Bash, null input", { tool_name: "Bash", tool_input: null }, ALLOWED],
+      ["Bash, no input", { tool_name: "Bash" }, ALLOWED],
+      ["a tool that is not Bash, with a command", { tool_name: "Shell", tool_input: { command: "rm -rf /ws/memory" } }, ALLOWED],
+      ["an MCP tool naming memory", { tool_name: "mcp__fs__write_file", tool_input: { file_path: "/ws/memory/a.md" } }, ALLOWED],
+      ["the memory tool itself", { tool_name: "mcp__tomo-internal__memory_write", tool_input: { path: "projects/a.md" } }, ALLOWED],
+    ];
+
+    it("answers every call as before, and logs a refusal the same way", async () => {
+      const warn = vi.spyOn(log, "warn").mockImplementation(() => undefined);
+      const hook = hookFor("/ws");
+      for (const [label, input, expected] of table) {
+        warn.mockClear();
+        expect(await hook(input), label).toStrictEqual(expected);
+        if (expected === DENY) {
+          expect(warn.mock.calls, label).toEqual([[{ key: "task:s1", tool: input.tool_name }, "Blocked a sub-session's write to memory or a prompt file"]]);
+        } else {
+          expect(warn, label).not.toHaveBeenCalled();
+        }
+      }
+    });
+
+    it("when the judgement throws, denies only a call whose input names a protected path", async () => {
+      const warn = vi.spyOn(log, "warn").mockImplementation(() => undefined);
+      // No cwd: resolving a relative path throws inside the judgement.
+      const hook = hookFor(undefined as unknown as string);
+      expect(await hook({ tool_name: "Write", tool_input: { file_path: "workspace/memory/a.md" } })).toStrictEqual(DENY);
+      expect(warn.mock.calls).toEqual([
+        [{ err: expect.any(Error), key: "task:s1", tool: "Write", denied: true }, "Sub-session memory guard failed to judge a tool call"],
+        [{ key: "task:s1", tool: "Write" }, "Blocked a sub-session's write to memory or a prompt file"],
+      ]);
+      warn.mockClear();
+      expect(await hook({ tool_name: "Write", tool_input: { file_path: "notes.md" } })).toStrictEqual(ALLOWED);
+      expect(warn.mock.calls).toEqual([
+        [{ err: expect.any(Error), key: "task:s1", tool: "Write", denied: false }, "Sub-session memory guard failed to judge a tool call"],
+      ]);
+      expect(subsessionMemoryGuardHooks("task:s1", "/ws", "/ws").PreToolUse[0].onFailure).toBe("block");
+    });
   });
 });
 

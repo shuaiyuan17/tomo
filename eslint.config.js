@@ -17,11 +17,15 @@ const CLAUDE_SDK_ALLOWLIST = [
   "src/agent/mcp-auth-prompts.ts",
   "src/lcm/chain-check.ts",
   "src/lcm/force-summarizer.ts",
-  "src/mcp/**",
+  "src/mcp/claude-server.ts",
   "src/workspace/system-prompt-blocks.ts",
 ];
-// Types only (MCP configs and elicitation in its deps): no SDK value.
-const CLAUDE_SDK_TYPES_ONLY = ["src/agent/live-session-manager.ts"];
+// Types only (MCP server configs, and elicitation in the manager's deps): no SDK value.
+const CLAUDE_SDK_TYPES_ONLY = [
+  "src/agent/live-session-manager.ts",
+  "src/mcp/external-config.ts",
+  "src/mcp/oauth.ts",
+];
 const restrictClaudeSdk = (allowTypeImports) => ["error", {
   paths: [{ name: CLAUDE_SDK, message: CLAUDE_SDK_MESSAGE, allowTypeImports }],
   patterns: [{ group: [`${CLAUDE_SDK}/*`], message: CLAUDE_SDK_MESSAGE, allowTypeImports }],

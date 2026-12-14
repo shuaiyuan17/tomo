@@ -3272,6 +3272,56 @@ describe("a session without the optional capabilities (no background tasks, no t
   }
   const warnings = () => [...vi.mocked(log.warn).mock.calls, ...vi.mocked(log.error).mock.calls].map(([, message]) => message);
 
+  // The order the manager promises its runtime (claude-runtime.ts): the
+  // runtime's record is repaired before the first await, and the session is
+  // opened after the last one.
+  it("prepares a resume before the external MCP setup and the usage baseline, and opens the session after both", async () => {
+    const order: string[] = [];
+    const runtime: ClaudeSessionRuntime = {
+      name: "ordered",
+      prepareResume: ({ key, resumeId }) => { order.push(`prepareResume ${key} ${resumeId}`); },
+      open: ({ resumeId }) => { order.push(`open ${resumeId}`); return new BareSession(); },
+    };
+    const manager = new LiveSessionManager(makeDeps({
+      // Each read of the stored id queues a microtask: one that runs before
+      // prepareResume means the manager yielded between choosing the session
+      // to resume and repairing it.
+      getSdkSessionId: () => { order.push("getSdkSessionId"); queueMicrotask(() => order.push("yield")); return "stored-1"; },
+      buildExternalMcpServers: async () => { order.push("buildExternalMcpServers"); await Promise.resolve(); order.push("buildExternalMcpServers done"); return {}; },
+      getUsageBaseline: async () => { order.push("getUsageBaseline"); await Promise.resolve(); order.push("getUsageBaseline done"); return undefined; },
+    }), runtime);
+
+    await expect(manager.runWithRetry({ key: "telegram:1", prompt: "hello" })).resolves.toBe("ok");
+
+    const prepared = order.indexOf("prepareResume telegram:1 stored-1");
+    expect(order[prepared - 1]).toBe("getSdkSessionId");
+    // Nothing but id reads (and their microtasks) before it: no MCP setup, no baseline.
+    expect(order.slice(0, prepared).filter((step) => step !== "yield" && step !== "getSdkSessionId")).toEqual([]);
+    expect(order.slice(prepared).filter((step) => step !== "yield" && step !== "getSdkSessionId")).toEqual([
+      "prepareResume telegram:1 stored-1",
+      "buildExternalMcpServers", "buildExternalMcpServers done",
+      "getUsageBaseline", "getUsageBaseline done",
+      "open stored-1",
+    ]);
+    expect(order.filter((step) => step.startsWith("prepareResume"))).toHaveLength(1);
+  });
+
+  it("does not prepare a resume for a conversation with no stored session", async () => {
+    const order: string[] = [];
+    const runtime: ClaudeSessionRuntime = {
+      name: "ordered",
+      prepareResume: () => { order.push("prepareResume"); },
+      open: () => { order.push("open"); return new BareSession(); },
+    };
+    const manager = new LiveSessionManager(makeDeps({
+      buildExternalMcpServers: async () => { order.push("buildExternalMcpServers"); return {}; },
+    }), runtime);
+
+    await manager.runWithRetry({ key: "telegram:1", prompt: "hello" });
+
+    expect(order).toEqual(["buildExternalMcpServers", "open"]);
+  });
+
   it("runs a turn, and the pre-turn MCP and skills checks of the next one are skipped without a warning", async () => {
     const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = require("node:fs") as typeof import("node:fs");
     const { join } = require("node:path") as typeof import("node:path");

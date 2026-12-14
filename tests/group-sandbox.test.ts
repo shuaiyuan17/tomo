@@ -60,7 +60,7 @@ vi.mock("../src/logger.js", () => ({
 const { groupPathPolicy, groupPathDenial, groupPathDenialReason, effectiveGroupSandbox, isValidExtraPath, reachesTomoHome } = await import("../src/agent/group-fs-policy.js");
 const { log } = await import("../src/logger.js");
 const { sandboxedBashCommand, sandboxProfileText, SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH, SANDBOX_MACH_DENY, kernelRealPath, shellSingleQuote } = await import("../src/agent/bash-sandbox.js");
-const { privateMemoryGuardHooks, attachmentBarredFor } = await import("../src/agent/private-memory-guard.js");
+const { privateMemoryGuardHooks, attachmentBarredFor, isPrivateMemoryAccess } = await import("../src/agent/private-memory-guard.js");
 const { loadedSettingsFiles } = await import("../src/agent/setting-sources.js");
 const { DeliveryPipeline } = await import("../src/agent/delivery-pipeline.js");
 
@@ -555,6 +555,87 @@ describe("an unsandboxed group behaves as before", () => {
     expect(await h({ tool_name: "Read", tool_input: { file_path: EXTERNAL } })).toEqual({});
     expect(denied(await h({ tool_name: "Read", tool_input: { file_path: PRIVATE } }))).toBe(true);
     expect(denied(await h({ tool_name: "Read", tool_input: { file_path: DATA } }))).toBe(true);
+  });
+});
+
+// A file tool expands a leading `~` itself, so `~/…/memory/private/x` names
+// the same file as its absolute spelling. On a sandboxed group turn the group
+// path policy (which expands `~`) refuses it; an unsandboxed group skips that
+// policy, so the private-memory, data and home checks must expand it on their
+// own. HOME is pointed at the fixture so that `~` leads into it.
+describe("a `~` path on a private-memory-barred turn", () => {
+  const realHome = process.env.HOME;
+  beforeAll(() => { process.env.HOME = fx.root; });
+  afterAll(() => { process.env.HOME = realHome; });
+  const tilde = (absolute: string) => `~${absolute.slice(fx.root.length)}`;
+  const fileCalls = (file: string): Array<{ tool_name: string; tool_input: unknown }> => [
+    { tool_name: "Read", tool_input: { file_path: file } },
+    { tool_name: "Edit", tool_input: { file_path: file, old_string: "a", new_string: "b" } },
+    { tool_name: "Write", tool_input: { file_path: file, content: "x" } },
+    { tool_name: "MultiEdit", tool_input: { file_path: file, edits: [] } },
+    { tool_name: "NotebookEdit", tool_input: { notebook_path: file, new_source: "x" } },
+  ];
+
+  it("the fixture is under the home the guard expands `~` to (control)", () => {
+    expect(homedir()).toBe(fx.root);
+    expect(tilde(PRIVATE).startsWith("~/")).toBe(true);
+  });
+
+  for (const [label, entry] of [["an unsandboxed group", { unsandboxed: true }], ["a sandboxed group", undefined]] as const) {
+    describe(label, () => {
+      it.each(["Read", "Edit", "Write", "MultiEdit", "NotebookEdit"])("%s of private memory spelled with `~` is denied", async (tool) => {
+        const call = fileCalls(tilde(PRIVATE)).find((c) => c.tool_name === tool)!;
+        expect(denied(await hook(entry)(call))).toBe(true);
+      });
+
+      it("a `~` path that reaches private memory through a link or a `..` detour is denied", async () => {
+        const link = join(fx.ws, "tilde-link");
+        if (!existsSync(link)) symlinkSync(join(fx.ws, "memory", "private"), link);
+        expect(denied(await hook(entry)({ tool_name: "Read", tool_input: { file_path: `${tilde(link)}/note.txt` } }))).toBe(true);
+        expect(denied(await hook(entry)({ tool_name: "Read", tool_input: { file_path: `${tilde(join(fx.ws, "memory"))}/x/../private/note.txt` } }))).toBe(true);
+        expect(denied(await hook(entry)({ tool_name: "Read", tool_input: { file_path: tilde(join(fx.ws, "memory", "private")) } }))).toBe(true);
+      });
+
+      it("Tomo's data directory and a write to the home, spelled with `~`, are denied", async () => {
+        expect(denied(await hook(entry)({ tool_name: "Read", tool_input: { file_path: tilde(DATA) } }))).toBe(true);
+        expect(denied(await hook(entry)({ tool_name: "Write", tool_input: { file_path: tilde(join(fx.ws, "home", "scene.json")), content: "{}" } }))).toBe(true);
+      });
+
+      it("a search rooted at, in or above private memory through `~` is denied", async () => {
+        const privateDir = tilde(join(fx.ws, "memory", "private"));
+        expect(denied(await hook(entry)({ tool_name: "Grep", tool_input: { pattern: "x", path: privateDir } }))).toBe(true);
+        expect(denied(await hook(entry)({ tool_name: "Glob", tool_input: { pattern: "*", path: privateDir } }))).toBe(true);
+        expect(denied(await hook(entry)({ tool_name: "Glob", tool_input: { pattern: `${privateDir}/*.txt` } }))).toBe(true);
+        expect(denied(await hook(entry)({ tool_name: "Grep", tool_input: { pattern: "x", path: tilde(join(fx.ws, "memory")) } }))).toBe(true);
+      });
+
+      it("an attachment spelled with `~` into private memory is refused", async () => {
+        expect(denied(await hook(entry)({ tool_name: "mcp__tomo-internal__send_message", tool_input: { target: "owner", message: `here MEDIA:${tilde(PRIVATE)}` } }))).toBe(true);
+      });
+    });
+  }
+
+  // The predicate alone, as the web process uses it to withhold a call's
+  // output: no hook, no group policy in front of it.
+  it("isPrivateMemoryAccess judges a `~` path and a `~` search root by itself", () => {
+    const ctx = { cwd: fx.ws, memoryDir: join(fx.ws, "memory"), privateDir: join(fx.ws, "memory", "private") };
+    const privateDir = tilde(ctx.privateDir);
+    expect(isPrivateMemoryAccess("Read", { file_path: tilde(PRIVATE) }, ctx)).toBe(true);
+    expect(isPrivateMemoryAccess("NotebookEdit", { notebook_path: tilde(PRIVATE) }, ctx)).toBe(true);
+    expect(isPrivateMemoryAccess("Glob", { pattern: "*", path: privateDir }, ctx)).toBe(true);
+    expect(isPrivateMemoryAccess("Glob", { pattern: `${privateDir}/*.md`, path: fx.external }, ctx)).toBe(true);
+    expect(isPrivateMemoryAccess("Grep", { pattern: "x", path: tilde(ctx.memoryDir), glob: "private/*.txt" }, ctx)).toBe(true);
+    expect(isPrivateMemoryAccess("Read", { file_path: tilde(PUBLIC) }, ctx)).toBe(false);
+    expect(isPrivateMemoryAccess("Glob", { pattern: "*.md", path: tilde(join(fx.ws, "notes")) }, ctx)).toBe(false);
+  });
+
+  it("an unsandboxed group still reads and writes ordinary files spelled with `~`", async () => {
+    const h = hook({ unsandboxed: true });
+    expect(await h({ tool_name: "Read", tool_input: { file_path: tilde(PUBLIC) } })).toEqual({});
+    expect(await h({ tool_name: "Write", tool_input: { file_path: tilde(join(fx.ws, "notes.md")), content: "x" } })).toEqual({});
+    expect(await h({ tool_name: "Read", tool_input: { file_path: tilde(EXTERNAL) } })).toEqual({});
+    // Not a home path at all: `~user` and a `~` in the middle are left as spelled.
+    expect(await h({ tool_name: "Read", tool_input: { file_path: "notes/~/memory/private/x" } })).toEqual({});
   });
 });
 

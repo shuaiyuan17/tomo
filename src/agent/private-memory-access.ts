@@ -41,6 +41,22 @@ export function attachmentPathsIn(message: string): string[] {
 }
 
 /**
+ * {@link landsInPrivate} for a path a tool was handed, as spelled AND with a
+ * leading `~` expanded. A file tool expands `~` itself and `path.resolve`
+ * does not: unexpanded, `~/.tomo/workspace/memory/private/x` resolves to
+ * `<cwd>/~/…` and lands nowhere. Both spellings are judged, so the answer
+ * does not depend on which tool expands it, and each goes through the same
+ * three rules (lexical, real path, `..` under the tree). This check stands on
+ * its own: the group path policy also expands `~`, but an unsandboxed group
+ * skips that policy.
+ */
+function toolPathLandsIn(p: string, ctx: { cwd: string; memoryDir: string; privateDir: string }): boolean {
+  if (landsInPrivate(p, ctx)) return true;
+  const expanded = expandTilde(p);
+  return expanded !== p && landsInPrivate(expanded, ctx);
+}
+
+/**
  * Would this file-tool call WRITE at-or-inside Tomo's home (`<ws>/home/`)?
  *
  * The second barred directory, write-only: a scene is not private, so reading
@@ -55,7 +71,7 @@ export function isHomeWrite(toolName: string, toolInput: unknown, ctx: { cwd: st
   const ti = toolInput as Record<string, unknown>;
   const p = filePathOf(toolName, ti);
   if (typeof p !== "string") return false;
-  return landsInPrivate(p, { cwd: ctx.cwd, memoryDir: ctx.homeDir, privateDir: ctx.homeDir });
+  return toolPathLandsIn(p, { cwd: ctx.cwd, memoryDir: ctx.homeDir, privateDir: ctx.homeDir });
 }
 
 /**
@@ -211,26 +227,29 @@ export function isPrivateMemoryAccess(
     case "MultiEdit": {
       const p = ti.file_path;
       if (typeof p !== "string") return false;
-      return landsInPrivate(p, ctx);
+      return toolPathLandsIn(p, ctx);
     }
     case "NotebookEdit": {
       const p = ti.notebook_path;
       if (typeof p !== "string") return false;
-      return landsInPrivate(p, ctx);
+      return toolPathLandsIn(p, ctx);
     }
     case "Glob": {
       const rootRaw = typeof ti.path === "string" ? ti.path : ctx.cwd;
       // A search rooted AT private/ (or reached through a symlink into it) is
       // denied on the root alone, whatever the pattern says.
-      if (landsInPrivate(rootRaw, ctx)) return true;
+      if (toolPathLandsIn(rootRaw, ctx)) return true;
       const pattern = typeof ti.pattern === "string" ? ti.pattern : "";
-      return globReachesPrivate(rootRaw, pattern, ctx);
+      // Root and pattern as spelled, and each with a leading `~` expanded.
+      return [...new Set([rootRaw, expandTilde(rootRaw)])].some((root) =>
+        [...new Set([pattern, expandTilde(pattern)])].some((spelled) => globReachesPrivate(root, spelled, ctx)));
     }
     case "Grep": {
       const rootRaw = typeof ti.path === "string" ? ti.path : ctx.cwd;
-      if (landsInPrivate(rootRaw, ctx)) return true;
+      if (toolPathLandsIn(rootRaw, ctx)) return true;
       const glob = typeof ti.glob === "string" ? ti.glob : "";
-      return grepReachesPrivate(rootRaw, glob, ctx);
+      return [...new Set([rootRaw, expandTilde(rootRaw)])].some((root) =>
+        [...new Set([glob, expandTilde(glob)])].some((spelled) => grepReachesPrivate(root, spelled, ctx)));
     }
     case "Bash": {
       const cmd = ti.command;

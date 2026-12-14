@@ -461,8 +461,8 @@ function toolPathOf(toolInput: unknown): string {
  * True when it must be dropped. The attachment is a read — the channel opens
  * the file and puts it in the chat — so a sandboxed group is held to the same
  * read policy as its file tools (allowed roots and extras, minus the permanent
- * denies); an unsandboxed group to the private-memory and permanent denies
- * alone. Used by reply delivery and by direct sends; the tool guard judges
+ * denies); an unsandboxed group to the private-memory, other-group and
+ * permanent denies alone. Used by reply delivery and by direct sends; the tool guard judges
  * `send_message` the same way.
  */
 export function attachmentBarredFor(
@@ -473,6 +473,12 @@ export function attachmentBarredFor(
   groupSandbox: () => GroupSandboxConfig | undefined,
 ): boolean {
   if (isPrivateAttachmentPath(path)) return true;
+  // Another group's memory folder, as the tool guard refuses a read of it:
+  // what a turn may not read it may not ship either, sandboxed or not.
+  const ownGroup = groupKeyFor(bar, sessionKey, scopedCallerKey);
+  const ownGroupDir = ownGroup ? groupMemoryDir(ownGroup) : undefined;
+  const groupCtx = { cwd: config.workspaceDir, memoryDir: MEMORY_DIR, ownGroupDir, otherGroupDirs: otherGroupMemoryDirs(MEMORY_DIR, ownGroupDir) };
+  if (isOtherGroupMemoryAccess("Read", { file_path: path }, groupCtx)) return true;
   const group = groupEntryFor(bar, sessionKey, groupSandbox, scopedCallerKey);
   if (group?.entry.unsandboxed) return false;
   return groupPathDenial("Read", { file_path: expandTilde(path) }, config.workspaceDir, groupPolicy(group?.entry, undefined, group?.key)) !== null;

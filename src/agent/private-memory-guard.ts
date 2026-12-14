@@ -5,14 +5,16 @@ import { HOME_SCENE_DIR, MEMORY_DIR, PRIVATE_MEMORY_DIR, PRIVATE_MEMORY_SUBDIR }
 import { sandboxedBashCommand } from "./bash-sandbox.js";
 import { MIXED_AUDIENCE_KEY } from "./audience.js";
 import { loadedSettingsFiles } from "./setting-sources.js";
-import { barredSearch, isHarnessDataAccess, isHomeWrite, isOtherGroupMemoryAccess, isPrivateMemoryAccess, otherGroupMemoryDirs, SEARCH_TOOLS, SEND_MESSAGE_TOOL } from "./private-memory-access.js";
+import { barredSearch, callIsBarredSearch, callIsHomeWrite, callReachesHarnessData, callReachesOtherGroupMemory, callReachesPrivateMemory, isHarnessDataAccess, isHomeWrite, isOtherGroupMemoryAccess, isPrivateMemoryAccess, otherGroupMemoryDirs, SEARCH_TOOLS, SEND_MESSAGE_TOOL } from "./private-memory-access.js";
 import { groupMemoryDir } from "../workspace/memory-index.js";
 export { barredSearch, isHarnessDataAccess, isHomeWrite, isPrivateMemoryAccess, SEARCH_TOOLS, SEND_MESSAGE_TOOL };
 import { join } from "node:path";
 import { landsInPrivate } from "./private-memory-reach.js";
 import { expandTilde } from "./bash-write-targets.js";
-import { groupPathDenial, groupPathDenialReason, groupPathPolicy, permanentGrantDenial, type GroupPathPolicy, type GroupSandboxConfig, type GroupSandboxEntry } from "./group-fs-policy.js";
+import { callGroupPathDenial, groupPathDenial, groupPathDenialReason, groupPathPolicy, permanentGrantDenial, type GroupPathPolicy, type GroupSandboxConfig, type GroupSandboxEntry } from "./group-fs-policy.js";
 import type { PermissionAssessment } from "../permissions/broker.js";
+import { ALLOW, deny, type GateDecision, type ToolCall, type ToolGate } from "../runtime/tool-gate.js";
+import { asPreToolUseHook, claudeToolCall } from "./claude-tool-call.js";
 
 // ---------------------------------------------------------------------------
 // Group-session guard for memory/private/
@@ -181,23 +183,35 @@ export const BARRED_TURN_TOOLS: ReadonlySet<string> = new Set([
   MONITOR_TOOL, "Workflow", "CronCreate", "ScheduleWakeup", "RemoteTrigger",
 ]);
 
-/** PreToolUse hook that denies tool calls that could surface DM-only memory
- *  in a session that is not entitled to it. Per SDK docs, PreToolUse denies
- *  bypass canUseTool, so this enforces even in bypassPermissions mode. See
+/** The guard that denies tool calls that could surface DM-only memory in a
+ *  session that is not entitled to it, as a {@link ToolGate}: it judges a
+ *  runtime-neutral `ToolCall` and answers allow, refuse, or (for the shell)
+ *  allow with the input rewritten. {@link privateMemoryGuardHooks} is this
+ *  gate as a Claude PreToolUse hook; per SDK docs, PreToolUse denies bypass
+ *  canUseTool, so this enforces even in bypassPermissions mode. See
  *  {@link isPrivateMemoryAccess} for per-tool rules — substring matching wasn't
  *  enough since parent-dir scans, alternate relative paths, and shell `cd`
  *  tricks reach private/ without spelling the full path.
  *
+ *  WHAT IT READS OFF THE CALL. The `kind` and its normalized fields wherever
+ *  they carry what a rule needs: the shell's `command`, a `read` / `write`
+ *  path, a search's `path` and pattern, the MCP server and tool, the caller.
+ *  `name` and `input` where they do not: the tools refused by name
+ *  ({@link barredToolDenial}), the text of a `send_message`, the path on a
+ *  permission card ({@link toolPathOf}), the rewrite (which copies the whole
+ *  raw input), and the log lines, which name the tool as the model knows it.
+ *
  *  `bar` is a GETTER, resolved on every tool call, not a boolean fixed when the
- *  hook is built. The hook is installed once per live session
+ *  gate is built. The gate is installed once per live session
  *  (live-session-manager.ts), but a dm: session's entitlement changes turn to
  *  turn while a group is summoned into it — a fixed boolean would either leave
  *  the summoned window open or lock the owner out of their own memory for the
  *  life of the session.
  *
- *  BASH IS REWRITTEN, NOT DENIED, while the bar is up. The command is wrapped in
+ *  THE SHELL IS REWRITTEN, NOT DENIED, while the bar is up. The command is wrapped in
  *  a `sandbox-exec` profile that denies `memory/private/` in the kernel
- *  (`./bash-sandbox.ts`) and handed back through the hook's `updatedInput`, so
+ *  (`./bash-sandbox.ts`) and handed back as the decision's `rewrite` (for
+ *  Claude: the hook's `updatedInput`), so
  *  the turn keeps its shell and the directory stays unreachable however the path
  *  is spelled. `updatedInput` is the SDK's documented seam for this
  *  ("`updatedInput` - Modified tool input (PreToolUse only)") and is returned
@@ -213,177 +227,139 @@ export const BARRED_TURN_TOOLS: ReadonlySet<string> = new Set([
  *  `agentProfileGuardHooks` (agent-profile-guard.ts) fails OPEN for a subagent
  *  type with no profile, so a subagent is not a way round the bar only because
  *  this guard is not scoped to the main thread. */
-export function privateMemoryGuardHooks(
+export function privateMemoryGate(
   sessionKey: string | undefined,
   bar: () => PrivateMemoryBar | null,
   pluginDirs: () => readonly string[] = () => [],
   /**
    * The group config this call is judged by. `once`: may this call use the
    * session's Allow-once grants? Only a FOREGROUND call of the MAIN agent may
-   * (see {@link mayUseOnceGrants}); a getter that has no such grants ignores it.
+   * (see {@link callMayUseOnceGrants}); a getter that has no such grants ignores it.
    */
   groupSandbox: (opts: { once: boolean }) => GroupSandboxConfig | undefined = () => undefined,
   scopedCallerKey: () => string | undefined = () => undefined,
-  /** Told of each sandboxed Bash command and each file-tool call the group
+  /** Told of each sandboxed shell command and each file-tool call the group
    *  policy refuses: the card of a later `request_permission` shows it as the
    *  trigger. Observational only; it decides nothing. */
   noteCall: (text: string) => void = () => {},
-) {
+): ToolGate {
   const ctx = { cwd: config.workspaceDir, memoryDir: MEMORY_DIR, privateDir: PRIVATE_MEMORY_DIR };
   const homeCtx = { cwd: config.workspaceDir, homeDir: HOME_SCENE_DIR };
   const dataCtx = { cwd: config.workspaceDir, dataDirs: harnessDataDirs() };
   const searchCtx = { cwd: config.workspaceDir, barredDirs: [PRIVATE_MEMORY_DIR, ...dataCtx.dataDirs] };
-  // The settings files the query actually loads, so the Bash arm can refuse when
+  // The settings files the query actually loads, so the shell arm can refuse when
   // one of them carries a PreToolUse hook that could undo the sandbox rewrite.
   // Derived from the same constant the query option uses (setting-sources.ts) —
   // the list must not be able to drift.
   const settingsFiles = loadedSettingsFiles(config.workspaceDir);
-  return {
-    PreToolUse: [{
-      // Fail CLOSED: by default a callback that throws lets the tool call through
-      // (and under bypassPermissions nothing else stops it). A security guard
-      // must deny instead, so a crash here blocks the call.
-      onFailure: "block" as const,
-      hooks: [async (input: { tool_name: string; tool_input: unknown; agent_id?: string }) => {
-        // Cheap check first: `bar()` is a map lookup, `isPrivateMemoryAccess`
-        // can hit the filesystem. Order does not affect the outcome.
-        const reason = bar();
-        if (!reason) return {};
-        const outlives = barredToolDenial(input.tool_name, reason);
-        if (outlives) {
-          log.warn(
-            { key: sessionKey, tool: input.tool_name, bar: reason },
-            "Blocked a tool that is unavailable on a private-memory-barred turn",
-          );
-          return {
-            hookSpecificOutput: {
-              hookEventName: "PreToolUse" as const,
-              permissionDecision: "deny" as const,
-              permissionDecisionReason: outlives,
-            },
-          };
-        }
-        const isBash = input.tool_name === "Bash";
-        const once = mayUseOnceGrants(input);
-        const sandboxFor = () => groupSandbox({ once });
-        if (isBash) {
-          // A turn belonging to an allowlisted group runs Bash UNSANDBOXED.
-          // That is full trust, not a narrower hole: the Read/Edit/Glob/Grep/
-          // MEDIA denials below still fire, but an unsandboxed shell can read
-          // the same paths, so allowlisting a group hands its participants the
-          // owner's private memory through Bash.
-          const group = groupEntryFor(reason, sessionKey, sandboxFor, scopedCallerKey);
-          if (group?.entry.unsandboxed) {
-            log.info(
-              { key: sessionKey, tool: input.tool_name, allowlistedKey: group.key, bar: reason },
-              "Bash allowed unsandboxed for allowlisted group",
-            );
-            return {};
-          }
-          const sandboxed = sandboxedBashInput(input.tool_input, {
-            settingsFiles,
-            pluginDirs: pluginDirs(),
-          }, groupPolicy(group?.entry, dataCtx.dataDirs, group?.key));
-          if (sandboxed) {
-            if (typeof (input.tool_input as { command?: unknown }).command === "string") {
-              noteCall((input.tool_input as { command: string }).command);
-            }
-            log.info(
-              { key: sessionKey, tool: input.tool_name, bar: reason },
-              "Sandboxed Bash on a private-memory-barred turn",
-            );
-            return {
-              hookSpecificOutput: {
-                hookEventName: "PreToolUse" as const,
-                updatedInput: sandboxed,
-              },
-            };
-          }
-        } else if (!isPrivateMemoryAccess(input.tool_name, input.tool_input, ctx)) {
-          // Searches, structurally: rooted at, inside or above any barred dir
-          // is refused, whatever the pattern says (the predicates above judge
-          // the pattern, which is the arm that kept leaking).
-          if (SEARCH_TOOLS.has(input.tool_name) && barredSearch(input.tool_name, input.tool_input, searchCtx)) {
-            log.warn({ key: sessionKey, tool: input.tool_name, bar: reason }, "Blocked a search over a barred directory");
-            return {
-              hookSpecificOutput: {
-                hookEventName: "PreToolUse" as const,
-                permissionDecision: "deny" as const,
-                permissionDecisionReason: barredSearchDenialReason(reason),
-              },
-            };
-          }
-          // Other groups' memory folders, reads and writes: what one group
-          // saved is not another's to read.
-          const ownGroup = groupKeyFor(reason, sessionKey, scopedCallerKey);
-          const ownGroupDir = ownGroup ? groupMemoryDir(ownGroup) : undefined;
-          const groupCtx = { cwd: config.workspaceDir, memoryDir: MEMORY_DIR, ownGroupDir, otherGroupDirs: otherGroupMemoryDirs(MEMORY_DIR, ownGroupDir) };
-          if (isOtherGroupMemoryAccess(input.tool_name, input.tool_input, groupCtx)) {
-            log.warn({ key: sessionKey, tool: input.tool_name, bar: reason }, "Blocked access to another group's memory folder");
-            return {
-              hookSpecificOutput: {
-                hookEventName: "PreToolUse" as const,
-                permissionDecision: "deny" as const,
-                permissionDecisionReason: OTHER_GROUP_MEMORY_DENIAL,
-              },
-            };
-          }
-          // The third barred directory, reads and writes: Tomo's own data/.
-          if (isHarnessDataAccess(input.tool_name, input.tool_input, dataCtx)) {
-            log.warn({ key: sessionKey, tool: input.tool_name, bar: reason }, "Blocked access to Tomo's data directory on a private-memory-barred turn");
-            return {
-              hookSpecificOutput: {
-                hookEventName: "PreToolUse" as const,
-                permissionDecision: "deny" as const,
-                permissionDecisionReason: harnessDataDenialReason(reason),
-              },
-            };
-          }
-          // The second barred directory, write-only: Tomo's home.
-          if (isHomeWrite(input.tool_name, input.tool_input, homeCtx)) {
-            log.warn({ key: sessionKey, tool: input.tool_name, bar: reason }, "Blocked a write to the home on a private-memory-barred turn");
-            return {
-              hookSpecificOutput: {
-                hookEventName: "PreToolUse" as const,
-                permissionDecision: "deny" as const,
-                permissionDecisionReason: homeWriteDenialReason(reason),
-              },
-            };
-          }
-          // Everything else: the group path policy the Bash sandbox enforces,
-          // so the file tools cannot reach what the shell cannot (the config
-          // file, secrets/, the keychains, anything outside the workspace).
-          // An unsandboxed group keeps the guards above and nothing more.
-          const group = groupEntryFor(reason, sessionKey, sandboxFor, scopedCallerKey);
-          if (group?.entry.unsandboxed) return {};
-          const denial = groupPathDenial(input.tool_name, input.tool_input, config.workspaceDir, groupPolicy(group?.entry, dataCtx.dataDirs, group?.key));
-          if (!denial) return {};
-          noteCall(`${input.tool_name} ${toolPathOf(input.tool_input)}`.trim());
-          log.warn({ key: sessionKey, tool: input.tool_name, bar: reason }, "Blocked a file-tool call outside the group path policy");
-          return {
-            hookSpecificOutput: {
-              hookEventName: "PreToolUse" as const,
-              permissionDecision: "deny" as const,
-              permissionDecisionReason: groupPathDenialReason(denial),
-            },
-          };
-        }
-        log.warn(
-          { key: sessionKey, tool: input.tool_name, bar: reason },
-          isBash ? "Blocked Bash on a private-memory-barred turn" : "Blocked access to private memory",
+  // A gate that throws refuses the call (the adapter's entry says
+  // `onFailure: "block"`): nothing here is caught and turned into an allow.
+  return (call: ToolCall): GateDecision => {
+    // Cheap check first: `bar()` is a map lookup, the predicates below
+    // can hit the filesystem. Order does not affect the outcome.
+    const reason = bar();
+    if (!reason) return ALLOW;
+    // By NAME: these are single tools of one runtime, and no kind describes them.
+    const outlives = barredToolDenial(call.name, reason);
+    if (outlives) {
+      log.warn(
+        { key: sessionKey, tool: call.name, bar: reason },
+        "Blocked a tool that is unavailable on a private-memory-barred turn",
+      );
+      return deny(outlives);
+    }
+    const isShell = call.kind === "shell";
+    const once = callMayUseOnceGrants(call);
+    const sandboxFor = () => groupSandbox({ once });
+    if (isShell) {
+      // A turn belonging to an allowlisted group runs its shell UNSANDBOXED.
+      // That is full trust, not a narrower hole: the Read/Edit/Glob/Grep/
+      // MEDIA denials below still fire, but an unsandboxed shell can read
+      // the same paths, so allowlisting a group hands its participants the
+      // owner's private memory through Bash.
+      const group = groupEntryFor(reason, sessionKey, sandboxFor, scopedCallerKey);
+      if (group?.entry.unsandboxed) {
+        log.info(
+          { key: sessionKey, tool: call.name, allowlistedKey: group.key, bar: reason },
+          "Bash allowed unsandboxed for allowlisted group",
         );
-        return {
-          hookSpecificOutput: {
-            hookEventName: "PreToolUse" as const,
-            permissionDecision: "deny" as const,
-            permissionDecisionReason: isBash
-              ? privateMemoryBashDenial(reason)
-              : privateMemoryDenialReason(reason),
-          },
-        };
-      }],
-    }],
+        return ALLOW;
+      }
+      const sandboxed = sandboxedShellInput(call, {
+        settingsFiles,
+        pluginDirs: pluginDirs(),
+      }, groupPolicy(group?.entry, dataCtx.dataDirs, group?.key));
+      if (sandboxed) {
+        noteCall(sandboxed.original);
+        log.info(
+          { key: sessionKey, tool: call.name, bar: reason },
+          "Sandboxed Bash on a private-memory-barred turn",
+        );
+        return { allow: true, rewrite: sandboxed.input };
+      }
+    } else if (!callReachesPrivateMemory(call, ctx)) {
+      // Searches, structurally: rooted at, inside or above any barred dir
+      // is refused, whatever the pattern says (the predicates above judge
+      // the pattern, which is the arm that kept leaking).
+      if (callIsBarredSearch(call, searchCtx)) {
+        log.warn({ key: sessionKey, tool: call.name, bar: reason }, "Blocked a search over a barred directory");
+        return deny(barredSearchDenialReason(reason));
+      }
+      // Other groups' memory folders, reads and writes: what one group
+      // saved is not another's to read.
+      const ownGroup = groupKeyFor(reason, sessionKey, scopedCallerKey);
+      const ownGroupDir = ownGroup ? groupMemoryDir(ownGroup) : undefined;
+      const groupCtx = { cwd: config.workspaceDir, memoryDir: MEMORY_DIR, ownGroupDir, otherGroupDirs: otherGroupMemoryDirs(MEMORY_DIR, ownGroupDir) };
+      if (callReachesOtherGroupMemory(call, groupCtx)) {
+        log.warn({ key: sessionKey, tool: call.name, bar: reason }, "Blocked access to another group's memory folder");
+        return deny(OTHER_GROUP_MEMORY_DENIAL);
+      }
+      // The third barred directory, reads and writes: Tomo's own data/.
+      if (callReachesHarnessData(call, dataCtx)) {
+        log.warn({ key: sessionKey, tool: call.name, bar: reason }, "Blocked access to Tomo's data directory on a private-memory-barred turn");
+        return deny(harnessDataDenialReason(reason));
+      }
+      // The second barred directory, write-only: Tomo's home.
+      if (callIsHomeWrite(call, homeCtx)) {
+        log.warn({ key: sessionKey, tool: call.name, bar: reason }, "Blocked a write to the home on a private-memory-barred turn");
+        return deny(homeWriteDenialReason(reason));
+      }
+      // Everything else: the group path policy the shell sandbox enforces,
+      // so the file tools cannot reach what the shell cannot (the config
+      // file, secrets/, the keychains, anything outside the workspace).
+      // An unsandboxed group keeps the guards above and nothing more.
+      const group = groupEntryFor(reason, sessionKey, sandboxFor, scopedCallerKey);
+      if (group?.entry.unsandboxed) return ALLOW;
+      const denial = callGroupPathDenial(call, config.workspaceDir, groupPolicy(group?.entry, dataCtx.dataDirs, group?.key));
+      if (!denial) return ALLOW;
+      noteCall(`${call.name} ${toolPathOf(call.input)}`.trim());
+      log.warn({ key: sessionKey, tool: call.name, bar: reason }, "Blocked a file-tool call outside the group path policy");
+      return deny(groupPathDenialReason(denial));
+    }
+    log.warn(
+      { key: sessionKey, tool: call.name, bar: reason },
+      isShell ? "Blocked Bash on a private-memory-barred turn" : "Blocked access to private memory",
+    );
+    return deny(isShell ? privateMemoryBashDenial(reason) : privateMemoryDenialReason(reason));
   };
+}
+
+/**
+ * {@link privateMemoryGate} as the Claude PreToolUse entry: one entry, one
+ * hook, `onFailure: "block"` (by default a callback that throws lets the tool
+ * call through, and under bypassPermissions nothing else stops it; a security
+ * guard must deny instead, so a crash here blocks the call). Same parameters
+ * as the gate.
+ */
+export function privateMemoryGuardHooks(
+  sessionKey: string | undefined,
+  bar: () => PrivateMemoryBar | null,
+  pluginDirs: () => readonly string[] = () => [],
+  groupSandbox: (opts: { once: boolean }) => GroupSandboxConfig | undefined = () => undefined,
+  scopedCallerKey: () => string | undefined = () => undefined,
+  noteCall: (text: string) => void = () => {},
+) {
+  return asPreToolUseHook(privateMemoryGate(sessionKey, bar, pluginDirs, groupSandbox, scopedCallerKey, noteCall));
 }
 
 /**
@@ -416,19 +392,26 @@ function groupEntryFor(
 
 /**
  * May this tool call use an Allow-once grant? Only the main agent's own FILE
- * TOOL calls (Read, Write, Edit, Grep, Glob, ...), never Bash.
+ * TOOL calls (Read, Write, Edit, Grep, Glob, ...), never the shell.
  *
  * Bash is out entirely, foreground included: a sandbox profile is inherited by
  * every process the command starts, and a child that detaches (`setsid`,
  * `nohup … &`, a daemonizing tool) keeps running, with the grant, after the
  * turn has ended, where neither the turn's end nor a revoke can reach it. A
  * file-tool call is one operation in this process and ends with the call.
- * A subagent (the hook input carries `agent_id`) is not the turn the owner
- * answered. Always-allow grants are config, and reach both.
+ * A subagent (the call's `caller` has an `agentId`; for Claude, the hook input
+ * carries `agent_id`) is not the turn the owner answered. Always-allow grants are config, and reach both.
  */
+export function callMayUseOnceGrants(call: ToolCall): boolean {
+  // A subagent made the call exactly when the caller has an id; an agent type
+  // alone is the main thread of an agent session.
+  if (call.caller?.agentId !== undefined) return false;
+  return call.kind !== "shell";
+}
+
+/** {@link callMayUseOnceGrants} for a Claude PreToolUse payload (a truthy `agent_id`: a subagent). */
 export function mayUseOnceGrants(input: { tool_name: string; tool_input: unknown; agent_id?: string }): boolean {
-  if (input.agent_id) return false;
-  return input.tool_name !== "Bash";
+  return callMayUseOnceGrants(claudeToolCall(input.tool_name, input.tool_input, input.agent_id ? { agentId: input.agent_id } : undefined));
 }
 
 /**
@@ -449,7 +432,12 @@ export function groupKeyFor(
   return steering;
 }
 
-/** The path a file tool was pointed at, for the trigger line on a permission card. */
+/**
+ * The path a file tool was pointed at, for the trigger line on a permission
+ * card. Read from the raw input, in this order whatever the tool: the kind's
+ * normalized path is one field per tool (a notebook's `notebook_path`, a
+ * search's `path`), and this line has always taken the first of the three.
+ */
 function toolPathOf(toolInput: unknown): string {
   const ti = toolInput && typeof toolInput === "object" ? toolInput as Record<string, unknown> : {};
   const p = ti.file_path ?? ti.notebook_path ?? ti.path;
@@ -539,11 +527,29 @@ export function sandboxedBashInput(
   /** The group path policy the profile enforces. Required for the same reason. */
   policy: GroupPathPolicy,
 ): Record<string, unknown> | null {
-  if (!toolInput || typeof toolInput !== "object") return null;
-  const ti = toolInput as Record<string, unknown>;
-  if (typeof ti.command !== "string") return null;
-  const command = sandboxedBashCommand(ti.command, policy, scan);
-  return command === null ? null : { ...ti, command };
+  return sandboxedShellInput(claudeToolCall("Bash", toolInput), scan, policy)?.input ?? null;
+}
+
+/**
+ * {@link sandboxedBashInput} on a `ToolCall`: the complete replacement input
+ * and the command it wraps, or `null` to withhold the shell.
+ *
+ * The command is the call's normalized `command` (set only when the runtime
+ * sent a string: never coerced). The replacement is every field of the RAW
+ * input, copied, with the wrapped line under `command`, the field the Bash
+ * tool reads it from: a runtime whose shell tool names that field otherwise
+ * has to say so before this rewrite is of use to it. A raw input that is not
+ * an object cannot be copied, so it gets no rewrite either.
+ */
+function sandboxedShellInput(
+  call: ToolCall,
+  scan: { settingsFiles: readonly string[]; pluginDirs: readonly string[] },
+  policy: GroupPathPolicy,
+): { input: Record<string, unknown>; original: string } | null {
+  if (call.kind !== "shell" || typeof call.command !== "string") return null;
+  if (!call.input || typeof call.input !== "object") return null;
+  const command = sandboxedBashCommand(call.command, policy, scan);
+  return command === null ? null : { input: { ...(call.input as Record<string, unknown>), command }, original: call.command };
 }
 
 /**

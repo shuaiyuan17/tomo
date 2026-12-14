@@ -546,8 +546,42 @@ export function buildSdkEnv(args: {
  *  case `mergeHooks` exists for — the old `Object.assign` would have dropped
  *  the private-memory bar the moment this second one was added. Exported so a
  *  test can assert both entries are present, and that the private-memory guard
- *  is the LAST of them (see the comment at its registration). */
-export function buildHooksOption(args: {
+ *  is the LAST of them (see the comment at its registration).
+ *
+ *  THE ORDER IS DATA: {@link installedHooks} lists what this session installs,
+ *  in order and by name, and this merges that list. */
+export function buildHooksOption(args: BuildHooksArgs) {
+  const hooks: Record<string, unknown[]> = {};
+  for (const installed of installedHooks(args)) mergeHooks(hooks, installed.hooks);
+  return Object.keys(hooks).length > 0 ? { hooks } : {};
+}
+
+/** One producer of hooks a session installs: a tool gate (a `PreToolUse`
+ *  entry) or one of the other hooks (redaction, the nudge, the compact mark). */
+export interface InstalledHooks {
+  name: string;
+  hooks: Record<string, unknown>;
+}
+
+/** The name of the private-memory gate in {@link installedHooks}. */
+export const PRIVATE_MEMORY_GATE = "private-memory";
+
+/**
+ * The private-memory gate must be the LAST producer of a `PreToolUse` entry
+ * (see the comment at its place in {@link installedHooks}). Checked when the
+ * option is built, so a gate added after it is a session that does not start,
+ * not a sandbox rewrite that is silently dropped. Exported for tests.
+ */
+export function assertPrivateMemoryGateLast(installed: readonly InstalledHooks[]): void {
+  const at = installed.findIndex((entry) => entry.name === PRIVATE_MEMORY_GATE);
+  if (at === -1) return;
+  const after = installed.slice(at + 1).filter((entry) => "PreToolUse" in entry.hooks);
+  if (after.length > 0) {
+    throw new Error(`The private-memory gate must be the last PreToolUse hook; installed after it: ${after.map((entry) => entry.name).join(", ")}`);
+  }
+}
+
+export interface BuildHooksArgs {
   sessionKey?: string;
   /** Per-call reason this session may not reach `memory/private/`, or null
    *  when it may. Undefined ⇒ the guard is not installed. */
@@ -594,53 +628,64 @@ export function buildHooksOption(args: {
   /** Every other session: memory Markdown is written by the memory tools only
    *  (memory-store-guard.ts). The mode is read per call. */
   memoryStoreGuard?: () => MemoryStoreGuardMode;
-}) {
-  const hooks: Record<string, unknown[]> = {};
+}
+
+/**
+ * What this session installs, IN ORDER: the tool gates (each one `PreToolUse`
+ * entry with one hook) and, between them where they have always been, the
+ * hooks that are not gates (`PostToolUse`, `PostToolBatch`, `PostCompact`).
+ * The order of the gates is tomo's own and is this list; the CLI still runs
+ * every hook and combines their answers (a refusal from any wins, the last
+ * `updatedInput` is kept). Exported for tests.
+ */
+export function installedHooks(args: BuildHooksArgs): InstalledHooks[] {
+  const installed: InstalledHooks[] = [];
+  const install = (name: string, hooks: Record<string, unknown>) => { installed.push({ name, hooks }); };
   if (args.credentialBroker) {
-    mergeHooks(hooks, credentialRedactionHooks());
+    install("credential-redaction", credentialRedactionHooks());
   }
   // Never on a task session: what it writes as text is not delivered to anyone
   // by design (it speaks through its task_* tools), so "your message did not
   // reach the user" is false there, and every block it drops would be nudged.
   if (args.undeliveredReply && !(args.sessionKey && isTaskSessionKey(args.sessionKey))) {
-    mergeHooks(hooks, undeliveredReplyHooks(args.undeliveredReply, args.sessionKey));
+    install("undelivered-reply", undeliveredReplyHooks(args.undeliveredReply, args.sessionKey));
   }
   if (args.agentProfile) {
-    mergeHooks(hooks, agentProfileGuardHooks(args.sessionKey, args.agentProfile));
+    install("agent-profile", agentProfileGuardHooks(args.sessionKey, args.agentProfile));
   }
   // Deny-only, like the todo guard below.
   if (args.backgroundLaunchDenial || args.spawnDenial) {
-    mergeHooks(hooks, backgroundLaunchGuardHooks(args.sessionKey, args.backgroundLaunchDenial ?? (() => null), args.spawnDenial));
+    install("background-launch", backgroundLaunchGuardHooks(args.sessionKey, args.backgroundLaunchDenial ?? (() => null), args.spawnDenial));
   }
   if (args.onCompacted) {
-    mergeHooks(hooks, compactedHooks(args.onCompacted));
+    install("compacted", compactedHooks(args.onCompacted));
   }
   // Deny-only, like the todo guard below.
   if (args.resumeGate) {
-    mergeHooks(hooks, resumeGateHooks(args.resumeGate));
+    install("resume", resumeGateHooks(args.resumeGate));
   }
   // Deny-only, so its place before the private-memory guard costs nothing.
   if (args.todosDir) {
-    mergeHooks(hooks, todoStoreGuardHooks(args.sessionKey, config.workspaceDir, args.todosDir));
+    install("todo-store", todoStoreGuardHooks(args.sessionKey, config.workspaceDir, args.todosDir));
   }
   // Deny-only, like the todo guard above.
   if (args.dbPath) {
-    mergeHooks(hooks, dbGuardHooks(args.sessionKey, config.workspaceDir, args.dbPath));
+    install("db", dbGuardHooks(args.sessionKey, config.workspaceDir, args.dbPath));
   }
   // Deny-only (or log-only in warn mode), like the todo guard above. Not on a
   // sub-session: its own guard below keeps it out of all of memory/. On a
   // private-memory-barred turn it denies in every mode.
   if (args.memoryStoreGuard && !args.subsessionMemoryGuard) {
     const bar = args.privateMemoryBar;
-    mergeHooks(hooks, memoryStoreGuardHooks(args.sessionKey, config.workspaceDir, () => config.workspaceDir, args.memoryStoreGuard, () => bar?.() != null));
+    install("memory-store", memoryStoreGuardHooks(args.sessionKey, config.workspaceDir, () => config.workspaceDir, args.memoryStoreGuard, () => bar?.() != null));
   }
   // Deny-only, like the todo guard above.
   if (args.subsessionMemoryGuard && args.sessionKey) {
-    mergeHooks(hooks, subsessionMemoryGuardHooks(args.sessionKey, config.workspaceDir, config.workspaceDir));
+    install("subsession-memory", subsessionMemoryGuardHooks(args.sessionKey, config.workspaceDir, config.workspaceDir));
   }
   // Deny-only: a task session's subagents never get its task_* tools (subagent-tool-guard.ts).
   if (args.subagentTaskToolGuard || (args.sessionKey && isTaskSessionKey(args.sessionKey))) {
-    mergeHooks(hooks, subagentTaskToolGuardHooks(args.sessionKey ?? "task", TOMO_INTERNAL_MCP_NAME));
+    install("subagent-task-tools", subagentTaskToolGuardHooks(args.sessionKey ?? "task", TOMO_INTERNAL_MCP_NAME));
   }
   // THE PRIVATE-MEMORY GUARD GOES LAST, and the order is load-bearing now that it
   // returns `updatedInput` (the `sandbox-exec` rewrite, see private-memory-guard.ts).
@@ -650,8 +695,9 @@ export function buildHooksOption(args: {
   // this costs nothing today: `agentProfileGuardHooks` only ever denies. It is
   // insurance against the day a hook registered after it starts rewriting input
   // and silently drops the sandbox wrap, which fails OPEN.
+  // `assertPrivateMemoryGateLast` below holds this list to it.
   if (args.privateMemoryBar) {
-    mergeHooks(hooks, privateMemoryGuardHooks(
+    install(PRIVATE_MEMORY_GATE, privateMemoryGuardHooks(
       args.sessionKey,
       args.privateMemoryBar,
       args.pluginDirs,
@@ -660,7 +706,8 @@ export function buildHooksOption(args: {
       args.noteCall,
     ));
   }
-  return Object.keys(hooks).length > 0 ? { hooks } : {};
+  assertPrivateMemoryGateLast(installed);
+  return installed;
 }
 
 /** Merge one producer's hooks into the accumulator PER EVENT, concatenating

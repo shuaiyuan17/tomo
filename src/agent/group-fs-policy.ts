@@ -2,8 +2,10 @@ import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { expandTilde } from "./bash-write-targets.js";
-import { abs, FILE_WRITE_TOOLS, filePathOf, foldPath, isInside, isInsideExact, realResolve } from "./permission-paths.js";
-import { attachmentPathsIn, barredSearch, effectiveSearchRoot, SEARCH_TOOLS, SEND_MESSAGE_TOOL } from "./private-memory-access.js";
+import { abs, foldPath, isInside, isInsideExact, realResolve } from "./permission-paths.js";
+import { attachmentPathsIn, callIsBarredSearch, effectiveSearchRoot, isSearchCall, isSendMessageCall, messageOf } from "./private-memory-access.js";
+import type { ToolCall } from "../runtime/tool-gate.js";
+import { claudeToolCall } from "./claude-tool-call.js";
 import { isEnoent } from "../fs-utils.js";
 import { log } from "../logger.js";
 import { SHELF_DIR } from "../shelf/files.js";
@@ -293,8 +295,6 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
 // The file-tool side
 // ---------------------------------------------------------------------------
 
-const READ_TOOLS: ReadonlySet<string> = new Set(["Read"]);
-
 /**
  * `p` as spelled (absolute) and as the kernel resolves it; null when it cannot
  * be resolved (a symlink loop), which every caller reads as "no". The real path
@@ -392,46 +392,51 @@ function writeDenial(p: string, cwd: string, r: ResolvedGroupPathPolicy): string
 
 /**
  * Why this file-tool call is refused on a (sandboxed) group turn, or null when
- * the group policy allows it. Bash is the sandbox profile's job, not this one's.
+ * the group policy allows it. The shell is the sandbox profile's job, not this
+ * one's. By the call's `kind`:
  *
- * - Read: the path must be readable.
- * - Edit / Write / MultiEdit / NotebookEdit: the path must be writable.
- * - Glob / Grep / LS: the search's effective root must be readable, and no
- *   permanent deny may sit at, inside or above it (the same structural rule as
- *   `barredSearch`).
+ * - `read`: the path must be readable.
+ * - `write` (Edit / Write / MultiEdit / NotebookEdit): the path must be writable.
+ * - `glob` / `grep` / `list`: the search's effective root must be readable,
+ *   and no permanent deny may sit at, inside or above it (the same structural
+ *   rule as `barredSearch`).
  * - send_message: every `MEDIA:` / `STICKER:` path must be readable — the
  *   attachment IS a read.
  */
+export function callGroupPathDenial(call: ToolCall, cwd: string, policy: GroupPathPolicy): string | null {
+  const pathTool = call.kind === "read" || call.kind === "write";
+  const isSearch = isSearchCall(call);
+  const isMessage = isSendMessageCall(call);
+  if (!pathTool && !isSearch && !isMessage) return null;
+  if (policy.unresolvable) return `the sandbox for this turn cannot be established (${policy.unresolvable})`;
+  const r = resolveGroupPathPolicy(policy, cwd);
+  if (call.kind === "read" || call.kind === "write") {
+    if (typeof call.path !== "string") return null;
+    return call.kind === "write" ? writeDenial(call.path, cwd, r) : readDenial(call.path, cwd, r);
+  }
+  if (isSearchCall(call)) {
+    if (callIsBarredSearch(call, { cwd, barredDirs: [...policy.denyDirs, ...policy.denyPrefixes] })) {
+      return "the search would reach a directory that is never readable from a group turn";
+    }
+    return readDenial(effectiveSearchRoot(call, cwd), cwd, r);
+  }
+  const message = messageOf(call);
+  if (message === undefined) return null;
+  for (const p of attachmentPathsIn(message)) {
+    const denial = readDenial(p, cwd, r);
+    if (denial) return `an attachment is not readable: ${denial}`;
+  }
+  return null;
+}
+
+/** {@link callGroupPathDenial} for a Claude tool call (`"Read"`, `{ file_path }`). */
 export function groupPathDenial(
   toolName: string,
   toolInput: unknown,
   cwd: string,
   policy: GroupPathPolicy,
 ): string | null {
-  const ti = toolInput && typeof toolInput === "object" ? toolInput as Record<string, unknown> : {};
-  const pathTool = READ_TOOLS.has(toolName) || FILE_WRITE_TOOLS.has(toolName);
-  const isSearch = SEARCH_TOOLS.has(toolName);
-  if (!pathTool && !isSearch && toolName !== SEND_MESSAGE_TOOL) return null;
-  if (policy.unresolvable) return `the sandbox for this turn cannot be established (${policy.unresolvable})`;
-  const r = resolveGroupPathPolicy(policy, cwd);
-  if (pathTool) {
-    const p = filePathOf(toolName, ti);
-    if (typeof p !== "string") return null;
-    return FILE_WRITE_TOOLS.has(toolName) ? writeDenial(p, cwd, r) : readDenial(p, cwd, r);
-  }
-  if (isSearch) {
-    if (barredSearch(toolName, toolInput, { cwd, barredDirs: [...policy.denyDirs, ...policy.denyPrefixes] })) {
-      return "the search would reach a directory that is never readable from a group turn";
-    }
-    return readDenial(effectiveSearchRoot(toolName, toolInput, cwd), cwd, r);
-  }
-  const message = ti.message;
-  if (typeof message !== "string") return null;
-  for (const p of attachmentPathsIn(message)) {
-    const denial = readDenial(p, cwd, r);
-    if (denial) return `an attachment is not readable: ${denial}`;
-  }
-  return null;
+  return callGroupPathDenial(claudeToolCall(toolName, toolInput), cwd, policy);
 }
 
 /** Denial text for a file-tool call the group policy refuses. */

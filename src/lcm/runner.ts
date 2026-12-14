@@ -328,17 +328,20 @@ export class RollupRunner {
   /**
    * Is `p` still due for the session after its nudge turn? Read from the
    * session's file under the id the key has now (a rollup can reload the
-   * session). Unreadable: assume it landed, as before this check existed.
+   * session). "unknown" when it can't be re-read: the nudge logic takes that
+   * as landed, as before this check existed (see dueAfterTurn's caller); the
+   * run record does not (it can't confirm the rollup landed).
    */
-  private stillDue(sessionKey: string, sdkSessionId: string, p: DuePromotion): boolean {
+  private dueAfterTurn(sessionKey: string, sdkSessionId: string, p: DuePromotion): "due" | "landed" | "unknown" {
     try {
       const sid = this.agent.listActiveSessions().find(([k]) => k === sessionKey)?.[1] ?? sdkSessionId;
-      return findDuePromotions(sid, config.sdkSessionsDir).some((d) => samePromotion(d, p));
+      return findDuePromotions(sid, config.sdkSessionsDir).some((d) => samePromotion(d, p)) ? "due" : "landed";
     } catch (err) {
       log.warn({ err, sessionKey }, "Rollup nudge: could not re-read what is due after the turn");
-      return false;
+      return "unknown";
     }
   }
+
 
   /**
    * Close the runs the last process left `running` (it stopped mid-turn):
@@ -545,10 +548,14 @@ export class RollupRunner {
         // goes without the step. A rollup refused as "deferred" reads the
         // same way, which is right: the step's edits are already saved, and
         // the retry only has the rollup left to do.
-        const landed = delivered && !(hasStep && this.stillDue(sessionKey, sdkSessionId, next));
+        const after = delivered && hasStep ? this.dueAfterTurn(sessionKey, sdkSessionId, next) : undefined;
+        // Unreadable counts as landed here (the nudge's cooldown and retry), as it always has.
+        const landed = delivered && after !== "due";
         if (hasStep) {
-          // `ran`: the step's turn completed (it may have written) but the rollup did not land.
-          if (landed) this.finishRun(runId, "done");
+          // `ran`: the step's turn completed (it may have written) but the rollup did not land,
+          // or could not be seen to: `done` only when it was.
+          if (landed && after === "unknown") this.finishRun(runId, "ran", "could not confirm the rollup landed");
+          else if (landed) this.finishRun(runId, "done");
           else if (droppedForSummon) this.finishRun(runId, "skipped", "a group was summoned in before it ran");
           else if (delivered) this.finishRun(runId, "ran", "the rollup did not land");
           else this.finishRun(runId, "failed", "the turn did not complete");

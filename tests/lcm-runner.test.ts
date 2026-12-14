@@ -33,11 +33,17 @@ const fixture = vi.hoisted(() => ({
   due: [] as Array<{ level: "daily" | "weekly" | "monthly" | "yearly"; period: string; childCount: number }>,
   dueCalls: 0,
   rollupLands: true,
+  /** Throw from findDuePromotions from this call on (1-based); 0: never. */
+  dueThrowsFrom: 0,
 }));
 vi.mock("../src/agent/sdk-options.js", () => ({ usesLcmCompact: (key: string) => fixture.lcm(key) }));
 vi.mock("../src/lcm/blocks.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/lcm/blocks.js")>()),
-  findDuePromotions: () => { fixture.dueCalls++; return fixture.due; },
+  findDuePromotions: () => {
+    fixture.dueCalls++;
+    if (fixture.dueThrowsFrom > 0 && fixture.dueCalls >= fixture.dueThrowsFrom) throw new Error("EIO");
+    return fixture.due;
+  },
 }));
 
 const { RollupRunner } = await import("../src/lcm/runner.js");
@@ -126,6 +132,7 @@ beforeEach(() => {
   fixture.due = [{ level: "daily", period: "2026-08-27", childCount: 5 }];
   fixture.dueCalls = 0;
   fixture.rollupLands = true;
+  fixture.dueThrowsFrom = 0;
 });
 afterEach(() => { vi.useRealTimers(); });
 
@@ -444,6 +451,22 @@ describe("the memory step's run record (memory_runs) and the ledger origin", () 
     const { runner, runs } = runnerFor("dm:owner");
     await checkAll(runner);
     expect(runs).toEqual([{ begin: "pass:2026-08-27" }, { finish: 1, outcome: "ran", reason: "the rollup did not land" }]);
+  });
+
+  it("when what is due can't be re-read after the turn, the run is `ran` (not confirmed), while the nudge still treats it as landed", async () => {
+    fixture.rollupLands = false;
+    // The first read picks the nudge; the re-read after the turn fails.
+    fixture.dueThrowsFrom = 2;
+    const { runner, runs, nudges, cooldowns } = runnerFor("dm:owner");
+    await checkAll(runner);
+    expect(runs).toEqual([{ begin: "pass:2026-08-27" }, { finish: 1, outcome: "ran", reason: "could not confirm the rollup landed" }]);
+    // Unchanged nudge behaviour: the cooldown holds, and the next ask still carries the step (no rollup-only retry).
+    expect(cooldowns.get("dm:owner:daily:2026-08-27", Date.now())).toBeDefined();
+    fixture.dueThrowsFrom = 0;
+    vi.setSystemTime(new Date("2026-08-28T19:00:00"));
+    await checkAll(runner);
+    expect(nudges).toHaveLength(2);
+    expect(nudges[1].options.memoryOrigin).toBe("pass:2026-08-27");
   });
 
   it("a finish that could not be written is kept and written on the next check, once per check", async () => {

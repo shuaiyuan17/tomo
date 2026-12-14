@@ -1497,6 +1497,325 @@ describe("nothing runs without a turn of Tomo's", () => {
   });
 });
 
+describe("a turn takes only its own execution (session.ts, A TURN TAKES ONLY ITS OWN EXECUTION)", () => {
+  let o: Opened;
+  beforeEach(async () => { o = await opened(); o.host.promptIds = true; });
+  afterEach(() => { o.session.close(); });
+
+  /** A turn sent, its prompt admitted (`msg_prompt<n>`), and nothing of any execution seen yet. */
+  async function sent(text: string): Promise<{ done: Promise<string>; settled: () => string }> {
+    let state = "pending";
+    const done = o.session.send({ text });
+    done.then(() => { state = "resolved"; }, () => { state = "rejected"; });
+    await tick();
+    return { done, settled: () => state };
+  }
+  /** The turn's own execution: it delivers `inboxID` first, says `text` and succeeds. */
+  async function ownExecution(inboxID: string | undefined, text: string): Promise<void> {
+    o.emit("session.execution.started");
+    if (inboxID) o.emit("session.inbox.delivered", { inboxID });
+    await o.modelCall();
+    o.emit("session.step.started", { model: { ...MODEL, variant: "default" } });
+    o.emit("session.text.ended", { text });
+    o.emit("session.step.ended", step(1, 1));
+    o.emit("session.execution.succeeded");
+    await tick();
+  }
+
+  it("a turn that claims the session while an execution nobody prompted is still ending does not take that end", async () => {
+    // A compaction asked for while idle: enqueued, started (interrupted: no turn), and not ended yet.
+    o.emit("session.inbox.enqueued", { inboxID: "msg_compaction", item: { type: "compaction" } });
+    o.emit("session.execution.started");
+    await tick();
+    const t = await sent("hello");
+    o.emit("session.inbox.delivered", { inboxID: "msg_compaction" });
+    o.emit("session.execution.failed", { error: { message: "OpenCode's own compaction is refused" } });
+    await tick();
+    expect(t.settled()).toBe("pending");
+    await ownExecution("msg_prompt1", "Mine.");
+    await expect(t.done).resolves.toBe("Mine.");
+  });
+
+  it("an execution that starts in the turn and delivers an item that is not the turn's: its events and end go to no turn", async () => {
+    const shipped: string[] = [];
+    let state = "pending";
+    const done = o.session.send({ text: "hello", onBlock: (block) => { shipped.push(block); } });
+    done.then(() => { state = "resolved"; }, () => { state = "rejected"; });
+    await tick();
+    // Enqueued with the turn in flight, but not a user prompt: not the turn's.
+    o.emit("session.inbox.enqueued", { inboxID: "msg_compaction", item: { type: "compaction" } });
+    o.emit("session.execution.started");
+    o.emit("session.inbox.delivered", { inboxID: "msg_compaction" });
+    o.emit("session.text.ended", { text: "Not mine." });
+    o.emit("session.execution.failed", { error: { message: "refused" } });
+    await tick();
+    expect(state).toBe("pending");
+    // Once the turn's prompts are all back with their ids, an item that is none of them is not the turn's either.
+    o.emit("session.execution.started");
+    o.emit("session.inbox.delivered", { inboxID: "msg_somebody" });
+    o.emit("session.execution.interrupted", { reason: "user" });
+    await tick();
+    expect(state).toBe("pending");
+    o.emit("session.inbox.enqueued", { inboxID: "msg_prompt1", item: { type: "user" } });
+    await ownExecution("msg_prompt1", "Mine.");
+    await expect(done).resolves.toBe("Mine.");
+    expect(shipped).toEqual(["Mine."]);
+    expect(o.rows).toHaveLength(1);
+  });
+
+  it("waits for the id of a prompt still out to tell, and no longer than the bound: then the execution is the turn's, as before", async () => {
+    let admit!: () => void;
+    o.host.promptGate = new Promise<void>((resolve) => { admit = resolve; });
+    const t = await sent("hello");
+    // Admitted later: the item turns out to be the turn's.
+    o.emit("session.execution.started");
+    o.emit("session.inbox.delivered", { inboxID: "msg_prompt1" });
+    await tick();
+    admit();
+    await tick();
+    await o.modelCall();
+    o.emit("session.step.started", { model: { ...MODEL, variant: "default" } });
+    o.emit("session.text.ended", { text: "Mine." });
+    o.emit("session.step.ended", step(1, 1));
+    o.emit("session.execution.succeeded");
+    await expect(t.done).resolves.toBe("Mine.");
+
+    // A prompt call that never returns: told after the bound, as the turn's.
+    o.host.promptGate = new Promise<void>(() => {});
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const second = o.session.send({ text: "again" });
+    await vi.advanceTimersByTimeAsync(0);
+    o.emit("session.execution.started");
+    o.emit("session.inbox.delivered", { inboxID: "msg_unknown" });
+    await vi.advanceTimersByTimeAsync(4_000);
+    // Not decided before the bound: what comes meanwhile waits behind it.
+    o.emit("session.step.started", { model: { ...MODEL, variant: "default" } });
+    await vi.advanceTimersByTimeAsync(1_500);
+    vi.useRealTimers();
+    await o.modelCall();
+    o.emit("session.text.ended", { text: "Again." });
+    o.emit("session.step.ended", step(1, 1));
+    o.emit("session.execution.succeeded");
+    await tick();
+    await expect(second).resolves.toBe("Again.");
+  });
+
+  it("the turn's own item delivered into an execution that was not its own makes it the turn's", async () => {
+    o.emit("session.inbox.enqueued", { inboxID: "msg_other", item: { type: "user" } });
+    o.emit("session.execution.started");
+    await tick();
+    const t = await sent("hello");
+    o.emit("session.inbox.delivered", { inboxID: "msg_prompt1" });
+    await o.modelCall();
+    o.emit("session.step.started", { model: { ...MODEL, variant: "default" } });
+    o.emit("session.text.ended", { text: "Mine." });
+    o.emit("session.step.ended", step(1, 1));
+    o.emit("session.execution.succeeded");
+    await expect(t.done).resolves.toBe("Mine.");
+  });
+
+  it("an execution not the turn's whose end is never seen ends at the next start: the turn's own execution is not lost", async () => {
+    o.emit("session.inbox.enqueued", { inboxID: "msg_other", item: { type: "user" } });
+    o.emit("session.execution.started");
+    await tick();
+    const t = await sent("hello");
+    // No end of it is ever seen; the host starts the next one, which delivers nothing the turn could tell by.
+    await ownExecution(undefined, "Mine.");
+    await expect(t.done).resolves.toBe("Mine.");
+  });
+
+  it("an item enqueued while no turn was in flight is told at once as not the turn's, with the turn's prompt still out", async () => {
+    o.emit("session.inbox.enqueued", { inboxID: "msg_other", item: { type: "user" } });
+    await tick();
+    let admit!: () => void;
+    o.host.promptGate = new Promise<void>((resolve) => { admit = resolve; });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let state = "pending";
+    const done = o.session.send({ text: "hello" });
+    done.then(() => { state = "resolved"; }, () => { state = "rejected"; });
+    await vi.advanceTimersByTimeAsync(0);
+    o.emit("session.execution.started");
+    o.emit("session.inbox.delivered", { inboxID: "msg_other" });
+    o.emit("session.execution.failed", { error: { message: "not the turn's" } });
+    // Past the bound with the prompt call still out: nothing to wait for, it was known.
+    await vi.advanceTimersByTimeAsync(6_000);
+    vi.useRealTimers();
+    expect(state).toBe("pending");
+    admit();
+    await tick();
+    await ownExecution("msg_prompt1", "Mine.");
+    await expect(done).resolves.toBe("Mine.");
+  });
+
+  it("the turn's own item delivered into an execution that was not its own before its prompt call returned: the id is waited for, and the execution is the turn's", async () => {
+    o.emit("session.inbox.enqueued", { inboxID: "msg_other", item: { type: "user" } });
+    o.emit("session.execution.started");
+    await tick();
+    let admit!: () => void;
+    o.host.promptGate = new Promise<void>((resolve) => { admit = resolve; });
+    const t = await sent("hello");
+    o.emit("session.inbox.delivered", { inboxID: "msg_prompt1" });
+    await tick();
+    admit();
+    await tick();
+    await o.modelCall();
+    o.emit("session.step.started", { model: { ...MODEL, variant: "default" } });
+    o.emit("session.text.ended", { text: "Mine." });
+    o.emit("session.step.ended", step(1, 1));
+    o.emit("session.execution.succeeded");
+    await expect(t.done).resolves.toBe("Mine.");
+  });
+
+  it("Stop while an execution that is not the turn's runs: sent again once the turn's own execution runs, and the turn ends as stopped", async () => {
+    o.emit("session.inbox.enqueued", { inboxID: "msg_compaction", item: { type: "compaction" } });
+    o.emit("session.execution.started");
+    await tick();
+    const before = o.interrupts();
+    const t = await sent("hello");
+    expect(await o.session.stop()).toBe(true);
+    expect(o.interrupts()).toBe(before + 1);
+    // That interrupt hit the foreign execution: its end is no turn's.
+    o.emit("session.inbox.delivered", { inboxID: "msg_compaction" });
+    o.emit("session.execution.interrupted", { reason: "user" });
+    await tick();
+    expect(t.settled()).toBe("pending");
+    // The turn's own execution starts: the Stop is sent again.
+    o.emit("session.execution.started");
+    o.emit("session.inbox.delivered", { inboxID: "msg_prompt1" });
+    await tick();
+    expect(o.interrupts()).toBe(before + 2);
+    o.emit("session.execution.interrupted", { reason: "user" });
+    await expect(t.done).resolves.toBe("NO_REPLY");
+  });
+
+  it("Stop whose interrupt call is still out when the turn's own execution is told: that execution is interrupted too", async () => {
+    o.emit("session.inbox.enqueued", { inboxID: "msg_compaction", item: { type: "compaction" } });
+    o.emit("session.execution.started");
+    await tick();
+    const before = o.interrupts();
+    const t = await sent("hello");
+    let release!: () => void;
+    o.host.interruptGate = new Promise<void>((resolve) => { release = resolve; });
+    const stopping = o.session.stop();
+    await tick();
+    expect(o.interrupts()).toBe(before + 1);
+    o.emit("session.inbox.delivered", { inboxID: "msg_compaction" });
+    o.emit("session.execution.interrupted", { reason: "user" });
+    // The turn's own execution is told while the Stop's call has not returned.
+    o.emit("session.execution.started");
+    o.emit("session.inbox.delivered", { inboxID: "msg_prompt1" });
+    await tick();
+    expect(o.interrupts()).toBe(before + 2);
+    release();
+    o.host.interruptGate = undefined;
+    await expect(stopping).resolves.toBe(true);
+    o.emit("session.execution.interrupted", { reason: "user" });
+    await expect(t.done).resolves.toBe("NO_REPLY");
+  });
+
+  it("Stop while the item an execution delivers is being told, and it is not the turn's: the turn's own execution is interrupted once it runs", async () => {
+    o.emit("session.inbox.enqueued", { inboxID: "msg_x", item: { type: "user" } });
+    await tick();
+    let admit!: () => void;
+    o.host.promptGate = new Promise<void>((resolve) => { admit = resolve; });
+    const t = await sent("hello");
+    o.emit("session.execution.started");
+    o.emit("session.inbox.delivered", { inboxID: "msg_unknown" });
+    await tick();
+    // Told only once the prompt's id is back: the Stop comes meanwhile.
+    expect(await o.session.stop()).toBe(true);
+    admit();
+    await tick();
+    // That execution was not the turn's: its end is no turn's.
+    o.emit("session.execution.interrupted", { reason: "user" });
+    await tick();
+    expect(t.settled()).toBe("pending");
+    const sentSoFar = o.interrupts();
+    o.emit("session.execution.started");
+    o.emit("session.inbox.delivered", { inboxID: "msg_prompt1" });
+    await tick();
+    expect(o.interrupts()).toBe(sentSoFar + 1);
+    o.emit("session.execution.interrupted", { reason: "user" });
+    await expect(t.done).resolves.toBe("NO_REPLY");
+  });
+
+  it("a turn that fails after an execution not its own ended, with its prompt admitted and its execution still to come: the close still interrupts", async () => {
+    o.emit("session.inbox.enqueued", { inboxID: "msg_compaction", item: { type: "compaction" } });
+    o.emit("session.execution.started");
+    await tick();
+    const t = await sent("hello");
+    o.emit("session.inbox.delivered", { inboxID: "msg_compaction" });
+    o.emit("session.execution.failed", { error: { message: "refused" } });
+    await tick();
+    expect(t.settled()).toBe("pending");
+    const before = o.interrupts();
+    // Failed by Tomo (as a lost stream or the timeout would): the queued prompt must not run after the close.
+    o.session.interrupt(new Error("given up"));
+    await expect(t.done).rejects.toThrow("given up");
+    await tick();
+    expect(o.interrupts()).toBeGreaterThan(before);
+  });
+
+  it("the wait for a prompt's id stays well inside a short inactivity timeout", async () => {
+    const short = await opened({ open: { timeoutMs: 400 } });
+    short.host.promptIds = true;
+    short.emit("session.inbox.enqueued", { inboxID: "msg_x", item: { type: "user" } });
+    await tick();
+    short.host.promptGate = new Promise<void>(() => {});
+    let state = "pending";
+    const done = short.session.send({ text: "hello" });
+    done.then(() => { state = "resolved"; }, () => { state = "rejected"; });
+    await tick();
+    short.emit("session.execution.started");
+    short.emit("session.inbox.delivered", { inboxID: "msg_unknown" });
+    // Told (as the turn's: its prompt is still out) after at most a quarter of the timeout, and the turn goes on.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await short.modelCall();
+    short.emit("session.step.started", { model: { ...MODEL, variant: "default" } });
+    short.emit("session.text.ended", { text: "In time." });
+    short.emit("session.step.ended", step(1, 1));
+    short.emit("session.execution.succeeded");
+    await expect(done).resolves.toBe("In time.");
+    expect(state).toBe("resolved");
+    short.session.close();
+  });
+
+  it("a prompt call that rejects while the item an execution delivers is being told fails the turn at once, as a prompt the host did not take", async () => {
+    o.emit("session.inbox.enqueued", { inboxID: "msg_x", item: { type: "user" } });
+    await tick();
+    let admit!: () => void;
+    o.host.promptGate = new Promise<void>((resolve) => { admit = resolve; });
+    const t = await sent("hello");
+    o.emit("session.execution.started");
+    o.emit("session.inbox.delivered", { inboxID: "msg_unknown" });
+    await tick();
+    o.host.promptError = new Error("the host refused it");
+    admit();
+    await tick();
+    expect(t.settled()).toBe("rejected");
+    await expect(t.done).rejects.toMatchObject({ errors: expect.arrayContaining(["the OpenCode host did not take the prompt", "the host refused it"]) });
+    expect(o.session.isAlive()).toBe(false);
+  });
+
+  it("with no inbox events at all, an execution nobody prompted that a turn claims runs it, as before", async () => {
+    o.emit("session.execution.started");
+    await tick();
+    const t = await sent("hello");
+    await o.modelCall();
+    o.emit("session.step.started", { model: { ...MODEL, variant: "default" } });
+    o.emit("session.text.ended", { text: "Mine." });
+    o.emit("session.step.ended", step(1, 1));
+    o.emit("session.execution.succeeded");
+    await expect(t.done).resolves.toBe("Mine.");
+  });
+
+  it("with no inbox events at all, a turn takes the execution as before", async () => {
+    const t = await sent("hello");
+    await ownExecution(undefined, "Mine.");
+    await expect(t.done).resolves.toBe("Mine.");
+  });
+});
+
 describe("what a turn reports", () => {
   let o: Opened;
   beforeEach(async () => { o = await opened(); });

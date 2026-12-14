@@ -26,6 +26,7 @@ import { sharedTomoDb } from "../db/index.js";
 import { localDateTag } from "../lcm/blocks.js";
 import { log } from "../logger.js";
 import { buildVerifyTools, type VerifyRecallSource } from "../mcp/verify-tools.js";
+import type { RuntimeTool } from "../runtime/types.js";
 import { isGroupSessionKey } from "../sessions/keys.js";
 import { groupRecallSourcesOf } from "../mcp/recall-tools.js";
 import type { SessionStore } from "../sessions/store.js";
@@ -73,6 +74,8 @@ export interface MemoryVerifyResult {
   /** Unverified rows left for a later night; rows given up on by age. */
   left: number;
   agedOut: number;
+  /** How often the sessions called each tool (names and counts only). */
+  toolCalls: Record<string, number>;
 }
 
 /** Is a check due now? From VERIFY_HOUR, when no check of today is recorded and none is running. */
@@ -103,7 +106,16 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
   const runs = new MemoryRuns({ dbPath: deps.dbPath, ...(deps.db ? { db: deps.db } : {}), now });
   const started = now();
   const period = localDateTag(new Date(started));
-  const empty = { rows: 0, chunks: 0, checked: 0, found: 0, left: 0, agedOut: 0 };
+  const empty = { rows: 0, chunks: 0, checked: 0, found: 0, left: 0, agedOut: 0, toolCalls: {} };
+  const toolCalls: Record<string, number> = {};
+  /** The tools with their calls counted (for the log and the CLI: names and counts, never arguments). */
+  const counted = (tools: RuntimeTool[]): RuntimeTool[] => tools.map((t) => ({
+    ...t,
+    handler: (args: Parameters<RuntimeTool["handler"]>[0], extra: unknown) => {
+      toolCalls[t.name] = (toolCalls[t.name] ?? 0) + 1;
+      return t.handler(args, extra);
+    },
+  }));
 
   let agedOut: number;
   let chunks: VerifyChunk[];
@@ -149,7 +161,7 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
       await deps.session({
         systemPrompt: VERIFY_SYSTEM_PROMPT,
         prompt: verifyChunkPrompt(chunk, { now: started, part: i + 1, parts: chunks.length, ...(deps.timeZone ? { timeZone: deps.timeZone } : {}) }),
-        tools: buildVerifyTools({ store: deps.memoryStore, recall: deps.recall!, report }),
+        tools: counted(buildVerifyTools({ store: deps.memoryStore, recall: deps.recall!, report })),
         signal,
       });
     } catch (err) {
@@ -176,9 +188,9 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
     }
   }
   runs.finish(runId, outcome, reason, undefined, { checked, found });
-  const result: MemoryVerifyResult = { outcome, ...(reason ? { reason } : {}), rows, chunks: ran, checked, found, left, agedOut };
+  const result: MemoryVerifyResult = { outcome, ...(reason ? { reason } : {}), rows, chunks: ran, checked, found, left, agedOut, toolCalls };
   // Counts only: never a path, a line or a finding's text.
-  log.info({ outcome, rows, chunks: chunks.length, ran, checked, found, left, agedOut, ...(reason ? { reason } : {}) },
+  log.info({ outcome, rows, chunks: chunks.length, ran, checked, found, left, agedOut, toolCalls, ...(reason ? { reason } : {}) },
     "Memory check ran (shadow: findings recorded, nothing sent)");
   return result;
 }

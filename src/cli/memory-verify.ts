@@ -94,6 +94,7 @@ export async function memoryVerifyNow(): Promise<CliOut> {
       `Outcome: ${r.outcome}${r.reason ? ` (${r.reason})` : ""}`,
       `Changes: ${r.rows} selected, ${r.checked} checked, ${r.left} left for a later night, ${r.agedOut} given up on (waited too long)`,
       `Sessions run: ${r.chunks}; findings recorded: ${r.found}${r.found > 0 ? " (tomo memory checks lists them)" : ""}`,
+      `Tool calls: ${Object.entries(r.toolCalls).map(([n, c]) => `${n} ${c}`).join(", ") || "none"}`,
     ];
     return { text: lines.join("\n"), exitCode: r.outcome === "failed" ? 1 : 0 };
   } finally {

@@ -5,8 +5,9 @@ import { tmpdir } from "node:os";
 // isolated CLI child like the force summarizer, whose ONLY tools are the
 // check's own in-process server. The SDK is faked: no model is called.
 type QueryArgs = { prompt: unknown; options: Record<string, unknown> & { abortController: AbortController } };
-const { calls, fake } = vi.hoisted(() => ({
+const { calls, fake, sent } = vi.hoisted(() => ({
   calls: [] as QueryArgs[],
+  sent: { first: undefined as unknown, openBeforeResult: false, closedAfterResult: false },
   fake: { next: undefined as undefined | ((args: QueryArgs) => AsyncGenerator<unknown>) },
 }));
 vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
@@ -16,8 +17,17 @@ vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
     fake.next = undefined;
     if (next) return next(args);
     return (async function* () {
+      // Streaming input: read the one user message; the stream must still be open (a tool call would be served now).
+      const stream = args.prompt as AsyncIterator<unknown>;
+      sent.first = (await stream.next()).value;
+      let closed = false;
+      const rest = stream.next().then((r) => { closed = r.done === true; });
+      await new Promise((r) => setTimeout(r, 5));
+      sent.openBeforeResult = !closed;
       yield { type: "result", subtype: "success", is_error: false, result: "", total_cost_usd: 0.2, num_turns: 9,
         usage: { input_tokens: 40_000, output_tokens: 2_000, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } };
+      await rest;
+      sent.closedAfterResult = closed;
     })();
   },
   tool: (name: string, description: string, inputSchema: unknown, handler: unknown) => ({ name, description, inputSchema, handler }),
@@ -42,8 +52,11 @@ describe("the check session", () => {
   it("is a fresh CLI with only the check's own tools: no built-ins, no other MCP, no settings, plugins, skills or subagents, nothing persisted, cwd outside the workspace", async () => {
     const onUsage = vi.fn();
     await sdkVerifySession({ model: "sonnet", onUsage })(input);
-    const { prompt, options } = calls.at(-1)!;
-    expect(prompt).toBe("CHANGES");
+    const { options } = calls.at(-1)!;
+    // Streaming input mode (in-process MCP tools are served over stdin): one user message, kept open until the result.
+    expect(sent.first).toEqual({ type: "user", message: { role: "user", content: "CHANGES" }, parent_tool_use_id: null });
+    expect(sent.openBeforeResult).toBe(true);
+    expect(sent.closedAfterResult).toBe(true);
     expect(options).toMatchObject({
       systemPrompt: "SYS", tools: [], strictMcpConfig: true, settingSources: [], plugins: [], skills: [], agents: {},
       persistSession: false, permissionMode: "dontAsk", cwd: tmpdir(),
@@ -60,13 +73,13 @@ describe("the check session", () => {
     expect(onUsage).toHaveBeenCalledWith(expect.objectContaining({ costUsd: 0.2, subtype: "success", numTurns: 9 }));
   });
 
-  it("refuses any tool outside its set", async () => {
+  it("pre-approves only its own tools and denies the rest without asking (dontAsk)", async () => {
     await sdkVerifySession({ model: "sonnet" })(input);
-    const canUseTool = calls.at(-1)!.options.canUseTool as (name: string, input: Record<string, unknown>) => Promise<{ behavior: string }>;
-    for (const name of ["Bash", "Write", "Read", "WebFetch", "WebSearch", "Agent", "Skill", "mcp__tomo-internal__memory_write", "mcp__tomo-internal__send_message"]) {
-      expect((await canUseTool(name, {})).behavior, name).toBe("deny");
-    }
-    expect((await canUseTool("mcp__tomo-verify__memory_read", { path: "a.md" })).behavior).toBe("allow");
+    const { options } = calls.at(-1)!;
+    expect(options.permissionMode).toBe("dontAsk");
+    expect(options).not.toHaveProperty("canUseTool");
+    expect((options.allowedTools as string[]).every((n) => n.startsWith(`mcp__${VERIFY_MCP_NAME}__`))).toBe(true);
+    expect(options.disallowedTools).toBeUndefined();
   });
 
   it("an error result fails the session; one that says Claude is not signed in makes it unavailable (the night is skipped)", async () => {

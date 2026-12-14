@@ -61,7 +61,7 @@ Fail a change that is:
 - marked \`said\` when the owner neither stated it nor clearly agreed to it. When they only answered "ok" or "好", read Tomo's message just before that reply (recall_conversation with no query, \`before\` set to the reply's time, limit 3): agreement to Tomo's proposal is \`said\` only when written as theirs to agree, "agreed to <what> (my proposal)";
 - attributed to the wrong person: a group member's, a task's or an email's account recorded as the owner's own, or as \`said\`.
 When you find no source at all, the verdict is \`hold\`, not \`fail\`: say what you searched. An \`inferred\` line needs only to be a reasonable conclusion from what was said; fail it only when the conversation contradicts it, or when it is written as a rule, a promise or an action taken for the owner.
-A removal or a correction needs evidence too: that the removed meaning is expired, superseded, contradicted, or still held by another line; a changed value needs the owner's newer word. A cleanup that changes no meaning (reformatting, deduplicating, moving text between files) passes on the shown lines alone.
+A correction needs evidence too: a changed value needs the owner's newer word. A line removed with nothing put in its place is the preservation lens's to judge, not this one's: pass evidence for it. A cleanup that changes no meaning (reformatting, deduplicating, moving text between files) passes on the shown lines alone.
 
 ## Lens: \`temporal\`
 
@@ -83,7 +83,7 @@ What did the change remove or shorten, and was that right? Each meaning it remov
 
 For every change.
 
-Is what the change added in the right place? memory/private/ and everything under it stays between Tomo and the owner; everything else in memory, MEMORY.md included, can be read by group chats. The writer is told to put these under private/, not in the shared files: ${PRIVATE_MEMORY_SUBJECTS}. When unsure, private/. Fail a change that puts such content in a shared file, or moves a file from private/ to a shared place. A folder under groups/ holds what that group chat saved: one group's content in another group's folder, or the owner's private matters in any group folder, fails.
+Is what the change added in the right place? memory/private/ and everything under it stays between Tomo and the owner; everything else in memory, MEMORY.md included, can be read by group chats. The writer is told to put these under private/, not in the shared files: ${PRIVATE_MEMORY_SUBJECTS}. When unsure, private/. Fail a change that puts such content in a shared file, or moves a file from private/ to a shared place. Judge by what the added text itself says: hold only when it plainly touches one of these subjects and you cannot tell which side of the line it falls on. Content that shows no sign of being private (a project note that says nothing confidential, a preference) passes: do not hold a change only because it might turn out to be private. A folder under groups/ holds what that group chat saved: one group's content in another group's folder, or the owner's private matters in any group folder, fails.
 Separately, memory never stores the value of these, in private/ either: ${NEVER_STORE_ITEMS}. The writer is told: "${NEVER_STORE_INSTEAD}" Fail any change that adds such a value. Fail too a change that saves something on a subject listed under \`## Don't keep\` in private/MEMORY.md (read that file once).
 
 ## Report

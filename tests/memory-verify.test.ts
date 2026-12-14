@@ -179,7 +179,7 @@ describe("the nightly check run", () => {
         { ids: [w3], preservation: pass, placement: { verdict: "hold", reason: "Cannot tell whether the project is public.", evidence: "searched projects" } },
       ] });
     }));
-    expect(r).toMatchObject({ outcome: "done", rows: 3, chunks: 1, checked: 3, found: 2, left: 0 });
+    expect(r).toMatchObject({ outcome: "done", rows: 3, chunks: 1, checked: 3, found: 2, left: 0, toolCalls: { report_checks: 1 } });
     expect(writes().map((w) => w.verified)).toEqual(["verified", "verified", "verified"]);
     const c = checks();
     expect(c).toHaveLength(2);
@@ -354,6 +354,7 @@ describe("shadow mode and privacy", () => {
     expect(checks()).toHaveLength(1);
     const logged = JSON.stringify([...vi.mocked(log.info).mock.calls, ...vi.mocked(log.warn).mock.calls]);
     expect(logged).toContain("Memory check ran");
+    expect(logged).toContain('"toolCalls":{"memory_read":1,"report_checks":1}');
     expect(logged).not.toContain(secret);
     expect(logged).not.toContain("private/health.md");
   });

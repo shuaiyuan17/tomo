@@ -1,4 +1,4 @@
-import { query, type CanUseTool } from "@anthropic-ai/claude-agent-sdk";
+import { query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { tmpdir } from "node:os";
 import { buildSdkEnv } from "../agent/sdk-options.js";
 import type { SdkResultLike } from "../agent/sdk-result.js";
@@ -55,21 +55,30 @@ export function sdkVerifySession(opts: SdkVerifySessionOptions): VerifySession {
     const onAbort = () => abortController.abort();
     if (signal.aborted) abortController.abort();
     else signal.addEventListener("abort", onAbort, { once: true });
+    // With `tools: []` and strictMcpConfig these are the only tools there
+    // are; `dontAsk` denies anything not pre-approved here, never prompting.
+    // (No canUseTool: the SDK warns that allowedTools shadow it for these
+    // names, and `dontAsk` already refuses every other one.)
     const allowed = verifyAllowedToolNames(tools);
-    // Belt and braces beside `tools: []` and strictMcpConfig: any call to a
-    // tool not in the set is refused, never prompted for.
-    const canUseTool: CanUseTool = async (name, input) => (allowed.includes(name)
-      ? { behavior: "allow", updatedInput: input }
-      : { behavior: "deny", message: `${name} is not available in the memory check.` });
+    // In-process (SDK) MCP tools are served over the control channel on the
+    // CLI's stdin, so the prompt goes in streaming input mode: one user
+    // message, and the stream held open until the result arrives (as the live
+    // sessions keep theirs open), so stdin is not closed under a tool call.
+    let finished!: () => void;
+    const done = new Promise<void>((resolve) => { finished = resolve; });
+    abortController.signal.addEventListener("abort", () => finished(), { once: true });
+    const input = (async function* (): AsyncGenerator<SDKUserMessage> {
+      yield { type: "user", message: { role: "user", content: prompt }, parent_tool_use_id: null };
+      await done;
+    })();
     try {
       const q = query({
-        prompt,
+        prompt: input,
         options: {
           model,
           systemPrompt,
           tools: [],
           allowedTools: allowed,
-          canUseTool,
           permissionMode: "dontAsk",
           mcpServers: { [VERIFY_MCP_NAME]: toClaudeMcpServer(VERIFY_MCP_NAME, "0.1.0", tools) },
           strictMcpConfig: true,
@@ -92,6 +101,7 @@ export function sdkVerifySession(opts: SdkVerifySessionOptions): VerifySession {
       });
       for await (const msg of q) {
         if (msg.type !== "result") continue;
+        finished();
         const r = msg as unknown as SdkResultLike;
         try { opts.onUsage?.(sdkCallUsage(r, model)); } catch { /* bookkeeping only */ }
         if (msg.subtype !== "success" || msg.is_error) {
@@ -108,6 +118,7 @@ export function sdkVerifySession(opts: SdkVerifySessionOptions): VerifySession {
       if (UNAVAILABLE.test(text)) throw new VerifyUnavailableError(`Claude is not available (${text.slice(0, 200)})`, { cause: err });
       throw err;
     } finally {
+      finished();
       clearTimeout(timer);
       signal.removeEventListener("abort", onAbort);
     }

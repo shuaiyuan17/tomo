@@ -217,6 +217,85 @@ export const TOMO_DB_MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 7,
+    up(db) {
+      db.exec(`
+        -- How a finding was handled (stage 3 of the memory loop,
+        -- src/memory/checks.ts): status becomes fixed | dismissed |
+        -- waiting-owner, or parked once memory_check_list has shown it on
+        -- three days and it is still open. resolved_at: when
+        -- memory_check_resolve took it; resolution: the note it was given
+        -- (private text like the rest: dropped with lines, reason and
+        -- evidence). last_listed_day: the local day (YYYY-MM-DD)
+        -- memory_check_list last showed it, so times_listed counts days.
+        -- notified_at: when the urgent note covering it was queued (or one
+        -- was found already pending); NULL means no note yet.
+        ALTER TABLE memory_checks ADD COLUMN resolved_at INTEGER;
+        ALTER TABLE memory_checks ADD COLUMN resolution TEXT;
+        ALTER TABLE memory_checks ADD COLUMN last_listed_day TEXT;
+        ALTER TABLE memory_checks ADD COLUMN notified_at INTEGER;
+      `);
+    },
+  },
+  {
+    version: 8,
+    up(db) {
+      db.exec(`
+        -- The memory loop's gaps (§7 of its design). Like the other memory
+        -- tables these hold private memory paths (and, in memory_checks,
+        -- text): nothing under src/web reads them, none enters a prompt.
+        --
+        -- kind: 'change' (a finding on recorded changes, write_ids naming
+        -- them) or 'recheck' (the rotating re-check of a file's existing
+        -- content, src/memory/recheck.ts: write_ids '[]', first_write_at the
+        -- time the file was read, so its text is dropped 30 days after).
+        ALTER TABLE memory_checks ADD COLUMN kind TEXT NOT NULL DEFAULT 'change';
+        -- correction = 1: the check's evidence lens passed this write and
+        -- saw it as the owner correcting a value memory held.
+        -- corrects_write: the earlier write that added the corrected lines
+        -- (NULL: none found in the ledger).
+        ALTER TABLE memory_writes ADD COLUMN correction INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE memory_writes ADD COLUMN corrects_write INTEGER;
+        CREATE INDEX memory_writes_correction ON memory_writes (at) WHERE correction = 1;
+        -- rechecked: the verify job's files re-checked (NULL for the others).
+        ALTER TABLE memory_runs ADD COLUMN rechecked INTEGER;
+        -- The rotating re-check, one row per memory file it offered:
+        -- version / checked_at: the version it last judged and when (NULL:
+        -- never judged); offered_at: when it was last offered (the rotation
+        -- goes oldest offered first).
+        CREATE TABLE memory_rechecks (
+          path TEXT PRIMARY KEY,
+          version TEXT,
+          checked_at INTEGER,
+          offered_at INTEGER NOT NULL
+        ) STRICT;
+        -- Edits made outside the memory tools (src/memory/outside.ts): every
+        -- memory file's version as the last complete nightly scan saw it
+        -- (key: the folded path). memory_outside_scan (one row): at /
+        -- ledger_id, when the last complete scan ran and the highest
+        -- memory_writes id it accounted for (NULL: no baseline yet, the
+        -- first complete scan takes one silently); tried_at / partial, the
+        -- last attempt and whether it was incomplete; seq, bumped by each
+        -- complete scan's commit (a scan that started from an older seq
+        -- does not commit). memory_file_versions.version '' means present
+        -- but never readable.
+        CREATE TABLE memory_file_versions (
+          key TEXT PRIMARY KEY,
+          path TEXT NOT NULL,
+          version TEXT NOT NULL
+        ) STRICT;
+        CREATE TABLE memory_outside_scan (
+          one INTEGER PRIMARY KEY CHECK (one = 1),
+          at INTEGER,
+          ledger_id INTEGER,
+          tried_at INTEGER NOT NULL,
+          partial INTEGER NOT NULL DEFAULT 0,
+          seq INTEGER NOT NULL DEFAULT 0
+        ) STRICT;
+      `);
+    },
+  },
 ];
 
 /** Tables `tomo db dump` may print, with the column order rows are sorted by. */

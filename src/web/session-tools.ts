@@ -6,6 +6,7 @@ import { PAGE_BYTES, readLine, readWindow, type ToolRedaction } from "./subagent
 import { isSidechainLine, mayHoldToolBlocks, reportUnreadable, SDK_SESSION_ID, sessionTranscriptFile, type Problem } from "./sdk-transcript.js";
 import { redactText, redactToolInput } from "./redact-command.js";
 import { isPrivateMemoryAccess } from "../agent/private-memory-access.js";
+import { isMemoryCheckTool } from "../agent/tool-summary.js";
 import type { CallItem, SessionTools, SubagentItem } from "./protocol.js";
 import { failureReason, toolOutcome } from "./activity.js";
 
@@ -40,7 +41,17 @@ export const UNPAIRED_HIDDEN = "(output hidden — call not in view)";
  */
 export interface PrivateScope { workspaceDir?: string; owner?: boolean }
 function redaction(scope: PrivateScope): ToolRedaction {
-  if (scope.owner) return { input: (input) => redactToolInput(input), output: redactText, activities: true };
+  // The memory check's two tools are withheld even in the owner's own chat:
+  // their input keeps the outcome only, their output is hidden (stricter
+  // than a private memory_read, as in the daemon log).
+  if (scope.owner) {
+    return {
+      input: (input, name) => isMemoryCheckTool(name) ? keptFields(input, name) : redactToolInput(input),
+      output: redactText,
+      reachesPrivate: (name) => isMemoryCheckTool(name),
+      activities: true,
+    };
+  }
   const ctx = scope.workspaceDir
     ? { cwd: scope.workspaceDir, memoryDir: join(scope.workspaceDir, "memory"), privateDir: join(scope.workspaceDir, "memory", "private") }
     : undefined;
@@ -51,9 +62,7 @@ function redaction(scope: PrivateScope): ToolRedaction {
     // A file/search tool aimed at memory/private shows its name and its
     // (redacted) path only: no old_string/new_string/content/pattern body,
     // and so no body in its summary either.
-    input: (input, name) => PATH_TOOLS[name] && reaches(name, input)
-      ? redactToolInput(Object.fromEntries(PATH_TOOLS[name].flatMap((key) => typeof input[key] === "string" ? [[key, input[key]]] : [])))
-      : redactToolInput(input),
+    input: (input, name) => PATH_TOOLS[name] && reaches(name, input) ? keptFields(input, name) : redactToolInput(input),
     output: redactText,
     // Bash is judged by bashTouchesMemory on the command's words: BEST EFFORT,
     // not a security boundary (an alias, a variable or a symlink can reach
@@ -64,6 +73,11 @@ function redaction(scope: PrivateScope): ToolRedaction {
   };
 }
 
+/** A path-addressed tool's input reduced to the fields PATH_TOOLS keeps (redacted). */
+function keptFields(input: Record<string, unknown>, name: string): Record<string, unknown> {
+  return redactToolInput(Object.fromEntries((PATH_TOOLS[name] ?? []).flatMap((key) => typeof input[key] === "string" ? [[key, input[key]]] : []))) as Record<string, unknown>;
+}
+
 /** Path-addressed tools, and the input fields kept (redacted) when one reaches memory/private. */
 const PATH_TOOLS: Record<string, readonly string[]> = {
   Read: ["file_path"], Edit: ["file_path"], Write: ["file_path"], MultiEdit: ["file_path"],
@@ -72,6 +86,10 @@ const PATH_TOOLS: Record<string, readonly string[]> = {
   "mcp__tomo-internal__memory_move": ["from", "to"], "mcp__tomo-internal__memory_list": ["prefix"],
   // A search's query keeps nothing: the words searched for can be the private thing itself.
   "mcp__tomo-internal__memory_search": [],
+  // The memory check's tools (memory/close.ts): the list has no input; a
+  // resolve keeps its outcome, never its note (what a finding said).
+  "mcp__tomo-internal__memory_check_list": [],
+  "mcp__tomo-internal__memory_check_resolve": ["outcome"],
 };
 
 /**
@@ -131,6 +149,13 @@ export function pairOutputs(items: SubagentItem[], known: ReadonlyMap<string, Kn
     if (item.kind === "tool") { const rest = { ...item }; delete rest.privateOutput; return rest; }
     if (item.kind !== "result") return item;
     const call = calls.get(item.toolUseId);
+    // The owner's chat: everything but what the memory check's tools returned.
+    if (owner && call?.private) {
+      const hidden = { ...item };
+      delete hidden.images;
+      delete hidden.sources;
+      return { ...hidden, output: PRIVATE_HIDDEN, truncated: false };
+    }
     if (owner) return call ? withOutcome(item, call.name) : item;
     // A withheld output is replaced whole: not even how many images or links it held.
     const rest = { ...item };

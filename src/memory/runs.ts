@@ -35,6 +35,8 @@ export interface MemoryRunRow {
   /** `verify`: the changes it checked (marked verified), and the findings it recorded. */
   checked: number | null;
   found: number | null;
+  /** `verify`: the files the rotating re-check judged (stage 4; null before it, or for the other jobs). */
+  rechecked: number | null;
 }
 
 /** The reasons the harness skips a memory step, as recorded. */
@@ -149,8 +151,10 @@ export class MemoryRuns {
 /** Every run of `job` whose period is in `periods`, oldest first (read side: `tomo memory status`). */
 export function readMemoryRuns(db: TomoDb, job: MemoryRunJobName, periods: readonly string[]): MemoryRunRow[] {
   if (periods.length === 0) return [];
+  // A read-only opener may see a database from before migration 8 (the daemon not yet restarted).
+  const hasRechecked = Number(db.get<{ n: number }>("SELECT count(*) AS n FROM pragma_table_info('memory_runs') WHERE name = 'rechecked'")?.n ?? 0) === 1;
   const rows = db.all<Record<string, unknown>>(
-    `SELECT id, job, period, started_at, ended_at, outcome, reason, writes, checked, found FROM memory_runs
+    `SELECT id, job, period, started_at, ended_at, outcome, reason, writes, checked, found, ${hasRechecked ? "rechecked" : "NULL AS rechecked"} FROM memory_runs
      WHERE job = ? AND period IN (${periods.map(() => "?").join(", ")}) ORDER BY started_at, id`,
     job, ...periods,
   );
@@ -165,6 +169,7 @@ export function readMemoryRuns(db: TomoDb, job: MemoryRunJobName, periods: reado
     writes: r.writes === null ? null : Number(r.writes),
     checked: r.checked === null ? null : Number(r.checked),
     found: r.found === null ? null : Number(r.found),
+    rechecked: r.rechecked === null || r.rechecked === undefined ? null : Number(r.rechecked),
   }));
 }
 

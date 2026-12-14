@@ -18,6 +18,7 @@ import { OutgoingMediaStore, outgoingImagesDir } from "../../src/web/outgoing-me
 import { uploadsDir } from "../../src/web/uploads.js";
 import { solidPng } from "../helpers/png.js";
 import { expectSlide, frames, slideFrames } from "../helpers/motion-frames.js";
+import { settledBox } from "../helpers/e2e-box.js";
 
 installAgentTestHooks();
 let agent: Agent;
@@ -1948,7 +1949,7 @@ it("the top bar is 45px on every screen and holds only the wordmark and where yo
   /** The bar's height, and its text (spaces dropped) with the toggles' and the connection's taken out. */
   const bar = async (p: Page) => {
     const header = p.locator("header");
-    const box = (await header.boundingBox())!;
+    const box = await settledBox(header);
     const text = await header.evaluate((el) => {
       const copy = el.cloneNode(true) as HTMLElement;
       copy.querySelectorAll("button, [role=status], .sr-only").forEach((n) => n.remove());

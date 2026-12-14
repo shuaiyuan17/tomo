@@ -1,8 +1,11 @@
-// `tomo memory status` (§6 of the memory-loop design, stages 1 and 2): the
+// `tomo memory status` (§6 of the memory-loop design, stages 1 to 3): the
 // memory jobs' last 14 days from `memory_runs` and `memory_writes`, what the
-// nightly check made of each day's writes (`memory_checks`), its open
-// findings, backlog and the writes it gave up on, how many writes the ledger
-// is missing, both cores' sizes against their budget, and how many listed
+// nightly check made of each day's writes (`memory_checks`), whether the
+// loop is in shadow or acts, its findings by status (open, parked, waiting
+// for the owner, closed), backlog and the writes it gave up on, and (stage 4)
+// edits made outside the memory tools, the rotating re-check and the owner's
+// corrections by what the check had made of the corrected lines; how many
+// writes the ledger is missing, both cores' sizes against their budget, and how many listed
 // topic files have no description. Read-only: the database is opened
 // read-only (works while the daemon runs), memory files are read the way the
 // memory tools read them. Counts and sizes only: no memory text is printed.
@@ -21,13 +24,19 @@ import {
   MEMORY_SOFT_LINES,
   readMemoryFile,
 } from "../workspace/memory-index.js";
-import { openMemoryCheckSummary, readMemoryChecksSince } from "./checks.js";
+import { correctionSummary, MEMORY_CHECK_PARK_AFTER, memoryCheckStatusCounts, openMemoryCheckSummary, readMemoryChecksSince } from "./checks.js";
+import { hasOutsideSchema, readOutsideScanState } from "./outside.js";
+import { RECHECK_AFTER_DAYS, RECHECK_FILES_PER_NIGHT } from "./recheck.js";
 import { countMissedWrites } from "./ledger.js";
 import { agedOut, gaveUp, isOwnerConversationOrigin, verifyRowBytes, VERIFY_MAX_AGE_DAYS, VERIFY_MAX_ATTEMPTS } from "./verify-input.js";
-import { memoryRunOrigin } from "./origin.js";
+import { memoryRunOrigin, OUTSIDE_ORIGIN } from "./origin.js";
 import { decisiveRun, readMemoryRuns, type MemoryRunRow } from "./runs.js";
 
 export const MEMORY_STATUS_DAYS = 14;
+/** A last complete outside-edit scan older than this is flagged. */
+const OUTSIDE_SCAN_STALE_DAYS = 2;
+/** The owner's corrections are counted over this many days. */
+export const MEMORY_CORRECTION_DAYS = 30;
 const MEMORY_STATUS_WEEKS = 3;
 /** Enough of a file's top for its frontmatter (the prompt's list reads the same). */
 const DESCRIPTION_HEAD_BYTES = 16 * 1024;
@@ -39,6 +48,8 @@ export interface MemoryStatusOptions {
   dbPath: string;
   memoryDir: string;
   missedPath: string;
+  /** config memory.verify.act: the loop is closed (true) or in shadow (false, the default). */
+  act?: boolean;
   now?: Date;
 }
 
@@ -65,7 +76,7 @@ function hasChecksTable(db: TomoDb): boolean {
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** What the nightly check made of one day's writes: by the worst finding on each. */
-interface DayChecks { passed: number; failed: number; held: number; waiting: number; notChecked: number; gaveUp: number }
+interface DayChecks { passed: number; failed: number; held: number; waiting: number; notChecked: number; gaveUp: number; outside: number }
 
 function checkCell(c: DayChecks | undefined, total: number): string {
   if (!c || total === 0) return "-";
@@ -76,6 +87,7 @@ function checkCell(c: DayChecks | undefined, total: number): string {
     ...(c.waiting > 0 ? [`${c.waiting} waiting`] : []),
     ...(c.notChecked > 0 ? [`${c.notChecked} not checked`] : []),
     ...(c.gaveUp > 0 ? [`${c.gaveUp} given up`] : []),
+    ...(c.outside > 0 ? [`${c.outside} outside the tools`] : []),
   ];
   return parts.length > 0 ? parts.join(", ") : "journal only";
 }
@@ -95,13 +107,14 @@ function dayChecks(db: TomoDb, days: readonly Date[], withChecks: boolean): Map<
     }
   }
   const out = new Map<string, DayChecks>();
-  const rows = db.all<{ id: number; at: number; path: string; to_path: string | null; verified: string; verify_attempts: number }>(
-    `SELECT id, at, path, to_path, verified, ${attemptsColumn(withChecks)} FROM memory_writes WHERE at >= ?`, from,
+  const rows = db.all<{ id: number; at: number; origin: string; path: string; to_path: string | null; verified: string; verify_attempts: number }>(
+    `SELECT id, at, origin, path, to_path, verified, ${attemptsColumn(withChecks)} FROM memory_writes WHERE at >= ?`, from,
   );
   for (const r of rows) {
     const tag = localDateTag(new Date(Number(r.at)));
-    const c = out.get(tag) ?? { passed: 0, failed: 0, held: 0, waiting: 0, notChecked: 0, gaveUp: 0 };
-    if (r.verified === "unverified") c.waiting++;
+    const c = out.get(tag) ?? { passed: 0, failed: 0, held: 0, waiting: 0, notChecked: 0, gaveUp: 0, outside: 0 };
+    if (r.origin === OUTSIDE_ORIGIN) c.outside++;
+    else if (r.verified === "unverified") c.waiting++;
     else if (r.verified === "verified") {
       const w = worst.get(Number(r.id));
       if (w === "fail") c.failed++;
@@ -115,7 +128,7 @@ function dayChecks(db: TomoDb, days: readonly Date[], withChecks: boolean): Map<
 }
 
 /** The nightly check's lines: its recent runs, open findings, backlog, rows given up on. */
-function checkLines(db: TomoDb, today: Date, now: Date, withChecks: boolean): string[] {
+function checkLines(db: TomoDb, today: Date, now: Date, withChecks: boolean, act: boolean): string[] {
   const tags: string[] = [];
   for (let i = 0; i < 7; i++) tags.push(localDateTag(dayStart(today, -i)));
   const runs = readMemoryRuns(db, "verify", tags);
@@ -123,14 +136,14 @@ function checkLines(db: TomoDb, today: Date, now: Date, withChecks: boolean): st
     const forDay = runs.filter((r) => r.period === tag);
     if (forDay.length === 0) return null;
     const run = decisiveRun(forDay)!;
-    const counts = run.checked !== null ? `, checked ${run.checked}, found ${run.found ?? 0}` : "";
+    const counts = run.checked !== null ? `, checked ${run.checked}${run.rechecked ? `, re-checked ${run.rechecked} files` : ""}, found ${run.found ?? 0}` : "";
     return `${tag.slice(5)} ${runText(run, forDay.length)}${counts}`;
   }).filter((t): t is string => t !== null);
   const unverified = db.all<{ removed: string | null; added: string | null; at: number }>("SELECT removed, added, at FROM memory_writes WHERE verified = 'unverified'");
   const backlogBytes = unverified.reduce((n, r) => n + verifyRowBytes(r), 0);
   const oldestWaiting = unverified.reduce<number | null>((m, r) => (m === null || Number(r.at) < m ? Number(r.at) : m), null);
-  const notChecked = db.all<{ path: string; to_path: string | null; verified: string; verify_attempts: number }>(
-    `SELECT path, to_path, verified, ${attemptsColumn(withChecks)} FROM memory_writes WHERE verified = 'not-checked'`,
+  const notChecked = db.all<{ origin: string; path: string; to_path: string | null; verified: string; verify_attempts: number }>(
+    `SELECT origin, path, to_path, verified, ${attemptsColumn(withChecks)} FROM memory_writes WHERE verified = 'not-checked'`,
   );
   const given = notChecked.filter(agedOut).length;
   const gaveUpOn = notChecked.filter(gaveUp).length;
@@ -141,14 +154,51 @@ function checkLines(db: TomoDb, today: Date, now: Date, withChecks: boolean): st
   let open = "Open findings: unknown (the findings table is not in the database yet: restart Tomo)";
   if (withChecks) {
     const s = openMemoryCheckSummary(db);
-    open = `Open findings: ${s.open}${s.oldestAt !== null ? ` (oldest ${days(s.oldestAt)} days)` : ""}${s.open > 0 ? "; tomo memory checks lists them" : ""}`;
+    const c = memoryCheckStatusCounts(db);
+    const waiting = s.open + c.parked + c["waiting-owner"];
+    open = `Open findings: ${s.open}${s.oldestAt !== null ? ` (oldest ${days(s.oldestAt)} days)` : ""}; parked (shown on ${MEMORY_CHECK_PARK_AFTER} days, still open): ${c.parked}; waiting for the owner: ${c["waiting-owner"]}; closed: ${c.fixed} fixed, ${c.dismissed} dismissed${waiting > 0 ? "; tomo memory checks lists them" : ""}`;
   }
+  const mode = act
+    ? "act: the daily memory pass settles open findings, urgent ones get a note at once"
+    : "shadow: findings are recorded, nothing is sent";
   return [
-    `Nightly check (shadow: findings are recorded, nothing is sent): ${runLine.length > 0 ? runLine.join("; ") : `no run in the last 7 days`}`,
+    `Nightly check (${mode}): ${runLine.length > 0 ? runLine.join("; ") : `no run in the last 7 days`}`,
     open,
     `Check backlog: ${unverified.length} change${unverified.length === 1 ? "" : "s"} waiting (${(backlogBytes / 1024).toFixed(1)} KB)${oldestWaiting !== null ? `, oldest ${days(oldestWaiting)} days` : ""}; not checked (waited over ${VERIFY_MAX_AGE_DAYS} days): ${given}; given up (${VERIFY_MAX_ATTEMPTS} sessions left them without every verdict): ${gaveUpOn}`,
     `Group and task writes checked in the last ${MEMORY_STATUS_DAYS} days without evidence and temporal (their conversation is out of reach): ${notOwner}`,
+    ...gapLines(db, today, now),
   ];
+}
+
+/**
+ * Stage 4's lines (§7): edits made outside the memory tools, the rotating
+ * re-check, and the owner's corrections attributed. Counts only.
+ */
+function gapLines(db: TomoDb, today: Date, now: Date): string[] {
+  if (!hasOutsideSchema(db)) return ["Outside edits, re-check and corrections: not in the database yet (restart Tomo)"];
+  const since = dayStart(today, -(MEMORY_STATUS_DAYS - 1)).getTime();
+  const scan = readOutsideScanState(db);
+  const outside = db.get<{ n: number; files: number }>(
+    "SELECT count(*) AS n, count(DISTINCT path) AS files FROM memory_writes WHERE origin = ? AND at >= ?", OUTSIDE_ORIGIN, since,
+  );
+  const stamp = (ms: number) => { const d = new Date(ms); return `${localDateTag(d)} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+  const lastTry = scan?.partial ? `; the last attempt, ${stamp(scan.triedAt)}, was incomplete (a folder or file could not be looked at, or it ran out of time)` : "";
+  let outsideLine: string;
+  if (!scan) outsideLine = "Edits outside the memory tools: no scan yet (the next nightly check takes a baseline)";
+  else if (!scan.complete) outsideLine = `Edits outside the memory tools: no complete scan yet, so no baseline${lastTry}`;
+  else {
+    const stale = now.getTime() - scan.complete.at > OUTSIDE_SCAN_STALE_DAYS * DAY_MS ? ` STALE (over ${OUTSIDE_SCAN_STALE_DAYS} days)` : "";
+    outsideLine = `Edits outside the memory tools in the last ${MEMORY_STATUS_DAYS} days: ${Number(outside?.n ?? 0)} to ${Number(outside?.files ?? 0)} file${Number(outside?.files ?? 0) === 1 ? "" : "s"} (found by the nightly scan, dated when found; recorded without text, not checked); last complete scan ${stamp(scan.complete.at)}${stale}${lastTry}`;
+  }
+  const judged = Number(db.get<{ n: number }>("SELECT count(*) AS n FROM memory_rechecks WHERE checked_at >= ?", now.getTime() - RECHECK_AFTER_DAYS * DAY_MS)?.n ?? 0);
+  const rf = db.get<{ open: number | null; total: number }>("SELECT sum(CASE WHEN status = 'open' THEN 1 ELSE 0 END) AS open, count(*) AS total FROM memory_checks WHERE kind = 'recheck'");
+  const recheckLine = `Re-check of old content (temporal lens, about ${RECHECK_FILES_PER_NIGHT} files a night when the changes leave room): ${judged} file${judged === 1 ? "" : "s"} judged in the last ${RECHECK_AFTER_DAYS} days; its findings: ${Number(rf?.open ?? 0)} open of ${Number(rf?.total ?? 0)}`;
+  const c = correctionSummary(db, now.getTime() - MEMORY_CORRECTION_DAYS * DAY_MS);
+  const origins = Object.entries(c.byOrigin).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([k, n]) => `${k === "unknown" ? "not in the ledger" : k} ${n}`).join(", ");
+  const correctionLine = c.total === 0
+    ? `Owner corrections in the last ${MEMORY_CORRECTION_DAYS} days (as the check's evidence lens recognised them): 0`
+    : `Owner corrections in the last ${MEMORY_CORRECTION_DAYS} days (as the check's evidence lens recognised them): ${c.total}; the corrected lines had been passed by the check ${c.passed}, flagged ${c.flagged}, never seen ${c.neverSeen}; written by ${origins}`;
+  return [outsideLine, recheckLine, correctionLine];
 }
 
 function hasLedgerTables(db: TomoDb): boolean {
@@ -217,7 +267,7 @@ function ledgerLines(opts: MemoryStatusOptions, now: Date): string[] {
         "",
         `Weekly upkeep: ${upkeepLine}`,
         `Writes in the last ${MEMORY_STATUS_DAYS} days by origin: ${origins}`,
-        ...checkLines(db, today, now, withChecks),
+        ...checkLines(db, today, now, withChecks, opts.act === true),
       ];
     });
   } catch (err) {
@@ -251,21 +301,41 @@ function coreLine(root: string | null, rel: string): string {
   return `${rel}: ${s.lines} lines / ${(s.bytes / 1024).toFixed(1)} KB (${budget})${over ? " OVER BUDGET" : ""}`;
 }
 
-function descriptionLine(root: string | null): string {
-  if (root === null) return "Topic files without a description: unknown (memory folder unreadable)";
+/** The listed topic files without a description (the memory files list's own reading of the frontmatter). */
+export interface DescriptionScan {
+  /** Paths of the listed files with no description, sorted. */
+  missing: string[];
+  listed: number;
+  unreadable: number;
+  unreadableDirs: number;
+  truncated: boolean;
+}
+
+/** Scan the listed topic files for a description (status, and the weekly health line of memory/close.ts). */
+export function scanDescriptions(root: string, budgetMs = DESCRIPTION_SCAN_BUDGET_MS): DescriptionScan {
   const { entries, truncated, unreadableDirs } = collectMemoryFiles({
     memoryDir: root, excludePrivate: false, reportUnreadable: true, headBytes: DESCRIPTION_HEAD_BYTES,
-    maxFiles: Number.POSITIVE_INFINITY, budgetMs: DESCRIPTION_SCAN_BUDGET_MS,
+    maxFiles: Number.POSITIVE_INFINITY, budgetMs,
   });
   const listed = entries.filter((e) => e.listed);
-  const unreadable = listed.filter((e) => e.unreadable).length;
-  const missing = listed.filter((e) => !e.unreadable && e.description === undefined).length;
+  return {
+    missing: listed.filter((e) => !e.unreadable && e.description === undefined).map((e) => e.path),
+    listed: listed.length,
+    unreadable: listed.filter((e) => e.unreadable).length,
+    unreadableDirs: unreadableDirs.length,
+    truncated,
+  };
+}
+
+function descriptionLine(root: string | null): string {
+  if (root === null) return "Topic files without a description: unknown (memory folder unreadable)";
+  const scan = scanDescriptions(root);
   const notes = [
-    ...(unreadable > 0 ? [`${unreadable} unreadable`] : []),
-    ...(unreadableDirs.length > 0 ? [`${unreadableDirs.length} folders unreadable`] : []),
-    ...(truncated ? ["scan stopped early, so at least this many"] : []),
+    ...(scan.unreadable > 0 ? [`${scan.unreadable} unreadable`] : []),
+    ...(scan.unreadableDirs > 0 ? [`${scan.unreadableDirs} folders unreadable`] : []),
+    ...(scan.truncated ? ["scan stopped early, so at least this many"] : []),
   ];
-  return `Topic files without a description: ${missing} of ${listed.length} listed${notes.length > 0 ? ` (${notes.join("; ")})` : ""}`;
+  return `Topic files without a description: ${scan.missing.length} of ${scan.listed} listed${notes.length > 0 ? ` (${notes.join("; ")})` : ""}`;
 }
 
 /** The whole report, as printed. */

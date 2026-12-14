@@ -54,6 +54,7 @@ export type TomoEventType =
   | "permission"       // how a group's request_permission ended
   | "runtime"          // the conversation came back from another runtime: what this session did not see (name = handoff)
   | "memory"           // MEMORY.md / people roster lines changed since the session's prompt was built
+  | "memory-check"     // the nightly memory check has urgent findings: fixed text and a count, owner-only on the full prompt (name = urgent)
   | "subsession-start"    // a sub-session's first turn: brief + the owner's quoted words (name = task id)
   | "subsession-resume"   // a restart cut a sub-session's work short (name = task id)
   | "subsession-reopen"   // an agent CLI task's session was lost; a new one starts with a recap (name = task id)
@@ -162,6 +163,32 @@ export function markOwnerAudience(note: string): string {
   const m = LEADING_OPEN_TAG_RE.exec(note);
   if (!m || m[0].includes(OWNER_AUDIENCE_ATTR)) return note;
   return `${m[0].slice(0, -1)}${OWNER_AUDIENCE_ATTR}>${note.slice(m[0].length)}`;
+}
+
+const FULL_PROMPT_ATTR = ' prompt="full"';
+
+/**
+ * Mark a note as the owner's alone AND for a turn on the full prompt only:
+ * it quotes private memory (the nightly check's urgent findings). Held back
+ * like an owner-only note, and also from the owner's own turn while it runs
+ * on the shared prompt (a group summoned in): such a session is one a group
+ * reads. Implies {@link markOwnerAudience}.
+ */
+export function markOwnerPrivate(note: string): string {
+  const owner = markOwnerAudience(note);
+  const m = LEADING_OPEN_TAG_RE.exec(owner);
+  if (!m || m[0].includes(FULL_PROMPT_ATTR)) return owner;
+  return `${m[0].slice(0, -1)}${FULL_PROMPT_ATTR}>${owner.slice(m[0].length)}`;
+}
+
+/** The nightly memory check's urgent note (queued by memory/close.ts notifyUrgentFindings). */
+export function isMemoryCheckNote(note: string): boolean {
+  return note.includes('<tomo-event type="memory-check"');
+}
+
+/** Does the note need a turn on the full prompt ({@link markOwnerPrivate})? */
+export function isFullPromptNote(note: string): boolean {
+  return /<tomo-event\b[^>]*\bprompt="full"/.test(note);
 }
 
 /** Does the note carry the owner-only mark (anywhere in an opening tag, so an interrupted-note prefix does not hide it)? */

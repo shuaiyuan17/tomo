@@ -60,6 +60,33 @@
  * every tool (runtime.ts), an execution that starts then is interrupted, and
  * its events are logged and dropped, never delivered.
  *
+ * A TURN TAKES ONLY ITS OWN EXECUTION. Every prompt goes through the host's
+ * inbox (`session.inbox.enqueued`, with the id `sessions.prompt` returns),
+ * and each execution begins `execution.started`, then `inbox.delivered` with
+ * the id of the item it runs first. The execution events carry no id of
+ * their own. So a turn takes an execution as its own unless the item it
+ * delivers first is known not to be one of the turn's prompts: an item that
+ * is not a user prompt (a compaction), one enqueued while no turn was in
+ * flight, or any other once the turn's prompts are all back with their ids.
+ * An execution that is not the turn's is FOREIGN: its events and its end go
+ * to no turn, and do not count as the turn's activity. Without this, a turn
+ * that claims the session while such an execution is still ending (asked for
+ * a compaction, say, refused by the plugin's tripwire) took that execution's
+ * end as its own and failed; its prompt then ran as an execution of nobody's
+ * and was interrupted. Never a wait without a bound: the id of a prompt not
+ * back yet is waited for `OWN_ID_WAIT_MS` at most (and a quarter of the
+ * inactivity timeout, which that wait would hold up), and what cannot be told
+ * apart is the turn's, as before. A foreign execution whose end is not seen
+ * ends at the next `execution.started` (the host runs one at a time), and a
+ * turn's own item delivered into a foreign execution makes it the turn's
+ * (its id waited for the same way). An execution that becomes known
+ * as the turn's own after the owner's Stop is interrupted too, whatever the
+ * Stop's own interrupt hit (another execution, none yet, or this one while
+ * it was still being told). A prompt call
+ * that rejects while its item is being told fails the turn at once, as a
+ * prompt the host did not take. Until the host is seen to report its inbox,
+ * executions are not told apart at all, as before.
+ *
  * NO COMMAND HAS A TIMEOUT OF ITS OWN (plugin.ts, SHELL TIMEOUT). What bounds
  * a command that hangs is this session's inactivity timeout: it fails the
  * turn AND closes the session, and closing interrupts the execution, which
@@ -209,6 +236,16 @@ interface Turn {
   stepsStarted: number;
   /** `session.execution.started` was seen: the host has the prompt, whatever its prompt call says. */
   executionSeen: boolean;
+  /** An execution started and the item it delivers first has not been seen: whose it is is not known yet (A TURN TAKES ONLY ITS OWN EXECUTION). */
+  identifying: boolean;
+  /** The inbox ids of this turn's prompts, as `sessions.prompt` returned them. */
+  ownInboxIds: Set<string>;
+  /** This turn's prompt calls that have not returned yet. */
+  admitting: Set<Promise<unknown>>;
+  /** A prompt call of this turn returned no id: its items cannot be told apart. */
+  ownIdUnknown: boolean;
+  /** A prompt call of this turn rejected: what it said. */
+  promptFailed: unknown;
   startedAt: number;
   steps: number;
   tools: number;
@@ -242,6 +279,12 @@ export class OpencodeSession implements RuntimeSession {
   private current: Turn | null = null;
   /** An execution of this session may be running on the host: a prompt was sent, and no end was seen. */
   private executing = false;
+  /** The execution running is no turn's (A TURN TAKES ONLY ITS OWN EXECUTION): its events and its end are dropped. */
+  private foreignExecution = false;
+  /** Inbox items known not to be a prompt of Tomo's: enqueued while no turn was in flight, or not a user prompt. */
+  private readonly foreignItems = new Set<string>();
+  /** The host was seen to report its inbox. Until then executions are told apart as they always were: not at all. */
+  private inboxSeen = false;
   private lastActivity = Date.now();
   private lastContextMax = 0;
   private readonly timeoutMs: number;
@@ -276,6 +319,7 @@ export class OpencodeSession implements RuntimeSession {
       const turn: Turn = {
         options, resolve, reject,
         parts: [], held: [], streamed: false, stepFailed: false, pendingCalls: new Set(), countedCalls: new Set(), stood: false, recorded: false, settle: undefined, promptSent: false, handedOff: false, stopRequested: false, pluginChecked: false, stepsStarted: 0, executionSeen: false,
+        identifying: false, ownInboxIds: new Set(), admitting: new Set(), ownIdUnknown: false, promptFailed: undefined,
         startedAt: Date.now(), steps: 0, tools: 0, costUsd: 0,
         tokens: { input: 0, output: 0, cacheRead: 0, cacheCreated: 0 },
         lastStepPrompt: 0, model: undefined, toolNames: new Map(), overflowRecovered: false, recovery: undefined,
@@ -360,6 +404,7 @@ export class OpencodeSession implements RuntimeSession {
       // The last turn's prompt id is not this turn's boundary: until this one's is known, the context's fallback rule applies.
       this.deps.onPromptStored?.(undefined);
       const admitted = Promise.resolve().then(() => this.deps.host.sessions.prompt({ sessionID: this.deps.sessionID, text: turn.options.text, ...(files.length > 0 ? { files } : {}) }));
+      trackOwnPrompt(turn, admitted);
       // The id the prompt is stored under: where the turn in flight starts, for a forced compaction (context.ts).
       void admitted.then((stored) => {
         const id = (stored as { id?: unknown } | null)?.id;
@@ -383,9 +428,7 @@ export class OpencodeSession implements RuntimeSession {
       // way: so the message is not one to send again (handed over, an error result), and the session goes (closing
       // interrupts), so no later turn of it can read that execution's events. The host's words are an entry of their
       // own, after Tomo's: whatever they say, the result is not one the manager reads as a resume that found nothing.
-      log.warn({ err, session: this.deps.key }, "OpenCode did not take the prompt; the turn fails and the session closes");
-      this.promptOut = undefined;
-      this.interrupt(new SdkResultError(EXECUTION_ERROR_RESPONSE, "error_during_execution", ["the OpenCode host did not take the prompt", err instanceof Error ? err.message : String(err)], 0));
+      this.promptNotTaken(err);
       return;
     }
     this.handOff(turn);
@@ -483,16 +526,46 @@ export class OpencodeSession implements RuntimeSession {
       return;
     }
     const event = item.event;
-    if (isExecutionEnd(event.type)) {
+    // The end of an execution that is not the turn's, with the turn's prompt sent and its own execution still to come,
+    // is not the end of what may run: a close from here on still interrupts and settles (settleClose).
+    if (isExecutionEnd(event.type) && !(this.foreignExecution && this.current?.promptSent === true)) {
       this.executing = false;
       this.signalExecutionEnded?.();
     }
     if (event.type.startsWith("session.compaction.")) this.compactedSinceLastResult = true;
     // A retired session handles nothing: it only watched for its execution's end, above.
     if (!this.alive) return;
-    this.lastActivity = Date.now();
 
     const turn = this.current;
+    if (event.type.startsWith("session.inbox.")) this.inboxSeen = true;
+    if (event.type === "session.inbox.enqueued") this.noteEnqueued(event.data, turn);
+    if (this.foreignExecution) {
+      if (isExecutionEnd(event.type)) {
+        // Its end is no turn's.
+        this.foreignExecution = false;
+        log.warn({ session: this.deps.key, type: event.type }, "OpenCode: an execution that was not the turn's ended; the turn goes on");
+        return;
+      }
+      if (event.type === "session.execution.started") {
+        // The host runs one execution at a time: the foreign one's end was missed. This one is told apart below.
+        this.foreignExecution = false;
+      } else if (turn && event.type === "session.inbox.delivered" && typeof event.data?.inboxID === "string") {
+        // The turn's prompt delivered into it makes it the turn's from here on. Its id may not be back yet: the same bounded wait.
+        if (!(await this.isOwnItem(turn, event.data.inboxID)) || this.current !== turn || !this.alive || !this.foreignExecution) return;
+        this.foreignExecution = false;
+        this.lastActivity = Date.now();
+        this.refreshActivityTimeout();
+        turn.identifying = false;
+        turn.executionSeen = true;
+        this.handOff(turn);
+        this.ownExecutionRunning(turn);
+        return;
+      } else {
+        if (!turn) this.dropUnowned(event);
+        return;
+      }
+    }
+    this.lastActivity = Date.now();
     if (!turn) {
       this.dropUnowned(event);
       return;
@@ -501,7 +574,32 @@ export class OpencodeSession implements RuntimeSession {
     if (event.type === "session.execution.started") {
       this.executing = true;
       turn.executionSeen = true;
+      // Whose it is, the item it delivers first says; with no inbox reported, it is the turn's, as it always was.
+      turn.identifying = this.inboxSeen;
       this.handOff(turn);
+    }
+    if (turn.identifying && event.type === "session.inbox.delivered") {
+      turn.identifying = false;
+      const own = await this.isOwnItem(turn, event.data?.inboxID);
+      if (!this.alive) return;
+      if (own && this.current === turn) {
+        this.ownExecutionRunning(turn);
+        return;
+      }
+      // Not this turn's, or the turn ended while that was being told: either way its end is no turn's.
+      this.foreignExecution = true;
+      log.warn({ session: this.deps.key }, "OpenCode started an execution that is not the turn's; its events go to no turn");
+      if (this.current !== turn) return;
+      turn.executionSeen = false;
+      if (turn.promptFailed !== undefined && turn.admitting.size === 0 && turn.ownInboxIds.size === 0) {
+        // Its prompt call rejected while that was being told, and nothing of the turn's runs: it fails now, as a prompt the host did not take.
+        this.promptNotTaken(turn.promptFailed);
+      }
+      return;
+    }
+    if (turn.identifying && EXECUTION_CONTENT.test(event.type)) {
+      turn.identifying = false;
+      this.ownExecutionRunning(turn);
     }
     if (event.type === "session.step.started") {
       // A new model call: the plugin must have been asked for this one too.
@@ -635,6 +733,7 @@ export class OpencodeSession implements RuntimeSession {
     if (!changed) return false;
     this.executing = true;
     const admitted = Promise.resolve().then(() => this.deps.host.sessions.prompt({ sessionID: this.deps.sessionID, text: overflowNote(outcome!, !isTaskSessionKey(this.deps.key)) }));
+    trackOwnPrompt(turn, admitted);
     const out: Promise<void> = admitted.then(() => {}, () => {}).then(() => { if (this.promptOut === out) this.promptOut = undefined; });
     this.promptOut = out;
     try {
@@ -650,11 +749,67 @@ export class OpencodeSession implements RuntimeSession {
     return true;
   }
 
+  /**
+   * The host says it did not take the turn's prompt. It may have started it all the same, with the event still on its
+   * way: so the message is not one to send again (handed over, an error result), and the session goes (closing
+   * interrupts), so no later turn of it can read that execution's events. The host's words are an entry of their
+   * own, after Tomo's: whatever they say, the result is not one the manager reads as a resume that found nothing.
+   */
+  private promptNotTaken(err: unknown): void {
+    log.warn({ err, session: this.deps.key }, "OpenCode did not take the prompt; the turn fails and the session closes");
+    this.promptOut = undefined;
+    this.interrupt(new SdkResultError(EXECUTION_ERROR_RESPONSE, "error_during_execution", ["the OpenCode host did not take the prompt", err instanceof Error ? err.message : String(err)], 0));
+  }
+
+  /**
+   * An execution is now known to be the turn's own. If the owner's Stop came first (whatever it hit then: another
+   * execution, none yet, or this one while it was still being told), this one is interrupted too.
+   */
+  private ownExecutionRunning(turn: Turn): void {
+    if (turn.stopRequested) void this.fireInterrupt();
+  }
+
+  /** An inbox item the host took: known foreign when no turn is in flight, or when it is not a user prompt. */
+  private noteEnqueued(data: Record<string, unknown> | undefined, turn: Turn | null): void {
+    const id = data?.inboxID;
+    if (typeof id !== "string") return;
+    const type = (data?.item as { type?: unknown } | undefined)?.type;
+    if (!turn || (typeof type === "string" && type !== "user")) {
+      // Bounded: what the host has long delivered is not asked about again.
+      if (this.foreignItems.size >= FOREIGN_ITEMS_KEPT) this.foreignItems.delete(this.foreignItems.values().next().value!);
+      this.foreignItems.add(id);
+    }
+  }
+
+  /** Whether the inbox item an execution delivers first is one of `turn`'s prompts (A TURN TAKES ONLY ITS OWN EXECUTION). */
+  private async isOwnItem(turn: Turn, id: unknown): Promise<boolean> {
+    if (typeof id !== "string") return true;
+    if (turn.ownInboxIds.has(id)) return true;
+    if (this.foreignItems.has(id)) return false;
+    if (turn.admitting.size > 0) {
+      // A prompt of the turn whose id is not back yet may be this one. Bounded.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        Promise.allSettled([...turn.admitting]),
+        // Never near the inactivity timeout: this wait holds up the session's events.
+        new Promise<void>((resolve) => { timer = setTimeout(resolve, Math.min(OWN_ID_WAIT_MS, Math.max(1, Math.floor(this.timeoutMs / 4)))); timer.unref?.(); }),
+      ]);
+      clearTimeout(timer);
+      if (turn.ownInboxIds.has(id)) return true;
+      // Still not back: it cannot be told; the turn's, as before.
+      if (turn.admitting.size > 0) return true;
+    }
+    return turn.ownIdUnknown;
+  }
+
   /** An event while no turn of Tomo's is in flight. Never delivered. */
   private dropUnowned(event: RawEvent): void {
     if (event.type === "session.execution.started") {
       log.error({ session: this.deps.key, sessionID: this.deps.sessionID }, "OpenCode started an execution Tomo did not ask for; interrupting it (its tools are barred)");
       this.executing = true;
+      // A turn that claims the session before it ends does not take its end (A TURN TAKES ONLY ITS OWN EXECUTION).
+      // Only where the host reports its inbox: without it, the turn's own item could not be seen to make it the turn's.
+      if (this.inboxSeen) this.foreignExecution = true;
       this.fireInterrupt();
       return;
     }
@@ -951,6 +1106,7 @@ export class OpencodeSession implements RuntimeSession {
       turn.resolve("NO_REPLY");
       return true;
     }
+    // Set before the call: an execution known as the turn's own from here on is interrupted too (ownExecutionRunning).
     turn.stopRequested = true;
     try {
       await this.deps.host.sessions.interrupt({ sessionID: this.deps.sessionID });
@@ -1155,6 +1311,24 @@ export class OpencodeSession implements RuntimeSession {
       this.giveUp(new Error(queryTimeoutError(this.timeoutMs)));
     }, this.timeoutMs);
   }
+}
+
+/** How long the item an execution delivers first waits for the id of a prompt of the turn that is not back yet. */
+const OWN_ID_WAIT_MS = 5_000;
+/** Foreign inbox items remembered. */
+const FOREIGN_ITEMS_KEPT = 64;
+/** Events of an execution's work: seen before any `inbox.delivered`, the execution is the turn's, as before. */
+const EXECUTION_CONTENT = /^session\.(?:step|text|reasoning|tool|compaction|retry)\.|^session\.execution\.(?:succeeded|failed|interrupted)$/;
+
+/** Keep the id a prompt of `turn` is enqueued under, once the host returns it. */
+function trackOwnPrompt(turn: Turn, admitted: Promise<unknown>): void {
+  // What is waited on is this, not the call: once it settles, the id (or the failure) is recorded and it is out of `admitting`.
+  const tracked: Promise<void> = admitted.then((stored) => {
+    const id = (stored as { id?: unknown } | null)?.id;
+    if (typeof id === "string") turn.ownInboxIds.add(id);
+    else turn.ownIdUnknown = true;
+  }, (err: unknown) => { turn.promptFailed = err ?? new Error("the prompt call failed"); }).finally(() => { turn.admitting.delete(tracked); });
+  turn.admitting.add(tracked);
 }
 
 function isExecutionEnd(type: string): boolean {

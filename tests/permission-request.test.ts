@@ -340,8 +340,8 @@ describe("asking the owner", () => {
     const lines = h.dm.sent[0].text.split("\n");
     expect(lines).toHaveLength(3);
     expect(lines[0]).toBe(`🔐 Permission request: read ${fx.external}`);
-    expect(lines[1]).toContain("not verified");
-    expect(lines[2]).toContain("Reply on this message");
+    expect(lines[1]).toBe("Agent's reason: read the project's README for the build steps");
+    expect(lines[2]).toBe("Reply to this message: ok to allow once, always to always allow, no to deny (5 min).");
     const view = h.broker.views()[0];
     expect(view).toMatchObject({ group: "Weekend project", path: fx.external, access: "read", command: `Read ${EXTERNAL}` });
     expect(h.cards.at(-1)).toEqual([view]);
@@ -830,8 +830,10 @@ describe("who can answer", () => {
     it("the group message and the confirmation are Chinese; the words are the same in any language", async () => {
       (live.config as { locale?: string | null }).locale = "zh-Hans";
       expect(permissionGroupText({ id: "x", code: "K7Q", group: "G", path: "/p", access: "write", reason: "r", expiresAt: 0 }, 5))
-        .toBe("🔐 权限请求：读写 /p\n执行范围：本群。理由（agent 填写，未经核实）：r\n"
-          + "主人请用“回复”回这条：“可”允许一次（仅限文件工具；shell 需要“永久”），“永久”总是允许，“不”拒绝。5 分钟后失效。");
+        .toBe("🔐 权限请求：读写 /p\nagent 给的理由：r\n回复这条消息：ok 允许一次，always 总是允许，no 拒绝（5 分钟内有效）。");
+      expect(permissionGroupText({ id: "x", code: "K7Q", group: "G", path: "", access: "read", reason: "", expiresAt: 0,
+        action: { tool: "task_spawn", summary: "开一个后台任务：“修构建”" }, command: "y".repeat(601) }, 5))
+        .toBe(`🔐 权限请求：开一个后台任务：“修构建”\n${"y".repeat(600)}… （已截断，完整内容见网页）\n回复这条消息：ok 允许，no 拒绝（5 分钟内有效）。`);
       const h = harness();
       const { code } = await ask(h);
       expect(h.dm.sent[0].text.startsWith("🔐 权限请求：")).toBe(true);

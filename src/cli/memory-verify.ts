@@ -8,9 +8,11 @@ import { config } from "../config.js";
 import { openTomoDb, sharedTomoDb } from "../db/index.js";
 import { isEnoent } from "../fs-utils.js";
 import { memoryVerifyRunning, runMemoryVerify, storeRecallSource } from "../memory/verify.js";
-import { chunkVerifyRows, countAgingOut, countUnverified, hasVerifySchema, selectVerifyRows, verifyRowCounts, verifyRowFile } from "../memory/verify-input.js";
+import { chunkVerifyRows, countAgingOut, countUnverified, hasVerifySchema, selectVerifyRows, VERIFY_NIGHT_MAX_BYTES, verifyRowCounts, verifyRowFile } from "../memory/verify-input.js";
 import { VERIFY_SYSTEM_PROMPT, verifyChunkPrompt } from "../memory/verify-prompt.js";
 import { configuredVerifyDeps, verifyOwnerKey } from "../memory/verify-wiring.js";
+import { hasOutsideSchema, planOutsideEdits, scanMemoryFiles } from "../memory/outside.js";
+import { dueRecheckFiles, pickRecheckFiles, RECHECK_MAX_BYTES, VERIFY_RECHECK_NOTE } from "../memory/recheck.js";
 import { SessionStore } from "../sessions/store.js";
 
 export interface CliOut { text: string; exitCode: number }
@@ -31,14 +33,16 @@ function noDatabase(dbPath: string): CliOut | undefined {
 function settingsLines(): string[] {
   const v = config.memory.verify;
   return [
-    `Nightly check: ${v.enabled ? "on" : "off"} (memory.verify.enabled), model ${v.model}`,
+    `Nightly check: ${v.enabled ? "on" : "off"} (memory.verify.enabled), model ${v.model}; ${v.act ? "act: findings go to the owner's DM (memory.verify.act)" : "shadow: findings are only recorded (memory.verify.act off)"}`,
     `Owner: ${verifyOwnerKey() ?? "none configured (the check would be skipped)"}${config.auth.error ? `; auth: ${config.auth.error}` : ""}`,
   ];
 }
 
 /** What tonight's run would check, by size and count only. */
-export function memoryVerifyDryRun(opts: { dbPath?: string; now?: number } = {}): CliOut {
+export function memoryVerifyDryRun(opts: { dbPath?: string; now?: number; memoryDir?: string } = {}): CliOut {
   const dbPath = opts.dbPath ?? config.dbPath;
+  // The outside-edit scan and the re-check read the memory folder: only when given one (the CLI gives this install's).
+  const memoryDir = opts.memoryDir;
   const now = opts.now ?? Date.now();
   const missing = noDatabase(dbPath);
   if (missing) return missing;
@@ -58,6 +62,7 @@ export function memoryVerifyDryRun(opts: { dbPath?: string; now?: number } = {})
         `Unverified changes: ${unverified}; ${aging} of them waited over the limit and would be given up on (not checked)`,
         `Tonight's input: ${c.rows} changes to ${c.files} files, ${kb(sel.bytes)} of delta text; ${c.ownerRows} from the owner's conversation (all four lenses), ${c.otherRows} from groups and tasks (preservation and placement only); ${c.truncated} truncated, ${c.moves} moves`,
         `Left for a later night: ${sel.left} changes (${kb(sel.leftBytes)})`,
+        ...(memoryDir ? gapDryRunLines(db, memoryDir, now, sel.left, sel.bytes, new Set(sel.rows.flatMap((r) => [r.path, verifyRowFile(r)]))) : []),
         `System prompt: ${kb(Buffer.byteLength(VERIFY_SYSTEM_PROMPT, "utf8"))}`,
         `Sessions: ${chunks.length}`,
         ...chunks.map((chunk, i) => {
@@ -71,6 +76,28 @@ export function memoryVerifyDryRun(opts: { dbPath?: string; now?: number } = {})
   } finally {
     db.close();
   }
+}
+
+/** What tonight's outside-edit scan and re-check would do, by count only (reads the memory folder; writes nothing). */
+function gapDryRunLines(db: ReturnType<typeof openTomoDb>, memoryDir: string, now: number, left: number, usedBytes: number, changed: ReadonlySet<string>): string[] {
+  if (!hasOutsideSchema(db)) return [NOT_MIGRATED];
+  let scan: ReturnType<typeof scanMemoryFiles>;
+  try { scan = scanMemoryFiles(memoryDir, now); } catch (err) {
+    return [`Memory folder: could not be scanned (${(err as Error).message}): no outside-edit scan, no re-check`];
+  }
+  const plan = planOutsideEdits(db, scan);
+  const outside = !plan
+    ? "Edits outside the memory tools: the scan was incomplete, nothing would be recorded"
+    : plan.baseline
+      ? `Edits outside the memory tools: no baseline yet; this run would take one (${scan.files.length} files), recording nothing`
+      : `Edits outside the memory tools: ${plan.edits.length} would be recorded (${plan.edits.filter((e) => e.kind === "created").length} created, ${plan.edits.filter((e) => e.kind === "changed").length} changed, ${plan.edits.filter((e) => e.kind === "deleted").length} deleted)`;
+  const due = dueRecheckFiles(db, scan, now).filter((f) => !changed.has(f.path));
+  const budget = Math.min(RECHECK_MAX_BYTES, VERIFY_NIGHT_MAX_BYTES - usedBytes);
+  const picked = left > 0 ? [] : pickRecheckFiles(due, budget);
+  return [
+    outside,
+    `Re-check of old content: ${due.length} files due; tonight ${picked.length}${left > 0 ? " (none: the changes leave some for a later night)" : ""}. ${VERIFY_RECHECK_NOTE}`,
+  ];
 }
 
 /** Run one check now, as the nightly run does. */
@@ -99,6 +126,9 @@ export async function memoryVerifyNow(): Promise<CliOut> {
       ...settingsLines(),
       `Outcome: ${r.outcome}${r.reason ? ` (${r.reason})` : ""}`,
       `Changes: ${r.rows} selected, ${r.checked} checked, ${r.left} left for a later night, ${r.agedOut} given up on (waited too long), ${r.gaveUp} given up on (two sessions left them without every verdict)`,
+      `Re-check of old content: ${r.recheckOffered} files offered, ${r.rechecked} judged, ${r.recheckFound} findings`,
+      `Edits outside the memory tools: ${r.outside === undefined ? "not scanned" : r.outside.partial ? "the scan was incomplete, nothing recorded" : r.outside.baseline ? "took the first baseline, nothing recorded" : `${r.outside.recorded} recorded`}`,
+      `Owner corrections recognised: ${r.corrections}`,
       `Sessions run: ${r.chunks}; findings recorded: ${r.found}${r.found > 0 ? " (tomo memory checks lists them)" : ""}`,
       `Tool calls: ${Object.entries(r.toolCalls).map(([n, c]) => `${n} ${c}`).join(", ") || "none"}`,
     ];

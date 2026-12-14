@@ -523,10 +523,14 @@ async function startForeground(): Promise<void> {
   const { MemoryVerifyScheduler, tidyVerifyRows, memoryVerifyDue, runMemoryVerify } = await import("../memory/verify.js");
   const { configuredVerifyDeps, verifyOwnerKey } = await import("../memory/verify-wiring.js");
   const { sharedTomoDb } = await import("../db/index.js");
+  const { configuredUrgentNotifier } = await import("../memory/close.js");
   const memoryVerify = new MemoryVerifyScheduler({
     enabled: () => config.memory.verify.enabled,
     due: () => memoryVerifyDue(sharedTomoDb(config.dbPath), Date.now()),
     tidy: () => { tidyVerifyRows(sharedTomoDb(config.dbPath), Date.now()); },
+    // Stage 3 (memory.verify.act on): the owner's one note for urgent
+    // findings, fixed text and a count, read from state each tick.
+    notify: configuredUrgentNotifier(agent),
     run: async (signal) => {
       const ownerKey = verifyOwnerKey();
       // Recall bound to the owner's DM key, read through the daemon's own

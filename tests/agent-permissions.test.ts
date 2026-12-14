@@ -92,8 +92,10 @@ describe("request_permission through the Agent", () => {
       sessionKey: OWNER_KEY, groupKey: GROUP_KEY, tool: "task_spawn",
       summary: "review", detail: "x".repeat(601), run: async () => "done",
     });
-    expect(result).toMatchObject({ status: "denied", reason: expect.stringContaining("shorter") });
-    expect(im.sent).toHaveLength(0);
+    // A long call is still asked in the group, cut and marked as cut; the offline card gets nothing.
+    expect(result).toMatchObject({ status: "pending" });
+    expect(im.sent).toHaveLength(1);
+    expect(im.sent[0].text).toContain("(truncated, full text on the web)");
     expect(web.publishPermissionRequests).not.toHaveBeenCalled();
   });
 

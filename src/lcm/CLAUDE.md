@@ -15,6 +15,8 @@ Nudges start at `lcm.nudgeAtPct` (default 70): prune → daily rollup → full c
 
 While a group is summoned into the owner's session, its rollups are deferred without arming their cooldown.
 
+With `memory.verify.act` on, the owner DM's daily memory step carries ONE fixed sentence with the number of open findings of the nightly check (`dailyFindingsSentence`) and the weekly one a health line of counts (`src/memory/close.ts`). Never finding text, ids or paths: `processCronMessage` logs every nudge verbatim. The findings themselves come only from `memory_check_list` (`src/mcp/memory-check-tools.ts`), and it, not the nudge, counts a showing (`times_listed`, once a day; parked after three days). With it off every nudge is stage 2's byte for byte (`tests/memory-close-shadow.test.ts`).
+
 ## Forced compaction
 
 `src/agent/force-compactor.ts` (daemon half; its header has the steps) and `force-compact.ts` (disk half). A turn that ends at or over `lcm.forceCompactAtPct` (default 95; 0 or 100 is off), or on "Prompt is too long" (the CLI's local refusal included), makes the harness compact the session itself.

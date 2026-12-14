@@ -58,8 +58,13 @@ export class FakeOpencodeHost implements OpencodeHost {
   promptError: Error | undefined;
   interruptError: Error | undefined;
   environmentError: Error | undefined;
+  /** When set, `sessions.interrupt` does not settle before it does. */
+  interruptGate: Promise<void> | undefined;
   /** When set, `sessions.prompt` does not settle before it does. */
   promptGate: Promise<void> | undefined;
+  /** When set, `sessions.prompt` returns the inbox id it is enqueued under, `msg_prompt<n>`, as the real host does. */
+  promptIds = false;
+  private nextPrompt = 1;
   /** When set, `events.subscribe` throws it once. */
   subscribeError: Error | undefined;
   private nextSession = 1;
@@ -89,12 +94,14 @@ export class FakeOpencodeHost implements OpencodeHost {
     },
     prompt: async (input: { sessionID: string; text: string }) => {
       this.calls.push(["sessions.prompt", input]);
+      const id = `msg_prompt${this.nextPrompt++}`;
       await this.promptGate;
       if (this.promptError) throw this.promptError;
-      return {};
+      return this.promptIds ? { id } : {};
     },
     interrupt: async (input: { sessionID: string }) => {
       this.calls.push(["sessions.interrupt", input]);
+      await this.interruptGate;
       if (this.interruptError) throw this.interruptError;
       return {};
     },

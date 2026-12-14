@@ -55,7 +55,7 @@ export type DecisionChannel = "web" | "imessage" | "telegram";
 
 export const PERMISSION_REQUEST_TIMEOUT_MS = 5 * 60_000;
 export const MAX_REASON_LENGTH = 300;
-/** Longer than this, an action is not put to the owner at all: nothing they approve is ever cut from what they see. */
+/** Longer than this, an action is not put to the owner at all. (A chat message shows only its start; the web card has it whole.) */
 const MAX_SUMMARY_LENGTH = 2_500;
 /**
  * An action's detail: the held call in full (a brief, a file's content),
@@ -70,9 +70,8 @@ const MAX_OPEN_DETAIL_BYTES = 160_000;
 function detailBytes(detail: string | undefined): number {
   return detail ? Buffer.byteLength(JSON.stringify(detail), "utf8") : 0;
 }
-/** How much of an action's detail the group message quotes. */
+/** How much of an action's detail the group message quotes, in characters. */
 const GROUP_EXCERPT_LENGTH = 600;
-const FULL_CARD_UNAVAILABLE = "The full web card is unavailable. Resend a shorter call that fits in the group message.";
 /** How recent a sandboxed call must be to be shown as the request's trigger. */
 const TRIGGER_WINDOW_MS = 10 * 60_000;
 const MAX_TRIGGER_LENGTH = 2000;
@@ -294,10 +293,6 @@ export function permissionActionSummary(kind: PermissionActionKind, vars: Record
   return String(t(`action.${kind}`, vars));
 }
 
-function actionScope(t: OwnerT<"permissions">, tool: string): OwnerText {
-  return tool === "task_spawn" ? t("scope.owner") : t("scope.group");
-}
-
 /** Normalize transport differences only. The stored prompt, action and grant path stay untouched. */
 function normalizePrompt(text: string): string {
   return text.replace(/\r\n/g, "\n").replace(/\s/gu, " ").replace(/[\p{Cc}\p{Cf}]/gu, "")
@@ -322,8 +317,10 @@ function promptDiff(expected: string, received: string) {
   return { offset: start, expected: escaped(left), received: escaped(right) };
 }
 
-function needsFullCard(view: PermissionRequestView): boolean {
-  return !!view.action && (view.command?.length ?? 0) > GROUP_EXCERPT_LENGTH;
+/** The start of the call the group message quotes, cut between characters (never inside a surrogate pair), or undefined when it fits whole. */
+function excerptOf(command: string): string | undefined {
+  const chars = Array.from(command);
+  return chars.length > GROUP_EXCERPT_LENGTH ? chars.slice(0, GROUP_EXCERPT_LENGTH).join("") : undefined;
 }
 
 /** The message posted in the group for a request, in the owner's language (default: config `locale`). */
@@ -331,10 +328,9 @@ export function permissionGroupText(view: PermissionRequestView, minutes: number
   const t = ownerT("permissions", locale);
   if (view.action) {
     // The call itself, as far as a chat line can show it; the web card has it in full.
-    const cut = needsFullCard(view);
-    const excerpt = view.command ? `\n${cut ? `${view.command.slice(0, GROUP_EXCERPT_LENGTH)}… ${t("moreOnCard")}` : view.command}` : "";
-    const fields = { summary: view.action.summary, scope: actionScope(t, view.action.tool), excerpt, minutes };
-    return cut ? t("cardAction", fields) : t("groupAction", fields);
+    const cut = view.command ? excerptOf(view.command) : undefined;
+    const excerpt = view.command ? `\n${cut !== undefined ? `${cut}… ${t("truncated")}` : view.command}` : "";
+    return t("groupAction", { summary: view.action.summary, excerpt, minutes });
   }
   return t("group", { access: accessWords(t, view.access), path: view.path, reason: view.reason, minutes });
 }
@@ -377,11 +373,7 @@ export class PermissionBroker {
 
   /** Every open request, oldest first: what the web card shows. */
   views(): PermissionRequestView[] {
-    return [...this.pending.values()].sort((a, b) => a.expiresAt - b.expiresAt).map((request) => {
-      const view = viewOf(request);
-      if (view.action) view.action = { ...view.action, summary: view.action.summary + " · " + actionScope(ownerT("permissions"), view.action.tool) };
-      return view;
-    });
+    return [...this.pending.values()].sort((a, b) => a.expiresAt - b.expiresAt).map(viewOf);
   }
 
   /** The last sandboxed Bash command or refused file-tool call of a session, shown on the card as the trigger. */
@@ -430,12 +422,6 @@ export class PermissionBroker {
     this.deps.ledger.append({ event: "requested", id: request.id, code: request.code, groupKey: request.groupKey,
       sessionKey: request.sessionKey, path, access: request.access, reason: request.reason, ...(request.action ? { action: request.action } : {}) });
     const published = this.publish();
-    if (needsFullCard(request) && (!card || !published)) {
-      this.close(request);
-      this.deps.ledger.append({ event: "decided", id: request.id, code: request.code, groupKey: request.groupKey, path,
-        access: request.access, outcome: "denied", reason: "full_card_unavailable" });
-      return { status: "denied", reason: FULL_CARD_UNAVAILABLE };
-    }
 
     let note: string | undefined;
     const posted = chat && CHAT_CHANNELS.includes(chat.channel.name) ? await this.post(chat, request) : false;
@@ -478,9 +464,6 @@ export class PermissionBroker {
     if (held + detailBytes(detail) > MAX_OPEN_DETAIL_BYTES) return { status: "denied", reason: "Too many long calls are waiting for the owner right now. Wait for an answer before asking again." };
     const chat = this.deps.groupChat(input.groupKey);
     const card = this.deps.card();
-    if (!card && detail && detail.length > GROUP_EXCERPT_LENGTH) {
-      return { status: "denied", reason: FULL_CARD_UNAVAILABLE };
-    }
     if (!chat && !card) return { status: "denied", reason: "The owner cannot be reached right now (the group chat and the web UI are both unavailable), so nothing was asked." };
     const request: PendingRequest = {
       id: randomUUID(),
@@ -520,9 +503,6 @@ export class PermissionBroker {
         this.decide(id, "deny", via);
         return { ok: false, status: 410, code: "permission_closed" };
       }
-    }
-    if (decision !== "deny" && needsFullCard(request) && (via !== "web" || !this.deps.card())) {
-      return { ok: false, status: 409, code: "permission_full_card_required" };
     }
     if (request.action) return this.decideAction(request, decision === "deny" ? "deny" : "once", via);
     // Config first, ledger second. A crash in between leaves a grant in config
@@ -793,10 +773,6 @@ export class PermissionBroker {
       this.logMismatch(request, channel.name, "owner", message.replyToText);
       this.decide(request.id, "deny", channel.name as DecisionChannel);
       await this.say(channel, message.chatId, t("unverified"));
-      return true;
-    }
-    if (decision !== "deny" && needsFullCard(request)) {
-      await this.say(channel, message.chatId, t("cardRequired"));
       return true;
     }
     const result = this.decide(request.id, decision, channel.name as DecisionChannel);

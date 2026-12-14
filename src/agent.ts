@@ -110,7 +110,7 @@ import { redactionReady } from "./credentials/redactor.js";
 import { createOrderedBlockTranscript, SHUTDOWN_NOT_PROCESSED } from "./agent/block-transcript.js";
 import { LiveSessionManager, type LiveSessionManagerDeps, type PromptVariantNeed } from "./agent/live-session-manager.js";
 import { ProactiveSendService, type ProactiveSendDeps, type SendResult, type SessionCatalog } from "./agent/proactive-send.js";
-import { appendToTomoEventBody, formatTomoEvent, markOwnerAudience } from "./tomo-event.js";
+import { appendToTomoEventBody, formatTomoEvent, isMemoryCheckNote, markOwnerAudience, markOwnerPrivate } from "./tomo-event.js";
 import { forceSummaryLedgerRow, UsageLedger, triggerSnippet, type UsageLedgerRow, type UsageSource } from "./usage/ledger.js";
 import { usageDataDir } from "./usage/dir.js";
 import { QuotaGateReader } from "./usage/limits-log.js";
@@ -132,7 +132,7 @@ import { oauthLabel, type McpOAuthLabel } from "./mcp/status-merge.js";
 import { McpAuthPrompts } from "./agent/mcp-auth-prompts.js";
 import { memoryHistoryDir, sweepMemoryHistory } from "./memory/history.js";
 import { pruneMemoryLedgerText } from "./memory/ledger.js";
-import { pruneMemoryCheckText } from "./memory/checks.js";
+import { clearUrgentMemoryChecksNotified, pruneMemoryCheckText } from "./memory/checks.js";
 import { MemoryRuns, SKIP_FORCED_COMPACTION } from "./memory/runs.js";
 import { sharedTomoDb } from "./db/index.js";
 import { archiveImageStripStatePath } from "./sessions/archive-image-strip.js";
@@ -3621,7 +3621,62 @@ export class Agent {
 
   /** Drain notes queued for this session and return them as a prefix. */
   private drainPendingNotes(sessionKey: string): string {
-    return this.pendingNotesQueue.drain(sessionKey, { holdOwnerAudience: !this.isOwnAudienceTurn(sessionKey) });
+    return this.pendingNotesQueue.drain(sessionKey, {
+      holdOwnerAudience: !this.isOwnAudienceTurn(sessionKey),
+      holdFullPrompt: !this.turnRunsOnFullPrompt(sessionKey),
+      // With the memory loop no longer acting, its urgent note is dropped, not delivered.
+      // Its findings are then no longer noted (same write), so turning act
+      // back on queues a new note at the next tick.
+      ...(config.memory?.verify?.act === true ? {} : { drop: isMemoryCheckNote, onDrop: () => { clearUrgentMemoryChecksNotified(sharedTomoDb(config.dbPath)); } }),
+    });
+  }
+
+  /**
+   * Will the turn about to run on this session get the owner's FULL prompt?
+   * Asked when its notes are drained, before the session is handed over (and
+   * before any reload for the variant): the owner's own turn with no group
+   * summoned in, on a live session already on the full prompt. One still on
+   * the shared prompt counts as shared even though this turn may reload it
+   * (it may also run on it as it is, when it cannot be closed): a note held
+   * here waits one turn. With no live session the turn builds one on the
+   * variant it wants, the full one. Never for a group or a task session.
+   */
+  private turnRunsOnFullPrompt(sessionKey: string): boolean {
+    if (!isDmSessionKey(sessionKey)) return false;
+    if (this.promptVariantFor(sessionKey).shared) return false;
+    return this.liveSessionManager.hasSharedPrompt(sessionKey) !== true;
+  }
+
+  /**
+   * Queue the nightly memory check's urgent note (fixed text and a count:
+   * memory/close.ts notifyUrgentFindings) for the owner's DM, with `also`
+   * (marking the findings it covers) in the same database write: both
+   * commit, or neither does and nothing is held in memory either. Held for
+   * the owner's own turn on the full prompt (markOwnerPrivate): never a
+   * group's, a mixed or a shared-variant turn. False without an owner, or
+   * when nothing committed.
+   */
+  queueMemoryCheckNoteWith(body: string, also: () => void): boolean {
+    const owner = this.router.ownerSessionKey();
+    if (!owner || !body) return false;
+    return this.pendingNotesQueue.queueNoteWith(owner, markOwnerPrivate(formatTomoEvent("memory-check", body, { name: "urgent" })), also);
+  }
+
+  /** Is a memory check note queued for the owner's DM, on disk, and not yet taken by a turn? */
+  hasQueuedMemoryCheckNote(): boolean {
+    const owner = this.router.ownerSessionKey();
+    if (!owner) return false;
+    return this.pendingNotesQueue.hasQueuedDurableNote(owner, isMemoryCheckNote);
+  }
+
+  /**
+   * May the turn in flight on this session read or close memory check
+   * findings (memory_check_list, memory_check_resolve)? The owner's own turn
+   * on their DM session on the full prompt: the same reading as a
+   * `scope: "all"` recall.
+   */
+  canResolveMemoryChecks(sessionKey: string): boolean {
+    return this.canRecallGroupChats(sessionKey);
   }
 
   /** Read-only: a background shell's full command, by its tool_use id (web task view). */

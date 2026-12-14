@@ -53,6 +53,11 @@ export class ScriptedModelServer {
     return this.script.length;
   }
 
+  /** Drop the replies no request has taken; how many there were. */
+  clearScript(): number {
+    return this.script.splice(0).length;
+  }
+
   /** The system messages of request `index`, and the names of the tools it offered. */
   offered(index: number): { system: string[]; tools: string[] } {
     const request = this.requests[index]!;

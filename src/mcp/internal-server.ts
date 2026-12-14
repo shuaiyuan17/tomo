@@ -12,6 +12,9 @@ import { buildPermissionTools, PERMISSION_NO_GROUP, PERMISSION_NOT_SANDBOXED } f
 import { groupKeyFor, privateMemoryBarFor } from "../agent/private-memory-guard.js";
 import { buildTodoTools } from "./todo-tools.js";
 import { buildMemoryTools } from "./memory-tools.js";
+import { buildMemoryCheckTools } from "./memory-check-tools.js";
+import { memoryLoopActs } from "../memory/close.js";
+import { sharedTomoDb } from "../db/index.js";
 import { MemoryStore } from "../memory/store.js";
 import { groupMemoryDir } from "../workspace/memory-index.js";
 import { memoryHistoryDir } from "../memory/history.js";
@@ -399,6 +402,16 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
       },
       askOwner,
     }),
+    // Closing the nightly memory check's findings: the owner's DM session
+    // only, and only once the loop acts (memory.verify.act; off, the tool
+    // list is shadow mode's). Per call it refuses any turn that is not the
+    // owner's own on the full prompt, before reading anything.
+    ...(ownerSession && memoryLoopActs() ? buildMemoryCheckTools({
+      db: () => sharedTomoDb(config.dbPath),
+      historyDir: () => memoryHistoryDir(config.tomoHome),
+      allowed: () => agent.canResolveMemoryChecks(callerSessionKey),
+      acts: memoryLoopActs,
+    }) : []),
     // The owner's DM spawns and steers sub-sessions; a summoned group's turn
     // on it may not by itself (scope undefined): task_spawn becomes a
     // request to the owner in that group (askOwner), and runs as the

@@ -651,6 +651,23 @@ describe("a `~` path on a private-memory-barred turn", () => {
     expect(barred(tilde(EXTERNAL))).toBe(false);
   });
 
+  // A reply's `MEDIA:` path is judged by attachmentBarredFor, not by the tool
+  // hook: it has to refuse what the hook refuses to read.
+  it("another group's memory is not shipped as an attachment, by a sandboxed or an unsandboxed group", async () => {
+    const { groupMemoryDir } = await import("../src/workspace/memory-index.js");
+    const own = join(fx.ws, "memory", groupMemoryDir(GROUP), "note.md");
+    const other = join(fx.ws, "memory", "groups", "some-other-group", "note.md");
+    for (const file of [own, other]) { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, "x"); }
+    for (const unsandboxed of [true, false]) {
+      const barred = (path: string) => attachmentBarredFor(path, "group-session", GROUP, () => undefined, () => ({ groups: { [GROUP]: { extraRead: [], extraWrite: [], unsandboxed } } }));
+      expect(barred(other), `unsandboxed=${unsandboxed}`).toBe(true);
+      expect(barred(tilde(other)), `unsandboxed=${unsandboxed}`).toBe(true);
+      expect(barred(own), `unsandboxed=${unsandboxed}`).toBe(false);
+      // The tool hook agrees.
+      expect(denied(await hook({ unsandboxed })({ tool_name: "Read", tool_input: { file_path: other } }))).toBe(true);
+    }
+  });
+
   it("an unsandboxed group still reads and writes ordinary files spelled with `~`", async () => {
     const h = hook({ unsandboxed: true });
     expect(await h({ tool_name: "Read", tool_input: { file_path: tilde(PUBLIC) } })).toEqual({});

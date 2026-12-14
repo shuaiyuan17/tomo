@@ -20,7 +20,7 @@ import { FakeOpencodeHost, runPluginSetup, type PluginHarness } from "./helpers/
 import { makeSessionStore } from "./helpers/session-store-fixtures.js";
 import type { ClaudeOpenRequest, ClaudeSessionRuntime } from "../src/agent/claude-runtime.js";
 import { LiveSessionManager, type LiveSessionManagerDeps, type OpencodeSessionDeps, type OpencodeSessionHooks } from "../src/agent/live-session-manager.js";
-import { buildOpencodeRequest } from "../src/agent/opencode-wiring.js";
+import { buildOpencodeRequest, opencodeContextNotice } from "../src/agent/opencode-wiring.js";
 import { PRIVATE_MEMORY_GATE, sessionHookArgs } from "../src/agent/sdk-options.js";
 import { sessionToolGates } from "../src/agent/tool-gates.js";
 import { SdkResultError, SharedPromptUnavailableError, SteerDeclinedError } from "../src/agent/sdk-result.js";
@@ -840,19 +840,25 @@ describe("an OpenCode session that finished building after the key moved on", ()
 });
 
 describe("a turn on an OpenCode session", () => {
-  it("does not run Tomo's compaction checks: no overflow check and no nudge", async () => {
-    const w = world();
+  it("does not run the Claude session's compaction checks, but OpenCode's own check, with the turn's reading", async () => {
+    const afterTurn = vi.fn();
+    const w = world({ opencodeDeps: { afterTurn } });
     await ownerTurn(w);
     expect(w.deps.updateStats).toHaveBeenCalledTimes(1);
     expect(w.deps.onContextOverflow).not.toHaveBeenCalled();
     expect(w.deps.maybeNudgeCompact).not.toHaveBeenCalled();
+    expect(afterTurn).toHaveBeenCalledTimes(1);
+    expect(afterTurn.mock.calls[0]![0]).toBe(OWNER);
+    expect(afterTurn.mock.calls[0]![1]).toMatchObject({ outputTokens: 1 });
   });
 
-  it("still runs both for a Claude session", async () => {
-    const w = world({ model: "claude-sonnet-5-5" });
+  it("still runs both for a Claude session, and not OpenCode's", async () => {
+    const afterTurn = vi.fn();
+    const w = world({ model: "claude-sonnet-5-5", opencodeDeps: { afterTurn } });
     await ownerTurn(w);
     expect(w.deps.onContextOverflow).toHaveBeenCalledTimes(1);
     expect(w.deps.maybeNudgeCompact).toHaveBeenCalledTimes(1);
+    expect(afterTurn).not.toHaveBeenCalled();
   });
 
   it("refuses a turn that is not the owner's own, with no model call, as a group's turn that found no shared prompt", async () => {
@@ -976,6 +982,23 @@ describe("what a session on OpenCode is built from", () => {
   });
 });
 
+describe("opencodeContextNotice", () => {
+  const path = "/data/opencode/context/abc-ses_1.json";
+  it("names the task whose record broke, and the owner's conversation otherwise, with the path once", () => {
+    const task = String(opencodeContextNotice({ key: "task:s7", path, movedTo: undefined, reason: "the record cannot be read (EACCES)" }));
+    expect(task).toContain("task s7");
+    expect(task).not.toContain("your OpenCode conversation");
+    expect(task.split(path)).toHaveLength(2);
+    const moved = String(opencodeContextNotice({ key: "task:s7", path, movedTo: `${path}.broken-1`, reason: "the record is not valid: x" }));
+    expect(moved).toContain("task s7");
+    expect(moved.split(path)).toHaveLength(2);
+    const owner = String(opencodeContextNotice({ key: OWNER, path, movedTo: undefined, reason: "the record cannot be read (EACCES)" }));
+    expect(owner).toContain("your OpenCode conversation");
+    expect(owner).not.toContain("task");
+    expect(owner.split(path)).toHaveLength(2);
+  });
+});
+
 describe("buildOpencodeRequest", () => {
   const hooks = (): OpencodeSessionHooks => ({
     onPromptContext: () => {}, isOwnAudienceTurn: () => true, scopedCallerKey: () => OWNER,
@@ -993,6 +1016,17 @@ describe("buildOpencodeRequest", () => {
     expect(names).toEqual(expect.arrayContaining(["todo-store", "db", "memory-store"]));
     // Built once for the session, as the Claude hooks are.
     expect(request.prepare.gates()).toBe(request.prepare.gates());
+  });
+
+  it("gives the session OpenCode's own lcm_rollup and lcm_prune with a context to act on, and leaves every other tool", async () => {
+    const claudeRollup = defineTool("lcm_rollup", "the Claude session's", { level: z.string() }, async () => ({ content: [{ type: "text", text: "claude" }] }));
+    const without = buildOpencodeRequest(OWNER, { providerID: "openai", modelID: "gpt-test" }, hooks(), { tools: [note, claudeRollup], barred: () => false });
+    expect(without.prepare.tools).toEqual([note, claudeRollup]);
+    const withContext = buildOpencodeRequest(OWNER, { providerID: "openai", modelID: "gpt-test" }, hooks(), { tools: [note, claudeRollup], barred: () => false, context: () => undefined });
+    expect(withContext.prepare.tools.map((tool) => tool.name)).toEqual(["note_add", "lcm_rollup"]);
+    expect(withContext.prepare.tools[0]).toBe(note);
+    const rollup = withContext.prepare.tools[1] as unknown as { handler: (args: unknown, extra: unknown) => Promise<{ content: Array<{ text: string }> }> };
+    expect((await rollup.handler({ level: "daily", summary: "x" }, {})).content[0]!.text).toContain("no open conversation on OpenCode");
   });
 
   it("withholds tool output only with the credential broker on", () => {

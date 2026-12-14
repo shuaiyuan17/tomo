@@ -103,7 +103,26 @@ export class FakeOpencodeHost implements OpencodeHost {
       if (this.environmentError) throw this.environmentError;
       this.environments.set(input.sessionID, { ...input.variables });
     },
+    context: async (input: { sessionID: string }) => {
+      this.calls.push(["sessions.context", input]);
+      return this.stored.get(input.sessionID) ?? [];
+    },
+    generate: async (input: { sessionID: string; prompt: string }) => {
+      this.calls.push(["sessions.generate", input]);
+      if (this.generateError) throw this.generateError;
+      return { text: this.generated };
+    },
+    remove: async (input: { sessionID: string }) => {
+      this.calls.push(["sessions.remove", input]);
+      this.known.delete(input.sessionID);
+    },
   };
+
+  /** What `sessions.context` answers per session: the stored messages with their creation times. */
+  readonly stored = new Map<string, Array<{ id: string; type: string; time: { created: number } }>>();
+  /** What `sessions.generate` answers. */
+  generated = "A summary of the stretch, long enough to be taken as one by the checks.";
+  generateError: Error | undefined;
 
   events = {
     subscribe: (): AsyncIterable<RawEvent> => {

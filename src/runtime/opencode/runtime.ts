@@ -47,6 +47,15 @@
  * there is one), so with the action denied the file tools still reach the
  * rest of a repository the workspace sits in.
  *
+ * CONTEXT. With `contexts` given, every session's model calls are sent
+ * Tomo's view of its stored history (context.ts): summary blocks in place of
+ * older stretches, pruned tool results. OpenCode's own compaction is off
+ * (host.ts). A request the provider refuses as too long is recovered inside
+ * the turn (session.ts, OVERFLOW): a forced compaction, whose summaries are
+ * written by the session's own model in a one-off call (`summarize`: a
+ * conversation of its own with no tool and the summary prompt, deleted
+ * after).
+ *
  * WHAT OPENCODE READS FROM THE DAEMON'S ENVIRONMENT. Provider keys and
  * `OPENCODE_*` variables in `process.env` are OpenCode's to read, so the host
  * may list models Tomo never configured. Which model a session runs on is
@@ -55,14 +64,18 @@
  */
 import { realpathSync } from "node:fs";
 import { log } from "../../logger.js";
+import { isTaskSessionKey } from "../../sessions/keys.js";
 import type { ReplyContext } from "../../agent/live-session.js";
 import { SdkResultError } from "../../agent/sdk-result.js";
 import type { UsageRecorder } from "../../usage/ledger.js";
 import type { AgentRuntime } from "../session.js";
 import type { NamedGate } from "../tool-gate.js";
 import type { RuntimeTool } from "../types.js";
+import type { StretchForSummary } from "../../lcm/force-compact.js";
+import { FORCE_SUMMARY_SYSTEM_PROMPT, FORCE_SUMMARY_TIMEOUT_MS, forceSummaryPrompt } from "../../lcm/force-summary-prompt.js";
+import type { OpencodeContext, OpencodeContexts } from "./context.js";
 import { EventPump, type SessionEvents } from "./event-pump.js";
-import { createHost, OPENCODE_AGENT, SESSION_NOT_FOUND, type OpencodeHost } from "./host.js";
+import { createHost, OPENCODE_AGENT, SESSION_NOT_FOUND, sessionPermissions, type OpencodeHost } from "./host.js";
 import { loadOpencode } from "./load.js";
 import { BindingRegistry, bindingPermissions, sessionShellVariables, tomoPlugin, type SessionBinding, type TomoPlugin } from "./plugin.js";
 import { OpencodeSession, SESSION_CLOSED, type PrepareBlock } from "./session.js";
@@ -142,6 +155,10 @@ export interface OpencodeRuntimeOptions {
   startHost: (plugin: TomoPlugin, workspaceDir: string) => Promise<OpencodeHost>;
   /** How long `prepare()` waits for the model to be listed and the plugin to be set up. */
   readyTimeoutMs?: number;
+  /** Tomo's context management (see CONTEXT). Absent: OpenCode's messages are sent as it built them, and an overflow fails the turn. */
+  contexts?: OpencodeContexts;
+  /** How long one forced-compaction summary call may take. */
+  summaryTimeoutMs?: number;
 }
 
 /** `startHost` for the real package: load the pinned runtime (load.ts) and create the host in `stateDir` (host.ts). */
@@ -184,6 +201,8 @@ interface PreparedState {
   unbind: () => void;
   /** The session's events, listened to from the end of `prepare()`. */
   events: SessionEvents | undefined;
+  /** Its context, with `contexts`. */
+  context: OpencodeContext | undefined;
   /** How often the context hook asked for the prompt since the session last armed the check. */
   consulted: number;
   session: OpencodeSession | undefined;
@@ -238,7 +257,7 @@ export class OpencodeRuntime implements OpencodeSessionRuntime {
     const unregistered = request.tools.filter((tool) => !catalog.has(tool.name)).map((tool) => tool.name);
     if (unregistered.length > 0) throw new Error(`These tools are not registered with the OpenCode host: ${unregistered.join(", ")}`);
 
-    const state: PreparedState = { request, started, sessionID: "", unbind: () => {}, events: undefined, consulted: 0, session: undefined, used: false };
+    const state: PreparedState = { request, started, sessionID: "", unbind: () => {}, events: undefined, context: undefined, consulted: 0, session: undefined, used: false };
     const binding: SessionBinding = {
       workspaceDir,
       title: request.title ?? "Tomo",
@@ -286,7 +305,22 @@ export class OpencodeRuntime implements OpencodeSessionRuntime {
       if (retired?.lingering()) throw new Error(`The OpenCode conversation ${sessionID} cannot be opened yet: an earlier prompt to the host has not returned`);
       this.retired.delete(sessionID);
     }
-    const unbind = started.bindings.bind(sessionID, binding);
+    const contexts = this.options.contexts;
+    const context = contexts?.open({
+      key: request.key,
+      sessionID,
+      storedMessages: () => host.sessions.context({ sessionID }),
+      summarize: (stretch, signal) => this.summarize(request.model, stretch, signal),
+      // An owner's task has no recall_conversation: a stretch it could not summarize is not archived out of its sight.
+      archive: !isTaskSessionKey(request.key),
+    });
+    if (context) binding.view = (messages, call) => context.view(messages, call);
+    const unbindSession = started.bindings.bind(sessionID, binding);
+    const unbind = (): void => {
+      unbindSession();
+      if (context) contexts!.close(context);
+    };
+    state.context = context;
     this.byConversation.set(sessionID, state);
     state.sessionID = sessionID;
     state.unbind = unbind;
@@ -359,6 +393,8 @@ export class OpencodeRuntime implements OpencodeSessionRuntime {
       },
       ...(request.onToolResult ? { onToolResult: request.onToolResult } : {}),
       ...(request.recordUsage ? { recordUsage: request.recordUsage } : {}),
+      ...(state.context ? { onPromptStored: (id: string | undefined) => state.context!.turnStarted(id) } : {}),
+      ...(state.context ? { recoverOverflow: (window: number | undefined, signal: AbortSignal, onRound: () => void) => state.context!.forceCompact(window, signal, onRound) } : {}),
     });
     state.session = session;
     this.live.add(session);
@@ -376,6 +412,61 @@ export class OpencodeRuntime implements OpencodeSessionRuntime {
     // Closing the host ends whatever still runs; nobody waits to see each execution end.
     await started.pump.stop();
     await started.host.close();
+  }
+
+  /**
+   * One forced-compaction summary, written by `model` (the session's own) in
+   * a one-off call: a conversation of its own, created with every permission
+   * denied, bound so that the plugin's `generate` hook gives the call the
+   * summary prompt and no tool, and deleted after. `generate` stores nothing
+   * and sends nothing of another conversation. Throws on any failure: the
+   * caller then archives the stretch with a placeholder instead.
+   */
+  async summarize(model: OpencodeModel, stretch: StretchForSummary, signal?: AbortSignal): Promise<string> {
+    if (this.stopped) throw new Error(SESSION_CLOSED);
+    if (signal?.aborted) throw new Error("the summary call was stopped");
+    const { host, bindings } = await this.start();
+    const { workspaceDir } = this.options;
+    const created = await host.sessions.create({ location: { directory: workspaceDir }, title: "Tomo summary", agent: OPENCODE_AGENT, model, permissions: sessionPermissions([]) });
+    const system = [FORCE_SUMMARY_SYSTEM_PROMPT];
+    const unbind = bindings.bind(created.id, {
+      workspaceDir,
+      title: "Tomo summary",
+      systemPrompt: () => system,
+      generateSystem: () => system,
+      builtinTools: () => [],
+      hostTools: () => [],
+      gates: () => [],
+      barred: () => true,
+      shellEnv: () => ({}),
+      redactOutput: () => false,
+      backgroundShell: (shellID) => { void host.experimental.job.cancel({ id: shellID }).catch(() => {}); },
+    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let onAbort: (() => void) | undefined;
+    try {
+      // Stopped while the conversation was being made: no call at all.
+      if (signal?.aborted) throw new Error("the summary call was stopped");
+      const timeoutMs = this.options.summaryTimeoutMs ?? FORCE_SUMMARY_TIMEOUT_MS;
+      const result = await Promise.race([
+        host.sessions.generate({ sessionID: created.id, prompt: forceSummaryPrompt(stretch) }),
+        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`the summary call took longer than ${timeoutMs} ms`)), timeoutMs); }),
+        // The owner's Stop: the turn ends now. The model call itself is not cancelled (OpenCode has no way to): it runs
+        // on at the provider after the conversation is deleted below, and its result is ignored.
+        new Promise<never>((_, reject) => {
+          onAbort = () => reject(new Error("the summary call was stopped"));
+          signal?.addEventListener("abort", onAbort, { once: true });
+        }),
+      ]);
+      if (typeof result?.text !== "string") throw new Error("the summary call returned no text");
+      log.info({ model: `${model.providerID}/${model.id}`, tokens: result.tokens, cost: result.cost }, "OpenCode: forced-compaction summary written");
+      return result.text;
+    } finally {
+      clearTimeout(timer);
+      if (onAbort) signal?.removeEventListener("abort", onAbort);
+      unbind();
+      await host.sessions.remove({ sessionID: created.id }).catch((err) => log.warn({ err, sessionID: created.id }, "OpenCode: could not delete the summary call's conversation"));
+    }
   }
 
   /**

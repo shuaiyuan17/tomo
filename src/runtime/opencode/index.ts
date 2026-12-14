@@ -61,3 +61,5 @@ export {
   type OpenaiSignIn,
   type StoredOpenaiSignIn,
 } from "./login.js";
+export { OpencodeContexts, ContextUnavailableError, type OpencodeContext, type ForceCompactOutcome, type BrokenRecord } from "./context.js";
+export { OpencodeContextStore, readOpencodeSummaryBlocks, coveredThrough, type ContextBlock, type ContextState } from "./context-store.js";

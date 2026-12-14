@@ -47,6 +47,7 @@ describe("createHost", () => {
       automations: false,
       experimental: { location_idle_timeout: false },
       permissions: [{ action: "*", resource: "*", effect: "deny" }],
+      compaction: { auto: false },
       agents: { tomo: { mode: "primary", description: "Tomo", system: "You are Tomo." } },
     });
     expect(log.level).toBe("warn");
@@ -59,7 +60,7 @@ describe("createHost", () => {
 
   it("configures no MCP server, command, plugin, reference or skill, whatever it is given", () => {
     const config = JSON.parse(hostConfig({ providers: { ollama: { settings: { baseURL: "http://127.0.0.1:1/v1" } } } }));
-    expect(Object.keys(config).sort()).toEqual(["agents", "automations", "default_agent", "experimental", "permissions", "providers", "share", "snapshots", "update"]);
+    expect(Object.keys(config).sort()).toEqual(["agents", "automations", "compaction", "default_agent", "experimental", "permissions", "providers", "share", "snapshots", "update"]);
   });
 
   it("starts from the bundled model catalog only when asked to", async () => {

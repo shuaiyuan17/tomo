@@ -37,7 +37,8 @@ import { subsessionDetail, subsessionList, subsessionSearch, subsessionView, typ
 import { resolveModelName } from "./models.js";
 import { chooseRuntime, type RuntimeChoice, type RuntimeChoiceInput } from "./runtime/select.js";
 import { isListedProviderModel, isProviderModelId } from "./runtime/model-ref.js";
-import { buildOpencodeRequest, OpencodeHostService, opencodeErrorFor } from "./agent/opencode-wiring.js";
+import { buildOpencodeRequest, OpencodeHostService, opencodeContextNotice, opencodeErrorFor } from "./agent/opencode-wiring.js";
+import { OpencodeContextNudger } from "./agent/opencode-context-nudger.js";
 import type { SubsessionRecord } from "./agent/subsessions/types.js";
 import type { WebSubsessionAccess } from "./channels/web.js";
 import type { VoiceReplier } from "./voice/reply.js";
@@ -233,9 +234,14 @@ export class Agent {
   private readonly opencodeHost = new OpencodeHostService({
     // Only the owner's conversation and the owner's tasks run on it, so their tools are the catalog.
     catalog: () => this.opencodeToolCatalog(),
+    onContextBroken: (broken) => {
+      void this.notifyOwner(opencodeContextNotice(broken)).catch((err) => log.warn({ err }, "Could not tell the owner about a broken OpenCode context record"));
+    },
   });
   private readonly ownerAdoption: OwnerAdoption;
   private readonly contextNudger: ContextNudger;
+  /** The context nudges of the owner's conversation while it runs on OpenCode. */
+  private readonly opencodeNudger: OpencodeContextNudger;
   private readonly restarts: RestartCoordinator;
   /** Sub-sessions (long tasks in their own `task:` sessions); undefined while `subsessions.enabled` is off. */
   readonly subsessions: SubsessionService | undefined;
@@ -348,6 +354,10 @@ export class Agent {
       this.sessions,
       (message, sessionKey, options) => this.handleCronMessage(message, sessionKey, options),
     );
+    this.opencodeNudger = new OpencodeContextNudger({
+      context: (key) => this.opencodeHost.contextFor(key),
+      handleCronMessage: (message, sessionKey, options) => this.handleCronMessage(message, sessionKey, options),
+    });
     this.restarts = new RestartCoordinator({
       isStopping: () => this.stopping,
       queuePendingErrorNote: (sessionKey, visibleError) => this.queuePendingErrorNote(sessionKey, visibleError),
@@ -580,6 +590,8 @@ export class Agent {
             return buildOpencodeRequest(key, model, hooks, {
               tools: buildTomoInternalTools(this, key),
               barred: () => this.isPrivateMemoryBarred(key),
+              // The owner's tasks too: their context is managed as the owner's conversation's is.
+              context: () => this.opencodeHost.contextFor(key),
               ...(subsession ? { subsession } : {}),
             });
           } catch (err) {
@@ -592,6 +604,7 @@ export class Agent {
           this.lostOpencodeConversations.add(sessionId);
           return false;
         },
+        afterTurn: (key, reading) => this.opencodeNudger.maybeNudge(key, reading),
         getSessionLink: (key) => this.sessions.getSessionLink(key),
         resumeId: (key) => this.sessions.sessionIdOn(key, "opencode"),
         // The last transcript seq is what the session being set aside has seen.

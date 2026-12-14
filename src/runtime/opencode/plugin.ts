@@ -19,8 +19,18 @@
  * - `session context`: before every model call of a turn, the system prompt
  *   is REPLACED by the binding's (OpenCode's own prompt goes with it) and the
  *   tools the binding does not list are taken out of what the model is
- *   offered. It does not remove what OpenCode put into the MESSAGES: see
+ *   offered. The messages are the binding's view of the stored history
+ *   (`view`: summary blocks and pruned tool results, context-view.ts), when
+ *   it has one. It does not remove what OpenCode put into the MESSAGES: see
  *   INSTRUCTION FILES below.
+ * - `session compaction`: a tripwire. The host runs with OpenCode's own
+ *   compaction off (host.ts), so nothing should ask; a request that comes
+ *   anyway is logged and refused, never answered by a summary written with
+ *   OpenCode's prompt.
+ * - `session generate`: a one-off model call outside a conversation, which
+ *   the context hook does not see. Only a binding that says what such a call
+ *   is told (`generateSystem`: the forced-compaction summarizer) gets one,
+ *   with no tool; for every other session it is refused.
  * - `shell create.before`: the command starts from the binding's environment,
  *   not the daemon's, in a POSIX shell, and its timeout is taken off. See
  *   `SHELL TIMEOUT`.
@@ -162,6 +172,15 @@ export interface SessionBinding {
    * instructions from a file at all.
    */
   stripInstructions?(): boolean;
+  /**
+   * The messages a model call of this session is sent, from the ones
+   * OpenCode built from its stored history (and the call's system parts and
+   * tools, for an estimate of its size). Throws when it cannot say: the model
+   * call fails. Absent: the messages as OpenCode built them.
+   */
+  view?(messages: readonly unknown[], request: { system?: unknown; tools?: unknown }): unknown[];
+  /** The system prompt of a one-off `generate` call on this session. Absent: such a call is refused. */
+  generateSystem?(): readonly string[];
 }
 
 /** The sessions Tomo runs on a host, by OpenCode's session id, and the tools the host registers. */
@@ -501,7 +520,30 @@ function contextHook(bindings: SessionBindings): (event: any) => Promise<void> {
     }
     event.tools = offered;
 
-    if (Array.isArray(event.messages)) event.messages = await withoutUnreadableInstructions(binding, event.messages);
+    if (Array.isArray(event.messages)) {
+      const messages = binding.view ? binding.view(event.messages, { system: event.system, tools: event.tools }) : event.messages;
+      event.messages = await withoutUnreadableInstructions(binding, messages);
+    }
+  };
+}
+
+const COMPACTION_REFUSED = "OpenCode's own compaction is refused in a session Tomo runs: Tomo manages this conversation's context.";
+
+/** The `compaction` callback: see the header. Always throws. */
+function compactionTripwire(): (event: any) => void {
+  return (event) => {
+    log.error({ sessionID: typeof event?.sessionID === "string" ? event.sessionID : undefined }, "OpenCode asked to compact a conversation, which its config turns off; refused");
+    throw new Error(COMPACTION_REFUSED);
+  };
+}
+
+/** The `generate` callback: the binding's one-off prompt and no tool, or a refusal. */
+function generateHook(bindings: SessionBindings): (event: any) => void {
+  return (event) => {
+    const system = bindings.get(event?.sessionID)?.generateSystem?.();
+    if (!system || system.length === 0) throw new Error(NOT_TOMO_SESSION);
+    event.system = system.map((text) => ({ type: "text", text }));
+    event.tools = {};
   };
 }
 
@@ -755,6 +797,8 @@ export function tomoPlugin(bindings: SessionBindings, options: TomoPluginOptions
         // The gate first: nothing that can fail runs before it is in place.
         await ctx.tool.hook("execute.before", gateHook(bindings, activation));
         await ctx.session.hook("context", contextHook(bindings));
+        await ctx.session.hook("compaction", compactionTripwire());
+        await ctx.session.hook("generate", generateHook(bindings));
         await ctx.shell.hook("create.before", shellHook(bindings));
         await ctx.permission.hook("evaluate", permissionHook(bindings, activation));
         await ctx.session.hook("title", (event) => { event.result = bindings.get(event?.sessionID)?.title ?? "Tomo"; });

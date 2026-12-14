@@ -28,9 +28,12 @@ import {
   type PrepareBlock,
   type PreparedOpencodeSession,
   type SessionBinding,
+  type ForceCompactOutcome,
+  type OpencodeContexts,
 } from "../src/runtime/opencode/index.js";
 import { OPENCODE_SESSION_ENV } from "../src/runtime/opencode/plugin.js";
-import { CLOSE_SETTLE_MS, LATE_DELIVERY_MS } from "../src/runtime/opencode/session.js";
+import { CLOSE_SETTLE_MS, LATE_DELIVERY_MS, isOverflowError } from "../src/runtime/opencode/session.js";
+import { FORCE_SUMMARY_SYSTEM_PROMPT } from "../src/lcm/force-summary-prompt.js";
 import type { UsageLedgerRow } from "../src/usage/ledger.js";
 import { FakeOpencodeHost, runPluginSetup, type PluginHarness } from "./helpers/fake-opencode-host.js";
 
@@ -59,7 +62,7 @@ interface World {
   setupFails?: string;
 }
 
-function world(over: { setupFails?: string; models?: FakeOpencodeHost["models"]; readyTimeoutMs?: number } = {}): World {
+function world(over: { setupFails?: string; models?: FakeOpencodeHost["models"]; readyTimeoutMs?: number; contexts?: OpencodeContexts; summaryTimeoutMs?: number } = {}): World {
   const host = new FakeOpencodeHost();
   host.models = over.models ?? [MODEL];
   const made: World = { host, harness: undefined as never, runtime: undefined as never };
@@ -72,6 +75,8 @@ function world(over: { setupFails?: string; models?: FakeOpencodeHost["models"];
       return host;
     },
     readyTimeoutMs: over.readyTimeoutMs ?? 400,
+    ...(over.contexts ? { contexts: over.contexts } : {}),
+    ...(over.summaryTimeoutMs ? { summaryTimeoutMs: over.summaryTimeoutMs } : {}),
   });
   return made;
 }
@@ -1551,6 +1556,15 @@ describe("what a turn reports", () => {
     expect(o.session.lastResult).toMatchObject({ contextEstimated: true, contextUsed: 10, contextMax: 64_000 });
   });
 
+  it("takes a measured 0 for no reading (a provider that reports no usage), and keeps the window it gave", async () => {
+    o.host.contextWindow = { measured: 0, limit: 32_000 };
+    const t = await turn(o);
+    o.emit("session.step.ended", step(70, 5));
+    o.emit("session.execution.succeeded");
+    await t.done;
+    expect(o.session.lastResult).toMatchObject({ contextEstimated: true, contextUsed: 70, contextMax: 32_000 });
+  });
+
   it("notes a compaction until the next result", async () => {
     const t = await turn(o);
     o.emit("session.compaction.started");
@@ -1666,5 +1680,276 @@ describe("credential redaction of tool results (the plugin's after hook)", () =>
     const late = await o.harness.fire("tool execute.after", { tool: "shell", sessionID: o.id, status: "error", error: { type: "unknown", message: `late failure with ${SECRET}` } } as Record<string, unknown>);
     expect(JSON.stringify(late.error)).not.toContain(SECRET);
     expect(late.error).toEqual({ message: OUTPUT_WITHHELD });
+  });
+});
+
+describe("a request the provider refused as too long (context.ts)", () => {
+  const OVERFLOW = {
+    type: "provider.invalid-request",
+    message: "This model's maximum context length is 1000 tokens. However, your messages resulted in 1500 tokens.",
+    response: { status: 400, body: '{"error":{"code":"context_length_exceeded"}}' },
+  };
+  const compacted = (over: Partial<ForceCompactOutcome> = {}): ForceCompactOutcome => ({
+    beforeTokens: 1500, afterTokens: 400, window: 1000, pruned: { results: 1, chars: 3000 }, summarized: [{ from: "a", to: "b", events: 3, blockTag: "daily 2026-12-01" }], archived: [], reachedSafe: true, ...over,
+  });
+
+  /** A session whose context is a stub: `recover` stands in for `forceCompact`. */
+  async function withContext(recover: (window: number | undefined, signal: AbortSignal, onRound: () => void) => Promise<ForceCompactOutcome | null>, open: Partial<OpencodeOpenRequest> = {}, req: Partial<OpencodePrepareRequest> = {}): Promise<Opened & { windows: Array<number | undefined>; opens: Array<{ key: string; archive?: boolean }>; promptIds: Array<string | undefined> }> {
+    const windows: Array<number | undefined> = [];
+    const opens: Array<{ key: string; archive?: boolean }> = [];
+    const promptIds: Array<string | undefined> = [];
+    const contexts = {
+      open: (deps: { key: string; archive?: boolean }) => {
+        opens.push({ key: deps.key, ...(deps.archive !== undefined ? { archive: deps.archive } : {}) });
+        return {
+          view: (messages: unknown[]) => messages,
+          turnStarted: (id: string | undefined) => { promptIds.push(id); },
+          forceCompact: (window: number | undefined, signal: AbortSignal, onRound: () => void) => { windows.push(window); return recover(window, signal, onRound); },
+        };
+      },
+      close: () => {},
+    } as unknown as OpencodeContexts;
+    const o = await opened({ world: world({ contexts }), open, request: req });
+    return Object.assign(o, { windows, opens, promptIds });
+  }
+
+  it("compacts, and goes on with the turn with a note in place of the message, which is not sent again", async () => {
+    const o = await withContext(async () => compacted());
+    const t = await turn(o, { text: "the question" });
+    o.emit("session.step.failed", step(0, 0));
+    o.emit("session.execution.failed", { error: OVERFLOW });
+    await tick(12);
+    expect(o.windows).toEqual([1000]);
+    const prompts = o.prompts();
+    expect(prompts.map((p) => p.text.includes("the question"))).toEqual([true, false]);
+    expect(prompts[1]!.text).toContain("force-compacted");
+    expect(prompts[1]!.text).toContain("daily 2026-12-01");
+    expect(t.settled()).toBe("pending");
+    o.emit("session.execution.started");
+    o.emit("session.text.ended", { text: "Answered." });
+    o.emit("session.execution.succeeded");
+    await expect(t.done).resolves.toBe("Answered.");
+  });
+
+  it("tells a task's model to keep short, not to roll up or prune (it has no lcm tools), and opens its context with no archiving", async () => {
+    const still = compacted({ reachedSafe: false });
+    const owner = await withContext(async () => still);
+    const ot = await turn(owner);
+    owner.emit("session.execution.failed", { error: OVERFLOW });
+    await tick(12);
+    expect(owner.prompts()[1]!.text).toContain("roll up or prune");
+    expect(owner.opens).toEqual([{ key: "dm:owner", archive: true }]);
+    owner.emit("session.execution.succeeded");
+    await ot.done;
+
+    const task = await withContext(async () => still, {}, { key: "task:s1" });
+    const tt = await turn(task);
+    task.emit("session.execution.failed", { error: OVERFLOW });
+    await tick(12);
+    expect(task.prompts()[1]!.text).toContain("Context is still high: keep this turn short.");
+    expect(task.prompts()[1]!.text).not.toContain("roll up or prune");
+    expect(task.opens).toEqual([{ key: "task:s1", archive: false }]);
+    task.emit("session.execution.succeeded");
+    await tt.done;
+  });
+
+  it("hands the context the id OpenCode stored the turn's prompt under", async () => {
+    const o = await withContext(async () => compacted());
+    const prompt = o.host.sessions.prompt;
+    o.host.sessions.prompt = async (input) => { await prompt(input); return { id: "msg_prompt_1" }; };
+    const t = await turn(o);
+    await tick(12);
+    expect(o.promptIds).toEqual([undefined, "msg_prompt_1"]);
+    o.emit("session.execution.succeeded");
+    await t.done;
+
+    // The next turn's prompt not answered yet (an overflow can come first): the last turn's id is no longer the boundary.
+    let admit!: () => void;
+    o.host.promptGate = new Promise((resolve) => { admit = resolve; });
+    const next = await turn(o);
+    expect(o.promptIds.at(-1)).toBeUndefined();
+    admit();
+    await tick(12);
+    expect(o.promptIds.at(-1)).toBe("msg_prompt_1");
+    o.emit("session.execution.succeeded");
+    await next.done;
+  });
+
+  it("does so once a turn: a second refusal fails it", async () => {
+    const o = await withContext(async () => compacted());
+    const t = await turn(o);
+    o.emit("session.execution.failed", { error: OVERFLOW });
+    await tick(12);
+    o.emit("session.execution.started");
+    o.emit("session.execution.failed", { error: OVERFLOW });
+    await expect(t.done).rejects.toBeInstanceOf(SdkResultError);
+    expect(o.windows).toHaveLength(1);
+  });
+
+  it("does not for any other failure", async () => {
+    const o = await withContext(async () => compacted());
+    const t = await turn(o);
+    o.emit("session.execution.failed", { error: { type: "provider", message: "rate limited" } });
+    await expect(t.done).rejects.toMatchObject({ errors: ["provider: rate limited"] });
+    expect(o.windows).toEqual([]);
+  });
+
+  it("fails the turn as before when the compaction changed nothing, could not run, or threw", async () => {
+    const nothing = compacted({ pruned: null, summarized: [], archived: [] });
+    for (const recover of [async () => nothing, async () => null, async () => { throw new Error("broken"); }]) {
+      const o = await withContext(recover);
+      const t = await turn(o);
+      o.emit("session.execution.failed", { error: OVERFLOW });
+      await expect(t.done).rejects.toBeInstanceOf(SdkResultError);
+      expect(o.prompts()).toHaveLength(1);
+    }
+  });
+
+  it("a Stop while it compacts aborts the compaction and ends the turn as stopped, with nothing more sent", async () => {
+    let aborted = false;
+    const o = await withContext((_window, signal) => new Promise((resolve) => {
+      signal.addEventListener("abort", () => { aborted = true; resolve(compacted({ summarized: [], archived: [] })); });
+    }));
+    const replyContext = {} as ReplyContext;
+    const t = await turn(o, { text: "hi", replyContext });
+    o.emit("session.text.ended", { text: "Said before." });
+    o.emit("session.execution.failed", { error: OVERFLOW });
+    await tick();
+    await expect(o.session.stop()).resolves.toBe(true);
+    await expect(t.done).resolves.toBe("NO_REPLY");
+    expect(aborted).toBe(true);
+    expect(replyContext.stopped).toBe(true);
+    expect(o.prompts()).toHaveLength(1);
+    expect(o.interrupts()).toBe(0);
+  });
+
+  it("restarts the inactivity clock after each round it finishes", async () => {
+    const pause = () => new Promise((resolve) => setTimeout(resolve, 100));
+    const o = await withContext(async (_window, _signal, onRound) => {
+      // Three rounds of 100 ms against a 150 ms clock: only the restarts keep the turn alive.
+      for (let i = 0; i < 3; i++) { await pause(); onRound(); }
+      return compacted();
+    }, { timeoutMs: 150 });
+    const t = await turn(o);
+    o.emit("session.execution.failed", { error: OVERFLOW });
+    await new Promise((resolve) => setTimeout(resolve, 360));
+    expect(t.settled()).toBe("pending");
+    expect(o.prompts()).toHaveLength(2);
+    o.emit("session.execution.started");
+    o.emit("session.text.ended", { text: "Done." });
+    o.emit("session.execution.succeeded");
+    await expect(t.done).resolves.toBe("Done.");
+  });
+
+  it("is bounded by the turn's inactivity timeout, which aborts it", async () => {
+    let aborted = false;
+    const o = await withContext((_window, signal) => new Promise((resolve) => {
+      signal.addEventListener("abort", () => { aborted = true; resolve(null); });
+    }), { timeoutMs: 150 });
+    const t = await turn(o);
+    o.emit("session.execution.failed", { error: OVERFLOW });
+    const failed = await t.done.catch((err: unknown) => err);
+    expect((failed as Error).message).toContain(QUERY_TIMEOUT_ERROR_PREFIX);
+    expect(aborted).toBe(true);
+    expect(o.prompts()).toHaveLength(1);
+  });
+
+  it("sends nothing more when the session closed while it compacted", async () => {
+    let release!: () => void;
+    const o = await withContext(() => new Promise((resolve) => { release = () => resolve(compacted()); }));
+    const t = await turn(o);
+    o.emit("session.execution.failed", { error: OVERFLOW });
+    await tick();
+    o.session.close();
+    await expect(t.done).rejects.toBeDefined();
+    release();
+    await tick(12);
+    expect(o.prompts()).toHaveLength(1);
+  });
+
+  it("fails the turn when OpenCode does not take the note", async () => {
+    const o = await withContext(async () => compacted());
+    const t = await turn(o);
+    o.host.promptError = new Error("busy");
+    o.emit("session.execution.failed", { error: OVERFLOW });
+    await expect(t.done).rejects.toMatchObject({ name: "SdkResultError", errors: ["the OpenCode host did not take the prompt after a forced compaction", "busy"] });
+  });
+
+  it("without context management, a refusal fails the turn", async () => {
+    const o = await opened();
+    const t = await turn(o);
+    o.emit("session.execution.failed", { error: OVERFLOW });
+    await expect(t.done).rejects.toBeInstanceOf(SdkResultError);
+    expect(o.prompts()).toHaveLength(1);
+  });
+
+  it("is told apart from other failures by the provider's words, in the message or the response body", () => {
+    expect(isOverflowError(OVERFLOW)).toBe(true);
+    expect(isOverflowError({ message: "Bad request", response: { body: '{"error":{"code":"context_length_exceeded"}}' } })).toBe(true);
+    expect(isOverflowError({ message: "prompt is too long: 210000 tokens > 200000 maximum" })).toBe(true);
+    expect(isOverflowError({ message: "rate limited" })).toBe(false);
+    expect(isOverflowError(undefined)).toBe(false);
+  });
+});
+
+describe("the summary call of a forced compaction (OpencodeRuntime.summarize)", () => {
+  const stretch = { from: "2026-12-01 10:00", to: "2026-12-01 11:00", events: 3, label: "whole day 2026-12-01", text: "THE STRETCH" };
+  const summaryIds = (w: World) => w.host.calls.filter(([name, input]) => name === "sessions.create" && (input as { title?: string }).title === "Tomo summary").length;
+
+  it("asks the model in a conversation of its own that allows nothing, with the summary prompt and no tools, and deletes it", async () => {
+    const w = world();
+    let hooked: { system?: unknown; tools?: unknown } | undefined;
+    const generate = w.host.sessions.generate;
+    w.host.sessions.generate = async (input) => {
+      hooked = await w.harness.fire("session generate", { sessionID: input.sessionID, system: [{ type: "text", text: "OpenCode's own" }], tools: { shell: {} } });
+      return generate(input);
+    };
+    await expect(w.runtime.summarize(MODEL, stretch)).resolves.toBe(w.host.generated);
+    const [, created] = w.host.calls.find(([name]) => name === "sessions.create")! as [string, { permissions: Array<{ effect: string }>; title: string }];
+    expect(created.title).toBe("Tomo summary");
+    expect(created.permissions.some((rule) => rule.effect !== "deny")).toBe(false);
+    const [, asked] = w.host.calls.find(([name]) => name === "sessions.generate")! as [string, { sessionID: string; prompt: string }];
+    expect(asked.prompt).toContain("THE STRETCH");
+    expect(hooked!.system).toEqual([{ type: "text", text: FORCE_SUMMARY_SYSTEM_PROMPT }]);
+    expect(hooked!.tools).toEqual({});
+    expect(w.host.calls.some(([name, input]) => name === "sessions.remove" && (input as { sessionID: string }).sessionID === asked.sessionID)).toBe(true);
+    // Unbound after: nothing more can be asked in it.
+    await expect(w.harness.fire("session generate", { sessionID: asked.sessionID, system: [], tools: {} })).rejects.toThrow("not one Tomo runs");
+    expect(summaryIds(w)).toBe(1);
+  });
+
+  it("throws, and still deletes the conversation, when the call fails, returns no text, or takes too long", async () => {
+    const failing = world();
+    failing.host.generateError = new Error("provider down");
+    await expect(failing.runtime.summarize(MODEL, stretch)).rejects.toThrow("provider down");
+    expect(failing.host.calls.filter(([name]) => name === "sessions.remove")).toHaveLength(1);
+
+    const empty = world();
+    empty.host.sessions.generate = async () => ({}) as never;
+    await expect(empty.runtime.summarize(MODEL, stretch)).rejects.toThrow("returned no text");
+    expect(empty.host.calls.filter(([name]) => name === "sessions.remove")).toHaveLength(1);
+
+    // Stopped while the conversation was being made: no model call at all, and the conversation is still deleted.
+    const early = world();
+    const create = early.host.sessions.create;
+    const stopEarly = new AbortController();
+    early.host.sessions.create = async (input) => { stopEarly.abort(); return create(input); };
+    await expect(early.runtime.summarize(MODEL, stretch, stopEarly.signal)).rejects.toThrow("was stopped");
+    expect(early.host.calls.filter(([name]) => name === "sessions.generate")).toHaveLength(0);
+    expect(early.host.calls.filter(([name]) => name === "sessions.remove")).toHaveLength(1);
+
+    const stopped = world();
+    stopped.host.sessions.generate = () => new Promise(() => {});
+    const stop = new AbortController();
+    const asked = stopped.runtime.summarize(MODEL, stretch, stop.signal);
+    await tick(12);
+    stop.abort();
+    await expect(asked).rejects.toThrow("was stopped");
+    expect(stopped.host.calls.filter(([name]) => name === "sessions.remove")).toHaveLength(1);
+
+    const slow = world({ summaryTimeoutMs: 30 });
+    slow.host.sessions.generate = () => new Promise(() => {});
+    await expect(slow.runtime.summarize(MODEL, stretch)).rejects.toThrow("took longer than 30 ms");
+    expect(slow.host.calls.filter(([name]) => name === "sessions.remove")).toHaveLength(1);
   });
 });

@@ -19,22 +19,31 @@
  *   `sessionToolGates`), built once per session as the Claude hooks are;
  * - a shell environment that holds nothing the owner's Claude shell does not
  *   (`opencodeShellEnv`).
+ * - Tomo's context management on its own record of the conversation
+ *   (runtime/opencode/context.ts, under `data/opencode/context/`): the same
+ *   `lcm_rollup` / `lcm_prune` names (mcp/opencode-lcm-tools.ts), the same
+ *   nudge ladder (opencode-context-nudger.ts), and an overflow recovered
+ *   inside the turn.
  * And what it does not get: skills, plugins, subagents, external MCP servers,
- * claude.ai connectors, steering into a running turn, Tomo's own compaction.
+ * claude.ai connectors, steering into a running turn, the hourly rollup
+ * nudges (RollupRunner reads SDK transcripts only).
  *
  * A SUB-SESSION (`task:` key, `OpencodeRequestParts.subsession`) gets what
  * its Claude session gets in the same way: the fixed sub-session prompt, the
  * sub-session tool set of its key, and the gates of a sub-session (its memory
- * guard on). Its effort level is a Claude setting and is not passed on.
+ * guard on). Its effort level is a Claude setting and is not passed on. Its
+ * context is managed as the owner's conversation's is (its own record).
  */
 import { join } from "node:path";
 import { config } from "../config.js";
 import { taskIdFromSessionKey } from "../sessions/keys.js";
+import { ownerT, type OwnerText } from "../i18n/index.js";
 import { log } from "../logger.js";
 import { errorMessage } from "../error-text.js";
 import { opencodeLoadStarts } from "../child-env.js";
 import { opencodeRuntimeStatus, type OpencodeRuntimeStatus } from "../runtime/opencode/install.js";
-import type { OpencodeRuntime, OpencodeSessionRuntime } from "../runtime/opencode/index.js";
+import { withOpencodeLcmTools } from "../mcp/opencode-lcm-tools.js";
+import type { BrokenRecord, OpencodeContext, OpencodeContexts, OpencodeRuntime, OpencodeSessionRuntime } from "../runtime/opencode/index.js";
 import type { ModelRef } from "../runtime/model-ref.js";
 import type { RuntimeTool } from "../runtime/types.js";
 import { SYSTEM_PROMPT_DYNAMIC_BOUNDARY } from "../workspace/system-prompt-blocks.js";
@@ -48,6 +57,11 @@ import { sessionToolGates } from "./tool-gates.js";
 /** Tomo's folder for everything OpenCode keeps: `runtime/` (the install), `state/`, and the folders its globals are pointed at. */
 export function opencodeDataDir(tomoHome: string): string {
   return join(tomoHome, "data", "opencode");
+}
+
+/** Tomo's records of how it manages each OpenCode conversation's context (runtime/opencode/context-store.ts). Created on the first write. */
+export function opencodeContextDir(tomoHome: string): string {
+  return join(opencodeDataDir(tomoHome), "context");
 }
 
 /** The host's own folder: the session database (sign-ins included), its config folder, its pty folder. */
@@ -122,6 +136,8 @@ export interface OpencodeRequestParts {
   barred: () => boolean;
   /** For a sub-session: its prompt and scope, as its Claude session is given them (`SessionContext.subsession`). */
   subsession?: SessionContext["subsession"];
+  /** The context of the conversation the key has open (`OpencodeHostService.contextFor`): the lcm tools act on it. */
+  context?: () => OpencodeContext | undefined;
 }
 
 /** The request for one session of `key` on `model`. Throws for a model it cannot ask for. */
@@ -156,7 +172,7 @@ export function buildOpencodeRequest(key: string, model: ModelRef, hooks: Openco
       model: { providerID: model.providerID, id: model.modelID },
       systemPrompt: () => blocks,
       builtinTools: OWNER_BUILTIN_TOOLS,
-      tools: parts.tools,
+      tools: parts.context ? withOpencodeLcmTools(parts.tools, { sessionKey: key, context: parts.context }) : parts.tools,
       gates: () => gates,
       barred: parts.barred,
       shellEnv: () => opencodeShellEnv(key),
@@ -177,8 +193,10 @@ export function buildOpencodeRequest(key: string, model: ModelRef, hooks: Openco
 export interface OpencodeHostDeps {
   /** Every tool a session on this runtime may have: registered once with the host, when it starts. */
   catalog: () => readonly RuntimeTool[];
+  /** A conversation's context record could not be used and was set aside (runtime/opencode/context.ts): the owner is told. */
+  onContextBroken?: (broken: BrokenRecord) => void;
   /** For tests: stands in for the real runtime's modules. */
-  load?: () => Promise<Pick<typeof import("../runtime/opencode/index.js"), "OpencodeRuntime" | "opencodeHostStarter" | "loadOpencode">>;
+  load?: () => Promise<Pick<typeof import("../runtime/opencode/index.js"), "OpencodeRuntime" | "opencodeHostStarter" | "loadOpencode" | "OpencodeContexts" | "OpencodeContextStore">>;
   /** For tests: stands in for `opencodeRuntimeStatus(config.tomoHome)`. */
   status?: () => OpencodeRuntimeStatus;
 }
@@ -191,8 +209,14 @@ export class OpencodeHostService {
   private loading: Promise<void> | undefined;
   private loaded = false;
   private loadFailure: string | undefined;
+  private contextsMade: OpencodeContexts | undefined;
 
   constructor(private readonly deps: OpencodeHostDeps) {}
+
+  /** The context of the conversation `key` has open on OpenCode, if one is (none before the runtime is made). */
+  contextFor(key: string): OpencodeContext | undefined {
+    return this.contextsMade?.forKey(key);
+  }
 
   /**
    * Was OpenCode loaded when the daemon started? Until then (and for good
@@ -284,12 +308,15 @@ export class OpencodeHostService {
     const status = this.status();
     if (status.state !== "installed") throw new Error(opencodeUnavailableMessage(status));
     if (!this.loaded) throw new Error(opencodeNotLoadedMessage(this.loadFailure));
-    const { OpencodeRuntime, opencodeHostStarter } = await this.load();
+    const { OpencodeRuntime, opencodeHostStarter, OpencodeContexts, OpencodeContextStore } = await this.load();
     const dataDir = opencodeDataDir(config.tomoHome);
+    // Every conversation's context; its folder is made on the first write only.
+    const contexts = (this.contextsMade ??= new OpencodeContexts(new OpencodeContextStore(opencodeContextDir(config.tomoHome)), this.deps.onContextBroken));
     const startHost = opencodeHostStarter({ runtimeDir: status.dir, dataDir, stateDir: opencodeStateDir(config.tomoHome) });
     return new OpencodeRuntime({
       workspaceDir: config.workspaceDir,
       catalog: this.deps.catalog,
+      contexts,
       startHost: async (plugin, workspaceDir) => {
         try {
           return await startHost(plugin, workspaceDir);
@@ -299,4 +326,18 @@ export class OpencodeHostService {
       },
     });
   }
+}
+
+/** What the owner is told about a context record Tomo could not use: which conversation (the owner's, or which task), and what became of the file. */
+export function opencodeContextNotice(broken: BrokenRecord): OwnerText {
+  const t = ownerT("notices");
+  const task = taskIdFromSessionKey(broken.key);
+  if (task !== undefined) {
+    return broken.movedTo
+      ? t("opencodeContext.setAsideTask", { task, reason: broken.reason, moved: broken.movedTo })
+      : t("opencodeContext.keptTask", { task, file: broken.path, reason: broken.reason });
+  }
+  return broken.movedTo
+    ? t("opencodeContext.setAside", { reason: broken.reason, moved: broken.movedTo })
+    : t("opencodeContext.kept", { file: broken.path, reason: broken.reason });
 }

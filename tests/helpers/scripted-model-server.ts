@@ -23,9 +23,22 @@ export const SCRIPTED_MODEL = "scripted:latest";
 /** A second name for the same script. OpenCode gives a model whose id has "gpt-" in it (4 aside) `patch` in place of `edit` and `write`. */
 export const SCRIPTED_PATCH_MODEL = "gpt-5-scripted:latest";
 
+export interface ScriptedServerOptions {
+  /** The window `/api/show` reports. 32,768 unless given. */
+  contextLength?: number;
+  /** "estimate": each call reports its prompt as chars/4 of what it was sent, as a real provider measures it. Otherwise 10 prompt tokens. */
+  usage?: "estimate";
+}
+
+/** A request's size as the server measures it: chars/4 of its messages and tools. */
+export const requestTokens = (request: { messages: unknown; tools?: unknown }): number => Math.ceil((JSON.stringify(request.messages) + JSON.stringify(request.tools ?? [])).length / 4);
+
 export class ScriptedModelServer {
-  /** Every chat request received, in order. */
+  /** Every chat request received, in order (the refused ones too). */
   readonly requests: ChatRequest[] = [];
+  /** When set, a request over this many tokens (`requestTokens`) is refused as OpenAI refuses one past the window, and takes nothing from the script. */
+  overflowAt: number | undefined;
+  constructor(private readonly options: ScriptedServerOptions = {}) {}
   private readonly script: ScriptedReply[] = [];
   private server: Server | undefined;
   private nextCall = 1;
@@ -57,10 +70,18 @@ export class ScriptedModelServer {
         const json = (body: unknown) => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
         const details = { parent_model: "", format: "gguf", family: "scripted", families: ["scripted"], parameter_size: "1B", quantization_level: "Q4" };
         if (req.url === "/api/tags") return json({ models: [SCRIPTED_MODEL, SCRIPTED_PATCH_MODEL].map((name) => ({ name, model: name, modified_at: "2026-01-01T00:00:00Z", size: 1, digest: "0".repeat(64), details })) });
-        if (req.url === "/api/show") return json({ details, capabilities: ["completion", "tools", "thinking"], model_info: { "general.architecture": "scripted", "scripted.context_length": 32_768 }, modified_at: "2026-01-01T00:00:00Z" });
+        if (req.url === "/api/show") return json({ details, capabilities: ["completion", "tools", "thinking"], model_info: { "general.architecture": "scripted", "scripted.context_length": this.options.contextLength ?? 32_768 }, modified_at: "2026-01-01T00:00:00Z" });
         if (req.url !== "/v1/chat/completions") { res.writeHead(404); res.end(); return; }
 
-        this.requests.push(JSON.parse(Buffer.concat(chunks).toString("utf-8")) as ChatRequest);
+        const request = JSON.parse(Buffer.concat(chunks).toString("utf-8")) as ChatRequest;
+        this.requests.push(request);
+        const tokens = requestTokens(request);
+        if (this.overflowAt !== undefined && tokens > this.overflowAt) {
+          res.writeHead(400, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: { message: `This model's maximum context length is ${this.overflowAt} tokens. However, your messages resulted in ${tokens} tokens.`, type: "invalid_request_error", param: "messages", code: "context_length_exceeded" } }));
+          return;
+        }
+        const promptTokens = this.options.usage === "estimate" ? tokens : 10;
         const reply = this.script.shift() ?? { text: "(nothing scripted)" };
         res.writeHead(200, { "content-type": "text/event-stream" });
         const chunk = (delta: Record<string, unknown>, finish: string | null = null) => {
@@ -87,7 +108,7 @@ export class ScriptedModelServer {
           }
           chunk({}, "tool_calls");
         }
-        res.write(`data: ${JSON.stringify({ id: "chatcmpl-scripted", object: "chat.completion.chunk", created: 0, model: SCRIPTED_MODEL, choices: [], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } })}\n\n`);
+        res.write(`data: ${JSON.stringify({ id: "chatcmpl-scripted", object: "chat.completion.chunk", created: 0, model: SCRIPTED_MODEL, choices: [], usage: { prompt_tokens: promptTokens, completion_tokens: 5, total_tokens: promptTokens + 5 } })}\n\n`);
         res.end("data: [DONE]\n\n");
       });
     });

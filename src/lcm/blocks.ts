@@ -51,7 +51,8 @@ export interface ResolvedRange {
   description: string;
 }
 
-interface BlockScanEvent extends TranscriptEvent {
+/** One record as the block logic reads it: `type`, `timestamp`, `uuid`, `message.content`, `blockTag`, `isCompactSummary`. */
+export interface BlockScanEvent extends TranscriptEvent {
   type: string;
   blockTag?: string;
   [k: string]: any;
@@ -262,7 +263,11 @@ export function resolveBlockRange(
   period: string | undefined,
   sdkSessionsDir: string,
 ): ResolvedRange | null {
-  const events = loadEvents(sdkSessionId, sdkSessionsDir);
+  return resolveBlockRangeIn(loadEvents(sdkSessionId, sdkSessionsDir), level, period);
+}
+
+/** `resolveBlockRange` over records already read, in file order: what another store builds from its own history. */
+export function resolveBlockRangeIn(events: BlockScanEvent[], level: BlockLevel, period: string | undefined): ResolvedRange | null {
   if (events.length === 0) return null;
   const convIdxOf = (globalIdx: number): number | null => {
     // Map global index → conversation index (null if not a u/a event)
@@ -517,7 +522,11 @@ export function findDuePromotions(sdkSessionId: string, sdkSessionsDir: string):
 }
 
 function computeDuePromotions(sdkSessionId: string, sdkSessionsDir: string): DuePromotion[] {
-  const events = loadEvents(sdkSessionId, sdkSessionsDir);
+  return duePromotionsIn(loadEvents(sdkSessionId, sdkSessionsDir));
+}
+
+/** `findDuePromotions` over records already read, in file order, uncached. */
+export function duePromotionsIn(events: BlockScanEvent[]): DuePromotion[] {
   if (events.length === 0) return [];
 
   const now = new Date();

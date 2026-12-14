@@ -27,6 +27,12 @@ export const notices = {
     settingsNotInEffect: "⚠️ Tomo 传给 Claude Code 的部分设置在 {{session}} 里没有生效。Claude Code 的原话：{{text}}",
   },
   pendingNotesQuarantined_other: "⚠️ Tomo 读不了待处理笔记文件，已把它原样移到一边（{{count}} 份：{{files}}），并新建了一个。里面的笔记没有送达。可以让我读一下这个文件，把还要紧的补发。",
+  opencodeContext: {
+    setAside: "⚠️ Tomo 无法使用你的 OpenCode 对话的摘要记录：{{reason}}。它已把文件移到 {{moved}}，现在用完整的对话继续，所以上下文满了时会重新压缩较早的内容。",
+    kept: "⚠️ Tomo 无法使用你的 OpenCode 对话的摘要记录：{{reason}}。它也没能把文件（{{file}}）移开，所以现在用完整的对话继续，并且在文件恢复可读或被删除之前不会写入它；在那之前，上下文满了也无法压缩。",
+    setAsideTask: "⚠️ Tomo 无法使用任务 {{task}} 的 OpenCode 对话的摘要记录：{{reason}}。它已把文件移到 {{moved}}，任务会用完整的对话继续，所以上下文满了时会重新压缩较早的内容。",
+    keptTask: "⚠️ Tomo 无法使用任务 {{task}} 的 OpenCode 对话的摘要记录：{{reason}}。它也没能把文件（{{file}}）移开，所以任务会用完整的对话继续，并且在文件恢复可读或被删除之前不会写入它；在那之前，上下文满了也无法压缩。",
+  },
   diskCritical: "⚠️ 放 Tomo 数据的那块盘快满了：只剩 {{free}} GB（低于 {{critical}} GB 就会提醒）。写满之后 Tomo 会卡住不回，直到腾出空间。备份和归档整理已经先停了，等空间回来再继续。值得先看的大目录：~/.tomo/workspace/tmp、~/.tomo/workspace/memory/incoming-images、~/.claude/projects、~/Library/Caches。",
   databaseDamaged: "⚠️ Tomo 的数据库（{{file}}）没通过启动自检。Tomo 没有动它，待处理笔记暂时只存在内存里，修好之前重启就会丢，子会话也先关着。修复：`tomo stop`，然后 `tomo db repair`（把坏库原样拷到一边、新建一个，并告诉你怎么把旧笔记读出来），再 `tomo start`。",
   imsgLaneBlocked: "⚠️ iMessage 一直拒绝发送（imsg rpc 错误 -32004，mutation lane blocked）。Tomo 在过去 {{minutes}} 分钟里已重启 imsg rpc 进程 {{restarts}} 次，现在暂停重启，在它恢复之前 iMessage 的回复可能会失败。可以先看看 `imsg status`；重启 Messages.app 或 Tomo 通常能解决。",

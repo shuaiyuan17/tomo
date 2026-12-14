@@ -29,11 +29,15 @@
  * and stays one.
  */
 
-/** The subagent that made a call. Absent on the session's own thread. */
+/**
+ * Which agent made a call, as far as the runtime said. `agentId` is set
+ * exactly when a subagent made it; a caller with only `agentType` is the
+ * session's own thread in a session that runs as that agent type.
+ */
 export interface ToolCaller {
-  /** The runtime's id for the subagent, when it gave one as a string. */
+  /** The runtime's id for the subagent. Absent on the session's own thread. */
   agentId?: string;
-  /** The subagent's type (which profile applies), when the runtime gave one. */
+  /** The agent type (which profile applies), when the runtime gave one. */
   agentType?: string;
 }
 
@@ -79,7 +83,7 @@ export type ToolCall = {
    * not say.
    */
   background: boolean;
-  /** Set when a subagent made the call. */
+  /** Set when the runtime named an agent; a subagent's call has `caller.agentId`. */
   caller?: ToolCaller;
 } & ToolCallKind;
 

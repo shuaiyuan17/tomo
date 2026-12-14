@@ -11,13 +11,13 @@
  */
 import type { GateDecision, ToolCall, ToolCallKind, ToolCaller, ToolGate } from "../runtime/tool-gate.js";
 import { FILE_WRITE_TOOLS, filePathOf } from "./permission-paths.js";
-import { agentRunsInBackground, SUBAGENT_TOOLS } from "./spawn-gate.js";
+import { agentRunsInBackground, ALWAYS_BACKGROUND_TOOLS, SUBAGENT_TOOLS } from "./spawn-gate.js";
 
 /** The fields of a PreToolUse payload the gate reads. */
 export interface ClaudeHookCallInput {
   tool_name: string;
   tool_input: unknown;
-  /** Present only when a subagent made the call (absent on the main thread, `--agent` sessions included). */
+  /** Truthy only when a subagent made the call (absent on the main thread, `--agent` sessions included). */
   agent_id?: unknown;
   agent_type?: unknown;
 }
@@ -50,10 +50,10 @@ function kindOf(toolName: string, fields: Record<string, unknown>): ToolCallKind
  * arrays are read like any object (the guards do the same), so they give
  * undefined fields.
  *
- * `background`: an Agent/Task call runs in the background unless it says
+ * `background`, as the pending-compact guard has always judged it
+ * (`startsBackgroundTask`): Monitor always; an Agent/Task call unless it says
  * `run_in_background: false` (`agentRunsInBackground`, an unreadable input
- * included); any other tool only with `run_in_background: true`. Monitor,
- * which only ever runs that way, carries no flag: its guard knows it by name.
+ * included); any other tool only with `run_in_background: true`.
  */
 export function claudeToolCall(toolName: string, toolInput: unknown, caller?: ToolCaller): ToolCall {
   const fields = toolInput !== null && typeof toolInput === "object" ? toolInput as Record<string, unknown> : {};
@@ -61,22 +61,29 @@ export function claudeToolCall(toolName: string, toolInput: unknown, caller?: To
   return {
     name: toolName,
     input: toolInput,
-    background: kind.kind === "subagent" ? agentRunsInBackground(toolInput) : fields.run_in_background === true,
+    background: ALWAYS_BACKGROUND_TOOLS.has(toolName)
+      || (kind.kind === "subagent" ? agentRunsInBackground(toolInput) : fields.run_in_background === true),
     ...(caller ? { caller } : {}),
     ...kind,
   };
 }
 
 /**
- * A PreToolUse payload as a `ToolCall`. The caller is set exactly when the
- * guards' own test (`!input.agent_id`) says a subagent made the call; an
- * `agent_type` without an `agent_id` is the main thread of an `--agent`
- * session and names no caller.
+ * A PreToolUse payload as a `ToolCall`, with the caller the guards read off
+ * the payload today:
+ * - `agentId` exactly when `agent_id` is truthy, the guards' own test for "a
+ *   subagent made this call" (`!input.agent_id`);
+ * - `agentType` whenever `agent_type` is not null or undefined, an empty
+ *   string included (`agent_type ?? RESERVED` keeps it). It can be there
+ *   without an id: the main thread of an `--agent` session.
+ * The SDK types both as strings. A value of another type is written as the
+ * string JavaScript would use for it as a profile key, so a lookup by type
+ * finds the same profile it finds today.
  */
 export function claudeHookCall(input: ClaudeHookCallInput): ToolCall {
-  if (!input.agent_id) return claudeToolCall(input.tool_name, input.tool_input);
-  const agentId = str(input.agent_id);
-  const agentType = str(input.agent_type);
+  const agentId = input.agent_id ? String(input.agent_id) : undefined;
+  const agentType = input.agent_type === undefined || input.agent_type === null ? undefined : String(input.agent_type);
+  if (agentId === undefined && agentType === undefined) return claudeToolCall(input.tool_name, input.tool_input);
   return claudeToolCall(input.tool_name, input.tool_input, {
     ...(agentId !== undefined ? { agentId } : {}),
     ...(agentType !== undefined ? { agentType } : {}),

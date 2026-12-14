@@ -76,7 +76,7 @@ describe("claudeToolCall: every tool the guards name", () => {
     ["Task", { kind: "subagent", background: true }],
     ["mcp__tomo-internal__send_message", { kind: "mcp", server: "tomo-internal", tool: "send_message", background: false }],
     ["mcp__tomo-internal__task_finish", { kind: "mcp", server: "tomo-internal", tool: "task_finish", background: false }],
-    ["Monitor", { kind: "other", background: false }],
+    ["Monitor", { kind: "other", background: true }],
     ["SendMessage", { kind: "other", background: false }],
     ["Workflow", { kind: "other", background: false }],
     ["CronCreate", { kind: "other", background: false }],
@@ -127,9 +127,9 @@ describe("claudeToolCall: background", () => {
     {}, { run_in_background: true }, { run_in_background: false }, { run_in_background: "true" }, { run_in_background: 1 },
     { isolation: "remote", run_in_background: false }, { isolation: "worktree", run_in_background: false }, null, "x", [],
   ];
-  const names = ["Bash", "Read", "Agent", "Task", "SendMessage", "mcp__tomo-internal__task_spawn", "WebFetch"];
+  const names = ["Bash", "Read", "Agent", "Task", "Monitor", "SendMessage", "mcp__tomo-internal__task_spawn", "WebFetch"];
 
-  it("agrees with the pending-compact guard on every tool but Monitor", () => {
+  it("agrees with the pending-compact guard on every tool", () => {
     for (const name of names) {
       for (const input of inputs) {
         expect(claudeToolCall(name, input).background, `${name} ${JSON.stringify(input)}`).toBe(startsBackgroundTask(name, input));
@@ -137,12 +137,12 @@ describe("claudeToolCall: background", () => {
     }
   });
 
-  it("is only ever the flag itself outside a subagent launch", () => {
+  it("is the flag itself on an ordinary tool, and always set for Monitor", () => {
     expect(claudeToolCall("Bash", { command: "sleep 9", run_in_background: true }).background).toBe(true);
     expect(claudeToolCall("Bash", { command: "sleep 9", run_in_background: "true" }).background).toBe(false);
-    // Monitor always runs in the background; its guard knows that by name.
-    expect(claudeToolCall("Monitor", { command: "tail -f x" }).background).toBe(false);
-    expect(startsBackgroundTask("Monitor", { command: "tail -f x" })).toBe(true);
+    expect(claudeToolCall("Monitor", { command: "tail -f x" }).background).toBe(true);
+    expect(claudeToolCall("Monitor", { command: "tail -f x", run_in_background: false }).background).toBe(true);
+    expect(claudeToolCall("Monitor", null).background).toBe(true);
   });
 });
 
@@ -221,14 +221,18 @@ describe("claudeToolCall: MCP names", () => {
 describe("claudeHookCall: the caller", () => {
   const base = { tool_name: "Bash", tool_input: { command: "ls" } };
 
-  it("no caller on the main thread", () => {
+  it("no caller when the payload names no agent", () => {
     expect(claudeHookCall(base).caller).toBeUndefined();
     expect("caller" in claudeHookCall(base)).toBe(false);
-    // The guards test `!input.agent_id`: an empty id is the main thread.
     expect(claudeHookCall({ ...base, agent_id: "" }).caller).toBeUndefined();
     expect(claudeHookCall({ ...base, agent_id: undefined, agent_type: undefined }).caller).toBeUndefined();
-    // `agent_type` alone is the main thread of an `--agent` session.
-    expect(claudeHookCall({ ...base, agent_type: "researcher" }).caller).toBeUndefined();
+    expect(claudeHookCall({ ...base, agent_id: null, agent_type: null }).caller).toBeUndefined();
+  });
+
+  it("a type without an id is the session's own thread running as that agent: no agentId", () => {
+    // The guards test `!input.agent_id` for the main thread; the memory-store guard still logs the type.
+    expect(claudeHookCall({ ...base, agent_type: "researcher" }).caller).toEqual({ agentType: "researcher" });
+    expect(claudeHookCall({ ...base, agent_id: "", agent_type: "researcher" }).caller).toEqual({ agentType: "researcher" });
   });
 
   it("mirrors a subagent's id and type", () => {
@@ -240,10 +244,13 @@ describe("claudeHookCall: the caller", () => {
     expect(claudeHookCall({ ...base, agent_id: "a1", agent_type: "" }).caller).toEqual({ agentId: "a1", agentType: "" });
   });
 
-  it("a truthy id of another type is still a subagent, with no id made up for it", () => {
-    const caller = claudeHookCall({ ...base, agent_id: 7, agent_type: 9 }).caller;
-    expect(caller).toEqual({});
-    expect(caller).toBeDefined();
+  it("a value of another type names the same profile key it would name as a raw lookup", () => {
+    const profiles: Record<string, string> = { 9: "nine", true: "yes" };
+    for (const raw of [9, true] as unknown[]) {
+      const caller = claudeHookCall({ ...base, agent_id: 7, agent_type: raw }).caller!;
+      expect(caller.agentId).toBe("7");
+      expect(profiles[caller.agentType!]).toBe(profiles[raw as string]);
+    }
   });
 
   it("passes the tool call through unchanged", () => {

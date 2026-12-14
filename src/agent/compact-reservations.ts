@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { log } from "../logger.js";
-import { agentRunsInBackground, launchesBackgroundSubagent } from "./spawn-gate.js";
+import { agentRunsInBackground, ALWAYS_BACKGROUND_TOOLS, launchesBackgroundSubagent } from "./spawn-gate.js";
 
 /**
  * Per-session "a compact is pending" reservations — the daemon half of the
@@ -217,7 +217,6 @@ export class CompactReservations {
 }
 
 /** Tools whose call starts a task that outlives the tool call. */
-const ALWAYS_BACKGROUND_TOOLS: ReadonlySet<string> = new Set(["Monitor"]);
 
 /**
  * Would this tool call start a background task? Any tool asked to run in the

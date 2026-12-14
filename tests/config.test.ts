@@ -794,7 +794,7 @@ describe("todos", () => {
 describe("voice", () => {
   it("transcribes in en-US by default", async () => {
     const { config, configIssues } = await load({});
-    expect(config.voice).toEqual({ language: "en-US" });
+    expect(config.voice).toEqual({ language: "en-US", reply: true });
     expect(configIssues.join("\n")).not.toContain("voice");
   });
 
@@ -807,6 +807,13 @@ describe("voice", () => {
     const { config, configIssues } = await load({ voice: { language: "Chinese please" } });
     expect(config.voice.language).toBe("en-US");
     expect(configIssues.join("\n")).toContain("voice.language");
+  });
+
+  it("turns spoken replies off with voice.reply false, and reports a non-boolean", async () => {
+    expect((await load({ voice: { reply: false } })).config.voice.reply).toBe(false);
+    const { config, configIssues } = await load({ voice: { reply: "no" } });
+    expect(config.voice.reply).toBe(true);
+    expect(configIssues.join("\n")).toContain("voice.reply");
   });
 });
 

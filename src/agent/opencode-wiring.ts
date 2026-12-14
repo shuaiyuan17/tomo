@@ -1,7 +1,8 @@
 /**
- * What the Agent hands the session manager to run the owner's conversation on
- * OpenCode (`LiveSessionManagerDeps.opencode`): the runtime, started on first
- * use, and the request one session is built from.
+ * What the Agent hands the session manager to run the owner's conversation,
+ * and the owner's own sub-sessions, on OpenCode
+ * (`LiveSessionManagerDeps.opencode`): the runtime, started on first use, and
+ * the request one session is built from.
  *
  * NOTHING HERE RUNS WHILE THE SWITCH IS OFF. The runtime's modules are
  * imported by `runtime()` only, which the manager calls only after
@@ -20,9 +21,15 @@
  *   (`opencodeShellEnv`).
  * And what it does not get: skills, plugins, subagents, external MCP servers,
  * claude.ai connectors, steering into a running turn, Tomo's own compaction.
+ *
+ * A SUB-SESSION (`task:` key, `OpencodeRequestParts.subsession`) gets what
+ * its Claude session gets in the same way: the fixed sub-session prompt, the
+ * sub-session tool set of its key, and the gates of a sub-session (its memory
+ * guard on). Its effort level is a Claude setting and is not passed on.
  */
 import { join } from "node:path";
 import { config } from "../config.js";
+import { taskIdFromSessionKey } from "../sessions/keys.js";
 import { log } from "../logger.js";
 import { errorMessage } from "../error-text.js";
 import { opencodeLoadStarts } from "../child-env.js";
@@ -88,11 +95,33 @@ export function opencodeShellEnv(sessionKey: string): NodeJS.ProcessEnv {
   return env;
 }
 
+/** How the messages above end: the way back to Claude for the owner's own conversation. */
+const SWITCH_BACK = ", or switch back with /model <a Claude model>.";
+
+/**
+ * `err` as the turn of `key` reports it. For a sub-session `/model` is the
+ * wrong way back (it switches the owner's conversation): a task that has not
+ * finished a turn yet can be moved to Claude with `/s <id> model …`; one
+ * that has cannot continue on Claude at all (its conversation is on
+ * OpenCode, and it is never started over without it), so the message says
+ * that instead. Every other key gets `err` as it is.
+ */
+export function opencodeErrorFor(key: string, err: unknown, task: { turnCompleted: boolean }): unknown {
+  const id = taskIdFromSessionKey(key);
+  if (id === undefined || !(err instanceof Error) || !err.message.includes(SWITCH_BACK)) return err;
+  const instead = task.turnCompleted
+    ? `. This task's conversation is on OpenCode and cannot continue on Claude: it picks up where it was once the runtime runs, or start a new task.`
+    : `, or move the task to Claude with /s ${id} model <a Claude model>.`;
+  return new Error(err.message.replaceAll(SWITCH_BACK, instead), { cause: err });
+}
+
 export interface OpencodeRequestParts {
   /** Tomo's own tools for the key (`buildTomoInternalTools(agent, key)`). */
   tools: readonly RuntimeTool[];
   /** `memory/private/` is closed to the turn in flight (`Agent.isPrivateMemoryBarred`): such a turn gets no tool at all. */
   barred: () => boolean;
+  /** For a sub-session: its prompt and scope, as its Claude session is given them (`SessionContext.subsession`). */
+  subsession?: SessionContext["subsession"];
 }
 
 /** The request for one session of `key` on `model`. Throws for a model it cannot ask for. */
@@ -114,6 +143,7 @@ export function buildOpencodeRequest(key: string, model: ModelRef, hooks: Openco
     backgroundLaunchDenial: hooks.backgroundLaunchDenial,
     spawnDenial: hooks.spawnDenial,
     ...(hooks.resumeGate ? { resumeGate: hooks.resumeGate } : {}),
+    ...(parts.subsession ? { subsession: parts.subsession } : {}),
   };
   const prompt = buildSessionPrompt(context);
   const blocks = prompt.blocksFor(modelId).filter((block) => block !== "" && block !== SYSTEM_PROMPT_DYNAMIC_BOUNDARY);
@@ -132,7 +162,7 @@ export function buildOpencodeRequest(key: string, model: ModelRef, hooks: Openco
       shellEnv: () => opencodeShellEnv(key),
       // With the broker off the redactor never becomes ready, and `true` would withhold every tool result.
       redactOutput: config.credentialBroker?.enabled === true,
-      // The owner's Claude session reads and writes anywhere; the gates see every path either way.
+      // The owner's Claude session, and the owner's task, read and write anywhere; the gates see every path either way.
       outsideWorkspace: true,
       title: config.agentName ?? "Tomo",
     },
@@ -163,6 +193,15 @@ export class OpencodeHostService {
   private loadFailure: string | undefined;
 
   constructor(private readonly deps: OpencodeHostDeps) {}
+
+  /**
+   * Was OpenCode loaded when the daemon started? Until then (and for good
+   * when it did not load) a session on it can only fail, so a new task is
+   * not started on one of its models.
+   */
+  loadedAtStart(): boolean {
+    return this.loaded && !this.stopped;
+  }
 
   /**
    * The runtime. Rejects with what the owner is shown when it is not

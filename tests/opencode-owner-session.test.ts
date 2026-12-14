@@ -268,19 +268,24 @@ describe("the owner's conversation on a listed OpenCode model", () => {
 });
 
 describe("everything else stays on Claude", () => {
-  it("hands the selector no task record: a sub-session of the owner, on a listed model, is a Claude session without that model", async () => {
+  it("hands the selector a task's parent and scope: the owner's task on a listed model is chosen for OpenCode, a group's is not", async () => {
     const { agent } = setup({ runtimes: ON });
-    // Whatever the agent could ask about the task says it is the owner's own, outside any group.
-    const ownerTask = { parentKey: OWNER, groupScope: false, model: GPT };
-    Object.assign(agent, { subsessions: new Proxy({}, { get: (_target, name) => (name === "modelFor" ? () => GPT : () => ownerTask) }) });
+    let parent = OWNER;
+    Object.assign(agent, { subsessions: new Proxy({}, { get: (_target, name) => (name === "modelFor" ? () => GPT : name === "parentKeyOf" ? () => parent : () => undefined) }) });
     oc.choices.length = 0;
     const deps = (agent as unknown as { liveSessionManager: { deps: { opencode: { chooseRuntime(key: string): unknown }; getModelOverride(key: string): string | undefined } } }).liveSessionManager.deps;
     expect(deps.getModelOverride("task:s1")).toBe(GPT);
+    expect(deps.opencode.chooseRuntime("task:s1")).toEqual({ runtime: "opencode", model: { providerID: "openai", modelID: "gpt-6.1-sol" } });
+    parent = GROUP;
+    expect(deps.opencode.chooseRuntime("task:s1")).toEqual({ runtime: "claude", model: undefined, refused: "the task was not started from the owner's conversation" });
+    // No record (a task that is gone, an unreadable table): no task to judge, so Claude.
+    parent = undefined as unknown as string;
     expect(deps.opencode.chooseRuntime("task:s1")).toEqual({ runtime: "claude", model: undefined, refused: "only the owner's conversation can run on this model" });
-    expect(oc.choices.map((input) => [input.key, "task" in input])).toEqual([["task:s1", false]]);
-    // The same question about the owner's own key is the one that says OpenCode.
-    internals(agent).modelOverrides.set(OWNER, GPT);
-    expect(deps.opencode.chooseRuntime(OWNER)).toMatchObject({ runtime: "opencode" });
+    expect(oc.choices.map((input) => [input.key, input.task])).toEqual([
+      ["task:s1", { parentKey: OWNER, groupScope: false }],
+      ["task:s1", { parentKey: GROUP, groupScope: true }],
+      ["task:s1", undefined],
+    ]);
     await agent.stop();
   });
 

@@ -1,13 +1,14 @@
 import { log } from "../../logger.js";
 import { ownerT, type OwnerText } from "../../i18n/index.js";
 import { isDmSessionKey, isTaskSessionKey, taskIdFromSessionKey } from "../../sessions/keys.js";
+import { isProviderModelId } from "../../runtime/model-ref.js";
 import { formatTomoEvent } from "../../tomo-event.js";
 import type { QuotaGateReading } from "../../usage/limits-log.js";
 import { MODEL_ALIASES } from "../../models.js";
 import { DbDamagedError } from "../../db/index.js";
 import { SubsessionStoreError, type CreateTaskInput, type SubsessionStore, type TransitionOptions, type TransitionOutcome } from "./store.js";
 import type { SubsessionEvent } from "./state-machine.js";
-import { ACP_TRAITS, LocalBackend, UnavailableBackend, type BackendTraits, type TaskBackend, type TaskBackendKind } from "./backend.js";
+import { ACP_TRAITS, LocalBackend, OPENCODE_TRAITS, UnavailableBackend, type BackendTraits, type TaskBackend, type TaskBackendKind } from "./backend.js";
 import { findSecret } from "../managed/secrets.js";
 import { defuseAttachmentTags, hasAttachmentTag } from "../text-utils.js";
 import { pushBranchFor, type RepoSpawn } from "../managed/repos.js";
@@ -360,9 +361,13 @@ export class SubsessionService {
    * know about it beyond the TaskBackend calls is its `traits`.
    */
   private readonly backends: Record<TaskBackendKind, () => TaskBackend>;
+  /** The local backend for a task whose session runs on OpenCode: the same session plumbing, other traits. */
+  private readonly opencodeLocal: TaskBackend;
 
   constructor(private readonly deps: SubsessionServiceDeps) {
     const local = new LocalBackend(deps);
+    // Its conversation is an OpenCode one: the registry's Claude-only answer would call it gone.
+    this.opencodeLocal = new LocalBackend({ ...deps, hasSdkSession: (key) => deps.opencode?.hasSession(key) === true }, OPENCODE_TRAITS);
     this.backends = {
       local: () => local,
       managed: () => this.deps.managedBackend?.() ?? MANAGED_OFF,
@@ -370,10 +375,62 @@ export class SubsessionService {
     };
   }
 
-  /** The backend a task's turns run on: the record says, set at spawn. A name it does not know runs locally, as before there was a table. */
+  /**
+   * The backend a task's turns run on: the record says, set at spawn. A name
+   * it does not know runs locally, as before there was a table. A local task
+   * whose session the manager builds on OpenCode gets that runtime's traits.
+   */
   private backendFor(record: Pick<SubsessionRecord, "id" | "sessionKey"> & { backend?: SubsessionRecord["backend"] }): TaskBackend {
     const pick = Object.hasOwn(this.backends, record.backend ?? "local") ? this.backends[record.backend ?? "local"] : this.backends.local;
+    if (pick === this.backends.local && this.runsOnOpencode(record)) return this.opencodeLocal;
     return pick();
+  }
+
+  /**
+   * Is this local task's session built on OpenCode? Asked of the same
+   * selector the session manager asks (`deps.opencode.runsTask`), with the
+   * model as its turns resolve it. False with no record, and, before anything
+   * about the task is read, while the switch is off.
+   */
+  private runsOnOpencode(record: Pick<SubsessionRecord, "id" | "sessionKey">): boolean {
+    const opencode = this.deps.opencode;
+    if (!opencode?.enabled()) return false;
+    const full: Pick<SubsessionRecord, "parentKey" | "model"> | undefined = "parentKey" in record && typeof record.parentKey === "string"
+      ? record as Pick<SubsessionRecord, "parentKey" | "model">
+      : this.safeGet(record.id);
+    if (!full) return false;
+    return opencode.runsTask({ sessionKey: record.sessionKey, parentKey: full.parentKey, model: this.modelOf(full) });
+  }
+
+  /**
+   * A local task's model, checked for spawn: a `provider/model` id is
+   * accepted only when the OpenCode runtime may run a task of `parentKey` on
+   * it. With the switch off the answer is validateTaskModel's alone, so such
+   * an id is an unknown model, as before there was a second runtime.
+   */
+  private localModelProblem(parentKey: string, model: string): string | null {
+    const opencode = this.deps.opencode?.enabled() ? this.deps.opencode : undefined;
+    if (!opencode) return validateTaskModel(model);
+    const name = model.trim();
+    if (!isProviderModelId(name)) return validateTaskModel(model);
+    const refusal = opencode.spawnRefusal(parentKey, name);
+    return refusal === null ? null : `${name} can't run this task: ${refusal.reason}. Use opus, sonnet or fable.`;
+  }
+
+  /**
+   * A local task spawned with no model runs on `subsessions.defaultModel`.
+   * When that is a `provider/model` id the selector would put on OpenCode but
+   * that cannot run there, the task is refused as one naming it would be. An
+   * id the selector turns down (a group's task) is not: such a session runs
+   * on Claude's default model, with one log line. Nothing is asked while the
+   * switch is off, or for a default that is not such an id.
+   */
+  private defaultModelProblem(parentKey: string): string | null {
+    const opencode = this.deps.opencode?.enabled() ? this.deps.opencode : undefined;
+    const name = this.deps.config().defaultModel?.trim();
+    if (!opencode || !name || !isProviderModelId(name)) return null;
+    const refusal = opencode.spawnRefusal(parentKey, name);
+    return refusal === null || refusal.claude ? null : `${name} (subsessions.defaultModel) can't run this task: ${refusal.reason}. Give it model opus, sonnet or fable.`;
   }
 
   /** What the task's backend is like (see BackendTraits). */
@@ -475,7 +532,12 @@ export class SubsessionService {
     const cfg = this.deps.config();
     if (input.model !== undefined) {
       // An agent CLI names its own vendor's models.
-      const problem = input.backend === "acp" ? validateAgentModel(input.model) : validateTaskModel(input.model);
+      const problem = input.backend === "acp"
+        ? validateAgentModel(input.model)
+        : input.backend === undefined || input.backend === "local" ? this.localModelProblem(parentKey, input.model) : validateTaskModel(input.model);
+      if (problem) return { ok: false, error: problem };
+    } else if (input.backend === undefined || input.backend === "local") {
+      const problem = this.defaultModelProblem(parentKey);
       if (problem) return { ok: false, error: problem };
     }
     let managed: CreateTaskInput["managed"];
@@ -1875,8 +1937,9 @@ export class SubsessionService {
           // A turn completed, so it did things, and the registry came back
           // without its conversation: it cannot resume, and starting it over
           // without that history could repeat what it did.
-          const failed = this.transition(task.id, "fail", { reason: "its conversation could not be found after a restart" });
-          if (failed.ok) this.reportFailure(failed.record, ownerT("subsessions")("failedNoSession", { id: task.id, title: task.title }), NO_SESSION_CAUSE);
+          const why = this.noConversation(task, "its conversation could not be found after a restart");
+          const failed = this.transition(task.id, "fail", { reason: why.reason });
+          if (failed.ok) this.reportFailure(failed.record, why.notice, NO_SESSION_CAUSE);
           continue;
         }
         // No turn of it ever completed. If its first turn was cut short, the
@@ -2149,8 +2212,9 @@ export class SubsessionService {
       return "held";
     }
     if (record.startDelivered && !backend.hasSession(record)) {
-      const failed = this.transition(record.id, "fail", { reason: "its conversation could not be found" });
-      if (failed.ok) this.reportFailure(failed.record, ownerT("subsessions")("failedNoSession", { id: record.id, title: record.title }), NO_SESSION_CAUSE);
+      const why = this.noConversation(record, "its conversation could not be found");
+      const failed = this.transition(record.id, "fail", { reason: why.reason });
+      if (failed.ok) this.reportFailure(failed.record, why.notice, NO_SESSION_CAUSE);
       return "failed";
     }
     return "run";
@@ -3439,6 +3503,31 @@ export class SubsessionService {
       void this.deps.noticeOwner(text).then((ok) => { if (ok !== false) sent?.(); else log.warn("Sub-session notice not sent: no reachable owner DM"); },
         (err: unknown) => log.warn({ err }, "Sub-session notice failed"));
     });
+  }
+
+  /**
+   * Why a task that has finished a turn is failed for having no
+   * conversation, and the owner's notice: `reason` and failedNoSession,
+   * except for a conversation on OpenCode while the switch is off, which
+   * says so.
+   */
+  private noConversation(record: SubsessionRecord, reason: string): { reason: string; notice: OwnerText } {
+    let off: boolean;
+    try { off = this.deps.opencode?.strandedWhileOff(record.sessionKey) === true; } catch { off = false; }
+    return off
+      ? { reason: "its conversation is on OpenCode, and runtimes.opencode is off", notice: ownerT("subsessions")("failedOpencodeOff", { id: record.id, title: record.title }) }
+      : { reason, notice: ownerT("subsessions")("failedNoSession", { id: record.id, title: record.title }) };
+  }
+
+  /**
+   * May the task's conversation, which its runtime no longer has, be replaced
+   * by a new one? Only while no turn of it has completed (as restart recovery
+   * decides for a lost link): after one, it would go on without its history
+   * and could repeat what it did. An unknown task: no.
+   */
+  conversationReplaceable(key: string): boolean {
+    const record = this.safeByKey(key);
+    return record !== undefined && !record.startDelivered;
   }
 
   private safeByKey(key: string): SubsessionRecord | undefined {

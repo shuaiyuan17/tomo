@@ -121,6 +121,13 @@ export function formatTaskDetail(r: SubsessionRecord, now = Date.now(), backgrou
   return lines.join("\n");
 }
 
+/** task_spawn's `model`. The ids that run on OpenCode are named only when there are some: otherwise the text is as it always was. */
+function modelDescription(providerModels: readonly string[]): string {
+  const claude = "opus (default), sonnet for routine work, fable when the owner asks for it. No haiku.";
+  if (providerModels.length === 0) return claude;
+  return `${claude} Or, only when the owner asks for it: ${providerModels.join(", ")} (runs on the OpenCode runtime, on this machine).`;
+}
+
 /**
  * A sub-session's own tools. Bound to its key: a task reads and changes only
  * its own record, and speaks only to its owning scope (resolved from the
@@ -302,6 +309,8 @@ export function buildTaskOwnerTools(deps: {
   askOwner?: (request: { tool: string; summary: string; detail?: string }, run: () => Promise<string>) => Promise<ToolText | undefined>;
   /** The scope an allowed call runs as: the owner's own (this session's key). */
   ownerScope?: string;
+  /** The `provider/model` ids a task may name, run on the OpenCode runtime (runtimes.opencode, while it is on). Empty or absent: none. */
+  providerModels?: readonly string[];
 }): RuntimeTool[] {
   const context = (name: string, scopeOverride?: string): { ok: true; s: SubsessionService; scope: string } | { ok: false; error: ReturnType<typeof fail> } => {
     const s = deps.service();
@@ -348,7 +357,7 @@ export function buildTaskOwnerTools(deps: {
         title: z.string().min(1).max(80).describe("A few words naming the task, in the owner's language."),
         brief: z.string().min(1).max(20000),
         quote: z.array(z.string().min(1).max(4000)).max(10).optional().describe("The owner's messages about this task, verbatim."),
-        model: z.string().optional().describe("opus (default), sonnet for routine work, fable when the owner asks for it. No haiku."),
+        model: z.string().optional().describe(modelDescription(deps.providerModels ?? [])),
         effort: z.enum(EFFORT_LEVELS).optional(),
         backend: z.enum(["local", "managed", "acp"]).optional().describe("local (default): on this machine. managed: in Anthropic's cloud, only when the owner asks for it. acp: in another vendor's agent CLI, only when the owner names it."),
         agent: z.string().min(1).max(32).optional().describe("acp only: which agent (a name in acp.agents, e.g. codex)."),

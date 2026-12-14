@@ -126,7 +126,7 @@ Rules that cross several invariants, or that only the code showed before. Same s
 
 **The quota gate**
 
-- It holds only tasks whose backend spends the Claude subscription (`traits.claudeQuota`: the local backend, not a cloud task).
+- It holds only tasks whose backend spends the Claude subscription (`traits.claudeQuota`: a local task on Claude; not a cloud task, an agent CLI task, or a local task on OpenCode).
 - It reads the fuller of the 5-hour and weekly (all models) windows. An account with no 5-hour window is gated on the week; a window with no percentage leaves the older reading standing.
 - A reading over 30 minutes old is refreshed first, waiting at most `QUOTA_REFRESH_WAIT_MS`, at most once per 30 minutes whether it worked or not; one unsettled after `QUOTA_REFRESH_TIMEOUT_MS` has failed. Samples older than `QUOTA_GATE_SAMPLE_MAX_AGE_MS` do not count. With nothing readable the turn runs, logged. The refresh is wired by `cli/start.ts`, never in tests.
 - `quotaPass` lasts until the window that paused the task resets (`QUOTA_PASS_FALLBACK_MS` when that time is unknown). Without it the first "continue" after a go-ahead paused again at once.
@@ -161,7 +161,7 @@ Rules that cross several invariants, or that only the code showed before. Same s
 
 **Idle reminder and `task_compact`**
 
-- The prompt cache lasts an hour (`PROMPT_CACHE_TTL_MS`). One note per idle stretch, to the owning session, only for an idle task Tomo compacts (`traits.harnessCompact`: the local backend) with a real (not estimated) context reading of at least `minTokens`, and only while the hour lasts, so a restart sends nothing for old stretches. `idleNotifiedFor` is written in the note's own transaction.
+- The prompt cache lasts an hour (`PROMPT_CACHE_TTL_MS`). One note per idle stretch, to the owning session, only for an idle task Tomo compacts (`traits.harnessCompact`: a local task on Claude) with a real (not estimated) context reading of at least `minTokens`, and only while the hour lasts, so a restart sends nothing for old stretches. `idleNotifiedFor` is written in the note's own transaction.
 - A due task that is busy, or whose note could not be saved, is looked at again every `IDLE_RECHECK_MS`. An unread note is withdrawn when the task runs, is compacted, or its cache expires; withdrawn only for being busy in the same warm stretch, the task can be told again.
 - **The SDK's own auto-compactions never count as "compacted since its last turn"** (`compactedSince`): they are part of the turn. They are recorded as `by: "auto"`; a `/compact` turn's boundary is `manual` and is not recorded twice.
 - **Size is the SDK's business.** Tomo never compacts a task because it got big: the SDK's auto-compaction does, at its default window or at `maxContextTokens` when set (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`, task sessions only). After one, like after a `/compact`, the next turn carries the task record (`postCompactReminder`); a turn that carried an earlier reminder does not clear the one its own auto-compaction asked for, and one whose record write failed is still owed in memory (`autoCompacts`).

@@ -16,7 +16,7 @@ import { MemoryStore } from "../memory/store.js";
 import { groupMemoryDir } from "../workspace/memory-index.js";
 import { memoryHistoryDir } from "../memory/history.js";
 import { join } from "node:path";
-import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey, taskIdFromSessionKey } from "../sessions/keys.js";
+import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey, taskIdFromSessionKey, taskSessionKey } from "../sessions/keys.js";
 import { contentFileRules } from "../memory/content-file.js";
 import { buildTaskOwnerTools, buildTaskSelfTools } from "./subsession-tools.js";
 import { ownerSessionKey } from "../owner.js";
@@ -390,6 +390,7 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
       // A summoned group's turn asks the owner in that group; allowed, the call runs as the owner's own.
       askOwner,
       ownerScope: callerSessionKey,
+      providerModels: config.runtimes.opencode.enabled ? config.runtimes.opencode.models : [],
     }) : []),
     ...buildPetTools(),
     ...buildLcmTools({
@@ -481,9 +482,19 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
  * through task_reply and task_ask), no other memory writes, no people writes,
  * no todos, no home, no credentials.
  */
-function buildSubsessionTools(agent: Agent, taskKey: string): RuntimeTool[] {
+/**
+ * The tools of an owner's task as a host that registers one catalog for
+ * every session needs them (runtime/opencode): names, descriptions and
+ * schemas of the owner-scoped set, whatever any record says. Not for calling:
+ * each session runs the handlers of its own key's set.
+ */
+export function ownerTaskToolCatalog(agent: Agent): RuntimeTool[] {
+  return buildSubsessionTools(agent, taskSessionKey("s1"), { ownerScoped: true });
+}
+
+function buildSubsessionTools(agent: Agent, taskKey: string, catalog?: { ownerScoped: true }): RuntimeTool[] {
   // Privacy follows the owning scope; unknown fails closed (as a group).
-  const groupScope = (): boolean => agent.isPrivateMemoryBarred(taskKey);
+  const groupScope = (): boolean => (catalog ? false : agent.isPrivateMemoryBarred(taskKey));
   return [
     ...buildTaskSelfTools({ service: () => agent.subsessions, key: taskKey }),
     // Bound to the task key: a task schedules check-backs on itself only.

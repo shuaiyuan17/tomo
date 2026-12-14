@@ -56,18 +56,12 @@ jobs:
   # opencode). This job installs that pin the same way and runs the contract
   # test against the real package, so a bump of the pin says here whether what
   # Tomo relies on is still there. In the `test` job the same file is skipped.
-  # On macOS too: a group's shell runs under sandbox-exec there only, so the
-  # sandbox cases of the group contract test (E5, E11, links refused, the
-  # cross-group shell read) run on that runner and are skipped on Ubuntu,
-  # where a group's shell is refused.
+  # The sandbox cases of the group contract test (E5, E11, links refused, the
+  # cross-group shell read) need sandbox-exec, so they run on macOS in
+  # opencode-macos.yml; here, on Ubuntu, a group's shell is refused.
   opencode-contract:
-    name: opencode contract (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
+    name: opencode contract (ubuntu-latest)
+    runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v7

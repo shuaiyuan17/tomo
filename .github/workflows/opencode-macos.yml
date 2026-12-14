@@ -1,0 +1,106 @@
+name: OpenCode contract (macOS)
+
+# The OpenCode contract test on macOS, where a group's shell runs under
+# sandbox-exec, so the sandbox cases of the group contract test (E5, E11, links
+# refused, the cross-group shell read) actually run; with
+# TOMO_OPENCODE_CONTRACT=required they fail rather than skip if sandbox-exec
+# does not work. It is kept out of ci.yml because a macOS runner is often not
+# assigned in time: the job then sits queued and is cancelled without running a
+# step, which turned every PR and main red. Here it runs only for changes to
+# the OpenCode runtime, the shell sandbox, the guards and gates, the test
+# harness or the toolchain, every night, and on demand. A failing nightly run
+# notifies only whoever last changed the cron line, so check this workflow's
+# runs when touching the sandbox.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/runtime/opencode/**"
+      - "src/agent/bash-sandbox.ts"
+      - "src/agent/group-fs-policy.ts"
+      - "src/agent/private-memory-*.ts"
+      - "src/agent/permission-paths.ts"
+      - "src/agent/bash-write-targets.ts"
+      - "src/agent/*-guard.ts"
+      - "src/agent/subsessions/*-guard.ts"
+      - "src/agent/spawn-gate.ts"
+      - "src/agent/tool-gates.ts"
+      - "src/agent/opencode-wiring.ts"
+      - "src/agent/sdk-options.ts"
+      - "src/agent/claude-tool-call.ts"
+      - "src/agent/setting-sources.ts"
+      - "src/runtime/tool-gate.ts"
+      - "src/runtime/select.ts"
+      - "contrib/opencode-runtime/**"
+      - "tests/opencode-*contract*.test.ts"
+      - "tests/helpers/scripted-model-server.ts"
+      - "tests/helpers/fake-opencode-host.ts"
+      - "tests/setup/**"
+      - "vitest.config.ts"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/opencode-macos.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "src/runtime/opencode/**"
+      - "src/agent/bash-sandbox.ts"
+      - "src/agent/group-fs-policy.ts"
+      - "src/agent/private-memory-*.ts"
+      - "src/agent/permission-paths.ts"
+      - "src/agent/bash-write-targets.ts"
+      - "src/agent/*-guard.ts"
+      - "src/agent/subsessions/*-guard.ts"
+      - "src/agent/spawn-gate.ts"
+      - "src/agent/tool-gates.ts"
+      - "src/agent/opencode-wiring.ts"
+      - "src/agent/sdk-options.ts"
+      - "src/agent/claude-tool-call.ts"
+      - "src/agent/setting-sources.ts"
+      - "src/runtime/tool-gate.ts"
+      - "src/runtime/select.ts"
+      - "contrib/opencode-runtime/**"
+      - "tests/opencode-*contract*.test.ts"
+      - "tests/helpers/scripted-model-server.ts"
+      - "tests/helpers/fake-opencode-host.ts"
+      - "tests/setup/**"
+      - "vitest.config.ts"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/opencode-macos.yml"
+  schedule:
+    - cron: "17 9 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: opencode-macos-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  opencode-contract-macos:
+    name: opencode contract (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            contrib/opencode-runtime/package-lock.json
+
+      - run: npm ci
+
+      - name: Install the pinned OpenCode runtime
+        working-directory: contrib/opencode-runtime
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+
+      - name: Contract test
+        run: npx vitest run tests/opencode-contract.test.ts tests/opencode-plugin-contract.test.ts tests/opencode-plugin-setup-contract.test.ts tests/opencode-session-contract.test.ts tests/opencode-login-contract.test.ts tests/opencode-groups-contract.test.ts tests/opencode-context-contract.test.ts
+        env:
+          TOMO_OPENCODE_CONTRACT: required

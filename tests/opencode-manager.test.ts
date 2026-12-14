@@ -1184,6 +1184,18 @@ describe("buildOpencodeRequest", () => {
       expect(prepare.stripInstructions?.()).toBe(true);
     });
 
+    it("a groupFullAccess group's session: the owner's prompt, instruction files and files outside the workspace", () => {
+      resetConfig({ groupFullAccess: [GROUP] });
+      try {
+        const prepare = request(GROUP);
+        expect(prepare.outsideWorkspace).toBe(true);
+        expect(prepare.stripInstructions?.()).toBe(false);
+        expect(text(prepare)).not.toContain(GROUP_PROMPT_MARK);
+      } finally {
+        resetConfig();
+      }
+    });
+
     it("the owner's dm: session: the full prompt on the owner's turn, the shared one and no instruction files on any other, never barred, the prompt's lines told once", () => {
       const prepare = request(OWNER);
       expect(told).toHaveLength(1);

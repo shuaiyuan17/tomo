@@ -137,8 +137,6 @@ Only the group's own turns get this. These turns get the ordinary group limits:
 
 Another group cannot delegate a turn into a listed group: `send_message` in delegate mode is refused, though direct mode works. Your own DM can delegate there.
 
-On OpenCode (`runtimes.opencode.groups`), a listed group's file tools still stay inside the workspace, and instruction files are still left out.
-
 `groupFullAccess` is a separate list. A group that is only `unsandboxed`, or in the older `groupShellAllowlist`, is unchanged by it.
 
 ## Credential broker

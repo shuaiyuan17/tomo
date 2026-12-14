@@ -55,6 +55,7 @@ import { sessionHookArgs, type SessionContext } from "./sdk-options.js";
 import { sessionShellEnv } from "./session-env.js";
 import { buildSessionPrompt, type SessionPrompt } from "./session-prompt.js";
 import { sessionToolGates } from "./tool-gates.js";
+import { hasGroupFullAccess } from "../permissions/full-access.js";
 
 /** Tomo's folder for everything OpenCode keeps: `runtime/` (the install), `state/`, and the folders its globals are pointed at. */
 export function opencodeDataDir(tomoHome: string): string {
@@ -212,6 +213,7 @@ export function buildOpencodeRequest(key: string, model: ModelRef, hooks: Openco
   // change only on the owner's own turn).
   const shared = isDmSessionKey(key) && !prompt.isGroup ? opencodeBlocks(buildSessionPrompt({ ...context, onPromptContext: undefined, sharedPrompt: true }), modelId) : undefined;
   const ownTurn = (): boolean => hooks.isOwnAudienceTurn();
+  const fullAccessSession = prompt.isGroup && !parts.subsession && hasGroupFullAccess(key, config.groupFullAccess);
   // Once per session, as the Claude hooks are built: a guard that keeps
   // state between calls keeps it. No plugin is mounted on this runtime.
   const gates = sessionToolGates(sessionHookArgs(context, { isGroup: prompt.isGroup, pluginDirs: () => [] }));
@@ -231,8 +233,9 @@ export function buildOpencodeRequest(key: string, model: ModelRef, hooks: Openco
       redactOutput: config.credentialBroker?.enabled === true,
       // The owner's Claude session, and the owner's task, read and write anywhere; the gates see
       // every path either way. A group's file tools stay in the workspace.
-      outsideWorkspace: !prompt.isGroup,
-      stripInstructions: prompt.isGroup ? () => true : shared ? () => !ownTurn() : () => false,
+      // A `groupFullAccess` group's own session is the owner's equal (permissions/full-access.ts).
+      outsideWorkspace: !prompt.isGroup || fullAccessSession,
+      stripInstructions: prompt.isGroup && !fullAccessSession ? () => true : shared ? () => !ownTurn() : () => false,
       title: config.agentName ?? "Tomo",
     },
     open: {

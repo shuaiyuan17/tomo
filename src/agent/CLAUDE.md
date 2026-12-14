@@ -23,6 +23,8 @@ Collaborators are held by `agent.ts` with their deps injected (owner-adoption, c
 
 The gate list has one source: `installedHooks` (`sdk-options.ts`). `asPreToolUseHook` remembers the gate behind each hooks object it returns (`gateBehind`), and `sessionToolGates` (`tool-gates.ts`) reads the list back as gates, so a second runtime gets the same closures in the same order. That covers the hook-borne guards only: `allowedTools`/`disallowedTools`, the permission mode and `skills-guard`'s `canUseTool` are not in `sessionToolGates`, and a second runtime has to provide what they do itself. Add a guard only to `installedHooks`, and only through `asPreToolUseHook`. `composeGates` (`runtime/tool-gate.ts`) runs such a list as one gate by the CLI's own merge rules, written in its doc comment. `src/runtime/opencode/tool-call.ts` is the OpenCode adapter (no OpenCode import): one OpenCode call becomes a list of `ToolCall`s, a tool it does not name is refused, and so is an input OpenCode itself would repair into something else after it was judged.
 
+What a second runtime shares with the Claude path, with no SDK shape in it: the system prompt blocks (`buildSessionPrompt`, `session-prompt.ts`; `sdkOptions` wraps them), the runtime-neutral part of a session's shell env (`sessionShellEnv`, `session-env.ts`; `buildSdkEnv` is built from the same pieces) and the per-block reply rules (`prepareReplyBlock`). `tests/session-options-pin.test.ts` and `tests/reply-block-pin.test.ts` hold what the Claude path produced before they were lifted out: a change there is a change to the Claude path.
+
 ## Durable inbox (`durable-inbox.ts`; tests run with `inbox: false` unless they opt in)
 
 - A message is committed AFTER admission (what the allowlist, /pause, a pasted OAuth callback or the group secret takes never reaches disk) and BEFORE custody goes back to the channel. A refused message also returns custody, so the iMessage cursor moves on (logged once per chat per hour).
@@ -32,7 +34,7 @@ The gate list has one source: `installedHooks` (`sdk-options.ts`). `asPreToolUse
 ## Markers and outbound text
 
 - `scaffold-filter.ts` cuts training-scaffold leaks. `inbound-markers.ts` catches the model WRITING one of the harness's inbound markers: **marked, not cut** (#314), on the delivered copy only; the transcript keeps the model's words.
-- Both outlets for model text run it: reply blocks (`LiveSession.shipBlock`) and `send_message` direct mode. A new outlet must too.
+- Both outlets for model text run it: reply blocks (`prepareReplyBlock` in `block-render.ts`, which `LiveSession.shipBlock` calls and a second runtime must call too) and `send_message` direct mode. A new outlet must too.
 - Build markers only with `formatInboundStamp` / `formatGroupTag`, so detector and producer cannot drift.
 
 ## Group turns and private memory

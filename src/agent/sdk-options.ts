@@ -4,12 +4,11 @@ import { compactedHooks } from "./spawn-gate.js";
 import { resumeGateHooks } from "./running-agents-ledger.js";
 import { config } from "../config.js";
 import { log } from "../logger.js";
-import { buildSystemPrompt } from "../workspace/index.js";
 import type { PromptContextLines } from "../workspace/prompt-context-diff.js";
-import { assembleSystemPrompt, renderRuntimeSection, renderSessionSection } from "../workspace/system-prompt-blocks.js";
+import { buildSessionPrompt } from "./session-prompt.js";
 import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey } from "../sessions/keys.js";
 import { TOMO_INTERNAL_MCP_NAME } from "../mcp/internal-server.js";
-import { canonicalModelId, resolveModelName, modelLabel } from "../models.js";
+import { canonicalModelId, resolveModelName } from "../models.js";
 import { effectiveGroupSandbox, type GroupSandboxConfig } from "./group-fs-policy.js";
 import { agentProfileGuardHooks, privateMemoryBarFor, privateMemoryGuardHooks, skillsCanUseTool, todoStoreGuardHooks, type PrivateMemoryBar } from "./permissions.js";
 import { TODO_TOOL_NAMES } from "../mcp/todo-tools.js";
@@ -24,7 +23,7 @@ import { SUBSESSION_TASK_TOOL_NAMES } from "../mcp/subsession-tools.js";
 import { effectiveEffort } from "./effort.js";
 import { resolvePlugins } from "./plugins.js";
 import { SDK_SETTING_SOURCES } from "./setting-sources.js";
-import { TOMO_DAEMON_PID_ENV, TOMO_SESSION_KEY_ENV } from "../restart-reason.js";
+import { DAEMON_ONLY_ENV, stampSessionIdentity, withoutDaemonOnlyEnv } from "./session-env.js";
 import { CREDENTIAL_TOOL_NAMES } from "../credentials/names.js";
 import { PERMISSION_TOOL_NAMES } from "../mcp/permission-tools.js";
 import { ensureRedactionReady, redactionReady, scrubDeep, WITHHELD_OUTPUT, withheldFallbackOutput, withholdDeep } from "../credentials/redactor.js";
@@ -149,12 +148,11 @@ export function sdkOptions(
   externalMcpServersOverride?: Record<string, McpServerConfig>,
 ) {
   const subsession = sessionContext?.subsession;
-  // A sub-session takes its owning scope's group-ness: privacy follows the
-  // scope that spawned it (parentKey), never the task key itself.
-  const isGroup = subsession ? subsession.groupScope : sessionContext ? isGroupSessionKey(sessionContext.sessionKey) : false;
-  const staticPrompt = subsession
-    ? subsession.staticPrompt
-    : buildSystemPrompt({ isGroup, shared: !isGroup && sessionContext?.sharedPrompt === true, subsessions: config.subsessions.enabled, onContext: sessionContext?.onPromptContext });
+  // Shared with the other runtime (session-prompt.ts). The static prompt is
+  // built here, first: the build hands the lines it read to
+  // `sessionContext.onPromptContext`.
+  const sessionPrompt = buildSessionPrompt(sessionContext);
+  const { isGroup } = sessionPrompt;
 
   // Why `memory/private/` is closed for the turn in flight — or null when it is
   // open. INSTALLED FOR EVERY SESSION, and resolved per tool call rather than
@@ -179,13 +177,6 @@ export function sdkOptions(
   // early when the SDK reports no `agent_id`.
   const agentProfile = (agentType: string): AgentProfile | undefined => config.agentProfiles[agentType];
 
-  // The small amount of runtime context that cannot live in the user-editable
-  // workspace prompt. It goes AFTER the cache boundary (see
-  // workspace/system-prompt-blocks.ts): it names this one session, so before
-  // the marker it would stop every other session sharing the prefix.
-  const dynamicSections: string[] = [];
-  if (sessionContext) dynamicSections.push(renderSessionSection(sessionContext));
-
   const configuredMcpServers = Object.fromEntries(
     Object.entries(config.mcpServers ?? {}).map(([name, entry]) => [name, entry.server]),
   ) as Record<string, McpServerConfig>;
@@ -205,23 +196,13 @@ export function sdkOptions(
   // the usage ledger see one id.
   const effectiveModel = canonicalModelId(model ?? config.model);
 
-  // Tell the agent which model is actually serving this session. A model can't
-  // reliably introspect its own identity, so surface it as a fact in the prompt
-  // rather than leaving the agent to guess. Built once per live session: a
-  // /model switch closes the session, so the resume that follows carries the
-  // new line. It names the model Tomo asked for; a gateway that routes the
-  // request to another model is not seen here.
-  const resolvedModel = effectiveModel;
-  const resolvedLabel = modelLabel(resolvedModel);
-  const modelDisplay = resolvedLabel === resolvedModel ? resolvedModel : `${resolvedModel} — ${resolvedLabel}`;
-  dynamicSections.push(renderRuntimeSection(modelDisplay));
-  const promptBlocks = assembleSystemPrompt(staticPrompt, dynamicSections);
+  const promptBlocks = sessionPrompt.blocksFor(effectiveModel);
   // By default the SDK records a conversation's system prompt on its first
   // request and sends that record on every resume, whatever is passed here.
   // The shared variant is normally a resume of the full one, so it opts out:
   // `snapshot: false` sends this prompt and leaves the record alone, which is
   // what the next full session resumes with.
-  const systemPrompt = !isGroup && !sessionContext?.subsession && sessionContext?.sharedPrompt === true
+  const systemPrompt = sessionPrompt.sharedVariant
     ? { type: "custom" as const, prompt: promptBlocks, snapshot: false }
     : promptBlocks;
 
@@ -458,21 +439,7 @@ export const SUBSESSION_SDK_ENV = {
   CLAUDE_CODE_SILENT_TURN_REMINDER: "0",
 } as const;
 
-/**
- * Variables that describe THIS daemon process and must not reach a session's
- * shell. `TOMO_LOG_FILE` is the one that bit: launchd sets it for the daemon,
- * every Bash command a session ran inherited it, and a development checkout
- * started from such a shell (`node dist/cli.js start --foreground` in a
- * worktree) wrote its whole log, test bot's fatal errors included, into the
- * production `~/.tomo/logs/tomo.log` — a second writer the log rotation would
- * otherwise have to share the file with.
- */
-export const DAEMON_ONLY_ENV = ["TOMO_LOG_FILE"] as const;
-
-function withoutDaemonOnlyEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  for (const name of DAEMON_ONLY_ENV) delete env[name];
-  return env;
-}
+export { DAEMON_ONLY_ENV };
 
 export function buildSdkEnv(args: {
   disableAutoCompact: boolean;
@@ -514,18 +481,7 @@ export function buildSdkEnv(args: {
     if (window !== null && !args.disableAutoCompact) env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = String(window);
     else delete env.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
   }
-  // Stamp the session's own key into its SDK child env. The Bash tool
-  // inherits it, so CLI commands a session runs (`tomo restart --reason ...`)
-  // can attribute their initiator — that's how a restart reason finds its way
-  // back to the session that asked for the restart instead of a blessed
-  // default session. See src/restart-reason.ts.
-  if (args.sessionKey) {
-    env[TOMO_SESSION_KEY_ENV] = args.sessionKey;
-    // Pair it with our own PID so a `tomo restart` run from this session can
-    // prove the daemon that stamped it is the one still running, rather than
-    // trusting an env var that any descendant shell inherits forever.
-    env[TOMO_DAEMON_PID_ENV] = String(process.pid);
-  }
+  stampSessionIdentity(env, args.sessionKey);
   // Preserve the 1-hour prompt-cache TTL under api-key auth — without
   // this flag it silently drops to the 5-minute default, so idle-but-alive
   // sessions re-pay full cache writes on their large system-prompt prefixes.

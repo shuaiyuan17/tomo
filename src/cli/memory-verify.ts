@@ -92,7 +92,7 @@ export async function memoryVerifyNow(): Promise<CliOut> {
     const lines = [
       ...settingsLines(),
       `Outcome: ${r.outcome}${r.reason ? ` (${r.reason})` : ""}`,
-      `Changes: ${r.rows} selected, ${r.checked} checked, ${r.left} left for a later night, ${r.agedOut} given up on (waited too long)`,
+      `Changes: ${r.rows} selected, ${r.checked} checked, ${r.left} left for a later night, ${r.agedOut} given up on (waited too long), ${r.gaveUp} given up on (two sessions left them without every verdict)`,
       `Sessions run: ${r.chunks}; findings recorded: ${r.found}${r.found > 0 ? " (tomo memory checks lists them)" : ""}`,
       `Tool calls: ${Object.entries(r.toolCalls).map(([n, c]) => `${n} ${c}`).join(", ") || "none"}`,
     ];

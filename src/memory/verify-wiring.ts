@@ -18,6 +18,9 @@ export function verifyOwnerKey(): string | undefined {
   return config.owner ? ownerSessionKey(config.owner) : undefined;
 }
 
+/** The reason a night is skipped while Claude auth is misconfigured. */
+export const VERIFY_AUTH_NOT_CONFIGURED = "Claude auth is not configured (tomo doctor says why)";
+
 /**
  * The check's dependencies from config. `recall`: bound to the owner's DM
  * (undefined without an owner: the run is skipped). Each session's cost is
@@ -37,7 +40,8 @@ export function configuredVerifyDeps(recall: VerifyRecallSource | undefined): { 
         model: config.memory.verify.model,
         onUsage: (u) => { if (ownerKey) void ledger.append(memoryVerifyLedgerRow(ownerKey, u, Date.now())); },
       }),
-      unavailable: () => config.auth.error ?? undefined,
+      // A fixed reason, not the auth error's own text (tomo doctor shows that).
+      unavailable: () => (config.auth.error ? VERIFY_AUTH_NOT_CONFIGURED : undefined),
     },
   };
 }

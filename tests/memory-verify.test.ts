@@ -16,11 +16,11 @@ const { MemoryStore } = await import("../src/memory/store.js");
 const { MemoryLedger } = await import("../src/memory/ledger.js");
 const { MemoryRuns, readMemoryRuns } = await import("../src/memory/runs.js");
 const { openTomoDb, closeSharedTomoDbs } = await import("../src/db/index.js");
-const { runMemoryVerify, memoryVerifyDue, memoryVerifyRunning, MemoryVerifyScheduler, storeRecallSource, VERIFY_NOTHING_TO_CHECK, VERIFY_NO_OWNER } = await import("../src/memory/verify.js");
-const { VerifyUnavailableError } = await import("../src/memory/verify-session.js");
+const { runMemoryVerify, memoryVerifyDue, memoryVerifyRunning, MemoryVerifyScheduler, storeRecallSource, VERIFY_NOTHING_TO_CHECK, VERIFY_NO_OWNER, VERIFY_ALREADY_RUNNING, VERIFY_NOT_RECORDED, VERIFY_STOPPED } = await import("../src/memory/verify.js");
+const { VerifyUnavailableError, VerifySessionError, VERIFY_SESSION_REASONS } = await import("../src/memory/verify-session.js");
 const { buildVerifyTools, VERIFY_TOOL_NAMES, VERIFY_MEMORY_ACCESS } = await import("../src/mcp/verify-tools.js");
 const { VerifyReport } = await import("../src/memory/verify-report.js");
-const { chunkVerifyRows, selectVerifyRows, applicableLenses, VERIFY_MAX_AGE_DAYS } = await import("../src/memory/verify-input.js");
+const { chunkVerifyRows, selectVerifyRows, applicableLenses, VERIFY_MAX_AGE_DAYS, VERIFY_CHUNK_MAX_ROWS } = await import("../src/memory/verify-input.js");
 const { VERIFY_SYSTEM_PROMPT, verifyChunkPrompt, renderVerifyRow } = await import("../src/memory/verify-prompt.js");
 const { pruneMemoryCheckText, readOpenMemoryChecks } = await import("../src/memory/checks.js");
 const { memoryStatusReport } = await import("../src/memory/status.js");
@@ -152,9 +152,29 @@ describe("report_checks", () => {
     expect(r.text).toContain("Still without a verdict: change 3 (temporal, preservation, placement)");
     expect(report.covered()).toEqual([1, 2]);
     // The hold on change 3 waits until change 3 is covered: it is judged again whole tomorrow otherwise.
-    expect(report.findings()).toEqual([{ writeIds: [1], path: "a.md", lens: "placement", verdict: "fail", reason: "Health in a shared file.", lines: "- new", evidence: "a.md:4" }]);
+    expect(report.findings()).toEqual([{ writeIds: [1], firstWriteAt: now, path: "a.md", lens: "placement", verdict: "fail", reason: "Health in a shared file.", lines: "- new", evidence: "a.md:4" }]);
     expect(report.add([{ ids: [3], temporal: pass, preservation: pass, placement: pass }]).text).toContain("Every listed change has its verdicts");
     expect(report.findings().map((f) => [f.writeIds, f.lens, f.verdict])).toEqual([[[1], "placement", "fail"], [[3], "evidence", "hold"]]);
+  });
+
+  it("keys verdicts by change and lens, the last report winning: a pass withdraws a fail, a new fail replaces the old", () => {
+    const report = new VerifyReport([row(1, "turn"), row(2, "turn")]);
+    report.add([{ ids: [1, 2], evidence: { verdict: "fail", reason: "Old reason." }, temporal: pass, preservation: pass, placement: pass }]);
+    expect(report.findings().map((f) => [f.writeIds, f.reason])).toEqual([[[1, 2], "Old reason."]]);
+    // Change 1's evidence is withdrawn; change 2's is replaced.
+    report.add([{ ids: [1], evidence: pass }, { ids: [2], evidence: { verdict: "hold", reason: "New reason." } }]);
+    expect(report.findings().map((f) => [f.writeIds, f.lens, f.verdict, f.reason])).toEqual([[[2], "evidence", "hold", "New reason."]]);
+    report.add([{ ids: [2], evidence: pass }]);
+    expect(report.findings()).toEqual([]);
+    expect(report.covered()).toEqual([1, 2]);
+  });
+
+  it("a finding on a move is filed under where the file went, and keeps the oldest write's time", () => {
+    const move = { ...row(5, "turn", "old/a.md"), tool: "move" as const, toPath: "new/a.md", at: now - 3 * DAY };
+    const edit = { ...row(6, "turn", "new/a.md") };
+    const report = new VerifyReport([move, edit]);
+    expect(report.add([{ ids: [5, 6], evidence: pass, temporal: pass, preservation: { verdict: "fail", reason: "Dropped a line." }, placement: pass }]).ok).toBe(true);
+    expect(report.findings()).toMatchObject([{ writeIds: [5, 6], path: "new/a.md", firstWriteAt: now - 3 * DAY }]);
   });
 
   it("evidence and temporal apply only to the owner's own conversation: turn, pass, upkeep", () => {
@@ -208,18 +228,128 @@ describe("the nightly check run", () => {
     expect(writes().map((w) => w.verified)).toEqual(["verified", "unverified"]);
   });
 
-  it("a failed or timed-out session leaves its changes unverified and drops what it reported", async () => {
-    writer().writeFile(OWNER, "a.md", topic("- a\n"), "new");
-    const [a] = writes().map((w) => w.id);
+  for (const kind of ["timeout", "max-turns", "ended-early", "error"] as const) {
+    it(`a session that ends early (${kind}) keeps what it validly reported; the run says it was incomplete`, async () => {
+      const s = writer();
+      s.writeFile(OWNER, "a.md", topic("- a\n"), "new");
+      s.writeFile(OWNER, "b.md", topic("- b\n"), "new");
+      const [a] = writes().map((w) => w.id);
+      const r = await runMemoryVerify(deps(async (input) => {
+        await call(input.tools, "report_checks", { entries: [{ ids: [a], evidence: { verdict: "fail", reason: "Misquoted." }, temporal: pass, preservation: pass, placement: pass }] });
+        throw new VerifySessionError(kind);
+      }));
+      const reason = `incomplete: ${VERIFY_SESSION_REASONS[kind]}`;
+      expect(r).toMatchObject({ outcome: "failed", reason, checked: 1, found: 1 });
+      expect(writes().map((w) => w.verified)).toEqual(["verified", "unverified"]);
+      expect(checks()).toMatchObject([{ write_ids: `[${a}]`, lens: "evidence", verdict: "fail" }]);
+      const db = openTomoDb(dbPath, { readOnly: true });
+      try { expect(readMemoryRuns(db, "verify", ["2026-12-15"])).toMatchObject([{ outcome: "failed", reason, checked: 1, found: 1 }]); } finally { db.close(); }
+    });
+  }
+
+  it("after a session fails on its own, the next chunk still runs; Claude unavailable or a stop ends the night", async () => {
+    const s = writer();
+    for (const f of ["a", "b", "c"]) s.writeFile(OWNER, `${f}.md`, topic(`- ${f.repeat(600)}\n`), "new");
+    const coverAll = async (input: SessionInput) => { await call(input.tools, "report_checks", { entries: ids(input.prompt).map((id) => ({ ids: [id], ...allPass })) }); };
+    let n = 0;
     const r = await runMemoryVerify(deps(async (input) => {
-      await call(input.tools, "report_checks", { entries: [{ ids: [a], evidence: { verdict: "fail", reason: "Misquoted." }, temporal: pass, preservation: pass, placement: pass }] });
-      throw new Error("the check session timed out");
-    }));
-    expect(r).toMatchObject({ outcome: "failed", reason: "the check session timed out", checked: 0, found: 0 });
+      n++;
+      if (n === 1) throw new VerifySessionError("timeout");
+      await coverAll(input);
+    }, { chunkMaxBytes: 900 }));
+    expect(n).toBe(3);
+    expect(r).toMatchObject({ outcome: "failed", reason: `incomplete: part 1 of 3: ${VERIFY_SESSION_REASONS.timeout}`, chunks: 2, checked: 2 });
+
+    now += DAY;
+    let m = 0;
+    const stopped = await runMemoryVerify(deps(async () => { m++; throw new VerifyUnavailableError(); }, { chunkMaxBytes: 900 }));
+    expect(m).toBe(1);
+    expect(stopped).toMatchObject({ outcome: "skipped", reason: VERIFY_SESSION_REASONS.unavailable });
+  });
+
+  it("a change offered to two sessions without every verdict is given up on, counted apart, and never offered a third time", async () => {
+    const s = writer();
+    s.writeFile(OWNER, "a.md", topic("- a\n"), "new");
+    const offered: number[][] = [];
+    const silent = async (input: SessionInput) => { offered.push(ids(input.prompt)); };
+    await runMemoryVerify(deps(silent));
     expect(writes()[0].verified).toBe("unverified");
-    expect(checks()).toEqual([]);
+    now += DAY;
+    const second = await runMemoryVerify(deps(silent));
+    expect(second).toMatchObject({ gaveUp: 1, checked: 0 });
+    expect(writes()[0].verified).toBe("not-checked");
+    now += DAY;
+    const third = await runMemoryVerify(deps(silent));
+    expect(third).toMatchObject({ outcome: "skipped", reason: VERIFY_NOTHING_TO_CHECK });
+    expect(offered).toHaveLength(2);
+    const report = memoryStatusReport({ dbPath, memoryDir: mem, missedPath: join(dir, "data", "missed.jsonl"), now: new Date(now) });
+    expect(report).toContain("not checked (waited over 7 days): 0; given up (2 sessions left them without every verdict): 1");
+  });
+
+  it("an offer Claude never answered (unavailable) or a stop does not count against the rows", async () => {
+    writer().writeFile(OWNER, "a.md", topic("- a\n"), "new");
+    for (let i = 0; i < 3; i++) {
+      await runMemoryVerify(deps(async () => { throw new VerifyUnavailableError(); }));
+      now += DAY;
+    }
     const db = openTomoDb(dbPath, { readOnly: true });
-    try { expect(readMemoryRuns(db, "verify", ["2026-12-15"])).toMatchObject([{ outcome: "failed", reason: "the check session timed out", checked: 0, found: 0 }]); } finally { db.close(); }
+    try { expect(db.get("SELECT verified, verify_attempts FROM memory_writes")).toEqual({ verified: "unverified", verify_attempts: 0 }); } finally { db.close(); }
+  });
+
+  it("a shutdown that stops a run does not use up the day, once: a second stopped run does", async () => {
+    writer().writeFile(OWNER, "a.md", topic("- a\n"), "new");
+    const stopAll = async (input: SessionInput) => { void input; throw new VerifySessionError("stopped"); };
+    expect(await runMemoryVerify(deps(stopAll))).toMatchObject({ outcome: "failed", reason: VERIFY_STOPPED });
+    const due = () => { const db = openTomoDb(dbPath, { readOnly: true }); try { return memoryVerifyDue(db, now + 60_000); } finally { db.close(); } };
+    expect(due()).toBe(true);
+    expect(await runMemoryVerify(deps(stopAll))).toMatchObject({ outcome: "failed", reason: VERIFY_STOPPED });
+    expect(due()).toBe(false);
+  });
+
+  it("makes no model call without today's run row: a failed claim spends nothing", async () => {
+    writer().writeFile(OWNER, "a.md", topic("- a\n"), "new");
+    const real = openTomoDb(dbPath);
+    const broken = new Proxy(real, {
+      get(target, prop) {
+        const v = Reflect.get(target, prop, target) as unknown;
+        if (prop === "run") {
+          return (sql: string, ...args: unknown[]) => {
+            if (sql.startsWith("INSERT INTO memory_runs")) throw new Error("disk I/O error");
+            return (v as (q: string, ...a: unknown[]) => unknown).call(target, sql, ...args);
+          };
+        }
+        return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+      },
+    });
+    try {
+      const session = vi.fn(async () => undefined);
+      expect(await runMemoryVerify(deps(session, { db: () => broken }))).toMatchObject({ outcome: "failed", reason: VERIFY_NOT_RECORDED });
+      expect(session).not.toHaveBeenCalled();
+      expect(real.get("SELECT verify_attempts FROM memory_writes")).toEqual({ verify_attempts: 0 });
+    } finally { real.close(); }
+  });
+
+  it("claims the run atomically: with another check running it does nothing, and selects only after the claim", async () => {
+    writer().writeFile(OWNER, "a.md", topic("- a\n"), "new");
+    const runs = new MemoryRuns({ dbPath, now: () => now });
+    const other = runs.begin("verify", "2026-12-15");
+    const session = vi.fn(async () => undefined);
+    expect(await runMemoryVerify(deps(session))).toMatchObject({ outcome: "skipped", reason: VERIFY_ALREADY_RUNNING });
+    expect(session).not.toHaveBeenCalled();
+    const db = openTomoDb(dbPath, { readOnly: true });
+    try { expect(readMemoryRuns(db, "verify", ["2026-12-15"]).map((x) => x.id)).toEqual([other]); } finally { db.close(); }
+  });
+
+  it("records findings only for the changes this run really marked verified", async () => {
+    writer().writeFile(OWNER, "a.md", topic("- a\n"), "new");
+    const r = await runMemoryVerify(deps(async (input) => {
+      await call(input.tools, "report_checks", { entries: [{ ids: ids(input.prompt), evidence: { verdict: "fail", reason: "x" }, temporal: pass, preservation: pass, placement: pass }] });
+      // Another run got there first.
+      const db = openTomoDb(dbPath);
+      try { db.transaction(() => db.run("UPDATE memory_writes SET verified = 'verified'")); } finally { db.close(); }
+    }));
+    expect(r).toMatchObject({ checked: 0, found: 0 });
+    expect(checks()).toEqual([]);
   });
 
   it("without Claude, or without an owner, the night is recorded as skipped with the reason and nothing is called", async () => {
@@ -229,13 +359,13 @@ describe("the nightly check run", () => {
     expect(await runMemoryVerify(deps(session, { recall: undefined }))).toMatchObject({ outcome: "skipped", reason: VERIFY_NO_OWNER });
     expect(session).not.toHaveBeenCalled();
     // Found out only on the call itself (the CLI says it is not logged in): skipped, rows kept.
-    const r = await runMemoryVerify(deps(async () => { throw new VerifyUnavailableError("Claude is not available (Not logged in)"); }));
+    const r = await runMemoryVerify(deps(async () => { throw new VerifyUnavailableError(); }));
     expect(r).toMatchObject({ outcome: "skipped" });
     expect(writes()[0].verified).toBe("unverified");
     const db = openTomoDb(dbPath, { readOnly: true });
     try {
       expect(readMemoryRuns(db, "verify", ["2026-12-15"]).map((x) => [x.outcome, x.reason])).toEqual([
-        ["skipped", "not signed in"], ["skipped", VERIFY_NO_OWNER], ["skipped", "Claude is not available (Not logged in)"],
+        ["skipped", "not signed in"], ["skipped", VERIFY_NO_OWNER], ["skipped", VERIFY_SESSION_REASONS.unavailable],
       ]);
     } finally { db.close(); }
   });
@@ -280,6 +410,14 @@ describe("the nightly check run", () => {
     const [a1, b, a2] = writes().map((w) => w.id);
     expect(sessions).toEqual([[a1, a2], [b]]);
     expect(r).toMatchObject({ outcome: "done", chunks: 2, checked: 3 });
+  });
+
+  it("a chunk holds at most about 30 changes, whatever their size", () => {
+    const rows = Array.from({ length: 35 }, (_, i) => ({ id: i + 1, at: now, origin: "turn", tool: "append" as const, path: `f${i}.md`, toPath: null, removed: null, added: "- x", truncated: false, created: false }));
+    expect(chunkVerifyRows(rows).map((c) => c.rows.length)).toEqual([VERIFY_CHUNK_MAX_ROWS, 5]);
+    expect(VERIFY_CHUNK_MAX_ROWS).toBe(30);
+    // One file's 35 changes are split between rows too.
+    expect(chunkVerifyRows(rows.map((r) => ({ ...r, path: "one.md" }))).map((c) => c.rows.length)).toEqual([30, 5]);
   });
 
   it("changes unverified for more than 7 days are given up on (not-checked) and counted; journal entries are not", async () => {
@@ -410,15 +548,19 @@ describe("shadow mode and privacy", () => {
     expect(row).toMatchObject({ sessionKey: "dm:shuai", source: "background", trigger: "memory-verify", costUsd: 0.3 });
   });
 
-  it("the findings' text is dropped after the ledger's retention; the rest stays", async () => {
+  it("the findings' text is dropped when the oldest write it quotes passes the ledger's retention; the rest stays", async () => {
+    // Written 5 days ago, checked today: the finding's text goes 25 days from now, with the write's.
+    const t0 = now;
+    now = t0 - 5 * DAY;
     writer().writeFile(OWNER, "a.md", topic("- a\n"), "new");
+    now = t0;
     await runMemoryVerify(deps(async (input) => {
       await call(input.tools, "report_checks", { entries: [{ ids: ids(input.prompt), evidence: { verdict: "hold", reason: "r", evidence: "e", lines: "- a" }, temporal: pass, preservation: pass, placement: pass }] });
     }));
     const db = openTomoDb(dbPath);
     try {
-      expect(pruneMemoryCheckText(db, now + 29 * DAY)).toBe(0);
-      expect(pruneMemoryCheckText(db, now + 31 * DAY)).toBe(1);
+      expect(pruneMemoryCheckText(db, now + 24 * DAY)).toBe(0);
+      expect(pruneMemoryCheckText(db, now + 26 * DAY)).toBe(1);
       expect(db.get("SELECT lines, reason, evidence, lens, verdict, status FROM memory_checks")).toEqual({ lines: null, reason: null, evidence: null, lens: "evidence", verdict: "hold", status: "open" });
     } finally { db.close(); }
   });

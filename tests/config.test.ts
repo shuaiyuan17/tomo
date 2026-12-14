@@ -846,6 +846,8 @@ describe("memory", () => {
     expect(notObject.configIssues.join("\n")).toContain("memory.verify");
     // A retired gateway id is not used: the default takes its place.
     expect((await load({ memory: { verify: { model: "chatgpt/gpt-5.5" } } })).config.memory.verify.model).toBe("sonnet");
+    // The check runs on the Claude SDK only: any provider/model id (an OpenCode one too) gives way to the default.
+    expect((await load({ memory: { verify: { model: "openai/gpt-5.5" } } })).config.memory.verify.model).toBe("sonnet");
   });
 
   it("takes content file roots, absolute or under ~, and drops a bad list whole", async () => {

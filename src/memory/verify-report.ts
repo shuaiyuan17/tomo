@@ -1,6 +1,7 @@
 // What one check session reports (`report_checks`), collected and checked
 // against the changes it was given: which changes have every lens that
-// applies judged (those are marked verified when the session completes), and
+// applies judged (those are marked verified, however the session ended: a
+// verdict's validity does not hang on the session's last message), and
 // the findings (every fail and hold) to append to `memory_checks`.
 //
 // The model's verdicts are validated here, not trusted: an id it was not
@@ -34,11 +35,28 @@ function clip(text: string | undefined, max: number): string | undefined {
   return chars.length > max ? `${chars.slice(0, max).join("")}…` : t;
 }
 
+/** The file a change is filed under: a move's destination, else its path. */
+export function verifyRowFile(row: Pick<VerifyRow, "path" | "toPath">): string {
+  return row.toPath ?? row.path;
+}
+
+/** One reported verdict on one lens, as it applies to the changes of its entry. */
+interface Judgement {
+  verdict: MemoryCheckVerdict;
+  reason?: string;
+  lines?: string;
+  evidence?: string;
+}
+
 export class VerifyReport {
   private readonly rows = new Map<number, VerifyRow>();
-  /** Row id → the lenses judged for it. */
-  private readonly judged = new Map<number, Set<MemoryCheckLens>>();
-  private readonly found = new Map<string, MemoryCheckFinding>();
+  /**
+   * `${id}:${lens}` → the verdict last reported for that change and lens.
+   * The last report wins: a later pass clears an earlier fail or hold, a
+   * later fail replaces an earlier one. One judgement object is shared by
+   * the changes of the entry that reported it, so they stay one finding.
+   */
+  private readonly verdicts = new Map<string, Judgement>();
 
   constructor(rows: readonly VerifyRow[]) {
     for (const row of rows) this.rows.set(row.id, row);
@@ -54,8 +72,8 @@ export class VerifyReport {
     for (const [i, e] of entries.entries()) {
       const unknown = e.ids.filter((id) => !this.rows.has(id));
       if (unknown.length > 0) problems.push(`entry ${i + 1}: ${unknown.map((id) => `change ${id}`).join(", ")} ${unknown.length === 1 ? "is" : "are"} not in the list you were given.`);
-      const paths = new Set(e.ids.filter((id) => this.rows.has(id)).map((id) => this.rows.get(id)!.path));
-      if (paths.size > 1) problems.push(`entry ${i + 1}: its changes are to different files (${[...paths].join(", ")}); give each file its own entry.`);
+      const files = new Set(e.ids.filter((id) => this.rows.has(id)).map((id) => verifyRowFile(this.rows.get(id)!)));
+      if (files.size > 1) problems.push(`entry ${i + 1}: its changes are to different files (${[...files].join(", ")}); give each file its own entry.`);
       const lenses = MEMORY_CHECK_LENSES.filter((l) => e[l] !== undefined);
       if (lenses.length === 0) problems.push(`entry ${i + 1}: no lens has a verdict.`);
       for (const l of lenses) {
@@ -74,23 +92,13 @@ export class VerifyReport {
         const applies = ids.filter((id) => applicableLenses(this.rows.get(id)!.origin).includes(lens));
         const notApplied = ids.filter((id) => !applies.includes(id));
         if (notApplied.length > 0) ignored.push(`${lens} for ${notApplied.map((id) => `change ${id}`).join(", ")}`);
-        if (applies.length === 0) continue;
-        for (const id of applies) {
-          const set = this.judged.get(id) ?? new Set<MemoryCheckLens>();
-          set.add(lens);
-          this.judged.set(id, set);
-        }
-        if (v.verdict === "pass") continue;
-        const finding: MemoryCheckFinding = {
-          writeIds: applies,
-          path: this.rows.get(applies[0])!.path,
-          lens,
+        const judgement: Judgement = v.verdict === "pass" ? { verdict: "pass" } : {
           verdict: v.verdict,
           reason: clip(v.reason, REASON_MAX) ?? "",
           ...(clip(v.lines, LINES_MAX) ? { lines: clip(v.lines, LINES_MAX) } : {}),
           ...(clip(v.evidence, EVIDENCE_MAX) ? { evidence: clip(v.evidence, EVIDENCE_MAX) } : {}),
         };
-        this.found.set(JSON.stringify([finding.writeIds, lens, finding.verdict, finding.reason]), finding);
+        for (const id of applies) this.verdicts.set(`${id}:${lens}`, judgement);
       }
     }
     const missing = this.missingText();
@@ -106,8 +114,7 @@ export class VerifyReport {
 
   /** The lenses a row still lacks. */
   private missingFor(row: VerifyRow): MemoryCheckLens[] {
-    const done = this.judged.get(row.id);
-    return applicableLenses(row.origin).filter((l) => !done?.has(l));
+    return applicableLenses(row.origin).filter((l) => !this.verdicts.has(`${row.id}:${l}`));
   }
 
   private missingText(): string {
@@ -118,22 +125,44 @@ export class VerifyReport {
       .join("; ");
   }
 
-  /** Changes with every applicable lens judged: what a completed session verified. */
+  /** Changes with every applicable lens judged: what the session verified, however it ended. */
   covered(): number[] {
     return [...this.rows.values()].filter((row) => this.missingFor(row).length === 0).map((row) => row.id);
   }
 
   /**
-   * Every fail and hold reported, once each, on changes that are covered: a
-   * change left without all its verdicts comes back tomorrow and is judged
-   * again whole, so a finding on it now would be recorded twice.
+   * The fails and holds standing (each change's last verdict per lens), on
+   * changes that are covered, one finding per reported entry and lens: a
+   * change left without all its verdicts comes back and is judged again
+   * whole, so a finding on it now would be recorded twice. `onlyIds`: keep
+   * just these changes (the ones the caller could mark verified).
    */
-  findings(): MemoryCheckFinding[] {
-    const covered = new Set(this.covered());
+  findings(onlyIds?: ReadonlySet<number>): MemoryCheckFinding[] {
+    const covered = new Set(this.covered().filter((id) => !onlyIds || onlyIds.has(id)));
+    const grouped = new Map<Judgement, { lens: MemoryCheckLens; ids: number[] }>();
+    for (const [key, j] of this.verdicts) {
+      if (j.verdict === "pass") continue;
+      const [idText, lens] = key.split(":") as [string, MemoryCheckLens];
+      const id = Number(idText);
+      if (!covered.has(id)) continue;
+      const g = grouped.get(j) ?? { lens, ids: [] };
+      g.ids.push(id);
+      grouped.set(j, g);
+    }
     const out: MemoryCheckFinding[] = [];
-    for (const f of this.found.values()) {
-      const writeIds = f.writeIds.filter((id) => covered.has(id));
-      if (writeIds.length > 0) out.push({ ...f, writeIds });
+    for (const [j, g] of grouped) {
+      const ids = g.ids.sort((a, b) => a - b);
+      const rows = ids.map((id) => this.rows.get(id)!);
+      out.push({
+        writeIds: ids,
+        firstWriteAt: Math.min(...rows.map((r) => r.at)),
+        path: verifyRowFile(rows[0]),
+        lens: g.lens,
+        verdict: j.verdict as "fail" | "hold",
+        reason: j.reason ?? "",
+        ...(j.lines ? { lines: j.lines } : {}),
+        ...(j.evidence ? { evidence: j.evidence } : {}),
+      });
     }
     return out;
   }

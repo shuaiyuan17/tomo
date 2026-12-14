@@ -88,7 +88,7 @@ Separately, memory never stores the value of these, in private/ either: ${NEVER_
 
 ## Report
 
-Call ${REPORT_CHECKS_TOOL} with one entry per change you judged, or per group of changes to one file you judged together (list all their ids). Give each lens that applies a verdict. For a pass the verdict alone is enough. For a fail or a hold give the reason, the evidence, and the lines concerned, quoted from the change. You may call ${REPORT_CHECKS_TOOL} more than once, for example once per file; each call tells you which changes still lack a verdict. A change you leave without a verdict is not checked tonight and comes back tomorrow. When every change has its verdicts, stop: write nothing else.`;
+Call ${REPORT_CHECKS_TOOL} with one entry per change you judged, or per group of changes to one file you judged together (list all their ids). Give each lens that applies a verdict. For a pass the verdict alone is enough. For a fail or a hold give the reason, the evidence, and the lines concerned, quoted from the change. You may call ${REPORT_CHECKS_TOOL} more than once, for example once per file; each call tells you which changes still lack a verdict. For each change and lens your latest verdict counts: report a pass to withdraw an earlier fail or hold, or a new fail or hold to replace it. A change you leave without every verdict is offered to one more check; after that it is never checked. When every change has its verdicts, stop: write nothing else.`;
 
 /** `2026-12-14T18:23Z`: the form recall_conversation shows times in (UTC, to the minute). */
 function utcMinute(ms: number): string {

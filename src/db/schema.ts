@@ -180,8 +180,9 @@ export const TOMO_DB_MIGRATIONS: readonly Migration[] = [
         -- reason, evidence), so like the ledger nothing under src/web reads
         -- it and it enters no prompt; the text is dropped after the ledger's
         -- retention (reason / evidence / lines NULL), the rest stays.
-        -- write_ids: JSON array of the memory_writes ids it concerns.
-        -- lens: evidence | temporal | preservation | placement.
+        -- write_ids: JSON array of the memory_writes ids it concerns;
+        -- first_write_at: the oldest of those writes' time (its text goes
+        -- when that write's ledger text goes). lens: evidence | temporal | preservation | placement.
         -- verdict: fail | hold. status: open | fixed | dismissed |
         -- waiting-owner (only open is written so far); times_listed: how often
         -- it was put to the owner's DM (stage 3). No CHECK on the text
@@ -191,6 +192,7 @@ export const TOMO_DB_MIGRATIONS: readonly Migration[] = [
           created_at INTEGER NOT NULL,
           run_id INTEGER,
           write_ids TEXT NOT NULL,
+          first_write_at INTEGER NOT NULL,
           path TEXT NOT NULL,
           lines TEXT,
           lens TEXT NOT NULL,
@@ -202,6 +204,11 @@ export const TOMO_DB_MIGRATIONS: readonly Migration[] = [
         ) STRICT;
         CREATE INDEX memory_checks_status ON memory_checks (status, created_at);
         CREATE INDEX memory_checks_created ON memory_checks (created_at);
+        CREATE INDEX memory_checks_first_write ON memory_checks (first_write_at) WHERE reason IS NOT NULL;
+        -- How many check sessions a write was offered to: one offered twice
+        -- and still without every verdict is given up on (not-checked), so
+        -- the same change is never offered a third time.
+        ALTER TABLE memory_writes ADD COLUMN verify_attempts INTEGER NOT NULL DEFAULT 0;
       `);
     },
   },

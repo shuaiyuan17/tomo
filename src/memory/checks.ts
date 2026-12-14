@@ -20,6 +20,9 @@ export type MemoryCheckStatus = "open" | "fixed" | "dismissed" | "waiting-owner"
 /** One finding as the check run records it. */
 export interface MemoryCheckFinding {
   writeIds: number[];
+  /** When the oldest of those writes was made: the finding's text is kept as long as that write's. */
+  firstWriteAt: number;
+  /** The file it concerns (a move's: where the file went). */
   path: string;
   lines?: string;
   lens: MemoryCheckLens;
@@ -42,9 +45,9 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export function insertMemoryChecks(db: TomoDb, runId: number | null, at: number, findings: readonly MemoryCheckFinding[]): number {
   for (const f of findings) {
     db.run(
-      `INSERT INTO memory_checks (created_at, run_id, write_ids, path, lines, lens, verdict, reason, evidence, status, times_listed)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', 0)`,
-      at, runId, JSON.stringify(f.writeIds), f.path, f.lines ?? null, f.lens, f.verdict, f.reason, f.evidence ?? null,
+      `INSERT INTO memory_checks (created_at, run_id, write_ids, first_write_at, path, lines, lens, verdict, reason, evidence, status, times_listed)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', 0)`,
+      at, runId, JSON.stringify(f.writeIds), f.firstWriteAt, f.path, f.lines ?? null, f.lens, f.verdict, f.reason, f.evidence ?? null,
     );
   }
   return findings.length;
@@ -65,6 +68,7 @@ function rowOf(r: Record<string, unknown>): MemoryCheckRow {
     createdAt: Number(r.created_at),
     runId: r.run_id === null ? null : Number(r.run_id),
     writeIds: writeIdsOf(r.write_ids),
+    firstWriteAt: Number(r.first_write_at),
     path: String(r.path),
     ...(r.lines !== null ? { lines: String(r.lines) } : {}),
     lens: String(r.lens) as MemoryCheckLens,
@@ -93,14 +97,15 @@ export function openMemoryCheckSummary(db: TomoDb): { open: number; oldestAt: nu
 }
 
 /**
- * Drop the text (lines, reason, evidence) of findings older than the
- * ledger's retention: they quote memory the owner was told is kept that long,
- * not longer. Returns how many rows it emptied. Throws on a database error.
+ * Drop the text (lines, reason, evidence) of findings whose oldest write is
+ * past the ledger's text retention: they quote that write, and the ledger
+ * drops its text then (pruneMemoryLedgerText), so the finding does too, not
+ * a retention later. Returns how many rows it emptied. Throws on a database error.
  */
 export function pruneMemoryCheckText(db: TomoDb, now: number, days = MEMORY_LEDGER_TEXT_DAYS): number {
   const cutoff = now - days * DAY_MS;
   return db.transaction(() => db.run(
-    "UPDATE memory_checks SET lines = NULL, reason = NULL, evidence = NULL WHERE created_at < ? AND (lines IS NOT NULL OR reason IS NOT NULL OR evidence IS NOT NULL)",
+    "UPDATE memory_checks SET lines = NULL, reason = NULL, evidence = NULL WHERE first_write_at < ? AND (lines IS NOT NULL OR reason IS NOT NULL OR evidence IS NOT NULL)",
     cutoff,
   ));
 }

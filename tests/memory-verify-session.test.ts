@@ -36,7 +36,8 @@ vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
 vi.mock("../src/agent/sdk-options.js", () => ({ buildSdkEnv: () => ({ PATH: "/bin" }) }));
 vi.mock("../src/logger.js", () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 
-const { sdkVerifySession, VerifyUnavailableError, VERIFY_MCP_NAME, verifyAllowedToolNames } = await import("../src/memory/verify-session.js");
+const { sdkVerifySession, VerifyUnavailableError, VerifySessionError, VERIFY_SESSION_REASONS, VERIFY_MCP_NAME, verifyAllowedToolNames } = await import("../src/memory/verify-session.js");
+const { log } = await import("../src/logger.js");
 const { buildVerifyTools } = await import("../src/mcp/verify-tools.js");
 const { VerifyReport } = await import("../src/memory/verify-report.js");
 const { MemoryStore } = await import("../src/memory/store.js");
@@ -82,17 +83,48 @@ describe("the check session", () => {
     expect(options.disallowedTools).toBeUndefined();
   });
 
-  it("an error result fails the session; one that says Claude is not signed in makes it unavailable (the night is skipped)", async () => {
-    fake.next = async function* () { yield { type: "result", subtype: "error_max_turns", is_error: true, errors: ["max turns"] }; };
-    await expect(sdkVerifySession({ model: "sonnet" })(input)).rejects.toThrow("the check session ended with error_max_turns");
-    fake.next = async function* () { yield { type: "result", subtype: "success", is_error: true, result: "Not logged in · Please run /login" }; };
-    await expect(sdkVerifySession({ model: "sonnet" })(input)).rejects.toBeInstanceOf(VerifyUnavailableError);
+  it("an error result fails the session with a fixed reason, never the SDK's words; one that says Claude is not signed in makes it unavailable", async () => {
+    fake.next = async function* () { yield { type: "result", subtype: "error_max_turns", is_error: true, errors: ["SDK-WORDS max turns"] }; };
+    const turns = await sdkVerifySession({ model: "sonnet" })(input).catch((e: unknown) => e);
+    expect(turns).toBeInstanceOf(VerifySessionError);
+    expect((turns as InstanceType<typeof VerifySessionError>).kind).toBe("max-turns");
+    expect((turns as Error).message).toBe(VERIFY_SESSION_REASONS["max-turns"]);
+    fake.next = async function* () { yield { type: "result", subtype: "error_during_execution", is_error: true, errors: ["SDK-WORDS boom"] }; };
+    const other = await sdkVerifySession({ model: "sonnet" })(input).catch((e: unknown) => e);
+    expect((other as InstanceType<typeof VerifySessionError>).kind).toBe("error");
+    expect((other as Error).message).not.toContain("SDK-WORDS");
+    fake.next = async function* () { yield { type: "result", subtype: "success", is_error: true, result: "Not logged in · Please run /login SDK-WORDS" }; };
+    const unavailable = await sdkVerifySession({ model: "sonnet" })(input).catch((e: unknown) => e);
+    expect(unavailable).toBeInstanceOf(VerifyUnavailableError);
+    expect((unavailable as Error).message).toBe(VERIFY_SESSION_REASONS.unavailable);
+    fake.next = async function* () { yield await Promise.reject(new Error("spawn claude ENOENT SDK-WORDS")); };
+    const spawn = await sdkVerifySession({ model: "sonnet" })(input).catch((e: unknown) => e);
+    expect((spawn as InstanceType<typeof VerifySessionError>).kind).toBe("unavailable");
+    expect((spawn as Error).message).not.toContain("SDK-WORDS");
   });
 
-  it("times out", async () => {
-    fake.next = (args) => (async function* () {
+  it("a stream that ends without a result is a failure (ended early), not a success, and says once that no usage came back", async () => {
+    vi.mocked(log.info).mockClear();
+    fake.next = async function* () { yield { type: "assistant" }; };
+    const onUsage = vi.fn();
+    const err = await sdkVerifySession({ model: "sonnet", onUsage })(input).catch((e: unknown) => e);
+    expect((err as InstanceType<typeof VerifySessionError>).kind).toBe("ended-early");
+    expect(onUsage).not.toHaveBeenCalled();
+    expect(vi.mocked(log.info).mock.calls).toEqual([["Memory check: a session ended without usage (no result came back; its cost is not recorded)"]]);
+  });
+
+  it("times out (a session's own failure), and an abort from outside is the run being stopped", async () => {
+    const hang = (args: QueryArgs) => (async function* () {
       yield await new Promise((_, reject) => args.options.abortController.signal.addEventListener("abort", () => reject(new Error("aborted"))));
     })();
-    await expect(sdkVerifySession({ model: "sonnet", timeoutMs: 10 })(input)).rejects.toThrow("the check session timed out");
+    fake.next = hang;
+    const timedOut = await sdkVerifySession({ model: "sonnet", timeoutMs: 10 })(input).catch((e: unknown) => e);
+    expect((timedOut as InstanceType<typeof VerifySessionError>).kind).toBe("timeout");
+    expect((timedOut as Error).message).toBe(VERIFY_SESSION_REASONS.timeout);
+    fake.next = hang;
+    const stop = new AbortController();
+    const running = sdkVerifySession({ model: "sonnet" })({ ...input, signal: stop.signal }).catch((e: unknown) => e);
+    stop.abort();
+    expect(((await running) as InstanceType<typeof VerifySessionError>).kind).toBe("stopped");
   });
 });

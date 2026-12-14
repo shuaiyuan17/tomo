@@ -63,7 +63,7 @@ export function buildVerifyTools(deps: { store: () => MemoryStore; recall: Verif
     }),
     defineTool(
       REPORT_CHECKS_TOOL,
-      "Record your verdicts. One entry per change (or per group of changes to one file judged together, listing all their ids), with a verdict for each lens that applies to it. Leave out evidence and temporal for changes whose origin is not turn, pass: or upkeep:. Can be called more than once; the answer lists the changes still without a verdict.",
+      "Record your verdicts. One entry per change (or per group of changes to one file judged together, listing all their ids), with a verdict for each lens that applies to it. Leave out evidence and temporal for changes whose origin is not turn, pass: or upkeep:. Can be called more than once; the answer lists the changes still without a verdict. For each change and lens your latest verdict counts: a later pass withdraws an earlier fail or hold, a later fail or hold replaces it.",
       {
         entries: z.array(z.object({
           ids: z.array(z.number().int()).min(1).max(100).describe("The change ids this entry judges (all changes to one file)."),

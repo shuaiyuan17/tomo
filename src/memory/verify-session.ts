@@ -1,5 +1,6 @@
 import { query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { tmpdir } from "node:os";
+import { log } from "../logger.js";
 import { buildSdkEnv } from "../agent/sdk-options.js";
 import type { SdkResultLike } from "../agent/sdk-result.js";
 import { toClaudeMcpServer } from "../mcp/claude-server.js";
@@ -27,8 +28,41 @@ export const VERIFY_SESSION_TIMEOUT_MS = 20 * 60 * 1000;
 /** Each search is a turn; enough for about 50 changes with a few searches each. */
 export const VERIFY_SESSION_MAX_TURNS = 150;
 
-/** Claude cannot be used at all (not signed in, the CLI missing): the run is skipped, not failed. */
-export class VerifyUnavailableError extends Error {}
+/**
+ * How a check session ended without completing. `unavailable` (Claude
+ * cannot be used: not signed in, the CLI missing) and `stopped` (the run was
+ * aborted: shutdown, Ctrl-C) would end every later session the same way, so
+ * the night stops; the others are this session's own and the next chunk
+ * still runs.
+ */
+export type VerifySessionFailure = "unavailable" | "stopped" | "timeout" | "max-turns" | "ended-early" | "error";
+
+/**
+ * The reason recorded for each (memory_runs.reason, the log, status): fixed
+ * text written here, never the SDK's or the model's words.
+ */
+export const VERIFY_SESSION_REASONS: Readonly<Record<VerifySessionFailure, string>> = {
+  unavailable: "Claude is not available (not signed in, or the Claude CLI could not start)",
+  stopped: "the check was stopped",
+  timeout: "a check session timed out",
+  "max-turns": "a check session ran out of turns",
+  "ended-early": "a check session ended without a result",
+  error: "a check session ended with an error",
+};
+
+/** A check session that did not complete, with how (its message is the fixed reason). */
+export class VerifySessionError extends Error {
+  constructor(readonly kind: VerifySessionFailure, options?: ErrorOptions) {
+    super(VERIFY_SESSION_REASONS[kind], options);
+  }
+}
+
+/** Claude cannot be used at all: the run is skipped, not failed. */
+export class VerifyUnavailableError extends VerifySessionError {
+  constructor(options?: ErrorOptions) {
+    super("unavailable", options);
+  }
+}
 
 /** An SDK error that says Claude is not usable, as opposed to a call that went wrong. */
 const UNAVAILABLE = /not logged in|please run \/login|invalid api key|authentication_error|authentication failed|OAuth token has expired|credit balance is too low|spawn \S+ ENOENT|executable not found/i;
@@ -71,6 +105,7 @@ export function sdkVerifySession(opts: SdkVerifySessionOptions): VerifySession {
       yield { type: "user", message: { role: "user", content: prompt }, parent_tool_use_id: null };
       await done;
     })();
+    let gotResult = false;
     try {
       const q = query({
         prompt: input,
@@ -101,22 +136,30 @@ export function sdkVerifySession(opts: SdkVerifySessionOptions): VerifySession {
       });
       for await (const msg of q) {
         if (msg.type !== "result") continue;
+        gotResult = true;
         finished();
         const r = msg as unknown as SdkResultLike;
         try { opts.onUsage?.(sdkCallUsage(r, model)); } catch { /* bookkeeping only */ }
         if (msg.subtype !== "success" || msg.is_error) {
           const detail = msg.subtype === "success" ? msg.result : (msg as { errors?: string[] }).errors?.join("; ");
-          if (UNAVAILABLE.test(detail ?? "")) throw new VerifyUnavailableError(`Claude is not available (${(detail ?? "").slice(0, 200)})`);
-          throw new Error(`the check session ended with ${msg.subtype}${msg.is_error ? " (error)" : ""}`);
+          // The detail is only matched, never kept: the reason is fixed text.
+          if (UNAVAILABLE.test(detail ?? "")) throw new VerifyUnavailableError();
+          throw new VerifySessionError(msg.subtype === "error_max_turns" ? "max-turns" : "error");
         }
       }
+      if (!gotResult) throw new VerifySessionError("ended-early");
     } catch (err) {
-      if (err instanceof VerifyUnavailableError) throw err;
-      if (timedOut) throw new Error("the check session timed out", { cause: err });
-      if (signal.aborted) throw new Error("the check was stopped", { cause: err });
+      if (!gotResult) {
+        // No result message, so nothing to account the session's cost from.
+        log.info("Memory check: a session ended without usage (no result came back; its cost is not recorded)");
+      }
+      if (err instanceof VerifySessionError && err.kind !== "ended-early") throw err;
+      if (signal.aborted) throw new VerifySessionError("stopped", { cause: err });
+      if (timedOut) throw new VerifySessionError("timeout", { cause: err });
+      if (err instanceof VerifySessionError) throw err;
       const text = err instanceof Error ? err.message : String(err);
-      if (UNAVAILABLE.test(text)) throw new VerifyUnavailableError(`Claude is not available (${text.slice(0, 200)})`, { cause: err });
-      throw err;
+      if (UNAVAILABLE.test(text)) throw new VerifyUnavailableError({ cause: err });
+      throw new VerifySessionError("error", { cause: err });
     } finally {
       finished();
       clearTimeout(timer);

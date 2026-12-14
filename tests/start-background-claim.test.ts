@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { awaitBackgroundClaim } from "../src/cli/start.js";
+import { awaitBackgroundClaim, maintenanceLockRefusal } from "../src/cli/start.js";
 
 let dir: string;
 let pidFile: string;
@@ -18,6 +18,21 @@ const never = new Promise<number | null>(() => {});
 // `tomo start` (background) used to print "started" the instant it had
 // spawned; the child's pid-file refusal went to tomo.err and both of two
 // concurrent starts reported success. The parent now waits for evidence.
+describe("maintenanceLockRefusal", () => {
+  it("says what it always said when no ChatGPT sign-in is open, word for word", () => {
+    expect(maintenanceLockRefusal("/home/.tomo/tomo.lock", false)).toEqual({
+      line: "A maintenance command (tomo db repair / export, tomo backup restore) is running (/home/.tomo/tomo.lock is locked). Refusing to start until it finishes.",
+      reason: "A maintenance command (tomo db repair / export, tomo backup restore) was running.",
+    });
+  });
+
+  it("names the sign-in when one may be what holds the lock", () => {
+    const refusal = maintenanceLockRefusal("/home/.tomo/tomo.lock", true);
+    expect(refusal.line).toBe("A ChatGPT sign-in (tomo login openai), or a maintenance command (tomo db repair / export, tomo backup restore), is running (/home/.tomo/tomo.lock is locked). Refusing to start until it finishes.");
+    expect(refusal.reason).toContain("tomo login openai");
+  });
+});
+
 describe("awaitBackgroundClaim", () => {
   it("resolves claimed once the pid file names the child", async () => {
     const p = awaitBackgroundClaim({ pidFile, childPid: 777, exited: never, pollMs: 10, timeoutMs: 5_000 });

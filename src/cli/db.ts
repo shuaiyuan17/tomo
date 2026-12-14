@@ -12,6 +12,7 @@ import { exportCronJobsToFile, legacyCronFileReplaceable, legacyCronJobsPath } f
 import { LEGACY_PENDING_NOTES_FILENAME, exportPendingNotesToFile } from "../sessions/pending-notes-store.js";
 import { LEGACY_INBOX_FILENAME, exportInboxToFile } from "../agent/durable-inbox.js";
 import { isRecordedProcessLive, readPidFileRecord } from "./pidfile.js";
+import { opencodeSignInMayBeOpen } from "../runtime/opencode/install.js";
 
 /**
  * `tomo db`: look at Tomo's database (`~/.tomo/data/tomo.db`) without
@@ -72,7 +73,7 @@ function refuseWhileRunning(): void {
 function takeMaintenanceLock(): MaintenanceLock {
   const path = maintenanceLockPath(config.tomoHome);
   const lock = acquireMaintenanceLock(path);
-  if (!lock) fail(maintenanceLockBusyMessage(path));
+  if (!lock) fail(maintenanceLockBusyMessage(path, opencodeSignInMayBeOpen(config.tomoHome)));
   return lock;
 }
 

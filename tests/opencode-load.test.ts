@@ -125,7 +125,8 @@ describe("loadOpencode", () => {
 // with the switch off the runtime's module is never loaded). What is held here
 // is how the daemon reaches it at all: by type, or through the one dynamic
 // import of agent/opencode-wiring.ts, so starting Tomo never loads the
-// runtime's modules.
+// runtime's modules (`tomo login openai`, run by hand, is the one other
+// dynamic importer).
 describe("the OpenCode runtime is loaded on demand only", () => {
   const SRC = join(dirname(fileURLToPath(import.meta.url)), "..", "src");
   const files = (readdirSync(SRC, { recursive: true }) as string[]).filter((file) => file.endsWith(".ts")).map((file) => join(SRC, file));
@@ -140,8 +141,34 @@ describe("the OpenCode runtime is loaded on demand only", () => {
     expect(outside.filter((file) => statics.test(readFileSync(file, "utf-8"))).map((file) => relative(SRC, file))).toEqual([]);
   });
 
-  it("is imported dynamically by agent/opencode-wiring.ts alone", () => {
-    expect(outside.filter((file) => dynamic.test(readFileSync(file, "utf-8"))).map((file) => relative(SRC, file))).toEqual([join("agent", "opencode-wiring.ts")]);
+  // `login.ts` (the Claude login) imports the sign-in command, and every
+  // `tomo` invocation imports that. So the command may name the runtime's
+  // types and load it when it runs, and nothing else: a plain `import { x }
+  // from` there would load the runtime's modules on every `tomo status`.
+  it("the sign-in command reaches it only by `import type` and by `await import(` inside its action", () => {
+    const source = readFileSync(join(SRC, "cli", "login-openai.ts"), "utf-8");
+    const lazy = (text: string) => text.split("\n")
+      .filter((line) => /["'][^"']*\bopencode\/[^"']*["']/.test(line) && !/^\s*(?:\/\/|\*|\/\*)/.test(line))
+      .filter((line) => !/^import type \{[^}]*\} from ["'][^"']+["'];$/.test(line) && !/^\s*const [\w{}, ]+ = await import\(["'][^"']+["']\);$/.test(line));
+    expect(lazy(source)).toEqual([]);
+    // What it would catch: a value import, a mixed one, a side-effect one, a re-export.
+    for (const line of [
+      'import { withoutSecrets } from "../runtime/opencode/index.js";',
+      'import { type LoginHost, withoutSecrets } from "../runtime/opencode/index.js";',
+      'import "../runtime/opencode/index.js";',
+      'import * as opencode from "../runtime/opencode/index.js";',
+      'export { withoutSecrets } from "../runtime/opencode/index.js";',
+      'import opencode from "../runtime/opencode/install.js";',
+    ]) expect(lazy(line), line).toEqual([line]);
+    expect(lazy('import type { LoginHost } from "../runtime/opencode/index.js";\n    const opencode = await import("../runtime/opencode/index.js");')).toEqual([]);
+    // And it does reach it, so this test is about something.
+    expect(source).toMatch(/await import\("\.\.\/runtime\/opencode\/index\.js"\)/);
+  });
+
+  // And `tomo login openai`, which the owner runs by hand, in its own process.
+  // Both are listed by name, so that a third importer still fails here.
+  it("is imported dynamically by agent/opencode-wiring.ts and the sign-in command alone", () => {
+    expect(outside.filter((file) => dynamic.test(readFileSync(file, "utf-8"))).map((file) => relative(SRC, file)).sort()).toEqual([join("agent", "opencode-wiring.ts"), join("cli", "login-openai.ts")]);
   });
 
   it("has no dynamic import of a path worked out at run time under src/ outside its own folder: such a one could name the runtime", () => {

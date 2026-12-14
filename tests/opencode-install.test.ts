@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, lstatSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parseBoolLike } from "../src/bool-like.js";
 import { opencodeRuntimeCheck, opencodeRuntimeProbe, renderDoctor, runDoctorChecks, type DoctorEnv } from "../src/cli/doctor.js";
 import {
-  installOpencodeRuntime, opencodeEnabledInRawConfig, opencodeRuntimeDir, opencodeRuntimeSourceDir, opencodeRuntimeStatus,
+  acquireOpencodeLock, installOpencodeRuntime, opencodeEnabledInRawConfig, opencodeLockPath, opencodeSignInMayBeOpen, opencodeRuntimeDir, opencodeRuntimeSourceDir, opencodeRuntimeStatus,
   opencodeSdkEntry, removeOpencodeRuntime, OPENCODE_SDK_VERSION, type OpencodeRuntimeStatus, type RunResult,
 } from "../src/runtime/opencode/install.js";
 
@@ -239,6 +239,129 @@ describe("installOpencodeRuntime", () => {
     expect(await removeOpencodeRuntime(tomoHome())).toBe(true);
     expect(leftovers()).toEqual([]);
     expect(await removeOpencodeRuntime(tomoHome())).toBe(false);
+  });
+
+  it("does not install, reinstall or remove while a sign-in or a restore holds OpenCode's lock", async () => {
+    await installOpencodeRuntime(tomoHome(), { run: fakeNpm().run });
+    expect(opencodeSignInMayBeOpen(tomoHome())).toBe(false);
+    const open = acquireOpencodeLock(tomoHome());
+    expect(open).not.toBeNull();
+    expect(opencodeSignInMayBeOpen(tomoHome())).toBe(true);
+    const npm = fakeNpm();
+
+    await expect(installOpencodeRuntime(tomoHome(), { run: npm.run, force: true })).rejects.toThrow(/the OpenCode runtime is in use: another `tomo runtime` command, a ChatGPT sign-in \(`tomo login openai`\) or `tomo backup restore` is working on it \(.*\.tomo\/opencode\.lock is locked\)/);
+    await expect(installOpencodeRuntime(tomoHome(), { run: npm.run })).rejects.toThrow(/is in use/);
+    await expect(removeOpencodeRuntime(tomoHome())).rejects.toThrow(/is in use/);
+    expect(npm.calls).toEqual([]);
+    expect(opencodeRuntimeStatus(tomoHome()).state).toBe("installed");
+    expect(existsSync(staging())).toBe(false);
+
+    open?.release();
+    expect(opencodeSignInMayBeOpen(tomoHome())).toBe(false);
+    expect((await installOpencodeRuntime(tomoHome(), { run: fakeNpm().run, force: true })).changed).toBe(true);
+    expect(await removeOpencodeRuntime(tomoHome())).toBe(true);
+  });
+
+  it("a first install refused by the lock makes nothing under data/: a restore may be about to swap it", async () => {
+    const held = acquireOpencodeLock(tomoHome());
+    const npm = fakeNpm();
+    await expect(installOpencodeRuntime(tomoHome(), { run: npm.run })).rejects.toThrow(/is in use/);
+    expect(npm.calls).toEqual([]);
+    expect(existsSync(join(tomoHome(), "data"))).toBe(false);
+    // The lock and, while it is held, SQLite's journal beside it; nothing of the install.
+    expect(readdirSync(tomoHome()).sort()).toEqual(["opencode.lock", "opencode.lock-journal"]);
+    held?.release();
+    expect(readdirSync(tomoHome())).toEqual(["opencode.lock"]);
+  });
+
+  it("does not start while a restore runs, though the restore did not take OpenCode's lock; a restore lock its process left behind does not stop it", async () => {
+    mkdirSync(tomoHome(), { recursive: true });
+    // A restore that is running: this very process holds the lock.
+    writeFileSync(join(tomoHome(), "restore.lock"), `${process.pid}\n`);
+    const npm = fakeNpm();
+    await expect(installOpencodeRuntime(tomoHome(), { run: npm.run })).rejects.toThrow(
+      `\`tomo backup restore\` is running (pid ${process.pid}) and may be about to swap data/. Let it finish and run this again (if no restore is running, remove ${join(tomoHome(), "restore.lock")})`,
+    );
+    expect(npm.calls).toEqual([]);
+    // Its lock, which the restore will see and take; nothing under data/.
+    expect(readdirSync(tomoHome()).sort()).toEqual(["opencode.lock", "restore.lock"]);
+
+    // The restore was killed: its pid is gone, and the install goes ahead.
+    const dead = spawnSync(process.execPath, ["-e", ""]).pid;
+    writeFileSync(join(tomoHome(), "restore.lock"), `${dead}\n`);
+    expect((await installOpencodeRuntime(tomoHome(), { run: fakeNpm().run })).changed).toBe(true);
+    expect(opencodeRuntimeStatus(tomoHome()).state).toBe("installed");
+  });
+
+  it("does not start when it cannot tell whether a restore runs: a restore lock it cannot read, or one with no pid in it", async () => {
+    mkdirSync(tomoHome(), { recursive: true });
+    const lockPath = join(tomoHome(), "restore.lock");
+    const npm = fakeNpm();
+    for (const make of [() => writeFileSync(lockPath, "garbled\n"), () => writeFileSync(lockPath, ""), () => writeFileSync(lockPath, "12abc\n"), () => mkdirSync(lockPath)]) {
+      rmSync(lockPath, { recursive: true, force: true });
+      make();
+      const refusal = await installOpencodeRuntime(tomoHome(), { run: npm.run }).then(() => "", (err: Error) => err.message);
+      expect(refusal.startsWith("cannot tell whether `tomo backup restore` is running: ")).toBe(true);
+      expect(refusal.endsWith(`. If no restore is running, remove ${lockPath} and run this again`)).toBe(true);
+      expect(existsSync(join(tomoHome(), "data"))).toBe(false);
+    }
+    expect(npm.calls).toEqual([]);
+    rmSync(lockPath, { recursive: true, force: true });
+    expect((await installOpencodeRuntime(tomoHome(), { run: fakeNpm().run })).changed).toBe(true);
+  });
+
+  it("keeps its lock in the Tomo home, where swapping data/ away does not take it from its holder", () => {
+    expect(opencodeLockPath(tomoHome())).toBe(join(tomoHome(), "opencode.lock"));
+    mkdirSync(join(tomoHome(), "data", "opencode"), { recursive: true });
+    const held = acquireOpencodeLock(tomoHome());
+    // What a restore does: the live data/ aside, another tree in its place.
+    renameSync(join(tomoHome(), "data"), join(tomoHome(), "data.aside"));
+    mkdirSync(join(tomoHome(), "data", "opencode"), { recursive: true });
+    expect(acquireOpencodeLock(tomoHome())).toBeNull();
+    rmSync(join(tomoHome(), "data.aside"), { recursive: true });
+    expect(acquireOpencodeLock(tomoHome())).toBeNull();
+    held?.release();
+    const next = acquireOpencodeLock(tomoHome());
+    expect(next).not.toBeNull();
+    next?.release();
+  });
+
+  it("a holder that is killed leaves an empty lock file that the next command takes", async () => {
+    mkdirSync(tomoHome(), { recursive: true });
+    const script = `const { DatabaseSync } = require("node:sqlite"); const db = new DatabaseSync(process.argv[1]); db.exec("BEGIN EXCLUSIVE"); process.stdout.write("held\\n"); setInterval(() => {}, 1000);`;
+    const child = spawn(process.execPath, ["-e", script, opencodeLockPath(tomoHome())], { stdio: ["ignore", "pipe", "ignore"] });
+    try {
+      await new Promise<void>((resolve, reject) => { child.stdout.once("data", () => resolve()); child.once("exit", () => reject(new Error("the holder did not start"))); });
+      expect(acquireOpencodeLock(tomoHome())).toBeNull();
+      await expect(installOpencodeRuntime(tomoHome(), { run: fakeNpm().run })).rejects.toThrow(/is in use/);
+      const gone = new Promise<void>((resolve) => { child.removeAllListeners("exit"); child.once("exit", () => resolve()); });
+      child.kill("SIGKILL");
+      await gone;
+      // What a killed holder leaves: the empty lock file and the journal it had open. Neither holds anything.
+      expect(statSync(opencodeLockPath(tomoHome())).size).toBe(0);
+      expect(readdirSync(tomoHome()).sort()).toEqual(["opencode.lock", "opencode.lock-journal"]);
+      expect((await installOpencodeRuntime(tomoHome(), { run: fakeNpm().run })).changed).toBe(true);
+      // And the next holder clears the journal away when it lets go.
+      expect(readdirSync(tomoHome()).sort()).toEqual(["data", "opencode.lock"]);
+    } finally {
+      child.kill("SIGKILL");
+    }
+  });
+
+  it("looks at the lock without making anything, says nothing of a sign-in on an install without the runtime, and refuses a lock that is not a plain file", () => {
+    expect(opencodeSignInMayBeOpen(tomoHome())).toBe(false);
+    expect(existsSync(tomoHome())).toBe(false);
+    // Held (as a first install holds it before it has made data/opencode), but there is no runtime here to sign in to.
+    const held = acquireOpencodeLock(tomoHome());
+    expect(opencodeSignInMayBeOpen(tomoHome())).toBe(false);
+    held?.release();
+
+    rmSync(opencodeLockPath(tomoHome()));
+    const target = join(home, "elsewhere.lock");
+    symlinkSync(target, opencodeLockPath(tomoHome()));
+    expect(() => acquireOpencodeLock(tomoHome())).toThrow(/opencode\.lock is not a plain file/);
+    expect(opencodeSignInMayBeOpen(tomoHome())).toBe(false);
+    expect(existsSync(target)).toBe(false);
   });
 
   it("lets only one install or remove work on the folder at a time", async () => {

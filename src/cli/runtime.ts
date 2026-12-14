@@ -22,6 +22,9 @@ async function load() {
   return { tomoHome: defaultRuntimePaths.tomoHome, ...install };
 }
 
+/** Said before the download: what is about to land on disk. */
+export const OPENCODE_INSTALL_NOTE = "About 360 MB, installed only because you asked. The pinned tree includes a prebuilt library with LGPL-licensed FFmpeg code (from @opentui/core), and `npm audit` reports advisories in it.";
+
 /** One line for a status, shared with `tomo doctor`'s wording. */
 export function describeRuntimeStatus(status: import("../runtime/opencode/install.js").OpencodeRuntimeStatus): string {
   switch (status.state) {
@@ -34,7 +37,7 @@ export function describeRuntimeStatus(status: import("../runtime/opencode/instal
 
 runtimeCommand
   .command("install <runtime>")
-  .description("Download the runtime's pinned packages into ~/.tomo/data (opencode: about 360 MB)")
+  .description("Download the runtime's pinned packages into ~/.tomo/data, on demand (opencode: about 360 MB, includes LGPL-licensed FFmpeg code; `npm audit` reports advisories in it)")
   .option("--force", "Install again even when the pinned version is already installed", false)
   .action(async (name: string, opts: { force?: boolean }) => {
     requireKnown(name);
@@ -45,6 +48,7 @@ runtimeCommand
         force: Boolean(opts.force),
         run: (command, args, cwd) => {
           console.log(`Installing @opencode/sdk ${OPENCODE_SDK_VERSION} into ${opencodeRuntimeDir(tomoHome)} ...`);
+          console.log(OPENCODE_INSTALL_NOTE);
           return new Promise((resolve) => {
             const child = spawn(command, args, { cwd, stdio: "inherit" });
             child.once("error", (err) => resolve({ code: null, error: err.message }));

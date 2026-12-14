@@ -5,13 +5,13 @@
  */
 export const permissions = {
   access: { read: "read", write: "read and write" },
-  group: "🔐 Permission request: {{access}} {{path}}\nAgent's reason: {{reason}}\nReply ok to allow once, always to always allow, no to deny ({{minutes}} min).",
+  group: "🔐 Permission request: {{access}} {{path}}\nAgent's reason: {{reason}}\nReply to this message: ok to allow once, always to always allow, no to deny ({{minutes}} min).",
   action: {
     spawnTask: "start a background task: “{{title}}”",
     memoryWrite: "change a memory file ({{tool}}): {{path}}", memoryMove: "move the memory file {{from}} to {{to}}",
   },
   unverified: "The original permission message could not be verified. Request denied.",
-  groupAction: "🔐 Permission request: {{summary}}{{excerpt}}\nReply ok to allow, no to deny ({{minutes}} min).",
+  groupAction: "🔐 Permission request: {{summary}}{{excerpt}}\nReply to this message: ok to allow, no to deny ({{minutes}} min).",
   truncated: "(truncated, full text on the web)",
   allowedAction: "Allowed ({{code}}): {{summary}}. Running it now.",
   allowedOnce: "Allowed once ({{code}}): this group may {{access}} {{path}} for one turn, with file tools (not the shell).",

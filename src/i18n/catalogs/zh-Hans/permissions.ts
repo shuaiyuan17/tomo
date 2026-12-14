@@ -3,13 +3,13 @@ import type { permissions as en } from "../en/permissions.js";
 
 export const permissions = {
   access: { read: "读取", write: "读写" },
-  group: "🔐 权限请求：{{access}} {{path}}\nagent 给的理由：{{reason}}\n回复 ok 允许一次，always 总是允许，no 拒绝（{{minutes}} 分钟内有效）。",
+  group: "🔐 权限请求：{{access}} {{path}}\nagent 给的理由：{{reason}}\n回复这条消息：ok 允许一次，always 总是允许，no 拒绝（{{minutes}} 分钟内有效）。",
   action: {
     spawnTask: "开一个后台任务：“{{title}}”",
     memoryWrite: "改记忆文件（{{tool}}）：{{path}}", memoryMove: "把记忆文件 {{from}} 移到 {{to}}",
   },
   unverified: "无法核实原权限请求的内容，已拒绝。",
-  groupAction: "🔐 权限请求：{{summary}}{{excerpt}}\n回复 ok 允许，no 拒绝（{{minutes}} 分钟内有效）。",
+  groupAction: "🔐 权限请求：{{summary}}{{excerpt}}\n回复这条消息：ok 允许，no 拒绝（{{minutes}} 分钟内有效）。",
   truncated: "（已截断，完整内容见网页）",
   allowedAction: "已允许（{{code}}）：{{summary}}。正在执行。",
   allowedOnce: "已允许一次（{{code}}）：这个群可以{{access}} {{path}}，限一个回合，仅限文件工具（不含 shell）。",

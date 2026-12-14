@@ -55,7 +55,7 @@ export type DecisionChannel = "web" | "imessage" | "telegram";
 
 export const PERMISSION_REQUEST_TIMEOUT_MS = 5 * 60_000;
 export const MAX_REASON_LENGTH = 300;
-/** Longer than this, an action is not put to the owner at all: nothing they approve is ever cut from what they see. */
+/** Longer than this, an action is not put to the owner at all. (A chat message shows only its start; the web card has it whole.) */
 const MAX_SUMMARY_LENGTH = 2_500;
 /**
  * An action's detail: the held call in full (a brief, a file's content),

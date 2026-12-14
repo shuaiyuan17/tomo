@@ -124,7 +124,7 @@ describe("an action request", () => {
     expect(h.chat.sent[0].text.split("\n")[0]).toBe("🔐 Permission request: start a background task: “Fix the build”");
     expect(h.chat.sent[0]).toMatchObject({ permissionPrompt: true });
     // Short: what it does, and how to answer. No scope line.
-    expect(h.chat.sent[0].text).toBe("🔐 Permission request: start a background task: “Fix the build”\nthe brief\nReply ok to allow, no to deny (5 min).");
+    expect(h.chat.sent[0].text).toBe("🔐 Permission request: start a background task: “Fix the build”\nthe brief\nReply to this message: ok to allow, no to deny (5 min).");
     expect(h.broker.views()[0].action?.summary).toBe("start a background task: “Fix the build”");
     expect(h.broker.views()[0]).toMatchObject({ action: { tool: "task_spawn" }, command: "the brief", path: "" });
     expect(run).not.toHaveBeenCalled();
@@ -212,7 +212,7 @@ describe("an action request", () => {
     const run = vi.fn(async () => "done");
     const detail = "x".repeat(601);
     await h.broker.requestAction({ sessionKey: GROUP, groupKey: GROUP, tool: "task_spawn", summary: "review", detail, run });
-    expect(h.chat.sent[0].text).toBe(`🔐 Permission request: review\n${"x".repeat(600)}… (truncated, full text on the web)\nReply ok to allow, no to deny (5 min).`);
+    expect(h.chat.sent[0].text).toBe(`🔐 Permission request: review\n${"x".repeat(600)}… (truncated, full text on the web)\nReply to this message: ok to allow, no to deny (5 min).`);
     expect(await h.say("ok", { replyTo: 1, senderId: MEMBER_ID })).toBe(false);
     expect(await h.say("ok")).toBe(false);
     expect(run).not.toHaveBeenCalled();

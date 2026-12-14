@@ -78,6 +78,8 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
    * `groupFullAccess`) and for a mixed batch.
    */
   const isOwnAudience = (): boolean => agent.isOwnAudienceTurn(callerSessionKey) || fullAccessTurn();
+  /** The key the schedule and todo tools work under: the turn's scope, or this session's own for a full-access turn. */
+  const scheduleScope = (): string => (fullAccessTurn() ? callerSessionKey : agent.scopedCallerKey(callerSessionKey));
   /** The owner's own DM session: the only one that gets Tomo's home. */
   const ownerSession = !!config.owner && callerSessionKey === ownerSessionKey(config.owner);
   /**
@@ -369,8 +371,10 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
     // DM jobs.
     // A getter, not the key: a summoned group's turns run on the owner's
     // dm: session, so the key alone would give the group the owner's scope.
-    ...buildCronTools(undefined, () => agent.scopedCallerKey(callerSessionKey)),
-    ...buildTodoTools({ caller: () => agent.scopedCallerKey(callerSessionKey) }),
+    // A `groupFullAccess` group summoned in works with the owner's own jobs
+    // and todos, as the owner's turn does; in its own chat, with the group's.
+    ...buildCronTools(undefined, () => scheduleScope()),
+    ...buildTodoTools({ caller: () => scheduleScope() }),
     // Per call, like the people tools below: a summoned group's turn on the
     // owner's dm: session gets the group's reach (no private/, no MEMORY.md),
     // decided by the same rule as the private-memory guard.

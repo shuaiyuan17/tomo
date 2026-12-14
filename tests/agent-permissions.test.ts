@@ -301,13 +301,21 @@ describe("groupFullAccess through the Agent", () => {
     // Its tools see the owner's reach: the owner's tasks, private memory.
     const dmTools = tools(OWNER_KEY);
     expect((await tool(dmTools, "memory_write")!.handler({ path: "private/summoned.md", content: topic, if_version: "new" })).isError).toBeUndefined();
+    // The owner's own schedules and todos too.
+    expect((await tool(dmTools, "todo_add")!.handler({ title: "owner's item", next: "do it", waiting_on: "me" })).isError).toBeFalsy();
+    registry(agent).end(OWNER_KEY, summoned);
+    expect((await tool(dmTools, "todo_list")!.handler({})).content[0].text).toContain("owner's item");
+    const again = registry(agent).begin(OWNER_KEY, [GROUP_KEY]);
+    expect((await tool(dmTools, "todo_list")!.handler({})).content[0].text).toContain("owner's item");
+    registry(agent).end(OWNER_KEY, again);
+    const back = registry(agent).begin(OWNER_KEY, [GROUP_KEY]);
     // The turn is still not the owner's for what is about the owner's own chat (their notes, the shared prompt).
     expect(agent.isOwnAudienceTurn(OWNER_KEY)).toBe(false);
     const mixed = registry(agent).begin(OWNER_KEY, ["dm"]);
     expect(agent.fullAccessGroup(OWNER_KEY)).toBeUndefined();
     expect(agent.isPrivateMemoryBarred(OWNER_KEY)).toBe(true);
     registry(agent).end(OWNER_KEY, mixed);
-    registry(agent).end(OWNER_KEY, summoned);
+    registry(agent).end(OWNER_KEY, back);
     const other = registry(agent).begin(OWNER_KEY, [OTHER_GROUP_KEY]);
     expect(agent.isOwnAudienceTurn(OWNER_KEY)).toBe(false);
     expect(agent.isPrivateMemoryBarred(OWNER_KEY)).toBe(true);
